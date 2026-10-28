@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 #include <Eigen/Dense>
 #include <mfem.hpp>
@@ -23,6 +24,7 @@ class MaterialOperator;
 namespace config
 {
 
+struct BoundaryData;
 struct BoundaryPostData;
 struct SurfaceFluxData;
 struct InterfaceDielectricData;
@@ -218,6 +220,15 @@ public:
   double GetConductorSurfaceResistance(int idx) const;
   double GetConductorSurfaceCurrentNorm2(int idx, const GridFunction &B,
                                          double omega) const;
+
+  // Check the conductor loss model of each postprocessing index on interior boundaries
+  // against the model of the boundary conditions on them in the simulation, returning a
+  // warning message for each mismatch: uncracked impedance and conductivity sheets model a
+  // thin film, whose loss is given by the total sheet current ("ThinFilm": true), while the
+  // faces of cracked interior boundaries are independent conductor surfaces, which carry no
+  // field jump ("ThinFilm" has no effect). Collective on the mesh communicator.
+  std::vector<std::string>
+  CheckConductorLossModels(const config::BoundaryData &boundaries) const;
 
   int GetVDim() const { return mat_op.SpaceDimension(); };
 };
