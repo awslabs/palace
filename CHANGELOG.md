@@ -87,6 +87,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
     indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
     configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - Added conductor surface loss postprocessing for eigenmode and driven simulations,
+    `config["Boundaries"]["Postprocessing"]["Conductor"]`. For each conductor surface,
+    `surface-Q.csv` reports the geometric factor `G` (in Ω) and the quality factor
+    `Q = G / Rs` for its surface resistance `Rs`, to first order in `Rs`, so that one
+    simulation with perfect conductors gives the loss of surfaces of any resistance:
+    `1/Q = Σ_j Rs_j / G_j`. Driven simulations also report the dissipated power and its
+    fraction of the incident power. SchemaVer 7-2-0
+    [PR 1410](https://github.com/awslabs/palace/pull/1410).
 
 #### Interface Changes
 
