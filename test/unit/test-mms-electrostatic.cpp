@@ -136,8 +136,8 @@ MmsError SolveMmsError(const MmsCase &mms, std::unique_ptr<mfem::Mesh> serial_me
 
 std::unique_ptr<mfem::Mesh> LoadCurvedCylinderMesh(int refinement)
 {
-  const std::string mesh_path =
-      std::string(PALACE_TEST_DATA_DIR) + "/mesh/cylinder-tet-p2.msh";
+  const std::string mesh_path = std::string(PALACE_TEST_DATA_DIR) +
+                                "/regression/input/cylinder/mesh/cylinder_tet.msh";
   std::ifstream mesh_file(mesh_path);
   REQUIRE(mesh_file.good());
   constexpr bool generate_edges = false, refine = true, fix_orientation = true;
