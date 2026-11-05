@@ -38,6 +38,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     electric field and the magnetic flux density can be reconstructed at all output
     frequencies from a few basis files. SchemaVer 6-2-0
     [PR 1294](https://github.com/awslabs/palace/pull/1294).
+  - Added quasistatic anchor solves to adaptive driven circuit synthesis: a lumped port with
+    `"SynthesisAnchor": true`, such as a Josephson junction, adds its screened quasistatic
+    response to the reduced basis as the column `anchor_<index>_re`, with the screening
+    frequency set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`. SchemaVer 6-4-0
 
 #### Interface Changes
 
