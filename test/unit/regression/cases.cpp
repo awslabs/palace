@@ -1478,8 +1478,9 @@ TEST_CASE("dielectric_grating_uniform", "[Serial][Parallel][GPU][Regression]")
                                   "uniform", opts);
 }
 
-// The grating mesh with both domains set to vacuum has an exact propagation phase.
-// The reference CSV establishes the output layout; all amplitudes are checked analytically.
+// At normal incidence, the 8 cm vacuum gap should transmit with phase exp(-ikL),
+// no reflection or polarization leakage, and conserved power. The reference CSV
+// defines the output layout; the expected amplitudes come from the analytic solution.
 TEST_CASE("floquet_vacuum_phase", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
