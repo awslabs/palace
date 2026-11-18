@@ -603,8 +603,8 @@ orthogonalized real and imaginary components, ``\mathrm{Re}(\bm{x}^*)`` and
 orthogonalization variant is controlled by
 [`config["Solver"]["Driven"]["AdaptiveGSOrthogonalization"]`](config/reference.md#config-solver-driven),
 though most users should not need to change it. `"MGS"` is applied as `"CGS2"`, classical
-Gram-Schmidt with reorthogonalization, which is as stable with three reductions per vector
-(one per pass and one for the norm) instead of one per basis vector.
+Gram-Schmidt with reorthogonalization, which is as stable with two reductions per vector
+(one per pass, the second of which also gives the norm) instead of one per basis vector.
 
 An HDM solution is only as accurate as its linear solve:
 [`config["Solver"]["Linear"]["Tol"]`](config/reference.md#config-solver-linear) bounds a
