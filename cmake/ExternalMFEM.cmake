@@ -607,6 +607,16 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3
 )
 
+# https://github.com/mfem/mfem/pull/5755
+# ParMesh::Rebalance with a partition, for conforming meshes of triangles and tetrahedra, and
+# the transfer of grid functions, for MFEM 4.10. Applied after the patches above, PR 5754
+# included.
+download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
+  mfem_pr5755.diff
+  "https://raw.githubusercontent.com/awslabs/palace/ea3791c696134fa3eb9785351bc54448444e5d5a/extern/patch/mfem/mfem_pr5755.diff"
+  5872fa8db822d885297e4ca835d5baab3d6763fe785669f79b8bc73679b1633c
+)
+
 include(ExternalProject)
 ExternalProject_Add(mfem
   DEPENDS           ${MFEM_DEPENDENCIES}

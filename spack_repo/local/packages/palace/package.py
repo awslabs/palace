@@ -802,6 +802,16 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5755 (narrow to @4.10.0 once merged upstream and
+            # Lookahead flags it): ParMesh::Rebalance with a partition, for conforming meshes of
+            # triangles and tetrahedra, and the transfer of grid functions
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "ea3791c696134fa3eb9785351bc54448444e5d5a/extern/patch/mfem/"
+                "mfem_pr5755.diff",
+                sha256="5872fa8db822d885297e4ca835d5baab3d6763fe785669f79b8bc73679b1633c",
+                when="@4.10:",
+            ),
         ],
     )
 
