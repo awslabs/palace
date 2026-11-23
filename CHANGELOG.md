@@ -160,6 +160,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
     hybrid modes, it can be several times its value in version 0.19.0.
     [PR 1217](https://github.com/awslabs/palace/pull/1217).
+  - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
+    differs from the in-plane one: the in-plane magnetic field of the mode was computed with
+    the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Documentation
 
