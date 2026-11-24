@@ -51,6 +51,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Far-field extraction (`Boundaries.Postprocessing.FarField`) with periodic boundaries
+    (`Boundaries.Periodic`) is now an error when the far-field surface touches the periodic
+    boundaries: such a surface is not closed inside the unit cell, and its integral is the
+    element factor of an infinite array, not the far field of the periodic structure.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Performance Improvements
 
@@ -116,6 +121,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Added an MFEM patch for [mfem/mfem#5754](https://github.com/mfem/mfem/pull/5754): a
     prerequisite of the conformal rebalance of PR 1254; no other Palace path needs it.
     [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Fixed far-field extraction with a Floquet wave vector
+    (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
+    envelopes of the fields, without their Floquet phase.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Documentation
 
