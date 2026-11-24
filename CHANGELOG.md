@@ -169,6 +169,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     differs from the in-plane one: the in-plane magnetic field of the mode was computed with
     the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
+    permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
+    along y had the kₙ of μy instead of μx, and the TM01 port mode of the regression case
+    `cylinder_driven_wave_tm_aniso` goes from 75.2 to 90.19 1/m, the closed form.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Documentation
 
