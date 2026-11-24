@@ -53,6 +53,23 @@ directions is the radiated power. For another homogeneous exterior, use the wave
     interior surface must be closed, every face must face that center, and both sides of
     each face must have the same isotropic material.
 
+    With [periodic boundaries](../config/reference.md#config-boundaries-periodic), the
+    far field is that of the unit cell. The far field of the infinite structure is
+    concentrated on the directions ``\hat{\bm{r}}_{mn}`` of its propagating Floquet
+    orders, where this gives their amplitudes: for a surface across the cell, closed
+    through the periodic boundaries (for example its top face over the structure, and its
+    bottom face too if the structure radiates on both sides), the order ``(m, n)`` has the
+    amplitude ``|\bm{E}_{mn}| = \lambda\,|r\bm{E}(\hat{\bm{r}}_{mn})| / (A\cos\theta_{mn})``,
+    with ``A`` the area of the cell and ``\theta_{mn}`` the angle between
+    ``\hat{\bm{r}}_{mn}`` and the normal of the surface. A closed surface inside the cell
+    gives the far field of what it encloses only, as if the rest of the cell were the
+    exterior medium. Between the Floquet directions, the far field depends on the surface.
+    The surface must not lie on the periodic boundaries. With a
+    [Floquet wave vector](../config/reference.md#config-boundaries-periodic-floquetwavevector)
+    ``\bm{k}_F``, the computed fields are the periodic envelopes
+    ``\bm{E}\,e^{i\bm{k}_F\cdot\bm{x}}`` of the physical fields ``\bm{E}``, and the integral
+    takes the physical fields.
+
     For frequency-dependent exterior materials, the wave speed uses
     ``\operatorname{Re}\epsilon(i\operatorname{Re}\omega)``, which must be positive
     next to the integration surface. This retains the existing lossless-exterior
