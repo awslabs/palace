@@ -70,7 +70,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1205](https://github.com/awslabs/palace/pull/1205).
   - `"BoundaryMode"` simulations now stop when a boundary attribute is given more than one
     boundary condition, as the other simulation types do, instead of adding the terms of
-    each.
+    each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
