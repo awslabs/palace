@@ -18,6 +18,7 @@
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
+#include "utils/dorfler.hpp"
 
 namespace palace
 {
@@ -504,6 +505,27 @@ TEST_CASE("Flux recovery minimizes the energy-norm error across material interfa
     CHECK(weighted < 1.0e-10);
     CHECK(unweighted > 1.0e-3);
   }
+}
+
+TEST_CASE("Dorfler marking with processes without error",
+          "[errorestimator][Serial][Parallel]")
+{
+  // All the error is on the first process. The second has only zero estimates, as for
+  // masked PML elements, and the others none: they must not lower the threshold, and the
+  // marking is that of the first process alone, the largest estimate.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm);
+  Vector e((rank == 0) ? 3 : (rank == 1) ? 2 : 0);
+  e = 0.0;
+  if (rank == 0)
+  {
+    e(0) = 1.0;
+    e(1) = 3.0;
+    e(2) = 2.0;
+  }
+  const auto [threshold, marked_fraction] = utils::ComputeDorflerThreshold(comm, e, 0.5);
+  CHECK(threshold == 3.0);
+  CHECK_THAT(marked_fraction, WithinRel(9.0 / 14.0, 1.0e-14));
 }
 
 }  // namespace palace
