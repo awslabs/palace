@@ -136,12 +136,11 @@ public:
 
 // Append decoupled dofs with the diagonal entry pad to the global vector v of a problem of
 // v.size() dofs, so that it has more dofs than processes: MFEM's partitioning then leaves
-// no process without a dof, which the eigenvalue solvers require on every process (an
-// empty process fails a verification, and the others wait in a collective). With
-// min_local > 1 it has twice min_local dofs per process, for a partitioning which is not
-// even: PARPACK requires its number of basis vectors ≤ the local size on every process.
-// The tests keep these dofs out of their solves: zero in a start vector, and far from the
-// target.
+// no process without a dof, which ARPACK requires (it raises an error on every process
+// otherwise). With min_local > 1 it has twice min_local dofs per process, for a
+// partitioning which is not even: PARPACK without the superbuild's patch_pzneupd.diff
+// requires its number of basis vectors ≤ the local size on every process. The tests keep
+// these dofs out of their solves: zero in a start vector, and far from the target.
 void AddDecoupledDofs(std::vector<double> &v, double pad, int min_local = 1)
 {
   const auto size = static_cast<std::size_t>(Mpi::Size(Mpi::World()));
@@ -605,16 +604,12 @@ TEST_CASE("ARPACK rescales the eigenpairs kept at any raw index",
 // t₁(λ*) = δk = Δ / 19 is small, then contracts by Δ / (δk + Δ) = 0.95 per step: with the
 // operator of λ₀ it needs about 150 iterations to the tolerance 1e-10, more than the 100
 // of one attempt. The update at the check where that rate is too slow converges the
-// eigenpair in about 22. On more processes than dofs, decoupled dofs, zero in the seed,
-// keep the iteration that of the three dofs.
+// eigenpair in about 22.
 TEST_CASE("Quasi-Newton updates a stale preconditioner below PreconditionerLagTol",
           "[nleps][Serial][Parallel]")
 {
   constexpr double k0 = 4.0, Delta = 0.4, rho = 0.95, tol = 1.0e-10;
-  std::vector<double> k = {k0, k0 + Delta * (1.0 - rho) / rho, 9.0};
-  const auto num_coupled = static_cast<long long>(k.size());
-  AddDecoupledDofs(k, 1.0e4);
-  const DiagonalLorentzProblem p(k);
+  const DiagonalLorentzProblem p({k0, k0 + Delta * (1.0 - rho) / rho, 9.0});
   const auto roots = p.Roots(k0);
   const auto ls =
       *std::ranges::max_element(roots, [](auto a, auto b) { return a.imag() < b.imag(); });
@@ -627,7 +622,7 @@ TEST_CASE("Quasi-Newton updates a stale preconditioner below PreconditionerLagTo
   x0 = 0.0;
   for (int i = 0; i < p.LocalSize(); i++)
   {
-    x0.Real()(i) = (p.gid[i] == 0) ? 1.0 : (p.gid[i] < num_coupled) ? 1.0e-5 : 0.0;
+    x0.Real()(i) = (p.gid[i] == 0) ? 1.0 : 1.0e-5;
   }
   std::vector<std::complex<double>> theta = {l0};
   std::vector<ComplexVector> vecs = {x0};
