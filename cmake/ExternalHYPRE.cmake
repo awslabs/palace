@@ -27,6 +27,11 @@ set(HYPRE_OPTIONS
   -DHYPRE_ENABLE_FORTRAN=OFF
   -DHYPRE_ENABLE_MPI=ON
 )
+if(PALACE_PRECISION STREQUAL "single")
+  list(APPEND HYPRE_OPTIONS -DHYPRE_ENABLE_SINGLE=ON)
+else()
+  list(APPEND HYPRE_OPTIONS -DHYPRE_ENABLE_SINGLE=OFF)
+endif()
 if(BUILD_SHARED_LIBS)
   list(APPEND HYPRE_OPTIONS -DBUILD_SHARED_LIBS=ON)
 else()
@@ -129,6 +134,11 @@ list(APPEND HYPRE_PATCH_FILES
 # https://github.com/hypre-space/hypre/issues/1654). Applies after the patch above.
 list(APPEND HYPRE_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/hypre/hypre_ams_coarse_agglomeration.diff"
+)
+
+# ParaSails calls the double BLAS names directly, which fails to compile with HYPRE_SINGLE
+list(APPEND HYPRE_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/hypre/hypre_parasails_blas_names.diff"
 )
 
 include(ExternalProject)

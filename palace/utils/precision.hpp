@@ -17,4 +17,8 @@ using complex_t = std::complex<real_t>;
 
 }  // namespace palace
 
+#if defined(PALACE_WITH_SINGLE) != defined(MFEM_USE_SINGLE)
+#error "PALACE_PRECISION does not match the precision of the MFEM installation"
+#endif
+
 #endif  // PALACE_UTILS_PRECISION_HPP

@@ -24,6 +24,8 @@ set(PALACE_WITH_64BIT_BLAS_INT OFF CACHE BOOL "Use ILP64 BLAS/LAPACK interface i
 set(PALACE_WITH_OPENMP OFF CACHE BOOL "Use OpenMP for shared-memory parallelism")
 set(PALACE_WITH_CUDA OFF CACHE BOOL "Use CUDA for NVIDIA GPU support")
 set(PALACE_WITH_HIP OFF CACHE BOOL "Use HIP for AMD or NVIDIA GPU support")
+set(PALACE_PRECISION "double" CACHE STRING "Floating-point precision for Palace, MFEM, hypre and libCEED (double or single)")
+set_property(CACHE PALACE_PRECISION PROPERTY STRINGS double single)
 
 set(PALACE_BUILD_EXTERNAL_DEPS ON CACHE BOOL "Build external third-party dependency libraries")
 set(PALACE_WITH_SUPERLU ON CACHE BOOL "Build with SuperLU_DIST sparse direct solver")
@@ -61,6 +63,17 @@ set(ENZYME_DIR "" CACHE PATH
 # Enable Fortran if required
 if(PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS OR PALACE_WITH_ARPACK)
   enable_language(Fortran)
+endif()
+
+if(NOT PALACE_PRECISION MATCHES "^(double|single)$")
+  message(FATAL_ERROR "PALACE_PRECISION must be double or single (got ${PALACE_PRECISION})")
+endif()
+if(PALACE_PRECISION STREQUAL "single" AND (PALACE_WITH_SLEPC OR PALACE_WITH_SUPERLU OR
+   PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS OR PALACE_WITH_CUDSS OR PALACE_WITH_SUNDIALS OR
+   PALACE_WITH_GSLIB OR PALACE_WITH_LIBXSMM))
+  message(FATAL_ERROR "PALACE_PRECISION=single supports only ARPACK and MAGMA among the optional "
+                      "packages; disable SLEPc, SuperLU_DIST, STRUMPACK, MUMPS, cuDSS, SUNDIALS, "
+                      "GSLIB and LIBXSMM")
 endif()
 
 # Enable CUDA/HIP if required
