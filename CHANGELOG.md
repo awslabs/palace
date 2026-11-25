@@ -198,6 +198,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     picosecond pulses on a Nb microstrip with the Mattis-Bardeen conductivity of the films,
     meshed or as surface impedance boundaries.
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Documented that the unit voltage of electrostatic terminals and the unit current of
+    magnetostatic sources are units of the non-dimensional unit system, about 19.41 V and
+    51.5 mA (written to `terminal-V.csv` and `terminal-I.csv`), and that the energies and
+    fields of each excitation are those of this voltage or current.
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
 
 #### Build system
 
