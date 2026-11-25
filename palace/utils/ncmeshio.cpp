@@ -1549,7 +1549,7 @@ std::unique_ptr<mfem::ParMesh> PartitionNCMeshFile(MPI_Comm comm, NCMeshFile &fi
   int ne_min = mesh->GetNE(), ne_max = ne_min;
   Mpi::GlobalMin(1, &ne_min, comm);
   Mpi::GlobalMax(1, &ne_max, comm);
-  if (ne_max > tol * ne_min)
+  if (ne_max > 1 && ne_max > tol * ne_min)  // As mesh::GetImbalanceRatio
   {
     mesh->Rebalance();
   }
