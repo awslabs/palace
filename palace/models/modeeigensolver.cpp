@@ -484,15 +484,46 @@ bool ModeEigenSolver::GainsEnergy(std::complex<double> kn) const
          kn.imag() > 10.0 * eig_tol * std::abs(kn);
 }
 
+bool ModeEigenSolver::IsAffectedByNonPassiveFarfield(std::complex<double> kn,
+                                                     const ComplexVector &e) const
+{
+  if (GainsEnergy(kn))
+  {
+    return true;
+  }
+  if (!mode_op_model->IsAboveSecondOrderFarfieldPassivityLimit(omega_cached, kn))
+  {
+    return false;
+  }
+  MPI_Comm comm = nd_fespace.GetComm();
+  ComplexVector y(e.Size()), et(e.Size()), Bet(e.Size());
+  y.UseDevice(true);
+  et.UseDevice(true);
+  Bet.UseDevice(true);
+  y = 0.0;
+  mode_op_model->AddMultSecondOrderFarfieldTerms(omega_cached, kn, e, y);
+  et = e;
+  {
+    Vector etnr(et.Real(), nd_size, h1_size), etni(et.Imag(), nd_size, h1_size);
+    etnr = 0.0;
+    etni = 0.0;
+  }
+  opB->Mult(et, Bet);
+  const double share = std::abs(linalg::Dot(comm, y, e));
+  const double norm = std::norm(kn) * std::abs(linalg::Dot(comm, Bet, et));
+  return norm > 0.0 &&
+         share > std::max(0.01 * std::abs(kn.imag()) / std::abs(kn), 1.0e-12) * norm;
+}
+
 const char *ModeEigenSolver::SecondOrderFarfieldGainHint()
 {
   return "The second-order absorbing boundary condition (\"Absorbing\" with \"Order\": 2) "
          "is not passive on the edges of the cross-section where the effective index of a "
-         "mode exceeds √2 times the refractive index of the material: it then imposes a "
-         "negative effective wavenumber there and injects energy. The first-order "
-         "absorbing "
-         "boundary condition is passive, and an absorbing boundary further from the guide "
-         "carries less of the field of such a mode.";
+         "mode exceeds √2 times the refractive index of the material: it then injects "
+         "energy into the mode, so that its loss is underestimated, or it gains energy "
+         "along the guide (Im{kn} > 0). The first-order absorbing boundary condition is "
+         "passive, and an absorbing boundary further from the guide carries less of the "
+         "field of such a mode.";
 }
 
 ModeEigenSolver::ComplexHypreParMatrix ModeEigenSolver::BuildSystemMatrixB(

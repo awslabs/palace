@@ -469,24 +469,36 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   Mpi::Print(" Found {:d} converged eigenvalue{} (sigma = {:.6e})\n", num_conv,
              (num_conv != 1) ? "s" : "", result.sigma);
 
-  std::vector<std::string> gaining;
+  // The postprocessed modes with field on second-order absorbing edges which are not
+  // passive for them, numbered from 1 as in the postprocessed output.
+  const int n_print = std::min(num_conv, num_modes);
+  std::vector<std::string> affected;
   for (int i = 0; i < num_conv; i++)
   {
     auto kn = eig.GetPropagationConstant(i);
     Mpi::Print(" eig {:d}: kn = {:.6e}{:+.6e}i, n_eff = {:.6e}{:+.6e}i\n", i, kn.real(),
                kn.imag(), kn.real() / omega, kn.imag() / omega);
-    if (eig.GainsEnergy(kn))
+    if (i >= n_print)
     {
-      gaining.push_back(fmt::format("{:d} (n_eff = {:.6e}{:+.6e}i)", i, kn.real() / omega,
-                                    kn.imag() / omega));
+      continue;
+    }
+    ComplexVector e(nd_size + mode_op.GetH1TrueVSize());
+    e.UseDevice(true);
+    eig.GetEigenvector(i, e);
+    if (eig.IsAffectedByNonPassiveFarfield(kn, e))
+    {
+      affected.push_back(fmt::format("{:d} (n_eff = {:.6e}{:+.6e}i)", i + 1,
+                                     kn.real() / omega, kn.imag() / omega));
     }
   }
-  if (!gaining.empty())
+  if (!affected.empty())
   {
-    Mpi::Warning("Boundary mode{} {} gain{} energy along the guide (Im{{kn}} > 0). {}\n",
-                 (gaining.size() > 1) ? "s" : "", fmt::join(gaining, ", "),
-                 (gaining.size() > 1) ? "" : "s",
-                 ModeEigenSolver::SecondOrderFarfieldGainHint());
+    Mpi::Warning(
+        "Boundary mode{} {} {} field on second-order absorbing edges which are not "
+        "passive for {}. {}\n",
+        (affected.size() > 1) ? "s" : "", fmt::join(affected, ", "),
+        (affected.size() > 1) ? "have" : "has", (affected.size() > 1) ? "them" : "it",
+        ModeEigenSolver::SecondOrderFarfieldGainHint());
   }
 
   // Postprocessing.
@@ -500,7 +512,6 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const int h1_size = mode_op.GetH1TrueVSize();
   const int l2_size = mode_op.GetCurlSpace().GetTrueVSize();
 
-  const int n_print = std::min(num_conv, num_modes);
   for (int i = 0; i < n_print; i++)
   {
     // Load eigenvector i, apply the shared VD back-transform so en holds physical En.

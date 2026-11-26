@@ -1097,8 +1097,8 @@ TEST_CASE("WavePortOperator mode which gains energy on second-order absorbing ed
   if (Mpi::Root(comm))
   {
     CAPTURE(abc_order);
-    CHECK((out.find("selected a mode which gains energy") != std::string::npos) ==
-          (abc_order > 1));
+    CHECK((out.find("with field on second-order absorbing edges which are not passive") !=
+           std::string::npos) == (abc_order > 1));
   }
 }
 

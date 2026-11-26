@@ -495,6 +495,32 @@ void ModeOperatorModel::AddSecondOrderFarfieldRealPreconditioner(
   }
 }
 
+bool ModeOperatorModel::IsAboveSecondOrderFarfieldPassivityLimit(
+    std::complex<double> omega, std::complex<double> kn) const
+{
+  const double c = farfield_light_speed_max;
+  return c > 0.0 && kn.real() > 0.0 &&
+         kn.real() * kn.real() * c * c > 2.0 * std::norm(omega);
+}
+
+void ModeOperatorModel::AddMultSecondOrderFarfieldTerms(std::complex<double> omega,
+                                                        std::complex<double> kn,
+                                                        const ComplexVector &x,
+                                                        ComplexVector &y) const
+{
+  // The components -[0, G; 0, D] with the coefficient β and -[M, 0; Gᵀ, 0] with -kₙ²β.
+  for (const auto &component : components)
+  {
+    const bool shift = (component.type == CoefficientType::SECOND_ORDER_FARFIELD_SHIFT);
+    if (!shift && component.type != CoefficientType::SECOND_ORDER_FARFIELD)
+    {
+      continue;
+    }
+    const auto beta = surface_terms.GetSecondOrderFarfieldTermScale(component.index, omega);
+    component.op->AddMult(x, y, shift ? -kn * kn * beta : beta);
+  }
+}
+
 std::complex<double>
 ModeOperatorModel::EvaluateCoefficient(const OperatorComponent &component,
                                        std::complex<double> omega, double sigma) const

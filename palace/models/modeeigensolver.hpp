@@ -131,9 +131,20 @@ public:
   // Whether a mode at a real frequency gains energy along the guide, Im{kn} > 0 beyond the
   // tolerance of the eigenvalue solve, on a cross-section with edges on second-order
   // absorbing boundaries: as in 3D, these are not passive for a mode whose effective index
-  // exceeds √2 times the refractive index of the material there. The explanation for a
-  // warning about such a mode is SecondOrderFarfieldGainHint.
+  // exceeds √2 times the refractive index of the material there.
   bool GainsEnergy(std::complex<double> kn) const;
+
+  // Whether a mode of the most recent Solve, at a real frequency, with the propagation
+  // constant kn and the eigenvector e = [eₜ; ẽₙ] (of GetEigenvector), has field on edges of
+  // second-order absorbing boundaries which are not passive for it: when it gains energy
+  // (GainsEnergy), or when its effective index is above their passivity limit
+  // (mode_assembly::ModeOperatorModel::IsAboveSecondOrderFarfieldPassivityLimit) and the
+  // share |eᴴ T e| / (|kₙ|² |eₜᴴ Btt eₜ|) of their terms T in the mode, about their part
+  // of kₙ²/|kₙ|², exceeds 1% of its loss |Im{kₙ}|/|kₙ|: then its loss may be
+  // underestimated. MPI collective on the FE space communicator. The explanation for a
+  // warning about such a mode is SecondOrderFarfieldGainHint.
+  bool IsAffectedByNonPassiveFarfield(std::complex<double> kn,
+                                      const ComplexVector &e) const;
   static const char *SecondOrderFarfieldGainHint();
 
   int GetNDTrueVSize() const { return nd_size; }

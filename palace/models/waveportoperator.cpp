@@ -1008,16 +1008,20 @@ void WavePortData::Initialize(double omega)
   kn0 = mode_assembly::PropagationConstant(-sigma - 1.0 / lambda, omega);
   omega0 = omega;
   WarnEvanescent(kn0, omega);
-  WarnGain(kn0, omega);
 
   // Separate the computed field out into eₜ and eₙ and transform back to the physical
   // electric field variables Eₜ = eₜ and Eₙ = eₙ / (i·k_n). Order: load raw eigenvector,
-  // phase-normalize, then apply the shared VD back-transform.
+  // check it against the edges of second-order absorbing boundaries, phase-normalize, then
+  // apply the shared VD back-transform.
   {
     BlockTimer bt(Timer::WAVE_PORT_FIELD);
     if (port_comm != MPI_COMM_NULL)
     {
       mode_solver->GetEigenvector(mode_idx - 1, e0);
+    }
+    WarnNonPassiveFarfield(kn0, omega);
+    if (port_comm != MPI_COMM_NULL)
+    {
       linalg::NormalizePhase(port_comm, e0);
       ComplexVector et_view, en_view;
       mode_assembly::ApplyVDBackTransform(e0, kn0, port_nd_fespace->GetTrueVSize(),
@@ -1262,17 +1266,18 @@ void WavePortData::WarnEvanescent(std::complex<double> kn, std::complex<double> 
                fmt::join(attr_list, ", "), n_eff.real(), n_eff.imag());
 }
 
-void WavePortData::WarnGain(std::complex<double> kn, double omega)
+void WavePortData::WarnNonPassiveFarfield(std::complex<double> kn, double omega)
 {
-  // kₙ is the same on all ranks.
-  if (warned_gain || !mode_solver->GainsEnergy(kn))
+  // kₙ is the same on all ranks, and the check is collective on the FE space communicator
+  // (e0 is empty on the ranks without port elements).
+  if (warned_non_passive_farfield || !mode_solver->IsAffectedByNonPassiveFarfield(kn, e0))
   {
     return;
   }
-  warned_gain = true;
+  warned_non_passive_farfield = true;
   const std::complex<double> n_eff = kn / omega;
-  Mpi::Warning("Wave port with attributes {} selected a mode which gains energy along the "
-               "port (n_eff = {:.3e}{:+.3e}i, Im{{n_eff}} > 0). {}\n",
+  Mpi::Warning("Wave port with attributes {} selected a mode (n_eff = {:.3e}{:+.3e}i) with "
+               "field on second-order absorbing edges which are not passive for it. {}\n",
                fmt::join(attr_list, ", "), n_eff.real(), n_eff.imag(),
                ModeEigenSolver::SecondOrderFarfieldGainHint());
 }

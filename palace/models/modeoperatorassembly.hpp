@@ -119,6 +119,18 @@ public:
                                         std::unique_ptr<mfem::HypreParMatrix> &real,
                                         std::unique_ptr<mfem::HypreParMatrix> &imag) const;
 
+  // Whether the propagation constant kₙ of a mode at ω is above the passivity limit of the
+  // second-order absorbing boundaries, Re{kₙ} > √2 |ω|/c for the largest light speed c of
+  // the materials next to them: there the boundaries inject energy into the mode.
+  bool IsAboveSecondOrderFarfieldPassivityLimit(std::complex<double> omega,
+                                                std::complex<double> kn) const;
+
+  // y += T x for the terms T = β(ω) (kₙ² [M, 0; Gᵀ, 0] - [0, G; 0, D]) of second-order
+  // absorbing boundaries at the propagation constant kₙ (MPI collective on the FE space
+  // communicator).
+  void AddMultSecondOrderFarfieldTerms(std::complex<double> omega, std::complex<double> kn,
+                                       const ComplexVector &x, ComplexVector &y) const;
+
   // In the real-valued approximation Ar + Ai of A(ω, σ), replace the terms of second-order
   // absorbing boundaries, β(ω) (kₙ² [M, 0; Gᵀ, 0] - [0, G; 0, D]) with kₙ² = -σ, by the
   // magnitude |β(ω)| of their coefficient, when the shift is above the passivity limit

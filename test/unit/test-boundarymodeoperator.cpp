@@ -689,11 +689,13 @@ SolveParallelPlateMode(double t, double d, double freq_ghz, double n_target,
 // The modes of a cross-section solved through the 2D BoundaryModeOperator path of the
 // BoundaryMode driver, with a sparse direct or p-multigrid (mg_max_levels > 1)
 // preconditioner: their propagation constants, whether each gains energy along the guide
-// (ModeEigenSolver::GainsEnergy), and the numbers of linear solves and iterations.
+// (ModeEigenSolver::GainsEnergy) or has field on second-order absorbing edges which are
+// not passive for it (ModeEigenSolver::IsAffectedByNonPassiveFarfield), and the numbers of
+// linear solves and iterations.
 struct RectangleModes
 {
   std::vector<std::complex<double>> kn;
-  std::vector<bool> gains_energy;
+  std::vector<bool> gains_energy, non_passive;
   int num_solves, num_iterations;
 };
 
@@ -751,8 +753,13 @@ RectangleModes SolveCrossSectionModes(std::unique_ptr<mfem::Mesh> serial_mesh,
   RectangleModes modes;
   for (int i = 0; i < num_modes; i++)
   {
-    modes.kn.push_back(mode_solver.GetPropagationConstant(i));
-    modes.gains_energy.push_back(mode_solver.GainsEnergy(modes.kn.back()));
+    const auto kn = mode_solver.GetPropagationConstant(i);
+    ComplexVector e(nd_size + mode_op.GetH1TrueVSize());
+    e.UseDevice(true);
+    mode_solver.GetEigenvector(i, e);
+    modes.kn.push_back(kn);
+    modes.gains_energy.push_back(mode_solver.GainsEnergy(kn));
+    modes.non_passive.push_back(mode_solver.IsAffectedByNonPassiveFarfield(kn, e));
   }
   const auto *ksp = mode_solver.GetLinearSolver();
   REQUIRE(ksp);
@@ -1400,20 +1407,33 @@ TEST_CASE("ModeEigenSolver slow modes on second-order absorbing edges",
           "[boundarymodeoperator][Serial][Parallel]")
 {
   // A slab of permittivity 11.45 and thickness d = 3 mm on a PMC plane (half of a symmetric
-  // slab), between PEC sides, under an absorbing boundary 2 mm above it, at 7 GHz: its TE0
-  // mode, with E along the slab and the effective index 2.71 of the open slab, above √2,
-  // loses energy along the guide with the first-order absorbing boundary condition, and
-  // gains it with the second-order one, which is then not passive on the edge
-  // (Im{kₙ} > 0). ModeEigenSolver::GainsEnergy, for the warnings of the BoundaryMode driver
-  // and of wave ports, flags only the latter.
-  constexpr double W = 1.0e-3, H = 5.0e-3, d = 3.0e-3, freq_ghz = 7.0, n_target = 2.7;
+  // slab), between PEC sides, under an absorbing boundary a gap g above it, at 7 GHz: its
+  // TE0 mode, with E along the slab and the effective index 2.71 of the open slab, above √2
+  // times the index of the vacuum at the boundary, loses energy along the guide with the
+  // first-order absorbing boundary condition. The second-order one, not passive there,
+  // injects energy into it: with g = 2 mm the mode gains energy (Im{kₙ} > 0), and with a
+  // loss tangent 0.3 of the slab it still loses energy, but less than it should. Both are
+  // flagged (ModeEigenSolver::IsAffectedByNonPassiveFarfield, for the warnings of the
+  // BoundaryMode driver and of wave ports), and only the first gains energy
+  // (ModeEigenSolver::GainsEnergy). With g = 20 mm, the field at the boundary is 1e-3 of
+  // that at g = 2 mm, and the lossy mode is not flagged.
+  constexpr double W = 1.0e-3, d = 3.0e-3, freq_ghz = 7.0, n_target = 2.7;
   const double k0 =
       2.0 * std::numbers::pi *
       Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
-  for (int abc_order : {1, 2})
+  struct Case
   {
-    auto serial_mesh = std::make_unique<mfem::Mesh>(
-        mfem::Mesh::MakeCartesian2D(2, 10, mfem::Element::QUADRILATERAL, false, W, H));
+    double g, tandelta;
+    int abc_order;
+    bool gains, non_passive;
+  };
+  for (const auto &c :
+       {Case{2.0e-3, 0.0, 1, false, false}, Case{2.0e-3, 0.0, 2, true, true},
+        Case{2.0e-3, 0.3, 2, false, true}, Case{20.0e-3, 0.3, 2, false, false}})
+  {
+    const int ny = static_cast<int>(std::lround((d + c.g) / 0.5e-3));
+    auto serial_mesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian2D(
+        2, ny, mfem::Element::QUADRILATERAL, false, W, d + c.g));
     mfem::Vector center(2);
     for (int e = 0; e < serial_mesh->GetNE(); e++)
     {
@@ -1426,19 +1446,23 @@ TEST_CASE("ModeEigenSolver slow modes on second-order absorbing edges",
         [&](IoData &iodata)
         {
           iodata.domains.materials[0].epsilon_r.s = {11.45, 11.45, 11.45};
+          iodata.domains.materials[0].tandelta.s = {c.tandelta, c.tandelta, c.tandelta};
           iodata.domains.materials.emplace_back().attributes = {2};
           iodata.boundaries.pec.attributes = {2, 4};
           iodata.boundaries.farfield.attributes = {3};
-          iodata.boundaries.farfield.order = abc_order;
+          iodata.boundaries.farfield.order = c.abc_order;
         },
         freq_ghz, n_target, 3, 1, false);
     const std::vector<int> gains(modes.gains_energy.begin(), modes.gains_energy.end());
-    CAPTURE(abc_order, modes.kn, gains);
+    const std::vector<int> non_passive(modes.non_passive.begin(), modes.non_passive.end());
+    CAPTURE(c.g, c.tandelta, c.abc_order, modes.kn, gains, non_passive);
     const auto te0 =
         std::ranges::max_element(modes.kn, {}, [](auto kn) { return kn.real(); });
+    const auto i = std::distance(modes.kn.begin(), te0);
     REQUIRE(te0->real() > std::sqrt(2.0) * k0);
-    CHECK((te0->imag() > 0.0) == (abc_order > 1));
-    CHECK(gains[std::distance(modes.kn.begin(), te0)] == (abc_order > 1));
+    CHECK((te0->imag() > 0.0) == c.gains);
+    CHECK(gains[i] == c.gains);
+    CHECK(non_passive[i] == c.non_passive);
   }
 }
 
