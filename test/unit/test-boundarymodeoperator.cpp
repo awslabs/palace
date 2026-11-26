@@ -1371,6 +1371,64 @@ TEST_CASE("ModeEigenSolver absorbing boundaries of first and second order",
   }
 }
 
+TEST_CASE("ModeEigenSolver second-order absorbing boundaries at two frequencies",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The matrix B(ω) of the eigenvalue kₙ², with the terms of second-order absorbing
+  // boundaries, follows the frequency of each solve: one solver gives the modes of
+  // test::ExactAbsorbingParallelPlateKn at 0.5 GHz and then at 0.6 GHz.
+  constexpr double W = 1.0, H = 0.5;
+  constexpr int num_modes = 2;
+  MPI_Comm comm = Mpi::World();
+  IoData iodata(Units(1.0, 1.0));
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.model.L0 = 1.0;
+  iodata.model.Lc = 1.0;
+  iodata.domains.materials.emplace_back().attributes = {1};
+  AbsorbingParallelPlate(2)(iodata);
+  iodata.solver.order = 3;
+  iodata.solver.boundary_mode.freq = 0.5;
+  iodata.solver.boundary_mode.n = num_modes;
+  iodata.solver.boundary_mode.tol = 1.0e-10;
+  iodata.solver.linear.tol = 1.0e-10;
+  iodata.solver.linear.max_it = 200;
+  iodata.solver.linear.mg_max_levels = 1;
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian2D(16, 8, mfem::Element::QUADRILATERAL, false, W, H));
+  iodata.NondimensionalizeInputs(serial_mesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  iodata.CheckConfiguration();
+  MaterialOperator mat_op(iodata, *mesh.back());
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+  mfem::Array<int> dbc_tdof_list;
+  dbc_tdof_list.Append(mode_op.GetNDDbcTDofLists().back());
+  for (auto tdof : mode_op.GetH1DbcTDofLists().back())
+  {
+    dbc_tdof_list.Append(mode_op.GetNDTrueVSize() + tdof);
+  }
+  ModeEigenSolver mode_solver(mode_op, dbc_tdof_list, num_modes, 16, 1.0e-10,
+                              EigenvalueSolver::WhichType::LARGEST_MAGNITUDE,
+                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0);
+  for (double freq_ghz : {0.5, 0.6})
+  {
+    const double omega =
+        2.0 * std::numbers::pi *
+        iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+    const auto kn_exact = test::ExactAbsorbingParallelPlateKn(W, H, omega, 0, 2);
+    const auto result = mode_solver.Solve(omega, -kn_exact.real() * kn_exact.real());
+    REQUIRE(result.num_converged >= num_modes);
+    std::vector<std::complex<double>> kn;
+    for (int i = 0; i < num_modes; i++)
+    {
+      kn.push_back(mode_solver.GetPropagationConstant(i));
+    }
+    CAPTURE(freq_ghz, kn, kn_exact);
+    CHECK(HasMode(kn, kn_exact, 1.0e-6));
+  }
+}
+
 TEST_CASE("ModeEigenSolver multigrid preconditioners of second-order absorbing boundaries",
           "[boundarymodeoperator][Serial][Parallel]")
 {
@@ -1470,47 +1528,84 @@ TEST_CASE("ModeEigenSolver anisotropic permeability",
           "[boundarymodeoperator][Serial][Parallel]")
 {
   // The in-plane terms of the mode eigenproblem come from the in-plane magnetic field, so
-  // they have the in-plane inverse permeability rotated by 90 degrees. In the PEC rectangle
-  // of SolveRectangleCrossSectionModes with μ = diag(μx, μy, μz), the mode with E along y,
-  // varying along x, has kₙ² = μx (k₀² - (π/W)²/μz), and that with E along x, varying along
-  // y, kₙ² = μy (k₀² - (π/H)²/μz). With the uniaxial μ = diag(μₜ, μₜ, μz), the TM11 mode
-  // has kₙ² = μₜ k₀² - (π/W)² - (π/H)², independent of μz. Without the rotation, the modes
-  // of μ = diag(2, 3, 1) are those of diag(3, 2, 1), 22% and 18% away. The p-multigrid
-  // preconditioner, with the rotated inverse permeability as well, gives the modes of the
-  // sparse direct one (here in at most 86 iterations per solve, and 123 without the
-  // rotation in the preconditioner).
-  constexpr double W = 1.0, H = 0.5;
+  // they have the in-plane inverse permeability rotated by 90 degrees. In a PEC rectangle
+  // W x H with μ = diag(μx, μy, μz), the mode with E along y, varying along x, has kₙ² = μx
+  // (k₀² - (π/W)²/μz), and that with E along x, varying along y, kₙ² = μy (k₀² -
+  // (π/H)²/μz). With the uniaxial μ = diag(μₜ, μₜ, μz), the TM11 mode has kₙ² = μₜ k₀² -
+  // (π/W)² - (π/H)², independent of μz. Without the rotation, the modes of μ = diag(2, 3,
+  // 1) are those of diag(3, 2, 1), 22% and 18% away, and W/H = 2.5 keeps the other modes
+  // of the unrotated problem away from them. For μ with the principal values (2, 1.5, 1)
+  // rotated by 30 degrees about y, which couples x and z, the mode with E along y, a
+  // principal axis, has kₙ² = μxx (k₀² - (μ⁻¹)zz (π/W)²), with the inverse of the in-plane
+  // block of μ and the normal part of μ⁻¹. The guide and μ = diag(2, 3, 1) rotated together
+  // by 30 degrees in the plane, which couples x and y, have the modes of the unrotated
+  // guide. The p-multigrid preconditioner, with the rotated inverse permeability as well,
+  // gives the modes of the sparse direct one (here in at most 86 iterations per solve, and
+  // 123 without the rotation in the preconditioner).
+  constexpr double W = 1.0, H = 0.4;
   const double k0 =
       2.0 * std::numbers::pi *
       Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(rectangle_freq_ghz);
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
   struct Mode
   {
     std::array<double, 3> mu;
+    std::array<std::array<double, 3>, 3> axes;
     double kn2;
+    bool rotated_guide = false;
   };
+  const std::array<std::array<double, 3>, 3> identity = {
+      {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  const double mu_xx = 2.0 * c * c + s * s, muinv_zz = 0.5 * s * s + c * c;
   const Mode modes[] = {
-      {{2.0, 3.0, 1.0}, 2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2))},
-      {{2.0, 3.0, 1.0}, 3.0 * (k0 * k0 - std::pow(std::numbers::pi / H, 2))},
+      {{2.0, 3.0, 1.0}, identity, 2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2))},
+      {{2.0, 3.0, 1.0}, identity, 3.0 * (k0 * k0 - std::pow(std::numbers::pi / H, 2))},
       {{1.5, 1.5, 1.0},
+       identity,
        1.5 * k0 * k0 - std::pow(std::numbers::pi / W, 2) -
-           std::pow(std::numbers::pi / H, 2)}};
+           std::pow(std::numbers::pi / H, 2)},
+      {{2.0, 1.5, 1.0},
+       {{{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}},
+       mu_xx * (k0 * k0 - muinv_zz * std::pow(std::numbers::pi / W, 2))},
+      {{2.0, 3.0, 1.0},
+       {{{c, s, 0.0}, {-s, c, 0.0}, {0.0, 0.0, 1.0}}},
+       2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2)),
+       true}};
+  auto Solve = [&](const Mode &mode, double n_target, int order, int nx, int mg_max_levels)
+  {
+    auto mesh = std::make_unique<mfem::Mesh>(
+        mfem::Mesh::MakeCartesian2D(nx, static_cast<int>(std::lround(nx * H / W)),
+                                    mfem::Element::QUADRILATERAL, false, W, H));
+    if (mode.rotated_guide)
+    {
+      // Rotate by 30 degrees, as the principal axes of μ.
+      mesh->Transform(+[](const mfem::Vector &x, mfem::Vector &y)
+                      {
+                        const double c = std::cos(std::numbers::pi / 6.0),
+                                     s = std::sin(std::numbers::pi / 6.0);
+                        y(0) = c * x(0) - s * x(1);
+                        y(1) = s * x(0) + c * x(1);
+                      });
+    }
+    return SolveCrossSectionModes(
+        std::move(mesh),
+        [&](IoData &iodata)
+        {
+          iodata.domains.materials[0].mu_r.s = mode.mu;
+          iodata.domains.materials[0].mu_r.v = mode.axes;
+          iodata.boundaries.pec.attributes = {1, 2, 3, 4};
+        },
+        rectangle_freq_ghz, n_target, order, mg_max_levels, false);
+  };
   for (const auto &mode : modes)
   {
-    auto configure = [&](IoData &iodata)
-    {
-      iodata.domains.materials[0].mu_r.s = mode.mu;
-      iodata.boundaries.pec.attributes = {1, 2, 3, 4};
-    };
     const double kn_exact = std::sqrt(mode.kn2);
-    const auto direct =
-        SolveRectangleCrossSectionModes(configure, kn_exact / k0, 3, 16, 1, false);
-    CAPTURE(mode.mu, kn_exact, direct.kn);
+    const auto direct = Solve(mode, kn_exact / k0, 3, 20, 1);
+    CAPTURE(mode.mu, mode.rotated_guide, kn_exact, direct.kn);
     CHECK(HasMode(direct.kn, kn_exact, 1.0e-6));
 
-    const auto coarse =
-        SolveRectangleCrossSectionModes(configure, kn_exact / k0, 2, 8, 1, false);
-    const auto multigrid =
-        SolveRectangleCrossSectionModes(configure, kn_exact / k0, 2, 8, 2, false);
+    const auto coarse = Solve(mode, kn_exact / k0, 2, 10, 1);
+    const auto multigrid = Solve(mode, kn_exact / k0, 2, 10, 2);
     CAPTURE(coarse.kn, multigrid.kn, multigrid.num_solves, multigrid.num_iterations);
     CHECK(multigrid.num_iterations <= 100 * multigrid.num_solves);
     for (const auto &kn : coarse.kn)

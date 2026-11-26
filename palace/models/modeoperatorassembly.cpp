@@ -98,7 +98,17 @@ mfem::DenseMatrix GetTransverseInvPermeability(const mfem::DenseMatrix &muinv,
   N(1, 2) = -n(0);
   N(2, 0) = -n(1);
   N(2, 1) = n(0);
-  mfem::Mult(muinv, N, M);
+  // The in-plane part of μ⁻¹ is the Schur complement S = μ⁻¹ - (μ⁻¹n)(μ⁻¹n)ᵀ/(nᵀμ⁻¹n),
+  // whose restriction to the plane is the inverse of the in-plane block of μ, (μₜₜ)⁻¹, as
+  // for the 2D cross-section of a 2D mesh. For a μ with a principal axis along n, it is the
+  // in-plane block of μ⁻¹. For a tilted μ, it makes the modes with E along a principal
+  // axis in the plane exact: the terms which couple the normal and in-plane parts of the
+  // magnetic field are odd in kₙ, and the eigenproblem drops them.
+  mfem::Vector muinv_n(3);
+  muinv.Mult(n, muinv_n);
+  mfem::DenseMatrix S(muinv);
+  mfem::AddMult_a_VVt(-1.0 / (n * muinv_n), muinv_n, S);
+  mfem::Mult(S, N, M);
   mfem::MultAtB(N, M, nu);
   return nu;
 }

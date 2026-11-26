@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <functional>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
@@ -521,6 +522,16 @@ public:
 void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
                                const mfem::Vector &e1, const mfem::Vector &e2,
                                const mfem::Vector &normal);
+
+// Warn if the permeability of a material is tilted from the normal of a cross-section,
+// with the coupling |μn - (nᵀμn)n| / |μ| of the normal n to the plane of the cross-section
+// above 1e-6: the 2D mode solve drops the terms which couple the normal and in-plane parts
+// of the magnetic field (see mode_assembly::GetTransverseInvPermeability). Only the
+// materials for which used(index) is true are checked; where names the cross-section.
+void WarnTiltedPermeability(const std::vector<config::MaterialData> &materials,
+                            const mfem::Vector &normal,
+                            const std::function<bool(std::size_t)> &used,
+                            const std::string &where);
 
 }  // namespace palace
 

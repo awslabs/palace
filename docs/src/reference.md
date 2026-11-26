@@ -435,7 +435,12 @@ are therefore ``[\hat{\bm{n}}\times]^T\mu_r^{-1}[\hat{\bm{n}}\times]``, the inve
 permeability rotated in the same way: for ``\mu_r = \text{diag}(\mu_x, \mu_y, \mu_z)`` and the
 normal ``\hat{\bm{z}}``, the field ``E_y`` has the inverse permeability ``1/\mu_x`` of its
 magnetic field ``H_x``. The same holds for the 2D eigenvalue problem of a
-[boundary mode simulation](guide/problem.md#Mode-analysis-problems).
+[boundary mode simulation](guide/problem.md#Mode-analysis-problems). This assumes that the
+normal is a principal axis of ``\mu_r``. Otherwise, the terms which couple the normal and
+in-plane parts of the magnetic field are odd in ``k_n`` and are left out, the in-plane terms
+use the inverse of the in-plane block of ``\mu_r``, and the normal ones the normal component
+of ``\mu_r^{-1}``: only the modes with the electric field along a principal axis in the plane
+are then exact, and *Palace* warns about such materials.
 
 The modes of a lossy cross-section are orthogonal under the unconjugated (reciprocity) pairing
 ``\int_\Gamma (\bm{E}_m\times\bm{H}_k)\cdot\bm{n}\,dS``, and not under the power pairing

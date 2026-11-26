@@ -913,10 +913,29 @@ TEST_CASE("WavePortOperator absorbing boundaries on the port edges",
   // with the absorbing boundary condition of the 3D solve, of first or second order, on
   // the edges of the ports. The two conditions give modes 1e-2 apart. With the
   // second-order condition, the wave port boundary condition lacks its term along the
-  // edges of the ports, and each port warns about it.
+  // edges of the ports, and each port warns about it. With the second-order condition, the
+  // m = 1 mode with Eₓ = 0, whose field along the guide, Eₙ, varies along the absorbing
+  // edges, has the terms which couple Eₙ and Eₜ on them: next to the m = 1 mode with
+  // Hₓ = 0, it is the second mode from the target n_eff = 0.76, and the other modes are
+  // far from both.
   MPI_Comm comm = Mpi::World();
   constexpr double W = 1.0, H = 0.5, L = 0.5, freq_ghz = 0.5;
-  const int abc_order = GENERATE(1, 2);
+  const auto order_and_m = GENERATE(std::pair{1, 0}, std::pair{2, 0}, std::pair{2, 1});
+  const int abc_order = order_and_m.first, m = order_and_m.second;
+  auto Port = [m](int attr, bool excitation)
+  {
+    json port = {{"Index", attr == 1 ? 1 : 2}, {"Attributes", {attr}}};
+    if (excitation)
+    {
+      port["Excitation"] = true;
+    }
+    if (m > 0)
+    {
+      port["Mode"] = 2;
+      port["Target"] = 0.76;
+    }
+    return port;
+  };
   // MakeCartesian3D boundary attributes: z = 0 is 1, y = 0 is 2, x = W is 3, y = H is 4,
   // x = 0 is 5, and z = L is 6.
   json setup = {
@@ -926,8 +945,7 @@ TEST_CASE("WavePortOperator absorbing boundaries on the port edges",
       {"Boundaries",
        {{"PEC", {{"Attributes", {2, 4}}}},
         {"Absorbing", {{"Attributes", {3, 5}}, {"Order", abc_order}}},
-        {"WavePort", json::array({{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}},
-                                  {{"Index", 2}, {"Attributes", {6}}}})}}},
+        {"WavePort", json::array({Port(1, true), Port(6, false)})}}},
       {"Solver",
        {{"Order", 2},
         {"Driven",
@@ -959,14 +977,14 @@ TEST_CASE("WavePortOperator absorbing boundaries on the port edges",
       iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
   wp_op.PrepareFrequency(omega);
   const double k0 = 2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_;
-  const auto n_exact = test::ExactAbsorbingParallelPlateKn(W, H, k0, 0, abc_order) / k0;
-  const auto n_other = test::ExactAbsorbingParallelPlateKn(W, H, k0, 0, 3 - abc_order) / k0;
+  const auto n_exact = test::ExactAbsorbingParallelPlateKn(W, H, k0, m, abc_order) / k0;
+  const auto n_other = test::ExactAbsorbingParallelPlateKn(W, H, k0, m, 3 - abc_order) / k0;
   CHECK(std::abs(n_other - n_exact) > 1.0e-2 * std::abs(n_exact));
   for (const auto &[idx, data] : wp_op)
   {
     const std::complex<double> n_eff = data.kn0 / omega;
-    CAPTURE(abc_order, idx, n_eff, n_exact, n_other);
-    CHECK(std::abs(n_eff - n_exact) < 1.0e-5 * std::abs(n_exact));
+    CAPTURE(abc_order, m, idx, n_eff, n_exact, n_other);
+    CHECK(std::abs(n_eff - n_exact) < (m == 0 ? 1.0e-5 : 1.0e-3) * std::abs(n_exact));
   }
 }
 
@@ -1109,26 +1127,43 @@ TEST_CASE("WavePortOperator anisotropic permeability",
   // "ModeEigenSolver anisotropic permeability": the mode with E along y, varying along x,
   // has kₙ² = μx (k₀² - (π/W)²/μz), that with E along x, varying along y, kₙ² = μy (k₀² -
   // (π/H)²/μz), and with the uniaxial μ = diag(μₜ, μₜ, μz), the TM11 mode has kₙ² = μₜ k₀²
-  // - (π/W)² - (π/H)², independent of μz. The in-plane magnetic field of the mode, of its
-  // n×H and of the port boundary condition, has the inverse permeability rotated by 90
-  // degrees as well: for the first mode, with the voltage V = E₀ H across the guide at
-  // x = W/2, Z_PV = 2 (H/W) Z₀ k₀ μx / kₙ.
+  // - (π/W)² - (π/H)², independent of μz. For μ with the principal values (2, 1.5, 1)
+  // rotated by 30 degrees about y, tilted from the port normal, the mode with E along y has
+  // kₙ² = μxx (k₀² - (μ⁻¹)zz (π/W)²). The in-plane magnetic field of the mode, of its n×H
+  // and of the port boundary condition, has the inverse permeability rotated by 90 degrees
+  // as well: for the first mode, with the voltage V = E₀ H across the guide at x = W/2,
+  // Z_PV = 2 (H/W) Z₀ k₀ μx / kₙ.
   MPI_Comm comm = Mpi::World();
-  constexpr double W = 1.0, H = 0.5, L = 0.25, freq_ghz = 0.5;
+  constexpr double W = 1.0, H = 0.4, L = 0.25, freq_ghz = 0.5;
   const double k0 = 2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_;
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
   struct Mode
   {
     std::array<double, 3> mu;
+    std::array<std::array<double, 3>, 3> axes;
     double kn2;
     bool te10;
   };
-  const Mode modes[] = {
-      {{2.0, 3.0, 1.0}, 2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2)), true},
-      {{2.0, 3.0, 1.0}, 3.0 * (k0 * k0 - std::pow(std::numbers::pi / H, 2)), false},
-      {{1.5, 1.5, 1.0},
-       1.5 * k0 * k0 - std::pow(std::numbers::pi / W, 2) -
-           std::pow(std::numbers::pi / H, 2),
-       false}};
+  const std::array<std::array<double, 3>, 3> identity = {
+      {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  const double mu_xx = 2.0 * c * c + s * s, muinv_zz = 0.5 * s * s + c * c;
+  const Mode modes[] = {{{2.0, 3.0, 1.0},
+                         identity,
+                         2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2)),
+                         true},
+                        {{2.0, 3.0, 1.0},
+                         identity,
+                         3.0 * (k0 * k0 - std::pow(std::numbers::pi / H, 2)),
+                         false},
+                        {{1.5, 1.5, 1.0},
+                         identity,
+                         1.5 * k0 * k0 - std::pow(std::numbers::pi / W, 2) -
+                             std::pow(std::numbers::pi / H, 2),
+                         false},
+                        {{2.0, 1.5, 1.0},
+                         {{{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}},
+                         mu_xx * (k0 * k0 - muinv_zz * std::pow(std::numbers::pi / W, 2)),
+                         false}};
   for (const auto &mode : modes)
   {
     const double kn_exact = std::sqrt(mode.kn2);
@@ -1144,7 +1179,9 @@ TEST_CASE("WavePortOperator anisotropic permeability",
         {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
         {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
         {"Domains",
-         {{"Materials", json::array({{{"Attributes", {1}}, {"Permeability", mode.mu}}})}}},
+         {{"Materials", json::array({{{"Attributes", {1}},
+                                      {"Permeability", mode.mu},
+                                      {"MaterialAxes", mode.axes}}})}}},
         {"Boundaries",
          {{"PEC", {{"Attributes", {2, 3, 4, 5, 6}}}}, {"WavePort", json::array({port})}}},
         {"Solver",
@@ -1153,7 +1190,7 @@ TEST_CASE("WavePortOperator anisotropic permeability",
            {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
     IoData iodata(setup, /*print=*/false);
     auto smesh = std::make_unique<mfem::Mesh>(
-        mfem::Mesh::MakeCartesian3D(16, 8, 1, mfem::Element::HEXAHEDRON, W, H, L));
+        mfem::Mesh::MakeCartesian3D(30, 12, 1, mfem::Element::HEXAHEDRON, W, H, L));
     iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
     iodata.NondimensionalizeInputs(smesh);
     std::vector<std::unique_ptr<Mesh>> mesh;

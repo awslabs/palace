@@ -256,6 +256,11 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
   if (bm.attributes.empty())
   {
     // Direct 2D path: caller-supplied mesh is already the solve mesh.
+    mfem::Vector z(3);
+    z = 0.0;
+    z(2) = 1.0;
+    WarnTiltedPermeability(
+        iodata.domains.materials, z, [](std::size_t) { return true; }, "the cross-section");
     BaseSolver::Preprocess(iodata, smesh, comm);
     return;
   }
@@ -378,6 +383,9 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
   //     natively-2D downstream;
   //   - impedance / voltage 3D path coordinates projected to 2D local coords so
   //     PostOperator parses them as 2D paths directly.
+  WarnTiltedPermeability(
+      iodata.domains.materials, frame.normal, [](std::size_t) { return true; },
+      "the cross-section");
   RotateMaterialDefinitions(iodata.domains.materials, frame.e1, frame.e2, frame.normal);
   for (auto &[idx, imp] : iodata.boundaries.postpro.impedance)
   {

@@ -171,8 +171,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
   - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
     permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
-    along y had the kₙ of μy instead of μx, and the TM01 port mode of the regression case
-    `cylinder_driven_wave_tm_aniso` goes from 75.2 to 90.19 1/m, the closed form.
+    along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
+    from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Documentation
