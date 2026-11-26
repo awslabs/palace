@@ -139,8 +139,18 @@ oblique plane wave only at isolated frequencies; with
 [`config["Boundaries"]["Periodic"]["FloquetReferenceFrequency"]`](../config/reference.md#config-boundaries-periodic)
 it scales with the frequency, as the wave vector of the plane wave does, and must then
 match it exactly, so a frequency sweep at a fixed angle of incidence stays consistent.
-Floquet port S-parameters (`port-floquet-S.csv`) are normalized to an incident Floquet
-mode, and are not written for excitations with a plane wave.
+With Floquet ports, the plane wave must enter the domain through exactly one of them (the
+illuminated port, ``\hat{\bm{k}}\cdot\bm{n} < 0`` with ``\bm{n}`` its outward normal),
+and propagate along none of them. The Floquet port S-parameters (`port-floquet-S.csv`) of
+the excitation of a plane wave are its reflection and transmission coefficients in each
+diffraction order: the projections of the scattered field on the orders of the
+illuminated port, and those of the total field on the orders of the other ports, relative
+to the incident wave. The incident wave is the projection of the incident field on the
+illuminated port, normalized to unit power, with the phase of its larger TE or TM part
+(TE if they are equal), so that a TE or TM plane wave gives the same S-parameters as the
+Floquet port excitation with the same polarization, and ``\sum |S|^2 = 1`` for a lossless
+structure. They are not written when a plane wave is excited together with other
+sources.
 
 ## Accuracy
 

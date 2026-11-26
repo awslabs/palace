@@ -2197,6 +2197,60 @@ void PostOperator<solver_t>::MeasureWavePorts() const
 }
 
 template <ProblemType solver_t>
+void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
+{
+  if constexpr (solver_t == ProblemType::DRIVEN)
+  {
+    // The plane wave enters through one Floquet port, where it is the incident wave of an
+    // order, and leaves through the others. The outgoing waves are the scattered field
+    // E_s = E - E_inc at the illuminated port, where the incident wave is incoming, and the
+    // total field at the others, where it is outgoing. They are normalized to the incident
+    // wave: its power, the sum over its TE and TM parts of the projection of E_inc on the
+    // illuminated port, and the phase of its larger part (TE if equal), so that a TE or TM
+    // plane wave gives the S-parameters of the same Floquet port excitation.
+    MFEM_VERIFY(Es, "Missing scattered field for the Floquet port S-parameters!");
+    const auto &floquet_port_op = fem_op->GetFloquetPortOp();
+    const auto &src = fem_op->GetPlaneWaveOp().GetSource(measurement_cache.ex_idx);
+    const int illuminated = floquet_port_op.GetIlluminatedPort(src.direction);
+    const auto &port_in = floquet_port_op.GetPort(illuminated);
+
+    GridFunction E_inc(*E);
+    E_inc.Real() -= Es->Real();
+    E_inc.Imag() -= Es->Imag();
+    const auto S_inc = port_in.GetAllSParameters(E_inc);
+    double power = 0.0;
+    std::complex<double> S_ref = 0.0;
+    bool ref_te = false;
+    for (const auto &[key, S] : S_inc)
+    {
+      power += std::norm(S);
+      const bool is_te = std::get<2>(key);
+      const double r = std::abs(S), r_ref = std::abs(S_ref);
+      if (r > r_ref * (1.0 + 1.0e-12) || (is_te && !ref_te && r >= r_ref * (1.0 - 1.0e-12)))
+      {
+        S_ref = S;
+        ref_te = is_te;
+      }
+    }
+    MFEM_VERIFY(power > 0.0,
+                "The plane wave is not an order with power of the Floquet port "
+                    << illuminated << " it enters through!");
+    const std::complex<double> a_inc = std::sqrt(power) * S_ref / std::abs(S_ref);
+
+    measurement_cache.floquet_circular_output = false;
+    for (const auto &[idx, port] : floquet_port_op)
+    {
+      auto S_all = port.GetAllSParameters((idx == illuminated) ? *Es : *E);
+      for (auto &[key, S] : S_all)
+      {
+        S /= a_inc;
+      }
+      measurement_cache.floquet_port_s[idx] = std::move(S_all);
+    }
+  }
+}
+
+template <ProblemType solver_t>
 void PostOperator<solver_t>::MeasureFloquetPorts() const
 {
   measurement_cache.floquet_port_s.clear();
@@ -2207,14 +2261,18 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
     {
       return;
     }
-    // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
-    // they are not computed for the excitations with a plane wave.
-    for (const auto &[idx, src] : fem_op->GetPlaneWaveOp())
+    // For the excitation of a single plane wave, the Floquet port S-parameters are
+    // normalized to the incident plane wave instead of an incident Floquet mode, and they
+    // are not defined when a plane wave is excited together with other sources.
+    const auto &ex = fem_op->GetPortExcitations().excitations.at(measurement_cache.ex_idx);
+    if (ex.IsPlaneWaveOnly())
     {
-      if (idx == measurement_cache.ex_idx)
-      {
-        return;
-      }
+      MeasureFloquetPortsPlaneWave();
+      return;
+    }
+    if (!ex.plane_wave.empty())
+    {
+      return;
     }
     // Determine if the excitation uses circular polarization (for output basis).
     bool circular_output = false;
@@ -2271,9 +2329,34 @@ void PostOperator<solver_t>::MeasureSParameter() const
 
     // Don't measure S-Matrix unless there is only one excitation per port. All port
     // families (lumped, wave, Floquet) normalize their incident waves to unit time-averaged
-    // power, so mixed lumped/wave/Floquet S-parameters need no cross-family scaling.
-    if (!fem_op->GetPortExcitations().HasSParameters())
+    // power, so mixed lumped/wave/Floquet S-parameters need no cross-family scaling. With
+    // Floquet ports, the excitations of a single plane wave have Floquet port
+    // S-parameters, normalized to the plane wave.
+    const auto &excitations = fem_op->GetPortExcitations();
+    if (!excitations.HasSParameters() &&
+        (fem_op->GetFloquetPortOp().Empty() || !excitations.HasFloquetPortSParameters()))
     {
+      return;
+    }
+    auto PrintFloquetPortS = [this](int drive_idx)
+    {
+      for (const auto &[port_idx, S_map] : measurement_cache.floquet_port_s)
+      {
+        for (const auto &[key, S] : S_map)
+        {
+          auto [m, n, is_te] = key;
+          auto pol = measurement_cache.floquet_circular_output ? (is_te ? "RHC" : "LHC")
+                                                               : (is_te ? "TE" : "TM");
+          Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
+                     format("S[P{}({},{}){}][{}]", port_idx, m, n, pol, drive_idx),
+                     S.real(), S.imag(), Measurement::Magnitude(S), Measurement::Phase(S));
+        }
+      }
+    };
+    if (excitations.excitations.at(measurement_cache.ex_idx).IsPlaneWaveOnly())
+    {
+      // Already normalized to the plane wave in MeasureFloquetPorts.
+      PrintFloquetPortS(measurement_cache.ex_idx);
       return;
     }
 
@@ -2369,14 +2452,9 @@ void PostOperator<solver_t>::MeasureSParameter() const
       {
         S /= drive_weight;
         S *= src_deembed;
-        auto [m, n, is_te] = key;
-        auto pol = measurement_cache.floquet_circular_output ? (is_te ? "RHC" : "LHC")
-                                                             : (is_te ? "TE" : "TM");
-        Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
-                   format("S[P{}({},{}){}][{}]", port_idx, m, n, pol, drive_port_idx),
-                   S.real(), S.imag(), Measurement::Magnitude(S), Measurement::Phase(S));
       }
     }
+    PrintFloquetPortS(drive_port_idx);
   }
 }
 

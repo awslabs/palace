@@ -786,6 +786,64 @@ palace::test::CustomCheck TestFloquetSParams(double rtol, double atol, bool line
   };
 }
 
+// The Floquet port S-parameters of a plane wave against those of the Floquet port
+// excitation with the same incident wave, as complex values in the same run: the column
+// S[..][pw_ex] against S[..][port_ex], for the orders which carry power (not NaN) and are
+// not negligible (above -200 dB in either).
+palace::test::CustomCheck TestFloquetPlaneWave(int port_ex, int pw_ex, double atol)
+{
+  return [port_ex, pw_ex, atol](palace::Table &actual, palace::Table &,
+                                const std::filesystem::path &)
+  {
+    auto Find = [&actual](const std::string &header) -> const palace::Column *
+    {
+      for (const auto &column : actual)
+      {
+        if (column.header_text == header)
+        {
+          return &column;
+        }
+      }
+      return nullptr;
+    };
+    const std::string port_tag = "][" + std::to_string(port_ex) + "]";
+    const std::string pw_tag = "][" + std::to_string(pw_ex) + "]";
+    std::size_t n_compared = 0;
+    for (const auto &column : actual)
+    {
+      const auto &header = column.header_text;
+      const auto pos = header.find(port_tag + "| (dB)");
+      if (header.rfind("|S[", 0) != 0 || pos == std::string::npos)
+      {
+        continue;
+      }
+      const std::string mode = header.substr(3, pos - 3);
+      const auto *abs_pw = Find("|S[" + mode + pw_tag + "| (dB)");
+      const auto *arg_port = Find("arg(S[" + mode + port_tag + ") (deg.)");
+      const auto *arg_pw = Find("arg(S[" + mode + pw_tag + ") (deg.)");
+      REQUIRE(abs_pw);
+      REQUIRE(arg_port);
+      REQUIRE(arg_pw);
+      for (std::size_t row = 0; row < actual.n_rows(); row++)
+      {
+        const double db_port = column.data[row], db_pw = abs_pw->data[row];
+        INFO("row " << row + 1 << ", mode " << mode);
+        CHECK(std::isnan(db_port) == std::isnan(db_pw));
+        if (std::isnan(db_port) || std::isnan(db_pw) || db_port < -200.0 || db_pw < -200.0)
+        {
+          continue;
+        }
+        auto S = [](double db, double deg)
+        { return std::polar(std::pow(10.0, db / 20.0), deg * std::numbers::pi / 180.0); };
+        CHECK(std::abs(S(db_port, arg_port->data[row]) - S(db_pw, arg_pw->data[row])) <=
+              atol);
+        n_compared++;
+      }
+    }
+    CHECK(n_compared > 0);
+  };
+}
+
 // Reciprocity of the coupling between a wave port and the specular order of a Floquet port,
 // compared as complex values: S[w][f] of port-S.csv, with the Floquet port excited, and
 // S[Pf(0;0)..][w] of port-floquet-S.csv, with the wave port excited, are equal for a
@@ -3130,6 +3188,33 @@ TEST_CASE("dielectric_grating_adaptive", "[Serial][Parallel][GPU][Regression]")
   opts.custom_checks["port-floquet-S.csv"] = TestFloquetSParams(1.0e-3, 1.0e-4, true);
   palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_adaptive.json",
                                   "adaptive", opts);
+}
+
+// The cell of dielectric_grating_uniform on a structured hexahedral mesh, illuminated at 30
+// deg in TE by its Floquet port 1 (excitation 1) and by a plane wave (excitation 2) with a
+// total-field region |z| < 1 cm around the bar, at 8 GHz (specular orders only) and 12 GHz
+// (also the orders (+-1, 0)). The S-parameters of the plane wave are normalized to it, and
+// agree with those of the port excitation to the discretization error of the incident
+// field (below 1e-3 here); both satisfy the power balance.
+TEST_CASE("dielectric_grating_planewave", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  auto check_ref = TestFloquetSParams(opts.rtol, opts.atol);
+  auto check_pw = TestFloquetPlaneWave(1, 2, 2.0e-3);
+  opts.custom_checks["port-floquet-S.csv"] =
+      [check_ref, check_pw](palace::Table &actual, palace::Table &reference,
+                            const std::filesystem::path &path)
+  {
+    check_ref(actual, reference, path);
+    check_pw(actual, reference, path);
+  };
+  palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_planewave.json",
+                                  "planewave", opts);
 }
 
 // Mixed Floquet + lumped/wave port S-parameter tests: all port families share the unit
