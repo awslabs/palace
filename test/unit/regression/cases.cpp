@@ -4974,6 +4974,116 @@ TEST_CASE("transmon_amr", "[Serial][Parallel][GPU][Regression][Long]")
   palace::test::RunRegressionCase("transmon", "transmon_amr.json", "transmon_amr", opts);
 }
 
+// --- qpu17: the 17-transmon processor of the DemoQPU17 example of DeviceLayout.jl, on a
+// 15 mm x 15 mm sapphire chip, with 42 readout, drive, and flux lines terminated by 50 Ω
+// lumped ports and the 34 Josephson junctions of its SQUIDs as lumped ports with an
+// inductance and a capacitance. input/qpu17/mesh/mesh.jl generates the mesh and the
+// configuration files. At Order 2 the model has 7.1M unknowns, and 1.3M on the coarse level
+// of the p-multigrid preconditioner. Tagged `[Regression][Long]` like the transmon cases:
+// on 64 Graviton4 cores, the uniform case takes 4 minutes and the adaptive case 14. The
+// mesh is stored gzip-compressed, which MFEM reads only when it is built with zlib.
+
+// The readout input of the first feedline (port 38), which couples to the line through a
+// series capacitor, driven at 4, 6, and 8 GHz: below, between, and in the band of the
+// readout resonators and their Purcell filters. Between 24 and 64 processes on Graviton3,
+// Graviton4, and x86 nodes, the S-parameters differ by up to 1.2e-7, and the energies by up
+// to 8e-6 relative to each one, at most 6% of the tolerances.
+TEST_CASE("qpu17_driven_uniform", "[Serial][Parallel][GPU][Regression][Long]")
+{
+#if !defined(MFEM_USE_ZLIB)
+  SKIP("The qpu17 mesh is gzip-compressed, and MFEM is built without zlib");
+#endif
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-20;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.custom_checks["port-S.csv"] = [compare_s = ComparePortSParameters(1.0e-4, 1.0e-6)](
+                                         palace::Table &actual, palace::Table &reference,
+                                         const std::filesystem::path &actual_path)
+  {
+    compare_s(actual, reference, actual_path);
+    // Passivity: the 50 Ω ports (1 to 42) carry away at most the incident power, less what
+    // the substrate and the absorbing boundary dissipate.
+    for (std::size_t r = 0; r < actual.n_rows(); r++)
+    {
+      double power = 0.0;
+      for (auto &column : actual)
+      {
+        const std::string &header = column.header_text;
+        if (header.starts_with("|S[") && std::stoi(header.substr(3)) <= 42)
+        {
+          power += std::pow(10.0, column.data[r] / 10.0);
+        }
+      }
+      INFO("row " << r + 1 << ": power carried away by the 50 Ω ports " << power);
+      CHECK(power <= 1.0);
+    }
+  };
+  // The incident voltage and current are 10 V and 0.2 A.
+  opts.custom_checks["port-V.csv"] = CompareComplexValues(opts.rtol, 1.0e-5);
+  opts.custom_checks["port-I.csv"] = CompareComplexValues(opts.rtol, 1.0e-7);
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  palace::test::RunRegressionCase("qpu17", "qpu17_driven_uniform.json", "driven_uniform",
+                                  opts);
+}
+
+// A junction of the first transmon of that feedline (port 43) driven with an adaptive sweep
+// from 3.745 to 3.77 GHz, with circuit synthesis of the 34 junctions: the 50 Ω lines
+// terminate the model, but are left out of the synthesized circuit. The band holds the mode
+// at 3.7664 GHz with a Q of 1.41e4 (the dielectric loss) of another transmon, that of
+// junctions 61 and 62, which the excited junction barely participates in, and the sweep
+// converges with 8 samples. The S-parameters of the junctions, which are referenced to the
+// impedance unit (376.7 Ω), reach 1.8e3 near the mode. On 24 to 64 processes on Graviton3,
+// Graviton4, and x86 nodes, the sweep takes the same samples, and the S-parameters differ
+// by up to 3.5e-4 (2e-7 of the largest at the frequency, and 7.7e-5 for those below 1), the
+// energies by 3e-6 relative to each one, and the Q of the mode by 6e-8, at most 7% of the
+// tolerances. The port voltages and currents are the S-parameters, scaled for each port, so
+// they are only checked to be written.
+TEST_CASE("qpu17_driven_synth", "[Serial][Parallel][Regression][Long]")
+{
+#if !defined(MFEM_USE_ZLIB)
+  SKIP("The qpu17 mesh is gzip-compressed, and MFEM is built without zlib");
+#endif
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-20;
+  opts.skip_rowcount = true;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean", "Error (Bkwd.)", "Error (Abs.)"};
+  opts.unstored_files = {"rom-Linv",
+                         "rom-Rinv",
+                         "rom-C-",
+                         "rom-portload-",
+                         "rom-orthogonalization-matrix-R",
+                         "rom-eigenvectors",
+                         "rom-coupled-S",
+                         "rom-coupled-G",
+                         "rom-coupled-H",
+                         "port-V.csv",
+                         "port-I.csv"};
+  opts.required_unstored_files = {"rom-coupled-S.csv", "rom-coupled-G.csv",
+                                  "rom-coupled-H.csv", "port-V.csv", "port-I.csv"};
+  opts.excluded_files = {"error-indicators.csv"};
+  opts.custom_checks["rom-eigenvalues.csv"] =
+      CompareRomEigenvalues(/*bkwd_max=*/1.0e-8, /*rtol_re=*/1.0e-6, /*rtol_im=*/1.0e-3,
+                            /*atol_im=*/1.0e-6, /*rtol_q=*/1.0e-3);
+  // The synthesized circuit reproduces the S-parameters of the reduced model to 3e-8 of
+  // the largest at each frequency, and the S-parameters which it exports are rebuilt from
+  // its matrices to 1e-7.
+  opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(
+                                          1.0e-6, 1.0e-5, /*coupled_ports_only=*/true),
+                                      compare_s = ComparePortSParameters(1.0e-4, 1.0e-3)](
+                                         palace::Table &actual, palace::Table &reference,
+                                         const std::filesystem::path &actual_path)
+  {
+    round_trip(actual, reference, actual_path);
+    compare_s(actual, reference, actual_path);
+  };
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  palace::test::RunRegressionCase("qpu17", "qpu17_driven_synth.json", "driven_synth", opts);
+}
+
 // adapter_slp is a dormant entry in runtests.jl: the case is listed in
 // the conditional block but neither examples/adapter/slp.json nor
 // No adapter/slp reference data exists on this branch. Omit until the
