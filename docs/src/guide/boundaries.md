@@ -755,7 +755,9 @@ for implementation details.
     each outgoing wave out of it. A transparent structure keeps the handedness of a circular
     wave, and reflection at normal incidence on an isotropic structure reverses it. The TE
     and TM parts of a circular wave carry the same power, so that it is circular also at
-    oblique incidence.
+    oblique incidence. For the excitation of a single
+    [plane wave](../features/planewave.md) instead of a port, the S-parameters are
+    normalized to the incident plane wave, which enters through one of the ports.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a

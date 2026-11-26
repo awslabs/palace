@@ -1,0 +1,94 @@
+{
+  "Problem":
+  {
+    "Type": "Driven",
+    "Verbose": 2,
+    "Output": "postpro/planewave"
+  },
+  "Model":
+  {
+    "Mesh": "mesh/dielectric_grating_tfsf.mesh",
+    "L0": 1.0e-2
+  },
+  "Domains":
+  {
+    "Materials":
+    [
+      {
+        "Attributes": [1, 3],
+        "Permeability": 1.0,
+        "Permittivity": 1.0
+      },
+      {
+        "Attributes": [2],
+        "Permeability": 1.0,
+        "Permittivity": 7.0
+      }
+    ],
+    "PlaneWave":
+    [
+      {
+        "Index": 2,
+        "Attributes": [2, 3],
+        "Direction": [0.0, 0.5, 0.8660254037844386],
+        "Polarization": "+X"
+      }
+    ]
+  },
+  "Boundaries":
+  {
+    "Periodic":
+    {
+      "FloquetWaveVector": [0.0, 1.0479225109758405, 0.0],
+      "FloquetReferenceFrequency": 10.0,
+      "BoundaryPairs":
+      [
+        {
+          "DonorAttributes": [1],
+          "ReceiverAttributes": [2]
+        },
+        {
+          "DonorAttributes": [3],
+          "ReceiverAttributes": [4]
+        }
+      ]
+    },
+    "FloquetPort":
+    [
+      {
+        "Index": 1,
+        "Attributes": [5],
+        "Excitation": 1,
+        "IncidentPolarization": "TE",
+        "MaxOrder": 1
+      },
+      {
+        "Index": 2,
+        "Attributes": [6],
+        "MaxOrder": 1
+      }
+    ]
+  },
+  "Solver":
+  {
+    "Order": 2,
+    "Driven":
+    {
+      "Samples":
+      [
+        {
+          "Type": "Point",
+          "Freq": [8.0, 12.0]
+        }
+      ]
+    },
+    "Linear":
+    {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1.0e-8,
+      "MaxIts": 200,
+      "ComplexCoarseSolve": true
+    }
+  }
+}

@@ -1600,8 +1600,9 @@ void PostOperatorCSV<solver_t>::InitializeFloquetPortS(const SpaceOperator &fem_
   {
     return;
   }
-  // Only power-normalized port sources define S-parameters, so omitted without them.
-  if (!fem_op.GetPortExcitations().HasSParameters())
+  // Only power-normalized port sources and single plane waves define S-parameters, so
+  // omitted without them.
+  if (!fem_op.GetPortExcitations().HasFloquetPortSParameters())
   {
     RemoveOmittedTable("port-floquet-S.csv");
     return;
@@ -1627,12 +1628,12 @@ void PostOperatorCSV<solver_t>::InitializeFloquetPortS(const SpaceOperator &fem_
   };
   for (const auto ex_idx : ex_idx_v_all)
   {
-    // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
-    // they are not written for the excitations with a plane wave.
-    if (std::ranges::any_of(fem_op.GetPlaneWaveOp(),
-                            [ex_idx](const auto &kv) { return kv.first == ex_idx; }))
+    // The excitations of a plane wave are normalized to the plane wave, which must enter
+    // through exactly one of the Floquet ports.
+    if (fem_op.GetPortExcitations().excitations.at(ex_idx).IsPlaneWaveOnly())
     {
-      continue;
+      fem_op.GetFloquetPortOp().GetIlluminatedPort(
+          fem_op.GetPlaneWaveOp().GetSource(ex_idx).direction);
     }
     bool circular_output = floquet_uses_circular_output(ex_idx);
     for (const auto &[port_idx, port] : fem_op.GetFloquetPortOp())
