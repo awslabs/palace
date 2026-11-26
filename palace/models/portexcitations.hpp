@@ -64,6 +64,13 @@ public:
       return out;
     }
 
+    // Only a single plane wave is excited, without any port.
+    bool IsPlaneWaveOnly() const
+    {
+      return plane_wave.size() == 1 && lumped_port.empty() && wave_port.empty() &&
+             floquet_port.empty() && current_port.empty() && current_dipole.empty();
+    }
+
     // Only a single port is excited.
     std::tuple<bool, PortType, int> IsSimple() const
     {
@@ -154,6 +161,21 @@ public:
                                      return simple && (type == PortType::LumpedPort ||
                                                        type == PortType::WavePort ||
                                                        type == PortType::FloquetPort);
+                                   });
+  }
+
+  // The Floquet port S-parameters are also defined for the excitations of a single plane
+  // wave, normalized to the incident plane wave.
+  [[nodiscard]] bool HasFloquetPortSParameters() const
+  {
+    return !Empty() && std::all_of(excitations.begin(), excitations.end(),
+                                   [](const auto &ex)
+                                   {
+                                     const auto [simple, type, idx] = ex.second.IsSimple();
+                                     return ex.second.IsPlaneWaveOnly() ||
+                                            (simple && (type == PortType::LumpedPort ||
+                                                        type == PortType::WavePort ||
+                                                        type == PortType::FloquetPort));
                                    });
   }
 

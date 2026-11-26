@@ -410,6 +410,7 @@ protected:
   void MeasureLumpedPorts(const std::map<int, std::complex<double>> &port_voltages) const;
   void MeasureWavePorts() const;
   void MeasureFloquetPorts() const;
+  void MeasureFloquetPortsPlaneWave() const;
   void MeasureLumpedPortsEig() const;  // Depends: DomainFieldEnergy, LumpedPorts
   void MeasureSParameter() const;      // Depends: LumpedPorts, WavePorts, FloquetPorts
   void MeasureSurfaceFlux() const;
