@@ -1653,11 +1653,15 @@ palace::test::CustomCheck CompareRomEigenvalues(double bkwd_max, double rtol_re,
 // Compare the live field-derived S parameters against a reconstruction that solves the
 // synthesized pencil with the frequency-dependent projected wave-port source/observation
 // vectors. Hybrid modes rotate with frequency, so these coupling maps are required in
-// addition to the fixed L/R/C pencil.
-palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
+// addition to the fixed L/R/C pencil. With rtol, the tolerances also scale with the largest
+// entry of S at the frequency. With coupled_ports_only, the S parameters of the ports left
+// out of the synthesis ("IncludeInSynthesis": false), which have no column in
+// rom-coupled-S.csv, are not compared.
+palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol, double rtol = 0.0,
+                                                       bool coupled_ports_only = false)
 {
-  return [atol](palace::Table &actual, palace::Table &,
-                const std::filesystem::path &actual_path)
+  return [atol, rtol, coupled_ports_only](palace::Table &actual, palace::Table &,
+                                          const std::filesystem::path &actual_path)
   {
     namespace fs = std::filesystem;
     const fs::path dir = actual_path.parent_path();
@@ -1843,6 +1847,21 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
       REQUIRE(de_re[p] >= 0);
       REQUIRE(de_im[p] >= 0);
     }
+    // The columns of each entry of rom-coupled-S, looked up once for all frequencies.
+    std::vector<std::array<int, 2>> s_cols(np * np);
+    for (long obs = 0; obs < np; obs++)
+    {
+      for (long drive = 0; drive < np; drive++)
+      {
+        const auto key = "S[" + std::to_string(g_ports[obs]) + "][" +
+                         std::to_string(g_ports[drive]) + "]";
+        INFO(key);
+        s_cols[obs * np + drive] = {find(circuit, "Re{" + key + "}"),
+                                    find(circuit, "Im{" + key + "}")};
+        REQUIRE(s_cols[obs * np + drive][0] >= 0);
+        REQUIRE(s_cols[obs * np + drive][1] >= 0);
+      }
+    }
     for (std::size_t r = 0; r < circuit.n_rows(); r++)
     {
       // Reconstruct the boundary-plane S = H Y_syn⁻¹ G - I from the exported CSVs.
@@ -1856,28 +1875,38 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
       {
         deembed[p] = {circuit[de_re[p]].data[r], circuit[de_im[p]].data[r]};
       }
+      // With rtol, the tolerance also scales with the largest entry of S at the frequency:
+      // near a resonance of a high-Q circuit the pencil is nearly singular, and the entries
+      // of reactive ports, referenced to a unit resistance, can be large.
+      double s_max = 0.0;
+      for (const auto &[re, im] : s_cols)
+      {
+        s_max = std::max(s_max, std::abs(std::complex<double>(circuit[re].data[r],
+                                                              circuit[im].data[r])));
+      }
       for (long obs = 0; obs < np; obs++)
       {
         for (long drive = 0; drive < np; drive++)
         {
-          const auto key = "S[" + std::to_string(g_ports[obs]) + "][" +
-                           std::to_string(g_ports[drive]) + "]";
-          const int re = find(circuit, "Re{" + key + "}");
-          const int im = find(circuit, "Im{" + key + "}");
-          REQUIRE(re >= 0);
-          REQUIRE(im >= 0);
+          const auto [re, im] = s_cols[obs * np + drive];
           // The exported G/H/L/R/C plus de-embed factors must rebuild the exported S.
           const std::complex<double> s_rec =
               S_csv(obs, drive) * deembed[obs] * deembed[drive];
           const std::complex<double> s_rom(circuit[re].data[r], circuit[im].data[r]);
-          INFO("row " << r + 1 << " " << key << " CSV-reconstructed " << s_rec
-                      << " vs rom-coupled-S " << s_rom);
-          CHECK(std::abs(s_rec - s_rom) <= 1.0e-9);
+          INFO("row " << r + 1 << " S[" << g_ports[obs] << "][" << g_ports[drive]
+                      << "] CSV-reconstructed " << s_rec << " vs rom-coupled-S " << s_rom);
+          CHECK(std::abs(s_rec - s_rom) <= 1.0e-9 + rtol * s_max);
         }
       }
     }
 
     // rom-coupled-S vs the live field-derived port-S (physics; cross-backend tolerance).
+    struct Compared
+    {
+      std::string key;
+      int mag, phase, re, im;
+    };
+    std::vector<Compared> compared;
     for (std::size_t c = 0; c < actual.n_cols(); c++)
     {
       const std::string &header = actual[c].header_text;
@@ -1891,18 +1920,35 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
       const int phase = find(actual, "arg(" + key + ") (deg.)");
       const int re = find(circuit, "Re{" + key + "}");
       const int im = find(circuit, "Im{" + key + "}");
+      if (coupled_ports_only && re < 0 && im < 0)
+      {
+        continue;
+      }
       REQUIRE(phase >= 0);
       REQUIRE(re >= 0);
       REQUIRE(im >= 0);
-      for (std::size_t r = 0; r < actual.n_rows(); r++)
+      compared.push_back({key, static_cast<int>(c), phase, re, im});
+    }
+    CHECK(!compared.empty());
+    for (std::size_t r = 0; r < actual.n_rows(); r++)
+    {
+      auto field = [&](const Compared &s)
       {
-        const double mag = std::pow(10.0, actual[c].data[r] / 20.0);
-        const double arg = std::numbers::pi * actual[phase].data[r] / 180.0;
-        const std::complex<double> field = mag * std::exp(std::complex<double>(0.0, arg));
-        const std::complex<double> synth(circuit[re].data[r], circuit[im].data[r]);
-        INFO("row " << r + 1 << " " << key << ": synthesized " << synth << " vs field "
-                    << field);
-        CHECK(std::abs(synth - field) <= atol);
+        const double mag = std::pow(10.0, actual[s.mag].data[r] / 20.0);
+        const double arg = std::numbers::pi * actual[s.phase].data[r] / 180.0;
+        return mag * std::exp(std::complex<double>(0.0, arg));
+      };
+      double s_max = 0.0;
+      for (const auto &s : compared)
+      {
+        s_max = std::max(s_max, std::abs(field(s)));
+      }
+      for (const auto &s : compared)
+      {
+        const std::complex<double> synth(circuit[s.re].data[r], circuit[s.im].data[r]);
+        INFO("row " << r + 1 << " " << s.key << ": synthesized " << synth << " vs field "
+                    << field(s));
+        CHECK(std::abs(synth - field(s)) <= atol + rtol * s_max);
       }
     }
   };
