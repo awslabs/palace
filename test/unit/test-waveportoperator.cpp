@@ -970,6 +970,74 @@ TEST_CASE("WavePortOperator absorbing boundaries on the port edges",
   }
 }
 
+TEST_CASE("WavePortOperator WavePortPEC on second-order absorbing edges",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The box of "WavePortOperator absorbing boundaries on the port edges", with second-order
+  // absorbing sides which are also "WavePortPEC": PEC for the port mode solves, so the
+  // ports have the TE10 mode of a PEC rectangle, with kₙ² = k₀² - (π/W)², and the
+  // absorbing sides have no second-order terms on their edges, so that the ports do not
+  // warn about them.
+  MPI_Comm comm = Mpi::World();
+  constexpr double W = 1.0, H = 0.5, L = 0.5, freq_ghz = 0.5;
+  const bool waveport_pec = GENERATE(false, true);
+  json setup = {
+      {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+      {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
+      {"Domains", {{"Materials", json::array({{{"Attributes", {1}}}})}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"Absorbing", {{"Attributes", {3, 5}}, {"Order", 2}}},
+        {"WavePort", json::array({{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}},
+                                  {{"Index", 2}, {"Attributes", {6}}}})}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Driven",
+         {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
+  if (waveport_pec)
+  {
+    setup["Boundaries"]["WavePortPEC"] = {{"Attributes", {3, 5}}};
+  }
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(8, 4, 1, mfem::Element::HEXAHEDRON, W, H, L));
+  iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+  std::unique_ptr<SpaceOperator> space_op;
+  const auto out = test::CaptureStdout(
+      [&] { space_op = std::make_unique<SpaceOperator>(iodata, mesh); });
+  if (Mpi::Root(comm))
+  {
+    CAPTURE(waveport_pec);
+    CHECK((out.find("meets a second-order absorbing boundary") != std::string::npos) ==
+          !waveport_pec);
+  }
+  auto &wp_op = space_op->GetWavePortOp();
+  REQUIRE(wp_op.Size() == 2);
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  wp_op.PrepareFrequency(omega);
+  const double k0 = 2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_;
+  const double n_pec = std::sqrt(1.0 - std::pow(std::numbers::pi / (W * k0), 2));
+  for (const auto &[idx, data] : wp_op)
+  {
+    const std::complex<double> n_eff = data.kn0 / omega;
+    CAPTURE(waveport_pec, idx, n_eff, n_pec);
+    CHECK(data.second_order_farfield_edges == !waveport_pec);
+    if (waveport_pec)
+    {
+      CHECK(std::abs(n_eff - n_pec) < 1.0e-4 * n_pec);
+    }
+    else
+    {
+      CHECK(std::abs(n_eff - n_pec) > 1.0e-2 * n_pec);
+    }
+  }
+}
+
 TEST_CASE("WavePortOperator mode which gains energy on second-order absorbing edges",
           "[waveportoperator][Serial][Parallel]")
 {

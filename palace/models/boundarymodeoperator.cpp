@@ -3,6 +3,8 @@
 
 #include "boundarymodeoperator.hpp"
 
+#include <algorithm>
+#include <vector>
 #include "fem/multigrid.hpp"
 #include "linalg/operator.hpp"
 #include "models/modeoperatorassembly.hpp"
@@ -28,8 +30,21 @@ BoundaryModeOperator::BoundaryModeOperator(const IoData &iodata_,
   // FE spaces.
   SetUpFESpaces(mesh);
 
-  // Boundary operators.
-  surface_terms = std::make_unique<SurfaceTerms>(iodata, mat_op, solve_mesh->Get());
+  // Boundary operators. "WavePortPEC" overrides the other boundary conditions of an
+  // attribute (see CheckBoundaryProperties): its essential condition removes their terms,
+  // so the absorbing boundaries leave it out, and with it the second-order terms of its
+  // edges (mode_assembly::ModeOperatorModel).
+  {
+    config::BoundaryData boundaries = iodata.boundaries;
+    std::erase_if(boundaries.farfield.attributes,
+                  [&](int attr)
+                  {
+                    const auto &auxpec = iodata.boundaries.auxpec.attributes;
+                    return std::ranges::find(auxpec, attr) != auxpec.end();
+                  });
+    surface_terms = std::make_unique<SurfaceTerms>(boundaries, iodata.problem.type,
+                                                   iodata.units, mat_op, solve_mesh->Get());
+  }
   CheckBoundaryProperties();
 
   // Frequency-independent block matrices. Atn is the ND/H1 gradient coupling,
@@ -97,35 +112,47 @@ void BoundaryModeOperator::CheckBoundaryProperties() const
   // 2D mode solve (PEC, and the absorbing, finite conductivity, impedance and rational
   // impedance boundaries of SurfaceTerms), as for the 3D operators
   // (SpaceOperator::CheckBoundaryProperties): the terms of each would be added on the
-  // boundary. WavePortPEC is not counted: as in the mode solve of a wave port, it may
-  // override another boundary condition of the attribute, whose terms then only act on
-  // eliminated essential DOFs.
+  // boundary. "WavePortPEC" may override the others, as in the mode solve of a wave port:
+  // their terms then only act on eliminated essential DOFs. An attribute repeated in one
+  // list is one boundary condition, as the operators of these boundaries take it.
   const auto &pmesh = solve_mesh->Get();
   const int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> pec_bcs;
-  for (auto attr : iodata.boundaries.pec.attributes)
+  const auto &boundaries = iodata.boundaries;
+  std::vector<int> count(bdr_attr_max, 0);
+  auto Add = [&](std::vector<int> attributes)
   {
-    if (attr > 0 && attr <= bdr_attr_max)
+    std::ranges::sort(attributes);
+    const auto [first, last] = std::ranges::unique(attributes);
+    attributes.erase(first, last);
+    for (auto attr : attributes)
     {
-      pec_bcs.Append(attr);
+      if (attr > 0 && attr <= bdr_attr_max &&
+          std::ranges::find(boundaries.auxpec.attributes, attr) ==
+              boundaries.auxpec.attributes.end())
+      {
+        count[attr - 1]++;
+      }
     }
+  };
+  Add(boundaries.pec.attributes);
+  Add(boundaries.farfield.attributes);
+  for (const auto &data : boundaries.conductivity)
+  {
+    Add(data.attributes);
   }
-  const auto dbc_marker = mesh::AttrToMarker(bdr_attr_max, pec_bcs);
-  const auto farfield_marker =
-      mesh::AttrToMarker(bdr_attr_max, surface_terms->GetFarfieldOp().GetAttrList());
-  const auto surf_sigma_marker = mesh::AttrToMarker(
-      bdr_attr_max, surface_terms->GetSurfaceConductivityOp().GetAttrList());
-  const auto surf_z_marker = mesh::AttrToMarker(
-      bdr_attr_max, surface_terms->GetSurfaceImpedanceOp().GetAttrList());
-  const auto surf_rz_marker = mesh::AttrToMarker(
-      bdr_attr_max, surface_terms->GetRationalImpedanceOp().GetAttrList());
+  for (const auto &data : boundaries.impedance)
+  {
+    Add(data.attributes);
+  }
+  for (const auto &data : boundaries.rational_impedance)
+  {
+    Add(data.attributes);
+  }
   for (int i = 0; i < bdr_attr_max; i++)
   {
-    MFEM_VERIFY(dbc_marker[i] + farfield_marker[i] + surf_sigma_marker[i] +
-                        surf_z_marker[i] + surf_rz_marker[i] <=
-                    1,
-                "Boundary attribute " << i + 1
-                                      << " should not be specified with multiple BC!");
+    MFEM_VERIFY(count[i] <= 1, "Boundary attribute "
+                                   << i + 1
+                                   << " should not be specified with multiple BC!");
   }
 }
 

@@ -728,16 +728,24 @@ WavePortData::WavePortData(const config::WavePortData &data,
   // attribute lookups which correctly reference the remapped submesh.
   port_mat_op = std::make_unique<MaterialOperator>(domains.materials, boundaries.periodic,
                                                    problem_type, *port_mesh);
-  port_surface_terms =
-      std::make_unique<SurfaceTerms>(boundaries, problem_type, units, *port_mat_op, mesh);
-  if (boundaries.farfield.order > 1)
+  // The absorbing boundaries of the mode solve leave out the essential attributes of the
+  // port (PEC, WavePortPEC, and the other ports), where the mode vanishes: WavePortPEC
+  // overrides an absorbing boundary of the 3D model for the port, and the second-order
+  // terms of such edges, which elimination would zero, would only make B depend on ω.
+  config::BoundaryData port_boundaries = boundaries;
+  std::erase_if(port_boundaries.farfield.attributes,
+                [&](int attr) { return dbc_attr.Find(attr) >= 0; });
+  port_surface_terms = std::make_unique<SurfaceTerms>(port_boundaries, problem_type, units,
+                                                      *port_mat_op, mesh);
+  if (port_boundaries.farfield.order > 1)
   {
+    const auto &farfield_attrs = port_boundaries.farfield.attributes;
     const auto &port_pmesh = port_mesh->Get();
     for (int be = 0; be < port_pmesh.GetNBE() && !second_order_farfield_edges; be++)
     {
-      second_order_farfield_edges = std::ranges::find(boundaries.farfield.attributes,
-                                                      port_pmesh.GetBdrAttribute(be)) !=
-                                    boundaries.farfield.attributes.end();
+      second_order_farfield_edges =
+          std::ranges::find(farfield_attrs, port_pmesh.GetBdrAttribute(be)) !=
+          farfield_attrs.end();
     }
     Mpi::GlobalOr(1, &second_order_farfield_edges, port_mesh->GetComm());
   }
