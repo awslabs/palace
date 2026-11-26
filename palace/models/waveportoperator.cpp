@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <numbers>
+#include <tuple>
 #include <fmt/ranges.h>
 #include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
@@ -575,6 +576,170 @@ void AssembleModeForms(const GridFunction &Et, const GridFunction &En,
   }
 }
 
+// The term of the second-order absorbing boundary condition along the local edge `edge` of
+// a port face, which the absorbing face beyond the port gives the port boundary condition:
+// adds scale ∫ (t·w)(φ·t) dl to elvect_r + i elvect_i for the basis functions φ of fe on
+// the face with the transformation T, where w = ∇ₜEₙ + ikₙEₜ is evaluated from the mode on
+// the submesh element with the transformation T_sub, of the same reference coordinates,
+// and t = n_p × n_a for the outward normal n_p of the port and the outward normal n_a of
+// the face at the edge, in its plane. For the outgoing mode, (t·w) is the normal component
+// n_a·∇×E of its curl on the absorbing face, and t the tangent of the boundary of that face
+// beyond the port. The term is quadratic in t, so n_p may have either sign: that of the
+// orientation of the face.
+void AddPortEdgeFormElement(const mfem::FiniteElement &fe, mfem::ElementTransformation &T,
+                            mfem::ElementTransformation &T_sub, const GridFunction &Et,
+                            const GridFunction &En, int edge, std::complex<double> kn,
+                            std::complex<double> scale, mfem::Vector &elvect_r,
+                            mfem::Vector &elvect_i)
+{
+  const int geom = fe.GetGeomType(), sdim = T.GetSpaceDim(), dof = fe.GetDof();
+  MFEM_VERIFY(geom == mfem::Geometry::TRIANGLE || geom == mfem::Geometry::SQUARE,
+              "Unexpected geometry of a wave port element!");
+  const int *ev = (geom == mfem::Geometry::TRIANGLE)
+                      ? mfem::Geometry::Constants<mfem::Geometry::TRIANGLE>::Edges[edge]
+                      : mfem::Geometry::Constants<mfem::Geometry::SQUARE>::Edges[edge];
+  const mfem::IntegrationRule &verts = *mfem::Geometries.GetVertices(geom);
+  const mfem::IntegrationPoint &P0 = verts.IntPoint(ev[0]), &P1 = verts.IntPoint(ev[1]);
+  mfem::Vector xc(sdim), x(sdim), dxdt(sdim), n_p(sdim), n_a(sdim), t(sdim), Etr(sdim),
+      Eti(sdim), gnr(sdim), gni(sdim);
+  T.SetIntPoint(&mfem::Geometries.GetCenter(geom));
+  T.Transform(mfem::Geometries.GetCenter(geom), xc);
+  mfem::DenseMatrix vshape(dof, sdim);
+  const auto &ir = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 2 * fe.GetOrder() + 2);
+  for (int q = 0; q < ir.GetNPoints(); q++)
+  {
+    const double s = ir.IntPoint(q).x;
+    mfem::IntegrationPoint ip;
+    ip.Set2(P0.x + s * (P1.x - P0.x), P0.y + s * (P1.y - P0.y));
+    T.SetIntPoint(&ip);
+    const auto &J = T.Jacobian();
+    for (int d = 0; d < sdim; d++)
+    {
+      dxdt(d) = J(d, 0) * (P1.x - P0.x) + J(d, 1) * (P1.y - P0.y);
+    }
+    const double dl = dxdt.Norml2();
+    mfem::CalcOrtho(J, n_p);
+    n_p /= n_p.Norml2();
+    T.Transform(ip, x);
+    // n_a = τ × n_p, outward from the face at the edge.
+    n_a(0) = dxdt(1) * n_p(2) - dxdt(2) * n_p(1);
+    n_a(1) = dxdt(2) * n_p(0) - dxdt(0) * n_p(2);
+    n_a(2) = dxdt(0) * n_p(1) - dxdt(1) * n_p(0);
+    n_a /= n_a.Norml2();
+    x -= xc;
+    if (n_a * x < 0.0)
+    {
+      n_a *= -1.0;
+    }
+    t(0) = n_p(1) * n_a(2) - n_p(2) * n_a(1);
+    t(1) = n_p(2) * n_a(0) - n_p(0) * n_a(2);
+    t(2) = n_p(0) * n_a(1) - n_p(1) * n_a(0);
+    fe.CalcVShape(T, vshape);
+    T_sub.SetIntPoint(&ip);
+    Et.Real().GetVectorValue(T_sub, ip, Etr);
+    Et.Imag().GetVectorValue(T_sub, ip, Eti);
+    En.Real().GetGradient(T_sub, gnr);
+    En.Imag().GetGradient(T_sub, gni);
+    // t·w with w = ∇ₜEₙ + ikₙEₜ, ikₙEₜ = -(kr·Eti + ki·Etr) + i (kr·Etr - ki·Eti).
+    const std::complex<double> tw((t * gnr) - kn.real() * (t * Eti) - kn.imag() * (t * Etr),
+                                  (t * gni) + kn.real() * (t * Etr) -
+                                      kn.imag() * (t * Eti));
+    const std::complex<double> val = scale * tw * (ir.IntPoint(q).weight * dl);
+    for (int i = 0; i < dof; i++)
+    {
+      double vt = 0.0;
+      for (int d = 0; d < sdim; d++)
+      {
+        vt += vshape(i, d) * t(d);
+      }
+      elvect_r(i) += val.real() * vt;
+      elvect_i(i) += val.imag() * vt;
+    }
+  }
+}
+
+// The scale of the term of the second-order absorbing boundary condition along the edges of
+// a port next to a material, coeff/(2ω² r) (see WavePortData::GetModeEdgeIntegrator), with
+// the dispersive scale r of FarfieldBoundaryOperator::GetDispersiveScale.
+std::complex<double> FarfieldEdgeScale(const MaterialOperator &mat_op,
+                                       const WavePortData::FarfieldEdges &data,
+                                       std::complex<double> omega)
+{
+  std::complex<double> r = 1.0;
+  if (data.material >= 0)
+  {
+    const auto m = static_cast<std::size_t>(data.material);
+    auto eps = mat_op.EvaluateFrequencyDependentWavePermittivity(
+                   m, std::complex<double>(0.0, 1.0) * omega) /
+               mat_op.GetFrequencyDependentPermittivityHighFrequency(m);
+    if (eps.imag() == 0.0)
+    {
+      eps.imag(-0.0);
+    }
+    r = std::sqrt(eps);
+  }
+  return data.coeff / (2.0 * omega * omega * r);
+}
+
+// The term of AddPortEdgeFormElement as a boundary integrator of the parent ND space, over
+// the faces of a port, of the real or the imaginary part.
+class PortEdgeLFIntegrator : public mfem::LinearFormIntegrator
+{
+private:
+  const GridFunction &Et, &En;
+  const MaterialOperator &mat_op;
+  const mfem::ParSubMesh &submesh;
+  const std::unordered_map<int, int> &submesh_parent_elems;
+  const std::unordered_map<int, WavePortData::FarfieldEdges> &farfield_edges;
+  std::complex<double> kn, omega, scale;
+  bool imag;
+  mfem::IsoparametricTransformation T_loc;
+  mfem::Vector elvect_r, elvect_i;
+
+public:
+  PortEdgeLFIntegrator(const GridFunction &Et, const GridFunction &En,
+                       const MaterialOperator &mat_op, const mfem::ParSubMesh &submesh,
+                       const std::unordered_map<int, int> &submesh_parent_elems,
+                       const std::unordered_map<int, WavePortData::FarfieldEdges> &edges,
+                       std::complex<double> kn, std::complex<double> omega, bool imag)
+    : Et(Et), En(En), mat_op(mat_op), submesh(submesh),
+      submesh_parent_elems(submesh_parent_elems), farfield_edges(edges), kn(kn),
+      omega(omega), scale(1.0), imag(imag)
+  {
+  }
+
+  void SetScale(std::complex<double> s) { scale = s; }
+
+  void AssembleRHSElementVect(const mfem::FiniteElement &fe, mfem::ElementTransformation &T,
+                              mfem::Vector &elvect) override
+  {
+    elvect.SetSize(fe.GetDof());
+    elvect = 0.0;
+    const auto it = submesh_parent_elems.find(T.ElementNo);
+    if (it == submesh_parent_elems.end())
+    {
+      return;
+    }
+    const auto jt = farfield_edges.find(it->second);
+    if (jt == farfield_edges.end())
+    {
+      return;
+    }
+    submesh.GetElementTransformation(it->second, &T_loc);
+    elvect_r.SetSize(fe.GetDof());
+    elvect_i.SetSize(fe.GetDof());
+    elvect_r = 0.0;
+    elvect_i = 0.0;
+    const auto edge_scale = scale * FarfieldEdgeScale(mat_op, jt->second, omega);
+    for (const int edge : jt->second.edges)
+    {
+      AddPortEdgeFormElement(fe, T, T_loc, Et, En, edge, kn, edge_scale, elvect_r,
+                             elvect_i);
+    }
+    elvect = imag ? elvect_i : elvect_r;
+  }
+};
+
 // Distribute a back-transformed mode true-dof vector e = [Eₜ (nd); Eₙ (h1)] into the
 // submesh grid functions Et, En (parallel scatter). Mirrors the field distribution in
 // WavePortData::Initialize.
@@ -777,6 +942,37 @@ WavePortData::WavePortData(const config::WavePortData &data,
     for (int i = 0; i < parent_elems.Size(); i++)
     {
       submesh_parent_elems[parent_elems[i]] = i;
+    }
+  }
+
+  // The edges of the port on second-order absorbing boundaries (see FarfieldEdges), from
+  // the boundary elements of the submesh, which carry the attributes of the neighboring
+  // boundary faces of the parent mesh, and the material of the port elements, which carry
+  // the attributes of the neighboring domain elements.
+  if (second_order_farfield_edges)
+  {
+    const auto &port_submesh = port_mesh->Get();
+    const auto &farfield_attrs = port_boundaries.farfield.attributes;
+    for (int be = 0; be < port_submesh.GetNBE(); be++)
+    {
+      if (std::ranges::find(farfield_attrs, port_submesh.GetBdrAttribute(be)) ==
+          farfield_attrs.end())
+      {
+        continue;
+      }
+      int e, info;
+      port_submesh.GetBdrElementAdjacentElement(be, e, info);
+      auto &data = farfield_edges[e];
+      data.edges.push_back(info / 64);
+      if (data.edges.size() > 1)
+      {
+        continue;
+      }
+      // The coefficient μ⁻¹c of the material, as for the absorbing boundaries
+      // (FarfieldBoundaryOperator).
+      const int attr = port_submesh.GetAttribute(e);
+      data.coeff = mat_op.GetInvPermeability(attr)(0, 0) * mat_op.GetLightSpeed(attr)(0, 0);
+      data.material = mat_op.GetFrequencyDependentPermittivityModelMaterial(attr);
     }
   }
 
@@ -1123,6 +1319,18 @@ void WavePortData::Initialize(double omega)
                            *port_si_scalar, 0.0, *port_sr_scalar, *port_si_scalar);
     }
 
+    // Complex power overlap of the normalized mode, P = ∫_Γ (E_mode x H_mode⋆)·n = -sᴴe,
+    // twice its complex time-averaged power, for the characteristic impedance: unity for a
+    // lossless propagating mode, and complex (of unit magnitude) for a lossy one.
+    modal_power = {-((*port_sr) * port_E0t->Real()) - ((*port_si) * port_E0t->Imag()),
+                   -((*port_sr) * port_E0t->Imag()) + ((*port_si) * port_E0t->Real())};
+    Mpi::GlobalSum(1, &modal_power, port_nd_fespace->GetComm());
+
+    // The term along the edges of the port on second-order absorbing boundaries, in the
+    // full form s of the mode for the reaction, the S-parameter projection and, on the
+    // parent space, the excitation and the modal correction (GetModeEdgeIntegrator).
+    AddModeEdgeForms(*port_E0t, *port_E0n, kn0, omega0, *port_sr, *port_si);
+
     // Unconjugated modal reaction R = sᵀe = ∫_Γ (n×H_mode)·E_mode, which scales the rank-1
     // terms of the modal correction W = (−iω/R) s sᵀ. Computed from the same normalized,
     // sign-fixed submesh forms/field that define the excitation n×H, so R matches the 3D-
@@ -1133,13 +1341,6 @@ void WavePortData::Initialize(double omega)
                       (*port_sr) * port_E0t->Imag() + (*port_si) * port_E0t->Real()};
     Mpi::GlobalSum(1, &modal_reaction, port_nd_fespace->GetComm());
     WarnReaction();
-
-    // Complex power overlap of the normalized mode, P = ∫_Γ (E_mode x H_mode⋆)·n = -sᴴe,
-    // twice its complex time-averaged power, for the characteristic impedance: unity for a
-    // lossless propagating mode, and complex (of unit magnitude) for a lossy one.
-    modal_power = {-((*port_sr) * port_E0t->Real()) - ((*port_si) * port_E0t->Imag()),
-                   -((*port_sr) * port_E0t->Imag()) + ((*port_si) * port_E0t->Real())};
-    Mpi::GlobalSum(1, &modal_power, port_nd_fespace->GetComm());
 
     // Scalar-admittance reaction R_scalar = s_scalarᵀe from the scalar-only n×H (∇ₜEₙ
     // dropped), scaling the W_scalar term that cancels the local boundary mass's modal
@@ -1346,6 +1547,71 @@ WavePortData::GetModeExcitationCoefficientImag(bool include_gradient) const
   return MakeModeHCoefficient<ValueType::IMAG>(include_gradient, attr_list, *port_E0t,
                                                *port_E0n, mat_op, port_submesh,
                                                submesh_parent_elems, kn0, omega0);
+}
+
+std::unique_ptr<mfem::LinearFormIntegrator>
+WavePortData::GetModeEdgeIntegrator(bool imag, double scale) const
+{
+  auto integ = GetModeEdgeIntegrator(*port_E0t, *port_E0n, kn0, omega0, imag);
+  if (integ)
+  {
+    static_cast<PortEdgeLFIntegrator &>(*integ).SetScale(scale);
+  }
+  return integ;
+}
+
+std::unique_ptr<mfem::LinearFormIntegrator>
+WavePortData::GetModeEdgeIntegrator(const GridFunction &Et, const GridFunction &En,
+                                    std::complex<double> kn, std::complex<double> omega,
+                                    bool imag) const
+{
+  if (!second_order_farfield_edges)
+  {
+    return nullptr;
+  }
+  const auto &port_submesh = static_cast<const mfem::ParSubMesh &>(port_mesh->Get());
+  return std::make_unique<PortEdgeLFIntegrator>(
+      Et, En, mat_op, port_submesh, submesh_parent_elems, farfield_edges, kn, omega, imag);
+}
+
+void WavePortData::AddModeEdgeForms(const GridFunction &Et, const GridFunction &En,
+                                    std::complex<double> kn, std::complex<double> omega,
+                                    mfem::Vector &sr, mfem::Vector &si) const
+{
+  if (farfield_edges.empty())
+  {
+    return;
+  }
+  const auto &fes = port_nd_fespace->Get();
+  mfem::Array<int> vdofs;
+  mfem::DofTransformation doftrans;
+  mfem::Vector er, ei;
+  auto *sr_data = sr.HostReadWrite();
+  auto *si_data = si.HostReadWrite();
+  for (const auto &[e, data] : farfield_edges)
+  {
+    const mfem::FiniteElement &fe = *fes.GetFE(e);
+    mfem::ElementTransformation &T = *fes.GetElementTransformation(e);
+    fes.GetElementVDofs(e, vdofs, doftrans);
+    er.SetSize(fe.GetDof());
+    ei.SetSize(fe.GetDof());
+    er = 0.0;
+    ei = 0.0;
+    const auto scale = FarfieldEdgeScale(mat_op, data, omega);
+    for (const int edge : data.edges)
+    {
+      AddPortEdgeFormElement(fe, T, T, Et, En, edge, kn, scale, er, ei);
+    }
+    doftrans.TransformDual(er);
+    doftrans.TransformDual(ei);
+    for (int i = 0; i < vdofs.Size(); i++)
+    {
+      const int dof = (vdofs[i] >= 0) ? vdofs[i] : -1 - vdofs[i];
+      const double sign = (vdofs[i] >= 0) ? 1.0 : -1.0;
+      sr_data[dof] += sign * er(i);
+      si_data[dof] += sign * ei(i);
+    }
+  }
 }
 
 std::unique_ptr<mfem::VectorCoefficient>
@@ -1801,26 +2067,6 @@ void WavePortOperator::PrintBoundaryInfo(const Units &units, const mfem::ParMesh
     Mpi::Print("\nConfiguring wave port excitation source term at attributes:\n");
     Mpi::Print("{}", fmt::to_string(buffer));
   }
-
-  // The second-order absorbing boundary condition is the boundary curl-curl term of the
-  // absorbing faces, whose integration by parts over a face leaves a term along its edges.
-  // Where an absorbing face ends at a wave port, this term of the face beyond the port is
-  // missing: the port boundary condition stands for the volume beyond the port, but not for
-  // the absorbing faces there. The port mode, which has the second-order term on the edges
-  // of its cross-section, is then not a solution of the 3D problem next to these edges.
-  for (const auto &[idx, data] : ports)
-  {
-    if (data.active && data.second_order_farfield_edges)
-    {
-      Mpi::Warning(
-          "Wave port {:d} meets a second-order absorbing boundary (\"Absorbing\" with "
-          "\"Order\": 2) on the edges of its cross-section. The wave port boundary "
-          "condition does not include the term of the second-order condition along these "
-          "edges, so part of the port mode is reflected there, the more the larger its "
-          "field on them. The first-order condition (\"Order\": 1) has no such term.\n",
-          idx);
-    }
-  }
 }
 
 const WavePortData &WavePortOperator::GetPort(int idx) const
@@ -2078,6 +2324,30 @@ void WavePortOperator::AddExcitationBdrCoefficients(int excitation_idx, double o
   }
 }
 
+void WavePortOperator::AddExcitationEdgeIntegrators(int excitation_idx, double omega,
+                                                    mfem::LinearForm &rhs_r,
+                                                    mfem::LinearForm &rhs_i,
+                                                    mfem::Array<int> &marker)
+{
+  // The term of the excited ports along their edges on second-order absorbing boundaries,
+  // with the amplitude of AddExcitationBdrCoefficients.
+  Initialize(omega);
+  const double amplitude = 2.0 * omega * electromagnetics::UnitPowerAmplitude(true);
+  for (const auto &[idx, data] : ports)
+  {
+    if (data.excitation != excitation_idx)
+    {
+      continue;
+    }
+    if (auto edge_r = data.GetModeEdgeIntegrator(true, amplitude))
+    {
+      rhs_r.AddBoundaryIntegrator(edge_r.release(), marker);
+      rhs_i.AddBoundaryIntegrator(data.GetModeEdgeIntegrator(false, -amplitude).release(),
+                                  marker);
+    }
+  }
+}
+
 mfem::Array<int> WavePortOperator::GetExcitationBdrMarker(int excitation_idx) const
 {
   mfem::Array<int> marker;
@@ -2110,20 +2380,26 @@ namespace
 // BC, excitation, normalization, and S-projection share one modal calibration. Essential
 // (PEC) dofs are eliminated to match the system operator. The boundary integration is
 // restricted to the port boundary attributes, where the coefficient is nonzero.
-std::unique_ptr<ComplexVector> AssembleNxHVector(FiniteElementSpace &nd_fespace,
-                                                 const mfem::Array<int> &nd_dbc_tdof_list,
-                                                 const mfem::Array<int> &attr_marker,
-                                                 mfem::VectorCoefficient &cr,
-                                                 mfem::VectorCoefficient &ci)
+std::unique_ptr<ComplexVector>
+AssembleNxHVector(FiniteElementSpace &nd_fespace, const mfem::Array<int> &nd_dbc_tdof_list,
+                  const mfem::Array<int> &attr_marker, mfem::VectorCoefficient &cr,
+                  mfem::VectorCoefficient &ci,
+                  std::unique_ptr<mfem::LinearFormIntegrator> edge_r = nullptr,
+                  std::unique_ptr<mfem::LinearFormIntegrator> edge_i = nullptr)
 {
   auto s = std::make_unique<ComplexVector>(nd_fespace.GetTrueVSize());
   s->UseDevice(true);
   *s = 0.0;
   mfem::Array<int> marker(attr_marker);
-  for (auto [c, tv] : {std::pair{&cr, &s->Real()}, std::pair{&ci, &s->Imag()}})
+  for (auto [c, tv, edge] :
+       {std::tuple{&cr, &s->Real(), &edge_r}, std::tuple{&ci, &s->Imag(), &edge_i}})
   {
     mfem::LinearForm lf(&nd_fespace.Get());
     lf.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(*c), marker);
+    if (*edge)
+    {
+      lf.AddBoundaryIntegrator(edge->release(), marker);
+    }
     lf.UseFastAssembly(false);
     lf.UseDevice(false);
     lf.Assemble();
@@ -2193,9 +2469,10 @@ WavePortOperator::GetModalCorrectionTerms(double omega, FiniteElementSpace &nd_f
     // preserved).
     auto cr = data.GetModeExcitationCoefficientReal(/*include_gradient=*/true);
     auto ci = data.GetModeExcitationCoefficientImag(/*include_gradient=*/true);
-    terms.push_back(
-        {AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, data.GetAttrMarker(), *cr, *ci),
-         std::complex<double>(0.0, -omega) / data.modal_reaction, idx});
+    terms.push_back({AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, data.GetAttrMarker(),
+                                       *cr, *ci, data.GetModeEdgeIntegrator(false, 1.0),
+                                       data.GetModeEdgeIntegrator(true, 1.0)),
+                     std::complex<double>(0.0, -omega) / data.modal_reaction, idx});
     auto cr_s = data.GetModeExcitationCoefficientReal(/*include_gradient=*/false);
     auto ci_s = data.GetModeExcitationCoefficientImag(/*include_gradient=*/false);
     terms.push_back({AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, data.GetAttrMarker(),
@@ -2217,7 +2494,8 @@ WavePortOperator::GetModeExcitationVector(int port_idx, double omega,
   auto cr = it->second.GetModeExcitationCoefficientReal(/*include_gradient=*/true);
   auto ci = it->second.GetModeExcitationCoefficientImag(/*include_gradient=*/true);
   return AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, it->second.GetAttrMarker(), *cr,
-                           *ci);
+                           *ci, it->second.GetModeEdgeIntegrator(false, 1.0),
+                           it->second.GetModeEdgeIntegrator(true, 1.0));
 }
 
 WavePortData::ModalShape
@@ -2244,6 +2522,18 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
                                   mode.omega, port_nd_fespace->Get(), port_comm);
     R[1] = AssembleReaction<false>(Et, En, mat_op, submesh, submesh_parent_elems, mode.kn,
                                    mode.omega, port_nd_fespace->Get(), port_comm);
+    if (second_order_farfield_edges)
+    {
+      // The term along the edges on second-order absorbing boundaries of the full form.
+      mfem::Vector sr(port_nd_fespace->Get().GetVSize()), si(sr.Size());
+      sr = 0.0;
+      si = 0.0;
+      AddModeEdgeForms(Et, En, mode.kn, mode.omega, sr, si);
+      std::complex<double> R_edge = {sr * Et.Real() - si * Et.Imag(),
+                                     sr * Et.Imag() + si * Et.Real()};
+      Mpi::GlobalSum(1, &R_edge, port_comm);
+      R[0] += R_edge;
+    }
   }
   Mpi::Broadcast(2, R, port_root, port_mesh->GetComm());
   shape.R_full = R[0];
@@ -2261,8 +2551,10 @@ WavePortData::AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_f
     auto ci =
         MakeModeHCoefficient<ValueType::IMAG>(full, attr_list, Et, En, mat_op, port_submesh,
                                               submesh_parent_elems, mode.kn, mode.omega);
-    (full ? shape.s_full : shape.s_scalar) =
-        AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, attr_marker, *cr, *ci);
+    (full ? shape.s_full : shape.s_scalar) = AssembleNxHVector(
+        nd_fespace, nd_dbc_tdof_list, attr_marker, *cr, *ci,
+        full ? GetModeEdgeIntegrator(Et, En, mode.kn, mode.omega, false) : nullptr,
+        full ? GetModeEdgeIntegrator(Et, En, mode.kn, mode.omega, true) : nullptr);
   }
   return shape;
 }
@@ -2346,8 +2638,9 @@ WavePortOperator::GetModalCorrectionSynthesisPorts(double omega_ref,
                                                    const mfem::Array<int> &nd_dbc_tdof_list)
 {
   // Enumerate the ports whose modal correction is active at the band. Initialize once at
-  // ω_ref and, per port, skip TE/TEM modes where s_full ≈ s_scalar (Eₙ ≈ 0) so synthesis
-  // stays exactly at baseline there. The per-ω vectors are recomputed later by
+  // ω_ref and, per port, skip TE/TEM modes where s_full ≈ s_scalar (Eₙ ≈ 0, and no edges on
+  // second-order absorbing boundaries, whose term only s_full has) so synthesis stays
+  // exactly at baseline there. The per-ω vectors are recomputed later by
   // SampleModalCorrectionVectors; this only decides which ports participate.
   Initialize(omega_ref);
   std::vector<int> port_idxs;
@@ -2368,8 +2661,9 @@ WavePortOperator::GetModalCorrectionSynthesisPorts(double omega_ref,
     }
     auto cr = data.GetModeExcitationCoefficientReal(/*include_gradient=*/true);
     auto ci = data.GetModeExcitationCoefficientImag(/*include_gradient=*/true);
-    auto s_full =
-        AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, data.GetAttrMarker(), *cr, *ci);
+    auto s_full = AssembleNxHVector(nd_fespace, nd_dbc_tdof_list, data.GetAttrMarker(), *cr,
+                                    *ci, data.GetModeEdgeIntegrator(false, 1.0),
+                                    data.GetModeEdgeIntegrator(true, 1.0));
     auto cr_s = data.GetModeExcitationCoefficientReal(/*include_gradient=*/false);
     auto ci_s = data.GetModeExcitationCoefficientImag(/*include_gradient=*/false);
     auto s_scalar =

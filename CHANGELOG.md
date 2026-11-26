@@ -160,10 +160,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
     hybrid modes, it can be several times its value in version 0.19.0.
     [PR 1217](https://github.com/awslabs/palace/pull/1217).
-  - `"BoundaryMode"` simulations and wave port mode solves apply the second-order absorbing
+  - `"BoundaryMode"` simulations and wave port modes apply the second-order absorbing
     boundary condition (`"Absorbing"` with `"Order": 2`) on the edges of the cross-section,
-    instead of only its first-order term. Modes on non-passive edges warn, as do wave ports
-    with such edges, whose boundary condition lacks the term along them.
+    and wave ports its term along these edges, which changes their results (in a guide with
+    absorbing sides, |S11| goes from −37 to −79 dB). Modes on non-passive edges warn.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
   - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
     differs from the in-plane one: the in-plane magnetic field of the mode was computed with

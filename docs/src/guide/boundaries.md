@@ -663,10 +663,9 @@ for implementation details.
     (`"Conductivity"`) boundaries are treated as Robin boundary conditions in the wave port
     eigenvalue problem, matching the standalone boundary mode solver. With a second-order
     absorbing boundary condition, the port mode has its term on the edges of the cross-section,
-    but the wave port boundary condition does not have the term of the second-order condition
-    along the edges where the port meets the absorbing boundary: part of the port mode is
-    reflected there, the more the larger its field on these edges, and *Palace* warns about
-    such ports. The first-order condition has no such term.
+    and the wave port boundary condition its term along the edges where the port meets the
+    absorbing boundary, which the absorbing boundary beyond the port would give, so that the
+    port is matched to its mode there too.
     [`config["Boundaries"]["WavePortPEC"`](../config/reference.md#config-boundaries-waveportpec)
     allows forcing specific boundary attributes to act as PEC in the wave port solve,
     overriding any other boundary condition (e.g. impedance or absorbing) that may be

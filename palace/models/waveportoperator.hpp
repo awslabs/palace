@@ -71,9 +71,20 @@ public:
 
   // Whether the cross-section has edges on a second-order absorbing boundary (on any
   // process). The mode solve has the term of the second-order condition on these edges,
-  // but the port boundary condition not its term along them, which reflects part of the
-  // port mode (see WavePortOperator::PrintBoundaryInfo).
+  // and the port boundary condition its term along them (GetModeEdgeIntegrator).
   bool second_order_farfield_edges = false;
+
+  // The edges of the cross-section on second-order absorbing boundaries, for each element
+  // of the port submesh: its local edges there, the coefficient μ⁻¹c of the absorbing
+  // boundary for the material of the element (with its high-frequency permittivity), and
+  // its frequency-dependent permittivity model, if any (see GetModeEdgeIntegrator).
+  struct FarfieldEdges
+  {
+    std::vector<int> edges;
+    double coeff = 0.0;
+    int material = -1;
+  };
+  std::unordered_map<int, FarfieldEdges> farfield_edges;
 
   // Unconjugated modal reactions R = ∫_Γ (n×H_mode)·E_mode = sᵀe, recomputed each
   // Initialize(). Scale the rank-1 terms of the modal correction W_full − W_scalar added to
@@ -289,6 +300,27 @@ public:
   std::unique_ptr<mfem::VectorCoefficient>
   GetModeExcitationCoefficientImag(bool include_gradient = true) const;
 
+  // The term of the second-order absorbing boundary condition along the edges of the port
+  // on such boundaries, which the absorbing faces beyond the port give the port boundary
+  // condition, in the full n×H form s of the mode: scale/(2ω² r) ∫ μ⁻¹c (t·w)(v·t) dl,
+  // with w = ∇ₜEₙ + ikₙEₜ, t = n_p × n_a for the outward normals n_p of the port and n_a of
+  // the absorbing face, and the scale r(ω) = (ε(ω)/ε∞)^½ of the second-order condition next
+  // to a frequency-dependent material (1 otherwise). Null where the port has no such edges.
+  // For the parent ND space (a boundary integrator over the port faces), of the real or
+  // imaginary part, for the mode of the most recent Initialize, or for a given mode.
+  std::unique_ptr<mfem::LinearFormIntegrator> GetModeEdgeIntegrator(bool imag,
+                                                                    double scale) const;
+  std::unique_ptr<mfem::LinearFormIntegrator>
+  GetModeEdgeIntegrator(const GridFunction &Et, const GridFunction &En,
+                        std::complex<double> kn, std::complex<double> omega,
+                        bool imag) const;
+
+  // Add the term of GetModeEdgeIntegrator to the full n×H forms of a mode on the port ND
+  // space, sr + i si.
+  void AddModeEdgeForms(const GridFunction &Et, const GridFunction &En,
+                        std::complex<double> kn, std::complex<double> omega,
+                        mfem::Vector &sr, mfem::Vector &si) const;
+
   std::unique_ptr<mfem::VectorCoefficient>
   GetModeFieldCoefficientReal(double scaling = 1.0) const;
   std::unique_ptr<mfem::VectorCoefficient>
@@ -443,6 +475,13 @@ public:
   // excited port boundaries.
   void AddExcitationBdrCoefficients(int excitation_idx, double omega,
                                     SumVectorCoefficient &fbr, SumVectorCoefficient &fbi);
+
+  // Add the integrators of the term of the excited wave ports along their edges on
+  // second-order absorbing boundaries (WavePortData::GetModeEdgeIntegrator) to the real and
+  // imaginary parts of the right-hand side, with the marker of GetExcitationBdrMarker.
+  void AddExcitationEdgeIntegrators(int excitation_idx, double omega,
+                                    mfem::LinearForm &rhs_r, mfem::LinearForm &rhs_i,
+                                    mfem::Array<int> &marker);
 
   // Marker array over the parent mesh boundary attributes for all wave ports excited by
   // the given excitation index (empty if none), to restrict the right-hand side boundary

@@ -883,6 +883,22 @@ a substrate with a relative permittivity above 3. *Palace* warns about the modes
 field on such edges, whose loss is then underestimated, or which gain energy along the guide,
 with ``\text{Im}\{k_n\} > 0``.
 
+Where a wave port meets a second-order absorbing boundary, the integration by parts of the
+second-order term over the absorbing faces beyond the port, which the port boundary
+condition stands for, leaves a term along the edge ``e`` of the port on the absorbing
+boundary. With the outward normals ``\hat{\bm{n}}_p`` of the port and ``\hat{\bm{n}}_a`` of
+the absorbing boundary, and ``\bm{t} = \hat{\bm{n}}_p\times\hat{\bm{n}}_a``, the normal
+component of the curl of the outgoing port mode on the absorbing boundary is
+``\bm{t}\cdot(\nabla_t E_n + ik_n\bm{E}_t)``, and the full modal ``\hat{\bm{n}}\times\bm{H}``
+of the port boundary condition (in the modal correction, the excitation and the
+S-parameters) has the added term
+
+```math
+\frac{\beta}{-i\omega}\int_e \bm{t}\cdot(\nabla_t E_n + ik_n\bm{E}_t)\,(\bm{v}\cdot\bm{t})\,dl
+```
+
+so that a port is matched to its mode also next to a second-order absorbing boundary.
+
 Additionally, while metals with finite conductivity can be modeled using an impedance
 boundary condition with constant impedance ``Z_s``, a more accurate model taking into
 account the frequency dependence of the skin depth is

@@ -1353,18 +1353,22 @@ palace::test::CustomCheck TestWavePortShortedGuideTM01(double eps_r, double mu_t
   };
 }
 
-// TestWavePortLossless, and a reference-free check of the transmission of a matched mode,
-// with the propagation constant kn(k) for the free-space wavenumber k (in 1/m), through a
-// uniform guide of length L (in m) between two wave ports: |S₁₁| below s11_max_db, and S₂₁
-// = exp(−ikₙL) within atol (without kn, only |S₁₁|).
-palace::test::CustomCheck TestWavePortMatchedGuide(std::function<double(double)> kn,
-                                                   double length, double s11_max_db,
-                                                   double atol)
+// A reference-free check of the transmission of a matched mode, with the propagation
+// constant kn(k) for the free-space wavenumber k (in 1/m), through a uniform guide of
+// length L (in m) between two wave ports: |S₁₁| below s11_max_db, and S₂₁ = exp(−ikₙL)
+// within atol (without kn, only |S₁₁|), and for a lossless guide TestWavePortLossless.
+palace::test::CustomCheck
+TestWavePortMatchedGuide(std::function<std::complex<double>(double)> kn, double length,
+                         double s11_max_db, double atol, bool lossless = true)
 {
-  return [kn, length, s11_max_db, atol](palace::Table &actual, palace::Table &reference,
-                                        const std::filesystem::path &path)
+  return [kn, length, s11_max_db, atol, lossless](palace::Table &actual,
+                                                  palace::Table &reference,
+                                                  const std::filesystem::path &path)
   {
-    TestWavePortLossless(1.0e-3)(actual, reference, path);
+    if (lossless)
+    {
+      TestWavePortLossless(1.0e-3)(actual, reference, path);
+    }
     const palace::Column *f = nullptr, *abs_s11 = nullptr, *abs_s21 = nullptr,
                          *arg_s21 = nullptr;
     for (auto &column : actual)
@@ -1401,7 +1405,7 @@ palace::test::CustomCheck TestWavePortMatchedGuide(std::function<double(double)>
         const std::complex<double> S =
             std::polar(std::pow(10.0, abs_s21->data[r] / 20.0),
                        arg_s21->data[r] * std::numbers::pi / 180.0);
-        const auto S_exact = std::exp(std::complex<double>(0.0, -kn(k) * length));
+        const auto S_exact = std::exp(std::complex<double>(0.0, -1.0) * kn(k) * length);
         INFO("S21 = " << S << ", analytic " << S_exact);
         CHECK(std::abs(S - S_exact) <= atol);
       }
@@ -3102,6 +3106,28 @@ TEST_CASE("rectangular_guide_driven_aniso_rotated", "[Serial][Parallel][GPU][Reg
   opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide({}, 1.0, -50.0, 0.0);
   palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_rotated.json",
                                   "aniso_rotated", opts);
+}
+
+// A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
+// absorbing sides x = 0 and x = W of second order, between two wave ports, at 0.4 to 0.6
+// GHz: the port mode is that of test::ExactAbsorbingParallelPlateKn, and with the term of
+// the second-order condition along the edges of the ports on the sides, which the
+// absorbing faces beyond the ports give the port boundary condition, S₂₁ = exp(−ikₙL)
+// (here within 4e-3) and |S₁₁| is small (−79 dB or less here, against −30 dB or more
+// without the edge term).
+TEST_CASE("rectangular_guide_driven_absorbing_edges", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k)
+      { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.5, k, 0, 2); }, 2.0,
+      -70.0, 1.0e-2, false);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_absorbing_edges.json",
+                                  "absorbing_edges", opts);
 }
 
 // The cross-section z = 0 of the guide of rectangular_guide_driven_aniso_te10, extracted
