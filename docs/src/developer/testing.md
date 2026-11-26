@@ -521,7 +521,8 @@ data rather than reading from the source-tree `examples/` directory.
     `operator()` do not synchronize, so on a GPU such an access reads stale
     data. Use `HostRead`, `HostWrite`, or `HostReadWrite` in tests too.
  3. Long tests (`long-tests.yml`): Expensive test cases (e.g.,
-    `transmon/transmon_amr`) that are too slow to run on every push, on a
+    `transmon/transmon_amr`, and the driven simulations of the 17-transmon
+    processor in `qpu17/`) that are too slow to run on every push, on a
     Graviton4 (`arm64-8g`) runner. They also run the unit tests on the debug
     device.
 
@@ -590,7 +591,7 @@ ctest -L "^regression$" -j "$(nproc)" --output-on-failure
 # Just the cpw eigen cases
 ctest -L "^regression$" -R cpw_.*_eigen -j "$(nproc)" --output-on-failure
 
-# Long regression cases (transmon eigenmodes)
+# Long regression cases (transmon eigenmodes, driven 17-transmon processor)
 ctest -L "^long$" -j "$(nproc)" --output-on-failure
 ```
 
