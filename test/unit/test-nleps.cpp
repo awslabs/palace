@@ -768,7 +768,7 @@ QuasiNewtonResult
 RunQuasiNewtonV(const DiagonalLorentzProblem &p,
                 const std::vector<std::pair<std::complex<double>, GuessVector>> &guesses,
                 int num, double s, double tol, int ksp_its = 100,
-                std::complex<double> pc_omega = 0.0, int max_its = 100)
+                std::complex<double> pc_omega = 0.0, int max_its = 100, int lag = 10)
 {
   std::vector<std::complex<double>> theta;
   std::vector<ComplexVector> vecs;
@@ -809,7 +809,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
         return p.Preconditioner(1.0, l * l, pc_omega);
       });
   qn.SetNumModes(num, num);
-  qn.SetPreconditionerLag(10, 1.0e-4);
+  qn.SetPreconditionerLag(lag, 1.0e-4);
   qn.SetMaxRestart(2);
   auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
   gmres->SetRelTol(1.0e-12);
@@ -1140,6 +1140,22 @@ TEST_CASE("Quasi-Newton bounds the convergences below the target of a guess",
     }
     CHECK(below <= 5);
   }
+}
+
+// A PreconditionerLag of 0 updates the preconditioner at every iteration, as 1.
+TEST_CASE("Quasi-Newton takes a PreconditionerLag of 0 as 1", "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 6.0, 9.0}));
+  RequireNotFirstDofs(p, 3);
+  const auto l0 = UpperRoot(p, 4.0);
+  const auto r =
+      RunQuasiNewtonV(p, {{l0 + std::complex<double>(1.0e-3, 1.0e-3), {{1, 1.0}}}}, 1, 1.5,
+                      tol, 100, 0.0, 100, 0);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 1);
+  CHECK(std::abs(r.eig[0] - l0) <= 1.0e-8 * std::abs(l0));
+  CHECK(r.backward_error[0] <= tol);
 }
 
 // An eigenpair which is not deflated can be found again, from another guess: it is then
