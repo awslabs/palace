@@ -758,6 +758,7 @@ struct QuasiNewtonResult
   std::vector<double> backward_error;
   std::vector<double> weight;  // Weight of the largest entry in each eigenvector
   std::vector<int> dof;        // Global dof of the largest entry in each eigenvector
+  Eigen::MatrixXcd overlap;    // Inner products of the unit eigenvectors
   std::string out;
 };
 
@@ -820,6 +821,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
   int nconv = 0;
   r.out = test::CaptureStdout([&] { nconv = qn.Solve(); });
   ComplexVector x(p.LocalSize());
+  std::vector<ComplexVector> xs;
   for (int m = 0; m < nconv; m++)
   {
     r.eig.push_back(qn.GetEigenvalue(m));
@@ -842,6 +844,16 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
     Mpi::GlobalMaxLoc(1, &max2, &dof, Mpi::World());
     r.weight.push_back(max2 / norm2);
     r.dof.push_back(dof);
+    x *= 1.0 / std::sqrt(norm2);
+    xs.push_back(x);
+  }
+  r.overlap.resize(nconv, nconv);
+  for (int i = 0; i < nconv; i++)
+  {
+    for (int j = 0; j < nconv; j++)
+    {
+      r.overlap(i, j) = linalg::Dot(Mpi::World(), xs[j], xs[i]);
+    }
   }
   return r;
 }
@@ -1038,6 +1050,47 @@ TEST_CASE("Quasi-Newton finds eigenpairs with linearly dependent eigenvectors",
     CHECK(r.backward_error[m] <= tol);
     CHECK(r.weight[m] >= 1.0 - 1.0e-12);
   }
+}
+
+// A degenerate eigenvalue whose eigenvectors lie in the span of the deflated ones is
+// returned as often as its multiplicity. Dofs 1 and 2 have the same roots: the double lower
+// root is found and deflated first, with eigenvectors which span dofs 1 and 2, and those of
+// the double upper root are in that span, so neither is deflated. Four guesses lead to the
+// upper root, with the eigenvectors of dof 1, of dof 2, and of their sum and difference:
+// the eigenpairs which the last two find are combinations of the first two, found before.
+// With 6 eigenvalues requested, the upper root of dof 3 is returned too.
+TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multiplicity",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 4.0, 9.0}));
+  RequireNotFirstDofs(p, 3);
+  const auto lo4 = LowerRoot(p, 4.0), up4 = UpperRoot(p, 4.0), lo9 = LowerRoot(p, 9.0),
+             up9 = UpperRoot(p, 9.0);
+  const std::complex<double> off(1.0e-4, 1.0e-4);
+  const int num = GENERATE(5, 6);
+  const auto r = RunQuasiNewtonV(p,
+                                 {{lo4 + off, {{1, 1.0}}},
+                                  {lo4 + off, {{2, 1.0}}},
+                                  {lo9 + off, {{3, 1.0}}},
+                                  {up4 + off, {{1, 1.0}}},
+                                  {up4 + off, {{2, 1.0}}},
+                                  {up4 + off, {{1, 1.0}, {2, 1.0}}},
+                                  {up4 + off, {{1, 1.0}, {2, -1.0}}},
+                                  {up9 + off, {{3, 1.0}}}},
+                                 num, 0.5, tol);
+  CAPTURE(r.out, num);
+  const std::vector<std::complex<double>> expected = {lo4, lo4, lo9, up4, up4, up9};
+  REQUIRE(r.eig.size() == static_cast<std::size_t>(num));
+  for (int m = 0; m < num; m++)
+  {
+    CAPTURE(m, r.eig[m], expected[m]);
+    CHECK(std::abs(r.eig[m] - expected[m]) <= 1.0e-8 * std::abs(expected[m]));
+    CHECK(r.backward_error[m] <= tol);
+  }
+  // The two eigenvectors of each double root are independent.
+  CHECK(std::abs(r.overlap(0, 1)) < 0.99);
+  CHECK(std::abs(r.overlap(3, 4)) < 0.99);
 }
 
 // An eigenpair which is not deflated can be found again, from another guess: it is then

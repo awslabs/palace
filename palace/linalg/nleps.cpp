@@ -676,18 +676,37 @@ int QuasiNewtonSolver::Solve()
         const double scale = linalg::Norml2(GetComm(), v);
         const bool deflate = (scale >= span_tol * norm_x);
         // An eigenpair which is not deflated can be found again: it is one found before
-        // if its eigenvalue and eigenvector are those of one.
+        // if its eigenvector lies in the span of the eigenvectors found with its
+        // eigenvalue, more than one for a degenerate eigenvalue (a combination of them is
+        // an eigenvector too).
         bool found_before = false;
         if (in_range && !deflate)
         {
+          std::vector<const ComplexVector *> same;
           for (const auto &f : found)
           {
-            if (std::abs(f.eig - eig) <= span_tol * std::abs(f.eig) &&
-                std::abs(linalg::Dot(GetComm(), x, f.x)) >= 0.99 * norm_x)
+            if (std::abs(f.eig - eig) <= span_tol * std::abs(f.eig))
             {
-              found_before = true;
-              break;
+              same.push_back(&f.x);
             }
+          }
+          if (const int m = static_cast<int>(same.size()); m > 0)
+          {
+            // The projection P onto their span has ‖P x‖² = bᴴ Gs⁻¹ b, with b = Xsᴴ x and
+            // the Gram matrix Gs = Xsᴴ Xs of these eigenvectors Xs.
+            Eigen::MatrixXcd Gs(m, m);
+            Eigen::VectorXcd b(m);
+            for (int i = 0; i < m; i++)
+            {
+              b(i) = linalg::Dot(GetComm(), x, *same[i]);
+              for (int j = 0; j <= i; j++)
+              {
+                Gs(j, i) = linalg::Dot(GetComm(), *same[i], *same[j]);
+                Gs(i, j) = std::conj(Gs(j, i));
+              }
+            }
+            const double proj2 = std::real(b.dot(Gs.fullPivLu().solve(b)));
+            found_before = (proj2 >= 0.99 * 0.99 * norm_x * norm_x);
           }
         }
         if (print > 0)
