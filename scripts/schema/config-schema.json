@@ -3103,7 +3103,7 @@
         },
         "PreconditionerLag": {
           "type": "integer",
-          "description": "Number of quasi-Newton iterations between preconditioner updates (`0` updates it at every iteration, as `1`).",
+          "description": "Number of quasi-Newton iterations between preconditioner updates (`0` updates it at every iteration, as `1`), and of the windows in which an attempt stalls (see `NonlinearMaxIts`).",
           "minimum": 0,
           "default": 10,
           "x-palace-advanced": true
