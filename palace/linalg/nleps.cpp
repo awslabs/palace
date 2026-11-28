@@ -416,19 +416,16 @@ int QuasiNewtonSolver::Solve()
   Eigen::FullPivLU<Eigen::MatrixXcd> G_lu;
   Eigen::VectorXcd u2, z2, c2, w2, v2, du2, v2_trial;
 
-  // Storage for the deflated eigenvectors, and for the eigenpairs found above the target:
-  // the unit eigenvector of a deflated eigenpair is X z, with its coefficients z in the
-  // first columns of X, and that of an eigenpair which is not deflated is found_vec[vec].
+  // Storage for the deflated eigenvectors, and for the eigenpairs found above the target,
+  // with their unit eigenvectors.
   struct FoundEigenpair
   {
     std::complex<double> eig;
-    Eigen::VectorXcd z;
-    int vec;
+    ComplexVector x;
   };
   std::vector<ComplexVector> X;
   X.reserve(nev);
   std::vector<FoundEigenpair> found;
-  std::vector<ComplexVector> found_vec;
 
   // Set defaults.
   if (nleps_it <= 0)
@@ -657,15 +654,13 @@ int QuasiNewtonSolver::Solve()
       // (λ, x) of T itself, T(λ) x = u: with deflation, x is not normalized, and ‖x‖ < 1
       // when x lies near the span of the deflated eigenvectors.
       double norm_x = 0.0;
-      Eigen::VectorXcd Sv2;  // (λ I - H)⁻¹ v2
       if (res < rtol)
       {
         x = v;
         if (k > 0)
         {
           const Eigen::MatrixXcd S = eig * Eigen::MatrixXcd::Identity(k, k) - H;
-          Sv2 = S.fullPivLu().solve(v2);
-          linalg::AXPY(1.0, MatVecMult(X, Sv2), x);
+          linalg::AXPY(1.0, MatVecMult(X, S.fullPivLu().solve(v2)), x);
         }
         norm_x = linalg::Norml2(GetComm(), x);
       }
@@ -685,31 +680,10 @@ int QuasiNewtonSolver::Solve()
         bool found_before = false;
         if (in_range && !deflate)
         {
-          Eigen::VectorXcd Xx;  // Xᴴ x, for the eigenvectors of the deflated eigenpairs
           for (const auto &f : found)
           {
-            if (std::abs(f.eig - eig) > span_tol * std::abs(f.eig))
-            {
-              continue;
-            }
-            std::complex<double> overlap;
-            if (f.vec >= 0)
-            {
-              overlap = linalg::Dot(GetComm(), x, found_vec[f.vec]);
-            }
-            else
-            {
-              if (Xx.size() == 0)
-              {
-                Xx.resize(k);
-                for (int j = 0; j < k; j++)
-                {
-                  Xx(j) = linalg::Dot(GetComm(), x, X[j]);
-                }
-              }
-              overlap = f.z.dot(Xx.head(f.z.size()));
-            }
-            if (std::abs(overlap) >= 0.99 * norm_x)
+            if (std::abs(f.eig - eig) <= span_tol * std::abs(f.eig) &&
+                std::abs(linalg::Dot(GetComm(), x, f.x)) >= 0.99 * norm_x)
             {
               found_before = true;
               break;
@@ -728,23 +702,8 @@ int QuasiNewtonSolver::Solve()
         }
         if (in_range && !found_before)
         {
-          auto &f = found.emplace_back();
-          f.eig = eig;
-          if (deflate)
-          {
-            // The coefficients of x = v + X (λ I - H)⁻¹ v2 in X, with v the new column.
-            f.z.resize(k + 1);
-            f.z.head(k) = Sv2;
-            f.z(k) = scale;
-            f.z *= 1.0 / norm_x;
-            f.vec = -1;
-          }
-          else
-          {
-            found_vec.push_back(x);
-            found_vec.back() *= 1.0 / norm_x;
-            f.vec = static_cast<int>(found_vec.size()) - 1;
-          }
+          found.push_back({eig, x});
+          found.back().x *= 1.0 / norm_x;
         }
         if (deflate)
         {
@@ -1035,16 +994,7 @@ int QuasiNewtonSolver::Solve()
   for (const auto i : order)
   {
     eigenvalues.push_back(found[i].eig);
-    if (found[i].vec >= 0)
-    {
-      eigenvectors.push_back(std::move(found_vec[found[i].vec]));
-    }
-    else
-    {
-      Eigen::VectorXcd z_k = Eigen::VectorXcd::Zero(k);
-      z_k.head(found[i].z.size()) = found[i].z;
-      eigenvectors.push_back(MatVecMult(X, z_k));
-    }
+    eigenvectors.push_back(std::move(found[i].x));
   }
   nev = eigenvalues.size();
 
