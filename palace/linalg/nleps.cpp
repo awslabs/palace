@@ -899,13 +899,13 @@ int QuasiNewtonSolver::Solve()
   // attempts, until one gives an eigenvalue above the target (for the random guess, each
   // such eigenvalue starts the count again, until num_requested are found). A new attempt
   // follows one which converges at or below the target, once its eigenpair is deflated,
-  // without a restart, except for the random guess: the eigenvalues below the target of a
-  // random guess can be without number (as the gradient fields at λ = 0). Returns whether
-  // an attempt stalled while none gave an eigenvalue above the target.
+  // without a restart for the first max_restart of them: the eigenvalues below the target
+  // can be without number (as the gradient fields at λ = 0). Returns whether an attempt
+  // stalled while none gave an eigenvalue above the target.
   auto Refine = [&](int g, bool stall_exit)
   {
     bool stalled = false;
-    int restart = 0;
+    int restart = 0, num_below = 0;
     while (restart <= max_restart)
     {
       // With no deflated eigenpair, a new attempt from the same initial guess repeats the
@@ -924,7 +924,7 @@ int QuasiNewtonSolver::Solve()
           restart = 0;
           break;
         case Outcome::BELOW_DEFLATED:
-          restart = (g < num_init_guess) ? 0 : restart + 1;
+          restart = (num_below++ < max_restart) ? 0 : restart + 1;
           break;
         case Outcome::FOUND_BEFORE:
         case Outcome::BELOW:

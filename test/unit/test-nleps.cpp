@@ -1093,6 +1093,55 @@ TEST_CASE("Quasi-Newton returns a degenerate eigenvalue as often as its multipli
   CHECK(std::abs(r.overlap(3, 4)) < 0.99);
 }
 
+// The first MaxRestart convergences of a guess at or below the target, once deflated, are
+// followed by a new attempt without counting a restart, and the next ones count: the
+// eigenvalues below the target can be without number. Here the first guess is that of a
+// cluster of 6 close roots below the target 2.5i (the lower roots of dofs 1 to 6), with the
+// sum of their eigenvectors: its attempts converge to them one by one, at most
+// 2 MaxRestart + 1 = 5 times (6 times, and then to roots in the span of their eigenvectors,
+// without the limit), before the next guess gives the upper root of dof 7, above the
+// target.
+TEST_CASE("Quasi-Newton bounds the convergences below the target of a guess",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  std::vector<double> kc;
+  for (int j = 0; j < 6; j++)
+  {
+    kc.push_back(4.0 + 1.0e-3 * j);
+  }
+  kc.push_back(9.0);
+  const DiagonalLorentzProblem p(CoupledDofs(kc));
+  RequireNotFirstDofs(p, 7);
+  GuessVector cluster;
+  for (int j = 1; j <= 6; j++)
+  {
+    cluster.push_back({j, 1.0});
+  }
+  const auto l7 = UpperRoot(p, 9.0);
+  const auto r =
+      RunQuasiNewtonV(p,
+                      {{LowerRoot(p, 4.0) + std::complex<double>(1.0e-4, 1.0e-4), cluster},
+                       {l7 + std::complex<double>(0.0, 0.05), {{7, 1.0}}}},
+                      1, 2.5, tol);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 1);
+  CHECK(std::abs(r.eig[0] - l7) <= 1.0e-8 * std::abs(l7));
+  if (Mpi::Root(Mpi::World()))
+  {
+    // The convergences below the target before the one above it.
+    const std::regex converged(R"(Quasi-Newton converged in \d+ iterations )"
+                               R"(\(([+-]?[0-9.]+e[+-][0-9]+)([+-][0-9.]+e[+-][0-9]+)i\))");
+    int below = 0;
+    for (auto it = std::sregex_iterator(r.out.begin(), r.out.end(), converged);
+         it != std::sregex_iterator() && std::stod((*it)[2].str()) < 2.5; ++it)
+    {
+      below++;
+    }
+    CHECK(below <= 5);
+  }
+}
+
 // An eigenpair which is not deflated can be found again, from another guess: it is then
 // recognized, and returned once. Here, as in the test above, the upper roots of dofs 1 and
 // 2 are not deflated, and a second guess of the upper root of dof 1 converges to it again,
