@@ -947,6 +947,81 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
   }
 
+  // [test only] Rayleigh quotients of the converged eigenpairs: the eigenvalues closest to
+  // the solver's for which the bilinear form xᵀ T(λ) x and the Hermitian form xᴴ T(λ) x of
+  // T(λ) = K + λ C + λ² M vanish (for the linear problem, μ with T(μ) = K - μ M). With
+  // complex symmetric operators, the left eigenvector is the conjugate of the right one, so
+  // the bilinear quotient is second-order accurate in the eigenvector error.
+  if (!has_A2)
+  {
+    const auto comm = space_op.GetComm();
+    ComplexVector KE(Curl.Width()), CE(Curl.Width()), ME(Curl.Width());
+    KE.UseDevice(true);
+    CE.UseDevice(true);
+    ME.UseDevice(true);
+    // Returns xᵀ y and xᴴ y.
+    auto forms = [&](const ComplexVector &x, const ComplexVector &y)
+    {
+      const double rr = linalg::Dot(comm, x.Real(), y.Real());
+      const double ii = linalg::Dot(comm, x.Imag(), y.Imag());
+      const double ri = linalg::Dot(comm, x.Real(), y.Imag());
+      const double ir = linalg::Dot(comm, x.Imag(), y.Real());
+      return std::make_pair(std::complex<double>(rr - ii, ri + ir),
+                            std::complex<double>(rr + ii, ri - ir));
+    };
+    // Root of k + c λ + m λ² closest to λ, by Newton's method from λ.
+    auto root = [](std::complex<double> k, std::complex<double> c, std::complex<double> m,
+                   std::complex<double> l)
+    {
+      for (int it = 0; it < 20; it++)
+      {
+        const std::complex<double> f = k + l * (c + l * m), df = c + 2.0 * l * m;
+        if (df == 0.0)
+        {
+          break;
+        }
+        const std::complex<double> dl = f / df;
+        l -= dl;
+        if (std::abs(dl) <= 1.0e-16 * std::abs(l))
+        {
+          break;
+        }
+      }
+      return l;
+    };
+    // Frequency in GHz of an eigenvalue, as in eig.csv.
+    auto frequency = [&](std::complex<double> l)
+    {
+      const std::complex<double> omega = C ? l / 1i : std::sqrt(l);
+      return std::complex<double>(
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
+              (2.0 * std::numbers::pi),
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.imag()) /
+              (2.0 * std::numbers::pi));
+    };
+    for (int i = 0; i < num_report; i++)
+    {
+      eigen->GetEigenvector(i, E);
+      K->Mult(E, KE);
+      M->Mult(E, ME);
+      const auto [kb, kh] = forms(E, KE);
+      const auto [mb, mh] = forms(E, ME);
+      std::complex<double> cb = 0.0, ch = 0.0;
+      if (C)
+      {
+        C->Mult(E, CE);
+        std::tie(cb, ch) = forms(E, CE);
+      }
+      const std::complex<double> l = eigenvalues[i];
+      const std::complex<double> lb = C ? root(kb, cb, mb, l) : kb / mb;
+      const std::complex<double> lh = C ? root(kh, ch, mh, l) : kh / mh;
+      const auto f = frequency(l), fb = frequency(lb), fh = frequency(lh);
+      Mpi::Print(" [test only] Rayleigh quotients of mode {:d}: f = {:.15e}{:+.15e}i GHz "
+                 "(solver), {:.15e}{:+.15e}i (bilinear), {:.15e}{:+.15e}i (Hermitian)\n",
+                 i + 1, f.real(), f.imag(), fb.real(), fb.imag(), fh.real(), fh.imag());
+    }
+  }
+
   // The target window is checked with the configuration; a mode may converge outside it.
   for (std::size_t m = 0; m < iodata.domains.materials.size(); m++)
   {
