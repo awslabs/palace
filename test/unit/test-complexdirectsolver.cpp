@@ -28,6 +28,7 @@
 #include "linalg/superlucomplex.hpp"
 #include "linalg/vector.hpp"
 #include "models/spaceoperator.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/geodata.hpp"
@@ -150,10 +151,18 @@ void TestComplexDirectSolver(Solver<ComplexOperator> &solver, Solver<ComplexOper
 TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]")
 {
   // Complex symmetric and unsymmetric matrices, with and without the reuse of the
-  // reordering.
+  // reordering. The solvers store the permutation once per node, when STRUMPACK is built
+  // with that option: with STRUMPACK_SHARED_PERM_GROUP=1, every process acts as a node, so
+  // that on several processes the root broadcasts the permutation to the other node leaders
+  // as on several nodes. STRUMPACK reads the variable on every process at each reordering,
+  // so it is set before the solvers are constructed and restored after they are destroyed.
   MPI_Comm comm = Mpi::World();
   const bool unsymmetric = GENERATE(false, true);
   const bool reorder_reuse = GENERATE(true, false);
+  const bool process_as_node = GENERATE(false, true);
+  CAPTURE(unsymmetric, reorder_reuse, process_as_node);
+  ScopedEnvironmentVariable group("STRUMPACK_SHARED_PERM_GROUP",
+                                  process_as_node ? "1" : nullptr);
   StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT,
                                 SparseCompression::NONE, 0.0, 0, 0, false, reorder_reuse,
                                 0);
@@ -162,6 +171,10 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
                                         SparseCompression::NONE, 0.0, 0, 0, true, 0),
       true, true, false, true);
   TestComplexDirectSolver(solver, ref, 1.0e-11, unsymmetric);
+
+  // The solver object maps the elimination tree to the processes by factor size.
+  CHECK(solver.GetSolver().options().proportional_mapping() ==
+        strumpack::ProportionalMapping::FACTOR_MEMORY);
 }
 
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
@@ -336,13 +349,16 @@ TEST_CASE("SuperLU complex arithmetic solver", "[superlu][Serial][Parallel]")
 {
   // Complex symmetric and unsymmetric matrices, with and without the reuse of the row and
   // column permutations, on a 2D and on a 3D process grid (which has a depth above one
-  // from 8 processes).
+  // from 8 processes), and with the accuracy check of the factorizations (robust pivoting,
+  // on a 2D process grid).
   MPI_Comm comm = Mpi::World();
   const bool unsymmetric = GENERATE(false, true);
   const bool reorder_reuse = GENERATE(true, false);
   const bool use_3d = GENERATE(false, true);
-  SuperLUComplexSolver solver(comm, SymbolicFactorization::DEFAULT, use_3d, false,
-                              reorder_reuse, 0);
+  const bool robust_pivoting = GENERATE(false, true);
+  SuperLUComplexSolver solver(comm, SymbolicFactorization::DEFAULT,
+                              use_3d && !robust_pivoting, false, reorder_reuse, 0,
+                              robust_pivoting);
   MfemWrapperSolver<ComplexOperator> ref(
       std::make_unique<SuperLUSolver>(comm, SymbolicFactorization::DEFAULT, use_3d, true,
                                       0),

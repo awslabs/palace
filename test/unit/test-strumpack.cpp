@@ -6,7 +6,9 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "linalg/strumpack.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 
 #if defined(MFEM_USE_STRUMPACK)
@@ -153,6 +155,16 @@ TEST_CASE("StrumpackSolver unsymmetric sparsity pattern", "[strumpack][Serial][P
   }
   A.Mult(x_ex, b);
 
+  // The solver stores the permutation once per node, when STRUMPACK is built with that
+  // option. The tests run on one node, where the permutation is not sent to other nodes:
+  // with STRUMPACK_SHARED_PERM_GROUP=1, every process acts as a node, so that on several
+  // processes the root broadcasts the permutation to the other node leaders as on several
+  // nodes. STRUMPACK reads the variable on every process at each reordering, so it is set
+  // before the solver is constructed and restored after the solver is destroyed.
+  const bool process_as_node = GENERATE(false, true);
+  CAPTURE(process_as_node);
+  ScopedEnvironmentVariable group("STRUMPACK_SHARED_PERM_GROUP",
+                                  process_as_node ? "1" : nullptr);
   StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
                             0.0, 0, 0, false, 0);
   strumpack.SetOperator(A);
@@ -277,6 +289,25 @@ TEST_CASE("StrumpackSolver BLR compression of an indefinite matrix",
   const double res =
       std::sqrt(mfem::InnerProduct(comm, r, r) / mfem::InnerProduct(comm, b, b));
   CHECK(res <= 1.0e-6);
+}
+
+// The solver maps the elimination tree to the processes by factor size unless its last
+// constructor argument is false (the mode eigenvalue solver), which keeps the STRUMPACK
+// default, by the operations of the factorization.
+TEST_CASE("StrumpackSolver proportional mapping", "[strumpack][Serial][Parallel]")
+{
+  struct Probe : public StrumpackSolver
+  {
+    using StrumpackSolver::StrumpackSolver;
+    auto Mapping() const { return this->solver_->options().proportional_mapping(); }
+  };
+  MPI_Comm comm = Mpi::World();
+  const Probe by_factor_size(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
+                             0.0, 0, 0, false, 0);
+  const Probe by_operations(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
+                            0.0, 0, 0, false, 0, false);
+  CHECK(by_factor_size.Mapping() == strumpack::ProportionalMapping::FACTOR_MEMORY);
+  CHECK(by_operations.Mapping() == strumpack::ProportionalMapping::FLOPS);
 }
 
 }  // namespace palace

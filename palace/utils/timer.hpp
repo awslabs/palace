@@ -31,6 +31,7 @@ public:
   enum Index
   {
     INIT = 0,
+    MPI_STARTUP,           // MPI initialization, including waiting for all processes
     MESH_PREPROCESS,       // Preprocessing mesh
     CONSTRUCT,             // Space and operator construction
     WAVE_PORT,             // Wave port solver
@@ -41,6 +42,8 @@ public:
     KSP_SETUP,             // Linear solver setup
     KSP_PRECONDITIONER,    // Linear solver preconditioner
     KSP_COARSE_SOLVE,      // Linear solver coarse-level solve
+    KSP_SUBDOMAIN_SOLVE,   // Linear solver subdomain solve (PML regions)
+    KSP_INITIAL_GUESS,     // Linear solver initial guess from previous solutions
     TS,                    // Time integrator
     EPS,                   // Eigenvalue problem solver
     DIV_FREE,              // Divergence-free projection
@@ -63,6 +66,7 @@ public:
   // clang-format off
   static constexpr auto descriptions = std::to_array<std::string_view>({
       "Initialization",
+      "  MPI Startup",
       "  Mesh Preprocessing",
       "Operator Construction",
       "  Wave Ports",
@@ -73,6 +77,8 @@ public:
       "  Setup",
       "  Preconditioner",
       "  Coarse Solve",
+      "  Subdomain Solve",
+      "  Initial Guess",
       "Time Stepping",
       "Eigenvalue Solve",
       "Div.-Free Projection",
@@ -242,6 +248,9 @@ private:
   }
 
 public:
+  BlockTimer(const BlockTimer &) = delete;
+  BlockTimer &operator=(const BlockTimer &) = delete;
+
   BlockTimer(Index i, bool count = true) : count(count)
   {
     // Start timing when entering the block, interrupting whatever we were timing before.
