@@ -4,6 +4,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
@@ -17,6 +18,7 @@
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
+#include "utils/dorfler.hpp"
 
 namespace palace
 {
@@ -176,7 +178,17 @@ TEST_CASE("Flux error estimators on mixed-geometry meshes",
     {
       auto estimator = MakeEstimator(ComplexVector());
       ErrorIndicator ind_c;
-      estimator.AddErrorIndicator(X, 1.0, ind_c);
+      // Complex electric fields require their frequency; this constant material does not
+      // depend on it, so any fixture frequency gives the same estimate.
+      constexpr double omega = 1.0;
+      if constexpr (requires { estimator.AddErrorIndicator(X, 1.0, omega, ind_c); })
+      {
+        estimator.AddErrorIndicator(X, 1.0, omega, ind_c);
+      }
+      else
+      {
+        estimator.AddErrorIndicator(X, 1.0, ind_c);  // Magnetic flux: no frequency
+      }
       Vector expected(ref_re.Local().Size());
       {
         const auto *hre = ref_re.Local().HostRead();
@@ -184,7 +196,9 @@ TEST_CASE("Flux error estimators on mixed-geometry meshes",
         auto *he = expected.HostWrite();
         for (int i = 0; i < expected.Size(); i++)
         {
-          he[i] = std::sqrt(hre[i] * hre[i] + him[i] * him[i]);
+          // At the same physical energy denominator, a peak phasor's squared
+          // error has half the weight of each instantaneous real-field result.
+          he[i] = std::sqrt(0.5 * (hre[i] * hre[i] + him[i] * him[i]));
         }
       }
       Compare(ind_c.Local(), expected, "complex estimate");
@@ -276,6 +290,97 @@ TEST_CASE("2D curl flux error estimator", "[errorestimator][Serial][Parallel][GP
   FiniteElementSpace l2_value_fespace(mesh, &l2_value_fec);
   CHECK_THROWS(CurlFluxErrorEstimator<Vector>(mat_op, l2_value_fespace, h1_fespaces,
                                               1.0e-14, 1000, 0, false));
+}
+
+// The flux error estimators use the background material of the PML regions (the stretched
+// PML tensors replace it only in the system matrices): the error indicators match those of
+// the same mesh and fields without PML, rather than vanishing in the PML and spuriously
+// growing at the PML interface.
+TEST_CASE("Flux error estimators use the background material in PML regions",
+          "[errorestimator][pml][Serial][Parallel]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  auto smesh = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON);
+  for (int i = 0; i < smesh.GetNE(); i++)
+  {
+    mfem::Vector c;
+    smesh.GetElementCenter(i, c);
+    smesh.SetAttribute(i, (c(2) > 0.75) ? 2 : 1);  // +z PML layer of thickness 0.25
+  }
+  smesh.SetAttributes();
+  smesh.EnsureNodes();
+  Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+  constexpr int order = 2;
+  fem::DefaultIntegrationOrder::p_trial = order;
+
+  std::vector<config::MaterialData> materials(2);
+  for (int k = 0; k < 2; k++)
+  {
+    materials[k].attributes = {k + 1};
+    materials[k].epsilon_r.s = {2.0, 3.0, 4.0};
+    materials[k].mu_r.s = {1.0, 1.5, 2.0};
+  }
+  config::PMLData pml;
+  pml.attributes = {2};
+  pml.reference_frequency = 2.0;
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op_pml(materials, periodic, ProblemType::DRIVEN, mesh, {pml});
+  MaterialOperator mat_op_ref(materials, periodic, ProblemType::DRIVEN, mesh);
+  REQUIRE(mat_op_pml.HasPML());
+  REQUIRE(!mat_op_ref.HasPML());
+
+  mfem::ND_FECollection nd_fec(order, mesh.Dimension());
+  mfem::RT_FECollection rt_fec(order - 1, mesh.Dimension());
+  FiniteElementSpaceHierarchy nd_fespaces(
+      std::make_unique<FiniteElementSpace>(mesh, &nd_fec));
+  FiniteElementSpaceHierarchy rt_fespaces(
+      std::make_unique<FiniteElementSpace>(mesh, &rt_fec));
+  auto &nd_fespace = nd_fespaces.GetFinestFESpace();
+  auto &rt_fespace = rt_fespaces.GetFinestFESpace();
+  constexpr double tol = 1.0e-14;
+  constexpr int max_it = 1000, print = 0;
+  constexpr bool use_mg = false;
+
+  auto Check = [&](auto MakeEstimator, const FiniteElementSpace &fespace)
+  {
+    Vector X(fespace.GetTrueVSize());
+    X.UseDevice(true);
+    FillRandom(X, 13);
+    ErrorIndicator ind_pml, ind_ref;
+    MakeEstimator(mat_op_pml).AddErrorIndicator(X, 1.0, ind_pml);
+    MakeEstimator(mat_op_ref).AddErrorIndicator(X, 1.0, ind_ref);
+    const auto *hp = ind_pml.Local().HostRead();
+    const auto *hr = ind_ref.Local().HostRead();
+    REQUIRE(ind_pml.Local().Size() == mesh.GetNE());
+    for (int i = 0; i < mesh.GetNE(); i++)
+    {
+      INFO("element " << i << " (attribute " << mesh.Get().GetAttribute(i) << ")");
+      CHECK(hr[i] > 0.0);
+      CHECK_THAT(hp[i], WithinRel(hr[i], 1.0e-8));
+    }
+  };
+
+  SECTION("Curl flux estimator")
+  {
+    Check(
+        [&](const MaterialOperator &mat_op)
+        {
+          return CurlFluxErrorEstimator<Vector>(mat_op, rt_fespace, nd_fespaces, tol,
+                                                max_it, print, use_mg);
+        },
+        rt_fespace);
+  }
+
+  SECTION("Gradient flux estimator")
+  {
+    Check(
+        [&](const MaterialOperator &mat_op)
+        {
+          return GradFluxErrorEstimator<Vector>(mat_op, nd_fespace, rt_fespaces, tol,
+                                                max_it, print, use_mg);
+        },
+        nd_fespace);
+  }
 }
 
 // The flux error is measured in the energy norm, ‖ε^{-1/2} (D − ε E)‖ for the gradient flux
@@ -400,6 +505,73 @@ TEST_CASE("Flux recovery minimizes the energy-norm error across material interfa
     CHECK(weighted < 1.0e-10);
     CHECK(unweighted > 1.0e-3);
   }
+}
+
+TEST_CASE("Dorfler marking with processes without error",
+          "[errorestimator][Serial][Parallel]")
+{
+  // All the error is on the first process. The second has only zero estimates, as for
+  // masked PML elements, and the others none: they must not lower the threshold, and the
+  // marking is that of the first process alone, the largest estimate.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm);
+  Vector e((rank == 0) ? 3 : (rank == 1) ? 2 : 0);
+  e = 0.0;
+  if (rank == 0)
+  {
+    e(0) = 1.0;
+    e(1) = 3.0;
+    e(2) = 2.0;
+  }
+  const auto [threshold, marked_fraction] = utils::ComputeDorflerThreshold(comm, e, 0.5);
+  CHECK(threshold == 3.0);
+  CHECK_THAT(marked_fraction, WithinRel(9.0 / 14.0, 1.0e-14));
+}
+
+// The elements of a process are split among its OpenMP threads, so with fewer elements than
+// threads, the libCEED operators of some threads are empty (as when a mesh has fewer
+// elements than processes, one element on each). With a single element, the recovered
+// flux B = ∇ × E = 1 is exact and the error vanishes.
+TEST_CASE("Flux error estimator on threads without elements",
+          "[errorestimator][Serial][Parallel]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  auto smesh = mfem::Mesh::MakeCartesian2D(1, 1, mfem::Element::QUADRILATERAL);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+  constexpr int order = 2;
+  fem::DefaultIntegrationOrder::p_trial = order;
+
+  config::MaterialData material;
+  material.attributes = {1};
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op({material}, periodic, ProblemType::EIGENMODE, mesh);
+
+  mfem::ND_FECollection nd_fec(order, 2);
+  mfem::H1_FECollection h1_fec(order, 2);
+  mfem::L2_FECollection l2_fec(order - 1, 2, mfem::BasisType::GaussLegendre,
+                               mfem::FiniteElement::INTEGRAL);
+  FiniteElementSpace nd_fespace(mesh, &nd_fec), l2_fespace(mesh, &l2_fec);
+  FiniteElementSpaceHierarchy h1_fespaces(
+      std::make_unique<FiniteElementSpace>(mesh, &h1_fec));
+
+  mfem::ParGridFunction E(&nd_fespace.Get());
+  mfem::VectorFunctionCoefficient E_coeff(2,
+                                          [](const mfem::Vector &x, mfem::Vector &v)
+                                          {
+                                            v(0) = -0.5 * x(1);
+                                            v(1) = 0.5 * x(0);
+                                          });
+  E.ProjectCoefficient(E_coeff);
+  Vector e(nd_fespace.GetTrueVSize()), b(l2_fespace.GetTrueVSize());
+  E.GetTrueDofs(e);
+  l2_fespace.GetDiscreteInterpolator(nd_fespace).Mult(e, b);
+
+  CurlFluxErrorEstimator<Vector> estimator(mat_op, l2_fespace, h1_fespaces, 1.0e-14, 1000,
+                                           0, false);
+  ErrorIndicator indicator;
+  estimator.AddErrorIndicator(b, 1.0, indicator);
+  CHECK(indicator.Local().Size() == mesh.GetNE());
+  CHECK(indicator.Max(comm) < 1.0e-10);
 }
 
 }  // namespace palace

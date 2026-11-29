@@ -98,7 +98,8 @@ of the driven solver as well as the following additional files:
     amplitudes at the mesh boundary plane, $\bm{Y}_{\mathrm{syn}}$ is the exported L/R/C pencil, and
     $\bm{G}$/$\bm{H}$ are the frequency-dependent source/observation maps. A wave port's columns are
     its projected $\bm{n}\times\bm{H}$ vector (which rotates with frequency for a hybrid mode); a
-    lumped port's columns are a fixed selector on its terminal node. Aux rows are zero. `rom-coupled-G.csv`
+    lumped port's columns are its voltage functional on the basis vectors, almost all of it on its
+    terminal node. Aux rows are zero. `rom-coupled-G.csv`
     and `rom-coupled-H.csv` tabulate $\bm{G}$ and $\bm{H}$ over the sweep grid (columns keyed by node
     label and port). To reconstruct the S-parameters at a swept frequency $\omega$: (1) assemble
     $\bm{Y}_{\mathrm{syn}}(\omega) = \widehat{\bm{L}}^{-1}/s + \widehat{\bm{R}}^{-1} + s\,\widehat{\bm{C}}$
@@ -120,7 +121,45 @@ of the driven solver as well as the following additional files:
   - (When synthesized eigenvalue estimates are found): `rom-eigenvalues.csv`,
     `rom-eigenvectors-re.csv`, and `rom-eigenvectors-im.csv`. These contain estimates of the
     synthesized system's eigenfrequencies, quality factors, and HDM errors, together with the real
-    and imaginary parts of the corresponding eigenvectors in the synthesized node space.
+    and imaginary parts of the corresponding eigenvectors in the synthesized node space. An
+    HDM error is NaN when a wave port mode does not converge at the complex frequency of the
+    estimate, so that the error is not evaluated; *Palace* warns which estimates these are.
+    A root with ``\mathrm{Im}~f < 0`` grows in time, which its quality factor, from
+    ``|\mathrm{Im}~f|``, does not show: the poles of the AAA fits of frequency-dependent
+    boundaries, for example of wave ports in lossy or frequency-dependent media, are not
+    constrained to the stable half-plane, so that the circuit can match the reduced-order model on
+    the band and not be stable, for example in a transient circuit simulation. *Palace* warns how
+    many estimates have ``\mathrm{Im}~f < 0``.
+  - (With interface dielectric postprocessing): `rom-interface-<idx>-C.csv`, one file per
+    [`config["Boundaries"]["Postprocessing"]["Dielectric"]`](../config/reference.md#config-boundaries-postprocessing-dielectric)
+    entry, where `<idx>` is its `"Index"`. It holds the interface capacitance matrix
+    ``\widehat{\bm{C}}_{\Gamma}``: the electric energy form of the interface (the numerator of
+    the participation ratio in `surface-Q.csv`) projected onto the reduced basis and normalized
+    like ``\widehat{\bm{C}}``, with the same node labels and order as `rom-C-re.csv` and zero
+    rows and columns for auxiliary states. It is real, symmetric, and positive semidefinite,
+    independent of frequency, free of port terminations (unlike ``\widehat{\bm{C}}``, which
+    includes the lumped port capacitances), linear in the interface `"Thickness"`, and
+    independent of the interface `"LossTan"`. For the synthesized node coordinates
+    ``\bm{y}`` of a field given by its peak phasor, such as a row of `rom-eigenvectors-*.csv`,
+    the time-averaged interface energy of the field is
+    ``U_{\Gamma} = \tfrac{1}{4}\bm{y}^{H}\widehat{\bm{C}}_{\Gamma}\bm{y}``, just as its
+    time-averaged electric energy is
+    ``U_{E} = \tfrac{1}{4}\bm{y}^{H}(\mathrm{Re}~\widehat{\bm{C}})\bm{y}``, so that its surface
+    participation ratio is ``p_{\Gamma} = U_{\Gamma}/U_{E}``. The loss of the interface enters
+    the circuit as ``\widehat{\bm{C}} - i\tan\delta_{\Gamma}\,\widehat{\bm{C}}_{\Gamma}``: as for
+    the loss tangent of a material, whose permittivity is ``\varepsilon(1 - i\tan\delta)``, it
+    is subtracted from ``\mathrm{Im}~\widehat{\bm{C}}``, which is negative semidefinite. The
+    denominator of `surface-Q.csv` includes the lumped port capacitances but not those of
+    `"Impedance"` boundaries, while ``U_{E}`` includes every capacitive boundary term. With a
+    frequency-dependent permittivity in the model, ``U_{E}`` is the energy of its
+    high-frequency permittivity ``\varepsilon_\infty``, without the polarization energy of the
+    material, which the auxiliary states carry, and with PML regions, ``U_{E}`` includes their
+    energy, which `surface-Q.csv` leaves out: in both cases, ``p_{\Gamma}`` differs from
+    `surface-Q.csv` for every interface (the loss of the circuit does not involve ``U_{E}``).
+    Like ``\widehat{\bm{C}}``, the matrix of an `"MS"` interface next to a frequency-dependent
+    substrate uses ``\varepsilon_\infty`` of the substrate, where `surface-Q.csv` uses
+    ``|\varepsilon(i\omega)|`` at the frequency of the field. *Palace* prints the
+    participations of each synthesized eigenvector with its eigenvalue estimate.
 
 There are several constraints and considerations for using this feature:
 
@@ -130,7 +169,14 @@ There are several constraints and considerations for using this feature:
     frequency dependence in the synthesized matrices, as described in [Synthesizing
     Frequency-Dependent Boundary Conditions](#Synthesizing-Frequency-Dependent-Boundary-Conditions)
     below. The fit accuracy is governed by `"AdaptiveTol"`; *Palace* prints the per-boundary fit
-    residual and warns if it cannot be met.
+    residual and warns if it cannot be met. The tolerance applies on the real frequency band of
+    the sweep: at complex frequencies off the band, for example next to a damped material
+    resonance, the synthesized circuit can differ from the reduced model by much more than
+    the tolerance, where the reduced model itself still agrees with the full model. Only the
+    rational volume-permittivity terms are realized exactly in the retained reduced
+    directions. Native `DjordjevicSarkar` terms and material-dependent port and absorbing
+    boundary responses are fits; real-band fit control does not certify complex-plane or
+    resonance accuracy.
   - All `LumpedPort` attributes must be orthogonal to each other, since these are separated out as
     individual rows and columns in the circuit matrix. For *Palace*'s Nédélec meshes, this means
     that lumped ports cannot share parallel edges, since the degree of freedom on the edge
@@ -301,7 +347,8 @@ Setting $\bm{E}_1 = \bm{e}_j$ fixes the port-mode normalization:
 *Palace* scales ``\bm{e}_j`` so that ``\int_{\Gamma_j} |\bm{e}_j|^2 \, dS = |Z_R| \sum_e W_e / L_e``,
 summed over the port's lumped elements with widths ``W_e`` and lengths ``L_e``. For a single
 rectangular element this corresponds to a port voltage ``V_j = \sqrt{|Z_R|}``, i.e. a mode carrying
-unit power referenced to ``Z_R``.
+unit raw power overlap (0.5 W time-averaged) referenced to ``Z_R``. The driven incident wave
+is ``\sqrt{2}`` times this mode.
 
 The [reference](../reference.md) discusses the relationship between physical surface impedance on a
 port ``Z_s`` and the circuit characteristic impedance ``Z``. For ports that are not purely resistive
@@ -327,11 +374,10 @@ unlike a lumped port — it contributes up to two columns to the basis (its real
 each retained only if it survives the orthogonalization tolerance). A mode with a uniform phase, such
 as a TEM mode, also in a lossy line, is rotated to be real and contributes a single column.
 
-Second, the unit-power normalization is imposed slightly differently. The cross-section eigensolve
-already normalizes ``\bm{w}_p`` to carry unit power (``|\bm{E}\times\bm{H}^*|`` integrated over the
-port), so the wave-port boundary enters the weight matrix with a flat weight at the same nominal
-reference impedance ``Z_R``. The end state is the same — each included port mode carries unit
-power referenced to ``Z_R`` — but for wave ports the normalization comes from the eigenproblem rather
+Second, the unit-overlap normalization is imposed slightly differently. The cross-section eigensolve
+already normalizes ``\bm{w}_p`` to unit raw power overlap (``|\int (\bm{E}\times\bm{H}^*)\cdot\bm{n}\,dS|=1``), so the wave-port boundary enters the weight matrix with a flat weight at the same nominal
+reference impedance ``Z_R``. The end state is the same — each included port mode has unit
+reference overlap, not a 1 W time-averaged physical excitation — but for wave ports the normalization comes from the eigenproblem rather
 than from a geometric factor.
 
 Note that this orthogonalization fixes the wave-port mode *shape* at the single reference frequency.
@@ -356,7 +402,10 @@ bulk modes this corresponds to an orthogonalization according to the inner produ
 \langle \bm{E}_1, \bm{E}_2 \rangle_\Omega = \int_\Omega dV \bm{E}_1 \varepsilon \bm{E}_2,
 ```
 
-which is the electric domain energy, up to a factor of 2. An appealing aspect of this inner product is
+which is the electric domain energy, up to a factor of 2. (For a frequency-dependent material
+the coefficient is its high-frequency permittivity ``\varepsilon_\infty``, so this is a norm
+which does not depend on frequency, not the stored electric energy of the field and the
+polarization.) An appealing aspect of this inner product is
 that it corresponds to a sensible physical quantity and converges to stable values with changing
 finite element order or mesh refinement. We refer to this orthogonalization rule as `"Energy"`.
 
@@ -381,9 +430,13 @@ dispersion differs per boundary type:
     lossy dielectric, ``k_n`` is complex and its imaginary part, the attenuation of the mode, is
     fit along with its real part (unless it is below the fit tolerance), so the synthesized port
     load carries the attenuation of the port line like the driven solver.
-  - **Second-order absorbing (farfield) boundary.** Here ``f(\omega) = 0.5/\omega``, which is exactly
+  - **Second-order absorbing (farfield) boundary.** For a constant adjacent material,
+    ``f(\omega) = 0.5/\omega``, which is exactly
     a single pole at ``\omega = 0`` with residue ``0.5``. This is injected analytically — no fit is
-    needed.
+    needed. The projected boundary form carries the negative sign of the second-order
+    coefficient. Next to a frequency-dependent material, the first- and second-order
+    scalars ``\omega r(\omega)`` and ``0.5/(\omega r(\omega))`` are fitted instead, with
+    ``r = \sqrt{\epsilon_\mathrm{wave}/\epsilon_\infty}``; this response is generally not rational.
   - **Surface conductivity.** The boundary term is ``(i\omega / Z(\omega))\,\bm{M}_b`` with the
     skin-depth surface impedance ``Z(\omega)`` (and an optional finite-thickness correction). The
     leading ``i`` is carried by the (purely imaginary) projected boundary mass, so the scalar that is

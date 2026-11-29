@@ -265,9 +265,11 @@ TEST_CASE("TetToHex", "[geodata][Serial]")
                              tet_FESpace->GetOrdering());
     fem::InterpolateFunction(xyz_samples, hex_nodes_on_linear_hex, hex_vals,
                              hex_FESpace->GetOrdering());
+    const auto *T = tet_vals.HostRead();
+    const auto *H = hex_vals.HostRead();
     for (int i = 0; i < tet_vals.Size(); i++)
     {
-      CHECK_THAT(tet_vals(i), WithinAbs(hex_vals(i), 1e-9));
+      CHECK_THAT(T[i], WithinAbs(H[i], 1e-9));
     }
   }
 #endif
@@ -466,7 +468,8 @@ TEST_CASE("PeriodicGmsh", "[geodata][Serial]")
               .empty());
 }
 
-TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
+TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",
+                 "[geodata][Serial]")
 {
   // Unit cube hexahedral mesh with interior boundary elements (attribute 7) on z = 0.5,
   // spanning the domain (exterior boundary attributes 1-6).
@@ -512,7 +515,7 @@ TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
   mesh.FinalizeTopology();
   mesh.Finalize();
   mesh.SetAttributes();
-  const auto mesh_path = fs::temp_directory_path() / "palace-test-interior-sheet.mesh";
+  const auto mesh_path = temp_dir / "interior-sheet.mesh";
   {
     std::ofstream fo(mesh_path);
     mesh.Print(fo);
@@ -644,9 +647,8 @@ TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
     m.Print(fo);
     return m.GetNV();
   };
-  const auto nc_path = fs::temp_directory_path() / "palace-test-interior-sheet-nc.mesh";
-  const auto nc_cut_path =
-      fs::temp_directory_path() / "palace-test-interior-sheet-nc-cracked.mesh";
+  const auto nc_path = temp_dir / "interior-sheet-nc.mesh";
+  const auto nc_cut_path = temp_dir / "interior-sheet-nc-cracked.mesh";
   WriteNonconformal(mfem::Mesh(mesh), nc_path);
   const int nv_nc_cut = WriteNonconformal(
       std::move(*LoadMesh(Impedance(true), none, mesh_path)), nc_cut_path);
@@ -660,9 +662,6 @@ TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
   CHECK(LoadMesh(Impedance(true), none, nc_cut_path)->GetNV() == nv_nc_cut);
   CHECK(LoadMesh({{"PMC", {{"Attributes", {7}}}}}, none, nc_cut_path)->GetNV() ==
         nv_nc_cut);
-  fs::remove(nc_path);
-  fs::remove(nc_cut_path);
-  fs::remove(mesh_path);
 }
 
 TEST_CASE("Default conductivity sheet warning", "[geodata][Serial]")
@@ -760,7 +759,8 @@ TEST_CASE("Default conductivity sheet warning", "[geodata][Serial]")
 // MFEM identifies a face by its three smallest vertex numbers. A cracked quadrilateral with
 // three vertices on the crack front (at a corner of the crack) merges with its twin and the
 // crack closes there, unless the front vertices are numbered last.
-TEST_CASE("CrackQuadrilateralCorners", "[geodata][Serial]")
+TEST_CASE_METHOD(palace::test::SharedTempDir, "CrackQuadrilateralCorners",
+                 "[geodata][Serial]")
 {
   // Hexahedral mesh with an interior boundary (attribute 7) made of the four quadrilaterals
   // of z = 0.5 around the center of the domain: each has three vertices on the crack front
@@ -809,7 +809,7 @@ TEST_CASE("CrackQuadrilateralCorners", "[geodata][Serial]")
   mesh.FinalizeTopology();
   mesh.Finalize();
   mesh.SetAttributes();
-  const auto mesh_path = fs::temp_directory_path() / "palace-test-crack-quad-corners.mesh";
+  const auto mesh_path = temp_dir / "crack-quad-corners.mesh";
   {
     std::ofstream fo(mesh_path);
     mesh.Print(fo);
@@ -845,7 +845,52 @@ TEST_CASE("CrackQuadrilateralCorners", "[geodata][Serial]")
   }
   CHECK(n_crack == 8);
   CHECK(n_merged == 0);
-  fs::remove(mesh_path);
+}
+
+TEST_CASE("Mesh with fewer elements than processes", "[geodata][Serial][Parallel]")
+{
+  // A mesh of a single hexahedron: on more processes, the others have no elements. The
+  // conformal mesh is distributed by parts, the nonconformal one for adaptation whole.
+  const bool nonconformal = GENERATE(false, true);
+  CAPTURE(nonconformal);
+  const auto mesh_path =
+      fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh" / "cube_mesh_1_1_1_hex.msh";
+  json config = {{"Problem", {{"Type", "Electrostatic"}, {"Verbose", 0}}},
+                 {"Model", {{"Mesh", mesh_path.string()}}},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries",
+                  {{"Ground", {{"Attributes", {100}}}},
+                   {"Terminal", {{{"Index", 1}, {"Attributes", {101}}}}}}}};
+  if (nonconformal)
+  {
+    config["Model"]["Refinement"] = {{"MaxIts", 1}, {"Nonconformal", true}};
+  }
+  IoData iodata(config, false);
+  MPI_Comm comm = Mpi::World();
+  auto mesh = mesh::ReadMesh(iodata, comm);
+  REQUIRE(mesh);
+  CHECK(mesh->Nonconforming() == nonconformal);
+  CHECK(mesh->GetGlobalNE() == 1);
+  CHECK(mesh->GetNE() == (Mpi::Root(comm) ? 1 : 0));
+  REQUIRE(mesh->GetNodes());
+  CHECK(mesh->SpaceDimension() == 3);
+
+  // At most one element on a process is as balanced as the mesh can be.
+  CHECK(mesh::GetImbalanceRatio(*mesh) == 1.0);
+
+  // Refined, its eight elements are on the first process: a process without elements makes
+  // the rebalancing of either mesh due.
+  mesh->UniformRefinement();
+  const double ratio = mesh::RebalanceMesh(iodata, mesh);
+  CHECK((ratio > iodata.model.refinement.maximum_imbalance) == (Mpi::Size(comm) > 1));
+  CHECK(mesh->Nonconforming() == nonconformal);
+  CHECK(mesh->GetGlobalNE() == 8);
+  int ne = mesh->GetNE();
+  Mpi::GlobalSum(1, &ne, comm);
+  CHECK(ne == 8);
+  REQUIRE(mesh->GetNodes());
+  CHECK_THAT(mesh::GetVolume(*mesh, mesh::AttrToMarker(1, std::vector<int>{1})),
+             WithinRel(1.0, 1.0e-12));
 }
 
 TEST_CASE("Default IOData", "[iodata][Serial]")
