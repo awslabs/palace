@@ -578,16 +578,22 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const int max_size = subspace_growth.GetMaxSize(iodata.solver.eigenmode.n,
                                                   iodata.solver.eigenmode.max_size,
                                                   space_op.GetNDSpace().GlobalTrueVSize());
-  if (max_size != iodata.solver.eigenmode.max_size)
-  {
-    Mpi::Print(" Krylov subspace of {:d} vectors: a previous solve took more than {:d} "
-               "cycles\n",
-               max_size, SubspaceGrowth::max_cycles);
-  }
   eigen->SetNumModes(iodata.solver.eigenmode.n, max_size);
   const double tol =
       hybrid_seed ? iodata.solver.eigenmode.linear_tol : iodata.solver.eigenmode.tol;
-  eigen->SetTol(tol);
+  // The seed solve of the hybrid eigensolver keeps its tolerance with the grown subspace:
+  // the refinement of its eigenpairs sets their error.
+  const double eps_tol =
+      hybrid_seed ? tol
+                  : SubspaceGrowth::GetTol(tol, max_size, iodata.solver.eigenmode.max_size);
+  if (max_size > iodata.solver.eigenmode.max_size)
+  {
+    Mpi::Print(
+        " Krylov subspace of {:d} vectors and tolerance {:.2e}: a previous solve took "
+        "more than {:d} cycles\n",
+        max_size, eps_tol, SubspaceGrowth::max_cycles);
+  }
+  eigen->SetTol(eps_tol);
   eigen->SetMaxIter(iodata.solver.eigenmode.max_it);
   Mpi::Print(" Scaling γ = {:.3e}, δ = {:.3e}\n", eigen->GetScalingGamma(),
              eigen->GetScalingDelta());

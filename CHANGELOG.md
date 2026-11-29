@@ -42,8 +42,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cycles, not only one of three or more, until a warm start after such a solve takes more
     than one cycle. After a solve with the restriction which takes more than 10 Krylov
     cycles, the later solves of the adaptive run use 6 more basis vectors than the default
-    `config["Solver"]["Eigenmode"]["MaxSize"]`. SchemaVer 6-2-0
-    [PR 1205](https://github.com/awslabs/palace/pull/1205).
+    `config["Solver"]["Eigenmode"]["MaxSize"]`, and converge to a tenth of the tolerance.
+    SchemaVer 6-2-0 [PR 1205](https://github.com/awslabs/palace/pull/1205).
 
 #### Bug Fixes
 

@@ -73,6 +73,7 @@ private:
 
 public:
   static constexpr int max_cycles = 10, extra_vectors = 6;
+  static constexpr double tol_factor = 0.1;
 
   // The subspace dimension of the next solve for num_modes modes, from the configured one
   // (the configuration resolves an unset dimension to the default), at most the size of
@@ -85,6 +86,15 @@ public:
       return max_size;
     }
     return static_cast<int>(std::min(static_cast<long long int>(n + extra_vectors), size));
+  }
+
+  // The tolerance of a solve with the subspace dimension max_size, from the configured
+  // tolerance and dimension. With more vectors, SLEPc's error estimate can fall below the
+  // tolerance well before the eigenvalue error does, so the solves with the grown subspace
+  // converge to a tenth of the tolerance.
+  static double GetTol(double tol, int max_size, int configured_max_size)
+  {
+    return (max_size > configured_max_size) ? tol_factor * tol : tol;
   }
 
   // Records a solve: whether it used the quality factor region, and its number of Krylov

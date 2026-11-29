@@ -179,6 +179,12 @@ TEST_CASE("Eigenmode subspace growth", "[eigenmode][Serial]")
   // problem.
   CHECK(growth.GetMaxSize(3, 30, size) == 30);
   CHECK(growth.GetMaxSize(3, 18, 20) == 20);
+
+  // The solves with the grown subspace converge to a tenth of the tolerance, the others to
+  // the tolerance, also when the dimension is capped below the configured one.
+  CHECK(SubspaceGrowth::GetTol(1.0e-8, 24, 18) == 0.1 * 1.0e-8);
+  CHECK(SubspaceGrowth::GetTol(1.0e-8, 18, 18) == 1.0e-8);
+  CHECK(SubspaceGrowth::GetTol(1.0e-8, 12, 18) == 1.0e-8);
 }
 
 #if defined(PALACE_WITH_SLEPC)

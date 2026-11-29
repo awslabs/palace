@@ -41,7 +41,9 @@ tolerance: the eigenvalue errors of damped modes can be several times their erro
 estimates, and without the strongly damped Ritz values nothing else delays these first
 acceptances. After a solve which takes more than 10 Krylov cycles, as on a dense cluster of
 modes, the later solves use 6 more basis vectors than the default
-[`config["Solver"]["Eigenmode"]["MaxSize"]`](../config/reference.md#config-solver-eigenmode-maxsize).
+[`config["Solver"]["Eigenmode"]["MaxSize"]`](../config/reference.md#config-solver-eigenmode-maxsize),
+and converge to a tenth of the tolerance: with more vectors, the error estimates can fall
+below the tolerance well before the eigenvalue errors do.
 
 With a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity), the
 eigenvalue problem is nonlinear in the frequency. When the `Drude`, `Debye`, `Lorentz`, and
