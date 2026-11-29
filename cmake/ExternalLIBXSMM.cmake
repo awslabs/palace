@@ -52,6 +52,15 @@ if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
   )
 endif()
 
+# macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116)
+include(PatchHelpers)
+set(LIBXSMM_PATCH_FILES)
+download_patch(LIBXSMM_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/libxsmm-patches"
+  libxsmm_pr1116.diff
+  "https://github.com/libxsmm/libxsmm/commit/94fc7c10209f20c043d08b53d3df9f9345c78339.diff?full_index=1"
+  18cdac5e852c070dffee5edeb8480cee6549f36efef61c17f2a5aee3acbc4f54
+)
+
 # Always build LIBXSMM as a shared library
 list(APPEND LIBXSMM_OPTIONS
   "STATIC=0"
@@ -107,6 +116,7 @@ ExternalProject_Add(libxsmm
   PREFIX            ${CMAKE_BINARY_DIR}/extern/libxsmm-cmake
   BUILD_IN_SOURCE   TRUE
   UPDATE_COMMAND    ""
+  PATCH_COMMAND     git apply "${LIBXSMM_PATCH_FILES}"
   CONFIGURE_COMMAND ""
   BUILD_COMMAND     ${PALACE_MAKE_COMMAND} ${LIBXSMM_OPTIONS}
   INSTALL_COMMAND
