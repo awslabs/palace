@@ -9,6 +9,7 @@
 #include <functional>
 #include <numbers>
 #include <vector>
+#include <Eigen/Dense>
 #include <mfem.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
@@ -1019,6 +1020,70 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       Mpi::Print(" [test only] Rayleigh quotients of mode {:d}: f = {:.15e}{:+.15e}i GHz "
                  "(solver), {:.15e}{:+.15e}i (bilinear), {:.15e}{:+.15e}i (Hermitian)\n",
                  i + 1, f.real(), f.imag(), fb.real(), fb.imag(), fh.real(), fh.imag());
+    }
+
+    // Bilinear Rayleigh-Ritz on the span V of the converged eigenvectors: the eigenvalues
+    // of the projected problem Vᵀ T(λ) V z = 0, each matched to the closest unused one of
+    // the solver's. A pair of nearly equal eigenvalues has accurate eigenvectors only as a
+    // pair.
+    const int k = num_report;
+    std::vector<ComplexVector> X(k);
+    for (int i = 0; i < k; i++)
+    {
+      X[i].SetSize(Curl.Width());
+      X[i].UseDevice(true);
+      eigen->GetEigenvector(i, X[i]);
+    }
+    Eigen::MatrixXcd Kh(k, k), Ch = Eigen::MatrixXcd::Zero(k, k), Mh(k, k);
+    for (int j = 0; j < k; j++)
+    {
+      K->Mult(X[j], KE);
+      M->Mult(X[j], ME);
+      if (C)
+      {
+        C->Mult(X[j], CE);
+      }
+      for (int i = 0; i < k; i++)
+      {
+        Kh(i, j) = forms(X[i], KE).first;
+        Mh(i, j) = forms(X[i], ME).first;
+        if (C)
+        {
+          Ch(i, j) = forms(X[i], CE).first;
+        }
+      }
+    }
+    Eigen::PartialPivLU<Eigen::MatrixXcd> lu(Mh);
+    Eigen::VectorXcd mu;
+    if (C)
+    {
+      Eigen::MatrixXcd A = Eigen::MatrixXcd::Zero(2 * k, 2 * k);
+      A.topRightCorner(k, k).setIdentity();
+      A.bottomLeftCorner(k, k) = -lu.solve(Kh);
+      A.bottomRightCorner(k, k) = -lu.solve(Ch);
+      mu = Eigen::ComplexEigenSolver<Eigen::MatrixXcd>(A, false).eigenvalues();
+    }
+    else
+    {
+      mu = Eigen::ComplexEigenSolver<Eigen::MatrixXcd>(lu.solve(Kh), false).eigenvalues();
+    }
+    std::vector<bool> used(mu.size(), false);
+    for (int i = 0; i < k; i++)
+    {
+      int best = -1;
+      for (int j = 0; j < mu.size(); j++)
+      {
+        if (!used[j] && (best < 0 || std::abs(mu(j) - eigenvalues[i]) <
+                                         std::abs(mu(best) - eigenvalues[i])))
+        {
+          best = j;
+        }
+      }
+      used[best] = true;
+      const auto fr = frequency(mu(best));
+      Mpi::Print(" [test only] Rayleigh-Ritz of mode {:d}: f = {:.15e}{:+.15e}i GHz "
+                 "(bilinear projection on {:d} eigenvectors)\n",
+                 i + 1, fr.real(), fr.imag(), k);
     }
   }
 
