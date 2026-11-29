@@ -528,4 +528,50 @@ TEST_CASE("Dorfler marking with processes without error",
   CHECK_THAT(marked_fraction, WithinRel(9.0 / 14.0, 1.0e-14));
 }
 
+// The elements of a process are split among its OpenMP threads, so with fewer elements than
+// threads, the libCEED operators of some threads are empty (as when a mesh has fewer
+// elements than processes, one element on each). With a single element, the recovered
+// flux B = ∇ × E = 1 is exact and the error vanishes.
+TEST_CASE("Flux error estimator on threads without elements",
+          "[errorestimator][Serial][Parallel]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  auto smesh = mfem::Mesh::MakeCartesian2D(1, 1, mfem::Element::QUADRILATERAL);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+  constexpr int order = 2;
+  fem::DefaultIntegrationOrder::p_trial = order;
+
+  config::MaterialData material;
+  material.attributes = {1};
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op({material}, periodic, ProblemType::EIGENMODE, mesh);
+
+  mfem::ND_FECollection nd_fec(order, 2);
+  mfem::H1_FECollection h1_fec(order, 2);
+  mfem::L2_FECollection l2_fec(order - 1, 2, mfem::BasisType::GaussLegendre,
+                               mfem::FiniteElement::INTEGRAL);
+  FiniteElementSpace nd_fespace(mesh, &nd_fec), l2_fespace(mesh, &l2_fec);
+  FiniteElementSpaceHierarchy h1_fespaces(
+      std::make_unique<FiniteElementSpace>(mesh, &h1_fec));
+
+  mfem::ParGridFunction E(&nd_fespace.Get());
+  mfem::VectorFunctionCoefficient E_coeff(2,
+                                          [](const mfem::Vector &x, mfem::Vector &v)
+                                          {
+                                            v(0) = -0.5 * x(1);
+                                            v(1) = 0.5 * x(0);
+                                          });
+  E.ProjectCoefficient(E_coeff);
+  Vector e(nd_fespace.GetTrueVSize()), b(l2_fespace.GetTrueVSize());
+  E.GetTrueDofs(e);
+  l2_fespace.GetDiscreteInterpolator(nd_fespace).Mult(e, b);
+
+  CurlFluxErrorEstimator<Vector> estimator(mat_op, l2_fespace, h1_fespaces, 1.0e-14, 1000,
+                                           0, false);
+  ErrorIndicator indicator;
+  estimator.AddErrorIndicator(b, 1.0, indicator);
+  CHECK(indicator.Local().Size() == mesh.GetNE());
+  CHECK(indicator.Max(comm) < 1.0e-10);
+}
+
 }  // namespace palace
