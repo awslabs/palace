@@ -77,12 +77,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1293](https://github.com/awslabs/palace/pull/1293).
   - `--dry-run` with more than one process no longer hangs when the configuration file
     fails the schema validation. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - *Palace* runs with more MPI processes than the mesh has elements, with MFEM patches for
+    [mfem/mfem#5436](https://github.com/mfem/mfem/pull/5436) and
+    [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791); the ARPACK eigenvalue solver
+    still needs unknowns on every process.
+    [PR 1276](https://github.com/awslabs/palace/pull/1276).
 
 #### Documentation
 
   - Added the microstrip patch antenna example and a PML section to the dipole antenna
     example, and described the PML in the boundary conditions guide.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+
+#### Build system
+
+  - Concurrent runs of the tests no longer overwrite or delete each other's temporary
+    files, which made them fail or hang, or register fewer installed tests. Without
+    `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
+    a new temporary directory, which keeps only the stages of failing cases.
+    [PR 1307](https://github.com/awslabs/palace/pull/1307).
 
 ## [0.20.0] - 2026-11-23
 
