@@ -56,6 +56,10 @@ public:
   // Exposed for testing; not intended for general use.
   void CheckConfiguration();
 
+  // Warn about frequencies where a material with PoleResidue permittivity terms has gain,
+  // and that PoleResidue terms specify no stored energy.
+  void WarnPermittivityModelDefects() const;
+
   explicit IoData(const Units &units);
 
   // Construct from a pre-parsed and validated JSON config object.
@@ -63,6 +67,13 @@ public:
 
   // Parse configuration file, validate, and construct IoData.
   IoData(const char *filename, bool print);
+
+  // Parse a configuration file, returning the JSON object. Does not use MPI.
+  static nlohmann::json Parse(const char *filename);
+
+  // Validate a parsed configuration file against the JSON schema, aborting on errors.
+  // Collective on the world communicator.
+  static void Validate(const nlohmann::json &config);
 
   // Parse and validate a configuration file, returning the JSON object.
   static nlohmann::json ParseAndValidate(const char *filename);

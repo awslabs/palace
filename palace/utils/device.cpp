@@ -5,10 +5,16 @@
 #include "communication.hpp"
 #include "omp.hpp"
 
+#include <charconv>
+#include <cstdlib>
+#include <cstring>
 #include <mfem.hpp>
 #if defined(MFEM_USE_UMPIRE)
 #include <umpire/ResourceManager.hpp>
 #include <umpire/strategy/QuickPool.hpp>
+#endif
+#if __has_include(<mpi-ext.h>) && defined(OPEN_MPI)
+#include <mpi-ext.h>
 #endif
 
 namespace palace::utils
@@ -20,6 +26,53 @@ int GetDeviceCount()
   return mfem::Device::GetDeviceCount();
 #else
   return 0;
+#endif
+}
+
+int GetLauncherLocalRank()
+{
+  for (const char *name : LAUNCHER_LOCAL_RANK_VARIABLES)
+  {
+    if (const char *value = std::getenv(name))
+    {
+      const char *end = value + std::strlen(value);
+      int rank = -1;
+      const auto [ptr, ec] = std::from_chars(value, end, rank);
+      return (ec == std::errc() && ptr == end && rank >= 0) ? rank : -1;
+    }
+  }
+  return -1;
+}
+
+int InitDeviceBeforeMpi()
+{
+#if defined(MFEM_USE_CUDA) || defined(MFEM_USE_HIP)
+  const int local_rank = GetLauncherLocalRank();
+  if (local_rank < 0)
+  {
+    return -1;
+  }
+  // Like GetDeviceId, assign devices round-robin over the processes of a node. Errors, for
+  // example no visible device, only mean that the device is selected after MPI_Init.
+  int ngpu = 0;
+#if defined(MFEM_USE_CUDA)
+  if (cudaGetDeviceCount(&ngpu) != cudaSuccess || ngpu == 0 ||
+      cudaSetDevice(local_rank % ngpu) != cudaSuccess || cudaFree(nullptr) != cudaSuccess)
+  {
+    (void)cudaGetLastError();
+    return -1;
+  }
+#else
+  if (hipGetDeviceCount(&ngpu) != hipSuccess || ngpu == 0 ||
+      hipSetDevice(local_rank % ngpu) != hipSuccess || hipFree(nullptr) != hipSuccess)
+  {
+    (void)hipGetLastError();
+    return -1;
+  }
+#endif
+  return local_rank % ngpu;
+#else
+  return -1;
 #endif
 }
 
@@ -77,6 +130,27 @@ void ConfigureMemory(const std::string &device_str, int device_id)
     mfem::Device::SetMemoryTypes(mfem::MemoryType::HOST, mfem::MemoryType::HOST);
   }
 #endif
+}
+
+bool QueryGPUAwareMPI()
+{
+  // Open MPI reports support through its CUDA and ROCm extensions, MPICH and the MPIs based
+  // on it (Cray MPICH, MVAPICH) through MPIX_GPU_query_support.
+  int supported = 0;
+#if defined(MFEM_USE_CUDA)
+#if defined(OMPI_HAVE_MPI_EXT_CUDA) && OMPI_HAVE_MPI_EXT_CUDA
+  supported = MPIX_Query_cuda_support();
+#elif defined(MPIX_GPU_SUPPORT_CUDA)
+  MPIX_GPU_query_support(MPIX_GPU_SUPPORT_CUDA, &supported);
+#endif
+#elif defined(MFEM_USE_HIP)
+#if defined(OMPI_HAVE_MPI_EXT_ROCM) && OMPI_HAVE_MPI_EXT_ROCM
+  supported = MPIX_Query_rocm_support();
+#elif defined(MPIX_GPU_SUPPORT_HIP)
+  MPIX_GPU_query_support(MPIX_GPU_SUPPORT_HIP, &supported);
+#endif
+#endif
+  return supported;
 }
 
 }  // namespace palace::utils
