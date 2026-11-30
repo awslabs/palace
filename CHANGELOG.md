@@ -34,9 +34,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `Electrostatic.ResponseCorrection` or the `"LocalizeEdgeEnergy"`, `"EdgeDistances"`,
     `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"`, `"Region"` keys of a
     `Dielectric` entry, as a frequency-dependent permittivity is. A run with processes that
-    hold no element (#1276) no longer stops in the product's point location. Multi-process
-    solves move at round-off: STRUMPACK maps its elimination tree by factor size (#1306)
-    and the dependencies are hypre 3.2.1, MUMPS 5.9.2.0, PETSc and SLEPc 3.26.1 (#1274).
+    hold no element (#1276) no longer stops in the product's point location nor hangs in
+    the electrostatic coverage re-measurement. Multi-process solves on a fixed mesh move at
+    round-off; an adaptive run may end on a slightly different final mesh (values then
+    agree to the 4th-5th digit), and one case of ours converges up to 0.75 % slower in its
+    last-level solves (#1306 or the image's Open MPI; not separated). STRUMPACK maps its
+    elimination tree by factor size (#1306) and the dependencies are hypre 3.2.1, MUMPS
+    5.9.2.0, PETSc and SLEPc 3.26.1 (#1274). With fewer converged modes than requested
+    (upstream #1048) our tables carry the converged modes only; the count is in the log's
+    warning, not in `surface-participation.csv`.
     SchemaVer 8-1-0
   - THE WORDS OF `surface-participation.csv` TELL THE TRUTH: each row reads ONE SUMMARY
     WORD in a new column `summary` (after `p corrected (fixed-trace)`), in this order:
