@@ -62,9 +62,12 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 // STRUMPACK default of 1e3: on the eigenmode problems this was measured on, 1e8 inverts
 // every front where 1e3 keeps the triangular solves in the largest ones, where most of the
 // solve time is spent, and on a nearly singular low-frequency driven problem the results
-// were accurate to 2e-7 with limits of 1e8 and 1e10 and wrong with 1e12. The compressed
-// fronts are not changed, and STRUMPACK ignores the option when built with SLATE. As for
-// the shared permutation, this does nothing with a STRUMPACK which lacks the option.
+// were accurate to 2e-7 with limits of 1e8 and 1e10 and wrong with 1e12. The fronts
+// compressed as BLR, HSS or HODLR matrices are other classes and are not changed. A front
+// stored with ZFP is a dense distributed front, which STRUMPACK compresses after the
+// inversion: with lossy ZFP compression the option is not enabled, and the triangular
+// solves are kept. STRUMPACK ignores the option when built with SLATE. As for the shared
+// permutation, this does nothing with a STRUMPACK which lacks the option.
 // Only the coarse solvers ask for it (see ConfigurePreconditionerSolver): the mode
 // eigenvalue solver showed no gain where it was measured, the direct solve of the PML
 // regions was not measured, and the single precision inverses of the mixed precision
@@ -72,6 +75,13 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 template <typename ScalarType>
 inline void EnableStrumpackSelectiveInversion(strumpack::SPOptions<ScalarType> &opts)
 {
+  // Not with lossy ZFP compression: the fronts would store their compressed inverses, whose
+  // error grows with the condition number of the front.
+  if (opts.compression() == strumpack::CompressionType::LOSSY ||
+      opts.compression() == strumpack::CompressionType::ZFP_BLR_HODLR)
+  {
+    return;
+  }
   constexpr double max_cond = 1.0e8;
   if constexpr (requires {
                   opts.enable_selective_inversion();
