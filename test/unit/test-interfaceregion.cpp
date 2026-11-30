@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cmath>
+#include <map>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -303,6 +304,41 @@ TEST_CASE("InterfaceRegion exhaustive surface quadrature",
   CHECK_THAT(total, WithinRel(reference, 1e-12));
   CHECK_THAT(outside, WithinRel(reference_edges[0].energy_outside, 1e-12));
   CHECK_THAT(annulus, WithinRel(reference_edges[0].energy_annulus, 1e-12));
+  // Lane upsync-1130, case X1: the interface energy matrices of Palace main #1156 (driven
+  // adaptive circuit synthesis) on a basis field hold the PLAIN interface energy of an
+  // entry's attributes, whatever our keys: an entry without them has its own energy on the
+  // diagonal, and each region entry of the partition (with the edge keys) the same plain
+  // energy, not the region's share that our interface energy functional returns.
+  auto Diagonal = [&](const SurfacePostOperator &post)
+  {
+    std::map<int, double> diagonal;
+    for (const auto &[idx, matrix] : post.GetInterfaceElectricFieldEnergyMatrices(
+             1, [&](int) -> mfem::ParGridFunction & { return field.Real(); }))
+    {
+      REQUIRE(matrix.rows() == 1);
+      diagonal[idx] = matrix(0, 0);
+    }
+    return diagonal;
+  };
+  {
+    auto bare = data;
+    bare.edge_attributes.clear();
+    bare.edge_distances.clear();
+    config::BoundaryPostData bare_data;
+    bare_data.dielectric.emplace(1, bare);
+    SurfacePostOperator bare_post(bare_data, ProblemType::ELECTROSTATIC, materials,
+                                  h1_space, nd_space);
+    const double bare_energy = bare_post.GetInterfaceElectricFieldEnergy(1, field, 0.0);
+    CHECK_THAT(bare_energy, WithinRel(reference, 1e-12));
+    CHECK_THAT(Diagonal(bare_post).at(1), WithinRel(bare_energy, 1e-12));
+    const auto partition_diagonal = Diagonal(partition_post);
+    REQUIRE(partition_diagonal.size() == 3);
+    for (const auto &[idx, energy] : partition_diagonal)
+    {
+      CHECK_THAT(energy, WithinRel(bare_energy, 1e-12));
+      CHECK(partition_post.GetInterfaceElectricFieldEnergy(idx, field, 0.0) < energy);
+    }
+  }
 
   // The same with cuts and a box face exactly ON quadrature points (the x of the first
   // quadrature point of a top face, replicated by the mesh symmetry on other faces): the

@@ -23,6 +23,7 @@
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/dorfler.hpp"
+#include "utils/edgedistance.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
@@ -1179,6 +1180,76 @@ TEST_CASE("MarkEligibleElements with an empty eligible set marks nothing",
       }
     }
   }
+}
+
+// A process without an eligible element (here every process but the root) has no error in
+// the threshold bracket: since #1276 (Palace main) it takes no part in the bracket's lower
+// end, so the floor marking of the eligible elements on the root equals the marking of the
+// same indicators on one process (prediction row A3 of SY9).
+TEST_CASE("MarkEligibleElements with eligible elements on one process marks the serial set",
+          "[basesolver][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  Vector e(4);
+  for (int i = 0; i < 4; i++)
+  {
+    e[i] = root ? 1.0 + i : 10.0 - i;  // The largest indicators are the ineligible ones
+  }
+  const std::vector<bool> eligible(4, root);
+  const auto marking = MarkEligibleElements(comm, e, eligible, 0.7);
+  const auto serial = MarkEligibleElements(MPI_COMM_SELF, e, eligible, 0.7);
+  double serial_threshold = serial.threshold;  // The root's single-process threshold
+  Mpi::Broadcast(1, &serial_threshold, 0, comm);
+  REQUIRE(marking.markable);
+  // 70% of the eligible squared error 30 needs {4, 3} (25): {4} alone is 16 < 21.
+  CHECK(marking.marked_elements == (root ? mfem::Array<int>({2, 3}) : mfem::Array<int>()));
+  CHECK_THAT(marking.threshold, Catch::Matchers::WithinRel(serial_threshold, 1.0e-14));
+  CHECK_THAT(marking.marked_error, Catch::Matchers::WithinRel(25.0 / 30.0, 1.0e-14));
+}
+
+// A process whose marking indicators are all zero because each of its elements lies in a
+// corrected edge core (Dielectric EdgeRefinement at the default CoreIndicatorWeight 0)
+// takes no part in the Dörfler bracket's lower end either (#1276; SY9 plan check MINOR-1):
+// the threshold is the one of the other process's indicators alone.
+TEST_CASE("Dorfler threshold with a process wholly inside an edge core is the serial one",
+          "[basesolver][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int size = Mpi::Size(comm);
+  auto serial_mesh =
+      mfem::Mesh::MakeCartesian2D(4, 1, mfem::Element::QUADRILATERAL, false, 4.0, 1.0);
+  // Elements 0 and 1 on the root, elements 2 and 3 on the last process (any other empty).
+  std::vector<int> partitioning(serial_mesh.GetNE());
+  mfem::Vector c(2);
+  for (int e = 0; e < serial_mesh.GetNE(); e++)
+  {
+    serial_mesh.GetElementCenter(e, c);
+    partitioning[e] = (c(0) < 2.0) ? 0 : size - 1;
+  }
+  mfem::ParMesh mesh(comm, serial_mesh, partitioning.data());
+  // An edge at x = 3 whose core (radius 1.5) holds elements 2 and 3 wholly.
+  mesh::BoundaryEdgeSegment segment{{3.0, 0.0, 0.0}, {3.0, 1.0, 0.0}};
+  auto tree =
+      std::make_shared<EdgeDistanceTree>(std::vector<mesh::BoundaryEdgeSegment>{segment});
+  const EdgeRefinementContext context{tree, 1.5, 0.5, 3.0, 0.0};
+  Vector indicators(mesh.GetNE());
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementCenter(e, c);
+    indicators[e] = 1.0 + std::floor(c(0));
+  }
+  CHECK(WeightEdgeCoreIndicators(mesh, {context}, indicators) ==
+        ((Mpi::Rank(comm) == size - 1) ? 2 : 0));
+  const auto [threshold, marked_error] =
+      utils::ComputeDorflerThreshold(comm, indicators, 0.7);
+  Vector root_values(2);  // The root's indicators 1 and 2, on one process
+  root_values[0] = 1.0;
+  root_values[1] = 2.0;
+  const auto [serial_threshold, serial_marked_error] =
+      utils::ComputeDorflerThreshold(MPI_COMM_SELF, root_values, 0.7);
+  CHECK_THAT(threshold, Catch::Matchers::WithinRel(serial_threshold, 1.0e-14));
+  CHECK_THAT(marked_error, Catch::Matchers::WithinRel(serial_marked_error, 1.0e-14));
 }
 
 TEST_CASE("ElementsEligibleForMarking reads the element size of the mesh statistics",

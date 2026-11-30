@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -28,6 +29,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "driver.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/vector.hpp"
@@ -35,6 +37,9 @@
 #include "models/surfaceresponseoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/omp.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/timer.hpp"
 
 namespace palace
 {
@@ -1667,6 +1672,32 @@ TEST_CASE_METHOD(
 #endif
 }
 
+namespace
+{
+
+// The islands fixture of the corrected-matrix coverage cases below: the box walls as
+// terminal 1 and the islands as terminals 2 and 3, the surface mortar, both corrections.
+json CoverageMatrixIslandsConfig(json config, const fs::path &mesh_path)
+{
+  config["Model"]["Mesh"] = mesh_path.string();
+  config["Model"]["L0"] = 1.0;
+  config["Model"]["Lc"] = 1.0;
+  config["Boundaries"].erase("Ground");
+  config["Boundaries"]["Terminal"] = {{{"Index", 1}, {"Attributes", {1, 2, 3, 4, 5, 6}}},
+                                      {{"Index", 2}, {"Attributes", {9}}},
+                                      {{"Index", 3}, {"Attributes", {10}}}};
+  auto &correction = config["Solver"]["Electrostatic"]["ResponseCorrection"];
+  correction.erase("PatchConstruction");
+  correction["TraceCoupling"] = "SurfaceMortar";
+  correction["MortarOversampling"] = 2;
+  correction["Developer"] = true;
+  correction["CorrectionMode"] = "Both";
+  config["Solver"]["Linear"] = {{"Tol", 1.0e-12}, {"MaxIts", 400}};
+  return config;
+}
+
+}  // namespace
+
 // Lane L1 (ruling 1654 (III) Q3): terminal-C-corrected(i, j) is formed with the FINAL patch
 // weights, so the matrix coverage re-measures a source whose own measurement came BEFORE a
 // later conductor-consistency exclusion. The islands fixture with the box walls as terminal
@@ -1700,21 +1731,8 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
   }
   Mpi::Barrier(Mpi::World());
   const auto swapped = WriteCoupon(temp.temp_dir, CouponVariant::SWAPPED_CONDUCTOR);
-  json config = HighOrderSpatialConfig(crack_policy);
-  config["Model"]["Mesh"] = mesh_path.string();
-  config["Model"]["L0"] = 1.0;
-  config["Model"]["Lc"] = 1.0;
-  config["Boundaries"].erase("Ground");
-  config["Boundaries"]["Terminal"] = {{{"Index", 1}, {"Attributes", {1, 2, 3, 4, 5, 6}}},
-                                      {{"Index", 2}, {"Attributes", {9}}},
-                                      {{"Index", 3}, {"Attributes", {10}}}};
-  auto &correction = config["Solver"]["Electrostatic"]["ResponseCorrection"];
-  correction.erase("PatchConstruction");
-  correction["TraceCoupling"] = "SurfaceMortar";
-  correction["MortarOversampling"] = 2;
-  correction["Developer"] = true;
-  correction["CorrectionMode"] = "Both";
-  config["Solver"]["Linear"] = {{"Tol", 1.0e-12}, {"MaxIts", 400}};
+  json config =
+      CoverageMatrixIslandsConfig(HighOrderSpatialConfig(crack_policy), mesh_path);
   const fs::path output_dir = temp.temp_dir / "coverage-matrix";
   {
     test::GeometryCacheEnvGuard cache_env(swapped.cache.string(), false);
@@ -1790,6 +1808,114 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
           row[matrix.Column(fmt::format("coverage status[i][{}]", j))];
       CHECK(Rank(entry) == std::max(Rank(final_status.at(i)), Rank(final_status.at(j))));
     }
+  }
+#endif
+}
+
+// SY9 (lane upsync-1130, finding 2): the re-measurement above on processes without
+// elements (Palace main #1276): every element on the root, so that every other process
+// holds an empty local field of each solved source. Every process takes the re-measurement
+// and its collectives (before the fix of SY9 a process without elements skipped it, and the
+// run did not end); the matrix coverage is that of the same case on one process.
+TEST_CASE_METHOD(
+    test::SurfaceResponseFiles,
+    "Electrostatic corrected-matrix coverage is re-measured on processes without "
+    "elements",
+    "[electrostaticsolver][surfaceresponseoperator][conductorconsistency][3d]"
+    "[coverage][emptyrank][Parallel]")
+{
+#if !defined(MFEM_USE_GSLIB)
+  SKIP("SurfaceResponseOperator requires MFEM_USE_GSLIB");
+#else
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const fs::path mesh_path = temp.temp_dir / "coverage-matrix-islands-empty.mesh";
+  const fs::path partitioning_path = temp.temp_dir / "coverage-matrix-islands-empty.part";
+  if (root)
+  {
+    mfem::Mesh serial = MakeSerialIslandMesh(false, false, false, true);
+    std::ofstream output(mesh_path);
+    serial.Print(output);
+    // The format of GetMeshPartitioning: every element on process 0.
+    std::ofstream partitioning(partitioning_path);
+    partitioning << "number_of_elements " << serial.GetNE() << "\nnumber_of_processors "
+                 << Mpi::Size(comm) << "\n";
+    for (int e = 0; e < serial.GetNE(); e++)
+    {
+      partitioning << "0\n";
+    }
+  }
+  Mpi::Barrier(comm);
+  const auto swapped = WriteCoupon(temp.temp_dir, CouponVariant::SWAPPED_CONDUCTOR);
+  const json config = CoverageMatrixIslandsConfig(
+      HighOrderSpatialConfig(test::CrackPolicy::Default), mesh_path);
+  test::GeometryCacheEnvGuard cache_env(swapped.cache.string(), false);
+  auto Run = [&](MPI_Comm run_comm, const std::string &name, bool partitioned)
+  {
+    json run = config;
+    const fs::path output = temp.temp_dir / ("coverage-matrix-" + name);
+    run["Problem"]["Output"] = output.string();
+    if (partitioned)
+    {
+      run["Model"]["Partitioning"] = partitioning_path.string();
+    }
+    IoData iodata(run, false);
+    MakeOutputFolder(iodata, run_comm);
+    BlockTimer::Reset();
+    palace::Run(iodata, run_comm, utils::ConfigureOmp());
+    return output;
+  };
+  const fs::path with_empty_processes = Run(comm, "empty", true);
+  Mpi::Barrier(comm);
+  if (!root)
+  {
+    return;
+  }
+  const fs::path one_process = Run(MPI_COMM_SELF, "one", false);
+  // The same cells: words exact, numbers within 1e-9 of the largest of their column.
+  for (const std::string name :
+       {"terminal-C-corrected.csv", "terminal-C-corrected-coverage.csv"})
+  {
+    INFO(name);
+    const auto one = test::ReadTextCsv(one_process / name);
+    const auto empty = test::ReadTextCsv(with_empty_processes / name);
+    REQUIRE(empty.header == one.header);
+    REQUIRE(empty.rows.size() == 3);
+    REQUIRE(one.rows.size() == 3);
+    for (std::size_t c = 0; c < one.header.size(); c++)
+    {
+      INFO(one.header[c]);
+      auto Number = [](const std::string &cell, double &value)
+      {
+        char *end = nullptr;
+        value = std::strtod(cell.c_str(), &end);
+        return !cell.empty() && end && *end == '\0';
+      };
+      double scale = 0.0, value = 0.0, other = 0.0;
+      for (const auto &row : one.rows)
+      {
+        scale = Number(row[c], value) ? std::max(scale, std::abs(value)) : scale;
+      }
+      for (std::size_t r = 0; r < one.rows.size(); r++)
+      {
+        if (Number(one.rows[r][c], value) && Number(empty.rows[r][c], other))
+        {
+          CHECK(std::abs(other - value) <= 1.0e-9 * scale);
+        }
+        else
+        {
+          CHECK(empty.rows[r][c] == one.rows[r][c]);
+        }
+      }
+    }
+  }
+  // The premise: source 1 is re-measured (a later source excluded the swapped coupon).
+  const auto matrix =
+      test::ReadTextCsv(with_empty_processes / "terminal-C-corrected-coverage.csv");
+  for (const auto &row : matrix.rows)
+  {
+    const int source = std::stoi(row[matrix.Column("i")]);
+    CHECK(std::stoi(row[matrix.Column("source re-measured")]) == (source == 1 ? 1 : 0));
   }
 #endif
 }

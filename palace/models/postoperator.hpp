@@ -1058,6 +1058,17 @@ public:
     requires(solver_t == ProblemType::DRIVEN);
   bool HasReducedPostprocessing() const { return reduced_postprocessing_ready; }
 
+  // Interface dielectric energy forms of the Boundaries.Postprocessing.Dielectric
+  // boundaries projected onto a basis of real fields given by their true dofs: the n × n
+  // matrices B_kl = U(v_k, v_l) of
+  // SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices, keyed by interface index
+  // (empty without interface dielectric postprocessing). Overwrites the electric field
+  // grid function. Collective. (Not the electrostatic surface-response matrices of the
+  // overload of the same name below.)
+  std::map<int, Eigen::MatrixXd>
+  GetInterfaceElectricFieldEnergyMatrices(const std::vector<Vector> &basis)
+    requires(solver_t == ProblemType::DRIVEN);
+
   std::optional<double> MeasureAndPrintAll(int step, const ComplexVector &e,
                                            const ComplexVector &b,
                                            std::complex<double> omega, double error_abs,
@@ -1327,6 +1338,7 @@ public:
 
   // Batch aggregate interface response matrices for electrostatic basis fields. Grid
   // functions are materialized once and reused for one quadrature traversal per interface.
+  // (Not #1156's plain-energy matrices of the DRIVEN overload of the same name above.)
   template <ProblemType U = solver_t>
   auto GetInterfaceElectricFieldEnergyMatrices(
       const std::vector<Vector> &e, const std::vector<Vector> *d = nullptr,

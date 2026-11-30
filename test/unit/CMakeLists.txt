@@ -36,6 +36,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-boundarymodeoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-brokenspace.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-coefficient.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacecoefficientgolden.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-collectiveenvironment.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-communication.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-complexdirectsolver.cpp
@@ -56,6 +57,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-conductorconsistency-r0a.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-curlcurloperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-densematrix.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-device.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainboundary.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainboundary-blocked.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-excludedpatchportions-index.cpp
@@ -99,6 +101,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-outputdir.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-permittivitymodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-pml.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-pml-extrude.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperatorcsv.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pointlocatorblocked.cpp
@@ -124,6 +128,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceimpedanceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceparticipation.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponsecoverage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponseemptyrank.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponsefilmrule.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponselibrarycheck.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponseresolution.cpp
@@ -362,6 +367,22 @@ set_tests_properties(failfast-AbnormalExitAbortsAllRanks PROPERTIES
   PASS_REGULAR_EXPRESSION "Abnormal exit on MPI rank [0-9]+ before the end of the program: aborting all ranks"
   TIMEOUT 120
   PROCESSORS ${PALACE_TESTS_PROCESSORS}
+)
+
+# Options before the configuration file (review of the ninth sync, F5): the binary itself on
+# one process, with an option and then a small configuration; each form must end with code 0
+# and name the resolved configuration after the file (main.cpp reads argv[argc - 1], where
+# upstream's #1260 read argv[1]).
+add_test(NAME cli-OptionsBeforeConfiguration
+  COMMAND ${CMAKE_COMMAND} -DPALACE_EXECUTABLE=$<TARGET_FILE:palace>
+          -DMESH=${PALACE_TEST_DATA_SOURCE_DIR}/mesh/fichera-hex.mesh
+          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-options-before-config
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cli-options-before-config.cmake
+)
+set_tests_properties(cli-OptionsBeforeConfiguration PROPERTIES
+  ENVIRONMENT "${PALACE_TESTS_OMP_ENV}"
+  TIMEOUT 300
+  PROCESSORS 1
 )
 
 # Device code paths that MFEM's debug device runs on the host, so that CPU builds test them

@@ -4,6 +4,7 @@
 #include "errorestimator.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -346,8 +347,9 @@ void IntegrateErrors(const ceed::Operator &integ_op, const std::vector<const Vec
           ceed, CeedOperatorCompositeGetNumSub(integ_op[utils::GetThreadNum()], &nsub_ops));
       PalaceCeedCall(
           ceed, CeedOperatorCompositeGetSubList(integ_op[utils::GetThreadNum()], &sub_ops));
-      MFEM_ASSERT(nsub_ops > 0, "Unexpected empty libCEED composite operator!");
-      for (std::size_t k = 0; k < u.size(); k++)
+      // A thread without elements (a process may have fewer elements than threads) has an
+      // empty composite, with nothing to integrate.
+      for (std::size_t k = 0; nsub_ops > 0 && k < u.size(); k++)
       {
         CeedOperatorField field;
         PalaceCeedCall(ceed,
@@ -509,6 +511,12 @@ Vector ComputeErrorEstimates(const VecType &F, VecType &F_gf, VecType &G, VecTyp
 }
 
 }  // namespace
+
+// The flux recovery uses the material properties of all attributes, which in the PML
+// regions are those of their background material (see MaterialOperator): the stretch
+// factors are continuous, so that the normal component of the flux of the background
+// material is continuous across the PML interface and between the elements of the PML up
+// to discretization error.
 
 template <typename VecType>
 GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(

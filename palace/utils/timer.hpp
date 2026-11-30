@@ -48,6 +48,7 @@ public:
     KSP_SETUP,                    // Linear solver setup
     KSP_PRECONDITIONER,           // Linear solver preconditioner
     KSP_COARSE_SOLVE,             // Linear solver coarse-level solve
+    KSP_SUBDOMAIN_SOLVE,          // Linear solver subdomain solve (PML regions)
     KSP_INITIAL_GUESS,            // Linear solver initial guess from previous solutions
     RESPONSE_APPLY,               // Surface response operator application
     TS,                           // Time integrator
@@ -97,6 +98,7 @@ public:
       "  Setup",
       "  Preconditioner",
       "  Coarse Solve",
+      "  Subdomain Solve",
       "  Initial Guess",
       "  Response Application",
       "Time Stepping",

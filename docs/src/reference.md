@@ -561,6 +561,9 @@ specifying an offset distance ``d`` for each wave port:
 \tilde{S}_{ij} = S_{ij}e^{ik_{n,i}d_i}e^{ik_{n,j}d_j} \,.
 ```
 
+Lumped and Floquet ports have ``d = 0``, so the S-parameters between a wave port and a port of
+another type carry the factor of the wave port once, whichever of the two is excited.
+
 ## Adaptive driven solver and reduced-order modeling
 
 The driven solver assembles a frequency-dependent linear system of the form
@@ -1409,6 +1412,15 @@ configuration echoes the `ResponseArchive` block as given (an absent key is left
 variable); when a mode or a `Directory` is active, the log has one
 `Response-archive settings:` line naming each resolved setting and its source (key,
 variable, both, or default).
+
+The keys of the surface-response product (`Solver.SurfaceResponseCorrection`,
+`Solver.Electrostatic.ResponseCorrection`, and the `"LocalizeEdgeEnergy"`,
+`"EdgeDistances"`, `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"` and
+`"Region"` keys of a `Dielectric` entry) are refused at load, with a message that names the
+key, in a configuration with a frequency-dependent `"Permittivity"` or with PML regions
+(`config["Domains"]["PML"]` or `config["Boundaries"]["PML"]`): the library is made at one
+static permittivity and without PML, and the corrected participations are not validated
+there. Without these keys such configurations run as without the product.
 
 ### Self-consistent thin-metal response correction
 
@@ -2433,6 +2445,23 @@ Palace solves both the original thin-metal system and the response-corrected sys
 The standard saved fields, terminal matrices, `domain-E.csv`, `surface-Q.csv`, and AMR
 indicator retain the original thin-metal solution. Enabling response correction
 therefore does not change the historical raw result or mesh-refinement sequence.
+
+Three participations of one interface can be printed, and they are different quantities.
+The raw `p` of `surface-Q.csv` is the interface energy of the thin-metal field over the
+electric energy of the model (with the lumped port capacitances). The participation that an
+adaptive driven sweep with `"AdaptiveCircuitSynthesis"` prints for each synthesized
+eigenvector (and its matrix `rom-interface-<idx>-C.csv`, see
+[circuit extraction](features/circuit_extraction.md)) has the same numerator as the raw `p`
+for an interface entry without the keys of this correction and a frequency-independent
+material without PML, over the electric energy of the synthesized circuit (every capacitive
+boundary term). Neither is a corrected participation: the corrected `p_surf` of
+`surface-Q-corrected.csv` and the corrected values of `surface-participation.csv` replace
+the near-edge raw energy by the library's, so they differ from both by design. For an entry
+with `"EdgeDistances"`, `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"` or
+`"Region"`, the synthesized matrix is the plain energy of the entry's attributes (the
+electric field, the default quadrature, no ownership, region or recovered-flux weights), so
+it equals the raw energy of `surface-Q.csv` only without `"FluxRecovery"`, `"Ownership"`,
+`"OwnershipQuadratureOrder"` or `"Region"` (`"EdgeDistances"` alone leaves it plain).
 
 When the models provide `FabricatedSurfaceMatrix`, `ThinSurfaceMatrix`, and `Interfaces`,
 Palace additionally writes `surface-Q-corrected.csv`. This file contains the raw and
