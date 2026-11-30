@@ -1062,6 +1062,81 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("Config refuses a PML with the surface-response keys", "[config][Serial]")
+{
+  // Decision 2433, ruling Q1: the correction and its interface postprocessing are not
+  // validated with PML regions (#1048), so a PML of either form (meshed in Domains,
+  // extruded in Boundaries) is refused with each key of the product, naming the PML and
+  // the key, as the frequency-dependent permittivity is; without them the PML runs as
+  // upstream's.
+  // The extruded form is Palace's for driven and eigenmode simulations only.
+  const auto [type, extruded] =
+      GENERATE(table<std::string, bool>({{"Driven", false},
+                                         {"Driven", true},
+                                         {"Eigenmode", false},
+                                         {"Eigenmode", true},
+                                         {"Electrostatic", false}}));
+  CAPTURE(type, extruded);
+  auto MakeConfig = [&](const json &dielectric_keys)
+  {
+    json entry = {{"Index", 1},
+                  {"Attributes", {7}},
+                  {"Type", "MA"},
+                  {"Thickness", 1.0e-9},
+                  {"Permittivity", 4.0}};
+    entry.update(dielectric_keys);
+    json config = {
+        {"Problem", {{"Type", type}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+        {"Boundaries", {{"Postprocessing", {{"Dielectric", {entry}}}}}},
+        {"Solver",
+         {{"Driven",
+           {{"Samples", {{{"MinFreq", 1.0}, {"MaxFreq", 1.0}, {"FreqStep", 1.0}}}}}},
+          {"Eigenmode", {{"Target", 1.0}}}}}};
+    if (extruded)
+    {
+      config["Boundaries"]["PML"] = {
+          {{"Attributes", {4}}, {"Thickness", 1.0}, {"Layers", 2}}};
+    }
+    else
+    {
+      config["Domains"]["PML"] = json::array({json{{"Attributes", {2}}}});
+    }
+    return config;
+  };
+  const std::string pml_leaf = extruded ? "Boundaries.PML[0]" : "Domains.PML[0]";
+  auto CheckRefused = [&](const json &config, const std::string &key)
+  {
+    CAPTURE(key);
+    CHECK_THROWS_WITH(IoData(config, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "\"" + key + "\" is not validated with PML regions") &&
+                          Catch::Matchers::ContainsSubstring("\"" + pml_leaf + "\""));
+  };
+
+  // A PML and none of the keys: accepted (upstream's behaviour).
+  CHECK_NOTHROW(IoData(MakeConfig(json::object()), false));
+
+  // One edge key of an interface entry, then the correction itself.
+  CheckRefused(MakeConfig({{"EdgeAttributes", {5}}, {"EdgeDistances", {1.0e-6}}}),
+               "Dielectric[1].EdgeDistances");
+  const json correction = {{"Library", "fabrication-process.json"},
+                           {"TargetInterfaces", {1}},
+                           {"UnmatchedPolicy", "Error"}};
+  auto config = MakeConfig(json::object());
+  if (type != "Electrostatic")
+  {
+    config["Solver"]["SurfaceResponseCorrection"] = correction;
+    CheckRefused(config, "SurfaceResponseCorrection");
+  }
+  else
+  {
+    config["Solver"]["Electrostatic"] = {{"ResponseCorrection", correction}};
+    CheckRefused(config, "Electrostatic.ResponseCorrection");
+  }
+}
+
 TEST_CASE("Config electrostatic response matrix", "[config][Serial]")
 {
   json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},

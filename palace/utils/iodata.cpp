@@ -418,22 +418,9 @@ void IoData::CheckConfiguration()
   // permittivity, and applies a library made at one static permittivity: a
   // frequency-dependent "Permittivity" (Palace 0.20.0) is refused with every key of it,
   // for every problem type, in this version (decision 2383, ruling Q1; v1/PARKED.md).
-  if (const auto fd_material = std::find_if(
-          domains.materials.begin(), domains.materials.end(), [](const auto &material)
-          { return material.HasFrequencyDependentPermittivity(); });
-      fd_material != domains.materials.end())
+  // RefuseSurfaceResponseKeys(Refuse) calls Refuse(set, key) for every key of the product.
+  auto RefuseSurfaceResponseKeys = [this](const auto &Refuse)
   {
-    const auto material = std::distance(domains.materials.begin(), fd_material) + 1;
-    auto Refuse = [material](bool set, const std::string &key)
-    {
-      MFEM_VERIFY(!set, "\"" << key
-                             << "\" supports frequency-independent permittivities only in "
-                                "this version: material "
-                             << material
-                             << " has a frequency-dependent \"Permittivity\" (Palace "
-                                "0.20.0); give its constant value, or remove \""
-                             << key << "\"!");
-    };
     Refuse(solver.surface_response_correction.has_value(), "SurfaceResponseCorrection");
     Refuse(solver.electrostatic.response_correction.has_value(),
            "Electrostatic.ResponseCorrection");
@@ -451,6 +438,43 @@ void IoData::CheckConfiguration()
       Refuse(data.ownership_quadrature_order > 0, entry + "OwnershipQuadratureOrder");
       Refuse(data.region.has_value(), entry + "Region");
     }
+  };
+  if (const auto fd_material = std::find_if(
+          domains.materials.begin(), domains.materials.end(), [](const auto &material)
+          { return material.HasFrequencyDependentPermittivity(); });
+      fd_material != domains.materials.end())
+  {
+    const auto material = std::distance(domains.materials.begin(), fd_material) + 1;
+    auto Refuse = [material](bool set, const std::string &key)
+    {
+      MFEM_VERIFY(!set, "\"" << key
+                             << "\" supports frequency-independent permittivities only in "
+                                "this version: material "
+                             << material
+                             << " has a frequency-dependent \"Permittivity\" (Palace "
+                                "0.20.0); give its constant value, or remove \""
+                             << key << "\"!");
+    };
+    RefuseSurfaceResponseKeys(Refuse);
+  }
+  // The same keys with a PML (#1048): the correction is not validated with PML regions (the
+  // library knows none, and the normalization leaves the PML energy out); a configuration
+  // with a PML and none of these keys runs as Palace's (decision 2433, ruling Q1).
+  if (!domains.pml.empty())
+  {
+    const auto &pml = domains.pml.front();
+    const std::string pml_leaf =
+        pml.IsExtruded() ? "Boundaries.PML[" + std::to_string(pml.extrusion.entry) + "]"
+                         : std::string("Domains.PML[0]");
+    auto Refuse = [&pml_leaf](bool set, const std::string &key)
+    {
+      MFEM_VERIFY(!set, "\"" << key
+                             << "\" is not validated with PML regions in this version (the "
+                                "surface-participation correction and its interface "
+                                "post-processing): the configuration has \""
+                             << pml_leaf << "\"; remove \"" << key << "\" or the PML!");
+    };
+    RefuseSurfaceResponseKeys(Refuse);
   }
   MFEM_VERIFY(problem.type == ProblemType::ELECTROSTATIC ||
                   boundaries.prescribed_potential.empty(),
