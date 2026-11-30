@@ -120,6 +120,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
     (v3.26.1) that the Spack build uses with the updated spack-packages pin.
     [PR 1274](https://github.com/awslabs/palace/pull/1274).
+  - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
+    [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
+    [PR 1249](https://github.com/awslabs/palace/pull/1249).
 
 ## [0.20.0] - 2026-11-23
 
@@ -188,6 +191,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     remain against COMSOL and HFSS (time domain port drives, current sources, the HFSS peak
     electric energy, eigenmode scales, COMSOL's quality factor) are listed under
     [Comparing with other tools](https://awslabs.github.io/palace/dev/reference/#Lumped-ports-and-wave-ports).
+
+  - `config["Solver"]["Linear"]["GSOrthogonalization"]` accepts `"Default"`, its new
+    default: GMRES and FGMRES use `"CGS2"` on GPUs (`config["Solver"]["Device"]` `"GPU"`)
+    and `"MGS"` otherwise, as before, and the SLEPc eigenvalue solvers keep `"MGS"`. The
+    GMRES and FGMRES of the wave port and boundary mode solvers, which always used
+    `"MGS"`, now follow it too. Set `"MGS"` to keep the previous behavior on GPUs.
+    SchemaVer 6-3-0 [PR 1246](https://github.com/awslabs/palace/pull/1246).
 
   - With adaptive mesh refinement on nonconforming meshes, the SLEPc Krylov-Schur eigenvalue
     solves of later adaptation iterations can start from the eigenvectors of the previous
@@ -263,6 +273,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - With `config["Solver"]["Linear"]["GSOrthogonalization"]` `"CGS2"`, GMRES and FGMRES now
+    reorthogonalize each basis vector one iteration late, with the first pass of the next
+    one (classical Gram-Schmidt with delayed reorthogonalization): an iteration takes one
+    global reduction (and one host-device synchronization on GPUs) and one fused update pass
+    over the basis, instead of three reductions and two Gram-Schmidt passes. Iteration
+    counts and residual norms are unchanged up to round-off.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
+  - Classical Gram-Schmidt with reorthogonalization, used for the reduced-order models of
+    adaptive driven sweeps, now takes the norm from the inner products of its second pass,
+    unless that pass removes most of the vector: one global reduction fewer per vector. On
+    GPUs, the inner products and updates of classical Gram-Schmidt pass the vectors and
+    coefficients as kernel arguments, instead of copies to the device for which the host
+    waited, and the inner products read each basis vector once instead of once per product.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
+  - On GPUs, the inner product of two vectors and the sum of the entries of a vector take
+    one reduction kernel and one host-device synchronization instead of one hypre reduction
+    per real-valued product or sum (four for a complex inner product), which speeds up the
+    `"MGS"` orthogonalization of GMRES and FGMRES.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
   - Added a hypre patch, a prototype for
     [hypre-space/hypre#1654](https://github.com/hypre-space/hypre/issues/1654), with which
     AMS gathers the coarse levels of its auxiliary space BoomerAMG hierarchies onto fewer
