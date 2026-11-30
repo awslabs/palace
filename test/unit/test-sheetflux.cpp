@@ -21,6 +21,7 @@
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "driver.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/gridfunction.hpp"
 #include "fem/mesh.hpp"
@@ -33,6 +34,9 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/omp.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/timer.hpp"
 
 namespace palace
 {
@@ -413,6 +417,64 @@ TEST_CASE_METHOD(test::SharedTempDir,
       CHECK_NOTHROW(PostOperator<ProblemType::ELECTROSTATIC>(iodata, laplace_op));
     }
   }
+}
+
+// SY9 (lane upsync-1130, finding 3): an archive-only library build (the aggregated response
+// matrix of the basis written to a response archive) has no error indicators; the merge of
+// Palace main's PML mask of the refinement indicators (one per element) with our marking
+// indicators stopped it ('Error indicator size does not match the number of local mesh
+// elements!'). The island with one qualifying side (substrate | vacuum, MA: no summed
+// sample) and one PrescribedPotential basis source on the face z = 0 (V = x).
+TEST_CASE_METHOD(
+    test::SharedTempDir,
+    "An archive-only response library build runs without refinement indicators",
+    "[sheetflux][responsearchive][Serial][Parallel]")
+{
+  const auto mesh_path = WriteIslandMesh(temp_dir);
+  const auto trace_path = temp_dir / "island-face1-linear.csv";
+  if (Mpi::Root(Mpi::World()))
+  {
+    // The DataFile form of a PrescribedPotential: the vertices of each source triangle.
+    const auto mesh = MakeSerialIslandMesh();
+    std::ofstream trace(trace_path);
+    trace << std::setprecision(17) << "x,y,z,V,triangle\n";
+    for (int be = 0, triangle = 0; be < mesh.GetNBE(); be++)
+    {
+      if (mesh.GetBdrAttribute(be) != 1)
+      {
+        continue;
+      }
+      mfem::Array<int> vertices;
+      mesh.GetBdrElementVertices(be, vertices);
+      triangle++;
+      for (const int v : vertices)
+      {
+        const double *x = mesh.GetVertex(v);
+        trace << x[0] << "," << x[1] << "," << x[2] << "," << x[0] << "," << triangle
+              << "\n";
+      }
+    }
+  }
+  Mpi::Barrier(Mpi::World());
+  auto config =
+      IslandConfig(mesh_path, temp_dir / "postpro-archive", false, 4.0, 1.0, "MA");
+  config["Boundaries"].erase("Terminal");
+  config["Boundaries"]["PrescribedPotential"] =
+      json::array({{{"Index", 1}, {"Attributes", {1}}, {"DataFile", trace_path.string()}}});
+  const auto archive = temp_dir / "archive";
+  config["Solver"]["Electrostatic"] = {
+      {"ResponseMatrix", true},
+      {"AggregateResponseMatrix", true},
+      {"ResponseArchive", {{"Mode", "Archive"}, {"Directory", archive.string()}}}};
+  IoData iodata(config, false);
+  MPI_Comm comm = Mpi::World();
+  MakeOutputFolder(iodata, comm);
+  BlockTimer::Reset();
+  CHECK_NOTHROW(palace::Run(iodata, comm, utils::ConfigureOmp()));
+  Mpi::Barrier(comm);
+  // The archive holds the basis fields.
+  CHECK(fs::is_directory(archive));
+  CHECK(!fs::is_empty(archive));
 }
 
 // P3-14 (SD-3202, T1): with FluxRecovery next to an interior sheet that is NOT cracked (the
