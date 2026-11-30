@@ -2898,7 +2898,11 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
       for (std::size_t i = 0; i < coverage_partitions.size() && i < V.size(); i++)
       {
-        if (OwnMeasurementIsFinal(i) || V[i].Size() == 0)
+        // An unsolved source has no field on any process; a process without elements holds
+        // an empty local field of a solved one (Palace main #1276), so the test is global.
+        long long field_size = V[i].Size();
+        Mpi::GlobalSum(1, &field_size, laplace_op.GetComm());
+        if (OwnMeasurementIsFinal(i) || field_size == 0)
         {
           if (root)
           {
