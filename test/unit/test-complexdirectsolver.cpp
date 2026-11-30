@@ -272,6 +272,59 @@ TEST_CASE("STRUMPACK complex arithmetic solver with compression",
            {SparseCompression::ZFP_BLR_HODLR, 16, 0.5, 30}});
 }
 
+TEST_CASE("STRUMPACK complex arithmetic solver selective inversion",
+          "[strumpack][Serial][Parallel]")
+{
+  // As for StrumpackSolver (see test-strumpack.cpp), the solver object, which SetOperator
+  // creates, has the selective inversion of the distributed fronts enabled when the solver
+  // is constructed with it (the default is without), except with lossy ZFP compression,
+  // alone or with BLR and HODLR, where the fronts would store their compressed inverses.
+  // Checked when STRUMPACK is built with the option; the options do not depend on whether
+  // it is built with ZFP.
+  MPI_Comm comm = Mpi::World();
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(comm, serial_mesh);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  const auto A = AssembleTestMatrix(fespace);
+  auto CheckOption = [](const StrumpackComplexSolver &solver, bool enabled)
+  {
+    [&](const auto &opts)
+    {
+      if constexpr (requires { opts.selective_inversion(); })
+      {
+        CHECK(opts.selective_inversion() == enabled);
+      }
+    }(solver.GetSolver().options());
+  };
+
+  // Compression type, lossy precision (0 is lossless), and whether the option is enabled.
+  struct Case
+  {
+    SparseCompression type;
+    int lossy_prec;
+    bool enabled;
+  };
+  for (const auto &[type, lossy_prec, enabled] :
+       std::vector<Case>{{SparseCompression::NONE, 0, true},
+                         {SparseCompression::BLR, 0, true},
+                         {SparseCompression::ZFP, 0, true},
+                         {SparseCompression::ZFP, 16, false},
+                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
+  {
+    INFO("compression " << static_cast<int>(type) << ", lossy precision " << lossy_prec);
+    StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1,
+                                  lossy_prec, false, true, 0, true);
+    solver.SetOperator(*A);
+    CheckOption(solver, enabled);
+  }
+  StrumpackComplexSolver by_default(comm, SymbolicFactorization::DEFAULT,
+                                    SparseCompression::NONE, 0.0, 0, 0, false, true, 0);
+  by_default.SetOperator(*A);
+  CheckOption(by_default, false);
+}
+
 // As for StrumpackSolver (see test-strumpack.cpp), the parallel matrix products of hypre
 // can store explicit zeros without their transposes, so the sparsity pattern given to
 // STRUMPACK is not declared symmetric: a five-point Laplacian with a loss, plus explicit
