@@ -558,13 +558,19 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   MFEM_VERIFY(solve_converged_,
               "Initial solve did not converge; no converged result to fall back on!");
   FinishSurfaceParticipationLevel(ntdof, comm);
-  // The marking indicators (edge-core downweighting), then the PML elements masked.
+  // The marking indicators (edge-core downweighting), then the PML elements masked. Only
+  // with PML regions: an archive-only electrostatic run of the surface-response library has
+  // no indicators, and the mask verifies one per element (a mask without PML is a no-op).
   auto BuildRefinementIndicators = [&](const ErrorIndicator &current_indicators)
   {
     Vector refinement_indicators =
         BuildMarkingIndicators(current_indicators, mesh.back()->Get(), iodata.boundaries);
-    int masked = MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators);
-    Mpi::GlobalSum(1, &masked, comm);
+    int masked = 0;
+    if (!iodata.domains.pml.empty())
+    {
+      masked = MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators);
+      Mpi::GlobalSum(1, &masked, comm);
+    }
     return std::pair{std::move(refinement_indicators), masked};
   };
   auto [marking_indicators, masked_pml_elements] = BuildRefinementIndicators(indicators);
