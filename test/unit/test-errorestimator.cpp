@@ -1,7 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <cmath>
 #include <memory>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -722,6 +724,182 @@ TEST_CASE("Flux error estimator with the projection tolerance relative to the es
       // The tolerance stops the iterations before the rounding error.
       CHECK(eta * eta - eta_ref * eta_ref >= 1.0e-8 * eta * eta);
     }
+  }
+}
+
+// The same bounds for the other projections of the estimators, stopped relative to the
+// estimate without the residual test: complex fields (one conjugate gradient solve for both
+// parts, with the estimate of both parts), the 2D recovery of the out-of-plane flux in H1
+// from L2, and a smooth field, whose estimate is small relative to the norm of the flux.
+TEST_CASE("Flux error estimators of complex, 2D, and smooth fields with the projection "
+          "tolerance relative to the estimate",
+          "[errorestimator][Serial][Parallel]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  constexpr int order = 2, max_it = 10000;
+  fem::DefaultIntegrationOrder::p_trial = order;
+  auto SetAttributes = [](mfem::Mesh &smesh)
+  {
+    for (int i = 0; i < smesh.GetNE(); i++)
+    {
+      mfem::Vector c;
+      smesh.GetElementCenter(i, c);
+      smesh.SetAttribute(i, (c(0) < 0.5) ? 1 : 2);
+    }
+    smesh.SetAttributes();
+  };
+  std::vector<config::MaterialData> materials(2);
+  materials[0].attributes = {1};
+  materials[0].epsilon_r.s = {2.0, 3.0, 4.0};
+  materials[0].mu_r.s = {1.0, 1.5, 2.0};
+  materials[1].attributes = {2};
+  materials[1].epsilon_r.s.fill(10.0);
+  materials[1].mu_r.s.fill(0.5);
+  config::PeriodicBoundaryData periodic;
+
+  // The estimates of the converged projection, and of the projection stopped relative to
+  // the estimate at each tolerance, of a function estimate(tol, error_tol).
+  auto Check = [&](auto &&estimate)
+  {
+    const ErrorIndicator ind_ref = estimate(1.0e-13, 0.0);
+    const double eta_ref = ind_ref.Norml2(comm);
+    REQUIRE(eta_ref > 0.0);
+    for (const double tol : {1.0e-1, 1.0e-2})
+    {
+      const ErrorIndicator ind = estimate(0.0, tol);
+      const double eta = ind.Norml2(comm);
+      Vector diff(ind.Local());
+      diff -= ind_ref.Local();
+      INFO("tol = " << tol << ": (estimate² - reference²) / (tol² estimate²) = "
+                    << (eta * eta - eta_ref * eta_ref) / (tol * tol * eta * eta)
+                    << ", ‖indicator - reference‖ / (tol estimate) = "
+                    << linalg::Norml2(comm, diff) / (tol * eta));
+      CHECK(eta >= eta_ref * (1.0 - 1.0e-12));
+      CHECK(eta * eta - eta_ref * eta_ref <= tol * tol * eta * eta);
+      CHECK(linalg::Norml2(comm, diff) <= tol * eta);
+    }
+  };
+
+  SECTION("Complex 3D fields")
+  {
+    auto smesh =
+        mfem::Mesh::MakeCartesian3D(4, 4, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.01);
+    SetAttributes(smesh);
+    if (Mpi::Size(comm) > smesh.GetNE())
+    {
+      SKIP("Mesh has fewer elements than processes");
+    }
+    Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+    MaterialOperator mat_op(materials, periodic, ProblemType::EIGENMODE, mesh);
+    mfem::ND_FECollection nd_fec(order, 3);
+    mfem::RT_FECollection rt_fec(order - 1, 3);
+    FiniteElementSpaceHierarchy nd_fespaces(
+        std::make_unique<FiniteElementSpace>(mesh, &nd_fec));
+    FiniteElementSpaceHierarchy rt_fespaces(
+        std::make_unique<FiniteElementSpace>(mesh, &rt_fec));
+    ComplexVector E(nd_fespaces.GetFinestFESpace().GetTrueVSize()),
+        B(rt_fespaces.GetFinestFESpace().GetTrueVSize());
+    E.UseDevice(true);
+    B.UseDevice(true);
+    FillRandom(E.Real(), 21);
+    FillRandom(E.Imag(), 22);
+    FillRandom(B.Real(), 23);
+    FillRandom(B.Imag(), 24);
+    Check(
+        [&](double tol, double error_tol)
+        {
+          ErrorIndicator ind;
+          TimeDependentFluxErrorEstimator<ComplexVector>(mat_op, nd_fespaces, rt_fespaces,
+                                                         tol, error_tol, max_it, 0, false)
+              .AddErrorIndicator(E, B, 1.0, 1.0, ind);
+          return ind;
+        });
+  }
+
+  SECTION("2D fields")
+  {
+    auto smesh =
+        mfem::Mesh::MakeCartesian2D(8, 4, mfem::Element::TRIANGLE, true, 1.0, 0.02);
+    SetAttributes(smesh);
+    if (Mpi::Size(comm) > smesh.GetNE())
+    {
+      SKIP("Mesh has fewer elements than processes");
+    }
+    Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+    MaterialOperator mat_op(materials, periodic, ProblemType::EIGENMODE, mesh);
+    mfem::ND_FECollection nd_fec(order, 2);
+    mfem::RT_FECollection rt_fec(order - 1, 2);
+    mfem::H1_FECollection h1_fec(order, 2);
+    mfem::L2_FECollection l2_fec(order - 1, 2, mfem::BasisType::GaussLegendre,
+                                 mfem::FiniteElement::INTEGRAL);
+    FiniteElementSpace nd_fespace(mesh, &nd_fec), l2_fespace(mesh, &l2_fec);
+    FiniteElementSpaceHierarchy rt_fespaces(
+        std::make_unique<FiniteElementSpace>(mesh, &rt_fec));
+    FiniteElementSpaceHierarchy h1_fespaces(
+        std::make_unique<FiniteElementSpace>(mesh, &h1_fec));
+    Vector E(nd_fespace.GetTrueVSize()), B(l2_fespace.GetTrueVSize());
+    E.UseDevice(true);
+    B.UseDevice(true);
+    FillRandom(E, 25);
+    FillRandom(B, 26);
+    Check(
+        [&](double tol, double error_tol)
+        {
+          ErrorIndicator ind;
+          GradFluxErrorEstimator<Vector>(mat_op, nd_fespace, rt_fespaces, tol, error_tol,
+                                         max_it, 0, false)
+              .AddErrorIndicator(E, 1.0, ind);
+          return ind;
+        });
+    Check(
+        [&](double tol, double error_tol)
+        {
+          ErrorIndicator ind;
+          CurlFluxErrorEstimator<Vector>(mat_op, l2_fespace, h1_fespaces, tol, error_tol,
+                                         max_it, 0, false)
+              .AddErrorIndicator(B, 1.0, ind);
+          return ind;
+        });
+  }
+
+  SECTION("Smooth 3D field")
+  {
+    auto smesh =
+        mfem::Mesh::MakeCartesian3D(4, 4, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.01);
+    SetAttributes(smesh);
+    if (Mpi::Size(comm) > smesh.GetNE())
+    {
+      SKIP("Mesh has fewer elements than processes");
+    }
+    Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+    MaterialOperator mat_op(materials, periodic, ProblemType::ELECTROSTATIC, mesh);
+    mfem::ND_FECollection nd_fec(order, 3);
+    mfem::RT_FECollection rt_fec(order - 1, 3);
+    FiniteElementSpace nd_fespace(mesh, &nd_fec);
+    FiniteElementSpaceHierarchy rt_fespaces(
+        std::make_unique<FiniteElementSpace>(mesh, &rt_fec));
+    mfem::ParGridFunction E_gf(&nd_fespace.Get());
+    mfem::VectorFunctionCoefficient E_coeff(3,
+                                            [](const mfem::Vector &x, mfem::Vector &v)
+                                            {
+                                              v(0) =
+                                                  std::cos(std::numbers::pi * x(0)) * x(1);
+                                              v(1) = 1.0 + x(0) * x(2);
+                                              v(2) = x(1) * x(1);
+                                            });
+    E_gf.ProjectCoefficient(E_coeff);
+    Vector E(nd_fespace.GetTrueVSize());
+    E.UseDevice(true);
+    E_gf.GetTrueDofs(E);
+    Check(
+        [&](double tol, double error_tol)
+        {
+          ErrorIndicator ind;
+          GradFluxErrorEstimator<Vector>(mat_op, nd_fespace, rt_fespaces, tol, error_tol,
+                                         max_it, 0, false)
+              .AddErrorIndicator(E, 1.0, ind);
+          return ind;
+        });
   }
 }
 
