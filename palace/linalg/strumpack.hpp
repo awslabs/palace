@@ -101,7 +101,7 @@ public:
                           iodata.solver.linear.strumpack_butterfly_l,
                           iodata.solver.linear.strumpack_lossy_precision,
                           iodata.solver.linear.reorder_reuse,
-                          iodata.solver.linear.strumpack_selective_inversion > 0, print)
+                          iodata.solver.linear.strumpack_selective_inversion, print)
   {
   }
 

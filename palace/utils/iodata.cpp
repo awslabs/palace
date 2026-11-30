@@ -994,15 +994,12 @@ void IoData::CheckConfiguration()
       solver.linear.pc_mat_shifted = 0;
     }
   }
-  if (solver.linear.strumpack_selective_inversion < 0)
-  {
-    // The inverses add to the time of each factorization and save time in each solve with
-    // it, so default true only for eigenmode and transient problems, where a factorization
-    // serves hundreds to thousands of solves, not for the Krylov solve of one frequency or
-    // source. The boundary mode and wave port solver never uses it (see ModeEigenSolver).
-    solver.linear.strumpack_selective_inversion =
-        (problem.type == ProblemType::EIGENMODE || problem.type == ProblemType::TRANSIENT);
-  }
+  // Selective inversion in the STRUMPACK coarse solvers (not a configuration key). The
+  // inverses add to the time of each factorization and save time in each solve with it,
+  // which pays when a factorization serves many solves: the modes, time steps, terminals
+  // or sources of the other problem types, against the few tens of solves of one frequency
+  // and excitation of a driven problem.
+  solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
       problem.type == ProblemType::MAGNETOSTATIC &&
