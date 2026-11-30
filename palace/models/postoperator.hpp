@@ -1063,7 +1063,8 @@ public:
   // matrices B_kl = U(v_k, v_l) of
   // SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices, keyed by interface index
   // (empty without interface dielectric postprocessing). Overwrites the electric field
-  // grid function. Collective.
+  // grid function. Collective. (Not the electrostatic surface-response matrices of the
+  // overload of the same name below.)
   std::map<int, Eigen::MatrixXd>
   GetInterfaceElectricFieldEnergyMatrices(const std::vector<Vector> &basis)
     requires(solver_t == ProblemType::DRIVEN);
@@ -1337,6 +1338,7 @@ public:
 
   // Batch aggregate interface response matrices for electrostatic basis fields. Grid
   // functions are materialized once and reused for one quadrature traversal per interface.
+  // (Not #1156's plain-energy matrices of the DRIVEN overload of the same name above.)
   template <ProblemType U = solver_t>
   auto GetInterfaceElectricFieldEnergyMatrices(
       const std::vector<Vector> &e, const std::vector<Vector> *d = nullptr,

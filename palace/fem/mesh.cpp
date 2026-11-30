@@ -301,7 +301,8 @@ auto AssembleGeometryData(Ceed ceed, mfem::Geometry::Type geom, std::vector<int>
   // Compute the required geometry factors at quadrature points.
   ceed::AssembleCeedGeometryData(ceed, mesh_restr, mesh_basis, mesh_nodes_vec, attr_restr,
                                  attr_basis, elem_attr_vec, data.geom_data,
-                                 data.geom_data_restr, coords, axisymmetric);
+                                 data.geom_data_restr, /*coords=*/coords,
+                                 /*axisymmetric=*/axisymmetric);
   PalaceCeedCall(ceed, CeedVectorDestroy(&mesh_nodes_vec));
   PalaceCeedCall(ceed, CeedElemRestrictionDestroy(&mesh_restr));
   PalaceCeedCall(ceed, CeedBasisDestroy(&mesh_basis));
@@ -363,8 +364,9 @@ auto BuildCeedGeomFactorData(
       auto [active_indices, elem_attr] = GetElementAttributes(
           indices, GetCeedAttribute, attr_list ? no_active_attr : active_attr);
       geom_data_map.emplace(geom, AssembleGeometryData(ceed, geom, indices, active_indices,
-                                                       *mesh.GetNodes(), elem_attr, coords,
-                                                       axisymmetric));
+                                                       *mesh.GetNodes(), elem_attr,
+                                                       /*coords=*/coords,
+                                                       /*axisymmetric=*/axisymmetric));
     }
   }
 
@@ -385,8 +387,9 @@ auto BuildCeedGeomFactorData(
       auto [active_indices, elem_attr] =
           GetElementAttributes(indices, GetCeedAttribute, active_bdr_attr);
       geom_data_map.emplace(geom, AssembleGeometryData(ceed, geom, indices, active_indices,
-                                                       *mesh.GetNodes(), elem_attr, false,
-                                                       axisymmetric));
+                                                       *mesh.GetNodes(), elem_attr,
+                                                       /*coords=*/false,
+                                                       /*axisymmetric=*/axisymmetric));
     }
   }
 
@@ -405,7 +408,8 @@ Mesh::GetCeedGeomFactorData(Ceed ceed) const
   {
     geom_data_map =
         BuildCeedGeomFactorData(*mesh, loc_attr, loc_bdr_attr, active_attr, active_bdr_attr,
-                                ceed, ceed_from_self, nullptr, axisymmetric);
+                                ceed, ceed_from_self, /*attr_list=*/nullptr,
+                                /*axisymmetric=*/axisymmetric);
   }
   return geom_data_map;
 }
@@ -467,7 +471,8 @@ Mesh::GetCeedGeomFactorData(Ceed ceed, const std::vector<int> &attr_list) const
   {
     *geom_data_map =
         BuildCeedGeomFactorData(*mesh, loc_attr, loc_bdr_attr, active_attr, active_bdr_attr,
-                                ceed, ceed_from_self, &attr_list, axisymmetric);
+                                ceed, ceed_from_self, /*attr_list=*/&attr_list,
+                                /*axisymmetric=*/axisymmetric);
   }
   return **geom_data_map;
 }

@@ -5,11 +5,14 @@
 #include <cmath>
 #include <complex>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iterator>
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
@@ -2397,4 +2400,37 @@ TEST_CASE_METHOD(test::SharedTempDir,
     CHECK(max_expected > 0.0);
     CHECK(max_diff <= 1.0e-14 * max_expected);
   }
+}
+
+// One name, two energies (#1156 and ours; SY9 plan check MINOR-2): the electrostatic call
+// reaches our surface-response matrices (ownership, region, recovered flux D) and the
+// driven one-argument call #1156's plain interface energy matrices, at compile time.
+TEST_CASE("GetInterfaceElectricFieldEnergyMatrices resolves by problem type and arguments",
+          "[postoperator][Serial]")
+{
+  using Basis = const std::vector<Vector> &;
+  using Responses =
+      std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>;
+  using Plain = std::map<int, Eigen::MatrixXd>;
+  static_assert(
+      std::is_same_v<decltype(std::declval<PostOperator<ProblemType::ELECTROSTATIC> &>()
+                                  .GetInterfaceElectricFieldEnergyMatrices(
+                                      std::declval<Basis>())),
+                     Responses>);
+  static_assert(std::is_same_v<decltype(std::declval<PostOperator<ProblemType::DRIVEN> &>()
+                                            .GetInterfaceElectricFieldEnergyMatrices(
+                                                std::declval<Basis>())),
+                               Plain>);
+  static_assert(
+      std::is_same_v<
+          decltype(std::declval<const SurfacePostOperator &>()
+                       .GetInterfaceElectricFieldEnergyMatrices(
+                           std::declval<const std::vector<const GridFunction *> &>())),
+          Responses>);
+  static_assert(std::is_same_v<decltype(std::declval<const SurfacePostOperator &>()
+                                            .GetInterfaceElectricFieldEnergyMatrices(
+                                                1, std::declval<const std::function<
+                                                       mfem::ParGridFunction &(int)> &>())),
+                               Plain>);
+  SUCCEED();
 }

@@ -736,6 +736,8 @@ public:
   // every pair of basis fields. Diagnostic extra order affects only this local surface
   // rule selection (never global assembly defaults). Optional rule usage is rank-local;
   // diagnostic rules must have strictly positive weights. Ownership overrides are rejected.
+  // (Not the plain-energy matrices of the overload below, #1156: these carry the entry's
+  // ownership, region and recovered flux D, for the surface-response library.)
   std::map<int, std::vector<InterfaceResponseMatrix>>
   GetInterfaceElectricFieldEnergyMatrices(
       const std::vector<const GridFunction *> &E,
@@ -806,7 +808,8 @@ public:
   // that B = Aᵀ A with A = [a(e_0), ...]. The amplitudes of all fields, and the maps to
   // them from the element dofs, are stored at once, within memory_budget bytes per process
   // (or for a single boundary element): larger interfaces are evaluated in several passes,
-  // each of which calls field(k) for k = 0, ..., n - 1 in order. Collective.
+  // each of which calls field(k) for k = 0, ..., n - 1 in order. Collective. (Not the
+  // surface-response matrices of the overload above, which carry ownership, region and D.)
   std::map<int, Eigen::MatrixXd> GetInterfaceElectricFieldEnergyMatrices(
       int num_fields, const std::function<mfem::ParGridFunction &(int)> &field,
       std::size_t memory_budget = std::size_t(1) << 27) const;
