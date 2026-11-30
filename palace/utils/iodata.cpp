@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <regex>
@@ -515,6 +516,70 @@ void IoData::CheckConfiguration()
                 "Frequency-dependent material Permittivity is not supported for Transient "
                 "simulations!");
     WarnPermittivityModelDefects();
+  }
+
+  // The anchor solves are part of adaptive driven circuit synthesis.
+  if (problem.type != ProblemType::DRIVEN || !solver.driven.adaptive_circuit_synthesis)
+  {
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.synthesis_anchor)
+      {
+        Mpi::Warning("\"SynthesisAnchor\" of lumped port {:d} has no effect without "
+                     "adaptive driven circuit synthesis (\"AdaptiveCircuitSynthesis\")!\n",
+                     idx);
+      }
+    }
+  }
+  else
+  {
+    // The quasistatic anchor solves need the static limit of the model, which the stretch
+    // of a PML region does not have.
+    if (!domains.pml.empty())
+    {
+      for (const auto &[idx, data] : boundaries.lumpedport)
+      {
+        MFEM_VERIFY(!data.synthesis_anchor,
+                    fmt::format("\"SynthesisAnchor\" of lumped port {:d} is not supported "
+                                "with PML regions!",
+                                idx));
+      }
+    }
+
+    // The samples of an excitation index span the quasistatic response to the combined
+    // drive of its ports, and an anchor that of its port, so that the basis has the
+    // quasistatic responses of the k ports with an inductance under an excitation index
+    // when k - 1 of them have an anchor, and that of a port with an inductance which is not
+    // excited only when it has one.
+    std::map<int, std::vector<int>> unanchored;  // By excitation index, 0 when not excited
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.active && data.include_in_synthesis && (data.L != 0.0 || data.Ls != 0.0) &&
+          !data.synthesis_anchor)
+      {
+        unanchored[data.excitation].push_back(idx);
+      }
+    }
+    for (const auto &[excitation, ports] : unanchored)
+    {
+      const bool plural = (ports.size() > 1);
+      if (excitation == 0)
+      {
+        Mpi::Warning("Lumped port{} {} {} an inductance and {} not excited, but no "
+                     "\"SynthesisAnchor\": the synthesized circuit may underestimate the "
+                     "static inductance across {}!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "have" : "has",
+                     plural ? "are" : "is", plural ? "them" : "it");
+      }
+      else if (plural)
+      {
+        Mpi::Warning("Lumped ports {} have an inductance and share excitation index {:d}, "
+                     "but no \"SynthesisAnchor\", which all but one of them need: the "
+                     "synthesized circuit may underestimate the static inductance across "
+                     "them!\n",
+                     fmt::join(ports, ", "), excitation);
+      }
+    }
   }
 
   // Check that the provided domain and boundary objects are all supported by the requested
