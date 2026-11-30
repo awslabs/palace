@@ -493,10 +493,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         ],
     )
     # The marking of tetrahedra for conforming refinement, first: the patches below apply
-    # after it. Palace 0.19 uses the interface of mfem/mfem#3847.
+    # after it. Palace 0.19 and 0.20 use the interface of mfem/mfem#3847.
     depends_on(
         "mfem@4.10:",
-        when="@0.19",
+        when="@0.19:0.20",
         patches=[
             # https://github.com/mfem/mfem/pull/3847
             patch(
@@ -509,7 +509,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     )
     depends_on(
         "mfem@4.10:",
-        when="@0.20:",
+        when="@develop",
         patches=[
             # https://github.com/mfem/mfem/pull/5761 (consistent marking of tetrahedra, the
             # same for any partition)
@@ -663,10 +663,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
         ],
     )
-    # Palace 0.20 and later: MFEM patches applied after the ones above.
+    # Palace develop: MFEM patches applied after the ones above.
     depends_on(
         "mfem",
-        when="@0.20:",
+        when="@develop",
         patches=[
             # https://github.com/mfem/mfem/pull/5754 (narrow to @4.10.0 once merged upstream and
             # Lookahead flags it): a conforming parallel space builds its prolongation again on
