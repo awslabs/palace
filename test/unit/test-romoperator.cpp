@@ -5876,6 +5876,71 @@ TEST_CASE("RomOperator-Synthesis-AnchorWithPMLRejected", "[romoperator][Serial]"
   CHECK_NOTHROW(IoData{setup_json, false});
 }
 
+// The samples of an excitation index span the quasistatic response to the combined drive of
+// its ports, so that of the k ports with an inductance under an index, k - 1 need an
+// anchor, and so does a port with an inductance which is not excited: the configuration
+// warns of the ports with an inductance without an anchor which are not excited, or two or
+// more of which share an excitation index.
+TEST_CASE("RomOperator-Synthesis-AnchorWarnings", "[romoperator][Serial]")
+{
+  auto Port = [](int idx, int excitation, bool anchor)
+  {
+    json port = json::object({{"Index", idx},
+                              {"R", 50.0},
+                              {"L", 10.0e-9},
+                              {"SynthesisAnchor", anchor},
+                              {"Attributes", json::array({100 + idx})},
+                              {"Direction", "+X"}});
+    if (excitation > 0)
+    {
+      port["Excitation"] = excitation;
+    }
+    return port;
+  };
+  auto Warnings = [](const json &ports)
+  {
+    json setup_json;
+    setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", "."}};
+    setup_json["Model"] = {{"Mesh", "placeholder.msh"}};
+    setup_json["Domains"] = {
+        {"Materials", json::array({json::object(
+                          {{"Attributes", json::array({1})}, {"Permittivity", 1.0}})})}};
+    setup_json["Boundaries"] = {{"LumpedPort", ports}};
+    setup_json["Solver"] = {{"Order", 1UL},
+                            {"Driven",
+                             {{"AdaptiveTol", 1e-3},
+                              {"AdaptiveCircuitSynthesis", true},
+                              {"MinFreq", 2.0},
+                              {"MaxFreq", 32.0},
+                              {"FreqStep", 1.0}}}};
+    return test::CaptureStdout([&] { IoData iodata(setup_json, false); });
+  };
+  const std::string warning = "an inductance and";
+
+  // Two ports under an excitation index need one anchor, and three need two.
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 1, false)})),
+             ContainsSubstring("Lumped ports 1, 2 have an inductance and share excitation "
+                               "index 1"));
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 1, true)})),
+             !ContainsSubstring(warning));
+  CHECK_THAT(
+      Warnings(json::array({Port(1, 1, true), Port(2, 1, false), Port(3, 1, false)})),
+      ContainsSubstring("Lumped ports 2, 3 have an inductance and share excitation "
+                        "index 1"));
+  CHECK_THAT(Warnings(json::array({Port(1, 1, true), Port(2, 1, false), Port(3, 1, true)})),
+             !ContainsSubstring(warning));
+
+  // A port which is the only one under its excitation index needs none, and a port which is
+  // not excited one.
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 2, false)})),
+             !ContainsSubstring(warning));
+  CHECK_THAT(
+      Warnings(json::array({Port(1, 1, false), Port(2, 0, false), Port(3, 0, false)})),
+      ContainsSubstring("Lumped ports 2, 3 have an inductance and are not excited"));
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 0, true)})),
+             !ContainsSubstring(warning));
+}
+
 // "AdaptiveCircuitSynthesisAnchorFreq" is a screening frequency or a list of them, parsed
 // in ascending order, with 0 for the default frequency, one tenth of the lowest sweep
 // frequency, which drops a repeat of it. An empty list, a negative frequency and a

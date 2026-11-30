@@ -547,33 +547,37 @@ void IoData::CheckConfiguration()
     }
 
     // The samples of an excitation index span the quasistatic response to the combined
-    // drive of its ports, so that a port with an inductance needs an anchor for its own
-    // quasistatic response when it is not excited, or when another port with an inductance
-    // shares its excitation index.
-    auto Inductive = [](const config::LumpedPortData &data)
-    {
-      return data.active && data.include_in_synthesis && (data.L != 0.0 || data.Ls != 0.0);
-    };
-    std::map<int, int> num_inductive;
+    // drive of its ports, and an anchor that of its port, so that the basis has the
+    // quasistatic responses of the k ports with an inductance under an excitation index
+    // when k - 1 of them have an anchor, and that of a port with an inductance which is not
+    // excited only when it has one.
+    std::map<int, std::vector<int>> unanchored;  // By excitation index, 0 when not excited
     for (const auto &[idx, data] : boundaries.lumpedport)
     {
-      if (Inductive(data) && data.excitation > 0)
+      if (data.active && data.include_in_synthesis && (data.L != 0.0 || data.Ls != 0.0) &&
+          !data.synthesis_anchor)
       {
-        num_inductive[data.excitation]++;
+        unanchored[data.excitation].push_back(idx);
       }
     }
-    for (const auto &[idx, data] : boundaries.lumpedport)
+    for (const auto &[excitation, ports] : unanchored)
     {
-      if (Inductive(data) && !data.synthesis_anchor &&
-          (data.excitation == 0 || num_inductive[data.excitation] > 1))
+      const bool plural = (ports.size() > 1);
+      if (excitation == 0)
       {
-        Mpi::Warning("Lumped port {:d} has an inductance and {}, but no "
+        Mpi::Warning("Lumped port{} {} {} an inductance and {} not excited, but no "
                      "\"SynthesisAnchor\": the synthesized circuit may underestimate the "
-                     "static inductance across it!\n",
-                     idx,
-                     (data.excitation == 0) ? "is not excited"
-                                            : "shares its excitation index with another "
-                                              "port with an inductance");
+                     "static inductance across {}!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "have" : "has",
+                     plural ? "are" : "is", plural ? "them" : "it");
+      }
+      else if (plural)
+      {
+        Mpi::Warning("Lumped ports {} have an inductance and share excitation index {:d}, "
+                     "but no \"SynthesisAnchor\", which all but one of them need: the "
+                     "synthesized circuit may underestimate the static inductance across "
+                     "them!\n",
+                     fmt::join(ports, ", "), excitation);
       }
     }
   }

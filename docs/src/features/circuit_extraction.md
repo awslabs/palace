@@ -397,16 +397,18 @@ $\mathrm{Re}\,\widehat{\bm{L}}^{-1}\bm{v} = s\,\bm{e}_p$ to $O(\nu^4)$, in the s
 An anchor is needed only when the quasistatic response of the port is not already in the basis.
 The samples of each excitation index span, to a very good approximation, the quasistatic response
 to the combined drive of the ports under that index, even when the lowest sample is close to a
-mode. A port with an inductance which is the only one with an inductance under its excitation
-index therefore needs no anchor, while a port which shares its index with another port with an
-inductance, or is not excited, gets its own quasistatic response only from its anchor, and
-*Palace* warns of such a port without one. Without it, the synthesized matrices underestimate the
-static inductance across the port, by part of the inductance carried by the modes above the sweep
-band. For a SQUID modeled as two arm ports, the
-quasistatic responses of the two arms differ by the loop mode of the SQUID, in which a current
-circulates through the two junction capacitances and the inductance of the loop between the
-returns of the junctions: anchoring one arm makes the static inductance across that arm exact, and
-anchoring both also brings the loop mode into the basis.
+mode, so that the basis has the quasistatic responses of the $k$ ports with an inductance under
+an index when $k - 1$ of them have an anchor: a port which is the only one with an inductance
+under its index needs none, and of two which share an index, one needs an anchor. A port with an
+inductance which is not excited gets its quasistatic response only from its anchor. *Palace*
+warns of the ports with an inductance and without an anchor which are not excited, or two or
+more of which share an excitation index. Without their anchors, the synthesized matrices
+underestimate the static inductance across these ports, by part of the inductance carried by the
+modes above the sweep band. For a SQUID modeled as two arm ports, the quasistatic responses of
+the two arms differ by the loop mode of the SQUID, in which a current circulates through the two
+junction capacitances and the inductance of the loop between the returns of the junctions, so
+that the anchors which give the basis the quasistatic responses of both arms also give it the
+loop mode.
 
 [`"AdaptiveCircuitSynthesisAnchorFreq"`](../config/reference.md#config-solver-driven) also takes
 a list of screening frequencies. The lowest, which should stay well below the sweep band, gives
