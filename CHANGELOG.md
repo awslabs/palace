@@ -603,6 +603,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     preconditioner solves the PML regions with a sparse direct solver, and `eig.csv` reports
     the fraction of the energy of each mode in the PML regions. SchemaVer 6-1-0
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+
   - Added interface capacitance matrices to adaptive driven circuit synthesis. For each
     interface of `config["Boundaries"]["Postprocessing"]["Dielectric"]`,
     `rom-interface-<index>-C.csv` holds its electric energy form in the reduced basis,
@@ -707,6 +708,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `PreflightOnly` taking 2.3 minutes (54 before); on the CTX-002 chip the `PreflightOnly`
     census comes after 20.4 minutes (61.7). Of what remains on the flip chip, the mesh load
     is 15 minutes.
+
   - The surface-response correction's per-evaluation memory no longer grows on every rank
     with the GLOBAL patch and point counts (lane fix-response-memory; USER decision 1439,
     decisions 1446 / 1447; results bitwise): the gathered per-patch records of every
@@ -731,6 +733,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     within-R box list of a measurement and the PatchEnergy model-raw-claim partition
     (OI-CONDUCTOR-CONSISTENCY-RECORDS-PALACE-JSON-SIZE stays open: the file's size is
     unchanged).
+
   - `palace.json` is streamed to the file by the JSON serializer (no in-memory text of the
     whole record) and every metadata write is checked: a short write (a full disk, an I/O
     error) aborts instead of leaving an incomplete file (OI-METADATA-WRITE-UNCHECKED-ENOSPC).
@@ -745,6 +748,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     them from the operator into the partition's list); without AMR (`Refinement.MaxIts` 0)
     the per-process response-matrix caches are released after the construction (lane
     fix-response-memory round 2; decisions 1475 / 1484; results bitwise).
+
   - The point locator of the surface-response correction (the candidate exchange of the
     Maxwell contour quadrature and of the electrostatic trace points, its rank-local gslib
     fallback) and the Maxwell contour-line exchange run in rounds of at most 4,096 local
@@ -766,6 +770,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the cost of a triangular solve, instead of by the operations of the factorization. On a
     model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.
     [PR 1306](https://github.com/awslabs/palace/pull/1306).
+
   - In GPU runs, when the MPI launcher sets the node-local rank of each process, the GPU
     of each process is selected, and its context created, before `MPI_Init`, so that MPI
     libraries which set up the communication between the GPUs of a node in `MPI_Init`,
@@ -825,22 +830,27 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
     port their magnitude too.
     [PR 1289](https://github.com/awslabs/palace/pull/1289).
+
   - Fixed the abort "Incident Floquet mode is evanescent or not found!" when measuring the
     S-parameters of a Floquet port which is not excited and whose specular (0,0) order is
     below cutoff, for example in total internal reflection. Such a port only terminates the
     model and needs no incident wave: it reports the orders which carry power, if any.
     [PR 1289](https://github.com/awslabs/palace/pull/1289).
+
   - With a Floquet wave vector and `Solver.Linear.PCMatShifted`, the preconditioner matrix
     is now unsymmetric for the sparse direct solvers, which were told that it is symmetric
     positive definite: with MUMPS, the linear solver did not converge and gave wrong
     S-parameters. [PR 1048](https://github.com/awslabs/palace/pull/1048).
+
   - Fixed the resolved configuration `<input>_resolved.json`, which left out the default
     `"TwoSided": false` of `Boundaries.Superconductor` entries. The schema no longer gives
     their `PenetrationDepth`, `Thickness` and `KineticInductance` a default of 0.0, which
     only meant that the form is not used. SchemaVer 6-1-1
     [PR 1293](https://github.com/awslabs/palace/pull/1293).
+
   - `--dry-run` with more than one process no longer hangs when the configuration file
     fails the schema validation. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+
   - *Palace* runs with more MPI processes than the mesh has elements, with MFEM patches for
     [mfem/mfem#5436](https://github.com/mfem/mfem/pull/5436) and
     [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791); the ARPACK eigenvalue solver
