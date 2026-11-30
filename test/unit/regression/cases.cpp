@@ -3136,7 +3136,11 @@ TEST_CASE("rectangular_guide_driven_absorbing_edges", "[Serial][Parallel][GPU][R
 // has kₙ² = μxx (k² - (μ⁻¹)zz (π/W)²), with the inverse of the in-plane block of μ and the
 // normal part of μ⁻¹ (the mode is 0.37% off with the normal part of μ inverted instead,
 // see RotateMaterialDefinitions). With absorbing sides x = 0 and x = W of second order
-// instead, the fundamental mode is that of test::ExactAbsorbingParallelPlateKn.
+// instead, the fundamental mode is that of test::ExactAbsorbingParallelPlateKn. The
+// BoundaryMode cases ask for the mode they check only: the modes odd about x = W/2, such as
+// the one with E along y varying twice along x, are orthogonal to the start vector of the
+// eigenvalue solver, so that it finds them through roundoff only, and their index is not
+// reliable (#1172).
 TEST_CASE("rectangular_guide_boundarymode_tilted", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3173,8 +3177,8 @@ TEST_CASE("rectangular_guide_boundarymode_absorbing", "[Serial][Parallel][GPU][R
 
 // The cross-section of rectangular_guide_boundarymode_absorbing with "WavePortPEC" on its
 // sides x = 0 and x = W, over an impedance boundary and a second-order absorbing boundary,
-// which it overrides: the PEC rectangle, with the TE10 and TE20 modes. The PEC list
-// repeats an attribute, which is one boundary condition.
+// which it overrides: the PEC rectangle, with the TE10 mode. The PEC list repeats an
+// attribute, which is one boundary condition.
 TEST_CASE("rectangular_guide_boundarymode_waveportpec",
           "[Serial][Parallel][GPU][Regression]")
 {
@@ -3183,12 +3187,11 @@ TEST_CASE("rectangular_guide_boundarymode_waveportpec",
   opts.atol = 1.0e-16;
   opts.excluded_columns = eigen_excluded;
   opts.paraview_fields = false;
-  auto TE = [](int m)
-  {
-    return [m](double k) -> std::complex<double>
-    { return std::sqrt(k * k - std::pow(m * std::numbers::pi, 2)); };
-  };
-  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(0.5, {TE(1), TE(2)}, 1.0e-6);
+  opts.custom_checks["mode-kn.csv"] =
+      TestBoundaryModeKn(0.5,
+                         {[](double k) -> std::complex<double>
+                          { return std::sqrt(k * k - std::pow(std::numbers::pi, 2)); }},
+                         1.0e-6);
   palace::test::RunRegressionCase("rectangular_guide", "boundarymode_waveportpec.json",
                                   "waveportpec", opts);
 }
