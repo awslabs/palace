@@ -1,0 +1,251 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P0: its one developer switch ("IdentificationV2") and its test
+// bridge (palace/utils/npyarray.hpp). No identification code exists yet: with the switch on
+// the seam prints one line and nothing else runs.
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "fixtures.hpp"
+#include "models/identificationv2.hpp"
+#include "models/surfaceresponseidentification.hpp"
+#include "utils/configfile.hpp"
+#include "utils/iodata.hpp"
+#include "utils/npyarray.hpp"
+
+using json = nlohmann::json;
+using namespace palace;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+using Block = config::ElectrostaticSolverData::ResponseCorrectionBlock;
+using Request = config::ElectrostaticSolverData::ResponseCorrectionData;
+
+// A response-correction block of the v1 default path, with `keys` added.
+json Correction(const json &keys = json::object())
+{
+  json correction = {{"Library", "fabrication-process.json"}, {"TargetInterfaces", {1}}};
+  correction.update(keys);
+  return correction;
+}
+
+// The parsed block, read as the electrostatic or the Maxwell block.
+Request Parse(const json &correction, Block block)
+{
+  const config::ElectrostaticSolverData parsed(json{{"ResponseCorrection", correction}},
+                                               block);
+  REQUIRE(parsed.response_correction);
+  return *parsed.response_correction;
+}
+
+// The text a callable writes to the process's standard output
+// (test-conductorconsistency.cpp).
+template <typename F>
+std::string CaptureStdout(const fs::path &file, F &&run)
+{
+  std::fflush(stdout);
+  const int saved = dup(fileno(stdout));
+  std::FILE *target = std::fopen(file.c_str(), "w");
+  REQUIRE(target);
+  dup2(fileno(target), fileno(stdout));
+  run();
+  std::fflush(stdout);
+  dup2(saved, fileno(stdout));
+  close(saved);
+  std::fclose(target);
+  std::ifstream input(file);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is off by default",
+                 "[identificationv2][Serial]")
+{
+  for (const auto block : {Block::ELECTROSTATIC, Block::MAXWELL})
+  {
+    CAPTURE(static_cast<int>(block));
+    for (const json &keys : {json::object(), json{{"Developer", true}}})
+    {
+      CAPTURE(keys.dump());
+      const auto request = Parse(Correction(keys), block);
+      CHECK_FALSE(identv2::SwitchOn(request));
+      const auto log =
+          CaptureStdout(temp_dir / "off.log",
+                        [&]() { identv2::RouteIdentification(request, MPI_COMM_WORLD); });
+      CHECK(log.empty());
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 switch is refused by name without Developer",
+          "[identificationv2][Serial]")
+{
+  for (const auto block : {Block::ELECTROSTATIC, Block::MAXWELL})
+  {
+    CAPTURE(static_cast<int>(block));
+    CHECK_THROWS_WITH(Parse(Correction({{"IdentificationV2", true}}), block),
+                      Catch::Matchers::ContainsSubstring("\"IdentificationV2\": true") &&
+                          Catch::Matchers::ContainsSubstring("\"Developer\": true"));
+    CHECK_THROWS_WITH(Parse(Correction({{"IdentificationV2", 1}}), block),
+                      Catch::Matchers::ContainsSubstring("must be a boolean"));
+    // Off needs no switch: the default, spelled out.
+    CHECK_FALSE(identv2::SwitchOn(Parse(Correction({{"IdentificationV2", false}}), block)));
+  }
+}
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 switch with Developer prints its line and records nothing",
+    "[identificationv2][Serial]")
+{
+  for (const auto block : {Block::ELECTROSTATIC, Block::MAXWELL})
+  {
+    CAPTURE(static_cast<int>(block));
+    const auto off = Parse(Correction({{"Developer", true}}), block);
+    const auto on =
+        Parse(Correction({{"Developer", true}, {"IdentificationV2", true}}), block);
+    CHECK(identv2::SwitchOn(on));
+    // Not a parked option: the DEVELOPER OPTIONS line and palace.json stay those of off.
+    CHECK(on.developer_options == off.developer_options);
+    const auto log = CaptureStdout(temp_dir / "on.log", [&]()
+                                   { identv2::RouteIdentification(on, MPI_COMM_WORLD); });
+    CHECK(log == std::string(identv2::kSwitchOnLine));
+    CHECK(log.starts_with(
+        "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on"));
+  }
+}
+
+TEST_CASE("IdentificationV2 switch is echoed only as given", "[identificationv2][Serial]")
+{
+  // The resolved configuration (<config>_resolved.json) of a configuration that does not
+  // name the switch is unchanged; one that names it echoes it as given, nothing more.
+  auto Resolved = [](const json &keys)
+  {
+    json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver",
+                    {{"Eigenmode", {{"Target", 1.0}}},
+                     {"SurfaceResponseCorrection", Correction(keys)}}}};
+    IoData iodata(config, false);
+    return IoData::ConcretizeDefaults(iodata,
+                                      config)["Solver"]["SurfaceResponseCorrection"];
+  };
+  CHECK_FALSE(Resolved(json::object()).contains("IdentificationV2"));
+  CHECK_FALSE(Resolved({{"Developer", true}}).contains("IdentificationV2"));
+  auto on = Resolved({{"Developer", true}, {"IdentificationV2", true}});
+  CHECK(on.at("IdentificationV2") == true);
+  on.erase("IdentificationV2");
+  CHECK(on == Resolved({{"Developer", true}}));
+}
+
+TEST_CASE("IdentificationV2 switch is read in one place", "[identificationv2][Serial]")
+{
+  // The parser sets the member, identv2::SwitchOn alone reads it, RouteIdentification alone
+  // calls SwitchOn, and the automatic matching calls RouteIdentification once: so every
+  // stage of identification v2 (and every named setting of it) is reached through the one
+  // seam.
+  const auto palace_dir =
+      fs::path(__FILE__).parent_path().parent_path().parent_path() / "palace";
+  if (!fs::is_directory(palace_dir / "models"))
+  {
+    SKIP("the source tree is not here: " << palace_dir);
+  }
+  const std::map<std::string, std::map<std::string, int>> expected = {
+      {"identification_v2",
+       {{"utils/configfile.hpp", 1},
+        {"utils/configfile.cpp", 2},
+        {"models/identificationv2.cpp", 1}}},
+      {"SwitchOn(",
+       {{"models/identificationv2.hpp", 1}, {"models/identificationv2.cpp", 2}}},
+      {"RouteIdentification(",
+       {{"models/identificationv2.hpp", 1},
+        {"models/identificationv2.cpp", 1},
+        {"models/surfaceresponseoperator.cpp", 1}}}};
+  std::map<std::string, std::map<std::string, int>> found;
+  for (const auto &entry : fs::recursive_directory_iterator(palace_dir))
+  {
+    const auto ext = entry.path().extension();
+    if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".hpp"))
+    {
+      continue;
+    }
+    std::ifstream input(entry.path());
+    const std::string text{std::istreambuf_iterator<char>(input),
+                           std::istreambuf_iterator<char>()};
+    const auto rel = fs::relative(entry.path(), palace_dir).generic_string();
+    for (const auto &[token, files] : expected)
+    {
+      for (auto at = text.find(token); at != std::string::npos;
+           at = text.find(token, at + 1))
+      {
+        found[token][rel]++;
+      }
+    }
+  }
+  CHECK(found == expected);
+}
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 bridge reads a stored curve-suite array file bit for bit",
+    "[identificationv2][Serial]")
+{
+  // The battery file arcc_r8.npz of the rule lane's curve suite (curve-suite/battery/
+  // polylines/, copied unchanged) and its 50 rows of the battery's MANIFEST.tsv: per
+  // chording the node array P (binary64, (nodes, 2)) and the sha256 of its bytes.
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  std::ifstream stored(dir / "arcc_r8.npz", std::ios::binary);
+  REQUIRE(stored);
+  CHECK(Sha256Hex(
+            {std::istreambuf_iterator<char>(stored), std::istreambuf_iterator<char>()}) ==
+        "30b8b6ca709293825371f0a16ca9d8c1b05eb9579a5c881afb73d0474407df49");
+  const auto files = npy::ReadNpzFiles(dir / "arcc_r8.npz");
+  const auto arrays = npy::ReadNpz(dir / "arcc_r8.npz");
+  CHECK(files.size() == 151);
+  REQUIRE(arrays.size() == files.size());
+  std::ifstream manifest(dir / "arcc_r8-MANIFEST.tsv");
+  std::string line;
+  REQUIRE(std::getline(manifest, line));
+  int rows = 0;
+  while (std::getline(manifest, line))
+  {
+    std::istringstream row(line);
+    std::string shape, chording, sha256;
+    std::size_t nodes = 0;
+    row >> shape >> chording >> nodes >> sha256;
+    CAPTURE(chording);
+    const auto &P = arrays.at(chording + "__P");
+    CHECK(P.descr == "<f8");
+    CHECK(P.shape == std::vector<std::size_t>{nodes, 2});
+    CHECK(Sha256Hex(P.data) == sha256);
+    // Handed to product code as binary64 values and back: the same bits.
+    CHECK(npy::Float64Array(P.shape, npy::Float64Values(P)).data == P.data);
+    rows++;
+  }
+  CHECK(rows == 50);
+  // Every member (the meta string, P, U, sag) formats and writes back to its stored bytes.
+  for (const auto &[name, bytes] : files)
+  {
+    CAPTURE(name);
+    CHECK(npy::FormatNpy(arrays.at(name)) == bytes);
+    npy::WriteNpy(temp_dir / (name + ".npy"), arrays.at(name));
+    std::ifstream written(temp_dir / (name + ".npy"), std::ios::binary);
+    CHECK(std::string(std::istreambuf_iterator<char>(written),
+                      std::istreambuf_iterator<char>()) == bytes);
+  }
+}

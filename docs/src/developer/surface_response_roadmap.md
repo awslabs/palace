@@ -159,6 +159,21 @@ The following infrastructure is present:
     persistent response buffers, paired real/imaginary Maxwell trace evaluation, and a
     deterministic segment-AABB broad phase for practical three-dimensional matching.
 
+## Identification v2 (in development)
+
+Identification v2 reads the geometry from the thin-metal mesh alone and gives every
+near-edge point one owner served by a small library model. It is built in packages behind
+one developer switch, `"IdentificationV2": true` in a response-correction block (with
+`"Developer": true`; refused by name without it; default `false`). The switch is read in one
+place, `identv2::SwitchOn` (`palace/models/identificationv2.cpp`), and every stage is
+reached through one seam, `identv2::RouteIdentification`, called just before the
+identification of record runs. No stage exists yet: with the switch on the run prints one
+line `IDENTIFICATION v2: ...` per identification pass and every output is the one with it
+off. A later stage's settings are constants read under the switch, never configuration keys.
+The test bridge `palace/utils/npyarray.hpp` reads and writes NumPy `.npy` / `.npz` files bit
+for bit, so that unit tests feed stored binary64 test arrays (the identification's reference
+suite) to product code unchanged and stages dump their arrays for NumPy to read back exactly.
+
 ## Ordered implementation plan
 
 ### P0: Fabricated spatial geometry

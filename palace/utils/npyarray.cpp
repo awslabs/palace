@@ -1,0 +1,365 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "npyarray.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cctype>
+#include <climits>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <mfem.hpp>
+#if defined(MFEM_USE_ZLIB)
+#include <zlib.h>
+#endif
+#include "utils/outputfile.hpp"
+
+namespace palace::npy
+{
+
+namespace
+{
+
+// The unsigned little-endian integer of `bytes` bytes at `at`, inside `text` (checked).
+std::uint64_t ReadLittle(std::string_view text, std::size_t at, int bytes, const char *what)
+{
+  MFEM_VERIFY(at + bytes <= text.size(), "NumPy file: " << what << " lies past its end!");
+  std::uint64_t value = 0;
+  for (int i = bytes - 1; i >= 0; i--)
+  {
+    value = (value << 8) | static_cast<unsigned char>(text[at + i]);
+  }
+  return value;
+}
+
+// The number of elements of a shape (1 for a 0-d array).
+std::size_t ElementCount(const std::vector<std::size_t> &shape)
+{
+  std::size_t count = 1;
+  for (const auto n : shape)
+  {
+    count *= n;
+  }
+  return count;
+}
+
+// The bytes of one element of a simple dtype string: a byte order ('<', '>', '|' or '='), a
+// kind letter and a size ('<f8', '|b1', '<U596': a unicode string of 596 four-byte code
+// points). Structured dtypes are refused by name.
+std::size_t ItemSize(const std::string &descr)
+{
+  const bool simple = descr.size() >= 3 && std::strchr("<>|=", descr[0]) &&
+                      std::isalpha(static_cast<unsigned char>(descr[1])) &&
+                      descr.find_first_not_of("0123456789", 2) == std::string::npos;
+  MFEM_VERIFY(simple, "NumPy file: dtype '" << descr << "' is not a simple dtype!");
+  const std::size_t n = std::stoull(descr.substr(2));
+  return descr[1] == 'U' ? 4 * n : n;
+}
+
+// The text of the value of `key` in a .npy header dictionary, from its first character to
+// the character before `end` (NumPy writes "{'descr': '<f8', 'fortran_order': False,
+// 'shape': (48, 2), }").
+std::string_view HeaderValue(std::string_view dict, std::string_view key, char end)
+{
+  const auto at = dict.find("'" + std::string(key) + "':");
+  MFEM_VERIFY(at != std::string_view::npos, "NumPy file: header without '" << key << "'!");
+  auto from = dict.find_first_not_of(' ', at + key.size() + 3);
+  MFEM_VERIFY(from != std::string_view::npos,
+              "NumPy file: header ends at '" << key << "'!");
+  if (end != ',')
+  {
+    from++;  // past the opening quote or parenthesis
+  }
+  const auto to = dict.find(end, from);
+  MFEM_VERIFY(to != std::string_view::npos, "NumPy file: '" << key << "' is not closed!");
+  return dict.substr(from, to - from);
+}
+
+// The shape as Python writes a tuple: "()", "(48,)", "(48, 2)".
+std::string ShapeText(const std::vector<std::size_t> &shape)
+{
+  std::string text = "(";
+  for (std::size_t i = 0; i < shape.size(); i++)
+  {
+    text += (i > 0 ? ", " : "") + std::to_string(shape[i]);
+  }
+  return text + (shape.size() == 1 ? ",)" : ")");
+}
+
+// The data hold exactly the elements of the shape.
+void CheckDataSize(const NpyArray &array)
+{
+  MFEM_VERIFY(array.data.size() == ElementCount(array.shape) * ItemSize(array.descr),
+              "NumPy file: " << array.data.size() << " data bytes for shape "
+                             << ShapeText(array.shape) << " of '" << array.descr << "'!");
+}
+
+// The shape from the text between the tuple's parentheses.
+std::vector<std::size_t> ParseShape(std::string_view text)
+{
+  std::vector<std::size_t> shape;
+  std::size_t from = 0;
+  while ((from = text.find_first_of("0123456789", from)) != std::string_view::npos)
+  {
+    const auto to = std::min(text.find_first_not_of("0123456789", from), text.size());
+    shape.push_back(std::stoull(std::string(text.substr(from, to - from))));
+    from = to;
+  }
+  return shape;
+}
+
+// NumPy's header of format 1.0 (numpy/lib/format.py _write_array_header and _wrap_header):
+// the dictionary, spare space for the first (C order) axis to grow to 21 digits, then
+// spaces and a newline so that magic, version, length and header fill a multiple of 64.
+std::string FormatNpyHeader(const NpyArray &array)
+{
+  std::string dict = "{'descr': '" + array.descr +
+                     "', 'fortran_order': " + (array.fortran_order ? "True" : "False") +
+                     ", 'shape': " + ShapeText(array.shape) + ", }";
+  if (!array.shape.empty())
+  {
+    const auto axis = array.fortran_order ? array.shape.back() : array.shape.front();
+    dict.append(21 - std::min<std::size_t>(21, std::to_string(axis).size()), ' ');
+  }
+  const std::size_t length = dict.size() + 1;
+  const std::size_t pad = 64 - (8 + 2 + length) % 64;
+  MFEM_VERIFY(length + pad <= 65535, "NumPy file: header too long for format 1.0!");
+  std::string header = "\x93NUMPY\x01";
+  header += '\0';
+  header += static_cast<char>((length + pad) & 0xff);
+  header += static_cast<char>((length + pad) >> 8);
+  return header + dict + std::string(pad, ' ') + "\n";
+}
+
+// The CRC-32 of ZIP (IEEE 802.3, reflected, polynomial 0xEDB88320).
+std::uint32_t Crc32(std::string_view bytes)
+{
+  static const auto table = []()
+  {
+    std::array<std::uint32_t, 256> t{};
+    for (std::uint32_t i = 0; i < 256; i++)
+    {
+      std::uint32_t c = i;
+      for (int k = 0; k < 8; k++)
+      {
+        c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      }
+      t[i] = c;
+    }
+    return t;
+  }();
+  std::uint32_t crc = 0xFFFFFFFFu;
+  for (const char b : bytes)
+  {
+    crc = table[(crc ^ static_cast<unsigned char>(b)) & 0xff] ^ (crc >> 8);
+  }
+  return crc ^ 0xFFFFFFFFu;
+}
+
+// The raw deflate stream of a ZIP member, inflated to its stated size (zlib).
+std::string Inflate(std::string_view packed, std::size_t size, const std::string &where)
+{
+  std::string out(size, '\0');
+#if defined(MFEM_USE_ZLIB)
+  MFEM_VERIFY(packed.size() <= UINT_MAX && size <= UINT_MAX,
+              where << ": a member above 4 GiB is not read!");
+  z_stream z{};
+  MFEM_VERIFY(inflateInit2(&z, -MAX_WBITS) == Z_OK, where << ": inflateInit2 failed!");
+  z.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(packed.data()));
+  z.avail_in = static_cast<uInt>(packed.size());
+  z.next_out = reinterpret_cast<Bytef *>(out.data());
+  z.avail_out = static_cast<uInt>(out.size());
+  const int status = inflate(&z, Z_FINISH);
+  const auto written = z.total_out;
+  inflateEnd(&z);
+  MFEM_VERIFY(status == Z_STREAM_END && written == size,
+              where << ": the deflated data do not inflate to their stated size!");
+#else
+  static_cast<void>(packed);
+  MFEM_ABORT(where << ": a deflated member needs a build with zlib!");
+#endif
+  return out;
+}
+
+// One entry of a ZIP central directory: what is needed to read its member.
+struct ZipEntry
+{
+  std::string name;
+  std::uint64_t method, flags, crc, packed_size, size, offset;
+};
+
+// The central-directory entry at `at` (ZIP64 sizes and offset from its extra field 0x0001).
+ZipEntry ParseZipEntry(std::string_view file, std::size_t at, std::size_t &next)
+{
+  MFEM_VERIFY(ReadLittle(file, at, 4, "a ZIP entry") == 0x02014b50,
+              "NumPy .npz: bad ZIP central-directory entry!");
+  const auto rd = [&](std::size_t o, int n)
+  { return ReadLittle(file, at + o, n, "a ZIP entry"); };
+  const std::size_t n_name = rd(28, 2), n_extra = rd(30, 2), n_comment = rd(32, 2);
+  MFEM_VERIFY(at + 46 + n_name <= file.size(),
+              "NumPy .npz: a ZIP entry lies past its end!");
+  ZipEntry e{std::string(file.substr(at + 46, n_name)),
+             rd(10, 2),
+             rd(8, 2),
+             rd(16, 4),
+             rd(20, 4),
+             rd(24, 4),
+             rd(42, 4)};
+  for (std::size_t x = at + 46 + n_name; x + 4 <= at + 46 + n_name + n_extra;)
+  {
+    const auto id = ReadLittle(file, x, 2, "a ZIP extra"),
+               len = ReadLittle(file, x + 2, 2, "a ZIP extra");
+    std::size_t v = x + 4;
+    for (auto *field : {&e.size, &e.packed_size, &e.offset})
+    {
+      if (id == 0x0001 && *field == 0xFFFFFFFFu)
+      {
+        *field = ReadLittle(file, v, 8, "a ZIP64 extra");
+        v += 8;
+      }
+    }
+    x += 4 + len;
+  }
+  next = at + 46 + n_name + n_extra + n_comment;
+  return e;
+}
+
+// The bytes of a member (stored or deflated), its size and CRC-32 checked.
+std::string MemberBytes(std::string_view file, const ZipEntry &e, const std::string &where)
+{
+  MFEM_VERIFY(ReadLittle(file, e.offset, 4, "a ZIP local header") == 0x04034b50,
+              where << ": bad ZIP local header!");
+  MFEM_VERIFY((e.flags & 1) == 0, where << ": an encrypted ZIP member!");
+  const std::size_t data = e.offset + 30 +
+                           ReadLittle(file, e.offset + 26, 2, "a ZIP name") +
+                           ReadLittle(file, e.offset + 28, 2, "a ZIP extra");
+  MFEM_VERIFY(data + e.packed_size <= file.size(),
+              where << ": the member lies past the end!");
+  const auto packed = file.substr(data, e.packed_size);
+  MFEM_VERIFY(e.method == 0 || e.method == 8,
+              where << ": ZIP method " << e.method
+                    << " (only stored and deflated are read)!");
+  std::string bytes =
+      (e.method == 0) ? std::string(packed) : Inflate(packed, e.size, where);
+  MFEM_VERIFY(bytes.size() == e.size && Crc32(bytes) == e.crc,
+              where << ": the member's size or CRC-32 does not match its ZIP entry!");
+  return bytes;
+}
+
+}  // namespace
+
+NpyArray ParseNpy(std::string_view file)
+{
+  MFEM_VERIFY(file.size() >= 10 && file.substr(0, 6) == "\x93NUMPY",
+              "NumPy file: no NumPy magic string!");
+  const auto major = static_cast<unsigned char>(file[6]);
+  MFEM_VERIFY(major >= 1 && major <= 3, "NumPy file: format " << int(major) << " unknown!");
+  const int n_length = (major == 1) ? 2 : 4;
+  const std::size_t length = ReadLittle(file, 8, n_length, "the header length");
+  const std::size_t start = 8 + n_length + length;
+  MFEM_VERIFY(start <= file.size(), "NumPy file: the header lies past the end!");
+  const auto dict = file.substr(8 + n_length, length);
+  NpyArray array;
+  array.descr = std::string(HeaderValue(dict, "descr", '\''));
+  const auto order = HeaderValue(dict, "fortran_order", ',');
+  MFEM_VERIFY(order == "False" || order == "True",
+              "NumPy file: fortran_order '" << order << "'!");
+  array.fortran_order = (order == "True");
+  array.shape = ParseShape(HeaderValue(dict, "shape", ')'));
+  array.data = std::string(file.substr(start));
+  CheckDataSize(array);
+  return array;
+}
+
+std::string FormatNpy(const NpyArray &array)
+{
+  CheckDataSize(array);
+  return FormatNpyHeader(array) + array.data;
+}
+
+std::map<std::string, std::string> ReadNpzFiles(const fs::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  MFEM_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
+  const std::string file((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+  const auto end = file.rfind("PK\x05\x06");
+  MFEM_VERIFY(end != std::string::npos && end + 22 <= file.size(),
+              "NumPy .npz: " << path << " has no ZIP end record!");
+  const auto count = ReadLittle(file, end + 10, 2, "the ZIP end record");
+  std::size_t at = ReadLittle(file, end + 16, 4, "the ZIP end record");
+  MFEM_VERIFY(count != 0xFFFF && at != 0xFFFFFFFFu,
+              "NumPy .npz: " << path << " needs a ZIP64 end record (not read)!");
+  std::map<std::string, std::string> members;
+  for (std::uint64_t i = 0; i < count; i++)
+  {
+    std::size_t next = 0;
+    const auto entry = ParseZipEntry(file, at, next);
+    at = next;
+    const std::string where = path.string() + " member " + entry.name;
+    MFEM_VERIFY(entry.name.ends_with(".npy"), where << " is not a .npy file!");
+    members[entry.name.substr(0, entry.name.size() - 4)] = MemberBytes(file, entry, where);
+  }
+  return members;
+}
+
+std::map<std::string, NpyArray> ReadNpz(const fs::path &path)
+{
+  std::map<std::string, NpyArray> arrays;
+  for (const auto &[name, bytes] : ReadNpzFiles(path))
+  {
+    arrays[name] = ParseNpy(bytes);
+  }
+  return arrays;
+}
+
+void WriteNpy(const fs::path &path, const NpyArray &array)
+{
+  CheckDataSize(array);
+  const std::string header = FormatNpyHeader(array);
+  WriteOutputFile(path,
+                  [&](std::ostream &out)
+                  {
+                    out.write(header.data(), header.size());
+                    out.write(array.data.data(), array.data.size());
+                  });
+}
+
+std::vector<double> Float64Values(const NpyArray &array)
+{
+  MFEM_VERIFY(array.descr == "<f8" && !array.fortran_order,
+              "NumPy file: '" << array.descr << "' "
+                              << (array.fortran_order ? "Fortran" : "C")
+                              << "-order data are not little-endian binary64 in C order!");
+  MFEM_VERIFY(std::endian::native == std::endian::little,
+              "NumPy file: '<f8' data are read only on a little-endian host!");
+  CheckDataSize(array);
+  std::vector<double> values(array.data.size() / sizeof(double));
+  if (!values.empty())
+  {
+    std::memcpy(values.data(), array.data.data(), array.data.size());
+  }
+  return values;
+}
+
+NpyArray Float64Array(const std::vector<std::size_t> &shape,
+                      const std::vector<double> &values)
+{
+  MFEM_VERIFY(std::endian::native == std::endian::little,
+              "NumPy file: '<f8' data are written only on a little-endian host!");
+  MFEM_VERIFY(ElementCount(shape) == values.size(),
+              "NumPy file: " << values.size() << " values for shape " << ShapeText(shape)
+                             << "!");
+  NpyArray array{"<f8", false, shape, std::string(values.size() * sizeof(double), '\0')};
+  if (!values.empty())
+  {
+    std::memcpy(array.data.data(), values.data(), array.data.size());
+  }
+  return array;
+}
+
+}  // namespace palace::npy

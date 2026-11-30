@@ -2325,6 +2325,20 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
                   "Response-correction \"Developer\" must be a boolean!");
       data.developer = developer->get<bool>();
     }
+    // Identification v2's one developer switch (decisions 2435, 2440): refused by name
+    // without "Developer": true, and not recorded among the parked options, so that with it
+    // on (and no stage of identification v2 built) every output is the one with it off.
+    if (auto v2 = correction.find("IdentificationV2"); v2 != correction.end())
+    {
+      MFEM_VERIFY(v2->is_boolean(),
+                  "Response-correction \"IdentificationV2\" must be a boolean!");
+      data.identification_v2 = v2->get<bool>();
+      MFEM_VERIFY(
+          !data.identification_v2 || data.developer,
+          "Response-correction \"IdentificationV2\": true is the developer switch of "
+          "identification v2, a development path; set \"Developer\": true in the same "
+          "response-correction block to use it!");
+    }
     const std::string correction_mode =
         correction.value("CorrectionMode", "PostprocessOnly");
     if (correction_mode == "PostprocessOnly")
