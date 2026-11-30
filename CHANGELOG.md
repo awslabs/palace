@@ -32,6 +32,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `scripts/check-identificationv2-switch` checks that the switch is read in one place and
     that its seam sits just before the identification of record.
     SchemaVer 8-2-0
+  - IDENTIFICATION v2, PACKAGE P1 (in progress; decision 2443), behind the same switch:
+    THE EXACT NODE FILTER of the metal-edge chains (`identv2::KeptNodes`,
+    `palace/models/identificationv2filter.cpp`), compiled with floating-point contraction
+    off for its unit alone and checked bit for bit by a unit case. Nothing calls it yet:
+    with the switch off or on every output is unchanged. For a designer nothing changes.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
