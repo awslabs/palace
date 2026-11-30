@@ -58,7 +58,7 @@ StrumpackComplexSolver::StrumpackComplexSolver(MPI_Comm comm, SymbolicFactorizat
                                                SparseCompression compression, double lr_tol,
                                                int butterfly_l, int lossy_prec,
                                                bool drop_small_entries, bool reorder_reuse,
-                                               bool selective_inversion, int print)
+                                               int print, bool selective_inversion)
   : Solver<ComplexOperator>(), comm(comm), reorder(reorder), compression(compression),
     lr_tol(lr_tol), butterfly_l(butterfly_l), lossy_prec(lossy_prec),
     drop_small_entries(drop_small_entries), reorder_reuse(reorder_reuse),

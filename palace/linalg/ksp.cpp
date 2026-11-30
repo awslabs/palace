@@ -191,13 +191,11 @@ ConfigurePMLSubdomainSolver(const config::LinearSolverData &linear,
       break;
     case LinearSolver::STRUMPACK:
 #if defined(MFEM_USE_STRUMPACK)
-      // Without selective inversion (products with inverted factors are less accurate than
-      // triangular solves), and with the elimination tree mapped by factor size, which
-      // does not change the accuracy.
+      // Also maps the elimination tree by factor size, which does not change the accuracy.
       pc = std::make_unique<StrumpackComplexSolver>(
           comm, linear.sym_factorization, SparseCompression::NONE, linear.strumpack_lr_tol,
           linear.strumpack_butterfly_l, linear.strumpack_lossy_precision,
-          drop_small_entries, linear.reorder_reuse, false, print);
+          drop_small_entries, linear.reorder_reuse, print);
 #endif
       break;
     case LinearSolver::MUMPS:
@@ -313,7 +311,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                     linear, comm, linear.sym_factorization,
                     linear.strumpack_compression_type, linear.strumpack_lr_tol,
                     linear.strumpack_butterfly_l, linear.strumpack_lossy_precision,
-                    linear.reorder_reuse, linear.strumpack_selective_inversion, print);
+                    linear.reorder_reuse, print, true,
+                    linear.strumpack_selective_inversion);
               },
               [linear, comm, print]()
               {
@@ -321,7 +320,7 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                     comm, linear.sym_factorization, linear.strumpack_compression_type,
                     linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
                     linear.strumpack_lossy_precision, linear.drop_small_entries,
-                    linear.reorder_reuse, linear.strumpack_selective_inversion, print);
+                    linear.reorder_reuse, print, linear.strumpack_selective_inversion);
               },
               verbose > 0);
           break;
@@ -330,8 +329,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
       pc = MakeWrapperSolver<OperType, StrumpackSolver>(
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-          linear.strumpack_lossy_precision, linear.reorder_reuse,
-          linear.strumpack_selective_inversion, print);
+          linear.strumpack_lossy_precision, linear.reorder_reuse, print, true,
+          linear.strumpack_selective_inversion);
 #endif
       break;
     case LinearSolver::STRUMPACK_MP:
@@ -339,8 +338,7 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
       pc = MakeWrapperSolver<OperType, StrumpackMixedPrecisionSolver>(
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-          linear.strumpack_lossy_precision, linear.reorder_reuse,
-          linear.strumpack_selective_inversion, print);
+          linear.strumpack_lossy_precision, linear.reorder_reuse, print);
 #endif
       break;
     case LinearSolver::MUMPS:

@@ -65,6 +65,10 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 // were accurate to 2e-7 with limits of 1e8 and 1e10 and wrong with 1e12. The compressed
 // fronts are not changed, and STRUMPACK ignores the option when built with SLATE. As for
 // the shared permutation, this does nothing with a STRUMPACK which lacks the option.
+// Only the coarse solvers ask for it (see ConfigurePreconditionerSolver): the mode
+// eigenvalue solver showed no gain where it was measured, the direct solve of the PML
+// regions was not measured, and the single precision inverses of the mixed precision
+// solver would not be accurate enough with this limit.
 template <typename ScalarType>
 inline void EnableStrumpackSelectiveInversion(strumpack::SPOptions<ScalarType> &opts)
 {
@@ -91,8 +95,8 @@ private:
 public:
   StrumpackSolverBase(MPI_Comm comm, SymbolicFactorization reorder,
                       SparseCompression compression, double lr_tol, int butterfly_l,
-                      int lossy_prec, bool reorder_reuse, bool selective_inversion,
-                      int print, bool factor_size_mapping = true);
+                      int lossy_prec, bool reorder_reuse, int print,
+                      bool factor_size_mapping = true, bool selective_inversion = false);
 
   StrumpackSolverBase(const IoData &iodata, MPI_Comm comm, int print)
     : StrumpackSolverBase(comm, iodata.solver.linear.sym_factorization,
@@ -100,8 +104,7 @@ public:
                           iodata.solver.linear.strumpack_lr_tol,
                           iodata.solver.linear.strumpack_butterfly_l,
                           iodata.solver.linear.strumpack_lossy_precision,
-                          iodata.solver.linear.reorder_reuse,
-                          iodata.solver.linear.strumpack_selective_inversion, print)
+                          iodata.solver.linear.reorder_reuse, print)
   {
   }
 

@@ -80,8 +80,8 @@ template void ConfigureStrumpackCompression(strumpack::SPOptions<std::complex<do
 template <typename StrumpackSolverType>
 StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     MPI_Comm comm, SymbolicFactorization reorder, SparseCompression compression,
-    double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse,
-    bool selective_inversion, int print, bool factor_size_mapping)
+    double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse, int print,
+    bool factor_size_mapping, bool selective_inversion)
   : StrumpackSolverType(comm), comm(comm)
 {
   // Configure the solver.
