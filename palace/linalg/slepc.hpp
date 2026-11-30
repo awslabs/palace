@@ -225,11 +225,25 @@ protected:
   double first_cycle_tol, lin_tol;
   bool first_cycle_monitor, first_cycle;
 
+  // [test only] The blocks x (and λ x) of the columns of the final Krylov basis, saved by
+  // the stopping test when the solver stops, and the number of blocks of each column.
+  std::vector<ComplexVector> final_basis;
+  int final_basis_blocks = 0;
+
   void Customize() override;
 
 public:
   // Calls SLEPc's EPSCreate. Expects SLEPc to be initialized/finalized externally.
   SlepcEPSSolverBase(MPI_Comm comm, int print, const std::string &prefix = std::string());
+
+  // [test only] Save the first n + 1 columns of the basis (called by the stopping test).
+  void SaveFinalBasis(BV bv, PetscInt n);
+
+  // [test only] The eigenvalues of the bilinear projection of the problem onto the span of
+  // the final Krylov basis, each matched to the closest unused one of the first num_conv
+  // converged eigenvalues (empty if the basis is not available), and the dimension of the
+  // span.
+  std::vector<std::complex<double>> GetFullSpaceRitzValues(int num_conv, int &size) const;
 
   // Call's SLEPc's EPSDestroy.
   ~SlepcEPSSolverBase() override;

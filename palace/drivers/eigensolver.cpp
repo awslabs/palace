@@ -1085,6 +1085,20 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                  "(bilinear projection on {:d} eigenvectors)\n",
                  i + 1, fr.real(), fr.imag(), k);
     }
+
+    // Bilinear Rayleigh-Ritz on the span of the final Krylov basis of the solver.
+    if (const auto *s = dynamic_cast<const slepc::SlepcEPSSolverBase *>(eigen.get()))
+    {
+      int size = 0;
+      const auto full = s->GetFullSpaceRitzValues(num_report, size);
+      for (int i = 0; i < static_cast<int>(full.size()); i++)
+      {
+        const auto fr = frequency(full[i]);
+        Mpi::Print(" [test only] Full-space Rayleigh-Ritz of mode {:d}: f = "
+                   "{:.15e}{:+.15e}i GHz (bilinear projection on {:d} basis vectors)\n",
+                   i + 1, fr.real(), fr.imag(), size);
+      }
+    }
   }
 
   // The target window is checked with the configuration; a mode may converge outside it.

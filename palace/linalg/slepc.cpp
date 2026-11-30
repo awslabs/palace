@@ -221,7 +221,36 @@ PetscErrorCode __eps_first_restart_test(EPS eps, PetscScalar eigr, PetscScalar e
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+// [test only] SLEPc's basic stopping test, which also saves the final Krylov basis when the
+// solver stops: the locked Schur vectors, the Arnoldi vectors of the last cycle and the
+// next one, before the last update of the basis.
+PetscErrorCode __eps_stopping_save_basis(EPS eps, PetscInt its, PetscInt max_it,
+                                         PetscInt nconv, PetscInt nev,
+                                         EPSConvergedReason *reason, void *ctx)
+{
+  PetscFunctionBeginUser;
+  PetscCall(EPSStoppingBasic(eps, its, max_it, nconv, nev, reason, nullptr));
+  if (*reason != EPS_CONVERGED_ITERATING)
+  {
+    DS ds;
+    BV bv;
+    PetscInt n;
+    PetscCall(EPSGetDS(eps, &ds));
+    PetscCall(DSGetDimensions(ds, &n, nullptr, nullptr, nullptr));
+    PetscCall(EPSGetBV(eps, &bv));
+    static_cast<SlepcEPSSolverBase *>(ctx)->SaveFinalBasis(bv, n);
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 }  // namespace
+
+// [test only] LAPACK's generalized eigenvalue solver (also declared in utils/aaa.hpp).
+extern "C" void zggev_(char *, char *, int *, std::complex<double> *, int *,
+                       std::complex<double> *, int *, std::complex<double> *,
+                       std::complex<double> *, std::complex<double> *, int *,
+                       std::complex<double> *, int *, std::complex<double> *, int *,
+                       double *, int *);
 
 void ConfigureQualityFactorRegion(RG rg, PetscReal s, double q_min)
 {
@@ -697,6 +726,10 @@ int SlepcEPSSolverBase::Solve()
     PalacePetscCall(EPSSetConvergenceTest(eps, EPS_CONV_REL));
   }
   first_restart_test = test;
+  final_basis.clear();
+  final_basis_blocks = 0;
+  PalacePetscCall(
+      EPSSetStoppingTestFunction(eps, __eps_stopping_save_basis, (void *)this, nullptr));
   PalacePetscCall(EPSSolve(eps));
   EndFirstCycle();
   PalacePetscCall(EPSGetConverged(eps, &num_conv));
@@ -713,6 +746,196 @@ int SlepcEPSSolverBase::Solve()
   // Compute and store the eigenpair residuals.
   RescaleEigenvectors(num_conv);
   return static_cast<int>(num_conv);
+}
+
+void SlepcEPSSolverBase::SaveFinalBasis(BV bv, PetscInt n)
+{
+  final_basis.clear();
+  final_basis_blocks = 0;
+  if (!opK || !opM)
+  {
+    return;
+  }
+  PetscInt m;
+  PalacePetscCall(BVGetSizes(bv, nullptr, nullptr, &m));
+  const int height = opK->Height();
+  for (PetscInt j = 0; j <= n && j < m; j++)
+  {
+    Vec v;
+    PetscInt nloc;
+    PalacePetscCall(BVGetColumn(bv, j, &v));
+    PalacePetscCall(VecGetLocalSize(v, &nloc));
+    const int nb = static_cast<int>(nloc / height);
+    if (nb > 2)
+    {
+      // Rational terms: the projection would need their blocks too.
+      PalacePetscCall(BVRestoreColumn(bv, j, &v));
+      final_basis.clear();
+      return;
+    }
+    for (int b = 0; b < nb; b++)
+    {
+      ComplexVector x(height);
+      x.UseDevice(true);
+      PalacePetscCall(FromPetscVec(v, x, b, nb));
+      final_basis.push_back(std::move(x));
+    }
+    final_basis_blocks = nb;
+    PalacePetscCall(BVRestoreColumn(bv, j, &v));
+  }
+}
+
+std::vector<std::complex<double>>
+SlepcEPSSolverBase::GetFullSpaceRitzValues(int num_conv, int &size) const
+{
+  size = 0;
+  std::vector<std::complex<double>> out;
+  if (final_basis.empty() || num_conv <= 0)
+  {
+    return out;
+  }
+  const MPI_Comm comm = GetComm();
+
+  // Orthonormalize the saved vectors (modified Gram-Schmidt, twice), dropping the dependent
+  // ones.
+  std::vector<ComplexVector> U;
+  for (const auto &v : final_basis)
+  {
+    const double nv = linalg::Norml2(comm, v);
+    if (nv == 0.0)
+    {
+      continue;
+    }
+    ComplexVector u(v);
+    for (int pass = 0; pass < 2; pass++)
+    {
+      for (const auto &q : U)
+      {
+        u.AXPY(-linalg::Dot(comm, u, q), q);
+      }
+    }
+    const double nu = linalg::Norml2(comm, u);
+    if (nu > 1.0e-8 * nv)
+    {
+      u *= 1.0 / nu;
+      U.push_back(std::move(u));
+    }
+  }
+  const int m = static_cast<int>(U.size());
+  size = m;
+
+  // Bilinear projections Â(i, j) = uᵢᵀ A uⱼ of K, C, and M.
+  auto bilinear = [](const ComplexVector &x, const ComplexVector &y)
+  {
+    const double rr = linalg::LocalDot(x.Real(), y.Real());
+    const double ii = linalg::LocalDot(x.Imag(), y.Imag());
+    const double ri = linalg::LocalDot(x.Real(), y.Imag());
+    const double ir = linalg::LocalDot(x.Imag(), y.Real());
+    return std::complex<double>(rr - ii, ri + ir);
+  };
+  std::vector<std::complex<double>> Kh(m * m), Ch(m * m, 0.0), Mh(m * m);
+  ComplexVector w(U[0].Size());
+  w.UseDevice(true);
+  for (int j = 0; j < m; j++)
+  {
+    opK->Mult(U[j], w);
+    for (int i = 0; i < m; i++)
+    {
+      Kh[i + m * j] = bilinear(U[i], w);
+    }
+    if (opC)
+    {
+      opC->Mult(U[j], w);
+      for (int i = 0; i < m; i++)
+      {
+        Ch[i + m * j] = bilinear(U[i], w);
+      }
+    }
+    opM->Mult(U[j], w);
+    for (int i = 0; i < m; i++)
+    {
+      Mh[i + m * j] = bilinear(U[i], w);
+    }
+  }
+  Mpi::GlobalSum(m * m, Kh.data(), comm);
+  Mpi::GlobalSum(m * m, Ch.data(), comm);
+  Mpi::GlobalSum(m * m, Mh.data(), comm);
+
+  // The projected problem: (K̂ + λ Ĉ + λ² M̂) z = 0 through the linearization
+  // [0 I; -K̂ -Ĉ] - λ [I 0; 0 M̂] for the quadratic problem, or K̂ z = μ M̂ z, solved by QZ
+  // on the first process.
+  const bool quadratic = (final_basis_blocks == 2);
+  int N = quadratic ? 2 * m : m;
+  std::vector<std::complex<double>> lambda(N, 0.0);
+  std::vector<int> finite(N, 0);
+  if (Mpi::Root(comm))
+  {
+    std::vector<std::complex<double>> A(N * N, 0.0), B(N * N, 0.0), alpha(N), beta(N);
+    if (quadratic)
+    {
+      for (int i = 0; i < m; i++)
+      {
+        A[i + N * (m + i)] = 1.0;
+        B[i + N * i] = 1.0;
+        for (int j = 0; j < m; j++)
+        {
+          A[(m + i) + N * j] = -Kh[i + m * j];
+          A[(m + i) + N * (m + j)] = -Ch[i + m * j];
+          B[(m + i) + N * (m + j)] = Mh[i + m * j];
+        }
+      }
+    }
+    else
+    {
+      A = Kh;
+      B = Mh;
+    }
+    char jobvl = 'N', jobvr = 'N';
+    int one = 1, lwork = -1, info = 0;
+    std::complex<double> wq, dummy;
+    std::vector<double> rwork(8 * N);
+    zggev_(&jobvl, &jobvr, &N, A.data(), &N, B.data(), &N, alpha.data(), beta.data(),
+           &dummy, &one, &dummy, &one, &wq, &lwork, rwork.data(), &info);
+    lwork = static_cast<int>(wq.real());
+    std::vector<std::complex<double>> work(lwork);
+    zggev_(&jobvl, &jobvr, &N, A.data(), &N, B.data(), &N, alpha.data(), beta.data(),
+           &dummy, &one, &dummy, &one, work.data(), &lwork, rwork.data(), &info);
+    MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
+    for (int k = 0; k < N; k++)
+    {
+      if (std::abs(beta[k]) > 1.0e-14 * std::abs(alpha[k]))
+      {
+        lambda[k] = alpha[k] / beta[k];
+        finite[k] = 1;
+      }
+    }
+  }
+  Mpi::Broadcast(N, lambda.data(), 0, comm);
+  Mpi::Broadcast(N, finite.data(), 0, comm);
+
+  // Match each converged eigenvalue to the closest unused projected one.
+  std::vector<bool> used(N, false);
+  for (int i = 0; i < num_conv; i++)
+  {
+    const std::complex<double> l = GetEigenvalue(i);
+    int best = -1;
+    for (int k = 0; k < N; k++)
+    {
+      if (finite[k] && !used[k] &&
+          (best < 0 || std::abs(lambda[k] - l) < std::abs(lambda[best] - l)))
+      {
+        best = k;
+      }
+    }
+    if (best < 0)
+    {
+      out.clear();
+      return out;
+    }
+    used[best] = true;
+    out.push_back(lambda[best]);
+  }
+  return out;
 }
 
 int SlepcEPSSolverBase::GetNumIterations() const
