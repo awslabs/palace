@@ -528,7 +528,8 @@ public:
   {
     MFEM_VERIFY(mesh.SpaceDimension() == dimension,
                 "Surface-response point coordinates do not match the mesh dimension!");
-    MFEM_VERIFY(mesh.GetNE() > 0, "Cannot locate points in an empty local mesh!");
+    // A process may hold no element (Palace main #1276): its locator is empty and finds no
+    // element; its bounds are the empty box, and its CoordinateScale() is 0.
     for (int element = 0; element < mesh.GetNE(); element++)
     {
       element_boxes[element] = GetElementBox(element);
@@ -539,6 +540,24 @@ public:
   }
 
   const ElementBox &GetBounds() const { return nodes.front().box; }
+
+  // The largest coordinate magnitude or extent of the local elements over the dimensions,
+  // for the tolerances of the point location: 0 on a process without elements.
+  double CoordinateScale() const
+  {
+    double scale = 0.0;
+    if (element_boxes.empty())
+    {
+      return scale;
+    }
+    const auto &bounds = GetBounds();
+    for (int d = 0; d < dimension; d++)
+    {
+      scale = std::max({scale, std::abs(bounds.min[d]), std::abs(bounds.max[d]),
+                        bounds.max[d] - bounds.min[d]});
+    }
+    return scale;
+  }
 
   // Decision 2204: the local mesh is first order (DistanceToElements is then 0 inside a
   // simplex, else a facet distance), not curved (element-box distances).
@@ -1333,13 +1352,7 @@ public:
     Mpi::Allgather(static_cast<int>(local_routing.size()), local_routing.data(),
                    global_routing.data(), comm);
 
-    double coordinate_scale = 0.0;
-    const auto &bounds = local.GetBounds();
-    for (int d = 0; d < dimension; d++)
-    {
-      coordinate_scale = std::max({coordinate_scale, std::abs(bounds.min[d]),
-                                   std::abs(bounds.max[d]), bounds.max[d] - bounds.min[d]});
-    }
+    double coordinate_scale = local.CoordinateScale();
     Mpi::GlobalMax(1, &coordinate_scale, comm);
     box_tolerance =
         1.0e-11 * coordinate_scale +
@@ -30460,13 +30473,7 @@ DomainBoundaryExclusions FindDomainBoundaryExclusions(
   Phase("points");
   ElementPointLocator locator(mesh, dimension);
   Phase("locator");
-  double locator_scale = 0.0;
-  for (int d = 0; d < dimension; d++)
-  {
-    locator_scale = std::max({locator_scale, std::abs(locator.GetBounds().min[d]),
-                              std::abs(locator.GetBounds().max[d]),
-                              locator.GetBounds().max[d] - locator.GetBounds().min[d]});
-  }
+  double locator_scale = locator.CoordinateScale();
   Mpi::GlobalMax(1, &locator_scale, comm);
   const double box_tolerance =
       1.0e-11 * locator_scale +
@@ -39669,13 +39676,7 @@ void SurfaceResponseOperator::ConfigureMaxwellLines(
     return result;
   };
 
-  double coordinate_scale = 0.0;
-  const auto &bounds = locator.GetBounds();
-  for (int d = 0; d < dimension; d++)
-  {
-    coordinate_scale = std::max({coordinate_scale, std::abs(bounds.min[d]),
-                                 std::abs(bounds.max[d]), bounds.max[d] - bounds.min[d]});
-  }
+  double coordinate_scale = locator.CoordinateScale();
   Mpi::GlobalMax(1, &coordinate_scale, comm);
   const double box_tolerance = MaxwellLineBoxTolerance(coordinate_scale);
 
