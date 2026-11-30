@@ -1452,6 +1452,11 @@ public:
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
 
+  // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
+  // solves with a factorization, slower factorizations. Not a configuration key: set from
+  // the problem type in IoData::CheckConfiguration.
+  bool strumpack_selective_inversion = false;
+
   // Option to enable 3D process grid for SuperLU_DIST solver.
   bool superlu_3d = false;
 
