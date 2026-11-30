@@ -340,8 +340,9 @@ void IntegrateErrors(const ceed::Operator &integ_op, const std::vector<const Vec
           ceed, CeedOperatorCompositeGetNumSub(integ_op[utils::GetThreadNum()], &nsub_ops));
       PalaceCeedCall(
           ceed, CeedOperatorCompositeGetSubList(integ_op[utils::GetThreadNum()], &sub_ops));
-      MFEM_ASSERT(nsub_ops > 0, "Unexpected empty libCEED composite operator!");
-      for (std::size_t k = 0; k < u.size(); k++)
+      // A thread without elements (a process may have fewer elements than threads) has an
+      // empty composite, with nothing to integrate.
+      for (std::size_t k = 0; nsub_ops > 0 && k < u.size(); k++)
       {
         CeedOperatorField field;
         PalaceCeedCall(ceed,

@@ -447,13 +447,19 @@ void RebalanceRootAligned(mfem::ParMesh &mesh, double tol)
 
 void ScaleNCMeshCoordinates(mfem::Mesh &mesh, double length_scale)
 {
-  if (mesh.ncmesh && !mesh.GetNodes())
+  if (auto *coordinates = GetNCMeshCoordinates(mesh))
   {
-    for (auto &x : NCMeshData::Coordinates(*mesh.ncmesh))
+    for (auto &x : *coordinates)
     {
       x *= length_scale;
     }
   }
+}
+
+mfem::Array<mfem::real_t> *GetNCMeshCoordinates(mfem::Mesh &mesh)
+{
+  return (mesh.ncmesh && !mesh.GetNodes()) ? &NCMeshData::Coordinates(*mesh.ncmesh)
+                                           : nullptr;
 }
 
 // The roots of the refinement tree are listed process by process (a root whose leaves are
@@ -1549,7 +1555,7 @@ std::unique_ptr<mfem::ParMesh> PartitionNCMeshFile(MPI_Comm comm, NCMeshFile &fi
   int ne_min = mesh->GetNE(), ne_max = ne_min;
   Mpi::GlobalMin(1, &ne_min, comm);
   Mpi::GlobalMax(1, &ne_max, comm);
-  if (ne_max > tol * ne_min)
+  if (ne_max > 1 && ne_max > tol * ne_min)  // As mesh::GetImbalanceRatio
   {
     mesh->Rebalance();
   }
