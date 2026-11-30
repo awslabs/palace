@@ -57,7 +57,7 @@ public:
   StrumpackComplexSolver(MPI_Comm comm, SymbolicFactorization reorder,
                          SparseCompression compression, double lr_tol, int butterfly_l,
                          int lossy_prec, bool drop_small_entries, bool reorder_reuse,
-                         bool selective_inversion, int print);
+                         int print, bool selective_inversion = false);
   ~StrumpackComplexSolver() override;
 
   // Access the underlying solver (after SetOperator).
