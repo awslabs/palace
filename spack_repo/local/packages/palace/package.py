@@ -20,6 +20,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     maintainers("hughcars", "sbozzolo", "simlap")
 
     version("develop", branch="main")
+    version("0.20.0", tag="v0.20.0", commit="517fb78665f824d9603a1efd0a5f2f494685f924")
     version("0.19.0", tag="v0.19.0", commit="ca9a6a2d1e64a410229c3d7538507e5eae975cc6")
     version("0.18.1", tag="v0.18.1", commit="0dc74cdf8c36c58b69b21c4a06e816048ec0b83f")
     version("0.18.0", tag="v0.18.0", commit="b92aef83ecfe6d360c4b3d83e2122986297f6778")
@@ -207,7 +208,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # the Palace variants are not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
-        when="@develop+strumpack",
+        when="@0.20:+strumpack",
         patches=[
             patch(
                 "https://github.com/pghysels/STRUMPACK/commit/"
@@ -337,7 +338,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # the `with` blocks so the Palace variants are not folded into the patch conditions.
     depends_on(
         "hypre",
-        when="@develop",
+        when="@0.20:",
         patches=[
             patch(
                 "https://github.com/hypre-space/hypre/commit/"
@@ -621,6 +622,22 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "mfem_pr5780.diff",
                 sha256="07c7214581cb5c11a4999e7bc473a67a16ae6a400c7220e1b2d743600fdee6f4",
                 when="@4.10:",
+            ),
+            # https://github.com/mfem/mfem/pull/5436: a process without elements reads
+            # the nodes of its part of a mesh
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cf89d7a4a3b7a34010ef70afccc33c6f6a784224/extern/patch/mfem/"
+                "mfem_pr5436.diff",
+                sha256="5affda3dcb7f749ea6e3f19633f00ec65b469635dc1e421d2517ef0a7c05e081",
+                when="@4.10.0",
+            ),
+            # https://github.com/mfem/mfem/pull/5791: ParMesh::PrintInfo reduces defined
+            # element sizes from a process without elements
+            patch(
+                "https://github.com/mfem/mfem/pull/5791.diff?full_index=1",
+                sha256="16843fe49626ded2f85e4f883a65128c2ad218ce56e41c6974f6a9d5828e5850",
+                when="@4.10.0",
             ),
         ],
     )

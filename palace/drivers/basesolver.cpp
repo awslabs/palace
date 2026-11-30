@@ -17,6 +17,7 @@
 #include "fem/mesh.hpp"
 #include "linalg/ksp.hpp"
 #include "models/domainpostoperator.hpp"
+#include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
 #include "models/spaceoperator.hpp"
@@ -402,6 +403,65 @@ NewSurfaceParticipationTable(const IoData &iodata, const fs::path &dir)
   }
 }
 
+// Adaptive mesh refinement keeps the PML of the initial mesh: the element sizes of the PML
+// blocks, from which their automatic conductivities are computed, are those of the initial
+// mesh in every iteration, also where the refinement splits PML elements (as conforming
+// refinement does to keep the mesh conforming, even with "AllowRefinement": false).
+void KeepPMLElementSize(const IoData &iodata, Mesh &mesh)
+{
+  if (iodata.domains.pml.empty() || (iodata.problem.type != ProblemType::DRIVEN &&
+                                     iodata.problem.type != ProblemType::EIGENMODE))
+  {
+    return;
+  }
+  const MaterialOperator mat_op(iodata, mesh);
+  for (const auto &layer : mat_op.GetPMLLayers())
+  {
+    mesh.SetPMLElementSize(layer.GetAttributes(), layer.GetStretch().element_size);
+  }
+}
+
+int MaskPMLRefinementIndicators(const IoData &iodata, const mfem::ParMesh &mesh, Vector &e)
+{
+  MFEM_VERIFY(e.Size() == mesh.GetNE(),
+              "Error indicator size does not match the number of local mesh elements!");
+  const int attr_max = mesh.attributes.Size() ? mesh.attributes.Max() : 0;
+  if (attr_max == 0)
+  {
+    return 0;
+  }
+
+  mfem::Array<int> marker(attr_max);
+  marker = 0;
+  for (const auto &pml : iodata.domains.pml)
+  {
+    if (pml.allow_refinement)
+    {
+      continue;
+    }
+    for (auto attr : pml.attributes)
+    {
+      if (attr > 0 && attr <= attr_max)
+      {
+        marker[attr - 1] = 1;
+      }
+    }
+  }
+
+  int masked = 0;
+  auto *E = e.HostReadWrite();
+  for (int i = 0; i < mesh.GetNE(); i++)
+  {
+    const int attr = mesh.GetAttribute(i);
+    if (attr > 0 && attr <= marker.Size() && marker[attr - 1])
+    {
+      E[i] = 0.0;
+      masked++;
+    }
+  }
+  return masked;
+}
+
 }  // namespace
 
 BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread,
@@ -483,6 +543,10 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   const auto &refinement = iodata.model.refinement;
   const bool use_amr = PrepareFirstLevelMesh(mesh);
   MPI_Comm comm = mesh.back()->GetComm();
+  if (use_amr)
+  {
+    KeepPMLElementSize(iodata, *mesh.back());
+  }
 
   // CUT-PLAN step 4 (lane v1table): the per-iteration table of a corrected run.
   surface_participation = NewSurfaceParticipationTable(iodata, post_dir);
@@ -494,8 +558,16 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   MFEM_VERIFY(solve_converged_,
               "Initial solve did not converge; no converged result to fall back on!");
   FinishSurfaceParticipationLevel(ntdof, comm);
-  auto marking_indicators =
-      BuildMarkingIndicators(indicators, mesh.back()->Get(), iodata.boundaries);
+  // The marking indicators (edge-core downweighting), then the PML elements masked.
+  auto BuildRefinementIndicators = [&](const ErrorIndicator &current_indicators)
+  {
+    Vector refinement_indicators =
+        BuildMarkingIndicators(current_indicators, mesh.back()->Get(), iodata.boundaries);
+    int masked = MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators);
+    Mpi::GlobalSum(1, &masked, comm);
+    return std::pair{std::move(refinement_indicators), masked};
+  };
+  auto [marking_indicators, masked_pml_elements] = BuildRefinementIndicators(indicators);
   double err = linalg::Norml2(comm, marking_indicators);
 
   // True topological entity counts of the final adapted mesh.
@@ -528,6 +600,11 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
     // Mark. With Refinement.MinElementSize the Dörfler threshold is computed over the
     // eligible elements (h >= 2 x floor) only; without a floor the marking is unchanged.
+    if (masked_pml_elements > 0)
+    {
+      Mpi::Print(" {:d} PML element{} not marked for refinement\n", masked_pml_elements,
+                 masked_pml_elements == 1 ? "" : "s");
+    }
     mfem::Array<int> marked_elements;
     if (!(refinement.min_element_size > 0.0))
     {
@@ -645,11 +722,7 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       const auto ratio_pre = mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
       if (ratio_pre > refinement.maximum_imbalance)
       {
-        int min_elem, max_elem;
-        min_elem = max_elem = mesh.back()->GetNE();
-        Mpi::GlobalMin(1, &min_elem, comm);
-        Mpi::GlobalMax(1, &max_elem, comm);
-        const auto ratio_post = double(max_elem) / min_elem;
+        const auto ratio_post = mesh::GetImbalanceRatio(*mesh.back());
         Mpi::Print(" Rebalanced mesh: Ratio {:.3f} exceeded max. allowed value {:.3f} "
                    "(new ratio = {:.3f})\n",
                    ratio_pre, refinement.maximum_imbalance, ratio_post);
@@ -692,8 +765,8 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       ntdof = prev_ntdof;
       break;
     }
-    marking_indicators =
-        BuildMarkingIndicators(indicators, mesh.back()->Get(), iodata.boundaries);
+    std::tie(marking_indicators, masked_pml_elements) =
+        BuildRefinementIndicators(indicators);
     err = linalg::Norml2(comm, marking_indicators);
   }
 

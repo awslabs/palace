@@ -56,6 +56,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-conductorconsistency-r0a.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-curlcurloperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-densematrix.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-device.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainboundary.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainboundary-blocked.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-excludedpatchportions-index.cpp
@@ -99,6 +100,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-outputdir.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-permittivitymodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-pml.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-pml-extrude.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperatorcsv.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pointlocatorblocked.cpp

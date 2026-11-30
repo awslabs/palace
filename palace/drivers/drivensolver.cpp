@@ -824,7 +824,12 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // (they also enrich the per-port reduced basis).
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
-    prom_op.PrintPROMMatrices(iodata.units, iodata.problem.output);
+    // Project the interface dielectric energy forms of any interface dielectric
+    // postprocessing boundaries (config["Boundaries"]["Postprocessing"]["Dielectric"]) onto
+    // the basis, for the interface capacitance matrices rom-interface-<index>-C.csv.
+    prom_op.PrintPROMMatrices(
+        iodata.units, iodata.problem.output,
+        post_op.GetInterfaceElectricFieldEnergyMatrices(prom_op.GetBasis()));
   }
 
   // Exact wave-port modes computed by the HDM samples (and any synthesis samples) have
@@ -832,6 +837,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // for the online output sweep; failed residual checks transparently fall back to the
   // exact port eigensolver and enrich the basis.
   space_op.GetWavePortOp().EnableReducedModel(iodata.solver.driven.adaptive_tol);
+  prom_op.PrepareOnlinePhase();
   post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol);
 
   // Main fast frequency sweep loop (online phase).

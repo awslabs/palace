@@ -579,6 +579,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `python3 examples/test_max_size_predicted.py`), and the transmon refinement example no
     longer pre-refines edge tubes by default (`"EdgeRefinement"` stays an explicit opt-in).
 
+  - Added perfectly matched layer (PML) absorbing regions for 3D frequency domain driven and
+    eigenmode simulations, meshed with the model (`config["Domains"]["PML"]`) or extruded by
+    *Palace* from farfield boundaries of the mesh (`config["Boundaries"]["PML"]`), with a
+    stretch evaluated at a reference frequency or at the solve frequency. The multigrid
+    preconditioner solves the PML regions with a sparse direct solver, and `eig.csv` reports
+    the fraction of the energy of each mode in the PML regions. SchemaVer 6-1-0
+    [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Added interface capacitance matrices to adaptive driven circuit synthesis. For each
+    interface of `config["Boundaries"]["Postprocessing"]["Dielectric"]`,
+    `rom-interface-<index>-C.csv` holds its electric energy form in the reduced basis,
+    normalized like `rom-C-re.csv`, so that `yᴴ C_Γ y / yᴴ Re{C} y` is the surface
+    participation ratio of a field with synthesized coordinates `y`.
+    [PR 1156](https://github.com/awslabs/palace/pull/1156).
+
 #### Interface Changes
 
   - The surface-response correction is post-processing only by default (the v1 default
@@ -656,6 +670,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     check used only the last solved size, so the final solve could exceed `"MaxSize"` by
     the growth of one Dörfler step (observed 2-3x); that remains the default rule (off by default, as upstream).
 
+  - Eigenmode simulations now postprocess the converged modes, with a warning, when fewer than
+    `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
+    instead of aborting without output.
+    [PR 1048](https://github.com/awslabs/palace/pull/1048).
+
 #### Performance Improvements
 
   - The surface-response geometry passes at chip scale, every output unchanged (lane
@@ -726,6 +745,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boxes (log only); `PALACE_RESPONSE_EXCHANGE_BLOCK_QUERIES` is a test-only override of
     the round size (lane fix-response-memory round 3; decision 1501; results bitwise).
 
+  - The STRUMPACK coarse solvers map the elimination tree to the processes by factor size,
+    the cost of a triangular solve, instead of by the operations of the factorization. On a
+    model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.
+    [PR 1306](https://github.com/awslabs/palace/pull/1306).
+  - In GPU runs, when the MPI launcher sets the node-local rank of each process, the GPU
+    of each process is selected, and its context created, before `MPI_Init`, so that MPI
+    libraries which set up the communication between the GPUs of a node in `MPI_Init`,
+    like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+
 #### Bug Fixes
 
   - Fixed the libCEED element restrictions of H(curl) spaces of order 2 and higher on meshes
@@ -774,6 +802,50 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     so that every rank fails instead of waiting in the next collective (decision 1553),
     and a placement that throws leaves the shared AMR geometry's patch list as a completed
     placement does (decision 1554).
+
+  - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
+    wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
+    exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
+    port their magnitude too.
+    [PR 1289](https://github.com/awslabs/palace/pull/1289).
+  - Fixed the abort "Incident Floquet mode is evanescent or not found!" when measuring the
+    S-parameters of a Floquet port which is not excited and whose specular (0,0) order is
+    below cutoff, for example in total internal reflection. Such a port only terminates the
+    model and needs no incident wave: it reports the orders which carry power, if any.
+    [PR 1289](https://github.com/awslabs/palace/pull/1289).
+  - With a Floquet wave vector and `Solver.Linear.PCMatShifted`, the preconditioner matrix
+    is now unsymmetric for the sparse direct solvers, which were told that it is symmetric
+    positive definite: with MUMPS, the linear solver did not converge and gave wrong
+    S-parameters. [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Fixed the resolved configuration `<input>_resolved.json`, which left out the default
+    `"TwoSided": false` of `Boundaries.Superconductor` entries. The schema no longer gives
+    their `PenetrationDepth`, `Thickness` and `KineticInductance` a default of 0.0, which
+    only meant that the form is not used. SchemaVer 6-1-1
+    [PR 1293](https://github.com/awslabs/palace/pull/1293).
+  - `--dry-run` with more than one process no longer hangs when the configuration file
+    fails the schema validation. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - *Palace* runs with more MPI processes than the mesh has elements, with MFEM patches for
+    [mfem/mfem#5436](https://github.com/mfem/mfem/pull/5436) and
+    [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791); the ARPACK eigenvalue solver
+    still needs unknowns on every process.
+    [PR 1276](https://github.com/awslabs/palace/pull/1276).
+
+#### Documentation
+
+  - Added the microstrip patch antenna example and a PML section to the dipole antenna
+    example, and described the PML in the boundary conditions guide.
+    [PR 1048](https://github.com/awslabs/palace/pull/1048).
+
+#### Build system
+
+  - Concurrent runs of the tests no longer overwrite or delete each other's temporary
+    files, which made them fail or hang, or register fewer installed tests. Without
+    `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
+    a new temporary directory, which keeps only the stages of failing cases.
+    [PR 1307](https://github.com/awslabs/palace/pull/1307).
+  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
+    (v3.26.1) that the Spack build uses with the updated spack-packages pin.
+    [PR 1274](https://github.com/awslabs/palace/pull/1274).
 
 ## [0.20.0] - 2026-11-23
 
