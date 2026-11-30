@@ -159,7 +159,13 @@ of the driven solver as well as the following additional files:
     Like ``\widehat{\bm{C}}``, the matrix of an `"MS"` interface next to a frequency-dependent
     substrate uses ``\varepsilon_\infty`` of the substrate, where `surface-Q.csv` uses
     ``|\varepsilon(i\omega)|`` at the frequency of the field. *Palace* prints the
-    participations of each synthesized eigenvector with its eigenvalue estimate.
+    participations of each synthesized eigenvector with its eigenvalue estimate. For an entry
+    with the keys of the surface-participation correction (`"EdgeDistances"`,
+    `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"`, `"Region"`),
+    ``\widehat{\bm{C}}_{\Gamma}`` is the plain interface energy of its attributes, without the
+    ownership, region or recovered-flux weights of the entry, and the printed participations
+    are never the corrected participations of `surface-Q-corrected.csv` or
+    `surface-participation.csv` (see [the surface-response correction](../reference.md)).
 
 There are several constraints and considerations for using this feature:
 
