@@ -35,7 +35,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - IDENTIFICATION v2, PACKAGE P1 (in progress; decision 2443), behind the same switch:
     THE EXACT NODE FILTER of the metal-edge chains (`identv2::KeptNodes`,
     `palace/models/identificationv2filter.cpp`), compiled with floating-point contraction
-    off for its unit alone and checked bit for bit by a unit case. Nothing calls it yet:
+    off for its unit alone and checked bit for bit by a unit case; and THE ARRAY CORE of the
+    edge stage (`identv2::ClassifyBoundaryTriangles`, `identificationv2edges.cpp`, the same
+    option): the weld, the merge, the common subdivision and the edge classes of the
+    boundary triangles, with positions as the only order. Nothing calls them yet:
     with the switch off or on every output is unchanged. For a designer nothing changes.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the

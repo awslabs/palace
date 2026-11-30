@@ -39,6 +39,63 @@ double SegmentDistance(const Point3 &Q, const Point3 &A, const Point3 &B);
 std::vector<std::size_t> KeptNodes(std::span<const double> P, bool closed, double X,
                                    double R, std::span<const std::uint8_t> fixed = {});
 
+// The kind bits of a triangle sent to the root (design note 1.1): a metal, truncation or
+// port boundary triangle, or an untagged material-interface face (no boundary element).
+inline constexpr std::uint8_t kKindMetal = 1, kKindTruncation = 2, kKindPort = 4,
+                              kKindUntagged = 8;
+
+// The triangles of every rank, gathered on the root: per triangle its three corner
+// positions (xyz, 9 values, the identification's units), attribute, kind bits and the
+// materials of its two adjacent domain elements (material, 2 values, -1 for none).
+struct BoundaryTriangles
+{
+  std::vector<double> xyz;
+  std::vector<int> attribute;
+  std::vector<std::uint8_t> kind;
+  std::vector<int> material;
+};
+
+// The edge classes (SPEC S1.2, S1.3); the codes of base 12's CLASS_NAMES up to W, then the
+// interface surface's own folds.
+enum EdgeClass : std::int8_t
+{
+  kClassNone = 0,
+  kClassInterior = 1,
+  kClassS = 2,
+  kClassP = 3,
+  kClassC = 4,
+  kClassUndecided = 5,
+  kClassW = 6,
+  kClassDiel = 7,
+  kClassDielUndecided = 8
+};
+
+// What the array core gives the chain builder (design note 1.3-1.5). Every index is a rank
+// in an order of positions, so no output depends on the gather order or a mesh numbering.
+struct EdgeClassification
+{
+  // The welded nodes, in the lexicographic order of their positions (bits, x, then y, z).
+  std::vector<Point3> node;
+  // The sub-edges of the common subdivision of the merged boundary triangles (node ids
+  // a < b, increasing), their class, m(e), conductor (-1 for none) and n_metal.
+  std::vector<std::array<std::int64_t, 2>> edge;
+  std::vector<std::int8_t> edge_class, edge_m;
+  std::vector<int> conductor;
+  std::vector<Point3> n_metal;
+  // The DIEL and DIEL-UNDECIDED edges of the interface surface's own subdivision.
+  std::vector<std::array<std::int64_t, 2>> diel_edge;
+  std::vector<std::int8_t> diel_class;
+  // The information rows of the perimeter table (design note 6).
+  std::int64_t degenerate_dropped = 0, untagged_dropped = 0, merged = 0,
+               merged_different_attribute = 0, edge_attribute_differs = 0;
+};
+
+// THE ARRAY CORE of the edge stage (SPEC S1.1-S1.3): weld (C1), drop the untagged faces
+// equal to a boundary triangle, merge (C2), the common subdivision, half-planes (C3), the
+// classes and the dielectric folds, at tol_G1 = FilterTolerance(X, R).
+EdgeClassification ClassifyBoundaryTriangles(const BoundaryTriangles &triangles, double X,
+                                             double R);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_GEOMETRY_HPP
