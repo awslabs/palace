@@ -38,7 +38,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the electrostatic coverage re-measurement. Multi-process solves on a fixed mesh move at
     round-off; an adaptive run may end on a slightly different final mesh (values then
     agree to the 4th-5th digit), and one case of ours converges up to 0.75 % slower in its
-    last-level solves (#1306 or the image's Open MPI; not separated). STRUMPACK maps its
+    last-level solves, from upstream's #1306 (shown by a control). STRUMPACK maps its
     elimination tree by factor size (#1306) and the dependencies are hypre 3.2.1, MUMPS
     5.9.2.0, PETSc and SLEPc 3.26.1 (#1274). With fewer converged modes than requested
     (upstream #1048) our tables carry the converged modes only; the count is in the log's
