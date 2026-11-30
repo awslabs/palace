@@ -1,10 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <utility>
 #include <mfem.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -835,4 +837,133 @@ TEST_CASE("InterfaceDielectricCoefficient batched amplitudes refuse a summed she
   Reproduces(mixed.Coefficient<InterfaceDielectric::MS>(true, true), mixed);
   Reproduces(vacuum.Coefficient<InterfaceDielectric::SA>(true, true), vacuum);
   Reproduces(vacuum.Coefficient<InterfaceDielectric::SA>(true, false), vacuum);
+}
+
+namespace
+{
+
+// The side rule of GetInterfaceDielectricSides (#1156), restated for TwoSidedSheet: DEFAULT
+// reads both sides, MA and SA the vacuum sides (attribute 2), MS the substrate sides; the
+// energies of the two sides are summed on a marked face where both qualify, never for SA.
+bool SheetSideQualifies(InterfaceDielectric type, int attr)
+{
+  return type == InterfaceDielectric::DEFAULT ||
+         ((attr == 2) == (type != InterfaceDielectric::MS));
+}
+
+bool SheetSidesSummed(InterfaceDielectric type, int attr_left, int attr_right, bool marked)
+{
+  return marked && type != InterfaceDielectric::SA && SheetSideQualifies(type, attr_left) &&
+         SheetSideQualifies(type, attr_right);
+}
+
+// The interface energy density of the sheet face in closed form from the fields of
+// TwoSidedSheet (E_n = 3 left and 5 right, E_t = 4, D_n = 7, substrate permittivity 4):
+// the recovered flux D gives the normal part of MA, MS and SA, (ε_S E)_n is MS's normal
+// part without it, and DEFAULT reads E only.
+double SheetEnergy(InterfaceDielectric type, int attr_left, int attr_right, bool marked,
+                   bool with_flux, InterfaceDielectricComponent component)
+{
+  constexpr double t = TwoSidedSheet::thickness, eps = TwoSidedSheet::interface_epsilon;
+  const bool flux = with_flux && type != InterfaceDielectric::DEFAULT;
+  const double scale = (type == InterfaceDielectric::MS) ? 4.0 : 1.0;
+  const double n_left = flux ? 7.0 : scale * 3.0, n_right = flux ? 7.0 : scale * 5.0;
+  const bool left = SheetSideQualifies(type, attr_left);
+  const bool right = SheetSideQualifies(type, attr_right);
+  double n2 = 0.0, t2 = 0.0;  // Squared normal and tangential values
+  if (SheetSidesSummed(type, attr_left, attr_right, marked))
+  {
+    n2 = n_left * n_left + n_right * n_right;
+    t2 = 2.0 * 4.0 * 4.0;
+  }
+  else if (left || right)
+  {
+    const double n = (left && right) ? 0.5 * (n_left + n_right) : (left ? n_left : n_right);
+    n2 = n * n;
+    t2 = 4.0 * 4.0;
+  }
+  const double normal =
+      (type == InterfaceDielectric::DEFAULT) ? 0.5 * t * eps * n2 : 0.5 * t / eps * n2;
+  const double tangential =
+      (type == InterfaceDielectric::DEFAULT || type == InterfaceDielectric::SA)
+          ? 0.5 * t * eps * t2
+          : 0.0;
+  switch (component)
+  {
+    case InterfaceDielectricComponent::NORMAL:
+      return normal;
+    case InterfaceDielectricComponent::TANGENTIAL:
+      return tangential;
+    case InterfaceDielectricComponent::TOTAL:
+      break;
+  }
+  return normal + tangential;
+}
+
+}  // namespace
+
+// Upstream's #1156 moved the evaluation sides of InterfaceDielectricCoefficient into
+// GetInterfaceDielectricSides / ForEachSideValue; our recovered flux D (normal part), the
+// polarized components and the batched amplitudes are carried into that form (SY9). On
+// every side case of the sheet face (vacuum / substrate / mixed, marked or not, with or
+// without D), each type gives the closed-form energy of the side rule, the summed samples
+// are those of GetInterfaceDielectricSides, and the amplitudes reproduce the energy.
+TEST_CASE("InterfaceDielectricCoefficient carries the sides of GetInterfaceDielectricSides",
+          "[coefficient][Serial]")
+{
+  using Component = InterfaceDielectricComponent;
+  mfem::Vector field;
+  constexpr std::array<std::pair<int, int>, 4> attribute_pairs = {
+      {{2, 2}, {2, 1}, {1, 2}, {1, 3}}};
+  for (const auto &[left, right] : attribute_pairs)
+  {
+    TwoSidedSheet sheet(left, right);
+    for (const bool marked : {false, true})
+    {
+      for (const bool with_flux : {false, true})
+      {
+        auto Check = [&]<InterfaceDielectric Type>(Component component)
+        {
+          CAPTURE(static_cast<int>(Type), left, right, marked, with_flux,
+                  static_cast<int>(component));
+          const bool summed = SheetSidesSummed(Type, left, right, marked);
+          CHECK(GetInterfaceDielectricSides(Type, *sheet.mat_op, left, right, marked).sum ==
+                summed);
+          auto coefficient = sheet.Coefficient<Type>(marked, with_flux, component);
+          CHECK(coefficient.IsSummedSample(*sheet.T, sheet.ip) == summed);
+          if (summed && with_flux && Type != InterfaceDielectric::DEFAULT)
+          {
+            CHECK_THROWS_WITH(coefficient.Eval(*sheet.T, sheet.ip),
+                              Catch::Matchers::ContainsSubstring(summed_flux_refusal));
+            return;
+          }
+          const double energy = coefficient.Eval(*sheet.T, sheet.ip);
+          CHECK_THAT(
+              energy,
+              Catch::Matchers::WithinAbs(
+                  SheetEnergy(Type, left, right, marked, with_flux, component), 1.0e-12));
+          if (component != Component::TOTAL)
+          {
+            return;
+          }
+          if (summed)
+          {
+            CHECK_THROWS_WITH(coefficient.EvalEnergyField(*sheet.T, sheet.ip, field),
+                              Catch::Matchers::ContainsSubstring(summed_batched_refusal));
+            return;
+          }
+          coefficient.EvalEnergyField(*sheet.T, sheet.ip, field);
+          CHECK_THAT(0.5 * (field * field), Catch::Matchers::WithinAbs(energy, 1.0e-12));
+        };
+        Check.template operator()<InterfaceDielectric::DEFAULT>(Component::TOTAL);
+        for (const auto component :
+             {Component::TOTAL, Component::NORMAL, Component::TANGENTIAL})
+        {
+          Check.template operator()<InterfaceDielectric::MA>(component);
+          Check.template operator()<InterfaceDielectric::MS>(component);
+          Check.template operator()<InterfaceDielectric::SA>(component);
+        }
+      }
+    }
+  }
 }

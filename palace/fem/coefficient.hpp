@@ -697,23 +697,20 @@ inline void InterfaceDielectricCoefficient<InterfaceDielectric::DEFAULT>::EvalEn
   field.SetSize(sdim + 1);
   field = 0.0;
   Initialize(T, ip, nullptr);
-  MFEM_VERIFY(!SumSides(T),
+  const auto sides = GetSides(T);
+  MFEM_VERIFY(!sides.sum,
               "Batched interface response fields cannot represent the summed energies "
               "of both sides of an interior sheet (boundary attribute "
                   << T.Attribute << ")!");
-  double value_data[3], neighbor_data[3];
-  mfem::Vector value(value_data, sdim), neighbor(neighbor_data, sdim);
-  E.Real().GetVectorValue(*FET.Elem1, FET.Elem1->GetIntPoint(), value);
-  if (FET.Elem2)
-  {
-    E.Real().GetVectorValue(*FET.Elem2, FET.Elem2->GetIntPoint(), neighbor);
-    add(0.5, value, neighbor, value);
-  }
   const double scale = std::sqrt(t_i * epsilon_i);
-  for (int d = 0; d < sdim; d++)
-  {
-    field[d + 1] = scale * value[d];
-  }
+  ForEachSideValue(sides, sdim,
+                   [&](const mfem::Vector &V, int)
+                   {
+                     for (int d = 0; d < sdim; d++)
+                     {
+                       field[d + 1] = scale * V[d];
+                     }
+                   });
 }
 
 template <>
@@ -725,18 +722,16 @@ inline void InterfaceDielectricCoefficient<InterfaceDielectric::MA>::EvalEnergyF
   const int sdim = T.GetSpaceDim();
   field.SetSize(sdim + 1);
   field = 0.0;
-  double value_data[3], normal_data[3];
-  mfem::Vector value(value_data, sdim), normal(normal_data, sdim);
+  double normal_data[3];
+  mfem::Vector normal(normal_data, sdim);
   Initialize(T, ip, &normal);
-  MFEM_VERIFY(!(SumSides(T) && Qualifies(1, true) && Qualifies(2, true)),
+  const auto sides = GetSides(T);
+  MFEM_VERIFY(!sides.sum,
               "Batched interface response fields cannot represent the summed energies "
               "of both sides of an interior sheet (boundary attribute "
                   << T.Attribute << ")!");
-  const GridFunction &normal_field = D ? *D : E;
-  if (GetLocalVectorValue(normal_field.Real(), value, true) > 0)
-  {
-    field[0] = std::sqrt(t_i / epsilon_i) * (value * normal);
-  }
+  ForEachSideValue(sides, D ? *D : E, sdim, [&](const mfem::Vector &V, int)
+                   { field[0] = std::sqrt(t_i / epsilon_i) * (V * normal); });
 }
 
 template <>
@@ -748,28 +743,27 @@ inline void InterfaceDielectricCoefficient<InterfaceDielectric::MS>::EvalEnergyF
   const int sdim = T.GetSpaceDim();
   field.SetSize(sdim + 1);
   field = 0.0;
-  double value_data[3], displacement_data[3], normal_data[3];
-  mfem::Vector value(value_data, sdim), displacement(displacement_data, sdim),
-      normal(normal_data, sdim);
+  double displacement_data[3], normal_data[3];
+  mfem::Vector displacement(displacement_data, sdim), normal(normal_data, sdim);
   Initialize(T, ip, &normal);
-  MFEM_VERIFY(!(SumSides(T) && Qualifies(1, false) && Qualifies(2, false)),
+  const auto sides = GetSides(T);
+  MFEM_VERIFY(!sides.sum,
               "Batched interface response fields cannot represent the summed energies "
               "of both sides of an interior sheet (boundary attribute "
                   << T.Attribute << ")!");
-  const GridFunction &normal_field = D ? *D : E;
-  const int attr = GetLocalVectorValue(normal_field.Real(), value, false);
-  if (attr > 0)
-  {
-    if (D)
-    {
-      displacement = value;
-    }
-    else
-    {
-      mat_op.GetPermittivityReal(attr).Mult(value, displacement);
-    }
-    field[0] = std::sqrt(t_i / epsilon_i) * (displacement * normal);
-  }
+  ForEachSideValue(sides, D ? *D : E, sdim,
+                   [&](const mfem::Vector &V, int attr)
+                   {
+                     if (D)
+                     {
+                       displacement = V;
+                     }
+                     else
+                     {
+                       mat_op.GetPermittivityReal(attr).Mult(V, displacement);
+                     }
+                     field[0] = std::sqrt(t_i / epsilon_i) * (displacement * normal);
+                   });
 }
 
 template <>
@@ -781,29 +775,27 @@ inline void InterfaceDielectricCoefficient<InterfaceDielectric::SA>::EvalEnergyF
   const int sdim = T.GetSpaceDim();
   field.SetSize(sdim + 1);
   field = 0.0;
-  double value_data[3], displacement_data[3], normal_data[3];
-  mfem::Vector value(value_data, sdim), displacement(displacement_data, sdim),
-      normal(normal_data, sdim);
+  double normal_data[3];
+  mfem::Vector normal(normal_data, sdim);
   Initialize(T, ip, &normal);
-  if (GetLocalVectorValue(E.Real(), value, true) <= 0)
-  {
-    return;
-  }
-  double normal_value = value * normal;
-  value.Add(-normal_value, normal);
+  // The tangential amplitudes from E; the normal one from the recovered flux D if given.
+  const auto sides = GetSides(T);
+  const double tangential_scale = std::sqrt(t_i * epsilon_i);
+  ForEachSideValue(sides, sdim,
+                   [&](mfem::Vector &V, int)
+                   {
+                     const double normal_value = V * normal;
+                     V.Add(-normal_value, normal);
+                     field[0] = std::sqrt(t_i / epsilon_i) * normal_value;
+                     for (int d = 0; d < sdim; d++)
+                     {
+                       field[d + 1] = tangential_scale * V[d];
+                     }
+                   });
   if (D)
   {
-    if (GetLocalVectorValue(D->Real(), displacement, true) <= 0)
-    {
-      return;
-    }
-    normal_value = displacement * normal;
-  }
-  field[0] = std::sqrt(t_i / epsilon_i) * normal_value;
-  const double tangential_scale = std::sqrt(t_i * epsilon_i);
-  for (int d = 0; d < sdim; d++)
-  {
-    field[d + 1] = tangential_scale * value[d];
+    ForEachSideValue(sides, *D, sdim, [&](const mfem::Vector &V, int)
+                     { field[0] = std::sqrt(t_i / epsilon_i) * (V * normal); });
   }
 }
 
@@ -812,7 +804,7 @@ inline bool InterfaceDielectricCoefficient<InterfaceDielectric::DEFAULT>::IsSumm
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   Initialize(T, ip, nullptr);
-  return SumSides(T);
+  return GetSides(T).sum;
 }
 
 template <>
@@ -820,7 +812,7 @@ inline bool InterfaceDielectricCoefficient<InterfaceDielectric::MA>::IsSummedSam
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   Initialize(T, ip, nullptr);
-  return SumSides(T) && Qualifies(1, true) && Qualifies(2, true);
+  return GetSides(T).sum;
 }
 
 template <>
@@ -828,7 +820,7 @@ inline bool InterfaceDielectricCoefficient<InterfaceDielectric::MS>::IsSummedSam
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   Initialize(T, ip, nullptr);
-  return SumSides(T) && Qualifies(1, false) && Qualifies(2, false);
+  return GetSides(T).sum;
 }
 
 template <>
