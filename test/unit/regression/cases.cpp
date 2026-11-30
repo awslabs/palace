@@ -2466,6 +2466,48 @@ TEST_CASE("cylinder_cavity_pec", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("cylinder", "cavity_pec.json", "cavity_pec", opts);
 }
 
+// The cavity of cylinder_cavity_pec without dielectric loss. The imaginary parts of its
+// eigenvalues are of the order of the tolerance of the eigenvalue solve, while the reported
+// Im{f}, from the energy balance of the eigenvectors, vanishes to round-off.
+TEST_CASE("cylinder_cavity_lossless", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.excluded_columns.insert(opts.excluded_columns.end(), {"Im{f}", "Q"});
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  opts.custom_checks["eig.csv"] =
+      [opts](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
+  {
+    palace::test::CompareCSVFiles(actual, reference, opts);
+    const palace::Column *re = nullptr, *im = nullptr;
+    for (auto &c : actual)
+    {
+      if (c.header_text.find("Re{f} (GHz)") != std::string::npos)
+      {
+        re = &c;
+      }
+      else if (c.header_text.find("Im{f} (GHz)") != std::string::npos)
+      {
+        im = &c;
+      }
+    }
+    REQUIRE(re);
+    REQUIRE(im);
+    REQUIRE(actual.n_rows() > 0);
+    for (std::size_t r = 0; r < actual.n_rows(); ++r)
+    {
+      INFO("mode " << r + 1 << ": Re{f} = " << re->data[r] << ", Im{f} = " << im->data[r]);
+      CHECK(std::abs(im->data[r]) <= 1.0e-12 * re->data[r]);
+    }
+  };
+  palace::test::RunRegressionCase("cylinder", "cavity_lossless.json", "cavity_lossless",
+                                  opts);
+}
+
 TEST_CASE("cylinder_cavity_impedance", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -4250,7 +4292,9 @@ TEST_CASE("rational_impedance_eigen", "[Serial][Parallel][GPU][Regression]")
 // quasi-Newton refinement. Its Robin coefficient has a pole (the 18 GHz notch) inside the
 // interpolation window, which the seed freezes at the target instead of interpolating; the
 // seed mode is then within 1% of the mode at ~9.60 + 0.045i GHz (Q = 131 for 108), and 4%
-// off with Q = 14 when the coefficient is interpolated.
+// off with Q = 14 when the coefficient is interpolated. eig.csv reports Re{f} of the seed
+// eigenvalue, with Im{f} and Q from the energy balance of its eigenvector (Q = 106), as for
+// the other seed cases below.
 TEST_CASE("rational_impedance_eigen_seed", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;

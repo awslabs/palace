@@ -177,13 +177,7 @@ eigenvalues ``\omega`` is solved:
 ```
 
 where the matrix ``\bm{K}`` represents the discretized curl-curl operator, ``\bm{M}`` the
-mass term, and ``\bm{C}`` the port impedance boundary conditions. The damped frequency
-``\omega_d`` and quality factor ``Q`` are postprocessed from each of the resulting
-eigenvalues as
-
-```math
-\omega_d = \text{Re}\{\omega\} \,, \qquad Q = \frac{|\omega|}{2|\text{Im}\{\omega\}|} \,.
-```
+mass term, and ``\bm{C}`` the port impedance boundary conditions.
 
 When wave port, surface conductivity, or second-order absorbing boundary conditions are used,
 a nonlinear eigenvalue problem is solved:
@@ -193,6 +187,40 @@ a nonlinear eigenvalue problem is solved:
 ```
 
 where the matrix ``\bm{A}_2`` represents the nonlinear frequency-dependent boundary conditions.
+
+The damped frequency ``\omega_d`` and quality factor ``Q`` are postprocessed from each of the
+resulting eigenpairs ``(\omega, \bm{x})``. For an exact eigenpair, the energy balance of the
+eigenvector vanishes,
+
+```math
+\bm{x}^H(\bm{K}+i\omega\bm{C}-\omega^2\bm{M}+\bm{A}_2(\omega))\bm{x} = 0 \,,
+```
+
+where the real part balances the magnetic and electric energies of the mode, and the
+imaginary part the power it dissipates against the decay of its stored energy. The
+frequency is that of the eigenvalue, and the decay rate ``\gamma`` is the root of the
+imaginary part of the energy balance at that frequency:
+
+```math
+\omega_d = \text{Re}\{\omega\} \,, \qquad
+\text{Im}\left\{\bm{x}^H(\bm{K}+i\omega_{EB}\bm{C}-\omega_{EB}^2\bm{M}+\bm{A}_2(\omega_{EB}))\bm{x}\right\} = 0 \,, \quad
+\omega_{EB} = \omega_d + i\gamma \,, \qquad
+Q = \frac{|\omega_{EB}|}{2|\gamma|} \,.
+```
+
+`eig.csv` reports ``\omega_{EB}`` (`Re{f}` and `Im{f}`, divided by ``2\pi``) and ``Q``. An
+error of the eigenvalue solve, for example from the inexact linear solves of the spectral
+transformation, perturbs the eigenvalue ``\omega`` by an absolute error which is shared by
+its real and imaginary parts: for a weakly damped mode, the relative error of the quality
+factor ``|\omega|/(2|\text{Im}\{\omega\}|)`` of the eigenvalue is up to ``2Q`` times its
+relative error. The decay rate ``\gamma`` depends on the eigenvector through the quadratic
+forms of the operators, and an error of the eigenvector perturbs it to first order, without
+this amplification. The frequency is not taken from the energy balance: its real part
+involves the magnetic energy, which amplifies the error of the eigenvector at the scale of
+the mesh, an error which the shift-and-invert eigenvalue solve suppresses in the eigenvalue.
+*Palace* warns when the eigenvalue of a requested mode differs from ``\omega_{EB}`` by more
+than ten times the tolerance of the eigenvalue solve, relative to ``|\omega_{EB}|``: the
+real part of the eigenvalue is then not converged to the tolerance either.
 
 The eigenmodes are normalized such that they have unit norm and their mean phase is a positive real number.
 
