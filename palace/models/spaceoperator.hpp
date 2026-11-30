@@ -455,8 +455,9 @@ public:
   // (inductive-limit) anchor solves of circuit synthesis. The static system stiffness is
   // then K + A2(QuasistaticLimit). Only boundaries with a finite, nonzero DC term
   // contribute (an inductive rational surface impedance, Zs(s) ~ s·L as s → 0), with the
-  // capacitive terms of the rational surface impedances at the screening frequency; returns
-  // null when there are none. See AddExtraSystemBdrCoefficients(QuasistaticLimit, ...).
+  // capacitive terms of the rational surface impedances and the finite conductivity terms
+  // at the screening frequency; returns null when there are none. See
+  // AddExtraSystemBdrCoefficients(QuasistaticLimit, ...).
   std::unique_ptr<ComplexOperator>
   GetExtraSystemMatrix(QuasistaticLimit, Operator::DiagonalPolicy diag_policy);
 

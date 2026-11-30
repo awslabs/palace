@@ -340,12 +340,12 @@ model of the device at the imaginary frequency $s = \nu$: the damping terms, whi
 are left out, and frequency-dependent boundaries and materials enter $\bm{K}$ at their static
 limit. An inductive `"RationalImpedance"` keeps its DC term, and the capacitive $s^2$ term of the
 polynomial part of the Robin coefficient of a `"RationalImpedance"`, which ``\widehat{\bm{C}}``
-has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC, where the skin
-depth exceeds the conductor, enters at $s = \nu$ instead, where it is real and positive and a good
-conductor nearly PEC. Frequency-dependent `"Permittivity"` terms vanish at DC, and the wave-port
-terms and the second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are
-left out. Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other
-modes, whose term tends to the real $k_c\bm{M}_p$ below cutoff. As in ``\widehat{\bm{C}}``, a
+has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC, enters at
+$s = \nu$ instead, where it is real and positive and a good conductor nearly PEC.
+Frequency-dependent `"Permittivity"` terms vanish at DC, and the wave-port terms and the
+second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
+Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other modes, whose
+term tends to the real $k_c\bm{M}_p$ below cutoff. As in ``\widehat{\bm{C}}``, a
 frequency-dependent material enters $\bm{M}$ with its high-frequency permittivity
 $\varepsilon_\infty$. When no port or boundary has a negative inductance, and the permittivities
 and capacitances are positive, the positive screening term makes the (real part of the) system
@@ -379,20 +379,26 @@ satisfy
 
 on the rows and columns of the basis, without the auxiliary states, for a scalar $s$, since the
 basis is orthonormal in the inner product of $\bm{W}$, so that the drive projects onto the port
-row only. This holds when the static limit of the model is in $\widehat{\bm{L}}^{-1}$ alone. It
-does not when a frequency-dependent boundary puts a static term in $\widehat{\bm{L}}^{-1}$ which
-the anchor system does not have: the constant term of the polynomial fit of a `"Conductivity"`
-boundary, which nothing compensates, or the polynomial part of the Robin coefficient of a series
-RL `"RationalImpedance"`, which its auxiliary states compensate at DC, while an inductive
-`"RationalImpedance"` contributes its exact static term. The anchor is then the field of a unit
-current into the port node in the inductive limit, up to the $O(\nu^2/\omega^2)$ screening term,
-which junction-anchored (bare-basis) netlist extraction can use directly instead of a
-pseudo-inverse of $\widehat{\bm{L}}^{-1}$. The static inductance of the port in the synthesized
-circuit is accurate to $O(\nu^4)$ all the same, since the Galerkin error of the static response
-is the square of the $O(\nu^2)$ error of the anchor field. Listing both $\nu/2$ and $\nu$ as
-screening frequencies (see below) also puts the Richardson extrapolation
-$[4\bm{x}(\nu/2) - \bm{x}(\nu)]/3$ of the anchor, which satisfies
+row only, when the anchor system, projected onto the basis, is
+$\mathrm{Re}\,\widehat{\bm{L}}^{-1} + \nu^2\,\mathrm{Re}\,\widehat{\bm{C}}$ on these rows and
+columns. The anchor is then the field of a unit current into the port node in the inductive
+limit, up to the $O(\nu^2/\omega^2)$ screening term, which junction-anchored (bare-basis) netlist
+extraction can use directly instead of a pseudo-inverse of $\widehat{\bm{L}}^{-1}$. The static
+inductance of the port in the synthesized circuit is accurate to $O(\nu^4)$ all the same, since
+the Galerkin error of the static response is the square of the $O(\nu^2)$ error of the anchor
+field. Listing both $\nu/2$ and $\nu$ as screening frequencies (see below) also puts the
+Richardson extrapolation $[4\bm{x}(\nu/2) - \bm{x}(\nu)]/3$ of the anchor, which satisfies
 $\mathrm{Re}\,\widehat{\bm{L}}^{-1}\bm{v} = s\,\bm{e}_p$ to $O(\nu^4)$, in the span of the basis.
+
+An inductive `"RationalImpedance"` contributes its exact static term to
+$\widehat{\bm{L}}^{-1}$, but the polynomial part of the Robin coefficient of a series RL
+`"RationalImpedance"` is a static term in $\widehat{\bm{L}}^{-1}$ which its auxiliary states
+compensate at DC, so that the identity does not hold with it. With a `"Conductivity"` boundary,
+the identity holds only approximately: the anchor system has its term at $s = \nu$, while the
+synthesized matrices have a fit of this term over the sweep band, with its constant and quadratic
+parts in $\widehat{\bm{L}}^{-1}$ and $\widehat{\bm{C}}$, its linear part in
+$\widehat{\bm{R}}^{-1}$, and its poles, if any, in auxiliary states, which the identity leaves
+out.
 
 An anchor is needed only when the quasistatic response of the port is not already in the basis.
 The samples of each excitation index span, to a very good approximation, the quasistatic response
@@ -416,9 +422,10 @@ the quasistatic anchor `anchor_<idx>_re` above, and each other frequency $\nu_k$
 order, adds the screened response $\bm{x}(\nu_k) = (\bm{K} + \nu_k^2\bm{M})^{-1}\bm{b}_p$ of
 the port as a further column, `anchor_<idx>_nu<k>_re` with $k = 1, 2, \ldots$: the response at
 $s = \nu_k$ of the lossless DC-limit model above, which is that of the device only when it has
-neither damping nor frequency-dependent terms. Since the synthesized matrices are a Galerkin
-projection of these symmetric systems, the synthesized circuit reproduces the screened response of
-the port, on the rows and columns of the basis of
+neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries. When the
+synthesized matrices are the Galerkin projection of these symmetric systems, as for the identity
+above, the synthesized circuit reproduces the screened response of the port, on the rows and
+columns of the basis of
 $\mathrm{Re}\,\widehat{\bm{L}}^{-1} + \kappa^2\,\mathrm{Re}\,\widehat{\bm{C}}$,
 
 ```math
