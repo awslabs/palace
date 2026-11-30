@@ -69,10 +69,11 @@ struct SlabLayout
 // must be those of the reference: they must print exactly in its nine significant digits,
 // or the oracle sees the rounding where the S-parameters are steep.
 palace::test::CustomCheck
-TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout)
+TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout,
+                   double amplitude_tol = 1.0e-7)
 {
-  return [epsilon_r, layout](palace::Table &actual, palace::Table &reference,
-                             const std::filesystem::path &)
+  return [epsilon_r, layout, amplitude_tol](palace::Table &actual, palace::Table &reference,
+                                            const std::filesystem::path &)
   {
     REQUIRE(reference.n_rows() > 0);
     REQUIRE(actual.n_rows() == reference.n_rows());
@@ -109,7 +110,7 @@ TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLa
         const auto expected = header == "|S[P1(0;0)TE][1]| (dB)"   ? reflection
                               : header == "|S[P2(0;0)TE][1]| (dB)" ? transmission
                                                                    : std::complex<double>{};
-        CHECK(std::abs(amplitude - expected) < 1.0e-7);
+        CHECK(std::abs(amplitude - expected) < amplitude_tol);
         outgoing_power += std::norm(amplitude);
       }
       const double absorption = 1.0 - outgoing_power;
@@ -2548,7 +2549,8 @@ TEST_CASE("circular_hole_london_nc_amr", "[Serial][Parallel][Regression]")
 TEST_CASE("circular_hole_london_nc_amr_rebalance", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-5;
+  // Split by the vertex order set at load, which differs by compiler (Intel off by 3.0e-5).
+  opts.rtol = 1.0e-4;
   opts.atol = 1.0e-16;
   opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
   opts.paraview_fields = false;
@@ -2556,6 +2558,40 @@ TEST_CASE("circular_hole_london_nc_amr_rebalance", "[Serial][Parallel][Regressio
   palace::test::RunRegressionCase("circular_hole_london",
                                   "circular_hole_nc_amr_rebalance.json", "nc_amr_rebalance",
                                   opts);
+}
+
+// London flux film under two conformal AMR steps, each followed by a forced rebalance
+// ("MaximumImbalance" 1.0), which marks the gathered mesh afresh from its geometry only:
+// the marks of each refinement, and so the mesh, are the same for any number of processes
+// from 2 on. On 1 process nothing rebalances and the refinements keep their own marks. At
+// exact ties of edge lengths the marks depend on the compiler (icx rounds the lengths
+// otherwise), which moves the indicator norm by 1.5e-3: it is compared at 5e-3, the rest at
+// 1e-4. Omits [GPU]: adaptive cases skip GPU CI.
+TEST_CASE("circular_hole_london_conformal_amr_rebalance", "[Serial][Parallel][Regression]")
+{
+  if (palace::Mpi::Size(palace::Mpi::World()) < 2)
+  {
+    SKIP("On 1 process nothing rebalances, so the refinements keep their own marks");
+  }
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  auto indicator_opts = opts;
+  indicator_opts.rtol = 5.0e-3;
+  for (const auto *file : {"error-indicators.csv", "iteration1/error-indicators.csv",
+                           "iteration2/error-indicators.csv"})
+  {
+    opts.custom_checks[file] = [indicator_opts](palace::Table &actual,
+                                                palace::Table &reference,
+                                                const std::filesystem::path &)
+    { palace::test::CompareCSVFiles(actual, reference, indicator_opts); };
+  }
+  palace::test::RunRegressionCase("circular_hole_london",
+                                  "circular_hole_conformal_amr_rebalance.json",
+                                  "conformal_amr_rebalance", opts);
 }
 
 // Mixed current-flux excitation. The current-flux mutual M[1][2] is measured from a surface
@@ -3625,6 +3661,31 @@ TEST_CASE("floquet_wave_dispersive", "[Serial][Parallel][GPU][Regression]")
                                   "floquet_wave_dispersive", opts);
 }
 
+// At 2 GHz, compare complex TE reflection and transmission for a 5 mm slab between
+// vacuum Floquet ports with the Fresnel solution. The lossless slab conserves power;
+// the lossy slab absorbs the fraction predicted for a loss tangent of 0.05.
+TEST_CASE("floquet_dielectric_slab_lossless", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      TestDielectricSlab([](double) { return std::complex<double>{4.0, 0.0}; },
+                         {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
+  palace::test::RunRegressionCase("dielectric_slab", "lossless.json", "lossless", opts);
+}
+
+TEST_CASE("floquet_dielectric_slab_lossy", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      TestDielectricSlab([](double) { return std::complex<double>{4.0, -4.0 * 0.05}; },
+                         {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
+  palace::test::RunRegressionCase("dielectric_slab", "lossy.json", "lossy", opts);
+}
+
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +
 // i gamma f), f0 = 2 GHz and gamma = 0.2 GHz, between vacuum Floquet ports at normal
 // incidence. Nine frequencies from 1 to 3 GHz cross the resonance and the band of negative
@@ -4279,13 +4340,6 @@ TEST_CASE("cpw_wave_adaptive", "[Serial][Parallel][GPU][Regression]")
 // more. The error indicators depend on the samples.
 TEST_CASE("cube_lumped_adaptive_loose", "[Serial][Parallel][Regression]")
 {
-  // The mesh has 36 elements, and a mesh is not partitioned into more parts than it has
-  // elements. That error is raised on the root process only, so the others would wait
-  // for their part of the mesh without end.
-  if (palace::Mpi::Size(palace::Mpi::World()) > 36)
-  {
-    SKIP("The mesh has fewer elements than there are MPI processes");
-  }
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
   opts.atol = 0.0;
@@ -4335,6 +4389,8 @@ TEST_CASE("microstrip_wave_adaptive", "[Serial][Parallel][GPU][Regression]")
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-4;
   opts.atol = 1.0e-16;
+  // Vertex orders move the indicator min. (~1e-6) by 1e-10; S <= 3e-9, E 4e-10, Norm 6e-6.
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
   opts.skip_rowcount = true;
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("microstrip", "microstrip_wave_adaptive.json",
