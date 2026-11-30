@@ -315,6 +315,50 @@ TEST_CASE("StrumpackSolver proportional mapping", "[strumpack][Serial][Parallel]
   CHECK(by_operations.Mapping() == strumpack::ProportionalMapping::FLOPS);
 }
 
+// The solver enables the selective inversion of the distributed fronts when its
+// selective_inversion constructor argument is true (the default is false), except with
+// lossy ZFP compression, alone or with BLR and HODLR, where the fronts would store their
+// compressed inverses (see EnableStrumpackSelectiveInversion). Checked when STRUMPACK is
+// built with the option; the options do not depend on whether it is built with ZFP.
+TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]")
+{
+  struct Probe : public StrumpackSolver
+  {
+    using StrumpackSolver::StrumpackSolver;
+    const auto &Options() const { return this->solver_->options(); }
+  };
+  MPI_Comm comm = Mpi::World();
+
+  // Compression type, lossy precision (0 is lossless), and whether the option is enabled.
+  struct Case
+  {
+    SparseCompression type;
+    int lossy_prec;
+    bool enabled;
+  };
+  for (const auto &[type, lossy_prec, enabled] :
+       std::vector<Case>{{SparseCompression::NONE, 0, true},
+                         {SparseCompression::BLR, 0, true},
+                         {SparseCompression::ZFP, 0, true},
+                         {SparseCompression::ZFP, 16, false},
+                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
+  {
+    INFO("compression " << static_cast<int>(type) << ", lossy precision " << lossy_prec);
+    const Probe requested(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1, lossy_prec,
+                          false, 0, true, true);
+    const Probe by_default(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1,
+                           lossy_prec, false, 0);
+    [&](const auto &opts, const auto &opts_default)
+    {
+      if constexpr (requires { opts.selective_inversion(); })
+      {
+        CHECK(opts.selective_inversion() == enabled);
+        CHECK_FALSE(opts_default.selective_inversion());
+      }
+    }(requested.Options(), by_default.Options());
+  }
+}
+
 }  // namespace palace
 
 #endif
