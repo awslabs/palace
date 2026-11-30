@@ -52,11 +52,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `examples/rcs_coated_sphere`. SchemaVer 6-5-0
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
   - Added `config["Solver"]["Linear"]["EstimatorErrorTol"]`, default `1e-2`. The flux
-    projection of the error estimator now also stops once its error is below this tolerance
-    relative to the estimate, or at `"EstimatorTol"` as before, whichever comes first. On
-    meshes with flat elements the projection could take thousands of iterations; on 22
-    electrostatic models it now takes 0.62x the time in total, and the element indicators
-    change by at most 3e-3. Set it to `0` for the previous behavior. SchemaVer 6-6-0
+    projection of the error estimator now also stops once its error, estimated from the
+    iterations, is below this tolerance times the estimate, or at `"EstimatorTol"` as
+    before, whichever comes first. On meshes with flat elements the projection could take
+    thousands of iterations; on 22 electrostatic models it now takes 0.62x the time in
+    total. The element indicators change by about this tolerance times the estimate or less,
+    so adaptive refinement can mark slightly different elements, and adapted meshes and
+    their results can differ from before at the level of the discretization error. Set it
+    to `0` for the previous behavior. SchemaVer 6-6-0
     [PR 1259](https://github.com/awslabs/palace/pull/1259).
 
 #### Interface Changes

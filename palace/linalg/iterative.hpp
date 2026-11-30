@@ -173,15 +173,11 @@ public:
   // resolves the smallest eigenvalues), the iterations continue.
   //
   // This is an estimate, not a bound: the error in the part of the spectrum the iterations
-  // have not yet resolved is not seen in the decrease. A guaranteed bound requires a lower
-  // bound μ for the spectrum of the preconditioned operator (‖e‖²_A ≤ (r, z) / μ, or the
-  // Gauss-Radau bound of Meurant and Tichý). For point Jacobi and the mass matrix of a mesh
-  // with flat elements, the computable μ, the smallest eigenvalue of the Jacobi-scaled
-  // element matrices, is set by the flattest element: on such meshes, even the Gauss-Radau
-  // bound takes about twice the iterations of the estimate (up to 7x), close to those of
-  // the residual test. A fixed delay (the decrease over a fixed number of the last
-  // iterations) underestimates the error by orders of magnitude when the convergence is
-  // slow.
+  // have not yet resolved is not seen in the decrease, so the iterations can stop with a
+  // larger error while the convergence stagnates. A bound requires a lower bound for the
+  // spectrum of the preconditioned operator (as for the Gauss-Radau bound of Meurant and
+  // Tichý), which for point Jacobi on meshes with flat elements is set by the flattest
+  // element and makes the bound take about as many iterations as the residual test.
   void SetLeastSquaresTol(double tol) { ls_tol = tol; }
 
   // Set ‖d‖² for the least-squares convergence test (before each solve). A negative value

@@ -1070,7 +1070,8 @@ and Raviart-Thomas elements, respectively. Each projection is orthogonal in the 
 ``\varepsilon_r^{-1}`` for ``\bm{R}_{RT}``), so the recovered field minimizes the estimate.
 
 The projections are computed with the preconditioned conjugate gradient method, from a zero
-initial guess, for the mass matrix of the Nédélec or Raviart-Thomas space. For the flux
+initial guess, for the mass matrix of the recovery space (Raviart-Thomas or Nédélec, or
+``H^1`` for the out-of-plane flux in 2D). For the flux
 ``\bm{D}``, an iterate ``\bm{G}``, and the projection ``\bm{G}^*``, orthogonality gives
 
 ```math
@@ -1087,9 +1088,13 @@ the decrease of the estimate over the second half of the iterations, is below
 `config["Solver"]["Linear"]["EstimatorErrorTol"]` times the estimate, whichever comes first.
 This estimate assumes that the squared error at least halves when the number of iterations
 doubles: when the decrease over the second half is more than half of that over the quarter
-of the iterations before it, the estimate is extrapolated from the ratio of the two instead.
-With a frequency-dependent permittivity, whose indicator is not measured in the norm of the
-projection, only the residual test applies.
+of the iterations before it, the estimate is extrapolated from the ratio of the two instead,
+and while the decrease is not slowing down the iterations continue. It is an estimate, not a
+bound: while the convergence stagnates, as when the iterations have not yet resolved the
+smallest eigenvalues of the mass matrix of very flat elements, the iterations can stop with
+a larger error, more often for larger tolerances. With a frequency-dependent permittivity,
+whose indicator is not measured in the norm of the projection, only the residual test
+applies.
 
 ## Far-field extraction
 
