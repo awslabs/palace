@@ -126,7 +126,7 @@ jobs:
         #   with-eigensolver: slepc
         #   with-solver: strumpack
 
-    runs-on: macos-15-xlarge
+    runs-on: ${{ github.repository == 'awslabs/palace' && 'macos-15-xlarge' || 'macos-15' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.test == 'true'
@@ -282,7 +282,7 @@ jobs:
 
       - name: Run unit tests
         if: needs.filter.outputs.test == 'true'
-        timeout-minutes: 8
+        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 8 || 32 }}
         run: |
           # Configure environment
           export DYLD_LIBRARY_PATH="$(pwd)/palace-install/lib:$DYLD_LIBRARY_PATH"
@@ -298,7 +298,7 @@ jobs:
         # CTest owns per-case scheduling for the [Regression] cases (label
         # "regression"). The build-time rank/thread contract sets each case's
         # PROCESSORS property so -j can fan out safely.
-        timeout-minutes: 40
+        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 40 || 160 }}
         run: |
           # Configure environment
           export PATH=$(pwd)/palace-install/bin:$PATH

@@ -103,7 +103,10 @@ jobs:
 
     # Flaky arm builds with ubuntu 24 means we pin to ubuntu 22
     # (See comment above matrix)
-    runs-on: ${{ matrix.arch == 'x86' && 'palace_ubuntu-latest_16-core' || 'ubuntu-22.04-arm' }}
+    runs-on: >-
+      ${{ matrix.arch != 'x86' && 'ubuntu-22.04-arm' ||
+      github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' ||
+      'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.test == 'true'
@@ -398,7 +401,7 @@ jobs:
 
       - name: Run unit tests
         if: needs.filter.outputs.test == 'true'
-        timeout-minutes: 15
+        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 15 || 60 }}
         run: |
           # Configure environment
           if [[ "${{ matrix.compiler }}" == 'intel' ]] || \
@@ -462,7 +465,7 @@ jobs:
         # CTest owns per-case scheduling for the [Regression] cases (label
         # "regression"). The configured MPI rank count and PROCESSORS property
         # reserve matching ctest slots so -j can fan out safely.
-        timeout-minutes: 60
+        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 60 || 240 }}
         run: |
           # Configure environment
           if [[ "${{ matrix.compiler }}" == 'intel' ]] || \

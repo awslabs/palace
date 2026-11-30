@@ -71,7 +71,7 @@ jobs:
 
   build-docs:
     needs: filter
-    runs-on: palace_ubuntu-latest_16-core
+    runs-on: ${{ github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.should_build == 'true'
