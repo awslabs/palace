@@ -27,7 +27,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reproduces our main's values bit for bit). Upstream's own new interface outputs (#1156:
     `rom-interface-<idx>-C.csv` and the participations printed by adaptive circuit
     synthesis) are the plain interface energy of an entry: equal to the raw numerator of
-    `surface-Q.csv` only for an entry without our keys, never a corrected participation.
+    `surface-Q.csv` only for an entry without `"FluxRecovery"`, `"Ownership"`,
+    `"OwnershipQuadratureOrder"` or `"Region"` (`"EdgeDistances"` alone leaves it plain),
+    never a corrected participation.
     NEW REFUSAL: PML regions (#1048) are refused at load with `SurfaceResponseCorrection`,
     `Electrostatic.ResponseCorrection` or the `"LocalizeEdgeEnergy"`, `"EdgeDistances"`,
     `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"`, `"Region"` keys of a

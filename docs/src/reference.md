@@ -2460,7 +2460,8 @@ the near-edge raw energy by the library's, so they differ from both by design. F
 with `"EdgeDistances"`, `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"` or
 `"Region"`, the synthesized matrix is the plain energy of the entry's attributes (the
 electric field, the default quadrature, no ownership, region or recovered-flux weights), so
-it equals the raw energy of `surface-Q.csv` only without these keys.
+it equals the raw energy of `surface-Q.csv` only without `"FluxRecovery"`, `"Ownership"`,
+`"OwnershipQuadratureOrder"` or `"Region"` (`"EdgeDistances"` alone leaves it plain).
 
 When the models provide `FabricatedSurfaceMatrix`, `ThinSurfaceMatrix`, and `Interfaces`,
 Palace additionally writes `surface-Q-corrected.csv`. This file contains the raw and
