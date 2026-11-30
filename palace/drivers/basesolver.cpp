@@ -16,7 +16,6 @@
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
-#include "models/sensitivity.hpp"
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/dorfler.hpp"
@@ -24,6 +23,7 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/timer.hpp"
 
@@ -239,8 +239,7 @@ BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread
 {
   if (!iodata.sensitivity.velocities.empty())
   {
-    BlockTimer bt(Timer::INIT);
-    input_velocities = std::make_unique<InputVelocities>(iodata, Mpi::World());
+    design_velocities = std::make_unique<mesh::NodalFields>();
   }
 
   // Initialize simulation metadata for this simulation.
@@ -389,6 +388,10 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       mfem::ParMesh &fine_mesh = *mesh.back();
       const auto initial_elem_count = fine_mesh.GetGlobalNE();
       fine_mesh.GeneralRefinement(marked_elements, -1, refinement.max_nc_levels);
+      if (design_velocities)
+      {
+        design_velocities->Update();
+      }
       UpdateAfterMeshChange(*mesh.back());
       const auto final_elem_count = fine_mesh.GetGlobalNE();
       Mpi::Print(" {} mesh refinement added {:d} elements (initial = {:d}, final = {:d})\n",
@@ -399,7 +402,8 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
     // Optionally rebalance and write the adapted mesh to file.
     {
-      const auto ratio_pre = mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+      const auto ratio_pre =
+          mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts, design_velocities.get());
       if (ratio_pre > refinement.maximum_imbalance)
       {
         int min_elem, max_elem;

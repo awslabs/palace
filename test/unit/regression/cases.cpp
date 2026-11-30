@@ -39,8 +39,8 @@
 #include "regression_helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
-#include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/tablecsv.hpp"
@@ -735,10 +735,11 @@ WriteVelocities(std::vector<std::pair<std::string, VelocityField>> fields)
     MPI_Comm comm = palace::Mpi::World();
     if (palace::Mpi::Root(comm))
     {
-      auto mesh = palace::mesh::ReadInputMesh(iodata);
-      mesh->EnsureNodes();
-      const auto &fespace = *mesh->GetNodes()->FESpace();
-      const auto *nodes = mesh->GetNodes()->HostRead();
+      mfem::Mesh mesh(iodata.model.mesh);
+      mesh.EnsureNodes();
+      const auto file_nodes = palace::mesh::FileNodes(mesh, iodata.model.mesh);
+      const auto &fespace = *file_nodes->FESpace();
+      const auto *nodes = file_nodes->HostRead();
       std::ofstream fo(iodata.sensitivity.velocities);
       REQUIRE(fo.is_open());
       fo.precision(17);
@@ -751,7 +752,7 @@ WriteVelocities(std::vector<std::pair<std::string, VelocityField>> fields)
       for (int i = 0; i < fespace.GetNDofs(); i++)
       {
         std::array<double, 3> x = {0.0, 0.0, 0.0};
-        for (int c = 0; c < mesh->SpaceDimension(); c++)
+        for (int c = 0; c < mesh.SpaceDimension(); c++)
         {
           x[c] = nodes[fespace.DofToVDof(i, c)];
         }

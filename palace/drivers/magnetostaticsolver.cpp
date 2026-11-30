@@ -1010,7 +1010,7 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
   // dM_ij = (b_i'(A_j) + b_j'(A_i) - K'(A_i, A_j) - T_ij - T_ji) / (I_i I_j). b' is at
   // fixed current densities: at fixed currents, the share b_ie of element e of source i
   // scales with the inverse of its width w_e, which gives T_ij = Σₑ b_ieᵀ A_j ∂log w_e.
-  const DesignVelocities velocities(input_velocities.get(), iodata, curlcurl_op.GetMesh());
+  const DesignVelocities velocities(design_velocities.get(), iodata, curlcurl_op.GetMesh());
   Mpi::Print("\nComputing the sensitivities of the inductance matrix\n");
   const auto comm = curlcurl_op.GetComm();
   const double H = iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>();

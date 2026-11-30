@@ -20,9 +20,10 @@ material properties and lumped port properties:
 A design parameter ``p`` moves the nodes of the input mesh with velocities
 ``\mathbf{V}_a``, given in a table, for example as computed by the layout tool which makes
 the mesh. These define the velocity field ``\mathbf{V}`` as the nodal interpolant on the
-input mesh, which *Palace* evaluates at the nodes ``\mathbf{x}_k`` of the mesh it solves
-on: these move with ``\mathbf{V}(\mathbf{x}_k)`` when the input mesh is morphed, through
-refinement and the curving of the elements. A quantity ``J`` then changes by
+input mesh, which *Palace* carries with the mesh as it does the nodes, through its
+preparation, partitioning, refinement and rebalancing: the nodes ``\mathbf{x}_k`` of the
+mesh it solves on move with ``\mathbf{V}(\mathbf{x}_k)`` when the input mesh is morphed.
+A quantity ``J`` then changes by
 
 ```math
 \frac{dJ}{dp} = \sum_k \mathbf{g}_k \cdot \mathbf{V}(\mathbf{x}_k)
@@ -31,10 +32,9 @@ refinement and the curving of the elements. A quantity ``J`` then changes by
 where ``\mathbf{g}_k`` is its gradient with respect to the position of node ``k``. The
 derivatives are those of the discrete quantities *Palace* computes on morphed input meshes,
 so they agree with finite differences of simulations on them, and none needs an adjoint
-solve. Their cost is the evaluation of the velocities at the mesh nodes, a point search in
-the input mesh on one process, and a few operator applications per quantity and
-parameter, plus one correction of the eigenvector of each mode of an eigenmode simulation
-with losses.
+solve. Their cost is the reading of the table with the mesh, and a few operator
+applications per quantity and parameter, plus one correction of the eigenvector of each
+mode of an eigenmode simulation with losses.
 
   - The capacitances are ``C_{ij} = V_j^T K V_i`` for the terminal potentials ``V_i``. As
     each ``V_i`` minimizes the field energy for its terminal voltages, the derivative is
@@ -83,8 +83,8 @@ including the high-order nodes of a curved mesh. The velocity is zero at the nod
 not list, and the table may be compressed with gzip. With
 [`config["Model"]["RemoveCurvature"]`](../config/reference.md#config-model),
 the mesh moves with its vertices, so the velocities of the other nodes are ignored. The
-table is read when the simulation starts, and its evaluation requires *Palace* built with
-GSLIB.
+table is read with the mesh, when the simulation starts, and a nonconforming mesh saved
+by *Palace* is then read whole rather than in parallel.
 
 The derivatives with respect to the properties of each material are those with respect to
 relative changes, such as ``\varepsilon \, \partial J / \partial \varepsilon``, of its

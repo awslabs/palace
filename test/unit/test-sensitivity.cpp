@@ -36,6 +36,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
@@ -908,9 +909,6 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Eigenmode sensitivities of a loss
   // given by R, L and C, against finite differences of Palace on morphed meshes. The
   // velocity stretches the port and moves the interface of the dielectrics, which changes Q
   // through the irrotational part of the eigenvectors.
-#if !defined(MFEM_USE_GSLIB)
-  SKIP("Design velocities require GSLIB");
-#endif
   auto smesh =
       mfem::Mesh::MakeCartesian3D(4, 3, 4, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
   for (int e = 0; e < smesh.GetNE(); e++)
@@ -1011,9 +1009,6 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // The inductances at fixed currents against finite differences of Palace on morphed
   // meshes, for a velocity which widens both sources, the faces z = 1 and y = 0 along x
   // between the PEC faces x = 0 and x = 1, and keeps them planar.
-#if !defined(MFEM_USE_GSLIB)
-  SKIP("Design velocities require GSLIB");
-#endif
   auto smesh =
       mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
   for (int e = 0; e < smesh.GetNE(); e++)
@@ -1096,11 +1091,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
 }
 
-TEST_CASE_METHOD(palace::test::SharedTempDir, "Input mesh nodes of a Gmsh file",
+TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities of a Gmsh file",
                  "[sensitivity][Serial]")
 {
   // A third-order tetrahedron, whose nodes MFEM's reader moves from the uniformly spaced
-  // points of the file to the Gauss-Lobatto points of its basis, and ReadInputMesh back.
+  // points of the file to the Gauss-Lobatto points of its basis: a table at the nodes of
+  // the file gives the velocities at those of the mesh.
   using Point = std::array<double, 3>;
   const std::array<Point, 4> v = {
       {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
@@ -1128,13 +1124,21 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Input mesh nodes of a Gmsh file",
     x.push_back(c);
   }
   const auto path = temp_dir / "tet20.msh";
+  const auto table = temp_dir / "tet20.csv";
+  auto V = [](const Point &p) -> Point
+  { return {1.0 + 2.0 * p[0] - p[2], 0.5 * p[1], 3.0 * p[0] + p[1] - 2.0 * p[2]}; };
   {
-    std::ofstream fo(path);
+    std::ofstream fo(path), ft(table);
     fo.precision(17);
+    ft.precision(17);
     fo << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n" << x.size() << "\n";
+    ft << "x, y, z, v.x, v.y, v.z\n";
     for (std::size_t k = 0; k < x.size(); k++)
     {
       fo << k + 1 << " " << x[k][0] << " " << x[k][1] << " " << x[k][2] << "\n";
+      const auto w = V(x[k]);
+      ft << x[k][0] << ", " << x[k][1] << ", " << x[k][2] << ", " << w[0] << ", " << w[1]
+         << ", " << w[2] << "\n";
     }
     fo << "$EndNodes\n$Elements\n1\n1 29 2 1 1";
     for (std::size_t k = 0; k < x.size(); k++)
@@ -1143,19 +1147,19 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Input mesh nodes of a Gmsh file",
     }
     fo << "\n$EndElements\n";
   }
-  auto NodePoints = [](const mfem::Mesh &mesh)
+  auto Points = [](const mfem::GridFunction &nodes)
   {
-    const auto &fespace = *mesh.GetNodes()->FESpace();
-    const auto *nodes = mesh.GetNodes()->HostRead();
+    const auto &fespace = *nodes.FESpace();
+    const auto *h_nodes = nodes.HostRead();
     std::vector<Point> points;
     for (int i = 0; i < fespace.GetNDofs(); i++)
     {
-      points.push_back({nodes[fespace.DofToVDof(i, 0)], nodes[fespace.DofToVDof(i, 1)],
-                        nodes[fespace.DofToVDof(i, 2)]});
+      points.push_back({h_nodes[fespace.DofToVDof(i, 0)], h_nodes[fespace.DofToVDof(i, 1)],
+                        h_nodes[fespace.DofToVDof(i, 2)]});
     }
     return points;
   };
-  auto Same = [&](std::vector<Point> points)
+  auto Same = [&](const std::vector<Point> &points)
   {
     return std::ranges::all_of(points,
                                [&](const Point &p)
@@ -1171,12 +1175,225 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Input mesh nodes of a Gmsh file",
                                      });
                                });
   };
-  IoData iodata(Units(1.0, 1.0));
-  iodata.model.mesh = path.string();
-  const auto mesh = mesh::ReadInputMesh(iodata);
-  REQUIRE(mesh->GetNodes()->FESpace()->GetNDofs() == static_cast<int>(x.size()));
-  CHECK(Same(NodePoints(*mesh)));
-  CHECK(!Same(NodePoints(mfem::Mesh(path.string()))));
+  mfem::Mesh mesh(path.string());
+  CHECK(!Same(Points(*mesh.GetNodes())));
+  CHECK(Same(Points(*mesh::FileNodes(mesh, path.string()))));
+
+  mesh::NodalFields fields;
+  fields.Read(table.string(), path.string(), mesh);
+  REQUIRE(fields.GetNames() == std::vector<std::string>{"v"});
+  const auto &values = fields.GetValues();
+  const auto &fespace = *values.FESpace();
+  const auto *h_values = values.HostRead();
+  const auto nodes = Points(*mesh.GetNodes());
+  double error = 0.0;
+  for (int i = 0; i < fespace.GetNDofs(); i++)
+  {
+    const auto w = V(nodes[i]);
+    for (int d = 0; d < 3; d++)
+    {
+      error = std::max(error, std::abs(h_values[fespace.DofToVDof(i, d)] - w[d]));
+    }
+  }
+  CHECK(error < 1.0e-13);
+}
+
+namespace
+{
+
+// A cube of 3 × 3 × 3 elements in two domains, with curved nodes moved off the straight
+// elements, for the design velocity tests.
+mfem::Mesh CurvedCube(mfem::Element::Type type, int order = 2)
+{
+  auto smesh = mfem::Mesh::MakeCartesian3D(3, 3, 3, type, 1.0, 1.0, 1.0);
+  for (int e = 0; e < smesh.GetNE(); e++)
+  {
+    mfem::Vector center;
+    smesh.GetElementCenter(e, center);
+    smesh.SetAttribute(e, (center(2) < 0.5) ? 1 : 2);
+  }
+  smesh.SetAttributes();
+  smesh.SetCurvature(order);
+  auto &nodes = *smesh.GetNodes();
+  const auto &fespace = *nodes.FESpace();
+  auto *h_nodes = nodes.HostReadWrite();
+  for (int i = 0; i < fespace.GetNDofs(); i++)
+  {
+    std::array<double, 3> x;
+    for (int d = 0; d < 3; d++)
+    {
+      x[d] = h_nodes[fespace.DofToVDof(i, d)];
+    }
+    for (int d = 0; d < 3; d++)
+    {
+      h_nodes[fespace.DofToVDof(i, d)] +=
+          0.12 * x[d] * (1.0 - x[d]) * std::sin(2.0 * x[(d + 1) % 3] + x[(d + 2) % 3] + d);
+    }
+  }
+  return smesh;
+}
+
+// The electrostatic configuration of the design velocity tests.
+nlohmann::json CubeConfig(const std::filesystem::path &mesh,
+                          const std::filesystem::path &dir)
+{
+  return {{"Problem", {{"Type", "Electrostatic"}, {"Output", (dir / "out").string()}}},
+          {"Model",
+           {{"Mesh", mesh.string()},
+            {"L0", 1.0e-3},
+            {"Lc", 2.0},
+            {"Refinement", {{"UniformLevels", 1}}}}},
+          {"Domains", {{"Materials", {{{"Attributes", {1}}}, {{"Attributes", {2}}}}}}},
+          {"Boundaries",
+           {{"Ground", {{"Attributes", {2, 4}}}},
+            {"Terminal", {{{"Index", 1}, {"Attributes", {1}}}}}}},
+          {"Solver", {{"Order", 1}}},
+          {"Sensitivity", {{"Velocities", (dir / "velocities.csv").string()}}}};
+}
+
+// The mesh of a configuration through the mesh pipeline, with its design velocities and an
+// optional adaptive refinement and rebalance.
+struct PipelineMesh
+{
+  std::unique_ptr<IoData> iodata;
+  std::unique_ptr<mesh::NodalFields> fields;
+  std::unique_ptr<Mesh> mesh;
+};
+
+PipelineMesh ReadPipeline(const nlohmann::json &config, bool amr, bool rebalance = false)
+{
+  PipelineMesh result;
+  result.iodata = std::make_unique<IoData>(config, false);
+  if (!result.iodata->sensitivity.velocities.empty())
+  {
+    result.fields = std::make_unique<mesh::NodalFields>();
+  }
+  auto &iodata = *result.iodata;
+  auto *fields = result.fields.get();
+  auto smesh = mesh::Load(iodata, Mpi::World(), true, fields);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
+  mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), Mpi::World(), fields));
+  mesh::RefineMesh(iodata, mfem_mesh, fields);
+  if (amr)
+  {
+    auto &pmesh = *mfem_mesh.back();
+    mfem::Array<int> marked;
+    for (int e = 0; e < pmesh.GetNE(); e += 3)
+    {
+      marked.Append(e);
+    }
+    pmesh.GeneralRefinement(marked, iodata.model.refinement.nonconformal ? 1 : 0, 0);
+    if (fields)
+    {
+      fields->Update();
+    }
+  }
+  if (rebalance)
+  {
+    iodata.model.refinement.maximum_imbalance = 0.5;
+    mesh::RebalanceMesh(iodata, mfem_mesh.back(), nullptr, fields);
+  }
+  result.mesh = std::make_unique<Mesh>(std::move(mfem_mesh.back()));
+  return result;
+}
+
+// The positions of the nodes of a mesh, on the true DOFs of its nodal space.
+Vector TrueNodes(const Mesh &mesh)
+{
+  const auto &nodes = *mesh.Get().GetNodes();
+  const auto &nodal_fespace =
+      dynamic_cast<const mfem::ParFiniteElementSpace &>(*nodes.FESpace());
+  Vector X(nodal_fespace.GetTrueVSize());
+  nodal_fespace.GetRestrictionMatrix()->Mult(nodes, X);
+  return X;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities through the mesh pipeline",
+                 "[sensitivity][Serial][Parallel]")
+{
+  // An affine velocity field is that of the nodes it is given at, through each change of
+  // the mesh: curvature removal, element splitting and reordering, serial, region, uniform
+  // and adaptive refinement, cracking, and rebalancing.
+  auto [type, order, nonconformal, remove_curvature, split, reorder, serial, box,
+        rebalance] =
+      GENERATE(
+          table<mfem::Element::Type, int, bool, bool, std::string, bool, int, bool, bool>(
+              {{mfem::Element::HEXAHEDRON, 2, true, false, "", true, 0, true, true},
+               {mfem::Element::TETRAHEDRON, 2, false, true, "", false, 1, false, false},
+               {mfem::Element::TETRAHEDRON, 3, false, false, "", true, 0, true, true},
+               {mfem::Element::HEXAHEDRON, 2, false, false, "MakeSimplex", false, 0, false,
+                true},
+               {mfem::Element::TETRAHEDRON, 3, true, false, "MakeHexahedral", false, 0,
+                false, false}}));
+  INFO("Element type: " << type << ", order: " << order << ", nonconformal: "
+                        << nonconformal << ", without curvature: " << remove_curvature
+                        << ", split: " << split << ", reorder: " << reorder
+                        << ", serial levels: " << serial << ", box: " << box
+                        << ", rebalance: " << rebalance);
+  auto smesh = CurvedCube(type, order);
+  const auto path = temp_dir / "cube.mesh";
+  auto V = [](const std::array<double, 3> &x) -> std::array<double, 3>
+  {
+    return {0.3 + x[0] - 2.0 * x[1] + 0.5 * x[2], -1.0 + 0.25 * x[0] + x[2],
+            2.0 - x[0] + 3.0 * x[1] - x[2]};
+  };
+  WriteMesh(smesh, mfem::Vector(smesh.GetNodes()->Size()) = 0.0, 0.0, path);
+  WriteVelocityTable(smesh, "a", NodalVelocity(smesh, V), temp_dir / "velocities.csv");
+
+  auto config = CubeConfig(path, temp_dir);
+  auto &model = config["Model"];
+  model["Refinement"]["MaxIts"] = 1;
+  model["Refinement"]["Nonconformal"] = nonconformal;
+  model["RemoveCurvature"] = remove_curvature;
+  model["ReorderElements"] = reorder;
+  model["Refinement"]["SerialUniformLevels"] = serial;
+  if (!split.empty())
+  {
+    model[split] = true;
+  }
+  if (box)
+  {
+    model["Refinement"]["Boxes"] = {{{"Levels", 1},
+                                     {"BoundingBoxMin", {0.0, 0.0, 0.0}},
+                                     {"BoundingBoxMax", {0.5, 0.5, 1.0}}}};
+  }
+  const auto m = ReadPipeline(config, true, rebalance);
+  const DesignVelocities velocities(m.fields.get(), *m.iodata, *m.mesh);
+  REQUIRE(velocities.GetNames() == std::vector<std::string>{"a"});
+
+  // The velocities and positions of the nodes, in mesh length units.
+  const double scale = m.iodata->units.GetMeshLengthRelativeScale();
+  const auto X = TrueNodes(*m.mesh);
+  const auto &v = velocities.GetVelocity(0);
+  const auto &nodal_fespace = dynamic_cast<const mfem::ParFiniteElementSpace &>(
+      *m.mesh->Get().GetNodes()->FESpace());
+  const auto *h_X = X.HostRead();
+  const auto *h_v = v.HostRead();
+  double error = 0.0;
+  for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+  {
+    std::array<int, 3> tdof;
+    std::array<double, 3> x;
+    for (int d = 0; d < 3; d++)
+    {
+      tdof[d] = nodal_fespace.GetLocalTDofNumber(nodal_fespace.DofToVDof(i, d));
+      x[d] = (tdof[d] >= 0) ? h_X[tdof[d]] * scale : 0.0;
+    }
+    if (tdof[0] < 0)
+    {
+      continue;
+    }
+    const auto w = V(x);
+    for (int d = 0; d < 3; d++)
+    {
+      error = std::max(error, std::abs(h_v[tdof[d]] * scale - w[d]));
+    }
+  }
+  Mpi::GlobalMax(1, &error, Mpi::World());
+  CHECK(error < 1.0e-12);
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
@@ -1186,23 +1403,14 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
   // meshes morphed by the table, through the mesh pipeline with uniform and nonconformal
   // refinement of curved meshes, or without their curvature. So are the derivatives of the
   // geometry.
-#if !defined(MFEM_USE_GSLIB)
-  SKIP("Design velocities require GSLIB");
-#endif
-  auto type = GENERATE(mfem::Element::HEXAHEDRON, mfem::Element::TETRAHEDRON);
-  auto amr = GENERATE(false, true);
-  auto remove_curvature = GENERATE(false, true);
+  auto [type, amr, remove_curvature] = GENERATE(
+      table<mfem::Element::Type, bool, bool>({{mfem::Element::HEXAHEDRON, false, false},
+                                              {mfem::Element::TETRAHEDRON, true, false},
+                                              {mfem::Element::HEXAHEDRON, true, true},
+                                              {mfem::Element::TETRAHEDRON, false, true}}));
   INFO("Element type: " << type << ", AMR: " << amr
                         << ", without curvature: " << remove_curvature);
-  auto smesh = mfem::Mesh::MakeCartesian3D(3, 3, 3, type, 1.0, 1.0, 1.0);
-  for (int e = 0; e < smesh.GetNE(); e++)
-  {
-    mfem::Vector center;
-    smesh.GetElementCenter(e, center);
-    smesh.SetAttribute(e, (center(2) < 0.5) ? 1 : 2);
-  }
-  smesh.SetAttributes();
-  smesh.SetCurvature(2);
+  auto smesh = CurvedCube(type);
   auto &nodes = *smesh.GetNodes();
   const auto &fespace = *nodes.FESpace();
   auto Position = [&](int i)
@@ -1215,24 +1423,31 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
     }
     return x;
   };
-  for (int i = 0; i < fespace.GetNDofs(); i++)
-  {
-    const auto x = Position(i);
-    for (int d = 0; d < 3; d++)
-    {
-      nodes.HostReadWrite()[fespace.DofToVDof(i, d)] +=
-          0.12 * x[d] * (1.0 - x[d]) * std::sin(2.0 * x[(d + 1) % 3] + x[(d + 2) % 3] + d);
-    }
-  }
 
   // A smooth velocity and a translation along x at the nodes with x < 0.6, the others
   // fixed.
   mfem::Vector W(nodes.Size()), T(nodes.Size());
   W = 0.0;
   T = 0.0;
-  std::ofstream table(temp_dir / "velocities.csv");
-  table.precision(17);
-  table << "x, y, z, w.x, w.y, w.z, t.x, t.y, t.z\n";
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream table(temp_dir / "velocities.csv");
+    table.precision(17);
+    table << "x, y, z, w.x, w.y, w.z, t.x, t.y, t.z\n";
+    for (int i = 0; i < fespace.GetNDofs(); i++)
+    {
+      const auto x = Position(i);
+      if (x[0] >= 0.6)
+      {
+        continue;
+      }
+      const std::array<double, 3> w = {std::sin(2.0 * x[1] + x[2]),
+                                       x[1] * (1.0 - x[1]) * std::cos(x[0] + 2.0 * x[2]),
+                                       (1.0 - x[2]) * std::sin(x[0] - x[1])};
+      table << x[0] << ", " << x[1] << ", " << x[2] << ", " << w[0] << ", " << w[1] << ", "
+            << w[2] << ", 1, 0, 0\n";
+    }
+  }
   for (int i = 0; i < fespace.GetNDofs(); i++)
   {
     const auto x = Position(i);
@@ -1248,42 +1463,20 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
     {
       W(fespace.DofToVDof(i, d)) = w[d];
     }
-    table << x[0] << ", " << x[1] << ", " << x[2] << ", " << w[0] << ", " << w[1] << ", "
-          << w[2] << ", 1, 0, 0\n";
   }
-  table.close();
+  Mpi::Barrier(Mpi::World());
 
   // The input mesh moved by t times a velocity, through the mesh pipeline.
-  const mfem::Vector X(nodes);
   int count = 0;
   auto Read = [&](const mfem::Vector *V, double t)
   {
-    nodes = X;
+    const auto path = temp_dir / fmt::format("cube-{:d}.mesh", count++);
+    WriteMesh(smesh, V ? *V : mfem::Vector(nodes.Size()) = 0.0, V ? t : 0.0, path);
+    auto config = CubeConfig(path, temp_dir);
     if (V)
     {
-      nodes.Add(t, *V);
+      config.erase("Sensitivity");  // the morphed meshes have other nodes than the table
     }
-    const auto path = temp_dir / fmt::format("cube-{:d}.mesh", count++);
-    if (Mpi::Root(Mpi::World()))
-    {
-      std::ofstream fo(path);
-      fo.precision(17);
-      smesh.Print(fo);
-    }
-    Mpi::Barrier(Mpi::World());
-    nlohmann::json config = {
-        {"Problem", {{"Type", "Electrostatic"}, {"Output", (temp_dir / "out").string()}}},
-        {"Model",
-         {{"Mesh", path.string()},
-          {"L0", 1.0e-3},
-          {"Lc", 2.0},
-          {"Refinement", {{"UniformLevels", 1}}}}},
-        {"Domains", {{"Materials", {{{"Attributes", {1}}}, {{"Attributes", {2}}}}}}},
-        {"Boundaries",
-         {{"Ground", {{"Attributes", {2, 4}}}},
-          {"Terminal", {{{"Index", 1}, {"Attributes", {1}}}}}}},
-        {"Solver", {{"Order", 1}}},
-        {"Sensitivity", {{"Velocities", (temp_dir / "velocities.csv").string()}}}};
     if (amr)
     {
       config["Model"]["Refinement"]["Nonconformal"] = true;
@@ -1293,33 +1486,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
     {
       config["Model"]["RemoveCurvature"] = true;
     }
-    auto iodata = std::make_unique<IoData>(config, false);
-    auto smesh = mesh::Load(*iodata, Mpi::World());
-    iodata->NondimensionalizeInputs(smesh);
-    std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
-    mfem_mesh.push_back(mesh::Partition(*iodata, std::move(smesh), Mpi::World()));
-    mesh::RefineMesh(*iodata, mfem_mesh);
-    if (amr)
-    {
-      auto &pmesh = *mfem_mesh.back();
-      mfem::Array<int> marked;
-      for (int e = 0; e < pmesh.GetNE(); e += 3)
-      {
-        marked.Append(e);
-      }
-      pmesh.GeneralRefinement(marked, 1, 0);
-    }
-    return std::pair{std::move(iodata),
-                     std::make_unique<Mesh>(std::move(mfem_mesh.back()))};
-  };
-  auto Nodes = [](const Mesh &mesh)
-  {
-    const auto &nodes = *mesh.Get().GetNodes();
-    const auto &nodal_fespace =
-        dynamic_cast<const mfem::ParFiniteElementSpace &>(*nodes.FESpace());
-    Vector X(nodal_fespace.GetTrueVSize());
-    nodal_fespace.GetRestrictionMatrix()->Mult(nodes, X);
-    return X;
+    return ReadPipeline(config, amr);
   };
   auto Volume = [](const mfem::ParMesh &mesh)
   {
@@ -1332,18 +1499,17 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
     return std::vector<double>{volume};
   };
 
-  const auto [iodata, mesh] = Read(nullptr, 0.0);
-  const InputVelocities input(*iodata, Mpi::World());
-  const DesignVelocities velocities(&input, *iodata, *mesh);
+  const auto m = Read(nullptr, 0.0);
+  const DesignVelocities velocities(m.fields.get(), *m.iodata, *m.mesh);
   REQUIRE(velocities.GetNames() == std::vector<std::string>{"w", "t"});
   const auto dvolume = velocities.Differentiate(Volume);
   const double h = 1.0e-3;
   for (const auto &[p, V] : {std::pair{0, &W}, std::pair{1, &T}})
   {
-    const auto [iodata_p, mesh_p] = Read(V, h);
-    const auto [iodata_m, mesh_m] = Read(V, -h);
-    auto dX = Nodes(*mesh_p);
-    dX -= Nodes(*mesh_m);
+    const auto mp = Read(V, h);
+    const auto mm = Read(V, -h);
+    auto dX = TrueNodes(*mp.mesh);
+    dX -= TrueNodes(*mm.mesh);
     dX *= 1.0 / (2.0 * h);
     const auto &v = velocities.GetVelocity(p);
     REQUIRE(v.Size() == dX.Size());
@@ -1354,13 +1520,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
 
     // The volume is cubic in the positions of the nodes: Richardson extrapolation of the
     // central differences is exact.
-    const auto [iodata_p2, mesh_p2] = Read(V, 0.5 * h);
-    const auto [iodata_m2, mesh_m2] = Read(V, -0.5 * h);
-    const double d1 = (Volume(mesh_p->Get())[0] - Volume(mesh_m->Get())[0]) / (2.0 * h),
-                 d2 = (Volume(mesh_p2->Get())[0] - Volume(mesh_m2->Get())[0]) / h;
+    const auto mp2 = Read(V, 0.5 * h);
+    const auto mm2 = Read(V, -0.5 * h);
+    const double d1 = (Volume(mp.mesh->Get())[0] - Volume(mm.mesh->Get())[0]) / (2.0 * h),
+                 d2 = (Volume(mp2.mesh->Get())[0] - Volume(mm2.mesh->Get())[0]) / h;
     const double fd = (4.0 * d2 - d1) / 3.0;
     INFO("Volume derivative " << dvolume[p][0] << ", finite difference " << fd);
-    CHECK(std::abs(dvolume[p][0] - fd) <= 1.0e-8 * Volume(mesh->Get())[0]);
+    CHECK(std::abs(dvolume[p][0] - fd) <= 1.0e-8 * Volume(m.mesh->Get())[0]);
   }
 }
 

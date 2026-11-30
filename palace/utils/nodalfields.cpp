@@ -1,0 +1,715 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "nodalfields.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <fmt/format.h>
+#include "utils/communication.hpp"
+
+namespace palace::mesh
+{
+
+namespace
+{
+
+// Points indexed by the cells of a grid much coarser than the tolerance of a match: a point
+// within the tolerance of an indexed point, in each coordinate, is in its cell, or in a
+// neighbor across a face it is within the tolerance of.
+class PointIndex
+{
+private:
+  const std::vector<double> &x;
+  int sdim;
+  double tol, h;
+  std::uint64_t mask;
+  std::vector<std::uint64_t> keys;
+  std::vector<int> ids;
+
+  std::uint64_t Key(const std::array<std::int64_t, 3> &cell) const
+  {
+    std::uint64_t key = 0;
+    for (int d = 0; d < sdim; d++)
+    {
+      key ^= static_cast<std::uint64_t>(cell[d]);
+      key += 0x9e3779b97f4a7c15ULL;
+      key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ULL;
+      key = (key ^ (key >> 27)) * 0x94d049bb133111ebULL;
+      key ^= key >> 31;
+    }
+    return key;
+  }
+
+public:
+  // The points x, with sdim coordinates each, matched within tol.
+  PointIndex(const std::vector<double> &x, int sdim, double tol)
+    : x(x), sdim(sdim), tol(tol), h(1024.0 * tol)
+  {
+    const std::size_t n = x.size() / sdim;
+    std::size_t capacity = 1;
+    while (capacity < 2 * n + 1)
+    {
+      capacity <<= 1;
+    }
+    mask = capacity - 1;
+    keys.assign(capacity, 0);
+    ids.assign(capacity, -1);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      std::array<std::int64_t, 3> cell = {0, 0, 0};
+      for (int d = 0; d < sdim; d++)
+      {
+        cell[d] = static_cast<std::int64_t>(std::floor(x[sdim * i + d] / h));
+      }
+      const auto key = Key(cell);
+      auto s = key & mask;
+      while (ids[s] >= 0)
+      {
+        s = (s + 1) & mask;
+      }
+      keys[s] = key;
+      ids[s] = static_cast<int>(i);
+    }
+  }
+
+  // The indexed points within the tolerance of y in each coordinate.
+  void Find(const double *y, std::vector<int> &found) const
+  {
+    found.clear();
+    std::array<std::int64_t, 3> lo = {0, 0, 0}, hi = {0, 0, 0};
+    for (int d = 0; d < sdim; d++)
+    {
+      if (!(std::abs(y[d] / h) < 1.0e15))
+      {
+        return;
+      }
+      const auto c = static_cast<std::int64_t>(std::floor(y[d] / h));
+      const double r = y[d] - static_cast<double>(c) * h;
+      lo[d] = (r <= tol) ? c - 1 : c;
+      hi[d] = (h - r <= tol) ? c + 1 : c;
+    }
+    auto cell = lo;
+    while (true)
+    {
+      const auto key = Key(cell);
+      for (auto s = key & mask; ids[s] >= 0; s = (s + 1) & mask)
+      {
+        const int i = ids[s];
+        bool near = (keys[s] == key);
+        for (int d = 0; near && d < sdim; d++)
+        {
+          near = std::abs(x[sdim * i + d] - y[d]) <= tol;
+        }
+        if (near && std::ranges::find(found, i) == found.end())
+        {
+          found.push_back(i);
+        }
+      }
+      int d = 0;
+      for (; d < sdim && cell[d] == hi[d]; d++)
+      {
+        cell[d] = lo[d];
+      }
+      if (d == sdim)
+      {
+        return;
+      }
+      cell[d]++;
+    }
+  }
+};
+
+// The tolerance of a match of positions, relative to their extent.
+double Tolerance(const std::vector<double> &x, int sdim, double rel_tol)
+{
+  double extent = 0.0;
+  for (int d = 0; d < sdim; d++)
+  {
+    double lo = std::numeric_limits<double>::max(),
+           hi = std::numeric_limits<double>::lowest();
+    for (std::size_t i = d; i < x.size(); i += sdim)
+    {
+      lo = std::min(lo, x[i]);
+      hi = std::max(hi, x[i]);
+    }
+    extent = std::max(extent, hi - lo);
+  }
+  return std::max(rel_tol * extent, std::numeric_limits<double>::min());
+}
+
+// The positions of the DOFs of a nodal space, by DOF: the nodes of the mesh, for a space
+// like theirs, or its vertices, for one of first order on a mesh without nodes.
+std::vector<double> DofPositions(const mfem::FiniteElementSpace &fespace)
+{
+  const auto &mesh = *fespace.GetMesh();
+  const int sdim = mesh.SpaceDimension();
+  std::vector<double> x(static_cast<std::size_t>(sdim) * fespace.GetNDofs(), 0.0);
+  if (const auto *nodes = mesh.GetNodes();
+      nodes && std::string(nodes->FESpace()->FEColl()->Name()) == fespace.FEColl()->Name())
+  {
+    const auto &nodal_fespace = *nodes->FESpace();
+    const auto *h_nodes = nodes->HostRead();
+    for (int i = 0; i < fespace.GetNDofs(); i++)
+    {
+      for (int d = 0; d < sdim; d++)
+      {
+        x[static_cast<std::size_t>(sdim) * i + d] = h_nodes[nodal_fespace.DofToVDof(i, d)];
+      }
+    }
+    return x;
+  }
+  if (!mesh.GetNodes() && fespace.FEColl()->GetOrder() == 1)
+  {
+    mfem::Array<int> dofs;
+    for (int v = 0; v < mesh.GetNV(); v++)
+    {
+      fespace.GetVertexDofs(v, dofs);
+      for (int d = 0; d < sdim; d++)
+      {
+        x[static_cast<std::size_t>(sdim) * dofs[0] + d] = mesh.GetVertex(v)[d];
+      }
+    }
+    return x;
+  }
+  mfem::IsoparametricTransformation T;
+  mfem::Array<int> dofs;
+  mfem::Vector p(sdim);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementTransformation(e, &T);
+    const auto &nodes = fespace.GetFE(e)->GetNodes();
+    fespace.GetElementDofs(e, dofs);
+    for (int j = 0; j < dofs.Size(); j++)
+    {
+      T.Transform(nodes.IntPoint(j), p);
+      const int i = (dofs[j] >= 0) ? dofs[j] : -1 - dofs[j];
+      for (int d = 0; d < sdim; d++)
+      {
+        x[static_cast<std::size_t>(sdim) * i + d] = p(d);
+      }
+    }
+  }
+  return x;
+}
+
+// Interpolate a field into another nodal space on the same mesh, element by element.
+void Interpolate(const mfem::GridFunction &src, mfem::GridFunction &dst)
+{
+  const auto &sfespace = *src.FESpace(), &dfespace = *dst.FESpace();
+  const auto &mesh = *dfespace.GetMesh();
+  const int vdim = dfespace.GetVDim();
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix I;
+  mfem::Array<int> svdofs, dvdofs;
+  mfem::Vector sv, dv;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    const auto &sfe = *sfespace.GetFE(e), &dfe = *dfespace.GetFE(e);
+    mesh.GetElementTransformation(e, &T);
+    dfe.Project(sfe, T, I);
+    sfespace.GetElementVDofs(e, svdofs);
+    src.GetSubVector(svdofs, sv);
+    const int sn = sfe.GetDof(), dn = dfe.GetDof();
+    dv.SetSize(dn * vdim);
+    for (int c = 0; c < vdim; c++)
+    {
+      const mfem::Vector svc(sv.GetData() + c * sn, sn);
+      mfem::Vector dvc(dv.GetData() + c * dn, dn);
+      I.Mult(svc, dvc);
+    }
+    dfespace.GetElementVDofs(e, dvdofs);
+    dst.SetSubVector(dvdofs, dv);
+  }
+}
+
+// The fields of a header of the table, trimmed.
+std::vector<std::string> SplitHeader(const std::string &line)
+{
+  std::vector<std::string> fields;
+  std::size_t start = 0;
+  while (start <= line.size())
+  {
+    auto end = line.find(',', start);
+    if (end == std::string::npos)
+    {
+      end = line.size();
+    }
+    auto field = line.substr(start, end - start);
+    const auto first = field.find_first_not_of(" \t\r\"");
+    const auto last = field.find_last_not_of(" \t\r\"");
+    fields.push_back((first == std::string::npos) ? ""
+                                                  : field.substr(first, last - first + 1));
+    start = end + 1;
+  }
+  return fields;
+}
+
+// The names of the parameters, from the header of the table.
+std::vector<std::string> ParseNames(const std::vector<std::string> &header,
+                                    const std::string &path)
+{
+  const auto n_cols = header.size();
+  MFEM_VERIFY(n_cols >= 6 && n_cols % 3 == 0,
+              "The design velocity table "
+                  << path
+                  << " must have the columns x, y, z, then <name>.x, <name>.y, <name>.z "
+                     "for each design parameter!");
+  constexpr std::array<const char *, 3> axes = {"x", "y", "z"};
+  for (int c = 0; c < 3; c++)
+  {
+    MFEM_VERIFY(header[c] == axes[c], "Column " << c + 1 << " of the design velocity table "
+                                                << path << " must be \"" << axes[c]
+                                                << "\", not \"" << header[c] << "\"!");
+  }
+  std::vector<std::string> names;
+  for (std::size_t j = 3; j < n_cols; j += 3)
+  {
+    const auto name =
+        header[j].substr(0, (header[j].size() > 2) ? header[j].size() - 2 : 0);
+    for (int c = 0; c < 3; c++)
+    {
+      MFEM_VERIFY(!name.empty() && header[j + c] == fmt::format("{}.{}", name, axes[c]),
+                  "Column " << j + c + 1 << " of the design velocity table " << path
+                            << " must be the " << axes[c]
+                            << " component of the velocity of a design parameter, as \""
+                            << (name.empty() ? "<name>" : name) << "." << axes[c]
+                            << "\", not \"" << header[j + c] << "\"!");
+    }
+    MFEM_VERIFY(std::ranges::find(names, name) == names.end(),
+                "Design parameter \"" << name << "\" appears twice in the design velocity "
+                                      << "table " << path << "!");
+    names.push_back(name);
+  }
+  return names;
+}
+
+// Parse a row of n comma-separated numbers.
+bool ParseRow(const char *s, int n, double *row)
+{
+  auto Skip = [&s]()
+  {
+    while (*s == ' ' || *s == '\t' || *s == '\r')
+    {
+      s++;
+    }
+  };
+  for (int k = 0; k < n; k++)
+  {
+    Skip();
+    char *end;
+    row[k] = std::strtod(s, &end);
+    if (end == s)
+    {
+      return false;
+    }
+    s = end;
+    Skip();
+    if (k + 1 < n)
+    {
+      if (*s != ',')
+      {
+        return false;
+      }
+      s++;
+    }
+  }
+  return *s == '\0';
+}
+
+}  // namespace
+
+NodalFields::NodalFields() = default;
+
+NodalFields::~NodalFields() = default;
+
+void NodalFields::Reset(mfem::Mesh &mesh)
+{
+  values.reset();
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
+  {
+    auto pfespace = std::make_unique<mfem::ParFiniteElementSpace>(pmesh, fec.get(), VDim(),
+                                                                  mfem::Ordering::byNODES);
+    values = std::make_unique<mfem::ParGridFunction>(pfespace.get());
+    fespace = std::move(pfespace);
+  }
+  else
+  {
+    fespace = std::make_unique<mfem::FiniteElementSpace>(&mesh, fec.get(), VDim(),
+                                                         mfem::Ordering::byNODES);
+    values = std::make_unique<mfem::GridFunction>(fespace.get());
+  }
+  *values = 0.0;
+}
+
+void NodalFields::Read(const std::string &path, const std::string &mesh_file,
+                       mfem::Mesh &mesh)
+{
+  // The nodes of the file, indexed by position.
+  mesh.EnsureNodes();
+  sdim = mesh.SpaceDimension();
+  const auto file_nodes = FileNodes(mesh, mesh_file);
+  const auto &nfespace = *file_nodes->FESpace();
+  const int n = nfespace.GetNDofs();
+  std::vector<double> x(static_cast<std::size_t>(sdim) * n);
+  {
+    const auto *h_nodes = file_nodes->HostRead();
+    for (int i = 0; i < n; i++)
+    {
+      for (int d = 0; d < sdim; d++)
+      {
+        x[static_cast<std::size_t>(sdim) * i + d] = h_nodes[nfespace.DofToVDof(i, d)];
+      }
+    }
+  }
+  const PointIndex index(x, sdim, Tolerance(x, sdim, 1.0e-9));
+
+  // The rows of the table, straight into the fields on the nodes of the file.
+  mfem::named_ifgzstream fi(path);
+  MFEM_VERIFY(fi.good(), "Unable to open the design velocity table " << path << "!");
+  std::string line;
+  MFEM_VERIFY(std::getline(fi, line), "The design velocity table " << path << " is empty!");
+  names = ParseNames(SplitHeader(line), path);
+  const int n_cols = 3 * (static_cast<int>(names.size()) + 1), vdim = VDim();
+  mfem::FiniteElementSpace vfespace(&mesh, nfespace.FEColl(), vdim,
+                                    mfem::Ordering::byNODES);
+  mfem::GridFunction v(&vfespace);
+  v = 0.0;
+  auto *h_v = v.HostReadWrite();
+  std::vector<double> row(n_cols);
+  std::vector<int> found;
+  long long rows = 0, unmatched = 0;
+  std::string first_unmatched;
+  for (long long l = 2; std::getline(fi, line); l++)
+  {
+    if (line.find_first_not_of(" \t\r") == std::string::npos)
+    {
+      continue;
+    }
+    MFEM_VERIFY(ParseRow(line.c_str(), n_cols, row.data()),
+                "Line " << l << " of the design velocity table " << path
+                        << " is not a row of " << n_cols << " numbers!");
+    rows++;
+    index.Find(row.data(), found);
+    if (found.empty() && unmatched++ == 0)
+    {
+      first_unmatched = fmt::format("({:.9e}, {:.9e}, {:.9e})", row[0], row[1], row[2]);
+    }
+    for (const int i : found)
+    {
+      for (std::size_t p = 0; p < names.size(); p++)
+      {
+        for (int c = 0; c < sdim; c++)
+        {
+          h_v[vfespace.DofToVDof(i, sdim * static_cast<int>(p) + c)] = row[3 * (p + 1) + c];
+        }
+      }
+    }
+  }
+  MFEM_VERIFY(
+      unmatched == 0,
+      unmatched << " of the " << rows << " rows of " << path
+                << " are not nodes of the mesh file, the first at " << first_unmatched
+                << ": the table must be at the nodes of the mesh file, in its length "
+                   "units, with full precision!");
+
+  // The fields on the nodal space of the mesh, with the hanging nodes of a nonconforming
+  // mesh constrained.
+  fec.reset(
+      mfem::FiniteElementCollection::New(mesh.GetNodes()->FESpace()->FEColl()->Name()));
+  Reset(mesh);
+  if (std::string(fec->Name()) == nfespace.FEColl()->Name())
+  {
+    *values = v;
+  }
+  else
+  {
+    Interpolate(v, *values);
+  }
+  if (const auto *P = fespace->GetConformingProlongation())
+  {
+    mfem::Vector t(P->Width());
+    fespace->GetConformingRestriction()->Mult(*values, t);
+    P->Mult(t, *values);
+  }
+  Mpi::Print(
+      "\nRead the design velocities of {:d} parameter{} at {:d} of the {:d} nodes of "
+      "the mesh file\n",
+      names.size(), (names.size() > 1) ? "s" : "", rows, n);
+}
+
+void NodalFields::RemoveCurvature(mfem::Mesh &mesh)
+{
+  // The mesh without its curvature moves with its vertices.
+  auto old_fec = std::move(fec);
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  fec = std::make_unique<mfem::H1_FECollection>(1, mesh.Dimension());
+  Reset(mesh);
+  const auto *h_old = old_values->HostRead();
+  auto *h_values = values->HostReadWrite();
+  mfem::Array<int> old_dofs, dofs;
+  for (int vtx = 0; vtx < mesh.GetNV(); vtx++)
+  {
+    old_fespace->GetVertexDofs(vtx, old_dofs);
+    fespace->GetVertexDofs(vtx, dofs);
+    for (int c = 0; c < VDim(); c++)
+    {
+      h_values[fespace->DofToVDof(dofs[0], c)] =
+          h_old[old_fespace->DofToVDof(old_dofs[0], c)];
+    }
+  }
+}
+
+void NodalFields::TransferElements(mfem::Mesh &new_mesh, const std::vector<int> *map)
+{
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  Reset(new_mesh);
+  const auto &old_mesh = *old_fespace->GetMesh();
+  mfem::Array<int> vdofs;
+  mfem::Vector v;
+  for (int e = 0; e < old_mesh.GetNE(); e++)
+  {
+    const int k = map ? (*map)[e] : e;
+    if (k < 0)
+    {
+      continue;
+    }
+    old_fespace->GetElementVDofs(e, vdofs);
+    old_values->GetSubVector(vdofs, v);
+    fespace->GetElementVDofs(k, vdofs);
+    values->SetSubVector(vdofs, v);
+  }
+}
+
+void NodalFields::TransferToChildren(mfem::Mesh &new_mesh, const mfem::Array<int> &parents)
+{
+  // Evaluate the fields of each parent element at the nodes of its children.
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  Reset(new_mesh);
+  const auto &old_mesh = *old_fespace->GetMesh();
+  const int vdim = VDim();
+  mfem::IsoparametricTransformation T, T_parent;
+  mfem::InverseElementTransformation inverse;
+  mfem::IntegrationPoint ip;
+  mfem::Array<int> vdofs;
+  mfem::Vector p(sdim), v(vdim);
+  auto *h_values = values->HostReadWrite();
+  for (int k = 0; k < new_mesh.GetNE(); k++)
+  {
+    new_mesh.GetElementTransformation(k, &T);
+    old_mesh.GetElementTransformation(parents[k], &T_parent);
+    inverse.SetTransformation(T_parent);
+    const auto &fe = *fespace->GetFE(k);
+    const int nd = fe.GetDof();
+    fespace->GetElementVDofs(k, vdofs);
+    for (int j = 0; j < nd; j++)
+    {
+      T.Transform(fe.GetNodes().IntPoint(j), p);
+      MFEM_VERIFY(inverse.Transform(p, ip) != mfem::InverseElementTransformation::Unknown,
+                  "A node of a split element is not in its parent element!");
+      old_values->GetVectorValue(parents[k], ip, v);
+      for (int c = 0; c < vdim; c++)
+      {
+        h_values[vdofs[c * nd + j]] = v(c);
+      }
+    }
+  }
+}
+
+void NodalFields::Update()
+{
+  if (!values)
+  {
+    return;
+  }
+  fespace->Update();
+  values->Update();
+  fespace->UpdatesFinished();
+}
+
+NodalFields::Record NodalFields::GetRecord() const
+{
+  Record record;
+  record.x = DofPositions(*fespace);
+  const int vdim = VDim(), n = fespace->GetNDofs();
+  record.v.resize(static_cast<std::size_t>(vdim) * n);
+  const auto *h_values = values->HostRead();
+  for (int i = 0; i < n; i++)
+  {
+    for (int c = 0; c < vdim; c++)
+    {
+      record.v[static_cast<std::size_t>(vdim) * i + c] = h_values[fespace->DofToVDof(i, c)];
+    }
+  }
+  return record;
+}
+
+void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
+{
+  Reset(mesh);
+  const auto x = DofPositions(*fespace);
+  // The positions are computed from the same nodes, up to rounding.
+  const PointIndex index(record.x, sdim, Tolerance(record.x, sdim, 1.0e-12));
+  const int vdim = VDim();
+  std::vector<int> found;
+  auto *h_values = values->HostReadWrite();
+  for (int i = 0; i < fespace->GetNDofs(); i++)
+  {
+    index.Find(&x[static_cast<std::size_t>(sdim) * i], found);
+    MFEM_VERIFY(!found.empty(), "A node of the changed mesh is not a node of the mesh!");
+    for (int c = 0; c < vdim; c++)
+    {
+      h_values[fespace->DofToVDof(i, c)] =
+          record.v[static_cast<std::size_t>(vdim) * found[0] + c];
+    }
+  }
+}
+
+std::vector<double> NodalFields::ExtractPart(const mfem::MeshPartitioner &partitioner,
+                                             mfem::MeshPart &part)
+{
+  if (!positions)
+  {
+    position_fespace = std::make_unique<mfem::FiniteElementSpace>(
+        fespace->GetMesh(), fec.get(), sdim, mfem::Ordering::byNODES);
+    positions = std::make_unique<mfem::GridFunction>(position_fespace.get());
+    const auto x = DofPositions(*fespace);
+    auto *h_positions = positions->HostWrite();
+    for (int i = 0; i < position_fespace->GetNDofs(); i++)
+    {
+      for (int c = 0; c < sdim; c++)
+      {
+        h_positions[position_fespace->DofToVDof(i, c)] =
+            x[static_cast<std::size_t>(sdim) * i + c];
+      }
+    }
+  }
+
+  // The positions, then the values, by DOF of the part.
+  auto x_fespace = partitioner.ExtractFESpace(part, *position_fespace);
+  auto x = partitioner.ExtractGridFunction(part, *positions, *x_fespace);
+  auto v_fespace = partitioner.ExtractFESpace(part, *fespace);
+  auto v = partitioner.ExtractGridFunction(part, *values, *v_fespace);
+  const int n = v_fespace->GetNDofs(), vdim = VDim();
+  std::vector<double> data(static_cast<std::size_t>(n) * (sdim + vdim));
+  const auto *h_x = x->HostRead();
+  const auto *h_v = v->HostRead();
+  for (int i = 0; i < n; i++)
+  {
+    for (int c = 0; c < sdim; c++)
+    {
+      data[static_cast<std::size_t>(sdim) * i + c] = h_x[x_fespace->DofToVDof(i, c)];
+    }
+    for (int c = 0; c < vdim; c++)
+    {
+      data[static_cast<std::size_t>(sdim) * n + static_cast<std::size_t>(vdim) * i + c] =
+          h_v[v_fespace->DofToVDof(i, c)];
+    }
+  }
+  return data;
+}
+
+void NodalFields::SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part)
+{
+  const auto n_x = part.size() / (sdim + VDim()) * sdim;
+  Record record;
+  record.x.assign(part.begin(), part.begin() + n_x);
+  record.v.assign(part.begin() + n_x, part.end());
+  Reassign(pmesh, record);
+}
+
+void NodalFields::Gather(mfem::Mesh &serial_mesh)
+{
+  auto serial_fespace = std::make_unique<mfem::FiniteElementSpace>(
+      &serial_mesh, fec.get(), VDim(), mfem::Ordering::byNODES);
+  auto serial = dynamic_cast<const mfem::ParGridFunction &>(*values).GetSerialGridFunction(
+      0, *serial_fespace);
+  values.reset();
+  fespace = std::move(serial_fespace);
+  values = std::make_unique<mfem::GridFunction>(fespace.get());
+  *values = serial;
+}
+
+void NodalFields::Copy(mfem::Mesh &mesh)
+{
+  auto old_fespace = std::move(fespace);
+  auto old_values = std::move(values);
+  Reset(mesh);
+  MFEM_VERIFY(values->Size() == old_values->Size(),
+              "The copy of the mesh of the design velocities has other nodes!");
+  *values = *old_values;
+}
+
+void NodalFields::Release()
+{
+  positions.reset();
+  position_fespace.reset();
+  values.reset();
+  fespace.reset();
+}
+
+void NodalFields::Broadcast(MPI_Comm comm)
+{
+  int n = static_cast<int>(names.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  names.resize(n);
+  for (auto &name : names)
+  {
+    int length = static_cast<int>(name.size());
+    Mpi::Broadcast(1, &length, 0, comm);
+    name.resize(length);
+    Mpi::Broadcast(length, name.data(), 0, comm);
+  }
+  Mpi::Broadcast(1, &sdim, 0, comm);
+  std::string fec_name = fec ? fec->Name() : "";
+  int length = static_cast<int>(fec_name.size());
+  Mpi::Broadcast(1, &length, 0, comm);
+  fec_name.resize(length);
+  Mpi::Broadcast(length, fec_name.data(), 0, comm);
+  if (!fec)
+  {
+    fec.reset(mfem::FiniteElementCollection::New(fec_name.c_str()));
+  }
+}
+
+std::unique_ptr<mfem::GridFunction> FileNodes(const mfem::Mesh &mesh,
+                                              const std::string &mesh_file)
+{
+  const auto *nodes = mesh.GetNodes();
+  MFEM_VERIFY(nodes, "The nodes of a mesh file need the nodes of its mesh!");
+  const auto &fespace = *nodes->FESpace();
+  const int order = fespace.GetMaxElementOrder();
+  bool uniform = false;
+  if (order >= 3)
+  {
+    mfem::named_ifgzstream fi(mesh_file);
+    std::string header;
+    fi >> header;
+    uniform = (header == "$MeshFormat");
+  }
+  auto *fec = uniform ? new mfem::H1_FECollection(order, mesh.Dimension(),
+                                                  mfem::BasisType::ClosedUniform)
+                      : mfem::FiniteElementCollection::New(fespace.FEColl()->Name());
+  auto *file_fespace = new mfem::FiniteElementSpace(
+      const_cast<mfem::Mesh *>(&mesh), fec, mesh.SpaceDimension(), fespace.GetOrdering());
+  auto x = std::make_unique<mfem::GridFunction>(file_fespace);
+  x->MakeOwner(fec);
+  if (uniform)
+  {
+    Interpolate(*nodes, *x);
+  }
+  else
+  {
+    *x = *nodes;
+  }
+  return x;
+}
+
+}  // namespace palace::mesh

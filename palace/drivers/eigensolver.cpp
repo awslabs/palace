@@ -1131,7 +1131,7 @@ void EigenSolver::PostprocessSensitivities(
   // dλ = -xᵀ ∂T x / xᵀ T'(λ) x, and no adjoint solve is needed. At fixed R, L and C of the
   // lumped ports, the per-square values R q_e, L q_e and C / q_e of each element e change
   // with its shape, through q_e = n w_e / l_e (see LumpedPortData).
-  const DesignVelocities velocities(input_velocities.get(), iodata, space_op.GetMesh());
+  const DesignVelocities velocities(design_velocities.get(), iodata, space_op.GetMesh());
   const int n_modes = static_cast<int>(omega.size());
   Mpi::Print("\nComputing the sensitivities of {:d} mode{}\n", n_modes,
              (n_modes > 1) ? "s" : "");

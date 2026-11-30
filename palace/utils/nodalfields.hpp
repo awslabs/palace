@@ -1,0 +1,104 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_UTILS_NODAL_FIELDS_HPP
+#define PALACE_UTILS_NODAL_FIELDS_HPP
+
+#include <memory>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+
+namespace palace::mesh
+{
+
+//
+// Vector fields on the nodal space of a mesh, which the mesh pipeline changes exactly as it
+// changes the nodes: the velocities of the design parameters of the sensitivities, in mesh
+// length units per unit of each parameter. Until the mesh is distributed, they are on the
+// processes which hold the serial mesh, then on each process for its part of the mesh.
+//
+class NodalFields
+{
+public:
+  // The positions and values of the DOFs of the fields, by DOF.
+  struct Record
+  {
+    std::vector<double> x, v;
+  };
+
+private:
+  std::vector<std::string> names;
+  int sdim = 0;
+  std::unique_ptr<mfem::FiniteElementCollection> fec;
+  std::unique_ptr<mfem::FiniteElementSpace> fespace;
+  std::unique_ptr<mfem::GridFunction> values;
+
+  // The positions of the DOFs, while the fields are distributed.
+  std::unique_ptr<mfem::FiniteElementSpace> position_fespace;
+  std::unique_ptr<mfem::GridFunction> positions;
+
+  int VDim() const { return sdim * static_cast<int>(names.size()); }
+  void Reset(mfem::Mesh &mesh);
+
+public:
+  NodalFields();
+  ~NodalFields();
+
+  const auto &GetNames() const { return names; }
+  bool HasValues() const { return values != nullptr; }
+  const mfem::GridFunction &GetValues() const { return *values; }
+
+  // Read the fields from a table of their values at the nodes of the mesh file, on the mesh
+  // as read from the file, before any change.
+  void Read(const std::string &path, const std::string &mesh_file, mfem::Mesh &mesh);
+
+  // Keep the values at the vertices, before the curvature of the mesh is removed.
+  void RemoveCurvature(mfem::Mesh &mesh);
+
+  // Transfer the fields to a new mesh whose element map[e] (e without map, unless -1) is
+  // element e of the current mesh, with the same vertices.
+  void TransferElements(mfem::Mesh &new_mesh, const std::vector<int> *map = nullptr);
+
+  // Transfer the fields to a new mesh whose element k lies in element parents[k] of the
+  // current mesh.
+  void TransferToChildren(mfem::Mesh &new_mesh, const mfem::Array<int> &parents);
+
+  // Update the fields after a refinement or a rebalance of their mesh.
+  void Update();
+
+  // Record the fields, to reassign them on their mesh after a change which renumbers its
+  // vertices or elements without moving its nodes.
+  Record GetRecord() const;
+  void Reassign(mfem::Mesh &mesh, const Record &record);
+
+  // On the root, the positions and values of the DOFs of the fields on a part of their
+  // serial mesh, which SetPart reassigns on the parallel mesh of the part, whose DOFs may
+  // be numbered otherwise.
+  std::vector<double> ExtractPart(const mfem::MeshPartitioner &partitioner,
+                                  mfem::MeshPart &part);
+  void SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part);
+
+  // Gather the fields on the root, on the serial mesh of their parallel mesh (from
+  // GetSerialMesh(0) on every process). Collective.
+  void Gather(mfem::Mesh &serial_mesh);
+
+  // Copy the fields onto a copy of their mesh.
+  void Copy(mfem::Mesh &mesh);
+
+  // Release the fields before their mesh is destroyed.
+  void Release();
+
+  // Broadcast the names and the space of the fields from the root. Collective.
+  void Broadcast(MPI_Comm comm);
+};
+
+// The nodes of the file of a mesh read from it: those of the mesh, except for a Gmsh mesh
+// of third order or higher, whose uniformly spaced nodes MFEM's reader moves to the points
+// of its basis.
+std::unique_ptr<mfem::GridFunction> FileNodes(const mfem::Mesh &mesh,
+                                              const std::string &mesh_file);
+
+}  // namespace palace::mesh
+
+#endif  // PALACE_UTILS_NODAL_FIELDS_HPP

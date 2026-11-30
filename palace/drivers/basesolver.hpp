@@ -21,11 +21,15 @@ namespace palace
 {
 
 class FiniteElementSpaceHierarchy;
-class InputVelocities;
 class IoData;
 class Mesh;
 class Timer;
 class PortExcitations;
+
+namespace mesh
+{
+class NodalFields;
+}  // namespace mesh
 
 //
 // Base driver class for all simulation types.
@@ -40,8 +44,8 @@ protected:
   fs::path post_dir;
   bool root;
 
-  // The velocities of the design parameters of the sensitivities, on the input mesh.
-  std::unique_ptr<InputVelocities> input_velocities;
+  // The velocities of the design parameters of the sensitivities, on the mesh nodes.
+  std::unique_ptr<mesh::NodalFields> design_velocities;
 
   // Performs a solve using the mesh sequence, then reports error indicators and the number
   // of global true dofs.
@@ -70,6 +74,10 @@ public:
   BaseSolver(const IoData &iodata, bool root, int size = 0, int num_thread = 0,
              const char *git_tag = nullptr);
   virtual ~BaseSolver();
+
+  // The design velocities, which the mesh pipeline reads and carries with the mesh, or null
+  // without them.
+  mesh::NodalFields *GetDesignVelocities() const { return design_velocities.get(); }
 
   // Applying driver specific transformations to config data or mesh, including
   // nondimensionalization.

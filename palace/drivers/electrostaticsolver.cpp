@@ -208,7 +208,7 @@ void ElectrostaticSolver::PostprocessSensitivities(
   // its derivatives are those of the form at fixed V_i and V_j, with no adjoint solve. With
   // respect to a relative change of the permittivity of a material, it is its share of the
   // form.
-  const DesignVelocities velocities(input_velocities.get(), iodata, laplace_op.GetMesh());
+  const DesignVelocities velocities(design_velocities.get(), iodata, laplace_op.GetMesh());
   Mpi::Print("\nComputing the sensitivities of the capacitance matrix\n");
   const auto comm = laplace_op.GetComm();
   const double F = iodata.units.Dimensionalize<Units::ValueType::CAPACITANCE>(1.0);
