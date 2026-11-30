@@ -239,6 +239,7 @@ PetscErrorCode __eps_stopping_save_basis(EPS eps, PetscInt its, PetscInt max_it,
     PetscCall(DSGetDimensions(ds, &n, nullptr, nullptr, nullptr));
     PetscCall(EPSGetBV(eps, &bv));
     static_cast<SlepcEPSSolverBase *>(ctx)->SaveFinalBasis(bv, n);
+    static_cast<SlepcEPSSolverBase *>(ctx)->SaveFinalRelation(eps);
   }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -728,6 +729,7 @@ int SlepcEPSSolverBase::Solve()
   first_restart_test = test;
   final_basis.clear();
   final_basis_blocks = 0;
+  final_n = 0;
   PalacePetscCall(
       EPSSetStoppingTestFunction(eps, __eps_stopping_save_basis, (void *)this, nullptr));
   PalacePetscCall(EPSSolve(eps));
@@ -783,6 +785,217 @@ void SlepcEPSSolverBase::SaveFinalBasis(BV bv, PetscInt n)
     final_basis_blocks = nb;
     PalacePetscCall(BVRestoreColumn(bv, j, &v));
   }
+}
+
+void SlepcEPSSolverBase::SaveFinalRelation(EPS eps)
+{
+  final_T.clear();
+  final_Q.clear();
+  final_b.clear();
+  final_n = 0;
+  DS ds;
+  DSType type;
+  PetscInt n, ld;
+  PalacePetscCall(EPSGetDS(eps, &ds));
+  PalacePetscCall(DSGetType(ds, &type));
+  if (std::string(type) != DSNHEP)
+  {
+    return;
+  }
+  PalacePetscCall(DSGetDimensions(ds, &n, nullptr, nullptr, nullptr));
+  PalacePetscCall(DSGetLeadingDimension(ds, &ld));
+  if (ld < n + 1)
+  {
+    return;
+  }
+  PetscScalar *pa, *pq;
+  PalacePetscCall(DSGetArray(ds, DS_MAT_A, &pa));
+  PalacePetscCall(DSGetArray(ds, DS_MAT_Q, &pq));
+  final_T.resize(n * n);
+  final_Q.resize(n * n);
+  final_b.resize(n);
+  for (PetscInt j = 0; j < n; j++)
+  {
+    for (PetscInt i = 0; i < n; i++)
+    {
+      final_T[i + n * j] = pa[i + ld * j];
+      final_Q[i + n * j] = pq[i + ld * j];
+    }
+    final_b[j] = pa[n + ld * j];
+  }
+  PalacePetscCall(DSRestoreArray(ds, DS_MAT_A, &pa));
+  PalacePetscCall(DSRestoreArray(ds, DS_MAT_Q, &pq));
+  ST st;
+  STType sttype;
+  PetscScalar s;
+  PalacePetscCall(EPSGetST(eps, &st));
+  PalacePetscCall(STGetType(st, &sttype));
+  PalacePetscCall(STGetShift(st, &s));
+  final_sinvert = (std::string(sttype) == STSINVERT);
+  final_shift = s;
+  final_n = static_cast<int>(n);
+}
+
+std::vector<std::complex<double>>
+SlepcEPSSolverBase::GetShiftInvertRitzValues(int num_conv, int &size) const
+{
+  size = 0;
+  std::vector<std::complex<double>> out;
+  const int n = final_n, nb = final_basis_blocks;
+  if (n == 0 || nb < 1 || num_conv <= 0 ||
+      static_cast<int>(final_basis.size()) < nb * (n + 1))
+  {
+    return out;
+  }
+  const bool quadratic = (nb == 2);
+  const MPI_Comm comm = GetComm();
+  auto bilinear = [](const ComplexVector &x, const ComplexVector &y)
+  {
+    const double rr = linalg::LocalDot(x.Real(), y.Real());
+    const double ii = linalg::LocalDot(x.Imag(), y.Imag());
+    const double ri = linalg::LocalDot(x.Real(), y.Imag());
+    const double ir = linalg::LocalDot(x.Imag(), y.Real());
+    return std::complex<double>(rr - ii, ri + ir);
+  };
+
+  // G(i, j) = vᵢᵀ Bₛ vⱼ and g(i) = vᵢᵀ Bₛ vₙ, with Bₛ v = [C v₁ + γ M v₂; γ M v₁] (or M v).
+  std::vector<std::complex<double>> G(n * n), g(n);
+  ComplexVector w1(final_basis[0].Size()), w2(final_basis[0].Size()),
+      t(final_basis[0].Size());
+  w1.UseDevice(true);
+  w2.UseDevice(true);
+  t.UseDevice(true);
+  for (int j = 0; j <= n; j++)
+  {
+    const ComplexVector &x1 = final_basis[nb * j];
+    if (quadratic)
+    {
+      const ComplexVector &x2 = final_basis[nb * j + 1];
+      opM->Mult(x2, w1);
+      w1 *= gamma;
+      if (opC)
+      {
+        opC->Mult(x1, t);
+        w1 += t;
+      }
+      opM->Mult(x1, w2);
+      w2 *= gamma;
+    }
+    else
+    {
+      opM->Mult(x1, w1);
+    }
+    for (int i = 0; i < n; i++)
+    {
+      std::complex<double> v = bilinear(final_basis[nb * i], w1);
+      if (quadratic)
+      {
+        v += bilinear(final_basis[nb * i + 1], w2);
+      }
+      if (j < n)
+      {
+        G[i + n * j] = v;
+      }
+      else
+      {
+        g[i] = v;
+      }
+    }
+  }
+  Mpi::GlobalSum(n * n, G.data(), comm);
+  Mpi::GlobalSum(n, g.data(), comm);
+
+  // H = Q T Qᴴ, hᵀ = bᵀ Qᴴ, and F = Vᵀ Bₛ Op V = G H + g hᵀ.
+  std::vector<std::complex<double>> QT(n * n, 0.0), H(n * n, 0.0), h(n, 0.0), F(n * n);
+  for (int j = 0; j < n; j++)
+  {
+    for (int k = 0; k <= j; k++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        QT[i + n * j] += final_Q[i + n * k] * final_T[k + n * j];
+      }
+    }
+  }
+  for (int j = 0; j < n; j++)
+  {
+    for (int k = 0; k < n; k++)
+    {
+      const std::complex<double> qc = std::conj(final_Q[j + n * k]);
+      for (int i = 0; i < n; i++)
+      {
+        H[i + n * j] += QT[i + n * k] * qc;
+      }
+      h[j] += final_b[k] * qc;
+    }
+  }
+  for (int j = 0; j < n; j++)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      std::complex<double> s = g[i] * h[j];
+      for (int k = 0; k < n; k++)
+      {
+        s += G[i + n * k] * H[k + n * j];
+      }
+      F[i + n * j] = s;
+    }
+  }
+
+  // F z = θ G z by QZ on the first process, then λ = γ (σ + 1 / θ).
+  int N = n;
+  std::vector<std::complex<double>> lambda(N, 0.0);
+  std::vector<int> finite(N, 0);
+  if (Mpi::Root(comm))
+  {
+    std::vector<std::complex<double>> A(F), B(G), alpha(N), beta(N);
+    char jobvl = 'N', jobvr = 'N';
+    int one = 1, lwork = -1, info = 0;
+    std::complex<double> wq, dummy;
+    std::vector<double> rwork(8 * N);
+    zggev_(&jobvl, &jobvr, &N, A.data(), &N, B.data(), &N, alpha.data(), beta.data(),
+           &dummy, &one, &dummy, &one, &wq, &lwork, rwork.data(), &info);
+    lwork = static_cast<int>(wq.real());
+    std::vector<std::complex<double>> work(lwork);
+    zggev_(&jobvl, &jobvr, &N, A.data(), &N, B.data(), &N, alpha.data(), beta.data(),
+           &dummy, &one, &dummy, &one, work.data(), &lwork, rwork.data(), &info);
+    MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
+    for (int k = 0; k < N; k++)
+    {
+      if (std::abs(beta[k]) > 1.0e-14 * std::abs(alpha[k]) && std::abs(alpha[k]) > 0.0)
+      {
+        const std::complex<double> theta = alpha[k] / beta[k];
+        lambda[k] = gamma * (final_sinvert ? final_shift + 1.0 / theta : theta);
+        finite[k] = 1;
+      }
+    }
+  }
+  Mpi::Broadcast(N, lambda.data(), 0, comm);
+  Mpi::Broadcast(N, finite.data(), 0, comm);
+  size = n;
+
+  std::vector<bool> used(N, false);
+  for (int i = 0; i < num_conv; i++)
+  {
+    const std::complex<double> l = GetEigenvalue(i);
+    int best = -1;
+    for (int k = 0; k < N; k++)
+    {
+      if (finite[k] && !used[k] &&
+          (best < 0 || std::abs(lambda[k] - l) < std::abs(lambda[best] - l)))
+      {
+        best = k;
+      }
+    }
+    if (best < 0)
+    {
+      out.clear();
+      return out;
+    }
+    used[best] = true;
+    out.push_back(lambda[best]);
+  }
+  return out;
 }
 
 std::vector<std::complex<double>>

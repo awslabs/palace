@@ -1098,6 +1098,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                    "{:.15e}{:+.15e}i GHz (bilinear projection on {:d} basis vectors)\n",
                    i + 1, fr.real(), fr.imag(), size);
       }
+      const auto sinv = s->GetShiftInvertRitzValues(num_report, size);
+      for (int i = 0; i < static_cast<int>(sinv.size()); i++)
+      {
+        const auto fr = frequency(sinv[i]);
+        Mpi::Print(" [test only] Shift-invert Rayleigh-Ritz of mode {:d}: f = "
+                   "{:.15e}{:+.15e}i GHz (bilinear projection of the transformed operator "
+                   "on {:d} basis vectors)\n",
+                   i + 1, fr.real(), fr.imag(), size);
+      }
     }
   }
 

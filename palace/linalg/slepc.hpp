@@ -230,6 +230,15 @@ protected:
   std::vector<ComplexVector> final_basis;
   int final_basis_blocks = 0;
 
+  // [test only] The projected Krylov relation of the final basis V, saved by the stopping
+  // test: Op V = V H + v hᵀ with H = Q T Qᴴ and hᵀ = bᵀ Qᴴ (T the Schur form and b the
+  // extra row of the DS), for the operator Op of the spectral transformation with its
+  // shift.
+  std::vector<std::complex<double>> final_T, final_Q, final_b;
+  int final_n = 0;
+  std::complex<double> final_shift = 0.0;
+  bool final_sinvert = false;
+
   void Customize() override;
 
 public:
@@ -244,6 +253,16 @@ public:
   // converged eigenvalues (empty if the basis is not available), and the dimension of the
   // span.
   std::vector<std::complex<double>> GetFullSpaceRitzValues(int num_conv, int &size) const;
+
+  // [test only] Save the projected Krylov relation (called by the stopping test).
+  void SaveFinalRelation(EPS eps);
+
+  // [test only] The eigenvalues of the bilinear projection of the transformed operator Op
+  // onto the final Krylov basis, in the form yᵀ Bₛ w of the symmetric linearization
+  // (Bₛ = [C γ M; γ M 0], or M for the linear problem), for which Bₛ Op is complex
+  // symmetric. Each is matched to the closest unused one of the first num_conv converged
+  // eigenvalues (empty if not available).
+  std::vector<std::complex<double>> GetShiftInvertRitzValues(int num_conv, int &size) const;
 
   // Call's SLEPc's EPSDestroy.
   ~SlepcEPSSolverBase() override;
