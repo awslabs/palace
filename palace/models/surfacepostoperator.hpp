@@ -798,7 +798,10 @@ public:
   // e_l), where U is the symmetric bilinear form of the interface energy, U(e, e) =
   // GetInterfaceElectricFieldEnergy(idx, e, ω) with the same quadrature points, evaluation
   // sides, and coefficients (for an MS interface next to a frequency-dependent substrate,
-  // with its high-frequency permittivity ε∞ in place of |ε(iω)|). For complex coefficients
+  // with its high-frequency permittivity ε∞ in place of |ε(iω)|) (for an entry without
+  // "FluxRecovery", "Ownership", "OwnershipQuadratureOrder" or "Region"; with them
+  // GetInterfaceElectricFieldEnergy returns the weighted energy and B the plain one). For
+  // complex coefficients
   // z, zᴴ B z is the sum of the interface energies of the real and imaginary parts of the
   // complex field Σ_k z_k e_k, and its time-averaged interface energy, as reported by
   // GetInterfaceElectricFieldEnergy for the peak phasor, is ½ zᴴ B z. The callback
