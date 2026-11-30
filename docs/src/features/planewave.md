@@ -114,7 +114,12 @@ and Floquet ports, `"Conductivity"` and rational `"Impedance"` boundaries, secon
 `"Absorbing"` boundaries) do not couple ``T`` and the rest of the domain, that is, that
 these boundaries do not cross ``S``, which the setup check above guarantees. The outputs of plane
 waves are computed from the full solution at every frequency of the online sweep, and
-circuit synthesis (`"AdaptiveCircuitSynthesis"`) does not support them.
+circuit synthesis (`"AdaptiveCircuitSynthesis"`) does not support them. The basis written
+with [`"AdaptiveSaveBasis"`](adaptive_driven_solver.md#Fields-at-every-output-frequency)
+spans the solution vector, which is the total field inside ``T`` and the scattered field
+outside of it: the fields rebuilt from it miss the incident field outside of ``T`` (or
+contain it inside of ``T`` for the scattered field), which must be added (or subtracted)
+from its closed form.
 
 On a periodic cell, the incident field must be quasi-periodic: with a
 [Floquet wave vector](../config/reference.md#config-boundaries-periodic-floquetwavevector)

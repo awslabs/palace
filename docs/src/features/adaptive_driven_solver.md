@@ -128,7 +128,11 @@ time convention of *Palace*, ``\nabla\times\bm{E} = -i\omega\bm{B}``, so
 ``\bm{B}(\omega) = \frac{i}{\omega}\sum_k y_k(\omega)\,\nabla\times\bm{E}_k``, in T for
 ``\omega`` in rad/s. In 2D, the curl is the scalar ``z`` component. The option is not
 available with a Floquet wave vector, for which ``\bm{B}`` has an additional
-``\bm{k}\times\bm{E}`` term.
+``\bm{k}\times\bm{E}`` term. With a [plane wave](planewave.md), the basis spans the
+solution of the total-field/scattered-field formulation: the total field inside the
+total-field region and the scattered field outside of it. The incident field, known in
+closed form, must then be added outside of the region for the total field, or subtracted
+inside of it for the scattered field.
 
 The storage grows with ``n``, not with the number of output frequencies, and the online
 sweep is cheap, so a fine frequency grid costs little. The fields at one frequency are

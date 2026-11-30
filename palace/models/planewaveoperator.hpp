@@ -86,8 +86,16 @@ private:
   mutable std::set<int> warned_interpolated;
 
   // Cached true-dof marker (1 on the dofs of the closure of the total-field region, 0
-  // elsewhere) for each source.
-  mutable std::map<int, Vector> tf_markers;
+  // elsewhere) for each source, with the space and the mesh sequence it was built on: the
+  // number of local true dofs alone does not tell a refined mesh from the previous one on
+  // every process, and a stale marker on some of them would skip a collective.
+  struct TotalFieldMarker
+  {
+    Vector tmark;
+    const mfem::ParFiniteElementSpace *fes = nullptr;
+    long sequence = -1;
+  };
+  mutable std::map<int, TotalFieldMarker> tf_markers;
 
   // The incident field of the last plane wave and frequency, shared by the right-hand side
   // and the reconstruction of the total and scattered fields of the same solve.

@@ -49,7 +49,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     The outputs use the total field, the far field the scattered field, and with a
     far-field surface the bistatic and monostatic radar cross sections are written
     (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
-    `examples/rcs_coated_sphere`. SchemaVer 6-2-0
+    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
 
 #### Interface Changes

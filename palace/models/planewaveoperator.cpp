@@ -120,18 +120,21 @@ void PlaneWaveOperator::GetLocalTotalFieldMarker(int idx,
 const Vector &
 PlaneWaveOperator::GetTotalFieldMarker(int idx, const FiniteElementSpace &nd_fespace) const
 {
-  if (auto it = tf_markers.find(idx);
-      it != tf_markers.end() && it->second.Size() == nd_fespace.GetTrueVSize())
+  const mfem::ParFiniteElementSpace &fes = nd_fespace.Get();
+  const long sequence = fes.GetParMesh()->GetSequence();
+  auto Valid = [&fes, sequence](const TotalFieldMarker &marker)
+  { return marker.fes == &fes && marker.sequence == sequence; };
+  if (auto it = tf_markers.find(idx); it != tf_markers.end() && Valid(it->second))
   {
-    return it->second;
+    return it->second.tmark;
   }
   // Plane waves with the same total-field region share the marker.
-  for (const auto &[other, tmark] : tf_markers)
+  for (const auto &[other, marker] : tf_markers)
   {
-    if (other != idx && tmark.Size() == nd_fespace.GetTrueVSize() &&
+    if (other != idx && Valid(marker) &&
         sources.at(other).attr_marker == sources.at(idx).attr_marker)
     {
-      return tmark;
+      return marker.tmark;
     }
   }
   // Mark the local dofs of the elements in the total-field region, then combine the marks
@@ -140,11 +143,13 @@ PlaneWaveOperator::GetTotalFieldMarker(int idx, const FiniteElementSpace &nd_fes
   // the region contains it. P^T is not used, since for Nédélec spaces with face dofs on
   // shared triangles it contains the face orientation transformations, so that it does
   // not map a 0/1 marker to a 0/1 marker.
-  const mfem::ParFiniteElementSpace &fes = nd_fespace.Get();
   mfem::Array<int> lmark, tmark_bool;
   GetLocalTotalFieldMarker(idx, fes, lmark);
   fes.GetRestrictionMatrix()->BooleanMult(lmark, tmark_bool);
-  Vector &tmark = tf_markers[idx];
+  auto &marker = tf_markers[idx];
+  marker.fes = &fes;
+  marker.sequence = sequence;
+  Vector &tmark = marker.tmark;
   tmark.SetSize(fes.GetTrueVSize());
   const int *tb = tmark_bool.HostRead();
   auto *m = tmark.HostWrite();
