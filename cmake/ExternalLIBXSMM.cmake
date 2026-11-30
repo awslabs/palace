@@ -116,7 +116,10 @@ ExternalProject_Add(libxsmm
   PREFIX            ${CMAKE_BINARY_DIR}/extern/libxsmm-cmake
   BUILD_IN_SOURCE   TRUE
   UPDATE_COMMAND    ""
-  PATCH_COMMAND     git apply "${LIBXSMM_PATCH_FILES}"
+  PATCH_COMMAND
+    git reset --hard &&
+    git clean -fd &&
+    git apply "${LIBXSMM_PATCH_FILES}"
   CONFIGURE_COMMAND ""
   BUILD_COMMAND     ${PALACE_MAKE_COMMAND} ${LIBXSMM_OPTIONS}
   INSTALL_COMMAND
