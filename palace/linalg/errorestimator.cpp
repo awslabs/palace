@@ -163,6 +163,7 @@ FluxProjector<VecType>::FluxProjector(
     const FiniteElementSpaceHierarchy &smooth_fespaces,
     const FiniteElementSpace &rhs_fespace, double tol, double error_tol, int max_it,
     int print, bool use_mg, const std::vector<MaterialPropertyCoefficient> &coeff_k)
+  : error_test(error_tol > 0.0)
 {
   BlockTimer bt(Timer::CONSTRUCT_ESTIMATOR);
   const auto &smooth_fespace = smooth_fespaces.GetFinestFESpace();
@@ -463,13 +464,20 @@ Vector ComputeErrorEstimates(const VecType &F, VecType &F_gf, VecType &G, VecTyp
   // Compute the projection of the discontinuous flux onto the smooth finite element space
   // (recovery) and populate the corresponding grid functions. The estimate of the smooth
   // flux G = 0 is the squared norm of the discontinuous flux, relative to which the
-  // projection measures its error.
+  // projection measures its error (when it stops relative to the estimate).
   BlockTimer bt(Timer::ESTIMATION);
   Prolong(fespace, F, F_gf);
-  G_gf = 0.0;
-  const double flux_norm2 = linalg::Sum(
-      fespace.GetComm(), IntegrateRealErrors(fespace.GetMesh(), integ_op, F_gf, G_gf));
-  projector.MultWithFluxNorm(F, G, flux_norm2);
+  if (projector.HasErrorTolerance())
+  {
+    G_gf = 0.0;
+    const double flux_norm2 = linalg::Sum(
+        fespace.GetComm(), IntegrateRealErrors(fespace.GetMesh(), integ_op, F_gf, G_gf));
+    projector.MultWithFluxNorm(F, G, flux_norm2);
+  }
+  else
+  {
+    projector.Mult(F, G);
+  }
   Prolong(smooth_fespace, G, G_gf);
 
   // Use libCEED operators to perform the error estimate integration over each element.

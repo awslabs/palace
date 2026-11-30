@@ -57,6 +57,9 @@ private:
   // Linear solver and preconditioner for the projected linear system.
   std::unique_ptr<BaseKspSolver<OperType>> ksp;
 
+  // Whether the projection also stops relative to the estimate (error_tol > 0).
+  bool error_test;
+
   // Workspace object for solver application.
   mutable VecType rhs;
 
@@ -80,6 +83,9 @@ public:
   // which requires the squared norm of the flux, flux_norm2 (the estimate for y = 0).
   void Mult(const VecType &x, VecType &y) const;
   void MultWithFluxNorm(const VecType &x, VecType &y, double flux_norm2) const;
+
+  // Whether MultWithFluxNorm uses the squared norm of the flux (error_tol > 0).
+  bool HasErrorTolerance() const { return error_test; }
 
   // y = M⁻¹ (F₀ + Σₖ wₖ Fₖ) x, with one weight per term.
   void Mult(const VecType &x, VecType &y, const std::vector<std::complex<double>> &w) const
