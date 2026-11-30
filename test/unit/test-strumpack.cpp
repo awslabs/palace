@@ -336,23 +336,24 @@ TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]"
     int lossy_prec;
     bool enabled;
   };
-  for (const auto &[type, lossy_prec, enabled] :
-       std::vector<Case>{{SparseCompression::NONE, 0, true},
-                         {SparseCompression::BLR, 0, true},
-                         {SparseCompression::ZFP, 0, true},
-                         {SparseCompression::ZFP, 16, false},
-                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
+  for (const auto &c : std::vector<Case>{{SparseCompression::NONE, 0, true},
+                                         {SparseCompression::BLR, 0, true},
+                                         {SparseCompression::ZFP, 0, true},
+                                         {SparseCompression::ZFP, 16, false},
+                                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
   {
-    INFO("compression " << static_cast<int>(type) << ", lossy precision " << lossy_prec);
-    const Probe requested(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1, lossy_prec,
-                          false, 0, true, true);
-    const Probe by_default(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1,
-                           lossy_prec, false, 0);
+    // Not a structured binding: Clang cannot capture one in a lambda with OpenMP.
+    INFO("compression " << static_cast<int>(c.type) << ", lossy precision "
+                        << c.lossy_prec);
+    const Probe requested(comm, SymbolicFactorization::DEFAULT, c.type, 1.0e-6, 1,
+                          c.lossy_prec, false, 0, true, true);
+    const Probe by_default(comm, SymbolicFactorization::DEFAULT, c.type, 1.0e-6, 1,
+                           c.lossy_prec, false, 0);
     [&](const auto &opts, const auto &opts_default)
     {
       if constexpr (requires { opts.selective_inversion(); })
       {
-        CHECK(opts.selective_inversion() == enabled);
+        CHECK(opts.selective_inversion() == c.enabled);
         CHECK_FALSE(opts_default.selective_inversion());
       }
     }(requested.Options(), by_default.Options());
