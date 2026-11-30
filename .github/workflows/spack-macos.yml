@@ -29,6 +29,8 @@ env:
 jobs:
   # Filter to allow skipping the test if no relevant changes occurred.
   filter:
+    # Forks cannot read the GHCR buildcache, so they skip this workflow.
+    if: github.repository == 'awslabs/palace'
     runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.filter.outputs.test }}
@@ -52,7 +54,7 @@ jobs:
   build-test-macos-spack:
     needs: filter
     if: needs.filter.outputs.test == 'true'
-    runs-on: ${{ github.repository == 'awslabs/palace' && 'macos-15-xlarge' || 'macos-15' }}
+    runs-on: macos-15-xlarge
     timeout-minutes: 180
     env:
       # Catch2 discovery launches the MPI unit-test binary with 8 ranks, more

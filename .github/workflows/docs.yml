@@ -71,7 +71,7 @@ jobs:
 
   build-docs:
     needs: filter
-    runs-on: ${{ github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.should_build == 'true'
@@ -144,6 +144,10 @@ jobs:
                   id_variable: GITHUB_USER
                   secret_variable: GITHUB_TOKEN
           EOF
+          # Forks cannot read or write the GHCR buildcache.
+          if [[ "${GITHUB_REPOSITORY}" != 'awslabs/palace' ]]; then
+            spack -e . mirror remove local-buildcache
+          fi
 
       - name: Configure External Packages
         if: needs.filter.outputs.should_build == 'true'
@@ -275,6 +279,7 @@ jobs:
       # NOTE: This might fail as external fork PRs can't push to GHCR.
       - name: Push to GHCR cache
         if: |
+          github.repository == 'awslabs/palace' &&
           needs.filter.outputs.should_build == 'true' &&
           !cancelled() &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

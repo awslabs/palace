@@ -234,7 +234,8 @@ jobs:
           if [[ "$TEST_CORES" -gt 8 ]]; then
             TEST_CORES=8
           fi
-          if [[ "${{ matrix.with-openmp }}" == 'openmp' ]]; then
+          # Unit [Parallel] cases run 2 ranks, so 2 threads each need 4 cores.
+          if [[ "${{ matrix.with-openmp }}" == 'openmp' && "$TEST_CORES" -ge 4 ]]; then
             TESTS_OMP_THREADS=2
           else
             TESTS_OMP_THREADS=1
