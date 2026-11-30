@@ -65,10 +65,11 @@ struct SlabLayout
 // must be those of the reference: they must print exactly in its nine significant digits,
 // or the oracle sees the rounding where the S-parameters are steep.
 palace::test::CustomCheck
-TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout)
+TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout,
+                   double amplitude_tol = 1.0e-7)
 {
-  return [epsilon_r, layout](palace::Table &actual, palace::Table &reference,
-                             const std::filesystem::path &)
+  return [epsilon_r, layout, amplitude_tol](palace::Table &actual, palace::Table &reference,
+                                            const std::filesystem::path &)
   {
     REQUIRE(reference.n_rows() > 0);
     REQUIRE(actual.n_rows() == reference.n_rows());
@@ -105,7 +106,7 @@ TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLa
         const auto expected = header == "|S[P1(0;0)TE][1]| (dB)"   ? reflection
                               : header == "|S[P2(0;0)TE][1]| (dB)" ? transmission
                                                                    : std::complex<double>{};
-        CHECK(std::abs(amplitude - expected) < 1.0e-7);
+        CHECK(std::abs(amplitude - expected) < amplitude_tol);
         outgoing_power += std::norm(amplitude);
       }
       const double absorption = 1.0 - outgoing_power;
@@ -3256,6 +3257,31 @@ TEST_CASE("floquet_wave_dispersive", "[Serial][Parallel][GPU][Regression]")
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("floquet_wave", "floquet_wave_dispersive.json",
                                   "floquet_wave_dispersive", opts);
+}
+
+// At 2 GHz, compare complex TE reflection and transmission for a 5 mm slab between
+// vacuum Floquet ports with the Fresnel solution. The lossless slab conserves power;
+// the lossy slab absorbs the fraction predicted for a loss tangent of 0.05.
+TEST_CASE("floquet_dielectric_slab_lossless", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      TestDielectricSlab([](double) { return std::complex<double>{4.0, 0.0}; },
+                         {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
+  palace::test::RunRegressionCase("dielectric_slab", "lossless.json", "lossless", opts);
+}
+
+TEST_CASE("floquet_dielectric_slab_lossy", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      TestDielectricSlab([](double) { return std::complex<double>{4.0, -4.0 * 0.05}; },
+                         {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
+  palace::test::RunRegressionCase("dielectric_slab", "lossy.json", "lossy", opts);
 }
 
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +
