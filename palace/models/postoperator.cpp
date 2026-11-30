@@ -1700,7 +1700,7 @@ void PostOperator<solver_t>::WriteBasisGridFunctions(const std::vector<Vector> &
 
   // The mesh files of this run, which the grid functions of each process go with, written
   // as for WriteMFEMGridFunctionsFinal.
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
   WriteRankOutputFile(
       output_dir / fmt::format("mesh.{:0{}d}", local_rank, pad_digits_default),
       [&](std::ostream &os)
@@ -1710,7 +1710,7 @@ void PostOperator<solver_t>::WriteBasisGridFunctions(const std::vector<Vector> &
       },
       error);
 
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   AbortOnOutputFileErrors(fem_op->GetComm(), error);
   Mpi::Print(" Wrote {:d} PROM basis vectors and their curls to {}\n", basis.size(),
              output_dir.string());
