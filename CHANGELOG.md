@@ -19,6 +19,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
+    DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
+    corrected participations, every table of the product and every word of
+    `surface-participation.csv` are as before (the interface coefficient of our recovered
+    flux, components and batched amplitudes is carried into #1156's evaluation sides and
+    reproduces our main's values bit for bit). Upstream's own new interface outputs (#1156:
+    `rom-interface-<idx>-C.csv` and the participations printed by adaptive circuit
+    synthesis) are the plain interface energy of an entry: equal to the raw numerator of
+    `surface-Q.csv` only for an entry without our keys, never a corrected participation.
+    NEW REFUSAL: PML regions (#1048) are refused at load with `SurfaceResponseCorrection`,
+    `Electrostatic.ResponseCorrection` or the `"LocalizeEdgeEnergy"`, `"EdgeDistances"`,
+    `"FluxRecovery"`, `"Ownership"`, `"OwnershipQuadratureOrder"`, `"Region"` keys of a
+    `Dielectric` entry, as a frequency-dependent permittivity is. A run with processes that
+    hold no element (#1276) no longer stops in the product's point location. Multi-process
+    solves move at round-off: STRUMPACK maps its elimination tree by factor size (#1306)
+    and the dependencies are hypre 3.2.1, MUMPS 5.9.2.0, PETSc and SLEPc 3.26.1 (#1274).
+    SchemaVer 8-1-0
   - THE WORDS OF `surface-participation.csv` TELL THE TRUTH: each row reads ONE SUMMARY
     WORD in a new column `summary` (after `p corrected (fixed-trace)`), in this order:
     `NOT-TARGET`; `NOT-COMPUTED` in `"PreflightOnly"`; `DO-NOT-USE` when the value is raw
@@ -182,7 +199,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
-    verdict data. SchemaVer 6-1-1
+    verdict data. (this branch's schema 6-1-1)
   - A `"PreflightOnly"` run of a surface-response-corrected electrostatic, eigenmode or
     driven configuration evaluates the resolution census of the first mesh without a solve
     (no system matrix is assembled and nothing is solved; a wave port's boundary-mode
@@ -240,7 +257,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface-response correction, whose default `"PerExcitation"` CHANGES the meaning of a
     configuration whose run has a conductor-consistency exclusion before a later excitation
     (that excitation's correction no longer omits the patch unless its own test fails; set
-    `"Sticky"` for the former rule). SchemaVer 6-1-0
+    `"Sticky"` for the former rule). (this branch's schema 6-1-0)
   - Added the edge-resolution census of the surface-response correction (lane
     rescensus-product; outputs only, ON by default whenever the correction is on:
     `"Resolution": {"Enabled", "BarsFile"}`): one added point location of every applied
