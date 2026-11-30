@@ -21,10 +21,12 @@ namespace palace::mesh
 class NodalFields
 {
 public:
-  // The positions and values of the DOFs of the fields, by DOF.
+  // The positions of the DOFs of the fields, point by point, and their values, component
+  // by component.
   struct Record
   {
-    std::vector<double> x, v;
+    std::vector<double> x;
+    mfem::Vector v;
   };
 
 private:
@@ -46,7 +48,6 @@ public:
   ~NodalFields();
 
   const auto &GetNames() const { return names; }
-  bool HasValues() const { return values != nullptr; }
   const mfem::GridFunction &GetValues() const { return *values; }
 
   // Read the fields from a table of their values at the nodes of the mesh file, on the mesh
@@ -67,9 +68,9 @@ public:
   // Update the fields after a refinement or a rebalance of their mesh.
   void Update();
 
-  // Record the fields, to reassign them on their mesh after a change which renumbers its
+  // Take the fields, to reassign them on their mesh after a change which renumbers its
   // vertices or elements without moving its nodes.
-  Record GetRecord() const;
+  Record TakeRecord();
   void Reassign(mfem::Mesh &mesh, const Record &record);
 
   // On the root, the positions and values of the DOFs of the fields on a part of their
@@ -83,7 +84,7 @@ public:
   // GetSerialMesh(0) on every process). Collective.
   void Gather(mfem::Mesh &serial_mesh);
 
-  // Copy the fields onto a copy of their mesh.
+  // Move the fields onto a copy of their mesh.
   void Copy(mfem::Mesh &mesh);
 
   // Release the fields before their mesh is destroyed.
@@ -93,9 +94,9 @@ public:
   void Broadcast(MPI_Comm comm);
 };
 
-// The nodes of the file of a mesh read from it: those of the mesh, except for a Gmsh mesh
-// of third order or higher, whose uniformly spaced nodes MFEM's reader moves to the points
-// of its basis.
+// The nodes of the file of a mesh read from it, point by point (ordered byVDIM): those of
+// the mesh, except for a Gmsh mesh of third order or higher, whose uniformly spaced nodes
+// MFEM's reader moves to the points of its basis.
 std::unique_ptr<mfem::GridFunction> FileNodes(const mfem::Mesh &mesh,
                                               const std::string &mesh_file);
 

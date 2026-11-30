@@ -1316,24 +1316,37 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities through the mes
 {
   // An affine velocity field is that of the nodes it is given at, through each change of
   // the mesh: curvature removal, element splitting and reordering, serial, region, uniform
-  // and adaptive refinement, cracking, and rebalancing.
-  auto [type, order, nonconformal, remove_curvature, split, reorder, serial, box,
-        rebalance] =
-      GENERATE(
-          table<mfem::Element::Type, int, bool, bool, std::string, bool, int, bool, bool>(
-              {{mfem::Element::HEXAHEDRON, 2, true, false, "", true, 0, true, true},
-               {mfem::Element::TETRAHEDRON, 2, false, true, "", false, 1, false, false},
-               {mfem::Element::TETRAHEDRON, 3, false, false, "", true, 0, true, true},
-               {mfem::Element::HEXAHEDRON, 2, false, false, "MakeSimplex", false, 0, false,
-                true},
-               {mfem::Element::TETRAHEDRON, 3, true, false, "MakeHexahedral", false, 0,
-                false, false}}));
+  // and adaptive refinement, the interface boundary elements, and rebalancing, and from an
+  // input mesh with hanging nodes.
+  auto [type, order, nonconformal, remove_curvature, split, reorder, serial, box, rebalance,
+        nc_input] = GENERATE(table<mfem::Element::Type, int, bool, bool, std::string, bool,
+                                   int, bool, bool, bool>(
+      {{mfem::Element::HEXAHEDRON, 2, true, false, "", true, 0, true, true, false},
+       {mfem::Element::TETRAHEDRON, 2, false, true, "", false, 1, false, false, false},
+       {mfem::Element::TETRAHEDRON, 3, false, false, "", true, 0, true, true, false},
+       {mfem::Element::HEXAHEDRON, 2, false, false, "MakeSimplex", false, 0, false, true,
+        false},
+       {mfem::Element::TETRAHEDRON, 3, true, false, "MakeHexahedral", false, 0, false,
+        false, false},
+       {mfem::Element::HEXAHEDRON, 3, true, false, "", false, 0, false, true, true}}));
   INFO("Element type: " << type << ", order: " << order << ", nonconformal: "
                         << nonconformal << ", without curvature: " << remove_curvature
                         << ", split: " << split << ", reorder: " << reorder
                         << ", serial levels: " << serial << ", box: " << box
-                        << ", rebalance: " << rebalance);
+                        << ", rebalance: " << rebalance
+                        << ", nonconforming input: " << nc_input);
   auto smesh = CurvedCube(type, order);
+  if (nc_input)
+  {
+    // A mesh saved by an adaptive simulation, with hanging nodes.
+    smesh.EnsureNCMesh();
+    mfem::Array<int> marked;
+    for (int e = 0; e < smesh.GetNE(); e += 4)
+    {
+      marked.Append(e);
+    }
+    smesh.GeneralRefinement(marked, 1);
+  }
   const auto path = temp_dir / "cube.mesh";
   auto V = [](const std::array<double, 3> &x) -> std::array<double, 3>
   {

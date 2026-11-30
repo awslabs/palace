@@ -300,10 +300,12 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
   // needs tet refinement flags set, which Finalize(refine=true) provides. Initial
   // orientation was already fixed at load.
   {
+    // The marking of a conforming simplex mesh reorders the vertices of its elements.
     constexpr bool refine = true, fix_orientation = false;
-    const auto record = fields ? fields->GetRecord() : NodalFields::Record{};
+    const bool reorder = fields && smesh->Conforming() && (smesh->MeshGenerator() & 1);
+    const auto record = reorder ? fields->TakeRecord() : NodalFields::Record{};
     smesh->Finalize(refine, fix_orientation);
-    if (fields)
+    if (reorder)
     {
       fields->Reassign(*smesh, record);
     }
@@ -590,8 +592,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
       smesh->Print(fo);
       if (fields)
       {
-        record = fields->GetRecord();
-        fields->Release();
+        record = fields->TakeRecord();
       }
       smesh.reset();  // Root process needs to rebuild the mesh to ensure consistency
                       // with the saved serial mesh (refinement marking, for example)
@@ -606,13 +607,13 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     Mpi::BroadcastLarge(slen, so.data(), 0, node_comm);
     if (fields)
     {
-      for (auto *data : {&record.x, &record.v})
-      {
-        std::int64_t n = static_cast<std::int64_t>(data->size());
-        Mpi::Broadcast(1, &n, 0, node_comm);
-        data->resize(n);
-        Mpi::BroadcastLarge(n, data->data(), 0, node_comm);
-      }
+      std::array<std::int64_t, 2> n = {static_cast<std::int64_t>(record.x.size()),
+                                       record.v.Size()};
+      Mpi::Broadcast(2, n.data(), 0, node_comm);
+      record.x.resize(n[0]);
+      record.v.SetSize(static_cast<int>(n[1]));
+      Mpi::BroadcastLarge(n[0], record.x.data(), 0, node_comm);
+      Mpi::BroadcastLarge(n[1], record.v.HostReadWrite(), 0, node_comm);
     }
     {
       std::istringstream fi(so);
@@ -669,7 +670,7 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
   // reordered.
   auto Reorder = [fields](mfem::ParMesh &pmesh, const auto &change)
   {
-    const auto record = fields ? fields->GetRecord() : NodalFields::Record{};
+    const auto record = fields ? fields->TakeRecord() : NodalFields::Record{};
     change(pmesh);
     if (fields)
     {
@@ -5136,7 +5137,7 @@ void ReorderMeshElements(mfem::Mesh &mesh, bool print, mesh::NodalFields *fields
   {
     // (Faster) Hilbert reordering.
     mesh.GetHilbertElementOrdering(ordering);
-    const auto record = fields ? fields->GetRecord() : mesh::NodalFields::Record{};
+    const auto record = fields ? fields->TakeRecord() : mesh::NodalFields::Record{};
     mesh.ReorderElements(ordering);
     if (fields)
     {
@@ -5583,7 +5584,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
             // refinement target the interior boundary (we don't care about preserving the
             // refinement hierarchy).
             constexpr bool refine = true, fix_orientation = false;
-            const auto record = fields ? fields->GetRecord() : mesh::NodalFields::Record{};
+            const auto record = fields ? fields->TakeRecord() : mesh::NodalFields::Record{};
             EdgeRefinementMesh ref_mesh(std::move(*orig_mesh), coarse_crack_edge_to_be);
             ref_mesh.Finalize(refine, fix_orientation);
             *orig_mesh = std::move(ref_mesh);
@@ -6217,10 +6218,11 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
   {
     mfem::MeshPartitioner partitioner(*smesh, Mpi::Size(comm),
                                       const_cast<int *>(partitioning));
-    // The design velocities of each part follow its mesh, with the same tag.
-    std::vector<MPI_Request> send_requests(2 * (Mpi::Size(comm) - 1), MPI_REQUEST_NULL);
+    // The design velocities of each part follow its mesh, with the same tag. Each process
+    // receives them before it builds its mesh, so that they are sent one part at a time.
+    std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
     std::vector<std::string> so;
-    std::vector<std::vector<double>> part_fields;
+    std::vector<double> root_fields;
     so.reserve(Mpi::Size(comm));
     for (int i = 0; i < Mpi::Size(comm); i++)
     {
@@ -6232,23 +6234,26 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
       fo.precision(MSH_FLT_PRECISION);
       part.Print(fo);
       so.push_back(fo.str());
-      if (fields)
-      {
-        part_fields.push_back(fields->ExtractPart(partitioner, part));
-      }
       if (i > 0)
       {
         int slen = static_cast<int>(so[i].length());
         MFEM_VERIFY(so[i].length() == static_cast<std::size_t>(slen),
                     "Overflow error distributing parallel mesh!");
-        MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[2 * (i - 1)]);
-        if (fields)
+        MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
+      }
+      if (fields)
+      {
+        auto part_fields = fields->ExtractPart(partitioner, part);
+        if (i == 0)
         {
-          int flen = static_cast<int>(part_fields[i].size());
-          MFEM_VERIFY(part_fields[i].size() == static_cast<std::size_t>(flen),
+          root_fields = std::move(part_fields);
+        }
+        else
+        {
+          int flen = static_cast<int>(part_fields.size());
+          MFEM_VERIFY(part_fields.size() == static_cast<std::size_t>(flen),
                       "Overflow error distributing the design velocities!");
-          MPI_Isend(part_fields[i].data(), flen, MPI_DOUBLE, i, i, comm,
-                    &send_requests[2 * (i - 1) + 1]);
+          MPI_Send(part_fields.data(), flen, MPI_DOUBLE, i, i, comm);
         }
       }
     }
@@ -6262,7 +6267,7 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
     if (fields)
     {
-      fields->SetPart(*pmesh, part_fields[0]);
+      fields->SetPart(*pmesh, root_fields);
     }
     MPI_Waitall(static_cast<int>(send_requests.size()), send_requests.data(),
                 MPI_STATUSES_IGNORE);
@@ -6276,16 +6281,20 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
     MPI_Get_count(&status, MPI_CHAR, &rlen);
     si.resize(rlen);
     MPI_Recv(si.data(), rlen, MPI_CHAR, 0, Mpi::Rank(comm), comm, MPI_STATUS_IGNORE);
+    std::vector<double> part_fields;
+    if (fields)
+    {
+      MPI_Probe(0, Mpi::Rank(comm), comm, &status);
+      MPI_Get_count(&status, MPI_DOUBLE, &rlen);
+      part_fields.resize(rlen);
+      MPI_Recv(part_fields.data(), rlen, MPI_DOUBLE, 0, Mpi::Rank(comm), comm,
+               MPI_STATUS_IGNORE);
+    }
     std::istringstream fi(si);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
     if (fields)
     {
-      MPI_Probe(0, Mpi::Rank(comm), comm, &status);
-      MPI_Get_count(&status, MPI_DOUBLE, &rlen);
-      std::vector<double> part_fields(rlen);
-      MPI_Recv(part_fields.data(), rlen, MPI_DOUBLE, 0, Mpi::Rank(comm), comm,
-               MPI_STATUS_IGNORE);
       fields->SetPart(*pmesh, part_fields);
     }
   }
@@ -6324,7 +6333,7 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
     }
     if (Mpi::Root(comm))
     {
-      const auto record = fields ? fields->GetRecord() : mesh::NodalFields::Record{};
+      const auto record = fields ? fields->TakeRecord() : mesh::NodalFields::Record{};
       smesh->FinalizeTopology(generate_bdr);
       smesh->Finalize(refine, fix_orientation);
       if (fields)
