@@ -194,7 +194,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and `"MGS"` otherwise, as before, and the SLEPc eigenvalue solvers keep `"MGS"`. The
     GMRES and FGMRES of the wave port and boundary mode solvers, which always used
     `"MGS"`, now follow it too. Set `"MGS"` to keep the previous behavior on GPUs.
-    SchemaVer 6-2-0 [PR 1246](https://github.com/awslabs/palace/pull/1246).
+    SchemaVer 6-3-0 [PR 1246](https://github.com/awslabs/palace/pull/1246).
+
   - With adaptive mesh refinement on nonconforming meshes, the SLEPc Krylov-Schur eigenvalue
     solves of later adaptation iterations can start from the eigenvectors of the previous
     one, transferred to the refined mesh, instead of the start vector of
