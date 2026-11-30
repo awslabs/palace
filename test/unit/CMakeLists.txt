@@ -369,6 +369,22 @@ set_tests_properties(failfast-AbnormalExitAbortsAllRanks PROPERTIES
   PROCESSORS ${PALACE_TESTS_PROCESSORS}
 )
 
+# Options before the configuration file (review of the ninth sync, F5): the binary itself on
+# one process, with an option and then a small configuration; each form must end with code 0
+# and name the resolved configuration after the file (main.cpp reads argv[argc - 1], where
+# upstream's #1260 read argv[1]).
+add_test(NAME cli-OptionsBeforeConfiguration
+  COMMAND ${CMAKE_COMMAND} -DPALACE_EXECUTABLE=$<TARGET_FILE:palace>
+          -DMESH=${PALACE_TEST_DATA_SOURCE_DIR}/mesh/fichera-hex.mesh
+          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-options-before-config
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cli-options-before-config.cmake
+)
+set_tests_properties(cli-OptionsBeforeConfiguration PROPERTIES
+  ENVIRONMENT "${PALACE_TESTS_OMP_ENV}"
+  TIMEOUT 300
+  PROCESSORS 1
+)
+
 # Device code paths that MFEM's debug device runs on the host, so that CPU builds test them
 if(NOT (PALACE_WITH_CUDA OR PALACE_WITH_HIP))
   catch_discover_tests(unit-tests
