@@ -42,6 +42,7 @@ private:
 
   int VDim() const { return sdim * static_cast<int>(names.size()); }
   void Reset(mfem::Mesh &mesh);
+  void EnsurePositions();
 
 public:
   NodalFields();
@@ -73,11 +74,12 @@ public:
   Record TakeRecord();
   void Reassign(mfem::Mesh &mesh, const Record &record);
 
-  // On the root, the positions and values of the DOFs of the fields on a part of their
-  // serial mesh, which SetPart reassigns on the parallel mesh of the part, whose DOFs may
-  // be numbered otherwise.
+  // On a process with the serial mesh, the positions and values of the DOFs of the fields
+  // on a part of the mesh, of a partitioner or given by its elements, which SetPart
+  // reassigns on the parallel mesh of the part, whose DOFs may be numbered otherwise.
   std::vector<double> ExtractPart(const mfem::MeshPartitioner &partitioner,
                                   mfem::MeshPart &part);
+  std::vector<double> ExtractPart(const std::vector<int> &elements);
   void SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part);
 
   // Gather the fields on the root, on the serial mesh of their parallel mesh (from
