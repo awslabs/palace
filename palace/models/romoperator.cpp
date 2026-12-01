@@ -169,7 +169,8 @@ inline utils::AAAPoleResidue FitResidualPoles(const std::vector<real_t> &omegas,
   }
   const real_t aaa_tol_rel =
       (truth_scale > 0.0)
-          ? tol * truth_scale / std::max(residual.cwiseAbs().maxCoeff(), real_t{1.0e-300})
+          ? tol * truth_scale /
+                std::max(residual.cwiseAbs().maxCoeff(), ClampToReal(1.0e-300))
           : tol;
   auto aaa = utils::RunAAA(z, residual, aaa_tol_rel, std::max<std::size_t>(order_max, 1));
   return utils::AAAToPoleResidue(aaa);
@@ -763,7 +764,7 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
       }
       const double error = linalg::Norml2(space_op.GetComm(), y);
       MFEM_VERIFY(
-          error <= 1.0e-10 * scale,
+          error <= RoundoffTol(1.0e-10) * scale,
           "PROM factored terms do not reproduce the frequency-dependent system matrix "
           "(relative error "
               << error / scale << ")!");
@@ -2294,18 +2295,19 @@ bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const utils::CMat
   // unsigned singular values would realize |M_proj| rather than M_proj in the auxiliary
   // Schur complement. Use a signed self-adjoint eigendecomposition instead:
   //                         M_proj = Σ_j λ_j u_j u_jᵀ.
-  const real_t matrix_scale = std::max(Mp_r.cwiseAbs().maxCoeff(), real_t{1.0e-300});
+  const real_t matrix_scale = std::max(Mp_r.cwiseAbs().maxCoeff(), ClampToReal(1.0e-300));
   const real_t real_rel = Mp_r.real().cwiseAbs().maxCoeff() / matrix_scale;
-  MFEM_VERIFY(real_rel <= 1.0e-10,
+  MFEM_VERIFY(real_rel <= RoundoffTol(1.0e-10),
               "Synthesis residue direction matrix must use the purely imaginary slot "
                   << "(relative real part " << real_rel << ")!");
   utils::RMatrix M_proj = Mp_r.imag().eval();
-  const real_t sym_scale = std::max(M_proj.cwiseAbs().maxCoeff(), real_t{1.0e-300});
+  const real_t sym_scale = std::max(M_proj.cwiseAbs().maxCoeff(), ClampToReal(1.0e-300));
   const real_t skew_rel = (M_proj - M_proj.transpose()).cwiseAbs().maxCoeff() / sym_scale;
   // Fit noise leaves ~1e-10 relative skew (backend/int-width dependent); symmetrized next,
   // so tolerate it while still catching an O(1) sign/index bug.
-  MFEM_VERIFY(skew_rel <= 1.0e-8, "Synthesis residue direction matrix must be symmetric "
-                                      << "(relative skew part " << skew_rel << ")!");
+  MFEM_VERIFY(skew_rel <= RoundoffTol(1.0e-8),
+              "Synthesis residue direction matrix must be symmetric "
+                  << "(relative skew part " << skew_rel << ")!");
   M_proj = 0.5 * (M_proj + M_proj.transpose()).eval();
   Eigen::SelfAdjointEigenSolver<utils::RMatrix> eig(M_proj);
   MFEM_VERIFY(eig.info() == Eigen::Success,
@@ -4427,17 +4429,16 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
          beta_d.data(), vl_dummy.data(), &ldvl, vr_d.data(), &ldvr, work.data(), &lwork,
          rwork.data(), &info);
   MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
-  const utils::CVector alpha = alpha_d.cast<std::complex<real_t>>();
-  const utils::CVector beta = beta_d.cast<std::complex<real_t>>();
   const utils::CMatrix vr = vr_d.cast<std::complex<real_t>>();
 
-  // Eigenvalues are alpha/beta; infinite when |beta| ≈ 0.
+  // Eigenvalues are alpha/beta; infinite when |beta| ≈ 0. Divide before narrowing, so a
+  // small beta keeps its digits.
   utils::CVector s(N2);
   for (int k = 0; k < N2; k++)
   {
-    s(k) = (std::abs(beta(k)) > real_t{1.0e-300})
-               ? alpha(k) / beta(k)
-               : std::complex<real_t>(static_cast<real_t>(1.0e300), real_t{0});
+    s(k) = (std::abs(beta_d(k)) > 1.0e-300)
+               ? std::complex<real_t>(alpha_d(k) / beta_d(k))
+               : std::complex<real_t>(ClampToReal(1.0e300), real_t{0});
   }
 
   // Convert eigenvalues back to physical frequencies (GHz): the companion eigenvalue is

@@ -1957,7 +1957,7 @@ public:
         break;
       }
       const real_t t_new = std::clamp(t - g / h, real_t{0}, real_t{1});
-      const bool converged = std::abs(t_new - t) < 1.0e-14;
+      const bool converged = std::abs(t_new - t) < MachineTol(1.0e-14);
       t = t_new;
       if (converged)
       {
@@ -2847,7 +2847,8 @@ std::unique_ptr<mfem::Mesh> RebuildNonconformingMesh(const mfem::Mesh &orig)
       mesh->GetNode(nv[j], xn);
       MFEM_VERIFY(std::abs(xo[0] - xn[0]) + std::abs(xo[1] - xn[1]) +
                           std::abs(xo[2] - xn[2]) <=
-                      1.0e-12 * (1.0 + std::abs(xo[0]) + std::abs(xo[1]) + std::abs(xo[2])),
+                      RoundoffTol(1.0e-12) *
+                          (1.0 + std::abs(xo[0]) + std::abs(xo[1]) + std::abs(xo[2])),
                   "Unexpected element vertices after rebuilding a nonconforming mesh!");
     }
   }

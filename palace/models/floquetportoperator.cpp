@@ -345,10 +345,11 @@ void FloquetPortData::ComputeReciprocalLattice(const mfem::Vector &a1,
   }
 
   // Verify: a_i . b_j = 2*pi * delta_ij.
-  MFEM_VERIFY(std::abs(a1 * b1 - 2.0 * std::numbers::pi) < 1e-10 &&
-                  std::abs(a2 * b2 - 2.0 * std::numbers::pi) < 1e-10,
+  MFEM_VERIFY(std::abs(a1 * b1 - 2.0 * std::numbers::pi) < RoundoffTol(1e-10) &&
+                  std::abs(a2 * b2 - 2.0 * std::numbers::pi) < RoundoffTol(1e-10),
               "Reciprocal lattice computation failed: diagonal check!");
-  MFEM_VERIFY(std::abs(a1 * b2) < 1e-10 && std::abs(a2 * b1) < 1e-10,
+  MFEM_VERIFY(std::abs(a1 * b2) < RoundoffTol(1e-10) &&
+                  std::abs(a2 * b1) < RoundoffTol(1e-10),
               "Reciprocal lattice computation failed: off-diagonal check!");
 }
 

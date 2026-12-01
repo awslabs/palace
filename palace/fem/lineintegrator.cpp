@@ -192,7 +192,7 @@ bool RefineCrossing(mfem::ElementTransformation &T, const ElementBoundary &bdr, 
     {
       return false;
     }
-    if (std::abs(delta_s) < 1.0e-14 && std::abs(delta_t) < 1.0e-14)
+    if (std::abs(delta_s) < MachineTol(1.0e-14) && std::abs(delta_t) < MachineTol(1.0e-14))
     {
       return true;
     }

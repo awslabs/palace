@@ -1079,7 +1079,7 @@ bool NewtonInterpolationOperator::DetermineFrozen(
         points.front() +
         static_cast<real_t>(i) * (points.back() - points.front()) / n_intervals;
     const std::complex<real_t> f_exact = f_full(lambda);
-    const real_t scale = std::max(std::abs(f_exact), real_t{1.0e-300});
+    const real_t scale = std::max(std::abs(f_exact), ClampToReal(1.0e-300));
     fit_err = std::max(fit_err, std::abs(eval(q_full, lambda) - f_exact) / scale);
     freeze_err = std::max(
         freeze_err, std::abs(eval(q_smooth, lambda) + frozen_target - f_exact) / scale);

@@ -2160,7 +2160,7 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
   // TODO: Make solver parameters configurable from IoData, or inherit other settings.
   auto pcg = std::make_unique<CgSolver<Operator>>(comm, 0);
   pcg->SetInitialGuess(false);
-  pcg->SetRelTol(1.0e-14);
+  pcg->SetRelTol(MachineTol(1.0e-14));
   pcg->SetAbsTol(std::numeric_limits<real_t>::epsilon());
   pcg->SetMaxIter(200);
   auto jac = std::make_unique<JacobiSmoother<Operator>>(comm);

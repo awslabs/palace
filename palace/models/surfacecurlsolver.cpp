@@ -270,7 +270,7 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
     pcg.SetOperator(*K);
     pcg.SetPreconditioner(jacobi);
     pcg.SetInitialGuess(false);
-    pcg.SetRelTol(1.0e-12);
+    pcg.SetRelTol(MachineTol(1.0e-12));
     pcg.SetAbsTol(0.0);
     pcg.SetMaxIter(10000);
     pcg.Mult(r, psi_film);

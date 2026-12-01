@@ -283,8 +283,9 @@ real_t WavePortReducedModel::ValidateAffineModel(const ComplexOperator &truth_op
                  component_action);
     }
     affine.Add(-1.0, exact);
-    const real_t relative = linalg::Norml2(solver_comm, affine) /
-                            std::max(linalg::Norml2(solver_comm, exact), real_t{1.0e-300});
+    const real_t relative =
+        linalg::Norml2(solver_comm, affine) /
+        std::max(linalg::Norml2(solver_comm, exact), ClampToReal(1.0e-300));
     discrepancy = std::max(discrepancy, relative);
   }
   return discrepancy;

@@ -277,7 +277,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       const real_t norm = linalg::Norml2(space_op.GetComm(), r);
       r_poles.AXPY(-1.0, r);
       const real_t err = linalg::Norml2(space_op.GetComm(), r_poles);
-      MFEM_VERIFY(err <= 1.0e-10 * norm,
+      MFEM_VERIFY(err <= RoundoffTol(1.0e-10) * norm,
                   "The permittivity pole terms do not reproduce the frequency-dependent "
                   "operator (relative difference "
                       << err / norm << ")!");

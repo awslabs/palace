@@ -36,6 +36,25 @@ constexpr real_t RoundoffTol(double tol)
   }
 }
 
+// Tolerance for an iteration that converges to machine precision, such as a Newton update
+// or the relative residual of a solve to roundoff: tol as given in double precision, at
+// least 8 ULP otherwise.
+constexpr real_t MachineTol(double tol)
+{
+  return std::max(static_cast<real_t>(tol),
+                  real_t{8} * std::numeric_limits<real_t>::epsilon());
+}
+
+// Positive double constant clamped to the normal range of real_t, so a 1e-300 guard against
+// division by zero stays positive and a 1e300 stand-in for infinity stays finite. Double
+// constants pass unchanged.
+constexpr real_t ClampToReal(double x)
+{
+  return static_cast<real_t>(
+      std::clamp(x, static_cast<double>(std::numeric_limits<real_t>::min()),
+                 static_cast<double>(std::numeric_limits<real_t>::max())));
+}
+
 // Integer key for a reference-element coordinate or quadrature weight. Double keeps every
 // bit. In single precision, face-orientation maps can put the same point a few ULP apart,
 // which would give it several keys and duplicate the operators built per key, so the key
