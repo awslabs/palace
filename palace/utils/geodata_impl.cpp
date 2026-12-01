@@ -17,11 +17,9 @@
 namespace palace::mesh
 {
 
-using Vector3dMap = Eigen::Map<Eigen::Vector3d>;
-using CVector3dMap = Eigen::Map<const Eigen::Vector3d>;
 
 // Compute a lexicographic comparison of Eigen Vector3d.
-bool EigenLE(const Eigen::Vector3d &x, const Eigen::Vector3d &y)
+bool EigenLE(const Vector3 &x, const Vector3 &y)
 {
   return std::lexicographical_compare(x.begin(), x.end(), y.begin(), y.end());
 }
@@ -31,7 +29,7 @@ bool EigenLE(const Eigen::Vector3d &x, const Eigen::Vector3d &y)
 // be filled, while all other ranks will have an empty vector. Vertices are de-duplicated to
 // a certain floating point precision.
 int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                            bool bdr, std::vector<Eigen::Vector3d> &vertices)
+                            bool bdr, std::vector<Vector3> &vertices)
 {
   if (!mesh.GetNodes())
   {
@@ -82,7 +80,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
     const int sdim = mesh.SpaceDimension();
     auto AddPoints = [&](mfem::GeometryRefiner &refiner, mfem::ElementTransformation &T,
                          mfem::DenseMatrix &pointmat,
-                         std::vector<Eigen::Vector3d> &loc_vertices)
+                         std::vector<Vector3> &loc_vertices)
     {
       mfem::RefinedGeometry *RefG = refiner.Refine(T.GetGeometryType(), ref);
       T.Transform(RefG->RefPts, pointmat);
@@ -97,7 +95,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
       mfem::GeometryRefiner refiner;
       mfem::IsoparametricTransformation T;
       mfem::DenseMatrix pointmat;  // 3 x N
-      std::vector<Eigen::Vector3d> loc_vertices;
+      std::vector<Vector3> loc_vertices;
       if (bdr)
       {
         PalacePragmaOmp(for schedule(static))
@@ -144,7 +142,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
     return rank;
   }();
   std::vector<int> recv_counts(Mpi::Size(comm)), displacements;
-  std::vector<Eigen::Vector3d> collected_vertices;
+  std::vector<Vector3> collected_vertices;
   MPI_Gather(&num_vertices, 1, MPI_INT, recv_counts.data(), 1, MPI_INT, dominant_rank,
              comm);
   if (dominant_rank == Mpi::Rank(comm))
@@ -157,7 +155,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
     // Add on slots at the end of vertices for the incoming data.
     collected_vertices.resize(std::accumulate(recv_counts.begin(), recv_counts.end(), 0));
 
-    // MPI transfer will be done with MPI_DOUBLE, so duplicate all these values.
+    // MPI transfer is done per scalar, so duplicate all these values.
     for (auto &x : displacements)
     {
       x *= 3;
@@ -169,9 +167,10 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
   }
 
   // Gather the data to the dominant rank.
-  static_assert(sizeof(Eigen::Vector3d) == 3 * sizeof(real_t));
-  MPI_Gatherv(vertices.data(), 3 * num_vertices, MPI_DOUBLE, collected_vertices.data(),
-              recv_counts.data(), displacements.data(), MPI_DOUBLE, dominant_rank, comm);
+  static_assert(sizeof(Vector3) == 3 * sizeof(real_t));
+  MPI_Gatherv(vertices.data(), 3 * num_vertices, mpi::DataType<real_t>(),
+              collected_vertices.data(), recv_counts.data(), displacements.data(),
+              mpi::DataType<real_t>(), dominant_rank, comm);
 
   // Deduplicate vertices. Given floating point precision, need a tolerance.
   if (dominant_rank == Mpi::Rank(comm))
@@ -196,10 +195,10 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
 
 // Compute the distance from a point orthogonal to the list of normal axes, relative to
 // the given origin.
-auto PerpendicularDistance(const std::initializer_list<Eigen::Vector3d> &normals,
-                           const Eigen::Vector3d &origin, const Eigen::Vector3d &v)
+auto PerpendicularDistance(const std::initializer_list<Vector3> &normals,
+                           const Vector3 &origin, const Vector3 &v)
 {
-  Eigen::Vector3d v0 = v - origin;
+  Vector3 v0 = v - origin;
   for (const auto &n : normals)
   {
     v0 -= n.dot(v0) * n;
@@ -211,7 +210,7 @@ auto PerpendicularDistance(const std::initializer_list<Eigen::Vector3d> &normals
 // define a circle which is interpreted as the equator of the sphere. We assume the points
 // are unique and not collinear.
 BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
-                              const std::vector<Eigen::Vector3d> &vertices)
+                              const std::vector<Vector3> &vertices)
 {
   // Given 0 or 1 points, just return a radius of 0.
   MFEM_VERIFY(
@@ -221,7 +220,7 @@ BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
   ball.planar = (indices.size() < 4);
   if (indices.size() < 2)
   {
-    ball.origin = Eigen::Vector3d::Zero();
+    ball.origin = Vector3::Zero();
     ball.radius = 0.0;
     return ball;
   }
@@ -237,10 +236,10 @@ BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
 
   // Check for coplanarity.
   constexpr real_t rel_tol = 1.0e-6;
-  const Eigen::Vector3d AB = vertices[indices[1]] - vertices[indices[0]];
-  const Eigen::Vector3d AC = vertices[indices[2]] - vertices[indices[0]];
-  const Eigen::Vector3d ABAC = AB.cross(AC);
-  Eigen::Vector3d AD = Eigen::Vector3d::Zero();
+  const Vector3 AB = vertices[indices[1]] - vertices[indices[0]];
+  const Vector3 AC = vertices[indices[2]] - vertices[indices[0]];
+  const Vector3 ABAC = AB.cross(AC);
+  Vector3 AD = Vector3::Zero();
   if (!ball.planar)
   {
     AD = vertices[indices[3]] - vertices[indices[0]];
@@ -268,8 +267,8 @@ BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
 
   // Construct a sphere passing through 4 points.
   // See: https://steve.hollasch.net/cgindex/geometry/sphere4pts.html.
-  Eigen::Matrix3d C;
-  Eigen::Vector3d d;
+  Matrix3 C;
+  Vector3 d;
   const auto s = vertices[indices[0]].squaredNorm();
   C.row(0) = AB.transpose();
   C.row(1) = AC.transpose();
@@ -294,7 +293,7 @@ BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
 }
 
 BoundingBall Welzl(std::vector<std::size_t> P, std::vector<std::size_t> R,
-                   const std::vector<Eigen::Vector3d> &vertices)
+                   const std::vector<Vector3> &vertices)
 {
   // Base case.
   if (R.size() == 4 || P.empty())
@@ -325,7 +324,7 @@ BoundingBall Welzl(std::vector<std::size_t> P, std::vector<std::size_t> R,
 // points are provided, the bounding circle is computed (likewise for if the points are
 // coplanar).
 BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
-                                       const std::vector<Eigen::Vector3d> &vertices,
+                                       const std::vector<Vector3> &vertices,
                                        int dominant_rank)
 {
   BoundingBox ball;
@@ -348,14 +347,14 @@ BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
     {
       auto p_1 = std::ranges::min_element(vertices, EigenLE);
       auto p_2 = std::ranges::max_element(
-          vertices, [p_1](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
+          vertices, [p_1](const Vector3 &x, const Vector3 &y)
           { return (x - *p_1).norm() < (y - *p_1).norm(); });
       p_1 = std::ranges::max_element(
-          vertices, [p_2](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
+          vertices, [p_2](const Vector3 &x, const Vector3 &y)
           { return (x - *p_2).norm() < (y - *p_2).norm(); });
 
       // Find the next point as the vertex furthest from the initial axis.
-      const Eigen::Vector3d n_1 = (*p_2 - *p_1).normalized();
+      const Vector3 n_1 = (*p_2 - *p_1).normalized();
       auto p_3 = std::ranges::max_element(vertices,
                                           [&](const auto &x, const auto &y)
                                           {
@@ -363,7 +362,7 @@ BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
                                                    PerpendicularDistance({n_1}, *p_1, y);
                                           });
       auto p_4 = std::ranges::max_element(
-          vertices, [p_3](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
+          vertices, [p_3](const Vector3 &x, const Vector3 &y)
           { return (x - *p_3).norm() < (y - *p_3).norm(); });
       MFEM_VERIFY(p_3 != p_1 && p_3 != p_2 && p_4 != p_1 && p_4 != p_2,
                   "Vertices are degenerate!");
@@ -570,8 +569,8 @@ mfem::DenseMatrix ComputeAffineTransformationMatrix(const Frame &donor,
   if (donor.basis[1].Norml2() > 0.0 && receiver.basis[1].Norml2() > 0.0)
   {
     // Stably compute the rotation matrix from unit vectors.
-    Eigen::Matrix3d source, target;
-    Eigen::Vector3d source_centroid, target_centroid;
+    Matrix3 source, target;
+    Vector3 source_centroid, target_centroid;
     for (int i = 0; i < 3; i++)
     {
       for (int j = 0; j < 3; j++)
@@ -582,8 +581,8 @@ mfem::DenseMatrix ComputeAffineTransformationMatrix(const Frame &donor,
       source_centroid(i) = donor.origin(i);
       target_centroid(i) = receiver.origin(i);
     }
-    Eigen::Matrix3d R = source * target.transpose();
-    Eigen::JacobiSVD<Eigen::Matrix3d> svd(R, Eigen::ComputeFullU | Eigen::ComputeFullV);
+    Matrix3 R = source * target.transpose();
+    Eigen::JacobiSVD<Matrix3> svd(R, Eigen::ComputeFullU | Eigen::ComputeFullV);
     R = svd.matrixV() * svd.matrixU().transpose();
 
     // Account for possible reflection in R (det(R) = -1).
@@ -591,7 +590,7 @@ mfem::DenseMatrix ComputeAffineTransformationMatrix(const Frame &donor,
     R = svd.matrixV() * Diag * svd.matrixU().transpose();
 
     // Compute translation and form transformation matrix.
-    const Eigen::Vector3d translation = target_centroid - R * source_centroid;
+    const Vector3 translation = target_centroid - R * source_centroid;
     for (int i = 0; i < 3; i++)
     {
       for (int j = 0; j < 3; j++)

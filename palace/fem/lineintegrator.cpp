@@ -90,7 +90,7 @@ ElementBoundary GetElementBoundary(mfem::ParMesh &mesh, int e, int pieces_per_ed
       const real_t sv = static_cast<real_t>(j) / pieces_per_edge;
       ip.Set2(ra.x + sv * (rb.x - ra.x), ra.y + sv * (rb.y - ra.y));
       T.Transform(ip, xv);
-      bdr.x.push_back({xv(0), xv(1), (sdim == 3) ? xv(2) : 0.0});
+      bdr.x.push_back({xv(0), xv(1), (sdim == 3) ? xv(2) : real_t{0}});
       bdr.edge.push_back(k);
       bdr.s0.push_back(sv);
       bdr.s1.push_back(static_cast<real_t>(j + 1) / pieces_per_edge);
@@ -402,8 +402,8 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
   {
     const auto &q0 = path[s];
     const auto &q1 = path[(s + 1) % path.size()];
-    const Vec3 p0 = {q0(0), q0(1), (sdim == 3) ? q0(2) : 0.0};
-    const Vec3 p1 = {q1(0), q1(1), (sdim == 3) ? q1(2) : 0.0};
+    const Vec3 p0 = {q0(0), q0(1), (sdim == 3) ? q0(2) : real_t{0}};
+    const Vec3 p1 = {q1(0), q1(1), (sdim == 3) ? q1(2) : real_t{0}};
     const Vec3 d = Sub(p1, p0);
     const real_t len = Norm(d);
     MFEM_VERIFY(len > 0.0, "LineIntegrator path segments must have nonzero length!");
@@ -470,7 +470,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
     t.reserve(all_breakpoints.size());
     for (auto v : all_breakpoints)
     {
-      v = std::clamp(v, 0.0, 1.0);
+      v = std::clamp(v, real_t{0}, real_t{1});
       if (t.empty() || v - t.back() > T_TOL)
       {
         t.push_back(v);
@@ -566,7 +566,7 @@ real_t LineIntegrator::Integrate(const mfem::ParGridFunction &F) const
 std::complex<real_t> LineIntegrator::Integrate(const GridFunction &F) const
 {
   real_t result[2] = {LocalIntegrate(F.Real()),
-                      F.HasImag() ? LocalIntegrate(F.Imag()) : 0.0};
+                      F.HasImag() ? LocalIntegrate(F.Imag()) : real_t{0}};
   Mpi::GlobalSum(2, result, comm);
   return {result[0], result[1]};
 }

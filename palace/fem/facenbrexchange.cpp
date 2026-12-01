@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include "fem/fespace.hpp"
 #include "fem/libceed/basis.hpp"
 #include "fem/libceed/ceed.hpp"
@@ -88,10 +89,10 @@ void AppendPointRuleSignature(PointConfigKey &key,
   key.push_back(static_cast<long long>(pts.size()));
   for (const auto &ip : pts)
   {
-    key.push_back(std::bit_cast<long long>(ip.x));
-    key.push_back(std::bit_cast<long long>(ip.y));
-    key.push_back(std::bit_cast<long long>(ip.z));
-    key.push_back(std::bit_cast<long long>(ip.weight));
+    key.push_back(RealKeyBits(ip.x));
+    key.push_back(RealKeyBits(ip.y));
+    key.push_back(RealKeyBits(ip.z));
+    key.push_back(RealKeyBits(ip.weight));
   }
 }
 
@@ -110,14 +111,17 @@ int DecodeSetupInt(SetupWord value)
   return static_cast<int>(value);
 }
 
+// Reals occupy the low bits of a setup word, 32 for single precision.
+using SetupReal = std::conditional_t<sizeof(real_t) == 4, std::uint32_t, std::uint64_t>;
+
 SetupWord EncodeSetupDouble(real_t value)
 {
-  return std::bit_cast<SetupWord>(value);
+  return std::bit_cast<SetupReal>(value);
 }
 
 real_t DecodeSetupDouble(SetupWord bits)
 {
-  return std::bit_cast<real_t>(bits);
+  return std::bit_cast<real_t>(static_cast<SetupReal>(bits));
 }
 
 SetupWord EncodeSetupKey(long long value)
@@ -611,13 +615,13 @@ void FaceNbrFieldExchange::Exchange(
   real_t *dst = (imported.Size() > 0) ? imported.HostWrite() : nullptr;
   for (const auto &msg : recv_msgs)
   {
-    MPI_Irecv(dst + msg.start, msg.size, MPI_DOUBLE, msg.rank, TAG_EVAL, comm,
+    MPI_Irecv(dst + msg.start, msg.size, mpi::DataType<real_t>(), msg.rank, TAG_EVAL, comm,
               &mpi_reqs.emplace_back());
   }
   const real_t *src = (exported.Size() > 0) ? exported.HostRead() : nullptr;
   for (const auto &msg : send_msgs)
   {
-    MPI_Isend(src + msg.start, msg.size, MPI_DOUBLE, msg.rank, TAG_EVAL, comm,
+    MPI_Isend(src + msg.start, msg.size, mpi::DataType<real_t>(), msg.rank, TAG_EVAL, comm,
               &mpi_reqs.emplace_back());
   }
   MPI_Waitall(static_cast<int>(mpi_reqs.size()), mpi_reqs.data(), MPI_STATUSES_IGNORE);

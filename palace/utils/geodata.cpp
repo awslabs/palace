@@ -1382,7 +1382,7 @@ void TrimBoundingBox(BoundingBox &box, int sdim)
 BoundingBox GetBoundingBall(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                             bool bdr)
 {
-  std::vector<Eigen::Vector3d> vertices;
+  std::vector<mesh::Vector3> vertices;
   int dominant_rank = CollectPointCloudOnRoot(mesh, marker, bdr, vertices);
   auto ball = BoundingBallFromPointCloud(mesh.GetComm(), vertices, dominant_rank);
   TrimBoundingBox(ball, mesh.SpaceDimension());
@@ -1625,21 +1625,21 @@ double GetSurfaceMoments(const mfem::ParMesh &mesh, const mfem::Array<int> &mark
 real_t GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                             bool bdr, const mfem::Vector &origin, bool max)
 {
-  std::vector<Eigen::Vector3d> vertices;
+  std::vector<mesh::Vector3> vertices;
   int dominant_rank = CollectPointCloudOnRoot(mesh, marker, bdr, vertices);
   real_t dist;
   if (dominant_rank == Mpi::Rank(mesh.GetComm()))
   {
-    Eigen::Vector3d x0 = Eigen::Vector3d::Zero();
+    mesh::Vector3 x0 = mesh::Vector3::Zero();
     for (int i = 0; i < origin.Size(); i++)
     {
       x0(i) = origin(i);
     }
     auto p = max ? std::ranges::max_element(
-                       vertices, [&x0](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
+                       vertices, [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
                        { return (x - x0).norm() < (y - x0).norm(); })
                  : std::ranges::min_element(
-                       vertices, [&x0](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
+                       vertices, [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
                        { return (x - x0).norm() < (y - x0).norm(); });
     dist = (*p - x0).norm();
   }
@@ -1954,7 +1954,7 @@ public:
       {
         break;
       }
-      const real_t t_new = std::clamp(t - g / h, 0.0, 1.0);
+      const real_t t_new = std::clamp(t - g / h, real_t{0}, real_t{1});
       const bool converged = std::abs(t_new - t) < 1.0e-14;
       t = t_new;
       if (converged)

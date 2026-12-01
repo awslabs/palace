@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
+#include <cmath>
 #include <map>
 #include <numeric>
 #include <tuple>
@@ -30,8 +32,8 @@ CoordinateKey MakeCoordinateKey(mfem::IntegrationPoint ip)
   // every other IEEE-754 coordinate bit exactly and intentionally do not inspect the
   // quadrature weight: it is irrelevant to a physical point-value evaluation.
   NormalizeReferencePoint(ip);
-  return {std::bit_cast<long long>(ip.x), std::bit_cast<long long>(ip.y),
-          std::bit_cast<long long>(ip.z)};
+  return {RealKeyBits(ip.x), RealKeyBits(ip.y),
+          RealKeyBits(ip.z)};
 }
 
 void AppendPointRuleSignature(std::vector<long long> &key,
@@ -40,10 +42,10 @@ void AppendPointRuleSignature(std::vector<long long> &key,
   key.push_back(static_cast<long long>(pts.size()));
   for (const auto &ip : pts)
   {
-    key.push_back(std::bit_cast<long long>(ip.x));
-    key.push_back(std::bit_cast<long long>(ip.y));
-    key.push_back(std::bit_cast<long long>(ip.z));
-    key.push_back(std::bit_cast<long long>(ip.weight));
+    key.push_back(RealKeyBits(ip.x));
+    key.push_back(RealKeyBits(ip.y));
+    key.push_back(RealKeyBits(ip.z));
+    key.push_back(RealKeyBits(ip.weight));
   }
 }
 

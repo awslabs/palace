@@ -5,8 +5,10 @@
 
 #include <array>
 #include <bit>
+#include <cstdint>
 #include <deque>
 #include <map>
+#include <type_traits>
 #include <utility>
 #include "fem/boundary_physical_trace.hpp"
 #include "fem/ceed_group_operator.hpp"
@@ -42,10 +44,10 @@ void AppendRule(RouteKey &key, const std::vector<mfem::IntegrationPoint> &points
   key.push_back(static_cast<long long>(points.size()));
   for (const auto &ip : points)
   {
-    key.push_back(std::bit_cast<long long>(ip.x));
-    key.push_back(std::bit_cast<long long>(ip.y));
-    key.push_back(std::bit_cast<long long>(ip.z));
-    key.push_back(std::bit_cast<long long>(ip.weight));
+    key.push_back(RealKeyBits(ip.x));
+    key.push_back(RealKeyBits(ip.y));
+    key.push_back(RealKeyBits(ip.z));
+    key.push_back(RealKeyBits(ip.weight));
   }
 }
 

@@ -833,8 +833,8 @@ CrackSides InheritCrackSides(int dim, const std::vector<mfem::Geometry::Type> &f
     pts.resize(nv_f);
     for (int i = 0; i < nv_f; i++)
     {
-      pts[i] = {pm(0, i), (pm.Height() > 1) ? pm(1, i) : 0.0,
-                (pm.Height() > 2) ? pm(2, i) : 0.0};
+      pts[i] = {pm(0, i), (pm.Height() > 1) ? pm(1, i) : real_t{0},
+                (pm.Height() > 2) ? pm(2, i) : real_t{0}};
     }
 
     // Local index of the smallest entity of the parent containing all given points (the
@@ -1022,7 +1022,8 @@ RootFacet GetRootFacet(const mfem::Mesh &mesh, const mfem::CoarseFineTransformat
   for (auto v : GetReferenceFacetVertices(mesh.GetElementGeometry(e), f))
   {
     x.push_back(
-        {pm(0, v), (pm.Height() > 1) ? pm(1, v) : 0.0, (pm.Height() > 2) ? pm(2, v) : 0.0});
+        {pm(0, v), (pm.Height() > 1) ? pm(1, v) : real_t{0},
+         (pm.Height() > 2) ? pm(2, v) : real_t{0}});
   }
   const int facet = FindReferenceFacet(root_geom, x);
   if (facet < 0)

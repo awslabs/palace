@@ -4,9 +4,11 @@
 #include "fem/boundary_physical_trace.hpp"
 
 #include <bit>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 #include "fem/face_sampling_plan.hpp"
 #include "fem/facenbrexchange.hpp"
@@ -43,9 +45,9 @@ std::vector<long long> MakeUnionRuleKey(mfem::Geometry::Type geometry,
   key.push_back(static_cast<long long>(points.size()));
   for (const auto &point : points)
   {
-    key.push_back(std::bit_cast<long long>(point.x));
-    key.push_back(std::bit_cast<long long>(point.y));
-    key.push_back(std::bit_cast<long long>(point.z));
+    key.push_back(RealKeyBits(point.x));
+    key.push_back(RealKeyBits(point.y));
+    key.push_back(RealKeyBits(point.z));
   }
   return key;
 }
@@ -412,9 +414,9 @@ void BoundaryPhysicalTraceCache::BuildUnionRoutes(Entry &entry)
       request.point_key.push_back(static_cast<long long>(group.points.size()));
       for (const auto &point : group.points)
       {
-        request.point_key.push_back(std::bit_cast<long long>(point.x));
-        request.point_key.push_back(std::bit_cast<long long>(point.y));
-        request.point_key.push_back(std::bit_cast<long long>(point.z));
+        request.point_key.push_back(RealKeyBits(point.x));
+        request.point_key.push_back(RealKeyBits(point.y));
+        request.point_key.push_back(RealKeyBits(point.z));
       }
       request.pts = group.points;
     }

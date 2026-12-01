@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <type_traits>
 #include <vector>
 #include <mfem.hpp>
 #include "utils/diagnostic.hpp"
@@ -124,7 +125,10 @@ void InitNonTensorBasis(const mfem::FiniteElement &fe, const mfem::IntegrationRu
   key.reserve(16 + maps.Bt.Size() + maps.Gt.Size() + qX.Height() * qX.Width() + qW.Size());
   auto AppendInt = [&](std::uint64_t value) { key.push_back(value); };
   auto AppendDouble = [&](real_t value)
-  { key.push_back(std::bit_cast<std::uint64_t>(value)); };
+  {
+    using Bits = std::conditional_t<sizeof(real_t) == 4, std::uint32_t, std::uint64_t>;
+    key.push_back(std::bit_cast<Bits>(value));
+  };
   auto AppendArray = [&](const auto &array)
   {
     AppendInt(static_cast<std::uint64_t>(array.Size()));
