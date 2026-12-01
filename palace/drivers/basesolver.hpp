@@ -59,8 +59,12 @@ protected:
   virtual void UpdateAfterMeshChange(Mesh &mesh) const {}
 
   // Called with the local elements marked for a nonconforming refinement of the finest
-  // mesh, before it, to mark more of them.
-  virtual void AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const {}
+  // mesh, before it, to mark more of them, and after it with none, to mark those which
+  // must follow the elements the level limit refined. Returns whether it marked any.
+  virtual bool AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const
+  {
+    return false;
+  }
 
   // Whether the adaptive mesh refinement goes on after the solve of adaptation iteration it
   // (0 for the initial solve), with ntdof unknowns and the error estimate err.

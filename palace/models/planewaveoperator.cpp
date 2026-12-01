@@ -496,7 +496,7 @@ void PlaneWaveOperator::GetVertexNeighbors(int idx, mfem::ParMesh &mesh,
   }
 }
 
-void PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
+bool PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
                                                  mfem::Array<int> &marked_elements) const
 {
   // A nonconforming refinement of part of the layer of elements around the total-field
@@ -519,6 +519,7 @@ void PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
   {
     marked[e] = 1;
   }
+  bool added = false;
   for (const auto &[idx, src] : sources)
   {
     GetLayer(idx, nd_fespace, tdofs, elements, &coupling);
@@ -543,6 +544,37 @@ void PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
         }
       }
     }
+    // The level limit of the refinement also refines coarser neighbors of the refined
+    // elements, which may be part of the layer without the rest of it: the coarser elements
+    // of the layer are then refined up to the level of the others.
+    const auto &ncmesh = *mesh.Get().ncmesh;
+    int depth = 0, coarse = 0;
+    for (int e : layer)
+    {
+      depth = std::max(depth, ncmesh.GetElementDepth(e));
+    }
+    Mpi::GlobalMax(1, &depth, mesh.Get().GetComm());
+    for (int e : layer)
+    {
+      if (ncmesh.GetElementDepth(e) < depth)
+      {
+        coarse++;
+        if (!marked[e])
+        {
+          marked[e] = 1;
+          marked_elements.Append(e);
+        }
+      }
+    }
+    Mpi::GlobalSum(1, &coarse, mesh.Get().GetComm());
+    if (coarse > 0)
+    {
+      Mpi::Print(" Plane wave {:d}: marked the {:d} elements of the layer around the "
+                 "boundary of the total-field region coarser than the others\n",
+                 idx, coarse);
+      added = true;
+      continue;
+    }
     int counts[2] = {0, layer.Size()};  // Marked and all elements of the layer
     for (int e : layer)
     {
@@ -564,7 +596,9 @@ void PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
     Mpi::Print(" Plane wave {:d}: marked the whole layer of {:d} elements around the "
                "boundary of the total-field region ({:d} of them were marked)\n",
                idx, counts[1], counts[0]);
+    added = true;
   }
+  return added;
 }
 
 void PlaneWaveOperator::CheckBoundaries(const config::BoundaryData &boundaries,

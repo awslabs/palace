@@ -155,8 +155,10 @@ public:
   // For a nonconforming refinement of the given mesh, add to the marked local elements the
   // whole layer of elements on both sides of the boundary of the total-field region of
   // each plane wave (the elements with a vertex on it, and the coupling elements) when part
-  // of it is marked, so that the boundary stays conforming.
-  void AddLayerToMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const;
+  // of it is marked, so that the boundary stays conforming. When the elements of a layer
+  // have different refinement levels (the level limit of a refinement refined part of it),
+  // its coarser elements are marked instead. Returns whether any process marked elements.
+  bool AddLayerToMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const;
 
   PlaneWaveOperator(const std::map<int, config::PlaneWaveData> &plane_wave,
                     const Units &units, const mfem::ParMesh &mesh, bool print = true);

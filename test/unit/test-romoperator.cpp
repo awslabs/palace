@@ -6866,4 +6866,48 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CAPTURE(leakage_0, leakage_1, error_0, error_1);
   CHECK(leakage_1 < leakage_0);
   CHECK(error_1 < error_0);
+
+  // Two refinements inside the region next to the layer, as BaseSolver refines, with the
+  // default level limit: the second one also refines part of the layer, which the rest of
+  // the layer must follow, so that S has no hanging faces (24 without it).
+  auto Complete = [&](mfem::Array<int> &marked)
+  {
+    return PlaneWaveOperator(iodata.domains.plane_wave, iodata.units, pmesh, false)
+        .AddLayerToMarkedElements(*mesh.back(), marked);
+  };
+  for (const auto &[x, z] :
+       {std::pair{11.0 / 24.0, 13.0 / 24.0}, std::pair{21.0 / 48.0, 25.0 / 48.0}})
+  {
+    marked.SetSize(0);
+    for (int e = 0; e < pmesh.GetNE(); e++)
+    {
+      pmesh.GetElementCenter(e, c);
+      if (std::abs(c(0) - x) < 1.0e-6 && std::abs(c(1) - x) < 1.0e-6 &&
+          std::abs(c(2) - z) < 1.0e-6)
+      {
+        marked.Append(e);
+      }
+    }
+    Complete(marked);
+    do
+    {
+      pmesh.GeneralRefinement(marked, 1, 1);
+      mesh.back()->Update();
+      marked.SetSize(0);
+    } while (Complete(marked));
+  }
+  auto InT = [&pmesh](const auto &el)
+  {
+    return 1 == ((el.location == mfem::Mesh::ElementLocation::Local)
+                     ? pmesh.GetAttribute(el.index)
+                     : pmesh.face_nbr_elements[el.index]->GetAttribute());
+  };
+  int hanging = 0;
+  for (int f = 0; f < pmesh.GetNumFaces(); f++)
+  {
+    const auto info = pmesh.GetFaceInformation(f);
+    hanging += (info.IsNonconformingFine() && InT(info.element[0]) != InT(info.element[1]));
+  }
+  Mpi::GlobalSum(1, &hanging, pmesh.GetComm());
+  CHECK(hanging == 0);
 }

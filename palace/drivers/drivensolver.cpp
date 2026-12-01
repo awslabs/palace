@@ -86,15 +86,15 @@ DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           space_op.GlobalTrueVSize()};
 }
 
-void DrivenSolver::AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const
+bool DrivenSolver::AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const
 {
   if (iodata.domains.plane_wave.empty())
   {
-    return;
+    return false;
   }
   PlaneWaveOperator plane_wave_op(iodata.domains.plane_wave, iodata.units, mesh.Get(),
                                   false);
-  plane_wave_op.AddLayerToMarkedElements(mesh, marked_elements);
+  return plane_wave_op.AddLayerToMarkedElements(mesh, marked_elements);
 }
 
 ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
