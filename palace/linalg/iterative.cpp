@@ -15,6 +15,7 @@
 #include "linalg/jacobi.hpp"
 #include "linalg/orthog.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -145,13 +146,13 @@ inline void GeneratePlaneRotation(const std::complex<T> dx, const std::complex<T
   // where cs is real and cs² + |sn|² = 1. See LAPACK's c/zlartg.
   const T safmin = std::numeric_limits<T>::min();
   const T safmax = 1 / safmin;
-  if (dy == 0.0)
+  if (dy == real_t{0.0})
   {
     cs = 1.0;
     sn = 0.0;
     return;
   }
-  if (dx == 0.0)
+  if (dx == real_t{0.0})
   {
     cs = 0.0;
     if (dy.real() == 0.0)
@@ -304,7 +305,7 @@ inline void InitialResidual(PreconditionerSide side, const OperType *A,
     if (initial_guess)
     {
       A->Mult(x, z);
-      linalg::AXPBY(1.0, b, -1.0, z);
+      linalg::AXPBY(real_t{1}, b, real_t{-1}, z);
       ApplyB(B, z, r, use_timer);
     }
     else
@@ -318,7 +319,7 @@ inline void InitialResidual(PreconditionerSide side, const OperType *A,
     if (initial_guess)
     {
       A->Mult(x, r);
-      linalg::AXPBY(1.0, b, -1.0, r);
+      linalg::AXPBY(real_t{1}, b, real_t{-1}, r);
     }
     else
     {
@@ -504,7 +505,7 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
   if (this->initial_guess)
   {
     A->Mult(x, r);
-    linalg::AXPBY(1.0, b, -1.0, r);
+    linalg::AXPBY(real_t{1}, b, real_t{-1}, r);
   }
   else
   {
@@ -571,7 +572,7 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
     A->Mult(p, z);
     denom = linalg::Dot(comm, z, p);
     CheckDot(denom, "PCG operator is not positive definite: (Ap, p) = ");
-    MFEM_VERIFY(denom != 0.0,
+    MFEM_VERIFY(denom != real_t{0.0},
                 "PCG operator is not positive definite: (Ap, p) = " << denom << "!");
     alpha = beta / denom;
 
@@ -716,7 +717,7 @@ void GmresSolver<OperType>::Arnoldi(int j) const
   {
     ScalarType *Hj = H.data() + j * ld;
     Hj[j + 1] = linalg::OrthogonalizeColumn(gs_orthog, comm, std::span(V).first(j + 2), Hj);
-    V[j + 1] *= 1.0 / Hj[j + 1];
+    V[j + 1] *= real_t{1.0} / Hj[j + 1];
     rotate(j);
     return;
   }
@@ -731,7 +732,8 @@ void GmresSolver<OperType>::Arnoldi(int j) const
   std::array<const Vector *, 2 * p> Y;  // Parts of u and y
   std::ranges::transform(X.last(2 * p), Y.begin(), [](const Vector &x) { return &x; });
   const auto G = linalg::internal::InnerProducts<VecType>(comm, X, Y);
-  const ScalarType *b = G.data() + j + 2;
+  const std::vector<ScalarType> Gs(G.begin(), G.end());
+  const ScalarType *b = Gs.data() + j + 2;
   VecType &u = V[j], &y = V[j + 1];
   Hraw.resize(H.size());
   U.resize(full_u ? H.size() : ld);

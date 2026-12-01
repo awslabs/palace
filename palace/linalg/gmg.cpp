@@ -11,6 +11,7 @@
 #include "linalg/distrelaxation.hpp"
 #include "linalg/rap.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -360,7 +361,7 @@ void GeometricMultigridSolver<OperType>::VCycle(int l, bool initial_guess) const
 
   // Compute residual.
   A[l]->Mult(Y[l], R[l]);
-  linalg::AXPBY(1.0, X[l], -1.0, R[l]);
+  linalg::AXPBY(real_t{1}, X[l], real_t{-1}, R[l]);
 
   // Coarse grid correction.
   RealMultTranspose(*P[l - 1], R[l], X[l - 1]);

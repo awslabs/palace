@@ -79,7 +79,7 @@ real_t LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
       if (norm_x0 > 0.0 && std::isfinite(norm_x0))
       {
         v *= start_random / Norml2(comm, v);
-        AXPY(1.0 / norm_x0, *x0, v);
+        AXPY(real_t{1} / norm_x0, *x0, v);
       }
       else
       {
@@ -95,7 +95,7 @@ real_t LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
   // value is the Rayleigh quotient of the restart vector, so convergence is only checked
   // from the second iteration.
   std::vector<real_t> alpha, beta;
-  Eigen::VectorXd s;
+  Eigen::Matrix<real_t, Eigen::Dynamic, 1> s;
   real_t l = 0.0, r = 0.0, l_min0 = 0.0, l_max0 = 0.0;
   int it = 0, k = 0;
   bool converged = false;
@@ -143,10 +143,12 @@ real_t LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
     // Extreme Ritz values, and the coefficients in the basis of the Ritz vector of the
     // largest in magnitude, plus the one at the other end when that end is tested (so that
     // a restart keeps both).
-    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig;
-    eig.computeFromTridiagonal(Eigen::Map<const Eigen::VectorXd>(alpha.data(), k),
-                               Eigen::Map<const Eigen::VectorXd>(beta.data(), k - 1),
-                               Eigen::ComputeEigenvectors);
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix<real_t, Eigen::Dynamic, Eigen::Dynamic>>
+        eig;
+    eig.computeFromTridiagonal(
+        Eigen::Map<const Eigen::Matrix<real_t, Eigen::Dynamic, 1>>(alpha.data(), k),
+        Eigen::Map<const Eigen::Matrix<real_t, Eigen::Dynamic, 1>>(beta.data(), k - 1),
+        Eigen::ComputeEigenvectors);
     const real_t l_min = eig.eigenvalues()(0), l_max = eig.eigenvalues()(k - 1);
     l = std::max(std::abs(l_min), std::abs(l_max));
     const bool min_major = (-l_min > l_max);

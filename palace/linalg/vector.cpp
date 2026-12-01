@@ -169,6 +169,39 @@ void ComplexVector::Get(std::complex<real_t> *py, int size, bool on_dev) const
   }
 }
 
+#if defined(MFEM_USE_SINGLE)
+void ComplexVector::Set(const std::complex<double> *py, int size, bool on_dev)
+{
+  MFEM_VERIFY(!on_dev,
+              "ComplexVector::Set for double precision arrays only supports host data!");
+  MFEM_ASSERT(size == Size(),
+              "Mismatch in dimension for array of std::complex<double> in ComplexVector!");
+  auto *XR = Real().HostWrite();
+  auto *XI = Imag().HostWrite();
+  PalacePragmaOmp(parallel for schedule(static))
+  for (int i = 0; i < size; i++)
+  {
+    XR[i] = static_cast<real_t>(py[i].real());
+    XI[i] = static_cast<real_t>(py[i].imag());
+  }
+}
+
+void ComplexVector::Get(std::complex<double> *py, int size, bool on_dev) const
+{
+  MFEM_VERIFY(!on_dev,
+              "ComplexVector::Get for double precision arrays only supports host data!");
+  MFEM_ASSERT(size == Size(),
+              "Mismatch in dimension for array of std::complex<double> in ComplexVector!");
+  const auto *XR = Real().HostRead();
+  const auto *XI = Imag().HostRead();
+  PalacePragmaOmp(parallel for schedule(static))
+  for (int i = 0; i < size; i++)
+  {
+    py[i] = std::complex<double>(static_cast<double>(XR[i]), static_cast<double>(XI[i]));
+  }
+}
+#endif
+
 ComplexVector &ComplexVector::operator=(std::complex<real_t> s)
 {
   Real() = s.real();
@@ -288,7 +321,7 @@ void ComplexVector::AXPBY(std::complex<real_t> alpha, const Vector &xr, const Ve
   const real_t ai = alpha.imag();
   const auto *XR = xr.Read(use_dev);
   const auto *XI = xi.Read(use_dev);
-  if (beta == 0.0)
+  if (beta == real_t{0})
   {
     auto *YR = yr.Write(use_dev);
     auto *YI = yi.Write(use_dev);
@@ -362,7 +395,7 @@ void ComplexVector::AXPBYPCZ(std::complex<real_t> alpha, const Vector &xr, const
   const auto *XI = xi.Read(use_dev);
   const auto *YR = yr.Read(use_dev);
   const auto *YI = yi.Read(use_dev);
-  if (gamma == 0.0)
+  if (gamma == real_t{0})
   {
     auto *ZR = zr.Write(use_dev);
     auto *ZI = zi.Write(use_dev);
@@ -809,7 +842,7 @@ template <>
 void AXPBYPCZ(real_t alpha, const Vector &x, real_t beta, const Vector &y, real_t gamma,
               Vector &z)
 {
-  if (gamma == 0.0)
+  if (gamma == real_t{0})
   {
     add(alpha, x, beta, y, z);
   }

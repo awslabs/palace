@@ -86,6 +86,12 @@ public:
   // on_dev specifies if py is already on the device.
   void Get(std::complex<real_t> *py, int size, bool on_dev) const;
 
+#if defined(MFEM_USE_SINGLE)
+  // Double precision host arrays, for ARPACK buffers. Host memory only.
+  void Set(const std::complex<double> *py, int size, bool on_dev);
+  void Get(std::complex<double> *py, int size, bool on_dev) const;
+#endif
+
   // Set all entries equal to s.
   ComplexVector &operator=(std::complex<real_t> s);
   ComplexVector &operator=(real_t s)

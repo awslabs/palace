@@ -223,7 +223,7 @@ void ArpackEigenvalueSolver::SetNumModes(int num_eig, int num_vec)
   ncv = num_vec;
 }
 
-void ArpackEigenvalueSolver::SetTol(double tol)
+void ArpackEigenvalueSolver::SetTol(real_t tol)
 {
   rtol = tol;
 }
@@ -238,7 +238,7 @@ void ArpackEigenvalueSolver::SetWhichEigenpairs(EigenvalueSolver::WhichType type
   which_type = type;
 }
 
-void ArpackEigenvalueSolver::SetShiftInvert(std::complex<double> s, bool precond)
+void ArpackEigenvalueSolver::SetShiftInvert(std::complex<real_t> s, bool precond)
 {
   MFEM_VERIFY(!precond, "ARPACK eigenvalue solver does not support preconditioned "
                         "spectral transformation option!");
@@ -491,12 +491,12 @@ void ArpackEigenvalueSolver::CheckParameters() const
   MFEM_VERIFY(opInv, "No linear solver provided for operator!");
 }
 
-std::complex<double> ArpackEigenvalueSolver::GetEigenvalue(int i) const
+std::complex<real_t> ArpackEigenvalueSolver::GetEigenvalue(int i) const
 {
   MFEM_VERIFY(eig && i >= 0 && i < nev,
               "Out of range eigenpair requested (i = " << i << ", nev = " << nev << ")!");
   const int &j = perm.get()[i];
-  return eig.get()[j];
+  return static_cast<std::complex<real_t>>(eig.get()[j]);
 }
 
 void ArpackEigenvalueSolver::GetEigenvector(int i, ComplexVector &x) const
@@ -525,7 +525,7 @@ double ArpackEigenvalueSolver::GetEigenvectorNorm(const ComplexVector &x,
   }
 }
 
-double ArpackEigenvalueSolver::GetError(int i, EigenvalueSolver::ErrorType type) const
+real_t ArpackEigenvalueSolver::GetError(int i, EigenvalueSolver::ErrorType type) const
 {
   MFEM_VERIFY(eig && i >= 0 && i < nev,
               "Out of range eigenpair requested (i = " << i << ", nev = " << nev << ")!");
@@ -533,13 +533,13 @@ double ArpackEigenvalueSolver::GetError(int i, EigenvalueSolver::ErrorType type)
   switch (type)
   {
     case ErrorType::ABSOLUTE:
-      return res.get()[j];
+      return static_cast<real_t>(res.get()[j]);
     case ErrorType::RELATIVE:
-      return res.get()[j] / std::abs(eig.get()[j]);
+      return static_cast<real_t>(res.get()[j] / std::abs(eig.get()[j]));
     case ErrorType::BACKWARD:
-      return res.get()[j] / GetBackwardScaling(eig.get()[j]);
+      return static_cast<real_t>(res.get()[j] / GetBackwardScaling(eig.get()[j]));
   }
-  return 0.0;
+  return real_t{0.0};
 }
 
 void ArpackEigenvalueSolver::RescaleEigenvectors(int num_eig)
@@ -691,7 +691,7 @@ double ArpackEPSSolver::GetResidualNorm(std::complex<double> l, const ComplexVec
 {
   // Compute the i-th eigenpair residual: || (K - λ M) x ||₂ for eigenvalue λ.
   opK->Mult(x, r);
-  opM->AddMult(x, r, -l);
+  opM->AddMult(x, r, static_cast<std::complex<real_t>>(-l));
   return linalg::Norml2(comm, r);
 }
 
@@ -884,7 +884,7 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
     opK->Mult(x1, z1);
     if (opC)
     {
-      opC->AddMult(x2, z1, gamma + 0.0i);
+      opC->AddMult(x2, z1, static_cast<real_t>(gamma));
     }
     opInv->Mult(z1, y2);
     y2 *= -1.0 / (gamma * gamma);
@@ -897,11 +897,12 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
   }
   else
   {
-    y2.AXPBYPCZ(sigma, x1, gamma, x2, 0.0);  // Just temporarily
+    y2.AXPBYPCZ(static_cast<std::complex<real_t>>(sigma), x1, gamma, x2,
+                0.0);  // Just temporarily
     opM->Mult(y2, z1);
     if (opC)
     {
-      opC->AddMult(x1, z1, 1.0 + 0.0i);
+      opC->AddMult(x1, z1, std::complex<real_t>{1.0, 0.0});
     }
     if (!xa.empty())
     {
@@ -923,7 +924,7 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
       // Mpi::Print(" Before projection: {:e}\n", linalg::Norml2(comm, y1));
     }
 
-    y2.AXPBYPCZ(sigma / gamma, y1, 1.0, x1, 0.0);
+    y2.AXPBYPCZ(static_cast<std::complex<real_t>>(sigma / gamma), y1, 1.0, x1, 0.0);
     if (opProj)
     {
       // Mpi::Print(" Before projection: {:e}\n", linalg::Norml2(comm, y2));
@@ -978,9 +979,9 @@ double ArpackPEPSolver::GetResidualNorm(std::complex<double> l, const ComplexVec
   opK->Mult(x, r);
   if (opC)
   {
-    opC->AddMult(x, r, l);
+    opC->AddMult(x, r, static_cast<std::complex<real_t>>(l));
   }
-  opM->AddMult(x, r, l * l);
+  opM->AddMult(x, r, static_cast<std::complex<real_t>>(l * l));
   rational.AddMult(
       x, [l](std::complex<double> c, std::complex<double> p)
       { return c * l * l / (l - p); }, r);
