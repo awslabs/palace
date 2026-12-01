@@ -1142,6 +1142,37 @@ TEST_CASE("Quasi-Newton bounds the convergences below the target of a guess",
   }
 }
 
+// The last iterate of an attempt is tested for convergence: with NonlinearMaxIts the number
+// of iterations which the guess needs, it converges in its first attempt as without the
+// limit.
+TEST_CASE("Quasi-Newton tests the last iterate of an attempt", "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 6.0, 9.0}));
+  RequireNotFirstDofs(p, 3);
+  const auto l0 = UpperRoot(p, 4.0);
+  const std::pair<std::complex<double>, GuessVector> guess = {
+      l0 + std::complex<double>(1.0e-3, 1.0e-3), {{1, 1.0}}};
+  const auto r = RunQuasiNewtonV(p, {guess}, 1, 1.5, tol);
+  int its = 0;
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::smatch m;
+    if (std::regex_search(r.out, m,
+                          std::regex(R"(Eigenvalue 0, Quasi-Newton converged in (\d+) )")))
+    {
+      its = std::stoi(m[1].str());
+    }
+  }
+  Mpi::Broadcast(1, &its, 0, Mpi::World());
+  REQUIRE(its > 1);
+  const auto r_its = RunQuasiNewtonV(p, {guess}, 1, 1.5, tol, 100, 0.0, its);
+  CAPTURE(r.out, r_its.out);
+  REQUIRE(r_its.eig.size() == 1);
+  CHECK(r_its.eig[0] == r.eig[0]);
+  CHECK(r_its.out == r.out);
+}
+
 // A PreconditionerLag of 0 updates the preconditioner at every iteration, as 1.
 TEST_CASE("Quasi-Newton takes a PreconditionerLag of 0 as 1", "[nleps][Serial][Parallel]")
 {
@@ -1194,41 +1225,90 @@ TEST_CASE("Quasi-Newton recognizes an eigenpair found before", "[nleps][Serial][
 }
 
 // An attempt which stalls is ended, and the guess is refined again without the stall exit
-// when it can change the result. Here the linear solves of the iteration are inexact: one
-// GMRES iteration, with the diagonal preconditioner of T(λ) at the fixed λ = 1.8i. From a
-// guess of the upper root of dof 1 with a small part on the decoupled dof 0, the residual
-// then stays above the tolerance 1e-12 from the 10th iteration on: the attempt stalls after
-// 31 iterations (two windows of 10 without a reduction of 10%).
+// when fewer eigenvalues are found than requested, or when it is nearer the target than
+// those found. Here the linear solves of the iteration are inexact: one GMRES iteration,
+// with the diagonal preconditioner of T(λ) at the fixed λ = 1.8i. From a guess of the
+// upper root of dof 1 with a small part on the decoupled dof 0, the residual then stays
+// above the tolerance 1e-12 from the 10th iteration on: the attempt ends at the end of the
+// second window of 10 iterations in a row which reduces it by less than 10%, and not
+// before.
 TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Parallel]")
 {
   constexpr double tol = 1.0e-12;
+  constexpr int lag = 10;
   const DiagonalLorentzProblem p(CoupledDofs({4.0, 6.0, 9.0}));
   RequireNotFirstDofs(p, 3);
   const auto l0 = UpperRoot(p, 4.0), l1 = UpperRoot(p, 6.0);
   const std::pair<std::complex<double>, GuessVector> stalling = {
       l0 + std::complex<double>(0.0, 1.0e-4), {{1, 1.0}, {0, 1.0e-8}}};
-  // The iterations of the first attempt, which stalls, and the output after it.
-  auto Stall = [](const std::string &out) -> std::pair<int, std::string>
+  // The first attempt, which stalls: its iterations, the residual norm of each of its
+  // iterates, and the output after it.
+  struct Stalled
   {
+    int its = 0;
+    std::vector<double> res;
+    std::string after;
+  };
+  auto Stall = [](const std::string &out)
+  {
+    Stalled a;
     std::smatch m;
-    if (!std::regex_search(
-            out, m,
-            std::regex(R"(Quasi-Newton stalled after (\d+) iterations, restarting\.)")))
+    if (!std::regex_search(out, m,
+                           std::regex(R"(Quasi-Newton stalled after (\d+) iterations )"
+                                      R"(\(residual norm ([0-9.e+-]+)\), moving on to )"
+                                      R"(the next guess\.)")))
     {
-      return {0, ""};
+      return a;
     }
-    return {std::stoi(m[1].str()), m.suffix().str()};
+    a.its = std::stoi(m[1].str());
+    a.res.assign(a.its + 1, -1.0);
+    a.res[a.its] = std::stod(m[2].str());
+    const std::string before = m.prefix().str();
+    const std::regex line(
+        R"((\d+) NLEPS \(nconv=0, restart=0\) residual norm ([0-9.e+-]+))");
+    for (auto i = std::sregex_iterator(before.begin(), before.end(), line);
+         i != std::sregex_iterator(); ++i)
+    {
+      if (const int j = std::stoi((*i)[1].str()); j < a.its)
+      {
+        a.res[j] = std::stod((*i)[2].str());
+      }
+    }
+    a.after = m.suffix().str();
+    return a;
+  };
+  // The iterate at which an attempt ends with the stall exit, from its residual norms: that
+  // which ends the second window in a row which reduces the residual by less than 10%. The
+  // windows end at the iterates j lag + 1 (the residual is checked after the step of
+  // iteration j lag), the first one from the guess.
+  auto StallEnd = [](const std::vector<double> &res)
+  {
+    int stalled = 0;
+    for (int j = 1, prev = 0; j * lag + 1 < static_cast<int>(res.size()); j++)
+    {
+      const int end = j * lag + 1;
+      stalled = (res[end] > 0.9 * res[prev]) ? stalled + 1 : 0;
+      if (stalled == 2)
+      {
+        return end;
+      }
+      prev = end;
+    }
+    return -1;
   };
   SECTION("Fewer eigenvalues found than requested")
   {
     // With no eigenvalue found, the only guess is refined again without the stall exit, to
     // the 100 iterations of an attempt, before the random guess.
-    const auto r = RunQuasiNewtonV(p, {stalling}, 1, 1.5, tol, 1, 1.8);
+    const auto r = RunQuasiNewtonV(p, {stalling}, 1, 1.5, tol, 1, 1.8, 100, lag);
     CAPTURE(r.out);
     if (Mpi::Root(Mpi::World()))
     {
-      const auto [its, after] = Stall(r.out);
-      CHECK(its == 31);
+      const auto a = Stall(r.out);
+      REQUIRE(a.its > 0);
+      CHECK(std::ranges::min(a.res) >= 0.0);
+      CHECK(a.its == StallEnd(a.res));
+      const auto &after = a.after;
       const auto again = after.find("Refining again the 1 initial guess which stalled");
       CHECK(again != std::string::npos);
       CHECK((again != std::string::npos &&
@@ -1242,15 +1322,18 @@ TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Paralle
     // guess which stalled is then refined again, in an attempt without the stall exit.
     const auto r =
         RunQuasiNewtonV(p, {stalling, {l1 + std::complex<double>(0.0, 1.0e-4), {{2, 1.0}}}},
-                        1, 1.5, tol, 1, 1.8);
+                        1, 1.5, tol, 1, 1.8, 100, lag);
     CAPTURE(r.out);
     REQUIRE(r.eig.size() == 1);
     CHECK((std::abs(r.eig[0] - l1) <= 1.0e-8 * std::abs(l1) ||
            std::abs(r.eig[0] - l0) <= 1.0e-8 * std::abs(l0)));
     if (Mpi::Root(Mpi::World()))
     {
-      const auto [its, after] = Stall(r.out);
-      CHECK(its == 31);
+      const auto a = Stall(r.out);
+      REQUIRE(a.its > 0);
+      CHECK(std::ranges::min(a.res) >= 0.0);
+      CHECK(a.its == StallEnd(a.res));
+      const auto &after = a.after;
       const auto found = after.find("Eigenvalue 0, Quasi-Newton converged in");
       CHECK(found != std::string::npos);
       CHECK((found != std::string::npos &&

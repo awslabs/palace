@@ -641,15 +641,8 @@ int QuasiNewtonSolver::Solve()
     double res_check = res;  // Residual at the previous preconditioner update check
 
     int it = 0, diverged_it = 0, stalled_windows = 0;
-    while (it < nleps_it)
+    while (true)
     {
-      if (print > 0)
-      {
-        Mpi::Print(GetComm(),
-                   "{:d} NLEPS (nconv={:d}, restart={:d}) residual norm {:.6e}\n", it, k,
-                   restart, res);
-      }
-
       // End if residual below tolerance, for the extended eigenpair and for the eigenpair
       // (λ, x) of T itself, T(λ) x = u: with deflation, x is not normalized, and ‖x‖ < 1
       // when x lies near the span of the deflated eigenvectors.
@@ -664,7 +657,30 @@ int QuasiNewtonSolver::Solve()
         }
         norm_x = linalg::Norml2(GetComm(), x);
       }
-      if (res < rtol && linalg::Norml2(GetComm(), u) < rtol * norm_x)
+      const bool converged = (res < rtol && linalg::Norml2(GetComm(), u) < rtol * norm_x);
+
+      // An attempt which does not converge ends when it has stalled in two windows in a row
+      // (with stall_exit), or at the iteration limit: once its last iterate is tested.
+      if (!converged && (stalled_windows >= 2 || it == nleps_it))
+      {
+        const bool stalled = (stalled_windows >= 2);
+        if (print > 0)
+        {
+          Mpi::Print(GetComm(),
+                     "Eigenvalue {:d}, Quasi-Newton {} {:d} iterations (residual norm "
+                     "{:.6e}), {}.\n",
+                     k, stalled ? "stalled after" : "did not converge in", it, res,
+                     next_attempt);
+        }
+        return stalled ? Outcome::STALLED : Outcome::FAILED;
+      }
+      if (print > 0)
+      {
+        Mpi::Print(GetComm(),
+                   "{:d} NLEPS (nconv={:d}, restart={:d}) residual norm {:.6e}\n", it, k,
+                   restart, res);
+      }
+      if (converged)
       {
         const bool in_range = (eig.imag() > sigma.imag());
         // The eigenpair is deflated if its eigenvector is not in the span of the deflated
@@ -851,18 +867,9 @@ int QuasiNewtonSolver::Solve()
         stalled_windows = (stall_exit && res > 0.9 * res_check) ? stalled_windows + 1 : 0;
         res_check = res;
       }
-      // With stall_exit, an attempt which stalls in two windows in a row is ended.
-      if (stalled_windows >= 2)
-      {
-        if (print > 0)
-        {
-          Mpi::Print(GetComm(),
-                     "Eigenvalue {:d}, Quasi-Newton stalled after {:d} iterations, {}.\n",
-                     k, it + 1, next_attempt);
-        }
-        return Outcome::STALLED;
-      }
-      if (update)
+      // An attempt which has stalled in two windows in a row ends unless its new iterate
+      // has converged: either way, the preconditioner is not needed again.
+      if (update && stalled_windows < 2)
       {
         eig_opInv = eig;
         opA2 = (*funcA2)(eig_opInv);
@@ -881,18 +888,7 @@ int QuasiNewtonSolver::Solve()
       }
 
       it++;
-      if (it == nleps_it)
-      {
-        if (print > 0)
-        {
-          Mpi::Print(GetComm(),
-                     "Eigenvalue {:d}, Quasi-Newton did not converge in {:d} iterations, "
-                     "{}.\n",
-                     k, nleps_it, next_attempt);
-        }
-      }
     }
-    return Outcome::FAILED;
   };
 
   // Refines initial guess g (num_init_guess for the random guess) in up to max_restart + 1
@@ -909,11 +905,16 @@ int QuasiNewtonSolver::Solve()
     while (restart <= max_restart)
     {
       // With no deflated eigenpair, a new attempt from the same initial guess repeats the
-      // last one (the same guess and c vector, and no deflation component), except for the
-      // random guess made of two initial guesses: the search moves on to the next guess
-      // instead.
+      // last one (the same guess and c vector, and no deflation component; exactly, unless
+      // the linear solves start from their last solution with "InitialGuess"), except for
+      // the random guess made of two initial guesses: the search moves on to the next guess
+      // instead. With fewer eigenvalues found than requested, a guess is always followed by
+      // another one (the random guess last).
       const bool same_attempt = (k == 0) && (g < num_init_guess || num_init_guess < 3);
-      switch (Attempt(g, restart, stall_exit, "restarting"))
+      const char *next_attempt = (!same_attempt && restart < max_restart) ? "restarting"
+                                 : (g < num_init_guess) ? "moving on to the next guess"
+                                                        : "ending the search";
+      switch (Attempt(g, restart, stall_exit, next_attempt))
       {
         case Outcome::FOUND:
           // The random guess goes on, as a new one, until the requested number is found.
@@ -984,11 +985,22 @@ int QuasiNewtonSolver::Solve()
     }
     std::ranges::stable_sort(nearer, [&](const auto i, const auto j)
                              { return eigenvalues[i].imag() < eigenvalues[j].imag(); });
-    for (const auto i : nearer)
+    bool first = true;
+    for (auto pos = nearer.begin(); pos != nearer.end(); ++pos)
     {
-      if (Nearer(i))
+      if (Nearer(*pos))
       {
-        Attempt(i, 0, i >= guess_idx, "next initial guess");
+        if (print > 0 && first)
+        {
+          Mpi::Print(GetComm(), "Refining the initial guesses left which are nearer the "
+                                "target than the eigenvalues found\n");
+        }
+        first = false;
+        // An attempt which does not converge leaves the eigenvalues found, and so which of
+        // the next guesses are nearer the target.
+        const bool last = std::none_of(pos + 1, nearer.end(), Nearer);
+        Attempt(*pos, 0, *pos >= guess_idx,
+                last ? "ending the search" : "moving on to the next guess");
       }
     }
   }
