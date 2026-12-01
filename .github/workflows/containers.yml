@@ -82,6 +82,7 @@ jobs:
       matrix:
         include:
           - {runner: arm64}
+          - {runner: x64}
     runs-on: [self-hosted, '${{ matrix.runner }}']
     steps:
       # Two events bypass the paths-filter:
