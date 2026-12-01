@@ -7,7 +7,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <cmath>
 #include <limits>
 #include <map>
 #include <memory>
@@ -64,17 +63,17 @@ constexpr int FarFieldMaxDirectionsPerBatch = 256;
 void AppendPointRuleSignature(FaceConfigKey &key,
                               const std::vector<mfem::IntegrationPoint> &pts)
 {
-  // Coordinate and weight bits are ordered by quadrature point and component. This is
-  // part of the process-lifetime registry identity, not merely a collision guard.
-  // Every IEEE-754 bit, including signed zero, is kept so the registry never reuses a
-  // rule whose supplied point data differ.
+  // Coordinate and weight keys are ordered by quadrature point and component. This is
+  // part of the process-lifetime registry identity, not merely a collision guard. Keys
+  // keep every bit in double (see ReferenceKey), so the registry never reuses a rule
+  // whose supplied point data differ beyond roundoff.
   key.push_back(static_cast<long long>(pts.size()));
   for (const auto &ip : pts)
   {
-    key.push_back(RealKeyBits(ip.x));
-    key.push_back(RealKeyBits(ip.y));
-    key.push_back(RealKeyBits(ip.z));
-    key.push_back(RealKeyBits(ip.weight));
+    key.push_back(ReferenceKey(ip.x));
+    key.push_back(ReferenceKey(ip.y));
+    key.push_back(ReferenceKey(ip.z));
+    key.push_back(ReferenceKey(ip.weight));
   }
 }
 
@@ -89,7 +88,7 @@ void VerifyMappedRuleMatches(const mfem::IntegrationRule &ir,
     const auto &b = pts[static_cast<std::size_t>(q)];
     const real_t err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
                                  std::abs(a.z - b.z), std::abs(a.weight - b.weight)});
-    MFEM_VERIFY(err <= 1.0e-12,
+    MFEM_VERIFY(err <= ReferenceKeyTol(),
                 "Canonical trace-rule key reused for different mapped reference points; "
                 "refine the finite MFEM/NCMesh face-map key before using this group!");
   }

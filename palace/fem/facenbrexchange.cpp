@@ -58,7 +58,7 @@ void VerifyPointSet(const std::vector<mfem::IntegrationPoint> &reference,
     const auto &b = pts[q];
     const real_t err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
                                  std::abs(a.z - b.z), std::abs(a.weight - b.weight)});
-    MFEM_VERIFY(err <= 1.0e-12,
+    MFEM_VERIFY(err <= ReferenceKeyTol(),
                 "Face-neighbor point key reused for different reference points!");
   }
 }
@@ -74,7 +74,7 @@ void VerifyRegisteredIr(const mfem::IntegrationRule &ir,
     const auto &b = pts[static_cast<std::size_t>(q)];
     const real_t err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
                                  std::abs(a.z - b.z), std::abs(a.weight - b.weight)});
-    MFEM_VERIFY(err <= 1.0e-12,
+    MFEM_VERIFY(err <= ReferenceKeyTol(),
                 "Face-neighbor point key reused for different reference points!");
   }
 }
@@ -82,17 +82,16 @@ void VerifyRegisteredIr(const mfem::IntegrationRule &ir,
 void AppendPointRuleSignature(PointConfigKey &key,
                               const std::vector<mfem::IntegrationPoint> &pts)
 {
-  // Coordinate and weight bits are ordered by quadrature point and component. This
+  // Coordinate and weight keys are ordered by quadrature point and component. This
   // keeps canonical rules reusable across exchange rebuilds while distinguishing any
-  // caller-supplied rule with changed point data. Every IEEE-754 bit is kept, including
-  // signed zero.
+  // caller-supplied rule with changed point data (see ReferenceKey).
   key.push_back(static_cast<long long>(pts.size()));
   for (const auto &ip : pts)
   {
-    key.push_back(RealKeyBits(ip.x));
-    key.push_back(RealKeyBits(ip.y));
-    key.push_back(RealKeyBits(ip.z));
-    key.push_back(RealKeyBits(ip.weight));
+    key.push_back(ReferenceKey(ip.x));
+    key.push_back(ReferenceKey(ip.y));
+    key.push_back(ReferenceKey(ip.z));
+    key.push_back(ReferenceKey(ip.weight));
   }
 }
 

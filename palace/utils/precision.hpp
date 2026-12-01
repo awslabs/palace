@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 #include <limits>
@@ -35,11 +36,31 @@ constexpr real_t RoundoffTol(double tol)
   }
 }
 
-// Bit pattern of a real_t as an integer key, for exact matching of coordinates and weights.
-inline long long RealKeyBits(real_t x)
+// Integer key for a reference-element coordinate or quadrature weight. Double keeps every
+// bit. In single precision, face-orientation maps can put the same point a few ULP apart,
+// which would give it several keys and duplicate the operators built per key, so the key
+// drops the 10 low mantissa bits. Keys then resolve about 1e-4 relative, coarser than that
+// roundoff and finer than the spacing of quadrature points. A value on a rounding boundary
+// can still get two keys, which only costs a duplicate operator.
+inline long long ReferenceKey(real_t x)
 {
   using Bits = std::conditional_t<sizeof(real_t) == 4, std::uint32_t, std::uint64_t>;
-  return static_cast<long long>(std::bit_cast<Bits>(x));
+  const auto bits = std::bit_cast<Bits>(x);
+  if constexpr (std::is_same_v<real_t, double>)
+  {
+    return static_cast<long long>(bits);
+  }
+  else
+  {
+    return static_cast<long long>((bits + (Bits{1} << 9)) >> 10);
+  }
+}
+
+// Tolerance for checking that a reused key matches its reference points: 1e-12 in double,
+// 32 machine epsilon in single, well inside one key bucket.
+constexpr real_t ReferenceKeyTol()
+{
+  return std::max(real_t(1.0e-12), real_t{32} * std::numeric_limits<real_t>::epsilon());
 }
 
 }  // namespace palace
