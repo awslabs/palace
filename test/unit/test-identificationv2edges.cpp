@@ -189,6 +189,36 @@ TEST_CASE("IdentificationV2 edges: the weld is the transitive closure at the sma
   Add(t, {0, 0, 0, 1, 0, 0, 0, 1, 0}, 3, identv2::kKindMetal);
   Add(t, {1 + 1.5 * tol, 0, 0, 2, 0, 0, 2, 1, 0}, 3, identv2::kKindMetal);
   CHECK(identv2::ClassifyBoundaryTriangles(t, 2.0, 1.9).node.size() == 6);
+  // MINOR-2 of the code review: a rotated 40 x 10 um sheet at a chip offset and its twin
+  // 0.3 tol_G1 away along x, copies on both sides of the weld grid's walls (cell 2 tol_G1):
+  // welded, the sheet keeps its 41 x 11 nodes and ONE loop.
+  const double X = 1.0e4, tol_x = identv2::FilterTolerance(X, 1.9);
+  const double c = std::cos(0.3711), s = std::sin(0.3711);
+  BoundaryTriangles twins;
+  std::size_t straddle = 0;
+  for (int n = 0; n < 800; n++)
+  {
+    const int copy = n / 400, i = (n % 400) / 10, j = n % 10;
+    std::array<double, 12>
+        q{};  // the cell's corners (i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)
+    for (int k = 0; k < 4; k++)
+    {
+      const double u = i + (k == 1 || k == 2), v = j + (k >= 2);
+      const double x0 = 5250.37 + c * u - s * v, x1 = x0 + 0.3 * tol_x;
+      q[3 * k] = copy ? x1 : x0;
+      q[3 * k + 1] = -3450.21 + s * u + c * v;
+      straddle += std::floor(x0 / (2 * tol_x)) != std::floor(x1 / (2 * tol_x));
+    }
+    Add(twins, {q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8]}, 5,
+        identv2::kKindMetal);
+    Add(twins, {q[0], q[1], q[2], q[6], q[7], q[8], q[9], q[10], q[11]}, 5,
+        identv2::kKindMetal);
+  }
+  const EdgeClassification w = identv2::ClassifyBoundaryTriangles(twins, X, 1.9);
+  CHECK(straddle > 0);
+  CHECK(w.node.size() == 41 * 11);
+  const auto chains = identv2::BuildChains(w, X, 1.9);
+  CHECK((chains.chains.size() == 1 && chains.loops == 1 && chains.kept_nodes == 4));
 }
 
 TEST_CASE("IdentificationV2 edges: the conductor is the smallest attribute (C2)",

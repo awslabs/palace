@@ -185,6 +185,22 @@ TEST_CASE("IdentificationV2 chains: a sheet's loop, its start, direction and fix
   const auto sq = BuildChains(cq, 1.0, kR);
   REQUIRE(sq.chains.size() == 1);
   CHECK(sq.chains[0].fixed == std::vector<std::uint8_t>{1, 1, 0, 0});
+
+  // MINOR-3 of the code review: the start is the smallest KEPT node, not the smallest raw
+  // node: the square's left side carries a node at x = -tol / 4, the loop's smallest raw
+  // node, within the tolerance of its chord, so the filter removes it.
+  const double tol = FilterTolerance(1.0, kR);
+  BoundaryTriangles m;
+  Add(m, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
+  Add(m, {{{0, 0, 0}, {1, 1, 0}, {-0.25 * tol, 0.5, 0}}}, 1, kKindMetal);
+  Add(m, {{{-0.25 * tol, 0.5, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
+  const auto cm = ClassifyBoundaryTriangles(m, 1.0, kR);
+  const auto sm = BuildChains(cm, 1.0, kR);
+  REQUIRE(sm.chains.size() == 1);
+  const auto &lm = sm.chains[0];
+  CHECK(cm.node[0] == Point3{-0.25 * tol, 0.5, 0});
+  CHECK((lm.node.size() == 5 && lm.kept.size() == 4 && lm.start_rule == 0));
+  CHECK((lm.kept[0] == 0 && Walk(cm, lm)[0] == Point3{0, 0, 0}));
 }
 
 TEST_CASE("IdentificationV2 chains: ends at contacts and at junctions",

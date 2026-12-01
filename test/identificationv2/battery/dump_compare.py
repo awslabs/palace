@@ -7,7 +7,9 @@ pass's directory postpro/diagnostics/identification-v2/iteration<k>/ of a run wi
   python dump_compare.py oracle <dump> <plan dir> <base12> <proofs>   the kept index sets of every chain against
       the reference's chains of the same chip (filter_battery.chip_chains: base 12 with the record's filter), positions
       taken to the file's units by the dump's scale and matched within 4 ulp of X (the scaling rule, T5 (b))
-Not run by CTest (ruling P1-R11 (c)); numpy (and scipy for oracle)."""
+  python dump_compare.py diel <run dir> <base12>   the DIEL and DIEL-UNDECIDED rows against base 12's dielectric
+      edges on the run's mesh and configuration, edge and class (MINOR-5 of the code review)
+Not run by CTest (ruling P1-R11 (c)); numpy (and scipy for oracle and diel)."""
 import hashlib, json, sys
 from pathlib import Path
 import numpy as np
@@ -77,6 +79,59 @@ def oracle(dump, plan_dir, base12, proofs):
     return 0 if n["differ"] == 0 and n["unmatched_nodes"] == 0 and n["chains"] == n["reference"] else 1
 
 
+def reference_diel(cfg, R, base12):
+    """base 12's dielectric edges of the mesh (classify without smooth_folds, as P1's oracle) with each edge's m on
+    the interface surface (captured from _dielectric_edges' own calls): positions (file units), m, X"""
+    sys.path.insert(0, str(base12))
+    import identv2.classify as cf
+    from identv2.mesh import read_msh2, setup_from_config
+    from identv2.params import Params
+    cf.smooth_folds = lambda X, T, metal, U, fcand, P_, inc=None: np.zeros(len(fcand), bool)
+    cap, si, mh, de = {}, cf.subdivided_incidences, cf._metal_halfplanes, cf._dielectric_edges
+    cf.subdivided_incidences = lambda *a, **k: cap.setdefault("si", []).append(si(*a, **k)) or cap["si"][-1]
+    cf._metal_halfplanes = lambda *a, **k: cap.setdefault("mh", []).append(mh(*a, **k)) or cap["mh"][-1]
+
+    def dielectric_edges(*a, **k):
+        cap["si"], cap["mh"] = [], []
+        out = de(*a, **k)
+        cap["U"], cap["m"] = cap["si"][0][4], cap["mh"][0][0]
+        return out
+    cf._dielectric_edges = dielectric_edges
+    md = read_msh2(cfg["Model"]["Mesh"])
+    X = float(np.abs(md.X).max())
+    ec = cf.classify(md, setup_from_config(cfg), Params.make(R, X), None)
+    m = {tuple(e): int(k) for e, k in zip(cap.get("U", np.zeros((0, 2))).tolist(), cap.get("m", []))}
+    return ec.X[ec.diel], np.array([m[tuple(e)] for e in ec.diel.tolist()], np.int64), X
+
+
+def diel(run, base12):
+    """MINOR-5 of the code review: the dump's DIEL (m >= 3) and DIEL-UNDECIDED (m = 2, not opposite) rows against
+    base 12's dielectric edges on the same mesh and configuration, edge for edge (both ends matched within 4 tol_F,
+    file units) and class for class"""
+    from scipy.spatial import cKDTree
+    cfg = json.load(open(Path(run) / "config.json"))
+    d = Path(run) / "postpro" / "diagnostics" / "identification-v2" / "iteration1"
+    per = json.load(open(d / "perimeter.json"))
+    scale = per["MeshLengthRelativeScale"]
+    ref, m, X = reference_diel(cfg, per["Nondimensional"]["R"] * scale, base12)
+    node, en, cl = np.load(d / "node_xyz.npy") * scale, np.load(d / "edge_nodes.npy"), np.load(d / "edge_class.npy")
+    mine = np.flatnonzero(np.isin(cl, (7, 8)))
+    tol = 4 * 4096 * np.finfo(float).eps * (X + per["Nondimensional"]["R"] * scale)
+    n = dict(dump_diel=int((cl == 7).sum()), dump_diel_undecided=int((cl == 8).sum()), reference_m3=int((m >= 3).sum()),
+             reference_m2=int((m == 2).sum()), unmatched_dump=0, unmatched_reference=0, class_differs=0)
+    tree = cKDTree(ref.reshape(-1, 3)) if len(ref) else None
+    seen = set()
+    for k in mine:
+        hit = [tree.query_ball_point(node[en[k, e]], tol) if tree else [] for e in (0, 1)]
+        both = sorted({i // 2 for i in hit[0]} & {i // 2 for i in hit[1]})
+        n["unmatched_dump"] += not both
+        n["class_differs"] += int(bool(both) and (cl[k] == 7) != (m[both[0]] >= 3))
+        seen.update(both)
+    n["unmatched_reference"] = len(ref) - len(seen)
+    print("diel: " + json.dumps(n))
+    return 0 if n["unmatched_dump"] == n["unmatched_reference"] == n["class_differs"] == 0 and len(mine) else 1
+
+
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
-    sys.exit(dict(same=same, kept=kept, oracle=oracle)[mode](*args))
+    sys.exit(dict(same=same, kept=kept, oracle=oracle, diel=diel)[mode](*args))

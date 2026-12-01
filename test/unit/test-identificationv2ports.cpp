@@ -712,13 +712,14 @@ TEST_CASE("IdentificationV2 T7 ports: test_anchors_total's loops under rolls, se
 }
 
 TEST_CASE("IdentificationV2 T7 ports: the loop start of reference round 13 (PENDING)",
-          "[identificationv2][Serial][.pending-round13]")
+          "[identificationv2][Serial][pending-round13][!shouldfail]")
 {
   // PENDING (rulings P1-R5, P1-R14): the assertions of test_battery_rv11, test_anchors and
   // test_anchors_total that need the loop start of reference round 13: a loop's start maps
   // to the image of its start under every motion. P1's start is PROVISIONAL (the
-  // lexicographically smallest kept node: a frame's choice), so this case is expected to
-  // fail until the rule of record lands; it is hidden from the test streams.
+  // lexicographically smallest kept node: a frame's choice), so these assertions fail until
+  // the rule of record lands: the case is marked [!shouldfail] (it passes while they fail;
+  // once they hold, it fails, and the mark is removed with the rule's commit).
   for (const auto &[name, variants] :
        {std::pair{"battery-rv11", 124}, std::pair{"anchors", 4},
         std::pair{"anchors-total", 16}})
