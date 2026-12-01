@@ -278,6 +278,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S CUT (design note P10b+c sections 2-3, decision 2477; lane
+    idv2-p10b1, commit 2 of P10b): a new build-time package
+    `examples/surface_response_library/devcut/` (Python 3, numpy, scipy, shapely) reads a
+    device from its mesh and its Palace configuration by rule (no file per design), cuts one
+    model problem in its own frame (rule F1), with R from the problem and the cut's micron
+    constants kept, kinds its conductors (a ground the cut severs stays one conductor), and
+    writes the window mesher's polygon sets, pockets and facts with no lumped port drawn
+    (rule F2). The device-cut lane's 72 model cuts are reproduced byte for byte. No Palace
+    code, output or schema changes.
   - THE WINDOW MESHER TAKES THE LIBRARY BUILDERS' RULES BEHIND KEYWORDS (design note P10b+c
     section 4.6, decision 2477; lane idv2-p10b1, commit 1 of P10b): the lineage's mesher-v3
     to v6 rules (cavities, the ends attribute, vacuum slab levels, the bare plane, port faces,
