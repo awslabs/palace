@@ -216,6 +216,10 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
   result.file_max_abs = iodata.mesh_file_max_abs;
   Mpi::GlobalMax(1, &result.file_digits, comm);
   Mpi::GlobalMax(1, &result.file_max_abs, comm);
+  double crack_displacement = iodata.crack_displacement;
+  Mpi::GlobalMax(1, &crack_displacement, comm);
+  StopOnCrackDisplacement(crack_displacement / iodata.units.GetMeshLengthRelativeScale(),
+                          FilterTolerance(result.X, R));
   result.R = R;
   LocalTrianglePack pack = PackLocalTriangles(iodata, mesh);
   // Per triangle 9 doubles and 4 ints (attribute, kind, two materials): 88 B.
@@ -236,6 +240,7 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
   Mpi::GlobalSum(2, quadrilaterals, comm);
   result.quadrilateral_boundary = quadrilaterals[0];
   result.quadrilateral_other = quadrilaterals[1];
+  StopOnQuadrilateralFaces(result.quadrilateral_boundary);
   result.triangles = int_plan.total / 4;
   result.gathered_bytes = xyz_plan.total * std::int64_t(sizeof(double)) +
                           int_plan.total * std::int64_t(sizeof(int));
@@ -253,6 +258,9 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
     result.chains = BuildChains(result.classification, result.X, R);
     result.root_peak_memory = memory_reporting::GetPeakMemory();
   }
+  std::int64_t metal_side_nodes = result.chains.metal_side_nodes;
+  Mpi::Broadcast(1, &metal_side_nodes, 0, comm);
+  StopOnMetalSideNodes(metal_side_nodes);
   return result;
 }
 
@@ -271,6 +279,38 @@ std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance)
   return fmt::format("IDENTIFICATION v2: coordinate quantum {:.3e} <= filter tolerance "
                      "{:.3e} (mesh units)\n",
                      q, tolerance);
+}
+
+void StopOnQuadrilateralFaces(std::int64_t faces)
+{
+  MFEM_VERIFY(faces == 0,
+              "IDENTIFICATION v2 REFUSED (ruling P1-R7): the mesh holds "
+                  << faces
+                  << " quadrilateral metal, port or truncation faces; identification v2 "
+                     "reads triangles only. The identification of record serves this mesh: "
+                     "turn the developer switch of identification v2 off.");
+}
+
+void StopOnCrackDisplacement(double displacement, double tolerance)
+{
+  MFEM_VERIFY(!(displacement >= 0.25 * tolerance),
+              "IDENTIFICATION v2 STOP (ruling P1-R8): the crack displacement bound "
+              "CrackDisplacementFactor x h_min / order = "
+                  << displacement << " reaches a quarter of the subdivision's tolerance "
+                  << tolerance
+                  << " (nondimensional): the two faces of a cracked sheet would not weld. "
+                     "Lower Model.CrackDisplacementFactor.");
+}
+
+void StopOnMetalSideNodes(std::int64_t nodes)
+{
+  MFEM_VERIFY(
+      nodes == 0,
+      "IDENTIFICATION v2 STOP (ruling P1-R1): "
+          << nodes
+          << " raw chain nodes that the exact filter removes lie between two pieces "
+             "whose metal sides differ by more than 60 degrees; version 2 does not "
+             "choose a side there.");
 }
 
 }  // namespace palace::identv2

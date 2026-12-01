@@ -7101,8 +7101,9 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     // Scale and apply the displacements. We don't need to do anything special to constrain
     // the displacements at seam vertices (and associated high-order nodes on seam edges) to
     // to zero, because the normals from both sides will average out to zero.
-    displacements *= (iodata.model.crack_displ_factor * h_min /
-                      (nodes ? nodes->FESpace()->GetMaxElementOrder() : 1));
+    iodata.crack_displacement = iodata.model.crack_displ_factor * h_min /
+                                (nodes ? nodes->FESpace()->GetMaxElementOrder() : 1);
+    displacements *= iodata.crack_displacement;
     new_mesh->MoveNodes(displacements);
   }
 

@@ -50,7 +50,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     THE TWO LOAD-TIME LINES of the new identification (the mesh file's coordinate quantum
     against the filter's tolerance; the chain nodes within a factor 4 of it); nothing else is
     changed by it. The mesh load keeps two numbers of the file's coordinates for it in every
-    run, with no output. With the
+    run, with no output. THREE NAMED STOPS with the switch on: a mesh whose metal, port or
+    truncation boundary holds quadrilateral faces is refused (`IDENTIFICATION v2 REFUSED`;
+    the identification of record serves it with the switch off), and the run stops by name
+    where the crack displacement reaches a quarter of the new identification's weld
+    tolerance or where a chain's metal side flips at a node the filter removes. With the
     switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.

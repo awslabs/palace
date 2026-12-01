@@ -56,6 +56,12 @@ public:
   int mesh_file_digits = 0;
   double mesh_file_max_abs = 0.0;
 
+  // The displacement bound mesh::Load applied to the faces it cracked
+  // (CrackDisplacementFactor x h_min / order, mesh units; 0 where nothing was displaced),
+  // for identification v2's named stop (ruling P1-R8). Kept for every run; read only at its
+  // seam.
+  double crack_displacement = 0.0;
+
 private:
   bool init;
 

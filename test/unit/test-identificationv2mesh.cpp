@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -32,8 +33,9 @@ namespace
 // 1/4 < y < 3/4 (8 triangles) beside a lumped port (attribute 11) over 1/4 < x < 1/2
 // (4 triangles); the rest of the plane holds no boundary element (20 untagged faces). The
 // box's sides keep attributes 1 to 6 (192 triangles). The sheet's edge on the side x = 1
-// is C, its edge on the port P, its two others S.
-mfem::Mesh SheetMesh()
+// is C, its edge on the port P, its two others S. `offset` moves every vertex by (1, 1, 1)
+// x offset.
+mfem::Mesh SheetMesh(double offset = 0.0)
 {
   auto box = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON);
   auto Centroid = [&box](const mfem::Array<int> &v)
@@ -65,7 +67,8 @@ mfem::Mesh SheetMesh()
   mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE() + int(plane.size()));
   for (int i = 0; i < box.GetNV(); i++)
   {
-    mesh.AddVertex(box.GetVertex(i));
+    const double *x = box.GetVertex(i);
+    mesh.AddVertex(x[0] + offset, x[1] + offset, x[2] + offset);
   }
   for (int e = 0; e < box.GetNE(); e++)
   {
@@ -343,4 +346,92 @@ TEST_CASE("IdentificationV2 edge stage on refined meshes keeps the same kept cha
     CHECK(uniform.chains.raw_nodes > before.chains.raw_nodes);
     CHECK(nonconforming.chains.raw_nodes > before.chains.raw_nodes);
   }
+}
+
+TEST_CASE("IdentificationV2 named stops of version 2",
+          "[identificationv2][Serial][Parallel]")
+{
+  using Catch::Matchers::ContainsSubstring;
+  // P1-R7: quadrilateral truncation faces (a cube of hexahedra): refused by name on every
+  // process, after the global count.
+  auto hexes = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON);
+  mfem::ParMesh hex_mesh(MPI_COMM_WORLD, hexes);
+  IoData hex_iodata(Units(1.0, 1.0));
+  hex_iodata.domains.materials.resize(1);
+  hex_iodata.domains.materials[0].attributes = {1};
+  CHECK_THROWS_WITH(RunEdgeStage(hex_iodata, hex_mesh, 1.9e-6),
+                    ContainsSubstring("IDENTIFICATION v2 REFUSED (ruling P1-R7)"));
+  // P1-R8: a crack displacement bound at a quarter of tol_G1 stops; below it the stage
+  // runs.
+  IoData iodata(Units(1.0, 1.0));
+  ConfigureSheet(iodata);
+  auto serial = SheetMesh();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const double tol = FilterTolerance(1.0, 1.9e-6);
+  iodata.crack_displacement = Mpi::Root(MPI_COMM_WORLD) ? 0.25 * tol : 0.0;
+  CHECK_THROWS_WITH(RunEdgeStage(iodata, mesh, 1.9e-6),
+                    ContainsSubstring("IDENTIFICATION v2 STOP (ruling P1-R8)"));
+  iodata.crack_displacement = Mpi::Root(MPI_COMM_WORLD) ? 0.24 * tol : 0.0;
+  CHECK_NOTHROW(RunEdgeStage(iodata, mesh, 1.9e-6));
+  // P1-R1: a welded mesh has no metal-side flip (design note 2.3), so the stop is shown on
+  // its function; the stage calls it with the root's count on every process.
+  CHECK_THROWS_WITH(StopOnMetalSideNodes(1),
+                    ContainsSubstring("IDENTIFICATION v2 STOP (ruling P1-R1)"));
+  CHECK_NOTHROW(StopOnMetalSideNodes(0));
+  CHECK_NOTHROW(StopOnQuadrilateralFaces(0));
+}
+
+TEST_CASE_METHOD(test::PerRankTempDir,
+                 "IdentificationV2 a cracked sheet gives the classes of its uncracked file",
+                 "[identificationv2][Serial]")
+{
+  // The review's MINOR-3 through Palace's own load: the sheet (PEC) beside a PMC face where
+  // the port was (an interior PMC face is cracked by default), the mesh moved to
+  // 1000 + x (so the default crack displacement stays below tol_G1 / 4). The cracked PMC
+  // faces are one-sided but no truncation: the sheet's side on them stays S, as in the
+  // uncracked file; mesh::Load records the displacement bound it applied.
+  auto sheet = SheetMesh(1000.0);
+  const auto path = temp_dir / "sheet.mesh";
+  {
+    std::ofstream os(path);
+    os.precision(17);
+    sheet.Print(os);
+  }
+  auto Classes = [&](bool crack, double &displacement)
+  {
+    IoData iodata(Units(1.0, 1.0));
+    ConfigureSheet(iodata);
+    iodata.boundaries.lumpedport.clear();
+    iodata.boundaries.pmc.attributes = {11};
+    iodata.model.mesh = path.string();
+    iodata.model.clean_unused_elements = false;
+    if (!crack)
+    {
+      iodata.model.crack_bdr_elements = false;  // else the default: interior PMC cracked
+    }
+    auto loaded = mesh::Load(iodata, MPI_COMM_SELF);
+    mfem::ParMesh mesh(MPI_COMM_SELF, *loaded);
+    const auto stage = RunEdgeStage(iodata, mesh, 1.9e-6);
+    displacement = iodata.crack_displacement;
+    CHECK(iodata.boundaries.cracked_attributes.contains(11) == crack);
+    std::array<int, 9> n{};
+    for (const auto k : stage.classification.edge_class)
+    {
+      n[k]++;
+    }
+    return n;
+  };
+  double cracked_displacement = -1.0, uncracked_displacement = -1.0;
+  const auto cracked = Classes(true, cracked_displacement);
+  const auto uncracked = Classes(false, uncracked_displacement);
+  // Palace refines the elements at a crack (3 new vertices in the PMC strip here), so the
+  // NONE and dielectric sub-edges differ; every METAL class is the uncracked file's.
+  for (const int k : {kClassS, kClassP, kClassC, kClassW, kClassUndecided, kClassInterior})
+  {
+    CAPTURE(k);
+    CHECK(cracked[k] == uncracked[k]);
+  }
+  CHECK((cracked[kClassS] == 6 && cracked[kClassC] == 2 && cracked[kClassP] == 0));
+  CHECK((cracked_displacement > 0.0 && cracked_displacement < 1.0e-11));
+  CHECK(uncracked_displacement == 0.0);
 }

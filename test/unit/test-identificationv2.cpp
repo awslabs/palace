@@ -79,9 +79,23 @@ std::string CaptureStdout(const fs::path &file, F &&run)
   std::FILE *target = std::fopen(file.c_str(), "w");
   REQUIRE(target);
   dup2(fileno(target), fileno(stdout));
-  run();
-  std::fflush(stdout);
-  dup2(saved, fileno(stdout));
+  auto Restore = [&]()
+  {
+    std::fflush(stdout);
+    dup2(saved, fileno(stdout));
+  };
+  try
+  {
+    run();
+  }
+  catch (...)
+  {
+    Restore();  // stdout back before the exception leaves the case
+    close(saved);
+    std::fclose(target);
+    throw;
+  }
+  Restore();
   close(saved);
   std::fclose(target);
   std::ifstream input(file);
@@ -246,7 +260,16 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
                         std::vector<std::unique_ptr<Mesh>> meshes;
                         meshes.push_back(std::make_unique<Mesh>(MakeIslandMesh()));
                         LaplaceOperator laplace(iodata, meshes);
-                        SurfaceResponseOperator response(iodata, laplace);
+                        if (!on)
+                        {
+                          SurfaceResponseOperator response(iodata, laplace);
+                          return;
+                        }
+                        // The island is a mesh of hexahedra: past the seam's line, version
+                        // 2 refuses it by name (ruling P1-R7).
+                        CHECK_THROWS_WITH(SurfaceResponseOperator(iodata, laplace),
+                                          Catch::Matchers::ContainsSubstring(
+                                              "IDENTIFICATION v2 REFUSED (ruling P1-R7)"));
                       });
     CHECK(Occurrences(log, identv2::kSwitchOnLine) == (on ? 1 : 0));
   }
