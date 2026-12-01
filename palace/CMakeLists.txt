@@ -412,6 +412,7 @@ endif()
 # so contraction is off for these units alone. A unit case (the filter's bit canary) fails
 # if the option does not take effect.
 set(IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
 )

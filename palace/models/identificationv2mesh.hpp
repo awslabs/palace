@@ -42,7 +42,8 @@ LocalTrianglePack PackLocalTriangles(const IoData &iodata, const mfem::ParMesh &
 double GlobalCoordinateExtent(const mfem::ParMesh &mesh);
 
 // THE EDGE STAGE ASSEMBLED ON THE ROOT (design note 3.1; ruling P1-R3): X, the pack, the
-// gather of every rank's triangles to the root and there the array core at R. Every rank
+// gather of every rank's triangles to the root and there the array core and the chain
+// builder at R. Callable on any mesh (a refined one too). Every rank
 // calls every collective in one order, whatever its own size; the root alone holds the
 // classification, the other ranks keep only the global counts.
 struct EdgeStageResult
@@ -57,6 +58,7 @@ struct EdgeStageResult
   // the stage raised it); 0 on the other ranks.
   long root_memory_before = 0, root_peak_memory = 0;
   EdgeClassification classification;
+  ChainSet chains;
 };
 EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, double R);
 

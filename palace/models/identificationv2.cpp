@@ -54,6 +54,14 @@ void PrintEdgeStage(MPI_Comm comm, const EdgeStageResult &stage, double seconds)
              c.degenerate_dropped, c.untagged_dropped, c.merged,
              c.merged_different_attribute, c.edge_attribute_differs,
              stage.quadrilateral_boundary, stage.quadrilateral_other);
+  const ChainSet &ch = stage.chains;
+  Mpi::Print(comm,
+             "IDENTIFICATION v2: chains: {:d} ({:d} loops, {:d} open; ends {:d} END, {:d} "
+             "JUNCTION); raw nodes {:d}, kept by the exact filter {:d}; metal-side nodes "
+             "{:d}; loop starts provisional (the smallest kept node)\n",
+             ch.chains.size(), ch.loops, std::int64_t(ch.chains.size()) - ch.loops,
+             ch.end_ends, ch.junction_ends, ch.raw_nodes, ch.kept_nodes,
+             ch.metal_side_nodes);
 }
 
 }  // namespace

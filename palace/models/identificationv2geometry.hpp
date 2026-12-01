@@ -96,6 +96,41 @@ struct EdgeClassification
 EdgeClassification ClassifyBoundaryTriangles(const BoundaryTriangles &triangles, double X,
                                              double R);
 
+// The kinds of a chain's end (design note 2.1): END at a contact node (on a C, UNDECIDED or
+// W edge), JUNCTION at another break node (not two Gamma edges); none on a loop.
+inline constexpr std::int8_t kEndNone = 0, kEndEnd = 1, kEndJunction = 2;
+
+// One chain of Gamma (S and P) edges (SPEC S1.5; design note 2): its raw walk in canonical
+// order (the metal on the left by the majority of its raw pieces, else C4; a loop from its
+// provisional start, without that node repeated), the sub-edge of each raw piece (piece k
+// from node k to node k + 1, cyclic on a loop), the fixed nodes fed to the filter, and the
+// kept raw indices, increasing.
+struct EdgeChain
+{
+  bool loop = false;
+  std::vector<std::int64_t> node, piece;
+  std::vector<std::uint8_t> fixed;
+  std::vector<std::size_t> kept;
+  std::array<std::int8_t, 2> ends{kEndNone, kEndNone};
+  // A loop's start rule: 0 = PROVISIONAL, its lexicographically smallest kept node (ruling
+  // P1-R5; the rule of record after reference round 13).
+  std::int8_t start_rule = 0;
+};
+
+// The chains of a classification, listed by their first two nodes, with their counts and
+// the metal-side counter of ruling P1-R1 (raw nodes the filter removes between two raw
+// pieces whose n_metal differ by more than 60 degrees).
+struct ChainSet
+{
+  std::vector<EdgeChain> chains;
+  std::int64_t loops = 0, end_ends = 0, junction_ends = 0, raw_nodes = 0, kept_nodes = 0,
+               metal_side_nodes = 0;
+};
+
+// THE CHAIN BUILDER (SPEC S1.5, S1.8): the walk, the fixed nodes, THE EXACT FILTER on every
+// whole chain at X and R, the direction and the loop start.
+ChainSet BuildChains(const EdgeClassification &classification, double X, double R);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_GEOMETRY_HPP

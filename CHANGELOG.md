@@ -42,8 +42,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ASSEMBLY runs at each three-dimensional identification pass
     (`identificationv2mesh.cpp`): every rank sends its boundary triangles and its untagged
     material-interface faces to the root, which classifies the edges of the whole mesh and
-    prints four `IDENTIFICATION v2:` lines (the gathered triangles and bytes, the root's
-    memory, the tolerance, the sub-edges by class); nothing else is changed by it. With the
+    prints five `IDENTIFICATION v2:` lines (the gathered triangles and bytes, the root's
+    memory, the tolerance, the sub-edges by class) and THE CHAIN BUILDER's line
+    (`identificationv2chains.cpp`, contraction off: whole chains of the S and P edges, ends
+    at contacts and junctions, loops with a provisional start, every chain through the exact
+    filter with its fixed nodes); nothing else is changed by it. With the
     switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.

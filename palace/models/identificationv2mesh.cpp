@@ -244,6 +244,7 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
       gathered.material.insert(gathered.material.end(), {ints[4 * t + 2], ints[4 * t + 3]});
     }
     result.classification = ClassifyBoundaryTriangles(gathered, result.X, R);
+    result.chains = BuildChains(result.classification, result.X, R);
     result.root_peak_memory = memory_reporting::GetPeakMemory();
   }
   return result;

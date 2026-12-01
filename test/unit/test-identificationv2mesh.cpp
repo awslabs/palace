@@ -232,3 +232,56 @@ TEST_CASE("IdentificationV2 edge stage is the same at every rank count and parti
     }
   }
 }
+
+TEST_CASE("IdentificationV2 edge stage on refined meshes keeps the same kept chains",
+          "[identificationv2][Serial][Parallel]")
+{
+  // T8's claim at P1 level, IN MEMORY: the stage is called on the refined ParMesh itself
+  // (ruling P0-R5: an adaptive run passes the seam once, so no run reaches this). On a
+  // linear mesh refinement adds nodes on chords only: the kept positions of every chain are
+  // the same, uniformly refined and nonconformingly refined (hanging nodes on the sheet).
+  IoData iodata(Units(1.0, 1.0));
+  ConfigureSheet(iodata);
+  auto Kept = [](const EdgeStageResult &s)
+  {
+    std::vector<std::vector<Point3>> kept;
+    for (const auto &ch : s.chains.chains)
+    {
+      kept.emplace_back();
+      for (const auto k : ch.kept)
+      {
+        kept.back().push_back(s.classification.node[ch.node[k]]);
+      }
+    }
+    return kept;
+  };
+  auto serial = SheetMesh();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const auto before = RunEdgeStage(iodata, mesh, 1.9e-6);
+  mesh.UniformRefinement();
+  const auto uniform = RunEdgeStage(iodata, mesh, 1.9e-6);
+  auto nc_serial = SheetMesh();
+  nc_serial.EnsureNCMesh(true);
+  mfem::ParMesh nc_mesh(MPI_COMM_WORLD, nc_serial);
+  mfem::Array<int> marked;
+  for (int e = 0; e < nc_mesh.GetNE(); e++)
+  {
+    mfem::Vector c;
+    nc_mesh.GetElementCenter(e, c);
+    if (c(0) > 0.6)
+    {
+      marked.Append(e);
+    }
+  }
+  nc_mesh.GeneralRefinement(marked, 1);
+  const auto nonconforming = RunEdgeStage(iodata, nc_mesh, 1.9e-6);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    REQUIRE(before.chains.chains.size() == 1);
+    CHECK(Kept(before).front().size() == 4);
+    CHECK(Kept(uniform) == Kept(before));
+    CHECK(Kept(nonconforming) == Kept(before));
+    CHECK(uniform.chains.raw_nodes > before.chains.raw_nodes);
+    CHECK(nonconforming.chains.raw_nodes > before.chains.raw_nodes);
+  }
+}
