@@ -8,11 +8,21 @@ import re
 import unittest
 from pathlib import Path
 
-from limit import exponents, stamps
+import numpy as np
+
+from limit import convergence, exponents, stamps
 from limit.profile import PROCESS_OF_RECORD, Layer, Process, Profile, ProfileRefused
 
 REPO = Path(__file__).resolve().parents[4]
 READER = REPO / "palace" / "models" / "surfaceresponseoperator.cpp"
+
+
+def planted_record(eps_conv=0.01):
+    """A convergence record of a geometric ladder r = 0.5 (every type converged)."""
+    e = [np.array([1.0 - 0.01 * 0.5**k]) for k in range(3)] + [np.array([0.99])]
+    return convergence.model_record(
+        {t: e for t in ("SA", "MS", "MA")}, 4, 0.001, 0.002, eps_conv
+    )
 
 
 class FieldsTest(unittest.TestCase):
@@ -86,6 +96,8 @@ class EntryTest(unittest.TestCase):
             limit_form=form,
             levels_um={"THEORY": [0.002, 0.001], "NONE": [0.001]}[form],
             rates=exponents.type_rates(process),
+            convergence=planted_record(),
+            check=None,
             thin_leg=thin_leg,
             builder={"gmsh": "4.15.2"},
         )
@@ -105,9 +117,13 @@ class EntryTest(unittest.TestCase):
                     self.entry(thin_leg=bad)
 
     def test_the_library_wide_stamps(self):
-        self.assertEqual(stamps.LIBRARY_WIDE, ("Fabrication", "Layers", "LimitForm"))
+        self.assertEqual(
+            stamps.LIBRARY_WIDE, ("Fabrication", "Layers", "LimitForm", "ConvergenceBar")
+        )
         lib = stamps.library_stamps(self.entry())
-        self.assertEqual(sorted(lib), ["Fabrication", "Layers", "LimitForm"])
+        self.assertEqual(
+            sorted(lib), ["ConvergenceBar", "Fabrication", "Layers", "LimitForm"]
+        )
         with self.assertRaises(stamps.StampRefused):
             stamps.library_stamps({"Fabrication": {}})
 
@@ -163,6 +179,8 @@ class FormStampTest(unittest.TestCase):
                 limit_form="THEORY-ONE",
                 levels_um=[0.002, 0.001],
                 rates=exponents.type_rates(PROCESS_OF_RECORD),
+                convergence=planted_record(),
+                check=None,
                 thin_leg="meshed",
                 builder={},
             )
@@ -172,6 +190,8 @@ class FormStampTest(unittest.TestCase):
                 limit_form="THEORY",
                 levels_um=[0.002, 0.0005],
                 rates=exponents.type_rates(PROCESS_OF_RECORD),
+                convergence=planted_record(),
+                check=None,
                 thin_leg="meshed",
                 builder={},
             )

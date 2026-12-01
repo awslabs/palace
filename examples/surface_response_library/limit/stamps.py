@@ -13,6 +13,8 @@ reader refuses a missing or an unknown field (never a default); an entry whose l
 stamps differ from its library's is refused with the cause STAMP.
 """
 
+import math
+
 from .profile import INTERFACE_TYPES, Layer, Process, Profile
 
 FABRICATION = (
@@ -26,7 +28,7 @@ SIDEWALL_ALIAS = "SidewallAngleDegrees"
 THIN_LEG_OPTIONS = ("meshed", "solved")
 
 # The stamps every entry of one library shares (S2.8: one profile per library).
-LIBRARY_WIDE = ("Fabrication", "Layers", "LimitForm")
+LIBRARY_WIDE = ("Fabrication", "Layers", "LimitForm", "ConvergenceBar")
 
 
 class StampRefused(ValueError):
@@ -74,9 +76,12 @@ def process_from_fields(fabrication, layers):
     )
 
 
-def entry_stamps(process, *, limit_form, levels_um, rates, thin_leg, builder):
+def entry_stamps(
+    process, *, limit_form, levels_um, rates, convergence, check, thin_leg, builder
+):
     """The stamps of one entry: rates {type: (rate, point)} as exponents.type_rates gives
-    them; builder: the builder's own records (tool versions, ...)."""
+    them; convergence the model's convergence.model_record; check the third-level check's
+    check.check_model where it was built, else None; builder: the builder's own records."""
     from .forms import check_levels
 
     levels = check_levels(limit_form, levels_um)
@@ -96,8 +101,64 @@ def entry_stamps(process, *, limit_form, levels_um, rates, thin_leg, builder):
         "Exponents": {
             t: {"Rate": rates[t][0], "Point": rates[t][1]} for t in INTERFACE_TYPES
         },
+        "ConvergenceBar": convergence_bar(convergence),
+        "Convergence": convergence_field(convergence),
+        "Check": None if check is None else check_field(check),
         "ThinLeg": thin_leg,
         "Builder": dict(builder),
+    }
+
+
+def _number(x):
+    """A JSON-safe number: None for an infinite or undefined value."""
+    return float(x) if x is not None and math.isfinite(x) else None
+
+
+def convergence_bar(record):
+    return {
+        "EpsConv": record["eps_conv"],
+        "RMax": record["r_max"],
+        "GradedTypes": list(record["graded_types"]),
+    }
+
+
+def convergence_field(record):
+    """The convergence record's stamp: per type the summed numbers and the verdict."""
+    types = {}
+    for t in INTERFACE_TYPES:
+        rec = record["types"][t]
+        s = rec["summed"]
+        types[t] = {
+            "Delta": _number(s["delta"][0]),
+            "R": _number(s["r"][0]),
+            "BConv": _number(s["b_conv"][0]),
+            "HMove": _number(s["h_move"][0]),
+            "Converged": rec["converged"],
+            "Graded": t in record["graded_types"],
+            "DrivesRefused": rec["per_drive"]["n_refused"],
+            "Drives": rec["per_drive"]["n"],
+        }
+    return {
+        "Orders": list(record["orders"]),
+        "Levels": [record["coarse_um"], record["finest_um"]],
+        "Types": types,
+        "Refused": list(record["refused_types"]),
+        "NotConvergedUngraded": list(record["not_converged_ungraded"]),
+    }
+
+
+def check_field(record):
+    """The third-level check's stamp: per type its state, summed verdict and error."""
+    return {
+        t: {
+            "State": r["state"],
+            "Pass": r["pass"],
+            "Bar": r["bar"],
+            "Error": _number(r.get("error")),
+            "DrivesPassed": r.get("per_drive_passed"),
+            "Drives": r.get("n"),
+        }
+        for t, r in record.items()
     }
 
 

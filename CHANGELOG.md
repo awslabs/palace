@@ -290,7 +290,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `FAMILY-TAIL`, `THEORY`, `THEORY+CHECK`: one per library, an entry of another form
     refused, `STAMP`) and the extrapolation of the Q columns of 2D and 3D models, Palace's
     `surface-response-matrix.csv` included; the third-level check of S2.7 per drive and
-    summed, the verdict by the summed form.
+    summed, the verdict by the summed form; the convergence record of S2.12 (orders p - 1,
+    p, p + 1 at the finest corner level and the h / 2 step), its refusal and one automatic
+    retry taken on SA and MS (MA recorded and stamped, never refused alone), then
+    `CONVERGENCE`. See `examples/surface_response_library/limit/README.md`.
     `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
