@@ -639,6 +639,10 @@ TEST_CASE_METHOD(
   REQUIRE(check.report.rows.size() == 1);
   CHECK(check.report.stop);
   CHECK(check.report.rows[0].config_value == "none (vacuum only)");
+  // Row (b) with vacuum only keeps its generic words (small-code1-review MINOR-3).
+  CHECK_THAT(check.message,
+             ContainsSubstring("  -> STOP: set each entry above to the library's value, or "
+                               "use a library made for the configuration's values"));
 }
 
 // The supervisor's ruling on v1loadcheckfix3-review MINOR-2 (decision 2414): row (b) holds

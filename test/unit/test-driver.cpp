@@ -100,7 +100,8 @@ TEST_CASE("SurfaceResponseCurvedMeshLine: a mesh that is not curved prints no li
   }
 }
 
-// No surface-response key: no line (the curved mesh and the rounds alone print nothing).
+// No surface-response key: no line (the curved mesh and the rounds alone print nothing);
+// nor an electrostatic block in the explicit form (small-code1-review MINOR-2).
 TEST_CASE("SurfaceResponseCurvedMeshLine: no surface-response correction prints no line",
           "[driver][Serial][Parallel]")
 {
@@ -114,6 +115,22 @@ TEST_CASE("SurfaceResponseCurvedMeshLine: no surface-response correction prints 
     CHECK(order == 2);
     CHECK(line.empty());
   }
+  // The explicit form (hand-placed Models and Patches, no Library; a developer option) is
+  // not automatic: the correction identifies nothing from the mesh, so no line.
+  auto config = CurvedLineConfig("Electrostatic", "fichera-mixed-p2.mesh");
+  config["Solver"]["Electrostatic"]["ResponseCorrection"] = {
+      {"Developer", true},
+      {"Models",
+       {{{"FabricatedMatrix", "unused-fabricated.csv"},
+         {"ThinMatrix", "unused-thin.csv"},
+         {"BasisPoints", "unused-points.csv"}}}},
+      {"Patches",
+       {{{"Origin", {0.0, 0.0, 0.0}},
+         {"AxisU", {1.0, 0.0, 0.0}},
+         {"AxisV", {0.0, 1.0, 0.0}}}}}};
+  const auto [line, order] = CurvedLine(config);
+  CHECK(order == 2);
+  CHECK(line.empty());
 }
 
 // No adaptive rounds: Model.Refinement.MaxIts 0, or no Refinement block: no line.
