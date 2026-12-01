@@ -286,7 +286,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     stamps of an entry and of its library (an entry stamped otherwise: `STAMP`); the
     singular exponents from the profile (the wedge solver on the sidewall angle and the
     substrate; each interface type takes its slowest point; a rounded point leaves the
-    list, no radius rounds the triple line).
+    list, no radius rounds the triple line); the four limit forms of a library (`NONE`,
+    `FAMILY-TAIL`, `THEORY`, `THEORY+CHECK`: one per library, an entry of another form
+    refused, `STAMP`) and the extrapolation of the Q columns of 2D and 3D models, Palace's
+    `surface-response-matrix.csv` included.
     `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.

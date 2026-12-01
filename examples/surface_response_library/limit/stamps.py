@@ -26,7 +26,7 @@ SIDEWALL_ALIAS = "SidewallAngleDegrees"
 THIN_LEG_OPTIONS = ("meshed", "solved")
 
 # The stamps every entry of one library shares (S2.8: one profile per library).
-LIBRARY_WIDE = ("Fabrication", "Layers")
+LIBRARY_WIDE = ("Fabrication", "Layers", "LimitForm")
 
 
 class StampRefused(ValueError):
@@ -74,8 +74,16 @@ def process_from_fields(fabrication, layers):
     )
 
 
-def entry_stamps(process, *, thin_leg, builder):
-    """The stamps of one entry; builder: the builder's own records (tool versions, ...)."""
+def entry_stamps(process, *, limit_form, levels_um, rates, thin_leg, builder):
+    """The stamps of one entry: rates {type: (rate, point)} as exponents.type_rates gives
+    them; builder: the builder's own records (tool versions, ...)."""
+    from .forms import check_levels
+
+    levels = check_levels(limit_form, levels_um)
+    if sorted(rates) != sorted(INTERFACE_TYPES):
+        raise StampRefused(
+            "Exponents must name exactly %s, got %s" % (INTERFACE_TYPES, rates)
+        )
     if thin_leg not in THIN_LEG_OPTIONS:
         raise StampRefused(
             "ThinLeg must be one of %s, got %r" % (THIN_LEG_OPTIONS, thin_leg)
@@ -83,6 +91,11 @@ def entry_stamps(process, *, thin_leg, builder):
     return {
         "Fabrication": fabrication_field(process),
         "Layers": layers_field(process),
+        "LimitForm": limit_form,
+        "Levels": levels,
+        "Exponents": {
+            t: {"Rate": rates[t][0], "Point": rates[t][1]} for t in INTERFACE_TYPES
+        },
         "ThinLeg": thin_leg,
         "Builder": dict(builder),
     }

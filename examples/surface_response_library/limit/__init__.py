@@ -11,4 +11,5 @@ only; Palace's compiled code does not read it. See README.md.
   profile     the five profile parameters, the substrate and the layers; refusals PROFILE
   stamps      the stamps of an entry and of its library (the schema page's field names)
   exponents   the wedge exponents from the profile and the per-type rule of a rounding
+  forms       the four limit forms, the levels, the extrapolation of Q columns (2D and 3D)
 """

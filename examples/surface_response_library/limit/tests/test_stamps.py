@@ -8,7 +8,7 @@ import re
 import unittest
 from pathlib import Path
 
-from limit import stamps
+from limit import exponents, stamps
 from limit.profile import PROCESS_OF_RECORD, Layer, Process, Profile, ProfileRefused
 
 REPO = Path(__file__).resolve().parents[4]
@@ -80,8 +80,15 @@ class FieldsTest(unittest.TestCase):
 
 
 class EntryTest(unittest.TestCase):
-    def entry(self, process=PROCESS_OF_RECORD, thin_leg="meshed"):
-        return stamps.entry_stamps(process, thin_leg=thin_leg, builder={"gmsh": "4.15.2"})
+    def entry(self, process=PROCESS_OF_RECORD, thin_leg="meshed", form="THEORY"):
+        return stamps.entry_stamps(
+            process,
+            limit_form=form,
+            levels_um={"THEORY": [0.002, 0.001], "NONE": [0.001]}[form],
+            rates=exponents.type_rates(process),
+            thin_leg=thin_leg,
+            builder={"gmsh": "4.15.2"},
+        )
 
     def test_an_entry_carries_the_process_the_thin_leg_and_the_builder(self):
         e = self.entry(thin_leg="solved")
@@ -98,9 +105,9 @@ class EntryTest(unittest.TestCase):
                     self.entry(thin_leg=bad)
 
     def test_the_library_wide_stamps(self):
-        self.assertEqual(stamps.LIBRARY_WIDE, ("Fabrication", "Layers"))
+        self.assertEqual(stamps.LIBRARY_WIDE, ("Fabrication", "Layers", "LimitForm"))
         lib = stamps.library_stamps(self.entry())
-        self.assertEqual(sorted(lib), ["Fabrication", "Layers"])
+        self.assertEqual(sorted(lib), ["Fabrication", "Layers", "LimitForm"])
         with self.assertRaises(stamps.StampRefused):
             stamps.library_stamps({"Fabrication": {}})
 
@@ -129,6 +136,45 @@ class EntryTest(unittest.TestCase):
         with self.assertRaises(stamps.StampRefused) as ctx:
             stamps.refuse_other_library(layered, library)
         self.assertIn("in Layers", str(ctx.exception))
+
+
+class FormStampTest(unittest.TestCase):
+    entry = EntryTest.entry
+
+    def test_the_form_the_levels_and_the_exponents_are_stamped(self):
+        e = self.entry()
+        self.assertEqual(e["LimitForm"], "THEORY")
+        self.assertEqual(e["Levels"], [0.002, 0.001])
+        rates = exponents.type_rates(PROCESS_OF_RECORD)
+        self.assertEqual(e["Exponents"]["SA"], {"Rate": rates["SA"][0], "Point": "foot"})
+        self.assertEqual(e["Exponents"]["MA"]["Point"], "top")
+        self.assertEqual(json.loads(json.dumps(e)), e)
+
+    def test_an_entry_of_another_form_is_refused_at_publish(self):
+        library = stamps.library_stamps(self.entry())
+        with self.assertRaises(stamps.StampRefused) as ctx:
+            stamps.refuse_other_library(self.entry(form="NONE"), library)
+        self.assertIn("differs from its library in LimitForm", str(ctx.exception))
+
+    def test_an_unknown_form_or_a_wrong_ladder_is_refused(self):
+        with self.assertRaises(stamps.StampRefused):
+            stamps.entry_stamps(
+                PROCESS_OF_RECORD,
+                limit_form="THEORY-ONE",
+                levels_um=[0.002, 0.001],
+                rates=exponents.type_rates(PROCESS_OF_RECORD),
+                thin_leg="meshed",
+                builder={},
+            )
+        with self.assertRaises(ValueError):
+            stamps.entry_stamps(
+                PROCESS_OF_RECORD,
+                limit_form="THEORY",
+                levels_um=[0.002, 0.0005],
+                rates=exponents.type_rates(PROCESS_OF_RECORD),
+                thin_leg="meshed",
+                builder={},
+            )
 
 
 if __name__ == "__main__":
