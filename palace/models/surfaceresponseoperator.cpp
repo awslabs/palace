@@ -39,6 +39,7 @@
 #include "fem/interpolator.hpp"
 #include "models/boundarymodeoperator.hpp"
 #include "models/cornertracebasis.hpp"
+#include "models/identificationv2.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/spaceoperator.hpp"
@@ -17715,6 +17716,8 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   MirrorBandResult mirror_band;
   // The candidate's EXACT features (their placement reads the device law).
   std::set<int> candidate_exact_features;
+  // The seam of identification v2 (its one developer switch; no stage of it exists yet).
+  identv2::RouteIdentification(request, mesh.GetComm());
   const auto identification = RunGeometryIdentification(
       mesh.GetComm(), geometry, global_segments, library,
       requirements ? *requirements : law_describer, requirements, frame_normal_configured,

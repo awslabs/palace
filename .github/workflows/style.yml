@@ -95,6 +95,9 @@ jobs:
       - name: Check output writes
         run: ./scripts/check-output-writes palace
 
+      - name: Check the identification v2 switch
+        run: ./scripts/check-identificationv2-switch palace
+
       - name: Test CMake architecture helpers
         run: cmake -P cmake/tests/MultiArchitecture.cmake
 

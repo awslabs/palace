@@ -1813,6 +1813,11 @@ public:
     // for v1, which corrects by post-processing only) is refused by name without it.
     bool developer = false;
 
+    // The one developer switch of identification v2 ("IdentificationV2", default false;
+    // needs "Developer": true): set by the parser, read only by identv2::SwitchOn
+    // (palace/models/identificationv2.hpp). Not a parked option: not in developer_options.
+    bool identification_v2 = false;
+
     // The parked options this block selects, in the order the parser met them (with the
     // switch on): printed in one log line and recorded in palace.json as
     // SurfaceResponse.Developer. Mutable: the mesh load and the library read append the

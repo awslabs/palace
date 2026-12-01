@@ -1,0 +1,169 @@
+#!/bin/bash
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+help()
+{
+    echo "Usage: check-identificationv2-switch [OPTIONS] [SOURCE_DIR]
+
+Check that the developer switch of identification v2 is read in one place and that its
+one seam sits where the identification of record runs. In the code of SOURCE_DIR (the
+comments removed, the string literals kept) each token occurs exactly as often as below,
+and in no other file:
+  IdentificationV2       utils/configfile.cpp 3 (the parser), models/identificationv2.hpp 1
+  identification_v2      utils/configfile.hpp 1, utils/configfile.cpp 2,
+                         models/identificationv2.cpp 1 (identv2::SwitchOn, the one reader)
+  SwitchOn(              models/identificationv2.hpp 1, models/identificationv2.cpp 2
+  RouteIdentification(   models/identificationv2.hpp 1, models/identificationv2.cpp 1,
+                         models/surfaceresponseoperator.cpp 1 (the seam)
+and the seam's call lies in BuildAutomaticResponseData3D, as the statement just before
+the call of RunGeometryIdentification.
+
+Options:
+  -h, --help                       Show this help message and exit
+
+Arguments:
+  SOURCE_DIR                       Directory to scan (default: palace)
+"
+}
+
+# Parse arguments
+POSITIONAL=()
+while [[ $# -gt 0 ]]; do
+    key="$1"
+    case $key in
+        -h|--help)
+        help
+        exit 0
+        ;;
+        *)
+        POSITIONAL+=("$1")
+        shift
+        ;;
+    esac
+done
+set -- "${POSITIONAL[@]}"
+
+SOURCE_DIR="${1:-palace}"
+SOURCE_DIR="${SOURCE_DIR%/}"
+
+if [[ ! -d "$SOURCE_DIR" ]]; then
+    echo "Error: Source directory '$SOURCE_DIR' does not exist"
+    exit 1
+fi
+
+# The expected occurrences in code: token, file (relative to SOURCE_DIR), count.
+EXPECTED=$(LC_ALL=C sort <<'TABLE'
+IdentificationV2 utils/configfile.cpp 3
+IdentificationV2 models/identificationv2.hpp 1
+identification_v2 utils/configfile.hpp 1
+identification_v2 utils/configfile.cpp 2
+identification_v2 models/identificationv2.cpp 1
+SwitchOn( models/identificationv2.hpp 1
+SwitchOn( models/identificationv2.cpp 2
+RouteIdentification( models/identificationv2.hpp 1
+RouteIdentification( models/identificationv2.cpp 1
+RouteIdentification( models/surfaceresponseoperator.cpp 1
+TABLE
+)
+SEAM_FILE="models/surfaceresponseoperator.cpp"
+SEAM_FUNCTION="BuildAutomaticResponseData3D"
+
+# The files that hold a token anywhere (comments included); only these are read in code.
+FILES=()
+while IFS= read -r -d '' file; do
+    FILES+=("$file")
+done < <(grep -rlE --null --include='*.cpp' --include='*.hpp' --include='*.h' \
+    'IdentificationV2|identification_v2|SwitchOn\(|RouteIdentification\(' "$SOURCE_DIR")
+
+# code_of(line): the line in code. A comment becomes one space; string and character
+# literals (raw ones included) stay; a block comment or raw literal carries over lines.
+PROGRAM='
+BEGIN {
+    ntokens = split("IdentificationV2 identification_v2 SwitchOn( RouteIdentification(", token, " ")
+    literal["\""] = "^([^\"\\\\]|\\\\.)*\""
+    literal["\047"] = "^([^\047\\\\]|\\\\.)*\047"
+}
+function code_of(line,    out, pre, c, at) {
+    out = ""
+    while (line != "") {
+        if (state == "block") {
+            if (!(at = index(line, "*/"))) return out
+            line = substr(line, at + 2); out = out " "; state = ""; continue
+        }
+        if (state == "raw") {
+            if (!(at = index(line, raw_end))) return out line
+            at += length(raw_end) - 1
+            out = out substr(line, 1, at); line = substr(line, at + 1); state = ""; continue
+        }
+        if (!match(line, "[\"\047/]")) return out line
+        pre = substr(line, 1, RSTART - 1); c = substr(line, RSTART, 1)
+        line = substr(line, RSTART + 1)
+        if (c == "/") {
+            if (substr(line, 1, 1) == "/") return out pre
+            if (substr(line, 1, 1) != "*") { out = out pre c; continue }
+            out = out pre " "; line = substr(line, 2); state = "block"; continue
+        }
+        if (c == "\"" && pre ~ /(^|[^A-Za-z0-9_])R$/ && (at = index(line, "("))) {
+            raw_end = ")" substr(line, 1, at - 1) "\""
+            out = out pre c substr(line, 1, at); line = substr(line, at + 1); state = "raw"
+            continue
+        }
+        # A quote after a digit is a digit separator; else a literal to its closing quote.
+        if (c == "\047" && pre ~ /[0-9]$/) { out = out pre c; continue }
+        if (!match(line, literal[c])) return out pre c line
+        out = out pre c substr(line, 1, RLENGTH); line = substr(line, RLENGTH + 1)
+    }
+    return out
+}
+# Per line in code: the tokens counted, the last definition begun at column 0 kept, and in
+# the seam file the seam call, its enclosing definition and the next statement reported.
+FNR == 1 { state = ""; file = substr(FILENAME, length(prefix) + 1); definition = ""; seam = 0 }
+{
+    text = code_of($0)
+    for (t = 1; t <= ntokens; t++)
+        for (rest = text; (at = index(rest, token[t])); rest = substr(rest, at + 1))
+            count[token[t] " " file]++
+    if (match(text, /^[A-Za-z_][A-Za-z0-9_:<>,*& ]*\(/)) {
+        head = substr(text, 1, RLENGTH - 1)
+        match(head, /[A-Za-z_][A-Za-z0-9_]*$/); definition = substr(head, RSTART, RLENGTH)
+    }
+    if (file == seam_file && index(text, "RouteIdentification(")) {
+        seam = 1; print "SEAM " file ":" FNR " in " definition
+    }
+    if (seam == 1 && index(text, ";")) { seam = 2; next }
+    if (seam == 2 && text ~ /[^ \t]/) {
+        seam = 3
+        print "NEXT " file ":" FNR (index(text, "RunGeometryIdentification(") ? " RunGeometryIdentification" : " other")
+    }
+}
+END { for (k in count) print "COUNT " k " " count[k] }
+'
+
+REPORT=""
+if [[ ${#FILES[@]} -gt 0 ]]; then
+    REPORT=$(awk -v prefix="$SOURCE_DIR/" -v seam_file="$SEAM_FILE" "$PROGRAM" "${FILES[@]}")
+fi
+FOUND=$(echo "$REPORT" | sed -n 's/^COUNT //p' | LC_ALL=C sort)
+SEAM=$(echo "$REPORT" | sed -n 's/^SEAM //p')
+NEXT=$(echo "$REPORT" | sed -n 's/^NEXT //p')
+
+STATUS=0
+if [[ "$FOUND" != "$EXPECTED" ]]; then
+    echo "Error: the switch of identification v2 is not read in one place (< expected, > found):"
+    diff <(echo "$EXPECTED") <(echo "$FOUND") | grep '^[<>]'
+    STATUS=1
+fi
+if [[ "$SEAM" != *" in $SEAM_FUNCTION" ]]; then
+    echo "Error: the seam is not called in $SEAM_FUNCTION: ${SEAM:-no call in $SEAM_FILE}"
+    STATUS=1
+fi
+if [[ "$NEXT" != *" RunGeometryIdentification" ]]; then
+    echo "Error: the seam is not the statement just before RunGeometryIdentification: ${NEXT:-none}"
+    STATUS=1
+fi
+if [[ $STATUS -eq 0 ]]; then
+    echo "The switch of identification v2 is read in one place; its seam: $SEAM"
+fi
+exit $STATUS
