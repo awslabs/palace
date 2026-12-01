@@ -52,7 +52,7 @@ std::unique_ptr<mfem::HypreParMatrix> RootIdentity(MPI_Comm comm, HYPRE_BigInt n
   const int n_loc = Mpi::Root(comm) ? static_cast<int>(n) : 0;
   std::vector<int> I(n_loc + 1);
   std::vector<HYPRE_BigInt> J(n_loc);
-  std::vector<double> data(n_loc, 1.0);
+  std::vector<real_t> data(n_loc, 1.0);
   for (int i = 0; i < n_loc; i++)
   {
     I[i] = i;

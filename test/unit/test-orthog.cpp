@@ -19,6 +19,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/orthog.hpp"
 #include "linalg/vector.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
 
@@ -179,8 +180,8 @@ TEMPLATE_TEST_CASE("OrthogonalizeColumnCGS", "[orthog][Serial][Parallel][GPU]", 
   auto &w = V.back();
   if (dependent && m > 0)
   {
-    // Nearly in the span of the others.
-    w *= 1.0e-10;
+    // Nearly in the span of the others, but still above the roundoff.
+    w *= test::PrecisionTol(1.0e-10, 1.0e-3);
     w.Add(1.0, V[0]);
   }
   VecType expected(w);
@@ -195,14 +196,16 @@ TEMPLATE_TEST_CASE("OrthogonalizeColumnCGS", "[orthog][Serial][Parallel][GPU]", 
     // The second pass of a refinement never removes most of w here.
     CHECK(W.applications == p * ((m == 0) ? 1 : 2));
   }
-  CHECK_THAT(pre_norm, WithinRel(pre_norm_ref, 1.0e-14));
-  CHECK_THAT(post_norm, WithinRel(norm(w), 1.0e-14));
+  CHECK_THAT(pre_norm, WithinRel(pre_norm_ref, test::PrecisionTol(1.0e-14, 1.0e-6)));
+  CHECK_THAT(post_norm, WithinRel(norm(w), test::PrecisionTol(1.0e-14, 1.0e-6)));
   for (std::size_t j = 0; j < m; j++)
   {
-    CHECK_THAT(std::abs(H[j] - H_ref[j]), WithinAbs(0.0, 1.0e-13));
+    CHECK_THAT(std::abs(H[j] - H_ref[j]),
+               WithinAbs(0.0, test::PrecisionTol(1.0e-13, 5.0e-6)));
   }
   expected.Add(-1.0, w);
-  CHECK_THAT(linalg::Norml2(comm, expected), WithinAbs(0.0, 1.0e-13));
+  CHECK_THAT(linalg::Norml2(comm, expected),
+             WithinAbs(0.0, test::PrecisionTol(1.0e-13, 5.0e-6)));
 }
 
 TEST_CASE("OrthogonalizeColumn - Real Empty", "[orthog][Serial][Parallel][GPU]")
@@ -296,7 +299,8 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Real 2", "[orthog][Serial][Parall
   V[0].HostReadWrite()[0] = 1.0;
 
   auto v0_norm = linalg::Norml2(Mpi::World(), V[0]);
-  CHECK_THAT(v0_norm, WithinRel(std::sqrt(mpi_size)) || WithinAbs(0.0, 1e-14));
+  CHECK_THAT(v0_norm,
+             WithinRel(std::sqrt(static_cast<real_t>(mpi_size))) || WithinAbs(0.0, 1e-14));
   V[0] *= 1 / v0_norm;
 
   // Vector 2:
@@ -312,7 +316,8 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Real 2", "[orthog][Serial][Parall
 
   // Normalize by hand.
   auto v1_norm = linalg::Norml2(Mpi::World(), V[1]);
-  CHECK_THAT(v1_norm, WithinRel(std::sqrt(mpi_size)) || WithinAbs(0.0, 1e-14));
+  CHECK_THAT(v1_norm,
+             WithinRel(std::sqrt(static_cast<real_t>(mpi_size))) || WithinAbs(0.0, 1e-14));
   V[1] *= 1 / v1_norm;
 
   // Vector 3: Non-trivial vector to orthogonalize
@@ -326,8 +331,8 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Real 2", "[orthog][Serial][Parall
   auto dot0 = linalg::Dot(Mpi::World(), w, V[0]);
   auto dot1 = linalg::Dot(Mpi::World(), w, V[1]);
 
-  CHECK_THAT(dot0, WithinAbs(0.0, 1e-12));
-  CHECK_THAT(dot1, WithinAbs(0.0, 1e-12));
+  CHECK_THAT(dot0, WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
+  CHECK_THAT(dot1, WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
 
   // Componenet 2 & 3 are untouched by orthogonalization so should be the same as before.
   const auto *h_w = w.HostRead();
@@ -335,8 +340,10 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Real 2", "[orthog][Serial][Parall
   CHECK_THAT(h_w[3], WithinRel(mpi_rank + 3.));
 
   // H should be orthogonalization coefficients
-  CHECK_THAT(H[0], WithinRel((mpi_size * (mpi_size - 1.0) / (2 * v0_norm))));
-  CHECK_THAT(H[1], WithinRel((mpi_size * (mpi_size + 1.0) / (2 * v1_norm))));
+  CHECK_THAT(H[0],
+             WithinRel(static_cast<real_t>(mpi_size * (mpi_size - 1.0) / (2 * v0_norm))));
+  CHECK_THAT(H[1],
+             WithinRel(static_cast<real_t>(mpi_size * (mpi_size + 1.0) / (2 * v1_norm))));
 }
 
 TEST_CASE("OrthogonalizeColumn Parameterized - Complex 1",
@@ -354,7 +361,7 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Complex 1",
   // the process, is common to all v_k, so that they stay orthonormal and none is a multiple
   // of a real vector.
   constexpr int m = 3, n = 5;
-  std::vector<std::complex<double>> H(m, 0.0);  // Orthogonalization coefficients
+  std::vector<complex_t> H(m, 0.0);  // Orthogonalization coefficients
   std::vector<ComplexVector> V(m + 1);
   for (int k = 0; k < m; k++)
   {
@@ -382,23 +389,24 @@ TEST_CASE("OrthogonalizeColumn Parameterized - Complex 1",
 
   const double norm =
       linalg::OrthogonalizeColumn(orthog_type, comm, std::span(V), H.data());
-  CHECK_THAT(norm, WithinRel(linalg::Norml2(comm, w), 1e-14));
+  CHECK_THAT(norm, WithinRel(linalg::Norml2(comm, w), test::PrecisionTol(1e-14, 1e-6)));
 
   // The coefficients are the projections of the original vector, which it loses.
   ComplexVector diff(w0);
   for (int i = 0; i < m; i++)
   {
-    CHECK_THAT(std::abs(H[i] - linalg::Dot(comm, w0, V[i])), WithinAbs(0.0, 1e-12));
+    CHECK_THAT(std::abs(H[i] - linalg::Dot(comm, w0, V[i])),
+               WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
     diff.Add(-H[i], V[i]);
   }
   diff -= w;
-  CHECK_THAT(linalg::Norml2(comm, diff), WithinAbs(0.0, 1e-12));
+  CHECK_THAT(linalg::Norml2(comm, diff), WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
 
   // Check full orthogonalization
   for (int i = 0; i < m; i++)
   {
     auto dot = linalg::Dot(comm, w, V[i]);
-    CHECK_THAT(std::abs(dot), WithinAbs(0.0, 1e-12));
+    CHECK_THAT(std::abs(dot), WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
   }
 }
 
@@ -450,15 +458,16 @@ TEST_CASE("OrthogonalizeColumn Weighted - Real 1", "[orthog][Serial]")
   W.Mult(V[1], WVj);
   double dot1 = linalg::Dot(Mpi::World(), w, WVj);
 
-  CHECK_THAT(dot0, WithinAbs(0.0, 1e-12));
-  CHECK_THAT(dot1, WithinAbs(0.0, 1e-12));
+  CHECK_THAT(dot0, WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
+  CHECK_THAT(dot1, WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
 
   // The coefficients and norms are in the W inner product.
   W.Mult(w, WVj);
-  CHECK_THAT(pre_norm, WithinRel(pre_norm_ref, 1e-14));
-  CHECK_THAT(post_norm, WithinRel(std::sqrt(linalg::Dot(Mpi::World(), w, WVj)), 1e-14));
-  CHECK_THAT(H[0], WithinRel(H_ref[0], 1e-14));
-  CHECK_THAT(H[1], WithinRel(H_ref[1], 1e-14));
+  CHECK_THAT(pre_norm, WithinRel(pre_norm_ref, test::PrecisionTol(1e-14, 1e-6)));
+  CHECK_THAT(post_norm, WithinRel(std::sqrt(linalg::Dot(Mpi::World(), w, WVj)),
+                                  test::PrecisionTol(1e-14, 1e-6)));
+  CHECK_THAT(H[0], WithinRel(H_ref[0], test::PrecisionTol(1e-14, 1e-6)));
+  CHECK_THAT(H[1], WithinRel(H_ref[1], test::PrecisionTol(1e-14, 1e-6)));
 }
 
 TEST_CASE("OrthogonalizeColumn Weighted - Complex 1", "[orthog][Serial]")
@@ -494,10 +503,10 @@ TEST_CASE("OrthogonalizeColumn Weighted - Complex 1", "[orthog][Serial]")
   ComplexVector Ww0(3);
   W.Mult(w, Ww0);
   const double pre_norm_ref = std::sqrt(linalg::Dot(Mpi::World(), w, Ww0).real());
-  const std::array<std::complex<double>, 2> H_ref = {linalg::Dot(Mpi::World(), Ww0, V[0]),
-                                                     linalg::Dot(Mpi::World(), Ww0, V[1])};
+  const std::array<complex_t, 2> H_ref = {linalg::Dot(Mpi::World(), Ww0, V[0]),
+                                          linalg::Dot(Mpi::World(), Ww0, V[1])};
 
-  std::vector<std::complex<double>> H(2, 0.0);
+  std::vector<complex_t> H(2, 0.0);
 
   ComplexVector work;
   const auto [pre_norm, post_norm] = linalg::OrthogonalizeColumnCGS(
@@ -511,16 +520,18 @@ TEST_CASE("OrthogonalizeColumn Weighted - Complex 1", "[orthog][Serial]")
   W.Mult(V[1], WVj);
   auto dot1 = linalg::Dot(Mpi::World(), w, WVj);
 
-  CHECK_THAT(dot0.real(), WithinAbs(0.0, 1e-12));
-  CHECK_THAT(dot0.imag(), WithinAbs(0.0, 1e-12));
-  CHECK_THAT(dot1.real(), WithinAbs(0.0, 1e-12));
-  CHECK_THAT(dot1.imag(), WithinAbs(0.0, 1e-12));
+  CHECK_THAT(dot0.real(), WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
+  CHECK_THAT(dot0.imag(), WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
+  CHECK_THAT(dot1.real(), WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
+  CHECK_THAT(dot1.imag(), WithinAbs(0.0, test::PrecisionTol(1e-12, 5.0e-6)));
 
   // The coefficients and norms are in the W inner product.
   W.Mult(w, WVj);
-  CHECK_THAT(pre_norm, WithinRel(pre_norm_ref, 1e-14));
-  CHECK_THAT(post_norm,
-             WithinRel(std::sqrt(linalg::Dot(Mpi::World(), w, WVj).real()), 1e-14));
-  CHECK_THAT(std::abs(H[0] - H_ref[0]), WithinAbs(0.0, 1e-14 * std::abs(H_ref[0])));
-  CHECK_THAT(std::abs(H[1] - H_ref[1]), WithinAbs(0.0, 1e-14 * std::abs(H_ref[1])));
+  CHECK_THAT(pre_norm, WithinRel(pre_norm_ref, test::PrecisionTol(1e-14, 1e-6)));
+  CHECK_THAT(post_norm, WithinRel(std::sqrt(linalg::Dot(Mpi::World(), w, WVj).real()),
+                                  test::PrecisionTol(1e-14, 1e-6)));
+  CHECK_THAT(std::abs(H[0] - H_ref[0]),
+             WithinAbs(0.0, test::PrecisionTol(1e-14, 1e-6) * std::abs(H_ref[0])));
+  CHECK_THAT(std::abs(H[1] - H_ref[1]),
+             WithinAbs(0.0, test::PrecisionTol(1e-14, 1e-6) * std::abs(H_ref[1])));
 }

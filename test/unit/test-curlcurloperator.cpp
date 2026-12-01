@@ -11,6 +11,7 @@
 #include "linalg/vector.hpp"
 #include "models/curlcurloperator.hpp"
 #include "models/domainpostoperator.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
@@ -87,19 +88,21 @@ TEST_CASE("CurlCurlOperator London domains", "[curlcurloperator][Serial][Paralle
 
   auto K = curlcurl_op.GetStiffnessMatrix();
   K->Mult(A, y);
-  CHECK_THAT(linalg::Dot(comm, A, y), WithinRel(london, 1.0e-10));
+  CHECK_THAT(linalg::Dot(comm, A, y),
+             WithinRel(london, test::PrecisionTol(1.0e-10, 1.0e-5)));
 
   DomainPostOperator dom_post_op(iodata, curlcurl_op.GetMaterialOp(),
                                  curlcurl_op.GetNDSpace());
   CHECK_THAT(dom_post_op.GetLondonKineticEnergy(A_gf.Real(), comm),
-             WithinRel(0.5 * london, 1.0e-10));
+             WithinRel(0.5 * london, test::PrecisionTol(1.0e-10, 1.0e-5)));
 
   // The preconditioner adds the gauge shift · (1/μ) ∫|A|² outside the London domain.
   auto P = curlcurl_op.GetPreconditionerMatrix();
   REQUIRE(P);
   P->Mult(A, y);
   const double shift = iodata.solver.linear.london_pc_shift * (a * a) * volume[0];
-  CHECK_THAT(linalg::Dot(comm, A, y), WithinRel(london + shift, 1.0e-10));
+  CHECK_THAT(linalg::Dot(comm, A, y),
+             WithinRel(london + shift, test::PrecisionTol(1.0e-10, 1.0e-5)));
 }
 
 }  // namespace palace

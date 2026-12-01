@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "linalg/vector.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 
 namespace palace
@@ -144,7 +145,7 @@ TEST_CASE("Vector Dot", "[vector][Serial][Parallel][GPU]")
   }
   Mpi::GlobalSum(4, ref, comm);
   // The sums are about n per process; MFEM's debug device sums serially.
-  const double tol = 1.0e-12 * n * Mpi::Size(comm);
+  const double tol = test::PrecisionTol(1.0e-12, 1.0e-6) * n * Mpi::Size(comm);
   const auto dot = linalg::Dot(comm, x, y);
   CHECK_THAT(dot.real(), WithinAbs(ref[0], tol));
   CHECK_THAT(dot.imag(), WithinAbs(ref[1], tol));
@@ -204,7 +205,7 @@ TEST_CASE("Vector LinearCombination", "[vector][Serial][Parallel][GPU]")
   linalg::LinearCombination(std::span(X).first(n), cr, yr, add);
 
   // The terms are added in this order (up to contractions into fused multiply-adds).
-  const double tol = 1.0e-14;
+  const double tol = test::PrecisionTol(1.0e-14, 5.0e-6);
   const auto *YR = y.Real().HostRead(), *YI = y.Imag().HostRead(), *Yr = yr.HostRead();
   int mismatch = 0;
   for (int i = 0; i < N; i++)
@@ -282,7 +283,7 @@ TEST_CASE("Vector LinearCombination with several outputs",
       scale = std::max(scale, std::abs(ref[k][i]));
     }
   }
-  CHECK(err <= 1.0e-13 * scale);
+  CHECK(err <= test::PrecisionTol(1.0e-13, 1.0e-5) * scale);
 }
 
 TEST_CASE("Vector LocalDots", "[vector][Serial][Parallel][GPU]")
@@ -338,7 +339,8 @@ TEST_CASE("Vector LocalDots", "[vector][Serial][Parallel][GPU]")
       {
         ref += x[l] * y[l];
       }
-      mismatch += !(std::abs(H[i + j * m] - ref) <= 1.0e-12 * N);
+      mismatch +=
+          !(std::abs(H[i + j * m] - ref) <= test::PrecisionTol(1.0e-12, 2.0e-6) * N);
     }
   }
   CHECK(mismatch == 0);
@@ -391,23 +393,24 @@ TEST_CASE("ComplexVector LocalDot", "[vector][Serial][GPU]")
     }
   }
 
+  const double tol = test::PrecisionTol(1.0e-12, 1.0e-4);
   const auto xy = linalg::LocalDot(x, y);
   const double ref_r =
       linalg::LocalDot(x.Real(), y.Real()) + linalg::LocalDot(x.Imag(), y.Imag());
   const double ref_i =
       linalg::LocalDot(x.Imag(), y.Real()) - linalg::LocalDot(x.Real(), y.Imag());
-  CHECK_THAT(xy.real(), WithinRel(ref_r, 1e-12) || WithinAbs(ref_r, 1e-12));
-  CHECK_THAT(xy.imag(), WithinRel(ref_i, 1e-12) || WithinAbs(ref_i, 1e-12));
+  CHECK_THAT(xy.real(), WithinRel(ref_r, tol) || WithinAbs(ref_r, tol));
+  CHECK_THAT(xy.imag(), WithinRel(ref_i, tol) || WithinAbs(ref_i, tol));
 
   // Conjugate symmetry, yᴴx = conj(xᴴy).
   const auto yx = linalg::LocalDot(y, x);
-  CHECK_THAT(yx.real(), WithinRel(xy.real(), 1e-12) || WithinAbs(xy.real(), 1e-12));
-  CHECK_THAT(yx.imag(), WithinRel(-xy.imag(), 1e-12) || WithinAbs(-xy.imag(), 1e-12));
+  CHECK_THAT(yx.real(), WithinRel(xy.real(), tol) || WithinAbs(xy.real(), tol));
+  CHECK_THAT(yx.imag(), WithinRel(-xy.imag(), tol) || WithinAbs(-xy.imag(), tol));
 
   const auto xx = linalg::LocalDot(x, x);
   const double ref_xx =
       linalg::LocalDot(x.Real(), x.Real()) + linalg::LocalDot(x.Imag(), x.Imag());
-  CHECK_THAT(xx.real(), WithinRel(ref_xx, 1e-12) || WithinAbs(ref_xx, 1e-12));
+  CHECK_THAT(xx.real(), WithinRel(ref_xx, tol) || WithinAbs(ref_xx, tol));
   CHECK(xx.imag() == 0.0);
 }
 
@@ -437,7 +440,7 @@ TEST_CASE("StaticVectorCopy", "[Vector][Serial]")
   static_assert(std::is_copy_assignable_v<StaticVector<3>>);
   static_assert(std::is_move_assignable_v<StaticVector<3>>);
   static_assert(std::is_assignable_v<StaticVector<3>, double>);
-  static_assert(std::is_assignable_v<StaticVector<3>, const double *>);
+  static_assert(std::is_assignable_v<StaticVector<3>, const real_t *>);
 
   auto InOwnBuffer = [](const auto &v)
   {
@@ -498,7 +501,7 @@ TEST_CASE("StaticVectorPolymorphism", "[Vector][Serial]")
   vec_ref[2] = 0.0;
 
   CHECK_THAT(static_vec[0], WithinRel(42.0));
-  CHECK_THAT(static_vec[1], WithinRel(-3.14));
+  CHECK_THAT(static_vec[1], WithinRel(real_t{-3.14}));
   CHECK_THAT(static_vec[2], WithinRel(0.0));
   CHECK(vec_ref.Size() == 3);
 }
@@ -520,7 +523,7 @@ TEST_CASE("StaticVectorOperations", "[Vector][Serial]")
 
   // Test norm
   double norm1 = vec1.Norml2();
-  CHECK_THAT(norm1, WithinRel(std::sqrt(14.0)));  // sqrt(1^2 + 2^2 + 3^2)
+  CHECK_THAT(norm1, WithinRel(std::sqrt(real_t{14.0})));  // sqrt(1^2 + 2^2 + 3^2)
 }
 
 TEST_CASE("StaticVector", "[Vector][Serial]")

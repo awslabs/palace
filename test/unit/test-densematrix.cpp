@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "linalg/densematrix.hpp"
+#include "test-helpers.hpp"
 
 using namespace palace;
 using namespace Catch::Matchers;
@@ -77,7 +78,7 @@ TEST_CASE("MatrixSqrt matches the closed-form eigendecomposition", "[densematrix
   // build with the same helper. Matching it element-wise directly validates
   // that the eigenvalues (magnitude and sign) and eigenvectors used inside
   // MatrixFunction are correct.
-  constexpr double tol = 1.0e-12;
+  constexpr double tol = test::PrecisionTol(1.0e-12, 3.0e-6);
   const auto R = RotationMatrix(1.0, 2.0, 3.0, 0.646);
 
   SECTION("2x2")
@@ -118,7 +119,7 @@ TEST_CASE("MatrixSqrt matches the closed-form eigendecomposition", "[densematrix
 
 TEST_CASE("MatrixPow of symmetric matrices", "[densematrix][Serial]")
 {
-  constexpr double tol = 1.0e-12;
+  constexpr double tol = test::PrecisionTol(1.0e-12, 3.0e-6);
 
   // M^(-1/2) · M · M^(-1/2) should recover the identity. Check both a fully coupled SPD
   // input with distinct eigenvalues and a degenerate (rotated uniaxial) one, since the

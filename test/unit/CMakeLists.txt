@@ -22,7 +22,7 @@ else()
 endif()
 
 # Add executable target
-add_executable(unit-tests
+set(UNIT_TEST_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/fixtures.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-2d-submesh.cpp
@@ -93,6 +93,28 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/regression_helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/regression/cases.cpp
 )
+
+# Only these tests are ported to build and pass in single precision.
+if(PALACE_PRECISION STREQUAL "single")
+  set(UNIT_TEST_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-amg.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-ams.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-communication.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-curlcurloperator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-densematrix.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-device.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-helpers.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-libceed.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-rap.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-solver.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-vector.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression_helpers.cpp
+  )
+endif()
+add_executable(unit-tests ${UNIT_TEST_SOURCES})
 
 if(PALACE_WITH_ENZYME)
   # Enzyme-differentiated sources are compiled into their own object library so the Enzyme
