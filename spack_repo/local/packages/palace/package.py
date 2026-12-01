@@ -603,6 +603,24 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="ea248283d410f4d0cb98fff988aa34cd9d75bd57998f8d01cbbd4377139f3ea3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5698, two later commits of the same pull
+            # request, only for MFEM after 4.10.0, where the point matrices of the
+            # refinement transformations are DenseMatrixStack: the second commit declares
+            # them so in NCMesh::GetRootTransforms. The first one renames the parameter of
+            # that function, and the second is written against the new name (remove both
+            # once the pull request is merged upstream and Lookahead flags them)
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "96e6cce0aa2fa8c9603251137b8fe3c5895e9a7e.diff?full_index=1",
+                sha256="e75a210ce208f288e042414c792dbb7a9fcda0309f538204885cbfc4fd95c9b5",
+                when="@4.10.1:",
+            ),
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "f452170f0782e90d24cfb655eabc10c28f639c05.diff?full_index=1",
+                sha256="ff02a291c5c099c3d55e4d0167338f9d76143291f5e0c842f8971f40550a6336",
+                when="@4.10.1:",
+            ),
             # https://github.com/mfem/mfem/pull/5610
             patch(
                 "https://github.com/mfem/mfem/commit/"
