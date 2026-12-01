@@ -110,7 +110,7 @@ jobs:
     env:
       # Open MPI 4 gives one slot per physical core; the test rank counts come
       # from nproc, which counts hardware threads.
-      OMPI_MCA_hwloc_base_use_hwthreads_as_cpus: '1'
+      OMPI_MCA_rmaps_base_oversubscribe: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.test == 'true'
