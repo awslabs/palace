@@ -729,6 +729,20 @@ public:
   // configurations where an excited port has IncludeInSynthesis = false.
   bool include_in_synthesis = true;
 
+  // Whether this port receives a screened quasistatic anchor solve, (K₀ + ν²M) x = b_p with
+  // K₀ the static (DC) system stiffness, whose solution is added to the PROM basis during
+  // adaptive driven circuit synthesis. Anchor vectors provide the junction-anchored
+  // (unit-current) field configuration used by downstream bare-basis netlist extraction,
+  // without requiring a pseudo-inverse of the exported inverse-inductance matrix. Default
+  // false (opt-in, preserving existing behavior); requires an active port with a nonzero
+  // inductance, which may be negative (the linearized inductance of a Josephson junction
+  // biased at a phase beyond π/2, for example), included in synthesis. Of the k ports with
+  // an inductance under an excitation index, k - 1 need an anchor (the samples of the index
+  // span the quasistatic response to their combined drive), and so does a port with an
+  // inductance which is not excited. The responses of the two arms of a SQUID differ by its
+  // loop mode, which the basis then has too.
+  bool synthesis_anchor = false;
+
   // For each lumped port index, each element contains a list of attributes making up a
   // single element of a potentially multielement lumped port.
   std::vector<internal::ElementData> elements = {};
@@ -1152,6 +1166,17 @@ public:
   // B(ω) = (i / ω) Σₖ yₖ(ω) ∇×Eₖ.
   bool adaptive_save_basis = false;
 
+  // Screening frequencies ν of the anchor solves during circuit synthesis [GHz]
+  // (nondimensionalized on input like the sweep frequencies), in ascending order. Each
+  // anchor system (K₀ + ν²M) x = b_p is symmetric, and positive definite for any ν > 0 when
+  // no port inductance is negative, so that the solve cannot resonate with band or
+  // near-degenerate basis modes. The lowest frequency should sit well below the sweep band,
+  // so that its anchor is the quasistatic (inductive-limit) response of the port; each
+  // other frequency adds the screened response of the port at that imaginary frequency, of
+  // the lossless DC-limit model, to the basis. A 0 (default) is replaced on input by one
+  // tenth of the lowest sweep frequency.
+  std::vector<double> adaptive_circuit_synthesis_anchor_freq = {0.0};
+
   DrivenSolverData() = default;
   DrivenSolverData(const json &driven);
 };
@@ -1426,6 +1451,11 @@ public:
   double strumpack_lr_tol = 1.0e-3;
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
+
+  // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
+  // solves with a factorization, slower factorizations. Not a configuration key: set from
+  // the problem type in IoData::CheckConfiguration.
+  bool strumpack_selective_inversion = false;
 
   // Option to enable 3D process grid for SuperLU_DIST solver.
   bool superlu_3d = false;

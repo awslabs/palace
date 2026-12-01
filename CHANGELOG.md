@@ -38,6 +38,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     electric field and the magnetic flux density can be reconstructed at all output
     frequencies from a few basis files. SchemaVer 6-2-0
     [PR 1294](https://github.com/awslabs/palace/pull/1294).
+  - Added quasistatic anchor solves to adaptive driven circuit synthesis: a lumped port with
+    `"SynthesisAnchor": true`, such as a Josephson junction, adds its screened quasistatic
+    response to the reduced basis as the column `anchor_<index>_re`, with the screening
+    frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
+    SchemaVer 6-4-0
+    [PR 1157](https://github.com/awslabs/palace/pull/1157).
   - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
     writes the derivatives of the capacitance and inductance matrices (electrostatic and
     magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
@@ -46,7 +52,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
     which *Palace* carries through its refinement of the mesh, so that the derivatives are
     those of simulations on morphed input meshes, at fixed lumped port elements and source
-    currents. SchemaVer 6-4-0.
+    currents. SchemaVer 6-5-0.
     [PR 1127](https://github.com/awslabs/palace/pull/1127).
 
 #### Interface Changes
@@ -58,6 +64,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
+    inversion: the solves with the fronts distributed over several processes use products
+    with inverted triangular factors instead of distributed triangular solves, for a slower
+    factorization. The STRUMPACK coarse solvers use it for all problem types except driven
+    simulations, where a factorization serves too few solves.
+    [PR 1300](https://github.com/awslabs/palace/pull/1300).
   - The STRUMPACK coarse solvers map the elimination tree to the processes by factor size,
     the cost of a triangular solve, instead of by the operations of the factorization. On a
     model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.
