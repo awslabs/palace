@@ -417,11 +417,13 @@ int QuasiNewtonSolver::Solve()
   Eigen::VectorXcd u2, z2, c2, w2, v2, du2, v2_trial;
 
   // Storage for the deflated eigenvectors, and for the eigenpairs found above the target,
-  // with their unit eigenvectors.
+  // with their unit eigenvectors and the initial guess of their attempts (num_init_guess
+  // for the random guess).
   struct FoundEigenpair
   {
     std::complex<double> eig;
     ComplexVector x;
+    int guess;
   };
   std::vector<ComplexVector> X;
   X.reserve(nev);
@@ -462,21 +464,25 @@ int QuasiNewtonSolver::Solve()
   // λₙ in the complex plane too. The initial guesses solve an approximation of T(λ) near
   // the target frequencies, less accurate away from them: a guess farther from the target
   // than λₙ in the complex plane, that of a more strongly damped mode, is the least likely
-  // to converge, and each iteration costs a linear solve.
+  // to converge, and each iteration costs a linear solve. A guess with the value of the
+  // guess which gave λₙ (within eig_tol) counts as nearer too: it can be that of another
+  // eigenpair of a degenerate λₙ, returned with it, and it can lie just above λₙ.
   const int num_requested = nev;
   auto NumFound = [&]() { return static_cast<int>(found.size()); };
   auto Nearer = [&](int i)
   {
-    std::vector<std::complex<double>> eig_found;
-    for (const auto &f : found)
+    std::vector<std::size_t> order(found.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::ranges::nth_element(order, order.begin() + (num_requested - 1), [&](auto l, auto r)
+                             { return found[l].eig.imag() < found[r].eig.imag(); });
+    const auto &f_n = found[order[num_requested - 1]];
+    if (f_n.guess < num_init_guess && std::abs(eigenvalues[i] - eigenvalues[f_n.guess]) <=
+                                          eig_tol * std::abs(eigenvalues[f_n.guess]))
     {
-      eig_found.push_back(f.eig);
+      return true;
     }
-    std::ranges::nth_element(eig_found, eig_found.begin() + (num_requested - 1),
-                             [](auto l, auto r) { return l.imag() < r.imag(); });
-    const auto eig_n = eig_found[num_requested - 1];
-    return eigenvalues[i].imag() > sigma.imag() && eigenvalues[i].imag() < eig_n.imag() &&
-           std::abs(eigenvalues[i] - sigma) < std::abs(eig_n - sigma);
+    return eigenvalues[i].imag() > sigma.imag() && eigenvalues[i].imag() < f_n.eig.imag() &&
+           std::abs(eigenvalues[i] - sigma) < std::abs(f_n.eig - sigma);
   };
 
   // The outcome of an attempt: a new eigenvalue above the target, one found before, one at
@@ -737,7 +743,7 @@ int QuasiNewtonSolver::Solve()
         }
         if (in_range && !found_before)
         {
-          found.push_back({eig, x});
+          found.push_back({eig, x, guess});
           found.back().x *= 1.0 / norm_x;
         }
         if (deflate)

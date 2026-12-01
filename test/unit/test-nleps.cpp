@@ -1018,6 +1018,38 @@ TEST_CASE("Quasi-Newton returns all the eigenpairs found of the last eigenvalue"
   CHECK(std::max(r.dof[1], r.dof[2]) == 3);
 }
 
+// The guess of another eigenpair of a degenerate last eigenvalue is refined too, also when
+// it lies just above the eigenvalue: its value is that of the guess of the last eigenvalue.
+// Here dofs 2 and 3 have the same roots, and the three guesses are as accurate, each 1e-6
+// above its root: the guess of dof 1, nearest the target, and one of those of dofs 2 and 3
+// give the two requested eigenpairs. The other guess of their root is then refined, and the
+// three eigenpairs are returned (two eigenvectors of the double root, which can lie at any
+// angle in the span of those of dofs 2 and 3).
+TEST_CASE("Quasi-Newton refines the guess of the other eigenpair of a degenerate last "
+          "eigenvalue",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  const DiagonalLorentzProblem p(CoupledDofs({4.0, 6.0, 6.0, 9.0}));
+  RequireNotFirstDofs(p, 4);
+  const auto l0 = UpperRoot(p, 4.0), l1 = UpperRoot(p, 6.0);
+  const std::complex<double> offset(1.0e-6, 1.0e-6);
+  const auto r = RunQuasiNewton(p, {{l0 + offset, 1}, {l1 + offset, 2}, {l1 + offset, 3}},
+                                2, 1.5, tol);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 3);
+  const std::vector<std::complex<double>> expected = {l0, l1, l1};
+  for (std::size_t m = 0; m < expected.size(); m++)
+  {
+    CAPTURE(m, r.eig[m], expected[m]);
+    CHECK(std::abs(r.eig[m] - expected[m]) <= 1.0e-8 * std::abs(expected[m]));
+    CHECK(r.residual[m] <= tol);
+  }
+  CHECK(r.dof[0] == 1);
+  CHECK((r.dof[1] == 2 || r.dof[1] == 3));
+  CHECK((r.dof[2] == 2 || r.dof[2] == 3));
+}
+
 // The eigenvectors of distinct eigenvalues of a nonlinear eigenvalue problem can be
 // linearly dependent: here every dof has two roots above the target 0.5i (one on each side
 // of the Lorentz pole at |λ| = 1) with the same eigenvector. The lower roots of dofs 1 and
