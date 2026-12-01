@@ -19,6 +19,30 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - A CURVED MESH UNDER ADAPTIVE ROUNDS IS NAMED AT LOAD (spec S1.76, decision 2426 (b)):
+    when the mesh geometry is curved (nodes of order 2 or higher, `"Model"`/
+    `"RemoveCurvature"` not set), the surface-response correction of an electrostatic,
+    eigenmode or driven problem is configured and `"Refinement"`/`"MaxIts"` is above 0,
+    every run that loads the mesh (the solve, `"PreflightOnly"` and
+    `--surface-response-preflight`, `--mesh-statistics`) prints three lines once on the root
+    after the mesh block: the rounds put new nodes on the curved metal edges, away from the
+    edges the correction identified on the first mesh, so the corrected participations can
+    change between rounds for that reason alone; set `"RemoveCurvature": true` or refine
+    the starting mesh instead. A `"BoundaryMode"` problem (its correction identifies each
+    round's mesh again) prints no line. A log line only: no output file, `palace.json` key,
+    schema change, stop or value changes; the developer switch `"IdentificationV2"` plays
+    no part. New: `SurfaceResponseCurvedMeshLine` in `palace/driver.hpp`, tested in
+    `test/unit/test-driver.cpp`.
+
+  - THE REMEDY OF ROW (b) AT LOAD NAMES THE CASE OF A MATERIAL THAT IS NEITHER (the closing
+    check of the words lane, MINOR-1): when the load check stops a run because no configured
+    material can be the library's substrate and it names a material that is neither vacuum
+    nor the substrate (vacuum beside 3.9 against an 11.45 library, say), the `-> STOP` line
+    now reads the remedy of that case (`if it is the air, set its permittivity to exactly
+    1.0; if it is a dielectric, use a library made for it`) instead of `set each entry above
+    to the library's value, ...`, which, followed literally, turned a real dielectric into
+    the substrate. Row (b) with vacuum only and every other row keep their words.
+
   - IDENTIFICATION v2 STARTS BEHIND ONE DEVELOPER SWITCH: a response-correction block
     accepts `"IdentificationV2": true` together with `"Developer": true` (refused by name
     without it; default `false`). No stage of the new geometry identification exists yet:

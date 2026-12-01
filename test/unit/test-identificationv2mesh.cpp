@@ -10,6 +10,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -18,6 +21,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 
 // Identification v2, package P1: the mesh side of the edge stage (the packer, X, the gather
 // and the root assembly) on small volume meshes, at every rank count of the case and under
@@ -487,4 +491,43 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK((cracked[kClassS] == 6 && cracked[kClassC] == 2 && cracked[kClassP] == 0));
   CHECK((cracked_displacement > 0.0 && cracked_displacement < 1.0e-11));
   CHECK(uncracked_displacement == 0.0);
+}
+
+// The root's high-water mark is read AFTER the stage (the closing check of package P1,
+// MINOR-1; ruling P1-R18). The process peak is first reset to the resident size (Linux: "5"
+// to /proc/self/clear_refs, after malloc_trim returns the free heap pages, so the case does
+// not depend on the cases before it in the same process); the stage then packs, gathers and
+// classifies the 58,560 boundary triangles of a slab, about 10 MB of new pages on the root,
+// so the mark read after the stage is above the one read before. Skipped where the reset is
+// not available or leaves the mark above the resident size.
+TEST_CASE("IdentificationV2 edge stage reads the root's high-water mark after the stage",
+          "[identificationv2][Serial][Parallel]")
+{
+  auto slab =
+      mfem::Mesh::MakeCartesian3D(120, 120, 1, mfem::Element::TETRAHEDRON, 1.0, 1.0, 0.01);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, slab);
+  slab.Clear();
+  IoData iodata(Units(1.0, 1.0));
+  bool reset = false;
+#if defined(__linux__) && defined(__GLIBC__)
+  malloc_trim(0);
+  std::ofstream clear_refs("/proc/self/clear_refs");
+  clear_refs << "5";
+  clear_refs.close();
+  reset = !clear_refs.fail() && memory_reporting::GetPeakMemory() <=
+                                    memory_reporting::GetCurrentMemory() + (1L << 20);
+#endif
+  const auto stage = RunEdgeStage(iodata, mesh, 1.9e-6);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    return;
+  }
+  if (!reset)
+  {
+    SKIP("The process high-water mark cannot be reset here (Linux with glibc only)");
+  }
+  CHECK(stage.triangles == 58560);
+  CHECK(stage.root_high_water_before > 0);
+  CHECK(stage.root_high_water_after > stage.root_high_water_before);
+  CHECK(stage.root_high_water_after <= memory_reporting::GetPeakMemory());
 }

@@ -102,6 +102,12 @@ std::vector<std::unique_ptr<Mesh>> LoadMesh(IoData &iodata, MPI_Comm comm,
   std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
   mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), comm));
   mesh::RefineMesh(iodata, mfem_mesh);
+  const std::string curved_mesh_line =
+      SurfaceResponseCurvedMeshLine(iodata, *mfem_mesh.back());
+  if (!curved_mesh_line.empty())
+  {
+    Mpi::Print(comm, "\n{}", curved_mesh_line);
+  }
   Mpi::Print(comm, "\n");
   memory_reporting::PrintMemoryUsage(comm, memory_reporting::GetCurrentMemoryStats(comm));
   memory_reporting::PrintMemoryUsage(comm,
@@ -164,6 +170,38 @@ std::string SurfaceResponsePreflightKey(const IoData &iodata)
   }
   return electrostatic ? "Solver.Electrostatic.ResponseCorrection.PreflightOnly"
                        : "Solver.SurfaceResponseCorrection.PreflightOnly";
+}
+
+std::string SurfaceResponseCurvedMeshLine(const IoData &iodata, const mfem::ParMesh &mesh)
+{
+  const auto &request = iodata.problem.type == ProblemType::ELECTROSTATIC
+                            ? iodata.solver.electrostatic.response_correction
+                            : iodata.solver.surface_response_correction;
+  const int max_it = iodata.model.refinement.max_it;
+  // A BoundaryMode problem keeps no identification across rounds (its driver passes no
+  // response_geometry): the correction identifies every round's mesh again, so no line.
+  if (iodata.problem.type == ProblemType::BOUNDARYMODE || !request ||
+      !request->IsAutomatic() || max_it <= 0)
+  {
+    return {};
+  }
+  // The test of a curved mesh the correction uses (first_order_mesh in its construction).
+  int order = mesh.GetNodes() ? mesh.GetNodes()->FESpace()->GetMaxElementOrder() : 0;
+  Mpi::GlobalMax(1, &order, mesh.GetComm());
+  if (order < 2)
+  {
+    return {};
+  }
+  return fmt::format(
+      "Curved mesh with adaptive rounds: the mesh geometry is of order {:d} "
+      "(Model.RemoveCurvature is not set), the surface-response correction identifies the "
+      "metal edges from the mesh, and Model.Refinement.MaxIts = {:d}.\n"
+      "Each adaptive round puts its new nodes on the curved metal edges, away from the "
+      "straight edges the correction identified on the first mesh, so the corrected "
+      "participations can change between rounds for this reason alone.\n"
+      "To keep one metal edge in every round, set \"Model\": {{\"RemoveCurvature\": "
+      "true}}, or refine the starting mesh instead of using adaptive rounds.\n",
+      order, max_it);
 }
 
 int RunSurfaceResponsePreflight(IoData &iodata, MPI_Comm comm, int omp_threads,
