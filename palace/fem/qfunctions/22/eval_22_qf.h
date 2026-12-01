@@ -30,7 +30,7 @@ CEED_QFUNCTION(f_eval_energy_e_22)(void *__restrict__ ctx_, CeedInt Q,
     MultBx22(adjJt_loc, u_loc, E);
     CoeffUnpack2(ctx + 1, (CeedInt)attr[i], eps);
     MultBx22(eps, E, D);
-    v[i] = 0.5 * ctx[0].second * (D[0] * E[0] + D[1] * E[1]) / (detJ * detJ);
+    v[i] = (CeedScalar)0.5 * ctx[0].second * (D[0] * E[0] + D[1] * E[1]) / (detJ * detJ);
   }
   return 0;
 }
@@ -47,7 +47,7 @@ CEED_QFUNCTION(f_eval_energy_m_22)(void *__restrict__ ctx_, CeedInt Q,
   {
     const CeedScalar invmu_zz = CoeffUnpack1(ctx + 1, (CeedInt)attr[i]);
     const CeedScalar B_z = IntegralMap22(i, Q, J, u);
-    v[i] = 0.5 * ctx[0].second * invmu_zz * B_z * B_z;
+    v[i] = (CeedScalar)0.5 * ctx[0].second * invmu_zz * B_z * B_z;
   }
   return 0;
 }
