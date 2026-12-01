@@ -17,7 +17,6 @@
 namespace palace::mesh
 {
 
-
 // Compute a lexicographic comparison of Eigen Vector3d.
 bool EigenLE(const Vector3 &x, const Vector3 &y)
 {
@@ -79,8 +78,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
     const int ref = mesh.GetNodes()->FESpace()->GetMaxElementOrder();
     const int sdim = mesh.SpaceDimension();
     auto AddPoints = [&](mfem::GeometryRefiner &refiner, mfem::ElementTransformation &T,
-                         mfem::DenseMatrix &pointmat,
-                         std::vector<Vector3> &loc_vertices)
+                         mfem::DenseMatrix &pointmat, std::vector<Vector3> &loc_vertices)
     {
       mfem::RefinedGeometry *RefG = refiner.Refine(T.GetGeometryType(), ref);
       T.Transform(RefG->RefPts, pointmat);
@@ -235,7 +233,7 @@ BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
   }
 
   // Check for coplanarity.
-  constexpr real_t rel_tol = 1.0e-6;
+  constexpr real_t rel_tol = RoundoffTol(1.0e-6);
   const Vector3 AB = vertices[indices[1]] - vertices[indices[0]];
   const Vector3 AC = vertices[indices[2]] - vertices[indices[0]];
   const Vector3 ABAC = AB.cross(AC);
@@ -308,7 +306,7 @@ BoundingBall Welzl(std::vector<std::size_t> P, std::vector<std::size_t> R,
   BoundingBall D = Welzl(P, R, vertices);
 
   // If p is outside the sphere, recurse for (P \ {p}, R U {p}).
-  constexpr real_t rel_tol = 1.0e-6;
+  constexpr real_t rel_tol = RoundoffTol(1.0e-6);
   if ((vertices[p] - D.origin).norm() >= (1.0 + rel_tol) * D.radius)
   {
     R.push_back(p);
@@ -323,8 +321,7 @@ BoundingBall Welzl(std::vector<std::size_t> P, std::vector<std::size_t> R,
 // points should be small enough that operating on the full set should be OK. If only three
 // points are provided, the bounding circle is computed (likewise for if the points are
 // coplanar).
-BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
-                                       const std::vector<Vector3> &vertices,
+BoundingBox BoundingBallFromPointCloud(MPI_Comm comm, const std::vector<Vector3> &vertices,
                                        int dominant_rank)
 {
   BoundingBox ball;
@@ -346,12 +343,11 @@ BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
     // between all pairs, but they should be a good estimate.
     {
       auto p_1 = std::ranges::min_element(vertices, EigenLE);
-      auto p_2 = std::ranges::max_element(
-          vertices, [p_1](const Vector3 &x, const Vector3 &y)
-          { return (x - *p_1).norm() < (y - *p_1).norm(); });
-      p_1 = std::ranges::max_element(
-          vertices, [p_2](const Vector3 &x, const Vector3 &y)
-          { return (x - *p_2).norm() < (y - *p_2).norm(); });
+      auto p_2 =
+          std::ranges::max_element(vertices, [p_1](const Vector3 &x, const Vector3 &y)
+                                   { return (x - *p_1).norm() < (y - *p_1).norm(); });
+      p_1 = std::ranges::max_element(vertices, [p_2](const Vector3 &x, const Vector3 &y)
+                                     { return (x - *p_2).norm() < (y - *p_2).norm(); });
 
       // Find the next point as the vertex furthest from the initial axis.
       const Vector3 n_1 = (*p_2 - *p_1).normalized();
@@ -361,9 +357,9 @@ BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
                                             return PerpendicularDistance({n_1}, *p_1, x) <
                                                    PerpendicularDistance({n_1}, *p_1, y);
                                           });
-      auto p_4 = std::ranges::max_element(
-          vertices, [p_3](const Vector3 &x, const Vector3 &y)
-          { return (x - *p_3).norm() < (y - *p_3).norm(); });
+      auto p_4 =
+          std::ranges::max_element(vertices, [p_3](const Vector3 &x, const Vector3 &y)
+                                   { return (x - *p_3).norm() < (y - *p_3).norm(); });
       MFEM_VERIFY(p_3 != p_1 && p_3 != p_2 && p_4 != p_1 && p_4 != p_2,
                   "Vertices are degenerate!");
 

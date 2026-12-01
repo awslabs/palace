@@ -121,7 +121,7 @@ UniformElementData::UniformElementData(const std::array<real_t, 3> &input_dir,
   mfem::DenseMatrix covariance;
   const double area = mesh::GetSurfaceMoments(mesh, attr_marker, center, covariance);
   MFEM_VERIFY(area > 0.0, name + " has zero area!");
-  constexpr real_t rel_tol = 1.0e-6;
+  constexpr real_t rel_tol = RoundoffTol(1.0e-6);
   const double size = (sdim == 3) ? std::sqrt(area) : area;
   const auto [d_min, d_max] = mesh::GetProjectedInterval(mesh, attr_marker, direction);
   MFEM_VERIFY(d_max - d_min > rel_tol * size,

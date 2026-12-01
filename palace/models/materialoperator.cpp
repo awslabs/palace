@@ -1313,7 +1313,7 @@ bool Equals(const mfem::DenseMatrix &mat_coeff, real_t coeff, real_t a)
 {
   MFEM_VERIFY(mat_coeff.Height() == mat_coeff.Width(),
               "Invalid dimensions for MaterialPropertyCoefficient update!");
-  constexpr real_t tol = 1.0e-9;
+  constexpr real_t tol = RoundoffTol(1.0e-9);
   for (int i = 0; i < mat_coeff.Height(); i++)
   {
     if (std::abs(mat_coeff(i, i) - a * coeff) >= tol * std::abs(mat_coeff(i, i)))
@@ -1352,7 +1352,7 @@ bool Equals(const mfem::DenseMatrix &mat_coeff, const mfem::DenseMatrix &coeff, 
   {
     return false;
   }
-  constexpr real_t tol = 1.0e-9;
+  constexpr real_t tol = RoundoffTol(1.0e-9);
   const double norm = T.MaxMaxNorm();
   T.Add(-a, coeff);
   return (T.MaxMaxNorm() < tol * norm);

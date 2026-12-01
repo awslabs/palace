@@ -18,12 +18,13 @@ namespace
 
 // Tolerances, relative to the parameter t ∈ [0, 1] along a segment: breakpoints closer than
 // this are merged, and sub-intervals shorter than this are ignored.
-constexpr real_t T_TOL = 1.0e-12;
+constexpr real_t T_TOL = RoundoffTol(1.0e-12);
 
 // Relative tolerances for geometric predicates, relative to the local element size.
-constexpr real_t PARALLEL_TOL = 1.0e-10;  // Segment parallel to an element edge
-constexpr real_t ON_EDGE_TOL = 1.0e-8;    // Segment lying on an element edge
-constexpr real_t PLANE_TOL = 1.0e-4;      // Segment lying in the plane of an element
+constexpr real_t PARALLEL_TOL =
+    RoundoffTol(1.0e-10);                            // Segment parallel to an element edge
+constexpr real_t ON_EDGE_TOL = RoundoffTol(1.0e-8);  // Segment lying on an element edge
+constexpr real_t PLANE_TOL = 1.0e-4;  // Segment lying in the plane of an element
 
 using Vec3 = std::array<real_t, 3>;
 

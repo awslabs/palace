@@ -19,6 +19,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -153,7 +154,7 @@ bool RefineToFaces(mfem::Mesh &mesh, const std::vector<CrossSectionFace> &faces,
   // Look the faces up by the cell of their center in a grid with the size of the smallest
   // face. Faces match an element with the same center and area (a refined triangle has the
   // center of its middle child).
-  constexpr real_t tol = 1.0e-6;
+  constexpr real_t tol = RoundoffTol(1.0e-6);
   real_t h = mfem::infinity();
   for (const auto &face : faces)
   {

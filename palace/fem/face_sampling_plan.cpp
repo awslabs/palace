@@ -77,7 +77,7 @@ bool CanonicalPointLess(const mfem::IntegrationPoint &a, const mfem::Integration
 int ReferenceFacet(mfem::Geometry::Type geometry,
                    const std::vector<mfem::IntegrationPoint> &points)
 {
-  constexpr real_t tol = 1.0e-12;
+  constexpr real_t tol = RoundoffTol(1.0e-12);
   auto OnFacet = [&](auto predicate)
   {
     return !points.empty() &&

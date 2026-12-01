@@ -723,7 +723,7 @@ using Point = std::array<real_t, 3>;
 
 bool SamePoint(const Point &p, const Point &q)
 {
-  constexpr real_t tol = 1.0e-10;
+  constexpr real_t tol = RoundoffTol(1.0e-10);
   return std::abs(p[0] - q[0]) < tol && std::abs(p[1] - q[1]) < tol &&
          std::abs(p[2] - q[2]) < tol;
 }
@@ -746,7 +746,7 @@ real_t Dot(const Point &a, const Point &b)
 // Point on the (closed) segment [a, b].
 bool OnSegment(const Point &p, const Point &a, const Point &b)
 {
-  constexpr real_t tol = 1.0e-10;
+  constexpr real_t tol = RoundoffTol(1.0e-10);
   const auto ab = Sub(b, a), ap = Sub(p, a);
   const auto c = Cross(ab, ap);
   if (Dot(c, c) > tol * tol * Dot(ab, ab))
@@ -761,7 +761,7 @@ bool OnSegment(const Point &p, const Point &a, const Point &b)
 // reference element, it then lies on the face.
 bool OnFacePlane(const Point &p, const std::vector<Point> &face)
 {
-  constexpr real_t tol = 1.0e-10;
+  constexpr real_t tol = RoundoffTol(1.0e-10);
   const auto n = Cross(Sub(face[1], face[0]), Sub(face[2], face[0]));
   return std::abs(Dot(n, Sub(p, face[0]))) < tol * std::sqrt(Dot(n, n));
 }
@@ -1021,9 +1021,8 @@ RootFacet GetRootFacet(const mfem::Mesh &mesh, const mfem::CoarseFineTransformat
   std::vector<Point> x;
   for (auto v : GetReferenceFacetVertices(mesh.GetElementGeometry(e), f))
   {
-    x.push_back(
-        {pm(0, v), (pm.Height() > 1) ? pm(1, v) : real_t{0},
-         (pm.Height() > 2) ? pm(2, v) : real_t{0}});
+    x.push_back({pm(0, v), (pm.Height() > 1) ? pm(1, v) : real_t{0},
+                 (pm.Height() > 2) ? pm(2, v) : real_t{0}});
   }
   const int facet = FindReferenceFacet(root_geom, x);
   if (facet < 0)

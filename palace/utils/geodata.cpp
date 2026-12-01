@@ -27,6 +27,7 @@
 #include "utils/ncmeshio.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -1635,12 +1636,13 @@ real_t GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &m
     {
       x0(i) = origin(i);
     }
-    auto p = max ? std::ranges::max_element(
-                       vertices, [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
-                       { return (x - x0).norm() < (y - x0).norm(); })
-                 : std::ranges::min_element(
-                       vertices, [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
-                       { return (x - x0).norm() < (y - x0).norm(); });
+    auto p =
+        max ? std::ranges::max_element(vertices,
+                                       [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
+                                       { return (x - x0).norm() < (y - x0).norm(); })
+            : std::ranges::min_element(vertices,
+                                       [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
+                                       { return (x - x0).norm() < (y - x0).norm(); });
     dist = (*p - x0).norm();
   }
   Mpi::Broadcast(1, &dist, dominant_rank, mesh.GetComm());
@@ -1854,7 +1856,7 @@ namespace
 // Tolerance of the containment test, relative to the edge lengths. The two sides of a
 // cracked internal boundary are only separated by CrackDisplacementFactor (by default
 // 1.0e-12) times the mesh size, so they match as one.
-constexpr real_t EDGE_REL_TOL = 1.0e-6;
+constexpr real_t EDGE_REL_TOL = RoundoffTol(1.0e-6);
 
 // The exact geometry of a mesh edge, for testing whether points lie on it.
 class EdgeCurve
@@ -2026,7 +2028,7 @@ public:
         axis = d;
       }
     }
-    bb_tol = 1.0e-8 * extent;
+    bb_tol = RoundoffTol(1.0e-8) * extent;
     order.resize(n);
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [this](int a, int b)
@@ -2345,7 +2347,7 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
   {
     extent = std::max(extent, glob_max[d] - glob_min[d]);
   }
-  const real_t bb_tol = 1.0e-8 * extent;
+  const real_t bb_tol = RoundoffTol(1.0e-8) * extent;
 
   // Gather the endpoints of the internal boundary face edges lying on the surface.
   const auto internal_edges =
@@ -2728,7 +2730,7 @@ std::unique_ptr<mfem::Mesh> RebuildNonconformingMesh(const mfem::Mesh &orig)
   // orientation for which they are consistent. A vertex at k / 2^l (k odd) bisects the
   // edge between the vertices at (k - 1) / 2^l and (k + 1) / 2^l.
   constexpr int max_level = 30;
-  constexpr real_t tol = 1.0e-12;
+  constexpr real_t tol = RoundoffTol(1.0e-12);
   const auto &point_matrices = edge_list.point_matrices[mfem::Geometry::SEGMENT];
   std::vector<std::array<int, 4>> parents;  // Level, vertex, parent vertices
   for (const auto &master : edge_list.masters)
