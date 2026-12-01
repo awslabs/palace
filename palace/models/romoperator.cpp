@@ -858,12 +858,11 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
   {
     const auto &plane_wave_op = space_op.GetPlaneWaveOp();
     const auto &nd_fespace = space_op.GetNDSpace();
+    // Not the structured binding: Clang cannot capture one in a lambda with OpenMP.
+    const auto &attr_marker = src.attr_marker;
     auto shared = std::ranges::find_if(
-        plane_wave_terms,
-        [&](const PlaneWaveTerm &pw)
-        {
-          return plane_wave_op.GetSource(pw.excitations[0]).attr_marker == src.attr_marker;
-        });
+        plane_wave_terms, [&](const PlaneWaveTerm &pw)
+        { return plane_wave_op.GetSource(pw.excitations[0]).attr_marker == attr_marker; });
     if (shared != plane_wave_terms.end())
     {
       shared->excitations.push_back(idx);
