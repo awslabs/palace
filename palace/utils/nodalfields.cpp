@@ -572,8 +572,7 @@ void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
   }
 }
 
-std::vector<double> NodalFields::ExtractPart(const mfem::MeshPartitioner &partitioner,
-                                             mfem::MeshPart &part)
+void NodalFields::EnsurePositions()
 {
   if (!positions)
   {
@@ -583,6 +582,12 @@ std::vector<double> NodalFields::ExtractPart(const mfem::MeshPartitioner &partit
     const auto x = DofPositions(*fespace);
     std::ranges::copy(x, positions->HostWrite());
   }
+}
+
+std::vector<double> NodalFields::ExtractPart(const mfem::MeshPartitioner &partitioner,
+                                             mfem::MeshPart &part)
+{
+  EnsurePositions();
 
   // The positions of the DOFs of the part, point by point, then their values, component by
   // component (see Record).
@@ -603,6 +608,43 @@ std::vector<double> NodalFields::ExtractPart(const mfem::MeshPartitioner &partit
     for (int c = 0; c < vdim; c++)
     {
       data[static_cast<std::size_t>(sdim + c) * n + i] = h_v[v_fespace->DofToVDof(i, c)];
+    }
+  }
+  return data;
+}
+
+std::vector<double> NodalFields::ExtractPart(const std::vector<int> &elements)
+{
+  EnsurePositions();
+  std::vector<int> dofs;
+  std::vector<char> in_part(fespace->GetNDofs(), 0);
+  mfem::Array<int> element_dofs;
+  for (const int e : elements)
+  {
+    fespace->GetElementDofs(e, element_dofs);
+    for (const int i : element_dofs)
+    {
+      if (!in_part[i])
+      {
+        in_part[i] = 1;
+        dofs.push_back(i);
+      }
+    }
+  }
+  const std::size_t n = dofs.size();
+  const int vdim = VDim();
+  std::vector<double> data(n * (sdim + vdim));
+  const auto *h_x = positions->HostRead();
+  const auto *h_v = values->HostRead();
+  for (std::size_t k = 0; k < n; k++)
+  {
+    for (int c = 0; c < sdim; c++)
+    {
+      data[sdim * k + c] = h_x[position_fespace->DofToVDof(dofs[k], c)];
+    }
+    for (int c = 0; c < vdim; c++)
+    {
+      data[(sdim + c) * n + k] = h_v[fespace->DofToVDof(dofs[k], c)];
     }
   }
   return data;
