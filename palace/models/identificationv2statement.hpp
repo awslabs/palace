@@ -7,11 +7,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 #include "models/identificationv2firstorder.hpp"
+#include "models/identificationv2fold.hpp"
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2guard.hpp"
 #include "models/identificationv2kernels.hpp"
@@ -455,6 +457,37 @@ struct StatementStageResult
   std::vector<std::size_t> non_planar;
   double seconds = 0.0, peak_gb = 0.0;
 };
+
+// THE STATEMENT'S DUMP (design note 9.1; ruling P2-R5 (b);
+// identificationv2statementdump.cpp): per chain (ChainSet order) CSR offsets into the
+// points and into the members; per point (the kept nodes and the member ends, in the
+// caller's order: StatementDumpPoints) s (reading arclength, statement um), xyz (mesh
+// units) and Read's fields; per member a, b, ts and tt (one CSR per member), band (near
+// non-empty or mnear), kind (its keys' kinds 'V' / 'F' in order, CSR), cls and reason
+// (why's seam code: its index in kSeamBits + 1, 0 none); per UNDECIDED / DIEL-UNDECIDED
+// edge of the fold decision its reading. Indices are ranks in orders of positions: the
+// bytes are the same at every rank count and partition.
+struct StatementDumpPoints
+{
+  std::vector<double> s, xyz;
+  PointReading reading;
+};
+struct StatementDump
+{
+  std::vector<std::int64_t> chain_points, chain_members, member_t, member_kinds;
+  std::vector<double> s, xyz, theta, L, kR, member_a, member_b, member_ts, member_tt;
+  std::vector<std::int8_t> code, tail_cls, member_kind, member_reason;
+  std::vector<std::int32_t> nsub;
+  std::vector<std::uint8_t> band, coarse, poly, tail, member_band, member_cls;
+  std::vector<std::uint32_t> mask;
+};
+StatementDump StatementDumpArrays(const StatementStageResult &stage,
+                                  std::span<const StatementDumpPoints> points);
+// Every file of the dump by name with its bytes (.npy files; P1's WriteEdgeStageDump writes
+// them): the arrays above and, per edge of folds, edge, diel, answer, code at M, kept
+// length.
+std::map<std::string, std::string> StatementDumpFiles(const StatementDump &dump,
+                                                      const FoldDecision &folds);
 
 // THE STATEMENT ON P1's CHAINS (ClassifyChains; design note 1.1 (c), 2.3, 8.1): each kept
 // chain scaled, put in its frame, its context the other planar chains' kept nodes of its

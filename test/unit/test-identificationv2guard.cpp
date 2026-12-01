@@ -575,21 +575,15 @@ std::vector<double> ReplayOther(const identv2::Guard &g, const identv2::SiteInfo
   return ReplayOrder(g, site, helper, x);
 }
 
-}  // namespace
-
-TEST_CASE("IdentificationV2 guard answers as the pinned file's record, site by site",
-          "[identificationv2][Serial]")
+// One record file of record_site_outcomes.py replayed through the C++ guard: per call
+// string (calls, calls bit-equal); flips counts the calls whose pinned answer differs from
+// the file's own comparison.
+std::map<std::string, std::pair<long, long>> ReplaySites(const fs::path &path, long &flips)
 {
-  // sites-map.jsonl (record_site_outcomes.py on the gated set map): per call string up to
-  // 24 calls of the pinned statement with their inputs, the guard's domain and the pinned
-  // output (those whose pinned answer differs from the file's own comparison first). Each
-  // is replayed through the C++ guard at the same site: every output bit-equal.
-  std::ifstream in(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement" /
-                   "sites-map.jsonl");
+  std::ifstream in(path);
   REQUIRE(in.good());
   std::string line;
-  std::map<std::string, std::pair<long, long>> per_site;  // calls, equal
-  long flips = 0;
+  std::map<std::string, std::pair<long, long>> per_site;
   while (std::getline(in, line))
   {
     const auto row = nlohmann::json::parse(line);
@@ -607,6 +601,22 @@ TEST_CASE("IdentificationV2 guard answers as the pinned file's record, site by s
     c.second += SameValues(got, Values(row.at("out")));
     flips += row.at("flip").get<bool>();
   }
+  return per_site;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 guard answers as the pinned file's record, site by site",
+          "[identificationv2][Serial]")
+{
+  // sites-map.jsonl (record_site_outcomes.py on the gated set map): per call string up to
+  // 24 calls of the pinned statement with their inputs, the guard's domain and the pinned
+  // output (those whose pinned answer differs from the file's own comparison first). Each
+  // is replayed through the C++ guard at the same site: every output bit-equal.
+  long flips = 0;
+  const auto per_site = ReplaySites(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                                        "statement" / "sites-map.jsonl",
+                                    flips);
   long equal = 0;
   for (const auto &[call, c] : per_site)
   {
@@ -617,4 +627,37 @@ TEST_CASE("IdentificationV2 guard answers as the pinned file's record, site by s
   INFO("sites " << per_site.size() << ", equal " << equal << ", pinned-differs calls "
                 << flips);
   CHECK(equal == static_cast<long>(per_site.size()));
+}
+
+TEST_CASE("IdentificationV2 guard answers as the pinned file's record on further sets",
+          "[identificationv2][Serial]")
+{
+  // Every sites-<set>.jsonl in PALACE_IDV2_SITES (record_site_outcomes.py on the sets att,
+  // r16 and main's meander family, kept outside the repository): the same replay as map's.
+  const char *dir = std::getenv("PALACE_IDV2_SITES");
+  if (!dir)
+  {
+    SKIP("Set PALACE_IDV2_SITES to a directory of sites-<set>.jsonl records to run it");
+  }
+  std::set<std::string> calls;
+  long files = 0, flips = 0;
+  for (const auto &entry : fs::directory_iterator(dir))
+  {
+    const auto name = entry.path().filename().string();
+    if (!name.starts_with("sites-") || entry.path().extension() != ".jsonl")
+    {
+      continue;
+    }
+    files++;
+    for (const auto &[call, c] : ReplaySites(entry.path(), flips))
+    {
+      INFO(name << " " << call << ": " << c.second << " of " << c.first);
+      CHECK(c.second == c.first);
+      calls.insert(call);
+    }
+  }
+  WARN("IdentificationV2 guard replay: " << files << " records, " << calls.size()
+                                         << " call strings, pinned-differs calls "
+                                         << flips);
+  CHECK(files > 0);
 }

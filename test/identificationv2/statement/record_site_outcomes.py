@@ -8,7 +8,7 @@ the guard's domain X and the pinned output; each call is also evaluated with the
 the calls whose pinned answer differs from the plain one are kept first. Per site at most CAP calls; element-wise
 operands sliced to their first SLICE elements (argmin0 by its points, sort_by whole). One json line per call, every float
 as float.hex; a last line with the counts per site.
-  python record_site_outcomes.py <identv2 lane> <set> <out.jsonl> [CAP=24] [SLICE=48]
+  python record_site_outcomes.py <identv2 lane> <set> <out.jsonl> [CAP=24] [SLICE=48] [--only=fam1,fam2]
 Not run by CTest; numpy (the pinned file's own import)."""
 import json
 import os
@@ -16,9 +16,11 @@ import sys
 
 import numpy as np
 
-L, SET, OUT = sys.argv[1:4]
-CAP = int(sys.argv[4]) if len(sys.argv) > 4 else 24
-SLICE = int(sys.argv[5]) if len(sys.argv) > 5 else 48
+ONLY = next((a[7:].split(",") for a in sys.argv if a.startswith("--only=")), None)   # some families of the set only
+ARGS = [a for a in sys.argv if not a.startswith("--only=")]
+L, SET, OUT = ARGS[1:4]
+CAP = int(ARGS[4]) if len(ARGS) > 4 else 24
+SLICE = int(ARGS[5]) if len(ARGS) > 5 else 48
 FAMS = dict(main="families", map="families_r12", att="families_r13", r16="families_r16")
 os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
                   SUITE_FAMILIES=FAMS[SET], GUARD19H_MODE="pin", PYTHONDONTWRITEBYTECODE="1")
@@ -126,7 +128,7 @@ for name, f in (("cmp", w_cmp), ("count", w_count), ("sign", w_sign), ("mod", w_
 
 def main():
     mod = H.load(L + "/proofs/classify_r10a_h.py")
-    names = sorted(H.FAM.families().keys())
+    names = [n for n in sorted(H.FAM.families().keys()) if ONLY is None or n in ONLY]
     for name in names:
         fam = H.FAM.families()[name]
         for ch in fam["chains"]:

@@ -27,6 +27,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2polyline.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2read.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2reading.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementdump.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp

@@ -105,8 +105,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     floating-point contraction off and checked bit for bit by a unit case. The types that
     cross between the statement's two stages and to the value-provider map are declared
     (`identificationv2statement.hpp`, `identificationv2fold.hpp`), and P1's edge stage keeps
-    the triangles the fold decision floods (switch on only). Nothing calls them yet: every
-    output is unchanged.
+    the triangles the fold decision floods (switch on only). The statement's dump layout
+    (`identificationv2statementdump.cpp`), a developer bridge for the suite
+    (`test/identificationv2/statement/bridge.cpp`, not installed), the test-only exchange of
+    the statement's structs with NumPy arrays and the tools that dump the pinned file's
+    per-chain readings are in place. Nothing calls them yet: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
