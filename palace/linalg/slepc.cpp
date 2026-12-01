@@ -221,7 +221,29 @@ PetscErrorCode __eps_first_restart_test(EPS eps, PetscScalar eigr, PetscScalar e
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+PetscErrorCode __eps_stopping_krylov_schur(EPS eps, PetscInt its, PetscInt max_it,
+                                           PetscInt nconv, PetscInt nev,
+                                           EPSConvergedReason *reason, void *ctx)
+{
+  // SLEPc's basic stopping test, which saves the final Krylov-Schur decomposition when the
+  // solver stops (see SlepcEPSSolverBase::SetComplexSymmetric).
+  PetscFunctionBeginUser;
+  PetscCall(EPSStoppingBasic(eps, its, max_it, nconv, nev, reason, nullptr));
+  if (*reason != EPS_CONVERGED_ITERATING)
+  {
+    static_cast<SlepcEPSSolverBase *>(ctx)->SaveKrylovSchur();
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 }  // namespace
+
+// LAPACK's generalized eigenvalue solver (also declared in utils/aaa.hpp).
+extern "C" void zggev_(char *, char *, int *, std::complex<double> *, int *,
+                       std::complex<double> *, int *, std::complex<double> *,
+                       std::complex<double> *, std::complex<double> *, int *,
+                       std::complex<double> *, int *, std::complex<double> *, int *,
+                       double *, int *);
 
 void ConfigureQualityFactorRegion(RG rg, PetscReal s, double q_min)
 {
@@ -496,6 +518,10 @@ SlepcEPSSolverBase::SlepcEPSSolverBase(MPI_Comm comm, int print, const std::stri
   A0 = A1 = nullptr;
   first_cycle_tol = lin_tol = 0.0;
   first_cycle_monitor = first_cycle = false;
+  complex_symmetric = false;
+  ks_blocks = ks_n = 0;
+  ks_shift = 0.0;
+  ks_tol = 0.0;
 }
 
 SlepcEPSSolverBase::~SlepcEPSSolverBase()
@@ -697,9 +723,26 @@ int SlepcEPSSolverBase::Solve()
     PalacePetscCall(EPSSetConvergenceTest(eps, EPS_CONV_REL));
   }
   first_restart_test = test;
+  ks_basis.clear();
+  ks_lambda.clear();
+  ks_x.clear();
+  ks_n = 0;
+  if (complex_symmetric)
+  {
+    PalacePetscCall(EPSSetStoppingTestFunction(eps, __eps_stopping_krylov_schur,
+                                               (void *)this, nullptr));
+  }
+  else
+  {
+    PalacePetscCall(EPSSetStoppingTest(eps, EPS_STOP_BASIC));
+  }
   PalacePetscCall(EPSSolve(eps));
   EndFirstCycle();
   PalacePetscCall(EPSGetConverged(eps, &num_conv));
+  if (complex_symmetric)
+  {
+    ProjectBilinear(static_cast<int>(num_conv));
+  }
   if (print > 0)
   {
     Mpi::Print(GetComm(), "\n");
@@ -724,6 +767,10 @@ int SlepcEPSSolverBase::GetNumIterations() const
 
 std::complex<double> SlepcEPSSolverBase::GetEigenvalue(int i) const
 {
+  if (i < static_cast<int>(ks_x.size()) && ks_x[i].Size() > 0)
+  {
+    return ks_lambda[i];
+  }
   PetscScalar l;
   PalacePetscCall(EPSGetEigenvalue(eps, i, &l, nullptr));
   return l * gamma;
@@ -734,11 +781,345 @@ void SlepcEPSSolverBase::GetEigenvector(int i, ComplexVector &x) const
   MFEM_VERIFY(
       v0,
       "Must call SetOperators before using GetEigenvector for SLEPc eigenvalue solver!");
-  PalacePetscCall(EPSGetEigenvector(eps, i, v0, nullptr));
-  PalacePetscCall(FromPetscVec(v0, x));
+  if (!GetProjectedEigenvector(i, x))
+  {
+    PalacePetscCall(EPSGetEigenvector(eps, i, v0, nullptr));
+    PalacePetscCall(FromPetscVec(v0, x));
+  }
   if (xscale.get()[i] > 0.0)
   {
     x *= xscale.get()[i];
+  }
+}
+
+bool SlepcEPSSolverBase::GetProjectedEigenvector(int i, ComplexVector &x) const
+{
+  if (i < static_cast<int>(ks_x.size()) && ks_x[i].Size() > 0)
+  {
+    x = ks_x[i];
+    return true;
+  }
+  return false;
+}
+
+void SlepcEPSSolverBase::SaveKrylovSchur()
+{
+  // The decomposition of SLEPc's Krylov-Schur solver for the Ritz extraction with the
+  // shift-and-invert transformation, Op = (A₀ - σ A₁)⁻¹ A₁, with the shift of the
+  // transformation.
+  ks_basis.clear();
+  ks_n = 0;
+  EPSType type;
+  EPSExtraction extraction;
+  ST st;
+  STType st_type;
+  DS ds;
+  DSType ds_type;
+  PetscInt n, ld, m;
+  PalacePetscCall(EPSGetType(eps, &type));
+  PalacePetscCall(EPSGetExtraction(eps, &extraction));
+  PalacePetscCall(EPSGetST(eps, &st));
+  PalacePetscCall(STGetType(st, &st_type));
+  PalacePetscCall(EPSGetDS(eps, &ds));
+  PalacePetscCall(DSGetType(ds, &ds_type));
+  if (std::string(type) != EPSKRYLOVSCHUR || extraction != EPS_RITZ ||
+      std::string(st_type) != STSINVERT || std::string(ds_type) != DSNHEP || !opK || !opM)
+  {
+    return;
+  }
+  PalacePetscCall(DSGetDimensions(ds, &n, nullptr, nullptr, nullptr));
+  PalacePetscCall(DSGetLeadingDimension(ds, &ld));
+  BV bv;
+  PalacePetscCall(EPSGetBV(eps, &bv));
+  PalacePetscCall(BVGetSizes(bv, nullptr, nullptr, &m));
+  if (n < 1 || ld < n + 1 || m < n + 1)
+  {
+    return;
+  }
+
+  // The first blocks of the columns of the basis: one for linear problems, two for the
+  // linearization of quadratic problems (more with rational terms, which are not
+  // supported).
+  const int height = opK->Height();
+  for (PetscInt j = 0; j <= n; j++)
+  {
+    Vec v;
+    PetscInt n_loc;
+    PalacePetscCall(BVGetColumn(bv, j, &v));
+    PalacePetscCall(VecGetLocalSize(v, &n_loc));
+    const int nb = static_cast<int>(n_loc / height);
+    if (nb < 1 || nb > 2)
+    {
+      PalacePetscCall(BVRestoreColumn(bv, j, &v));
+      ks_basis.clear();
+      return;
+    }
+    for (int b = 0; b < nb; b++)
+    {
+      ks_basis.emplace_back(height);
+      ks_basis.back().UseDevice(true);
+      PalacePetscCall(FromPetscVec(v, ks_basis.back(), b, nb));
+    }
+    ks_blocks = nb;
+    PalacePetscCall(BVRestoreColumn(bv, j, &v));
+  }
+
+  // The projected problem.
+  PetscScalar *pa, *pq;
+  ks_T.resize(n * n);
+  ks_Q.resize(n * n);
+  ks_b.resize(n);
+  PalacePetscCall(DSGetArray(ds, DS_MAT_A, &pa));
+  PalacePetscCall(DSGetArray(ds, DS_MAT_Q, &pq));
+  for (PetscInt j = 0; j < n; j++)
+  {
+    for (PetscInt i = 0; i < n; i++)
+    {
+      ks_T[i + n * j] = pa[i + ld * j];
+      ks_Q[i + n * j] = pq[i + ld * j];
+    }
+    ks_b[j] = pa[n + ld * j];
+  }
+  PalacePetscCall(DSRestoreArray(ds, DS_MAT_A, &pa));
+  PalacePetscCall(DSRestoreArray(ds, DS_MAT_Q, &pq));
+  PalacePetscCall(STGetShift(st, &ks_shift));
+  PalacePetscCall(EPSGetTolerances(eps, &ks_tol, nullptr));
+  ks_n = static_cast<int>(n);
+}
+
+void SlepcEPSSolverBase::ProjectBilinear(int num_conv)
+{
+  // Eigenpairs (θ, z) of F z = θ G z for the projection of Op onto the basis V of the final
+  // Krylov-Schur decomposition Op V = V H + v hᵀ in the bilinear form of the symmetric
+  // linearization: G = Vᵀ Bₛ V, F = Vᵀ Bₛ Op V = G H + g hᵀ with g = Vᵀ Bₛ v. For the
+  // linearization L₀ = [0 I; -δ K -δ γ C], L₁ = [I 0; 0 δ γ² M] of the quadratic problem,
+  // S L₀ and S L₁ are complex symmetric for S = [δ γ C I; δ γ² M 0], so that
+  // Bₛ = S L₁ ∝ [C γ M; γ M 0]; for the linear problem, A₀ ∝ K and A₁ ∝ M are, and
+  // Bₛ ∝ M. Each converged eigenpair of SLEPc is replaced by the projected eigenpair
+  // closest to it, λ = γ (σ + 1 / θ) with the eigenvector V z, if that is closer to it than
+  // to any other converged eigenvalue and its relative residual estimate, with V
+  // orthonormal and v orthogonal to V in the inner product of the solver,
+  // ‖Op V z - θ V z‖ / (|θ| ‖z‖) = (‖H z - θ z‖² + |hᵀ z|²)½ / (|θ| ‖z‖), is below the
+  // tolerance.
+  const int n = ks_n, nb = ks_blocks;
+  if (n == 0 || num_conv <= 0 || static_cast<int>(ks_basis.size()) != nb * (n + 1))
+  {
+    ks_basis.clear();
+    return;
+  }
+  const MPI_Comm comm = GetComm();
+  const bool quadratic = (nb == 2);
+  auto LocalBilinear = [](const ComplexVector &x, const ComplexVector &y)
+  {
+    // xᵀ y on this process.
+    const double rr = linalg::LocalDot(x.Real(), y.Real());
+    const double ii = linalg::LocalDot(x.Imag(), y.Imag());
+    const double ri = linalg::LocalDot(x.Real(), y.Imag());
+    const double ir = linalg::LocalDot(x.Imag(), y.Real());
+    return std::complex<double>(rr - ii, ri + ir);
+  };
+
+  // G and g, with Bₛ [x₁; x₂] = [C x₁ + γ M x₂; γ M x₁] (or M x₁).
+  std::vector<std::complex<double>> Gg(n * (n + 1));  // [G g]
+  {
+    const int height = ks_basis[0].Size();
+    ComplexVector w1(height), w2(height), t(height);
+    w1.UseDevice(true);
+    w2.UseDevice(true);
+    t.UseDevice(true);
+    for (int j = 0; j <= n; j++)
+    {
+      const ComplexVector &x1 = ks_basis[nb * j];
+      if (quadratic)
+      {
+        opM->Mult(ks_basis[nb * j + 1], w1);
+        w1 *= gamma;
+        if (opC)
+        {
+          opC->Mult(x1, t);
+          w1 += t;
+        }
+        opM->Mult(x1, w2);
+        w2 *= gamma;
+      }
+      else
+      {
+        opM->Mult(x1, w1);
+      }
+      for (int i = 0; i < n; i++)
+      {
+        Gg[i + n * j] = LocalBilinear(ks_basis[nb * i], w1);
+        if (quadratic)
+        {
+          Gg[i + n * j] += LocalBilinear(ks_basis[nb * i + 1], w2);
+        }
+      }
+    }
+    Mpi::GlobalSum(n * (n + 1), Gg.data(), comm);
+  }
+
+  // H = Q T Qᴴ, hᵀ = bᵀ Qᴴ, and the projected eigenpairs, computed on the first process and
+  // broadcast (LAPACK does not guarantee bitwise identical results on all processes).
+  std::vector<std::complex<double>> theta(n), Z(n * n);
+  std::vector<double> errest(n);
+  std::vector<int> finite(n, 0);
+  if (Mpi::Root(comm))
+  {
+    std::vector<std::complex<double>> QT(n * n, 0.0), H(n * n, 0.0), h(n, 0.0);
+    for (int j = 0; j < n; j++)
+    {
+      for (int k = 0; k <= j; k++)
+      {
+        for (int i = 0; i < n; i++)
+        {
+          QT[i + n * j] += ks_Q[i + n * k] * ks_T[k + n * j];
+        }
+      }
+    }
+    for (int k = 0; k < n; k++)
+    {
+      for (int j = 0; j < n; j++)
+      {
+        const std::complex<double> q = std::conj(ks_Q[j + n * k]);
+        for (int i = 0; i < n; i++)
+        {
+          H[i + n * j] += QT[i + n * k] * q;
+        }
+        h[j] += ks_b[k] * q;
+      }
+    }
+    std::vector<std::complex<double>> F(n * n), G(Gg.begin(), Gg.begin() + n * n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        std::complex<double> s = Gg[i + n * n] * h[j];
+        for (int k = 0; k < n; k++)
+        {
+          s += G[i + n * k] * H[k + n * j];
+        }
+        F[i + n * j] = s;
+      }
+    }
+    std::vector<std::complex<double>> alpha(n), beta(n), work(1), dummy(1);
+    std::vector<double> rwork(8 * n);
+    char jobvl = 'N', jobvr = 'V';
+    int N = n, one = 1, lwork = -1, info = 0;
+    zggev_(&jobvl, &jobvr, &N, F.data(), &N, G.data(), &N, alpha.data(), beta.data(),
+           dummy.data(), &one, Z.data(), &N, work.data(), &lwork, rwork.data(), &info);
+    lwork = static_cast<int>(work[0].real());
+    work.resize(lwork);
+    zggev_(&jobvl, &jobvr, &N, F.data(), &N, G.data(), &N, alpha.data(), beta.data(),
+           dummy.data(), &one, Z.data(), &N, work.data(), &lwork, rwork.data(), &info);
+    for (int k = 0; info == 0 && k < n; k++)
+    {
+      if (std::abs(beta[k]) <= 1.0e-14 * std::abs(alpha[k]) || alpha[k] == 0.0)
+      {
+        continue;
+      }
+      theta[k] = alpha[k] / beta[k];
+      const std::complex<double> *z = Z.data() + n * k;
+      double r2 = 0.0, z2 = 0.0, hz2;
+      std::complex<double> hz = 0.0;
+      for (int i = 0; i < n; i++)
+      {
+        std::complex<double> r = -theta[k] * z[i];
+        for (int j = 0; j < n; j++)
+        {
+          r += H[i + n * j] * z[j];
+        }
+        r2 += std::norm(r);
+        z2 += std::norm(z[i]);
+        hz += h[i] * z[i];
+      }
+      hz2 = std::norm(hz);
+      errest[k] = std::sqrt(r2 + hz2) / (std::abs(theta[k]) * std::sqrt(z2));
+      finite[k] = 1;
+    }
+  }
+  Mpi::Broadcast(n, theta.data(), 0, comm);
+  Mpi::Broadcast(n * n, Z.data(), 0, comm);
+  Mpi::Broadcast(n, errest.data(), 0, comm);
+  Mpi::Broadcast(n, finite.data(), 0, comm);
+
+  // Match the converged eigenvalues of SLEPc and the projected ones, closest pairs first.
+  std::vector<std::complex<double>> lambda_s(num_conv), lambda_p(n);
+  for (int i = 0; i < num_conv; i++)
+  {
+    PetscScalar l;
+    PalacePetscCall(EPSGetEigenvalue(eps, i, &l, nullptr));
+    lambda_s[i] = l * gamma;
+  }
+  for (int k = 0; k < n; k++)
+  {
+    lambda_p[k] = finite[k] ? gamma * (ks_shift + 1.0 / theta[k]) : 0.0;
+  }
+  std::vector<int> match(num_conv, -1);
+  std::vector<bool> used(n, false);
+  for (int count = 0; count < num_conv; count++)
+  {
+    int bi = -1, bk = -1;
+    double best = 0.0;
+    for (int i = 0; i < num_conv; i++)
+    {
+      for (int k = 0; match[i] < 0 && k < n; k++)
+      {
+        const double d = std::abs(lambda_p[k] - lambda_s[i]);
+        if (finite[k] && !used[k] && (bi < 0 || d < best))
+        {
+          bi = i;
+          bk = k;
+          best = d;
+        }
+      }
+    }
+    if (bi < 0)
+    {
+      break;
+    }
+    match[bi] = bk;
+    used[bk] = true;
+  }
+  ks_lambda.assign(num_conv, 0.0);
+  ks_x.assign(num_conv, ComplexVector());
+  int num_projected = 0;
+  double max_change = 0.0;
+  for (int i = 0; i < num_conv; i++)
+  {
+    const int k = match[i];
+    if (k < 0 || errest[k] > ks_tol)
+    {
+      continue;
+    }
+    bool closest = true;
+    for (int j = 0; j < num_conv; j++)
+    {
+      closest = closest && (j == i || std::abs(lambda_p[k] - lambda_s[i]) <
+                                          std::abs(lambda_p[k] - lambda_s[j]));
+    }
+    if (!closest)
+    {
+      continue;
+    }
+    ks_lambda[i] = lambda_p[k];
+    ks_x[i].SetSize(ks_basis[0].Size());
+    ks_x[i].UseDevice(true);
+    ks_x[i] = 0.0;
+    for (int j = 0; j < n; j++)
+    {
+      ks_x[i].AXPY(Z[j + n * k], ks_basis[nb * j]);
+    }
+    num_projected++;
+    max_change =
+        std::max(max_change, std::abs(lambda_p[k] - lambda_s[i]) / std::abs(lambda_s[i]));
+  }
+  ks_basis.clear();
+  if (print > 0)
+  {
+    Mpi::Print(GetComm(),
+               " Eigenpairs of the bilinear projection: {:d} of {:d} (largest relative "
+               "change of an eigenvalue {:.3e})\n",
+               num_projected, num_conv, max_change);
   }
 }
 
@@ -1030,8 +1411,11 @@ void SlepcPEPLinearSolver::GetEigenvector(int i, ComplexVector &x) const
   MFEM_VERIFY(
       v0,
       "Must call SetOperators before using GetEigenvector for SLEPc eigenvalue solver!");
-  PalacePetscCall(EPSGetEigenvector(eps, i, v0, nullptr));
-  PalacePetscCall(FromPetscVec(v0, x, 0, 2 + static_cast<int>(xa.size())));
+  if (!GetProjectedEigenvector(i, x))
+  {
+    PalacePetscCall(EPSGetEigenvector(eps, i, v0, nullptr));
+    PalacePetscCall(FromPetscVec(v0, x, 0, 2 + static_cast<int>(xa.size())));
+  }
   if (xscale.get()[i] > 0.0)
   {
     x *= xscale.get()[i];

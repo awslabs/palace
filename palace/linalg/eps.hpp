@@ -319,6 +319,14 @@ public:
   // tolerance. A q_min <= 0.5 disables the restriction. Not all solvers support it.
   virtual void SetMinQualityFactor(double q_min) {}
 
+  // Whether the operators of the problem are complex symmetric (Kᵀ = K, Cᵀ = C, Mᵀ = M), so
+  // that the left eigenvector of an eigenpair is the conjugate of the right one. The solver
+  // then extracts the converged eigenpairs from its search space with a projection in the
+  // bilinear form of the problem, whose eigenvalues are second-order accurate in the error
+  // of the search space where those of a Euclidean projection are first order. Not all
+  // solvers support it.
+  virtual void SetComplexSymmetric(bool sym) {}
+
   // Solve the eigenvalue problem. Returns the number of converged eigenvalues.
   virtual int Solve() = 0;
 

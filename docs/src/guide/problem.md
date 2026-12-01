@@ -42,6 +42,13 @@ estimates, and without the strongly damped Ritz values nothing else delays these
 acceptances. After a solve which takes more than 10 Krylov cycles, as on a dense cluster of
 modes, the later solves use 6 more basis vectors than the default
 [`config["Solver"]["Eigenmode"]["MaxSize"]`](../config/reference.md#config-solver-eigenmode-maxsize).
+The operators of these problems are complex symmetric, apart from the terms of Floquet
+periodic boundaries, so that the left eigenvector of a mode is the conjugate of the right
+one. The solver then takes the converged eigenpairs from a projection of its final Krylov
+basis in the bilinear form of the problem rather than from SLEPc's Euclidean projection.
+The eigenvalues of this projection are second-order accurate in the error of the basis
+where those of SLEPc are first order. For modes of high quality factor, SLEPc's eigenvalue
+error can be many times the tolerance even with an error estimate below it.
 
 With a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity), the
 eigenvalue problem is nonlinear in the frequency. When the `Drude`, `Debye`, `Lorentz`, and

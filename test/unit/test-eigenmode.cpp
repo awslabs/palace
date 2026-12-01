@@ -6,6 +6,7 @@
 #include <complex>
 #include <memory>
 #include <vector>
+#include <Eigen/Dense>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
@@ -573,6 +574,256 @@ TEST_CASE("Eigenmode first restart of a warm start in the quality factor region"
   const double tol = second.errest / 0.3;
   REQUIRE(tol < first.errest);
   CHECK(p.Solve(0.54, 1, true, tol, 100.0 * noise, ncv / 2).its == 2);
+}
+
+namespace
+{
+
+// The symmetric tridiagonal operator with diagonal d and off-diagonal -1 on a single
+// process: complex symmetric (and not Hermitian) for a complex diagonal.
+class SymmetricTridiagonalEigenTestOperator : public ComplexOperator
+{
+private:
+  const std::vector<std::complex<double>> d;
+
+public:
+  SymmetricTridiagonalEigenTestOperator(const std::vector<std::complex<double>> &d)
+    : ComplexOperator(static_cast<int>(d.size())), d(d)
+  {
+  }
+
+  bool IsReal() const override
+  {
+    return std::ranges::all_of(d, [](std::complex<double> x) { return x.imag() == 0.0; });
+  }
+
+  void AssembleDiagonal(ComplexVector &diag) const override
+  {
+    diag.SetSize(height);
+    auto *DR = diag.Real().HostWrite();
+    auto *DI = diag.Imag().HostWrite();
+    for (int i = 0; i < height; i++)
+    {
+      DR[i] = d[i].real();
+      DI[i] = d[i].imag();
+    }
+  }
+
+  void Mult(const ComplexVector &x, ComplexVector &y) const override { Apply(x, y, false); }
+
+  void MultHermitianTranspose(const ComplexVector &x, ComplexVector &y) const override
+  {
+    // Aᴴ is the operator with the conjugate diagonal.
+    Apply(x, y, true);
+  }
+
+  void Apply(const ComplexVector &x, ComplexVector &y, bool conjugate) const
+  {
+    y.SetSize(height);
+    const auto *XR = x.Real().HostRead();
+    const auto *XI = x.Imag().HostRead();
+    auto *YR = y.Real().HostWrite();
+    auto *YI = y.Imag().HostWrite();
+    for (int i = 0; i < height; i++)
+    {
+      std::complex<double> v =
+          (conjugate ? std::conj(d[i]) : d[i]) * std::complex<double>(XR[i], XI[i]);
+      if (i > 0)
+      {
+        v -= std::complex<double>(XR[i - 1], XI[i - 1]);
+      }
+      if (i < height - 1)
+      {
+        v -= std::complex<double>(XR[i + 1], XI[i + 1]);
+      }
+      YR[i] = v.real();
+      YI[i] = v.imag();
+    }
+  }
+
+  void AddMult(const ComplexVector &x, ComplexVector &y,
+               const std::complex<double> a = 1.0) const override
+  {
+    ComplexVector t;
+    Mult(x, t);
+    y.Add(a, t);
+  }
+};
+
+// The damped quadratic problem K + λ C + λ² M with the symmetric tridiagonal K of
+// diagonal 2 + i / n, the diagonal C = diag(c), which do not commute, and M = I: its
+// linearization is not normal. With a complex diagonal, K is complex symmetric and not
+// Hermitian; without C, the problem is the linear one K x = μ M x.
+struct SymmetricEigenTestProblem
+{
+  static constexpr int n = 60;
+  const bool quadratic;
+  std::vector<std::complex<double>> k, c, m;
+
+  SymmetricEigenTestProblem(bool quadratic) : quadratic(quadratic), k(n), c(n), m(n, 1.0)
+  {
+    for (int i = 0; i < n; i++)
+    {
+      const double t = static_cast<double>(i);
+      k[i] = 2.0 + t / n;
+      if (quadratic)
+      {
+        c[i] = 0.02 * (1.0 + 0.5 * std::sin(t));
+      }
+      else
+      {
+        k[i] += std::complex<double>(0.0, 0.01 * (1.0 + 0.5 * std::sin(t)));
+      }
+    }
+  }
+
+  // The eigenvalue closest to the target and its eigenvector, by a dense solve of the
+  // companion linearization [0 I; -K -C] (or of K).
+  std::pair<std::complex<double>, std::vector<std::complex<double>>>
+  DenseEigenpair(std::complex<double> target) const
+  {
+    const int N = quadratic ? 2 * n : n, r = quadratic ? n : 0;
+    const double sign = quadratic ? -1.0 : 1.0;
+    Eigen::MatrixXcd A = Eigen::MatrixXcd::Zero(N, N);
+    if (quadratic)
+    {
+      A.topRightCorner(n, n).setIdentity();
+    }
+    for (int i = 0; i < n; i++)
+    {
+      A(r + i, i) = sign * k[i];
+      if (i > 0)
+      {
+        A(r + i, i - 1) = -sign;
+      }
+      if (i < n - 1)
+      {
+        A(r + i, i + 1) = -sign;
+      }
+      if (quadratic)
+      {
+        A(n + i, n + i) = -c[i];
+      }
+    }
+    const Eigen::ComplexEigenSolver<Eigen::MatrixXcd> es(A);
+    Eigen::Index j;
+    (es.eigenvalues().array() - target).abs().minCoeff(&j);
+    std::vector<std::complex<double>> x(n);
+    for (int i = 0; i < n; i++)
+    {
+      x[i] = es.eigenvectors()(i, j);
+    }
+    return {es.eigenvalues()(j), x};
+  }
+
+  struct Result
+  {
+    std::complex<double> lambda;
+    double error_bkwd;
+    int its;
+  };
+
+  // Solve for the eigenvalue closest to the shift with SLEPc's Krylov-Schur solver (for
+  // the linearization of the quadratic problem), with exact linear solves and ncv vectors,
+  // from the eigenvector x of the eigenvalue lambda plus noise times a random vector, with
+  // the bilinear projection if sym.
+  Result Solve(std::complex<double> shift, const std::vector<std::complex<double>> &x,
+               std::complex<double> lambda, double noise, int ncv, double tol,
+               bool sym) const
+  {
+    MPI_Comm comm = Mpi::World();
+    std::vector<std::complex<double>> a(n);
+    for (int i = 0; i < n; i++)
+    {
+      a[i] = quadratic ? k[i] + shift * c[i] + shift * shift * m[i] : k[i] - shift * m[i];
+    }
+    SymmetricTridiagonalEigenTestOperator K(k), A(a);
+    DiagonalEigenTestOperator C(c), M(m);
+    auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(comm, 0);
+    gmres->SetRelTol(1.0e-14);
+    gmres->SetMaxIter(10 * n);
+    gmres->SetRestartDim(n);
+    ComplexKspSolver ksp(std::move(gmres),
+                         std::make_unique<JacobiSmoother<ComplexOperator>>(comm));
+    ksp.SetOperators(A, A);
+    std::unique_ptr<slepc::SlepcEPSSolverBase> eps;
+    if (quadratic)
+    {
+      auto pep = std::make_unique<slepc::SlepcPEPLinearSolver>(comm, 0);
+      pep->SetOperators(K, C, M, EigenvalueSolver::ScaleType::NORM_2);
+      eps = std::move(pep);
+    }
+    else
+    {
+      auto lin = std::make_unique<slepc::SlepcEPSSolver>(comm, 0);
+      lin->SetOperators(K, M, EigenvalueSolver::ScaleType::NONE);
+      eps = std::move(lin);
+    }
+    eps->SetType(slepc::SlepcEigenvalueSolver::Type::KRYLOVSCHUR);
+    eps->SetProblemType(slepc::SlepcEigenvalueSolver::ProblemType::GEN_NON_HERMITIAN);
+    eps->SetNumModes(1, ncv);
+    eps->SetTol(tol);
+    eps->SetLinearSolver(ksp);
+    eps->SetShiftInvert(shift);
+    eps->SetWhichEigenpairs(EigenvalueSolver::WhichType::TARGET_MAGNITUDE);
+    eps->SetComplexSymmetric(sym);
+    ComplexVector v(n), v_lambda(n), r(n);
+    linalg::SetRandom(comm, r, 7);
+    for (int i = 0; i < n; i++)
+    {
+      v.Real().HostReadWrite()[i] = x[i].real();
+      v.Imag().HostReadWrite()[i] = x[i].imag();
+    }
+    v.Add(noise / std::sqrt(static_cast<double>(n)), r);
+    if (quadratic)
+    {
+      v_lambda = v;
+      v_lambda *= lambda;
+      eps->SetInitialSpaceBlocks(v, v_lambda);
+    }
+    else
+    {
+      eps->SetInitialSpace(v);
+    }
+    REQUIRE(eps->Solve() >= 1);
+    return {eps->GetEigenvalue(0), eps->GetError(0, EigenvalueSolver::ErrorType::BACKWARD),
+            eps->GetNumIterations()};
+  }
+};
+
+}  // namespace
+
+TEST_CASE("Eigenmode bilinear projection", "[eigenmode][Serial]")
+{
+  // From a start vector which is an eigenvector plus noise ε, a solve which stops at its
+  // first restart has a Krylov basis with an error of order ε. For these complex symmetric
+  // problems with non-normal operators, SLEPc's Ritz value from a Euclidean projection then
+  // has an error of order ε, and the eigenvalue of the bilinear projection one of order ε²,
+  // with the same number of restarts and an eigenvector of residual below the tolerance.
+  constexpr int ncv = 4;
+  constexpr double tol = 1.0e-2, offset = 0.025;
+  for (bool quadratic : {true, false})
+  {
+    const SymmetricEigenTestProblem p(quadratic);
+    const auto [lambda, x] = p.DenseEigenpair(quadratic ? std::complex<double>(0.0, 1.0)
+                                                        : std::complex<double>(1.0, 0.0));
+    const std::complex<double> shift = lambda + offset;
+    double err[2], err_proj[2];
+    for (int j = 0; j < 2; j++)
+    {
+      const double noise = (j == 0) ? 1.0e-3 : 1.0e-4;
+      const auto slepc = p.Solve(shift, x, lambda, noise, ncv, tol, false);
+      const auto proj = p.Solve(shift, x, lambda, noise, ncv, tol, true);
+      CHECK(proj.its == slepc.its);
+      CHECK(proj.error_bkwd <= tol);
+      err[j] = std::abs(slepc.lambda - lambda) / std::abs(lambda);
+      err_proj[j] = std::abs(proj.lambda - lambda) / std::abs(lambda);
+    }
+    CHECK(err[0] > 5.0 * err[1]);
+    CHECK(err[0] < 20.0 * err[1]);
+    CHECK(err_proj[0] > 50.0 * err_proj[1]);
+    CHECK(err_proj[0] < 1.0e-2 * err[0]);
+  }
 }
 
 #endif

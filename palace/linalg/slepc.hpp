@@ -225,11 +225,49 @@ protected:
   double first_cycle_tol, lin_tol;
   bool first_cycle_monitor, first_cycle;
 
+  // Whether the operators are complex symmetric (see SetComplexSymmetric), and the final
+  // Krylov-Schur decomposition, saved by the stopping test when the solver stops: the
+  // first blocks (x and λ x for the linearization) of the n + 1 columns of the basis [V v],
+  // the Schur form T, Schur vectors Q, and extra row b of the projected problem, with
+  // Op V = V H + v hᵀ, H = Q T Qᴴ, hᵀ = bᵀ Qᴴ, the shift of the transformation Op, and the
+  // tolerance of the solve.
+  bool complex_symmetric;
+  std::vector<ComplexVector> ks_basis;
+  int ks_blocks, ks_n;
+  std::vector<PetscScalar> ks_T, ks_Q, ks_b;
+  PetscScalar ks_shift;
+  PetscReal ks_tol;
+
+  // The eigenvalues and eigenvectors of the bilinear projection which replace the converged
+  // eigenpairs of SLEPc (an empty eigenvector keeps SLEPc's eigenpair).
+  std::vector<std::complex<double>> ks_lambda;
+  std::vector<ComplexVector> ks_x;
+
+  // Replace the num_conv converged eigenpairs with those of the bilinear projection of the
+  // transformed operator onto the final Krylov basis (see SetComplexSymmetric).
+  void ProjectBilinear(int num_conv);
+
+  // The eigenvector of the bilinear projection which replaces the i-th converged one, if
+  // any.
+  bool GetProjectedEigenvector(int i, ComplexVector &x) const;
+
   void Customize() override;
 
 public:
   // Calls SLEPc's EPSCreate. Expects SLEPc to be initialized/finalized externally.
   SlepcEPSSolverBase(MPI_Comm comm, int print, const std::string &prefix = std::string());
+
+  // With complex symmetric operators, the converged eigenpairs are those of a projection of
+  // the transformed operator Op of the final Krylov-Schur decomposition in the bilinear
+  // form yᵀ Bₛ w of the symmetric linearization (Bₛ = M for linear problems), for which Bₛ
+  // Op is complex symmetric. Its eigenvalues are second-order accurate in the error of the
+  // Krylov basis where SLEPc's Ritz values, from a Euclidean projection of the non-normal
+  // operator, are first order, and it needs no more linear solves.
+  void SetComplexSymmetric(bool sym) override { complex_symmetric = sym; }
+
+  // Save the final Krylov-Schur decomposition (called by the stopping test when the solver
+  // stops, before SLEPc updates the basis).
+  void SaveKrylovSchur();
 
   // Call's SLEPc's EPSDestroy.
   ~SlepcEPSSolverBase() override;

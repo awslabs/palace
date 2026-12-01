@@ -42,7 +42,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cycles, not only one of three or more, until a warm start after such a solve takes more
     than one cycle. After a solve with the restriction which takes more than 10 Krylov
     cycles, the later solves of the adaptive run use 6 more basis vectors than the default
-    `config["Solver"]["Eigenmode"]["MaxSize"]`. SchemaVer 6-2-0
+    `config["Solver"]["Eigenmode"]["MaxSize"]`. With the restriction, the converged
+    eigenpairs come from a projection of the final Krylov basis in the bilinear form of these
+    complex symmetric problems, apart from those with Floquet periodic boundaries. Its
+    eigenvalues are second-order accurate where SLEPc's Ritz values are first order, and
+    are much more accurate for modes of high quality factor. SchemaVer 6-2-0
     [PR 1205](https://github.com/awslabs/palace/pull/1205).
 
 #### Bug Fixes

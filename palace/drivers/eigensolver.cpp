@@ -602,6 +602,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Eigenvalue search excludes modes with |Q| < {:.3g}\n",
                iodata.solver.eigenmode.min_q);
     eigen->SetMinQualityFactor(iodata.solver.eigenmode.min_q);
+
+    // The operators are complex symmetric, apart from the terms of Floquet periodic
+    // boundaries: the converged eigenpairs are then those of a projection in the bilinear
+    // form of the problem, whose eigenvalues are much more accurate for modes of high
+    // quality factor. The seed solve of the hybrid eigensolver keeps the eigenpairs of the
+    // solver, which the refinement converges.
+    eigen->SetComplexSymmetric(!hybrid_seed && !space_op.GetMaterialOp().HasWaveVector());
   }
 
   // If desired, use an M-inner product for orthogonalizing the eigenvalue subspace. The
