@@ -28,7 +28,9 @@
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
+#include "linalg/ksp.hpp"
 #include "models/materialoperator.hpp"
+#include "models/planewaveoperator.hpp"
 #include "models/postoperator.hpp"
 #include "models/postoperatorcsv.hpp"
 #include "models/romoperator.hpp"
@@ -36,6 +38,7 @@
 #include "models/surfacepostoperator.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/constants.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
@@ -6572,4 +6575,339 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     Mpi::GlobalMax(1, &max_dbc, Mpi::World());
     CHECK(max_dbc == 0.0);
   }
+}
+
+// The PROM excitation of a plane wave, evaluated from the restrictions of D_Xᵀ V to the
+// layer dofs and the incident field on the layer only, is the projection Vᵀ b of the HDM
+// excitation b = (A g_T)_O - (A g_O)_T with A = K + iω C - ω² M: on a conforming mesh, on
+// a nonconforming one with elements refined on both sides of the boundary of the
+// total-field region (whose layer couples through the constraints of hanging entities),
+// and on a periodic cell with an oblique plane wave and a Floquet wave vector which scales
+// with the frequency (whose antisymmetric terms need the true transposes of the operators
+// of partial assembly).
+TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator plane wave excitation",
+                 "[romoperator][Serial][Parallel]")
+{
+  enum class Case
+  {
+    Conforming,
+    Nonconforming,
+    Periodic
+  };
+  const auto test_case = GENERATE(Case::Conforming, Case::Nonconforming, Case::Periodic);
+  const int n = 5;
+  const double theta = std::numbers::pi / 6.0, f_ref = 0.15;  // GHz
+  json config;
+  config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  config["Model"] = {{"Mesh", (temp_dir / "cube.mesh").string()},
+                     {"L0", 1.0}};  // A wavelength of a few cells
+  config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
+                       {"PlaneWave",
+                        {{{"Index", 1},
+                          {"Attributes", {1}},
+                          {"Direction", {std::sin(theta), 0.0, std::cos(theta)}},
+                          {"Polarization", "+Y"},
+                          {"Amplitude", 1.0}}}}};
+  config["Solver"] = {
+      {"Order", 2},
+      {"Driven",
+       {{"Samples", {{{"MinFreq", 0.1}, {"MaxFreq", 0.2}, {"FreqStep", 0.05}}}}}}};
+
+  // Attribute 1 is the total-field region: the center element of a cube of n x n x n
+  // hexahedra, or the slab of the middle layer of elements along z on the periodic cell.
+  // MFEM's boundary attributes of the cube are 1 (z = 0), 2 (y = 0), 3 (x = 1), 4 (y = 1),
+  // 5 (x = 0) and 6 (z = 1).
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0, false);
+  mfem::Vector c;
+  for (int e = 0; e < serial_mesh.GetNE(); e++)
+  {
+    serial_mesh.GetElementCenter(e, c);
+    bool tf = std::abs(c(2) - 0.5) < 0.5 / n;
+    if (test_case != Case::Periodic)
+    {
+      tf = tf && std::abs(c(0) - 0.5) < 0.5 / n && std::abs(c(1) - 0.5) < 0.5 / n;
+    }
+    serial_mesh.SetAttribute(e, tf ? 1 : 2);
+  }
+  serial_mesh.SetAttributes();
+  if (test_case == Case::Nonconforming)
+  {
+    // Refine the total-field element and one element of the layer outside of it.
+    mfem::Array<int> refine;
+    for (int e = 0; e < serial_mesh.GetNE(); e++)
+    {
+      serial_mesh.GetElementCenter(e, c);
+      if ((std::abs(c(0) - 0.5) < 0.5 / n && std::abs(c(1) - 0.5) < 0.5 / n &&
+           std::abs(c(2) - 0.5) < 0.5 / n) ||
+          (std::abs(c(0) - 0.5) < 0.5 / n && std::abs(c(1) - 0.5) < 0.5 / n &&
+           std::abs(c(2) - 0.5 - 1.0 / n) < 0.5 / n))
+      {
+        refine.Append(e);
+      }
+    }
+    REQUIRE(refine.Size() == 2);
+    serial_mesh.EnsureNCMesh();
+    serial_mesh.GeneralRefinement(refine, 1);
+  }
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream fo(temp_dir / "cube.mesh");
+    fo.precision(16);
+    serial_mesh.Print(fo);
+  }
+  Mpi::Barrier(Mpi::World());
+  if (test_case == Case::Periodic)
+  {
+    // Periodic along x and y, with the Floquet wave vector of the plane wave at f_ref,
+    // which scales with the frequency; absorbing on z.
+    const double k_F =
+        2.0 * std::numbers::pi * f_ref * 1.0e9 / electromagnetics::c0_ * std::sin(theta);
+    config["Boundaries"] = {{"Absorbing", {{"Attributes", {1, 6}}, {"Order", 1}}},
+                            {"Periodic",
+                             {{"FloquetWaveVector", {k_F, 0.0, 0.0}},
+                              {"FloquetReferenceFrequency", f_ref},
+                              {"BoundaryPairs",
+                               {{{"DonorAttributes", {5}},
+                                 {"ReceiverAttributes", {3}},
+                                 {"Translation", {1.0, 0.0, 0.0}}},
+                                {{"DonorAttributes", {2}},
+                                 {"ReceiverAttributes", {4}},
+                                 {"Translation", {0.0, 1.0, 0.0}}}}}}}};
+  }
+  else
+  {
+    config["Boundaries"] = {
+        {"Absorbing", {{"Attributes", {1, 2, 3, 4, 5, 6}}, {"Order", 1}}}};
+  }
+  CAPTURE(config.dump());
+
+  IoData iodata(config, false);
+  auto mesh = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh);
+  REQUIRE(space_op.GetMaterialOp().HasWaveVector() == (test_case == Case::Periodic));
+  RomOperatorTest prom_op(iodata, space_op, 3);
+  const auto comm = space_op.GetComm();
+  ComplexVector v(space_op.GetNDSpace().GetTrueVSize());
+  v.UseDevice(true);
+  for (int j = 0; j < 3; j++)
+  {
+    v = 0.0;
+    linalg::SetRandom(comm, v.Real(), 1 + j + 3 * Mpi::Rank(comm));
+    prom_op.UpdatePROM(v, "test");
+  }
+  REQUIRE(prom_op.GetReducedDimension() == 3);
+
+  auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+  auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  REQUIRE(C);
+  ComplexVector b(v.Size());
+  b.UseDevice(true);
+  for (double omega : iodata.solver.driven.sample_f)
+  {
+    CAPTURE(omega);
+    auto A = space_op.GetSystemMatrix(std::complex<double>(1.0, 0.0), 1i * omega,
+                                      std::complex<double>(-omega * omega, 0.0), K.get(),
+                                      C.get(), M.get());
+    b = 0.0;
+    REQUIRE(space_op.AddPlaneWaveExcitationVector(1, omega, *A, b));
+    Eigen::VectorXcd full(3);
+    for (int i = 0; i < 3; i++)
+    {
+      full(i) = {linalg::Dot(comm, prom_op.GetVectors()[i], b.Real()),
+                 linalg::Dot(comm, prom_op.GetVectors()[i], b.Imag())};
+    }
+    REQUIRE(full.norm() > 0.0);
+    prom_op.SolvePROM(omega);
+    const Eigen::VectorXcd reduced = prom_op.GetAr() * prom_op.GetReducedSolution(1);
+    CHECK((reduced - full).norm() <= 1.0e-10 * full.norm());
+
+    // The same for this excitation alone.
+    prom_op.SolvePROM(omega, 1);
+    CHECK((prom_op.GetAr() * prom_op.GetReducedSolution(1) - full).norm() <=
+          1.0e-10 * full.norm());
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Plane wave leakage under nonconforming refinement",
+                 "[planewaveoperator][Serial][Parallel]")
+{
+  // An empty total-field region in a vacuum box: the scattered field outside of the layer
+  // around S (the leakage) and the error of the total field inside T only come from the
+  // discretization of the source. After one nonconforming refinement of one element of the
+  // layer, completed by the marking of the adaptive refinement to the whole layer on both
+  // sides of S (PlaneWaveOperator::AddLayerToMarkedElements), both must be lower than on
+  // the initial mesh. The total-field region is the center block of 2 x 2 x 2 elements of a
+  // cube of 6 x 6 x 6 hexahedra, of size a quarter of the wavelength, with p = 2: refining
+  // only the layer outside of S raises the error in T instead (5.9e-3 to 1.7e-2 here). A
+  // single level of the preconditioner keeps the solve short (a direct one if available).
+  const int n = 6;
+  json config;
+  config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  config["Model"] = {{"Mesh", (temp_dir / "box.mesh").string()}, {"L0", 1.0}};
+  config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
+                       {"PlaneWave",
+                        {{{"Index", 1},
+                          {"Attributes", {1}},
+                          {"Direction", "+Z"},
+                          {"Polarization", "+X"},
+                          {"Amplitude", 1.0}}}}};
+  config["Boundaries"] = {
+      {"Absorbing", {{"Attributes", {1, 2, 3, 4, 5, 6}}, {"Order", 1}}}};
+  config["Solver"] = {{"Order", 2},
+                      {"Linear", {{"Tol", 1.0e-10}, {"MaxIts", 1000}, {"MGMaxLevels", 1}}},
+                      {"Driven", {{"Samples", {{{"Type", "Point"}, {"Freq", {0.45}}}}}}}};
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0, false);
+  mfem::Vector c;
+  for (int e = 0; e < serial_mesh.GetNE(); e++)
+  {
+    serial_mesh.GetElementCenter(e, c);
+    const bool tf = std::abs(c(0) - 0.5) < 1.0 / n && std::abs(c(1) - 0.5) < 1.0 / n &&
+                    std::abs(c(2) - 0.5) < 1.0 / n;
+    serial_mesh.SetAttribute(e, tf ? 1 : 2);
+  }
+  serial_mesh.SetAttributes();
+  serial_mesh.EnsureNCMesh();
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream fo(temp_dir / "box.mesh");
+    fo.precision(16);
+    serial_mesh.Print(fo);
+  }
+  Mpi::Barrier(Mpi::World());
+  CAPTURE(config.dump());
+  IoData iodata(config, false);
+  auto mesh = LoadScaleParMesh2(iodata, Mpi::World());
+  REQUIRE(mesh.back()->Get().Nonconforming());
+
+  // The leakage and the error of the total field in T, as norms of the true dofs relative
+  // to the incident field on the same dofs.
+  auto Measure = [&iodata](std::vector<std::unique_ptr<Mesh>> &mesh)
+  {
+    SpaceOperator space_op(iodata, mesh);
+    const auto comm = space_op.GetComm();
+    const auto &nd_fespace = space_op.GetNDSpace();
+    const auto &plane_wave_op = space_op.GetPlaneWaveOp();
+    const double omega = iodata.solver.driven.sample_f[0];
+    auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+    auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
+                                      K.get(), C.get(), M.get());
+    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
+        1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
+    ComplexKspSolver ksp(iodata, space_op.GetNDSpaces(), &space_op.GetH1Spaces());
+    ksp.SetOperators(*A, *P);
+    const int size = nd_fespace.GetTrueVSize();
+    ComplexVector RHS(size), E(size), E_t, E_s, g(size);
+    RHS.UseDevice(true);
+    E.UseDevice(true);
+    g.UseDevice(true);
+    RHS = 0.0;
+    REQUIRE(space_op.AddPlaneWaveExcitationVector(1, omega, *A, RHS));
+    E = 0.0;
+    ksp.Mult(RHS, E);
+    REQUIRE(plane_wave_op.GetTotalAndScatteredField(1, omega, nd_fespace, E, E_t, E_s));
+    REQUIRE(plane_wave_op.GetIncidentField(1, omega, nd_fespace, g));
+    const auto *m = plane_wave_op.GetTotalFieldMarker(1, nd_fespace).HostRead();
+    mfem::Array<int> tdofs, elements;
+    plane_wave_op.GetLayer(1, nd_fespace, tdofs, elements);
+    std::vector<bool> layer(size, false);
+    for (int i : tdofs)
+    {
+      layer[i] = true;
+    }
+    double sums[4] = {0.0, 0.0, 0.0, 0.0};  // Leakage, incident outside, error, incident T
+    for (int i = 0; i < size; i++)
+    {
+      const double g2 = std::norm(std::complex<double>(g.Real()[i], g.Imag()[i]));
+      if (m[i] > 0.0)
+      {
+        sums[2] += std::norm(
+            std::complex<double>(E_t.Real()[i] - g.Real()[i], E_t.Imag()[i] - g.Imag()[i]));
+        sums[3] += g2;
+      }
+      else if (!layer[i])
+      {
+        sums[0] += std::norm(std::complex<double>(E_s.Real()[i], E_s.Imag()[i]));
+        sums[1] += g2;
+      }
+    }
+    Mpi::GlobalSum(4, sums, comm);
+    return std::make_pair(std::sqrt(sums[0] / sums[1]), std::sqrt(sums[2] / sums[3]));
+  };
+  const auto [leakage_0, error_0] = Measure(mesh);
+
+  // Mark one element of the layer, above the total-field region, and complete the marking.
+  mfem::ParMesh &pmesh = mesh.back()->Get();
+  mfem::Array<int> marked;
+  for (int e = 0; e < pmesh.GetNE(); e++)
+  {
+    pmesh.GetElementCenter(e, c);
+    if (std::abs(c(0) - 5.0 / 12.0) < 1.0e-6 && std::abs(c(1) - 5.0 / 12.0) < 1.0e-6 &&
+        std::abs(c(2) - 0.75) < 1.0e-6)
+    {
+      marked.Append(e);
+    }
+  }
+  int counts[2] = {marked.Size(), 0};
+  PlaneWaveOperator(iodata.domains.plane_wave, iodata.units, pmesh, false)
+      .AddLayerToMarkedElements(*mesh.back(), marked);
+  counts[1] = marked.Size();
+  Mpi::GlobalSum(2, counts, pmesh.GetComm());
+  REQUIRE(counts[0] == 1);
+  CHECK(counts[1] > 1);
+  pmesh.GeneralRefinement(marked, 1, 0);
+  mesh.back()->Update();
+  const auto [leakage_1, error_1] = Measure(mesh);
+  CAPTURE(leakage_0, leakage_1, error_0, error_1);
+  CHECK(leakage_1 < leakage_0);
+  CHECK(error_1 < error_0);
+
+  // Two refinements inside the region next to the layer, as BaseSolver refines, with the
+  // default level limit: the second one also refines part of the layer, which the rest of
+  // the layer must follow, so that S has no hanging faces (24 without it).
+  auto Complete = [&](mfem::Array<int> &marked)
+  {
+    return PlaneWaveOperator(iodata.domains.plane_wave, iodata.units, pmesh, false)
+        .AddLayerToMarkedElements(*mesh.back(), marked);
+  };
+  for (const auto &[x, z] :
+       {std::pair{11.0 / 24.0, 13.0 / 24.0}, std::pair{21.0 / 48.0, 25.0 / 48.0}})
+  {
+    marked.SetSize(0);
+    for (int e = 0; e < pmesh.GetNE(); e++)
+    {
+      pmesh.GetElementCenter(e, c);
+      if (std::abs(c(0) - x) < 1.0e-6 && std::abs(c(1) - x) < 1.0e-6 &&
+          std::abs(c(2) - z) < 1.0e-6)
+      {
+        marked.Append(e);
+      }
+    }
+    Complete(marked);
+    do
+    {
+      pmesh.GeneralRefinement(marked, 1, 1);
+      mesh.back()->Update();
+      marked.SetSize(0);
+    } while (Complete(marked));
+  }
+  auto InT = [&pmesh](const auto &el)
+  {
+    return 1 == ((el.location == mfem::Mesh::ElementLocation::Local)
+                     ? pmesh.GetAttribute(el.index)
+                     : pmesh.face_nbr_elements[el.index]->GetAttribute());
+  };
+  int hanging = 0;
+  for (int f = 0; f < pmesh.GetNumFaces(); f++)
+  {
+    const auto info = pmesh.GetFaceInformation(f);
+    hanging += (info.IsNonconformingFine() && InT(info.element[0]) != InT(info.element[1]));
+  }
+  Mpi::GlobalSum(1, &hanging, pmesh.GetComm());
+  CHECK(hanging == 0);
 }
