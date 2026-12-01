@@ -6219,6 +6219,14 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
     std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
     std::vector<std::string> so;
     std::vector<double> root_fields;
+    std::vector<std::vector<int>> part_elements(fields ? Mpi::Size(comm) : 0);
+    if (fields)
+    {
+      for (int e = 0; e < smesh->GetNE(); e++)
+      {
+        part_elements[partitioning ? partitioning[e] : 0].push_back(e);
+      }
+    }
     so.reserve(Mpi::Size(comm));
     for (int i = 0; i < Mpi::Size(comm); i++)
     {
@@ -6239,7 +6247,8 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
       }
       if (fields)
       {
-        auto part_fields = fields->ExtractPart(partitioner, part);
+        auto part_fields = fields->ExtractPart(part_elements[i]);
+        std::vector<int>().swap(part_elements[i]);
         if (i == 0)
         {
           root_fields = std::move(part_fields);

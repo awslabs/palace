@@ -39,6 +39,7 @@ private:
   // The positions of the DOFs, while the fields are distributed.
   std::unique_ptr<mfem::FiniteElementSpace> position_fespace;
   std::unique_ptr<mfem::GridFunction> positions;
+  std::vector<char> in_part;
 
   int VDim() const { return sdim * static_cast<int>(names.size()); }
   void Reset(mfem::Mesh &mesh);
@@ -75,10 +76,8 @@ public:
   void Reassign(mfem::Mesh &mesh, const Record &record);
 
   // On a process with the serial mesh, the positions and values of the DOFs of the fields
-  // on a part of the mesh, of a partitioner or given by its elements, which SetPart
-  // reassigns on the parallel mesh of the part, whose DOFs may be numbered otherwise.
-  std::vector<double> ExtractPart(const mfem::MeshPartitioner &partitioner,
-                                  mfem::MeshPart &part);
+  // on a part of the mesh, given by its elements, which SetPart reassigns on the parallel
+  // mesh of the part, whose DOFs may be numbered otherwise.
   std::vector<double> ExtractPart(const std::vector<int> &elements);
   void SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part);
 

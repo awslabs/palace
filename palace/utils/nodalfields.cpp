@@ -625,40 +625,11 @@ void NodalFields::EnsurePositions()
   }
 }
 
-std::vector<double> NodalFields::ExtractPart(const mfem::MeshPartitioner &partitioner,
-                                             mfem::MeshPart &part)
-{
-  EnsurePositions();
-
-  // The positions of the DOFs of the part, point by point, then their values, component by
-  // component (see Record).
-  auto x_fespace = partitioner.ExtractFESpace(part, *position_fespace);
-  auto x = partitioner.ExtractGridFunction(part, *positions, *x_fespace);
-  auto v_fespace = partitioner.ExtractFESpace(part, *fespace);
-  auto v = partitioner.ExtractGridFunction(part, *values, *v_fespace);
-  const int n = v_fespace->GetNDofs(), vdim = VDim();
-  std::vector<double> data(static_cast<std::size_t>(n) * (sdim + vdim));
-  const auto *h_x = x->HostRead();
-  const auto *h_v = v->HostRead();
-  for (int i = 0; i < n; i++)
-  {
-    for (int c = 0; c < sdim; c++)
-    {
-      data[static_cast<std::size_t>(sdim) * i + c] = h_x[x_fespace->DofToVDof(i, c)];
-    }
-    for (int c = 0; c < vdim; c++)
-    {
-      data[static_cast<std::size_t>(sdim + c) * n + i] = h_v[v_fespace->DofToVDof(i, c)];
-    }
-  }
-  return data;
-}
-
 std::vector<double> NodalFields::ExtractPart(const std::vector<int> &elements)
 {
   EnsurePositions();
   std::vector<int> dofs;
-  std::vector<char> in_part(fespace->GetNDofs(), 0);
+  in_part.resize(fespace->GetNDofs(), 0);
   mfem::Array<int> element_dofs;
   for (const int e : elements)
   {
@@ -671,6 +642,10 @@ std::vector<double> NodalFields::ExtractPart(const std::vector<int> &elements)
         dofs.push_back(i);
       }
     }
+  }
+  for (const int i : dofs)
+  {
+    in_part[i] = 0;
   }
   const std::size_t n = dofs.size();
   const int vdim = VDim();
@@ -725,6 +700,7 @@ void NodalFields::Copy(mfem::Mesh &mesh)
 
 void NodalFields::Release()
 {
+  std::vector<char>().swap(in_part);
   positions.reset();
   position_fespace.reset();
   values.reset();
