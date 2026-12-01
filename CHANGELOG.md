@@ -93,6 +93,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.
+  - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
+    part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
+    round 19h's rule of a decision, a per-site guard raised by first-order factors carried
+    through the statement, `identificationv2firstorder.cpp`), its shared kernels
+    (`identificationv2kernels.cpp`, with the plane and layer rules of a chain), the
+    constants as one table (`identificationv2statementconstants.hpp`) and one generated
+    site table per pinned file (`identificationv2sites*.hpp`, written by
+    `test/identificationv2/statement/gen_sites.py`; `scripts/check-identificationv2-sites`
+    checks that each decision sits in one place). These units are compiled with
+    floating-point contraction off and checked bit for bit by a unit case. Nothing calls
+    them yet: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

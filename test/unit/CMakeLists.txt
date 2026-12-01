@@ -80,6 +80,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2guard.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2kernels.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
