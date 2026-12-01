@@ -370,9 +370,10 @@ int QuasiNewtonSolver::Solve()
   // the requested number of eigenvalues is found above the target; an attempt ends when it
   // stalls. If fewer are found, the guesses whose attempts stalled are refined again
   // without that exit, and then a random guess. The iteration from a guess converges to an
-  // eigenpair which need not be the one the guess approximates, and the guesses refined
-  // first are the most accurate ones, not the nearest: the eigenvalues found can be farther
-  // from the target than those of the guesses left. Each guess left, and each whose
+  // eigenpair which need not be the one the guess approximates, and with more guesses than
+  // requested eigenvalues, those refined first are the most accurate ones (see
+  // SetInitialGuess), not the nearest: the eigenvalues found can be farther from the
+  // target than those of the guesses left. Each guess left, and each whose
   // attempts stalled (then without the exit), is refined once, nearest the target first,
   // while it is nearer than the requested number of eigenvalues found (see Nearer below),
   // and the nearest of those found are returned.
@@ -697,10 +698,17 @@ int QuasiNewtonSolver::Solve()
         // eigenpairs would be wrong.
         const double scale = linalg::Norml2(GetComm(), v);
         const bool deflate = (scale >= span_tol * norm_x);
-        // An eigenpair which is not deflated can be found again: it is one found before
-        // if its eigenvector lies in the span of the eigenvectors found with its
-        // eigenvalue, more than one for a degenerate eigenvalue (a combination of them is
-        // an eigenvector too).
+        // A deflated eigenpair is a new one: the deflated problem has the eigenvalues of T
+        // but those deflated, and an eigenvector out of the span of the deflated ones is
+        // that of an eigenvalue not deflated (another eigenvector of a degenerate one, or
+        // that of a distinct one, possibly within √tol and with a close eigenvector near an
+        // exceptional point). An eigenpair which is not deflated can be found again: it is
+        // one found before if its eigenvector lies in the span of the eigenvectors found
+        // with its eigenvalue, more than one for a degenerate eigenvalue (a combination of
+        // them is an eigenvector too). Its eigenvalue is taken as the same within √tol,
+        // wider than eig_tol: at an exceptional point (a defective eigenvalue), two
+        // eigenvalues converged to the tolerance agree only to about √tol; the test of the
+        // eigenvector tells distinct eigenpairs apart.
         bool found_before = false;
         if (in_range && !deflate)
         {

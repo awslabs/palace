@@ -142,7 +142,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     dependent, and modes farther from the target than those of its other guesses: once
     `"N"` modes are found, each guess left nearer the target is refined once, at some extra
     cost, and all those found of a degenerate last mode are returned. An attempt which
-    stalls now ends, and is made again if that can change the result. SchemaVer 6-6-1
+    stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
+    target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
     [PR 1299](https://github.com/awslabs/palace/pull/1299).
 
 #### Documentation
