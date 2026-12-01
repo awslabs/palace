@@ -281,6 +281,7 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
   StopOnPeriodicMesh(discontinuous_nodes);
   EdgeStageResult result;
   result.root_memory_before = root ? memory_reporting::GetCurrentMemory() : 0;
+  result.root_high_water_before = root ? memory_reporting::GetPeakMemory() : 0;
   result.X = GlobalCoordinateExtent(mesh);
   result.file_digits = iodata.mesh_file_digits;
   result.file_max_abs = iodata.mesh_file_max_abs;
@@ -326,7 +327,7 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
     }
     result.classification = ClassifyBoundaryTriangles(gathered, result.X, R);
     result.chains = BuildChains(result.classification, result.X, R);
-    result.root_peak_memory = memory_reporting::GetPeakMemory();
+    result.root_high_water_after = memory_reporting::GetPeakMemory();
   }
   std::int64_t metal_side_nodes = result.chains.metal_side_nodes;
   Mpi::Broadcast(1, &metal_side_nodes, 0, comm);
@@ -446,7 +447,8 @@ std::map<std::string, std::string> EdgeStageDumpFiles(const EdgeStageResult &sta
                     {"UntaggedDropped", c.untagged_dropped},
                     {"QuadrilateralOther", stage.quadrilateral_other},
                     {"RootMemoryBefore", stage.root_memory_before},
-                    {"RootPeakMemory", stage.root_peak_memory},
+                    {"RootProcessHighWaterMarkBefore", stage.root_high_water_before},
+                    {"RootProcessHighWaterMarkAfter", stage.root_high_water_after},
                     {"Seconds", seconds}};
   files["stage.json"] = run.dump(2) + "\n";
   return files;

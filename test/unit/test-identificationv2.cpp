@@ -32,6 +32,7 @@
 #include "surfaceresponse-fixtures.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/npyarray.hpp"
 
 using json = nlohmann::json;
@@ -191,6 +192,16 @@ TEST_CASE_METHOD(
     const auto perimeter = nlohmann::json::parse(table);
     CHECK((perimeter["MeshLengthRelativeScale"] == 1.0 &&
            perimeter["Chains"]["Chains"] == 0));
+    // The root's memory (the code review's MINOR-4): the PROCESS HIGH-WATER MARK, named so,
+    // before and after the stage; it never falls and is at most the mark read after.
+    std::ifstream stage_file(passes[0] / "stage.json");
+    const auto stage = nlohmann::json::parse(stage_file);
+    const long before = stage.at("RootProcessHighWaterMarkBefore").get<long>();
+    const long after = stage.at("RootProcessHighWaterMarkAfter").get<long>();
+    CHECK((0 < before && before <= after && after <= memory_reporting::GetPeakMemory()));
+    CHECK(!stage.contains("RootPeakMemory"));
+    CHECK(log.find("; process high-water mark " + std::to_string(before) + " B before, " +
+                   std::to_string(after) + " B after;") != std::string::npos);
     fs::remove_all(temp_dir / "postpro");
     // The switch's line, then the edge stage's lines (package P1): the cube's 12 boundary
     // triangles, none of them metal.

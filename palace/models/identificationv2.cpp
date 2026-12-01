@@ -37,9 +37,11 @@ void PrintEdgeStage(MPI_Comm comm, const EdgeStageResult &stage, double seconds)
   }
   Mpi::Print(comm,
              "IDENTIFICATION v2: edge stage: {:d} triangles ({:d} B) gathered on the root "
-             "from {:d} ranks; root memory {:d} B before, peak {:d} B after; {:.2f} s\n",
+             "from {:d} ranks; root memory {:d} B before; process high-water mark {:d} B "
+             "before, {:d} B after; {:.2f} s\n",
              stage.triangles, stage.gathered_bytes, Mpi::Size(comm),
-             stage.root_memory_before, stage.root_peak_memory, seconds);
+             stage.root_memory_before, stage.root_high_water_before,
+             stage.root_high_water_after, seconds);
   Mpi::Print(comm,
              "IDENTIFICATION v2: X = {:.17g}, R = {:.17g}, tol = {:.17g} (nondimensional); "
              "{:d} welded nodes, {:d} sub-edges\n",

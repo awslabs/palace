@@ -43,7 +43,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2mesh.cpp`): every rank sends its boundary triangles and its untagged
     material-interface faces to the root, which classifies the edges of the whole mesh and
     prints five `IDENTIFICATION v2:` lines (the gathered triangles and bytes, the root's
-    memory, the tolerance, the sub-edges by class) and THE CHAIN BUILDER's line
+    current memory before the stage and the process high-water mark of its memory before
+    and after it, named so in the line and in `stage.json`, the tolerance, the sub-edges by
+    class) and THE CHAIN BUILDER's line
     (`identificationv2chains.cpp`, contraction off: whole chains of the S and P edges, ends
     at contacts and junctions, loops with a provisional start, every chain through the exact
     filter with its fixed nodes), THE PERIMETER TABLE (lengths by class in mesh units) and

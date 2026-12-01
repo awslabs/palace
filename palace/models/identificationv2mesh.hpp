@@ -56,10 +56,12 @@ struct EdgeStageResult
   // quadrilateral faces left out.
   std::int64_t triangles = 0, gathered_bytes = 0, quadrilateral_boundary = 0,
                quadrilateral_other = 0;
-  // The root's resident memory before the stage and its peak resident memory after it
-  // (bytes; the process's high-water mark, so it bounds the stage's own peak only where
-  // the stage raised it); 0 on the other ranks.
-  long root_memory_before = 0, root_peak_memory = 0;
+  // The root's current resident memory before the stage, and THE PROCESS HIGH-WATER MARK of
+  // its resident memory (ru_maxrss) before and after the stage (bytes; 0 on the other
+  // ranks). The mark is the process's, not the stage's: where it rises during the stage
+  // (after > before) the stage set it, and the stage's own peak is the after value. It is
+  // not reset for the stage, since the run's peak-memory reports read the same mark.
+  long root_memory_before = 0, root_high_water_before = 0, root_high_water_after = 0;
   EdgeClassification classification;
   ChainSet chains;
   // The mesh file's coordinate digits and largest absolute coordinate (mesh::Load's two
