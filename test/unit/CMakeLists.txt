@@ -67,6 +67,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-lawcausedmissing.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainpostoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainsubmesh.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-driver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmodedriver.cpp

@@ -442,6 +442,12 @@ are re-measured on the box's own census before its words lose the suffix. Nothin
 withheld: a value whose verdicts are not met is printed with them listed in `flags` (bad
 words only; `information` holds the words that are not verdicts).
 
+On a curved mesh (geometry of order 2 or higher), adaptive rounds put their new nodes on the
+curved metal edges while the correction keeps the edges it identified on the first mesh, so
+the corrected values can change between rounds for that reason alone; the run says so in
+three lines at load. Set `"Model"`/`"RemoveCurvature": true`, or refine the starting mesh
+instead of using adaptive rounds.
+
 The designer's rule, by the `summary` column:
 
   - `OK`: use the value (an `SA` or `MS` value whose run's own checks pass).
