@@ -6821,18 +6821,22 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       layer[i] = true;
     }
     double sums[4] = {0.0, 0.0, 0.0, 0.0};  // Leakage, incident outside, error, incident T
+    // The fields may be on the device (MFEM's debug device in the tests): the host loop
+    // reads them through HostRead.
+    const auto *gr = g.Real().HostRead(), *gi = g.Imag().HostRead();
+    const auto *tr = E_t.Real().HostRead(), *ti = E_t.Imag().HostRead();
+    const auto *sr = E_s.Real().HostRead(), *si = E_s.Imag().HostRead();
     for (int i = 0; i < size; i++)
     {
-      const double g2 = std::norm(std::complex<double>(g.Real()[i], g.Imag()[i]));
+      const double g2 = std::norm(std::complex<double>(gr[i], gi[i]));
       if (m[i] > 0.0)
       {
-        sums[2] += std::norm(
-            std::complex<double>(E_t.Real()[i] - g.Real()[i], E_t.Imag()[i] - g.Imag()[i]));
+        sums[2] += std::norm(std::complex<double>(tr[i] - gr[i], ti[i] - gi[i]));
         sums[3] += g2;
       }
       else if (!layer[i])
       {
-        sums[0] += std::norm(std::complex<double>(E_s.Real()[i], E_s.Imag()[i]));
+        sums[0] += std::norm(std::complex<double>(sr[i], si[i]));
         sums[1] += g2;
       }
     }
