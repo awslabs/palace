@@ -23,11 +23,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     accepts `"IdentificationV2": true` together with `"Developer": true` (refused by name
     without it; default `false`). No stage of the new geometry identification exists yet:
     with the switch on, each three-dimensional identification pass prints one line
-    `IDENTIFICATION v2: ...` and the identification of record runs unchanged, so every
+    `IDENTIFICATION v2: ...` (an in-memory adaptive run passes the seam once, on the
+    starting mesh) and the identification of record runs unchanged, so every
     output, `palace.json` and the `DEVELOPER OPTIONS` line included, is the one with it off;
     the resolved configuration echoes the key only where it is given. For a designer
     nothing changes. New for developers: `palace/utils/npyarray.hpp` reads and writes NumPy
-    `.npy` / `.npz` files bit for bit (the test bridge of the new identification).
+    `.npy` / `.npz` files bit for bit (the test bridge of the new identification), and
+    `scripts/check-identificationv2-switch` checks that the switch is read in one place and
+    that its seam sits just before the identification of record.
     SchemaVer 8-2-0
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the

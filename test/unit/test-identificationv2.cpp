@@ -5,20 +5,31 @@
 // bridge (palace/utils/npyarray.hpp). No identification code exists yet: with the switch on
 // the seam prints one line and nothing else runs.
 
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 #include <unistd.h>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/laplaceoperator.hpp"
 #include "models/surfaceresponseidentification.hpp"
+#include "models/surfaceresponseoperator.hpp"
+#include "surfaceresponse-fixtures.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
 #include "utils/npyarray.hpp"
@@ -67,6 +78,17 @@ std::string CaptureStdout(const fs::path &file, F &&run)
   std::fclose(target);
   std::ifstream input(file);
   return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// How often `part` occurs in `text`.
+int Occurrences(const std::string &text, std::string_view part)
+{
+  int count = 0;
+  for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + 1))
+  {
+    count++;
+  }
+  return count;
 }
 
 }  // namespace
@@ -153,51 +175,66 @@ TEST_CASE("IdentificationV2 switch is echoed only as given", "[identificationv2]
   CHECK(on == Resolved({{"Developer", true}}));
 }
 
-TEST_CASE("IdentificationV2 switch is read in one place", "[identificationv2][Serial]")
+TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is read in one place",
+                 "[identificationv2][Serial]")
 {
-  // The parser sets the member, identv2::SwitchOn alone reads it, RouteIdentification alone
-  // calls SwitchOn, and the automatic matching calls RouteIdentification once: so every
-  // stage of identification v2 (and every named setting of it) is reached through the one
-  // seam.
-  const auto palace_dir =
-      fs::path(__FILE__).parent_path().parent_path().parent_path() / "palace";
-  if (!fs::is_directory(palace_dir / "models"))
+  // The reading of scripts/check-identificationv2-switch (run like check-test-tags): in the
+  // code of palace/ the parser alone reads the key and sets the member, identv2::SwitchOn
+  // alone reads the member, RouteIdentification alone calls SwitchOn, and the 3D automatic
+  // matching calls RouteIdentification once, just before the identification of record: so
+  // every stage of identification v2 (and every named setting of it) is reached through the
+  // one seam. Without a source tree (an installed test run) the script alone guards it.
+  const auto source_dir = fs::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto script = source_dir / "scripts" / "check-identificationv2-switch";
+  if (!fs::is_regular_file(script) || !fs::is_directory(source_dir / "palace" / "models"))
   {
-    SKIP("the source tree is not here: " << palace_dir);
+    SKIP("the source tree is not here: " << source_dir);
   }
-  const std::map<std::string, std::map<std::string, int>> expected = {
-      {"identification_v2",
-       {{"utils/configfile.hpp", 1},
-        {"utils/configfile.cpp", 2},
-        {"models/identificationv2.cpp", 1}}},
-      {"SwitchOn(",
-       {{"models/identificationv2.hpp", 1}, {"models/identificationv2.cpp", 2}}},
-      {"RouteIdentification(",
-       {{"models/identificationv2.hpp", 1},
-        {"models/identificationv2.cpp", 1},
-        {"models/surfaceresponseoperator.cpp", 1}}}};
-  std::map<std::string, std::map<std::string, int>> found;
-  for (const auto &entry : fs::recursive_directory_iterator(palace_dir))
+  const auto log = temp_dir / "check-identificationv2-switch.out";
+  const std::string command = "bash '" + script.string() + "' '" +
+                              (source_dir / "palace").string() + "' > '" + log.string() +
+                              "' 2>&1";
+  const int status = std::system(command.c_str());
+  std::ifstream input(log);
+  INFO(
+      std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()));
+  CHECK(status == 0);
+}
+
+TEST_CASE_METHOD(test::SurfaceResponseFiles,
+                 "IdentificationV2 seam is passed once by the 3D automatic matching",
+                 "[identificationv2][Serial]")
+{
+#if !defined(MFEM_USE_GSLIB)
+  SKIP("SurfaceResponseOperator requires MFEM_USE_GSLIB");
+#else
+  // The seam's PLACE: the 3D automatic matching of the island fixture (a closed PEC island
+  // on the mid-plane of a box, the concave 3D library, "Developer": true; the operator of
+  // "SurfaceResponseOperator island corners") prints the line exactly once with the switch
+  // on and never with it off.
+  for (const bool on : {false, true})
   {
-    const auto ext = entry.path().extension();
-    if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".hpp"))
+    CAPTURE(on);
+    json config = IslandConfig();
+    REQUIRE(config["Solver"]["Electrostatic"]["ResponseCorrection"]["Developer"] == true);
+    if (on)
     {
-      continue;
+      config["Solver"]["Electrostatic"]["ResponseCorrection"]["IdentificationV2"] = true;
     }
-    std::ifstream input(entry.path());
-    const std::string text{std::istreambuf_iterator<char>(input),
-                           std::istreambuf_iterator<char>()};
-    const auto rel = fs::relative(entry.path(), palace_dir).generic_string();
-    for (const auto &[token, files] : expected)
-    {
-      for (auto at = text.find(token); at != std::string::npos;
-           at = text.find(token, at + 1))
-      {
-        found[token][rel]++;
-      }
-    }
+    IoData iodata(config, false);
+    iodata.boundaries.cracked_attributes.insert(9);
+    const auto log =
+        CaptureStdout(temp.temp_dir / "seam.log",
+                      [&]()
+                      {
+                        std::vector<std::unique_ptr<Mesh>> meshes;
+                        meshes.push_back(std::make_unique<Mesh>(MakeIslandMesh()));
+                        LaplaceOperator laplace(iodata, meshes);
+                        SurfaceResponseOperator response(iodata, laplace);
+                      });
+    CHECK(Occurrences(log, identv2::kSwitchOnLine) == (on ? 1 : 0));
   }
-  CHECK(found == expected);
+#endif
 }
 
 TEST_CASE_METHOD(
@@ -247,5 +284,65 @@ TEST_CASE_METHOD(
     std::ifstream written(temp_dir / (name + ".npy"), std::ios::binary);
     CHECK(std::string(std::istreambuf_iterator<char>(written),
                       std::istreambuf_iterator<char>()) == bytes);
+  }
+}
+
+TEST_CASE("IdentificationV2 bridge keeps the bits of edge-case arrays and refuses others",
+          "[identificationv2][Serial]")
+{
+  // bridge-edge-cases.npz (numpy.savez: stored) and bridge-edge-cases-deflated.npz
+  // (numpy.savez_compressed), written by NumPy 2.5.5 from these bit patterns (uint64 viewed
+  // as '<f8': no value passes through arithmetic), and three arrays Float64Values refuses:
+  // '>f8' [1, -0, 2.5], a (2, 3) '<f8' in Fortran order, '<i8' [1, -2, 3].
+  const std::map<std::string,
+                 std::pair<std::vector<std::size_t>, std::vector<std::uint64_t>>>
+      binary64 = {{"signed_zeros", {{2}, {0x0000000000000000, 0x8000000000000000}}},
+                  {"subnormals",
+                   {{4},
+                    {0x0000000000000001, 0x8000000000000001, 0x000FFFFFFFFFFFFF,
+                     0x800FFFFFFFFFFFFF}}},
+                  {"nan_payloads",
+                   {{6},
+                    {0x7FF8000000000000, 0xFFF8000000000000, 0x7FF8000000000001,
+                     0x7FFFFFFFFFFFFFFF, 0x7FF0000000000001, 0xFFF4000000000000}}},
+                  {"empty_rows", {{0, 2}, {}}},
+                  {"scalar", {{}, {0x400921FB54442D18}}}};
+  const std::map<std::string, std::pair<std::string, bool>> refused = {
+      {"big_endian", {">f8", false}},
+      {"fortran_order", {"<f8", true}},
+      {"integers", {"<i8", false}}};
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const auto stored = npy::ReadNpzFiles(dir / "bridge-edge-cases.npz");
+  CHECK(npy::ReadNpzFiles(dir / "bridge-edge-cases-deflated.npz") == stored);
+  REQUIRE(stored.size() == binary64.size() + refused.size());
+  for (const auto &[name, bytes] : stored)
+  {
+    CAPTURE(name);
+    const auto array = npy::ParseNpy(bytes);
+    CHECK(npy::FormatNpy(array) == bytes);
+    if (const auto it = refused.find(name); it != refused.end())
+    {
+      CHECK(array.descr == it->second.first);
+      CHECK(array.fortran_order == it->second.second);
+      CHECK_THROWS_WITH(npy::Float64Values(array),
+                        Catch::Matchers::ContainsSubstring(
+                            "'" + array.descr + "' " +
+                            (array.fortran_order ? "Fortran" : "C") +
+                            "-order data are not little-endian binary64 in C order"));
+      continue;
+    }
+    const auto &[shape, bits] = binary64.at(name);
+    CHECK(array.descr == "<f8");
+    CHECK(!array.fortran_order);
+    CHECK(array.shape == shape);
+    const auto values = npy::Float64Values(array);
+    std::vector<std::uint64_t> found(values.size());
+    if (!values.empty())
+    {
+      std::memcpy(found.data(), values.data(), values.size() * sizeof(double));
+    }
+    CHECK(found == bits);
+    // Handed back as values: the same file, bit for bit.
+    CHECK(npy::FormatNpy(npy::Float64Array(array.shape, values)) == bytes);
   }
 }
