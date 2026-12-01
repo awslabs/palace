@@ -3892,11 +3892,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "A saved driven model continues from its complete records",
                  "[substructure][Serial]")
 {
-  // A model of two interface unknowns, an excitation and a port at three frequencies,
-  // interrupted while writing its third record, then cut to its first record by a restart
-  // at the second frequency.
+  // A model of two interface unknowns, an excitation and a port at three frequencies, with
+  // its ID and collar, interrupted while writing its third record, then cut to its first
+  // record by a restart at the second frequency, which keeps its ID and collar.
   using Model = DrivenSubstructureModel;
   Model m;
+  m.id = "00112233445566778899aabbccddeeff";
+  m.collar = "palace_collar 1 0\n";
   m.nG = 2;
   m.sig_w = 1;
   m.signatures = {0.25, 0.75};
@@ -3942,6 +3944,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(m.NumRecords(path) == 2);
   Model saved;
   saved.ReadHeader(path, Mpi::World());
+  CHECK(saved.id == m.id);
+  CHECK(ReadModelCollar(path) == m.collar);
   CHECK(saved.environment.bdr_attributes == m.environment.bdr_attributes);
   CHECK(saved.environment.bdr_moments == m.environment.bdr_moments);
   CHECK(saved.environment.config_hash == m.environment.config_hash);
@@ -3970,6 +3974,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.TruncateRecords(path, 1);
   CHECK(m.NumRecords(path) == 1);
   CHECK(test::ReadDrivenRecord(m, path, 0) == flat(1.0));
+  {
+    Model cut;
+    cut.ReadHeader(path, Mpi::World());
+    CHECK(cut.id == m.id);
+    CHECK(ReadModelCollar(path) == m.collar);
+  }
   m.AppendRecord(path, record(4.0), MPI_COMM_SELF);
   CHECK(m.NumRecords(path) == 2);
   CHECK(test::ReadDrivenRecord(m, path, 1) == flat(4.0));
@@ -5641,6 +5651,74 @@ TEST_CASE_METHOD(
     CAPTURE(mode);
     CHECK(std::abs(S(mode) - regular) <= 1.0e-8 * std::abs(regular));
   }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Driven substructuring keeps the ID of a model it continues",
+                 "[substructure][Serial][Parallel]")
+{
+  // The box of substructuring_driven_box swept offline at its two frequencies, then again
+  // from the second (restarted at its third solve, of two excitations), with its tables
+  // cut to their first row as by a sweep stopped there, which continues the model: the
+  // model keeps its ID, which the interface written again names.
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression" / "input" /
+                   "substructuring_driven_box";
+  auto run = [&](int restart)
+  {
+    std::ifstream fi(dir / "driven_offline.json");
+    json config = json::parse(fi, nullptr, true, true);
+    config["Model"]["Mesh"] = (dir / "mesh" / "box.mesh").string();
+    config["Problem"]["Output"] = (temp_dir / "postpro_restart").string();
+    config["Solver"]["Driven"]["Restart"] = restart;
+    IoData iodata(config, false);
+    MPI_Comm comm = Mpi::World();
+    MakeOutputFolder(iodata, comm);
+    BlockTimer::Reset();
+    palace::Run(iodata, comm, 1);
+  };
+  const std::string model = (temp_dir / "postpro_restart" / "environment.model").string();
+  auto interface_id = [&]()
+  {
+    std::ifstream f(InterfaceMeshPath(model));
+    for (std::string line; std::getline(f, line);)
+    {
+      if (line.starts_with("model "))
+      {
+        return line.substr(6);
+      }
+    }
+    return std::string();
+  };
+  auto model_id = [&]()
+  {
+    return substructuring::ModelFile::ReadBytes(model, substructuring::kModelIdTag,
+                                                Mpi::World());
+  };
+  run(1);
+  const auto id = model_id();
+  REQUIRE(id);
+  CHECK(id->size() == 32);
+  CHECK(interface_id() == *id);
+  if (Mpi::Root(Mpi::World()))
+  {
+    for (const auto &entry :
+         std::filesystem::directory_iterator(temp_dir / "postpro_restart"))
+    {
+      if (entry.path().extension() == ".csv")
+      {
+        std::ifstream in(entry.path());
+        std::string header, row;
+        std::getline(in, header);
+        std::getline(in, row);
+        in.close();
+        std::ofstream(entry.path()) << header << "\n" << row << "\n";
+      }
+    }
+  }
+  Mpi::Barrier(Mpi::World());
+  run(3);
+  CHECK(model_id() == id);
+  CHECK(interface_id() == *id);
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir,

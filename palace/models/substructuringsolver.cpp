@@ -887,6 +887,10 @@ void SubstructuringSolver::CondenseEnvironment()
       env_solver += fmt::format(", saved to {}", model_path);
     }
   }
+  if (!impl->model_id.empty())
+  {
+    env_solver += fmt::format(" (ID {})", impl->model_id);
+  }
   long long counts[2] = {0, 0};  // region and environment interiors
   for (int i = 0; i < impl->nt; i++)
   {

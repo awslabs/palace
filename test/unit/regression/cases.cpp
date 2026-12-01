@@ -2015,9 +2015,10 @@ palace::test::CustomCheck TestProbePolarization(double tol)
 }
 
 // After an offline run in dir on mesh_file (unrefined) saving its model in model_dir: its
-// interface file holds the faces of Γ, its mesh of the region gets its collar back, and
-// written without the collar (as a mesher meshing a redesign against Γ would) as
-// region_redesign.mesh.
+// interface file holds the faces of Γ and the model's ID, and the collar the model holds
+// gives back its mesh of the region, which is written without the collar (as a mesher
+// meshing a redesign against Γ would) as region_redesign.mesh, and moved aside, as the
+// online run takes the collar from the model.
 void WriteMeshOfRedesign(const std::filesystem::path &dir, const std::string &mesh_file,
                          const std::string &model_dir,
                          const std::vector<int> &region_attributes)
@@ -2049,9 +2050,22 @@ void WriteMeshOfRedesign(const std::filesystem::path &dir, const std::string &me
   {
     attrs.Append(a);
   }
+  std::ifstream interface_file(palace::InterfaceMeshPath(model));
+  std::string id;
+  for (std::string line; std::getline(interface_file, line) && id.empty();)
+  {
+    if (line.starts_with("model "))
+    {
+      id = line.substr(6);
+    }
+  }
+  CHECK(id == palace::substructuring::ModelFile::ReadBytes(
+                  model, palace::substructuring::kModelIdTag, MPI_COMM_SELF));
+  CHECK(id.size() == 32);
   mfem::Mesh redesign(mfem::SubMesh::CreateFromDomain(region, attrs));
-  const auto merged =
-      palace::AddRegionCollar(redesign, palace::RegionMeshPath(model), region_attributes);
+  const auto collar = palace::ReadModelCollar(model);
+  REQUIRE(collar);
+  const auto merged = palace::AddRegionCollar(redesign, *collar);
   REQUIRE(merged);
   auto count = [](const mfem::Mesh &mesh, bool bdr)
   {
@@ -2067,6 +2081,8 @@ void WriteMeshOfRedesign(const std::filesystem::path &dir, const std::string &me
   std::ofstream out(dir / "region_redesign.mesh");
   out.precision(std::numeric_limits<double>::max_digits10);
   redesign.Print(out);
+  std::filesystem::rename(palace::RegionMeshPath(model),
+                          palace::RegionMeshPath(model) + ".moved");
 }
 
 }  // namespace

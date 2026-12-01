@@ -187,27 +187,42 @@ inline constexpr int kInterfaceMeshVersion = 1;
 // the faces between the region and the environment, to interface_path for meshing a
 // redesigned region against it (see AddRegionCollar): a Gmsh 2.2 mesh of these faces with
 // that attribute, at the mesh's geometric order (2 at most), with a $PalaceInterface
-// section of the format version, the geometric and discretization orders and the mesh's
-// length unit (length_unit m). Returns the local environment elements written. Collective.
-std::vector<char> WriteRegionMesh(
-    const std::string &path, const std::string &interface_path,
-    mfem::ParFiniteElementSpace &fespace, const std::vector<int> &region_attributes,
-    const std::vector<int> &environment_attributes, const std::vector<char> &keep,
-    double length_scale, double length_unit, const std::vector<char> &plain_bdr = {});
+// section of the format version, the ID of the model it is written with (model_id), the
+// geometric and discretization orders and the mesh's length unit (length_unit m). Sets
+// collar, on rank 0, to the collar of the mesh written, for the model to hold (see
+// RegionCollar). Returns the local environment elements written. Collective.
+std::vector<char>
+WriteRegionMesh(const std::string &path, const std::string &interface_path,
+                const std::string &model_id, mfem::ParFiniteElementSpace &fespace,
+                const std::vector<int> &region_attributes,
+                const std::vector<int> &environment_attributes,
+                const std::vector<char> &keep, double length_scale, double length_unit,
+                std::string &collar, const std::vector<char> &plain_bdr = {});
 
 // Whether a serial mesh holds elements of the region only (a mesh of a redesigned region
 // without the collar of AddRegionCollar).
 bool RegionElementsOnly(const mfem::Mesh &mesh, const std::vector<int> &region_attributes);
 
+// The collar of a model's mesh of the region (see WriteRegionMesh), which the model holds
+// for online runs on a mesh of the region alone: a mesh of the collar's elements and of
+// their boundary elements in the mesh of the region, with Γ's faces under the collar
+// (between it and the region) as boundary elements of an attribute of their own, after a
+// line of the format version and that attribute (0, and no mesh, without a collar).
+std::string RegionCollar(const mfem::Mesh &region_mesh,
+                         const std::vector<int> &region_attributes);
+
+// The collar a model holds (see RegionCollar), read by the calling process alone, or
+// nullopt if the model holds none (or cannot be read).
+std::optional<std::string> ReadModelCollar(const std::string &model_path);
+
 // A serial mesh of the region alone (as a mesher meshes a redesigned region against Γ),
-// with the collar of the mesh of the region at region_mesh_path (see WriteRegionMesh)
-// added, or null without a collar: the collar's elements share the mesh's vertices and
-// nodes (geometric order 2 at most) on Γ, and its boundary elements are those of the mesh
-// of the region, under which Γ's faces become interior. Aborts at a face of Γ under the
-// collar which is no boundary face of the mesh.
+// with a model's collar (see RegionCollar) added, or null without a collar: the collar's
+// elements share the mesh's vertices and nodes (geometric order 2 at most) on Γ, and its
+// boundary elements are those of the model's mesh of the region, under which Γ's faces
+// become interior. Aborts at a face of Γ under the collar which is no boundary face of the
+// mesh.
 std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
-                                            const std::string &region_mesh_path,
-                                            const std::vector<int> &region_attributes);
+                                            const std::string &collar);
 
 // Whether two moments of AttributeMoments describe the same elements within the relative
 // tolerance (the centroid moments relative to the distance moment, as they may vanish).

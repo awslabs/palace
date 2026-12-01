@@ -15,11 +15,13 @@
 #include <map>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/interpolator.hpp"
+#include "fem/substructuremodel.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/geodata.hpp"
@@ -765,12 +767,13 @@ public:
 // Print Γ, the faces of a serial mesh between an element of the region and one of the
 // environment (whose attribute may be shifted by shift), as a Gmsh 2.2 mesh of these faces
 // with the given attribute, at the mesh's geometric order (2 at most), in mesh length units
-// (coordinates times length_scale). Its nodes are the mesh's vertices and, at order 2, the
-// midpoints of its edges and of the quadrilateral faces.
+// (coordinates times length_scale), for the model of the given ID. Its nodes are the mesh's
+// vertices and, at order 2, the midpoints of its edges and of the quadrilateral faces.
 void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
                         const std::vector<int> &region_attributes,
                         const std::vector<int> &environment_attributes, int shift,
-                        int attribute, double length_scale, double length_unit, int order)
+                        int attribute, double length_scale, double length_unit, int order,
+                        const std::string &model_id)
 {
   auto in = [](const std::vector<int> &s, int a)
   { return std::ranges::find(s, a) != s.end(); };
@@ -849,9 +852,9 @@ void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
   }
   out.precision(std::numeric_limits<double>::max_digits10);
   out << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n";
-  out << "$PalaceInterface\nversion " << kInterfaceMeshVersion << "\ngeometric_order "
-      << geom_order << "\norder " << order << "\nlength_unit " << length_unit
-      << "\n$EndPalaceInterface\n";
+  out << "$PalaceInterface\nversion " << kInterfaceMeshVersion << "\nmodel " << model_id
+      << "\ngeometric_order " << geom_order << "\norder " << order << "\nlength_unit "
+      << length_unit << "\n$EndPalaceInterface\n";
   out << "$PhysicalNames\n1\n"
       << mesh.Dimension() - 1 << " " << attribute << " \"interface\"\n$EndPhysicalNames\n";
   out << "$Nodes\n" << nodes.size() << "\n";
@@ -874,13 +877,13 @@ void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
 
 }  // namespace
 
-std::vector<char> WriteRegionMesh(const std::string &path,
-                                  const std::string &interface_path,
-                                  mfem::ParFiniteElementSpace &fespace,
-                                  const std::vector<int> &region_attributes,
-                                  const std::vector<int> &environment_attributes,
-                                  const std::vector<char> &keep, double length_scale,
-                                  double length_unit, const std::vector<char> &plain_bdr)
+std::vector<char>
+WriteRegionMesh(const std::string &path, const std::string &interface_path,
+                const std::string &model_id, mfem::ParFiniteElementSpace &fespace,
+                const std::vector<int> &region_attributes,
+                const std::vector<int> &environment_attributes,
+                const std::vector<char> &keep, double length_scale, double length_unit,
+                std::string &collar, const std::vector<char> &plain_bdr)
 {
   // On a copy of the mesh, the environment elements touching the kept DOFs take shifted
   // attributes for the domain submesh, and get theirs back in the written mesh.
@@ -943,17 +946,6 @@ std::vector<char> WriteRegionMesh(const std::string &path,
   // The submesh is extracted from the whole mesh on rank 0 (gathering a parallel submesh
   // can duplicate entities shared between ranks that hold few of its elements).
   MPI_Comm comm = parent.GetComm();
-  auto write = [&](mfem::Mesh &smesh)
-  {
-    WriteRootOutputFile(path, comm,
-                        [&](std::ostream &out)
-                        {
-                          out << std::scientific;
-                          out.precision(std::numeric_limits<double>::max_digits10);
-                          mesh::DimensionalizeMesh(smesh, length_scale);
-                          smesh.Mesh::Print(out);
-                        });
-  };
   mfem::Mesh smesh = mesh.GetSerialMesh(0);
   // Γ, with the attribute of the faces the submesh generates (written to it in place of the
   // plain boundary elements, if any).
@@ -969,7 +961,7 @@ std::vector<char> WriteRegionMesh(const std::string &path,
                           PrintInterfaceMesh(out, smesh, region_attributes,
                                              environment_attributes, shift, gamma_attribute,
                                              length_scale, length_unit,
-                                             fespace.GetMaxElementOrder());
+                                             fespace.GetMaxElementOrder(), model_id);
                         });
   }
   else
@@ -982,11 +974,22 @@ std::vector<char> WriteRegionMesh(const std::string &path,
   SerialRegionMesh sub(Mpi::Root(comm)
                            ? mfem::Mesh(mfem::SubMesh::CreateFromDomain(smesh, attrs))
                            : mfem::Mesh());
+  // The mesh as written, and its collar, from the mesh read back (PrepareForPrint does not
+  // update the boundary tables).
+  std::string text;
   if (Mpi::Root(comm))
   {
     sub.PrepareForPrint(shift, plain);
+    std::ostringstream out;
+    out << std::scientific;
+    out.precision(std::numeric_limits<double>::max_digits10);
+    mesh::DimensionalizeMesh(sub, length_scale);
+    sub.Mesh::Print(out);
+    text = out.str();
+    std::istringstream in(text);
+    collar = RegionCollar(mfem::Mesh(in, 1, 0, false), region_attributes);
   }
-  write(sub);
+  WriteRootOutputFile(path, comm, [&](std::ostream &out) { out << text; });
   return written;
 }
 
@@ -1003,50 +1006,187 @@ bool RegionElementsOnly(const mfem::Mesh &mesh, const std::vector<int> &region_a
   return true;
 }
 
-std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
-                                            const std::string &region_mesh_path,
-                                            const std::vector<int> &region_attributes)
+namespace
 {
-  mfem::Mesh src(region_mesh_path.c_str(), 1, 0, false);
-  const int dim = mesh.Dimension(), sdim = mesh.SpaceDimension();
-  MFEM_VERIFY(src.Dimension() == dim && src.SpaceDimension() == sdim && mesh.Conforming() &&
-                  src.Conforming(),
-              "The mesh of the region and the model's mesh of the region must be "
-              "conforming, of the same dimensions!");
-  auto order_of = [](const mfem::Mesh &m)
-  { return m.GetNodes() ? m.GetNodes()->FESpace()->GetMaxElementOrder() : 1; };
-  const int order = order_of(mesh);
-  MFEM_VERIFY(order == order_of(src), "The geometric orders of the mesh of the region ("
-                                          << order << ") and of the model's mesh of the "
-                                          << "region (" << order_of(src) << ") differ!");
-  MFEM_VERIFY(order <= 2, "The collar is added to meshes of geometric order 2 at most!");
-  auto in_region = [&](int a)
-  { return std::ranges::find(region_attributes, a) != region_attributes.end(); };
+
+// The format version of the collar a model holds (see RegionCollar).
+constexpr int kCollarVersion = 1;
+
+// A face by its sorted vertices.
+using FaceKey = std::array<int, 4>;
+FaceKey MakeFaceKey(const int *v, int n)
+{
+  FaceKey k;
+  k.fill(-1);
+  std::copy(v, v + n, k.begin());
+  std::sort(k.begin(), k.begin() + n);
+  return k;
+}
+
+int GeometricOrder(const mfem::Mesh &mesh)
+{
+  return mesh.GetNodes() ? mesh.GetNodes()->FESpace()->GetMaxElementOrder() : 1;
+}
+
+// Copy the nodes of element e of src to element dst_e of the nodes of another mesh, of the
+// same vertices (so of the same local nodes, at geometric order 2 at most).
+void CopyElementNodes(const mfem::Mesh &src, int e, mfem::GridFunction &dst, int dst_e)
+{
+  mfem::Array<int> vdofs, dst_vdofs;
+  mfem::Vector values;
+  src.GetNodes()->FESpace()->GetElementVDofs(e, vdofs);
+  src.GetNodes()->GetSubVector(vdofs, values);
+  dst.FESpace()->GetElementVDofs(dst_e, dst_vdofs);
+  dst.SetSubVector(dst_vdofs, values);
+}
+
+}  // namespace
+
+std::string RegionCollar(const mfem::Mesh &region_mesh,
+                         const std::vector<int> &region_attributes)
+{
+  const mfem::Mesh &src = region_mesh;
   std::vector<int> collar;
   std::vector<char> is_collar(src.GetNE(), 0);
   for (int e = 0; e < src.GetNE(); e++)
   {
-    if (!in_region(src.GetAttribute(e)))
+    if (std::ranges::find(region_attributes, src.GetAttribute(e)) ==
+        region_attributes.end())
     {
       collar.push_back(e);
       is_collar[e] = 1;
     }
   }
+  std::ostringstream out;
+  out << "palace_collar " << kCollarVersion << " ";
   if (collar.empty())
+  {
+    out << "0\n";
+    return out.str();
+  }
+
+  // The collar's vertices, numbered as its elements reach them, and its boundary elements:
+  // those of the mesh of the region bordering it, and Γ's faces under it, with the
+  // attribute after the largest.
+  std::vector<int> index(src.GetNV(), -1), vertex;
+  mfem::Array<int> v;
+  for (int e : collar)
+  {
+    src.GetElementVertices(e, v);
+    for (int i : v)
+    {
+      if (index[i] < 0)
+      {
+        index[i] = static_cast<int>(vertex.size());
+        vertex.push_back(i);
+      }
+    }
+  }
+  std::vector<const mfem::Element *> bdr;
+  for (int be = 0; be < src.GetNBE(); be++)
+  {
+    int e1, e2;
+    src.GetFaceElements(src.GetBdrElementFaceIndex(be), &e1, &e2);
+    if ((e1 >= 0 && is_collar[e1]) || (e2 >= 0 && is_collar[e2]))
+    {
+      bdr.push_back(src.GetBdrElement(be));
+    }
+  }
+  std::vector<const mfem::Element *> gamma_faces;
+  for (int f = 0; f < src.GetNumFaces(); f++)
+  {
+    int e1, e2;
+    src.GetFaceElements(f, &e1, &e2);
+    if (e1 >= 0 && e2 >= 0 && is_collar[e1] != is_collar[e2])
+    {
+      gamma_faces.push_back(src.GetFace(f));
+    }
+  }
+  const int gamma = (src.bdr_attributes.Size() ? src.bdr_attributes.Max() : 0) + 1;
+  const int sdim = src.SpaceDimension();
+  mfem::Mesh mesh(src.Dimension(), static_cast<int>(vertex.size()),
+                  static_cast<int>(collar.size()),
+                  static_cast<int>(bdr.size() + gamma_faces.size()), sdim);
+  for (int i : vertex)
+  {
+    mesh.AddVertex(src.GetVertex(i));
+  }
+  auto add = [&](const mfem::Element *el, bool boundary, int attribute)
+  {
+    mfem::Element *dup = el->Duplicate(&mesh);
+    int *dv = dup->GetVertices();
+    for (int i = 0; i < dup->GetNVertices(); i++)
+    {
+      dv[i] = index[dv[i]];
+    }
+    if (attribute > 0)
+    {
+      dup->SetAttribute(attribute);
+    }
+    boundary ? mesh.AddBdrElement(dup) : mesh.AddElement(dup);
+  };
+  for (int e : collar)
+  {
+    add(src.GetElement(e), false, 0);
+  }
+  for (const mfem::Element *el : bdr)
+  {
+    add(el, true, 0);
+  }
+  for (const mfem::Element *el : gamma_faces)
+  {
+    add(el, true, gamma);
+  }
+  mesh.FinalizeTopology(false);
+  mesh.Finalize(false, false);
+  if (const mfem::GridFunction *nodes = src.GetNodes())
+  {
+    mesh.SetCurvature(GeometricOrder(src), false, sdim, nodes->FESpace()->GetOrdering());
+    for (std::size_t i = 0; i < collar.size(); i++)
+    {
+      CopyElementNodes(src, collar[i], *mesh.GetNodes(), static_cast<int>(i));
+    }
+  }
+  out << gamma << "\n" << std::scientific;
+  out.precision(std::numeric_limits<double>::max_digits10);
+  mesh.Print(out);
+  return out.str();
+}
+
+std::optional<std::string> ReadModelCollar(const std::string &model_path)
+{
+  return substructuring::ModelFile::ReadBytes(model_path, substructuring::kModelCollarTag,
+                                              MPI_COMM_SELF);
+}
+
+std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
+                                            const std::string &collar)
+{
+  std::istringstream in(collar);
+  std::string format;
+  int version = 0, gamma = -1;
+  in >> format >> version >> gamma;
+  MFEM_VERIFY(in && format == "palace_collar" && version == kCollarVersion && gamma >= 0,
+              "The collar of the substructuring model cannot be read!");
+  if (gamma == 0)
   {
     return nullptr;
   }
+  in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+  const mfem::Mesh src(in, 1, 0, false);
+  const int dim = mesh.Dimension(), sdim = mesh.SpaceDimension();
+  MFEM_VERIFY(src.Dimension() == dim && src.SpaceDimension() == sdim && mesh.Conforming() &&
+                  src.Conforming(),
+              "The mesh of the region and the model's collar must be conforming, of the "
+              "same dimensions!");
+  const int order = GeometricOrder(mesh);
+  MFEM_VERIFY(order == GeometricOrder(src),
+              "The geometric orders of the mesh of the region ("
+                  << order << ") and of the model's collar (" << GeometricOrder(src)
+                  << ") differ!");
+  MFEM_VERIFY(order <= 2, "The collar is added to meshes of geometric order 2 at most!");
 
   // The mesh's boundary faces by their sorted vertices, and their vertices by position.
-  using FaceKey = std::array<int, 4>;
-  auto face_key = [](const int *v, int n)
-  {
-    FaceKey k;
-    k.fill(-1);
-    std::copy(v, v + n, k.begin());
-    std::sort(k.begin(), k.begin() + n);
-    return k;
-  };
   std::vector<FaceKey> bdr_faces;
   mfem::KDTree3D bdr_vertices;
   std::vector<char> on_bdr(mesh.GetNV(), 0);
@@ -1061,7 +1201,7 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
       continue;
     }
     mesh.GetFaceVertices(f, fv);
-    bdr_faces.push_back(face_key(fv.GetData(), fv.Size()));
+    bdr_faces.push_back(MakeFaceKey(fv.GetData(), fv.Size()));
     for (int v : fv)
     {
       if (!on_bdr[v])
@@ -1087,47 +1227,38 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
 
   // The collar's vertices: those on Γ are the mesh's, the others are added after them.
   const int nv = mesh.GetNV();
-  std::vector<int> index(src.GetNV(), -2);
+  std::vector<int> index(src.GetNV());
   int added = 0;
-  mfem::Array<int> ev;
-  for (int e : collar)
+  for (int v = 0; v < src.GetNV(); v++)
   {
-    src.GetElementVertices(e, ev);
-    for (int v : ev)
+    index[v] = find_vertex(src.GetVertex(v));
+    if (index[v] < 0)
     {
-      if (index[v] == -2)
-      {
-        index[v] = find_vertex(src.GetVertex(v));
-        if (index[v] < 0)
-        {
-          index[v] = nv + added++;
-        }
-      }
+      index[v] = nv + added++;
     }
   }
-  // Γ under the collar (its faces with the region in the model's mesh of the region) must
-  // be faces of the mesh's boundary, which become interior.
+  // Γ under the collar (the collar's boundary elements of the attribute gamma) must be
+  // faces of the mesh's boundary, which become interior.
   std::set<FaceKey> covered;
-  for (int f = 0; f < src.GetNumFaces(); f++)
+  for (int be = 0; be < src.GetNBE(); be++)
   {
-    int e1, e2;
-    src.GetFaceElements(f, &e1, &e2);
-    if (e1 < 0 || e2 < 0 || is_collar[e1] == is_collar[e2])
+    if (src.GetBdrAttribute(be) != gamma)
     {
       continue;
     }
-    src.GetFaceVertices(f, fv);
+    const mfem::Element *el = src.GetBdrElement(be);
+    const int *ev = el->GetVertices();
     std::vector<int> mapped;
     double c[3] = {0.0, 0.0, 0.0};
-    for (int v : fv)
+    for (int i = 0; i < el->GetNVertices(); i++)
     {
-      mapped.push_back(index[v]);
-      for (int d = 0; d < 3; d++)
+      mapped.push_back(index[ev[i]]);
+      for (int d = 0; d < sdim; d++)
       {
-        c[d] += src.GetVertex(v)[d] / fv.Size();
+        c[d] += src.GetVertex(ev[i])[d] / el->GetNVertices();
       }
     }
-    const FaceKey key = face_key(mapped.data(), fv.Size());
+    const FaceKey key = MakeFaceKey(mapped.data(), el->GetNVertices());
     MFEM_VERIFY(std::ranges::all_of(mapped, [nv](int v) { return v < nv; }) &&
                     std::ranges::binary_search(bdr_faces, key),
                 "The mesh of the region does not match the model's interface at ("
@@ -1138,8 +1269,8 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
   }
 
   // The mesh's elements and the collar's, the mesh's boundary elements but those under the
-  // collar, and the model's boundary elements bordering the collar.
-  auto merged = std::make_unique<mfem::Mesh>(dim, nv + added, mesh.GetNE() + collar.size(),
+  // collar, and the collar's other boundary elements.
+  auto merged = std::make_unique<mfem::Mesh>(dim, nv + added, mesh.GetNE() + src.GetNE(),
                                              mesh.GetNBE(), sdim);
   std::vector<const double *> coords(nv + added);
   for (int v = 0; v < nv; v++)
@@ -1171,23 +1302,21 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
     }
     bdr ? merged->AddBdrElement(dup) : merged->AddElement(dup);
   };
-  for (int e : collar)
+  for (int e = 0; e < src.GetNE(); e++)
   {
     add_from_src(src.GetElement(e), false);
   }
   for (int be = 0; be < mesh.GetNBE(); be++)
   {
     const mfem::Element *el = mesh.GetBdrElement(be);
-    if (!covered.contains(face_key(el->GetVertices(), el->GetNVertices())))
+    if (!covered.contains(MakeFaceKey(el->GetVertices(), el->GetNVertices())))
     {
       merged->AddBdrElement(el->Duplicate(merged.get()));
     }
   }
   for (int be = 0; be < src.GetNBE(); be++)
   {
-    int e1, e2;
-    src.GetFaceElements(src.GetBdrElementFaceIndex(be), &e1, &e2);
-    if ((e1 >= 0 && is_collar[e1]) || (e2 >= 0 && is_collar[e2]))
+    if (src.GetBdrAttribute(be) != gamma)
     {
       add_from_src(src.GetBdrElement(be), true);
     }
@@ -1195,28 +1324,18 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
   merged->FinalizeTopology(false);
   merged->Finalize(false, false);
 
-  // The nodes of a curved mesh, element by element (of the same vertices, so of the same
-  // local nodes at order 2 at most); a collar without nodes is straight.
+  // The nodes of a curved mesh, element by element; a collar without nodes is straight.
   if (const mfem::GridFunction *nodes = mesh.GetNodes())
   {
     merged->SetCurvature(order, false, sdim, nodes->FESpace()->GetOrdering());
     mfem::GridFunction &merged_nodes = *merged->GetNodes();
-    mfem::Array<int> vdofs, merged_vdofs;
-    mfem::Vector values;
-    auto copy = [&](const mfem::Mesh &m, int e, int merged_e)
-    {
-      m.GetNodes()->FESpace()->GetElementVDofs(e, vdofs);
-      m.GetNodes()->GetSubVector(vdofs, values);
-      merged_nodes.FESpace()->GetElementVDofs(merged_e, merged_vdofs);
-      merged_nodes.SetSubVector(merged_vdofs, values);
-    };
     for (int e = 0; e < mesh.GetNE(); e++)
     {
-      copy(mesh, e, e);
+      CopyElementNodes(mesh, e, merged_nodes, e);
     }
-    for (std::size_t i = 0; src.GetNodes() && i < collar.size(); i++)
+    for (int e = 0; src.GetNodes() && e < src.GetNE(); e++)
     {
-      copy(src, collar[i], mesh.GetNE() + static_cast<int>(i));
+      CopyElementNodes(src, e, merged_nodes, mesh.GetNE() + e);
     }
   }
   return merged;

@@ -31,6 +31,8 @@
 #include "linalg/lowertriangle.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
+#include "utils/iodata.hpp"
 
 namespace palace
 {
@@ -976,8 +978,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   mfem::H1_FECollection fec(1, 3);
   mfem::ParFiniteElementSpace fespace(&mesh, &fec);
   const auto path = (temp_dir / "curved_interface.msh").string();
-  WriteRegionMesh((temp_dir / "curved_region.mesh").string(), path, fespace, {1}, {2},
-                  std::vector<char>(fespace.GetTrueVSize(), 0), 1.0, 1.0e-6);
+  const std::string id = "0123456789abcdef0123456789abcdef";
+  std::string collar;
+  WriteRegionMesh((temp_dir / "curved_region.mesh").string(), path, id, fespace, {1}, {2},
+                  std::vector<char>(fespace.GetTrueVSize(), 0), 1.0, 1.0e-6, collar);
   std::ifstream in(path);
   std::map<std::string, std::vector<std::string>> sections;
   for (std::string line, name; std::getline(in, line);)
@@ -1005,16 +1009,68 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     CHECK(type == 9);
   }
   CHECK(sections["$PalaceInterface"] ==
-        std::vector<std::string>{"version 1", "geometric_order 2", "order 1",
+        std::vector<std::string>{"version 1", "model " + id, "geometric_order 2", "order 1",
                                  "length_unit 9.9999999999999995e-07"});
+  // No environment element is written: the collar is empty.
+  CHECK((!Mpi::Root(Mpi::World()) || collar == "palace_collar 1 0\n"));
 }
+
+namespace
+{
+
+// Each element of a mesh by its vertices (rounded), with its attribute and nodes (if any).
+std::map<std::vector<long long>, std::pair<int, std::vector<long long>>>
+ElementsByVertices(const mfem::Mesh &m)
+{
+  std::map<std::vector<long long>, std::pair<int, std::vector<long long>>> els;
+  auto key = [](const double *x, std::vector<long long> &k)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      k.push_back(std::llround(1.0e9 * x[d]));
+    }
+  };
+  mfem::Array<int> v, vdofs;
+  mfem::Vector values;
+  for (int e = 0; e < m.GetNE(); e++)
+  {
+    m.GetElementVertices(e, v);
+    std::vector<std::vector<long long>> corners;
+    for (int i : v)
+    {
+      corners.emplace_back();
+      key(m.GetVertex(i), corners.back());
+    }
+    std::ranges::sort(corners);
+    std::vector<long long> k;
+    for (const auto &c : corners)
+    {
+      k.insert(k.end(), c.begin(), c.end());
+    }
+    std::vector<long long> n;
+    if (m.GetNodes())
+    {
+      m.GetNodes()->FESpace()->GetElementVDofs(e, vdofs);
+      m.GetNodes()->GetSubVector(vdofs, values);
+      for (int i = 0; i < values.Size(); i++)
+      {
+        n.push_back(std::llround(1.0e9 * values(i)));
+      }
+    }
+    els[k] = {m.GetAttribute(e), n};
+  }
+  return els;
+}
+
+}  // namespace
 
 TEST_CASE_METHOD(palace::test::SharedTempDir, "A mesh of the region takes its collar back",
                  "[substructure][Serial]")
 {
   // A curved model's mesh of the region (1) and its collar (2), and the region alone: the
-  // collar added gives back each element with its nodes, and the boundary elements. With a
-  // vertex of Γ moved, the collar's face there is told.
+  // collar that the model holds (RegionCollar), added, gives back each element with its
+  // nodes, and the boundary elements. With a vertex of Γ moved, the collar's face there is
+  // told.
   auto mesh =
       mfem::Mesh::MakeCartesian3D(3, 2, 2, mfem::Element::TETRAHEDRON, 1.5, 1.0, 1.0);
   for (int e = 0; e < mesh.GetNE(); e++)
@@ -1042,50 +1098,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "A mesh of the region takes its co
   mfem::Mesh model(path.c_str(), 1, 0, false);
   mfem::Array<int> region_attrs({1});
   mfem::Mesh region(mfem::SubMesh::CreateFromDomain(model, region_attrs));
-  const auto merged = AddRegionCollar(region, path, {1});
+  const std::string collar = RegionCollar(model, {1});
+  const auto merged = AddRegionCollar(region, collar);
   REQUIRE(merged);
   REQUIRE(merged->GetNE() == model.GetNE());
   CHECK(merged->GetNBE() == model.GetNBE());
-  // Each element by its vertices, with its attribute and nodes.
-  auto elements = [](const mfem::Mesh &m)
-  {
-    std::map<std::vector<long long>, std::pair<int, std::vector<long long>>> els;
-    auto key = [](const double *x, std::vector<long long> &k)
-    {
-      for (int d = 0; d < 3; d++)
-      {
-        k.push_back(std::llround(1.0e9 * x[d]));
-      }
-    };
-    mfem::Array<int> v, vdofs;
-    mfem::Vector values;
-    for (int e = 0; e < m.GetNE(); e++)
-    {
-      m.GetElementVertices(e, v);
-      std::vector<std::vector<long long>> corners;
-      for (int i : v)
-      {
-        corners.emplace_back();
-        key(m.GetVertex(i), corners.back());
-      }
-      std::ranges::sort(corners);
-      std::vector<long long> k;
-      for (const auto &c : corners)
-      {
-        k.insert(k.end(), c.begin(), c.end());
-      }
-      m.GetNodes()->FESpace()->GetElementVDofs(e, vdofs);
-      m.GetNodes()->GetSubVector(vdofs, values);
-      std::vector<long long> n;
-      for (int i = 0; i < values.Size(); i++)
-      {
-        n.push_back(std::llround(1.0e9 * values(i)));
-      }
-      els[k] = {m.GetAttribute(e), n};
-    }
-    return els;
-  };
-  CHECK(elements(*merged) == elements(model));
+  CHECK(ElementsByVertices(*merged) == ElementsByVertices(model));
 
   // A vertex of Γ under the collar moved off it.
   mfem::Array<int> v;
@@ -1102,8 +1120,80 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "A mesh of the region takes its co
   }
   REQUIRE(moved >= 0);
   region.GetVertex(moved)[1] += 1.0e-3;
-  CHECK_THROWS_WITH(AddRegionCollar(region, path, {1}),
+  CHECK_THROWS_WITH(AddRegionCollar(region, collar),
                     Catch::Matchers::ContainsSubstring("a face of Gamma under the collar"));
+}
+
+TEST_CASE("A 2D mesh of the region takes its collar back", "[substructure][Serial]")
+{
+  // As in 3D, on quadrilaterals and triangles, straight and curved: the collar of a model's
+  // mesh of the region (2), added to the region alone (1), gives back each element with its
+  // nodes, and the boundary elements.
+  const auto type = GENERATE(mfem::Element::QUADRILATERAL, mfem::Element::TRIANGLE);
+  const int order = GENERATE(1, 2);
+  CAPTURE(type, order);
+  auto mesh = mfem::Mesh::MakeCartesian2D(3, 2, type, true, 1.5, 1.0);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c;
+    mesh.GetElementCenter(e, c);
+    mesh.SetAttribute(e, (c(0) < 0.5) ? 1 : 2);
+  }
+  mesh.SetAttributes();
+  if (order == 2)
+  {
+    mesh.SetCurvature(2);
+    mfem::VectorFunctionCoefficient bend(2,
+                                         [](const mfem::Vector &x, mfem::Vector &y)
+                                         {
+                                           y = x;
+                                           y(1) += 0.05 * std::sin(3.0 * x(0));
+                                         });
+    mesh.GetNodes()->ProjectCoefficient(bend);
+  }
+  std::stringstream text;
+  text.precision(std::numeric_limits<double>::max_digits10);
+  mesh.Print(text);
+  mfem::Mesh model(text, 1, 0, false);
+  mfem::Array<int> region_attrs({1});
+  mfem::Mesh region(mfem::SubMesh::CreateFromDomain(model, region_attrs));
+  const auto merged = AddRegionCollar(region, RegionCollar(model, {1}));
+  REQUIRE(merged);
+  CHECK(merged->GetNE() == model.GetNE());
+  CHECK(merged->GetNBE() == model.GetNBE());
+  CHECK(ElementsByVertices(*merged) == ElementsByVertices(model));
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "A mesh of the region alone needs a model with a collar",
+                 "[substructure][Serial]")
+{
+  // The collar is added to a mesh of the region alone as it is read: with a model that
+  // cannot be read, or one without a collar, the mesh is rejected by what it lacks.
+  const auto mesh_path = (temp_dir / "region_alone.mesh").string();
+  mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON).Save(mesh_path);
+  auto read = [&](const std::string &model)
+  {
+    nlohmann::json config = {
+        {"Problem",
+         {{"Type", "Electrostatic"}, {"Output", (temp_dir / "postpro").string()}}},
+        {"Model", {{"Mesh", mesh_path}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1}}, {"Permittivity", 1.0}}}}}},
+        {"Boundaries", nlohmann::json::object()},
+        {"Solver",
+         {{"Substructuring",
+           {{"Region", {{"Attributes", {1}}}},
+            {"Environment", {{"Attributes", {2}}}},
+            {"ModelFile", model}}}}}};
+    IoData iodata(config, false);
+    return mesh::ReadMesh(iodata, Mpi::World());
+  };
+  using Catch::Matchers::ContainsSubstring;
+  CHECK_THROWS_WITH(read((temp_dir / "missing.model").string()),
+                    ContainsSubstring("Cannot read the substructuring model"));
+  const auto model = (temp_dir / "without_collar.model").string();
+  substructuring::ModelFile::Create(model, Mpi::World());
+  CHECK_THROWS_WITH(read(model), ContainsSubstring("holds no collar"));
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir, "Records of a substructuring model file",

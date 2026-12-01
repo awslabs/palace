@@ -21,6 +21,7 @@
 #include "fem/coefficient.hpp"
 #include "fem/interpolator.hpp"
 #include "fem/substructure.hpp"
+#include "fem/substructuremodel.hpp"
 #include "utils/communication.hpp"
 #include "utils/diagnostic.hpp"
 #include "utils/filesystem.hpp"
@@ -3071,15 +3072,20 @@ void AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata)
   {
     return;
   }
-  const std::string path = RegionMeshPath(sub->model_file);
-  MFEM_VERIFY(fs::exists(path), "The mesh holds the region only, and the model's mesh of "
-                                "the region ("
-                                    << path << "), which gives the collar, is missing!");
-  if (auto merged = AddRegionCollar(*mesh, path, sub->region_attributes))
+  const auto collar = ReadModelCollar(sub->model_file);
+  MFEM_VERIFY(
+      collar || substructuring::ModelFile::Read(sub->model_file, MPI_COMM_SELF).version > 0,
+      "Cannot read the substructuring model \""
+          << sub->model_file << "\" (run offline first, without \"ModelFile\")!");
+  MFEM_VERIFY(collar, "The mesh holds the region only, and the substructuring model \""
+                          << sub->model_file
+                          << "\" holds no collar for it (an offline run writes it with the "
+                             "mesh of the region, from a conforming mesh): run on the full "
+                             "mesh!");
+  if (auto merged = AddRegionCollar(*mesh, *collar))
   {
-    Mpi::Print("Added the collar of the model's mesh of the region ({}) to the mesh: {:d} "
-               "elements\n",
-               path, merged->GetNE() - mesh->GetNE());
+    Mpi::Print("Added the collar of the substructuring model to the mesh: {:d} elements\n",
+               merged->GetNE() - mesh->GetNE());
     mesh = std::move(merged);
   }
 }

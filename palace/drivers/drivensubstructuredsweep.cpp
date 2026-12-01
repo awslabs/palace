@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 #include <fmt/core.h>
@@ -223,9 +224,15 @@ void DrivenSubstructuredSweep::SetUpModel()
   }
   if (save)
   {
-    Mpi::Print(" Saving the substructuring model to {} ({}{:d} frequencies, {:d} "
+    // The model's ID, of the model a restarted sweep continues.
+    const auto saved_id = (first_freq > 0)
+                              ? substructuring::ModelFile::ReadBytes(
+                                    model_path, substructuring::kModelIdTag, comm)
+                              : std::nullopt;
+    model.id = saved_id ? *saved_id : substructuring::ModelFile::NewId(comm);
+    Mpi::Print(" Saving the substructuring model to {} (ID {}, {}{:d} frequencies, {:d} "
                "excitations with environment sources, {:d} environment ports)\n",
-               model_path, adaptive ? "up to " : "",
+               model_path, model.id, adaptive ? "up to " : "",
                adaptive ? iodata.solver.driven.adaptive_max_size : omega_sample.size(),
                model.excitations.size(), env_ports.size());
     // The mesh of the region for online runs, with the environment's ports, and the record
@@ -248,9 +255,9 @@ void DrivenSubstructuredSweep::SetUpModel()
       }
     }
     const auto region_mesh = RegionMeshPath(model_path);
-    const std::vector<char> written =
-        ds->WriteRegionMesh(region_mesh, InterfaceMeshPath(model_path), port_attrs,
-                            iodata.units.GetMeshLengthRelativeScale(), iodata.model.L0);
+    const std::vector<char> written = ds->WriteRegionMesh(
+        region_mesh, InterfaceMeshPath(model_path), model.id, port_attrs,
+        iodata.units.GetMeshLengthRelativeScale(), iodata.model.L0, model.collar);
     model.environment = EnvironmentRecord::Make(space_op.GetNDSpace().GetParMesh(),
                                                 sub.environment_attributes,
                                                 *iodata.resolved_config, written);

@@ -100,6 +100,11 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   }
   nG = ds->GetInterface().size;
   Mpi::Print("\nSubstructuring: |Γ| = {:d} interface unknowns\n", nG);
+  if (!sampled)
+  {
+    Mpi::Print(" Environment: loaded from {}{}\n", model_path,
+               model.id.empty() ? "" : fmt::format(" (ID {})", model.id));
+  }
   std::vector<int> port_attributes;
   env_ports = EnvironmentPorts(iodata, *ds, port_attributes);
 

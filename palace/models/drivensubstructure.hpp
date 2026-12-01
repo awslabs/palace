@@ -107,6 +107,8 @@ struct DrivenSubstructureModel
   static constexpr double kEnvironmentTol = 1.0e-10;
   int nG = 0, sig_w = 0;
   double length_scale = 0.0;  // model.Lc of the offline run
+  std::string id;             // see ModelFile::NewId
+  std::string collar;         // of its mesh of the region, on rank 0 (see RegionCollar)
   EnvironmentRecord environment;
   std::vector<double> signatures;                        // nG x sig_w
   std::vector<double> env_fp;                            // environment fingerprint
@@ -256,12 +258,13 @@ public:
   // Write a mesh of the region for online runs, in mesh length units (coordinates times
   // length_scale, of length_unit m): the region, and the environment elements on the
   // boundary elements with the given attributes (the environment's ports, whose excitations
-  // and outputs need them), and the interface (see palace::WriteRegionMesh). Returns the
-  // local environment elements written. Collective.
-  std::vector<char> WriteRegionMesh(const std::string &path,
-                                    const std::string &interface_path,
-                                    const std::vector<int> &port_attributes,
-                                    double length_scale, double length_unit) const;
+  // and outputs need them), and the interface, for the model of the given ID, and its
+  // collar, on rank 0 (see palace::WriteRegionMesh). Returns the local environment elements
+  // written. Collective.
+  std::vector<char>
+  WriteRegionMesh(const std::string &path, const std::string &interface_path,
+                  const std::string &model_id, const std::vector<int> &port_attributes,
+                  double length_scale, double length_unit, std::string &collar) const;
 
   // The wave ports in the environment (each wave port lies inside one side).
   std::vector<int> EnvironmentWavePorts() const;
