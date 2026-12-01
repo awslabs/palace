@@ -10,12 +10,13 @@ help()
 Check that the developer switch of identification v2 is read in one place and that its
 one seam sits where the identification of record runs. In the code of SOURCE_DIR (the
 comments removed, the string literals kept) each token occurs exactly as often as below,
-and in no other file:
+and in no other file (SwitchOn and RouteIdentification counted as whole identifiers, so a
+call, a pointer or a reference to them counts alike; kSwitchOnLine is none of them):
   IdentificationV2       utils/configfile.cpp 3 (the parser), models/identificationv2.hpp 1
   identification_v2      utils/configfile.hpp 1, utils/configfile.cpp 2,
                          models/identificationv2.cpp 1 (identv2::SwitchOn, the one reader)
-  SwitchOn(              models/identificationv2.hpp 1, models/identificationv2.cpp 2
-  RouteIdentification(   models/identificationv2.hpp 1, models/identificationv2.cpp 1,
+  SwitchOn               models/identificationv2.hpp 1, models/identificationv2.cpp 2
+  RouteIdentification    models/identificationv2.hpp 1, models/identificationv2.cpp 1,
                          models/surfaceresponseoperator.cpp 1 (the seam)
 and the seam's call lies in BuildAutomaticResponseData3D, as the statement just before
 the call of RunGeometryIdentification.
@@ -60,11 +61,11 @@ IdentificationV2 models/identificationv2.hpp 1
 identification_v2 utils/configfile.hpp 1
 identification_v2 utils/configfile.cpp 2
 identification_v2 models/identificationv2.cpp 1
-SwitchOn( models/identificationv2.hpp 1
-SwitchOn( models/identificationv2.cpp 2
-RouteIdentification( models/identificationv2.hpp 1
-RouteIdentification( models/identificationv2.cpp 1
-RouteIdentification( models/surfaceresponseoperator.cpp 1
+SwitchOn models/identificationv2.hpp 1
+SwitchOn models/identificationv2.cpp 2
+RouteIdentification models/identificationv2.hpp 1
+RouteIdentification models/identificationv2.cpp 1
+RouteIdentification models/surfaceresponseoperator.cpp 1
 TABLE
 )
 SEAM_FILE="models/surfaceresponseoperator.cpp"
@@ -75,13 +76,14 @@ FILES=()
 while IFS= read -r -d '' file; do
     FILES+=("$file")
 done < <(grep -rlE --null --include='*.cpp' --include='*.hpp' --include='*.h' \
-    'IdentificationV2|identification_v2|SwitchOn\(|RouteIdentification\(' "$SOURCE_DIR")
+    'IdentificationV2|identification_v2|SwitchOn|RouteIdentification' "$SOURCE_DIR")
 
 # code_of(line): the line in code. A comment becomes one space; string and character
 # literals (raw ones included) stay; a block comment or raw literal carries over lines.
 PROGRAM='
 BEGIN {
-    ntokens = split("IdentificationV2 identification_v2 SwitchOn( RouteIdentification(", token, " ")
+    ntokens = split("IdentificationV2 identification_v2 SwitchOn RouteIdentification", token, " ")
+    whole["SwitchOn"] = whole["RouteIdentification"] = 1
     literal["\""] = "^([^\"\\\\]|\\\\.)*\""
     literal["\047"] = "^([^\047\\\\]|\\\\.)*\047"
 }
@@ -122,9 +124,18 @@ function code_of(line,    out, pre, c, at) {
 FNR == 1 { state = ""; file = substr(FILENAME, length(prefix) + 1); definition = ""; seam = 0 }
 {
     text = code_of($0)
-    for (t = 1; t <= ntokens; t++)
-        for (rest = text; (at = index(rest, token[t])); rest = substr(rest, at + 1))
+    # A token of whole[] counts only as a whole identifier (no letter, digit or underscore
+    # on either side).
+    for (t = 1; t <= ntokens; t++) {
+        n = length(token[t])
+        for (pos = 1; (at = index(substr(text, pos), token[t])); pos += at) {
+            p = pos + at - 1
+            if (whole[token[t]] && ((p > 1 && substr(text, p - 1, 1) ~ /[A-Za-z0-9_]/) ||
+                                    substr(text, p + n, 1) ~ /[A-Za-z0-9_]/))
+                continue
             count[token[t] " " file]++
+        }
+    }
     if (match(text, /^[A-Za-z_][A-Za-z0-9_:<>,*& ]*\(/)) {
         head = substr(text, 1, RLENGTH - 1)
         match(head, /[A-Za-z_][A-Za-z0-9_]*$/); definition = substr(head, RSTART, RLENGTH)
