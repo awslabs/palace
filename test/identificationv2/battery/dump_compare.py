@@ -4,7 +4,7 @@
 pass's directory postpro/diagnostics/identification-v2/iteration<k>/ of a run with the switch on.
   python dump_compare.py same <dump> <dump>...           every file but stage.json byte-equal (T6: rank counts, numbering)
   python dump_compare.py kept <dump k> <dump k+1>        the kept polylines identical, position for position (T8)
-  python dump_compare.py oracle <dump> <plan dir> <base12> <proofs> <L0 in m>   the kept index sets of every chain against
+  python dump_compare.py oracle <dump> <plan dir> <base12> <proofs>   the kept index sets of every chain against
       the reference's chains of the same chip (filter_battery.chip_chains: base 12 with the record's filter), positions
       taken to the file's units by the dump's scale and matched within 4 ulp of X (the scaling rule, T5 (b))
 Not run by CTest (ruling P1-R11 (c)); numpy (and scipy for oracle)."""
