@@ -581,7 +581,7 @@ TEST_CASE_METHOD(
 
 TEST_CASE_METHOD(
     test::SurfaceResponseFiles,
-    "The decision table at load row (b): an MS or SA target and no material of the "
+    "The decision table at load row (b): a corrected target and no material of the "
     "substrate class stop the run at load",
     "[surfaceresponselibrarycheck][Serial]")
 {
@@ -599,6 +599,11 @@ TEST_CASE_METHOD(
         "Domains.Materials: no configured material can be the library's substrate");
   CHECK(check.report.rows[0].config_value == "Domains.Materials[1] (attributes 2) 3.9");
   CHECK_THAT(check.message, ContainsSubstring("STOP: substrate (any corrected target)"));
+  // v1wordsclose-review MINOR-1: a material that is neither gets the remedy of that case.
+  CHECK_THAT(
+      check.message,
+      ContainsSubstring("  -> STOP: if it is the air, set its permittivity to exactly "
+                        "1.0; if it is a dielectric, use a library made for it\n"));
   CHECK(check.message.find("-65") == std::string::npos);
   CHECK(check.message.find("TOLERATED") == std::string::npos);
   // v1loadcheckfix3-review MINOR-1: the SA target alone stops at load the same way.

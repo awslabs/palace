@@ -217,6 +217,10 @@ constexpr const char *kNeitherNextToMetalQuantity = "material next to the correc
 constexpr const char *kNeitherNextToMetalRemedy =
     "if it is the air, set its permittivity to exactly 1.0; if it is a dielectric, use a "
     "library made for it";
+// Row (b) at load: no configured material can be the library's substrate; its configuration
+// value lists the materials that are neither, or reads kNoSubstrateVacuumOnly.
+constexpr const char *kNoSubstrateQuantity = "substrate (any corrected target)";
+constexpr const char *kNoSubstrateVacuumOnly = "none (vacuum only)";
 std::optional<LibraryCheckRow>
 VacuumSideRow(const IoData &iodata, const LibraryCheckLibrary &library,
               const std::vector<LibraryCheckTarget> &targets);
@@ -539,10 +543,10 @@ FindSubstrateLoadRow(const IoData &iodata, const LibraryCheckLibrary &library,
     // target (MA included) none can be the library's substrate, and a metal edge with no
     // substrate is not what the library was built for (the supervisor's ruling, decision
     // 2414). Not a substrate slip: no mismatch.
-    return StopRow("substrate (any corrected target)",
+    return StopRow(kNoSubstrateQuantity,
                    "Domains.Materials: no configured material can be the library's "
                    "substrate",
-                   neither.empty() ? std::string("none (vacuum only)")
+                   neither.empty() ? std::string(kNoSubstrateVacuumOnly)
                                    : fmt::format("{}", fmt::join(neither, "; ")),
                    Number(substrate) + " (Fabrication.SubstratePermittivity)",
                    "a material nearer to the library's substrate than to 1");
@@ -755,8 +759,8 @@ std::string LibraryCheckMessage(const LibraryCheckReport &report,
       std::any_of(report.rows.begin(), report.rows.end(),
                   [](const LibraryCheckRow &row) { return row.quantity == "metal law"; });
   // No library can serve air that is not vacuum (its raw MA and SA are 0): that remedy
-  // first; then, for a material that is neither next to the corrected metal, the air's and
-  // a dielectric's; the library's only for the other rows.
+  // first; then, for a material that is neither, next to the corrected metal or named by
+  // row (b), the air's and a dielectric's; the library's only for the other rows.
   auto Count = [&report](const char *quantity)
   {
     return static_cast<std::size_t>(std::count_if(report.rows.begin(), report.rows.end(),
@@ -765,6 +769,14 @@ std::string LibraryCheckMessage(const LibraryCheckReport &report,
   };
   const std::size_t vacuum_side = Count(kVacuumSideQuantity);
   const std::size_t neither_next_to_metal = Count(kNeitherNextToMetalQuantity);
+  const auto neither_no_substrate = static_cast<std::size_t>(
+      std::count_if(report.rows.begin(), report.rows.end(),
+                    [](const LibraryCheckRow &row)
+                    {
+                      return row.quantity == kNoSubstrateQuantity &&
+                             row.config_value != kNoSubstrateVacuumOnly;
+                    }));
+  const std::size_t neither = neither_next_to_metal + neither_no_substrate;
   if (report.stop)
   {
     std::vector<std::string> remedies;
@@ -772,11 +784,11 @@ std::string LibraryCheckMessage(const LibraryCheckReport &report,
     {
       remedies.emplace_back("set the air's permittivity to exactly 1.0");
     }
-    if (neither_next_to_metal > 0)
+    if (neither > 0)
     {
       remedies.emplace_back(kNeitherNextToMetalRemedy);
     }
-    if (remedies.empty() || report.rows.size() > vacuum_side + neither_next_to_metal)
+    if (remedies.empty() || report.rows.size() > vacuum_side + neither)
     {
       remedies.push_back(std::string(remedies.empty() ? "set each entry above"
                                                       : "set each other entry above") +
