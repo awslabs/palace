@@ -1,0 +1,146 @@
+{
+ "B1P30-L1-s0101": {
+  "status": "BUILT",
+  "causes": [],
+  "r4": {
+   "SA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.5392038152113526,
+    "free_vs_theory": -0.0016171388987146207
+   },
+   "SA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.539203972013823,
+    "free_vs_theory": -0.0016171571398203577
+   },
+   "MS direct": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.7118023791090357,
+    "free_vs_theory": 2.9612473612772305e-05
+   },
+   "MS library": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.7118023873002909,
+    "free_vs_theory": 2.96123124301495e-05
+   },
+   "MA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.22507411701753582,
+    "free_vs_theory": 0.01538729597932309
+   },
+   "MA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.22507233733528778,
+    "free_vs_theory": 0.015386910546792087
+   }
+  }
+ },
+ "B1P30-L2-s0177": {
+  "status": "BUILT",
+  "causes": [],
+  "r4": {
+   "SA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.54659055252587,
+    "free_vs_theory": -0.001779756104000163
+   },
+   "SA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.5465906186132146,
+    "free_vs_theory": -0.0017797848247196324
+   },
+   "MS direct": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.6950056319888472,
+    "free_vs_theory": 4.250836984898143e-05
+   },
+   "MS library": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.6950055959624691,
+    "free_vs_theory": 4.250790419635386e-05
+   },
+   "MA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.09161461451719176,
+    "free_vs_theory": 0.09082541549937906
+   },
+   "MA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.091613779677511,
+    "free_vs_theory": 0.0908246545053999
+   }
+  }
+ },
+ "B2-L2-s2622": {
+  "status": "BUILT",
+  "causes": [],
+  "r4": {
+   "SA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.5465905484100204,
+    "free_vs_theory": -0.0017797560409522628
+   },
+   "SA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.546590614759273,
+    "free_vs_theory": -0.0017797847657025079
+   },
+   "MS direct": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.6950055750153965,
+    "free_vs_theory": 4.250842336417371e-05
+   },
+   "MS library": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.6950056233428548,
+    "free_vs_theory": 4.250787878956608e-05
+   },
+   "MA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.09161461265463204,
+    "free_vs_theory": 0.09082541798933175
+   },
+   "MA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.09161377980728573,
+    "free_vs_theory": 0.09082465433172526
+   }
+  }
+ }
+}

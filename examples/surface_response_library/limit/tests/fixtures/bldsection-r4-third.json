@@ -1,0 +1,50 @@
+{
+ "B2-L2-s1542": {
+  "status": "BUILT",
+  "causes": [],
+  "r4": {
+   "SA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.5382291840712738,
+    "free_vs_theory": -0.0017152016483216181
+   },
+   "SA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.5382292115563919,
+    "free_vs_theory": -0.001715214637845519
+   },
+   "MS direct": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.7120129547772482,
+    "free_vs_theory": 2.6190822377980538e-05
+   },
+   "MS library": {
+    "pass": true,
+    "i": true,
+    "ii": true,
+    "a_free": 0.7120129642334057,
+    "free_vs_theory": 2.6190681224225187e-05
+   },
+   "MA direct": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.2452531992059855,
+    "free_vs_theory": 0.015531573471925686
+   },
+   "MA library": {
+    "pass": false,
+    "i": false,
+    "ii": true,
+    "a_free": 0.24525259774628663,
+    "free_vs_theory": 0.015531530895889656
+   }
+  }
+ }
+}

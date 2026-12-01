@@ -12,4 +12,5 @@ only; Palace's compiled code does not read it. See README.md.
   stamps      the stamps of an entry and of its library (the schema page's field names)
   exponents   the wedge exponents from the profile and the per-type rule of a rounding
   forms       the four limit forms, the levels, the extrapolation of Q columns (2D and 3D)
+  check       the third-level check, per drive and summed (the verdict by the sum)
 """

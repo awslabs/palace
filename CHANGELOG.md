@@ -289,7 +289,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     list, no radius rounds the triple line); the four limit forms of a library (`NONE`,
     `FAMILY-TAIL`, `THEORY`, `THEORY+CHECK`: one per library, an entry of another form
     refused, `STAMP`) and the extrapolation of the Q columns of 2D and 3D models, Palace's
-    `surface-response-matrix.csv` included.
+    `surface-response-matrix.csv` included; the third-level check of S2.7 per drive and
+    summed, the verdict by the summed form.
     `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
