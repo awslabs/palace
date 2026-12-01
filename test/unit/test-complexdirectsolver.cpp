@@ -156,21 +156,38 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
   // that on several processes the root broadcasts the permutation to the other node leaders
   // as on several nodes. STRUMPACK reads the variable on every process at each reordering,
   // so it is set before the solvers are constructed and restored after they are destroyed.
+  // With and without the selective inversion of the distributed fronts, against a
+  // real-valued solver without it.
   MPI_Comm comm = Mpi::World();
   const bool unsymmetric = GENERATE(false, true);
   const bool reorder_reuse = GENERATE(true, false);
   const bool process_as_node = GENERATE(false, true);
-  CAPTURE(unsymmetric, reorder_reuse, process_as_node);
+  const bool selective_inversion = GENERATE(false, true);
+  CAPTURE(unsymmetric, reorder_reuse, process_as_node, selective_inversion);
   ScopedEnvironmentVariable group("STRUMPACK_SHARED_PERM_GROUP",
                                   process_as_node ? "1" : nullptr);
   StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT,
-                                SparseCompression::NONE, 0.0, 0, 0, false, reorder_reuse,
-                                0);
+                                SparseCompression::NONE, 0.0, 0, 0, false, reorder_reuse, 0,
+                                selective_inversion);
   MfemWrapperSolver<ComplexOperator> ref(
       std::make_unique<StrumpackSolver>(comm, SymbolicFactorization::DEFAULT,
                                         SparseCompression::NONE, 0.0, 0, 0, true, 0),
       true, true, false, true);
   TestComplexDirectSolver(solver, ref, 1.0e-11, unsymmetric);
+
+  // The solver object maps the elimination tree to the processes by factor size.
+  CHECK(solver.GetSolver().options().proportional_mapping() ==
+        strumpack::ProportionalMapping::FACTOR_MEMORY);
+
+  // The last STRUMPACK solver object has the option as requested, when STRUMPACK is built
+  // with it (the solver creates a new object when the reordering is not reused).
+  [&](const auto &opts)
+  {
+    if constexpr (requires { opts.selective_inversion(); })
+    {
+      CHECK(opts.selective_inversion() == selective_inversion);
+    }
+  }(solver.GetSolver().options());
 }
 
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
@@ -253,6 +270,59 @@ TEST_CASE("STRUMPACK complex arithmetic solver with compression",
   Test(6, {{SparseCompression::ZFP, 0, 1.0e-10, 2},
            {SparseCompression::ZFP, 16, 0.5, 30},
            {SparseCompression::ZFP_BLR_HODLR, 16, 0.5, 30}});
+}
+
+TEST_CASE("STRUMPACK complex arithmetic solver selective inversion",
+          "[strumpack][Serial][Parallel]")
+{
+  // As for StrumpackSolver (see test-strumpack.cpp), the solver object, which SetOperator
+  // creates, has the selective inversion of the distributed fronts enabled when the solver
+  // is constructed with it (the default is without), except with lossy ZFP compression,
+  // alone or with BLR and HODLR, where the fronts would store their compressed inverses.
+  // Checked when STRUMPACK is built with the option; the options do not depend on whether
+  // it is built with ZFP.
+  MPI_Comm comm = Mpi::World();
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(comm, serial_mesh);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  const auto A = AssembleTestMatrix(fespace);
+  auto CheckOption = [](const StrumpackComplexSolver &solver, bool enabled)
+  {
+    [&](const auto &opts)
+    {
+      if constexpr (requires { opts.selective_inversion(); })
+      {
+        CHECK(opts.selective_inversion() == enabled);
+      }
+    }(solver.GetSolver().options());
+  };
+
+  // Compression type, lossy precision (0 is lossless), and whether the option is enabled.
+  struct Case
+  {
+    SparseCompression type;
+    int lossy_prec;
+    bool enabled;
+  };
+  for (const auto &[type, lossy_prec, enabled] :
+       std::vector<Case>{{SparseCompression::NONE, 0, true},
+                         {SparseCompression::BLR, 0, true},
+                         {SparseCompression::ZFP, 0, true},
+                         {SparseCompression::ZFP, 16, false},
+                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
+  {
+    INFO("compression " << static_cast<int>(type) << ", lossy precision " << lossy_prec);
+    StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1,
+                                  lossy_prec, false, true, 0, true);
+    solver.SetOperator(*A);
+    CheckOption(solver, enabled);
+  }
+  StrumpackComplexSolver by_default(comm, SymbolicFactorization::DEFAULT,
+                                    SparseCompression::NONE, 0.0, 0, 0, false, true, 0);
+  by_default.SetOperator(*A);
+  CheckOption(by_default, false);
 }
 
 // As for StrumpackSolver (see test-strumpack.cpp), the parallel matrix products of hypre

@@ -65,10 +65,11 @@ struct SlabLayout
 // must be those of the reference: they must print exactly in its nine significant digits,
 // or the oracle sees the rounding where the S-parameters are steep.
 palace::test::CustomCheck
-TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout)
+TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout,
+                   double amplitude_tol = 1.0e-7)
 {
-  return [epsilon_r, layout](palace::Table &actual, palace::Table &reference,
-                             const std::filesystem::path &)
+  return [epsilon_r, layout, amplitude_tol](palace::Table &actual, palace::Table &reference,
+                                            const std::filesystem::path &)
   {
     REQUIRE(reference.n_rows() > 0);
     REQUIRE(actual.n_rows() == reference.n_rows());
@@ -105,7 +106,7 @@ TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLa
         const auto expected = header == "|S[P1(0;0)TE][1]| (dB)"   ? reflection
                               : header == "|S[P2(0;0)TE][1]| (dB)" ? transmission
                                                                    : std::complex<double>{};
-        CHECK(std::abs(amplitude - expected) < 1.0e-7);
+        CHECK(std::abs(amplitude - expected) < amplitude_tol);
         outgoing_power += std::norm(amplitude);
       }
       const double absorption = 1.0 - outgoing_power;
@@ -2199,7 +2200,8 @@ TEST_CASE("circular_hole_london_nc_amr", "[Serial][Parallel][Regression]")
 TEST_CASE("circular_hole_london_nc_amr_rebalance", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-5;
+  // Split by the vertex order set at load, which differs by compiler (Intel off by 3.0e-5).
+  opts.rtol = 1.0e-4;
   opts.atol = 1.0e-16;
   opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
   opts.paraview_fields = false;
@@ -2207,6 +2209,40 @@ TEST_CASE("circular_hole_london_nc_amr_rebalance", "[Serial][Parallel][Regressio
   palace::test::RunRegressionCase("circular_hole_london",
                                   "circular_hole_nc_amr_rebalance.json", "nc_amr_rebalance",
                                   opts);
+}
+
+// London flux film under two conformal AMR steps, each followed by a forced rebalance
+// ("MaximumImbalance" 1.0), which marks the gathered mesh afresh from its geometry only:
+// the marks of each refinement, and so the mesh, are the same for any number of processes
+// from 2 on. On 1 process nothing rebalances and the refinements keep their own marks. At
+// exact ties of edge lengths the marks depend on the compiler (icx rounds the lengths
+// otherwise), which moves the indicator norm by 1.5e-3: it is compared at 5e-3, the rest at
+// 1e-4. Omits [GPU]: adaptive cases skip GPU CI.
+TEST_CASE("circular_hole_london_conformal_amr_rebalance", "[Serial][Parallel][Regression]")
+{
+  if (palace::Mpi::Size(palace::Mpi::World()) < 2)
+  {
+    SKIP("On 1 process nothing rebalances, so the refinements keep their own marks");
+  }
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  auto indicator_opts = opts;
+  indicator_opts.rtol = 5.0e-3;
+  for (const auto *file : {"error-indicators.csv", "iteration1/error-indicators.csv",
+                           "iteration2/error-indicators.csv"})
+  {
+    opts.custom_checks[file] = [indicator_opts](palace::Table &actual,
+                                                palace::Table &reference,
+                                                const std::filesystem::path &)
+    { palace::test::CompareCSVFiles(actual, reference, indicator_opts); };
+  }
+  palace::test::RunRegressionCase("circular_hole_london",
+                                  "circular_hole_conformal_amr_rebalance.json",
+                                  "conformal_amr_rebalance", opts);
 }
 
 // Mixed current-flux excitation. The current-flux mutual M[1][2] is measured from a surface
@@ -2828,6 +2864,48 @@ TEST_CASE("dielectric_grating_uniform", "[Serial][Parallel][GPU][Regression]")
                                   "uniform", opts);
 }
 
+// At normal incidence, the 8 cm vacuum gap should transmit with phase exp(-ikL),
+// no reflection or polarization leakage, and conserved power. The reference CSV
+// defines the output layout; the expected amplitudes come from the analytic solution.
+TEST_CASE("floquet_vacuum_phase", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    CHECK(actual.n_rows() == 1);
+    CHECK(actual.n_complete_rows() == 1);
+    if (actual.n_rows() != 1 || actual.n_complete_rows() != 1)
+    {
+      return;
+    }
+    CHECK_THAT(actual[0].data[0], Catch::Matchers::WithinAbs(2.0, 1.0e-12));
+    // Positive-time phasors propagate as exp(-ikL); the port separation is 8 cm.
+    const auto transmission =
+        std::polar(1.0, -2.0 * std::numbers::pi * 2.0e9 * 0.08 / 299792458.0);
+    int channels = 0;
+    double power = 0.0;
+    for (std::size_t c = 1; c + 1 < actual.n_cols(); c += 2)
+    {
+      const auto &header = actual[c].header_text;
+      INFO("Floquet channel: " << header);
+      const double magnitude = std::pow(10.0, actual[c].data[0] / 20.0);
+      const double phase = actual[c + 1].data[0] * std::numbers::pi / 180.0;
+      const auto amplitude = std::polar(magnitude, phase);
+      const auto expected =
+          header == "|S[P2(0;0)TE][1]| (dB)" ? transmission : std::complex<double>{};
+      CHECK(std::abs(amplitude - expected) < 2.0e-8);
+      power += std::norm(amplitude);
+      ++channels;
+    }
+    CHECK(channels == 4);
+    CHECK_THAT(power, Catch::Matchers::WithinAbs(1.0, 1.0e-8));
+  };
+  palace::test::RunRegressionCase("dielectric_grating", "vacuum.json", "vacuum", opts);
+}
+
 // The cell of dielectric_grating_uniform with a PML extruded along the normal of its top
 // (1 cm in 4 layers, with the periodic boundaries through the layer) in place of the second
 // Floquet port. The specular reflection is that of the second Floquet port to 0.07 dB, and
@@ -3258,6 +3336,31 @@ TEST_CASE("floquet_wave_dispersive", "[Serial][Parallel][GPU][Regression]")
                                   "floquet_wave_dispersive", opts);
 }
 
+// At 2 GHz, compare complex TE reflection and transmission for a 5 mm slab between
+// vacuum Floquet ports with the Fresnel solution. The lossless slab conserves power;
+// the lossy slab absorbs the fraction predicted for a loss tangent of 0.05.
+TEST_CASE("floquet_dielectric_slab_lossless", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      TestDielectricSlab([](double) { return std::complex<double>{4.0, 0.0}; },
+                         {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
+  palace::test::RunRegressionCase("dielectric_slab", "lossless.json", "lossless", opts);
+}
+
+TEST_CASE("floquet_dielectric_slab_lossy", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      TestDielectricSlab([](double) { return std::complex<double>{4.0, -4.0 * 0.05}; },
+                         {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
+  palace::test::RunRegressionCase("dielectric_slab", "lossy.json", "lossy", opts);
+}
+
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +
 // i gamma f), f0 = 2 GHz and gamma = 0.2 GHz, between vacuum Floquet ports at normal
 // incidence. Nine frequencies from 1 to 3 GHz cross the resonance and the band of negative
@@ -3563,6 +3666,292 @@ TEST_CASE_METHOD(
   }
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "coaxial_lumped_interface_synth: interface capacitance matrices",
+                 "[Serial][Parallel][Regression]")
+{
+  // The shorted coaxial line of coaxial_lumped_pec_synth, with interface dielectric
+  // postprocessing on its conductors: an MS interface, between the conductors and the
+  // dielectric, and a generic one, which also covers the short. At every swept frequency,
+  // the synthesized circuit driven through its exported source map, Y(ω) y = G(ω) e_1, must
+  // give the participations yᴴ C_Γ y / yᴴ Re{C} y in the interfaces, from the exported
+  // interface capacitance matrices, which surface-Q.csv reports for the field of the
+  // reduced model (to 1e-13 here on 2 processes). The matrices must also be symmetric and
+  // positive semidefinite, with the node labels of rom-C-re.csv.
+  namespace fs = std::filesystem;
+  const std::string mesh =
+      std::string(PALACE_TEST_DATA_DIR) + "/regression/input/coaxial/mesh/coaxial.msh";
+  nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir.string()}}},
+      {"Model", {{"Mesh", mesh}, {"L0", 1.0e-3}}},
+      {"Domains",
+       {{"Materials",
+         {{{"Attributes", {1}}, {"Permeability", 1.0}, {"Permittivity", 2.08}}}}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"LumpedPort",
+         {{{"Index", 1},
+           {"Attributes", {3}},
+           {"R", 50.0},
+           {"Direction", "+R"},
+           {"Excitation", 1}}}},
+        {"Postprocessing",
+         {{"Dielectric",
+           {{{"Index", 1},
+             {"Type", "MS"},
+             {"Attributes", {2}},
+             {"Thickness", 2.0e-3},
+             {"Permittivity", 10.0}},
+            {{"Index", 2},
+             {"Type", "Default"},
+             {"Attributes", {2, 4}},
+             {"Thickness", 2.0e-3},
+             {"Permittivity", 10.0}}}}}}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Device", "CPU"},
+        {"Driven",
+         {{"MinFreq", 0.5},
+          {"MaxFreq", 20.0},
+          {"FreqStep", 0.5},
+          {"AdaptiveTol", 1.0e-4},
+          {"AdaptiveCircuitSynthesis", true},
+          {"SaveStep", 0}}},
+        {"Linear",
+         {{"Type", "Default"}, {"KSPType", "GMRES"}, {"Tol", 1.0e-10}, {"MaxIts", 400}}}}}};
+  MPI_Comm comm = palace::Mpi::World();
+  palace::IoData iodata(config, false);
+  palace::MakeOutputFolder(iodata, comm);
+  palace::BlockTimer::Reset();
+  palace::Run(iodata, comm, palace::utils::ConfigureOmp());
+  palace::Mpi::Barrier(comm);
+  if (!palace::Mpi::Root(comm))
+  {
+    return;
+  }
+
+  auto find = [](palace::Table &t, const std::string &header) -> int
+  {
+    for (std::size_t c = 0; c < t.n_cols(); c++)
+    {
+      if (t[c].header_text == header)
+      {
+        return static_cast<int>(c);
+      }
+    }
+    return -1;
+  };
+  // A synthesized matrix (column c header = node label, data[r] = M(r, c)), zero when its
+  // file is not written.
+  std::vector<std::string> labels;
+  auto read = [&labels](const fs::path &p, std::vector<std::string> *lab) -> Eigen::MatrixXd
+  {
+    const long n = static_cast<long>(labels.size());
+    if (!fs::is_regular_file(p))
+    {
+      return Eigen::MatrixXd::Zero(n, n);
+    }
+    palace::TableWithCSVFile w(p.string(), true);
+    palace::Table &t = w.table;
+    Eigen::MatrixXd M(t.n_rows(), t.n_cols());
+    for (std::size_t c = 0; c < t.n_cols(); c++)
+    {
+      if (lab)
+      {
+        lab->push_back(t[c].header_text);
+      }
+      for (std::size_t r = 0; r < t.n_rows(); r++)
+      {
+        M(r, c) = t[c].data[r];
+      }
+    }
+    return M;
+  };
+  const Eigen::MatrixXd C_re = read(temp_dir / "rom-C-re.csv", &labels);
+  const long n = C_re.rows();
+  REQUIRE(n > 0);
+  REQUIRE(C_re.cols() == n);
+  auto term = [&](const std::string &stem) -> Eigen::MatrixXcd
+  {
+    Eigen::MatrixXcd M(n, n);
+    M.real() = read(temp_dir / (stem + "-re.csv"), nullptr);
+    M.imag() = read(temp_dir / (stem + "-im.csv"), nullptr);
+    return M;
+  };
+  const Eigen::MatrixXcd linv = term("rom-Linv"), rinv = term("rom-Rinv"),
+                         cap = term("rom-C");
+
+  std::map<int, Eigen::MatrixXd> C_interface;
+  for (int idx : {1, 2})
+  {
+    INFO("rom-interface-" << idx << "-C.csv");
+    std::vector<std::string> lab;
+    const fs::path p = temp_dir / ("rom-interface-" + std::to_string(idx) + "-C.csv");
+    REQUIRE(fs::is_regular_file(p));
+    const Eigen::MatrixXd C_i = read(p, &lab);
+    CHECK(lab == labels);
+    REQUIRE(C_i.rows() == n);
+    REQUIRE(C_i.cols() == n);
+    CHECK((C_i - C_i.transpose()).norm() == 0.0);
+    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(C_i);
+    CHECK(eig.eigenvalues().maxCoeff() > 0.0);
+    CHECK(eig.eigenvalues().minCoeff() >= -1.0e-12 * eig.eigenvalues().maxCoeff());
+    C_interface.emplace(idx, C_i);
+  }
+
+  // The source map of port 1 and the participations of surface-Q.csv, at every frequency.
+  palace::TableWithCSVFile g_file((temp_dir / "rom-coupled-G.csv").string(), true);
+  palace::TableWithCSVFile q_file((temp_dir / "surface-Q.csv").string(), true);
+  palace::Table &G = g_file.table, &Q = q_file.table;
+  REQUIRE(Q.n_rows() == 40);
+  REQUIRE(G.n_rows() == Q.n_rows());
+  const int g_f = find(G, "f (GHz)"), q_f = find(Q, "f (GHz)");
+  REQUIRE(g_f >= 0);
+  REQUIRE(q_f >= 0);
+  std::vector<std::array<int, 2>> g_cols(n);
+  for (long i = 0; i < n; i++)
+  {
+    const std::string key = "{G[" + labels[i] + "][1]}";
+    g_cols[i] = {find(G, "Re" + key), find(G, "Im" + key)};
+  }
+  for (std::size_t r = 0; r < Q.n_rows(); r++)
+  {
+    const double f = Q[q_f].data[r];
+    REQUIRE_THAT(G[g_f].data[r], Catch::Matchers::WithinAbs(f, 1.0e-9));
+    const std::complex<double> s(0.0, 2.0 * std::numbers::pi * f * 1.0e9);
+    Eigen::VectorXcd g(n);
+    for (long i = 0; i < n; i++)
+    {
+      g(i) = {(g_cols[i][0] >= 0) ? G[g_cols[i][0]].data[r] : 0.0,
+              (g_cols[i][1] >= 0) ? G[g_cols[i][1]].data[r] : 0.0};
+    }
+    const Eigen::VectorXcd y = (linv / s + rinv + s * cap).fullPivLu().solve(g);
+    const double energy = (y.adjoint() * C_re * y)(0).real();
+    REQUIRE(energy > 0.0);
+    for (const auto &[idx, C_i] : C_interface)
+    {
+      const int q_p = find(Q, "p_surf[" + std::to_string(idx) + "]");
+      REQUIRE(q_p >= 0);
+      const double p = (y.adjoint() * C_i * y)(0).real() / energy;
+      INFO("f = " << f << " GHz, interface " << idx << ": circuit " << p
+                  << ", surface-Q.csv " << Q[q_p].data[r]);
+      CHECK_THAT(p, Catch::Matchers::WithinRel(Q[q_p].data[r], 1.0e-9));
+    }
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "coaxial_lumped_anchor_synth: anchor solve of the synthesized circuit",
+                 "[Serial][Parallel][Regression]")
+{
+  // The coaxial line of coaxial_lumped_pec_synth, driven by a 50 Ω lumped port at one end
+  // and terminated by an inductive lumped port at the other, which is not excited and has
+  // an anchor. Through the driven solver, the exported matrices and orthogonalization
+  // matrix must have the anchor column after the port modes, whose coordinates v satisfy
+  // (Re L⁻¹ + ν² Re C) v = s e_p on the rows and columns of the basis, at the default
+  // screening frequency of the resolved configuration.
+  namespace fs = std::filesystem;
+  constexpr double L = 1.0e-9, f_min = 0.5;
+  const std::string mesh =
+      std::string(PALACE_TEST_DATA_DIR) + "/regression/input/coaxial/mesh/coaxial.msh";
+  nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir.string()}}},
+      {"Model", {{"Mesh", mesh}, {"L0", 1.0e-3}}},
+      {"Domains",
+       {{"Materials",
+         {{{"Attributes", {1}}, {"Permeability", 1.0}, {"Permittivity", 2.08}}}}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2}}}},
+        {"LumpedPort",
+         {{{"Index", 1},
+           {"Attributes", {3}},
+           {"R", 50.0},
+           {"Direction", "+R"},
+           {"Excitation", 1}},
+          {{"Index", 2},
+           {"Attributes", {4}},
+           {"L", L},
+           {"Direction", "+R"},
+           {"SynthesisAnchor", true}}}}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Device", "CPU"},
+        {"Driven",
+         {{"MinFreq", f_min},
+          {"MaxFreq", 20.0},
+          {"FreqStep", 0.5},
+          {"AdaptiveTol", 1.0e-4},
+          {"AdaptiveCircuitSynthesis", true},
+          {"SaveStep", 0}}},
+        {"Linear",
+         {{"Type", "Default"}, {"KSPType", "GMRES"}, {"Tol", 1.0e-12}, {"MaxIts", 400}}}}}};
+  MPI_Comm comm = palace::Mpi::World();
+  palace::IoData iodata(config, false);
+  // The screening frequency, one tenth of the lowest sweep frequency by default, as the
+  // resolved configuration records it.
+  const double f_nu =
+      palace::IoData::ConcretizeDefaults(
+          iodata, config)["Solver"]["Driven"]["AdaptiveCircuitSynthesisAnchorFreq"]
+          .get<double>();
+  CHECK_THAT(f_nu, Catch::Matchers::WithinRel(0.1 * f_min, 1.0e-12));
+  palace::MakeOutputFolder(iodata, comm);
+  palace::BlockTimer::Reset();
+  palace::Run(iodata, comm, palace::utils::ConfigureOmp());
+  palace::Mpi::Barrier(comm);
+  if (!palace::Mpi::Root(comm))
+  {
+    return;
+  }
+
+  // A synthesized matrix (column c header = node label, data[r] = M(r, c)).
+  auto read = [](const fs::path &p, std::vector<std::string> &labels) -> Eigen::MatrixXd
+  {
+    REQUIRE(fs::is_regular_file(p));
+    palace::TableWithCSVFile w(p.string(), true);
+    palace::Table &t = w.table;
+    Eigen::MatrixXd M(t.n_rows(), t.n_cols());
+    labels.clear();
+    for (std::size_t c = 0; c < t.n_cols(); c++)
+    {
+      labels.push_back(t[c].header_text);
+      for (std::size_t r = 0; r < t.n_rows(); r++)
+      {
+        M(r, c) = t[c].data[r];
+      }
+    }
+    return M;
+  };
+  std::vector<std::string> labels, labels_R, labels_L;
+  const Eigen::MatrixXd C = read(temp_dir / "rom-C-re.csv", labels);
+  const Eigen::MatrixXd L_inv = read(temp_dir / "rom-Linv-re.csv", labels_L);
+  const Eigen::MatrixXd R = read(temp_dir / "rom-orthogonalization-matrix-R.csv", labels_R);
+  REQUIRE(labels.size() >= 3);
+  CHECK(labels[0] == "port_1_re");
+  CHECK(labels[1] == "port_2_re");
+  CHECK(labels[2] == "anchor_2_re");
+  CHECK(labels_L == labels);
+  const long n = R.rows();
+  REQUIRE(R.cols() == n);
+  REQUIRE(labels_R.size() == static_cast<std::size_t>(n));
+  CHECK(labels_R[2] == "anchor_2_re");
+  REQUIRE(C.rows() >= n);
+
+  const double nu = 2.0 * std::numbers::pi * f_nu * 1.0e9;
+
+  // The coordinates of the anchor, with the port rows divided by their diagonal entries.
+  Eigen::VectorXd v = R.col(2);
+  for (long i = 0; i < 2; i++)
+  {
+    v(i) /= R(i, i);
+  }
+  const Eigen::VectorXd r =
+      (L_inv.topLeftCorner(n, n) + nu * nu * C.topLeftCorner(n, n)) * v;
+  Eigen::VectorXd r_off = r;
+  r_off(1) = 0.0;
+  INFO("identity residual " << r_off.norm() / std::abs(r(1)));
+  CHECK(r_off.norm() <= 1.0e-8 * std::abs(r(1)));
+}
+
 TEST_CASE("rational_impedance", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3738,13 +4127,6 @@ TEST_CASE("cpw_wave_adaptive", "[Serial][Parallel][GPU][Regression]")
 // more. The error indicators depend on the samples.
 TEST_CASE("cube_lumped_adaptive_loose", "[Serial][Parallel][Regression]")
 {
-  // The mesh has 36 elements, and a mesh is not partitioned into more parts than it has
-  // elements. That error is raised on the root process only, so the others would wait
-  // for their part of the mesh without end.
-  if (palace::Mpi::Size(palace::Mpi::World()) > 36)
-  {
-    SKIP("The mesh has fewer elements than there are MPI processes");
-  }
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
   opts.atol = 0.0;
@@ -3794,6 +4176,8 @@ TEST_CASE("microstrip_wave_adaptive", "[Serial][Parallel][GPU][Regression]")
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-4;
   opts.atol = 1.0e-16;
+  // Vertex orders move the indicator min. (~1e-6) by 1e-10; S <= 3e-9, E 4e-10, Norm 6e-6.
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
   opts.skip_rowcount = true;
   opts.paraview_fields = false;
   palace::test::RunRegressionCase("microstrip", "microstrip_wave_adaptive.json",

@@ -1326,7 +1326,7 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
   // Given the electric field and magnetic flux density, write the fields to disk for
   // visualization. Write the mesh coordinates in the same units as originally input.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
   ScaleGridFunctions(mesh_Lc0,
                      {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
   DimensionalizeGridFunctions(units, E, B, V, A);
@@ -1363,7 +1363,7 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
   paraview_bdr->SetTime(paraview_time);
   paraview->Save();
   paraview_bdr->Save();
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   ScaleGridFunctions(1.0 / mesh_Lc0,
                      {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
   NondimensionalizeGridFunctions(units, E, B, V, A);
@@ -1391,7 +1391,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
   // there isn't a need to ever access the element neighbors. We set the time to some
   // non-used value to make the step identifiable within the data collection.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
   paraview->SetCycle(paraview_max_cycle + 1);
   if (paraview->GetTime() < 1.0)
   {
@@ -1446,7 +1446,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
   {
     paraview->RegisterVCoeffField(name, gf);
   }
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   Mpi::Barrier(fem_op->GetComm());
 }
 
@@ -1470,7 +1470,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
   // Given the electric field and magnetic flux density, write the fields to disk for
   // visualization. Write the mesh coordinates in the same units as originally input.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
   ScaleGridFunctions(mesh_Lc0,
                      {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
   DimensionalizeGridFunctions(units, E, B, V, A);
@@ -1633,7 +1633,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
     write_grid_function(*Sn_gf, "Sn");
   }
 
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   ScaleGridFunctions(1.0 / mesh_Lc0,
                      {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
   NondimensionalizeGridFunctions(units, E, B, V, A);
@@ -1649,6 +1649,134 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
 }
 
 template <ProblemType solver_t>
+void PostOperator<solver_t>::WriteBasisGridFunctions(const std::vector<Vector> &basis)
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  BlockTimer bt(Timer::POSTPRO_GRIDFUNCTION);
+  const fs::path output_dir = fs::path(gridfunction_output_dir) / "basis";
+  EnsureDirectory(output_dir, fem_op->GetComm());
+
+  // Write in the units of the regular grid function output: the mesh in the input length
+  // unit and the fields in SI units, so the reduced coefficients are dimensionless. The
+  // curl is in V/m², the field E in V/m divided by the length in m.
+  GridFunction Ek(fem_op->GetNDSpace()), curl_Ek(fem_op->GetCurlSpace());
+  const auto &curl = fem_op->GetCurlMatrix();
+  Vector curl_k(curl.Height());
+  curl_k.UseDevice(true);
+  mfem::ParMesh &mesh = *Ek.ParFESpace()->GetParMesh();
+  const auto mesh_Lc0 = units.GetMeshLengthRelativeScale();
+  const int local_rank = mesh.GetMyRank();
+
+  std::string error;
+  auto write_grid_function =
+      [&](const mfem::ParGridFunction &gridfunc, const std::string &name, std::size_t k)
+  {
+    // Full precision: the fields are linear combinations of these vectors, in which terms
+    // can cancel (e.g. the small field at an undriven port, or the curls at low frequency).
+    WriteRankOutputFile(
+        output_dir / fmt::format("{}_{:0{}d}.gf.{:0{}d}", name, k + 1, pad_digits_default,
+                                 local_rank, pad_digits_default),
+        [&](std::ostream &os)
+        {
+          os.precision(std::numeric_limits<double>::max_digits10);
+          gridfunc.Save(os);
+        },
+        error);
+  };
+  for (std::size_t k = 0; k < basis.size(); k++)
+  {
+    Ek.Real().SetFromTrueDofs(basis[k]);
+    ScaleGridFunction(mesh_Lc0, Ek);
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(Ek);
+    write_grid_function(Ek.Real(), "E", k);
+
+    curl.Mult(basis[k], curl_k);
+    curl_Ek.Real().SetFromTrueDofs(curl_k);
+    ScaleGridFunction(mesh_Lc0, curl_Ek);
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(curl_Ek);
+    curl_Ek.Real() *= 1.0 / units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
+    write_grid_function(curl_Ek.Real(), "curlE", k);
+  }
+
+  // The mesh files of this run, which the grid functions of each process go with, written
+  // as for WriteMFEMGridFunctionsFinal.
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
+  WriteRankOutputFile(
+      output_dir / fmt::format("mesh.{:0{}d}", local_rank, pad_digits_default),
+      [&](std::ostream &os)
+      {
+        os.precision(16);
+        mesh.Print(os);
+      },
+      error);
+
+  dimensional_mesh.Restore();
+  AbortOnOutputFileErrors(fem_op->GetComm(), error);
+  Mpi::Print(" Wrote {:d} PROM basis vectors and their curls to {}\n", basis.size(),
+             output_dir.string());
+}
+
+template <ProblemType solver_t>
+void PostOperator<solver_t>::RecordBasisCoefficients(int excitation_idx, std::size_t step,
+                                                     std::size_t num_steps,
+                                                     const Eigen::VectorXcd &y)
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  if (Mpi::Root(fem_op->GetComm()))
+  {
+    auto &ys = basis_coefficients[excitation_idx];
+    ys.resize(num_steps);
+    ys.at(step) = y;
+  }
+}
+
+template <ProblemType solver_t>
+void PostOperator<solver_t>::WriteBasisCoefficients(const std::vector<double> &omega) const
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  if (!Mpi::Root(fem_op->GetComm()))
+  {
+    return;
+  }
+  BlockTimer bt(Timer::POSTPRO);
+  TableWithCSVFile out(post_dir / "rom-basis-coefficients.csv");
+  // Full precision: the field is a linear combination of the basis vectors, in which terms
+  // can cancel.
+  out.table.col_options.float_precision = 16;
+  out.table.insert("f", "f (GHz)");
+  for (const auto &[excitation_idx, ys] : basis_coefficients)
+  {
+    MFEM_VERIFY(ys.size() == omega.size(),
+                "Missing reduced solution coefficients for excitation " << excitation_idx
+                                                                        << "!");
+    for (Eigen::Index k = 0; k < (ys.empty() ? 0 : ys.front().size()); k++)
+    {
+      const auto key = fmt::format("y[{:d}][{:d}]", k + 1, excitation_idx);
+      out.table.insert(fmt::format("re_{}", key), fmt::format("Re{{{}}}", key),
+                       excitation_idx);
+      out.table.insert(fmt::format("im_{}", key), fmt::format("Im{{{}}}", key),
+                       excitation_idx);
+    }
+  }
+  const double unit_GHz =
+      units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) / (2.0 * std::numbers::pi);
+  for (std::size_t i = 0; i < omega.size(); i++)
+  {
+    out.table["f"] << omega[i] * unit_GHz;
+    for (const auto &[excitation_idx, ys] : basis_coefficients)
+    {
+      for (Eigen::Index k = 0; k < ys[i].size(); k++)
+      {
+        const auto key = fmt::format("y[{:d}][{:d}]", k + 1, excitation_idx);
+        out.table[fmt::format("re_{}", key)] << ys[i](k).real();
+        out.table[fmt::format("im_{}", key)] << ys[i](k).imag();
+      }
+    }
+  }
+  out.WriteFullTableTrunc();
+}
+
+template <ProblemType solver_t>
 void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *indicator)
 {
   BlockTimer bt(Timer::POSTPRO_GRIDFUNCTION);
@@ -1661,7 +1789,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *i
   // once, outside of any excitation subfolders, since all the excitations of a driven
   // simulation share the mesh, and the error indicator combines them.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
 
   // Create output directory if it doesn't exist (node-local filesystem aware).
   EnsureDirectory(fs::path(gridfunction_output_dir), fem_op->GetComm());
@@ -1709,7 +1837,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *i
       },
       error);
 
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   AbortOnOutputFileErrors(fem_op->GetComm(), error);
 }
 
@@ -2492,6 +2620,21 @@ bool PostOperator<solver_t>::ReducedPostprocessingNeedsField(int ex_idx) const
 }
 
 template <ProblemType solver_t>
+std::map<int, Eigen::MatrixXd>
+PostOperator<solver_t>::GetInterfaceElectricFieldEnergyMatrices(
+    const std::vector<Vector> &basis)
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  return surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
+      static_cast<int>(basis.size()),
+      [this, &basis](int k) -> mfem::ParGridFunction &
+      {
+        E->Real().SetFromTrueDofs(basis[k]);
+        return E->Real();
+      });
+}
+
+template <ProblemType solver_t>
 void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
                                                     const ComplexVector *e,
                                                     std::complex<double> omega,
@@ -2854,8 +2997,9 @@ void PostOperator<solver_t>::MeasureFinalize(const ErrorIndicator &indicator)
   BlockTimer bt0(Timer::POSTPRO);
   post_op_csv.FinalizeCSVData();
   // Pass nullptr for the indicator if it is empty (no AMR), so the write functions
-  // skip the indicator grid function but still save the mesh and rank partition.
-  const ErrorIndicator *ind_ptr = (indicator.Local().Size() > 0) ? &indicator : nullptr;
+  // skip the indicator grid function but still save the mesh and rank partition. A process
+  // without elements has no local indicators, and must make the same calls as the others.
+  const ErrorIndicator *ind_ptr = (indicator.NumSamples() > 0) ? &indicator : nullptr;
   if (ind_ptr)
   {
     auto indicator_stats = indicator.GetSummaryStatistics(fem_op->GetComm());

@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <regex>
@@ -182,7 +183,7 @@ IoData::IoData(const Units &units) : units(units), init(false)
   fem::DefaultIntegrationOrder::p_trial = -1;
 }
 
-json IoData::ParseAndValidate(const char *filename)
+json IoData::Parse(const char *filename)
 {
   // Open configuration file and preprocess: strip whitespace, comments, and expand integer
   // ranges.
@@ -227,19 +228,25 @@ json IoData::ParseAndValidate(const char *filename)
   {
     MFEM_ABORT("Error parsing configuration file!\n  " << e.what());
   }
+  return config;
+}
 
-  // Validate against JSON schema.
+void IoData::Validate(const json &config)
+{
+  std::string err = ValidateConfig(config);
+  if (!err.empty())
   {
-    std::string err = ValidateConfig(config);
-    if (!err.empty())
-    {
-      Mpi::Warning("{}", err);
-      std::cout << std::flush;  // Flush before abort to avoid clipping the error message
-      Mpi::Barrier();
-      MFEM_ABORT("Configuration file validation failed!");
-    }
+    Mpi::Warning("{}", err);
+    std::cout << std::flush;  // Flush before abort to avoid clipping the error message
+    Mpi::Barrier();
+    MFEM_ABORT("Configuration file validation failed!");
   }
+}
 
+json IoData::ParseAndValidate(const char *filename)
+{
+  json config = Parse(filename);
+  Validate(config);
   return config;
 }
 
@@ -511,6 +518,70 @@ void IoData::CheckConfiguration()
     WarnPermittivityModelDefects();
   }
 
+  // The anchor solves are part of adaptive driven circuit synthesis.
+  if (problem.type != ProblemType::DRIVEN || !solver.driven.adaptive_circuit_synthesis)
+  {
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.synthesis_anchor)
+      {
+        Mpi::Warning("\"SynthesisAnchor\" of lumped port {:d} has no effect without "
+                     "adaptive driven circuit synthesis (\"AdaptiveCircuitSynthesis\")!\n",
+                     idx);
+      }
+    }
+  }
+  else
+  {
+    // The quasistatic anchor solves need the static limit of the model, which the stretch
+    // of a PML region does not have.
+    if (!domains.pml.empty())
+    {
+      for (const auto &[idx, data] : boundaries.lumpedport)
+      {
+        MFEM_VERIFY(!data.synthesis_anchor,
+                    fmt::format("\"SynthesisAnchor\" of lumped port {:d} is not supported "
+                                "with PML regions!",
+                                idx));
+      }
+    }
+
+    // The samples of an excitation index span the quasistatic response to the combined
+    // drive of its ports, and an anchor that of its port, so that the basis has the
+    // quasistatic responses of the k ports with an inductance under an excitation index
+    // when k - 1 of them have an anchor, and that of a port with an inductance which is not
+    // excited only when it has one.
+    std::map<int, std::vector<int>> unanchored;  // By excitation index, 0 when not excited
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.active && data.include_in_synthesis && (data.L != 0.0 || data.Ls != 0.0) &&
+          !data.synthesis_anchor)
+      {
+        unanchored[data.excitation].push_back(idx);
+      }
+    }
+    for (const auto &[excitation, ports] : unanchored)
+    {
+      const bool plural = (ports.size() > 1);
+      if (excitation == 0)
+      {
+        Mpi::Warning("Lumped port{} {} {} an inductance and {} not excited, but no "
+                     "\"SynthesisAnchor\": the synthesized circuit may underestimate the "
+                     "static inductance across {}!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "have" : "has",
+                     plural ? "are" : "is", plural ? "them" : "it");
+      }
+      else if (plural)
+      {
+        Mpi::Warning("Lumped ports {} have an inductance and share excitation index {:d}, "
+                     "but no \"SynthesisAnchor\", which all but one of them need: the "
+                     "synthesized circuit may underestimate the static inductance across "
+                     "them!\n",
+                     fmt::join(ports, ", "), excitation);
+      }
+    }
+  }
+
   // Check that the provided domain and boundary objects are all supported by the requested
   // problem type.
   if (problem.type == ProblemType::DRIVEN)
@@ -548,6 +619,15 @@ void IoData::CheckConfiguration()
                 "support a nonzero Floquet wave vector (FloquetWaveVector): its terms make "
                 "the system matrices Hermitian rather than complex symmetric, so the "
                 "synthesized circuit matrices would not be symmetric.\n");
+    // With a Floquet wave vector, B has a k × E term besides the curl of E, which the
+    // written curl of the basis does not contain.
+    MFEM_VERIFY(
+        !solver.driven.adaptive_save_basis ||
+            std::hypot(k[0], k[1], k[2]) <= std::numeric_limits<double>::epsilon(),
+        "Driven system with the basis output (AdaptiveSaveBasis) does not support a "
+        "nonzero Floquet wave vector (FloquetWaveVector): the magnetic flux density "
+        "then has a k × E term which the written curl of the basis does not "
+        "contain.\n");
     // Second-order absorbing (farfield), surface-conductivity, and rational surface
     // impedance boundaries are supported in circuit synthesis: their frequency-dependent
     // contributions are folded into the synthesised pencil via the same auxiliary-state
@@ -914,6 +994,12 @@ void IoData::CheckConfiguration()
       solver.linear.pc_mat_shifted = 0;
     }
   }
+  // Selective inversion in the STRUMPACK coarse solvers (not a configuration key). The
+  // inverses add to the time of each factorization and save time in each solve with it,
+  // which pays when a factorization serves many solves: the modes, time steps, terminals
+  // or sources of the other problem types, against the few tens of solves of one frequency
+  // and excitation of a driven problem.
+  solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
       problem.type == ProblemType::MAGNETOSTATIC &&

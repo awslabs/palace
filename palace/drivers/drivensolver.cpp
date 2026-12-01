@@ -10,6 +10,7 @@
 #include <numbers>
 #include <Eigen/Dense>
 #include <fmt/core.h>
+#include <fmt/ranges.h>
 #include <mfem.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
@@ -57,6 +58,10 @@ DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                  "Reverting to uniform sweep!\n",
                  iodata.solver.driven.prom_indices.size());
     adaptive = false;
+    if (iodata.solver.driven.adaptive_save_basis)
+    {
+      Mpi::Warning("\"AdaptiveSaveBasis\" has no effect with the uniform sweep!\n");
+    }
   }
   SaveMetadata(space_op.GetNDSpaces());
   Mpi::Print("\nComputing {}frequency response for:\n{}", adaptive ? "adaptive fast " : "",
@@ -330,7 +335,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       max_size_per_excitation, port_excitations.Size(),
       iodata.solver.driven.adaptive_circuit_synthesis);
 
-  // Add ports to PROM if we do synthesis.
+  // Add ports to PROM if we do synthesis, followed by the anchor solves for any ports opted
+  // in via "SynthesisAnchor" (default screening frequency ν is 1/10 of the lowest sweep
+  // sample, well below the band so the anchors capture the inductive-limit response). They
+  // are added before the offline sampling loop so the RHS1r projection bookkeeping stays
+  // consistent.
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
     prom_op.AddLumpedPortModesForSynthesis();
@@ -340,6 +349,25 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       // The choice rescales the basis vector but does not change correctness.
       const double omega_ref = 0.5 * (omega_sample.front() + omega_sample.back());
       prom_op.AddWavePortModesForSynthesis(omega_ref);
+    }
+    if (prom_op.NumSynthesisAnchorPorts() > 0)
+    {
+      // Screening frequencies in ascending order.
+      const auto &nu = iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq;
+      std::vector<double> nu_GHz;
+      for (auto nu_k : nu)
+      {
+        nu_GHz.push_back(nu_k * unit_GHz);
+      }
+      Mpi::Print(" Anchor screening frequenc{}: ν/2π = {:.3e} GHz\n",
+                 (nu.size() > 1) ? "ies" : "y", fmt::join(nu_GHz, ", "));
+      if (nu.front() >= omega_sample.front())
+      {
+        Mpi::Warning("The lowest anchor screening frequency ({:.3e} GHz) is not below the "
+                     "sweep band, so its anchors are not quasistatic!\n",
+                     nu_GHz.front());
+      }
+      prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
     }
   }
 
@@ -559,7 +587,12 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // (they also enrich the per-port reduced basis).
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
-    prom_op.PrintPROMMatrices(iodata.units, iodata.problem.output);
+    // Project the interface dielectric energy forms of any interface dielectric
+    // postprocessing boundaries (config["Boundaries"]["Postprocessing"]["Dielectric"]) onto
+    // the basis, for the interface capacitance matrices rom-interface-<index>-C.csv.
+    prom_op.PrintPROMMatrices(
+        iodata.units, iodata.problem.output,
+        post_op.GetInterfaceElectricFieldEnergyMatrices(prom_op.GetBasis()));
   }
 
   // Exact wave-port modes computed by the HDM samples (and any synthesis samples) have
@@ -569,6 +602,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   space_op.GetWavePortOp().EnableReducedModel(iodata.solver.driven.adaptive_tol);
   prom_op.PrepareOnlinePhase();
   post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol);
+
+  // Optionally write the PROM basis and its curl; the online sweep below records the
+  // reduced solution coefficients, so the fields E(ω) = Σₖ yₖ(ω) Eₖ and
+  // B(ω) = (i / ω) Σₖ yₖ(ω) ∇×Eₖ can be rebuilt offline at every output frequency.
+  const bool save_basis = iodata.solver.driven.adaptive_save_basis;
+  if (save_basis)
+  {
+    post_op.WriteBasisGridFunctions(prom_op.GetBasis());
+  }
 
   // Main fast frequency sweep loop (online phase).
   Mpi::Print("\nBeginning fast frequency sweep online phase\n");
@@ -586,6 +628,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // Reduced postprocessing evaluates the outputs from the reduced solution, mostly
     // without expanding it.
     const Eigen::VectorXcd y = prom_op.GetReducedSolution(excitation_idx);
+    if (save_basis)
+    {
+      post_op.RecordBasisCoefficients(excitation_idx, omega_i, omega_sample.size(), y);
+    }
     const bool reduced = post_op.HasReducedPostprocessing() &&
                          !post_op.WillWriteFields(static_cast<int>(omega_i));
     const bool expand = !reduced || post_op.ReducedPostprocessingNeedsField(excitation_idx);
@@ -660,6 +706,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   {
     BlockTimer bt0(Timer::POSTPRO);
     SaveMetadata(prom_op.GetLinearSolver());
+    if (save_basis)
+    {
+      post_op.WriteBasisCoefficients(omega_sample);
+    }
   }
   space_op.GetWavePortOp().PrintReducedModelStats();
   post_op.MeasureFinalize(indicator);

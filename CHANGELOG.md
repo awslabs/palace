@@ -26,6 +26,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     preconditioner solves the PML regions with a sparse direct solver, and `eig.csv` reports
     the fraction of the energy of each mode in the PML regions. SchemaVer 6-1-0
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Added interface capacitance matrices to adaptive driven circuit synthesis. For each
+    interface of `config["Boundaries"]["Postprocessing"]["Dielectric"]`,
+    `rom-interface-<index>-C.csv` holds its electric energy form in the reduced basis,
+    normalized like `rom-C-re.csv`, so that `yᴴ C_Γ y / yᴴ Re{C} y` is the surface
+    participation ratio of a field with synthesized coordinates `y`.
+    [PR 1156](https://github.com/awslabs/palace/pull/1156).
+  - Added `Solver.Driven.AdaptiveSaveBasis`: the adaptive frequency sweep writes its
+    reduced-order basis and the curl of the basis as grid functions, and the reduced
+    solution coefficients at every output frequency to `rom-basis-coefficients.csv`, so the
+    electric field and the magnetic flux density can be reconstructed at all output
+    frequencies from a few basis files. SchemaVer 6-2-0
+    [PR 1294](https://github.com/awslabs/palace/pull/1294).
+  - Added quasistatic anchor solves to adaptive driven circuit synthesis: a lumped port with
+    `"SynthesisAnchor": true`, such as a Josephson junction, adds its screened quasistatic
+    response to the reduced basis as the column `anchor_<index>_re`, with the screening
+    frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
+    SchemaVer 6-4-0
+    [PR 1157](https://github.com/awslabs/palace/pull/1157).
 
 #### Interface Changes
 
@@ -43,7 +61,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     than one cycle. After a solve with the restriction which takes more than 10 Krylov
     cycles, the later solves of the adaptive run use 6 more basis vectors than the default
     `config["Solver"]["Eigenmode"]["MaxSize"]`, and converge to a tenth of the tolerance.
-    SchemaVer 6-2-0 [PR 1205](https://github.com/awslabs/palace/pull/1205).
+    SchemaVer 6-5-0 [PR 1205](https://github.com/awslabs/palace/pull/1205).
+
+#### Performance Improvements
+
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
+    inversion: the solves with the fronts distributed over several processes use products
+    with inverted triangular factors instead of distributed triangular solves, for a slower
+    factorization. The STRUMPACK coarse solvers use it for all problem types except driven
+    simulations, where a factorization serves too few solves.
+    [PR 1300](https://github.com/awslabs/palace/pull/1300).
+  - The STRUMPACK coarse solvers map the elimination tree to the processes by factor size,
+    the cost of a triangular solve, instead of by the operations of the factorization. On a
+    model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.
+    [PR 1306](https://github.com/awslabs/palace/pull/1306).
+  - In GPU runs, when the MPI launcher sets the node-local rank of each process, the GPU
+    of each process is selected, and its context created, before `MPI_Init`, so that MPI
+    libraries which set up the communication between the GPUs of a node in `MPI_Init`,
+    like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
 
 #### Bug Fixes
 
@@ -66,12 +102,51 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     their `PenetrationDepth`, `Thickness` and `KineticInductance` a default of 0.0, which
     only meant that the form is not used. SchemaVer 6-1-1
     [PR 1293](https://github.com/awslabs/palace/pull/1293).
+  - `--dry-run` with more than one process no longer hangs when the configuration file
+    fails the schema validation. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - *Palace* runs with more MPI processes than the mesh has elements, with MFEM patches for
+    [mfem/mfem#5436](https://github.com/mfem/mfem/pull/5436) and
+    [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791); the ARPACK eigenvalue solver
+    still needs unknowns on every process.
+    [PR 1276](https://github.com/awslabs/palace/pull/1276).
+  - Fixed the marking of tetrahedra for conformal refinement, which could differ between the
+    processes from 3 processes on and leave a mesh that was not conforming across them. The
+    MFEM patch of [mfem/mfem#3847](https://github.com/mfem/mfem/pull/3847) is replaced by
+    [mfem/mfem#5761](https://github.com/mfem/mfem/pull/5761), its commits with their fixes:
+    in one build, refining the same elements gives the same mesh, curved or not, for any
+    partition (unless `"ReorientTetMesh"` is set). Refined meshes can differ from before:
+    conformal AMR in 2D and 3D, nonconformal AMR of tetrahedra (children follow the new
+    vertex orders), uniform refinement of tetrahedra with tied diagonals. At exact ties of
+    edge lengths, the marks, and so an adapted mesh, can differ between compilers.
+    [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Writing ParaView or MFEM grid function output now restores the mesh coordinates exactly,
+    rather than scaling them back by the inverse of the length unit, which changed them by
+    round-off. With the exact marking above, that change could alter the next conformal
+    rebalance, and so the adapted mesh.
+    [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Added an MFEM patch for [mfem/mfem#5754](https://github.com/mfem/mfem/pull/5754): a
+    prerequisite of the conformal rebalance of PR 1254; no other Palace path needs it.
+    [PR 1232](https://github.com/awslabs/palace/pull/1232).
 
 #### Documentation
 
   - Added the microstrip patch antenna example and a PML section to the dipole antenna
     example, and described the PML in the boundary conditions guide.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+
+#### Build system
+
+  - Concurrent runs of the tests no longer overwrite or delete each other's temporary
+    files, which made them fail or hang, or register fewer installed tests. Without
+    `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
+    a new temporary directory, which keeps only the stages of failing cases.
+    [PR 1307](https://github.com/awslabs/palace/pull/1307).
+  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
+    (v3.26.1) that the Spack build uses with the updated spack-packages pin.
+    [PR 1274](https://github.com/awslabs/palace/pull/1274).
+  - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
+    [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
+    [PR 1249](https://github.com/awslabs/palace/pull/1249).
 
 ## [0.20.0] - 2026-11-23
 
@@ -140,6 +215,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     remain against COMSOL and HFSS (time domain port drives, current sources, the HFSS peak
     electric energy, eigenmode scales, COMSOL's quality factor) are listed under
     [Comparing with other tools](https://awslabs.github.io/palace/dev/reference/#Lumped-ports-and-wave-ports).
+
+  - `config["Solver"]["Linear"]["GSOrthogonalization"]` accepts `"Default"`, its new
+    default: GMRES and FGMRES use `"CGS2"` on GPUs (`config["Solver"]["Device"]` `"GPU"`)
+    and `"MGS"` otherwise, as before, and the SLEPc eigenvalue solvers keep `"MGS"`. The
+    GMRES and FGMRES of the wave port and boundary mode solvers, which always used
+    `"MGS"`, now follow it too. Set `"MGS"` to keep the previous behavior on GPUs.
+    SchemaVer 6-3-0 [PR 1246](https://github.com/awslabs/palace/pull/1246).
 
   - With adaptive mesh refinement on nonconforming meshes, the SLEPc Krylov-Schur eigenvalue
     solves of later adaptation iterations can start from the eigenvectors of the previous
@@ -215,6 +297,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - With `config["Solver"]["Linear"]["GSOrthogonalization"]` `"CGS2"`, GMRES and FGMRES now
+    reorthogonalize each basis vector one iteration late, with the first pass of the next
+    one (classical Gram-Schmidt with delayed reorthogonalization): an iteration takes one
+    global reduction (and one host-device synchronization on GPUs) and one fused update pass
+    over the basis, instead of three reductions and two Gram-Schmidt passes. Iteration
+    counts and residual norms are unchanged up to round-off.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
+  - Classical Gram-Schmidt with reorthogonalization, used for the reduced-order models of
+    adaptive driven sweeps, now takes the norm from the inner products of its second pass,
+    unless that pass removes most of the vector: one global reduction fewer per vector. On
+    GPUs, the inner products and updates of classical Gram-Schmidt pass the vectors and
+    coefficients as kernel arguments, instead of copies to the device for which the host
+    waited, and the inner products read each basis vector once instead of once per product.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
+  - On GPUs, the inner product of two vectors and the sum of the entries of a vector take
+    one reduction kernel and one host-device synchronization instead of one hypre reduction
+    per real-valued product or sum (four for a complex inner product), which speeds up the
+    `"MGS"` orthogonalization of GMRES and FGMRES.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
   - Added a hypre patch, a prototype for
     [hypre-space/hypre#1654](https://github.com/hypre-space/hypre/issues/1654), with which
     AMS gathers the coarse levels of its auxiliary space BoomerAMG hierarchies onto fewer
