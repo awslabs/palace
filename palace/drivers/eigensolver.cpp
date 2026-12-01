@@ -578,7 +578,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const int max_size = subspace_growth.GetMaxSize(iodata.solver.eigenmode.n,
                                                   iodata.solver.eigenmode.max_size,
                                                   space_op.GetNDSpace().GlobalTrueVSize());
-  if (max_size != iodata.solver.eigenmode.max_size)
+  if (max_size > iodata.solver.eigenmode.max_size)
   {
     Mpi::Print(" Krylov subspace of {:d} vectors: a previous solve took more than {:d} "
                "cycles\n",
