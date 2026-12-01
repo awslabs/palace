@@ -136,14 +136,14 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // whose essential DOFs match that step's shorted inactive ports (an empty set for a step
   // with no shorted ports reuses the base operator K). The base operator is bound lazily so
   // that an all-short configuration does not pay for an unused preconditioner setup.
-  KspSolver ksp(iodata, curlcurl_op.GetSolutionNDSpaces(),
-                &curlcurl_op.GetSolutionH1Spaces());
+  auto ksp = std::make_unique<KspSolver>(iodata, curlcurl_op.GetSolutionNDSpaces(),
+                                         &curlcurl_op.GetSolutionH1Spaces());
   const Operator *bound_op = nullptr;
   auto set_operator = [&](const Operator &op, const Operator &pc)
   {
     if (bound_op != &op)
     {
-      ksp.SetOperators(op, pc);
+      ksp->SetOperators(op, pc);
       bound_op = &op;
     }
   };
@@ -191,7 +191,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   // Initialize structures for storing and reducing the results of error estimation.
   // In 2D, the curl is scalar: use the L2 curl space and H1 spaces for the estimator.
-  CurlFluxErrorEstimator<Vector> estimator(
+  auto estimator = std::make_unique<CurlFluxErrorEstimator<Vector>>(
       curlcurl_op.GetMaterialOp(),
       curlcurl_op.GetSolutionCurlSpace(),  // RT (3D) or L2 curl (2D), broken like B
       (curlcurl_op.GetMesh().Dimension() < 3) ? curlcurl_op.GetH1Spaces()
@@ -293,15 +293,15 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         curlcurl_op.ZeroEssentialTrueDofs(short_attrs, RHS);
         const Operator *step_pc = curlcurl_op.GetScreenedPreconditionerMatrix(short_attrs);
         set_operator(K_step, step_pc ? *step_pc : K_step);
-        ksp.Mult(RHS, A[step]);
+        ksp->Mult(RHS, A[step]);
       }
       else
       {
         // No inactive ports shorted for this step: all inactive ports are open.
         set_operator(*K, K_pc);
-        ksp.Mult(RHS, A[step]);
+        ksp->Mult(RHS, A[step]);
       }
-      if (!ksp.GetConverged())
+      if (!ksp->GetConverged())
       {
         Mpi::Warning(curlcurl_op.GetComm(),
                      "Current source solve did not converge for port {:d}!\n", idx);
@@ -377,8 +377,8 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // Zero start: A_p is reused across steps and a stale near-null-space guess can stall
       // CG on the gauge-singular K = K_cc + M_sheet.
       A_p_london = 0.0;
-      ksp.Mult(RHS, A_p_london);
-      if (!ksp.GetConverged())
+      ksp->Mult(RHS, A_p_london);
+      if (!ksp->GetConverged())
       {
         // Halt AMR and keep the last converged iteration; no unreliable inductance is
         // written.
@@ -502,7 +502,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
             ? std::next(curlcurl_op.GetSurfaceCurrentOp().begin(), step)->first
             : std::next(flux_excitations.begin(), step - n_current_steps)->first;
     domain_energy[step] = post_op.MeasureAndPrintAll(step, A[step], B, terminal_idx);
-    estimator.AddErrorIndicator(B, domain_energy[step], indicator);
+    estimator->AddErrorIndicator(B, domain_energy[step], indicator);
   }
 
   // Postprocess the inductance matrix from the computed field solutions, or the stored
@@ -512,7 +512,12 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // non-convergence early return leaves palace.json describing the last converged
   // iteration.
   SaveMetadata(curlcurl_op.GetSolutionNDSpaces());
-  SaveMetadata(ksp);
+  SaveMetadata(*ksp);
+
+  // The solver, its preconditioner and the error estimator are no longer needed: release
+  // them, so that the sensitivities do not add to their memory.
+  ksp.reset();
+  estimator.reset();
   if (surf_flux_op.HasSingleLoopExcitations())
   {
     const auto M = PostprocessTerminals(post_op, curlcurl_op, A, I_inc, Phi_inc,
