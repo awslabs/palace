@@ -283,7 +283,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     that the 2D section and 3D device-cut builders import: the five profile parameters, the
     substrate and the layers validated in the corner coupon's ranges; a profile a builder
     does not draw, and a flip chip whose chips differ, refused by name (`PROFILE`); the
-    stamps of an entry and of its library (an entry stamped otherwise: `STAMP`).
+    stamps of an entry and of its library (an entry stamped otherwise: `STAMP`); the
+    singular exponents from the profile (the wedge solver on the sidewall angle and the
+    substrate; each interface type takes its slowest point; a rounded point leaves the
+    list, no radius rounds the triple line).
     `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
