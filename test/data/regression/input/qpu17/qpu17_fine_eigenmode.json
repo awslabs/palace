@@ -1,0 +1,744 @@
+{
+  "Boundaries": {
+    "Absorbing": {
+      "Attributes": [
+        3
+      ],
+      "Order": 1
+    },
+    "LumpedPort": [
+      {
+        "Attributes": [
+          39
+        ],
+        "Direction": "-Y",
+        "Index": 1,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          50
+        ],
+        "Direction": "-Y",
+        "Index": 2,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          61
+        ],
+        "Direction": "-Y",
+        "Index": 3,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          72
+        ],
+        "Direction": "-Y",
+        "Index": 4,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          76
+        ],
+        "Direction": "-Y",
+        "Index": 5,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          77
+        ],
+        "Direction": "-Y",
+        "Index": 6,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          78
+        ],
+        "Direction": "-Y",
+        "Index": 7,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          79
+        ],
+        "Direction": "-Y",
+        "Index": 8,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          80
+        ],
+        "Direction": "-Y",
+        "Index": 9,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          40
+        ],
+        "Direction": "-Y",
+        "Index": 10,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          41
+        ],
+        "Direction": "-Y",
+        "Index": 11,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          42
+        ],
+        "Direction": "-X",
+        "Index": 12,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          43
+        ],
+        "Direction": "-X",
+        "Index": 13,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          44
+        ],
+        "Direction": "-X",
+        "Index": 14,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          45
+        ],
+        "Direction": "-X",
+        "Index": 15,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          46
+        ],
+        "Direction": "-X",
+        "Index": 16,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          47
+        ],
+        "Direction": "-X",
+        "Index": 17,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          48
+        ],
+        "Direction": "-X",
+        "Index": 18,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          49
+        ],
+        "Direction": "-X",
+        "Index": 19,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          51
+        ],
+        "Direction": "-X",
+        "Index": 20,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          52
+        ],
+        "Direction": "-X",
+        "Index": 21,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          53
+        ],
+        "Direction": "+Y",
+        "Index": 22,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          54
+        ],
+        "Direction": "+Y",
+        "Index": 23,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          55
+        ],
+        "Direction": "+Y",
+        "Index": 24,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          56
+        ],
+        "Direction": "+Y",
+        "Index": 25,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          57
+        ],
+        "Direction": "+Y",
+        "Index": 26,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          58
+        ],
+        "Direction": "+Y",
+        "Index": 27,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          59
+        ],
+        "Direction": "+Y",
+        "Index": 28,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          60
+        ],
+        "Direction": "+Y",
+        "Index": 29,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          62
+        ],
+        "Direction": "+Y",
+        "Index": 30,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          63
+        ],
+        "Direction": "+Y",
+        "Index": 31,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          64
+        ],
+        "Direction": "+X",
+        "Index": 32,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          65
+        ],
+        "Direction": "+X",
+        "Index": 33,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          66
+        ],
+        "Direction": "+X",
+        "Index": 34,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          67
+        ],
+        "Direction": "+X",
+        "Index": 35,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          68
+        ],
+        "Direction": "+X",
+        "Index": 36,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          69
+        ],
+        "Direction": "+X",
+        "Index": 37,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          70
+        ],
+        "Direction": "+X",
+        "Index": 38,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          71
+        ],
+        "Direction": "+X",
+        "Index": 39,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          73
+        ],
+        "Direction": "+X",
+        "Index": 40,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          74
+        ],
+        "Direction": "+X",
+        "Index": 41,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          75
+        ],
+        "Direction": "+X",
+        "Index": 42,
+        "R": 50
+      },
+      {
+        "Attributes": [
+          4
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 43,
+        "L": 2.977e-8
+      },
+      {
+        "Attributes": [
+          15
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 44,
+        "L": 2.982e-8
+      },
+      {
+        "Attributes": [
+          26
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 45,
+        "L": 2.987e-8
+      },
+      {
+        "Attributes": [
+          32
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 46,
+        "L": 2.992e-8
+      },
+      {
+        "Attributes": [
+          33
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 47,
+        "L": 2.997e-8
+      },
+      {
+        "Attributes": [
+          34
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 48,
+        "L": 3.002e-8
+      },
+      {
+        "Attributes": [
+          35
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 49,
+        "L": 3.0070000000000004e-8
+      },
+      {
+        "Attributes": [
+          36
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 50,
+        "L": 3.012e-8
+      },
+      {
+        "Attributes": [
+          37
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 51,
+        "L": 3.017e-8
+      },
+      {
+        "Attributes": [
+          5
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 52,
+        "L": 3.022e-8
+      },
+      {
+        "Attributes": [
+          6
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 53,
+        "L": 3.027e-8
+      },
+      {
+        "Attributes": [
+          7
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 54,
+        "L": 3.032e-8
+      },
+      {
+        "Attributes": [
+          8
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 55,
+        "L": 3.037e-8
+      },
+      {
+        "Attributes": [
+          9
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 56,
+        "L": 3.0420000000000004e-8
+      },
+      {
+        "Attributes": [
+          10
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 57,
+        "L": 3.047e-8
+      },
+      {
+        "Attributes": [
+          11
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 58,
+        "L": 3.052e-8
+      },
+      {
+        "Attributes": [
+          12
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 59,
+        "L": 3.057e-8
+      },
+      {
+        "Attributes": [
+          13
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 60,
+        "L": 3.062e-8
+      },
+      {
+        "Attributes": [
+          14
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 61,
+        "L": 3.067e-8
+      },
+      {
+        "Attributes": [
+          16
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 62,
+        "L": 3.072e-8
+      },
+      {
+        "Attributes": [
+          17
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 63,
+        "L": 3.0770000000000004e-8
+      },
+      {
+        "Attributes": [
+          18
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 64,
+        "L": 3.082e-8
+      },
+      {
+        "Attributes": [
+          19
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 65,
+        "L": 3.087e-8
+      },
+      {
+        "Attributes": [
+          20
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 66,
+        "L": 3.092e-8
+      },
+      {
+        "Attributes": [
+          21
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 67,
+        "L": 3.097e-8
+      },
+      {
+        "Attributes": [
+          22
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 68,
+        "L": 3.102e-8
+      },
+      {
+        "Attributes": [
+          23
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 69,
+        "L": 3.107e-8
+      },
+      {
+        "Attributes": [
+          24
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 70,
+        "L": 3.1120000000000003e-8
+      },
+      {
+        "Attributes": [
+          25
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 71,
+        "L": 3.117e-8
+      },
+      {
+        "Attributes": [
+          27
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 72,
+        "L": 3.122e-8
+      },
+      {
+        "Attributes": [
+          28
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 73,
+        "L": 3.127e-8
+      },
+      {
+        "Attributes": [
+          29
+        ],
+        "C": 2.75e-15,
+        "Direction": "-Y",
+        "Index": 74,
+        "L": 3.132e-8
+      },
+      {
+        "Attributes": [
+          30
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 75,
+        "L": 3.137e-8
+      },
+      {
+        "Attributes": [
+          31
+        ],
+        "C": 2.75e-15,
+        "Direction": "+Y",
+        "Index": 76,
+        "L": 3.142e-8
+      }
+    ],
+    "PEC": {
+      "Attributes": [
+        38
+      ]
+    }
+  },
+  "Domains": {
+    "Materials": [
+      {
+        "Attributes": [
+          2
+        ],
+        "Permeability": 1.0,
+        "Permittivity": 1.0
+      },
+      {
+        "Attributes": [
+          1
+        ],
+        "LossTan": [
+          3.0e-5,
+          3.0e-5,
+          8.6e-5
+        ],
+        "MaterialAxes": [
+          [
+            0.8,
+            0.6,
+            0.0
+          ],
+          [
+            -0.6,
+            0.8,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "Permeability": [
+          0.99999975,
+          0.99999975,
+          0.99999979
+        ],
+        "Permittivity": [
+          9.3,
+          9.3,
+          11.5
+        ]
+      }
+    ],
+    "Postprocessing": {
+      "Energy": [
+        {
+          "Attributes": [
+            1
+          ],
+          "Index": 1
+        }
+      ]
+    }
+  },
+  "Model": {
+    "L0": 1.0e-6,
+    "Mesh": "mesh/qpu17_fine.msh2",
+    "Refinement": {
+      "MaxIts": 0
+    }
+  },
+  "Problem": {
+    "Output": "postpro/fine_eigenmode",
+    "Type": "Eigenmode",
+    "Verbose": 2
+  },
+  "Solver": {
+    "Eigenmode": {
+      "MaxSize": 6,
+      "N": 1,
+      "Save": 0,
+      "Target": 3.795,
+      "Tol": 1.0e-6
+    },
+    "Linear": {
+      "MaxIts": 500,
+      "Tol": 1.0e-7,
+      "Type": "Default"
+    },
+    "Order": 2
+  }
+}

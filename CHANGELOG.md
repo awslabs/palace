@@ -172,7 +172,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     adaptive frequency sweep around the mode of a transmon with circuit synthesis of the
     junctions, and `qpu17_eigenmode`, that mode as an eigenmode. They take 4, 14, and 10
     minutes on the long-test runner. The mesh is stored gzip-compressed, so the cases are
-    skipped when MFEM is built without zlib.
+    skipped when MFEM is built without zlib. The script which generates it also generates a
+    refined mesh (12.9M tetrahedra, 82M unknowns at Order 2), too large for the repository,
+    with the configuration files of the same simulations on it, on CPUs and on GPUs, and the
+    outputs of the CPU ones are stored, to compare runs on GPUs with.
 
 ## [0.20.0] - 2026-11-23
 

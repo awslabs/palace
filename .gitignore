@@ -3,6 +3,8 @@ examples/**/postpro*/
 examples/**/log*/
 test/data/regression/input/**/postpro/
 test/data/regression/input/**/log/
+# The refined mesh of the qpu17 configuration files, too large for the repository.
+test/data/regression/input/qpu17/mesh/qpu17_fine.msh2*
 spack_repo/local/packages/*/__pycache__/
 .*.swp
 *.sif
