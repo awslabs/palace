@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <fmt/format.h>
 #include "utils/communication.hpp"
@@ -292,12 +294,12 @@ std::vector<std::string> ParseNames(const std::vector<std::string> &header,
   return names;
 }
 
-// Parse a row of n comma-separated numbers.
-bool ParseRow(const char *s, int n, double *row)
+// Parse a row [s, e) of n comma-separated numbers.
+bool ParseRow(const char *s, const char *e, int n, double *row)
 {
-  auto Skip = [&s]()
+  auto Skip = [&s, e]()
   {
-    while (*s == ' ' || *s == '\t' || *s == '\r')
+    while (s < e && (*s == ' ' || *s == '\t' || *s == '\r'))
     {
       s++;
     }
@@ -305,9 +307,12 @@ bool ParseRow(const char *s, int n, double *row)
   for (int k = 0; k < n; k++)
   {
     Skip();
-    char *end;
-    row[k] = std::strtod(s, &end);
-    if (end == s)
+    if (s < e && *s == '+')
+    {
+      s++;
+    }
+    const auto [end, ec] = std::from_chars(s, e, row[k]);
+    if (ec != std::errc())
     {
       return false;
     }
@@ -315,14 +320,14 @@ bool ParseRow(const char *s, int n, double *row)
     Skip();
     if (k + 1 < n)
     {
-      if (*s != ',')
+      if (s == e || *s != ',')
       {
         return false;
       }
       s++;
     }
   }
-  return *s == '\0';
+  return s == e;
 }
 
 }  // namespace
@@ -392,15 +397,21 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
   auto *h_target = target.HostReadWrite();
   std::vector<double> row(n_cols);
   std::vector<int> found;
-  long long rows = 0, unmatched = 0;
+  long long rows = 0, unmatched = 0, l = 1;
   std::string first_unmatched;
-  for (long long l = 2; std::getline(fi, line); l++)
+  auto Row = [&](const char *s, const char *e)
   {
-    if (line.find_first_not_of(" \t\r") == std::string::npos)
+    l++;
+    const char *t = s;
+    while (t < e && (*t == ' ' || *t == '\t' || *t == '\r'))
     {
-      continue;
+      t++;
     }
-    MFEM_VERIFY(ParseRow(line.c_str(), n_cols, row.data()),
+    if (t == e)
+    {
+      return;
+    }
+    MFEM_VERIFY(ParseRow(s, e, n_cols, row.data()),
                 "Line " << l << " of the design velocity table " << path
                         << " is not a row of " << n_cols << " numbers!");
     rows++;
@@ -419,6 +430,36 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
               row[3 * (p + 1) + c];
         }
       }
+    }
+  };
+
+  // The rows, read in blocks.
+  std::vector<char> buf(std::size_t(1) << 24);
+  std::size_t have = 0;
+  while (true)
+  {
+    fi.read(buf.data() + have, static_cast<std::streamsize>(buf.size() - have));
+    const auto got = static_cast<std::size_t>(fi.gcount());
+    have += got;
+    const char *p = buf.data(), *end = buf.data() + have;
+    for (const char *nl; (nl = static_cast<const char *>(std::memchr(p, '\n', end - p)));
+         p = nl + 1)
+    {
+      Row(p, nl);
+    }
+    have = static_cast<std::size_t>(end - p);
+    std::memmove(buf.data(), p, have);
+    if (got == 0)
+    {
+      if (have > 0)
+      {
+        Row(buf.data(), buf.data() + have);
+      }
+      break;
+    }
+    if (have == buf.size())
+    {
+      buf.resize(2 * buf.size());
     }
   }
   MFEM_VERIFY(
