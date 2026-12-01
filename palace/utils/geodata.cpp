@@ -486,11 +486,9 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   // resulting ParMesh inherits the NC structure with Nodes intact.
   if (use_amr && refinement.nonconformal && smesh)
   {
+    // The design velocities are kept: the mesh keeps its numbering, which
+    // NCMesh::OnMeshUpdated takes from it.
     smesh->EnsureNCMesh(true);
-    if (fields)
-    {
-      fields->TransferElements(*smesh);
-    }
   }
 
   // Broadcast cracked boundary attributes from root to all ranks.
@@ -6442,10 +6440,6 @@ void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh,
     // Region refinement of tensor meshes hangs hanging nodes; convert to NC. Simplex
     // meshes don't need NC for GeneralRefinement and stay conforming.
     mesh.EnsureNCMesh(true);
-    if (fields)
-    {
-      fields->TransferElements(mesh);
-    }
   }
 
   const bool use_nodes = (mesh.GetNodes() != nullptr);
