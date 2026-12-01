@@ -195,6 +195,7 @@ TEST_CASE_METHOD(
     // The switch's line, then the edge stage's lines (package P1): the cube's 12 boundary
     // triangles, none of them metal.
     CHECK(log.starts_with(std::string(identv2::kSwitchOnLine)));
+    CHECK(log.find("; a named stop of version 2 ends the run.\n") != std::string::npos);
     CHECK(log.find("IDENTIFICATION v2: edge stage: 12 triangles") != std::string::npos);
     CHECK(log.starts_with(
         "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on"));
@@ -250,6 +251,22 @@ TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is read in one p
   INFO(
       std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()));
   CHECK(status == 0);
+  // The switch's texts (the code review's MINOR-1): the developer roadmap page, the
+  // schema's description and the parser's comment say what the switch does since package P1
+  // (its named stops end the run), none of them that no stage exists.
+  for (const auto *text :
+       {"docs/src/developer/surface_response_roadmap.md",
+        "scripts/schema/config-schema.json", "palace/utils/configfile.cpp"})
+  {
+    std::ifstream file(source_dir / text);
+    const std::string body((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    CAPTURE(text);
+    CHECK(body.find("named stop") != std::string::npos);
+    CHECK(body.find("No stage of identification v2 exists yet") == std::string::npos);
+    CHECK(body.find("No stage\nexists yet") == std::string::npos);
+    CHECK(body.find("no stage of identification v2 built") == std::string::npos);
+  }
 }
 
 TEST_CASE_METHOD(test::SurfaceResponseFiles,

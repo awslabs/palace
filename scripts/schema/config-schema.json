@@ -4124,7 +4124,7 @@
             },
             "IdentificationV2": {
               "type": "boolean",
-              "description": "The one developer switch of identification v2, the geometry identification being built to replace today's feature matching (developer documentation: surface-response roadmap). Needs `\"Developer\": true` in the same block (refused by name without it); not listed among the parked options (`DEVELOPER OPTIONS`, `SurfaceResponse.Developer`). No stage of identification v2 exists yet: with it on, each three-dimensional identification pass prints the line `IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on; ...` and the identification of record runs unchanged, so every output is the one with it off.",
+              "description": "The one developer switch of identification v2, the geometry identification being built to replace today's feature matching (developer documentation: surface-response roadmap). Needs `\"Developer\": true` in the same block (refused by name without it); not listed among the parked options (`DEVELOPER OPTIONS`, `SurfaceResponse.Developer`). With it on, the edge stage of package P1 runs at each three-dimensional identification pass: its `IDENTIFICATION v2:` lines, a dump under `postpro/diagnostics/identification-v2/iteration<k>/`, and four named stops of version 2 that end the run (a periodic mesh and quadrilateral metal, port or truncation faces refused; the crack displacement at a quarter of the weld tolerance; a metal-side flip at a removed node); the identification of record runs unchanged otherwise. With it off nothing of identification v2 runs.",
               "default": false
             },
             "CorrectionMode": {

@@ -2326,8 +2326,9 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
       data.developer = developer->get<bool>();
     }
     // Identification v2's one developer switch (decisions 2435, 2440): refused by name
-    // without "Developer": true, and not recorded among the parked options, so that with it
-    // on (and no stage of identification v2 built) every output is the one with it off.
+    // without "Developer": true, and not recorded among the parked options. With it on,
+    // version 2's lines, its dump and its named stops (which end the run) are its only
+    // effects; the identification of record runs unchanged (package P1).
     if (auto v2 = correction.find("IdentificationV2"); v2 != correction.end())
     {
       MFEM_VERIFY(v2->is_boolean(),

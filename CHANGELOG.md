@@ -55,7 +55,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     quadrilateral faces are refused (`IDENTIFICATION v2 REFUSED`; the identification of
     record serves them with the switch off), and the run stops by name
     where the crack displacement reaches a quarter of the new identification's weld
-    tolerance or where a chain's metal side flips at a node the filter removes. THE DUMP FOR
+    tolerance or where a chain's metal side flips at a node the filter removes; the line
+    printed with the switch on now ends `a named stop of version 2 ends the run`, and the
+    schema's description of the switch and the developer roadmap page describe the stage,
+    its dump and its named stops. THE DUMP FOR
     THE TEST BRIDGE: with the switch on the root writes each pass's chains, kept nodes,
     classified edges and the records of the UNDECIDED edges as NumPy files, with the
     perimeter table and the load-time lines as JSON, under
