@@ -32,6 +32,7 @@
 #include "surfaceresponse-fixtures.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/npyarray.hpp"
 
 using json = nlohmann::json;
@@ -61,6 +62,14 @@ Request Parse(const json &correction, Block block)
   return *parsed.response_correction;
 }
 
+// The seam's mesh for the switch's own cases: a unit cube of 6 tetrahedra (12 boundary
+// triangles), no metal, on every process of the case.
+std::unique_ptr<mfem::ParMesh> SwitchCaseMesh()
+{
+  auto serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::TETRAHEDRON);
+  return std::make_unique<mfem::ParMesh>(MPI_COMM_WORLD, serial);
+}
+
 // The text a callable writes to the process's standard output
 // (test-conductorconsistency.cpp).
 template <typename F>
@@ -71,9 +80,23 @@ std::string CaptureStdout(const fs::path &file, F &&run)
   std::FILE *target = std::fopen(file.c_str(), "w");
   REQUIRE(target);
   dup2(fileno(target), fileno(stdout));
-  run();
-  std::fflush(stdout);
-  dup2(saved, fileno(stdout));
+  auto Restore = [&]()
+  {
+    std::fflush(stdout);
+    dup2(saved, fileno(stdout));
+  };
+  try
+  {
+    run();
+  }
+  catch (...)
+  {
+    Restore();  // stdout back before the exception leaves the case
+    close(saved);
+    std::fclose(target);
+    throw;
+  }
+  Restore();
   close(saved);
   std::fclose(target);
   std::ifstream input(file);
@@ -104,9 +127,11 @@ TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is off by defaul
       CAPTURE(keys.dump());
       const auto request = Parse(Correction(keys), block);
       CHECK_FALSE(identv2::SwitchOn(request));
+      const auto mesh = SwitchCaseMesh();
+      const IoData iodata(Units(1.0, 1.0));
       const auto log =
-          CaptureStdout(temp_dir / "off.log",
-                        [&]() { identv2::RouteIdentification(request, MPI_COMM_WORLD); });
+          CaptureStdout(temp_dir / "off.log", [&]()
+                        { identv2::RouteIdentification(request, iodata, *mesh, 0.0); });
       CHECK(log.empty());
     }
   }
@@ -142,9 +167,47 @@ TEST_CASE_METHOD(
     CHECK(identv2::SwitchOn(on));
     // Not a parked option: the DEVELOPER OPTIONS line and palace.json stay those of off.
     CHECK(on.developer_options == off.developer_options);
-    const auto log = CaptureStdout(temp_dir / "on.log", [&]()
-                                   { identv2::RouteIdentification(on, MPI_COMM_WORLD); });
-    CHECK(log == std::string(identv2::kSwitchOnLine));
+    const auto mesh = SwitchCaseMesh();
+    IoData iodata(Units(1.0, 1.0));
+    iodata.problem.output = (temp_dir / "postpro").string();
+    const auto log =
+        CaptureStdout(temp_dir / "on.log",
+                      [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
+    // The pass's dump (package P1; design note 7): one new iteration<k> of 25 files, here
+    // of no chain.
+    const fs::path dumps = temp_dir / "postpro" / "diagnostics" / "identification-v2";
+    std::vector<fs::path> passes;
+    for (const auto &entry : fs::directory_iterator(dumps))
+    {
+      passes.push_back(entry.path());
+    }
+    CHECK(passes.size() == 1);
+    CHECK(std::distance(fs::directory_iterator(passes[0]), fs::directory_iterator()) == 25);
+    std::ifstream offsets(passes[0] / "chain_offsets.npy", std::ios::binary);
+    const auto chain_offsets = npy::ParseNpy(std::string(
+        std::istreambuf_iterator<char>(offsets), std::istreambuf_iterator<char>()));
+    CHECK((chain_offsets.descr == "<i8" &&
+           chain_offsets.shape == std::vector<std::size_t>{1}));
+    std::ifstream table(passes[0] / "perimeter.json");
+    const auto perimeter = nlohmann::json::parse(table);
+    CHECK((perimeter["MeshLengthRelativeScale"] == 1.0 &&
+           perimeter["Chains"]["Chains"] == 0));
+    // The root's memory (the code review's MINOR-4): the PROCESS HIGH-WATER MARK, named so,
+    // before and after the stage; it never falls and is at most the mark read after.
+    std::ifstream stage_file(passes[0] / "stage.json");
+    const auto stage = nlohmann::json::parse(stage_file);
+    const long before = stage.at("RootProcessHighWaterMarkBefore").get<long>();
+    const long after = stage.at("RootProcessHighWaterMarkAfter").get<long>();
+    CHECK((0 < before && before <= after && after <= memory_reporting::GetPeakMemory()));
+    CHECK(!stage.contains("RootPeakMemory"));
+    CHECK(log.find("; process high-water mark " + std::to_string(before) + " B before, " +
+                   std::to_string(after) + " B after;") != std::string::npos);
+    fs::remove_all(temp_dir / "postpro");
+    // The switch's line, then the edge stage's lines (package P1): the cube's 12 boundary
+    // triangles, none of them metal.
+    CHECK(log.starts_with(std::string(identv2::kSwitchOnLine)));
+    CHECK(log.find("; a named stop of version 2 ends the run.\n") != std::string::npos);
+    CHECK(log.find("IDENTIFICATION v2: edge stage: 12 triangles") != std::string::npos);
     CHECK(log.starts_with(
         "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on"));
   }
@@ -199,6 +262,22 @@ TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is read in one p
   INFO(
       std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()));
   CHECK(status == 0);
+  // The switch's texts (the code review's MINOR-1): the developer roadmap page, the
+  // schema's description and the parser's comment say what the switch does since package P1
+  // (its named stops end the run), none of them that no stage exists.
+  for (const auto *text :
+       {"docs/src/developer/surface_response_roadmap.md",
+        "scripts/schema/config-schema.json", "palace/utils/configfile.cpp"})
+  {
+    std::ifstream file(source_dir / text);
+    const std::string body((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    CAPTURE(text);
+    CHECK(body.find("named stop") != std::string::npos);
+    CHECK(body.find("No stage of identification v2 exists yet") == std::string::npos);
+    CHECK(body.find("No stage\nexists yet") == std::string::npos);
+    CHECK(body.find("no stage of identification v2 built") == std::string::npos);
+  }
 }
 
 TEST_CASE_METHOD(test::SurfaceResponseFiles,
@@ -230,7 +309,16 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
                         std::vector<std::unique_ptr<Mesh>> meshes;
                         meshes.push_back(std::make_unique<Mesh>(MakeIslandMesh()));
                         LaplaceOperator laplace(iodata, meshes);
-                        SurfaceResponseOperator response(iodata, laplace);
+                        if (!on)
+                        {
+                          SurfaceResponseOperator response(iodata, laplace);
+                          return;
+                        }
+                        // The island is a mesh of hexahedra: past the seam's line, version
+                        // 2 refuses it by name (ruling P1-R7).
+                        CHECK_THROWS_WITH(SurfaceResponseOperator(iodata, laplace),
+                                          Catch::Matchers::ContainsSubstring(
+                                              "IDENTIFICATION v2 REFUSED (ruling P1-R7)"));
                       });
     CHECK(Occurrences(log, identv2::kSwitchOnLine) == (on ? 1 : 0));
   }

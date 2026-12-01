@@ -482,18 +482,9 @@ MetalSurfaceExtraction JointNoiseExtractionFor(const config::BoundaryData &bound
   return JointNoiseExtraction(radius);
 }
 
-MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
-                                           const config::BoundaryData &boundaries,
-                                           MetalSurfaceExtraction surface)
+std::map<int, std::vector<MetalBoundaryCondition>>
+MetalBoundaryConditionsByAttribute(const config::BoundaryData &boundaries)
 {
-  MFEM_VERIFY(mesh.Dimension() == 3 && mesh.SpaceDimension() == 3,
-              "Automatic metal edge extraction requires a three-dimensional mesh!");
-  MFEM_VERIFY(
-      (surface.joint_noise_sagitta > 0.0) !=
-          surface.corner_turn_tolerance_degrees.has_value(),
-      "Metal edge extraction requires exactly one joint rule: a positive "
-      "joint_noise_sagitta (geometric) or corner_turn_tolerance_degrees (angular)!");
-
   std::map<int, std::vector<MetalBoundaryCondition>> attribute_conditions;
   auto AddCondition =
       [&](const std::vector<int> &attributes, MetalBoundaryConditionType type, int index)
@@ -533,6 +524,22 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
     AddCondition(boundaries.rational_impedance[i].attributes,
                  MetalBoundaryConditionType::RATIONAL_IMPEDANCE, static_cast<int>(i));
   }
+  return attribute_conditions;
+}
+
+MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
+                                           const config::BoundaryData &boundaries,
+                                           MetalSurfaceExtraction surface)
+{
+  MFEM_VERIFY(mesh.Dimension() == 3 && mesh.SpaceDimension() == 3,
+              "Automatic metal edge extraction requires a three-dimensional mesh!");
+  MFEM_VERIFY(
+      (surface.joint_noise_sagitta > 0.0) !=
+          surface.corner_turn_tolerance_degrees.has_value(),
+      "Metal edge extraction requires exactly one joint rule: a positive "
+      "joint_noise_sagitta (geometric) or corner_turn_tolerance_degrees (angular)!");
+
+  auto attribute_conditions = MetalBoundaryConditionsByAttribute(boundaries);
 
   MetalEdgeGeometry result;
   if (attribute_conditions.empty())

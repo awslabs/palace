@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -295,6 +296,13 @@ inline MetalSurfaceExtraction JointNoiseExtraction(double radius)
 // EdgeDistances value to equal the library's matching radius). Fails when no automatic-edge
 // interface configures edge distances.
 MetalSurfaceExtraction JointNoiseExtractionFor(const config::BoundaryData &boundaries);
+
+// The metal boundary attributes of a configuration and the boundary condition of each:
+// PEC, AuxPEC, terminals, prescribed potentials (with their terminal attributes),
+// conductivity, impedance and rational impedance. The one definition of "metal" that the
+// metal-edge extraction and identification v2 read.
+std::map<int, std::vector<MetalBoundaryCondition>>
+MetalBoundaryConditionsByAttribute(const config::BoundaryData &boundaries);
 
 // Automatically extract the geometric perimeter of all PEC-like, conductivity, and
 // impedance metal surfaces in a 3D mesh. The perimeter is derived from the distinct

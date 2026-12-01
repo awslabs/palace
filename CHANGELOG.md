@@ -32,6 +32,43 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `scripts/check-identificationv2-switch` checks that the switch is read in one place and
     that its seam sits just before the identification of record.
     SchemaVer 8-2-0
+  - IDENTIFICATION v2, PACKAGE P1 (in progress; decision 2443), behind the same switch:
+    THE EXACT NODE FILTER of the metal-edge chains (`identv2::KeptNodes`,
+    `palace/models/identificationv2filter.cpp`), compiled with floating-point contraction
+    off for its unit alone and checked bit for bit by a unit case; and THE ARRAY CORE of the
+    edge stage (`identv2::ClassifyBoundaryTriangles`, `identificationv2edges.cpp`, the same
+    option): the weld, the merge, the common subdivision and the edge classes of the
+    boundary triangles, with positions as the only order. With the switch on, THE ROOT
+    ASSEMBLY runs at each three-dimensional identification pass
+    (`identificationv2mesh.cpp`): every rank sends its boundary triangles and its untagged
+    material-interface faces to the root, which classifies the edges of the whole mesh and
+    prints five `IDENTIFICATION v2:` lines (the gathered triangles and bytes, the root's
+    current memory before the stage and the process high-water mark of its memory before
+    and after it, named so in the line and in `stage.json`, the tolerance, the sub-edges by
+    class) and THE CHAIN BUILDER's line
+    (`identificationv2chains.cpp`, contraction off: whole chains of the S and P edges, ends
+    at contacts and junctions, loops with a provisional start, every chain through the exact
+    filter with its fixed nodes), THE PERIMETER TABLE (lengths by class in mesh units) and
+    THE TWO LOAD-TIME LINES of the new identification (the mesh file's coordinate quantum
+    against the filter's tolerance; the chain nodes within a factor 4 of it); nothing else is
+    changed by it. The mesh load keeps two numbers of the file's coordinates for it in every
+    run, with no output. FOUR NAMED STOPS with the switch on: a periodic mesh (its nodes a
+    discontinuous space) and a mesh whose metal, port or truncation boundary holds
+    quadrilateral faces are refused (`IDENTIFICATION v2 REFUSED`; the identification of
+    record serves them with the switch off), and the run stops by name
+    where the crack displacement reaches a quarter of the new identification's weld
+    tolerance or where a chain's metal side flips at a node the filter removes; the line
+    printed with the switch on now ends `a named stop of version 2 ends the run`, and the
+    schema's description of the switch and the developer roadmap page describe the stage,
+    its dump and its named stops. THE DUMP FOR
+    THE TEST BRIDGE: with the switch on the root writes each pass's chains, kept nodes,
+    classified edges and the records of the UNDECIDED edges as NumPy files, with the
+    perimeter table and the load-time lines as JSON, under
+    `postpro/diagnostics/identification-v2/iteration<k>/` (developer only; the scripts that
+    compare such dumps and renumber a mesh are in `test/identificationv2/battery/`). With
+    the switch off nothing of it runs and every output is unchanged. The metal attribute set of
+    the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
+    (unchanged). For a designer nothing changes.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

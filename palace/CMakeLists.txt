@@ -407,6 +407,24 @@ if(NOT "${TARGET_SOURCES_DEVICE}" STREQUAL "" AND (PALACE_WITH_CUDA OR PALACE_WI
   )
 endif()
 
+# Identification v2's array translation units decide by tolerances at round-off: the exact
+# filter's arithmetic is pinned to binary64 with no fused multiply-add (decision 2436 (b)),
+# so contraction is off for these units alone. A unit case (the filter's bit canary) fails
+# if the option does not take effect.
+set(IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
+)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set_property(
+    SOURCE ${IDENTIFICATION_V2_ARRAY_SOURCES}
+    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+  )
+else()
+  message(STATUS "Identification v2: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
+endif()
+
 if(PALACE_WITH_CUDA)
   if (BUILD_SHARED_LIBS)
     target_link_libraries(${LIB_TARGET_NAME} PUBLIC CUDA::cudart CUDA::cublas)

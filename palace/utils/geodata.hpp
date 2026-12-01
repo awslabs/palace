@@ -366,6 +366,13 @@ struct BoundaryEdgeSegment
 // function itself is an exact copy of the serial mesh on every rank.
 std::array<double, 3> GetVertexCoordinates(const mfem::Mesh &mesh, int vertex);
 
+// The coordinates of a mesh as parsed from its file, for identification v2's
+// coordinate-quantum line (SPEC S1.10; base 12 params.coordinate_quantum): the most
+// significant digits any nonzero vertex or node coordinate needs (the smallest d whose
+// d-digit scientific form reads back to the value, at most 17; 0 without a nonzero value)
+// and the largest absolute coordinate.
+std::pair<int, double> CoordinateDigits(const mfem::Mesh &mesh);
+
 // Return a piecewise-linear representation of one topological mesh edge. Linear edges
 // produce one segment. High-order edges are sampled to a fixed geometric tolerance while
 // retaining their exact topological endpoints.
