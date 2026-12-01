@@ -618,13 +618,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="6a0a99ae986bb725987f4e6da1d03477c829f47d93984eb8d2c00c3cccaefd43",
                 when="@4.10:",
             ),
-            # https://github.com/mfem/mfem/pull/5717 (narrow to @4.10.0 once
-            # merged upstream and Lookahead flags it)
+            # https://github.com/mfem/mfem/pull/5717
             patch(
                 "https://github.com/mfem/mfem/commit/"
                 "d7d1f7f944d81f6f30a62a59ad70bf10f6ca1810.diff?full_index=1",
                 sha256="343b7d3b1762dd1edcbeacf9c80088b9993ec2a5e19fe578ef2e47a76b8cec14",
-                when="@4.10:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5721 (narrow to @4.10.0 once
             # merged upstream and Lookahead flags it)
@@ -660,14 +659,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
             # https://github.com/mfem/mfem/pull/5780: without GPU support in hypre,
             # HypreParVector wraps the host data of hypre as MemoryType::HOST, so that the
-            # debug device does not protect its pages (narrow to @4.10.0 once merged
-            # upstream and Lookahead flags it)
+            # debug device does not protect its pages
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "48f86fa81ed110995e8bf6eda738650673077b2c/extern/patch/mfem/"
                 "mfem_pr5780.diff",
                 sha256="07c7214581cb5c11a4999e7bc473a67a16ae6a400c7220e1b2d743600fdee6f4",
-                when="@4.10:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5436: a process without elements reads
             # the nodes of its part of a mesh
