@@ -82,6 +82,14 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2filter.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2guard.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2kernels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fold.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2members.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2polyline.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2read.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2reading.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2statementstage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp

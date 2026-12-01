@@ -419,6 +419,14 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2firstorder.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2guard.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2kernels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2cells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2fold.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2members.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2polyline.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2read.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2reading.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2statementstage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2windows.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   set_property(

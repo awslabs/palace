@@ -102,8 +102,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     site table per pinned file (`identificationv2sites*.hpp`, written by
     `test/identificationv2/statement/gen_sites.py`; `scripts/check-identificationv2-sites`
     checks that each decision sits in one place). These units are compiled with
-    floating-point contraction off and checked bit for bit by a unit case. Nothing calls
-    them yet: every output is unchanged.
+    floating-point contraction off and checked bit for bit by a unit case. The types that
+    cross between the statement's two stages and to the value-provider map are declared
+    (`identificationv2statement.hpp`, `identificationv2fold.hpp`), and P1's edge stage keeps
+    the triangles the fold decision floods (switch on only). Nothing calls them yet: every
+    output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
