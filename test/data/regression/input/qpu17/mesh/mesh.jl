@@ -9,7 +9,8 @@ cases from the DemoQPU17 example of DeviceLayout.jl: a 17-transmon processor on 
 mm sapphire chip, with 42 readout, drive, and flux lines terminated by 50 Ω lumped ports, and
 the 34 Josephson junctions of the SQUIDs of its transmons as lumped ports with an inductance
 and a capacitance. The example's `solidmodel.jl` renders the processor, and its
-`driven_configfile` writes the Palace configuration which this script adapts.
+`driven_configfile` and `eigenmode_configfile` write the Palace configurations which this
+script adapts.
 
 The mesh is coarser than the example's default (`mesh_scale = 2.5` and a grading of 1, with
 the HXT volume mesher and straight-sided elements), so that the cases run in minutes on a
@@ -42,8 +43,8 @@ node.
 
 using DeviceLayout, JSON
 
-# Defines qpu17_solidmodel_setup, qpu17_solidmodel, verify_port_connectivity, and
-# driven_configfile.
+# Defines qpu17_solidmodel_setup, qpu17_solidmodel, verify_port_connectivity,
+# driven_configfile, and eigenmode_configfile.
 include(joinpath(pkgdir(DeviceLayout), "examples", "DemoQPU17", "solidmodel.jl"))
 
 """
@@ -84,7 +85,8 @@ end
 """
     qpu17_configs(sm, schematic; mesh_file) -> Dict{String, Dict}
 
-Configurations of the regression cases, from the example's `driven_configfile`:
+Configurations of the regression cases, from the example's `driven_configfile` and
+`eigenmode_configfile`:
 
   - `driven_uniform`: the readout input of the first feedline (port 38) driven at 4, 6, and
     8 GHz: below, between, and in the band of the readout resonators and their Purcell
@@ -93,6 +95,7 @@ Configurations of the regression cases, from the example's `driven_configfile`:
     an adaptive sweep from 3.745 to 3.77 GHz, around the mode of the transmon of junctions
     61 and 62 at 3.766 GHz, with circuit synthesis of the 34 junctions. The 50 Ω lines
     terminate the model but are left out of the synthesized circuit.
+  - `eigenmode`: the mode nearest 3.766 GHz, with a subspace of 6 vectors.
 """
 function qpu17_configs(sm, schematic; mesh_file)
     configs = Dict{String, Dict}()
@@ -132,6 +135,20 @@ function qpu17_configs(sm, schematic; mesh_file)
         "Linear" => Dict("Type" => "Default", "Tol" => 1.0e-8, "MaxIts" => 500)
     )
     configs["driven_synth"] = synth
+
+    eigenmode = eigenmode_configfile(sm, schematic; mesh_file)
+    eigenmode["Solver"] = Dict(
+        "Order" => 2,
+        "Eigenmode" => Dict(
+            "Target" => 3.766,
+            "N" => 1,
+            "MaxSize" => 6,
+            "Tol" => 1.0e-6,
+            "Save" => 0
+        ),
+        "Linear" => Dict("Type" => "Default", "Tol" => 1.0e-7, "MaxIts" => 500)
+    )
+    configs["eigenmode"] = eigenmode
 
     for (name, config) in configs
         config["Problem"]["Output"] = joinpath("postpro", name)

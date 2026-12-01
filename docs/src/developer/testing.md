@@ -516,9 +516,9 @@ data rather than reading from the source-tree `examples/` directory.
     GPU runners. Each configuration runs the full unit test suite (serial +
     parallel) and all default regression tests.
  3. Long tests (`long-tests.yml`): Expensive test cases (e.g.,
-    `transmon/transmon_amr`, and the driven simulations of the 17-transmon
-    processor in `qpu17/`) that are too slow to run on every push, on a
-    Graviton4 (`arm64-8g`) runner. They also
+    `transmon/transmon_amr`, and the driven and eigenmode simulations of the
+    17-transmon processor in `qpu17/`) that are too slow to run on every
+    push, on a Graviton4 (`arm64-8g`) runner. They also
     run the unit tests on MFEM's debug device (`--device debug`, on 1 and 2
     processes), which fails on a host access to data whose valid copy is on
     the device: `operator[]` and `operator()` do not synchronize, so on a GPU
@@ -590,7 +590,7 @@ ctest -L "^regression$" -j "$(nproc)" --output-on-failure
 # Just the cpw eigen cases
 ctest -L "^regression$" -R cpw_.*_eigen -j "$(nproc)" --output-on-failure
 
-# Long regression cases (transmon eigenmodes, driven 17-transmon processor)
+# Long regression cases (transmon eigenmodes, driven and eigenmode 17-transmon processor)
 ctest -L "^long$" -j "$(nproc)" --output-on-failure
 ```
 

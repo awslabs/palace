@@ -5032,14 +5032,14 @@ TEST_CASE("qpu17_driven_uniform", "[Serial][Parallel][GPU][Regression][Long]")
 // from 3.745 to 3.77 GHz, with circuit synthesis of the 34 junctions: the 50 Ω lines
 // terminate the model, but are left out of the synthesized circuit. The band holds the mode
 // at 3.7664 GHz with a Q of 1.41e4 (the dielectric loss) of another transmon, that of
-// junctions 61 and 62, which the excited junction barely participates in, and the sweep
-// converges with 8 samples. The S-parameters of the junctions, which are referenced to the
-// impedance unit (376.7 Ω), reach 1.8e3 near the mode. On 24 to 64 processes on Graviton3,
-// Graviton4, and x86 nodes, the sweep takes the same samples, and the S-parameters differ
-// by up to 3.5e-4 (2e-7 of the largest at the frequency, and 7.7e-5 for those below 1), the
-// energies by 3e-6 relative to each one, and the Q of the mode by 6e-8, at most 7% of the
-// tolerances. The port voltages and currents are the S-parameters, scaled for each port, so
-// they are only checked to be written.
+// junctions 61 and 62 (qpu17_eigenmode), which the excited junction barely participates in
+// (EPR 7e-6), and the sweep converges with 8 samples. The S-parameters of the junctions,
+// which are referenced to the impedance unit (376.7 Ω), reach 1.8e3 near the mode. On 24 to
+// 64 processes on Graviton3, Graviton4, and x86 nodes, the sweep takes the same samples,
+// and the S-parameters differ by up to 3.5e-4 (2e-7 of the largest at the frequency,
+// and 7.7e-5 for those below 1), the energies by 3e-6 relative to each one, and the Q of
+// the mode by 6e-8, at most 7% of the tolerances. The port voltages and currents are the
+// S-parameters, scaled for each port, so they are only checked to be written.
 TEST_CASE("qpu17_driven_synth", "[Serial][Parallel][Regression][Long]")
 {
 #if !defined(MFEM_USE_ZLIB)
@@ -5082,6 +5082,35 @@ TEST_CASE("qpu17_driven_synth", "[Serial][Parallel][Regression][Long]")
   opts.paraview_fields = false;
   opts.linear_solver_policy = force_default_solver;
   palace::test::RunRegressionCase("qpu17", "qpu17_driven_synth.json", "driven_synth", opts);
+}
+
+// The mode nearest 3.766 GHz, with a subspace of 6 vectors, so that the eigensolver
+// converges in one iteration, of 6 linear solves: the mode of qpu17_driven_synth, at 3.7664
+// GHz with a Q of 1.41e4, which the synthesized circuit of that case has to 2e-10 in
+// frequency and 1e-7 in Q. The two junctions of its transmon each have an energy
+// participation of 0.49, and the flux and drive lines of that transmon (ports 29 and 30)
+// the shortest external Q, 6.1e7 and 2.4e7. κ_ext, as in the transmon cases, and the energy
+// participations are compared by magnitude: their signs, those of the real parts of the
+// currents of the ports, are not meaningful for the ports which barely couple to the mode
+// (on 192 processes, the participations of junctions 65 and 66, 8e-10, change sign). On 32
+// to 192 processes on Graviton4 and x86 nodes, the outputs differ by up to 9e-5 relative to
+// each one (the external Q of those ports), less than a tenth of the tolerance.
+TEST_CASE("qpu17_eigenmode", "[Serial][Parallel][GPU][Regression][Long]")
+{
+#if !defined(MFEM_USE_ZLIB)
+  SKIP("The qpu17 mesh is gzip-compressed, and MFEM is built without zlib");
+#endif
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean",  "Error (Bkwd.)", "Error (Abs.)",
+                           "Re{V[",   "Im{V[",   "Re{I[", "Im{I["};
+  opts.abs_columns = {"\u03ba_ext", "p["};
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  opts.eigen_solver_policy = force_default_solver;
+  palace::test::RunRegressionCase("qpu17", "qpu17_eigenmode.json", "eigenmode", opts);
 }
 
 // adapter_slp is a dormant entry in runtests.jl: the case is listed in
