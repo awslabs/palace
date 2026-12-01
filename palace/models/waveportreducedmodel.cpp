@@ -30,7 +30,7 @@ constexpr std::size_t DENSE_PANEL_SIZE = 32;
 // each of local size m, into the columns of the dense matrix X.
 template <typename GetVector>
 void CopyColumns(std::size_t first, std::size_t count, int m, const GetVector &get,
-                 Eigen::MatrixXcd &X)
+                 utils::CMatrix &X)
 {
   X.resize(m, static_cast<Eigen::Index>(count));
   for (std::size_t j = 0; j < count; j++)
@@ -53,11 +53,11 @@ void CopyColumns(std::size_t first, std::size_t count, int m, const GetVector &g
 // copies to two panels of vectors. For the Gram matrix of a single list of vectors (gram,
 // with b = a), only the panels on and above the diagonal are computed.
 template <typename GetA, typename GetB>
-Eigen::MatrixXcd LocalInnerProducts(std::size_t p, const GetA &a, std::size_t q,
-                                    const GetB &b, int m, bool gram)
+utils::CMatrix LocalInnerProducts(std::size_t p, const GetA &a, std::size_t q,
+                                  const GetB &b, int m, bool gram)
 {
-  Eigen::MatrixXcd X(static_cast<Eigen::Index>(p), static_cast<Eigen::Index>(q));
-  Eigen::MatrixXcd A, B;
+  utils::CMatrix X(static_cast<Eigen::Index>(p), static_cast<Eigen::Index>(q));
+  utils::CMatrix A, B;
   for (std::size_t i0 = 0; i0 < p; i0 += DENSE_PANEL_SIZE)
   {
     const std::size_t ni = std::min(DENSE_PANEL_SIZE, p - i0);
@@ -205,7 +205,7 @@ void WavePortReducedModel::UpdateProjection(std::size_t old_basis_size)
   const int m = (n > 0) ? basis[0].Size() : 0;
   auto basis_vector = [this](std::size_t j) -> const ComplexVector & { return basis[j]; };
   auto action = [this](std::size_t col) -> const ComplexVector & { return Action(col); };
-  Eigen::MatrixXcd projection =
+  utils::CMatrix projection =
       LocalInnerProducts(n, basis_vector, n_families * n, action, m, false);
   if (projection.size() > 0)
   {
@@ -284,7 +284,7 @@ real_t WavePortReducedModel::ValidateAffineModel(const ComplexOperator &truth_op
     }
     affine.Add(-1.0, exact);
     const real_t relative = linalg::Norml2(solver_comm, affine) /
-                            std::max(linalg::Norml2(solver_comm, exact), 1.0e-300);
+                            std::max(linalg::Norml2(solver_comm, exact), real_t{1.0e-300});
     discrepancy = std::max(discrepancy, relative);
   }
   return discrepancy;
@@ -366,7 +366,7 @@ bool WavePortReducedModel::TrySolve(real_t omega, real_t sigma)
     return false;
   }
 
-  Eigen::MatrixXcd Ar = Eigen::MatrixXcd::Zero(n, n);
+  utils::CMatrix Ar = utils::CMatrix::Zero(n, n);
   std::vector<std::complex<real_t>> coefficients;
   coefficients.reserve(components.size());
   for (const auto &component : components)
@@ -379,7 +379,7 @@ bool WavePortReducedModel::TrySolve(real_t omega, real_t sigma)
 }
 
 std::optional<real_t> WavePortReducedModel::EvaluateGramResidual(
-    const Eigen::VectorXcd &y, std::complex<real_t> lambda,
+    const utils::CVector &y, std::complex<real_t> lambda,
     const std::vector<std::complex<real_t>> &coefficients)
 {
   const long n = static_cast<long>(basis.size());
@@ -389,26 +389,26 @@ std::optional<real_t> WavePortReducedModel::EvaluateGramResidual(
                   action_gram.rows() == dim && action_gram.cols() == dim,
               "Invalid affine Gram residual dimensions!");
 
-  Eigen::VectorXcd cb = Eigen::VectorXcd::Zero(dim);
-  Eigen::VectorXcd ca = Eigen::VectorXcd::Zero(dim);
+  utils::CVector cb = utils::CVector::Zero(dim);
+  utils::CVector ca = utils::CVector::Zero(dim);
   cb.head(n) = y;
   for (long q = 0; q < static_cast<long>(coefficients.size()); q++)
   {
     ca.segment((q + 1) * n, n) = coefficients[q] * y;
   }
-  const Eigen::VectorXcd cr = cb - lambda * ca;
+  const utils::CVector cr = cb - lambda * ca;
 
-  auto norm_from_gram = [&](const Eigen::VectorXcd &c) -> std::optional<real_t>
+  auto norm_from_gram = [&](const utils::CVector &c) -> std::optional<real_t>
   {
     const std::complex<real_t> value = c.dot(action_gram * c);
-    const real_t scale = std::max(1.0, c.squaredNorm() * action_gram_max * dim);
+    const real_t scale = std::max(real_t{1}, c.squaredNorm() * action_gram_max * dim);
     const real_t roundoff = 256.0 * std::numeric_limits<real_t>::epsilon() * scale;
     if (!std::isfinite(value.real()) || !std::isfinite(value.imag()) ||
         std::abs(value.imag()) > roundoff || value.real() < -roundoff)
     {
       return std::nullopt;
     }
-    return std::sqrt(std::max(value.real(), 0.0));
+    return std::sqrt(std::max(value.real(), real_t{0}));
   };
 
   const auto norm_b = norm_from_gram(cb);
@@ -428,7 +428,7 @@ std::optional<real_t> WavePortReducedModel::EvaluateGramResidual(
 }
 
 real_t WavePortReducedModel::EvaluateDirectResidual(
-    const Eigen::VectorXcd &y, std::complex<real_t> lambda,
+    const utils::CVector &y, std::complex<real_t> lambda,
     const std::vector<std::complex<real_t>> &coefficients) const
 {
   const int n = static_cast<int>(basis.size());
@@ -460,7 +460,7 @@ real_t WavePortReducedModel::EvaluateDirectResidual(
 }
 
 bool WavePortReducedModel::SolveFromGram(
-    real_t sigma, const Eigen::MatrixXcd &Ar,
+    real_t sigma, const utils::CMatrix &Ar,
     const std::vector<std::complex<real_t>> &coefficients)
 {
   int n = static_cast<int>(basis.size());
@@ -468,20 +468,25 @@ bool WavePortReducedModel::SolveFromGram(
                   B_projection.cols() == n,
               "Invalid reduced affine mode-operator dimensions!");
 
-  Eigen::MatrixXcd Bq = B_projection, Aq = Ar;
-  Eigen::VectorXcd alpha(n), beta(n);
-  Eigen::MatrixXcd vl_dummy(1, 1), vr(n, n);
+  // The LAPACK pencil is solved in double precision, then narrowed back to real_t.
+  Eigen::MatrixXcd Bq = B_projection.cast<std::complex<double>>();
+  Eigen::MatrixXcd Aq = Ar.cast<std::complex<double>>();
+  Eigen::VectorXcd alpha_d(n), beta_d(n);
+  Eigen::MatrixXcd vl_dummy(1, 1), vr_d(n, n);
   int ldvl = 1, ldvr = n, lwork = std::max(4 * n, 1), info = 0;
   Eigen::VectorXcd work(lwork);
   Eigen::VectorXd rwork(std::max(8 * n, 1));
   char job_n = 'N', job_v = 'V';
-  zggev_(&job_n, &job_v, &n, Bq.data(), &n, Aq.data(), &n, alpha.data(), beta.data(),
-         vl_dummy.data(), &ldvl, vr.data(), &ldvr, work.data(), &lwork, rwork.data(),
+  zggev_(&job_n, &job_v, &n, Bq.data(), &n, Aq.data(), &n, alpha_d.data(), beta_d.data(),
+         vl_dummy.data(), &ldvl, vr_d.data(), &ldvr, work.data(), &lwork, rwork.data(),
          &info);
   if (info != 0)
   {
     return false;
   }
+  const utils::CVector alpha = alpha_d.cast<std::complex<real_t>>();
+  const utils::CVector beta = beta_d.cast<std::complex<real_t>>();
+  const utils::CMatrix vr = vr_d.cast<std::complex<real_t>>();
 
   // Ritz pairs with a valid propagation constant, ranked with the same complex target
   // distance as the exact solve (ModeEigenSolver::Solve), so that both select the same
@@ -506,10 +511,10 @@ bool WavePortReducedModel::SolveFromGram(
     }
     const std::complex<real_t> lambda = alpha(k) / beta(k);
     const std::complex<real_t> kn =
-        mode_assembly::PropagationConstant(-sigma - 1.0 / lambda);
+        mode_assembly::PropagationConstant(-sigma - real_t{1} / lambda);
     if (!std::isfinite(lambda.real()) || !std::isfinite(lambda.imag()) ||
         !std::isfinite(kn.real()) || !std::isfinite(kn.imag()) ||
-        std::abs(kn) <= 1.0e-10 * std::max(kn_target, 1.0))
+        std::abs(kn) <= 1.0e-10 * std::max(kn_target, real_t{1}))
     {
       continue;
     }
@@ -524,12 +529,12 @@ bool WavePortReducedModel::SolveFromGram(
   // selected modes and the gap check are the same as when checking all pairs, while only
   // the pairs nearest to the target pay for a residual evaluation, also when the other
   // Ritz pairs, which a basis trained on the selected modes does not resolve, all fail.
-  const real_t gap_tol = 1.0e-10 * std::max(kn_target, 1.0);
+  const real_t gap_tol = 1.0e-10 * std::max(kn_target, real_t{1});
   struct Candidate
   {
     std::complex<real_t> lambda;
     std::complex<real_t> kn;
-    Eigen::VectorXcd coefficients;
+    utils::CVector coefficients;
     real_t residual;
     real_t distance;
   };
@@ -544,7 +549,7 @@ bool WavePortReducedModel::SolveFromGram(
       break;
     }
     const std::complex<real_t> lambda = pair.lambda;
-    Eigen::VectorXcd y = vr.col(pair.k);
+    utils::CVector y = vr.col(pair.k);
     const real_t ynorm = y.norm();
     if (!(ynorm > 0.0))
     {

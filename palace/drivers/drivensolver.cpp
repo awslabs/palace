@@ -338,7 +338,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   PostOperator<ProblemType::DRIVEN> post_op(iodata, space_op);
 
   // Configure PROM parameters if not specified.
-  double offline_tol = iodata.solver.driven.adaptive_tol;
+  real_t offline_tol = iodata.solver.driven.adaptive_tol;
   std::size_t convergence_memory = iodata.solver.driven.adaptive_memory;
   std::size_t max_size_per_excitation = iodata.solver.driven.adaptive_max_size;
   std::size_t nprom_indices = iodata.solver.driven.prom_indices.size();
@@ -404,7 +404,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // construction during the offline phase as well as the PROM solution during the online
   // phase.
   auto t0 = Timer::Now();
-  const double unit_GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
+  const real_t unit_GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
                           (2 * std::numbers::pi);
   Mpi::Print("\nBeginning PROM construction offline phase:\n"
              " {:d} points for frequency sweep over [{:.3e}, {:.3e}] GHz\n",
@@ -428,7 +428,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Use the band center as the reference frequency for seeding wave-port modes.
       // The choice rescales the basis vector but does not change correctness.
-      const double omega_ref = 0.5 * (omega_sample.front() + omega_sample.back());
+      const real_t omega_ref = 0.5 * (omega_sample.front() + omega_sample.back());
       prom_op.AddWavePortModesForSynthesis(omega_ref);
     }
     if (prom_op.NumSynthesisAnchorPorts() > 0)
@@ -460,7 +460,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // of the RomOperator. Returns the relative error of the PROM solution at the sample
   // before the update, from the coefficients of the HDM solution in the updated basis.
   std::size_t num_refined_samples = 0, num_unreproduced = 0;
-  auto UpdatePROM = [&](int excitation_idx, double omega, std::size_t sample_idx)
+  auto UpdatePROM = [&](int excitation_idx, real_t omega, std::size_t sample_idx)
   {
     // Add the HDM solution to the PROM reduced basis, refined if the PROM does not
     // reproduce it (see RomOperator::AddSamplePROM). A certified solution, started from the
@@ -554,7 +554,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                  ++excitation_counter, port_excitations.Size());
     }
     // Initialize PROM with explicit HDM samples, record the estimate but do not act on it.
-    std::vector<double> max_errors;
+    std::vector<real_t> max_errors;
     std::size_t counter_rom_sample = 0;
     num_refined_samples = num_unreproduced = 0;
     for (auto i : iodata.solver.driven.prom_indices)
@@ -568,8 +568,8 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                 "was added to the PROM basis: they are zero, or in the span of the port "
                 "modes to the orthogonalization tolerance!");
     // The estimates associated to the end points are assumed inaccurate.
-    max_errors[0] = std::numeric_limits<double>::infinity();
-    max_errors[1] = std::numeric_limits<double>::infinity();
+    max_errors[0] = std::numeric_limits<real_t>::infinity();
+    max_errors[1] = std::numeric_limits<real_t>::infinity();
     auto memory = std::distance(max_errors.rbegin(),
                                 std::find_if(max_errors.rbegin(), max_errors.rend(),
                                              [=](auto x) { return x > offline_tol; }));
@@ -584,7 +584,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Compute the location of the maximum error in parameter domain (bounded by the
       // previous samples).
-      double omega_star = prom_op.FindMaxError(excitation_idx);
+      real_t omega_star = prom_op.FindMaxError(excitation_idx);
 
       // Sample HDM and add solution to basis. Basis vectors are solved from zero: a
       // solution started from the PROM solution keeps the error of the PROM in the
@@ -710,7 +710,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 
     // Reduced postprocessing evaluates the outputs from the reduced solution, mostly
     // without expanding it.
-    const Eigen::VectorXcd y = prom_op.GetReducedSolution(excitation_idx);
+    const utils::CVector y = prom_op.GetReducedSolution(excitation_idx);
     if (save_basis)
     {
       post_op.RecordBasisCoefficients(excitation_idx, omega_i, omega_sample.size(), y);

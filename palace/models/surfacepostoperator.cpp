@@ -15,10 +15,12 @@
 #include "linalg/vector.hpp"
 #include "models/materialoperator.hpp"
 #include "models/strattonchu.hpp"
+#include "utils/aaa.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 
@@ -411,7 +413,7 @@ SurfacePostOperator::SurfacePostOperator(const IoData &iodata,
 {
 }
 
-std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunction *E,
+std::complex<real_t> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunction *E,
                                                          const GridFunction *B,
                                                          double omega) const
 {
@@ -433,7 +435,7 @@ std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
        (mat_op.HasLossTangent() || mat_op.HasFrequencyDependentPermittivity()));
   const bool frequency_dependent = (it->second.type == SurfaceFlux::ELECTRIC &&
                                     mat_op.HasFrequencyDependentPermittivity());
-  const double power_weight = (it->second.type == SurfaceFlux::POWER)
+  const real_t power_weight = (it->second.type == SurfaceFlux::POWER)
                                   ? electromagnetics::TimeAverageWeight(has_imag)
                                   : 1.0;
   const auto &mesh = *h1_fespace.GetParMesh();
@@ -452,7 +454,7 @@ std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
   }
   if (func && func->IsValid())
   {
-    std::complex<double> flux = func->EvalFlux(E, B, omega);
+    std::complex<real_t> flux(func->EvalFlux(E, B, omega));
     if (complex_permittivity)
     {
       auto &func_imag = flux_funcs_imag[idx];
@@ -496,11 +498,11 @@ std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
                                        imag_permittivity ? &eps_imag : &eps_real);
     return GetLocalSurfaceIntegral(*f, attr_marker);
   };
-  std::complex<double> dot(
+  std::complex<real_t> dot(
       Integrate(E ? &E->Real() : nullptr, B ? &B->Real() : nullptr, false), 0.0);
   if (has_imag)
   {
-    double doti = Integrate(E ? &E->Imag() : nullptr, B ? &B->Imag() : nullptr, false);
+    real_t doti = Integrate(E ? &E->Imag() : nullptr, B ? &B->Imag() : nullptr, false);
     if (it->second.type == SurfaceFlux::POWER)
     {
       dot += doti;
@@ -511,7 +513,7 @@ std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
     }
     if (complex_permittivity)
     {
-      dot += 1i * std::complex<double>(Integrate(&E->Real(), nullptr, true),
+      dot += 1i * std::complex<real_t>(Integrate(&E->Real(), nullptr, true),
                                        Integrate(&E->Imag(), nullptr, true));
     }
   }
@@ -519,7 +521,7 @@ std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
   return power_weight * dot;
 }
 
-double SurfacePostOperator::GetInterfaceLossTangent(int idx) const
+real_t SurfacePostOperator::GetInterfaceLossTangent(int idx) const
 {
   auto it = eps_surfs.find(idx);
   MFEM_VERIFY(it != eps_surfs.end(),
@@ -527,7 +529,7 @@ double SurfacePostOperator::GetInterfaceLossTangent(int idx) const
   return it->second.tandelta;
 }
 
-double SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridFunction &E,
+real_t SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridFunction &E,
                                                             double omega) const
 {
   // The interface energy integrands are 1/2 t ε |E|² (and variants); for complex peak
@@ -566,7 +568,7 @@ double SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridF
     epsilon_s = MetalSubstratePermittivity(mat_op, omega);
   }
   auto f = it->second.GetCoefficient(E, mat_op, epsilon_s ? &*epsilon_s : nullptr);
-  double dot = GetLocalSurfaceIntegral(*f, attr_marker);
+  real_t dot = GetLocalSurfaceIntegral(*f, attr_marker);
   Mpi::GlobalSum(1, &dot, E.GetComm());
   return weight * dot;
 }
@@ -882,7 +884,7 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
     struct Interface
     {
       std::vector<InterfaceAmplitudeMap> maps;
-      Eigen::MatrixXd A;
+      utils::RMatrix A;
     };
     std::map<int, Interface> interfaces;
     for (const auto &[idx, bdr_elems] : pass)
@@ -891,7 +893,7 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
       int num_amplitudes = 0;
       interface.maps =
           GetInterfaceAmplitudeMaps(eps_surfs.at(idx), bdr_elems, num_amplitudes);
-      interface.A = Eigen::MatrixXd::Zero(num_amplitudes, num_fields);
+      interface.A = utils::RMatrix::Zero(num_amplitudes, num_fields);
     }
     for (int k = 0; k < num_fields; k++)
     {
@@ -903,7 +905,7 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
       const auto &E_nbr = E.FaceNbrData();
       for (auto &[idx, interface] : interfaces)
       {
-        double *a = interface.A.col(k).data();
+        real_t *a = interface.A.col(k).data();
         for (const auto &map : interface.maps)
         {
           if (map.ghost)
@@ -921,7 +923,8 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
     }
     for (auto &[idx, interface] : interfaces)
     {
-      energy.at(idx).selfadjointView<Eigen::Lower>().rankUpdate(interface.A.transpose());
+      energy.at(idx).selfadjointView<Eigen::Lower>().rankUpdate(
+          interface.A.transpose().cast<double>());
     }
   }
   for (auto &[idx, B_lower] : energy)
@@ -933,7 +936,7 @@ std::map<int, Eigen::MatrixXd> SurfacePostOperator::GetInterfaceElectricFieldEne
   return energy;
 }
 
-double
+real_t
 SurfacePostOperator::GetLocalSurfaceIntegral(mfem::Coefficient &f,
                                              const mfem::Array<int> &attr_marker) const
 {
@@ -948,9 +951,9 @@ SurfacePostOperator::GetLocalSurfaceIntegral(mfem::Coefficient &f,
   return linalg::LocalSum(s);
 }
 
-std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFieldrE(
-    const std::vector<std::pair<double, double>> &theta_phi_pairs, const GridFunction &E,
-    const GridFunction &B, std::complex<double> omega) const
+std::vector<std::array<std::complex<real_t>, 3>> SurfacePostOperator::GetFarFieldrE(
+    const std::vector<std::pair<real_t, real_t>> &theta_phi_pairs, const GridFunction &E,
+    const GridFunction &B, std::complex<real_t> omega) const
 {
   if (theta_phi_pairs.empty())
     return {};
@@ -959,11 +962,11 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
   BlockTimer bt0(Timer::POSTPRO_FARFIELD);
 
   // Compute target unit vectors from the given theta and phis.
-  std::vector<std::array<double, 3>> r_naughts;
+  std::vector<std::array<real_t, 3>> r_naughts;
   r_naughts.reserve(theta_phi_pairs.size());
   for (const auto &[theta, phi] : theta_phi_pairs)
   {
-    r_naughts.emplace_back(std::array<double, 3>{
+    r_naughts.emplace_back(std::array<real_t, 3>{
         std::sin(theta) * std::cos(phi), std::sin(theta) * std::sin(phi), std::cos(theta)});
   }
 
@@ -1003,8 +1006,8 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
   // everything at the end. We make them std::vector<std::array<double, 3>>
   // because we want a very simple memory layout so that we can reduce
   // everything with two MPI calls.
-  std::vector<std::array<double, 3>> integrals_r(theta_phi_pairs.size());
-  std::vector<std::array<double, 3>> integrals_i(theta_phi_pairs.size());
+  std::vector<std::array<real_t, 3>> integrals_r(theta_phi_pairs.size());
+  std::vector<std::array<real_t, 3>> integrals_i(theta_phi_pairs.size());
 
   for (int i = 0; i < mesh.GetNBE(); i++)
   {
@@ -1020,15 +1023,15 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
                                      r_naughts, *T, *ir, integrals_r, integrals_i);
   }
 
-  double *data_r_ptr = integrals_r.data()->data();
-  double *data_i_ptr = integrals_i.data()->data();
+  real_t *data_r_ptr = integrals_r.data()->data();
+  real_t *data_i_ptr = integrals_i.data()->data();
   std::size_t total_elements = integrals_r.size() * 3;
   Mpi::GlobalSum(total_elements, data_i_ptr, E.GetComm());
   Mpi::GlobalSum(total_elements, data_r_ptr, E.GetComm());
 
   // Finally, we apply cross product to reduced integrals and package the result
   // in a neatly accessible vector of arrays of complex numbers.
-  std::vector<std::array<std::complex<double>, 3>> result(theta_phi_pairs.size());
+  std::vector<std::array<std::complex<real_t>, 3>> result(theta_phi_pairs.size());
   StaticVector<3> tmp_r, tmp_i;
   for (std::size_t k = 0; k < theta_phi_pairs.size(); k++)
   {
@@ -1036,7 +1039,7 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
     linalg::Cross3(r_naughts[k], integrals_i[k], tmp_i);
     for (std::size_t d = 0; d < 3; d++)
     {
-      result[k][d] = std::complex<double>{tmp_r[d], tmp_i[d]};
+      result[k][d] = std::complex<real_t>{tmp_r[d], tmp_i[d]};
     }
   }
   return result;

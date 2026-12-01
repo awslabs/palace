@@ -27,6 +27,12 @@ extern "C" void zggev_(char *, char *, int *, std::complex<double> *, int *,
 namespace palace::utils
 {
 
+using CVector = Eigen::Matrix<std::complex<real_t>, Eigen::Dynamic, 1>;
+using CMatrix = Eigen::Matrix<std::complex<real_t>, Eigen::Dynamic, Eigen::Dynamic>;
+using CRowVector = Eigen::Matrix<std::complex<real_t>, 1, Eigen::Dynamic>;
+using RVector = Eigen::Matrix<real_t, Eigen::Dynamic, 1>;
+using RMatrix = Eigen::Matrix<real_t, Eigen::Dynamic, Eigen::Dynamic>;
+
 // AAA rational approximation (Nakatsukasa, Sète, Trefethen, 2018). Given samples
 // {(zₖ, Fₖ)}, the algorithm greedily selects support points and weights so that
 // the barycentric form
@@ -43,11 +49,11 @@ namespace palace::utils
 // quadratic in ω while reproducing the exact dispersion (cf. prom-waveport.md).
 struct AAAResult
 {
-  Eigen::VectorXcd zj;          // support points (selected from samples)
-  Eigen::VectorXcd fj;          // function values at support points (= F at zj)
-  Eigen::VectorXcd wj;          // barycentric weights (real-only-on-real-axis when
-                                // F is real-on-real-axis, but typed complex)
-  Eigen::VectorXd err_history;  // max-residual history at each iteration
+  CVector zj;           // support points (selected from samples)
+  CVector fj;           // function values at support points (= F at zj)
+  CVector wj;           // barycentric weights (real-only-on-real-axis when
+                        // F is real-on-real-axis, but typed complex)
+  RVector err_history;  // max-residual history at each iteration
   bool converged = false;
 };
 
@@ -65,9 +71,9 @@ struct AAAResult
 // pencil, while each pole becomes an auxiliary state.
 struct AAAPoleResidue
 {
-  Eigen::VectorXcd poles;                        // finite poles in physical z
-  Eigen::VectorXcd residues;                     // one residue per finite pole
-  Eigen::VectorXcd polynomial;                   // quotient in x, low-degree first
+  CVector poles;                                 // finite poles in physical z
+  CVector residues;                              // one residue per finite pole
+  CVector polynomial;                            // quotient in x, low-degree first
   std::complex<real_t> polynomial_center = 0.0;  // affine origin for x
   real_t polynomial_scale = 1.0;                 // positive affine scale for x
 };
@@ -85,11 +91,11 @@ inline std::complex<real_t> EvaluateAAA(const AAAResult &r, std::complex<real_t>
   for (std::size_t j = 0; j < m; j++)
   {
     auto diff = z - r.zj(j);
-    if (std::abs(diff) < 1.0e-14 * std::max(std::abs(r.zj(j)), 1.0))
+    if (std::abs(diff) < 1.0e-14 * std::max(std::abs(r.zj(j)), real_t{1}))
     {
       return r.fj(j);
     }
-    auto inv = 1.0 / diff;
+    auto inv = real_t{1} / diff;
     num += r.wj(j) * r.fj(j) * inv;
     den += r.wj(j) * inv;
   }
@@ -100,8 +106,7 @@ inline std::complex<real_t> EvaluateAAA(const AAAResult &r, std::complex<real_t>
 // is real-on-real symmetric for real-on-real-axis F (weights and values are real
 // up to floating point round-off) but the storage type is std::complex<double>
 // so the same routine handles general complex-valued F (e.g. evanescent kₙ).
-inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::VectorXcd &F, real_t tol,
-                        std::size_t m_max)
+inline AAAResult RunAAA(const CVector &z, const CVector &F, real_t tol, std::size_t m_max)
 {
   AAAResult r;
   const auto M = static_cast<std::size_t>(z.size());
@@ -131,11 +136,11 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::VectorXcd &F, re
 
   std::vector<bool> is_support(M, false);
   // Greedy iteration.
-  Eigen::VectorXcd R = Eigen::VectorXcd::Constant(M, F.mean());
+  CVector R = CVector::Constant(M, F.mean());
   std::vector<std::size_t> support_indices;
   support_indices.reserve(m_max);
-  Eigen::VectorXcd zj_buf(m_max), fj_buf(m_max);
-  Eigen::VectorXcd wj_buf;
+  CVector zj_buf(m_max), fj_buf(m_max);
+  CVector wj_buf;
   r.err_history.resize(static_cast<long>(m_max));
   long n_hist = 0;
   for (std::size_t m = 0; m < m_max; m++)
@@ -166,11 +171,11 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::VectorXcd &F, re
     if (M_J == 0)
     {
       // All samples are now support points; trivial perfect fit.
-      wj_buf = Eigen::VectorXcd::Ones(m + 1);
+      wj_buf = CVector::Ones(m + 1);
       r.err_history(n_hist++) = 0.0;
       break;
     }
-    Eigen::MatrixXcd A(M_J, m + 1);
+    CMatrix A(M_J, m + 1);
     {
       std::size_t row = 0;
       for (std::size_t i = 0; i < M; i++)
@@ -181,13 +186,13 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::VectorXcd &F, re
         }
         for (std::size_t k = 0; k <= m; k++)
         {
-          auto inv = 1.0 / (z(i) - zj_buf(static_cast<long>(k)));
+          auto inv = real_t{1} / (z(i) - zj_buf(static_cast<long>(k)));
           A(row, k) = (F(i) - fj_buf(static_cast<long>(k))) * inv;
         }
         row++;
       }
     }
-    Eigen::JacobiSVD<Eigen::MatrixXcd> svd(A, Eigen::ComputeFullV);
+    Eigen::JacobiSVD<CMatrix> svd(A, Eigen::ComputeFullV);
     wj_buf = svd.matrixV().col(static_cast<long>(m));
 
     // Update R on all samples (support points: r = F by construction).
@@ -202,7 +207,7 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::VectorXcd &F, re
       std::complex<real_t> num = 0.0, den = 0.0;
       for (std::size_t k = 0; k <= m; k++)
       {
-        auto inv = 1.0 / (z(i) - zj_buf(static_cast<long>(k)));
+        auto inv = real_t{1} / (z(i) - zj_buf(static_cast<long>(k)));
         num += wj_buf(static_cast<long>(k)) * fj_buf(static_cast<long>(k)) * inv;
         den += wj_buf(static_cast<long>(k)) * inv;
       }
@@ -230,8 +235,7 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::VectorXcd &F, re
 // EvaluateAAA must not be used on this result. This is used to obtain basis-covariant
 // common poles for a matrix-valued rational fit. Support selection and convergence use the
 // maximum row 2-norm, and the stacked Loewner matrix uses every component.
-inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::MatrixXcd &F, real_t tol,
-                        std::size_t m_max)
+inline AAAResult RunAAA(const CVector &z, const CMatrix &F, real_t tol, std::size_t m_max)
 {
   AAAResult r;
   const auto M = static_cast<std::size_t>(z.size());
@@ -257,8 +261,8 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::MatrixXcd &F, re
   std::vector<bool> is_support(M, false);
   std::vector<std::size_t> support_indices;
   support_indices.reserve(m_max);
-  Eigen::MatrixXcd R = F.colwise().mean().replicate(static_cast<long>(M), 1);
-  Eigen::VectorXcd zj_buf(m_max), wj_buf;
+  CMatrix R = F.colwise().mean().replicate(static_cast<long>(M), 1);
+  CVector zj_buf(m_max), wj_buf;
   r.err_history.resize(static_cast<long>(m_max));
   long n_hist = 0;
   for (std::size_t m = 0; m < m_max; m++)
@@ -284,11 +288,11 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::MatrixXcd &F, re
     const std::size_t M_J = M - support_indices.size();
     if (M_J == 0)
     {
-      wj_buf = Eigen::VectorXcd::Ones(static_cast<long>(m + 1));
+      wj_buf = CVector::Ones(static_cast<long>(m + 1));
       r.err_history(n_hist++) = 0.0;
       break;
     }
-    Eigen::MatrixXcd A(static_cast<long>(M_J * N), static_cast<long>(m + 1));
+    CMatrix A(static_cast<long>(M_J * N), static_cast<long>(m + 1));
     std::size_t sample_row = 0;
     for (std::size_t i = 0; i < M; i++)
     {
@@ -310,7 +314,7 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::MatrixXcd &F, re
       }
       sample_row++;
     }
-    Eigen::JacobiSVD<Eigen::MatrixXcd> svd(A, Eigen::ComputeFullV);
+    Eigen::JacobiSVD<CMatrix> svd(A, Eigen::ComputeFullV);
     wj_buf = svd.matrixV().col(static_cast<long>(m));
 
     real_t cur_err = 0.0;
@@ -322,7 +326,7 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::MatrixXcd &F, re
         continue;
       }
       std::complex<real_t> den = 0.0;
-      Eigen::RowVectorXcd num = Eigen::RowVectorXcd::Zero(static_cast<long>(N));
+      CRowVector num = CRowVector::Zero(static_cast<long>(N));
       for (std::size_t k = 0; k <= m; k++)
       {
         const auto jk = support_indices[k];
@@ -344,7 +348,7 @@ inline AAAResult RunAAA(const Eigen::VectorXcd &z, const Eigen::MatrixXcd &F, re
   }
   r.err_history.conservativeResize(n_hist);
   r.zj = zj_buf.head(static_cast<long>(support_indices.size()));
-  r.fj = Eigen::VectorXcd::Zero(r.zj.size());
+  r.fj = CVector::Zero(r.zj.size());
   r.wj = wj_buf;
   return r;
 }
@@ -378,7 +382,7 @@ inline AAAPoleResidue AAAToPoleResidue(const AAAResult &r)
   const std::complex<real_t> center = r.zj.mean();
   const std::complex<real_t> f_center = r.fj.mean();
   real_t support_scale = 0.0;
-  Eigen::VectorXcd xj(m);
+  CVector xj(m);
   for (long j = 0; j < m; j++)
   {
     support_scale = std::max(support_scale, std::abs(r.zj(j) - center));
@@ -555,8 +559,8 @@ inline AAAPoleResidue AAAToPoleResidue(const AAAResult &r)
     }
     MFEM_VERIFY(coefficient_scale > 0.0, "AAA denominator has zero coefficient scale!");
 
-    Eigen::MatrixXcd A_geig = Eigen::MatrixXcd::Zero(degree_den, degree_den);
-    Eigen::MatrixXcd B_geig = Eigen::MatrixXcd::Identity(degree_den, degree_den);
+    CMatrix A_geig = CMatrix::Zero(degree_den, degree_den);
+    CMatrix B_geig = CMatrix::Identity(degree_den, degree_den);
     for (long j = 0; j + 1 < degree_den; j++)
     {
       A_geig(j, j + 1) = 1.0;
@@ -569,23 +573,25 @@ inline AAAPoleResidue AAAToPoleResidue(const AAAResult &r)
     B_geig(degree_den - 1, degree_den - 1) =
         denominator[static_cast<std::size_t>(degree_den)] / coefficient_scale;
 
+    // The companion pencil is solved in double precision (zggev_ is double only).
+    Eigen::MatrixXcd A_d = A_geig.cast<std::complex<double>>();
+    Eigen::MatrixXcd B_d = B_geig.cast<std::complex<double>>();
     char jobvl = 'N', jobvr = 'N';
     int n = static_cast<int>(degree_den);
     int lwork = 4 * n;
-    std::vector<std::complex<real_t>> alpha(n), beta(n), work(lwork);
-    std::vector<real_t> rwork(8 * n);
-    std::complex<real_t> vl_dummy = 0.0, vr_dummy = 0.0;
+    std::vector<std::complex<double>> alpha(n), beta(n), work(lwork);
+    std::vector<double> rwork(8 * n);
+    std::complex<double> vl_dummy = 0.0, vr_dummy = 0.0;
     int ldvl = 1, ldvr = 1, info = 0;
-    zggev_(&jobvl, &jobvr, &n, A_geig.data(), &n, B_geig.data(), &n, alpha.data(),
-           beta.data(), &vl_dummy, &ldvl, &vr_dummy, &ldvr, work.data(), &lwork,
-           rwork.data(), &info);
+    zggev_(&jobvl, &jobvr, &n, A_d.data(), &n, B_d.data(), &n, alpha.data(), beta.data(),
+           &vl_dummy, &ldvl, &vr_dummy, &ldvr, work.data(), &lwork, rwork.data(), &info);
     MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
     for (int k = 0; k < n; k++)
     {
       MFEM_VERIFY(std::abs(beta[static_cast<std::size_t>(k)]) > 0.0,
                   "AAA denominator companion pencil produced an infinite root!");
-      x_poles[static_cast<std::size_t>(k)] =
-          alpha[static_cast<std::size_t>(k)] / beta[static_cast<std::size_t>(k)];
+      x_poles[static_cast<std::size_t>(k)] = static_cast<std::complex<real_t>>(
+          alpha[static_cast<std::size_t>(k)] / beta[static_cast<std::size_t>(k)]);
     }
   }
 

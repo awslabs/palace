@@ -42,6 +42,7 @@
 #include "utils/timer.hpp"
 
 #include <mfem/config/config.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -188,7 +189,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   {
     // Add scaling factor to output dimensional wave port electric fields: the field of the
     // incident wave of 1 W time-averaged power, sqrt(2) times the unit-overlap mode.
-    const double scaling = electromagnetics::UnitPowerAmplitude(true) *
+    const real_t scaling = electromagnetics::UnitPowerAmplitude(true) *
                            units.Dimensionalize<Units::ValueType::FIELD_E>(1.0);
     for (const auto &[idx, data] : fem_op->GetWavePortOp())
     {
@@ -287,7 +288,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
     {
       auto integrator =
           std::make_shared<fem::LineIntegrator>(pmesh, path, closed, field_order);
-      const double rel_uncovered =
+      const real_t rel_uncovered =
           integrator->GetUncoveredLength() / integrator->GetPathLength();
       MFEM_VERIFY(rel_uncovered < 1.0 - 1.0e-12, name << " of postprocessing index " << idx
                                                       << " does not intersect the mesh!");
@@ -505,7 +506,7 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
 
   auto MakeFieldEvaluator = [&](PointFieldEvaluator::Kind kind,
                                 mfem::ParFiniteElementSpace *e_fespace,
-                                mfem::ParFiniteElementSpace *b_fespace, double scaling,
+                                mfem::ParFiniteElementSpace *b_fespace, real_t scaling,
                                 std::unique_ptr<PointFieldEvaluator> &eval,
                                 std::unique_ptr<mfem::ParGridFunction> &gf)
   {
@@ -591,7 +592,7 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
     }
   };
   auto MakeBdrCoeffEvaluator = [&](PointFieldEvaluator::Kind kind,
-                                   mfem::ParFiniteElementSpace &fespace, double scaling,
+                                   mfem::ParFiniteElementSpace &fespace, real_t scaling,
                                    std::unique_ptr<PointFieldEvaluator> &eval)
   {
     const auto &mesh = fem_op->GetMaterialOp().GetMesh();
@@ -610,7 +611,7 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
   };
   auto MakeBdrPoyntingEvaluator =
       [&](mfem::ParFiniteElementSpace &e_fespace, mfem::ParFiniteElementSpace &b_fespace,
-          double scaling, std::unique_ptr<PointFieldEvaluator> &eval)
+          real_t scaling, std::unique_ptr<PointFieldEvaluator> &eval)
   {
     const auto &mesh = fem_op->GetMaterialOp().GetMesh();
     const auto &pmesh = mesh.Get();
@@ -640,10 +641,10 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
     {
       if (output_mesh.Dimension() == 3 && output_mesh.SpaceDimension() == 3)
       {
-        const double electric_scaling =
+        const real_t electric_scaling =
             units.Dimensionalize<Units::ValueType::FIELD_D>(1.0) /
             units.Dimensionalize<Units::ValueType::FIELD_E>(1.0);
-        const double magnetic_scaling =
+        const real_t magnetic_scaling =
             units.Dimensionalize<Units::ValueType::FIELD_H>(1.0) /
             units.Dimensionalize<Units::ValueType::FIELD_B>(1.0);
         const auto &mesh = fem_op->GetMaterialOp().GetMesh();
@@ -718,7 +719,7 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
     // called after the E GridFunction has been dimensionalized. To output nondimensional
     // coefficients, omit the scaling argument and make sure E is nondimensional when the
     // coefficients are evaluated.
-    const double scaling = units.Dimensionalize<Units::ValueType::FIELD_D>(1.0) /
+    const real_t scaling = units.Dimensionalize<Units::ValueType::FIELD_D>(1.0) /
                            units.Dimensionalize<Units::ValueType::FIELD_E>(1.0);
 
     // Electric Energy Density.
@@ -785,7 +786,7 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
     // called after the B GridFunction has been dimensionalized. To output nondimensional
     // coefficients, omit the scaling argument and make sure B is nondimensional when the
     // coefficients are evaluated.
-    const double scaling = units.Dimensionalize<Units::ValueType::FIELD_H>(1.0) /
+    const real_t scaling = units.Dimensionalize<Units::ValueType::FIELD_H>(1.0) /
                            units.Dimensionalize<Units::ValueType::FIELD_B>(1.0);
 
     // Magnetic Energy Density.
@@ -831,7 +832,7 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
       // only needs to account for the remaining μ⁻¹ = H / B. As mentioned above,
       // ProjectCoefficient(*S.get()) or paraview->Save() should always be called after
       // E and B have been dimensionalized.
-      const double scaling = quadratic_weight *
+      const real_t scaling = quadratic_weight *
                              units.Dimensionalize<Units::ValueType::FIELD_H>(1.0) /
                              units.Dimensionalize<Units::ValueType::FIELD_B>(1.0);
       S = std::make_unique<PoyntingVectorCoefficient>(*E, *B, fem_op->GetMaterialOp(),
@@ -1284,7 +1285,7 @@ int PiolaExponent(const mfem::ParFiniteElementSpace &fespace)
 
 }  // namespace
 
-void ScaleGridFunction(double L, GridFunction &u)
+void ScaleGridFunction(real_t L, GridFunction &u)
 {
   const int p = PiolaExponent(*u.ParFESpace());
   if (p != 0)
@@ -1293,7 +1294,7 @@ void ScaleGridFunction(double L, GridFunction &u)
   }
 }
 
-void ScaleGridFunctions(double L, std::initializer_list<GridFunction *> fields)
+void ScaleGridFunctions(real_t L, std::initializer_list<GridFunction *> fields)
 {
   for (auto *u : fields)
   {
@@ -1351,7 +1352,7 @@ void NondimensionalizeGridFunctions(Units &units, std::unique_ptr<GridFunction> 
 }
 
 template <ProblemType solver_t>
-void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
+void PostOperator<solver_t>::WriteParaviewFields(real_t time, int step)
 {
   BlockTimer bt(Timer::POSTPRO_PARAVIEW);
   EnsureParaviewDataCollection();
@@ -1390,7 +1391,7 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
   {
     bdr_trace_cache->Invalidate();
   }
-  double paraview_time = time;
+  real_t paraview_time = time;
   if constexpr (solver_t == ProblemType::DRIVEN)
   {
     paraview_time =
@@ -1496,7 +1497,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
 }
 
 template <ProblemType solver_t>
-void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
+void PostOperator<solver_t>::WriteMFEMGridFunctions(real_t time, int step,
                                                     const fs::path &sub_folder_name)
 {
   BlockTimer bt(Timer::POSTPRO_GRIDFUNCTION);
@@ -2033,7 +2034,7 @@ void PostOperator<solver_t>::MeasureLumpedPorts() const
 
 template <ProblemType solver_t>
 void PostOperator<solver_t>::MeasureLumpedPorts(
-    const std::map<int, std::complex<double>> &port_voltages) const
+    const std::map<int, std::complex<real_t>> &port_voltages) const
 {
   measurement_cache.lumped_port_vi.clear();
   measurement_cache.lumped_port_inductor_energy = 0.0;
@@ -2064,8 +2065,8 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
                           : 0.0;
       }
       vi.I =
-          std::accumulate(vi.I_RLC.begin(), vi.I_RLC.end(), std::complex<double>{0.0, 0.0});
-      vi.S = vi.V / data.GetReferenceVoltage();
+          std::accumulate(vi.I_RLC.begin(), vi.I_RLC.end(), std::complex<real_t>{0.0, 0.0});
+      vi.S = vi.V / static_cast<real_t>(data.GetReferenceVoltage());
 
       // Add contribution due to all inductive lumped boundaries in the model, as the
       // time-averaged stored energy for the peak phasor branch current:
@@ -2144,7 +2145,7 @@ void PostOperator<solver_t>::MeasureLumpedPortsEig() const
       // which the port termination would add.
       if (std::abs(data.R) > 0.0)
       {
-        std::complex<double> I_mj = vi.I_RLC[0];
+        std::complex<real_t> I_mj = vi.I_RLC[0];
         const double resistor_power = data.GetResistorPower(fem_op->GetNDSpace(), *E);
         const double kappa = std::copysign(resistor_power / energy_total, I_mj.real());
         vi.mode_port_kappa = kappa;
@@ -2163,7 +2164,7 @@ void PostOperator<solver_t>::MeasureLumpedPortsEig() const
       // and thus zero current.
       if (std::abs(data.L) > 0.0)
       {
-        std::complex<double> I_mj = vi.I_RLC[1];
+        std::complex<real_t> I_mj = vi.I_RLC[1];
         vi.inductive_energy_participation =
             std::copysign(vi.inductor_energy / *energy_electric_all, I_mj.real());
       }
@@ -2236,8 +2237,8 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       // Unitary: |S_RHC|² + |S_LHC|² = |S_TE|² + |S_TM|² (energy conserved).
       if (circular_output)
       {
-        const double inv_sqrt2 = 1.0 / std::numbers::sqrt2;
-        std::map<std::tuple<int, int, bool>, std::complex<double>> circ;
+        const real_t inv_sqrt2 = 1.0 / std::numbers::sqrt2;
+        std::map<std::tuple<int, int, bool>, std::complex<real_t>> circ;
         std::set<std::pair<int, int>> orders;
         for (const auto &[key, S] : S_all)
         {
@@ -2320,11 +2321,11 @@ void PostOperator<solver_t>::MeasureSParameter() const
     // wave port with a non-zero offset; 1 otherwise (lumped and Floquet ports have no
     // offset). Applied independently on the source and observation sides, so cross-type S
     // (lumped↔wave, Floquet↔wave) gets the correct single-sided phase.
-    const std::complex<double> src_deembed =
+    const std::complex<real_t> src_deembed =
         (drive_port_type == PortType::WavePort)
             ? std::exp(1i * fem_op->GetWavePortOp().GetPort(drive_port_idx).kn0 *
                        fem_op->GetWavePortOp().GetPort(drive_port_idx).d_offset)
-            : std::complex<double>{1.0, 0.0};
+            : std::complex<real_t>{1.0, 0.0};
 
     // Iterate over observation lumped ports.
     for (const auto &[idx, data] : fem_op->GetLumpedPortOp())
@@ -2522,7 +2523,7 @@ using fmt::format;
 template <ProblemType solver_t>
 std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     int ex_idx, int step, const ComplexVector &e, const ComplexVector &b,
-    std::complex<double> omega, const ComplexVector *e_s, const ComplexVector *b_s)
+    std::complex<real_t> omega, const ComplexVector *e_s, const ComplexVector *b_s)
   requires(solver_t == ProblemType::DRIVEN)
 {
   BlockTimer bt0(Timer::POSTPRO);
@@ -2549,7 +2550,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   measurement_cache.ex_idx = ex_idx;
   MeasureAllImpl();
 
-  std::complex<double> freq =
+  std::complex<real_t> freq =
       units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * std::numbers::pi);
   post_op_csv.PrintAllCSVData(*this, measurement_cache, freq.real(), step, ex_idx);
   if (ShouldWriteParaviewFields(step))
@@ -2751,11 +2752,10 @@ PostOperator<solver_t>::GetInterfaceElectricFieldEnergyMatrices(
 }
 
 template <ProblemType solver_t>
-void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
-                                                    const ComplexVector *e,
-                                                    std::complex<double> omega,
-                                                    const Eigen::VectorXcd &y,
-                                                    const RomOperator &rom_op)
+void PostOperator<solver_t>::MeasureAndPrintReduced(
+    int ex_idx, int step, const ComplexVector *e, std::complex<real_t> omega,
+    const Eigen::Matrix<std::complex<real_t>, Eigen::Dynamic, 1> &y,
+    const RomOperator &rom_op)
   requires(solver_t == ProblemType::DRIVEN)
 {
   BlockTimer bt0(Timer::POSTPRO);
@@ -2768,10 +2768,13 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
     SetEGridFunction(*e);
   }
 
+  // The reduced energy forms are assembled in double.
+  const Eigen::VectorXcd y64 = y.template cast<std::complex<double>>();
+
   // The quadratic forms in real arithmetic, on the columns [Re{y}, Im{y}], with the
   // field-energy weight of the full evaluation.
-  Eigen::MatrixX2d Y(y.size(), 2);
-  Y << y.real(), y.imag();
+  Eigen::MatrixX2d Y(y64.size(), 2);
+  Y << y64.real(), y64.imag();
   const Eigen::MatrixX2d RY = reduced_curl_R * Y;
   auto quadratic = [](const Eigen::MatrixXd &A, const Eigen::MatrixX2d &X)
   {
@@ -2832,10 +2835,11 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
   // PROM solve caches the pairings sᵀv of the basis vectors with the modes of all wave
   // ports for its wave-port terms.
   const Eigen::MatrixX2d port_V = reduced_port_V * Y;
-  std::map<int, std::complex<double>> port_voltages;
+  std::map<int, std::complex<real_t>> port_voltages;
   for (Eigen::Index i = 0; const auto &[idx, data] : fem_op->GetLumpedPortOp())
   {
-    port_voltages[idx] = {port_V(i, 0), port_V(i, 1)};
+    port_voltages[idx] = {static_cast<real_t>(port_V(i, 0)),
+                          static_cast<real_t>(port_V(i, 1))};
     i++;
   }
   MeasureLumpedPorts(port_voltages);
@@ -2846,12 +2850,14 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
                 "Missing or stale PROM mode pairing for wave port " << idx << "!");
     measurement_cache.wave_port_vi[idx].S =
         sV->cwiseProduct(y).sum() /
-        (electromagnetics::UnitPowerAmplitude(true) * data.modal_reaction);
+        (static_cast<real_t>(electromagnetics::UnitPowerAmplitude(true)) *
+         data.modal_reaction);
   }
   MeasureSParameter();
 
-  const std::complex<double> freq =
-      units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * std::numbers::pi);
+  const std::complex<real_t> freq =
+      units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+      (real_t{2} * std::numbers::pi_v<real_t>);
   if (reduced_postprocessing_checked.contains(ex_idx))
   {
     post_op_csv.PrintAllCSVData(*this, measurement_cache, freq.real(), step, ex_idx);
@@ -2931,8 +2937,8 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(int ex_idx, int step,
 
 template <ProblemType solver_t>
 std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
-    int step, const ComplexVector &e, const ComplexVector &b, std::complex<double> omega,
-    double error_abs, double error_bkwd, int num_conv)
+    int step, const ComplexVector &e, const ComplexVector &b, std::complex<real_t> omega,
+    real_t error_abs, real_t error_bkwd, int num_conv)
   requires(solver_t == ProblemType::EIGENMODE)
 {
   BlockTimer bt0(Timer::POSTPRO);
@@ -3004,7 +3010,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
+real_t PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
                                                   const Vector &e, int idx)
   requires(solver_t == ProblemType::ELECTROSTATIC)
 {
@@ -3032,7 +3038,7 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
   return measurement_cache.TotalFieldEnergy().value();
 }
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
+real_t PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
                                                   const Vector &b, int idx)
   requires(solver_t == ProblemType::MAGNETOSTATIC)
 {
@@ -3075,9 +3081,9 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e,
-                                                  const Vector &b, double time,
-                                                  double J_coef)
+real_t PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e,
+                                                  const Vector &b, real_t time,
+                                                  real_t J_coef)
   requires(solver_t == ProblemType::TRANSIENT)
 {
   BlockTimer bt0(Timer::POSTPRO);
@@ -3095,13 +3101,13 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e,
   if (ShouldWriteParaviewFields(step))
   {
     Mpi::Print("\n");
-    WriteParaviewFields(time, double(step) / output_delta_post);
+    WriteParaviewFields(time, real_t(step) / output_delta_post);
     Mpi::Print(" Wrote fields to disk (Paraview) at step {:d}\n", step + 1);
   }
   if (ShouldWriteGridFunctionFields(step))
   {
     Mpi::Print("\n");
-    WriteMFEMGridFunctions(time, double(step) / output_delta_post);
+    WriteMFEMGridFunctions(time, real_t(step) / output_delta_post);
     Mpi::Print(" Wrote fields to disk (grid function) at step {:d}\n", step + 1);
   }
   return measurement_cache.TotalFieldEnergy().value();
@@ -3149,15 +3155,15 @@ PostOperator<solver_t>::MeasureDomainFieldEnergyOnly(const ComplexVector &e,
 
 template <ProblemType solver_t>
 std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
-    int step, const ComplexVector &et, const ComplexVector &en, std::complex<double> kn,
-    double omega, double error_abs, double error_bkwd, int num_conv)
+    int step, const ComplexVector &et, const ComplexVector &en, std::complex<real_t> kn,
+    real_t omega, real_t error_abs, real_t error_bkwd, int num_conv)
   requires(solver_t == ProblemType::BOUNDARYMODE)
 {
   BlockTimer bt0(Timer::POSTPRO);
 
   // Poynting power for impedance postprocessing. After the driver's power normalization
   // |P| ≈ 1, but phase matters for the Z0 = V*conj(V) / (2P) formula.
-  const std::complex<double> P = fem_op->ComputePoyntingPower(omega, kn, et, en);
+  const std::complex<real_t> P = fem_op->ComputePoyntingPower(omega, kn, et, en);
 
   SetEGridFunction(et);
 
@@ -3217,14 +3223,14 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   measurement_cache.error_bkwd = error_bkwd;
 
   // Store nondimensional mode data (dimensionalized in Measurement::Dimensionalize).
-  std::complex<double> n_eff = kn / omega;
+  std::complex<real_t> n_eff = kn / omega;
   measurement_cache.mode_data.kn = kn;
   measurement_cache.mode_data.n_eff = n_eff;
 
   struct LineIntegralKey
   {
     bool has_coords = false;
-    std::vector<double> path_data;
+    std::vector<real_t> path_data;
     std::vector<int> marker_data;
 
     auto operator<=>(const LineIntegralKey &) const = default;
@@ -3254,13 +3260,13 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     }
     return key;
   };
-  std::map<LineIntegralKey, std::complex<double>> voltage_cache, current_cache;
+  std::map<LineIntegralKey, std::complex<real_t>> voltage_cache, current_cache;
 
   // Helper: compute voltage V = ∫ E · dl via coordinate path or boundary attributes.
   auto ComputeVoltage = [this, &MakeLineIntegralKey, &voltage_cache](
                             const std::vector<mfem::Vector> &path, bool has_coords,
                             mfem::Array<int> marker, const fem::LineIntegrator *integrator,
-                            const GridFunction &field) -> std::complex<double>
+                            const GridFunction &field) -> std::complex<real_t>
   {
     auto key = MakeLineIntegralKey(path, has_coords, marker);
     if (auto it = voltage_cache.find(key); it != voltage_cache.end())
@@ -3268,7 +3274,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
       return it->second;
     }
 
-    std::complex<double> V(0.0, 0.0);
+    std::complex<real_t> V(0.0, 0.0);
     if (has_coords)
     {
       MFEM_VERIFY(integrator, "Missing line integrator for coordinate voltage path!");
@@ -3299,7 +3305,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   auto ComputeCurrent = [this, &MakeLineIntegralKey, &current_cache](
                             const std::vector<mfem::Vector> &path, bool has_path,
                             mfem::Array<int> marker, const fem::LineIntegrator *integrator,
-                            const GridFunction &field) -> std::complex<double>
+                            const GridFunction &field) -> std::complex<real_t>
   {
     auto key = MakeLineIntegralKey(path, has_path, marker);
     if (auto it = current_cache.find(key); it != current_cache.end())
@@ -3307,7 +3313,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
       return it->second;
     }
 
-    std::complex<double> I(0.0, 0.0);
+    std::complex<real_t> I(0.0, 0.0);
     if (has_path)
     {
       MFEM_VERIFY(integrator, "Missing line integrator for coordinate current path!");
@@ -3445,7 +3451,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     int idx_pad = 1 + static_cast<int>(std::log10(std::max(num_conv, 1)));
     table.col_options = {6, 6};
     table.insert(Column("m", "m", idx_pad, {}, {}, "") << (step + 1));
-    const double kc = 1.0 / units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
+    const real_t kc = 1.0 / units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
     table.insert(Column("kn_re", "Re{kn} (1/m)") << kn.real() * kc);
     table.insert(Column("kn_im", "Im{kn} (1/m)") << kn.imag() * kc);
     table.insert(Column("neff_re", "Re{n_eff}") << n_eff.real());

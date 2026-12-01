@@ -14,6 +14,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "models/modeoperatorassembly.hpp"
+#include "utils/aaa.hpp"
 #include "utils/precision.hpp"
 
 namespace palace
@@ -81,7 +82,7 @@ private:
   {
     const mode_assembly::OperatorComponent *source;
     std::vector<ComplexVector> actions;
-    Eigen::MatrixXcd projection;
+    utils::CMatrix projection;
   };
 
   int num_modes;
@@ -108,8 +109,8 @@ private:
   std::vector<real_t> errors;
   std::vector<ProjectedComponent> components;
   std::vector<ComplexVector> B_actions;
-  Eigen::MatrixXcd B_projection;
-  Eigen::MatrixXcd action_gram;
+  utils::CMatrix B_projection;
+  utils::CMatrix action_gram;
   real_t action_gram_max = 0.0;
 
   void BuildAffineModel(const ComplexOperator *truth_operator,
@@ -120,12 +121,12 @@ private:
   real_t ValidateAffineModel(const ComplexOperator &truth_operator, real_t omega,
                              real_t sigma) const;
   std::optional<real_t>
-  EvaluateGramResidual(const Eigen::VectorXcd &y, std::complex<real_t> lambda,
+  EvaluateGramResidual(const utils::CVector &y, std::complex<real_t> lambda,
                        const std::vector<std::complex<real_t>> &coefficients);
   real_t
-  EvaluateDirectResidual(const Eigen::VectorXcd &y, std::complex<real_t> lambda,
+  EvaluateDirectResidual(const utils::CVector &y, std::complex<real_t> lambda,
                          const std::vector<std::complex<real_t>> &coefficients) const;
-  bool SolveFromGram(real_t sigma, const Eigen::MatrixXcd &Ar,
+  bool SolveFromGram(real_t sigma, const utils::CMatrix &Ar,
                      const std::vector<std::complex<real_t>> &coefficients);
   bool AddBasisVector(const ComplexVector &x);
 };
