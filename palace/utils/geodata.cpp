@@ -6380,15 +6380,13 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
   }
   else
   {
-    // Directly ingest the generated Mesh and release the no longer needed memory.
+    // Directly ingest the generated Mesh and release the no longer needed memory. The
+    // design velocities are gathered at their positions, to be reassigned once the serial
+    // mesh is finalized.
+    const auto record = fields ? fields->GatherRecord() : mesh::NodalFields::Record{};
     smesh = std::make_unique<mfem::Mesh>(pmesh->GetSerialMesh(0));
-    if (fields)
-    {
-      fields->Gather(*smesh);
-    }
     if (Mpi::Root(comm))
     {
-      const auto record = fields ? fields->TakeRecord() : mesh::NodalFields::Record{};
       smesh->FinalizeTopology(generate_bdr);
       smesh->Finalize(refine, fix_orientation);
       if (fields)
@@ -6398,10 +6396,6 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
     }
     else
     {
-      if (fields)
-      {
-        fields->Release();
-      }
       smesh.reset();
     }
   }

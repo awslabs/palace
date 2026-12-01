@@ -739,34 +739,80 @@ void NodalFields::SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part)
   Reassign(pmesh, record);
 }
 
-void NodalFields::Gather(mfem::Mesh &serial_mesh)
+NodalFields::Record NodalFields::GatherRecord()
 {
-  // Each parameter in turn, on a serial space like the nodal space of the parallel mesh.
+  MFEM_VERIFY(!nodal.empty(), "The design velocities are not on a parallel mesh!");
   const auto &nodal_fespace = *nodal[0]->ParFESpace();
-  mfem::FiniteElementSpace serial_nodal_fespace(&serial_mesh, fec.get(), sdim,
-                                                nodal_fespace.GetOrdering());
-  auto serial_fespace = std::make_unique<mfem::FiniteElementSpace>(
-      &serial_mesh, fec.get(), VDim(), mfem::Ordering::byNODES);
-  auto serial_values = std::make_unique<mfem::GridFunction>(serial_fespace.get());
-  *serial_values = 0.0;
-  auto *h_values = serial_values->HostReadWrite();
-  for (std::size_t p = 0; p < nodal.size(); p++)
+  MPI_Comm comm = nodal_fespace.GetComm();
+  const int vdim = VDim(), stride = sdim + vdim;
+
+  // The positions and values of the DOFs which each process owns, point by point.
+  std::vector<double> local;
+  const auto *h_X = nodal_fespace.GetParMesh()->GetNodes()->HostRead();
+  std::vector<const double *> h_nodal;
+  for (const auto &gf : nodal)
   {
-    const auto gf = nodal[p]->GetSerialGridFunction(0, serial_nodal_fespace);
-    nodal[p].reset();
-    const auto *h_gf = gf.HostRead();
-    for (int i = 0; i < serial_nodal_fespace.GetNDofs(); i++)
+    h_nodal.push_back(gf->HostRead());
+  }
+  for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+  {
+    if (nodal_fespace.GetLocalTDofNumber(nodal_fespace.DofToVDof(i, 0)) < 0)
+    {
+      continue;
+    }
+    for (int d = 0; d < sdim; d++)
+    {
+      local.push_back(h_X[nodal_fespace.DofToVDof(i, d)]);
+    }
+    for (std::size_t p = 0; p < nodal.size(); p++)
     {
       for (int d = 0; d < sdim; d++)
       {
-        h_values[serial_fespace->DofToVDof(i, sdim * static_cast<int>(p) + d)] =
-            h_gf[serial_nodal_fespace.DofToVDof(i, d)];
+        local.push_back(h_nodal[p][nodal_fespace.DofToVDof(i, d)]);
       }
     }
   }
   Release();
-  fespace = std::move(serial_fespace);
-  values = std::move(serial_values);
+  const int count = static_cast<int>(local.size());
+  MFEM_VERIFY(local.size() == static_cast<std::size_t>(count),
+              "Overflow error gathering the design velocities!");
+  const bool root = Mpi::Root(comm);
+  std::vector<int> counts(root ? Mpi::Size(comm) : 0), displs(counts.size(), 0);
+  MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  long long total = 0;
+  for (std::size_t r = 0; r < counts.size(); r++)
+  {
+    MFEM_VERIFY(total <= std::numeric_limits<int>::max(),
+                "Overflow error gathering the design velocities!");
+    displs[r] = static_cast<int>(total);
+    total += counts[r];
+  }
+  std::vector<double> all(root ? total : 0);
+  MPI_Gatherv(local.data(), count, MPI_DOUBLE, all.data(), counts.data(), displs.data(),
+              MPI_DOUBLE, 0, comm);
+  std::vector<double>().swap(local);
+
+  // The record: the positions point by point, the values component by component.
+  Record record;
+  if (root)
+  {
+    const std::size_t n = all.size() / stride;
+    record.x.resize(n * sdim);
+    record.v.SetSize(static_cast<int>(n * vdim));
+    auto *h_v = record.v.HostWrite();
+    for (std::size_t j = 0; j < n; j++)
+    {
+      for (int d = 0; d < sdim; d++)
+      {
+        record.x[j * sdim + d] = all[j * stride + d];
+      }
+      for (int c = 0; c < vdim; c++)
+      {
+        h_v[c * n + j] = all[j * stride + sdim + c];
+      }
+    }
+  }
+  return record;
 }
 
 void NodalFields::Copy(mfem::Mesh &mesh)

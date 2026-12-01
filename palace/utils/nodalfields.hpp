@@ -89,9 +89,9 @@ public:
   std::vector<double> ExtractPart(const std::vector<int> &elements);
   void SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part);
 
-  // Gather the fields on the root, on the serial mesh of their parallel mesh (from
-  // GetSerialMesh(0) on every process). Collective.
-  void Gather(mfem::Mesh &serial_mesh);
+  // Take the fields of a parallel mesh at the positions of their DOFs, gathered on the
+  // root, to reassign them on its serial mesh. Collective.
+  Record GatherRecord();
 
   // Move the fields onto a copy of their mesh.
   void Copy(mfem::Mesh &mesh);
