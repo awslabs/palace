@@ -1416,11 +1416,15 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
   // meshes morphed by the table, through the mesh pipeline with uniform and nonconformal
   // refinement of curved meshes, or without their curvature. So are the derivatives of the
   // geometry.
-  auto [type, amr, remove_curvature] = GENERATE(
+  // Plain variables, which the lambdas below capture (clang with OpenMP cannot capture
+  // structured bindings).
+  const auto row = GENERATE(
       table<mfem::Element::Type, bool, bool>({{mfem::Element::HEXAHEDRON, false, false},
                                               {mfem::Element::TETRAHEDRON, true, false},
                                               {mfem::Element::HEXAHEDRON, true, true},
                                               {mfem::Element::TETRAHEDRON, false, true}}));
+  const auto type = std::get<0>(row);
+  const bool amr = std::get<1>(row), remove_curvature = std::get<2>(row);
   INFO("Element type: " << type << ", AMR: " << amr
                         << ", without curvature: " << remove_curvature);
   auto smesh = CurvedCube(type);
