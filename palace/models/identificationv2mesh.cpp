@@ -272,6 +272,13 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
+  // P1-R15: a periodic mesh (discontinuous nodes) is refused before anything reads its
+  // vertices, on every process after the global OR.
+  const mfem::GridFunction *nodes = mesh.GetNodes();
+  bool discontinuous_nodes = nodes && nodes->FESpace()->FEColl()->GetContType() ==
+                                          mfem::FiniteElementCollection::DISCONTINUOUS;
+  Mpi::GlobalOr(1, &discontinuous_nodes, comm);
+  StopOnPeriodicMesh(discontinuous_nodes);
   EdgeStageResult result;
   result.root_memory_before = root ? memory_reporting::GetCurrentMemory() : 0;
   result.X = GlobalCoordinateExtent(mesh);
@@ -340,6 +347,17 @@ std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance)
   return fmt::format("IDENTIFICATION v2: coordinate quantum {:.3e} <= filter tolerance "
                      "{:.3e} (mesh units)\n",
                      q, tolerance);
+}
+
+void StopOnPeriodicMesh(bool discontinuous_nodes)
+{
+  MFEM_VERIFY(
+      !discontinuous_nodes,
+      "IDENTIFICATION v2 REFUSED (ruling P1-R15): the mesh is periodic (its nodes are "
+      "a discontinuous space); identification v2 reads the corner positions of the "
+      "boundary faces, which a periodic mesh identifies across its periodic faces. "
+      "The identification of record serves this mesh: turn the developer switch of "
+      "identification v2 off.");
 }
 
 void StopOnQuadrilateralFaces(std::int64_t faces)

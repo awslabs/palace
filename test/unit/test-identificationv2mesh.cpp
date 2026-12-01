@@ -403,6 +403,17 @@ TEST_CASE("IdentificationV2 named stops of version 2",
   hex_iodata.domains.materials[0].attributes = {1};
   CHECK_THROWS_WITH(RunEdgeStage(hex_iodata, hex_mesh, 1.9e-6),
                     ContainsSubstring("IDENTIFICATION v2 REFUSED (ruling P1-R7)"));
+  // P1-R15 (the code review's MINOR-6): a periodic tetrahedral cube (periodic in x: its
+  // nodes a discontinuous space) is refused by name on every process, after the global OR.
+  auto tets = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON);
+  mfem::Vector shift(3);
+  shift = 0.0;
+  shift(0) = 1.0;
+  auto periodic = mfem::Mesh::MakePeriodic(tets, tets.CreatePeriodicVertexMapping({shift}));
+  mfem::ParMesh periodic_mesh(MPI_COMM_WORLD, periodic);
+  CHECK_THROWS_WITH(RunEdgeStage(hex_iodata, periodic_mesh, 1.9e-6),
+                    ContainsSubstring("IDENTIFICATION v2 REFUSED (ruling P1-R15)"));
+  CHECK_NOTHROW(StopOnPeriodicMesh(false));
   // P1-R8: a crack displacement bound at a quarter of tol_G1 stops; below it the stage
   // runs.
   IoData iodata(Units(1.0, 1.0));
