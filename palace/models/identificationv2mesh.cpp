@@ -398,6 +398,8 @@ std::map<std::string, std::string> EdgeStageDumpFiles(const EdgeStageResult &sta
                           {"DIEL", k * p.diel},
                           {"DIEL-UNDECIDED", k * p.diel_undecided}};
   perimeter["LengthUnit"] = "mesh";
+  // The nondimensional positions of the arrays x this = the mesh file's units.
+  perimeter["MeshLengthRelativeScale"] = k;
   perimeter["Triangles"] = {{"Merged", c.merged},
                             {"MergedOfDifferentAttributes", c.merged_different_attribute},
                             {"EdgesOfDifferentAttributes", c.edge_attribute_differs}};

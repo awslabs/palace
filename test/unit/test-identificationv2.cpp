@@ -187,6 +187,10 @@ TEST_CASE_METHOD(
         std::istreambuf_iterator<char>(offsets), std::istreambuf_iterator<char>()));
     CHECK((chain_offsets.descr == "<i8" &&
            chain_offsets.shape == std::vector<std::size_t>{1}));
+    std::ifstream table(passes[0] / "perimeter.json");
+    const auto perimeter = nlohmann::json::parse(table);
+    CHECK((perimeter["MeshLengthRelativeScale"] == 1.0 &&
+           perimeter["Chains"]["Chains"] == 0));
     fs::remove_all(temp_dir / "postpro");
     // The switch's line, then the edge stage's lines (package P1): the cube's 12 boundary
     // triangles, none of them metal.

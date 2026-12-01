@@ -58,8 +58,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     THE TEST BRIDGE: with the switch on the root writes each pass's chains, kept nodes,
     classified edges and the records of the UNDECIDED edges as NumPy files, with the
     perimeter table and the load-time lines as JSON, under
-    `postpro/diagnostics/identification-v2/iteration<k>/` (developer only). With the
-    switch off nothing of it runs and every output is unchanged. The metal attribute set of
+    `postpro/diagnostics/identification-v2/iteration<k>/` (developer only; the scripts that
+    compare such dumps and renumber a mesh are in `test/identificationv2/battery/`). With
+    the switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
