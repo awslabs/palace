@@ -46,10 +46,11 @@ std::string SurfaceResponsePreflightKey(const IoData &iodata);
 
 // The curved-mesh line (spec S1.76, decision 2426 (b)), printed once at load by every entry
 // point that loads the mesh: three lines when the mesh geometry is curved (its nodes of
-// order 2 or higher, after Model.RemoveCurvature has acted), the problem type's
-// surface-response block is present and automatic (the correction identifies the metal
-// edges from the mesh), and Model.Refinement.MaxIts > 0; else an empty string. Collective
-// on the mesh's communicator when the block and the rounds are configured.
+// order 2 or higher, after Model.RemoveCurvature has acted), the problem is electrostatic,
+// eigenmode or driven, its surface-response block is present and automatic (the correction
+// identifies the metal edges from the mesh, once, on the first mesh), and
+// Model.Refinement.MaxIts > 0; else an empty string. Collective on the mesh's communicator
+// when the block and the rounds are configured.
 std::string SurfaceResponseCurvedMeshLine(const IoData &iodata, const mfem::ParMesh &mesh);
 
 // The process exit status of a surface-response preflight that wrote its complete manifest

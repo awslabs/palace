@@ -178,7 +178,10 @@ std::string SurfaceResponseCurvedMeshLine(const IoData &iodata, const mfem::ParM
                             ? iodata.solver.electrostatic.response_correction
                             : iodata.solver.surface_response_correction;
   const int max_it = iodata.model.refinement.max_it;
-  if (!request || !request->IsAutomatic() || max_it <= 0)
+  // A BoundaryMode problem keeps no identification across rounds (its driver passes no
+  // response_geometry): the correction identifies every round's mesh again, so no line.
+  if (iodata.problem.type == ProblemType::BOUNDARYMODE || !request ||
+      !request->IsAutomatic() || max_it <= 0)
   {
     return {};
   }

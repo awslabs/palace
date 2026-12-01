@@ -21,16 +21,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
   - A CURVED MESH UNDER ADAPTIVE ROUNDS IS NAMED AT LOAD (spec S1.76, decision 2426 (b)):
     when the mesh geometry is curved (nodes of order 2 or higher, `"Model"`/
-    `"RemoveCurvature"` not set), the surface-response correction of the problem type is
-    configured and `"Refinement"`/`"MaxIts"` is above 0, every run that loads the mesh (the
-    solve, `"PreflightOnly"` and `--surface-response-preflight`, `--mesh-statistics`) prints
-    three lines once on the root after the mesh block: the rounds put new nodes on the
-    curved metal edges, away from the edges the correction identified on the first mesh, so
-    the corrected participations can change between rounds for that reason alone; set
-    `"RemoveCurvature": true` or refine the starting mesh instead. A log line only: no
-    output file, `palace.json` key, schema change, stop or value changes; the developer
-    switch `"IdentificationV2"` plays no part. New: `SurfaceResponseCurvedMeshLine` in
-    `palace/driver.hpp`, tested in `test/unit/test-driver.cpp`.
+    `"RemoveCurvature"` not set), the surface-response correction of an electrostatic,
+    eigenmode or driven problem is configured and `"Refinement"`/`"MaxIts"` is above 0,
+    every run that loads the mesh (the solve, `"PreflightOnly"` and
+    `--surface-response-preflight`, `--mesh-statistics`) prints three lines once on the root
+    after the mesh block: the rounds put new nodes on the curved metal edges, away from the
+    edges the correction identified on the first mesh, so the corrected participations can
+    change between rounds for that reason alone; set `"RemoveCurvature": true` or refine
+    the starting mesh instead. A `"BoundaryMode"` problem (its correction identifies each
+    round's mesh again) prints no line. A log line only: no output file, `palace.json` key,
+    schema change, stop or value changes; the developer switch `"IdentificationV2"` plays
+    no part. New: `SurfaceResponseCurvedMeshLine` in `palace/driver.hpp`, tested in
+    `test/unit/test-driver.cpp`.
 
   - THE REMEDY OF ROW (b) AT LOAD NAMES THE CASE OF A MATERIAL THAT IS NEITHER (the closing
     check of the words lane, MINOR-1): when the load check stops a run because no configured

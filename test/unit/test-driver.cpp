@@ -131,4 +131,25 @@ TEST_CASE("SurfaceResponseCurvedMeshLine: no adaptive rounds print no line",
   }
 }
 
+// A BoundaryMode problem (the 2D correction, a developer option) keeps no identification
+// across rounds, its correction identifies every round's mesh again: no line, though the
+// mesh is curved and the correction and the rounds are configured.
+TEST_CASE("SurfaceResponseCurvedMeshLine: a boundary-mode problem prints no line",
+          "[driver][Serial][Parallel]")
+{
+  const json config = {
+      {"Problem", {{"Type", "BoundaryMode"}, {"Verbose", 0}, {"Output", "unused"}}},
+      {"Model",
+       {{"Mesh", std::string(PALACE_TEST_DATA_DIR "/mesh/star-mixed-p2.mesh")},
+        {"Refinement", {{"MaxIts", 2}}}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {1}}}}}},
+      {"Solver",
+       {{"BoundaryMode", {{"Freq", 5.0}}},
+        {"SurfaceResponseCorrection", {{"Library", "unused.json"}, {"Developer", true}}}}}};
+  const auto [line, order] = CurvedLine(config);
+  CHECK(order == 2);
+  CHECK(line.empty());
+}
+
 }  // namespace palace
