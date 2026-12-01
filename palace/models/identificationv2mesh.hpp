@@ -5,9 +5,11 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_MESH_HPP
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <mfem.hpp>
 #include "models/identificationv2geometry.hpp"
+#include "utils/filesystem.hpp"
 
 namespace palace
 {
@@ -81,6 +83,20 @@ std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance);
 void StopOnQuadrilateralFaces(std::int64_t faces);
 void StopOnCrackDisplacement(double displacement, double tolerance);
 void StopOnMetalSideNodes(std::int64_t nodes);
+
+// THE DUMP FOR THE BRIDGE (design note 7; the root's stage): every file of one pass's dump
+// by name with its bytes: DumpArrays's arrays as NumPy .npy files; perimeter.json, the
+// perimeter table (lengths in mesh units, x length_scale) and its rows that do not depend
+// on the partition; lines.json, the numbers of the two load-time lines; stage.json, what
+// depends on the rank count and partition (the triangles and bytes gathered, the copies
+// dropped, the ranks, the root's memory, the seconds). Every file but stage.json has the
+// same bytes at every rank count, partition and numbering.
+std::map<std::string, std::string> EdgeStageDumpFiles(const EdgeStageResult &stage,
+                                                      double length_scale, int ranks,
+                                                      double seconds);
+// Write the files into dir on this process (not collective).
+void WriteEdgeStageDump(const fs::path &dir,
+                        const std::map<std::string, std::string> &files);
 
 }  // namespace identv2
 

@@ -148,6 +148,14 @@ TEST_CASE("IdentificationV2 edges: dielectric folds and untagged faces",
   CHECK(diel({30, 0, 0}, {31, 0, 0}) == -1);
   CHECK(ClassOf(e, {20, 0, 0}, {21, 0, 0}) == identv2::kClassS);
   CHECK(e.untagged_dropped == 1);
+  // The surface's m(e) beside each class (the dump's edge_m): 2 at DIEL-UNDECIDED, at
+  // least 3 at DIEL.
+  REQUIRE(e.diel_m.size() == e.diel_class.size());
+  for (std::size_t i = 0; i < e.diel_m.size(); i++)
+  {
+    CHECK(((e.diel_class[i] == identv2::kClassDiel) ? (e.diel_m[i] >= 3)
+                                                    : (e.diel_m[i] == 2)));
+  }
   CHECK(e.diel_edge.size() == 3);
 }
 

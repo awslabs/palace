@@ -54,7 +54,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     truncation boundary holds quadrilateral faces is refused (`IDENTIFICATION v2 REFUSED`;
     the identification of record serves it with the switch off), and the run stops by name
     where the crack displacement reaches a quarter of the new identification's weld
-    tolerance or where a chain's metal side flips at a node the filter removes. With the
+    tolerance or where a chain's metal side flips at a node the filter removes. THE DUMP FOR
+    THE TEST BRIDGE: with the switch on the root writes each pass's chains, kept nodes,
+    classified edges and the records of the UNDECIDED edges as NumPy files, with the
+    perimeter table and the load-time lines as JSON, under
+    `postpro/diagnostics/identification-v2/iteration<k>/` (developer only). With the
     switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.

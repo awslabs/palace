@@ -4,20 +4,28 @@
 #include "identificationv2mesh.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
 #include "utils/metaledge.hpp"
+#include "utils/npyarray.hpp"
+#include "utils/outputfile.hpp"
 
 namespace palace::identv2
 {
+
+using json = nlohmann::json;
 
 namespace
 {
@@ -109,6 +117,61 @@ private:
   mfem::ParFiniteElementSpace fespace;
   mfem::ParGridFunction attribute;
 };
+
+// The coordinate quantum q = 10^(floor(log10 vmax) - d + 1) of the file's digits d and its
+// largest coordinate vmax (SPEC S1.10 (1)); 0 without either.
+double CoordinateQuantum(int digits, double max_abs)
+{
+  return (digits > 0 && max_abs > 0.0)
+             ? std::pow(10.0, std::floor(std::log10(max_abs)) - digits + 1)
+             : 0.0;
+}
+
+// One array of the dump as a .npy file: the values' bytes as they are (a little-endian
+// host).
+template <typename T>
+std::string NpyFile(const char *descr, std::vector<std::size_t> shape,
+                    const std::vector<T> &values)
+{
+  npy::NpyArray array{descr, false, std::move(shape),
+                      std::string(values.size() * sizeof(T), '\0')};
+  if (!values.empty())
+  {
+    std::memcpy(array.data.data(), values.data(), array.data.size());
+  }
+  return npy::FormatNpy(array);
+}
+
+// The dump's arrays as .npy files by name (design note 7; EdgeStageDump gives the shapes).
+void AddDumpArrays(const EdgeStageDump &d, std::map<std::string, std::string> &files)
+{
+  const std::size_t n = d.chain_loop.size(), N = d.raw_fixed.size(),
+                    M = d.piece_class.size(), E = d.edge_class.size(),
+                    U = d.undecided_edge.size();
+  files["chain_offsets.npy"] = NpyFile("<i8", {n + 1}, d.chain_offsets);
+  files["chain_loop.npy"] = NpyFile("|b1", {n}, d.chain_loop);
+  files["chain_ends.npy"] = NpyFile("<i1", {n, 2}, d.chain_ends);
+  files["raw_xyz.npy"] = NpyFile("<f8", {N, 3}, d.raw_xyz);
+  files["raw_fixed.npy"] = NpyFile("|b1", {N}, d.raw_fixed);
+  files["raw_nearband.npy"] = NpyFile("|b1", {N}, d.raw_nearband);
+  files["kept_offsets.npy"] = NpyFile("<i8", {n + 1}, d.kept_offsets);
+  files["kept.npy"] = NpyFile("<i8", {d.kept.size()}, d.kept);
+  files["loop_start.npy"] = NpyFile("<i8", {n}, d.loop_start);
+  files["start_rule.npy"] = NpyFile("<i1", {n}, d.start_rule);
+  files["piece_class.npy"] = NpyFile("<i1", {M}, d.piece_class);
+  files["piece_conductor.npy"] = NpyFile("<i4", {M}, d.piece_conductor);
+  files["piece_nmetal.npy"] = NpyFile("<f8", {M, 3}, d.piece_nmetal);
+  files["edge_nodes.npy"] = NpyFile("<i8", {E, 2}, d.edge_nodes);
+  files["node_xyz.npy"] = NpyFile("<f8", {d.node_xyz.size() / 3, 3}, d.node_xyz);
+  files["edge_class.npy"] = NpyFile("<i1", {E}, d.edge_class);
+  files["edge_m.npy"] = NpyFile("<i1", {E}, d.edge_m);
+  files["edge_conductor.npy"] = NpyFile("<i4", {E}, d.edge_conductor);
+  files["undecided_edge.npy"] = NpyFile("<i8", {U}, d.undecided_edge);
+  files["undecided_mid.npy"] = NpyFile("<f8", {U, 3}, d.undecided_mid);
+  files["undecided_dir.npy"] = NpyFile("<f8", {U, 3}, d.undecided_dir);
+  files["undecided_ends.npy"] =
+      NpyFile("<i8", {d.undecided_ends.size() / 3, 3}, d.undecided_ends);
+}
 
 }  // namespace
 
@@ -266,9 +329,7 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
 
 std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance)
 {
-  const double q = (digits > 0 && max_abs > 0.0)
-                       ? std::pow(10.0, std::floor(std::log10(max_abs)) - digits + 1)
-                       : 0.0;
+  const double q = CoordinateQuantum(digits, max_abs);
   if (q > tolerance)
   {
     return fmt::format("IDENTIFICATION v2: re-mesh reproducibility not guaranteed for this "
@@ -311,6 +372,74 @@ void StopOnMetalSideNodes(std::int64_t nodes)
           << " raw chain nodes that the exact filter removes lie between two pieces "
              "whose metal sides differ by more than 60 degrees; version 2 does not "
              "choose a side there.");
+}
+
+std::map<std::string, std::string> EdgeStageDumpFiles(const EdgeStageResult &stage,
+                                                      double length_scale, int ranks,
+                                                      double seconds)
+{
+  MFEM_VERIFY(std::endian::native == std::endian::little,
+              "IDENTIFICATION v2: the dump is written on a little-endian host only!");
+  const EdgeClassification &c = stage.classification;
+  const ChainSet &ch = stage.chains;
+  std::map<std::string, std::string> files;
+  AddDumpArrays(DumpArrays(c, ch), files);
+  const PerimeterLengths p = EdgeLengths(c);
+  const double k = length_scale, tol = FilterTolerance(stage.X, stage.R);
+  json perimeter;
+  perimeter["Lengths"] = {{"S", k * p.s},
+                          {"P", k * p.p},
+                          {"C", k * p.c},
+                          {"W", k * p.w},
+                          {"UNDECIDED", k * p.undecided},
+                          {"Gamma", k * p.gamma},
+                          {"MetalEdges", k * p.metal},
+                          {"Unclassified", k * p.unclassified},
+                          {"DIEL", k * p.diel},
+                          {"DIEL-UNDECIDED", k * p.diel_undecided}};
+  perimeter["LengthUnit"] = "mesh";
+  perimeter["Triangles"] = {{"Merged", c.merged},
+                            {"MergedOfDifferentAttributes", c.merged_different_attribute},
+                            {"EdgesOfDifferentAttributes", c.edge_attribute_differs}};
+  perimeter["Chains"] = {{"Chains", ch.chains.size()},
+                         {"Loops", ch.loops},
+                         {"EndEnds", ch.end_ends},
+                         {"JunctionEnds", ch.junction_ends},
+                         {"RawNodes", ch.raw_nodes},
+                         {"KeptNodes", ch.kept_nodes},
+                         {"MetalSideNodes", ch.metal_side_nodes}};
+  perimeter["Nondimensional"] = {{"X", stage.X}, {"R", stage.R}, {"Tolerance", tol}};
+  files["perimeter.json"] = perimeter.dump(2) + "\n";
+  const double q = CoordinateQuantum(stage.file_digits, stage.file_max_abs);
+  const json lines = {{"CoordinateDigits", stage.file_digits},
+                      {"MaxAbsCoordinate", stage.file_max_abs},
+                      {"CoordinateQuantum", q},
+                      {"FilterTolerance", tol * length_scale},
+                      {"QuantumAboveTolerance", q > tol * length_scale},
+                      {"NearToleranceNodes", ch.nearband_nodes},
+                      {"NearToleranceChains", ch.nearband_chains}};
+  files["lines.json"] = lines.dump(2) + "\n";
+  const json run = {{"Ranks", ranks},
+                    {"TrianglesGathered", stage.triangles},
+                    {"GatheredBytes", stage.gathered_bytes},
+                    {"DegenerateDropped", c.degenerate_dropped},
+                    {"UntaggedDropped", c.untagged_dropped},
+                    {"QuadrilateralOther", stage.quadrilateral_other},
+                    {"RootMemoryBefore", stage.root_memory_before},
+                    {"RootPeakMemory", stage.root_peak_memory},
+                    {"Seconds", seconds}};
+  files["stage.json"] = run.dump(2) + "\n";
+  return files;
+}
+
+void WriteEdgeStageDump(const fs::path &dir,
+                        const std::map<std::string, std::string> &files)
+{
+  for (const auto &[name, bytes] : files)
+  {
+    WriteOutputFile(dir / name,
+                    [&](std::ostream &out) { out.write(bytes.data(), bytes.size()); });
+  }
 }
 
 }  // namespace palace::identv2

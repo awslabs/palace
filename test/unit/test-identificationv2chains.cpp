@@ -400,3 +400,85 @@ TEST_CASE("IdentificationV2 chains: the same chains under any order of the trian
     CHECK(s1.chains[i].loop == s2.chains[i].loop);
   }
 }
+
+TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
+          "[identificationv2][Serial]")
+{
+  // The square: one loop of 4 raw nodes and 4 pieces, stored from its start (raw node 0).
+  BoundaryTriangles t;
+  Square(t);
+  const auto c = ClassifyBoundaryTriangles(t, 1.0, kR);
+  const auto d = DumpArrays(c, BuildChains(c, 1.0, kR));
+  CHECK((d.chain_offsets == std::vector<std::int64_t>{0, 4} &&
+         d.chain_loop == std::vector<std::uint8_t>{1}));
+  CHECK((d.loop_start == std::vector<std::int64_t>{0} &&
+         d.start_rule == std::vector<std::int8_t>{0}));
+  CHECK((d.piece_class == std::vector<std::int8_t>(4, kClassS) &&
+         d.piece_nmetal.size() == 12));
+  CHECK((d.kept == std::vector<std::int64_t>{0, 1, 2, 3} &&
+         d.kept_offsets == std::vector<std::int64_t>{0, 4}));
+  CHECK((d.edge_class.size() == 4 && d.node_xyz.size() == 12 && d.undecided_edge.empty()));
+  CHECK((d.raw_xyz == std::vector<double>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
+
+  // The 2 x 1 sheet with a port face under half its lower side: per raw node the fixed
+  // flags (the S | P change nodes), per raw piece the class and conductor, the kept set.
+  BoundaryTriangles s;
+  Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
+  Add(s, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
+  Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 1, kKindMetal);
+  Add(s, {{{1, 0, 0}, {2, 1, 0}, {1, 1, 0}}}, 1, kKindMetal);
+  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindPort);
+  const auto cs = ClassifyBoundaryTriangles(s, 2.0, kR);
+  const auto ds = DumpArrays(cs, BuildChains(cs, 2.0, kR));
+  CHECK(ds.raw_fixed == std::vector<std::uint8_t>{0, 1, 1, 0, 0, 0});
+  CHECK(ds.piece_class ==
+        std::vector<std::int8_t>{kClassS, kClassP, kClassS, kClassS, kClassS, kClassS});
+  CHECK(ds.piece_conductor == std::vector<std::int32_t>(6, 1));
+  CHECK((ds.kept == std::vector<std::int64_t>{0, 1, 2, 3, 5} &&
+         ds.kept_offsets == std::vector<std::int64_t>{0, 5}));
+
+  // The fold of the ends case: two open chains of 4 raw nodes (3 pieces each) END at both
+  // nodes of the one UNDECIDED edge (1, 0, 0)-(1, 1, 0); its record: the rank among the 7
+  // dumped edges (6 S, 1 UNDECIDED; the two diagonals INTERIOR are not dumped), m = 2, the
+  // midpoint, the direction from the smaller end and the four (edge, chain, end) triples.
+  BoundaryTriangles f;
+  Square(f);
+  Add(f, {{{1, 0, 0}, {1, 1, 0}, {1, 1, 1}}}, 1, kKindMetal);
+  Add(f, {{{1, 0, 0}, {1, 1, 1}, {1, 0, 1}}}, 1, kKindMetal);
+  const auto cf = ClassifyBoundaryTriangles(f, 1.0, kR);
+  const auto df = DumpArrays(cf, BuildChains(cf, 1.0, kR));
+  CHECK((df.chain_offsets == std::vector<std::int64_t>{0, 4, 8} &&
+         df.piece_class.size() == 6));
+  CHECK((df.loop_start == std::vector<std::int64_t>{-1, -1} &&
+         df.chain_ends == std::vector<std::int8_t>(4, kEndEnd)));
+  REQUIRE((df.edge_class.size() == 7 && df.node_xyz.size() == 18 &&
+           df.undecided_edge.size() == 1));
+  const auto u = df.undecided_edge[0];
+  CHECK((df.edge_class[u] == kClassUndecided && df.edge_m[u] == 2 &&
+         df.edge_conductor[u] == 1));
+  const auto a = df.edge_nodes[2 * u], b = df.edge_nodes[2 * u + 1];
+  CHECK(
+      (std::vector<double>(df.node_xyz.begin() + 3 * a, df.node_xyz.begin() + 3 * a + 3) ==
+       std::vector<double>{1, 0, 0}));
+  CHECK(
+      (std::vector<double>(df.node_xyz.begin() + 3 * b, df.node_xyz.begin() + 3 * b + 3) ==
+       std::vector<double>{1, 1, 0}));
+  CHECK((df.undecided_mid == std::vector<double>{1, 0.5, 0} &&
+         df.undecided_dir == std::vector<double>{0, 1, 0}));
+  CHECK(df.undecided_ends == std::vector<std::int64_t>{0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1});
+
+  // Two interface faces (materials 1 | 2) on one edge, not opposite: a DIEL-UNDECIDED row
+  // (no metal, no conductor, no chain end).
+  BoundaryTriangles g;
+  g.xyz = {5, 0, 0, 6, 0, 0, 5.5, 1, 0, 5, 0, 0, 6, 0, 0, 5.5, 0, 1};
+  g.attribute = {20, 20};
+  g.kind = {0, 0};
+  g.material = {1, 2, 1, 2};
+  const auto cg = ClassifyBoundaryTriangles(g, 6.0, kR);
+  const auto dg = DumpArrays(cg, BuildChains(cg, 6.0, kR));
+  REQUIRE(dg.undecided_edge.size() == 1);
+  const auto v = dg.undecided_edge[0];
+  CHECK((dg.edge_class[v] == kClassDielUndecided && dg.edge_m[v] == 2 &&
+         dg.edge_conductor[v] == -1));
+  CHECK((dg.undecided_mid == std::vector<double>{5.5, 0, 0} && dg.undecided_ends.empty()));
+}

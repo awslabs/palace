@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,8 +35,8 @@ namespace
 // (4 triangles); the rest of the plane holds no boundary element (20 untagged faces). The
 // box's sides keep attributes 1 to 6 (192 triangles). The sheet's edge on the side x = 1
 // is C, its edge on the port P, its two others S. `offset` moves every vertex by (1, 1, 1)
-// x offset.
-mfem::Mesh SheetMesh(double offset = 0.0)
+// x offset; `renumbered` writes the same mesh in another numbering.
+mfem::Mesh SheetMesh(double offset = 0.0, bool renumbered = false)
 {
   auto box = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON);
   auto Centroid = [&box](const mfem::Array<int> &v)
@@ -65,25 +66,41 @@ mfem::Mesh SheetMesh(double offset = 0.0)
     }
   }
   mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE() + int(plane.size()));
+  // Renumbered: vertices, elements and boundary elements in reversed order, each boundary
+  // triangle's corners rotated once (its orientation kept).
+  const auto Old = [&](int i, int n) { return renumbered ? n - 1 - i : i; };
+  const auto Remap = [&](mfem::Element *element)
+  {
+    int *w = element->GetVertices(), n = element->GetNVertices();
+    std::vector<int> r(w, w + n);
+    for (int k = 0; k < n; k++)
+    {
+      w[k] = Old(r[(renumbered && n == 3) ? (k + 1) % 3 : k], box.GetNV());
+    }
+    return element;
+  };
   for (int i = 0; i < box.GetNV(); i++)
   {
-    const double *x = box.GetVertex(i);
+    const double *x = box.GetVertex(Old(i, box.GetNV()));
     mesh.AddVertex(x[0] + offset, x[1] + offset, x[2] + offset);
   }
-  for (int e = 0; e < box.GetNE(); e++)
+  for (int i = 0; i < box.GetNE(); i++)
   {
+    const int e = Old(i, box.GetNE());
     box.GetElementVertices(e, v);
-    mfem::Element *element = box.GetElement(e)->Duplicate(&mesh);
+    mfem::Element *element = Remap(box.GetElement(e)->Duplicate(&mesh));
     element->SetAttribute((Centroid(v)[2] < 0.5) ? 1 : 2);
     mesh.AddElement(element);
   }
-  for (int be = 0; be < box.GetNBE(); be++)
+  for (int i = 0; i < box.GetNBE(); i++)
   {
-    mesh.AddBdrElement(box.GetBdrElement(be)->Duplicate(&mesh));
+    mesh.AddBdrElement(Remap(box.GetBdrElement(Old(i, box.GetNBE()))->Duplicate(&mesh)));
   }
-  for (const auto &[corners, attribute] : plane)
+  for (int i = 0; i < int(plane.size()); i++)
   {
-    mesh.AddBdrTriangle(corners.data(), attribute);
+    const auto &[corners, attribute] = plane[Old(i, int(plane.size()))];
+    mfem::Element *element = new mfem::Triangle(corners.data(), attribute);
+    mesh.AddBdrElement(Remap(element));
   }
   mesh.FinalizeTopology();
   mesh.Finalize(false, true);
@@ -117,6 +134,15 @@ void CheckSameClassification(const EdgeClassification &a, const EdgeClassificati
                      a.n_metal.size() * sizeof(Point3)) == 0));
   CHECK(a.diel_edge == b.diel_edge);
   CHECK(a.diel_class == b.diel_class);
+  CHECK(a.diel_m == b.diel_m);
+}
+
+// The files of a stage's dump but stage.json, which holds what depends on the partition.
+std::map<std::string, std::string> PartitionFreeDump(const EdgeStageResult &stage)
+{
+  auto files = EdgeStageDumpFiles(stage, 1.0, 1, 0.0);
+  CHECK(files.erase("stage.json") == 1);
+  return files;
 }
 
 }  // namespace
@@ -249,6 +275,10 @@ TEST_CASE("IdentificationV2 edge stage is the same at every rank count and parti
   CHECK((lengths.metal == 2.0 && lengths.unclassified == 0.0));
   CHECK(lengths.w + lengths.undecided + lengths.diel + lengths.diel_undecided == 0.0);
 
+  // The dump (design note 7; T6 (a)): 22 arrays and two tables whose bytes every partition
+  // and numbering below must give again.
+  const auto reference_dump = PartitionFreeDump(reference);
+  CHECK(reference_dump.size() == 24);
   // The partitions: METIS's; a rank wall on the sheet's plane (z < 1/2 on rank 0, the rest
   // on rank 1, any other rank empty); every element on its own stride; an empty root.
   const int np = Mpi::Size(MPI_COMM_WORLD);
@@ -279,6 +309,7 @@ TEST_CASE("IdentificationV2 edge stage is the same at every rank count and parti
     if (Mpi::Root(MPI_COMM_WORLD))
     {
       CheckSameClassification(stage.classification, reference.classification);
+      CHECK(PartitionFreeDump(stage) == reference_dump);
     }
     else
     {
@@ -292,6 +323,17 @@ TEST_CASE("IdentificationV2 edge stage is the same at every rank count and parti
       CHECK(stage.triangles == 192 + 12 + 12 + 2 * 20);
       CHECK((!Mpi::Root(MPI_COMM_WORLD) || stage.classification.untagged_dropped == 12));
     }
+  }
+  // The same mesh renumbered (vertices, elements and faces reversed, corners rotated), in
+  // METIS's partition of that numbering: the same classification and the same dump.
+  auto renumbered_serial = SheetMesh(0.0, true);
+  CHECK((renumbered_serial.GetVertex(0)[0] == 1.0 && whole_serial.GetVertex(0)[0] == 0.0));
+  mfem::ParMesh renumbered(MPI_COMM_WORLD, renumbered_serial);
+  const auto stage = RunEdgeStage(iodata, renumbered, R);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    CheckSameClassification(stage.classification, reference.classification);
+    CHECK(PartitionFreeDump(stage) == reference_dump);
   }
 }
 

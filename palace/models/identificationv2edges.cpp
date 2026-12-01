@@ -604,6 +604,7 @@ void ClassifyDielectricEdges(const std::vector<WeldedTriangle> &boundary,
     {
       out.diel_edge.push_back(e);
       out.diel_class.push_back(h.m >= 3 ? kClassDiel : kClassDielUndecided);
+      out.diel_m.push_back(static_cast<std::int8_t>(std::min(h.m, 127)));
     }
   }
 }

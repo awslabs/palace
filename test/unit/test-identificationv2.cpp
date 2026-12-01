@@ -167,10 +167,27 @@ TEST_CASE_METHOD(
     // Not a parked option: the DEVELOPER OPTIONS line and palace.json stay those of off.
     CHECK(on.developer_options == off.developer_options);
     const auto mesh = SwitchCaseMesh();
-    const IoData iodata(Units(1.0, 1.0));
+    IoData iodata(Units(1.0, 1.0));
+    iodata.problem.output = (temp_dir / "postpro").string();
     const auto log =
         CaptureStdout(temp_dir / "on.log",
                       [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
+    // The pass's dump (package P1; design note 7): one new iteration<k> of 25 files, here
+    // of no chain.
+    const fs::path dumps = temp_dir / "postpro" / "diagnostics" / "identification-v2";
+    std::vector<fs::path> passes;
+    for (const auto &entry : fs::directory_iterator(dumps))
+    {
+      passes.push_back(entry.path());
+    }
+    CHECK(passes.size() == 1);
+    CHECK(std::distance(fs::directory_iterator(passes[0]), fs::directory_iterator()) == 25);
+    std::ifstream offsets(passes[0] / "chain_offsets.npy", std::ios::binary);
+    const auto chain_offsets = npy::ParseNpy(std::string(
+        std::istreambuf_iterator<char>(offsets), std::istreambuf_iterator<char>()));
+    CHECK((chain_offsets.descr == "<i8" &&
+           chain_offsets.shape == std::vector<std::size_t>{1}));
+    fs::remove_all(temp_dir / "postpro");
     // The switch's line, then the edge stage's lines (package P1): the cube's 12 boundary
     // triangles, none of them metal.
     CHECK(log.starts_with(std::string(identv2::kSwitchOnLine)));

@@ -82,9 +82,10 @@ struct EdgeClassification
   std::vector<std::int8_t> edge_class, edge_m;
   std::vector<int> conductor;
   std::vector<Point3> n_metal;
-  // The DIEL and DIEL-UNDECIDED edges of the interface surface's own subdivision.
+  // The DIEL and DIEL-UNDECIDED edges of the interface surface's own subdivision, their
+  // class and their m(e) on that surface.
   std::vector<std::array<std::int64_t, 2>> diel_edge;
-  std::vector<std::int8_t> diel_class;
+  std::vector<std::int8_t> diel_class, diel_m;
   // The information rows of the perimeter table (design note 6).
   std::int64_t degenerate_dropped = 0, untagged_dropped = 0, merged = 0,
                merged_different_attribute = 0, edge_attribute_differs = 0;
@@ -144,6 +145,29 @@ struct PerimeterLengths
          unclassified = 0.0, diel = 0.0, diel_undecided = 0.0;
 };
 PerimeterLengths EdgeLengths(const EdgeClassification &classification);
+
+// THE DUMP'S ARRAYS (design note 7). Every index is a rank in an order of positions (the
+// chains in ChainSet's order, raw nodes and pieces in their walk, the dumped edges, the
+// nodes of node_xyz), so the bytes are the same at every rank count, partition and
+// numbering. Per chain: CSR offsets of its raw nodes and of its kept raw indices, the
+// loop flag, the two end kinds, a loop's start as a raw index (-1 open) and its rule. Per
+// raw node: welded position, fixed, near-tolerance band. Per raw piece (n of a loop's n
+// nodes, n - 1 of an open chain's): class, conductor, n_metal. The classified edges but
+// INTERIOR and NONE (the metal ones S, P, C, W, UNDECIDED in sub-edge order, then DIEL and
+// DIEL-UNDECIDED with their surface's m): nodes into node_xyz, class, m, conductor. Per
+// UNDECIDED or DIEL-UNDECIDED edge (its rank in that list): the midpoint and the unit
+// direction from its lexicographically smaller end; and (edge, chain, end) for every chain
+// end of kind END on an UNDECIDED edge's node (end 0 = the chain's first node).
+struct EdgeStageDump
+{
+  std::vector<std::int64_t> chain_offsets, kept_offsets, kept, loop_start;
+  std::vector<std::uint8_t> chain_loop, raw_fixed, raw_nearband;
+  std::vector<std::int8_t> chain_ends, start_rule, piece_class, edge_class, edge_m;
+  std::vector<std::int32_t> piece_conductor, edge_conductor;
+  std::vector<double> raw_xyz, piece_nmetal, node_xyz, undecided_mid, undecided_dir;
+  std::vector<std::int64_t> edge_nodes, undecided_edge, undecided_ends;
+};
+EdgeStageDump DumpArrays(const EdgeClassification &classification, const ChainSet &chains);
 
 }  // namespace palace::identv2
 

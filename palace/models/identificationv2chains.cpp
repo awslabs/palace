@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -280,6 +281,139 @@ EdgeChain FinishChain(const EdgeClassification &c, const std::vector<char> &cont
   return ch;
 }
 
+// One chain's rows of the dump (EdgeStageDump): its raw nodes, pieces, kept indices, ends;
+// a loop is stored from its start, so its start is raw node 0.
+void AppendChain(const EdgeClassification &c, const EdgeChain &ch, EdgeStageDump &d)
+{
+  for (std::size_t i = 0; i < ch.node.size(); i++)
+  {
+    const Point3 &x = c.node[ch.node[i]];
+    d.raw_xyz.insert(d.raw_xyz.end(), x.begin(), x.end());
+    d.raw_fixed.push_back(ch.fixed[i]);
+    d.raw_nearband.push_back(ch.nearband[i]);
+  }
+  for (const std::int64_t e : ch.piece)
+  {
+    d.piece_class.push_back(c.edge_class[e]);
+    d.piece_conductor.push_back(c.conductor[e]);
+    d.piece_nmetal.insert(d.piece_nmetal.end(), c.n_metal[e].begin(), c.n_metal[e].end());
+  }
+  for (const std::size_t k : ch.kept)
+  {
+    d.kept.push_back(std::int64_t(k));
+  }
+  d.chain_offsets.push_back(d.chain_offsets.back() + std::int64_t(ch.node.size()));
+  d.kept_offsets.push_back(d.kept_offsets.back() + std::int64_t(ch.kept.size()));
+  d.chain_loop.push_back(ch.loop ? 1 : 0);
+  d.chain_ends.insert(d.chain_ends.end(), ch.ends.begin(), ch.ends.end());
+  d.loop_start.push_back(ch.loop ? 0 : -1);
+  d.start_rule.push_back(ch.start_rule);
+}
+
+// The dumped edges (EdgeStageDump), their class, m and conductor, and node_xyz: the nodes
+// they use, in node order. Returns their welded node ids.
+std::vector<std::array<std::int64_t, 2>> AppendEdges(const EdgeClassification &c,
+                                                     EdgeStageDump &d)
+{
+  std::vector<std::array<std::int64_t, 2>> edges;
+  for (std::size_t e = 0; e < c.edge.size(); e++)
+  {
+    if (c.edge_class[e] != kClassInterior && c.edge_class[e] != kClassNone)
+    {
+      edges.push_back(c.edge[e]);
+      d.edge_class.push_back(c.edge_class[e]);
+      d.edge_m.push_back(c.edge_m[e]);
+      d.edge_conductor.push_back(c.conductor[e]);
+    }
+  }
+  edges.insert(edges.end(), c.diel_edge.begin(), c.diel_edge.end());
+  d.edge_class.insert(d.edge_class.end(), c.diel_class.begin(), c.diel_class.end());
+  d.edge_m.insert(d.edge_m.end(), c.diel_m.begin(), c.diel_m.end());
+  d.edge_conductor.resize(edges.size(), -1);
+  std::vector<std::int64_t> id(c.node.size(), -1);
+  for (const auto &e : edges)
+  {
+    id[e[0]] = id[e[1]] = 0;
+  }
+  std::int64_t used = 0;
+  for (std::size_t i = 0; i < id.size(); i++)
+  {
+    if (id[i] == 0)
+    {
+      id[i] = used++;
+      d.node_xyz.insert(d.node_xyz.end(), c.node[i].begin(), c.node[i].end());
+    }
+  }
+  for (const auto &e : edges)
+  {
+    d.edge_nodes.insert(d.edge_nodes.end(), {id[e[0]], id[e[1]]});
+  }
+  return edges;
+}
+
+// The rows of the UNDECIDED and DIEL-UNDECIDED edges (EdgeStageDump): the edge's rank, its
+// midpoint and its unit direction from a to b (a < b, so a is the lexicographically smaller
+// end). Returns (welded node, row) of the UNDECIDED edges' nodes, sorted.
+std::vector<std::array<std::int64_t, 2>>
+AppendUndecidedEdges(const EdgeClassification &c,
+                     const std::vector<std::array<std::int64_t, 2>> &edges,
+                     EdgeStageDump &d)
+{
+  std::vector<std::array<std::int64_t, 2>> at;
+  for (std::size_t e = 0; e < edges.size(); e++)
+  {
+    const std::int8_t k = d.edge_class[e];
+    if (k != kClassUndecided && k != kClassDielUndecided)
+    {
+      continue;
+    }
+    const std::int64_t row = std::int64_t(d.undecided_edge.size());
+    d.undecided_edge.push_back(std::int64_t(e));
+    const Point3 &a = c.node[edges[e][0]], &b = c.node[edges[e][1]];
+    const Point3 v = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const double n = std::sqrt((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
+    for (int i = 0; i < 3; i++)
+    {
+      d.undecided_mid.push_back((a[i] + b[i]) / 2.0);
+      d.undecided_dir.push_back(v[i] / n);
+    }
+    if (k == kClassUndecided)
+    {
+      at.insert(at.end(), {{edges[e][0], row}, {edges[e][1], row}});
+    }
+  }
+  std::sort(at.begin(), at.end());
+  return at;
+}
+
+// (edge row, chain, end) of every chain end of kind END at a node of an UNDECIDED edge
+// (ruling R16: such a chain ENDs there), sorted.
+void AppendUndecidedEnds(const ChainSet &chains,
+                         const std::vector<std::array<std::int64_t, 2>> &at,
+                         EdgeStageDump &d)
+{
+  std::vector<std::array<std::int64_t, 3>> ends;
+  for (std::size_t i = 0; i < chains.chains.size(); i++)
+  {
+    const EdgeChain &ch = chains.chains[i];
+    for (std::int64_t j = 0; j < 2; j++)
+    {
+      const std::int64_t node = (j == 0) ? ch.node.front() : ch.node.back();
+      auto it =
+          std::lower_bound(at.begin(), at.end(), std::array<std::int64_t, 2>{node, -1});
+      for (; ch.ends[j] == kEndEnd && it != at.end() && (*it)[0] == node; ++it)
+      {
+        ends.push_back({(*it)[1], std::int64_t(i), j});
+      }
+    }
+  }
+  std::sort(ends.begin(), ends.end());
+  for (const auto &t : ends)
+  {
+    d.undecided_ends.insert(d.undecided_ends.end(), t.begin(), t.end());
+  }
+}
+
 }  // namespace
 
 ChainSet BuildChains(const EdgeClassification &c, double X, double R)
@@ -344,6 +478,20 @@ ChainSet BuildChains(const EdgeClassification &c, double X, double R)
                      std::make_pair(b.node[0], b.node[1]);
             });
   return out;
+}
+
+EdgeStageDump DumpArrays(const EdgeClassification &classification, const ChainSet &chains)
+{
+  EdgeStageDump d;
+  d.chain_offsets = {0};
+  d.kept_offsets = {0};
+  for (const EdgeChain &ch : chains.chains)
+  {
+    AppendChain(classification, ch, d);
+  }
+  const auto edges = AppendEdges(classification, d);
+  AppendUndecidedEnds(chains, AppendUndecidedEdges(classification, edges, d), d);
+  return d;
 }
 
 }  // namespace palace::identv2

@@ -6,14 +6,20 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <fmt/format.h>
 #include "models/identificationv2mesh.hpp"
 #include "utils/iodata.hpp"
+#include "utils/outputdir.hpp"
 
 namespace palace::identv2
 {
 
 namespace
 {
+
+// The passes of the seam in this process, each dumped as its own iteration<k> (ruling
+// P0-R5: an adaptive run passes once, so a run dumps iteration1).
+int seam_passes = 0;
 
 // The edge stage's lines (root only): what was gathered and what it cost, the tolerance,
 // and the sub-edges by class with the information rows of the array core.
@@ -109,10 +115,20 @@ void RouteIdentification(
                              kMatchingRadiusWithoutLibraryMeters);
   const auto started = std::chrono::steady_clock::now();
   const EdgeStageResult stage = RunEdgeStage(iodata, mesh, R);
-  PrintEdgeStage(
-      comm, stage,
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
-  PrintPerimeterTable(comm, stage, iodata.units.GetMeshLengthRelativeScale());
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  const double length_scale = iodata.units.GetMeshLengthRelativeScale();
+  PrintEdgeStage(comm, stage, seconds);
+  PrintPerimeterTable(comm, stage, length_scale);
+  // The dump for the bridge (design note 7): one directory per pass of the seam.
+  const fs::path dir = fs::path(iodata.problem.output) / "diagnostics" /
+                       "identification-v2" / fmt::format("iteration{:d}", ++seam_passes);
+  EnsureDirectory(dir, comm);
+  if (Mpi::Root(comm))
+  {
+    WriteEdgeStageDump(dir,
+                       EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
+  }
 }
 
 }  // namespace palace::identv2
