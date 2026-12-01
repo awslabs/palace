@@ -36,9 +36,8 @@ private:
   std::unique_ptr<mfem::FiniteElementSpace> fespace;
   std::unique_ptr<mfem::GridFunction> values;
 
-  // The positions of the DOFs, while the fields are distributed.
-  std::unique_ptr<mfem::FiniteElementSpace> position_fespace;
-  std::unique_ptr<mfem::GridFunction> positions;
+  // The positions of the DOFs, point by point, while the fields are distributed.
+  std::vector<double> positions;
   std::vector<char> in_part;
 
   int VDim() const { return sdim * static_cast<int>(names.size()); }
@@ -100,6 +99,9 @@ public:
 // MFEM's reader moves to the points of its basis.
 std::unique_ptr<mfem::GridFunction> FileNodes(const mfem::Mesh &mesh,
                                               const std::string &mesh_file);
+
+// Whether MFEM's reader moved the nodes of the file of a mesh (see FileNodes).
+bool MovedFileNodes(const mfem::Mesh &mesh, const std::string &mesh_file);
 
 }  // namespace palace::mesh
 

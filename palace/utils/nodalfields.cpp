@@ -367,14 +367,18 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
   sdim = mesh.SpaceDimension();
   const int n_cols = 3 * (static_cast<int>(names.size()) + 1), vdim = VDim();
 
-  // The nodes of the file, point by point, indexed by position.
-  const auto file_nodes = FileNodes(mesh, mesh_file);
-  const auto &nfespace = *file_nodes->FESpace();
-  const int n = nfespace.GetNDofs();
+  // The nodes of the file, point by point, indexed by position: those of the mesh, unless
+  // MFEM moved them.
+  const auto file_nodes =
+      MovedFileNodes(mesh, mesh_file) ? FileNodes(mesh, mesh_file) : nullptr;
+  const auto mesh_x =
+      file_nodes ? std::vector<double>() : DofPositions(*mesh.GetNodes()->FESpace());
+  const int n = file_nodes ? file_nodes->FESpace()->GetNDofs()
+                           : mesh.GetNodes()->FESpace()->GetNDofs();
   MFEM_VERIFY(static_cast<long long>(n) * vdim <= std::numeric_limits<int>::max(),
               "The " << names.size() << " design velocities at the " << n
                      << " nodes of the mesh are too many values for an MFEM vector!");
-  const auto *x = file_nodes->HostRead();
+  const auto *x = file_nodes ? file_nodes->HostRead() : mesh_x.data();
   const PointIndex index(x, n, sdim, Tolerance(x, n, sdim, 1.0e-9));
 
   // The fields on the nodal space of the mesh, read at the nodes of the file, on their own
@@ -382,13 +386,13 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
   fec.reset(
       mfem::FiniteElementCollection::New(mesh.GetNodes()->FESpace()->FEColl()->Name()));
   Reset(mesh);
-  const bool moved = (std::string(fec->Name()) != nfespace.FEColl()->Name());
+  const bool moved = static_cast<bool>(file_nodes);
   std::unique_ptr<mfem::FiniteElementSpace> vfespace;
   std::unique_ptr<mfem::GridFunction> v;
   if (moved)
   {
-    vfespace = std::make_unique<mfem::FiniteElementSpace>(&mesh, nfespace.FEColl(), vdim,
-                                                          mfem::Ordering::byNODES);
+    vfespace = std::make_unique<mfem::FiniteElementSpace>(
+        &mesh, file_nodes->FESpace()->FEColl(), vdim, mfem::Ordering::byNODES);
     v = std::make_unique<mfem::GridFunction>(vfespace.get());
     *v = 0.0;
   }
@@ -615,13 +619,9 @@ void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
 
 void NodalFields::EnsurePositions()
 {
-  if (!positions)
+  if (positions.empty())
   {
-    position_fespace = std::make_unique<mfem::FiniteElementSpace>(
-        fespace->GetMesh(), fec.get(), sdim, mfem::Ordering::byVDIM);
-    positions = std::make_unique<mfem::GridFunction>(position_fespace.get());
-    const auto x = DofPositions(*fespace);
-    std::ranges::copy(x, positions->HostWrite());
+    positions = DofPositions(*fespace);
   }
 }
 
@@ -650,13 +650,12 @@ std::vector<double> NodalFields::ExtractPart(const std::vector<int> &elements)
   const std::size_t n = dofs.size();
   const int vdim = VDim();
   std::vector<double> data(n * (sdim + vdim));
-  const auto *h_x = positions->HostRead();
   const auto *h_v = values->HostRead();
   for (std::size_t k = 0; k < n; k++)
   {
     for (int c = 0; c < sdim; c++)
     {
-      data[sdim * k + c] = h_x[position_fespace->DofToVDof(dofs[k], c)];
+      data[sdim * k + c] = positions[static_cast<std::size_t>(sdim) * dofs[k] + c];
     }
     for (int c = 0; c < vdim; c++)
     {
@@ -701,8 +700,7 @@ void NodalFields::Copy(mfem::Mesh &mesh)
 void NodalFields::Release()
 {
   std::vector<char>().swap(in_part);
-  positions.reset();
-  position_fespace.reset();
+  std::vector<double>().swap(positions);
   values.reset();
   fespace.reset();
 }
@@ -731,21 +729,27 @@ void NodalFields::Broadcast(MPI_Comm comm)
   }
 }
 
+bool MovedFileNodes(const mfem::Mesh &mesh, const std::string &mesh_file)
+{
+  const auto *nodes = mesh.GetNodes();
+  MFEM_VERIFY(nodes, "The nodes of a mesh file need the nodes of its mesh!");
+  if (nodes->FESpace()->GetMaxElementOrder() < 3)
+  {
+    return false;
+  }
+  mfem::named_ifgzstream fi(mesh_file);
+  std::string header;
+  fi >> header;
+  return header == "$MeshFormat";
+}
+
 std::unique_ptr<mfem::GridFunction> FileNodes(const mfem::Mesh &mesh,
                                               const std::string &mesh_file)
 {
   const auto *nodes = mesh.GetNodes();
-  MFEM_VERIFY(nodes, "The nodes of a mesh file need the nodes of its mesh!");
+  const bool uniform = MovedFileNodes(mesh, mesh_file);
   const auto &fespace = *nodes->FESpace();
   const int order = fespace.GetMaxElementOrder();
-  bool uniform = false;
-  if (order >= 3)
-  {
-    mfem::named_ifgzstream fi(mesh_file);
-    std::string header;
-    fi >> header;
-    uniform = (header == "$MeshFormat");
-  }
 
   // The positions, point by point.
   const int sdim = mesh.SpaceDimension();
