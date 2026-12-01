@@ -9,12 +9,14 @@ only. The profile is written in the keys Palace's library reader takes (Fabricat
 MetalThickness, OveretchDepth, SidewallAngle, TopRoundingRadius, BottomRoundingRadius,
 SubstratePermittivity; SidewallAngleDegrees is read as SidewallAngle's alias, as Palace
 reads it) and the layers as Layers {SA, MS, MA: [thickness um, relative permittivity]}. A
-reader refuses a missing or an unknown field (never a default); an entry whose library-wide
-stamps differ from its library's is refused with the cause STAMP.
+reader refuses a missing or an unknown field (never a default); an entry handed exponents
+other than its profile's own, or whose library-wide stamps differ from its library's, is
+refused with the cause STAMP.
 """
 
 import math
 
+from .exponents import type_rates
 from .profile import INTERFACE_TYPES, Layer, Process, Profile
 
 FABRICATION = (
@@ -27,8 +29,11 @@ FABRICATION = (
 SIDEWALL_ALIAS = "SidewallAngleDegrees"
 THIN_LEG_OPTIONS = ("meshed", "solved")
 
-# The stamps every entry of one library shares (S2.8: one profile per library).
-LIBRARY_WIDE = ("Fabrication", "Layers", "LimitForm", "ConvergenceBar")
+# The stamps every entry of one library shares (S2.8: one profile per library, and one
+# profile gives one set of rates).
+LIBRARY_WIDE = ("Fabrication", "Layers", "LimitForm", "Exponents", "ConvergenceBar")
+# A rate equals the profile's own within this (the solver refines it to full precision).
+RATE_TOLERANCE = 1e-12
 
 
 class StampRefused(ValueError):
@@ -76,18 +81,37 @@ def process_from_fields(fabrication, layers):
     )
 
 
+def _same_rate(given, own):
+    """A (rate, point) pair equals the profile's own: the same point, the rate within
+    RATE_TOLERANCE (None, a converged type, only as None)."""
+    if not isinstance(given, (tuple, list)) or len(given) != 2:
+        return False
+    (rate, point), (own_rate, own_point) = given, own
+    if point != own_point or (rate is None) != (own_rate is None):
+        return False
+    return rate is None or abs(rate - own_rate) <= RATE_TOLERANCE
+
+
 def entry_stamps(
     process, *, limit_form, levels_um, rates, convergence, check, thin_leg, builder
 ):
     """The stamps of one entry: rates {type: (rate, point)} as exponents.type_rates gives
-    them; convergence the model's convergence.model_record; check the third-level check's
-    check.check_model where it was built, else None; builder: the builder's own records."""
+    them, each equal to the profile's own (else STAMP); convergence the model's
+    convergence.model_record; check the third-level check's check.check_model where it was
+    built, else None; builder: the builder's own records."""
     from .forms import check_levels
 
     levels = check_levels(limit_form, levels_um)
     if sorted(rates) != sorted(INTERFACE_TYPES):
         raise StampRefused(
             "Exponents must name exactly %s, got %s" % (INTERFACE_TYPES, rates)
+        )
+    own = type_rates(process)
+    differ = [t for t in INTERFACE_TYPES if not _same_rate(rates[t], own[t])]
+    if differ:
+        raise StampRefused(
+            "Exponents differ from the profile's in %s: given %s, the profile's %s"
+            % (", ".join(differ), [rates[t] for t in differ], [own[t] for t in differ])
         )
     if thin_leg not in THIN_LEG_OPTIONS:
         raise StampRefused(
@@ -170,10 +194,27 @@ def library_stamps(entry):
     return {key: entry[key] for key in LIBRARY_WIDE}
 
 
+def _same_exponents(mine, theirs):
+    """Two stamped Exponents agree: the same types, and per type _same_rate."""
+    if sorted(mine) != sorted(theirs):
+        return False
+    pairs = [((mine[t]["Rate"], mine[t]["Point"]), theirs[t]) for t in mine]
+    return all(_same_rate(m, (o["Rate"], o["Point"])) for m, o in pairs)
+
+
 def refuse_other_library(entry, library):
-    """Publish check: an entry stamped otherwise than its library is refused (STAMP)."""
+    """Publish check: an entry stamped otherwise than its library is refused (STAMP); the
+    exponents agree within RATE_TOLERANCE, every other library-wide stamp exactly."""
     mine, theirs = library_stamps(entry), library_stamps(library)
-    differ = [key for key in LIBRARY_WIDE if mine[key] != theirs[key]]
+    differ = [
+        key
+        for key in LIBRARY_WIDE
+        if not (
+            _same_exponents(mine[key], theirs[key])
+            if key == "Exponents"
+            else mine[key] == theirs[key]
+        )
+    ]
     if differ:
         raise StampRefused("the entry differs from its library in %s" % ", ".join(differ))
     return entry

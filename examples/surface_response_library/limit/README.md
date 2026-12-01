@@ -76,9 +76,12 @@ growth halved: `retry_levels`); `NOT BUILT` with the cause `CONVERGENCE` after t
 
 `stamps.entry_stamps` writes the profile in the keys Palace's library reader takes, the
 layers, the limit form, the levels, the exponents, the convergence bar and record, the check
-where built, the thin-leg option (meshed or solved) and the builder's own records. The
-library-wide stamps (`LIBRARY_WIDE`: the profile, the layers, the limit form, the convergence
-bar) are equal on every entry; `refuse_other_library` refuses another with the cause `STAMP`.
+where built, the thin-leg option (meshed or solved) and the builder's own records. The rates it
+is handed must equal the profile's own (`exponents.type_rates(process)`: each rate within
+`RATE_TOLERANCE` = 1e-12 and at the same point), else it refuses with the cause `STAMP`. The
+library-wide stamps (`LIBRARY_WIDE`: the profile, the layers, the limit form, the exponents,
+the convergence bar) are equal on every entry (the exponents within `RATE_TOLERANCE`);
+`refuse_other_library` refuses another with the cause `STAMP`.
 The field names follow the draft of the shared schema page: a ruling on it changes
 `stamps.py` only.
 

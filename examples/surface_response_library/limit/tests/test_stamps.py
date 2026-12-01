@@ -118,11 +118,13 @@ class EntryTest(unittest.TestCase):
 
     def test_the_library_wide_stamps(self):
         self.assertEqual(
-            stamps.LIBRARY_WIDE, ("Fabrication", "Layers", "LimitForm", "ConvergenceBar")
+            stamps.LIBRARY_WIDE,
+            ("Fabrication", "Layers", "LimitForm", "Exponents", "ConvergenceBar"),
         )
         lib = stamps.library_stamps(self.entry())
         self.assertEqual(
-            sorted(lib), ["ConvergenceBar", "Fabrication", "Layers", "LimitForm"]
+            sorted(lib),
+            ["ConvergenceBar", "Exponents", "Fabrication", "Layers", "LimitForm"],
         )
         with self.assertRaises(stamps.StampRefused):
             stamps.library_stamps({"Fabrication": {}})
@@ -195,6 +197,66 @@ class FormStampTest(unittest.TestCase):
                 thin_leg="meshed",
                 builder={},
             )
+
+
+class ExponentStampTest(unittest.TestCase):
+    """A wrong exponent handed to the stamps is refused (code review MAJOR-1)."""
+
+    def stamp(self, rates):
+        return stamps.entry_stamps(
+            PROCESS_OF_RECORD,
+            limit_form="THEORY",
+            levels_um=[0.002, 0.001],
+            rates=rates,
+            convergence=planted_record(),
+            check=None,
+            thin_leg="meshed",
+            builder={},
+        )
+
+    def assert_refused(self, rates, types):
+        with self.assertRaises(stamps.StampRefused) as ctx:
+            self.stamp(rates)
+        self.assertEqual(ctx.exception.cause, "STAMP")
+        self.assertIn(
+            "Exponents differ from the profile's in %s:" % types, str(ctx.exception)
+        )
+
+    def test_the_offline_lanes_constants_are_refused(self):
+        # The offline section builder's 0.449 / 0.743 / 1/3 against the profile's own at
+        # 90 deg (0.448571 / 0.743102 / 1/3).
+        own = exponents.type_rates(PROCESS_OF_RECORD)
+        self.assert_refused(dict(own, SA=(0.449, "foot")), "SA")
+        offline = {"SA": (0.449, "foot"), "MS": (0.743, "triple"), "MA": (1 / 3, "top")}
+        self.assert_refused(offline, "SA, MS")
+
+    def test_sa_and_ma_swapped_are_refused(self):
+        own = exponents.type_rates(PROCESS_OF_RECORD)
+        self.assert_refused(dict(own, SA=own["MA"], MA=own["SA"]), "SA, MA")
+
+    def test_the_tolerance_the_point_and_the_form_of_a_rate(self):
+        own = exponents.type_rates(PROCESS_OF_RECORD)
+        sa, point = own["SA"]
+        self.assertEqual(
+            self.stamp(dict(own, SA=(sa + 5e-13, point)))["LimitForm"], "THEORY"
+        )
+        self.assert_refused(dict(own, SA=(sa + 2e-12, point)), "SA")
+        self.assert_refused(dict(own, SA=(sa, "triple")), "SA")
+        self.assert_refused(exponents.exponents(PROCESS_OF_RECORD), "SA, MS, MA")
+
+    def test_an_entry_whose_exponents_differ_from_its_librarys_is_refused(self):
+        entry = self.stamp(exponents.type_rates(PROCESS_OF_RECORD))
+        near = json.loads(json.dumps(stamps.library_stamps(entry)))
+        near["Exponents"]["SA"]["Rate"] += 5e-13
+        self.assertIs(stamps.refuse_other_library(entry, near), entry)
+        far = json.loads(json.dumps(near))
+        far["Exponents"]["SA"]["Rate"] = 0.449
+        with self.assertRaises(stamps.StampRefused) as ctx:
+            stamps.refuse_other_library(entry, far)
+        self.assertIn("differs from its library in Exponents", str(ctx.exception))
+        del far["Exponents"]["MA"]
+        with self.assertRaises(stamps.StampRefused):
+            stamps.refuse_other_library(entry, far)
 
 
 if __name__ == "__main__":
