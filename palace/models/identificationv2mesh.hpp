@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_MESH_HPP
 
 #include <cstdint>
+#include <string>
 #include <mfem.hpp>
 #include "models/identificationv2geometry.hpp"
 
@@ -59,8 +60,17 @@ struct EdgeStageResult
   long root_memory_before = 0, root_peak_memory = 0;
   EdgeClassification classification;
   ChainSet chains;
+  // The mesh file's coordinate digits and largest absolute coordinate (mesh::Load's two
+  // numbers), by MAX over the processes: the load line's input (SPEC S1.10 (1)).
+  int file_digits = 0;
+  double file_max_abs = 0.0;
 };
 EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, double R);
+
+// The coordinate-quantum line (SPEC S1.10 (1); design note 5.1): q = 10^(floor(log10 vmax)
+// - d + 1) of the file's digits d and largest coordinate vmax (0 without one) against the
+// filter's tolerance in the file's units.
+std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance);
 
 }  // namespace identv2
 

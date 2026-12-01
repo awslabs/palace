@@ -64,6 +64,28 @@ void PrintEdgeStage(MPI_Comm comm, const EdgeStageResult &stage, double seconds)
              ch.metal_side_nodes);
 }
 
+// THE PERIMETER TABLE (design note 6; lengths in mesh units: the classification's x the
+// relative scale) and the two load-time lines (SPEC S1.10; design note 5.1, 5.2).
+void PrintPerimeterTable(MPI_Comm comm, const EdgeStageResult &stage, double length_scale)
+{
+  const PerimeterLengths p = EdgeLengths(stage.classification);
+  const double k = length_scale;
+  Mpi::Print(
+      comm,
+      "IDENTIFICATION v2: perimeter table (mesh units): S {:.9g}, P {:.9g}, C {:.9g}, W "
+      "{:.9g}, UNDECIDED {:.9g}; Gamma = S + P {:.9g}; metal edges {:.9g}; "
+      "unclassified {:.9g}; DIEL {:.9g}, DIEL-UNDECIDED {:.9g}\n",
+      k * p.s, k * p.p, k * p.c, k * p.w, k * p.undecided, k * p.gamma, k * p.metal,
+      k * p.unclassified, k * p.diel, k * p.diel_undecided);
+  Mpi::Print(comm, "{}",
+             CoordinateQuantumLine(stage.file_digits, stage.file_max_abs,
+                                   FilterTolerance(stage.X, stage.R) * length_scale));
+  Mpi::Print(comm,
+             "IDENTIFICATION v2: {:d} raw edge nodes within [tol/4, 4 tol] of their raw "
+             "neighbours' segment, on {:d} chains\n",
+             stage.chains.nearband_nodes, stage.chains.nearband_chains);
+}
+
 }  // namespace
 
 bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &request)
@@ -90,6 +112,7 @@ void RouteIdentification(
   PrintEdgeStage(
       comm, stage,
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+  PrintPerimeterTable(comm, stage, iodata.units.GetMeshLengthRelativeScale());
 }
 
 }  // namespace palace::identv2

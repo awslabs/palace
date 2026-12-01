@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -15,6 +17,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -179,6 +182,8 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
       constexpr bool generate_edges = false, refine = false, fix_orientation = true;
       std::istringstream fi(coarse);
       smesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation);
+      std::tie(iodata.mesh_file_digits, iodata.mesh_file_max_abs) =
+          CoordinateDigits(*smesh);
       use_mesh_partitioner = false;
     }
   }
@@ -188,6 +193,8 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     if (Mpi::Root(comm) && !nc_file)
     {
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
+      std::tie(iodata.mesh_file_digits, iodata.mesh_file_max_abs) =
+          CoordinateDigits(*smesh);
       use_mesh_partitioner &= smesh->Conforming();
     }
     Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
@@ -205,6 +212,8 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     {
       // Only one process per node reads the serial mesh when not using the partitioner.
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
+      std::tie(iodata.mesh_file_digits, iodata.mesh_file_max_abs) =
+          CoordinateDigits(*smesh);
       MFEM_VERIFY(!(smesh->Nonconforming() && use_mesh_partitioner),
                   "Cannot use mesh partitioner on a nonconforming mesh!");
     }
@@ -2190,6 +2199,48 @@ std::array<double, 3> GetVertexCoordinates(const mfem::Mesh &mesh, int vertex)
     coordinates[d] = x[d];
   }
   return coordinates;
+}
+
+std::pair<int, double> CoordinateDigits(const mfem::Mesh &mesh)
+{
+  int digits = 0;
+  double max_abs = 0.0;
+  auto Scan = [&](double x)
+  {
+    x = std::abs(x);
+    if (!(x > 0.0))
+    {
+      return;
+    }
+    max_abs = std::max(max_abs, x);
+    // The scan stops at 17 digits (a full-precision file reaches them at its first
+    // mesher-made value); the largest value is read on.
+    for (int d = std::max(digits, 1); digits < 17 && d <= 17; d++)
+    {
+      char text[40];
+      std::snprintf(text, sizeof(text), "%.*e", d - 1, x);
+      if (std::strtod(text, nullptr) == x || d == 17)
+      {
+        digits = d;
+        break;
+      }
+    }
+  };
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    for (int d = 0; d < mesh.SpaceDimension(); d++)
+    {
+      Scan(mesh.GetVertex(v)[d]);
+    }
+  }
+  if (const mfem::GridFunction *nodes = mesh.GetNodes())
+  {
+    for (int i = 0; i < nodes->Size(); i++)
+    {
+      Scan((*nodes)(i));
+    }
+  }
+  return {digits, max_abs};
 }
 
 std::vector<BoundaryEdgeSegment> GetMeshEdgeSegments(const mfem::Mesh &mesh, int edge)

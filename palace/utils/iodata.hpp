@@ -48,6 +48,14 @@ public:
   // What mesh::Load keeps of a mesh file read in parallel, for mesh::Partition.
   std::shared_ptr<mesh::NCMeshFile> nc_mesh_file;
 
+  // What mesh::Load keeps of the mesh file's coordinates as parsed (before x / Lc), for the
+  // coordinate-quantum line of identification v2 (SPEC S1.10): the most significant digits
+  // any nonzero coordinate needs to be read back (at most 17) and the largest absolute
+  // coordinate, on this process (0 where it read no mesh). Kept for every run; read only at
+  // the seam of identification v2, which reduces them over the processes.
+  int mesh_file_digits = 0;
+  double mesh_file_max_abs = 0.0;
+
 private:
   bool init;
 

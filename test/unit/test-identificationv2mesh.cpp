@@ -4,13 +4,17 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 
 // Identification v2, package P1: the mesh side of the edge stage (the packer, X, the gather
@@ -163,6 +167,55 @@ TEST_CASE("IdentificationV2 packer reads kinds, materials and untagged faces",
   CHECK(quads.quadrilateral_other == 0);
 }
 
+TEST_CASE_METHOD(test::PerRankTempDir,
+                 "IdentificationV2 load line: the file's coordinate digits and its quantum",
+                 "[identificationv2][Serial]")
+{
+  // T9 (a), (b): a cube at 5000 + x / 3 written at 12 and at 17 significant digits (its
+  // values then need 16) and read
+  // by mesh::Load, which keeps the digits as parsed (before x / Lc). The 12-digit file has
+  // a 1e-8 lattice at 5,000, above the filter's tolerance there: the line fires; the
+  // full-precision file does not. Zeros carry no digits.
+  auto cube = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON);
+  CHECK(mesh::CoordinateDigits(cube) == std::pair<int, double>{1, 1.0});
+  for (int v = 0; v < cube.GetNV(); v++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      cube.GetVertex(v)[d] = 5000.0 + cube.GetVertex(v)[d] / 3.0;
+    }
+  }
+  auto Load = [&](int precision)
+  {
+    const auto path = temp_dir / ("cube-" + std::to_string(precision) + ".mesh");
+    {
+      std::ofstream os(path);
+      os.precision(precision);
+      cube.Print(os);
+    }
+    IoData iodata(Units(1.0, 1.0));
+    iodata.model.mesh = path.string();
+    iodata.model.clean_unused_elements = false;
+    mesh::Load(iodata, MPI_COMM_WORLD);
+    return std::pair<int, double>{iodata.mesh_file_digits, iodata.mesh_file_max_abs};
+  };
+  const auto [d12, v12] = Load(12);
+  const auto [d17, v17] = Load(17);
+  CHECK(d12 == 12);
+  CHECK(d17 == 16);
+  CHECK((v12 > 5000.33 && v12 < 5000.34 && v17 == 5000.0 + 1.0 / 3.0));
+  const double tol = FilterTolerance(v17, 1.9e-6);
+  CHECK_THAT(CoordinateQuantumLine(d12, v12, tol),
+             Catch::Matchers::StartsWith("IDENTIFICATION v2: re-mesh reproducibility not "
+                                         "guaranteed for this file (coordinate quantum "
+                                         "1.000e-08 > filter tolerance"));
+  CHECK_THAT(
+      CoordinateQuantumLine(d17, v17, tol),
+      Catch::Matchers::StartsWith("IDENTIFICATION v2: coordinate quantum 1.000e-12 <="));
+  CHECK(CoordinateQuantumLine(0, 0.0, tol).find("quantum 0.000e+00 <=") !=
+        std::string::npos);
+}
+
 TEST_CASE("IdentificationV2 edge stage is the same at every rank count and partition",
           "[identificationv2][Serial][Parallel]")
 {
@@ -186,6 +239,12 @@ TEST_CASE("IdentificationV2 edge stage is the same at every rank count and parti
   CHECK(reference.gathered_bytes == 224 * 88);
   CHECK(reference.classification.untagged_dropped == 0);
   CHECK(reference.X == 1.0);
+  // The perimeter table's lengths (design note 6): S 2 x 1/2, P 1/2, C 1/2; metal = S + P +
+  // C.
+  const PerimeterLengths lengths = EdgeLengths(reference.classification);
+  CHECK((lengths.s == 1.0 && lengths.p == 0.5 && lengths.c == 0.5 && lengths.gamma == 1.5));
+  CHECK((lengths.metal == 2.0 && lengths.unclassified == 0.0));
+  CHECK(lengths.w + lengths.undecided + lengths.diel + lengths.diel_undecided == 0.0);
 
   // The partitions: METIS's; a rank wall on the sheet's plane (z < 1/2 on rank 0, the rest
   // on rank 1, any other rank empty); every element on its own stride; an empty root.

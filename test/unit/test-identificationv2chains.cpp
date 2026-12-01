@@ -302,6 +302,33 @@ TEST_CASE("IdentificationV2 chains: the metal-side counter of ruling P1-R1",
   CHECK(Count({0, 1, 0}, {0, 0.8, 0.6}, {0, 0.6, 0.8}) == 0);
 }
 
+TEST_CASE("IdentificationV2 chains: the near-tolerance band of the load line",
+          "[identificationv2][Serial]")
+{
+  // SPEC S1.10 (2): a raw node whose offset from its raw neighbours' segment lies in
+  // [tol / 4, 4 tol] is counted, whether the filter keeps it (2 tol) or removes it
+  // (tol / 2); 8 tol and tol / 10 are outside the band.
+  const double tol = FilterTolerance(2.0, kR);
+  auto Band = [](double offset)
+  {
+    EdgeClassification c;
+    c.node = {{0, 0, 0}, {1, offset, 0}, {2, 0, 0}};
+    c.edge = {{0, 1}, {1, 2}};
+    c.edge_class = {kClassS, kClassS};
+    c.edge_m = {1, 1};
+    c.conductor = {1, 1};
+    c.n_metal = {{0, 1, 0}, {0, 1, 0}};
+    const auto set = BuildChains(c, 2.0, kR);
+    REQUIRE(set.chains.size() == 1);
+    CHECK(set.nearband_chains == set.nearband_nodes);
+    return std::make_pair(set.nearband_nodes, set.chains[0].kept.size());
+  };
+  CHECK(Band(2.0 * tol) == std::make_pair(std::int64_t(1), std::size_t(3)));
+  CHECK(Band(0.5 * tol) == std::make_pair(std::int64_t(1), std::size_t(2)));
+  CHECK(Band(8.0 * tol) == std::make_pair(std::int64_t(0), std::size_t(3)));
+  CHECK(Band(0.1 * tol) == std::make_pair(std::int64_t(0), std::size_t(2)));
+}
+
 TEST_CASE(
     "IdentificationV2 chains: base 12's nonconforming layouts equal P1's oracle chains",
     "[identificationv2][Serial]")

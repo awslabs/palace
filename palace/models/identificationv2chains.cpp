@@ -114,6 +114,7 @@ void Reverse(EdgeChain &ch)
     std::reverse(ch.node.begin(), ch.node.end());
     std::reverse(ch.piece.begin(), ch.piece.end());
     std::reverse(ch.fixed.begin(), ch.fixed.end());
+    std::reverse(ch.nearband.begin(), ch.nearband.end());
     for (auto &k : ch.kept)
     {
       k = n - 1 - k;
@@ -127,6 +128,7 @@ void Reverse(EdgeChain &ch)
   {
     r.node[j] = ch.node[(n - j) % n];
     r.fixed[j] = ch.fixed[(n - j) % n];
+    r.nearband[j] = ch.nearband[(n - j) % n];
     r.piece[j] = ch.piece[(2 * n - j - 1) % n];
   }
   for (auto &k : r.kept)
@@ -144,6 +146,7 @@ void Rotate(EdgeChain &ch, std::size_t s)
   std::rotate(ch.node.begin(), ch.node.begin() + s, ch.node.end());
   std::rotate(ch.piece.begin(), ch.piece.begin() + s, ch.piece.end());
   std::rotate(ch.fixed.begin(), ch.fixed.begin() + s, ch.fixed.end());
+  std::rotate(ch.nearband.begin(), ch.nearband.begin() + s, ch.nearband.end());
   for (auto &k : ch.kept)
   {
     k = (k + n - s) % n;
@@ -237,6 +240,16 @@ EdgeChain FinishChain(const EdgeClassification &c, const std::vector<char> &cont
     P.insert(P.end(), c.node[v].begin(), c.node[v].end());
   }
   ch.kept = KeptNodes(P, ch.loop, X, R, ch.fixed);
+  // The near-tolerance band (SPEC S1.10 (2)): phase 1's offset of every raw node with two
+  // raw neighbours from their segment, within [tol / 4, 4 tol].
+  const double tol = FilterTolerance(X, R);
+  ch.nearband.assign(n, 0);
+  for (std::size_t k = ch.loop ? 0 : 1; k < (ch.loop ? n : n - 1); k++)
+  {
+    const double d = SegmentDistance(c.node[ch.node[k]], c.node[ch.node[(k + n - 1) % n]],
+                                     c.node[ch.node[(k + 1) % n]]);
+    ch.nearband[k] = (0.25 * tol <= d && d <= 4.0 * tol) ? 1 : 0;
+  }
   // A raw node the filter removes, between two raw pieces whose metal sides differ by more
   // than 60 degrees (n_metal . n_metal < 1/2: a flip reads -1, the same hand 1 to
   // round-off): counted, and with the switch on a non-zero count stops the run.
@@ -314,6 +327,9 @@ ChainSet BuildChains(const EdgeClassification &c, double X, double R)
     out.loops += ch.loop ? 1 : 0;
     out.raw_nodes += std::int64_t(ch.node.size());
     out.kept_nodes += std::int64_t(ch.kept.size());
+    const auto band = std::count(ch.nearband.begin(), ch.nearband.end(), 1);
+    out.nearband_nodes += band;
+    out.nearband_chains += (band > 0) ? 1 : 0;
     for (const auto end : ch.ends)
     {
       out.end_ends += (end == kEndEnd) ? 1 : 0;

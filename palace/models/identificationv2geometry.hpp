@@ -111,6 +111,9 @@ struct EdgeChain
   std::vector<std::int64_t> node, piece;
   std::vector<std::uint8_t> fixed;
   std::vector<std::size_t> kept;
+  // Per raw node with two raw neighbours: its offset from their segment within
+  // [tol / 4, 4 tol] (the near-tolerance band of SPEC S1.10 (2)).
+  std::vector<std::uint8_t> nearband;
   std::array<std::int8_t, 2> ends{kEndNone, kEndNone};
   // A loop's start rule: 0 = PROVISIONAL, its lexicographically smallest kept node (ruling
   // P1-R5; the rule of record after reference round 13).
@@ -124,12 +127,23 @@ struct ChainSet
 {
   std::vector<EdgeChain> chains;
   std::int64_t loops = 0, end_ends = 0, junction_ends = 0, raw_nodes = 0, kept_nodes = 0,
-               metal_side_nodes = 0;
+               metal_side_nodes = 0, nearband_nodes = 0, nearband_chains = 0;
 };
 
 // THE CHAIN BUILDER (SPEC S1.5, S1.8): the walk, the fixed nodes, THE EXACT FILTER on every
 // whole chain at X and R, the direction and the loop start.
 ChainSet BuildChains(const EdgeClassification &classification, double X, double R);
+
+// THE PERIMETER TABLE's lengths (design note 6; base 12 classify.py:262-270), summed over
+// the sub-edges in their order: per class, Gamma = S + P, every metal edge (a metal
+// incidence, neither INTERIOR nor NONE), the unclassified ones (a metal incidence and NONE:
+// expected 0), and the dielectric folds; in the classification's units.
+struct PerimeterLengths
+{
+  double s = 0.0, p = 0.0, c = 0.0, w = 0.0, undecided = 0.0, gamma = 0.0, metal = 0.0,
+         unclassified = 0.0, diel = 0.0, diel_undecided = 0.0;
+};
+PerimeterLengths EdgeLengths(const EdgeClassification &classification);
 
 }  // namespace palace::identv2
 

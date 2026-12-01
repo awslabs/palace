@@ -651,4 +651,30 @@ EdgeClassification ClassifyBoundaryTriangles(const BoundaryTriangles &triangles,
   return out;
 }
 
+PerimeterLengths EdgeLengths(const EdgeClassification &c)
+{
+  PerimeterLengths p;
+  for (std::size_t e = 0; e < c.edge.size(); e++)
+  {
+    const double L = Norm(Minus(c.node[c.edge[e][1]], c.node[c.edge[e][0]]));
+    const std::int8_t k = c.edge_class[e];
+    p.s += (k == kClassS) ? L : 0.0;
+    p.p += (k == kClassP) ? L : 0.0;
+    p.c += (k == kClassC) ? L : 0.0;
+    p.w += (k == kClassW) ? L : 0.0;
+    p.undecided += (k == kClassUndecided) ? L : 0.0;
+    const bool metal = c.edge_m[e] >= 1;
+    p.metal += (metal && k != kClassInterior && k != kClassNone) ? L : 0.0;
+    p.unclassified += (metal && k == kClassNone) ? L : 0.0;
+  }
+  for (std::size_t e = 0; e < c.diel_edge.size(); e++)
+  {
+    const double L = Norm(Minus(c.node[c.diel_edge[e][1]], c.node[c.diel_edge[e][0]]));
+    p.diel += (c.diel_class[e] == kClassDiel) ? L : 0.0;
+    p.diel_undecided += (c.diel_class[e] == kClassDielUndecided) ? L : 0.0;
+  }
+  p.gamma = p.s + p.p;
+  return p;
+}
+
 }  // namespace palace::identv2

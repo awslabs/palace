@@ -46,7 +46,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     memory, the tolerance, the sub-edges by class) and THE CHAIN BUILDER's line
     (`identificationv2chains.cpp`, contraction off: whole chains of the S and P edges, ends
     at contacts and junctions, loops with a provisional start, every chain through the exact
-    filter with its fixed nodes); nothing else is changed by it. With the
+    filter with its fixed nodes), THE PERIMETER TABLE (lengths by class in mesh units) and
+    THE TWO LOAD-TIME LINES of the new identification (the mesh file's coordinate quantum
+    against the filter's tolerance; the chain nodes within a factor 4 of it); nothing else is
+    changed by it. The mesh load keeps two numbers of the file's coordinates for it in every
+    run, with no output. With the
     switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.

@@ -7,7 +7,9 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
+#include <fmt/format.h>
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
@@ -210,6 +212,10 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
   EdgeStageResult result;
   result.root_memory_before = root ? memory_reporting::GetCurrentMemory() : 0;
   result.X = GlobalCoordinateExtent(mesh);
+  result.file_digits = iodata.mesh_file_digits;
+  result.file_max_abs = iodata.mesh_file_max_abs;
+  Mpi::GlobalMax(1, &result.file_digits, comm);
+  Mpi::GlobalMax(1, &result.file_max_abs, comm);
   result.R = R;
   LocalTrianglePack pack = PackLocalTriangles(iodata, mesh);
   // Per triangle 9 doubles and 4 ints (attribute, kind, two materials): 88 B.
@@ -248,6 +254,23 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
     result.root_peak_memory = memory_reporting::GetPeakMemory();
   }
   return result;
+}
+
+std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance)
+{
+  const double q = (digits > 0 && max_abs > 0.0)
+                       ? std::pow(10.0, std::floor(std::log10(max_abs)) - digits + 1)
+                       : 0.0;
+  if (q > tolerance)
+  {
+    return fmt::format("IDENTIFICATION v2: re-mesh reproducibility not guaranteed for this "
+                       "file (coordinate quantum {:.3e} > filter tolerance {:.3e}, mesh "
+                       "units)\n",
+                       q, tolerance);
+  }
+  return fmt::format("IDENTIFICATION v2: coordinate quantum {:.3e} <= filter tolerance "
+                     "{:.3e} (mesh units)\n",
+                     q, tolerance);
 }
 
 }  // namespace palace::identv2
