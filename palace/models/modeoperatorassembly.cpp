@@ -447,7 +447,7 @@ void ApplyVDBackTransform(ComplexVector &e0, std::complex<real_t> kn, int nd_siz
   et.Imag().MakeRef(e0.Imag(), 0, nd_size);
   en.Real().MakeRef(e0.Real(), nd_size, h1_size);
   en.Imag().MakeRef(e0.Imag(), nd_size, h1_size);
-  const auto ikn_inv = 1.0 / (std::complex<real_t>(0.0, 1.0) * kn);
+  const auto ikn_inv = real_t{1} / (std::complex<real_t>(0.0, 1.0) * kn);
   ComplexVector::AXPBY(ikn_inv, en.Real(), en.Imag(), 0.0, en.Real(), en.Imag());
 }
 

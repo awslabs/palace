@@ -10,6 +10,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -201,8 +202,8 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
   MFEM_ASSERT(group_idx < boundaries.size(),
               "SurfaceConductivityOperator::EvaluateScalar: group_idx out of range!");
   const auto &bdr = boundaries[group_idx];
-  const std::complex<real_t> delta = std::sqrt(2.0 / (bdr.mu * bdr.sigma * omega));
-  const std::complex<real_t> base = 1.0 / (bdr.sigma * delta);
+  const std::complex<real_t> delta = std::sqrt(real_t{2} / (bdr.mu * bdr.sigma * omega));
+  const std::complex<real_t> base = real_t{1} / (bdr.sigma * delta);
   // Half-space limit: Z = (1 + i)·base.
   std::complex<real_t> Z = std::complex<real_t>(1.0, 1.0) * base;
   if (bdr.h > 0.0)
@@ -219,7 +220,7 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
     Z = base * (shp + std::complex<real_t>(0.0, 1.0) * shm) / den;
   }
   // The BC term has coefficient iω/Z (like for standard lumped surface impedance).
-  return 1i * omega / Z;
+  return std::complex<real_t>(0.0, 1.0) * omega / Z;
 }
 
 void SurfaceConductivityOperator::AddBoundaryMassBdrCoefficients(
@@ -232,7 +233,8 @@ void SurfaceConductivityOperator::AddBoundaryMassBdrCoefficients(
   {
     const auto &bdr = boundaries[g];
     fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(bdr.ext_attr_list), coeff);
-    fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(bdr.int_attr_list), 2.0 * coeff);
+    fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(bdr.int_attr_list),
+                           real_t{2} * coeff);
   }
 }
 

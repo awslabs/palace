@@ -231,9 +231,13 @@ void ProjectPathTo2D(std::vector<std::vector<double>> &path, const mfem::Vector 
     {
       continue;
     }
-    mfem::Vector p3d(p.data(), 3);
+    mfem::Vector p3d(3);
+    for (int i = 0; i < 3; i++)
+    {
+      p3d(i) = static_cast<real_t>(p[i]);
+    }
     mfem::Vector p2d = mesh::Project3Dto2D(p3d, centroid, e1, e2);
-    p.assign({p2d(0), p2d(1)});
+    p.assign({static_cast<double>(p2d(0)), static_cast<double>(p2d(1))});
   }
 }
 

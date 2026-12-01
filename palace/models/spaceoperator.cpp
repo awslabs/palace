@@ -28,6 +28,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/units.hpp"
 
@@ -1809,8 +1810,8 @@ SpaceOperator::GetFarfieldPoleTerms(Operator::DiagonalPolicy diag_policy)
   std::vector<FarfieldPoleTerm> terms;
   if (auto M_ff = GetFarfieldBoundaryCurlCurlMatrix<ComplexOperator>(diag_policy))
   {
-    terms.push_back(
-        {std::move(M_ff), [](std::complex<real_t> lambda) { return real_t{-0.5} / lambda; }});
+    terms.push_back({std::move(M_ff),
+                     [](std::complex<real_t> lambda) { return real_t{-0.5} / lambda; }});
   }
   // The scalars refer to the farfield operator of this SpaceOperator, which outlives them.
   const auto &farfield_op = surface_terms.GetFarfieldOp();
@@ -2113,7 +2114,8 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
   MaterialPropertyCoefficient fb_mass(mat_op.MaxCeedBdrAttribute());
   for (const auto &elem : data.elems)
   {
-    fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()), 1.0);
+    fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()),
+                                real_t{1});
   }
   BilinearForm m_bdr(nd_fespace);
   if (!fb_mass.IsExactlyZero())
@@ -2998,7 +3000,7 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, real_t omega,
   RHS = 0.0;
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
                                            /*time_harmonic*/ true);
-  RHS *= 1i * omega;
+  RHS *= std::complex<real_t>(0.0, 1.0) * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
   return nnz1 || nnz2;
@@ -3118,7 +3120,7 @@ void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, real_t omega_r
   const std::complex<real_t> ee(rr - ii, 2.0 * ri);
   if (std::abs(ee) > 0.0)
   {
-    const std::complex<real_t> rot = std::polar(1.0, -0.5 * std::arg(ee));
+    const std::complex<real_t> rot = std::polar(real_t{1}, real_t{-0.5} * std::arg(ee));
     ComplexVector::AXPBY(rot, Et_primary.Real(), Et_primary.Imag(), 0.0, Et_primary.Real(),
                          Et_primary.Imag());
   }

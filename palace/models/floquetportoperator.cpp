@@ -15,6 +15,7 @@
 #include "utils/configfile.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -622,13 +623,13 @@ void FloquetPortData::Initialize(real_t omega)
   // with its user conductivity, whose loss makes the propagation constants complex. A
   // constant port medium keeps its real permittivity, without a loss tangent or
   // conductivity.
-  mu_eps_port = (port_material < 0)
-                    ? std::complex<real_t>(mu_eps_port_inf, 0.0)
-                    : std::complex<real_t>(
-                          static_cast<double>(mu_r_port) *
-                          mat_op.EvaluateFrequencyDependentWavePermittivity(
-                              static_cast<std::size_t>(port_material),
-                              std::complex<double>(0.0, omega)));
+  mu_eps_port =
+      (port_material < 0)
+          ? std::complex<real_t>(mu_eps_port_inf, 0.0)
+          : std::complex<real_t>(static_cast<double>(mu_r_port) *
+                                 mat_op.EvaluateFrequencyDependentWavePermittivity(
+                                     static_cast<std::size_t>(port_material),
+                                     std::complex<double>(0.0, omega)));
 
   // Compute k_F at this frequency. When frequency scaling is active, the stored k_F is
   // k₀ = k_F/ω (frequency-independent), so k_F(ω) = ω × k₀. Without scaling, k_F is the
@@ -706,9 +707,10 @@ std::complex<real_t> FloquetPortData::ComputeDtNCorrectionCoeff(const FloquetOrd
 {
   // Compute g_correction = g_full - g_uniform for a single mode.
   // g_uniform uses the TE (0,0) propagation constant as the Robin reference.
-  std::complex<real_t> g_uniform = 1i * gamma0 / (mu_r_port * port_area);
+  std::complex<real_t> g_uniform =
+      std::complex<real_t>{0, 1} * gamma0 / (mu_r_port * port_area);
   std::complex<real_t> g_full = ComputeDtNFullCoeff(order, is_te);
-  if (g_full == 0.0)
+  if (g_full == real_t{0})
   {
     return 0.0;
   }
@@ -792,7 +794,7 @@ void FloquetPortData::AddBoundaryTerms(std::vector<const ComplexVector *> &v,
     {
       auto p = PolIndex(is_te);
       auto g_k = ComputeDtNCorrectionCoeff(order, is_te);
-      if (g_k != 0.0)
+      if (g_k != real_t{0})
       {
         v.push_back(&order.v[p]);
         g.push_back(g_k);

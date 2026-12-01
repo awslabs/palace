@@ -369,7 +369,8 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<real_t> omega,
   for (int i = 0; i < num_conv; i++)
   {
     distance[i] = mode_assembly::TargetDistance(
-        mode_assembly::PropagationConstant(-sigma - 1.0 / eigen->GetEigenvalue(i), omega),
+        mode_assembly::PropagationConstant(-sigma - real_t{1} / eigen->GetEigenvalue(i),
+                                           omega),
         kn_target);
   }
   mode_perm.resize(num_conv);
@@ -454,7 +455,7 @@ void ModeEigenSolver::GetEigenvector(int i, ComplexVector &x) const
 
 std::complex<real_t> ModeEigenSolver::GetPropagationConstant(int i) const
 {
-  return mode_assembly::PropagationConstant(-sigma_cached - 1.0 / GetEigenvalue(i),
+  return mode_assembly::PropagationConstant(-sigma_cached - real_t{1} / GetEigenvalue(i),
                                             omega_cached);
 }
 bool ModeEigenSolver::IsPropagating(std::complex<real_t> kn)

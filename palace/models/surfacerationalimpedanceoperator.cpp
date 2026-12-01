@@ -11,6 +11,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -127,8 +128,8 @@ void SurfaceRationalImpedanceOperator::SetUpBoundaryProperties(
                 "Rational impedance boundary requires nonempty \"Numerator\" and "
                 "\"Denominator\" coefficient lists!");
     auto &bdr = boundaries.emplace_back();
-    bdr.num = data.num;
-    bdr.den = data.den;
+    bdr.num.assign(data.num.begin(), data.num.end());
+    bdr.den.assign(data.den.begin(), data.den.end());
     // Long division of the Robin coefficient g(s) = s·D(s)/N(s) = P(s) + R(s)/N(s): the
     // polynomial part P is exactly representable in a polynomial eigenvalue pencil, while
     // the strictly proper remainder R/N carries the poles of g (the zeros of Zs). This is
@@ -224,7 +225,7 @@ double SurfaceRationalImpedanceOperator::GetStaticRobinCoefficient(int idx) cons
   // Robin coefficient is g(s) = s·D/N ~ (d/n) s^(1 + zd - zn), also when N and D have a
   // common factor s.
   const auto &bdr = boundaries[idx];
-  auto LowestOrder = [](const std::vector<double> &p)
+  auto LowestOrder = [](const auto &p)
   {
     std::size_t z = 0;
     while (z < p.size() && p[p.size() - 1 - z] == 0.0)

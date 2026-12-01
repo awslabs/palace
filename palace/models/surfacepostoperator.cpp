@@ -236,7 +236,7 @@ SurfacePostOperator::InterfaceDielectricData::GetCoefficient(
 SurfacePostOperator::FarFieldData::FarFieldData(const config::FarFieldPostData &data,
                                                 const mfem::ParMesh &mesh,
                                                 const mfem::Array<int> &bdr_attr_marker)
-  : thetaphis(data.thetaphis)
+  : thetaphis(data.thetaphis.begin(), data.thetaphis.end())
 {
   // Store boundary attributes for this postprocessing boundary.
   attr_list = SetUpBoundaryProperties(data, bdr_attr_marker);
@@ -468,7 +468,8 @@ std::complex<real_t> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
       MFEM_VERIFY(func_imag && func_imag->IsValid(),
                   "libCEED postprocessing was expected for the lossy electric surface "
                   "flux, but SurfaceFunctional could not assemble!");
-      flux += 1i * func_imag->EvalFlux(E, B, omega);
+      flux += std::complex<real_t>(0.0, 1.0) *
+              std::complex<real_t>(func_imag->EvalFlux(E, B, omega));
     }
     return power_weight * flux;
   }
@@ -513,8 +514,9 @@ std::complex<real_t> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunc
     }
     if (complex_permittivity)
     {
-      dot += 1i * std::complex<real_t>(Integrate(&E->Real(), nullptr, true),
-                                       Integrate(&E->Imag(), nullptr, true));
+      dot += std::complex<real_t>(0.0, 1.0) *
+             std::complex<real_t>(Integrate(&E->Real(), nullptr, true),
+                                  Integrate(&E->Imag(), nullptr, true));
     }
   }
   Mpi::GlobalSum(1, &dot, (E) ? E->GetComm() : B->GetComm());

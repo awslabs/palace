@@ -14,6 +14,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -226,7 +227,7 @@ void FarfieldBoundaryOperator::CheckFloquetPassivity(const config::SolverData &s
     T.SetIntPoint(&mfem::Geometries.GetCenter(T.GetGeometryType()));
     mfem::CalcOrtho(T.Jacobian(), normal);
     const real_t k_n = (k * normal) / normal.Norml2();
-    kt_c_max[0] = std::max(kt_c_max[0], std::sqrt(std::max(k * k - k_n * k_n, 0.0)));
+    kt_c_max[0] = std::max(kt_c_max[0], std::sqrt(std::max(k * k - k_n * k_n, real_t{0})));
   }
   const auto bdr_attr_mat = mat_op.GetBdrAttributeToMaterial();
   for (auto attr : mat_op.GetCeedBdrAttributes(farfield_attr))

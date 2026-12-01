@@ -64,15 +64,16 @@ LumpedPortData::LumpedPortData(const config::LumpedPortData &data,
   {
     mfem::Array<int> attr_list;
     attr_list.Append(elem.attributes.data(), elem.attributes.size());
+    const std::array<real_t, 3> dir{static_cast<real_t>(elem.direction[0]),
+                                    static_cast<real_t>(elem.direction[1]),
+                                    static_cast<real_t>(elem.direction[2])};
     switch (elem.coordinate_system)
     {
       case CoordinateSystem::CYLINDRICAL:
-        elems.push_back(
-            std::make_unique<CoaxialElementData>(elem.direction, attr_list, mesh));
+        elems.push_back(std::make_unique<CoaxialElementData>(dir, attr_list, mesh));
         break;
       case CoordinateSystem::CARTESIAN:
-        elems.push_back(
-            std::make_unique<UniformElementData>(elem.direction, attr_list, mesh));
+        elems.push_back(std::make_unique<UniformElementData>(dir, attr_list, mesh));
         break;
     }
   }
@@ -131,15 +132,15 @@ LumpedPortData::GetCharacteristicImpedance(real_t omega,
   }
   if (std::abs(L) > 0.0 && (branch == Branch::TOTAL || branch == Branch::L))
   {
-    Y += 1.0 / (1i * omega * L);
+    Y += real_t{1} / (std::complex<real_t>(0.0, 1.0) * omega * L);
   }
   if (std::abs(C) > 0.0 && (branch == Branch::TOTAL || branch == Branch::C))
   {
-    Y += 1i * omega * C;
+    Y += std::complex<real_t>(0.0, 1.0) * omega * C;
   }
   MFEM_VERIFY(std::abs(Y) > 0.0,
               "Characteristic impedance requested for lumped port with zero admittance!")
-  return 1.0 / Y;
+  return real_t{1} / Y;
 }
 
 real_t LumpedPortData::GetExcitationPower() const
@@ -358,7 +359,8 @@ std::complex<real_t> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
     pr.UseDevice(false);
     pr.Assemble();
     pr.UseDevice(true);
-    dot = -(pr * E.Real()) + (has_imag ? -1i * (pr * E.Imag()) : 0.0);
+    dot = -(pr * E.Real()) +
+          (has_imag ? -std::complex<real_t>(0.0, 1.0) * (pr * E.Imag()) : real_t{0});
   }
   if (has_imag)
   {
@@ -368,7 +370,7 @@ std::complex<real_t> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
     pi.UseDevice(false);
     pi.Assemble();
     pi.UseDevice(true);
-    dot += -(pi * E.Imag()) + 1i * (pi * E.Real());
+    dot += -(pi * E.Imag()) + std::complex<real_t>(0.0, 1.0) * (pi * E.Real());
     Mpi::GlobalSum(1, &dot, E.ParFESpace()->GetComm());
     return weight * dot;
   }

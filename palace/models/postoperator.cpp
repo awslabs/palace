@@ -215,7 +215,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
     {
       for (const auto &[idx, src] : plane_wave_op)
       {
-        const double theta = std::acos(std::clamp(-src.direction(2), -1.0, 1.0));
+        const double theta = std::acos(std::clamp<double>(-src.direction(2), -1.0, 1.0));
         double phi = std::atan2(-src.direction(1), -src.direction(0));
         if (phi < 0.0)
         {
@@ -266,7 +266,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
         mfem::Vector p(pt.size());
         for (int d = 0; d < static_cast<int>(pt.size()); d++)
         {
-          p(d) = pt[d];  // Already nondimensionalized.
+          p(d) = static_cast<real_t>(pt[d]);  // Already nondimensionalized.
         }
         path.push_back(std::move(p));
       }
@@ -2250,8 +2250,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
           auto it_tm = S_all.find({m, n, false});
           auto s_te = (it_te != S_all.end()) ? it_te->second : 0.0;
           auto s_tm = (it_tm != S_all.end()) ? it_tm->second : 0.0;
-          circ[{m, n, true}] = (s_te + 1i * s_tm) * inv_sqrt2;   // RHC
-          circ[{m, n, false}] = (s_te - 1i * s_tm) * inv_sqrt2;  // LHC
+          circ[{m, n, true}] =
+              (s_te + std::complex<real_t>(0.0, 1.0) * s_tm) * inv_sqrt2;  // RHC
+          circ[{m, n, false}] =
+              (s_te - std::complex<real_t>(0.0, 1.0) * s_tm) * inv_sqrt2;  // LHC
         }
         S_all = std::move(circ);
       }
@@ -2323,7 +2325,8 @@ void PostOperator<solver_t>::MeasureSParameter() const
     // (lumped↔wave, Floquet↔wave) gets the correct single-sided phase.
     const std::complex<real_t> src_deembed =
         (drive_port_type == PortType::WavePort)
-            ? std::exp(1i * fem_op->GetWavePortOp().GetPort(drive_port_idx).kn0 *
+            ? std::exp(std::complex<real_t>(0.0, 1.0) *
+                       fem_op->GetWavePortOp().GetPort(drive_port_idx).kn0 *
                        fem_op->GetWavePortOp().GetPort(drive_port_idx).d_offset)
             : std::complex<real_t>{1.0, 0.0};
 
@@ -2355,7 +2358,7 @@ void PostOperator<solver_t>::MeasureSParameter() const
       }
       // Apply both source and observation de-embedding factors.
       vi.S *= src_deembed;
-      vi.S *= std::exp(1i * data.kn0 * data.d_offset);
+      vi.S *= std::exp(std::complex<real_t>(0.0, 1.0) * data.kn0 * data.d_offset);
 
       Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
                  format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
@@ -2430,7 +2433,7 @@ void PostOperator<solver_t>::MeasureFarField() const
       {
         measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
         measurement_cache.farfield.thetaphi_back = thetaphi;
-        measurement_cache.farfield.E_back = rE[i];
+        std::ranges::copy(rE[i], measurement_cache.farfield.E_back.begin());
       }
       i++;
     }
@@ -2474,9 +2477,10 @@ void PostOperator<solver_t>::MeasureInterfaceEFieldEnergy() const
 
       auto energy_participation_p = energy / *energy_electric_all;
       auto loss_tangent_delta = surf_post_op.GetInterfaceLossTangent(idx);
-      auto quality_factor_Q = (energy_participation_p == 0.0 || loss_tangent_delta == 0.0)
-                                  ? mfem::infinity()
-                                  : 1.0 / (loss_tangent_delta * energy_participation_p);
+      auto quality_factor_Q =
+          (energy_participation_p == 0.0 || loss_tangent_delta == 0.0)
+              ? static_cast<real_t>(mfem::infinity())
+              : real_t{1} / (loss_tangent_delta * energy_participation_p);
 
       measurement_cache.interface_eps_i.emplace_back(Measurement::InterfaceData{
           idx, energy, loss_tangent_delta, energy_participation_p, quality_factor_Q});
@@ -2550,8 +2554,8 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
   measurement_cache.ex_idx = ex_idx;
   MeasureAllImpl();
 
-  std::complex<real_t> freq =
-      units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * std::numbers::pi);
+  std::complex<real_t> freq = units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                              (real_t{2} * std::numbers::pi_v<real_t>);
   post_op_csv.PrintAllCSVData(*this, measurement_cache, freq.real(), step, ex_idx);
   if (ShouldWriteParaviewFields(step))
   {
@@ -2876,7 +2880,7 @@ void PostOperator<solver_t>::MeasureAndPrintReduced(
   b.UseDevice(true);
   fem_op->GetCurlMatrix().Mult(e->Real(), b.Real());
   fem_op->GetCurlMatrix().Mult(e->Imag(), b.Imag());
-  b *= -1.0 / (1i * omega);
+  b *= real_t{-1} / (std::complex<real_t>(0.0, 1.0) * omega);
   MeasureAndPrintAll(ex_idx, step, *e, b, omega);
   const auto &full = measurement_cache;
   auto worst = [](double a, double b) { return (std::isnan(a) || a >= b) ? a : b; };
@@ -2947,8 +2951,9 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
 
   measurement_cache = {};
   measurement_cache.freq = omega;
-  measurement_cache.eigenmode_Q =
-      (omega == 0.0) ? mfem::infinity() : 0.5 * std::abs(omega) / std::abs(omega.imag());
+  measurement_cache.eigenmode_Q = (omega == real_t{0})
+                                      ? static_cast<real_t>(mfem::infinity())
+                                      : 0.5 * std::abs(omega) / std::abs(omega.imag());
   measurement_cache.error_abs = error_abs;
   measurement_cache.error_bkwd = error_bkwd;
   MeasureAllImpl();
@@ -3406,7 +3411,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     // impedance of the line, real for a lossless mode.
     if (std::abs(P) > 1e-30)
     {
-      result.Z0 = (V * std::conj(V)) / (2.0 * std::conj(P));
+      result.Z0 = (V * std::conj(V)) / (real_t{2} * std::conj(P));
       result.has_impedance = true;
     }
 

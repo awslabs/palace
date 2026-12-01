@@ -32,7 +32,7 @@ Measurement Measurement::Dimensionalize(const Units &units,
   Measurement measurement_cache;
   measurement_cache.freq =
       units.Dimensionalize<Units::ValueType::FREQUENCY>(nondim_measurement_cache.freq) /
-      (2 * std::numbers::pi);
+      (real_t{2} * std::numbers::pi_v<real_t>);
   measurement_cache.ex_idx = nondim_measurement_cache.ex_idx;                        // NONE
   measurement_cache.Jcoeff_excitation = nondim_measurement_cache.Jcoeff_excitation;  // NONE
   measurement_cache.eigenmode_Q = nondim_measurement_cache.eigenmode_Q;              // NONE
@@ -99,7 +99,7 @@ Measurement Measurement::Dimensionalize(const Units &units,
       {
         dim[k].mode_port_kappa =
             units.Dimensionalize<Units::ValueType::FREQUENCY>(*data.mode_port_kappa) /
-            (2 * std::numbers::pi);
+            (real_t{2} * std::numbers::pi_v<real_t>);
       }
       dim[k].quality_factor = data.quality_factor;                                  // NONE
       dim[k].inductive_energy_participation = data.inductive_energy_participation;  // NONE
@@ -194,7 +194,7 @@ Measurement Measurement::Nondimensionalize(const Units &units,
   Measurement measurement_cache;
   measurement_cache.freq =
       units.Nondimensionalize<Units::ValueType::FREQUENCY>(dim_measurement_cache.freq) *
-      (2 * std::numbers::pi);
+      (real_t{2} * std::numbers::pi_v<real_t>);
   measurement_cache.ex_idx = dim_measurement_cache.ex_idx;                        // NONE
   measurement_cache.Jcoeff_excitation = dim_measurement_cache.Jcoeff_excitation;  // NONE
   measurement_cache.eigenmode_Q = dim_measurement_cache.eigenmode_Q;              // NONE
@@ -261,7 +261,7 @@ Measurement Measurement::Nondimensionalize(const Units &units,
       {
         dim[k].mode_port_kappa =
             units.Nondimensionalize<Units::ValueType::FREQUENCY>(*data.mode_port_kappa) *
-            (2 * std::numbers::pi);
+            (real_t{2} * std::numbers::pi_v<real_t>);
       }
       dim[k].quality_factor = data.quality_factor;                                  // NONE
       dim[k].inductive_energy_participation = data.inductive_energy_participation;  // NONE
@@ -410,7 +410,7 @@ void CheckAppendIndex(Column &idx_col, real_t idx_value, std::size_t m_idx_row)
   {
     // The index of a table reloaded for a restart holds the printed values, rounded to the
     // column's precision.
-    auto current_idx = idx_col.data.at(m_idx_row);
+    const auto current_idx = static_cast<real_t>(idx_col.data.at(m_idx_row));
     const auto prec = idx_col.float_precision.value_or(ColumnOptions().float_precision);
     const real_t tol = std::pow(10.0, -static_cast<real_t>(prec));
     MFEM_VERIFY(std::abs(idx_value - current_idx) <=
@@ -1022,8 +1022,11 @@ void PostOperatorCSV<solver_t>::PrintFarFieldRCS(const SpaceOperator &fem_op)
                            "excitation "
                                << m_ex_idx << "!");
   const double scale = 4.0 * std::numbers::pi / (ff.E0 * ff.E0);
-  auto Project = [](const std::array<std::complex<double>, 3> &E, const double(&u)[3])
-  { return std::norm(E[0] * u[0] + E[1] * u[1] + E[2] * u[2]); };
+  auto Project = [](const auto &E, const double(&u)[3])
+  {
+    using C = std::complex<double>;
+    return std::norm(C(E[0]) * u[0] + C(E[1]) * u[1] + C(E[2]) * u[2]);
+  };
 
   if (farfield_rcs)
   {

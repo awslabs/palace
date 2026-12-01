@@ -30,6 +30,7 @@
 #include "utils/constants.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -402,7 +403,7 @@ public:
     mfem::Vector MUre(MUre_data, vdim), MUim(MUim_data, vdim);
     mat_op.GetInvPermeability(attr).Mult(Ure, MUre);
     mat_op.GetInvPermeability(attr).Mult(Uim, MUim);
-    const std::complex<real_t> inv_omega = 1.0 / omega;
+    const std::complex<real_t> inv_omega = real_t{1} / omega;
     const real_t a = inv_omega.real(), b = inv_omega.imag();
     V.SetSize(vdim);
     if constexpr (Type == ValueType::REAL)
@@ -976,7 +977,7 @@ void WavePortData::Initialize(real_t omega)
 
   // Extract the eigenmode solution and postprocess. The extracted eigenvalue is λ =
   // 1 / (-k_n² - σ).
-  kn0 = mode_assembly::PropagationConstant(-sigma - 1.0 / lambda, omega);
+  kn0 = mode_assembly::PropagationConstant(-sigma - real_t{1} / lambda, omega);
   omega0 = omega;
   WarnEvanescent(kn0, omega);
 
@@ -1352,7 +1353,7 @@ std::complex<real_t> WavePortData::GetPower(GridFunction &E, GridFunction &B) co
     pr.UseDevice(false);
     pr.Assemble();
     pr.UseDevice(true);
-    dot = -(pr * E.Real()) - 1i * (pr * E.Imag());
+    dot = -(pr * E.Real()) - std::complex<real_t>{0, 1} * (pr * E.Imag());
   }
   {
     mfem::LinearForm pi(&nd_fespace);
@@ -1361,7 +1362,7 @@ std::complex<real_t> WavePortData::GetPower(GridFunction &E, GridFunction &B) co
     pi.UseDevice(false);
     pi.Assemble();
     pi.UseDevice(true);
-    dot += -(pi * E.Imag()) + 1i * (pi * E.Real());
+    dot += -(pi * E.Imag()) + std::complex<real_t>{0, 1} * (pi * E.Real());
   }
   Mpi::GlobalSum(1, &dot, nd_fespace.GetComm());
   return weight * dot;
@@ -1842,7 +1843,8 @@ void WavePortOperator::Initialize(real_t omega)
       }
       if (data.HasVoltageCoords())
       {
-        const auto Z_pv = data.GetCharacteristicImpedance() * electromagnetics::Z0_;
+        const auto Z_pv =
+            data.GetCharacteristicImpedance() * static_cast<real_t>(electromagnetics::Z0_);
         Mpi::Print(
             " Port {:d}, mode {:d}: kₙ = {:.3e}{:+.3e}i m⁻¹, Z_PV = {:.3e}{:+.3e}i Ω\n",
             idx, data.mode_idx, data.kn0.real() * kc, data.kn0.imag() * kc, Z_pv.real(),

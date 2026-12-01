@@ -246,7 +246,7 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
       {
         const int d = (vdofs[i] >= 0) ? vdofs[i] : -1 - vdofs[i];
         const double v = (vdofs[i] >= 0) ? elvect(i) : -elvect(i);
-        jump = std::max(jump, std::abs(v - gf(d)));
+        jump = std::max<double>(jump, std::abs(v - gf(d)));
         scale = std::max(scale, std::abs(v));
       }
     }
@@ -254,7 +254,7 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
     owner.Distribute(gt);
     for (int d = 0; d < gf.Size(); d++)
     {
-      jump = std::max(jump, std::abs(owner(d) - gf(d)));
+      jump = std::max<double>(jump, std::abs(owner(d) - gf(d)));
     }
   }
   if (!check_interpolated)

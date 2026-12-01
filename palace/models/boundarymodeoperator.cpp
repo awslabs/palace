@@ -80,7 +80,7 @@ BoundaryModeOperator::ComputePoyntingPower(real_t omega, std::complex<real_t> kn
   {
     ComplexWrapperOperator Atn(const_cast<mfem::HypreParMatrix *>(Atnr.get()),
                                const_cast<mfem::HypreParMatrix *>(Atni.get()));
-    P -= std::complex<double>(0.0, weight) / omega *
+    P -= std::complex<real_t>(0.0, weight) / omega *
          std::conj(linalg::Dot(comm, en, Atn, et));
   }
   return P;

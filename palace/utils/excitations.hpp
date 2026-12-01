@@ -80,7 +80,7 @@ inline real_t pulse_ramp(real_t t, real_t tau, real_t t0)
   // g(t) = 0, t <= t0
   //        (t-t0)/τ, t0 < t <= τ
   //        1, t > τ+t0
-  return std::clamp((t - t0) / tau, 0.0, 1.0);
+  return std::clamp((t - t0) / tau, real_t{0}, real_t{1});
 }
 
 inline real_t dpulse_ramp(real_t t, real_t tau, real_t t0)
@@ -96,7 +96,7 @@ inline real_t pulse_smootherstep(real_t t, real_t tau, real_t t0)
   // g(t) = 0, t <= t0
   //        6*((t-t0)/τ)⁵-15*((t-t0)/τ)⁴+10*((t-t0)/τ)³, t0 < t <= τ+t0
   //        1, t > τ+t0
-  const real_t ts = std::clamp((t - t0) / tau, 0.0, 1.0);
+  const real_t ts = std::clamp((t - t0) / tau, real_t{0}, real_t{1});
   const real_t ts2 = ts * ts;
   return ts * ts2 * (6.0 * ts2 - 15.0 * ts + 10.0);
 }
@@ -106,7 +106,7 @@ inline real_t dpulse_smootherstep(real_t t, real_t tau, real_t t0)
   // g(t) = 0, t <= t0
   //        6*((t-t0)/τ)⁵-15*((t-t0)/τ)⁴+10*((t-t0)/τ)³, t0 < t <= τ
   //        1, t > τ
-  const real_t ts = std::clamp((t - t0) / tau, 0.0, 1.0);
+  const real_t ts = std::clamp((t - t0) / tau, real_t{0}, real_t{1});
   const real_t ts2 = ts * ts;
   return ts2 / tau * (30.0 * ts2 - 60.0 * ts + 30.0);
 }

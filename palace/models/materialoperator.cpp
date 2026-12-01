@@ -319,8 +319,8 @@ void MaterialOperator::SetUpMaterialProperties(
     real_t mu_max = 0.0, eps_max = 0.0;
     for (std::size_t d = 0; d < data.mu_r.s.size(); d++)
     {
-      mu_max = std::max(mu_max, std::abs(data.mu_r.s[d]));
-      eps_max = std::max(eps_max, std::abs(data.epsilon_r.s[d]));
+      mu_max = std::max(mu_max, static_cast<real_t>(std::abs(data.mu_r.s[d])));
+      eps_max = std::max(eps_max, static_cast<real_t>(std::abs(data.epsilon_r.s[d])));
     }
     mat_mu_eps_max[count] = mu_max * eps_max;
 
@@ -1202,7 +1202,7 @@ bool MaterialPropertyCoefficient::IsSymmetric() const
     {
       for (int j = 0; j < mat_coeff.SizeJ(); j++)
       {
-        max = std::max(max, std::abs(mat_coeff(i, j, k)));
+        max = std::max<double>(max, std::abs(mat_coeff(i, j, k)));
       }
     }
     for (int i = 0; i < mat_coeff.SizeI(); i++)

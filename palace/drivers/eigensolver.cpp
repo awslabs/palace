@@ -30,6 +30,7 @@
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
 #include "utils/permittivitymodel.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -145,7 +146,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                            std::complex<real_t> a3) -> std::unique_ptr<ComplexOperator>
   { return space_op.GetPreconditionerMatrix<ComplexOperator>(a0, a1, a2, a3); };
   const real_t target = iodata.solver.eigenmode.target;
-  auto A2 = funcA2(1i * target);
+  auto A2 = funcA2(complex_t{0, target});
   // Known poles of A2(λ), which the SLP nonlinear eigensolver clears from its local model.
   const auto a2_poles = space_op.GetMaterialOp().GetFrequencyDependentPermittivityPoles();
   // A2 is non-null whenever a frequency-dependent material is present, even if its
@@ -744,7 +745,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   if (quadratic || nonlinear_type == NonlinearEigenSolver::SLP)
   {
     // Search for eigenvalues closest to λ = iσ.
-    eigen->SetShiftInvert(1i * target);
+    eigen->SetShiftInvert(complex_t{0, target});
     if (nonlinear_type == NonlinearEigenSolver::SLP)
     {
       eigen->SetWhichEigenpairs(EigenvalueSolver::WhichType::TARGET_MAGNITUDE);
@@ -792,20 +793,24 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
       A2_shift = BuildParSumOperator(coeff, ops);
     }
-    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, Kp.get(),
-                                 Cp.get(), Mp.get(), A2_shift.get());
+    A = space_op.GetSystemMatrix(complex_t{1, 0}, complex_t{0, target},
+                                 complex_t{-target * target}, Kp.get(), Cp.get(), Mp.get(),
+                                 A2_shift.get());
   }
   else
   {
     // SLP applies the exact nonlinear operator at the target; with exactly linearized
     // permittivity poles, A2 at the target completes T(σ); linear problems have no A2.
-    A2_shift = (nonlinear_type == NonlinearEigenSolver::SLP) ? funcA2_full(1i * target)
-                                                             : std::move(A2);
-    A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * target, -target * target + 0.0i, K.get(),
-                                 C.get(), M.get(), A2_shift.get());
+    A2_shift = (nonlinear_type == NonlinearEigenSolver::SLP)
+                   ? funcA2_full(complex_t{0, target})
+                   : std::move(A2);
+    A = space_op.GetSystemMatrix(complex_t{1, 0}, complex_t{0, target},
+                                 complex_t{-target * target}, K.get(), C.get(), M.get(),
+                                 A2_shift.get());
   }
   auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-      1.0 + 0.0i, 1i * target, -target * target + 0.0i, target + 0.0i);
+      complex_t{1, 0}, complex_t{0, target}, complex_t{-target * target},
+      complex_t{target});
   auto ksp = std::make_unique<ComplexKspSolver>(iodata, space_op.GetNDSpaces(),
                                                 &space_op.GetH1Spaces());
   ksp->SetOperators(*A, *P);
@@ -856,7 +861,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     qn->SetMaxRestart(iodata.solver.eigenmode.max_restart);
     qn->SetLinearEigenvalueSquared(!quadratic);
     qn->SetLinearSolver(*ksp);
-    qn->SetShiftInvert(1i * target);
+    qn->SetShiftInvert(complex_t{0, target});
     eigen = std::move(qn);
 
     // Suppress wave port output during nonlinear eigensolver iterations.
@@ -1015,7 +1020,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     else
     {
       // Quadratic EVP solves for eigenvalue λ = iω.
-      omega /= 1i;
+      omega /= complex_t{0, 1};
     }
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
@@ -1037,12 +1042,12 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
-    B *= -1.0 / (1i * omega);
+    B *= real_t{-1} / (complex_t{0, 1} * omega);
     if (space_op.GetMaterialOp().HasWaveVector())
     {
       // Calculate B field correction for Floquet BCs.
       // B = -1/(iω) ∇ x E + 1/ω kp x E.
-      floquet_corr->AddMult(E, B, 1.0 / omega);
+      floquet_corr->AddMult(E, B, real_t{1} / omega);
     }
 
     auto total_domain_energy =

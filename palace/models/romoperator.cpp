@@ -1172,7 +1172,7 @@ void RomOperator::ApplyPlaneWaveCoupling(const ComplexOperator &X, const Vector 
   Mask(x, t, transpose);
   Apply(t, u);
   Mask(u, t, !transpose);
-  linalg::AXPY(-1.0, t, y);
+  linalg::AXPY(real_t{-1}, t, y);
 }
 
 bool RomOperator::SolveHDM(int excitation_idx, real_t omega, ComplexVector &u,
@@ -1481,11 +1481,10 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   {
     const SpaceOperator::QuasistaticLimit qs{nu[k] * nu[k]};
     auto A2_qs = space_op.GetExtraSystemMatrix(qs, Operator::DIAG_ZERO);
-    auto A = space_op.GetSystemMatrix(
-        std::complex<double>(1.0, 0.0), std::complex<double>(0.0, 0.0),
-        std::complex<double>(nu[k] * nu[k], 0.0), K.get(), C.get(), M.get(), A2_qs.get());
-    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 0.0 + 0.0i,
-                                                               nu[k] * nu[k] + 0.0i, qs);
+    const complex_t one(1), zero(0), nu2(nu[k] * nu[k]);
+    auto A = space_op.GetSystemMatrix(one, zero, nu2, K.get(), C.get(), M.get(),
+                                      A2_qs.get());
+    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(one, zero, nu2, qs);
     // The solver of the HDM solves, repurposed for the anchor solves. Each starts from
     // zero, not from the response of the previous port (or the contents of u before the
     // first solve).
@@ -2056,7 +2055,8 @@ void RomOperator::SolvePROM(real_t omega, std::optional<int> only_excitation)
       {
         gl(i) = std::complex<double>(gr[pw.tdofs[i]], gi[pw.tdofs[i]]);
       }
-      const std::array<std::complex<double>, 3> c_X = {1.0, 1i * omega, -omega * omega};
+      const double w = omega;
+      const std::array<std::complex<double>, 3> c_X = {1.0, 1i * w, -w * w};
       Eigen::VectorXcd bl = Eigen::VectorXcd::Zero(b.size());
       for (std::size_t x = 0; x < c_X.size(); x++)
       {
@@ -2067,7 +2067,7 @@ void RomOperator::SolvePROM(real_t omega, std::optional<int> only_excitation)
       }
       Mpi::GlobalSum(2 * static_cast<int>(bl.size()), reinterpret_cast<double *>(bl.data()),
                      space_op.GetComm());
-      b += bl;
+      b += bl.cast<std::complex<real_t>>();
     }
     Y.col(k++) = b;
   }

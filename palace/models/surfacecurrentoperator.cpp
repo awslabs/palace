@@ -24,14 +24,17 @@ SurfaceCurrentData::SurfaceCurrentData(const config::SurfaceCurrentData &data,
   {
     mfem::Array<int> attr_list;
     attr_list.Append(elem.attributes.data(), static_cast<int>(elem.attributes.size()));
+    const std::array<real_t, 3> dir{static_cast<real_t>(elem.direction[0]),
+                                    static_cast<real_t>(elem.direction[1]),
+                                    static_cast<real_t>(elem.direction[2])};
     std::unique_ptr<LumpedElementData> source;
     switch (elem.coordinate_system)
     {
       case CoordinateSystem::CYLINDRICAL:
-        source = std::make_unique<CoaxialElementData>(elem.direction, attr_list, mesh);
+        source = std::make_unique<CoaxialElementData>(dir, attr_list, mesh);
         break;
       case CoordinateSystem::CARTESIAN:
-        source = std::make_unique<UniformElementData>(elem.direction, attr_list, mesh);
+        source = std::make_unique<UniformElementData>(dir, attr_list, mesh);
         break;
     }
 
