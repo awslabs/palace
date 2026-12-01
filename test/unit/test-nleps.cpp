@@ -768,7 +768,8 @@ QuasiNewtonResult
 RunQuasiNewtonV(const DiagonalLorentzProblem &p,
                 const std::vector<std::pair<std::complex<double>, GuessVector>> &guesses,
                 int num, double s, double tol, int ksp_its = 100,
-                std::complex<double> pc_omega = 0.0, int max_its = 100, int lag = 10)
+                std::complex<double> pc_omega = 0.0, int max_its = 100, int lag = 10,
+                int max_restart = 2)
 {
   std::vector<std::complex<double>> theta;
   std::vector<ComplexVector> vecs;
@@ -810,7 +811,7 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
       });
   qn.SetNumModes(num, num);
   qn.SetPreconditionerLag(lag, 1.0e-4);
-  qn.SetMaxRestart(2);
+  qn.SetMaxRestart(max_restart);
   auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(Mpi::World(), 0);
   gmres->SetRelTol(1.0e-12);
   gmres->SetMaxIter(ksp_its);
@@ -1147,6 +1148,54 @@ TEST_CASE("Quasi-Newton bounds the convergences below the target of a guess",
     }
     CHECK(below >= 3);
     CHECK(below <= 5);
+  }
+}
+
+// While no eigenvalue is found above the target, the convergences of the random guess below
+// it are not counted: the search would otherwise end with none. Here, with MaxRestart 0,
+// the only initial guess converges to the upper root of dof 1 at 2.368i, below the target
+// 2.5i, once. The random guess then converges to the root nearest the target, that of dof 2
+// at 2.499i, below it too (and possibly to other roots below it), before that of dof 3 at
+// 2.513i, which is returned.
+TEST_CASE("Quasi-Newton refines the random guess until it finds an eigenvalue above the "
+          "target",
+          "[nleps][Serial][Parallel]")
+{
+  constexpr double tol = 1.0e-10;
+  const DiagonalLorentzProblem p(CoupledDofs({5.0, 5.65, 5.72}));
+  RequireNotFirstDofs(p, 3);
+  const std::vector<std::complex<double>> roots = {UpperRoot(p, 5.0), UpperRoot(p, 5.65),
+                                                   UpperRoot(p, 5.72)};
+  REQUIRE(roots[1].imag() < 2.5);
+  REQUIRE(roots[2].imag() > 2.5);
+  const auto r =
+      RunQuasiNewtonV(p, {{roots[0] + std::complex<double>(1.0e-4, 1.0e-4), {{1, 1.0}}}}, 1,
+                      2.5, tol, 100, 0.0, 100, 10, 0);
+  CAPTURE(r.out);
+  REQUIRE(r.eig.size() == 1);
+  CHECK(std::abs(r.eig[0] - roots[2]) <= 1.0e-8 * std::abs(roots[2]));
+  CHECK(r.residual[0] <= tol);
+  if (Mpi::Root(Mpi::World()))
+  {
+    // The eigenvalues found, in order.
+    const std::regex converged(R"(Quasi-Newton converged in \d+ iterations )"
+                               R"(\(([+-]?[0-9.]+e[+-][0-9]+)([+-][0-9.]+e[+-][0-9]+)i\))");
+    std::vector<double> found;
+    for (auto it = std::sregex_iterator(r.out.begin(), r.out.end(), converged);
+         it != std::sregex_iterator(); ++it)
+    {
+      found.push_back(std::stod((*it)[2].str()));
+    }
+    REQUIRE(found.size() >= 3);
+    CHECK(std::abs(found.front() - roots[0].imag()) < 1.0e-3);
+    CHECK(std::abs(found.back() - roots[2].imag()) < 1.0e-3);
+    bool root1 = false;
+    for (std::size_t m = 1; m + 1 < found.size(); m++)
+    {
+      CHECK(found[m] < 2.5);
+      root1 = root1 || (std::abs(found[m] - roots[1].imag()) < 1.0e-3);
+    }
+    CHECK(root1);
   }
 }
 
