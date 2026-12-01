@@ -1,0 +1,128 @@
+#!/bin/bash
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+help()
+{
+    echo "Usage: check-identificationv2-builders [OPTIONS] [LIBRARY_DIR]
+
+Run the tests of every builder subpackage of the surface-response library tools of
+identification v2 (Python; Palace's compiled code does not read them). A subpackage is a
+direct subdirectory of LIBRARY_DIR that holds an __init__.py; its tests are the test_*.py
+files of its tests/ directory, run by Python's unittest (discover -s SUBPACKAGE/tests -t
+LIBRARY_DIR), one subpackage after another. The check fails when no subpackage is found,
+when a subpackage has no tests/__init__.py or no test_*.py, when a directory holds tests/
+but no __init__.py, when the interpreter lacks numpy or scipy, or when a test fails.
+
+Options:
+  -h, --help                       Show this help message and exit
+  -l, --list                       List the subpackages found and exit
+
+Arguments:
+  LIBRARY_DIR                      Directory to scan
+                                   (default: examples/surface_response_library)
+
+Environment:
+  PYTHON                           The interpreter (default: python3)
+"
+}
+
+LIST=0
+POSITIONAL=()
+while [[ $# -gt 0 ]]; do
+    key="$1"
+    case $key in
+        -h|--help)
+        help
+        exit 0
+        ;;
+        -l|--list)
+        LIST=1
+        shift
+        ;;
+        *)
+        POSITIONAL+=("$1")
+        shift
+        ;;
+    esac
+done
+set -- "${POSITIONAL[@]}"
+
+LIBRARY_DIR="${1:-examples/surface_response_library}"
+LIBRARY_DIR="${LIBRARY_DIR%/}"
+PYTHON="${PYTHON:-python3}"
+
+if [[ ! -d "$LIBRARY_DIR" ]]; then
+    echo "Error: Library directory '$LIBRARY_DIR' does not exist"
+    exit 1
+fi
+
+# The subpackages, and the directories that hold tests but are no subpackage.
+SUBPACKAGES=()
+ERRORS=()
+for dir in "$LIBRARY_DIR"/*/; do
+    dir="${dir%/}"
+    name="$(basename "$dir")"
+    [[ -d "$dir" && "$name" != "__pycache__" ]] || continue
+    if [[ -f "$dir/__init__.py" ]]; then
+        SUBPACKAGES+=("$name")
+        if [[ ! -f "$dir/tests/__init__.py" ]]; then
+            ERRORS+=("$name: no tests/__init__.py")
+        elif ! compgen -G "$dir/tests/test_*.py" > /dev/null; then
+            ERRORS+=("$name: no tests/test_*.py")
+        fi
+    elif [[ -d "$dir/tests" ]]; then
+        ERRORS+=("$name: holds tests/ but no __init__.py (its tests would not run)")
+    fi
+done
+
+if [[ $LIST -eq 1 ]]; then
+    printf '%s\n' "${SUBPACKAGES[@]}"
+    exit 0
+fi
+if [[ ${#SUBPACKAGES[@]} -eq 0 ]]; then
+    ERRORS+=("no builder subpackage found in $LIBRARY_DIR")
+fi
+if [[ ${#ERRORS[@]} -gt 0 ]]; then
+    echo "Error: the builder subpackages are not all testable:"
+    printf '  %s\n' "${ERRORS[@]}"
+    exit 1
+fi
+
+# One thread per process, no bytecode written into the tree.
+export PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
+
+if ! "$PYTHON" -B -c "import numpy, scipy" > /dev/null 2>&1; then
+    echo "Error: the interpreter '$PYTHON' cannot import numpy and scipy (set PYTHON)"
+    exit 1
+fi
+
+FAILED=()
+SUMMARY=()
+for name in "${SUBPACKAGES[@]}"; do
+    LOG="$(mktemp)"
+    (cd "$LIBRARY_DIR" && "$PYTHON" -B -m unittest discover -s "$name/tests" -t . -v) \
+        > "$LOG" 2>&1
+    STATUS=$?
+    RAN="$(grep -oE '^Ran [0-9]+ tests?' "$LOG" | tail -1 | grep -oE '[0-9]+')"
+    if [[ $STATUS -ne 0 || -z "$RAN" || "$RAN" -eq 0 ]]; then
+        echo "Error: the tests of $name failed (exit $STATUS):"
+        grep -E '^(FAIL|ERROR):|^Ran |^FAILED|^OK|Error' "$LOG" | head -40 | sed 's/^/  /'
+        FAILED+=("$name")
+    else
+        SUMMARY+=("$name ($RAN tests)")
+    fi
+    rm -f "$LOG"
+done
+
+if [[ ${#FAILED[@]} -gt 0 ]]; then
+    echo "Error: ${#FAILED[@]} of ${#SUBPACKAGES[@]} builder subpackages failed:" \
+        "${FAILED[*]}"
+    exit 1
+fi
+echo "All ${#SUBPACKAGES[@]} builder subpackages pass their tests: ${SUMMARY[*]}"
+exit 0

@@ -1,0 +1,135 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""limit/stamps.py: the stamps' field names, their reading back and the refusal STAMP."""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+from limit import stamps
+from limit.profile import PROCESS_OF_RECORD, Layer, Process, Profile, ProfileRefused
+
+REPO = Path(__file__).resolve().parents[4]
+READER = REPO / "palace" / "models" / "surfaceresponseoperator.cpp"
+
+
+class FieldsTest(unittest.TestCase):
+    def test_the_fabrication_keys_are_the_ones_palace_reads(self):
+        source = READER.read_text()
+        read = set(re.findall(r'\{"(\w+)", FabricationValue\("\w+"\)\}', source))
+        self.assertEqual(read, set(stamps.fabrication_field(PROCESS_OF_RECORD)))
+        self.assertIn('"%s"' % stamps.SIDEWALL_ALIAS, source)
+
+    def test_the_process_of_record_in_fields(self):
+        self.assertEqual(
+            stamps.fabrication_field(PROCESS_OF_RECORD),
+            {
+                "MetalThickness": 0.1,
+                "OveretchDepth": 0.05,
+                "SidewallAngle": 90.0,
+                "TopRoundingRadius": 0.0,
+                "BottomRoundingRadius": 0.0,
+                "SubstratePermittivity": 11.45,
+            },
+        )
+        self.assertEqual(
+            stamps.layers_field(PROCESS_OF_RECORD),
+            {"SA": [0.002, 4.0], "MS": [0.002, 11.45], "MA": [0.002, 10.0]},
+        )
+
+    def test_fields_read_back_to_the_same_process_through_json(self):
+        p = Process(
+            Profile(0.2, 0.03, 80.0, 0.01, 0.02),
+            11.7,
+            {"SA": Layer(0.003, 4.5), "MS": Layer(0.001, 11.7), "MA": Layer(0.002, 9.0)},
+        )
+        fab = json.loads(json.dumps(stamps.fabrication_field(p)))
+        layers = json.loads(json.dumps(stamps.layers_field(p)))
+        self.assertEqual(stamps.process_from_fields(fab, layers), p)
+
+    def test_the_sidewall_alias_is_read(self):
+        fab = stamps.fabrication_field(PROCESS_OF_RECORD)
+        fab[stamps.SIDEWALL_ALIAS] = fab.pop("SidewallAngle")
+        got = stamps.process_from_fields(fab, stamps.layers_field(PROCESS_OF_RECORD))
+        self.assertEqual(got, PROCESS_OF_RECORD)
+
+    def test_a_missing_or_unknown_field_is_refused(self):
+        layers = stamps.layers_field(PROCESS_OF_RECORD)
+        for change, word in (
+            (lambda f: f.pop("OveretchDepth"), "missing ['OveretchDepth']"),
+            (lambda f: f.pop("SubstratePermittivity"), "missing ['SubstratePermittivity']"),
+            (lambda f: f.update(LengthUnit="um"), "unknown ['LengthUnit']"),
+        ):
+            fab = stamps.fabrication_field(PROCESS_OF_RECORD)
+            change(fab)
+            with self.subTest(word=word):
+                with self.assertRaises(stamps.StampRefused) as ctx:
+                    stamps.process_from_fields(fab, layers)
+                self.assertEqual(ctx.exception.cause, "STAMP")
+                self.assertIn(word, str(ctx.exception))
+        fab = stamps.fabrication_field(PROCESS_OF_RECORD)
+        with self.assertRaises(stamps.StampRefused):
+            stamps.process_from_fields(fab, {"SA": [0.002, 4.0]})
+
+    def test_a_stored_value_outside_the_ranges_is_refused_as_profile(self):
+        fab = dict(stamps.fabrication_field(PROCESS_OF_RECORD), SidewallAngle=95.0)
+        with self.assertRaises(ProfileRefused):
+            stamps.process_from_fields(fab, stamps.layers_field(PROCESS_OF_RECORD))
+
+
+class EntryTest(unittest.TestCase):
+    def entry(self, process=PROCESS_OF_RECORD, thin_leg="meshed"):
+        return stamps.entry_stamps(process, thin_leg=thin_leg, builder={"gmsh": "4.15.2"})
+
+    def test_an_entry_carries_the_process_the_thin_leg_and_the_builder(self):
+        e = self.entry(thin_leg="solved")
+        self.assertEqual(e["Fabrication"], stamps.fabrication_field(PROCESS_OF_RECORD))
+        self.assertEqual(e["Layers"], stamps.layers_field(PROCESS_OF_RECORD))
+        self.assertEqual(e["ThinLeg"], "solved")
+        self.assertEqual(e["Builder"], {"gmsh": "4.15.2"})
+        self.assertEqual(json.loads(json.dumps(e)), e)
+
+    def test_the_thin_leg_option_is_one_of_two(self):
+        for bad in ("", "none", None, True):
+            with self.subTest(bad=bad):
+                with self.assertRaises(stamps.StampRefused):
+                    self.entry(thin_leg=bad)
+
+    def test_the_library_wide_stamps(self):
+        self.assertEqual(stamps.LIBRARY_WIDE, ("Fabrication", "Layers"))
+        lib = stamps.library_stamps(self.entry())
+        self.assertEqual(sorted(lib), ["Fabrication", "Layers"])
+        with self.assertRaises(stamps.StampRefused):
+            stamps.library_stamps({"Fabrication": {}})
+
+    def test_an_entry_stamped_otherwise_than_its_library_is_refused(self):
+        library = stamps.library_stamps(self.entry())
+        same = self.entry(thin_leg="solved")
+        self.assertIs(stamps.refuse_other_library(same, library), same)
+        other = self.entry(
+            Process(
+                Profile(0.1, 0.05, 80.0, 0.0, 0.0),
+                PROCESS_OF_RECORD.substrate_permittivity,
+                dict(PROCESS_OF_RECORD.layers),
+            )
+        )
+        with self.assertRaises(stamps.StampRefused) as ctx:
+            stamps.refuse_other_library(other, library)
+        self.assertEqual(ctx.exception.cause, "STAMP")
+        self.assertIn("differs from its library in Fabrication", str(ctx.exception))
+        layered = self.entry(
+            Process(
+                PROCESS_OF_RECORD.profile,
+                11.45,
+                dict(PROCESS_OF_RECORD.layers, SA=Layer(0.002, 5.0)),
+            )
+        )
+        with self.assertRaises(stamps.StampRefused) as ctx:
+            stamps.refuse_other_library(layered, library)
+        self.assertIn("in Layers", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

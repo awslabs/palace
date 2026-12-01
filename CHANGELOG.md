@@ -278,6 +278,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE SHARP LIMIT AND THE PROFILE OF THE LIBRARY BUILDERS (identification v2, package
+    P10e; rulings P10AE-R1..R15): a Python module `examples/surface_response_library/limit/`
+    that the 2D section and 3D device-cut builders import: the five profile parameters, the
+    substrate and the layers validated in the corner coupon's ranges; a profile a builder
+    does not draw, and a flip chip whose chips differ, refused by name (`PROFILE`); the
+    stamps of an entry and of its library (an entry stamped otherwise: `STAMP`).
+    `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
+    (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
+    output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
