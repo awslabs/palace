@@ -278,6 +278,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE WINDOW MESHER TAKES THE LIBRARY BUILDERS' RULES BEHIND KEYWORDS (design note P10b+c
+    section 4.6, decision 2477; lane idv2-p10b1, commit 1 of P10b): the lineage's mesher-v3
+    to v6 rules (cavities, the ends attribute, vacuum slab levels, the bare plane, port faces,
+    rule B8's size boxes, the size at R) and the device-cut builders' F3
+    (`vertex_column_z_ratio`, `vertex_ladder_um`) and B11 (`gap_stations`) merged into
+    `examples/cpw3d_surface/window_validation/`. Every keyword absent writes the meshes of
+    before byte for byte (`test_keywords_absent.jl` against sha256 pinned from main's mesher
+    on Linux aarch64); a plane with no metal is now accepted. No Palace code, output or
+    schema changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
