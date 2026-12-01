@@ -6300,14 +6300,18 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator-Synthesis-AnchorFrequ
 namespace
 {
 
-// Driven circuit-synthesis configuration on the unit cube with an inductive, anchored
-// lumped port on attribute 100 and the given boundary conditions on the other faces.
+// Driven circuit-synthesis configuration on the unit cube, 1 mm across, with an inductive,
+// anchored lumped port on attribute 100 and the given boundary conditions on the other
+// faces. The size keeps the anchor systems well conditioned at the screening frequencies
+// of these tests: in a cube 1 µm across, ν L / c is below 1e-3 at 30 GHz, and anchors which
+// are equal in exact arithmetic differ by up to 1e-6 between sparse direct solvers.
 json AnchorCubeConfig(const std::string &output, const json &boundaries)
 {
   json setup_json;
   setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", output}};
   setup_json["Model"] = {
       {"Mesh", fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_1_1_1_tet.msh"},
+      {"L0", 1.0e-3},
       {"Refinement", json::object({})}};
   setup_json["Domains"] = {
       {"Materials", json::array({json::object({{"Attributes", json::array({1})},
