@@ -38,8 +38,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     off for its unit alone and checked bit for bit by a unit case; and THE ARRAY CORE of the
     edge stage (`identv2::ClassifyBoundaryTriangles`, `identificationv2edges.cpp`, the same
     option): the weld, the merge, the common subdivision and the edge classes of the
-    boundary triangles, with positions as the only order. Nothing calls them yet:
-    with the switch off or on every output is unchanged. For a designer nothing changes.
+    boundary triangles, with positions as the only order. With the switch on, THE ROOT
+    ASSEMBLY runs at each three-dimensional identification pass
+    (`identificationv2mesh.cpp`): every rank sends its boundary triangles and its untagged
+    material-interface faces to the root, which classifies the edges of the whole mesh and
+    prints four `IDENTIFICATION v2:` lines (the gathered triangles and bytes, the root's
+    memory, the tolerance, the sub-edges by class); nothing else is changed by it. With the
+    switch off nothing of it runs and every output is unchanged. The metal attribute set of
+    the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
+    (unchanged). For a designer nothing changes.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

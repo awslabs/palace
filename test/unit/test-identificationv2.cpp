@@ -61,6 +61,14 @@ Request Parse(const json &correction, Block block)
   return *parsed.response_correction;
 }
 
+// The seam's mesh for the switch's own cases: a unit cube of 6 tetrahedra (12 boundary
+// triangles), no metal, on every process of the case.
+std::unique_ptr<mfem::ParMesh> SwitchCaseMesh()
+{
+  auto serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::TETRAHEDRON);
+  return std::make_unique<mfem::ParMesh>(MPI_COMM_WORLD, serial);
+}
+
 // The text a callable writes to the process's standard output
 // (test-conductorconsistency.cpp).
 template <typename F>
@@ -104,9 +112,11 @@ TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is off by defaul
       CAPTURE(keys.dump());
       const auto request = Parse(Correction(keys), block);
       CHECK_FALSE(identv2::SwitchOn(request));
+      const auto mesh = SwitchCaseMesh();
+      const IoData iodata(Units(1.0, 1.0));
       const auto log =
-          CaptureStdout(temp_dir / "off.log",
-                        [&]() { identv2::RouteIdentification(request, MPI_COMM_WORLD); });
+          CaptureStdout(temp_dir / "off.log", [&]()
+                        { identv2::RouteIdentification(request, iodata, *mesh, 0.0); });
       CHECK(log.empty());
     }
   }
@@ -142,9 +152,15 @@ TEST_CASE_METHOD(
     CHECK(identv2::SwitchOn(on));
     // Not a parked option: the DEVELOPER OPTIONS line and palace.json stay those of off.
     CHECK(on.developer_options == off.developer_options);
-    const auto log = CaptureStdout(temp_dir / "on.log", [&]()
-                                   { identv2::RouteIdentification(on, MPI_COMM_WORLD); });
-    CHECK(log == std::string(identv2::kSwitchOnLine));
+    const auto mesh = SwitchCaseMesh();
+    const IoData iodata(Units(1.0, 1.0));
+    const auto log =
+        CaptureStdout(temp_dir / "on.log",
+                      [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
+    // The switch's line, then the edge stage's lines (package P1): the cube's 12 boundary
+    // triangles, none of them metal.
+    CHECK(log.starts_with(std::string(identv2::kSwitchOnLine)));
+    CHECK(log.find("IDENTIFICATION v2: edge stage: 12 triangles") != std::string::npos);
     CHECK(log.starts_with(
         "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on"));
   }

@@ -1,0 +1,234 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2mesh.hpp"
+#include "utils/communication.hpp"
+#include "utils/iodata.hpp"
+
+// Identification v2, package P1: the mesh side of the edge stage (the packer, X, the gather
+// and the root assembly) on small volume meshes, at every rank count of the case and under
+// several partitions (design note 3.1-3.6; the review's MAJOR-2).
+
+using namespace palace;
+using namespace palace::identv2;
+
+namespace
+{
+
+// The unit cube in 4 x 4 x 4 cells of tetrahedra, material 1 below z = 1/2 and 2 above;
+// on the plane z = 1/2 a PEC sheet (boundary attribute 10) over 1/2 < x < 1,
+// 1/4 < y < 3/4 (8 triangles) beside a lumped port (attribute 11) over 1/4 < x < 1/2
+// (4 triangles); the rest of the plane holds no boundary element (20 untagged faces). The
+// box's sides keep attributes 1 to 6 (192 triangles). The sheet's edge on the side x = 1
+// is C, its edge on the port P, its two others S.
+mfem::Mesh SheetMesh()
+{
+  auto box = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON);
+  auto Centroid = [&box](const mfem::Array<int> &v)
+  {
+    std::array<double, 3> c{};
+    for (int i = 0; i < v.Size(); i++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        c[d] += box.GetVertex(v[i])[d] / v.Size();
+      }
+    }
+    return c;
+  };
+  std::vector<std::pair<std::array<int, 3>, int>> plane;
+  mfem::Array<int> v;
+  for (int f = 0; f < box.GetNumFaces(); f++)
+  {
+    box.GetFaceVertices(f, v);
+    const auto c = Centroid(v);
+    const int attribute = (std::abs(c[2] - 0.5) > 1e-12 || c[1] < 0.25 || c[1] > 0.75)
+                              ? 0
+                              : ((c[0] > 0.5) ? 10 : ((c[0] > 0.25) ? 11 : 0));
+    if (attribute)
+    {
+      plane.push_back({{v[0], v[1], v[2]}, attribute});
+    }
+  }
+  mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE() + int(plane.size()));
+  for (int i = 0; i < box.GetNV(); i++)
+  {
+    mesh.AddVertex(box.GetVertex(i));
+  }
+  for (int e = 0; e < box.GetNE(); e++)
+  {
+    box.GetElementVertices(e, v);
+    mfem::Element *element = box.GetElement(e)->Duplicate(&mesh);
+    element->SetAttribute((Centroid(v)[2] < 0.5) ? 1 : 2);
+    mesh.AddElement(element);
+  }
+  for (int be = 0; be < box.GetNBE(); be++)
+  {
+    mesh.AddBdrElement(box.GetBdrElement(be)->Duplicate(&mesh));
+  }
+  for (const auto &[corners, attribute] : plane)
+  {
+    mesh.AddBdrTriangle(corners.data(), attribute);
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, true);
+  return mesh;
+}
+
+// The configuration of SheetMesh: two materials, the sheet PEC, the port a lumped port.
+void ConfigureSheet(IoData &iodata)
+{
+  iodata.domains.materials.resize(2);
+  iodata.domains.materials[0].attributes = {1};
+  iodata.domains.materials[1].attributes = {2};
+  iodata.boundaries.pec.attributes = {10};
+  iodata.boundaries.lumpedport[1].elements.resize(1);
+  iodata.boundaries.lumpedport[1].elements[0].attributes = {11};
+}
+
+// The array core's output, compared bit for bit (positions and n_metal by their bytes).
+void CheckSameClassification(const EdgeClassification &a, const EdgeClassification &b)
+{
+  // No REQUIRE: a failure on the root alone must not make it skip the collectives that
+  // follow in the case.
+  CHECK((a.node.size() == b.node.size() &&
+         std::memcmp(a.node.data(), b.node.data(), a.node.size() * sizeof(Point3)) == 0));
+  CHECK(a.edge == b.edge);
+  CHECK(a.edge_class == b.edge_class);
+  CHECK(a.edge_m == b.edge_m);
+  CHECK(a.conductor == b.conductor);
+  CHECK((a.n_metal.size() == b.n_metal.size() &&
+         std::memcmp(a.n_metal.data(), b.n_metal.data(),
+                     a.n_metal.size() * sizeof(Point3)) == 0));
+  CHECK(a.diel_edge == b.diel_edge);
+  CHECK(a.diel_class == b.diel_class);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 packer reads kinds, materials and untagged faces",
+          "[identificationv2][Serial]")
+{
+  auto serial = SheetMesh();
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  IoData iodata(Units(1.0, 1.0));
+  ConfigureSheet(iodata);
+  auto Count = [](const BoundaryTriangles &t, std::uint8_t kind, std::array<int, 2> m)
+  {
+    int n = 0;
+    for (std::size_t i = 0; i < t.kind.size(); i++)
+    {
+      const std::array<int, 2> s = {t.material[2 * i], t.material[2 * i + 1]};
+      n += (t.kind[i] == kind && (s == m || s == std::array<int, 2>{m[1], m[0]}));
+    }
+    return n;
+  };
+  const auto pack = PackLocalTriangles(iodata, mesh);
+  const auto &t = pack.triangles;
+  REQUIRE(t.kind.size() == 224);
+  CHECK(t.xyz.size() == 9 * 224);
+  CHECK(Count(t, kKindMetal, {0, 1}) == 8);
+  CHECK(Count(t, kKindPort, {0, 1}) == 4);
+  CHECK(Count(t, kKindUntagged, {0, 1}) == 20);
+  CHECK(Count(t, kKindTruncation, {0, -1}) + Count(t, kKindTruncation, {1, -1}) == 192);
+  CHECK(pack.quadrilateral_boundary + pack.quadrilateral_other == 0);
+
+  // A face of an attribute Palace cracked is one-sided but no truncation (the reference
+  // reads the uncracked file; the review's MINOR-3): here the side z = 0 (attribute 1).
+  iodata.boundaries.cracked_attributes = {1};
+  const auto cracked = PackLocalTriangles(iodata, mesh).triangles;
+  CHECK(Count(cracked, kKindTruncation, {0, -1}) +
+            Count(cracked, kKindTruncation, {1, -1}) ==
+        160);
+  CHECK(Count(cracked, 0, {0, -1}) == 32);
+
+  // Quadrilateral faces are counted, never sent: a cube of 8 hexahedra has 24 boundary
+  // quadrilaterals (truncation) and 12 interior ones (one material: not counted).
+  auto hexes = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON);
+  mfem::ParMesh hex_mesh(MPI_COMM_SELF, hexes);
+  IoData hex_iodata(Units(1.0, 1.0));
+  hex_iodata.domains.materials.resize(1);
+  hex_iodata.domains.materials[0].attributes = {1};
+  const auto quads = PackLocalTriangles(hex_iodata, hex_mesh);
+  CHECK(quads.triangles.kind.empty());
+  CHECK(quads.quadrilateral_boundary == 24);
+  CHECK(quads.quadrilateral_other == 0);
+}
+
+TEST_CASE("IdentificationV2 edge stage is the same at every rank count and partition",
+          "[identificationv2][Serial][Parallel]")
+{
+  IoData iodata(Units(1.0, 1.0));
+  ConfigureSheet(iodata);
+  const double R = 1.9e-6;
+  // The reference: the whole mesh on one process.
+  auto whole_serial = SheetMesh();
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunEdgeStage(iodata, whole, R);
+  std::array<int, 9> by_class{};
+  for (const auto k : reference.classification.edge_class)
+  {
+    by_class[k]++;
+  }
+  CHECK(by_class[kClassC] == 2);
+  CHECK(by_class[kClassP] == 2);
+  CHECK(by_class[kClassS] == 4);
+  CHECK(by_class[kClassW] + by_class[kClassUndecided] == 0);
+  CHECK(reference.triangles == 224);
+  CHECK(reference.gathered_bytes == 224 * 88);
+  CHECK(reference.classification.untagged_dropped == 0);
+  CHECK(reference.X == 1.0);
+
+  // The partitions: METIS's; a rank wall on the sheet's plane (z < 1/2 on rank 0, the rest
+  // on rank 1, any other rank empty); every element on its own stride; an empty root.
+  const int np = Mpi::Size(MPI_COMM_WORLD);
+  std::vector<int> wall, strided, empty_root;
+  mfem::Array<int> v;
+  for (int e = 0; e < whole_serial.GetNE(); e++)
+  {
+    whole_serial.GetElementVertices(e, v);
+    double z = 0.0;
+    for (int i = 0; i < v.Size(); i++)
+    {
+      z += whole_serial.GetVertex(v[i])[2] / v.Size();
+    }
+    wall.push_back((z < 0.5) ? 0 : 1 % np);
+    strided.push_back(e % np);
+    empty_root.push_back((np > 1) ? 1 + e % (np - 1) : 0);
+  }
+  for (const auto &[name, partition] :
+       std::vector<std::pair<std::string, std::vector<int>>>{
+           {"metis", {}}, {"wall", wall}, {"strided", strided}, {"empty root", empty_root}})
+  {
+    CAPTURE(name, np);
+    auto serial = SheetMesh();
+    mfem::ParMesh mesh(MPI_COMM_WORLD, serial,
+                       partition.empty() ? nullptr : partition.data());
+    const auto stage = RunEdgeStage(iodata, mesh, R);
+    CHECK(stage.X == 1.0);
+    if (Mpi::Root(MPI_COMM_WORLD))
+    {
+      CheckSameClassification(stage.classification, reference.classification);
+    }
+    else
+    {
+      CHECK(stage.classification.node.empty());
+    }
+    if (np == 2 && name == "wall")
+    {
+      // THE REVIEW'S MAJOR-2: the rank across the wall sends an untagged copy of each of
+      // the 12 sheet and port faces, both ranks send the 20 untagged faces of the plane;
+      // the root drops the 12 copies against the gathered boundary triangles.
+      CHECK(stage.triangles == 192 + 12 + 12 + 2 * 20);
+      CHECK((!Mpi::Root(MPI_COMM_WORLD) || stage.classification.untagged_dropped == 12));
+    }
+  }
+}

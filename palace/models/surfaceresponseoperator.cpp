@@ -17716,8 +17716,9 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   MirrorBandResult mirror_band;
   // The candidate's EXACT features (their placement reads the device law).
   std::set<int> candidate_exact_features;
-  // The seam of identification v2 (its one developer switch; no stage of it exists yet).
-  identv2::RouteIdentification(request, mesh.GetComm());
+  // The seam of identification v2 (its one developer switch; with it on, its stages run as
+  // diagnostics beside the identification of record).
+  identv2::RouteIdentification(request, iodata, mesh, library.matching_radius);
   const auto identification = RunGeometryIdentification(
       mesh.GetComm(), geometry, global_segments, library,
       requirements ? *requirements : law_describer, requirements, frame_normal_configured,

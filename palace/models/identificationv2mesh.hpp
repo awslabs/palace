@@ -1,0 +1,67 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_MESH_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_MESH_HPP
+
+#include <cstdint>
+#include <mfem.hpp>
+#include "models/identificationv2geometry.hpp"
+
+namespace palace
+{
+
+class IoData;
+
+namespace identv2
+{
+
+//
+// The mesh side of identification v2's edge stage (package P1): it reads the ParMesh and
+// the configuration and hands plain arrays to the array core; default compiler flags and
+// no tolerance arithmetic of its own (every geometric decision is the array core's).
+//
+
+// What one rank sends to the root (design note 1.1): every LOCAL boundary triangle (its
+// corners partition-free, in Palace's nondimensional coordinates; its attribute; its kind
+// bits: metal, port, and truncation = a face with one adjacent element that is no crack
+// face; the Domains.Materials index of its two adjacent elements, -1 for none) and every
+// local face between elements of two different materials that holds no local boundary
+// element (untagged, attribute 0). Quadrilateral faces are not sent: they are counted, as
+// metal, port or truncation faces or as other faces. Collective (neighbour data).
+struct LocalTrianglePack
+{
+  BoundaryTriangles triangles;
+  std::int64_t quadrilateral_boundary = 0, quadrilateral_other = 0;
+};
+LocalTrianglePack PackLocalTriangles(const IoData &iodata, const mfem::ParMesh &mesh);
+
+// X of tol_G1 and of the exact filter (SPEC S1.7; ruling P1-R2): the largest absolute
+// coordinate over every vertex and every high-order node of the whole mesh, every
+// component, by one reduction (0 on a rank without a vertex). Read partition-free.
+double GlobalCoordinateExtent(const mfem::ParMesh &mesh);
+
+// THE EDGE STAGE ASSEMBLED ON THE ROOT (design note 3.1; ruling P1-R3): X, the pack, the
+// gather of every rank's triangles to the root and there the array core at R. Every rank
+// calls every collective in one order, whatever its own size; the root alone holds the
+// classification, the other ranks keep only the global counts.
+struct EdgeStageResult
+{
+  double X = 0.0, R = 0.0;
+  // Global counts: the triangles gathered and their bytes (summed over the ranks), and the
+  // quadrilateral faces left out.
+  std::int64_t triangles = 0, gathered_bytes = 0, quadrilateral_boundary = 0,
+               quadrilateral_other = 0;
+  // The root's resident memory before the stage and its peak resident memory after it
+  // (bytes; the process's high-water mark, so it bounds the stage's own peak only where
+  // the stage raised it); 0 on the other ranks.
+  long root_memory_before = 0, root_peak_memory = 0;
+  EdgeClassification classification;
+};
+EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, double R);
+
+}  // namespace identv2
+
+}  // namespace palace
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_MESH_HPP
