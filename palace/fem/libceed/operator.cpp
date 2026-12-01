@@ -1289,7 +1289,7 @@ std::unique_ptr<hypre::HypreCSRMatrix> CeedOperatorFullAssemble(const Operator &
     const auto *d_b_data = b_mat->GetData();
     auto *d_data = mat->GetData();
     mfem::forall(mat->NNZ(),
-                 [=] MFEM_HOST_DEVICE(int i) { d_data[i] *= 1.0 / d_b_data[i]; });
+                 [=] MFEM_HOST_DEVICE(int i) { d_data[i] *= real_t{1} / d_b_data[i]; });
   }
 
   return mat;

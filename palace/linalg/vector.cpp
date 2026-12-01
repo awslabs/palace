@@ -263,7 +263,7 @@ void ComplexVector::Reciprocal()
   mfem::forall_switch(use_dev, N,
                       [=] MFEM_HOST_DEVICE(int i)
                       {
-                        const auto s = 1.0 / (XR[i] * XR[i] + XI[i] * XI[i]);
+                        const auto s = real_t{1} / (XR[i] * XR[i] + XI[i] * XI[i]);
                         XR[i] *= s;
                         XI[i] *= -s;
                       });
@@ -613,8 +613,9 @@ void SetRandomSign(MPI_Comm comm, Vector &x, int seed)
   const bool use_dev = x.UseDevice();
   const int N = x.Size();
   auto *X = x.ReadWrite(use_dev);
-  mfem::forall_switch(use_dev, N, [=] MFEM_HOST_DEVICE(int i)
-                      { X[i] = (X[i] > 0.0) ? 1.0 : ((X[i] < 0.0) ? -1.0 : 0.0); });
+  mfem::forall_switch(
+      use_dev, N, [=] MFEM_HOST_DEVICE(int i)
+      { X[i] = (X[i] > 0) ? real_t{1} : ((X[i] < 0) ? real_t{-1} : real_t{0}); });
 }
 
 template <>
@@ -650,12 +651,13 @@ void SetRandomSign(MPI_Comm comm, ComplexVector &x, int seed)
   const int N = x.Size();
   auto *XR = x.Real().ReadWrite(use_dev);
   auto *XI = x.Imag().ReadWrite(use_dev);
-  mfem::forall_switch(use_dev, N,
-                      [=] MFEM_HOST_DEVICE(int i)
-                      {
-                        XR[i] = (XR[i] > 0.0) ? 1.0 : ((XR[i] < 0.0) ? -1.0 : 0.0);
-                        XI[i] = (XI[i] > 0.0) ? 1.0 : ((XI[i] < 0.0) ? -1.0 : 0.0);
-                      });
+  mfem::forall_switch(
+      use_dev, N,
+      [=] MFEM_HOST_DEVICE(int i)
+      {
+        XR[i] = (XR[i] > 0) ? real_t{1} : ((XR[i] < 0) ? real_t{-1} : real_t{0});
+        XI[i] = (XI[i] > 0) ? real_t{1} : ((XI[i] < 0) ? real_t{-1} : real_t{0});
+      });
 }
 
 namespace
