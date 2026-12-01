@@ -17,6 +17,7 @@
 #include "models/modeoperatorassembly.hpp"
 #include "models/waveportreducedmodel.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -56,7 +57,7 @@ public:
   struct SolveResult
   {
     int num_converged;
-    double sigma;
+    real_t sigma;
   };
 
   using ReducedModelStats = WavePortReducedModel::Stats;
@@ -69,7 +70,7 @@ public:
                   SurfaceTerms &surface_terms, const FiniteElementSpace &nd_fespace,
                   const FiniteElementSpace &h1_fespace,
                   const mfem::Array<int> &dbc_tdof_list, int num_modes, int num_vec,
-                  double eig_tol, EigenvalueSolver::WhichType which_eig,
+                  real_t eig_tol, EigenvalueSolver::WhichType which_eig,
                   const config::LinearSolverData &linear, EigenSolverBackend eigen_backend,
                   int verbose, MPI_Comm solver_comm = MPI_COMM_NULL);
 
@@ -79,7 +80,7 @@ public:
   // The driver bakes any 3D-parent frame into iodata before BMO construction, so this
   // path is frame-agnostic (normal unused on the BMO side).
   ModeEigenSolver(BoundaryModeOperator &bmo, const mfem::Array<int> &dbc_tdof_list,
-                  int num_modes, int num_vec, double eig_tol,
+                  int num_modes, int num_vec, real_t eig_tol,
                   EigenvalueSolver::WhichType which_eig,
                   const config::LinearSolverData &linear, EigenSolverBackend eigen_backend,
                   int verbose);
@@ -94,7 +95,7 @@ public:
   // assembly and solve reduce bit-for-bit to the real-frequency form. Every exact solve
   // starts from the same vector, so its result depends on omega and sigma only, not on the
   // solves before it.
-  SolveResult Solve(std::complex<double> omega, double sigma);
+  SolveResult Solve(std::complex<real_t> omega, real_t sigma);
 
   // Collect exact real-frequency eigenvectors for a per-port reduced model. Reduced
   // evaluation remains disabled until EnableReducedModel is called, so adaptive offline
@@ -107,25 +108,25 @@ public:
   // With basis_limit_factor > 0, the reduced model is only used with a basis of at most
   // basis_limit_factor·√N vectors for N unknowns, which also caps its online enrichment:
   // otherwise, all solves are exact.
-  void EnableReducedModel(double adaptive_tol, double basis_limit_factor = 0.0);
+  void EnableReducedModel(real_t adaptive_tol, real_t basis_limit_factor = 0.0);
 
   const ReducedModelStats &GetReducedModelStats() const
   {
     return reduced_model->GetStats();
   }
   std::size_t GetReducedBasisSize() const { return reduced_model->GetBasisSize(); }
-  double GetReducedTolerance() const { return reduced_model->GetTolerance(); }
+  real_t GetReducedTolerance() const { return reduced_model->GetTolerance(); }
 
-  std::complex<double> GetEigenvalue(int i) const;
+  std::complex<real_t> GetEigenvalue(int i) const;
   void GetEigenvector(int i, ComplexVector &x) const;
-  double GetError(int i, EigenvalueSolver::ErrorType type) const;
+  real_t GetError(int i, EigenvalueSolver::ErrorType type) const;
 
   // Propagation constant kn for mode i, recovered from the shift of the most recent Solve,
   // on the branch of mode_assembly::PropagationConstant (decaying below cutoff).
-  std::complex<double> GetPropagationConstant(int i) const;
+  std::complex<real_t> GetPropagationConstant(int i) const;
 
   // Heuristic classifier: |Im kn| < 0.1*|Re kn| and Re kn > 0.
-  static bool IsPropagating(std::complex<double> kn);
+  static bool IsPropagating(std::complex<real_t> kn);
 
   int GetNDTrueVSize() const { return nd_size; }
   int GetH1TrueVSize() const { return h1_size; }
@@ -138,12 +139,12 @@ public:
   // cross-section EVP more accurately when sampling kₙ(ω)/M(ω) for wave-port circuit
   // synthesis (decoupling the fit from the user's port EigenTol/KSPTol). Takes effect on
   // the next Solve; a no-op on ranks without a solver configured.
-  void SetSynthesisTol(double eig_tol_new, double ksp_tol_new);
+  void SetSynthesisTol(real_t eig_tol_new, real_t ksp_tol_new);
 
 private:
   // Solver parameters.
   int num_modes, num_vec;
-  double eig_tol;
+  real_t eig_tol;
   EigenvalueSolver::WhichType which_eig;
   const config::LinearSolverData &linear;
   EigenSolverBackend eigen_backend;
@@ -178,12 +179,12 @@ private:
   ComplexVector v0;
 
   // Shift and frequency of the most recent Solve.
-  double sigma_cached = 0.0;
-  std::complex<double> omega_cached = 0.0;
+  real_t sigma_cached = 0.0;
+  std::complex<real_t> omega_cached = 0.0;
 
   // Parameters from the latest exact assembly (also used for one-time ROM validation).
-  std::complex<double> last_assembled_omega = 0.0;
-  double last_assembled_sigma = 0.0;
+  std::complex<real_t> last_assembled_omega = 0.0;
+  real_t last_assembled_sigma = 0.0;
 
   // Frequency-independent block matrices. On the BMO path these alias BMO-owned matrices;
   // on the bare ctor path they point at the owned_* members below.
@@ -227,7 +228,7 @@ private:
 
   // Evaluate frequency-dependent Att and Ann from shared components, then build block A
   // (MPI collective on the FE-space communicator). Omega may be complex.
-  void AssembleFrequencyDependent(std::complex<double> omega, double sigma);
+  void AssembleFrequencyDependent(std::complex<real_t> omega, real_t sigma);
 
   using ComplexHypreParMatrix = std::tuple<std::unique_ptr<mfem::HypreParMatrix>,
                                            std::unique_ptr<mfem::HypreParMatrix>>;
@@ -250,11 +251,11 @@ private:
 
   // Assemble preconditioner operators at all multigrid levels for the Att (ND) block.
   // Returns a ComplexMultigridOperator with primary (ND) and auxiliary (H1) operators.
-  std::unique_ptr<ComplexMultigridOperator> AssembleAttPreconditioner(double omega,
-                                                                      double sigma) const;
+  std::unique_ptr<ComplexMultigridOperator> AssembleAttPreconditioner(real_t omega,
+                                                                      real_t sigma) const;
 
   // Assemble preconditioner operators at all multigrid levels for the Ann (H1) block.
-  std::unique_ptr<ComplexMultigridOperator> AssembleAnnPreconditioner(double omega) const;
+  std::unique_ptr<ComplexMultigridOperator> AssembleAnnPreconditioner(real_t omega) const;
 
   // Set up the linear solver (GMRES + sparse direct preconditioner).
   void SetUpLinearSolver(MPI_Comm comm);

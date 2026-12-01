@@ -4,6 +4,7 @@
 #include "gridfunction.hpp"
 
 #include "fem/fespace.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -22,7 +23,7 @@ GridFunction::GridFunction(FiniteElementSpace &fespace, bool complex)
 {
 }
 
-GridFunction &GridFunction::operator=(std::complex<double> s)
+GridFunction &GridFunction::operator=(std::complex<real_t> s)
 {
   Real() = s.real();
   if (HasImag())
@@ -38,7 +39,7 @@ GridFunction &GridFunction::operator=(std::complex<double> s)
   return *this;
 }
 
-GridFunction &GridFunction::operator*=(double s)
+GridFunction &GridFunction::operator*=(real_t s)
 {
   // The face-neighbor data is a cached copy of the field values on neighboring ranks,
   // so it scales together with the field to stay consistent with it.

@@ -8,6 +8,7 @@
 #include <limits>
 #include "fem/gridfunction.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::fem
 {
@@ -17,16 +18,16 @@ namespace
 
 // Tolerances, relative to the parameter t ∈ [0, 1] along a segment: breakpoints closer than
 // this are merged, and sub-intervals shorter than this are ignored.
-constexpr double T_TOL = 1.0e-12;
+constexpr real_t T_TOL = 1.0e-12;
 
 // Relative tolerances for geometric predicates, relative to the local element size.
-constexpr double PARALLEL_TOL = 1.0e-10;  // Segment parallel to an element edge
-constexpr double ON_EDGE_TOL = 1.0e-8;    // Segment lying on an element edge
-constexpr double PLANE_TOL = 1.0e-4;      // Segment lying in the plane of an element
+constexpr real_t PARALLEL_TOL = 1.0e-10;  // Segment parallel to an element edge
+constexpr real_t ON_EDGE_TOL = 1.0e-8;    // Segment lying on an element edge
+constexpr real_t PLANE_TOL = 1.0e-4;      // Segment lying in the plane of an element
 
-using Vec3 = std::array<double, 3>;
+using Vec3 = std::array<real_t, 3>;
 
-inline double Dot(const Vec3 &a, const Vec3 &b)
+inline real_t Dot(const Vec3 &a, const Vec3 &b)
 {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -41,7 +42,7 @@ inline Vec3 Cross(const Vec3 &a, const Vec3 &b)
   return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
-inline double Norm(const Vec3 &a)
+inline real_t Norm(const Vec3 &a)
 {
   return std::sqrt(Dot(a, a));
 }
@@ -54,14 +55,14 @@ struct ElementBoundary
 {
   std::vector<Vec3> x;                       // Polyline points, x.back() == x.front()
   std::vector<int> edge;                     // Element edge of each piece
-  std::vector<double> s0, s1;                // Edge parameter range of each piece
+  std::vector<real_t> s0, s1;                // Edge parameter range of each piece
   std::array<mfem::IntegrationPoint, 4> rv;  // Reference vertices
   int nv = 0;
   bool curved = false;
   Vec3 normal;          // Unit element normal (z for 2D meshes)
   Vec3 e1, e2;          // Unit in-plane basis
   Vec3 bb_min, bb_max;  // Bounding box of the polyline points
-  double h = 0.0;       // Maximum polyline extent
+  real_t h = 0.0;       // Maximum polyline extent
 };
 
 ElementBoundary GetElementBoundary(mfem::ParMesh &mesh, int e, int pieces_per_edge)
@@ -86,13 +87,13 @@ ElementBoundary GetElementBoundary(mfem::ParMesh &mesh, int e, int pieces_per_ed
     const auto &ra = bdr.rv[k], &rb = bdr.rv[(k + 1) % bdr.nv];
     for (int j = 0; j < pieces_per_edge; j++)
     {
-      const double sv = static_cast<double>(j) / pieces_per_edge;
+      const real_t sv = static_cast<real_t>(j) / pieces_per_edge;
       ip.Set2(ra.x + sv * (rb.x - ra.x), ra.y + sv * (rb.y - ra.y));
       T.Transform(ip, xv);
       bdr.x.push_back({xv(0), xv(1), (sdim == 3) ? xv(2) : 0.0});
       bdr.edge.push_back(k);
       bdr.s0.push_back(sv);
-      bdr.s1.push_back(static_cast<double>(j + 1) / pieces_per_edge);
+      bdr.s1.push_back(static_cast<real_t>(j + 1) / pieces_per_edge);
     }
   }
   bdr.x.push_back(bdr.x.front());
@@ -126,14 +127,14 @@ ElementBoundary GetElementBoundary(mfem::ParMesh &mesh, int e, int pieces_per_ed
     const Vec3 a = (bdr.nv == 4) ? Sub(x2, x0) : Sub(x1, x0);
     const Vec3 b = (bdr.nv == 4) ? Sub(bdr.x[3 * pieces_per_edge], x1) : Sub(x2, x0);
     bdr.normal = Cross(a, b);
-    const double n = Norm(bdr.normal);
+    const real_t n = Norm(bdr.normal);
     MFEM_VERIFY(n > 0.0, "Degenerate element in LineIntegrator!");
     for (auto &c : bdr.normal)
     {
       c /= n;
     }
     bdr.e1 = Sub(x1, x0);
-    const double n1 = Norm(bdr.e1);
+    const real_t n1 = Norm(bdr.e1);
     for (auto &c : bdr.e1)
     {
       c /= n1;
@@ -144,7 +145,7 @@ ElementBoundary GetElementBoundary(mfem::ParMesh &mesh, int e, int pieces_per_ed
 }
 
 // In-plane cross product.
-inline double Cross2(const ElementBoundary &bdr, const Vec3 &a, const Vec3 &b)
+inline real_t Cross2(const ElementBoundary &bdr, const Vec3 &a, const Vec3 &b)
 {
   return Dot(bdr.normal, Cross(a, b));
 }
@@ -153,12 +154,12 @@ inline double Cross2(const ElementBoundary &bdr, const Vec3 &a, const Vec3 &b)
 // Newton's method on the exact edge parametrization X(s), starting from the crossing with
 // the polyline piece. Returns false if Newton does not converge near the initial guess.
 bool RefineCrossing(mfem::ElementTransformation &T, const ElementBoundary &bdr, int piece,
-                    const Vec3 &p0, const Vec3 &d, double &s, double &t)
+                    const Vec3 &p0, const Vec3 &d, real_t &s, real_t &t)
 {
   const int sdim = T.GetSpaceDim();
   const auto &ra = bdr.rv[bdr.edge[piece]], &rb = bdr.rv[(bdr.edge[piece] + 1) % bdr.nv];
-  const double dr[2] = {rb.x - ra.x, rb.y - ra.y};
-  const double ds_piece = bdr.s1[piece] - bdr.s0[piece];
+  const real_t dr[2] = {rb.x - ra.x, rb.y - ra.y};
+  const real_t ds_piece = bdr.s1[piece] - bdr.s0[piece];
   mfem::IntegrationPoint ip;
   mfem::Vector xv(sdim);
   for (int it = 0; it < 20; it++)
@@ -174,16 +175,16 @@ bool RefineCrossing(mfem::ElementTransformation &T, const ElementBoundary &bdr, 
       dX[k] = J(k, 0) * dr[0] + J(k, 1) * dr[1];
     }
     // Solve [dX, -d] [δs, δt]^T = -F in the element plane.
-    const double a11 = Dot(dX, bdr.e1), a12 = -Dot(d, bdr.e1);
-    const double a21 = Dot(dX, bdr.e2), a22 = -Dot(d, bdr.e2);
-    const double det = a11 * a22 - a12 * a21;
-    if (std::abs(det) <= std::numeric_limits<double>::epsilon() * Norm(dX) * Norm(d))
+    const real_t a11 = Dot(dX, bdr.e1), a12 = -Dot(d, bdr.e1);
+    const real_t a21 = Dot(dX, bdr.e2), a22 = -Dot(d, bdr.e2);
+    const real_t det = a11 * a22 - a12 * a21;
+    if (std::abs(det) <= std::numeric_limits<real_t>::epsilon() * Norm(dX) * Norm(d))
     {
       return false;
     }
-    const double b1 = -Dot(F, bdr.e1), b2 = -Dot(F, bdr.e2);
-    const double delta_s = (b1 * a22 - a12 * b2) / det;
-    const double delta_t = (a11 * b2 - a21 * b1) / det;
+    const real_t b1 = -Dot(F, bdr.e1), b2 = -Dot(F, bdr.e2);
+    const real_t delta_s = (b1 * a22 - a12 * b2) / det;
+    const real_t delta_t = (a11 * b2 - a21 * b1) / det;
     s += delta_s;
     t += delta_t;
     if (s < bdr.s0[piece] - ds_piece || s > bdr.s1[piece] + ds_piece)
@@ -225,16 +226,16 @@ bool InElement(mfem::InverseElementTransformation &inv, mfem::ElementTransformat
 void IntersectSegment(mfem::ElementTransformation &T,
                       mfem::InverseElementTransformation &inv, const ElementBoundary &bdr,
                       const Vec3 &p0, const Vec3 &d,
-                      std::vector<std::pair<double, double>> &out)
+                      std::vector<std::pair<real_t, real_t>> &out)
 {
   out.clear();
   const int sdim = T.GetSpaceDim();
-  const double len = Norm(d);
+  const real_t len = Norm(d);
 
   // The segment must lie in the plane of the element (only relevant for surface meshes).
   {
-    const double d0 = Dot(bdr.normal, Sub(p0, bdr.x[0]));
-    const double d1 = d0 + Dot(bdr.normal, d);
+    const real_t d0 = Dot(bdr.normal, Sub(p0, bdr.x[0]));
+    const real_t d1 = d0 + Dot(bdr.normal, d);
     if (std::abs(d0) > PLANE_TOL * bdr.h || std::abs(d1) > PLANE_TOL * bdr.h)
     {
       return;
@@ -244,11 +245,11 @@ void IntersectSegment(mfem::ElementTransformation &T,
   // Quick rejection: the element lies entirely on one side of the segment's line. Curved
   // edges may bulge slightly beyond the polyline points between them.
   {
-    const double margin = (bdr.curved ? 0.05 : ON_EDGE_TOL) * bdr.h * len;
+    const real_t margin = (bdr.curved ? 0.05 : ON_EDGE_TOL) * bdr.h * len;
     bool left = true, right = true;
     for (const auto &x : bdr.x)
     {
-      const double c = Cross2(bdr, d, Sub(x, p0));
+      const real_t c = Cross2(bdr, d, Sub(x, p0));
       left = left && (c > margin);
       right = right && (c < -margin);
     }
@@ -259,15 +260,15 @@ void IntersectSegment(mfem::ElementTransformation &T,
   }
 
   // Crossings of the segment with the element boundary.
-  std::vector<double> t = {0.0, 1.0};
+  std::vector<real_t> t = {0.0, 1.0};
   const int npieces = static_cast<int>(bdr.x.size()) - 1;
   for (int j = 0; j < npieces; j++)
   {
     const Vec3 &A = bdr.x[j];
     const Vec3 w = Sub(bdr.x[j + 1], A);
-    const double wlen = Norm(w);
+    const real_t wlen = Norm(w);
     const Vec3 r = Sub(A, p0);
-    const double den = Cross2(bdr, d, w);
+    const real_t den = Cross2(bdr, d, w);
     if (std::abs(den) <= PARALLEL_TOL * len * wlen)
     {
       // Parallel: if collinear, the overlap endpoints are crossings.
@@ -275,7 +276,7 @@ void IntersectSegment(mfem::ElementTransformation &T,
       {
         for (const auto &P : {A, bdr.x[j + 1]})
         {
-          const double tp = Dot(Sub(P, p0), d) / (len * len);
+          const real_t tp = Dot(Sub(P, p0), d) / (len * len);
           if (tp > 0.0 && tp < 1.0)
           {
             t.push_back(tp);
@@ -284,8 +285,8 @@ void IntersectSegment(mfem::ElementTransformation &T,
       }
       continue;
     }
-    double tc = Cross2(bdr, r, w) / den;
-    const double u = Cross2(bdr, r, d) / den;
+    real_t tc = Cross2(bdr, r, w) / den;
+    const real_t u = Cross2(bdr, r, d) / den;
     if (bdr.curved)
     {
       // Refine on the exact edge, accepting crossings slightly outside the piece which
@@ -294,8 +295,8 @@ void IntersectSegment(mfem::ElementTransformation &T,
       {
         continue;
       }
-      double sc = bdr.s0[j] + u * (bdr.s1[j] - bdr.s0[j]);
-      double tn = tc;
+      real_t sc = bdr.s0[j] + u * (bdr.s1[j] - bdr.s0[j]);
+      real_t tn = tc;
       if (RefineCrossing(T, bdr, j, p0, d, sc, tn) && sc >= 0.0 && sc <= 1.0)
       {
         tc = tn;
@@ -319,14 +320,14 @@ void IntersectSegment(mfem::ElementTransformation &T,
   // Classify the pieces between consecutive crossings by testing their midpoints with the
   // exact geometry, and merge consecutive pieces inside the element.
   mfem::Vector xm(sdim);
-  double a = -1.0, b = -1.0;
+  real_t a = -1.0, b = -1.0;
   for (std::size_t i = 0; i + 1 < t.size(); i++)
   {
     if (t[i + 1] - t[i] <= T_TOL)
     {
       continue;
     }
-    const double tm = 0.5 * (t[i] + t[i + 1]);
+    const real_t tm = 0.5 * (t[i] + t[i + 1]);
     bool in_bb = true;
     for (int k = 0; k < sdim; k++)
     {
@@ -393,7 +394,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
   inv.SetInitialGuessType(mfem::InverseElementTransformation::ClosestPhysNode);
   inv.SetSolverType(mfem::InverseElementTransformation::NewtonElementProject);
   mfem::Vector x(sdim);
-  std::vector<std::pair<double, double>> element_intervals;
+  std::vector<std::pair<real_t, real_t>> element_intervals;
 
   const int num_segments =
       static_cast<int>(path.size()) - ((closed && path.size() > 2) ? 0 : 1);
@@ -404,7 +405,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
     const Vec3 p0 = {q0(0), q0(1), (sdim == 3) ? q0(2) : 0.0};
     const Vec3 p1 = {q1(0), q1(1), (sdim == 3) ? q1(2) : 0.0};
     const Vec3 d = Sub(p1, p0);
-    const double len = Norm(d);
+    const real_t len = Norm(d);
     MFEM_VERIFY(len > 0.0, "LineIntegrator path segments must have nonzero length!");
     path_length += len;
     Vec3 bb_min, bb_max;
@@ -417,15 +418,15 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
     // Find the parameter interval of the segment within each local element.
     struct Interval
     {
-      double a, b;
+      real_t a, b;
       int e;
     };
     std::vector<Interval> intervals;
-    std::vector<double> breakpoints = {0.0, 1.0};
+    std::vector<real_t> breakpoints = {0.0, 1.0};
     for (int e = 0; e < ne; e++)
     {
       const auto &bdr = bdrs[e];
-      const double tol = 0.05 * bdr.h;
+      const real_t tol = 0.05 * bdr.h;
       bool overlap = true;
       for (int k = 0; k < 3; k++)
       {
@@ -449,7 +450,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
 
     // Gather the breakpoints from all processes, so every process sees the same global
     // partition of the segment into sub-intervals.
-    std::vector<double> all_breakpoints;
+    std::vector<real_t> all_breakpoints;
     {
       int count = static_cast<int>(breakpoints.size());
       std::vector<int> counts(size), displs(size);
@@ -465,7 +466,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
                       displs.data(), comm);
     }
     std::sort(all_breakpoints.begin(), all_breakpoints.end());
-    std::vector<double> t;
+    std::vector<real_t> t;
     t.reserve(all_breakpoints.size());
     for (auto v : all_breakpoints)
     {
@@ -501,7 +502,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
     // Build the quadrature points for the sub-intervals owned by this process.
     for (int j = 0; j < nsub; j++)
     {
-      const double dt = t[j + 1] - t[j];
+      const real_t dt = t[j + 1] - t[j];
       if (owner[j] == size)
       {
         uncovered_length += dt * len;
@@ -516,7 +517,7 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
       for (int i = 0; i < nq; i++)
       {
         const auto &ip = ir.IntPoint(i);
-        const double tq = t[j] + ip.x * dt;
+        const real_t tq = t[j] + ip.x * dt;
         for (int k = 0; k < sdim; k++)
         {
           x(k) = p0[k] + tq * d[k];
@@ -536,14 +537,14 @@ LineIntegrator::LineIntegrator(const mfem::ParMesh &mesh_,
   }
 }
 
-double LineIntegrator::LocalIntegrate(const mfem::ParGridFunction &F) const
+real_t LineIntegrator::LocalIntegrate(const mfem::ParGridFunction &F) const
 {
   MFEM_VERIFY(F.FESpace()->GetMesh() == mesh_ptr,
               "LineIntegrator field does not live on the integration mesh!");
   F.HostRead();
   const int ndot = std::min(F.VectorDim(), sdim);
   mfem::Vector val(F.VectorDim());
-  double result = 0.0;
+  real_t result = 0.0;
   for (const auto &sample : samples)
   {
     F.GetVectorValue(sample.element, sample.point, val);
@@ -555,16 +556,16 @@ double LineIntegrator::LocalIntegrate(const mfem::ParGridFunction &F) const
   return result;
 }
 
-double LineIntegrator::Integrate(const mfem::ParGridFunction &F) const
+real_t LineIntegrator::Integrate(const mfem::ParGridFunction &F) const
 {
-  double result = LocalIntegrate(F);
+  real_t result = LocalIntegrate(F);
   Mpi::GlobalSum(1, &result, comm);
   return result;
 }
 
-std::complex<double> LineIntegrator::Integrate(const GridFunction &F) const
+std::complex<real_t> LineIntegrator::Integrate(const GridFunction &F) const
 {
-  double result[2] = {LocalIntegrate(F.Real()),
+  real_t result[2] = {LocalIntegrate(F.Real()),
                       F.HasImag() ? LocalIntegrate(F.Imag()) : 0.0};
   Mpi::GlobalSum(2, result, comm);
   return {result[0], result[1]};

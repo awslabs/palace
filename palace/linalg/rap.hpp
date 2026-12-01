@@ -10,6 +10,7 @@
 #include "fem/fespace.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -125,9 +126,9 @@ public:
 
   void MultTranspose(const Vector &x, Vector &y) const override;
 
-  void AddMult(const Vector &x, Vector &y, const double a = 1.0) const override;
+  void AddMult(const Vector &x, Vector &y, const real_t a = 1.0) const override;
 
-  void AddMultTranspose(const Vector &x, Vector &y, const double a = 1.0) const override;
+  void AddMultTranspose(const Vector &x, Vector &y, const real_t a = 1.0) const override;
 };
 
 // Complex-valued RAP operator.
@@ -224,13 +225,13 @@ public:
   void MultHermitianTranspose(const ComplexVector &x, ComplexVector &y) const override;
 
   void AddMult(const ComplexVector &x, ComplexVector &y,
-               const std::complex<double> a = 1.0) const override;
+               const std::complex<real_t> a = 1.0) const override;
 
   void AddMultTranspose(const ComplexVector &x, ComplexVector &y,
-                        const std::complex<double> a = 1.0) const override;
+                        const std::complex<real_t> a = 1.0) const override;
 
   void AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                 const std::complex<double> a = 1.0) const override;
+                                 const std::complex<real_t> a = 1.0) const override;
 };
 
 // Combine a collection of ParOperator into a weighted summation. If set_essential is true,
@@ -238,7 +239,7 @@ public:
 // Requires explicit instantiation.
 template <std::size_t N>
 std::unique_ptr<ParOperator>
-BuildParSumOperator(const std::array<double, N> &coeff,
+BuildParSumOperator(const std::array<real_t, N> &coeff,
                     const std::array<const ParOperator *, N> &ops,
                     bool set_essential = true);
 
@@ -247,21 +248,21 @@ BuildParSumOperator(const std::array<double, N> &coeff,
 // operator. Requires explicit instantiation.
 template <std::size_t N>
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(const std::array<std::complex<double>, N> &coeff,
+BuildParSumOperator(const std::array<std::complex<real_t>, N> &coeff,
                     const std::array<const ComplexParOperator *, N> &ops,
                     bool set_essential = true);
 
 // Runtime-sized overload for when the number of summands is not known at compile time
 // (e.g. a variable number of frozen seed-correction terms in the NLEPS interpolation).
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
+BuildParSumOperator(const std::vector<std::complex<real_t>> &coeff,
                     const std::vector<const ComplexParOperator *> &ops,
                     bool set_essential = true);
 
 // Runtime-sized dispatcher taking abstract ComplexOperator pointers (each must be a
 // ComplexParOperator underneath).
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
+BuildParSumOperator(const std::vector<std::complex<real_t>> &coeff,
                     const std::vector<const ComplexOperator *> &ops,
                     bool set_essential = true);
 
@@ -270,7 +271,7 @@ BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
 // sparse ComplexParOperator A2 folds into the sum directly; an abstract ComplexOperator is
 // appended via a non-owning SumComplexOperator. Mirrors SpaceOperator::GetSystemMatrix.
 std::unique_ptr<ComplexOperator>
-BuildOperatorWithA2(const std::vector<std::complex<double>> &coeff,
+BuildOperatorWithA2(const std::vector<std::complex<real_t>> &coeff,
                     const std::vector<const ComplexOperator *> &ops,
                     const ComplexOperator *A2);
 

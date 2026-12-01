@@ -100,7 +100,7 @@ void SurfaceConductivityOperator::SetUpBoundaryProperties(
     // surfaces), so with a finite thickness, these are separated into a group of their own,
     // with a single surface impedance per group.
     auto AddGroup = [&](const mfem::Array<int> &attrs, const mfem::Array<int> &ext_attrs,
-                        const mfem::Array<int> &int_attrs, double h)
+                        const mfem::Array<int> &int_attrs, real_t h)
     {
       auto &bdr = boundaries.emplace_back();
       bdr.sigma = data.sigma;
@@ -185,9 +185,9 @@ mfem::Array<int> SurfaceConductivityOperator::GetAttrList() const
   return attr_list;
 }
 
-std::complex<double>
+std::complex<real_t>
 SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
-                                            std::complex<double> omega) const
+                                            std::complex<real_t> omega) const
 {
   // If the provided conductor thickness is empty (zero), prescribe a surface impedance
   // (1+i)/σδ, where δ is the skin depth. If it is nonzero, use a finite thickness
@@ -201,10 +201,10 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
   MFEM_ASSERT(group_idx < boundaries.size(),
               "SurfaceConductivityOperator::EvaluateScalar: group_idx out of range!");
   const auto &bdr = boundaries[group_idx];
-  const std::complex<double> delta = std::sqrt(2.0 / (bdr.mu * bdr.sigma * omega));
-  const std::complex<double> base = 1.0 / (bdr.sigma * delta);
+  const std::complex<real_t> delta = std::sqrt(2.0 / (bdr.mu * bdr.sigma * omega));
+  const std::complex<real_t> base = 1.0 / (bdr.sigma * delta);
   // Half-space limit: Z = (1 + i)·base.
-  std::complex<double> Z = std::complex<double>(1.0, 1.0) * base;
+  std::complex<real_t> Z = std::complex<real_t>(1.0, 1.0) * base;
   if (bdr.h > 0.0)
   {
     // Finite-thickness HFSS correction. The real-ω implementation scales Re(Z) and Im(Z)
@@ -212,18 +212,18 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
     //   Z = base·[(sinh ν + sin ν) + i·(sinh ν − sin ν)] / (cosh ν − cos ν),
     // with ν = h/δ. cosh, cos, sinh, sin of complex ν are entire functions (no new branch
     // points), and at real ω this matches the original two-ratio expression exactly.
-    const std::complex<double> nu = bdr.h / delta;
-    const std::complex<double> den = std::cosh(nu) - std::cos(nu);
-    const std::complex<double> shp = std::sinh(nu) + std::sin(nu);
-    const std::complex<double> shm = std::sinh(nu) - std::sin(nu);
-    Z = base * (shp + std::complex<double>(0.0, 1.0) * shm) / den;
+    const std::complex<real_t> nu = bdr.h / delta;
+    const std::complex<real_t> den = std::cosh(nu) - std::cos(nu);
+    const std::complex<real_t> shp = std::sinh(nu) + std::sin(nu);
+    const std::complex<real_t> shm = std::sinh(nu) - std::sin(nu);
+    Z = base * (shp + std::complex<real_t>(0.0, 1.0) * shm) / den;
   }
   // The BC term has coefficient iω/Z (like for standard lumped surface impedance).
   return 1i * omega / Z;
 }
 
 void SurfaceConductivityOperator::AddBoundaryMassBdrCoefficients(
-    std::size_t g, MaterialPropertyCoefficient &fb, double coeff) const
+    std::size_t g, MaterialPropertyCoefficient &fb, real_t coeff) const
 {
   // ω-independent unit-coefficient boundary mass for group g (the operator that the scalar
   // i·ω/Z_g(ω) multiplies), times coeff. Interior conducting sheets have two surfaces, each

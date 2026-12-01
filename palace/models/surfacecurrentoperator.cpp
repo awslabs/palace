@@ -7,6 +7,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -16,7 +17,7 @@ SurfaceCurrentData::SurfaceCurrentData(const config::SurfaceCurrentData &data,
 {
   MFEM_VERIFY(!data.elements.empty(),
               "Surface current source must have at least one element!");
-  const double current_fraction = 1.0 / static_cast<double>(data.elements.size());
+  const real_t current_fraction = 1.0 / static_cast<real_t>(data.elements.size());
 
   // Construct the parallel source elements together with their corresponding apertures.
   for (const auto &elem : data.elements)
@@ -49,7 +50,7 @@ SurfaceCurrentData::SurfaceCurrentData(const config::SurfaceCurrentData &data,
   }
 }
 
-double SurfaceCurrentData::GetExcitationCurrent() const
+real_t SurfaceCurrentData::GetExcitationCurrent() const
 {
   // Ideal unit current source for each index.
   return 1.0;
@@ -189,7 +190,7 @@ void SurfaceCurrentOperator::AddExcitationBdrCoefficients(const SurfaceCurrentDa
   // all elements of the current source in parallel.
   for (const auto &elem : data.elements)
   {
-    const double Jinc = elem.current_fraction / elem.source->GetGeometryWidth();
+    const real_t Jinc = elem.current_fraction / elem.source->GetGeometryWidth();
     fb.AddCoefficient(elem.source->GetModeCoefficient(-Jinc));
   }
 }

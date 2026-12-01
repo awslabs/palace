@@ -7,6 +7,7 @@
 
 #include "fem/bilinearform.hpp"
 #include "linalg/hypre.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -335,7 +336,7 @@ void ParOperator::MultTranspose(const Vector &x, Vector &y) const
   }
 }
 
-void ParOperator::AddMult(const Vector &x, Vector &y, const double a) const
+void ParOperator::AddMult(const Vector &x, Vector &y, const real_t a) const
 {
   MFEM_ASSERT(x.Size() == width && y.Size() == height,
               "Incompatible dimensions for ParOperator::AddMult!");
@@ -382,7 +383,7 @@ void ParOperator::AddMult(const Vector &x, Vector &y, const double a) const
   }
 }
 
-void ParOperator::AddMultTranspose(const Vector &x, Vector &y, const double a) const
+void ParOperator::AddMultTranspose(const Vector &x, Vector &y, const real_t a) const
 {
   MFEM_ASSERT(x.Size() == height && y.Size() == width,
               "Incompatible dimensions for ParOperator::AddMultTranspose!");
@@ -661,7 +662,7 @@ void ComplexParOperator::MultHermitianTranspose(const ComplexVector &x,
 }
 
 void ComplexParOperator::AddMult(const ComplexVector &x, ComplexVector &y,
-                                 const std::complex<double> a) const
+                                 const std::complex<real_t> a) const
 {
   MFEM_ASSERT(x.Size() == width && y.Size() == height,
               "Incompatible dimensions for ComplexParOperator::AddMult!");
@@ -702,7 +703,7 @@ void ComplexParOperator::AddMult(const ComplexVector &x, ComplexVector &y,
 }
 
 void ComplexParOperator::AddMultTranspose(const ComplexVector &x, ComplexVector &y,
-                                          const std::complex<double> a) const
+                                          const std::complex<real_t> a) const
 {
   MFEM_ASSERT(x.Size() == height && y.Size() == width,
               "Incompatible dimensions for ComplexParOperator::AddMultTranspose!");
@@ -742,7 +743,7 @@ void ComplexParOperator::AddMultTranspose(const ComplexVector &x, ComplexVector 
 }
 
 void ComplexParOperator::AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                                   const std::complex<double> a) const
+                                                   const std::complex<real_t> a) const
 {
   MFEM_ASSERT(x.Size() == height && y.Size() == width,
               "Incompatible dimensions for ComplexParOperator::AddMultHermitianTranspose!");
@@ -870,7 +871,7 @@ void SetSumEssentialTrueDofs(const Ops &ops, SumOperType &O)
 // extract the essential dofs from the operator array, and apply to the summed operator.
 template <std::size_t N>
 std::unique_ptr<ParOperator>
-BuildParSumOperator(const std::array<double, N> &coeff,
+BuildParSumOperator(const std::array<real_t, N> &coeff,
                     const std::array<const ParOperator *, N> &ops, bool set_essential)
 {
   auto it = std::ranges::find_if(ops, [](auto p) { return p != nullptr; });
@@ -906,18 +907,18 @@ BuildParSumOperator(const std::array<double, N> &coeff,
 // operator.
 template <std::size_t N>
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(const std::array<std::complex<double>, N> &coeff,
+BuildParSumOperator(const std::array<std::complex<real_t>, N> &coeff,
                     const std::array<const ComplexParOperator *, N> &ops,
                     bool set_essential)
 {
   return BuildParSumOperator(
-      std::vector<std::complex<double>>(coeff.begin(), coeff.end()),
+      std::vector<std::complex<real_t>>(coeff.begin(), coeff.end()),
       std::vector<const ComplexParOperator *>(ops.begin(), ops.end()), set_essential);
 }
 
 // Runtime-sized overload for a caller-determined number of terms.
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
+BuildParSumOperator(const std::vector<std::complex<real_t>> &coeff,
                     const std::vector<const ComplexParOperator *> &ops, bool set_essential)
 {
   MFEM_VERIFY(coeff.size() == ops.size(),
@@ -970,7 +971,7 @@ BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
 }
 
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
+BuildParSumOperator(const std::vector<std::complex<real_t>> &coeff,
                     const std::vector<const ComplexOperator *> &ops, bool set_essential)
 {
   std::vector<const ComplexParOperator *> par_ops(ops.size());
@@ -980,7 +981,7 @@ BuildParSumOperator(const std::vector<std::complex<double>> &coeff,
 }
 
 std::unique_ptr<ComplexOperator>
-BuildOperatorWithA2(const std::vector<std::complex<double>> &coeff,
+BuildOperatorWithA2(const std::vector<std::complex<real_t>> &coeff,
                     const std::vector<const ComplexOperator *> &ops,
                     const ComplexOperator *A2)
 {
@@ -989,7 +990,7 @@ BuildOperatorWithA2(const std::vector<std::complex<double>> &coeff,
     auto sum = BuildParSumOperator(coeff, ops, true);
     return std::make_unique<SumComplexOperator>(std::move(sum), *A2);
   }
-  std::vector<std::complex<double>> c(coeff);
+  std::vector<std::complex<real_t>> c(coeff);
   std::vector<const ComplexOperator *> o(ops);
   c.emplace_back(1.0, 0.0);
   o.push_back(A2);
@@ -998,10 +999,10 @@ BuildOperatorWithA2(const std::vector<std::complex<double>> &coeff,
 
 template <std::size_t N>
 std::unique_ptr<ComplexParOperator>
-BuildParSumOperator(std::complex<double> (&&coeff_in)[N],
+BuildParSumOperator(std::complex<real_t> (&&coeff_in)[N],
                     const ComplexParOperator *(&&ops_in)[N], bool set_essential)
 {
-  return BuildParSumOperator(std::to_array<std::complex<double>>(std::move(coeff_in)),
+  return BuildParSumOperator(std::to_array<std::complex<real_t>>(std::move(coeff_in)),
                              std::to_array<const ComplexParOperator *>(std::move(ops_in)),
                              set_essential);
 }
@@ -1025,23 +1026,23 @@ BuildParSumOperator(ScalarType (&&coeff_in)[N], const OperType *(&&ops_in)[N],
 }
 
 // Explicit instantiation.
-template std::unique_ptr<ParOperator> BuildParSumOperator(double (&&)[1],
+template std::unique_ptr<ParOperator> BuildParSumOperator(real_t (&&)[1],
                                                           const Operator *(&&)[1], bool);
-template std::unique_ptr<ParOperator> BuildParSumOperator(double (&&)[2],
+template std::unique_ptr<ParOperator> BuildParSumOperator(real_t (&&)[2],
                                                           const Operator *(&&)[2], bool);
-template std::unique_ptr<ParOperator> BuildParSumOperator(double (&&)[3],
+template std::unique_ptr<ParOperator> BuildParSumOperator(real_t (&&)[3],
                                                           const Operator *(&&)[3], bool);
-template std::unique_ptr<ParOperator> BuildParSumOperator(double (&&)[4],
+template std::unique_ptr<ParOperator> BuildParSumOperator(real_t (&&)[4],
                                                           const Operator *(&&)[4], bool);
 
 template std::unique_ptr<ComplexParOperator>
-    BuildParSumOperator(std::complex<double> (&&)[1], const ComplexOperator *(&&)[1], bool);
+    BuildParSumOperator(std::complex<real_t> (&&)[1], const ComplexOperator *(&&)[1], bool);
 template std::unique_ptr<ComplexParOperator>
-    BuildParSumOperator(std::complex<double> (&&)[2], const ComplexOperator *(&&)[2], bool);
+    BuildParSumOperator(std::complex<real_t> (&&)[2], const ComplexOperator *(&&)[2], bool);
 template std::unique_ptr<ComplexParOperator>
-    BuildParSumOperator(std::complex<double> (&&)[3], const ComplexOperator *(&&)[3], bool);
+    BuildParSumOperator(std::complex<real_t> (&&)[3], const ComplexOperator *(&&)[3], bool);
 template std::unique_ptr<ComplexParOperator>
-    BuildParSumOperator(std::complex<double> (&&)[4], const ComplexOperator *(&&)[4], bool);
+    BuildParSumOperator(std::complex<real_t> (&&)[4], const ComplexOperator *(&&)[4], bool);
 
 namespace linalg
 {

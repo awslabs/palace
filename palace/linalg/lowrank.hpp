@@ -10,6 +10,7 @@
 #include <mfem.hpp>
 #include "linalg/vector.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -29,7 +30,7 @@ private:
 
   // Local size, number of terms (identical on all ranks) and their scalar weights.
   int n, K;
-  std::vector<std::complex<double>> g;
+  std::vector<std::complex<real_t>> g;
 
   // A block with local entries: its terms (global indices), the local indices of its packed
   // entries, and the values of its terms there (term-major). The device dot products of its
@@ -52,14 +53,14 @@ private:
 public:
   // The term vectors v have local size n, and term k belongs to the block with id block[k].
   LowRankComplexUpdate(MPI_Comm comm, int n, std::span<const ComplexVector *const> v,
-                       std::span<const std::complex<double>> g, std::span<const int> block);
+                       std::span<const std::complex<real_t>> g, std::span<const int> block);
 
   [[nodiscard]] int NumTerms() const { return K; }
   [[nodiscard]] int NumBlocks() const { return static_cast<int>(blocks.size()); }
   [[nodiscard]] int NumPackedEntries() const;
 
   void AddMult(const ComplexVector &x, ComplexVector &y,
-               const std::complex<double> a = 1.0) const;
+               const std::complex<real_t> a = 1.0) const;
 };
 
 }  // namespace palace

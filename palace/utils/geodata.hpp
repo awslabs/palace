@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -80,7 +81,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &mesh, config::DomainData &domains,
 
 // Maximum axis-aligned bbox extent of the pre-partition serial mesh, reduced over
 // `comm` so every rank sees the same value. Returns 0 when no rank holds a mesh.
-double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm);
+real_t ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm);
 
 // Refine the provided mesh according to the data in the input file (parallel uniform
 // refinement only; box / sphere region refinement happens in Load on the serial mesh).
@@ -98,10 +99,10 @@ void PrintMeshInfo(mfem::ParMesh &mesh, const IoData &iodata, bool full = true,
                    const std::string &prefix = "");
 
 // Dimensionalize a mesh for use in exporting a mesh. Scales vertices and nodes by L.
-void DimensionalizeMesh(mfem::Mesh &mesh, double L);
+void DimensionalizeMesh(mfem::Mesh &mesh, real_t L);
 
 // Nondimensionalize a mesh for use in the solver. Scales vertices and nodes by 1/L.
-void NondimensionalizeMesh(mfem::Mesh &mesh, double L);
+void NondimensionalizeMesh(mfem::Mesh &mesh, real_t L);
 void Nondimensionalize(const Units &units, mfem::Mesh &mesh);
 
 // Dimensionalize a mesh, as DimensionalizeMesh does, to write it, and give its coordinates
@@ -269,10 +270,10 @@ double GetSurfaceMoments(const mfem::ParMesh &mesh, const mfem::Array<int> &mark
 // Helper function for computing the closest distance of a marked group to a given point,
 // by brute force searching over the entire point set. Optionally compute the furthest
 // distance instead of the closest.
-double GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
+real_t GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                             bool bdr, const mfem::Vector &origin, bool max = false);
 
-inline double GetDistanceFromPoint(const mfem::ParMesh &mesh, int attr, bool bdr,
+inline real_t GetDistanceFromPoint(const mfem::ParMesh &mesh, int attr, bool bdr,
                                    const mfem::Vector &dir, bool max = false)
 {
   mfem::Array<int> marker(bdr ? mesh.bdr_attributes.Max() : mesh.attributes.Max());
@@ -369,9 +370,9 @@ inline mfem::Vector Project3Dto2D(const mfem::Vector &p3d, const mfem::Vector &c
 
 // Helper functions to compute the volume or area for all domain or boundary elements with
 // the given attributes.
-double GetSurfaceArea(const mfem::ParMesh &mesh, const mfem::Array<int> &marker);
+real_t GetSurfaceArea(const mfem::ParMesh &mesh, const mfem::Array<int> &marker);
 
-inline double GetSurfaceArea(const mfem::ParMesh &mesh, int attr)
+inline real_t GetSurfaceArea(const mfem::ParMesh &mesh, int attr)
 {
   mfem::Array<int> marker(mesh.bdr_attributes.Max());
   marker = 0;
@@ -379,9 +380,9 @@ inline double GetSurfaceArea(const mfem::ParMesh &mesh, int attr)
   return GetSurfaceArea(mesh, marker);
 }
 
-double GetVolume(const mfem::ParMesh &mesh, const mfem::Array<int> &marker);
+real_t GetVolume(const mfem::ParMesh &mesh, const mfem::Array<int> &marker);
 
-inline double GetVolume(const mfem::ParMesh &mesh, int attr)
+inline real_t GetVolume(const mfem::ParMesh &mesh, int attr)
 {
   mfem::Array<int> marker(mesh.attributes.Max());
   marker = 0;

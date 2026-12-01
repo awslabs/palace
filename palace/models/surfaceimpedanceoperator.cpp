@@ -8,6 +8,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -157,7 +158,7 @@ mfem::Array<int> SurfaceImpedanceOperator::GetCsAttrList() const
   return attr_list;
 }
 
-void SurfaceImpedanceOperator::AddStiffnessBdrCoefficients(double coeff,
+void SurfaceImpedanceOperator::AddStiffnessBdrCoefficients(real_t coeff,
                                                            MaterialPropertyCoefficient &fb)
 {
   // Lumped inductor boundaries.
@@ -167,14 +168,14 @@ void SurfaceImpedanceOperator::AddStiffnessBdrCoefficients(double coeff,
     {
       for (auto attr : bdr.attr_list)
       {
-        const double s = bdr.attr_scaling.at(attr);
+        const real_t s = bdr.attr_scaling.at(attr);
         fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(attr), coeff / (bdr.Ls * s));
       }
     }
   }
 }
 
-void SurfaceImpedanceOperator::AddDampingBdrCoefficients(double coeff,
+void SurfaceImpedanceOperator::AddDampingBdrCoefficients(real_t coeff,
                                                          MaterialPropertyCoefficient &fb)
 {
   // Lumped resistor boundaries.
@@ -184,14 +185,14 @@ void SurfaceImpedanceOperator::AddDampingBdrCoefficients(double coeff,
     {
       for (auto attr : bdr.attr_list)
       {
-        const double s = bdr.attr_scaling.at(attr);
+        const real_t s = bdr.attr_scaling.at(attr);
         fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(attr), coeff / (bdr.Rs * s));
       }
     }
   }
 }
 
-void SurfaceImpedanceOperator::AddMassBdrCoefficients(double coeff,
+void SurfaceImpedanceOperator::AddMassBdrCoefficients(real_t coeff,
                                                       MaterialPropertyCoefficient &fb)
 {
   // Lumped capacitor boundaries.
@@ -201,7 +202,7 @@ void SurfaceImpedanceOperator::AddMassBdrCoefficients(double coeff,
     {
       for (auto attr : bdr.attr_list)
       {
-        const double s = bdr.attr_scaling.at(attr);
+        const real_t s = bdr.attr_scaling.at(attr);
         fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(attr), coeff * bdr.Cs / s);
       }
     }

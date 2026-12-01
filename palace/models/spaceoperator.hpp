@@ -24,6 +24,7 @@
 #include "models/surfacecurrentoperator.hpp"
 #include "models/surfaceterms.hpp"
 #include "models/waveportoperator.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -79,7 +80,7 @@ private:
   bool pml_dofs_selected = false;
   std::vector<int> pml_subdomain_tdofs;
   std::vector<std::vector<int>> pml_smoother_masks, pml_aux_smoother_masks;
-  void SelectPMLTrueDofs(std::complex<double> omega);
+  void SelectPMLTrueDofs(std::complex<real_t> omega);
 
   // Helper variables for log file printing.
   bool print_hdr, print_prec_hdr;
@@ -125,20 +126,20 @@ private:
 
   // Helper functions for building the bilinear forms corresponding to the discretized
   // operators in Maxwell's equations.
-  void AddStiffnessCoefficients(double coeff, MaterialPropertyCoefficient &df,
+  void AddStiffnessCoefficients(real_t coeff, MaterialPropertyCoefficient &df,
                                 MaterialPropertyCoefficient &f);
-  void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddDampingCoefficients(double coeff, MaterialPropertyCoefficient &f);
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddRealMassCoefficients(double coeff, MaterialPropertyCoefficient &f);
-  void AddRealMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddImagMassCoefficients(double coeff, MaterialPropertyCoefficient &f);
-  void AddAbsMassCoefficients(double coeff, MaterialPropertyCoefficient &f);
+  void AddStiffnessBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddDampingCoefficients(real_t coeff, MaterialPropertyCoefficient &f);
+  void AddDampingBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddRealMassCoefficients(real_t coeff, MaterialPropertyCoefficient &f);
+  void AddRealMassBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddImagMassCoefficients(real_t coeff, MaterialPropertyCoefficient &f);
+  void AddAbsMassCoefficients(real_t coeff, MaterialPropertyCoefficient &f);
   // The frequency-dependent boundary terms: boundary curl-curl (dfb), boundary mass (fb),
   // and, for second-order farfield boundaries with Floquet periodicity, rotated boundary
   // mass (frb) and mixed boundary curl (fpb, dropped when null) coefficients.
   void AddExtraSystemBdrCoefficients(
-      double omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
+      real_t omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
       MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi,
       MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
       MaterialPropertyCoefficient *fpbr, MaterialPropertyCoefficient *fpbi,
@@ -147,15 +148,15 @@ private:
   // of SurfaceTerms and the wave ports for the eigenmode nonlinear solve, the wave ports
   // with the given k_n of each port. Reduces to the double overload for real ω.
   void AddExtraSystemBdrCoefficients(
-      std::complex<double> omega,
-      const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+      std::complex<real_t> omega,
+      const std::vector<std::pair<int, std::complex<real_t>>> &port_kn,
       MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
       MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi,
       MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
       MaterialPropertyCoefficient *fpbr, MaterialPropertyCoefficient *fpbi);
   // As above, with each wave port's k_n from its own query, for the preconditioner.
   void AddExtraSystemBdrCoefficients(
-      std::complex<double> omega, MaterialPropertyCoefficient &dfbr,
+      std::complex<real_t> omega, MaterialPropertyCoefficient &dfbr,
       MaterialPropertyCoefficient &dfbi, MaterialPropertyCoefficient &fbr,
       MaterialPropertyCoefficient &fbi, MaterialPropertyCoefficient &frbr,
       MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
@@ -163,23 +164,23 @@ private:
   // The complex-ω sparse operator of GetExtraSystemMatrix, with the given wave-port k_n,
   // and the full operator of GetExtraSystemOperator from a computed port contribution.
   std::unique_ptr<ComplexOperator>
-  BuildExtraSystemMatrix(std::complex<double> omega,
-                         const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+  BuildExtraSystemMatrix(std::complex<real_t> omega,
+                         const std::vector<std::pair<int, std::complex<real_t>>> &port_kn,
                          Operator::DiagonalPolicy diag_policy,
                          bool include_permittivity_poles = true, bool include_pml = true);
   std::unique_ptr<ComplexOperator>
-  BuildExtraSystemOperator(std::complex<double> omega,
+  BuildExtraSystemOperator(std::complex<real_t> omega,
                            WavePortOperator::ComplexPortContribution &&ports,
                            Operator::DiagonalPolicy diag_policy);
   // The same for a real-valued preconditioner, in one coefficient each: the sum of the
   // real and imaginary parts of each term, except next to frequency-dependent materials at
   // absorbing boundaries, which use the magnitudes of their terms (see
   // SurfaceTerms::AddRealPreconditionerExtraSystemBdrCoefficients).
-  void AddRealPreconditionerExtraSystemBdrCoefficients(double omega,
+  void AddRealPreconditionerExtraSystemBdrCoefficients(real_t omega,
                                                        MaterialPropertyCoefficient &dfb,
                                                        MaterialPropertyCoefficient &fb,
                                                        MaterialPropertyCoefficient &frb);
-  void AddRealPreconditionerExtraSystemBdrCoefficients(std::complex<double> omega,
+  void AddRealPreconditionerExtraSystemBdrCoefficients(std::complex<real_t> omega,
                                                        MaterialPropertyCoefficient &dfb,
                                                        MaterialPropertyCoefficient &fb,
                                                        MaterialPropertyCoefficient &frb);
@@ -200,26 +201,26 @@ private:
                                                        MaterialPropertyCoefficient &dfb,
                                                        MaterialPropertyCoefficient &fb,
                                                        MaterialPropertyCoefficient &frb);
-  void AddRealPeriodicCoefficients(double coeff, MaterialPropertyCoefficient &f);
-  void AddImagPeriodicCoefficients(double coeff, MaterialPropertyCoefficient &f);
+  void AddRealPeriodicCoefficients(real_t coeff, MaterialPropertyCoefficient &f);
+  void AddImagPeriodicCoefficients(real_t coeff, MaterialPropertyCoefficient &f);
   // Floquet terms of second-order farfield boundaries, with a frequency dependent Floquet
   // wave vector: rotated boundary mass (frb) and mixed boundary curl (fpb) coefficients.
-  void AddDampingPeriodicBdrCoefficients(double coeff, MaterialPropertyCoefficient &frb);
-  void AddStiffnessPeriodicBdrCoefficients(double coeff, MaterialPropertyCoefficient &fpb);
+  void AddDampingPeriodicBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &frb);
+  void AddStiffnessPeriodicBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fpb);
 
   void SetUpFrequencyDependentPermittivityMassOperators();
   std::unique_ptr<Operator>
   BuildFrequencyDependentPermittivityA2Operator(std::unique_ptr<Operator> &&base,
-                                                const std::vector<double> &coeff) const;
+                                                const std::vector<real_t> &coeff) const;
   void AddFrequencyDependentPermittivityA2Coefficient(std::size_t material_idx,
-                                                      double coeff,
+                                                      real_t coeff,
                                                       MaterialPropertyCoefficient &f) const;
-  void GetFrequencyDependentPermittivityA2Coefficients(std::complex<double> omega,
-                                                       std::vector<double> &real,
-                                                       std::vector<double> &imag,
+  void GetFrequencyDependentPermittivityA2Coefficients(std::complex<real_t> omega,
+                                                       std::vector<real_t> &real,
+                                                       std::vector<real_t> &imag,
                                                        bool include_poles = true) const;
   void AssembleFrequencyDependentPermittivityA2Operators(
-      std::complex<double> omega, const MaterialPropertyCoefficient &dfbr,
+      std::complex<real_t> omega, const MaterialPropertyCoefficient &dfbr,
       const MaterialPropertyCoefficient &dfbi, const MaterialPropertyCoefficient &fbr,
       const MaterialPropertyCoefficient &fbi, const MaterialPropertyCoefficient &frbr,
       const MaterialPropertyCoefficient &frbi, const MaterialPropertyCoefficient &fpbr,
@@ -228,11 +229,11 @@ private:
   // Preconditioner coefficients for the volume A2 terms. With pc_mat_shifted, the
   // mass-like real part is shifted like the ε∞ mass.
   void
-  AddFrequencyDependentPermittivityA2Coefficients(std::complex<double> omega,
+  AddFrequencyDependentPermittivityA2Coefficients(std::complex<real_t> omega,
                                                   MaterialPropertyCoefficient &fr,
                                                   MaterialPropertyCoefficient &fi) const;
   void
-  AddFrequencyDependentPermittivityA2Coefficients(std::complex<double> omega,
+  AddFrequencyDependentPermittivityA2Coefficients(std::complex<real_t> omega,
                                                   MaterialPropertyCoefficient &f) const;
   // The volume A2 terms vanish in the quasistatic limit: the pole terms r s²/(s − p) of
   // the nonzero poles and the Djordjevic-Sarkar terms tend to zero as s → 0, and the exact
@@ -256,7 +257,7 @@ private:
   // AddExcitationBdrCoefficients). Impressed current sources carry unit current.
   bool AddExcitationVector1Internal(int excitation_idx, Vector &RHS1r, Vector *RHS1i,
                                     bool time_harmonic);
-  bool AddExcitationVector2Internal(int excitation_idx, double omega, ComplexVector &RHS);
+  bool AddExcitationVector2Internal(int excitation_idx, real_t omega, ComplexVector &RHS);
 
   // Print a summary of the PML regions.
   void PrintPML(const Units &units) const;
@@ -273,19 +274,19 @@ private:
   // are the terms of the rows and columns of the PML true DOFs not shared with elements
   // outside of the PML regions (see GetPMLTrueDofs).
   template <typename A3Type>
-  void AssemblePreconditioner(std::complex<double> a0, std::complex<double> a1,
-                              std::complex<double> a2, A3Type a3,
+  void AssemblePreconditioner(std::complex<real_t> a0, std::complex<real_t> a1,
+                              std::complex<real_t> a2, A3Type a3,
                               std::vector<std::unique_ptr<Operator>> &br_vec,
                               std::vector<std::unique_ptr<Operator>> &br_aux_vec,
                               std::vector<std::unique_ptr<Operator>> &bi_vec,
                               std::vector<std::unique_ptr<Operator>> &bi_aux_vec,
                               std::unique_ptr<ComplexOperator> *pml_block = nullptr);
   template <typename A3Type>
-  void AssemblePreconditioner(std::complex<double> a0, std::complex<double> a1,
-                              std::complex<double> a2, A3Type a3,
+  void AssemblePreconditioner(std::complex<real_t> a0, std::complex<real_t> a1,
+                              std::complex<real_t> a2, A3Type a3,
                               std::vector<std::unique_ptr<Operator>> &br_vec,
                               std::vector<std::unique_ptr<Operator>> &br_aux_vec);
-  void AssemblePreconditioner(double a0, double a1, double a2, double a3,
+  void AssemblePreconditioner(real_t a0, real_t a1, real_t a2, real_t a3,
                               std::vector<std::unique_ptr<Operator>> &br_vec,
                               std::vector<std::unique_ptr<Operator>> &br_aux_vec);
 
@@ -338,14 +339,14 @@ public:
   // returned operator can be passed directly to GetSystemMatrix as the A2 argument. If no
   // frequency-dependent terms exist, returns nullptr.
   std::unique_ptr<ComplexOperator>
-  GetExtraSystemOperator(double omega, Operator::DiagonalPolicy diag_policy);
+  GetExtraSystemOperator(real_t omega, Operator::DiagonalPolicy diag_policy);
 
   // Complex-ω overload for the eigenmode nonlinear solve: the sparse local wave-port mass
   // i·k_n(ω)·M plus the matrix-free modal correction W, both from the port modes solved at
   // ω (WavePortOperator::EvaluateComplex). An error on every rank if a port mode did not
   // converge. No Floquet DtN term.
   std::unique_ptr<ComplexOperator>
-  GetExtraSystemOperator(std::complex<double> omega, Operator::DiagonalPolicy diag_policy);
+  GetExtraSystemOperator(std::complex<real_t> omega, Operator::DiagonalPolicy diag_policy);
 
   // As above, for an optional evaluation where a wave port mode may not converge at ω: then
   // available is false, with the port and its counts, and there is no operator. Otherwise
@@ -356,18 +357,18 @@ public:
     int port_idx = -1, num_converged = 0, requested = 0;
     std::unique_ptr<ComplexOperator> A2;
   };
-  ExtraSystemOperatorResult TryGetExtraSystemOperator(std::complex<double> omega,
+  ExtraSystemOperatorResult TryGetExtraSystemOperator(std::complex<real_t> omega,
                                                       Operator::DiagonalPolicy diag_policy);
 
   // Get the full modal n×H vector of a wave port at ω on the finest ND space.
-  std::unique_ptr<ComplexVector> GetWavePortModeVector(int port_idx, double omega);
+  std::unique_ptr<ComplexVector> GetWavePortModeVector(int port_idx, real_t omega);
 
   // Circuit-synthesis form of the wave-port modal correction W (see
   // WavePortOperator::GetModalCorrectionSynthesisPorts / SampleModalCorrectionVectors),
   // forwarded on the finest ND space.
-  std::vector<int> GetModalCorrectionSynthesisPorts(double omega_ref);
+  std::vector<int> GetModalCorrectionSynthesisPorts(real_t omega_ref);
   WavePortOperator::ModalCorrectionSample
-  SampleModalCorrectionVectors(int port_idx, std::complex<double> omega);
+  SampleModalCorrectionVectors(int port_idx, std::complex<real_t> omega);
 
   const auto &GetPortExcitations() const { return port_excitation_helper; }
 
@@ -406,7 +407,7 @@ public:
   // frequency where that contribution cancels, so callers can select the nonlinear or
   // per-frequency path from the returned operator alone.
   template <OperatorType OperType>
-  std::unique_ptr<OperType> GetExtraSystemMatrix(double omega,
+  std::unique_ptr<OperType> GetExtraSystemMatrix(real_t omega,
                                                  Operator::DiagonalPolicy diag_policy);
 
   // As GetExtraSystemMatrix, but optionally excluding the wave-port or frequency-dependent
@@ -416,7 +417,7 @@ public:
   // project the PML terms separately (see GetExtraSystemPMLMatrix).
   template <OperatorType OperType>
   std::unique_ptr<OperType>
-  GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_policy,
+  GetExtraSystemMatrix(real_t omega, Operator::DiagonalPolicy diag_policy,
                        bool include_wave_ports, bool include_pml = true);
 
   // Complex-ω overload for the eigenmode nonlinear solve: assembles A2(λ) with all
@@ -432,7 +433,7 @@ public:
   // frequency-dependent PML terms are left out (see GetExtraSystemPMLMatrix and
   // GetFrozenPMLMatrices).
   std::unique_ptr<ComplexOperator>
-  GetExtraSystemMatrix(std::complex<double> omega, Operator::DiagonalPolicy diag_policy,
+  GetExtraSystemMatrix(std::complex<real_t> omega, Operator::DiagonalPolicy diag_policy,
                        bool include_permittivity_poles = true, bool include_pml = true);
 
   // Construct the matrices {K_pml, C_pml, M_pml} of the frequency-dependent PML terms of
@@ -442,12 +443,12 @@ public:
   // the polynomial seed eigenvalue problem of the hybrid nonlinear eigensolver. Absent
   // terms are returned as null.
   std::array<std::unique_ptr<ComplexOperator>, 3>
-  GetFrozenPMLMatrices(double omega, Operator::DiagonalPolicy diag_policy);
+  GetFrozenPMLMatrices(real_t omega, Operator::DiagonalPolicy diag_policy);
 
   // Construct the frequency-dependent PML terms of A2(ω) only, at the (possibly complex)
   // frequency ω. Returns null if there are no frequency-dependent PML regions.
   std::unique_ptr<ComplexOperator>
-  GetExtraSystemPMLMatrix(std::complex<double> omega, Operator::DiagonalPolicy diag_policy);
+  GetExtraSystemPMLMatrix(std::complex<real_t> omega, Operator::DiagonalPolicy diag_policy);
 
   // Whether the complex-ω A2(ω) has frequency-dependent boundary terms, without assembling
   // them.
@@ -542,7 +543,7 @@ public:
   struct FarfieldPoleTerm
   {
     std::unique_ptr<ComplexOperator> M;
-    std::function<std::complex<double>(std::complex<double>)> g;
+    std::function<std::complex<real_t>(std::complex<real_t>)> g;
   };
   std::vector<FarfieldPoleTerm> GetFarfieldPoleTerms(Operator::DiagonalPolicy diag_policy);
 
@@ -595,10 +596,10 @@ public:
   // returned operator. With PML regions, the matrix is instead assembled using the PML
   // material tensors of the magnitudes of the stretch factors (with a frequency-dependent
   // stretch evaluated at omega, if positive).
-  std::unique_ptr<Operator> GetInnerProductMatrix(double a0, double a2,
+  std::unique_ptr<Operator> GetInnerProductMatrix(real_t a0, real_t a2,
                                                   const ComplexOperator *K,
                                                   const ComplexOperator *M,
-                                                  double omega = 0.0);
+                                                  real_t omega = 0.0);
 
   // Construct the matrix for frequency or time domain linear system preconditioning. If it
   // is real-valued (Mr > 0, Mi < 0, |Mr + Mi| is done on the material property coefficient,
@@ -621,7 +622,7 @@ public:
   // terms, plus the matrix-free terms of A2. It refers to P, which must outlive it. Returns
   // nullptr, at every ω, when the finest level can be a different matrix (real-valued or
   // shifted) or is the assembled coarse matrix (a single level). Then use GetSystemMatrix.
-  std::unique_ptr<ComplexOperator> GetSystemOperator(double omega,
+  std::unique_ptr<ComplexOperator> GetSystemOperator(real_t omega,
                                                      const ComplexOperator &P);
 
   // Construct and return the discrete curl or gradient matrices.
@@ -662,7 +663,7 @@ public:
   // fields include the complex excitation weight of each port; the real (time domain)
   // version requires the weights to be real.
   bool GetExcitationVector(int excitation_idx, Vector &RHS);
-  bool GetExcitationVector(int excitation_idx, double omega, ComplexVector &RHS);
+  bool GetExcitationVector(int excitation_idx, real_t omega, ComplexVector &RHS);
 
   // Add the total-field/scattered-field right-hand side of an incident plane wave with the
   // given excitation index, if any, for the system operator A at the frequency omega.
@@ -674,7 +675,7 @@ public:
   // and is complex when a lumped port has a complex excitation weight. The return value
   // indicates whether or not the excitation is nonzero (and thus is true most of the time).
   bool GetExcitationVector1(int excitation_idx, ComplexVector &RHS1);
-  bool GetExcitationVector2(int excitation_idx, double omega, ComplexVector &RHS2);
+  bool GetExcitationVector2(int excitation_idx, real_t omega, ComplexVector &RHS2);
 
   // Fill vector corresponding to the tangential electric field E_t on a lumped port, with
   // overall normalization such that the reference impedance \vert Z_R \vert = 1 in internal
@@ -693,7 +694,7 @@ public:
   // seed the basis with a port mode (analogous to GetLumpedPortExcitationVectorPrimaryEt
   // for lumped ports). Triggers the cross-section EVP for this port if it has not
   // already been initialised at the requested frequency.
-  void GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_ref,
+  void GetWavePortFieldVectorPrimaryEt(int port_idx, real_t omega_ref,
                                        ComplexVector &Et_primary);
 
   // Construct a constant or randomly initialized vector which satisfies the PEC essential

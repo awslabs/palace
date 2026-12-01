@@ -27,10 +27,10 @@ namespace
 // updates, in one pass over memory: each chunk is updated by a simple loop, which compilers
 // vectorize, and its terms are then summed from cache with several partial sums.
 template <typename UpdateFunction, typename TermFunction>
-double UpdateAndSum(int N, UpdateFunction &&update, TermFunction &&f)
+real_t UpdateAndSum(int N, UpdateFunction &&update, TermFunction &&f)
 {
   constexpr int chunk = 256;
-  double sum = 0.0;
+  real_t sum = 0.0;
   for (int begin = 0; begin < N; begin += chunk)
   {
     const int end = std::min(begin + chunk, N);
@@ -44,7 +44,7 @@ double UpdateAndSum(int N, UpdateFunction &&update, TermFunction &&f)
 }
 
 // r -= a z, z = D r, and return the local inner product (z, r), in one pass.
-double CgUpdateJacobi(double a, Vector &r, Vector &z, const Vector &dinv)
+real_t CgUpdateJacobi(real_t a, Vector &r, Vector &z, const Vector &dinv)
 {
   const int N = r.Size();
   MFEM_VERIFY(z.Size() == N && dinv.Size() == N, "Size mismatch for fused CG update!");
@@ -62,12 +62,12 @@ double CgUpdateJacobi(double a, Vector &r, Vector &z, const Vector &dinv)
 
 // The same for complex vectors and a real D, for which (z, r) = rᴴ D r is real. The step
 // size a is complex unless the operator is Hermitian (and then only up to rounding).
-std::complex<double> CgUpdateJacobi(std::complex<double> a, ComplexVector &r,
+std::complex<real_t> CgUpdateJacobi(std::complex<real_t> a, ComplexVector &r,
                                     ComplexVector &z, const Vector &dinv)
 {
   const int N = r.Size();
   MFEM_VERIFY(z.Size() == N && dinv.Size() == N, "Size mismatch for fused CG update!");
-  const double ar = a.real(), ai = a.imag();
+  const real_t ar = a.real(), ai = a.imag();
   const auto *D = dinv.HostRead();
   auto *RR = r.Real().HostReadWrite(), *RI = r.Imag().HostReadWrite();
   auto *ZR = z.Real().HostReadWrite(), *ZI = z.Imag().HostReadWrite();
@@ -339,7 +339,7 @@ inline void InitialResidual(PreconditionerSide side, const OperType *A,
 // for |α| > 1 with an inexact preconditioner, so for |α| > 2, the residual B (b - α A x) is
 // computed instead (one more application of A and B).
 template <typename OperType, typename VecType>
-inline double ScaledInitialResidual(MPI_Comm comm, PreconditionerSide side,
+inline real_t ScaledInitialResidual(MPI_Comm comm, PreconditionerSide side,
                                     const OperType *A, const Solver<OperType> *B,
                                     const VecType &b, VecType &x, VecType &r, VecType &z,
                                     bool use_timer = true)
@@ -350,7 +350,7 @@ inline double ScaledInitialResidual(MPI_Comm comm, PreconditionerSide side,
   {
     InitialResidual(side, A, B, b, x, r, z, true, use_timer);  // r = r₁
     ApplyB(B, b, z, use_timer);
-    linalg::AXPBY(1.0, z, -1.0, r);  // r = u
+    linalg::AXPBY(real_t{1}, z, real_t{-1}, r);  // r = u
   }
   else
   {
@@ -362,13 +362,13 @@ inline double ScaledInitialResidual(MPI_Comm comm, PreconditionerSide side,
   ScalarType dot[3] = {linalg::LocalDot(w, w), linalg::LocalDot(w, u),
                        linalg::LocalDot(u, u)};
   Mpi::GlobalSum(3, dot, comm);
-  const double uu = std::real(dot[2]);
+  const real_t uu = std::real(dot[2]);
   ScalarType alpha = (uu > 0.0) ? ScalarType(dot[1] / uu) : ScalarType(0.0);
   if (!std::isfinite(std::abs(alpha)))
   {
     alpha = 0.0;
   }
-  if (alpha == 0.0)
+  if (alpha == ScalarType(0.0))
   {
     x = 0.0;
     r = w;
@@ -391,10 +391,10 @@ inline double ScaledInitialResidual(MPI_Comm comm, PreconditionerSide side,
 // zero, scaled as above with scale_guess, and sets initial_res, the reference of the
 // stopping test (the residual norm of a zero initial guess).
 template <typename OperType, typename VecType>
-inline double CycleResidual(MPI_Comm comm, PreconditionerSide side, const OperType *A,
+inline real_t CycleResidual(MPI_Comm comm, PreconditionerSide side, const OperType *A,
                             const Solver<OperType> *B, const VecType &b, VecType &x,
                             VecType &r, VecType &z, bool first_cycle, bool initial_guess,
-                            bool scale_guess, double &initial_res, bool use_timer = true)
+                            bool scale_guess, real_t &initial_res, bool use_timer = true)
 {
   if (first_cycle && initial_guess && linalg::Norml2(comm, x) != 0.0)
   {
@@ -415,7 +415,7 @@ inline double CycleResidual(MPI_Comm comm, PreconditionerSide side, const OperTy
     return linalg::Norml2(comm, r);
   }
   InitialResidual(side, A, B, b, x, r, z, !first_cycle, use_timer);
-  const double beta = linalg::Norml2(comm, r);
+  const real_t beta = linalg::Norml2(comm, r);
   if (first_cycle)
   {
     initial_res = beta;

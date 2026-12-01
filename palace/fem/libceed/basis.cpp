@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "utils/diagnostic.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::ceed
 {
@@ -42,7 +43,7 @@ void InitTensorBasis(const mfem::FiniteElement &fe, const mfem::IntegrationRule 
   const int P = maps.ndof;
   const int Q = maps.nqpt;
   mfem::Vector qX(Q), qW(Q);
-  double w_sum = 0.0;
+  real_t w_sum = 0.0;
   for (int i = 0; i < Q; i++)
   {
     const mfem::IntegrationPoint &ip = ir.IntPoint(i);
@@ -122,7 +123,7 @@ void InitNonTensorBasis(const mfem::FiniteElement &fe, const mfem::IntegrationRu
   BasisKey key;
   key.reserve(16 + maps.Bt.Size() + maps.Gt.Size() + qX.Height() * qX.Width() + qW.Size());
   auto AppendInt = [&](std::uint64_t value) { key.push_back(value); };
-  auto AppendDouble = [&](double value)
+  auto AppendDouble = [&](real_t value)
   { key.push_back(std::bit_cast<std::uint64_t>(value)); };
   auto AppendArray = [&](const auto &array)
   {

@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <mfem/general/forall.hpp>
 #include "utils/device.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -37,7 +38,7 @@ bool HasFiniteNonzeroDiagonal(MPI_Comm comm, const Vector &real,
   return valid;
 }
 
-double GetLambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv)
+real_t GetLambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv)
 {
   // D⁻¹A is generally not Hermitian. With Σ = sgn(D), it is similar to ΣS for the
   // Hermitian S = |D|⁻¹ᐟ²A|D|⁻¹ᐟ², so ρ(D⁻¹A) ≤ ‖S‖₂, with equality when Σ commutes with S:
@@ -55,7 +56,7 @@ double GetLambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv)
   return linalg::SpectralNorm(comm, S, true);
 }
 
-double GetLambdaMax(MPI_Comm comm, const ComplexOperator &A, const ComplexVector &dinv)
+real_t GetLambdaMax(MPI_Comm comm, const ComplexOperator &A, const ComplexVector &dinv)
 {
   if (A.IsReal())
   {
@@ -155,7 +156,7 @@ void JacobiSmoother<OperType>::SetOperator(const OperType &op)
     if constexpr (std::is_same_v<OperType, ComplexOperator>)
     {
       const auto *DI = dinv.Imag().HostRead();
-      fuse = fuse && std::all_of(DI, DI + dinv.Size(), [](double d) { return d == 0.0; });
+      fuse = fuse && std::all_of(DI, DI + dinv.Size(), [](real_t d) { return d == 0.0; });
     }
     Mpi::GlobalMin(1, &fuse, comm);
     host_real = fuse;

@@ -23,6 +23,7 @@ PalacePragmaDiagnosticDisableUnused
 
 #include "fem/qfunctions/22/eval_22_qf.h"
 #include "fem/qfunctions/33/eval_33_qf.h"
+#include "utils/precision.hpp"
 
 PalacePragmaDiagnosticPop
 
@@ -33,7 +34,7 @@ DomainPointFieldEvaluator::DomainPointFieldEvaluator(
     Kind kind, const Mesh &mesh, const MaterialOperator &mat_op,
     const mfem::ParFiniteElementSpace *nd_fespace,
     const mfem::ParFiniteElementSpace *rt_fespace,
-    const mfem::ParFiniteElementSpace &target_fespace, double scaling,
+    const mfem::ParFiniteElementSpace &target_fespace, real_t scaling,
     bool build_gridfunction, bool build_buffer)
   : kind(kind), nd_fespace(nd_fespace), rt_fespace(rt_fespace), mat_op(&mat_op)
 {
@@ -57,7 +58,7 @@ DomainPointFieldEvaluator::~DomainPointFieldEvaluator()
 
 void DomainPointFieldEvaluator::Assemble(const Mesh &mesh, const MaterialOperator &mat_op,
                                          const mfem::ParFiniteElementSpace &target_fespace,
-                                         double scaling, bool build_gridfunction,
+                                         real_t scaling, bool build_gridfunction,
                                          bool build_buffer)
 {
   const int dim = mesh.Dimension();

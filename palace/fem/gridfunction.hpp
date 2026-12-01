@@ -5,6 +5,7 @@
 #define PALACE_FEM_GRIDFUNCTION_HPP
 
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -54,16 +55,16 @@ public:
   int VectorDim() const { return gfr.VectorDim(); }
 
   // Set all entries equal to s.
-  GridFunction &operator=(std::complex<double> s);
-  GridFunction &operator=(double s)
+  GridFunction &operator=(std::complex<real_t> s);
+  GridFunction &operator=(real_t s)
   {
-    *this = std::complex<double>(s, 0.0);
+    *this = std::complex<real_t>(s, 0.0);
     return *this;
   }
 
   // Scale all entries by s, including any cached face-neighbor data, so the cache stays
   // consistent with the field until the next ExchangeFaceNbrData.
-  GridFunction &operator*=(double s);
+  GridFunction &operator*=(real_t s);
 
   // Transform for space update (for example on mesh change).
   void Update();

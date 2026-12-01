@@ -12,6 +12,7 @@
 #include "linalg/rap.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfaceterms.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::mode_assembly
 {
@@ -35,7 +36,7 @@ void EliminateEssentialDofs(mfem::HypreParMatrix &A, const mfem::Array<int> &dbc
 }
 
 void AddScaled(std::unique_ptr<mfem::HypreParMatrix> &sum, const mfem::HypreParMatrix *term,
-               double coefficient)
+               real_t coefficient)
 {
   if (!term || coefficient == 0.0)
   {
@@ -56,7 +57,7 @@ void AddScaledComplex(std::unique_ptr<mfem::HypreParMatrix> &real,
                       std::unique_ptr<mfem::HypreParMatrix> &imag,
                       const mfem::HypreParMatrix *term_real,
                       const mfem::HypreParMatrix *term_imag,
-                      std::complex<double> coefficient)
+                      std::complex<real_t> coefficient)
 {
   AddScaled(real, term_real, coefficient.real());
   AddScaled(real, term_imag, -coefficient.imag());
@@ -304,8 +305,8 @@ ModeOperatorModel::ModeOperatorModel(
     const auto attrs =
         mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i));
     MaterialPropertyCoefficient unit_t(n_attr), unit_n(n_attr);
-    unit_t.AddMaterialProperty(attrs, 1.0);
-    unit_n.AddMaterialProperty(attrs, -1.0);
+    unit_t.AddMaterialProperty(attrs, real_t{1});
+    unit_n.AddMaterialProperty(attrs, real_t{-1});
     BilinearForm att(nd_fespace), ann(h1_fespace);
     if (!unit_t.empty())
     {
@@ -348,9 +349,9 @@ ModeOperatorModel::ModeOperatorModel(
   }
 }
 
-std::complex<double>
+std::complex<real_t>
 ModeOperatorModel::EvaluateCoefficient(const OperatorComponent &component,
-                                       std::complex<double> omega, double sigma) const
+                                       std::complex<real_t> omega, real_t sigma) const
 {
   switch (component.type)
   {
@@ -363,18 +364,19 @@ ModeOperatorModel::EvaluateCoefficient(const OperatorComponent &component,
     case CoefficientType::SHIFT:
       return sigma;
     case CoefficientType::SURFACE_TERM:
-      return surface_terms.GetExtraSystemBdrMassTermScale(component.index, omega);
+      return std::complex<real_t>(
+          surface_terms.GetExtraSystemBdrMassTermScale(component.index, omega));
     case CoefficientType::FREQUENCY_DEPENDENT_PERMITTIVITY:
-      return mat_op.EvaluateFrequencyDependentPermittivityA2(
+      return std::complex<real_t>(mat_op.EvaluateFrequencyDependentPermittivityA2(
           static_cast<std::size_t>(component.index),
-          std::complex<double>(0.0, 1.0) * omega);
+          std::complex<real_t>(0.0, 1.0) * omega));
   }
   MFEM_ABORT("Unknown mode-operator coefficient type!");
   return 0.0;
 }
 
-std::unique_ptr<ComplexOperator> ModeOperatorModel::Assemble(std::complex<double> omega,
-                                                             double sigma) const
+std::unique_ptr<ComplexOperator> ModeOperatorModel::Assemble(std::complex<real_t> omega,
+                                                             real_t sigma) const
 {
   std::unique_ptr<mfem::HypreParMatrix> real, imag;
   for (const auto &component : components)
@@ -438,32 +440,32 @@ ComplexHypreParMatrix BuildSystemMatrixA(
   return {std::move(Ar), std::move(Ai)};
 }
 
-void ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn, int nd_size,
+void ApplyVDBackTransform(ComplexVector &e0, std::complex<real_t> kn, int nd_size,
                           int h1_size, ComplexVector &et, ComplexVector &en)
 {
   et.Real().MakeRef(e0.Real(), 0, nd_size);
   et.Imag().MakeRef(e0.Imag(), 0, nd_size);
   en.Real().MakeRef(e0.Real(), nd_size, h1_size);
   en.Imag().MakeRef(e0.Imag(), nd_size, h1_size);
-  const auto ikn_inv = 1.0 / (std::complex<double>(0.0, 1.0) * kn);
+  const auto ikn_inv = 1.0 / (std::complex<real_t>(0.0, 1.0) * kn);
   ComplexVector::AXPBY(ikn_inv, en.Real(), en.Imag(), 0.0, en.Real(), en.Imag());
 }
 
-std::complex<double> PropagationConstant(std::complex<double> kn2,
-                                         std::complex<double> omega)
+std::complex<real_t> PropagationConstant(std::complex<real_t> kn2,
+                                         std::complex<real_t> omega)
 {
   // Real kₙ² at the real frequency Re{ω}, for kₙ² = n²ω² − k_c² with real n² and k_c².
-  const double kn2_real = (omega.imag() != 0.0 && omega.real() != 0.0)
+  const real_t kn2_real = (omega.imag() != 0.0 && omega.real() != 0.0)
                               ? kn2.real() + 0.5 * kn2.imag() * omega.imag() / omega.real()
                               : kn2.real();
-  return (kn2_real < 0.0) ? std::complex<double>(0.0, -1.0) * std::sqrt(-kn2)
+  return (kn2_real < 0.0) ? std::complex<real_t>(0.0, -1.0) * std::sqrt(-kn2)
                           : std::sqrt(kn2);
 }
 
-double TargetDistance(std::complex<double> kn, double kn_target)
+real_t TargetDistance(std::complex<real_t> kn, real_t kn_target)
 {
-  const double distance = std::abs(kn - kn_target);
-  return std::isnan(distance) ? std::numeric_limits<double>::infinity() : distance;
+  const real_t distance = std::abs(kn - kn_target);
+  return std::isnan(distance) ? std::numeric_limits<real_t>::infinity() : distance;
 }
 
 }  // namespace palace::mode_assembly

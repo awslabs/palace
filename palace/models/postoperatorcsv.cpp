@@ -20,6 +20,7 @@
 #include "models/waveportoperator.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -160,11 +161,11 @@ Measurement Measurement::Dimensionalize(const Units &units,
   // Mode analysis data: stored nondimensional, dimensionalize here.
   measurement_cache.mode_data = nondim_measurement_cache.mode_data;
   {
-    const double kc = 1.0 / units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
+    const real_t kc = 1.0 / units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
     measurement_cache.mode_data.kn *= kc;  // nondim → 1/m
     // n_eff is dimensionless, no conversion needed.
 
-    const double V_scale = units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+    const real_t V_scale = units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
     for (auto &[idx, vr] : measurement_cache.mode_data.voltage)
     {
       vr.V *= V_scale;  // nondim → V
@@ -399,7 +400,7 @@ int PrecIndexCol(const ProblemType solver_t)
 // Index checking when adding to a new excitation block: When adding data to data_col with
 // index idx, checks that idx matches what is already written in the corresponding row of
 // idx_col. Adds a new idx row to idx_col if needed.
-void CheckAppendIndex(Column &idx_col, double idx_value, std::size_t m_idx_row)
+void CheckAppendIndex(Column &idx_col, real_t idx_value, std::size_t m_idx_row)
 {
   if (m_idx_row == idx_col.n_rows())
   {
@@ -411,7 +412,7 @@ void CheckAppendIndex(Column &idx_col, double idx_value, std::size_t m_idx_row)
     // column's precision.
     auto current_idx = idx_col.data.at(m_idx_row);
     const auto prec = idx_col.float_precision.value_or(ColumnOptions().float_precision);
-    const double tol = std::pow(10.0, -static_cast<double>(prec));
+    const real_t tol = std::pow(10.0, -static_cast<real_t>(prec));
     MFEM_VERIFY(std::abs(idx_value - current_idx) <=
                     tol * std::max(std::abs(idx_value), std::abs(current_idx)),
                 fmt::format("Writing data table at incorrect index. Data has index {} "
@@ -913,7 +914,7 @@ void PostOperatorCSV<solver_t>::PrintFarFieldE(const SurfacePostOperator &surf_p
       farfield_E->table["f_re"] << measurement_cache.freq.real();
       farfield_E->table["f_im"] << measurement_cache.freq.imag();
     }
-    farfield_E->table["exc"] << static_cast<double>(m_ex_idx);
+    farfield_E->table["exc"] << static_cast<real_t>(m_ex_idx);
     const auto &[theta, phi] = measurement_cache.farfield.thetaphis[i];
     const auto &E_field = measurement_cache.farfield.E_field[i];
 
@@ -1113,7 +1114,7 @@ void PostOperatorCSV<solver_t>::InitializeProbeField(
 template <ProblemType solver_t>
 void PostOperatorCSV<solver_t>::PrintProbeField(
     std::optional<TableWithCSVFile> &probe_tbl, const InterpolationOperator &interp_op,
-    const std::vector<std::complex<double>> &field, std::string_view col_prefix, int v_dim)
+    const std::vector<std::complex<real_t>> &field, std::string_view col_prefix, int v_dim)
 {
   if (!probe_tbl)
   {
@@ -1420,8 +1421,10 @@ void PostOperatorCSV<solver_t>::PrintPortVI(const LumpedPortOperator &lumped_por
         // weight a = A exp(iφ) (a = 1 without weight) and the unit-power quantities V_inc,0
         // and I_inc,0 (GetExcitationVoltage and GetExcitationCurrent).
         auto Jcoeff = measurement_cache.Jcoeff_excitation;
-        const std::complex<double> V_inc = data.GetIncidentVoltage(time_harmonic) * Jcoeff;
-        const std::complex<double> I_inc = data.GetIncidentCurrent(time_harmonic) * Jcoeff;
+        const std::complex<double> V_inc =
+            data.GetIncidentVoltage(time_harmonic) * static_cast<double>(Jcoeff);
+        const std::complex<double> I_inc =
+            data.GetIncidentCurrent(time_harmonic) * static_cast<double>(Jcoeff);
 
         if (complex_incident_port_VI)
         {
@@ -1690,7 +1693,7 @@ void PostOperatorCSV<solver_t>::PrintPortZ()
     // at a passive port where power leaves the domain.
     if (std::abs(data.P) > 0.0)
     {
-      auto Z = std::norm(data.V) / (2.0 * std::conj(data.P));
+      auto Z = std::norm(data.V) / (real_t{2} * std::conj(data.P));
       port_Z->table[format("re_z_{}_{}", idx, m_ex_idx)] << Z.real();
       port_Z->table[format("im_z_{}_{}", idx, m_ex_idx)] << Z.imag();
     }
@@ -1741,7 +1744,7 @@ void PostOperatorCSV<solver_t>::PrintFloquetPortS()
     }
     while (col.n_rows() < target_rows)
     {
-      col << std::numeric_limits<double>::quiet_NaN();
+      col << std::numeric_limits<real_t>::quiet_NaN();
     }
   }
   WriteTable(*floquet_port_S);
@@ -1956,7 +1959,7 @@ void PostOperatorCSV<solver_t>::PrintModeZ()
   // and propagation constant kₙ = n_eff ω / c₀, from its series impedance i kₙ Z = R + iωL
   // and shunt admittance i kₙ / Z = G + iωC per unit length: L = Re{n_eff Z} / c₀ and C =
   // Re{n_eff / Z} / c₀, which are n_eff Z / c₀ and n_eff / (Z c₀) for a lossless mode.
-  const std::complex<double> n_eff = measurement_cache.mode_data.n_eff;
+  const std::complex<real_t> n_eff = measurement_cache.mode_data.n_eff;
   for (const auto &[idx, result] : measurement_cache.mode_data.impedance)
   {
     const auto port_idx = idx;
@@ -2112,7 +2115,7 @@ void PostOperatorCSV<solver_t>::InitializeCSVDataCollection(
 template <ProblemType solver_t>
 void PostOperatorCSV<solver_t>::PrintAllCSVData(
     const PostOperator<solver_t> &post_op, const Measurement &non_dim_measurement_cache,
-    double idx_value_dimensionful, int step)
+    real_t idx_value_dimensionful, int step)
 {
   if (!Mpi::Root(post_op.fem_op->GetComm()))
   {

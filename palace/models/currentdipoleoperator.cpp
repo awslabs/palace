@@ -7,6 +7,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -25,13 +26,13 @@ CurrentDipoleData::CurrentDipoleData(const config::CurrentDipoleData &data,
     direction[d] = data.direction[d];
   }
 
-  double dir_norm = direction.Norml2();
+  real_t dir_norm = direction.Norml2();
   MFEM_VERIFY(dir_norm > 0.0, "Current dipole direction magnitude must be positive!");
   direction /= dir_norm;  // Normalize to unit vector
 
   // Nondimensionalize moment [A·m]
-  double current_scale = units.Nondimensionalize<Units::ValueType::CURRENT>(1.0);
-  double length_scale = units.Nondimensionalize<Units::ValueType::LENGTH>(1.0);
+  real_t current_scale = units.Nondimensionalize<Units::ValueType::CURRENT>(1.0);
+  real_t length_scale = units.Nondimensionalize<Units::ValueType::LENGTH>(1.0);
   moment = data.moment * current_scale * length_scale;
 
   // Set up dipole center position
@@ -89,7 +90,7 @@ void CurrentDipoleOperator::PrintDipoleInfo(const Units &units, const mfem::ParM
     auto physical_center = units.Dimensionalize<Units::ValueType::LENGTH>(data.center);
 
     // Convert moment back to physical units for display
-    double physical_moment = units.Dimensionalize<Units::ValueType::CURRENT>(
+    real_t physical_moment = units.Dimensionalize<Units::ValueType::CURRENT>(
         units.Dimensionalize<Units::ValueType::LENGTH>(data.moment));
 
     Mpi::Print(" Dipole {:d}: \n"

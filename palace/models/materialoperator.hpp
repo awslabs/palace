@@ -13,6 +13,7 @@
 #include "models/pml.hpp"
 #include "utils/configfile.hpp"
 #include "utils/permittivitymodel.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -48,8 +49,8 @@ private:
   mfem::DenseMatrix wave_vector_cross;
   mfem::Vector wave_vector;        // BZ-wrapped k_F (fixed) or k₀ = k_F/ω (freq-scaled).
   mfem::Vector wave_vector_bz;     // BZ-wrapped k_F (always k_F, never k₀). For BZ offset.
-  double floquet_omega_ref = 0.0;  // Nondimensional; when > 0, k_F scales with frequency.
-  mfem::Array<double> mat_c0_min, mat_c0_max, mat_mu_eps_max;
+  real_t floquet_omega_ref = 0.0;  // Nondimensional; when > 0, k_F scales with frequency.
+  mfem::Array<real_t> mat_c0_min, mat_c0_max, mat_mu_eps_max;
 
   // PML blocks, and the map from libCEED attribute to material index without the PML
   // attributes (-1), for the bulk material terms which the PML terms replace.
@@ -120,7 +121,7 @@ private:
   auto Wrap(const mfem::DenseTensor &data, int attr) const
   {
     const int k = AttrToMat(attr);
-    return mfem::DenseMatrix(const_cast<double *>(data.GetData(k)), data.SizeI(),
+    return mfem::DenseMatrix(const_cast<real_t *>(data.GetData(k)), data.SizeI(),
                              data.SizeJ());
   }
 
@@ -137,7 +138,7 @@ public:
   // Returns the scalar z-z (out-of-plane) component of the inverse permeability for a
   // given attribute. In 2D, this is stored in mat_muinv_scalar; in 3D, it is the (2,2)
   // entry of the full inverse permeability tensor.
-  double GetInvPermeabilityZZ(int attr) const
+  real_t GetInvPermeabilityZZ(int attr) const
   {
     if (mat_muinv.SizeI() == 2)
     {
@@ -197,7 +198,7 @@ public:
   // lambda_max(mu_r) * lambda_max(epsilon_r) and maximized over this mesh's materials.
   // Keeping the tensor extrema separate is required for anisotropic media because the
   // electric and magnetic polarizations generally lie on different material axes.
-  double GetMaxMuEpsilon() const;
+  real_t GetMaxMuEpsilon() const;
 
   // max(mu_r) * Re(epsilon_r(omega)) over the globally supported frequency-dependent
   // materials, or zero without any. GetMaxMuEpsilon uses the high-frequency permittivity,
@@ -400,7 +401,7 @@ public:
   // divided by the reference angular frequency with FloquetReferenceFrequency).
   const mfem::DenseMatrix &GetWaveVectorCross() const { return wave_vector_cross; }
   bool HasFloquetFrequencyScaling() const { return floquet_omega_ref > 0.0; }
-  double GetFloquetOmegaRef() const { return floquet_omega_ref; }
+  real_t GetFloquetOmegaRef() const { return floquet_omega_ref; }
   // Cartesian PML regions (see models/pml.hpp), only for 3D frequency domain problems, in
   // blocks with their own stretch. A frequency-dependent stretch is evaluated at the solve
   // frequency, so that the PML terms contribute to the frequency-dependent part A2(ω) of
@@ -468,7 +469,7 @@ private:
 public:
   MaterialPropertyCoefficient(int attr_max);
   MaterialPropertyCoefficient(const mfem::Array<int> &attr_mat_,
-                              const mfem::DenseTensor &mat_coeff_, double a = 1.0);
+                              const mfem::DenseTensor &mat_coeff_, real_t a = 1.0);
 
   bool empty() const { return mat_coeff.TotalSize() == 0; }
 
@@ -490,20 +491,20 @@ public:
   const auto &GetMaterialProperties() const { return mat_coeff; }
 
   void AddCoefficient(const mfem::Array<int> &attr_mat_,
-                      const mfem::DenseTensor &mat_coeff_, double a = 1.0);
+                      const mfem::DenseTensor &mat_coeff_, real_t a = 1.0);
 
   template <typename T>
   void AddMaterialProperty(const mfem::Array<int> &attr_list, const T &coeff,
-                           double a = 1.0);
+                           real_t a = 1.0);
   template <typename T>
-  void AddMaterialProperty(int attr, const T &coeff, double a = 1.0)
+  void AddMaterialProperty(int attr, const T &coeff, real_t a = 1.0)
   {
     mfem::Array<int> attr_list(1);
     attr_list[0] = attr;
     AddMaterialProperty(attr_list, coeff, a);
   }
 
-  MaterialPropertyCoefficient &operator*=(double a);
+  MaterialPropertyCoefficient &operator*=(real_t a);
 
   void RestrictCoefficient(const mfem::Array<int> &attr_list);
 

@@ -7,20 +7,21 @@
 #include <limits>
 #include <numeric>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace::utils
 {
 
-std::array<double, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
-                                              double fraction)
+std::array<real_t, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
+                                              real_t fraction)
 {
   // Precompute the sort and partial sum to make evaluating a candidate partition fast.
   e.HostRead();
-  std::vector<double> estimates(e.begin(), e.end());
+  std::vector<real_t> estimates(e.begin(), e.end());
   std::ranges::sort(estimates);
 
   // Accumulate the squares of the estimates.
-  std::vector<double> sum(estimates.size());
+  std::vector<real_t> sum(estimates.size());
   for (auto &x : estimates)
   {
     x *= x;
@@ -32,21 +33,21 @@ std::array<double, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
   }
 
   // The pivot is the first point which leaves (1-θ) of the total sum after it.
-  const double local_total = !sum.empty() ? sum.back() : 0.0;
+  const real_t local_total = !sum.empty() ? sum.back() : 0.0;
   auto pivot = std::ranges::lower_bound(sum, (1 - fraction) * local_total);
   auto index = std::distance(sum.begin(), pivot);
-  double error_threshold = !estimates.empty() ? estimates[index] : 0.0;
+  real_t error_threshold = !estimates.empty() ? estimates[index] : 0.0;
 
   // Compute the number of elements, and amount of error, marked by threshold value e.
-  auto Marked = [&estimates, &sum, &local_total](double e) -> std::pair<std::size_t, double>
+  auto Marked = [&estimates, &sum, &local_total](real_t e) -> std::pair<std::size_t, real_t>
   {
     if (local_total > 0)
     {
       const auto lb = std::ranges::lower_bound(estimates, e);
       const auto elems_marked = std::distance(lb, estimates.end());
-      const double error_unmarked =
+      const real_t error_unmarked =
           lb != estimates.begin() ? sum[sum.size() - elems_marked - 1] : 0;
-      const double error_marked = local_total - error_unmarked;
+      const real_t error_marked = local_total - error_unmarked;
       return {elems_marked, error_marked};
     }
     else
@@ -62,9 +63,9 @@ std::array<double, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
   // correct threshold value will be an intermediate between the min and max over
   // processors. A processor without error (no estimates, or only zero ones, as for masked
   // PML elements) takes no part in the min.
-  double min_threshold =
-      (local_total > 0.0) ? error_threshold : std::numeric_limits<double>::infinity();
-  double max_threshold = error_threshold;
+  real_t min_threshold =
+      (local_total > 0.0) ? error_threshold : std::numeric_limits<real_t>::infinity();
+  real_t max_threshold = error_threshold;
   Mpi::GlobalMin(1, &min_threshold, comm);
   Mpi::GlobalMax(1, &max_threshold, comm);
   struct
@@ -76,18 +77,18 @@ std::array<double, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
   elements.total = estimates.size();
   struct
   {
-    double total;
-    double min_marked;
-    double max_marked;
+    real_t total;
+    real_t min_marked;
+    real_t max_marked;
   } error;
   error.total = local_total;
   std::tie(elements.max_marked, error.max_marked) = Marked(min_threshold);
   std::tie(elements.min_marked, error.min_marked) = Marked(max_threshold);
   Mpi::GlobalSum(3, &elements.total, comm);
   Mpi::GlobalSum(3, &error.total, comm);
-  const double max_indicator = [&]()
+  const real_t max_indicator = [&]()
   {
-    double max_indicator = !estimates.empty() ? estimates.back() : 0.0;
+    real_t max_indicator = !estimates.empty() ? estimates.back() : 0.0;
     Mpi::GlobalMax(1, &max_indicator, comm);
     return max_indicator;
   }();
@@ -122,8 +123,8 @@ std::array<double, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
     // Set the tolerance based off of the largest local indicator value. These tolerance
     // values extremely tight because this loop is fast, and getting the marking correct is
     // important.
-    constexpr double frac_tol = 2 * std::numeric_limits<double>::epsilon();
-    const double error_tol = 2 * std::numeric_limits<double>::epsilon() * max_indicator;
+    constexpr real_t frac_tol = 2 * std::numeric_limits<real_t>::epsilon();
+    const real_t error_tol = 2 * std::numeric_limits<real_t>::epsilon() * max_indicator;
     if (std::abs(max_threshold - min_threshold) < error_tol ||
         std::abs(candidate_fraction - fraction) < frac_tol ||
         elements.max_marked <= (elements.min_marked + 1))
@@ -172,12 +173,12 @@ std::array<double, 2> ComputeDorflerThreshold(MPI_Comm comm, const Vector &e,
   return {error_threshold, error_marked / error.total};
 }
 
-std::array<double, 2> ComputeDorflerCoarseningThreshold(const mfem::ParMesh &mesh,
-                                                        const Vector &e, double fraction)
+std::array<real_t, 2> ComputeDorflerCoarseningThreshold(const mfem::ParMesh &mesh,
+                                                        const Vector &e, real_t fraction)
 {
   MFEM_VERIFY(mesh.Nonconforming(), "Can only perform coarsening on a Nonconforming mesh!");
   const auto &derefinement_table = mesh.pncmesh->GetDerefinementTable();
-  mfem::Array<double> elem_error(e.Size());
+  mfem::Array<real_t> elem_error(e.Size());
   for (int i = 0; i < e.Size(); i++)
   {
     elem_error[i] = e[i];
@@ -189,7 +190,7 @@ std::array<double, 2> ComputeDorflerCoarseningThreshold(const mfem::ParMesh &mes
   {
     derefinement_table.GetRow(i, row);
     coarse_error[i] = std::sqrt(
-        std::accumulate(row.begin(), row.end(), 0.0, [&elem_error](double s, int i)
+        std::accumulate(row.begin(), row.end(), 0.0, [&elem_error](real_t s, int i)
                         { return s += std::pow(elem_error[i], 2.0); }));
   }
 

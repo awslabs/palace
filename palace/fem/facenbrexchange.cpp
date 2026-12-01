@@ -25,6 +25,7 @@ PalacePragmaDiagnosticDisableUnused
 
 #include "fem/qfunctions/22/eval_22_qf.h"
 #include "fem/qfunctions/33/eval_33_qf.h"
+#include "utils/precision.hpp"
 
 PalacePragmaDiagnosticPop
 
@@ -54,7 +55,7 @@ void VerifyPointSet(const std::vector<mfem::IntegrationPoint> &reference,
   {
     const auto &a = reference[q];
     const auto &b = pts[q];
-    const double err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
+    const real_t err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
                                  std::abs(a.z - b.z), std::abs(a.weight - b.weight)});
     MFEM_VERIFY(err <= 1.0e-12,
                 "Face-neighbor point key reused for different reference points!");
@@ -70,7 +71,7 @@ void VerifyRegisteredIr(const mfem::IntegrationRule &ir,
   {
     const auto &a = ir.IntPoint(q);
     const auto &b = pts[static_cast<std::size_t>(q)];
-    const double err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
+    const real_t err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
                                  std::abs(a.z - b.z), std::abs(a.weight - b.weight)});
     MFEM_VERIFY(err <= 1.0e-12,
                 "Face-neighbor point key reused for different reference points!");
@@ -109,14 +110,14 @@ int DecodeSetupInt(SetupWord value)
   return static_cast<int>(value);
 }
 
-SetupWord EncodeSetupDouble(double value)
+SetupWord EncodeSetupDouble(real_t value)
 {
   return std::bit_cast<SetupWord>(value);
 }
 
-double DecodeSetupDouble(SetupWord bits)
+real_t DecodeSetupDouble(SetupWord bits)
 {
-  return std::bit_cast<double>(bits);
+  return std::bit_cast<real_t>(bits);
 }
 
 SetupWord EncodeSetupKey(long long value)
@@ -367,10 +368,10 @@ FaceNbrFieldExchange::FaceNbrFieldExchange(
       {
         // Read in wire order before Set3: function-argument evaluation order is not
         // specified, while each ReadWord advances the payload cursor.
-        const double x = DecodeSetupDouble(ReadWord());
-        const double y = DecodeSetupDouble(ReadWord());
-        const double z = DecodeSetupDouble(ReadWord());
-        const double weight = DecodeSetupDouble(ReadWord());
+        const real_t x = DecodeSetupDouble(ReadWord());
+        const real_t y = DecodeSetupDouble(ReadWord());
+        const real_t z = DecodeSetupDouble(ReadWord());
+        const real_t weight = DecodeSetupDouble(ReadWord());
         pts[q].Set3(x, y, z);
         pts[q].weight = weight;
       }
@@ -607,13 +608,13 @@ void FaceNbrFieldExchange::Exchange(
   // construction), send directly from the exported vector.
   std::vector<MPI_Request> mpi_reqs;
   mpi_reqs.reserve(recv_msgs.size() + send_msgs.size());
-  double *dst = (imported.Size() > 0) ? imported.HostWrite() : nullptr;
+  real_t *dst = (imported.Size() > 0) ? imported.HostWrite() : nullptr;
   for (const auto &msg : recv_msgs)
   {
     MPI_Irecv(dst + msg.start, msg.size, MPI_DOUBLE, msg.rank, TAG_EVAL, comm,
               &mpi_reqs.emplace_back());
   }
-  const double *src = (exported.Size() > 0) ? exported.HostRead() : nullptr;
+  const real_t *src = (exported.Size() > 0) ? exported.HostRead() : nullptr;
   for (const auto &msg : send_msgs)
   {
     MPI_Isend(src + msg.start, msg.size, MPI_DOUBLE, msg.rank, TAG_EVAL, comm,

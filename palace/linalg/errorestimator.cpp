@@ -35,6 +35,7 @@ PalacePragmaDiagnosticDisableUnused
 #include "fem/qfunctions/hcurlhdiv_complex_error_qf.h"
 #include "fem/qfunctions/hcurlhdiv_error_qf.h"
 #include "fem/qfunctions/l2h1_error_qf.h"
+#include "utils/precision.hpp"
 
 PalacePragmaDiagnosticPop
 
@@ -73,7 +74,7 @@ auto BuildLevelParOperator(std::unique_ptr<Operator> &&a, const FiniteElementSpa
 }
 
 template <OperatorType OperType>
-auto ConfigureLinearSolver(const FiniteElementSpaceHierarchy &fespaces, double tol,
+auto ConfigureLinearSolver(const FiniteElementSpaceHierarchy &fespaces, real_t tol,
                            int max_it, int print, bool use_mg)
 {
   // The system matrix for the projection is real, SPD and diagonally dominant.
@@ -107,7 +108,7 @@ auto ConfigureLinearSolver(const FiniteElementSpaceHierarchy &fespaces, double t
       std::make_unique<CgSolver<OperType>>(fespaces.GetFinestFESpace().GetComm(), print);
   pcg->SetInitialGuess(false);
   pcg->SetRelTol(tol);
-  pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
+  pcg->SetAbsTol(std::numeric_limits<real_t>::epsilon());
   pcg->SetMaxIter(max_it);
   return std::make_unique<BaseKspSolver<OperType>>(std::move(pcg), std::move(pc));
 }
@@ -143,7 +144,7 @@ BuildBrokenRecoverySpace(FiniteElementSpaceHierarchy &fespaces,
 template <typename VecType>
 FluxProjector<VecType>::FluxProjector(const MaterialPropertyCoefficient &coeff,
                                       const FiniteElementSpaceHierarchy &smooth_fespaces,
-                                      const FiniteElementSpace &rhs_fespace, double tol,
+                                      const FiniteElementSpace &rhs_fespace, real_t tol,
                                       int max_it, int print, bool use_mg)
   : FluxProjector(coeff, smooth_fespaces, rhs_fespace, tol, max_it, print, use_mg, {})
 {
@@ -273,7 +274,7 @@ void FluxProjector<VecType>::Mult(const VecType &x, VecType &y,
   {
     if (w[k] != 0.0)
     {
-      Flux_k[k]->AddMult(x, rhs, w[k]);
+      Flux_k[k]->AddMult(x, rhs, std::complex<real_t>(w[k]));
     }
   }
   ksp->Mult(rhs, y);
@@ -506,7 +507,7 @@ double IndicatorScale(const std::optional<double> &Et, const MaterialOperator &m
 template <typename VecType>
 GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
     const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
-    FiniteElementSpaceHierarchy &rt_fespaces, double tol, int max_it, int print,
+    FiniteElementSpaceHierarchy &rt_fespaces, real_t tol, int max_it, int print,
     bool use_mg, const std::vector<int> &crack_attr_list)
   : broken_rt_fespaces(BuildBrokenRecoverySpace(rt_fespaces, crack_attr_list)),
     nd_fespace(nd_fespace),
@@ -527,40 +528,42 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
                           return m;
                         }()),
     fd_loss_tangent(!fd_materials.empty() && mat_op.HasLossTangent()),
-    projector(MaterialPropertyCoefficient(mat_op.GetAttributeToMaterial(),
-                                          mat_op.GetPermittivityReal()),
-              broken_rt_fespaces ? *broken_rt_fespaces : rt_fespaces, nd_fespace, tol,
-              max_it, print, use_mg && !broken_rt_fespaces,
-              [&]()
-              {
-                // The weighted terms of the complex constitutive flux, relative to
-                // Re{ε} (ε∞ of a frequency-dependent material): Im{ε} of the constant
-                // materials (weight i), then the flux of each frequency-dependent material
-                // (weight ε(iω) − ε∞). The recovery is so the projection weighted by
-                // Re{ε}⁻¹ at every frequency, which is the weight of the indicator for the
-                // constant materials, but not for a frequency-dependent one (W⁻¹(ω)).
-                std::vector<MaterialPropertyCoefficient> coeff_k;
-                if (fd_loss_tangent)
-                {
-                  coeff_k.emplace_back(
-                      mat_op.GetAttributeToMaterial(),
-                      linalg::Mult(linalg::MatrixPow(mat_op.GetPermittivityReal(), -1.0),
-                                   mat_op.GetPermittivityImag()));
-                }
-                for (auto m : fd_materials)
-                {
-                  auto &f = coeff_k.emplace_back(mat_op.MaxCeedAttribute());
-                  const auto attrs = mat_op.GetCeedAttributes(
-                      mat_op.GetFrequencyDependentPermittivityAttributes(m));
-                  if (attrs.Size() > 0)
-                  {
-                    f.AddMaterialProperty(
-                        attrs,
-                        1.0 / mat_op.GetFrequencyDependentPermittivityHighFrequency(m));
-                  }
-                }
-                return coeff_k;
-              }()),
+    projector(
+        MaterialPropertyCoefficient(mat_op.GetAttributeToMaterial(),
+                                    mat_op.GetPermittivityReal()),
+        broken_rt_fespaces ? *broken_rt_fespaces : rt_fespaces, nd_fespace, tol, max_it,
+        print, use_mg && !broken_rt_fespaces,
+        [&]()
+        {
+          // The weighted terms of the complex constitutive flux, relative to
+          // Re{ε} (ε∞ of a frequency-dependent material): Im{ε} of the constant
+          // materials (weight i), then the flux of each frequency-dependent material
+          // (weight ε(iω) − ε∞). The recovery is so the projection weighted by
+          // Re{ε}⁻¹ at every frequency, which is the weight of the indicator for the
+          // constant materials, but not for a frequency-dependent one (W⁻¹(ω)).
+          std::vector<MaterialPropertyCoefficient> coeff_k;
+          if (fd_loss_tangent)
+          {
+            coeff_k.emplace_back(
+                mat_op.GetAttributeToMaterial(),
+                linalg::Mult(linalg::MatrixPow(mat_op.GetPermittivityReal(), -1.0),
+                             mat_op.GetPermittivityImag()));
+          }
+          for (auto m : fd_materials)
+          {
+            auto &f = coeff_k.emplace_back(mat_op.MaxCeedAttribute());
+            const auto attrs = mat_op.GetCeedAttributes(
+                mat_op.GetFrequencyDependentPermittivityAttributes(m));
+            if (attrs.Size() > 0)
+            {
+              f.AddMaterialProperty(
+                  attrs,
+                  static_cast<real_t>(
+                      1.0 / mat_op.GetFrequencyDependentPermittivityHighFrequency(m)));
+            }
+          }
+          return coeff_k;
+        }()),
     integ_op(nd_fespace.GetMesh().GetNE(), nd_fespace.GetVSize()),
     E_gf(nd_fespace.GetVSize()), D(rt_fespace.GetTrueVSize()), D_gf(rt_fespace.GetVSize())
 {
@@ -843,7 +846,7 @@ Vector GradFluxErrorEstimator<VecType>::RecoveredFluxNorms() const
 }
 
 template <typename VecType>
-void GradFluxErrorEstimator<VecType>::AddErrorIndicator(const VecType &E, double Et,
+void GradFluxErrorEstimator<VecType>::AddErrorIndicator(const VecType &E, real_t Et,
                                                         ErrorIndicator &indicator) const
   requires(!std::is_same_v<VecType, ComplexVector>)
 {
@@ -870,7 +873,7 @@ void GradFluxErrorEstimator<VecType>::AddErrorIndicator(const VecType &E,
 template <typename VecType>
 CurlFluxErrorEstimator<VecType>::CurlFluxErrorEstimator(
     const MaterialOperator &mat_op, FiniteElementSpace &rt_fespace,
-    FiniteElementSpaceHierarchy &nd_fespaces, double tol, int max_it, int print,
+    FiniteElementSpaceHierarchy &nd_fespaces, real_t tol, int max_it, int print,
     bool use_mg, const std::vector<int> &crack_attr_list)
   : broken_nd_fespaces(BuildBrokenRecoverySpace(nd_fespaces, crack_attr_list)),
     rt_fespace(rt_fespace),
@@ -1008,7 +1011,7 @@ Vector CurlFluxErrorEstimator<VecType>::RecoveredFluxNorms() const
 }
 
 template <typename VecType>
-void CurlFluxErrorEstimator<VecType>::AddErrorIndicator(const VecType &B, double Et,
+void CurlFluxErrorEstimator<VecType>::AddErrorIndicator(const VecType &B, real_t Et,
                                                         ErrorIndicator &indicator) const
 {
   auto estimates = ComputeEstimates(B);
@@ -1033,7 +1036,7 @@ void AddFluxErrorIndicator(Vector grad_estimates, const Vector &curl_estimates,
 template <typename VecType>
 TimeDependentFluxErrorEstimator<VecType>::TimeDependentFluxErrorEstimator(
     const MaterialOperator &mat_op, FiniteElementSpaceHierarchy &nd_fespaces,
-    FiniteElementSpaceHierarchy &rt_fespaces, double tol, int max_it, int print,
+    FiniteElementSpaceHierarchy &rt_fespaces, real_t tol, int max_it, int print,
     bool use_mg, const std::vector<int> &crack_attr_list)
   : grad_estimator(mat_op, nd_fespaces.GetFinestFESpace(), rt_fespaces, tol, max_it, print,
                    use_mg, crack_attr_list),
@@ -1044,7 +1047,7 @@ TimeDependentFluxErrorEstimator<VecType>::TimeDependentFluxErrorEstimator(
 
 template <typename VecType>
 void TimeDependentFluxErrorEstimator<VecType>::AddErrorIndicator(
-    const VecType &E, const VecType &B, double Et, ErrorIndicator &indicator) const
+    const VecType &E, const VecType &B, real_t Et, ErrorIndicator &indicator) const
   requires(!std::is_same_v<VecType, ComplexVector>)
 {
   AddFluxErrorIndicator(grad_estimator.ComputeEstimates(E),
@@ -1115,7 +1118,7 @@ template <typename VecType>
 BoundaryModeFluxErrorEstimator<VecType>::BoundaryModeFluxErrorEstimator(
     const MaterialOperator &mat_op, FiniteElementSpaceHierarchy &nd_fespaces,
     FiniteElementSpaceHierarchy &rt_fespaces, FiniteElementSpace &curl_fespace,
-    FiniteElementSpaceHierarchy &h1_fespaces, double tol, int max_it, int print,
+    FiniteElementSpaceHierarchy &h1_fespaces, real_t tol, int max_it, int print,
     bool use_mg, const std::vector<int> &crack_attr_list)
   : grad_estimator(mat_op, nd_fespaces.GetFinestFESpace(), rt_fespaces, tol, max_it, print,
                    use_mg, crack_attr_list),
@@ -1126,7 +1129,7 @@ BoundaryModeFluxErrorEstimator<VecType>::BoundaryModeFluxErrorEstimator(
 
 template <typename VecType>
 void BoundaryModeFluxErrorEstimator<VecType>::AddErrorIndicator(
-    const VecType &E, const VecType &B, double Et, ErrorIndicator &indicator) const
+    const VecType &E, const VecType &B, real_t Et, ErrorIndicator &indicator) const
   requires(!std::is_same_v<VecType, ComplexVector>)
 {
   AddFluxErrorIndicator(grad_estimator.ComputeEstimates(E),

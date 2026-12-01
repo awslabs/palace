@@ -12,6 +12,7 @@
 #include <mfem.hpp>
 #include "linalg/vector.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -55,8 +56,8 @@ public:
                              std::shared_ptr<const FaceSamplingPlan> sampling_plan,
                              std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache,
                              const GridFunction &E, const GridFunction &B,
-                             double electric_scaling, double magnetic_scaling,
-                             double quadratic_weight);
+                             real_t electric_scaling, real_t magnetic_scaling,
+                             real_t quadratic_weight);
   ~BoundaryDerivedFieldBundle();
 
   BoundaryDerivedFieldBundle(const BoundaryDerivedFieldBundle &) = delete;

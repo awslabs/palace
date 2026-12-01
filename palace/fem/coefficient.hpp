@@ -15,6 +15,7 @@
 #include "models/materialoperator.hpp"
 #include "utils/geodata.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 // XX TODO: Add bulk element Eval() overrides to speed up postprocessing (also needed in
 //          mfem::DataCollection classes.
@@ -40,7 +41,7 @@ protected:
   const mfem::ParMesh &mesh;
   mfem::FaceElementTransformations FET;
   mfem::IsoparametricTransformation T1, T2;
-  const double scaling;  // scaling factor used for unit conversions
+  const real_t scaling;  // scaling factor used for unit conversions
 
   bool GetBdrElementNeighborTransformations(int i, const mfem::IntegrationPoint &ip)
   {
@@ -50,7 +51,7 @@ protected:
   }
 
 public:
-  BdrGridFunctionCoefficient(const mfem::ParMesh &mesh, double scaling = 1.0)
+  BdrGridFunctionCoefficient(const mfem::ParMesh &mesh, real_t scaling = 1.0)
     : mesh(mesh), scaling(scaling)
   {
   }
@@ -92,7 +93,7 @@ private:
 
 public:
   BdrSurfaceCurrentVectorCoefficient(const mfem::ParGridFunction &B,
-                                     const MaterialOperator &mat_op, double scaling = 1.0)
+                                     const MaterialOperator &mat_op, real_t scaling = 1.0)
     : mfem::VectorCoefficient(B.ParFESpace()->GetParMesh()->SpaceDimension()),
       BdrGridFunctionCoefficient(*B.ParFESpace()->GetParMesh(), scaling), B(B),
       mat_op(mat_op)
@@ -115,15 +116,15 @@ public:
       // In 2D, B is a scalar (out-of-plane component). H_z = μ⁻¹_zz B_z. The surface
       // current on a 1D boundary edge is Jₛ = n x (H_z ẑ), which gives a tangential
       // 2D vector: Jₛ = H_z * (n_y, -n_x).
-      double Hz = B.GetValue(*FET.Elem1, FET.Elem1->GetIntPoint());
+      real_t Hz = B.GetValue(*FET.Elem1, FET.Elem1->GetIntPoint());
       Hz *= mat_op.GetInvPermeabilityZZ(FET.Elem1->Attribute);
       if (FET.Elem2)
       {
-        double Hz2 = B.GetValue(*FET.Elem2, FET.Elem2->GetIntPoint());
+        real_t Hz2 = B.GetValue(*FET.Elem2, FET.Elem2->GetIntPoint());
         Hz2 *= mat_op.GetInvPermeabilityZZ(FET.Elem2->Attribute);
         Hz -= Hz2;
       }
-      double normal_data[2];
+      real_t normal_data[2];
       mfem::Vector normal(normal_data, 2);
       GetNormal(T, normal, ori);
       V.SetSize(2);
@@ -132,14 +133,14 @@ public:
     }
     else
     {
-      double W_data[3], VU_data[3];
+      real_t W_data[3], VU_data[3];
       mfem::Vector W(W_data, vdim), VU(VU_data, vdim);
       B.GetVectorValue(*FET.Elem1, FET.Elem1->GetIntPoint(), W);
       mat_op.GetInvPermeability(FET.Elem1->Attribute).Mult(W, VU);
       if (FET.Elem2)
       {
         // Double-sided, not a true boundary. Add result with opposite normal.
-        double VL_data[3];
+        real_t VL_data[3];
         mfem::Vector VL(VL_data, vdim);
         B.GetVectorValue(*FET.Elem2, FET.Elem2->GetIntPoint(), W);
         mat_op.GetInvPermeability(FET.Elem2->Attribute).Mult(W, VL);
@@ -147,7 +148,7 @@ public:
       }
 
       // Orient with normal pointing into element 1.
-      double normal_data[3];
+      real_t normal_data[3];
       mfem::Vector normal(normal_data, vdim);
       GetNormal(T, normal, ori);
       V.SetSize(vdim);
@@ -190,7 +191,7 @@ public:
   // Constructor with center-based orientation
   BdrSurfaceFluxCoefficient(const mfem::ParGridFunction *E, const mfem::ParGridFunction *B,
                             const MaterialOperator &mat_op, bool two_sided,
-                            const mfem::Vector &x0, double scaling = 1.0,
+                            const mfem::Vector &x0, real_t scaling = 1.0,
                             const mfem::DenseTensor *epsilon = nullptr)
     : mfem::Coefficient(),
       BdrGridFunctionCoefficient(
@@ -207,7 +208,7 @@ public:
   BdrSurfaceFluxCoefficient(const mfem::ParGridFunction *E, const mfem::ParGridFunction *B,
                             const MaterialOperator &mat_op, bool two_sided,
                             const mfem::Vector &reference_direction, OrientationMode mode,
-                            double scaling = 1.0)
+                            real_t scaling = 1.0)
     : mfem::Coefficient(),
       BdrGridFunctionCoefficient(
           E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh(), scaling),
@@ -220,7 +221,7 @@ public:
                 "Missing E or B field grid function for surface flux coefficient!");
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
     // Get neighboring elements.
     MFEM_ASSERT(T.ElementType == mfem::ElementTransformation::BDR_ELEMENT,
@@ -230,13 +231,13 @@ public:
     // For interior faces, compute either F ⋅ n as the average or by adding the
     // contributions from opposite sides with opposite normals.
     const int vdim = T.GetSpaceDim();
-    double VU_data[3];
+    real_t VU_data[3];
     mfem::Vector VU(VU_data, vdim);
     GetLocalFlux(*FET.Elem1, VU);
     if (FET.Elem2)
     {
       // Double-sided, not a true boundary.
-      double VL_data[3];
+      real_t VL_data[3];
       mfem::Vector VL(VL_data, vdim);
       GetLocalFlux(*FET.Elem2, VL);
       if (two_sided)
@@ -255,10 +256,10 @@ public:
 
     // Dot with normal direction and assign appropriate sign. The normal is oriented to
     // point into element 1.
-    double normal_data[3];
+    real_t normal_data[3];
     mfem::Vector normal(normal_data, vdim);
     GetNormal(T, normal, ori);
-    double flux = VU * normal;
+    real_t flux = VU * normal;
     if (two_sided)
     {
       return flux;
@@ -270,7 +271,7 @@ public:
         // The reference direction selects the sign of the geometric normal; it is not a
         // projection axis for the field. This preserves the B ⋅ n surface-flux magnitude
         // for tilted and curved surfaces.
-        const double alignment = normal * (*ref_dir);
+        const real_t alignment = normal * (*ref_dir);
         MFEM_VERIFY(
             std::abs(alignment) > 1.0e-12 * ref_dir->Norml2(),
             "Surface flux reference direction is tangent to the surface and cannot orient "
@@ -280,7 +281,7 @@ public:
       else
       {
         // Orient outward from the surface with the given center
-        double x_data[3];
+        real_t x_data[3];
         mfem::Vector x(x_data, vdim);
         T.Transform(ip, x);
         x -= x0;
@@ -295,7 +296,7 @@ inline void BdrSurfaceFluxCoefficient<SurfaceFlux::ELECTRIC>::GetLocalFlux(
     mfem::ElementTransformation &T, mfem::Vector &V) const
 {
   // Flux D = ε E, with the real or imaginary part of the permittivity.
-  double W_data[3];
+  real_t W_data[3];
   mfem::Vector W(W_data, T.GetSpaceDim());
   E->GetVectorValue(T, T.GetIntPoint(), W);
   if (epsilon)
@@ -329,9 +330,9 @@ BdrSurfaceFluxCoefficient<SurfaceFlux::POWER>::GetLocalFlux(mfem::ElementTransfo
   {
     // In 2D, E is in-plane (2-component) and H = μ⁻¹_zz B is a scalar (out-of-plane).
     // Poynting vector S = E × (H_z ẑ) = H_z * (E_y, -E_x).
-    double Hz = B->GetValue(T, T.GetIntPoint());
+    real_t Hz = B->GetValue(T, T.GetIntPoint());
     Hz *= mat_op.GetInvPermeabilityZZ(T.Attribute);
-    double E_data[2];
+    real_t E_data[2];
     mfem::Vector Ev(E_data, 2);
     E->GetVectorValue(T, T.GetIntPoint(), Ev);
     V.SetSize(2);
@@ -340,7 +341,7 @@ BdrSurfaceFluxCoefficient<SurfaceFlux::POWER>::GetLocalFlux(mfem::ElementTransfo
   }
   else
   {
-    double W1_data[3], W2_data[3];
+    real_t W1_data[3], W2_data[3];
     mfem::Vector W1(W1_data, sdim), W2(W2_data, sdim);
     B->GetVectorValue(T, T.GetIntPoint(), W1);
     mat_op.GetInvPermeability(T.Attribute).Mult(W1, W2);
@@ -409,7 +410,7 @@ class InterfaceDielectricCoefficient : public mfem::Coefficient,
 private:
   const GridFunction &E;
   const MaterialOperator &mat_op;
-  const double t_i, epsilon_i;
+  const real_t t_i, epsilon_i;
   // Substrate permittivity table for MS (layout of MaterialOperator::GetPermittivityReal(),
   // not owned), in place of Re{ε}: |ε(iω)| for a frequency-dependent substrate at the
   // frequency of the fields (see MetalSubstratePermittivity). nullptr for Re{ε}.
@@ -449,7 +450,7 @@ private:
     {
       return;  // Neither side qualifies: no contribution
     }
-    double V_data[3], W_data[3];
+    real_t V_data[3], W_data[3];
     mfem::Vector V(V_data, dim), W(W_data, dim);
     auto GetSideValue = [this](const mfem::ParGridFunction &U, int side, mfem::Vector &V)
     {
@@ -504,7 +505,7 @@ private:
 
 public:
   InterfaceDielectricCoefficient(const GridFunction &E, const MaterialOperator &mat_op,
-                                 double t_i, double epsilon_i,
+                                 real_t t_i, real_t epsilon_i,
                                  const mfem::Array<int> *sum_sides_marker = nullptr,
                                  const mfem::DenseTensor *epsilon_s = nullptr)
     : mfem::Coefficient(), BdrGridFunctionCoefficient(*E.ParFESpace()->GetParMesh()), E(E),
@@ -513,15 +514,15 @@ public:
   {
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override;
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override;
 };
 
 template <>
-inline double InterfaceDielectricCoefficient<InterfaceDielectric::DEFAULT>::Eval(
+inline real_t InterfaceDielectricCoefficient<InterfaceDielectric::DEFAULT>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   Initialize(T, ip, nullptr);
-  double V2 = 0.0;
+  real_t V2 = 0.0;
   ForEachSideValue(GetSides(T), T.GetSpaceDim(),
                    [&V2](const mfem::Vector &V, int) { V2 += V * V; });
 
@@ -530,18 +531,18 @@ inline double InterfaceDielectricCoefficient<InterfaceDielectric::DEFAULT>::Eval
 }
 
 template <>
-inline double InterfaceDielectricCoefficient<InterfaceDielectric::MA>::Eval(
+inline real_t InterfaceDielectricCoefficient<InterfaceDielectric::MA>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   // Solution on the air (vacuum) side.
-  double normal_data[3];
+  real_t normal_data[3];
   mfem::Vector normal(normal_data, T.GetSpaceDim());
   Initialize(T, ip, &normal);
-  double Vn2 = 0.0;
+  real_t Vn2 = 0.0;
   ForEachSideValue(GetSides(T), T.GetSpaceDim(),
                    [&](const mfem::Vector &V, int)
                    {
-                     const double Vn = V * normal;
+                     const real_t Vn = V * normal;
                      Vn2 += Vn * Vn;
                    });
 
@@ -550,19 +551,19 @@ inline double InterfaceDielectricCoefficient<InterfaceDielectric::MA>::Eval(
 }
 
 template <>
-inline double InterfaceDielectricCoefficient<InterfaceDielectric::MS>::Eval(
+inline real_t InterfaceDielectricCoefficient<InterfaceDielectric::MS>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   // Solution on the substrate side, with the permittivity of its element.
-  double W_data[3], normal_data[3];
+  real_t W_data[3], normal_data[3];
   mfem::Vector W(W_data, T.GetSpaceDim()), normal(normal_data, T.GetSpaceDim());
   Initialize(T, ip, &normal);
-  double Vn2 = 0.0;
+  real_t Vn2 = 0.0;
   ForEachSideValue(GetSides(T), T.GetSpaceDim(),
                    [&](const mfem::Vector &V, int attr)
                    {
                      GetSubstratePermittivity(attr).Mult(V, W);
-                     const double Vn = W * normal;
+                     const real_t Vn = W * normal;
                      Vn2 += Vn * Vn;
                    });
 
@@ -571,18 +572,18 @@ inline double InterfaceDielectricCoefficient<InterfaceDielectric::MS>::Eval(
 }
 
 template <>
-inline double InterfaceDielectricCoefficient<InterfaceDielectric::SA>::Eval(
+inline real_t InterfaceDielectricCoefficient<InterfaceDielectric::SA>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
   // Solution on the air (vacuum) side.
-  double normal_data[3];
+  real_t normal_data[3];
   mfem::Vector normal(normal_data, T.GetSpaceDim());
   Initialize(T, ip, &normal);
-  double Vn2 = 0.0, Vt2 = 0.0;
+  real_t Vn2 = 0.0, Vt2 = 0.0;
   ForEachSideValue(GetSides(T), T.GetSpaceDim(),
                    [&](mfem::Vector &V, int)
                    {
-                     const double Vn = V * normal;
+                     const real_t Vn = V * normal;
                      V.Add(-Vn, normal);
                      Vn2 += Vn * Vn;
                      Vt2 += V * V;
@@ -611,11 +612,11 @@ private:
   // ELECTRIC: permittivity table of the stored energy (layout of
   // MaterialOperator::GetPermittivityReal()), Re{ε} until SetStoredEnergyPermittivity.
   mfem::DenseTensor epsilon;
-  double GetLocalEnergyDensity(mfem::ElementTransformation &T) const;
+  real_t GetLocalEnergyDensity(mfem::ElementTransformation &T) const;
 
 public:
   EnergyDensityCoefficient(const GridFunction &U, const MaterialOperator &mat_op,
-                           double scaling = 1.0)
+                           real_t scaling = 1.0)
     : mfem::Coefficient(),
       BdrGridFunctionCoefficient(*U.ParFESpace()->GetParMesh(), scaling), U(U),
       mat_op(mat_op)
@@ -637,7 +638,7 @@ public:
     epsilon = epsilon_w;
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
     if (T.ElementType == mfem::ElementTransformation::ELEMENT)
     {
@@ -665,17 +666,17 @@ public:
 };
 
 template <>
-inline double EnergyDensityCoefficient<EnergyDensityType::ELECTRIC>::GetLocalEnergyDensity(
+inline real_t EnergyDensityCoefficient<EnergyDensityType::ELECTRIC>::GetLocalEnergyDensity(
     mfem::ElementTransformation &T) const
 {
   // Only the real part of the permittivity contributes to the energy (imaginary part
   // cancels out in the inner product due to symmetry). A frequency-dependent material
   // uses the stored energy of its model, which includes that of the polarization.
-  double V_data[3];
+  real_t V_data[3];
   mfem::Vector V(V_data, T.GetSpaceDim());
   const auto eps = mat_op.GetMaterialEntry(epsilon, T.Attribute);
   U.Real().GetVectorValue(T, T.GetIntPoint(), V);
-  double dot = eps.InnerProduct(V, V);
+  real_t dot = eps.InnerProduct(V, V);
   if (U.HasImag())
   {
     U.Imag().GetVectorValue(T, T.GetIntPoint(), V);
@@ -685,15 +686,15 @@ inline double EnergyDensityCoefficient<EnergyDensityType::ELECTRIC>::GetLocalEne
 }
 
 template <>
-inline double EnergyDensityCoefficient<EnergyDensityType::MAGNETIC>::GetLocalEnergyDensity(
+inline real_t EnergyDensityCoefficient<EnergyDensityType::MAGNETIC>::GetLocalEnergyDensity(
     mfem::ElementTransformation &T) const
 {
   if (T.GetSpaceDim() == 2)
   {
     // In 2D, B is the scalar out-of-plane component Bz (L2). The magnetic energy density
     // is 1/2 μ⁻¹_zz |Bz|², matching the integrated domain energy.
-    double Bz = U.Real().GetValue(T, T.GetIntPoint());
-    double dot = Bz * Bz;
+    real_t Bz = U.Real().GetValue(T, T.GetIntPoint());
+    real_t dot = Bz * Bz;
     if (U.HasImag())
     {
       Bz = U.Imag().GetValue(T, T.GetIntPoint());
@@ -701,10 +702,10 @@ inline double EnergyDensityCoefficient<EnergyDensityType::MAGNETIC>::GetLocalEne
     }
     return 0.5 * mat_op.GetInvPermeabilityZZ(T.Attribute) * dot * scaling;
   }
-  double V_data[3];
+  real_t V_data[3];
   mfem::Vector V(V_data, T.GetSpaceDim());
   U.Real().GetVectorValue(T, T.GetIntPoint(), V);
-  double dot = mat_op.GetInvPermeability(T.Attribute).InnerProduct(V, V);
+  real_t dot = mat_op.GetInvPermeability(T.Attribute).InnerProduct(V, V);
   if (U.HasImag())
   {
     U.Imag().GetVectorValue(T, T.GetIntPoint(), V);
@@ -730,9 +731,9 @@ private:
     {
       // In 2D, E is in-plane (2-component) and H = μ⁻¹_zz B is a scalar (out-of-plane).
       // Poynting vector S = Re{E × H⋆} with E × (H_z ẑ) = H_z * (E_y, -E_x).
-      double Hz = B.Real().GetValue(T, T.GetIntPoint());
+      real_t Hz = B.Real().GetValue(T, T.GetIntPoint());
       Hz *= mat_op.GetInvPermeabilityZZ(T.Attribute);
-      double E_data[2];
+      real_t E_data[2];
       mfem::Vector Ev(E_data, 2);
       E.Real().GetVectorValue(T, T.GetIntPoint(), Ev);
       V.SetSize(vdim);
@@ -740,7 +741,7 @@ private:
       V[1] = -Ev[0] * Hz;
       if (E.HasImag())
       {
-        double Hzi = B.Imag().GetValue(T, T.GetIntPoint());
+        real_t Hzi = B.Imag().GetValue(T, T.GetIntPoint());
         Hzi *= mat_op.GetInvPermeabilityZZ(T.Attribute);
         E.Imag().GetVectorValue(T, T.GetIntPoint(), Ev);
         V[0] += Ev[1] * Hzi;
@@ -749,7 +750,7 @@ private:
     }
     else
     {
-      double W1_data[3], W2_data[3];
+      real_t W1_data[3], W2_data[3];
       mfem::Vector W1(W1_data, sdim), W2(W2_data, sdim);
       B.Real().GetVectorValue(T, T.GetIntPoint(), W1);
       mat_op.GetInvPermeability(T.Attribute).Mult(W1, W2);
@@ -769,7 +770,7 @@ private:
 
 public:
   PoyntingVectorCoefficient(const GridFunction &E, const GridFunction &B,
-                            const MaterialOperator &mat_op, double scaling = 1.0)
+                            const MaterialOperator &mat_op, real_t scaling = 1.0)
     : mfem::VectorCoefficient(E.VectorDim()),
       BdrGridFunctionCoefficient(*E.ParFESpace()->GetParMesh(), scaling), E(E), B(B),
       mat_op(mat_op)
@@ -794,7 +795,7 @@ public:
       GetLocalPower(*FET.Elem1, V);
       if (FET.Elem2)
       {
-        double W_data[3];
+        real_t W_data[3];
         mfem::Vector W(W_data, V.Size());
         GetLocalPower(*FET.Elem2, W);
         add(0.5, V, W, V);
@@ -833,7 +834,7 @@ public:
     U.GetVectorValue(*FET.Elem1, FET.Elem1->GetIntPoint(), V);
     if (FET.Elem2)
     {
-      double W_data[3];
+      real_t W_data[3];
       mfem::Vector W(W_data, V.Size());
       U.GetVectorValue(*FET.Elem2, FET.Elem2->GetIntPoint(), W);
       add(0.5, V, W, V);
@@ -854,7 +855,7 @@ public:
   {
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
     // Get neighboring elements.
     MFEM_ASSERT(T.ElementType == mfem::ElementTransformation::BDR_ELEMENT,
@@ -932,7 +933,7 @@ public:
   {
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
     return (T.Attribute > attr_marker.Size() || !attr_marker[T.Attribute - 1])
                ? 0.0
@@ -1001,21 +1002,21 @@ public:
 class SumCoefficient : public mfem::Coefficient
 {
 private:
-  std::vector<std::pair<std::unique_ptr<mfem::Coefficient>, double>> c;
+  std::vector<std::pair<std::unique_ptr<mfem::Coefficient>, real_t>> c;
 
 public:
   SumCoefficient() : mfem::Coefficient() {}
 
   bool empty() const { return c.empty(); }
 
-  void AddCoefficient(std::unique_ptr<mfem::Coefficient> &&coeff, double a = 1.0)
+  void AddCoefficient(std::unique_ptr<mfem::Coefficient> &&coeff, real_t a = 1.0)
   {
     c.emplace_back(std::move(coeff), a);
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
-    double val = 0.0;
+    real_t val = 0.0;
     for (auto &[coeff, a] : c)
     {
       val += a * coeff->Eval(T, ip);
@@ -1027,21 +1028,21 @@ public:
 class SumVectorCoefficient : public mfem::VectorCoefficient
 {
 private:
-  std::vector<std::pair<std::unique_ptr<mfem::VectorCoefficient>, double>> c;
+  std::vector<std::pair<std::unique_ptr<mfem::VectorCoefficient>, real_t>> c;
 
 public:
   SumVectorCoefficient(int d) : mfem::VectorCoefficient(d) {}
 
   bool empty() const { return c.empty(); }
 
-  void AddCoefficient(std::unique_ptr<mfem::VectorCoefficient> &&coeff, double a = 1.0)
+  void AddCoefficient(std::unique_ptr<mfem::VectorCoefficient> &&coeff, real_t a = 1.0)
   {
     MFEM_VERIFY(coeff->GetVDim() == vdim,
                 "Invalid VectorCoefficient dimensions for SumVectorCoefficient!");
     c.emplace_back(std::move(coeff), a);
   }
 
-  void AddCoefficient(std::unique_ptr<mfem::Coefficient> &&coeff, double a = 1.0)
+  void AddCoefficient(std::unique_ptr<mfem::Coefficient> &&coeff, real_t a = 1.0)
   {
     c.emplace_back(std::make_unique<VectorWrappedCoefficient>(vdim, std::move(coeff)), a);
   }
@@ -1050,7 +1051,7 @@ public:
   void Eval(mfem::Vector &V, mfem::ElementTransformation &T,
             const mfem::IntegrationPoint &ip) override
   {
-    double U_data[3];
+    real_t U_data[3];
     mfem::Vector U(U_data, vdim);
     V.SetSize(vdim);
     V = 0.0;
@@ -1065,7 +1066,7 @@ public:
 class SumMatrixCoefficient : public mfem::MatrixCoefficient
 {
 private:
-  std::vector<std::pair<std::unique_ptr<mfem::MatrixCoefficient>, double>> c;
+  std::vector<std::pair<std::unique_ptr<mfem::MatrixCoefficient>, real_t>> c;
 
 public:
   SumMatrixCoefficient(int d) : mfem::MatrixCoefficient(d) {}
@@ -1073,14 +1074,14 @@ public:
 
   bool empty() const { return c.empty(); }
 
-  void AddCoefficient(std::unique_ptr<mfem::MatrixCoefficient> &&coeff, double a)
+  void AddCoefficient(std::unique_ptr<mfem::MatrixCoefficient> &&coeff, real_t a)
   {
     MFEM_VERIFY(coeff->GetHeight() == height && coeff->GetWidth() == width,
                 "Invalid MatrixCoefficient dimensions for SumMatrixCoefficient!");
     c.emplace_back(std::move(coeff), a);
   }
 
-  void AddCoefficient(std::unique_ptr<mfem::Coefficient> &&coeff, double a)
+  void AddCoefficient(std::unique_ptr<mfem::Coefficient> &&coeff, real_t a)
   {
     MFEM_VERIFY(width == height, "MatrixWrappedCoefficient can only be constructed for "
                                  "square MatrixCoefficient objects!");
@@ -1090,7 +1091,7 @@ public:
   void Eval(mfem::DenseMatrix &K, mfem::ElementTransformation &T,
             const mfem::IntegrationPoint &ip) override
   {
-    double M_data[9];
+    real_t M_data[9];
     mfem::DenseMatrix M(M_data, height, width);
     K.SetSize(height, width);
     K = 0.0;
@@ -1109,15 +1110,15 @@ class ModeInPlaneBCoefficient : public mfem::VectorCoefficient
 {
   const mfem::ParGridFunction &et_r, &et_i;
   const mfem::ParGridFunction &ez_r, &ez_i;
-  double kn_r, kn_i, inv_omega;
+  real_t kn_r, kn_i, inv_omega;
   bool compute_real;
 
 public:
   ModeInPlaneBCoefficient(const mfem::ParGridFunction &et_r,
                           const mfem::ParGridFunction &et_i,
                           const mfem::ParGridFunction &ez_r,
-                          const mfem::ParGridFunction &ez_i, double kn_r, double kn_i,
-                          double omega, bool compute_real)
+                          const mfem::ParGridFunction &ez_i, real_t kn_r, real_t kn_i,
+                          real_t omega, bool compute_real)
     : mfem::VectorCoefficient(2), et_r(et_r), et_i(et_i), ez_r(ez_r), ez_i(ez_i),
       kn_r(kn_r), kn_i(kn_i), inv_omega(1.0 / omega), compute_real(compute_real)
   {

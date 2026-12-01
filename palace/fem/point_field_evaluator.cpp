@@ -10,6 +10,7 @@
 #include "fem/gridfunction.hpp"
 #include "fem/mesh.hpp"
 #include "fem/output_functionals.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -53,7 +54,7 @@ PointFieldEvaluator::PointFieldEvaluator(Kind kind, const Mesh &mesh,
                                          const mfem::ParFiniteElementSpace *nd_fespace,
                                          const mfem::ParFiniteElementSpace *rt_fespace,
                                          const mfem::ParFiniteElementSpace &target_fespace,
-                                         double scaling, bool build_gridfunction,
+                                         real_t scaling, bool build_gridfunction,
                                          bool build_buffer)
   : location(MeshEntityType::Domain), kind(kind)
 {
@@ -107,7 +108,7 @@ PointFieldEvaluator::PointFieldEvaluator(
 PointFieldEvaluator::PointFieldEvaluator(
     Kind kind, const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
     const mfem::ParFiniteElementSpace &fespace, const MaterialOperator &mat_op, int lod,
-    double scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan,
+    real_t scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan,
     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache_,
     std::shared_ptr<BoundaryDerivedFieldBundle> derived_bundle_, bool imag_permittivity)
   : location(MeshEntityType::Boundary), kind(kind), trace_cache(std::move(trace_cache_)),
@@ -149,7 +150,7 @@ PointFieldEvaluator::PointFieldEvaluator(
     Kind kind, const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
     const mfem::ParFiniteElementSpace &nd_fespace,
     const mfem::ParFiniteElementSpace &rt_fespace, const MaterialOperator &mat_op, int lod,
-    double scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan,
+    real_t scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan,
     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache_,
     std::shared_ptr<BoundaryDerivedFieldBundle> derived_bundle_)
   : location(MeshEntityType::Boundary), kind(kind), trace_cache(std::move(trace_cache_)),

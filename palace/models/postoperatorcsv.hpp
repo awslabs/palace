@@ -18,6 +18,7 @@
 #include "models/spaceoperator.hpp"
 #include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/precision.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/units.hpp"
 
@@ -80,34 +81,34 @@ struct Measurement
   struct DomainData
   {
     int idx;
-    std::optional<double> energy;
-    std::optional<double> participation_ratio;
+    std::optional<real_t> energy;
+    std::optional<real_t> participation_ratio;
   };
 
   struct FluxData
   {
     int idx;                   // Surface index
-    std::complex<double> Phi;  // Integrated flux
+    std::complex<real_t> Phi;  // Integrated flux
     SurfaceFlux type;
   };
 
   struct InterfaceData
   {
     int idx;                      // Interface index
-    double energy;                // Surface Electric Field Energy
-    double tandelta;              // Dissipation tangent tan(δ)
-    double energy_participation;  // ratio of interface energy / total_energy
-    double quality_factor;        // 1 / (energy_participation * tan δ)
+    real_t energy;                // Surface Electric Field Energy
+    real_t tandelta;              // Dissipation tangent tan(δ)
+    real_t energy_participation;  // ratio of interface energy / total_energy
+    real_t quality_factor;        // 1 / (energy_participation * tan δ)
   };
 
   struct FarFieldData
   {
     // Theta: polar angle (0 to pi radians).
     // Phi: azimuthal angle (0 to 2pi radians).
-    std::vector<std::pair<double, double>> thetaphis;
+    std::vector<std::pair<real_t, real_t>> thetaphis;
 
     // Components of the electric field.
-    std::vector<std::array<std::complex<double>, 3>> E_field;
+    std::vector<std::array<std::complex<real_t>, 3>> E_field;
 
     // Amplitude of the incident plane wave of the excitation (0 if the excitation has no
     // plane wave), and far field in its backscattering direction, for the radar cross
@@ -120,32 +121,32 @@ struct Measurement
   // Data for both lumped and wave port.
   struct PortPostData
   {
-    std::complex<double> P = 0.0;
-    std::complex<double> V = 0.0;
-    std::complex<double> I = 0.0;
+    std::complex<real_t> P = 0.0;
+    std::complex<real_t> V = 0.0;
+    std::complex<real_t> I = 0.0;
     // Separate R, L, and C branches for current via Z.
-    std::array<std::complex<double>, 3> I_RLC = {0.0, 0.0, 0.0};
+    std::array<std::complex<real_t>, 3> I_RLC = {0.0, 0.0, 0.0};
 
     // S-Parameter.
-    std::complex<double> S = 0.0;
+    std::complex<real_t> S = 0.0;
 
     // Wave port mode characteristic impedance Z_PV = |V_exc|² / (2 P_exc) computed from
     // the boundary-mode-solved E-field along the user-specified VoltagePath. Independent
     // of which port is excited (property of the mode, not the simulation result). Only
     // populated for wave ports with VoltagePath configured; left as 0 otherwise.
-    std::complex<double> Z_PV = 0.0;
+    std::complex<real_t> Z_PV = 0.0;
 
     // Time-averaged stored energies (currently only for lumped port).
-    double inductor_energy = 0.0;   // E_ind = ∑_j 1/4 L_j |I_mj|².
-    double capacitor_energy = 0.0;  // E_cap = ∑_j 1/4 C_j |V_mj|².
+    real_t inductor_energy = 0.0;   // E_ind = ∑_j 1/4 L_j |I_mj|².
+    real_t capacitor_energy = 0.0;  // E_cap = ∑_j 1/4 C_j |V_mj|².
 
     // Resistive lumped port (only eigenmode), normalized by the total stored energy 2 U, so
     // empty without U (Measurement::ElectricEnergyNormalization).
-    std::optional<double> mode_port_kappa;
-    std::optional<double> quality_factor;
+    std::optional<real_t> mode_port_kappa;
+    std::optional<real_t> quality_factor;
 
     // Inductive lumped port (only eigenmode), normalized by U, so empty without it.
-    std::optional<double> inductive_energy_participation;
+    std::optional<real_t> inductive_energy_participation;
   };
 
   // Mode analysis impedance result for a single configuration entry.
@@ -154,8 +155,8 @@ struct Measurement
   {
     // Nondimensional complex characteristic impedances: power-voltage Z_PV = |V|² / 2P*
     // and voltage-current Z_VI = V / I (oriented with the mode power).
-    std::complex<double> Z0 = 0.0;
-    std::complex<double> Z_VI = 0.0;
+    std::complex<real_t> Z0 = 0.0;
+    std::complex<real_t> Z_VI = 0.0;
     bool has_impedance = false;
     bool has_vi_impedance = false;
   };
@@ -163,15 +164,15 @@ struct Measurement
   // Mode analysis voltage result for a single configuration entry.
   struct ModeVoltageResult
   {
-    std::complex<double> V = {0.0, 0.0};  // Nondimensional voltage
+    std::complex<real_t> V = {0.0, 0.0};  // Nondimensional voltage
   };
 
   // Mode analysis data. Stored nondimensional; dimensionalized in
   // Measurement::Dimensionalize.
   struct ModeData
   {
-    std::complex<double> kn = {0.0, 0.0};     // Nondimensional propagation constant
-    std::complex<double> n_eff = {0.0, 0.0};  // Effective refractive index (dimensionless)
+    std::complex<real_t> kn = {0.0, 0.0};     // Nondimensional propagation constant
+    std::complex<real_t> n_eff = {0.0, 0.0};  // Effective refractive index (dimensionless)
     std::map<int, ModeImpedanceResult> impedance = {};  // Keyed by config index
     std::map<int, ModeVoltageResult> voltage = {};      // Keyed by config index
   };
@@ -183,30 +184,30 @@ struct Measurement
 
   int ex_idx = 0;  // driven
 
-  std::complex<double> freq = {0.0, 0.0};  // driven || eigenvalue.
+  std::complex<real_t> freq = {0.0, 0.0};  // driven || eigenvalue.
 
   // Modulation factor for input excitation:
   // - I_inc(t) = J(t) I_in, for transient
   // - I_inc(omega) = I_in, for driven so that Jcoeff_excitation = 1.0
-  double Jcoeff_excitation = 1.0;  // transient || driven
+  real_t Jcoeff_excitation = 1.0;  // transient || driven
 
   // Eigenmode data including error from solver, and the fraction of the field energy in the
   // PML regions (see DomainPostOperator).
-  double eigenmode_Q = 0.0;
-  double error_bkwd = 0.0;
-  double error_abs = 0.0;
-  double pml_energy_fraction = 0.0;
+  real_t eigenmode_Q = 0.0;
+  real_t error_bkwd = 0.0;
+  real_t error_abs = 0.0;
+  real_t pml_energy_fraction = 0.0;
 
   // "Actual measurements".
 
   // The stored electric field energy, empty without the stored electric energy of every
   // frequency-dependent material (DomainPostOperator::HasStoredElectricFieldEnergy).
-  std::optional<double> domain_E_field_energy_all;
-  double domain_H_field_energy_all = 0.0;
+  std::optional<real_t> domain_E_field_energy_all;
+  real_t domain_H_field_energy_all = 0.0;
   // The electric field energy at the permittivity ε(ω) of frequency-dependent materials,
   // without their polarization energy, which equals the magnetic energy of a lossless mode.
   // Equal to domain_E_field_energy_all without such materials.
-  double domain_E_field_energy_material = 0.0;
+  real_t domain_E_field_energy_material = 0.0;
 
   // The time-averaged electric-side energy U a mode's participation ratios are normalized
   // by, and its coupling rates by the total stored energy 2 U, from electric-side
@@ -214,7 +215,7 @@ struct Measurement
   // (E_elec + E_elec_material)/2 + E_cap, which is E_elec + E_cap for constant materials
   // and the mean of the electric and magnetic energies for a lossless mode in general.
   // Empty without the stored electric field energy.
-  std::optional<double> ElectricEnergyNormalization() const
+  std::optional<real_t> ElectricEnergyNormalization() const
   {
     if (!domain_E_field_energy_all)
     {
@@ -226,7 +227,7 @@ struct Measurement
 
   // The total field energy E_elec + E_mag which normalizes the error indicators, empty
   // without the stored electric field energy.
-  std::optional<double> TotalFieldEnergy() const
+  std::optional<real_t> TotalFieldEnergy() const
   {
     if (!domain_E_field_energy_all)
     {
@@ -238,8 +239,8 @@ struct Measurement
   std::vector<DomainData> domain_E_field_energy_i;
   std::vector<DomainData> domain_H_field_energy_i;
 
-  double lumped_port_capacitor_energy = 0.0;
-  double lumped_port_inductor_energy = 0.0;
+  real_t lumped_port_capacitor_energy = 0.0;
+  real_t lumped_port_inductor_energy = 0.0;
 
   std::map<int, PortPostData> lumped_port_vi;
   std::map<int, PortPostData> wave_port_vi;
@@ -247,10 +248,10 @@ struct Measurement
   // Probe data is ordered as [Fx1, Fy1, Fz1, Fx2, Fy2, Fz2, ...].
   // For scalar fields (En, Bz in 2D), entries are [F1, F2, F3, ...].
   // TODO: Replace with proper matrix: mdspan (C++23) / Eigen.
-  std::vector<std::complex<double>> probe_E_field;
-  std::vector<std::complex<double>> probe_En_field;
-  std::vector<std::complex<double>> probe_Bt_field;
-  std::vector<std::complex<double>> probe_B_field;
+  std::vector<std::complex<real_t>> probe_E_field;
+  std::vector<std::complex<real_t>> probe_En_field;
+  std::vector<std::complex<real_t>> probe_Bt_field;
+  std::vector<std::complex<real_t>> probe_B_field;
 
   std::vector<FluxData> surface_flux_i;
   // Interface participations, normalized by U, so empty without it.
@@ -258,7 +259,7 @@ struct Measurement
   FarFieldData farfield;
 
   // Floquet port S-parameters: port_idx -> {(m, n, is_te/is_rhc) -> S}.
-  std::map<int, std::map<std::tuple<int, int, bool>, std::complex<double>>> floquet_port_s;
+  std::map<int, std::map<std::tuple<int, int, bool>, std::complex<real_t>>> floquet_port_s;
   bool floquet_circular_output = false;
 
   // Dimensionalize and nondimensionalize a set of measurements
@@ -267,8 +268,8 @@ struct Measurement
   static Measurement Nondimensionalize(const Units &units,
                                        const Measurement &dim_measurement_cache);
   // Helpers for converting complex variable to magnitude in dB and phase.
-  static double Magnitude(std::complex<double> x) { return 20.0 * std::log10(std::abs(x)); }
-  static double Phase(std::complex<double> x)
+  static real_t Magnitude(std::complex<real_t> x) { return 20.0 * std::log10(std::abs(x)); }
+  static real_t Phase(std::complex<real_t> x)
   {
     return std::arg(x) * 180.0 / std::numbers::pi;
   }
@@ -319,7 +320,7 @@ protected:
   std::size_t row_i = 0;     // Plain count of current row  (measurement index)
   std::size_t ex_idx_i = 0;  // Plain count of current column group (excitation)
 
-  double row_idx_v;          // Value of row index (time, freq..); must be dimensionful
+  real_t row_idx_v;          // Value of row index (time, freq..); must be dimensionful
   std::size_t m_ex_idx = 0;  // ex_idx_v: Excitation index value (= ex_idx_v_all[ex_idx_i])
 
   // Required in validation of re-loaded table (driven), otherwise just to reserve space.
@@ -380,7 +381,7 @@ protected:
                             std::string_view label_base, std::string_view unit, int v_dim);
   void PrintProbeField(std::optional<TableWithCSVFile> &probe_tbl,
                        const InterpolationOperator &interp_op,
-                       const std::vector<std::complex<double>> &field,
+                       const std::vector<std::complex<real_t>> &field,
                        std::string_view col_prefix, int v_dim);
 
   void InitializeProbeE(const InterpolationOperator &interp_op, int v_dim);
@@ -512,12 +513,12 @@ public:
   // Print all data from nondim_measurement_cache.
   void PrintAllCSVData(const PostOperator<solver_t> &post_op,
                        const Measurement &nondim_measurement_cache,
-                       double idx_value_dimensionful, int step);
+                       real_t idx_value_dimensionful, int step);
 
   // Driven specific overload for specifying excitation index.
   void PrintAllCSVData(const PostOperator<solver_t> &post_op,
                        const Measurement &nondim_measurement_cache,
-                       double idx_value_dimensionful, int step, int ex_idx)
+                       real_t idx_value_dimensionful, int step, int ex_idx)
     requires(solver_t == ProblemType::DRIVEN)
   {
     m_ex_idx = ex_idx;

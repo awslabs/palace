@@ -7,6 +7,7 @@
 #include <mfem.hpp>
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::hypre
 {
@@ -85,11 +86,11 @@ public:
 
   void Mult(const Vector &x, Vector &y) const override;
 
-  void AddMult(const Vector &x, Vector &y, const double a = 1.0) const override;
+  void AddMult(const Vector &x, Vector &y, const real_t a = 1.0) const override;
 
   void MultTranspose(const Vector &x, Vector &y) const override;
 
-  void AddMultTranspose(const Vector &x, Vector &y, const double a = 1.0) const override;
+  void AddMultTranspose(const Vector &x, Vector &y, const real_t a = 1.0) const override;
 
   operator hypre_CSRMatrix *() const { return mat; }
 };

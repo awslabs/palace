@@ -33,7 +33,7 @@ void LowRankComplexOperator::Mult(const ComplexVector &x, ComplexVector &y) cons
 }
 
 void LowRankComplexOperator::AddMult(const ComplexVector &x, ComplexVector &y,
-                                     const std::complex<double> a) const
+                                     const std::complex<real_t> a) const
 {
   // The Floquet DtN operator: F = Σ g_k v_k v_kᴴ / |Γ| (with 1/|Γ| absorbed into g_k).
   update.AddMult(x, y, a);
@@ -64,7 +64,7 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     port_normal(3), comm(nd_fespace.GetComm())
 {
   // Set incident polarization coefficients: E_inc = α_TE ê_TE + α_TM ê_TM.
-  const double inv_sqrt2 = 1.0 / std::numbers::sqrt2;
+  const real_t inv_sqrt2 = 1.0 / std::numbers::sqrt2;
   if (data.inc_polarization == "TE")
   {
     inc_alpha_te = 1.0;
@@ -78,12 +78,12 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
   else if (data.inc_polarization == "RHC")
   {
     inc_alpha_te = inv_sqrt2;
-    inc_alpha_tm = std::complex<double>(0.0, inv_sqrt2);
+    inc_alpha_tm = std::complex<real_t>(0.0, inv_sqrt2);
   }
   else if (data.inc_polarization == "LHC")
   {
     inc_alpha_te = inv_sqrt2;
-    inc_alpha_tm = std::complex<double>(0.0, -inv_sqrt2);
+    inc_alpha_tm = std::complex<real_t>(0.0, -inv_sqrt2);
   }
   else
   {
@@ -109,7 +109,7 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
   // Extract lattice vectors. If periodic boundary pairs with translations are specified,
   // use them. Otherwise, infer from the port face bounding box (works for axis-aligned
   // rectangular cells with built-in mesh periodicity).
-  double mesh_scale = units.GetMeshLengthRelativeScale();
+  real_t mesh_scale = units.GetMeshLengthRelativeScale();
   // The translation component of each affine transform is the lattice vector (in mesh
   // units). Nondimensionalize by dividing by Lc/L0.
   for (int i = 0; i < 3; i++)
@@ -216,8 +216,8 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     // broadcast. The CEED attribute map is rank-local (only includes attributes of elements
     // owned by this rank), so mat_op.GetLightSpeedMin(attr) would fail on ranks that don't
     // own elements with that volume attribute.
-    double c_local = -1.0;
-    double muinv_local = -1.0;
+    real_t c_local = -1.0;
+    real_t muinv_local = -1.0;
     if (port_vol_attr > 0)
     {
       c_local = mat_op.GetLightSpeedMin(port_vol_attr);
@@ -230,8 +230,8 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     Mpi::GlobalMin(1, &found_rank, comm);
     MFEM_VERIFY(found_rank < Mpi::Size(comm),
                 "Could not find volume element adjacent to Floquet port!");
-    MPI_Bcast(&c_local, 1, MPI_DOUBLE, found_rank, comm);
-    MPI_Bcast(&muinv_local, 1, MPI_DOUBLE, found_rank, comm);
+    MPI_Bcast(&c_local, 1, mpi::DataType<real_t>(), found_rank, comm);
+    MPI_Bcast(&muinv_local, 1, mpi::DataType<real_t>(), found_rank, comm);
     MPI_Bcast(&port_material, 1, MPI_INT, found_rank, comm);
 
     MFEM_VERIFY(c_local > 0.0, "Invalid material speed of light at Floquet port!");
@@ -255,7 +255,7 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
   // Cap MaxOrder at the mesh Nyquist limit: p-th order elements can resolve Fourier
   // modes with |B|×h < p×π. Beyond this, projections alias to ~0 with default quadrature.
   {
-    double h_max = 0.0;
+    real_t h_max = 0.0;
     mfem::DenseMatrix JtJ;
     for (int be = 0; be < mesh.GetNBE(); be++)
     {
@@ -319,7 +319,7 @@ void FloquetPortData::ComputeReciprocalLattice(const mfem::Vector &a1,
   n(0) = a1(1) * a2(2) - a1(2) * a2(1);
   n(1) = a1(2) * a2(0) - a1(0) * a2(2);
   n(2) = a1(0) * a2(1) - a1(1) * a2(0);
-  double vol = n.Norml2();  // |a1 x a2| = area of unit cell
+  real_t vol = n.Norml2();  // |a1 x a2| = area of unit cell
 
   MFEM_VERIFY(vol > 0.0, "Lattice vectors a1, a2 are degenerate (zero cross product)!");
 
@@ -334,7 +334,7 @@ void FloquetPortData::ComputeReciprocalLattice(const mfem::Vector &a1,
   nxa1(1) = n(2) * a1(0) - n(0) * a1(2);
   nxa1(2) = n(0) * a1(1) - n(1) * a1(0);
 
-  double vol_sq = vol * vol;
+  real_t vol_sq = vol * vol;
   b1.SetSize(3);
   b2.SetSize(3);
   for (int i = 0; i < 3; i++)
@@ -353,7 +353,7 @@ void FloquetPortData::ComputeReciprocalLattice(const mfem::Vector &a1,
 
 int FloquetPortData::ComputeBZOffset(const mfem::Vector &kF_unwrapped,
                                      const mfem::Vector &kF_wrapped, const mfem::Vector &b,
-                                     double b_sq)
+                                     real_t b_sq)
 {
   mfem::Vector dkF(kF_unwrapped.Size());
   for (int i = 0; i < kF_unwrapped.Size(); i++)
@@ -470,7 +470,7 @@ void FloquetPortData::AssembleFourierProjections(mfem::ParFiniteElementSpace &nd
     {
       mfem::Vector x(3);
       T.Transform(ip, x);
-      double phase = 0.0;
+      real_t phase = 0.0;
       for (int i = 0; i < 3; i++)
       {
         phase += B_mn(i) * x(i);
@@ -544,7 +544,7 @@ namespace
 void ComputePolarization(const mfem::Vector &kt, const mfem::Vector &port_normal,
                          mfem::Vector &e_te, mfem::Vector &e_tm)
 {
-  double kt_norm = kt.Norml2();
+  real_t kt_norm = kt.Norml2();
   e_te.SetSize(3);
   e_tm.SetSize(3);
 
@@ -557,7 +557,7 @@ void ComputePolarization(const mfem::Vector &kt, const mfem::Vector &port_normal
     e_te(0) = kt_hat(1) * port_normal(2) - kt_hat(2) * port_normal(1);
     e_te(1) = kt_hat(2) * port_normal(0) - kt_hat(0) * port_normal(2);
     e_te(2) = kt_hat(0) * port_normal(1) - kt_hat(1) * port_normal(0);
-    double e_te_norm = e_te.Norml2();
+    real_t e_te_norm = e_te.Norml2();
     if (e_te_norm > 1e-12)
     {
       e_te *= 1.0 / e_te_norm;
@@ -566,7 +566,7 @@ void ComputePolarization(const mfem::Vector &kt, const mfem::Vector &port_normal
     e_tm(0) = port_normal(1) * e_te(2) - port_normal(2) * e_te(1);
     e_tm(1) = port_normal(2) * e_te(0) - port_normal(0) * e_te(2);
     e_tm(2) = port_normal(0) * e_te(1) - port_normal(1) * e_te(0);
-    double e_tm_norm = e_tm.Norml2();
+    real_t e_tm_norm = e_tm.Norml2();
     if (e_tm_norm > 1e-12)
     {
       e_tm *= 1.0 / e_tm_norm;
@@ -583,7 +583,7 @@ void ComputePolarization(const mfem::Vector &kt, const mfem::Vector &port_normal
     mfem::Vector ref(3);
     ref = 0.0;
     int min_idx = 0;
-    double min_val = abs_n(0);
+    real_t min_val = abs_n(0);
     for (int d = 1; d < 3; d++)
     {
       if (abs_n(d) < min_val)
@@ -597,20 +597,20 @@ void ComputePolarization(const mfem::Vector &kt, const mfem::Vector &port_normal
     e_te(0) = ref(1) * abs_n(2) - ref(2) * abs_n(1);
     e_te(1) = ref(2) * abs_n(0) - ref(0) * abs_n(2);
     e_te(2) = ref(0) * abs_n(1) - ref(1) * abs_n(0);
-    double e_te_norm = e_te.Norml2();
+    real_t e_te_norm = e_te.Norml2();
     e_te *= 1.0 / e_te_norm;
 
     e_tm(0) = abs_n(1) * e_te(2) - abs_n(2) * e_te(1);
     e_tm(1) = abs_n(2) * e_te(0) - abs_n(0) * e_te(2);
     e_tm(2) = abs_n(0) * e_te(1) - abs_n(1) * e_te(0);
-    double e_tm_norm = e_tm.Norml2();
+    real_t e_tm_norm = e_tm.Norml2();
     e_tm *= 1.0 / e_tm_norm;
   }
 }
 
 }  // namespace
 
-void FloquetPortData::Initialize(double omega)
+void FloquetPortData::Initialize(real_t omega)
 {
   if (omega == omega0 && omega0 != 0.0)
   {
@@ -623,15 +623,17 @@ void FloquetPortData::Initialize(double omega)
   // constant port medium keeps its real permittivity, without a loss tangent or
   // conductivity.
   mu_eps_port = (port_material < 0)
-                    ? std::complex<double>(mu_eps_port_inf, 0.0)
-                    : mu_r_port * mat_op.EvaluateFrequencyDependentWavePermittivity(
-                                      static_cast<std::size_t>(port_material),
-                                      std::complex<double>(0.0, omega));
+                    ? std::complex<real_t>(mu_eps_port_inf, 0.0)
+                    : std::complex<real_t>(
+                          static_cast<double>(mu_r_port) *
+                          mat_op.EvaluateFrequencyDependentWavePermittivity(
+                              static_cast<std::size_t>(port_material),
+                              std::complex<double>(0.0, omega)));
 
   // Compute k_F at this frequency. When frequency scaling is active, the stored k_F is
   // k₀ = k_F/ω (frequency-independent), so k_F(ω) = ω × k₀. Without scaling, k_F is the
   // fixed Bloch vector and kF_scale = 1.
-  double kF_scale = mat_op.HasFloquetFrequencyScaling() ? omega : 1.0;
+  real_t kF_scale = mat_op.HasFloquetFrequencyScaling() ? omega : 1.0;
 
   // BZ consistency: when frequency scaling is active, BZ wrapping is disabled in
   // MaterialOperator (the volume and port both use the unwrapped kF). No zone
@@ -648,7 +650,7 @@ void FloquetPortData::Initialize(double omega)
     {
       kt(i) = order.B_mn(i) + kF_scale * k_F(i);
     }
-    double kt_sq = kt * kt;
+    real_t kt_sq = kt * kt;
     order.gamma_sq = omega * omega * mu_eps_port - kt_sq;
 
     // When k_F scales with frequency, the transverse wavevector direction changes,
@@ -662,7 +664,7 @@ void FloquetPortData::Initialize(double omega)
         auto p = PolIndex(is_te);
         mfem::Vector &new_pol = is_te ? e_te : e_tm;
         // Check if polarization changed (avoid unnecessary vector updates).
-        double pol_diff = 0.0;
+        real_t pol_diff = 0.0;
         for (int d = 0; d < 3; d++)
         {
           pol_diff += std::abs(order.e_pol[p](d) - new_pol(d));
@@ -699,19 +701,19 @@ int FloquetPortData::NumPropagatingOrders() const
   return count;
 }
 
-std::complex<double> FloquetPortData::ComputeDtNCorrectionCoeff(const FloquetOrder &order,
+std::complex<real_t> FloquetPortData::ComputeDtNCorrectionCoeff(const FloquetOrder &order,
                                                                 bool is_te) const
 {
   // Compute g_correction = g_full - g_uniform for a single mode.
   // g_uniform uses the TE (0,0) propagation constant as the Robin reference.
-  std::complex<double> g_uniform = 1i * gamma0 / (mu_r_port * port_area);
-  std::complex<double> g_full = ComputeDtNFullCoeff(order, is_te);
+  std::complex<real_t> g_uniform = 1i * gamma0 / (mu_r_port * port_area);
+  std::complex<real_t> g_full = ComputeDtNFullCoeff(order, is_te);
   if (g_full == 0.0)
   {
     return 0.0;
   }
 
-  std::complex<double> g_correction = g_full - g_uniform;
+  std::complex<real_t> g_correction = g_full - g_uniform;
 
   // Skip negligible corrections.
   if (std::abs(g_correction) < 1e-14 * std::abs(g_full))
@@ -722,23 +724,24 @@ std::complex<double> FloquetPortData::ComputeDtNCorrectionCoeff(const FloquetOrd
   return g_correction;
 }
 
-std::complex<double> FloquetPortData::ComputeDtNFullCoeff(const FloquetOrder &order,
+std::complex<real_t> FloquetPortData::ComputeDtNFullCoeff(const FloquetOrder &order,
                                                           bool is_te) const
 {
   // Return the full DtN coefficient g_full = iλ/(μ|Γ|) (NOT the correction g_full -
   // g_uniform). The outgoing root covers propagating (iγ), evanescent (|γ|), and lossy
   // orders alike.
-  if (order.gamma_sq == 0.0)
+  if (order.gamma_sq == real_t{0})
   {
     return 0.0;
   }
   const auto gamma = OutgoingPropagationConstant(order.gamma_sq);
-  return 1i * DtNEigenvalue(is_te, gamma, omega0, mu_eps_port) / (mu_r_port * port_area);
+  return std::complex<real_t>{0, 1} * DtNEigenvalue(is_te, gamma, omega0, mu_eps_port) /
+         (mu_r_port * port_area);
 }
 
-double FloquetPortData::ModalPower(const FloquetOrder &order, bool is_te) const
+real_t FloquetPortData::ModalPower(const FloquetOrder &order, bool is_te) const
 {
-  if (order.gamma_sq == 0.0)
+  if (order.gamma_sq == real_t{0})
   {
     return 0.0;  // Cutoff
   }
@@ -747,8 +750,8 @@ double FloquetPortData::ModalPower(const FloquetOrder &order, bool is_te) const
       .real();
 }
 
-std::complex<double>
-FloquetPortData::OutgoingPropagationConstant(std::complex<double> gamma_sq)
+std::complex<real_t>
+FloquetPortData::OutgoingPropagationConstant(std::complex<real_t> gamma_sq)
 {
   // The principal root, Re{γ} ≥ 0, keeps the outgoing direction of propagation for any
   // medium: Im{γ} < 0 (decay) for a passive one, Im{γ} > 0 (growth) for a gain medium,
@@ -760,21 +763,21 @@ FloquetPortData::OutgoingPropagationConstant(std::complex<double> gamma_sq)
   // would count as a propagating order.
   if (gamma_sq.imag() == 0.0)
   {
-    return (gamma_sq.real() < 0.0) ? std::complex<double>(0.0, -std::sqrt(-gamma_sq.real()))
-                                   : std::complex<double>(std::sqrt(gamma_sq.real()), -0.0);
+    return (gamma_sq.real() < 0.0) ? std::complex<real_t>(0.0, -std::sqrt(-gamma_sq.real()))
+                                   : std::complex<real_t>(std::sqrt(gamma_sq.real()), -0.0);
   }
   return std::sqrt(gamma_sq);
 }
 
-std::complex<double> FloquetPortData::DtNEigenvalue(bool is_te, std::complex<double> gamma,
-                                                    double omega,
-                                                    std::complex<double> mu_eps)
+std::complex<real_t> FloquetPortData::DtNEigenvalue(bool is_te, std::complex<real_t> gamma,
+                                                    real_t omega,
+                                                    std::complex<real_t> mu_eps)
 {
   return is_te ? gamma : omega * omega * mu_eps / gamma;
 }
 
 void FloquetPortData::AddBoundaryTerms(std::vector<const ComplexVector *> &v,
-                                       std::vector<std::complex<double>> &g) const
+                                       std::vector<std::complex<real_t>> &g) const
 {
   // Robin+correction: the system matrix includes a Robin BC (iγ₀/μ × M_bdr) for the
   // (0,0) mode. This low-rank operator adds per-mode corrections g_k - g_uniform so
@@ -799,7 +802,7 @@ void FloquetPortData::AddBoundaryTerms(std::vector<const ComplexVector *> &v,
 }
 
 FloquetPortData::IncidentNormalization
-FloquetPortData::ComputeIncidentNormalization(double omega) const
+FloquetPortData::ComputeIncidentNormalization(real_t omega) const
 {
   IncidentNormalization norm{};
   norm.gamma_00 = gamma0;
@@ -813,15 +816,15 @@ FloquetPortData::ComputeIncidentNormalization(double omega) const
                     std::norm(inc_alpha_tm) * norm.lambda_tm_00.real();
   MFEM_VERIFY(norm.lambda_eff > 0.0,
               "Incident Floquet mode carries no power into the port medium!");
-  double p_unit = norm.lambda_eff * port_area / (2.0 * omega * mu_r_port);
+  real_t p_unit = norm.lambda_eff * port_area / (2.0 * omega * mu_r_port);
   norm.c_inc = 1.0 / std::sqrt(p_unit);
   return norm;
 }
 
-std::map<std::tuple<int, int, bool>, std::complex<double>>
+std::map<std::tuple<int, int, bool>, std::complex<real_t>>
 FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident) const
 {
-  std::map<std::tuple<int, int, bool>, std::complex<double>> result;
+  std::map<std::tuple<int, int, bool>, std::complex<real_t>> result;
 
   // Power-normalized S-parameter extraction.
   //
@@ -838,7 +841,7 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
   // the field: a port which only terminates the model needs no incident wave, and its
   // specular order may be below cutoff. At the driving port, the incident wave is
   // subtracted from the (0,0) modes (total → scattered field).
-  const double power_scale = port_area / (2.0 * omega0 * mu_r_port);
+  const real_t power_scale = port_area / (2.0 * omega0 * mu_r_port);
 
   // Extract E in the true DOF space. Use GetTrueDofs (extracts owned DOF values)
   // instead of P^T × E_local (which sums shared DOF copies and over-counts in parallel).
@@ -864,7 +867,7 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
     {
       // Only modes which carry power have S-parameters: the propagating modes of a lossless
       // medium, and in a lossy medium also those with Re{γ²} ≤ 0 but Re{λ} > 0.
-      const double lambda_mn = ModalPower(order, is_te);
+      const real_t lambda_mn = ModalPower(order, is_te);
       if (lambda_mn <= 0.0)
       {
         continue;
@@ -872,14 +875,14 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
       auto p = PolIndex(is_te);
       const auto &v = order.v[p];
       // Hermitian v^H E = (v_r·E_r + v_i·E_i) + i(v_r·E_i - v_i·E_r).
-      double sr =
+      real_t sr =
           linalg::Dot(comm, v.Real(), E_r_tdof) + linalg::Dot(comm, v.Imag(), E_i_tdof);
-      double si =
+      real_t si =
           linalg::Dot(comm, v.Real(), E_i_tdof) - linalg::Dot(comm, v.Imag(), E_r_tdof);
 
       auto key = std::make_tuple(order.m, order.n, is_te);
       result[key] =
-          std::sqrt(lambda_mn * power_scale) * std::complex<double>(sr, si) / port_area;
+          std::sqrt(lambda_mn * power_scale) * std::complex<real_t>(sr, si) / port_area;
     }
   }
 
@@ -894,7 +897,7 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
       auto [m, n, is_te] = key;
       if (IsIncidentMode(m, n, is_te))
       {
-        const double lambda_p = (is_te ? norm.lambda_te_00 : norm.lambda_tm_00).real();
+        const real_t lambda_p = (is_te ? norm.lambda_te_00 : norm.lambda_tm_00).real();
         S -= std::sqrt(lambda_p / norm.lambda_eff) * GetIncidentAlpha(is_te);
       }
     }
@@ -903,24 +906,25 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
   return result;
 }
 
-std::array<std::complex<double>, 2>
-FloquetPortData::GetExcitationCoefficients(double omega) const
+std::array<std::complex<real_t>, 2>
+FloquetPortData::GetExcitationCoefficients(real_t omega) const
 {
   // s_p = c_inc × 2i × α_p × λ_p / μ_r for the polarizations of the incident field.
   const auto norm = ComputeIncidentNormalization(omega);
-  auto coeff = [&](std::complex<double> alpha,
-                   std::complex<double> lambda) -> std::complex<double>
+  auto coeff = [&](std::complex<real_t> alpha,
+                   std::complex<real_t> lambda) -> std::complex<real_t>
   {
     return (std::abs(alpha) < 1e-14) ? 0.0
-                                     : norm.c_inc * 2.0 * 1i * alpha * lambda / mu_r_port;
+                                     : norm.c_inc * real_t{2} * std::complex<real_t>{0, 1} *
+                                           alpha * lambda / mu_r_port;
   };
-  std::array<std::complex<double>, 2> s;
+  std::array<std::complex<real_t>, 2> s;
   s[PolIndex(true)] = coeff(inc_alpha_te, norm.lambda_te_00);
   s[PolIndex(false)] = coeff(inc_alpha_tm, norm.lambda_tm_00);
   return s;
 }
 
-bool FloquetPortData::AddExcitationVector(double omega, ComplexVector &RHS) const
+bool FloquetPortData::AddExcitationVector(real_t omega, ComplexVector &RHS) const
 {
   // f = Σ_p s_p × conj(v_p) for the (0,0) TE and TM modes: conj(v) appears because the
   // bilinear form uses v^T (not v^H), and the incident field ê exp(+iB·r) projects to
@@ -934,7 +938,7 @@ bool FloquetPortData::AddExcitationVector(double omega, ComplexVector &RHS) cons
   const auto s = GetExcitationCoefficients(omega);
   for (int p = 0; p < 2; p++)
   {
-    if (s[p] == 0.0)
+    if (s[p] == real_t{0})
     {
       continue;
     }
@@ -976,7 +980,7 @@ FloquetPortOperator::FloquetPortOperator(
   }
 }
 
-void FloquetPortOperator::Initialize(double omega)
+void FloquetPortOperator::Initialize(real_t omega)
 {
   for (auto &[idx, port] : ports)
   {
@@ -984,7 +988,7 @@ void FloquetPortOperator::Initialize(double omega)
   }
 }
 
-std::unique_ptr<ComplexOperator> FloquetPortOperator::GetExtraSystemOperator(double omega)
+std::unique_ptr<ComplexOperator> FloquetPortOperator::GetExtraSystemOperator(real_t omega)
 {
   if (ports.empty())
   {
@@ -996,7 +1000,7 @@ std::unique_ptr<ComplexOperator> FloquetPortOperator::GetExtraSystemOperator(dou
   // A single operator over all ports, so each product needs one reduction, with the terms
   // of each port in their own block.
   std::vector<const ComplexVector *> v;
-  std::vector<std::complex<double>> g;
+  std::vector<std::complex<real_t>> g;
   std::vector<int> block;
   for (const auto &[idx, port] : ports)
   {
@@ -1010,7 +1014,7 @@ std::unique_ptr<ComplexOperator> FloquetPortOperator::GetExtraSystemOperator(dou
   return std::make_unique<LowRankComplexOperator>(comm, n, v, g, block);
 }
 
-void FloquetPortOperator::AddExtraSystemBdrCoefficients(double omega,
+void FloquetPortOperator::AddExtraSystemBdrCoefficients(real_t omega,
                                                         MaterialPropertyCoefficient &fbr,
                                                         MaterialPropertyCoefficient &fbi)
 {
@@ -1034,7 +1038,7 @@ void FloquetPortOperator::AddExtraSystemBdrCoefficients(double omega,
   }
 }
 
-bool FloquetPortOperator::AddExcitationVector(int excitation_idx, double omega,
+bool FloquetPortOperator::AddExcitationVector(int excitation_idx, real_t omega,
                                               ComplexVector &RHS)
 {
   Initialize(omega);

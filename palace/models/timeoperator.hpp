@@ -10,6 +10,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -40,15 +41,15 @@ private:
   std::unique_ptr<mfem::TimeDependentOperator> op;
 
   // Adaptive time-stepping parameters.
-  double rel_tol, abs_tol;
+  real_t rel_tol, abs_tol;
   int order;
   bool use_mfem_integrator = false;
 
 public:
   TimeOperator(const config::SolverData &solver, int verbose, SpaceOperator &space_op,
-               std::function<double(double)> dJ_coef);
+               std::function<real_t(real_t)> dJ_coef);
   TimeOperator(const IoData &iodata, SpaceOperator &space_op,
-               std::function<double(double)> dJ_coef);
+               std::function<real_t(real_t)> dJ_coef);
 
   // Access solution vectors for E- and B-fields.
   const Vector &GetE() const { return E; }
@@ -61,7 +62,7 @@ public:
   void Init();
 
   // Perform time step from t -> t + dt.
-  void Step(double &t, double &dt);
+  void Step(real_t &t, real_t &dt);
 
   // Print ODE integrator statistics.
   void PrintStats();

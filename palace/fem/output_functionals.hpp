@@ -14,6 +14,7 @@
 #include "fem/ceed_group_operator.hpp"
 #include "linalg/vector.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 union CeedIntScalar;
 
@@ -48,9 +49,9 @@ struct SurfaceModeCoefficient
 
   Type type = Type::UNIFORM;
   mfem::Array<int> attr_list;
-  double scale = 1.0;
-  std::array<double, 3> direction = {0.0, 0.0, 0.0};
-  std::array<double, 3> origin = {0.0, 0.0, 0.0};
+  real_t scale = 1.0;
+  std::array<real_t, 3> direction = {0.0, 0.0, 0.0};
+  std::array<real_t, 3> origin = {0.0, 0.0, 0.0};
 };
 
 // Substrate permittivity table of a metal-substrate interface (layout of
@@ -147,7 +148,7 @@ private:
   // Computation kind and integrand parameters.
   KernelKind kind;
   InterfaceDielectric epr_type = InterfaceDielectric::DEFAULT;
-  double epr_t = 0.0, epr_epsilon = 0.0;
+  real_t epr_t = 0.0, epr_epsilon = 0.0;
   // Boundary attributes (marker) of interior boundaries which separate the fields on their
   // two sides, for which the interface energy is the sum of the energies on both sides
   // instead of the energy of the average field.
@@ -160,8 +161,8 @@ private:
   // functionals.
   bool flux_imag_permittivity = false;
   mfem::Vector flux_x0;
-  std::vector<std::array<double, 3>> farfield_dirs;
-  std::complex<double> farfield_omega = 0.0;
+  std::vector<std::array<real_t, 3>> farfield_dirs;
+  std::complex<real_t> farfield_omega = 0.0;
   int farfield_batch_size = 0;
   std::map<int, SurfaceModeCoefficient> mode_coeff_by_attr;
 
@@ -178,7 +179,7 @@ private:
   // total output buffer size, and per-boundary-element point-base offsets into the
   // component-major buffer.
   int viz_lod = 0;
-  double viz_scaling = 1.0;
+  real_t viz_scaling = 1.0;
   int buffer_size = 0;
   int buffer_num_comp = 0;
   std::vector<int> buffer_bases;
@@ -239,8 +240,8 @@ private:
   mfem::DenseTensor MaterialTable(double omega) const;
   void AppendMaterialTable(int dim, std::vector<CeedIntScalar> &base_ctx) const;
   void UpdateMaterialTable(double omega) const;
-  void ConfigureGroupQFunction(bool is_2d, bool has_b, double side_scale,
-                               double normal_scale, int bdr_attr,
+  void ConfigureGroupQFunction(bool is_2d, bool has_b, real_t side_scale,
+                               real_t normal_scale, int bdr_attr,
                                const std::vector<CeedIntScalar> &base_ctx,
                                std::vector<CeedIntScalar> &ctx,
                                ceed::CeedQFunctionInfo &info) const;
@@ -252,11 +253,11 @@ private:
   void ApplyAdd(const std::array<const Vector *, 4> &srcs) const;
 
   // Zero the local output vector, apply, and return the local sum (no MPI reduction).
-  double EvalLocal(const std::array<const Vector *, 4> &srcs) const;
+  real_t EvalLocal(const std::array<const Vector *, 4> &srcs) const;
 
   // Add the current local output element slots into per-attribute bins.
   void BinLocalOutByAttribute(const mfem::Array<int> &attr_to_bin, int num_bins,
-                              std::vector<double> &bins, double scale) const;
+                              std::vector<real_t> &bins, real_t scale) const;
 
   // Construct boundary point-field evaluators. These are intentionally private to keep
   // SurfaceFunctional reduction-oriented at call sites; PointFieldEvaluator owns the
@@ -270,7 +271,7 @@ private:
   SurfaceFunctional(PointFieldKind kind, const Mesh &mesh,
                     const mfem::Array<int> &bdr_attr_marker,
                     const mfem::ParFiniteElementSpace &fespace,
-                    const MaterialOperator &mat_op, int lod, double scaling,
+                    const MaterialOperator &mat_op, int lod, real_t scaling,
                     std::shared_ptr<const FaceSamplingPlan> sampling_plan,
                     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache = nullptr,
                     bool imag_permittivity = false);
@@ -278,7 +279,7 @@ private:
                     const mfem::Array<int> &bdr_attr_marker,
                     const mfem::ParFiniteElementSpace &nd_fespace,
                     const mfem::ParFiniteElementSpace &rt_fespace,
-                    const MaterialOperator &mat_op, int lod, double scaling,
+                    const MaterialOperator &mat_op, int lod, real_t scaling,
                     std::shared_ptr<const FaceSamplingPlan> sampling_plan,
                     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache = nullptr);
 
@@ -308,8 +309,8 @@ public:
   // of both qualifying sides are summed, as for a mesh cut along the boundary.
   SurfaceFunctional(const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
                     const mfem::ParFiniteElementSpace &nd_fespace,
-                    const MaterialOperator &mat_op, InterfaceDielectric type, double t_i,
-                    double epsilon_i, const mfem::Array<int> *sum_sides_marker = nullptr);
+                    const MaterialOperator &mat_op, InterfaceDielectric type, real_t t_i,
+                    real_t epsilon_i, const mfem::Array<int> *sum_sides_marker = nullptr);
 
   // Construct a surface flux functional (see BdrSurfaceFluxCoefficient). The required
   // finite element spaces depend on the flux type: ELECTRIC requires nd_fespace,
@@ -329,7 +330,7 @@ public:
                     const mfem::ParFiniteElementSpace &nd_fespace,
                     const mfem::ParFiniteElementSpace &rt_fespace,
                     const MaterialOperator &mat_op,
-                    const std::vector<std::array<double, 3>> &r_naughts);
+                    const std::vector<std::array<real_t, 3>> &r_naughts);
 
   // Construct a linear H(curl) mode-overlap functional, ∫ E · f_mode dS, for lumped-port
   // voltage and S-parameter extraction. The mode coefficient data is real-valued; complex
@@ -358,31 +359,31 @@ public:
   // GridFunction on the field space), without a frequency: not for a functional with
   // frequency-dependent material data. Collective on the mesh communicator. For
   // field-less functionals, u is ignored and may be nullptr.
-  double Eval(const Vector *u = nullptr) const;
+  real_t Eval(const Vector *u = nullptr) const;
 
   // Evaluate the functional for the given (possibly complex-valued) grid function. For
   // complex fields, the real and imaginary part contributions add (the implemented
   // integrands are quadratic in the field). Collective on the mesh communicator.
-  double Eval(const GridFunction &u, double omega) const;
+  real_t Eval(const GridFunction &u, double omega) const;
 
   // Evaluate a surface flux functional for the given fields (either of which may be
   // nullptr if not required by the flux type). For complex-valued fields, returns the
   // real and imaginary parts of the flux (ELECTRIC, MAGNETIC), or the stationary real
   // power (POWER). Collective on the mesh communicator.
-  std::complex<double> EvalFlux(const GridFunction *E, const GridFunction *B,
+  std::complex<real_t> EvalFlux(const GridFunction *E, const GridFunction *B,
                                 double omega) const;
 
   // Evaluate the complex power P = ∫ (E x H*) ⋅ n dS = -∫ E ⋅ (n x H*) dS following
   // the conventions of LumpedPortData::GetPower (two-sided POWER flux functionals only).
   // Collective on the mesh communicator.
-  std::complex<double> EvalComplexPower(const GridFunction &E, const GridFunction &B) const;
+  std::complex<real_t> EvalComplexPower(const GridFunction &E, const GridFunction &B) const;
 
   // Same complex-power convention as EvalComplexPower, but return one result per
   // boundary-attribute bin. attr_to_bin is indexed by boundary attribute - 1 and uses -1
   // for attributes not assigned to any output bin. This enables safe batching of many
   // disjoint port surfaces while retaining per-port scalar outputs. Collective on the
   // mesh communicator.
-  std::vector<std::complex<double>>
+  std::vector<std::complex<real_t>>
   EvalComplexPowerByAttribute(const GridFunction &E, const GridFunction &B,
                               const mfem::Array<int> &attr_to_bin, int num_bins) const;
 
@@ -390,17 +391,17 @@ public:
   // (complex) frequency, following SurfacePostOperator::GetFarFieldrE. Direction batches
   // and frequency are updated in the retained QFunction contexts without reassembly.
   // Collective on the mesh communicator.
-  std::vector<std::array<std::complex<double>, 3>>
-  EvalFarField(const GridFunction &E, const GridFunction &B, std::complex<double> omega);
+  std::vector<std::array<std::complex<real_t>, 3>>
+  EvalFarField(const GridFunction &E, const GridFunction &B, std::complex<real_t> omega);
 
   // Evaluate the linear mode-overlap functional, returning the complex integral when the
   // supplied field has real and imaginary parts.
-  std::complex<double> EvalModeOverlap(const GridFunction &E) const;
+  std::complex<real_t> EvalModeOverlap(const GridFunction &E) const;
 
   // Same mode-overlap convention as EvalModeOverlap, but return one result per
   // boundary-attribute bin. attr_to_bin is indexed by boundary attribute - 1 and uses -1
   // for attributes not assigned to an output bin. Collective on the mesh communicator.
-  std::vector<std::complex<double>>
+  std::vector<std::complex<real_t>>
   EvalModeOverlapByAttribute(const GridFunction &E, const mfem::Array<int> &attr_to_bin,
                              int num_bins) const;
 };

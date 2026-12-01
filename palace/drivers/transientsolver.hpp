@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 #include "drivers/basesolver.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -21,7 +22,7 @@ class Mesh;
 class TransientSolver : public BaseSolver
 {
 private:
-  std::function<double(double)> GetTimeExcitation(bool dot) const;
+  std::function<real_t(real_t)> GetTimeExcitation(bool dot) const;
 
   std::pair<ErrorIndicator, long long int>
   Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const override;

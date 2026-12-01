@@ -11,6 +11,7 @@
 #include <Eigen/Dense>
 #include <mfem.hpp>
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -30,7 +31,7 @@ namespace mesh
 struct BoundingBall
 {
   Eigen::Vector3d origin;
-  double radius;
+  real_t radius;
   bool planar;
 };
 
@@ -77,7 +78,7 @@ void Normal(mfem::ElementTransformation &T, mfem::Vector &normal,
 std::vector<int>
 DeterminePeriodicVertexMapping(std::unique_ptr<mfem::Mesh> &mesh,
                                const struct palace::config::PeriodicData &data,
-                               const double tol = 1e-8);
+                               const real_t tol = 1e-8);
 
 // Conformally bisect the selected mesh edges by splitting each incident tetrahedron and
 // boundary triangle. Used by periodic crack refinement.

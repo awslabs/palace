@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -95,7 +96,7 @@ public:
   // Add contributions to system matrices from first- or second-order absorbing boundary
   // condition. The damping and curl-curl coefficients cover the boundaries next to no
   // frequency-dependent material; the extra system coefficients include the rest.
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddDampingBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
 
   // Add coeff times the scalar inverse impedance of the domain material adjacent to each
   // first-order absorbing boundary element next to no frequency-dependent material to fb,
@@ -109,7 +110,7 @@ public:
   // vector, frbr, frbi, fpbr, fpbi are unchanged. The first-order term next to a
   // frequency-dependent material is a frequency-dependent boundary mass term of
   // SurfaceTerms (from AddDispersiveDampingBdrCoefficients and GetDispersiveScale).
-  void AddExtraSystemBdrCoefficients(double omega, MaterialPropertyCoefficient &dfbr,
+  void AddExtraSystemBdrCoefficients(real_t omega, MaterialPropertyCoefficient &dfbr,
                                      MaterialPropertyCoefficient &dfbi,
                                      MaterialPropertyCoefficient &frbr,
                                      MaterialPropertyCoefficient &frbi,
@@ -119,7 +120,7 @@ public:
   // Complex-ω overload, used by the eigenmode nonlinear solve where the second-order
   // absorbing-BC coefficient β = 1/(2iω) is evaluated at the genuinely complex eigenvalue
   // (ω = -i·λ). For real ω (imag = 0) this produces the same split as the double overload.
-  void AddExtraSystemBdrCoefficients(std::complex<double> omega,
+  void AddExtraSystemBdrCoefficients(std::complex<real_t> omega,
                                      MaterialPropertyCoefficient &dfbr,
                                      MaterialPropertyCoefficient &dfbi,
                                      MaterialPropertyCoefficient &frbr,
@@ -175,13 +176,13 @@ public:
                                             MaterialPropertyCoefficient &fri,
                                             MaterialPropertyCoefficient *fpr,
                                             MaterialPropertyCoefficient *fpi) const;
-  void AddDispersiveDampingFloquetBdrCoefficients(std::size_t k, double coeff,
+  void AddDispersiveDampingFloquetBdrCoefficients(std::size_t k, real_t coeff,
                                                   MaterialPropertyCoefficient &fr) const;
-  void AddDispersiveStiffnessFloquetBdrCoefficients(std::size_t k, double coeff,
+  void AddDispersiveStiffnessFloquetBdrCoefficients(std::size_t k, real_t coeff,
                                                     MaterialPropertyCoefficient &fp) const;
   // The scalar version of the damping coefficient for the H1 block of the mode problem, on
   // each libCEED boundary attribute of material k.
-  void AddDispersiveScalarDampingBdrCoefficients(std::size_t k, double coeff,
+  void AddDispersiveScalarDampingBdrCoefficients(std::size_t k, real_t coeff,
                                                  MaterialPropertyCoefficient &fb) const;
 
   // With a Floquet wave vector k = ω k₀ which depends on frequency
@@ -190,8 +191,8 @@ public:
   // curl), and are added with coefficient coeff to the damping and stiffness matrices
   // instead of the extra system matrix. No-op without a frequency dependent Floquet wave
   // vector.
-  void AddDampingFloquetBdrCoefficients(double coeff, MaterialPropertyCoefficient &frb);
-  void AddStiffnessFloquetBdrCoefficients(double coeff, MaterialPropertyCoefficient &fpb);
+  void AddDampingFloquetBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &frb);
+  void AddStiffnessFloquetBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fpb);
 
   // Add a·(μ⁻¹c₀ n·∇ₖ×u, n·∇₋ₖ×v) on nondispersive absorbing boundaries for scalar a,
   // with μ⁻¹c₀ normal projected. For a = β = 1/(2iω), this is the second-order absorbing BC
@@ -207,7 +208,7 @@ public:
   // unless null. The Floquet terms are only included with a Floquet wave vector which does
   // not depend on frequency (see AddDampingFloquetBdrCoefficients). No-op when order < 2 or
   // there are no farfield attributes.
-  void AddCurlCurlBdrCoefficients(std::complex<double> a, MaterialPropertyCoefficient &dfr,
+  void AddCurlCurlBdrCoefficients(std::complex<real_t> a, MaterialPropertyCoefficient &dfr,
                                   MaterialPropertyCoefficient &dfi,
                                   MaterialPropertyCoefficient &frr,
                                   MaterialPropertyCoefficient &fri,

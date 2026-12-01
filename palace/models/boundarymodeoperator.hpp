@@ -13,6 +13,7 @@
 #include "linalg/vector.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -76,12 +77,12 @@ public:
   // Alias the ND and H1 halves of a pre-loaded eigenvector e0 = [e_t_tilde; e_n_tilde]
   // as et / en, then apply the Vardapetyan–Demkowicz back-transform en := ẽn / (i·kn)
   // so en holds the physical En.
-  void ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn, ComplexVector &et,
+  void ApplyVDBackTransform(ComplexVector &e0, std::complex<real_t> kn, ComplexVector &et,
                             ComplexVector &en) const;
 
   // Poynting power P = (1/2) conj(kn)/omega · etᴴ Btt et - i/(2·omega) · conj(etᴴ Atn En)
   // for physical (et, En). Used for mode power normalization and impedance postprocessing.
-  std::complex<double> ComputePoyntingPower(double omega, std::complex<double> kn,
+  std::complex<real_t> ComputePoyntingPower(real_t omega, std::complex<real_t> kn,
                                             const ComplexVector &et,
                                             const ComplexVector &en) const;
 

@@ -8,6 +8,7 @@
 #include <vector>
 #include "linalg/vector.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -66,10 +67,10 @@ public:
 
   struct SummaryStatistics
   {
-    double norm;
-    double min;
-    double max;
-    double mean;
+    real_t norm;
+    real_t min;
+    real_t max;
+    real_t mean;
   };
 
   SummaryStatistics GetSummaryStatistics(MPI_Comm comm) const

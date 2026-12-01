@@ -15,6 +15,7 @@
 #include "linalg/rap.hpp"
 #include "utils/communication.hpp"
 #include "utils/omp.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -292,9 +293,9 @@ void FiniteElementSpace::InitBroken(const CrackSides &sides)
     for (int i = 0; i < vsize; i++)
     {
       int nnz = 0;
-      double val = 0.0;
+      real_t val = 0.0;
       HYPRE_BigInt col = -1;
-      auto Add = [&](HYPRE_BigInt g, double a)
+      auto Add = [&](HYPRE_BigInt g, real_t a)
       {
         row_col.push_back(g);
         if (a != 0.0)
@@ -901,7 +902,7 @@ FiniteElementSpace::BuildBrokenInterpolator(const mfem::HypreParMatrix &G,
     for (int v = 0; v < test_fespace.GetNumVersions(t); v++)
     {
       const std::int64_t label = test.version_label[test_fespace.GetVersionTrueDof(t, v)];
-      ForEachEntry(t, [&](HYPRE_BigInt s, double) { keys.push_back({s, label}); });
+      ForEachEntry(t, [&](HYPRE_BigInt s, real_t) { keys.push_back({s, label}); });
     }
   }
   std::sort(keys.begin(), keys.end());
@@ -913,7 +914,7 @@ FiniteElementSpace::BuildBrokenInterpolator(const mfem::HypreParMatrix &G,
                                                "interpolator between broken spaces!");
 
   // Rows of the broken interpolator, the original true DOFs then the copies.
-  std::vector<std::vector<std::pair<HYPRE_BigInt, double>>> rows(test.tsize);
+  std::vector<std::vector<std::pair<HYPRE_BigInt, real_t>>> rows(test.tsize);
   for (int t = 0; t < nrows; t++)
   {
     for (int v = 0; v < test_fespace.GetNumVersions(t); v++)
@@ -921,7 +922,7 @@ FiniteElementSpace::BuildBrokenInterpolator(const mfem::HypreParMatrix &G,
       const int r = test_fespace.GetVersionTrueDof(t, v);
       const std::int64_t label = test.version_label[r];
       ForEachEntry(t,
-                   [&](HYPRE_BigInt s, double a)
+                   [&](HYPRE_BigInt s, real_t a)
                    {
                      const std::array<std::int64_t, 2> key = {s, label};
                      const auto it = std::lower_bound(keys.begin(), keys.end(), key);
@@ -932,7 +933,7 @@ FiniteElementSpace::BuildBrokenInterpolator(const mfem::HypreParMatrix &G,
   G.HypreRead();  // Return G to hypre's memory space after reading it on the host
   std::vector<int> I(test.tsize + 1, 0);
   std::vector<HYPRE_BigInt> J;
-  std::vector<double> data;
+  std::vector<real_t> data;
   for (int r = 0; r < test.tsize; r++)
   {
     for (const auto &[j, a] : rows[r])

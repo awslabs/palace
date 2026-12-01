@@ -9,6 +9,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "utils/configfile.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -31,7 +32,7 @@ private:
 
   int v_dim_fes;  // dimension of interpolated vector from NDSpace
 
-  std::vector<double> ProbeField(const mfem::ParGridFunction &U);
+  std::vector<real_t> ProbeField(const mfem::ParGridFunction &U);
 
 public:
   InterpolationOperator(const std::map<int, config::ProbeData> &probe, const Units &units,
@@ -41,7 +42,7 @@ public:
   auto GetVDim() const { return v_dim_fes; }
   const auto &GetProbes() const { return op_idx; }
 
-  std::vector<std::complex<double>> ProbeField(const GridFunction &U);
+  std::vector<std::complex<real_t>> ProbeField(const GridFunction &U);
 };
 
 namespace fem

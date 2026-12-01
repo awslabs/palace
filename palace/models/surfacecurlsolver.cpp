@@ -18,6 +18,7 @@
 #include "models/materialoperator.hpp"
 #include "models/postoperator.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -55,13 +56,13 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
   // seeded from the Cartesian axis least aligned with n (avoids a degenerate cross
   // product); for n = ±ẑ this gives e1 = x̂, e2 = ±ŷ, reproducing the xy construction.
   MFEM_VERIFY(flux_data.direction.size() >= 3, "London flux loop needs a 3D Direction!");
-  double n[3] = {flux_data.direction[0], flux_data.direction[1], flux_data.direction[2]};
-  const double nrm = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  real_t n[3] = {flux_data.direction[0], flux_data.direction[1], flux_data.direction[2]};
+  const real_t nrm = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
   MFEM_VERIFY(nrm > 1.0e-12, "London flux loop Direction must be nonzero!");
   n[0] /= nrm;
   n[1] /= nrm;
   n[2] /= nrm;
-  double e1[3], e2[3];
+  real_t e1[3], e2[3];
   {
     int imin = 0;
     if (std::abs(n[1]) < std::abs(n[imin]))
@@ -72,14 +73,14 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
     {
       imin = 2;
     }
-    double seed[3] = {0.0, 0.0, 0.0};
+    real_t seed[3] = {0.0, 0.0, 0.0};
     seed[imin] = 1.0;
-    const double sn = seed[0] * n[0] + seed[1] * n[1] + seed[2] * n[2];
+    const real_t sn = seed[0] * n[0] + seed[1] * n[1] + seed[2] * n[2];
     for (int i = 0; i < 3; i++)
     {
       e1[i] = seed[i] - sn * n[i];
     }
-    const double e1n = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+    const real_t e1n = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
     for (int i = 0; i < 3; i++)
     {
       e1[i] /= e1n;
@@ -90,8 +91,8 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
   }
 
   // Total imposed fluxoid Φ.
-  double phi = 0.0;
-  for (double f : flux_data.flux_amounts)
+  real_t phi = 0.0;
+  for (real_t f : flux_data.flux_amounts)
   {
     phi += f;
   }
@@ -100,8 +101,8 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
   // passes through the hole opening (empty region), never the film.
   std::unordered_set<int> hole_attrs(flux_data.hole_attributes.begin(),
                                      flux_data.hole_attributes.end());
-  double csum[3] = {0.0, 0.0, 0.0};
-  double cnt = 0.0;
+  real_t csum[3] = {0.0, 0.0, 0.0};
+  real_t cnt = 0.0;
   mfem::Array<int> bverts;
   for (int be = 0; be < pmesh.GetNBE(); be++)
   {
@@ -112,7 +113,7 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
     pmesh.GetBdrElementVertices(be, bverts);
     for (int v : bverts)
     {
-      const double *x = pmesh.GetVertex(v);
+      const real_t *x = pmesh.GetVertex(v);
       csum[0] += x[0];
       csum[1] += x[1];
       csum[2] += x[2];
@@ -122,12 +123,12 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
   Mpi::GlobalSum(3, csum, comm);
   Mpi::GlobalSum(1, &cnt, comm);
   MFEM_VERIFY(cnt > 0.0, "No hole boundary elements found for London cut generator!");
-  double c[3] = {csum[0] / cnt, csum[1] / cnt, csum[2] / cnt};
+  real_t c[3] = {csum[0] / cnt, csum[1] / cnt, csum[2] / cnt};
 
   // In-plane coordinates (s, t) of a point about L: components along (e1, e2).
-  auto inplane = [&](const double *x, double &s, double &t)
+  auto inplane = [&](const real_t *x, real_t &s, real_t &t)
   {
-    const double dx = x[0] - c[0], dy = x[1] - c[1], dz = x[2] - c[2];
+    const real_t dx = x[0] - c[0], dy = x[1] - c[1], dz = x[2] - c[2];
     s = dx * e1[0] + dy * e1[1] + dz * e1[2];
     t = dx * e2[0] + dy * e2[1] + dz * e2[2];
   };
@@ -136,7 +137,7 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
     // θ is undefined on L. Measure the hole's radial extent and the closest approach of a
     // hole vertex to L, then shift L off any vertex sitting on it — any interior point of
     // the hole represents the same cohomology class.
-    double r_min = mfem::infinity(), r_max = 0.0;
+    real_t r_min = mfem::infinity(), r_max = 0.0;
     for (int be = 0; be < pmesh.GetNBE(); be++)
     {
       if (!hole_attrs.count(pmesh.GetBdrAttribute(be)))
@@ -146,10 +147,10 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
       pmesh.GetBdrElementVertices(be, bverts);
       for (int v : bverts)
       {
-        const double *x = pmesh.GetVertex(v);
-        double s, t;
+        const real_t *x = pmesh.GetVertex(v);
+        real_t s, t;
         inplane(x, s, t);
-        const double r = std::hypot(s, t);
+        const real_t r = std::hypot(s, t);
         r_min = std::min(r_min, r);
         r_max = std::max(r_max, r);
       }
@@ -198,7 +199,7 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
     for (int e = 0; e < pmesh.GetNEdges(); e++)
     {
       pmesh.GetEdgeVertices(e, ev);
-      double s0, t0, s1, t1;
+      real_t s0, t0, s1, t1;
       inplane(pmesh.GetVertex(ev[0]), s0, t0);
       inplane(pmesh.GetVertex(ev[1]), s1, t1);
       const bool side0 = (s0 >= 0.0), side1 = (s1 >= 0.0);
@@ -259,7 +260,7 @@ Vector BuildCutCohomologyGenerator(const SurfaceFluxData &flux_data,
   psi_film.UseDevice(false);
   C->Mult(c0, curl_c0);
   curl_c0.GetSubVector(film_faces, r);
-  const double curl_before = linalg::Norml2(comm, r);
+  const real_t curl_before = linalg::Norml2(comm, r);
   int its = 0;
   if (curl_before > 0.0)
   {
@@ -347,7 +348,7 @@ void SolveSurfaceCurlProblem(const SurfaceFluxData &flux_data, const Mesh &mesh,
   A_3d.SetFromTrueDofs(result);
 }
 
-double ComputeFluxThroughSurface(const mfem::ParGridFunction &B_gf,
+real_t ComputeFluxThroughSurface(const mfem::ParGridFunction &B_gf,
                                  const std::vector<int> &attributes, const Mesh &mesh,
                                  const MaterialOperator &mat_op,
                                  const mfem::Vector &flux_direction, MPI_Comm comm)
@@ -370,7 +371,7 @@ double ComputeFluxThroughSurface(const mfem::ParGridFunction &B_gf,
       const_cast<mfem::ParFiniteElementSpace *>(B_gf.ParFESpace());
 
   // Integrate flux_coeff over the selected boundaries
-  double local_flux = 0.0;
+  real_t local_flux = 0.0;
   int nbdr = pmesh->GetNBE();
   // Precompute integration rules for each geometry/order combination
   std::map<std::pair<mfem::Geometry::Type, int>, const mfem::IntegrationRule *> ir_map;
@@ -400,11 +401,11 @@ double ComputeFluxThroughSurface(const mfem::ParGridFunction &B_gf,
     {
       const mfem::IntegrationPoint &ip = ir->IntPoint(q);
       Tr->SetIntPoint(&ip);
-      double val = flux_coeff.Eval(*Tr, ip);
+      real_t val = flux_coeff.Eval(*Tr, ip);
       local_flux += val * ip.weight * Tr->Weight();
     }
   }
-  double computed_flux = local_flux;
+  real_t computed_flux = local_flux;
   Mpi::GlobalSum(1, &computed_flux, comm);
   return computed_flux;
 }

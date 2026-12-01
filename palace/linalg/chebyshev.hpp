@@ -8,6 +8,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -39,7 +40,7 @@ private:
   VecType dinv;
 
   // Maximum operator eigenvalue for Chebyshev polynomial smoothing.
-  double lambda_max, sf_max;
+  real_t lambda_max, sf_max;
 
   // Dominant vector of the latest maximum eigenvalue estimate, from which the estimate for
   // the next operator starts.
@@ -56,7 +57,7 @@ public:
   // is zero), used at the next call to SetOperator.
   void SetMask(const std::vector<int> &tdofs) { mask_tdofs = tdofs; }
 
-  ChebyshevSmoother(MPI_Comm comm, int smooth_it, int poly_order, double sf_max);
+  ChebyshevSmoother(MPI_Comm comm, int smooth_it, int poly_order, real_t sf_max);
 
   void SetOperator(const OperType &op) override;
 
@@ -114,7 +115,7 @@ private:
 
   // Parameters depending on maximum and minimum operator eigenvalue estimates for Chebyshev
   // polynomial smoothing.
-  double theta, delta, sf_max, sf_min;
+  real_t theta, delta, sf_max, sf_min;
 
   // Dominant vector of the latest maximum eigenvalue estimate, from which the estimate for
   // the next operator starts.
@@ -131,8 +132,8 @@ public:
   // is zero), used at the next call to SetOperator.
   void SetMask(const std::vector<int> &tdofs) { mask_tdofs = tdofs; }
 
-  ChebyshevSmoother1stKind(MPI_Comm comm, int smooth_it, int poly_order, double sf_max,
-                           double sf_min);
+  ChebyshevSmoother1stKind(MPI_Comm comm, int smooth_it, int poly_order, real_t sf_max,
+                           real_t sf_min);
 
   void SetOperator(const OperType &op) override;
 

@@ -7,6 +7,7 @@
 #include <climits>
 #include <map>
 #include <mfem/general/forall.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -22,8 +23,8 @@ constexpr int max_blocks = 1024;
 
 // re + i im += conj(v) x (Conj = true) or v x (Conj = false).
 template <bool Conj>
-MFEM_HOST_DEVICE inline void DotAdd(double vr, double vi, double xr, double xi, double &re,
-                                    double &im)
+MFEM_HOST_DEVICE inline void DotAdd(real_t vr, real_t vi, real_t xr, real_t xi, real_t &re,
+                                    real_t &im)
 {
   if constexpr (Conj)
   {
@@ -42,8 +43,8 @@ MFEM_HOST_DEVICE inline void DotAdd(double vr, double vi, double xr, double xi, 
 }
 
 // y += s v.
-MFEM_HOST_DEVICE inline void UpdateAdd(double sr, double si, double vr, double vi,
-                                       double &yr, double &yi)
+MFEM_HOST_DEVICE inline void UpdateAdd(real_t sr, real_t si, real_t vr, real_t vi,
+                                       real_t &yr, real_t &yi)
 {
   yr += sr * vr;
   yr -= si * vi;
@@ -56,7 +57,7 @@ MFEM_HOST_DEVICE inline void UpdateAdd(double sr, double si, double vr, double v
 template <bool Conj>
 LowRankComplexUpdate<Conj>::LowRankComplexUpdate(MPI_Comm comm, int n,
                                                  std::span<const ComplexVector *const> v,
-                                                 std::span<const std::complex<double>> g,
+                                                 std::span<const std::complex<real_t>> g,
                                                  std::span<const int> block)
   : comm(comm), n(n), K(static_cast<int>(v.size())), g(g.begin(), g.end())
 {
@@ -159,7 +160,7 @@ int LowRankComplexUpdate<Conj>::NumPackedEntries() const
 
 template <bool Conj>
 void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &y,
-                                         const std::complex<double> a) const
+                                         const std::complex<real_t> a) const
 {
   // K is the same on every rank, so this early exit never skips the collective below.
   if (K == 0)
@@ -190,10 +191,10 @@ void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &
                       [=] MFEM_HOST_DEVICE(int b)
                       {
                         const int v0 = (b / NB) * nnz;
-                        MFEM_SHARED double sm[2][block_size];
+                        MFEM_SHARED real_t sm[2][block_size];
                         MFEM_FOREACH_THREAD(tid, x, block_size)
                         {
-                          double re = 0.0, im = 0.0;
+                          real_t re = 0.0, im = 0.0;
                           for (int j = (b % NB) * block_size + tid; j < nnz;
                                j += NB * block_size)
                           {
@@ -252,14 +253,14 @@ void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &
                           {
                             constexpr int L = 4;
                             const int v0 = t * nnz;
-                            double rr[L] = {}, ii[L] = {}, ri[L] = {}, ir[L] = {};
+                            real_t rr[L] = {}, ii[L] = {}, ri[L] = {}, ir[L] = {};
                             int j = 0;
                             for (; j + L <= nnz; j += L)
                             {
                               for (int l = 0; l < L; l++)
                               {
                                 const int i = I[j + l];
-                                const double vr_j = VR[v0 + j + l], vi_j = VI[v0 + j + l];
+                                const real_t vr_j = VR[v0 + j + l], vi_j = VI[v0 + j + l];
                                 rr[l] += vr_j * XR[i];
                                 ii[l] += vi_j * XI[i];
                                 ri[l] += vr_j * XI[i];
@@ -269,7 +270,7 @@ void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &
                             for (int l = 0; j < nnz; j++, l++)
                             {
                               const int i = I[j];
-                              const double vr_j = VR[v0 + j], vi_j = VI[v0 + j];
+                              const real_t vr_j = VR[v0 + j], vi_j = VI[v0 + j];
                               rr[l] += vr_j * XR[i];
                               ii[l] += vi_j * XI[i];
                               ri[l] += vr_j * XI[i];
@@ -297,7 +298,7 @@ void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &
     for (std::size_t t = 0; t < blk.terms.size(); t++)
     {
       const int k = blk.terms[t];
-      const auto s = a * g[k] * std::complex<double>(D[2 * k], D[2 * k + 1]);
+      const auto s = a * g[k] * std::complex<real_t>(D[2 * k], D[2 * k + 1]);
       CH[2 * (blk.first + t) + 0] = s.real();
       CH[2 * (blk.first + t) + 1] = s.imag();
     }
@@ -317,7 +318,7 @@ void LowRankComplexUpdate<Conj>::AddMult(const ComplexVector &x, ComplexVector &
                         [=] MFEM_HOST_DEVICE(int j)
                         {
                           const int i = I[j];
-                          double yr = YR[i], yi = YI[i];
+                          real_t yr = YR[i], yi = YI[i];
                           for (int t = 0; t < nt; t++)
                           {
                             UpdateAdd(C[2 * t], C[2 * t + 1], VR[t * nnz + j],

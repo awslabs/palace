@@ -30,6 +30,7 @@
 #include "utils/ceedparaviewdatacollection.hpp"
 #include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/precision.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -99,10 +100,10 @@ consteval bool HasBGridFunction()
 // neighboring domain elements, so the same scaling applies to the domain and boundary data
 // collections. Wave port fields need no rescaling, since their submesh remains
 // nondimensionalized.
-void ScaleGridFunction(double L, GridFunction &u);
+void ScaleGridFunction(real_t L, GridFunction &u);
 
 // Apply ScaleGridFunction to each of the given grid functions which is not null.
-void ScaleGridFunctions(double L, std::initializer_list<GridFunction *> fields);
+void ScaleGridFunctions(real_t L, std::initializer_list<GridFunction *> fields);
 
 // Scale gridfunctions from non-dimensional to SI units.
 void DimensionalizeGridFunctions(Units &units, std::unique_ptr<GridFunction> &E,
@@ -310,9 +311,9 @@ protected:
   // Write to disk the E- and B-fields extracted from the solution vectors. Note that
   // fields are not redimensionalized, to do so one needs to compute: B <= B * (μ₀ H₀), E
   // <= E * (Z₀ H₀), V <= V * (Z₀ H₀ L₀), etc.
-  void WriteParaviewFields(double time, int step);
+  void WriteParaviewFields(real_t time, int step);
   void WriteParaviewFieldsFinal(const ErrorIndicator *indicator = nullptr);
-  void WriteMFEMGridFunctions(double time, int step, const fs::path &sub_folder_name = "");
+  void WriteMFEMGridFunctions(real_t time, int step, const fs::path &sub_folder_name = "");
   void WriteMFEMGridFunctionsFinal(const ErrorIndicator *indicator = nullptr);
 
   // CSV Measure & Print.
@@ -393,7 +394,7 @@ protected:
   // nothing if the measurement is not solver appropriate.
   void MeasureDomainFieldEnergy() const;
   void MeasureLumpedPorts() const;
-  void MeasureLumpedPorts(const std::map<int, std::complex<double>> &port_voltages) const;
+  void MeasureLumpedPorts(const std::map<int, std::complex<real_t>> &port_voltages) const;
   void MeasureWavePorts() const;
   void MeasureFloquetPorts() const;
   void MeasureLumpedPortsEig() const;  // Depends: DomainFieldEnergy, LumpedPorts
@@ -524,7 +525,7 @@ public:
   // total field.
   std::optional<double>
   MeasureAndPrintAll(int ex_idx, int step, const ComplexVector &e, const ComplexVector &b,
-                     std::complex<double> omega, const ComplexVector *e_s = nullptr,
+                     std::complex<real_t> omega, const ComplexVector *e_s = nullptr,
                      const ComplexVector *b_s = nullptr)
     requires(solver_t == ProblemType::DRIVEN);
 
@@ -538,9 +539,11 @@ public:
     requires(solver_t == ProblemType::DRIVEN);
   bool ReducedPostprocessingNeedsField(int ex_idx) const
     requires(solver_t == ProblemType::DRIVEN);
-  void MeasureAndPrintReduced(int ex_idx, int step, const ComplexVector *e,
-                              std::complex<double> omega, const Eigen::VectorXcd &y,
-                              const RomOperator &rom_op)
+  void
+  MeasureAndPrintReduced(int ex_idx, int step, const ComplexVector *e,
+                         std::complex<real_t> omega,
+                         const Eigen::Matrix<std::complex<real_t>, Eigen::Dynamic, 1> &y,
+                         const RomOperator &rom_op)
     requires(solver_t == ProblemType::DRIVEN);
   bool HasReducedPostprocessing() const { return reduced_postprocessing_ready; }
 
@@ -556,27 +559,27 @@ public:
 
   std::optional<double> MeasureAndPrintAll(int step, const ComplexVector &e,
                                            const ComplexVector &b,
-                                           std::complex<double> omega, double error_abs,
-                                           double error_bkwd, int num_conv)
+                                           std::complex<real_t> omega, real_t error_abs,
+                                           real_t error_bkwd, int num_conv)
     requires(solver_t == ProblemType::EIGENMODE);
 
-  double MeasureAndPrintAll(int step, const Vector &v, const Vector &e, int idx)
+  real_t MeasureAndPrintAll(int step, const Vector &v, const Vector &e, int idx)
     requires(solver_t == ProblemType::ELECTROSTATIC);
 
-  double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
+  real_t MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
     requires(solver_t == ProblemType::MAGNETOSTATIC);
 
-  double MeasureAndPrintAll(int step, const Vector &e, const Vector &b, double time,
-                            double J_coef)
+  real_t MeasureAndPrintAll(int step, const Vector &e, const Vector &b, real_t time,
+                            real_t J_coef)
     requires(solver_t == ProblemType::TRANSIENT);
 
   // Mode analysis: complex E-field tangential (ND) and normal (H1) eigenvectors,
   // propagation constant kn, and eigensolver error estimates. The Poynting power is
   // computed internally via fem_op->ComputePoyntingPower.
   std::optional<double> MeasureAndPrintAll(int step, const ComplexVector &et,
-                                           const ComplexVector &en, std::complex<double> kn,
-                                           double omega, double error_abs,
-                                           double error_bkwd, int num_conv)
+                                           const ComplexVector &en, std::complex<real_t> kn,
+                                           real_t omega, real_t error_abs,
+                                           real_t error_bkwd, int num_conv)
     requires(solver_t == ProblemType::BOUNDARYMODE);
 
   // Write error indicator into ParaView file and print summary statistics to csv. Should be

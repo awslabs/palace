@@ -14,6 +14,7 @@
 #include <mfem/mesh/vtk.hpp>
 #include "utils/communication.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -175,7 +176,7 @@ const Vector &CeedParaViewDataCollection::GetPointFieldValues(MeshEntityType loc
                  field.buffer_size);
     ++batch_view_fields;
     ++avoided_slice_copies;
-    avoided_slice_copy_bytes += static_cast<long long>(field.buffer_size) * sizeof(double);
+    avoided_slice_copy_bytes += static_cast<long long>(field.buffer_size) * sizeof(real_t);
     return view;
   }
   if (field.evaluator)
@@ -209,7 +210,7 @@ void CeedParaViewDataCollection::WriteCellFieldVTU(std::ostream &os,
      << "format=\"" << GetDataFormatString() << "\" >" << '\n';
 
   std::vector<char> buf;
-  const double *data = field.values->HostRead();
+  const real_t *data = field.values->HostRead();
   for (int i = 0; i < mesh->GetNE(); i++)
   {
     for (int c = 0; c < field.num_comp; c++)
@@ -366,7 +367,7 @@ void CeedParaViewDataCollection::WritePointFieldValues(MeshEntityType location,
               PointFieldLocationName(location)
                   << " point field buffer size is not divisible by its component count!");
   const int component_stride = values.Size() / field.num_comp;
-  const double *data = values.HostRead();
+  const real_t *data = values.HostRead();
 
   const std::uint64_t payload_size = PointFieldPayloadSize(location, field);
   const bool binary32 = pv_data_format == mfem::VTKFormat::BINARY32;
@@ -399,9 +400,15 @@ void CeedParaViewDataCollection::WritePointFieldValues(MeshEntityType location,
       }
       WriteAll(os, payload.get(), payload_count * sizeof(float));
     }
-    else
+    else if constexpr (std::is_same_v<real_t, double>)
     {
       WriteAll(os, data, payload_count * sizeof(double));
+    }
+    else
+    {
+      // The non-BINARY32 formats declare Float64.
+      std::vector<double> payload(data, data + payload_count);
+      WriteAll(os, payload.data(), payload_count * sizeof(double));
     }
     return;
   }
@@ -478,7 +485,7 @@ void CeedParaViewDataCollection::SavePointFieldVTU(MeshEntityType location,
                   << " point field buffer has an invalid size!");
   const int component_stride = value_ptr->Size() / field.num_comp;
   std::vector<char> buf;
-  const double *data = value_ptr->HostRead();
+  const real_t *data = value_ptr->HostRead();
   auto WriteTuple = [&](const auto &Value)
   {
     for (int c = 0; c < field.num_comp; c++)

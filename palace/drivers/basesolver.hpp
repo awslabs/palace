@@ -11,6 +11,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/memoryreporting.hpp"
+#include "utils/precision.hpp"
 
 namespace mfem
 {
@@ -52,7 +53,7 @@ protected:
 
   // Previous adaptation iteration's total London kinetic energy S(A_t − a_h), for detecting
   // an anomalous spike; negative until the first London solve sets it.
-  mutable double prev_london_kinetic_ = -1.0;
+  mutable real_t prev_london_kinetic_ = -1.0;
 
   // Called after each modification (refinement, rebalancing) of the finest mesh during
   // adaptation, for example to transfer solution data to the modified mesh.

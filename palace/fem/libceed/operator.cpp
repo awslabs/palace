@@ -15,6 +15,7 @@
 #include "fem/qfunctions/apply/complex_apply_qf.h"
 #include "linalg/hypre.hpp"
 #include "utils/omp.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::ceed
 {
@@ -187,7 +188,7 @@ void Operator::Mult(const Vector &x, Vector &y) const
   }
 }
 
-void Operator::AddMult(const Vector &x, Vector &y, const double a) const
+void Operator::AddMult(const Vector &x, Vector &y, const real_t a) const
 {
   MFEM_VERIFY(a == 1.0, "ceed::Operator::AddMult only supports coefficient = 1.0!");
   if (dof_multiplicity.Size() > 0)
@@ -215,7 +216,7 @@ void Operator::MultTranspose(const Vector &x, Vector &y) const
   AddMultTranspose(x, y);
 }
 
-void Operator::AddMultTranspose(const Vector &x, Vector &y, const double a) const
+void Operator::AddMultTranspose(const Vector &x, Vector &y, const real_t a) const
 {
   MFEM_VERIFY(a == 1.0,
               "ceed::Operator::AddMultTranspose only supports coefficient = 1.0!");
@@ -796,11 +797,11 @@ public:
   }
 
   void AddMult(const ComplexVector &x, ComplexVector &y,
-               std::complex<double> a) const override
+               std::complex<real_t> a) const override
   {
     MFEM_ASSERT(x.Size() == width && y.Size() == height,
                 "Invalid dimensions for packed complex application!");
-    if (a != std::complex<double>{0.0})
+    if (a != std::complex<real_t>{0.0})
     {
       // LocalOperator() and CreateComplexOperator() expose AddMult to local callers.
       // The inherited real-scale path requests unsupported negative CEED coefficients.
@@ -1168,7 +1169,7 @@ std::unique_ptr<hypre::HypreCSRMatrix> OperatorCOOtoCSR(Ceed ceed, CeedInt m, Ce
     mfem::forall(nnz_new, [=] MFEM_HOST_DEVICE(int k) { d_J[k] = d_J_old[k]; });
   }
   {
-    auto FillValues = [&](const double *vals_array)
+    auto FillValues = [&](const real_t *vals_array)
     {
       const auto *d_perm = perm.Read();
       const auto *d_Jmap = Jmap.Read();
@@ -1183,7 +1184,7 @@ std::unique_ptr<hypre::HypreCSRMatrix> OperatorCOOtoCSR(Ceed ceed, CeedInt m, Ce
         mfem::forall(nnz_new,
                      [=] MFEM_HOST_DEVICE(int k)
                      {
-                       double sum = 0.0;
+                       real_t sum = 0.0;
                        for (int p = d_Jmap[k]; p < d_Jmap[k + 1]; p++)
                        {
                          sum += vals_array[d_perm[p]];
