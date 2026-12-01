@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <limits>
-#include <tuple>
 
 namespace palace
 {
@@ -44,25 +43,38 @@ std::optional<double> DecayRateRoot(std::complex<double> k, std::complex<double>
   return (std::abs(g1 - gamma0) <= std::abs(g2 - gamma0)) ? g1 : g2;
 }
 
-std::pair<double, int>
-EnergyBalanceDecayRate(std::complex<double> k, std::complex<double> c,
-                       std::complex<double> m,
-                       const std::function<std::complex<double>(std::complex<double>)> &a,
-                       double omega_r, double gamma0, int max_it)
+DecayRateResult EnergyBalanceDecayRate(
+    std::complex<double> k, std::complex<double> c, std::complex<double> m,
+    const std::function<std::optional<std::complex<double>>(std::complex<double>)> &a,
+    double omega_r, double gamma0, int max_it)
 {
   // Fixed-point map: the root nearest to γ of the imaginary part of the energy balance with
   // the frequency-dependent term frozen at ω_r + iγ. Its fixed points are roots of the
   // imaginary part, and since it depends on γ only through a(ω_r + iγ), the secant method
   // applied to h(γ) = γ - F(γ) converges in a few iterations.
-  int num_it = 0;
-  bool exists = true;
+  DecayRateResult result = {gamma0, 0.0, 0, EnergyBalanceStatus::CONVERGED};
   auto F = [&](double g)
   {
-    num_it++;
-    const auto root =
-        DecayRateRoot(k + a(std::complex<double>(omega_r, g)), c, m, omega_r, g);
-    exists = exists && root.has_value();
-    return root.value_or(g);
+    result.num_it++;
+    const auto a_g = a(std::complex<double>(omega_r, g));
+    if (!a_g)
+    {
+      result.status = EnergyBalanceStatus::NOT_EVALUATED;
+      return g;
+    }
+    result.a = *a_g;
+    const auto root = DecayRateRoot(k + *a_g, c, m, omega_r, g);
+    if (!root)
+    {
+      result.status = EnergyBalanceStatus::NO_ROOT;
+      return g;
+    }
+    return *root;
+  };
+  auto Root = [&result, gamma0](double g)
+  {
+    result.gamma = (result.status == EnergyBalanceStatus::CONVERGED) ? g : gamma0;
+    return result;
   };
 
   // The iteration has converged when the step changes the decay rate by a small fraction
@@ -73,25 +85,17 @@ EnergyBalanceDecayRate(std::complex<double> k, std::complex<double> c,
     return std::abs(dg) <= 1.0e-10 * std::abs(g) + 1.0e2 * eps * std::abs(omega_r);
   };
   double g0 = gamma0, h0 = g0 - F(g0);
-  if (!exists)
-  {
-    return {gamma0, -num_it};
-  }
   double g1 = g0 - h0;
-  if (Converged(g1, h0))
+  if (result.status != EnergyBalanceStatus::CONVERGED || Converged(g1, h0))
   {
-    return {g1, num_it};
+    return Root(g1);
   }
-  while (num_it < max_it)
+  while (result.num_it < max_it)
   {
     const double f1 = F(g1), h1 = g1 - f1;
-    if (!exists)
+    if (result.status != EnergyBalanceStatus::CONVERGED || Converged(f1, h1))
     {
-      return {gamma0, -num_it};
-    }
-    if (Converged(f1, h1))
-    {
-      return {f1, num_it};
+      return Root(f1);
     }
     const double dh = h1 - h0;
     const double g2 = (dh != 0.0) ? g1 - h1 * (g1 - g0) / dh : f1;
@@ -99,7 +103,8 @@ EnergyBalanceDecayRate(std::complex<double> k, std::complex<double> c,
     h0 = h1;
     g1 = g2;
   }
-  return {gamma0, -num_it};
+  result.status = EnergyBalanceStatus::NOT_CONVERGED;
+  return Root(g1);
 }
 
 namespace
@@ -115,36 +120,64 @@ std::complex<double> EnergyForm(MPI_Comm comm, const ComplexVector &x,
 
 }  // namespace
 
-std::complex<double>
+EnergyBalanceResult
 GetEnergyBalanceFrequency(MPI_Comm comm, const ComplexVector &x, std::complex<double> omega,
                           const ComplexOperator &K, const ComplexOperator *C,
                           const ComplexOperator &M, const ExtraSystemMatrixFunction *funcA2,
-                          ComplexVector &y, int *num_it)
+                          ComplexVector &y)
 {
   const auto k = EnergyForm(comm, x, K, y), m = EnergyForm(comm, x, M, y);
   const std::complex<double> c = C ? EnergyForm(comm, x, *C, y) : 0.0;
+  EnergyBalanceResult result = {omega, EnergyBalanceStatus::CONVERGED, 0, 0.0};
   double gamma = omega.imag();
-  int it = 0;
+  std::complex<double> a = 0.0;
   if (!funcA2 || !*funcA2)
   {
     const auto root = DecayRateRoot(k, c, m, omega.real(), omega.imag());
-    gamma = root.value_or(omega.imag());
-    it = root ? 0 : -1;
+    if (!root)
+    {
+      result.status = EnergyBalanceStatus::NO_ROOT;
+      return result;
+    }
+    gamma = *root;
   }
   else
   {
-    auto a = [&](std::complex<double> w) -> std::complex<double>
+    auto a_w = [&](std::complex<double> w) -> std::optional<std::complex<double>>
     {
       auto A2 = (*funcA2)(1i * w);
-      return A2 ? EnergyForm(comm, x, *A2, y) : 0.0;
+      if (!A2)
+      {
+        return std::nullopt;
+      }
+      return *A2 ? EnergyForm(comm, x, **A2, y) : 0.0;
     };
-    std::tie(gamma, it) = EnergyBalanceDecayRate(k, c, m, a, omega.real(), omega.imag());
+    const auto decay = EnergyBalanceDecayRate(k, c, m, a_w, omega.real(), omega.imag());
+    result.num_it = decay.num_it;
+    if (decay.status != EnergyBalanceStatus::CONVERGED)
+    {
+      result.status = decay.status;
+      return result;
+    }
+    gamma = decay.gamma;
+    a = decay.a;
   }
-  if (num_it)
+
+  // The real part of the energy balance at ω_EB vanishes for an eigenpair: its imbalance is
+  // of the order of the relative error of the frequency for an accurate eigenpair, and near
+  // one for a field without magnetic energy at the frequency of the eigenvalue, such as a
+  // spurious gradient field, for which the energy balance has no meaning.
+  constexpr double max_imbalance = 0.5;
+  const std::complex<double> w(omega.real(), gamma), t_c = 1i * w * c, t_m = -w * w * m;
+  const double scale = std::abs(k) + std::abs(t_c) + std::abs(t_m) + std::abs(a);
+  result.imbalance = (scale > 0.0) ? std::abs((k + t_c + t_m + a).real()) / scale : 0.0;
+  if (!(result.imbalance <= max_imbalance))
   {
-    *num_it = it;
+    result.status = EnergyBalanceStatus::UNBALANCED;
+    return result;
   }
-  return {omega.real(), gamma};
+  result.omega = w;
+  return result;
 }
 
 }  // namespace palace

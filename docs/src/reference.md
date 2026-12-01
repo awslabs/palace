@@ -220,7 +220,12 @@ involves the magnetic energy, which amplifies the error of the eigenvector at th
 the mesh, an error which the shift-and-invert eigenvalue solve suppresses in the eigenvalue.
 *Palace* warns when the eigenvalue of a requested mode differs from ``\omega_{EB}`` by more
 than ten times the tolerance of the eigenvalue solve, relative to ``|\omega_{EB}|``: the
-real part of the eigenvalue is then not converged to the tolerance either.
+real part of the eigenvalue is then not converged to the tolerance either. The eigenvalue is
+kept, with a warning, when the energy balance cannot be used: when its imaginary part has no
+real root, when the iteration with the frequency-dependent terms does not converge or they
+cannot be evaluated (a wave port mode solve which does not converge), and when its real part
+does not vanish at ``\omega_{EB}``, so that the eigenvector does not solve the problem at
+the frequency of its eigenvalue, as for a spurious gradient field.
 
 The eigenmodes are normalized such that they have unit norm and their mean phase is a positive real number.
 
@@ -922,10 +927,11 @@ current ``I_{mj} = \overline{V}_{mj}/R_j``:
 where ``\bm{E}_{m,t}`` is the tangential electric field of mode ``m`` on element ``e`` of
 the port and ``R_{s,e}`` is the sheet resistance of that element.
 
-When the active resistive ports are the only loss,
-``\sum_j |\kappa_{mj}| = 2\,\text{Im}\{\omega_m\}``, so ``\sum_j 1/Q_{mj}`` is
-``|\omega_m|/\text{Re}\{\omega_m\}`` times the ``1/Q`` of the eigenvalue above, and close
-to it only when ``Q \gg 1``.
+When the active resistive ports are the only loss, the energy balance of the eigenvector
+gives ``\sum_j |\kappa_{mj}| = 2\,\text{Im}\{\omega_m\}`` to round-off (see
+[Eigenmode calculations](#Eigenmode-calculations)), so ``\sum_j 1/Q_{mj}`` is
+``|\omega_m|/\text{Re}\{\omega_m\}`` times the ``1/Q`` of `eig.csv`, and close to it only
+when ``Q \gg 1``.
 
 ## Bulk and interface dielectric loss
 

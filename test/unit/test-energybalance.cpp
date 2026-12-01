@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <Eigen/Dense>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
@@ -132,7 +133,7 @@ Eigen::ComplexEigenSolver<Eigen::MatrixXcd> SolveQuadratic(const TestMatrices &T
 
 }  // namespace
 
-TEST_CASE("Energy balance decay rate", "[energybalance][Serial]")
+TEST_CASE("Energy balance decay rate", "[energybalance][Serial][Parallel]")
 {
   // Real forms (damping only): the decay rate is c / (2 m), whatever the frequency and the
   // stiffness form, to round-off relative to it although Q = 5e9.
@@ -199,19 +200,39 @@ TEST_CASE("Energy balance decay rate", "[energybalance][Serial]")
   const std::complex<double> k = 4.0, c = 2.0e-9, m = 1.0;
   const auto w = NewtonRoot(k, c, m, a, da, 2.0);
   REQUIRE(std::abs(k + 1i * w * c - w * w * m + a(w)) <= 1.0e-14 * std::abs(k));
-  const auto [g, num_it] = EnergyBalanceDecayRate(k, c, m, a, w.real(), 1.5 * w.imag());
-  CHECK(num_it > 0);
-  CHECK(num_it <= 8);
-  CHECK_THAT(g, Catch::Matchers::WithinRel(w.imag(), 1.0e-8));
+  auto a_opt = [&a](std::complex<double> v) -> std::optional<std::complex<double>>
+  { return a(v); };
+  const auto decay = EnergyBalanceDecayRate(k, c, m, a_opt, w.real(), 1.5 * w.imag());
+  CHECK(decay.status == EnergyBalanceStatus::CONVERGED);
+  CHECK(decay.num_it > 0);
+  CHECK(decay.num_it <= 8);
+  CHECK_THAT(decay.gamma, Catch::Matchers::WithinRel(w.imag(), 1.0e-8));
+
+  // The frequency-dependent term cannot be evaluated, or the iteration is stopped before it
+  // converges: the start is returned.
+  auto a_none = [](std::complex<double>) -> std::optional<std::complex<double>>
+  { return std::nullopt; };
+  const auto not_evaluated =
+      EnergyBalanceDecayRate(k, c, m, a_none, w.real(), 1.5 * w.imag());
+  CHECK(not_evaluated.status == EnergyBalanceStatus::NOT_EVALUATED);
+  CHECK(not_evaluated.num_it == 1);
+  CHECK(not_evaluated.gamma == 1.5 * w.imag());
+  if (type > 0)
+  {
+    const auto not_converged =
+        EnergyBalanceDecayRate(k, c, m, a_opt, w.real(), 1.5 * w.imag(), 1);
+    CHECK(not_converged.status == EnergyBalanceStatus::NOT_CONVERGED);
+    CHECK(not_converged.gamma == 1.5 * w.imag());
+  }
 }
 
-TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial]")
+TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial][Parallel]")
 {
   // Weakly damped quadratic eigenvalue problem with a lossy mass term: with the frequency
   // of an exact eigenpair, the energy balance of the eigenvector gives the eigenvalue,
-  // whatever the error of its imaginary part. The relative error of its quality factor is
-  // of the order of an error of the eigenvector, while an error of the same relative size
-  // of the eigenvalue is amplified by 2Q in its quality factor.
+  // whatever the error of its imaginary part, and an error of the eigenvector perturbs its
+  // quality factor to first order. On several processes, each holds a copy of the problem:
+  // the forms are those of the direct sum of the copies, which has the same eigenvalues.
   constexpr int n = 12;
   const auto T = MakeTestMatrices(n);
   const auto es = SolveQuadratic(T);
@@ -231,25 +252,24 @@ TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial]")
     REQUIRE(Q > 1.0e5);
 
     // Exact eigenvector, with a 20% error of the imaginary part of the eigenvalue.
-    int num_it = -1;
-    const auto w_eb = GetEnergyBalanceFrequency(comm, x, {w.real(), 1.2 * w.imag()}, K, &C,
-                                                M, nullptr, y, &num_it);
-    CHECK(num_it == 0);
-    CHECK(w_eb.real() == w.real());
-    CHECK_THAT(w_eb.imag(), Catch::Matchers::WithinRel(w.imag(), 1.0e-7));
+    const auto eb = GetEnergyBalanceFrequency(comm, x, {w.real(), 1.2 * w.imag()}, K, &C, M,
+                                              nullptr, y);
+    CHECK(eb.status == EnergyBalanceStatus::CONVERGED);
+    CHECK(eb.num_it == 0);
+    CHECK(eb.imbalance <= 1.0e-12);
+    CHECK(eb.omega.real() == w.real());
+    CHECK_THAT(eb.omega.imag(), Catch::Matchers::WithinRel(w.imag(), 1.0e-7));
 
-    // Perturbed eigenvector x + ε r: a first-order error of the energy balance quality
-    // factor, against an error amplified by 2Q for a much smaller relative perturbation of
-    // the eigenvalue.
+    // Perturbed eigenvector x + ε r: a first-order error of the quality factor, although
+    // the imaginary part is a fraction 1/(2Q) of the frequency.
     constexpr double eps = 1.0e-6;
     ComplexVector r(n), xp(n);
     linalg::SetRandom(comm, r, j);
     xp = x;
     xp.Add(eps * linalg::Norml2(comm, x) / linalg::Norml2(comm, r), r);
-    const auto wp_eb = GetEnergyBalanceFrequency(comm, xp, w, K, &C, M, nullptr, y);
-    CHECK(std::abs(QualityFactor(wp_eb) / Q - 1.0) <= 1.0e2 * eps);
-    const double eps_w = 1.0e-3 / Q;
-    CHECK(std::abs(QualityFactor(w * (1.0 + eps_w * (1.0 - 1.0i))) / Q - 1.0) >= Q * eps_w);
+    const auto ebp = GetEnergyBalanceFrequency(comm, xp, w, K, &C, M, nullptr, y);
+    CHECK(ebp.status == EnergyBalanceStatus::CONVERGED);
+    CHECK(std::abs(QualityFactor(ebp.omega) / Q - 1.0) <= 1.0e2 * eps);
     num_checked++;
   }
   CHECK(num_checked == n);
@@ -261,10 +281,12 @@ TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial]")
     {
       const std::complex<double> w = std::sqrt(les.eigenvalues()(j));
       const ComplexVector x = ToComplexVector(les.eigenvectors().col(j));
-      const auto w_eb =
+      const auto eb =
           GetEnergyBalanceFrequency(comm, x, {w.real(), 0.0}, K, nullptr, M, nullptr, y);
-      CHECK(std::abs(w_eb - w) <= 1.0e-13 * std::abs(w));
-      CHECK_THAT(QualityFactor(w_eb), Catch::Matchers::WithinRel(QualityFactor(w), 1.0e-7));
+      CHECK(eb.status == EnergyBalanceStatus::CONVERGED);
+      CHECK(std::abs(eb.omega - w) <= 1.0e-13 * std::abs(w));
+      CHECK_THAT(QualityFactor(eb.omega),
+                 Catch::Matchers::WithinRel(QualityFactor(w), 1.0e-7));
     }
   }
 
@@ -281,29 +303,30 @@ TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial]")
       const Eigen::VectorXcd v = std::exp(0.7i + 0.1i * static_cast<double>(j)) *
                                  ges.eigenvectors().col(j).cast<std::complex<double>>();
       const ComplexVector x = ToComplexVector(v);
-      const auto w_eb = GetEnergyBalanceFrequency(comm, x, {w, 1.0e-9 * w}, Kop, nullptr,
-                                                  Mop, nullptr, y);
-      CHECK(w_eb.real() == w);
-      CHECK(std::abs(w_eb.imag()) <= 1.0e-14 * w);
+      const auto eb = GetEnergyBalanceFrequency(comm, x, {w, 1.0e-9 * w}, Kop, nullptr, Mop,
+                                                nullptr, y);
+      CHECK(eb.status == EnergyBalanceStatus::CONVERGED);
+      CHECK(eb.omega.real() == w);
+      CHECK(std::abs(eb.omega.imag()) <= 1.0e-14 * w);
     }
   }
 
   // Nonlinear problem (K + iω C - ω² M + β √(iω) B) x = 0 with diagonal matrices, whose
   // eigenvectors are the unit vectors: the energy balance with the frequency-dependent term
   // gives the eigenvalue from a start with a 50% error of the decay rate.
+  Eigen::MatrixXcd Kd = Eigen::MatrixXcd::Zero(n, n), Cd = Kd, Md = Kd, Bd = Kd;
+  for (int i = 0; i < n; i++)
   {
-    Eigen::MatrixXcd Kd = Eigen::MatrixXcd::Zero(n, n), Cd = Kd, Md = Kd, Bd = Kd;
-    for (int i = 0; i < n; i++)
-    {
-      Kd(i, i) = 1.0 + i;
-      Cd(i, i) = 1.0e-8 * (1.0 + 0.5 * i);
-      Md(i, i) = 1.0 - 1.0e-9i;
-      Bd(i, i) = 1.0e-4 * (2.0 + i);
-    }
-    DenseTestOperator Kop(Kd), Cop(Cd), Mop(Md);
+    Kd(i, i) = 1.0 + i;
+    Cd(i, i) = 1.0e-8 * (1.0 + 0.5 * i);
+    Md(i, i) = 1.0 - 1.0e-9i;
+    Bd(i, i) = 1.0e-4 * (2.0 + i);
+  }
+  DenseTestOperator Kop(Kd), Cop(Cd), Mop(Md);
+  {
     // The function of λ = iω, as for the eigenvalue solver.
     const ExtraSystemMatrixFunction funcA2 =
-        [&Bd](std::complex<double> l) -> std::unique_ptr<ComplexOperator>
+        [&Bd](std::complex<double> l) -> std::optional<std::unique_ptr<ComplexOperator>>
     { return std::make_unique<DenseTestOperator>(std::sqrt(l) * Bd); };
     for (int i = 0; i < n; i++)
     {
@@ -315,13 +338,52 @@ TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial]")
           Kd(i, i), Cd(i, i), Md(i, i), [b](std::complex<double> v)
           { return b * std::sqrt(1i * v); }, [b](std::complex<double> v)
           { return 0.5i * b / std::sqrt(1i * v); }, std::sqrt(Kd(i, i)));
-      int num_it = 0;
-      const auto w_eb = GetEnergyBalanceFrequency(comm, x, {w.real(), 1.5 * w.imag()}, Kop,
-                                                  &Cop, Mop, &funcA2, y, &num_it);
-      CHECK(num_it > 0);
-      CHECK(std::abs(w_eb - w) <= 1.0e-13 * std::abs(w));
-      CHECK_THAT(w_eb.imag(), Catch::Matchers::WithinRel(w.imag(), 1.0e-8));
+      const auto eb = GetEnergyBalanceFrequency(comm, x, {w.real(), 1.5 * w.imag()}, Kop,
+                                                &Cop, Mop, &funcA2, y);
+      CHECK(eb.status == EnergyBalanceStatus::CONVERGED);
+      CHECK(eb.num_it > 0);
+      CHECK(eb.imbalance <= 1.0e-12);
+      CHECK(std::abs(eb.omega - w) <= 1.0e-13 * std::abs(w));
+      CHECK_THAT(eb.omega.imag(), Catch::Matchers::WithinRel(w.imag(), 1.0e-8));
     }
+  }
+
+  // The eigenvalue is kept when the energy balance cannot be used.
+  {
+    Eigen::VectorXcd e = Eigen::VectorXcd::Zero(n);
+    e(0) = 1.0;
+    const ComplexVector x = ToComplexVector(e);
+    const std::complex<double> w(0.5, -0.2);
+
+    // A frequency-dependent term which cannot be evaluated.
+    const ExtraSystemMatrixFunction funcA2_none =
+        [](std::complex<double>) -> std::optional<std::unique_ptr<ComplexOperator>>
+    { return std::nullopt; };
+    const auto not_evaluated =
+        GetEnergyBalanceFrequency(comm, x, w, Kop, &Cop, Mop, &funcA2_none, y);
+    CHECK(not_evaluated.status == EnergyBalanceStatus::NOT_EVALUATED);
+    CHECK(not_evaluated.num_it == 1);
+    CHECK(not_evaluated.omega == w);
+
+    // No real decay rate: k = 2i, m = i, c = 0 at ω_r = 1 (see DecayRateRoot above).
+    DenseTestOperator Ki(2.0i * Eigen::MatrixXcd::Identity(n, n)),
+        Mi(1.0i * Eigen::MatrixXcd::Identity(n, n));
+    const auto no_root =
+        GetEnergyBalanceFrequency(comm, x, {1.0, 0.1}, Ki, nullptr, Mi, nullptr, y);
+    CHECK(no_root.status == EnergyBalanceStatus::NO_ROOT);
+    CHECK(no_root.omega == std::complex<double>(1.0, 0.1));
+
+    // A field without magnetic energy, such as a gradient field in the null space of K,
+    // with a spurious eigenvalue: the imaginary part of the energy balance has a root, but
+    // its real part does not vanish.
+    Eigen::MatrixXcd K0 = Kd;
+    K0(0, 0) = 0.0;
+    DenseTestOperator K0op(K0);
+    const auto unbalanced =
+        GetEnergyBalanceFrequency(comm, x, w, K0op, &Cop, Mop, nullptr, y);
+    CHECK(unbalanced.status == EnergyBalanceStatus::UNBALANCED);
+    CHECK(unbalanced.imbalance > 0.99);
+    CHECK(unbalanced.omega == w);
   }
 }
 
