@@ -3124,7 +3124,7 @@
         },
         "NonlinearMaxIts": {
           "type": "integer",
-          "description": "Maximum number of quasi-Newton iterations of each attempt to converge an eigenpair in the `\"Hybrid\"` nonlinear eigenvalue solver, before restarting. An attempt ends earlier when it stalls, when its residual decreases by less than 10% in two windows of `PreconditionerLag` iterations in a row. An initial guess which stalls before `N` eigenpairs are found is refined again without this end, if fewer are found or if it is nearer the target than those found.",
+          "description": "Maximum number of quasi-Newton iterations of each attempt to converge an eigenpair in the `\"Hybrid\"` nonlinear eigenvalue solver, before restarting. An attempt ends earlier when it stalls, when its residual decreases by less than 10% in two windows of `PreconditionerLag` iterations in a row. An initial guess which stalls before `N` eigenpairs are found is refined again: without this end if fewer are found, and once, with it, if it is nearer the target than those found.",
           "exclusiveMinimum": 0,
           "default": 100,
           "x-palace-advanced": true

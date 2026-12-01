@@ -373,10 +373,10 @@ int QuasiNewtonSolver::Solve()
   // eigenpair which need not be the one the guess approximates, and with more guesses than
   // requested eigenvalues, those refined first are the most accurate ones (see
   // SetInitialGuess), not the nearest: the eigenvalues found can be farther from the
-  // target than those of the guesses left. Each guess left, and each whose
-  // attempts stalled (then without the exit), is refined once, nearest the target first,
-  // while it is nearer than the requested number of eigenvalues found (see Nearer below),
-  // and the nearest of those found are returned.
+  // target than those of the guesses left. Each guess left, and each whose attempts
+  // stalled, is refined once (with the stall exit), nearest the target first, while it is
+  // nearer than the requested number of eigenvalues found (see Nearer below), and the
+  // nearest of those found are returned.
 
   // Set initial guess from linear eigensolver.
   SetInitialGuess();
@@ -993,7 +993,8 @@ int QuasiNewtonSolver::Solve()
 
   // The initial guesses left and those whose attempts stalled (not refined again), nearest
   // the target first, each in one attempt if it is nearer the target than the eigenvalues
-  // found: with the stall exit for a guess left, and without it for one which stalled.
+  // found, with the stall exit: such an attempt rarely gives a nearer eigenvalue after a
+  // stall, and without the exit, one which does not converge runs to the iteration limit.
   if (NumFound() >= num_requested)
   {
     std::vector<int> nearer(stalled.begin() + num_stalled_refined, stalled.end());
@@ -1017,8 +1018,7 @@ int QuasiNewtonSolver::Solve()
         // An attempt which does not converge leaves the eigenvalues found, and so which of
         // the next guesses are nearer the target.
         const bool last = std::none_of(pos + 1, nearer.end(), Nearer);
-        Attempt(*pos, 0, *pos >= guess_idx,
-                last ? "ending the search" : "moving on to the next guess");
+        Attempt(*pos, 0, true, last ? "ending the search" : "moving on to the next guess");
       }
     }
   }

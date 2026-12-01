@@ -1321,9 +1321,9 @@ TEST_CASE("Quasi-Newton recognizes an eigenpair found before", "[nleps][Serial][
   }
 }
 
-// An attempt which stalls is ended, and the guess is refined again without the stall exit
-// when fewer eigenvalues are found than requested, or when it is nearer the target than
-// those found. Here the linear solves of the iteration are inexact: one GMRES iteration,
+// An attempt which stalls is ended, and the guess is refined again: without the stall exit
+// when fewer eigenvalues are found than requested, and once, with it, when it is nearer the
+// target than those found. Here the linear solves of the iteration are inexact: one GMRES
 // with the diagonal preconditioner of T(λ) at the fixed λ = 1.8i. From a guess of the
 // upper root of dof 1 with a small part on the decoupled dof 0, the residual then stays
 // above the tolerance 1e-12 from the 10th iteration on: the attempt ends at the end of the
@@ -1416,7 +1416,8 @@ TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Paralle
   SECTION("Guess nearer the target than the eigenvalue found")
   {
     // The next guess, of the upper root of dof 2, farther from the target, converges: the
-    // guess which stalled is then refined again, in an attempt without the stall exit.
+    // guess which stalled is then refined again, in one attempt with the stall exit (which
+    // ends it, here, at a residual above the tolerance), not to the iteration limit.
     const auto r =
         RunQuasiNewtonV(p, {stalling, {l1 + std::complex<double>(0.0, 1.0e-4), {{2, 1.0}}}},
                         1, 1.5, tol, 1, 1.8, 100, lag);
@@ -1435,7 +1436,7 @@ TEST_CASE("Quasi-Newton ends the attempts which stall", "[nleps][Serial][Paralle
       CHECK(found != std::string::npos);
       CHECK((found != std::string::npos &&
              after.find("0 NLEPS (nconv=1, restart=0)", found) != std::string::npos));
-      CHECK(after.find("stalled") == std::string::npos);
+      CHECK(after.find("Quasi-Newton did not converge") == std::string::npos);
     }
   }
 }

@@ -98,8 +98,8 @@ is nearer the target than the last of these modes, in frequency and in the compl
 equal to the starting value of that mode, is then refined once, and the nearest modes found
 are returned, with all those found of a degenerate last mode. An attempt ends when it stalls
 (see `NonlinearMaxIts`). A starting value which stalls before the requested number of modes
-is found is refined again without this end: before a random start if fewer modes are found,
-and otherwise once, as a starting value left, if it is nearer the target. These are
+is found is refined again: without this end before a random start if fewer modes are found,
+and otherwise once, with it, as a starting value left, if it is nearer the target. These are
 converged modes, but not always the ones nearest the target: a mode which no starting value
 leads to is missed, such as a strongly damped mode far from the real frequencies where the
 interpolated terms are accurate, and a small error for a returned mode does not show that no
