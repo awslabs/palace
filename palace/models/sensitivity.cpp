@@ -27,20 +27,18 @@ DesignVelocities::DesignVelocities(const mesh::NodalFields *fields, const IoData
     return;
   }
   names = fields->GetNames();
-  const auto &values = fields->GetValues();
-  const auto &fespace = *values.FESpace();
   const auto *nodal_fespace =
       dynamic_cast<const mfem::ParFiniteElementSpace *>(this->mesh.GetNodes()->FESpace());
-  MFEM_VERIFY(nodal_fespace && fespace.GetMesh() == &this->mesh &&
-                  std::string(fespace.FEColl()->Name()) == nodal_fespace->FEColl()->Name(),
-              "The design velocities are not on the nodal space of the mesh!");
 
   // The velocities on the true DOFs of the nodal space, in nondimensional units.
   const double scale = iodata.units.GetMeshLengthRelativeScale();
   const int sdim = this->mesh.SpaceDimension();
-  const auto *h_values = values.HostRead();
   for (std::size_t p = 0; p < names.size(); p++)
   {
+    const auto &values = fields->GetNodalValues(p);
+    MFEM_VERIFY(nodal_fespace && values.ParFESpace() == nodal_fespace,
+                "The design velocities are not on the nodal space of the mesh!");
+    const auto *h_values = values.HostRead();
     auto &V = velocities.emplace_back(nodal_fespace->GetTrueVSize());
     V.UseDevice(true);
     V = 0.0;
@@ -49,11 +47,11 @@ DesignVelocities::DesignVelocities(const mesh::NodalFields *fields, const IoData
     {
       for (int c = 0; c < sdim; c++)
       {
-        const int tdof = nodal_fespace->GetLocalTDofNumber(nodal_fespace->DofToVDof(i, c));
+        const int vdof = nodal_fespace->DofToVDof(i, c);
+        const int tdof = nodal_fespace->GetLocalTDofNumber(vdof);
         if (tdof >= 0)
         {
-          h_V[tdof] =
-              h_values[fespace.DofToVDof(i, sdim * static_cast<int>(p) + c)] / scale;
+          h_V[tdof] = h_values[vdof] / scale;
         }
       }
     }

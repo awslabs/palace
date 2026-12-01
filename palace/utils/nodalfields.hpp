@@ -16,7 +16,8 @@ namespace palace::mesh
 // Vector fields on the nodal space of a mesh, which the mesh pipeline changes exactly as it
 // changes the nodes: the velocities of the design parameters of the sensitivities, in mesh
 // length units per unit of each parameter. Until the mesh is distributed, they are on the
-// processes which hold the serial mesh, then on each process for its part of the mesh.
+// processes which hold the serial mesh, on a space of their own, then on each process for
+// its part of the mesh, on the nodal space of the parallel mesh itself.
 //
 class NodalFields
 {
@@ -40,8 +41,13 @@ private:
   std::vector<double> positions;
   std::vector<char> in_part;
 
+  // On a parallel mesh, the field of each parameter on the nodal space of the mesh itself,
+  // which the mesh updates with its nodes when it is refined or rebalanced.
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> nodal;
+
   int VDim() const { return sdim * static_cast<int>(names.size()); }
   void Reset(mfem::Mesh &mesh);
+  void ResetNodal(mfem::ParMesh &pmesh);
   void EnsurePositions();
 
 public:
@@ -50,6 +56,9 @@ public:
 
   const auto &GetNames() const { return names; }
   const mfem::GridFunction &GetValues() const { return *values; }
+
+  // On a parallel mesh, the field of parameter p, on the nodal space of the mesh.
+  const mfem::ParGridFunction &GetNodalValues(std::size_t p) const { return *nodal[p]; }
 
   // Read the fields from a table of their values at the nodes of the mesh file, on the mesh
   // as read from the file, before any change.

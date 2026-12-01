@@ -338,21 +338,33 @@ NodalFields::~NodalFields() = default;
 
 void NodalFields::Reset(mfem::Mesh &mesh)
 {
+  // On a serial mesh, the fields have a space of their own: MFEM changes the nodes of the
+  // serial mesh without an update operator.
+  MFEM_ASSERT(!dynamic_cast<mfem::ParMesh *>(&mesh),
+              "The design velocities of a parallel mesh are on its nodal space!");
   values.reset();
-  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
-  {
-    auto pfespace = std::make_unique<mfem::ParFiniteElementSpace>(pmesh, fec.get(), VDim(),
-                                                                  mfem::Ordering::byNODES);
-    values = std::make_unique<mfem::ParGridFunction>(pfespace.get());
-    fespace = std::move(pfespace);
-  }
-  else
-  {
-    fespace = std::make_unique<mfem::FiniteElementSpace>(&mesh, fec.get(), VDim(),
-                                                         mfem::Ordering::byNODES);
-    values = std::make_unique<mfem::GridFunction>(fespace.get());
-  }
+  fespace = std::make_unique<mfem::FiniteElementSpace>(&mesh, fec.get(), VDim(),
+                                                       mfem::Ordering::byNODES);
+  values = std::make_unique<mfem::GridFunction>(fespace.get());
   *values = 0.0;
+}
+
+void NodalFields::ResetNodal(mfem::ParMesh &pmesh)
+{
+  values.reset();
+  fespace.reset();
+  nodal.clear();
+  pmesh.EnsureNodes();
+  auto *nodal_fespace =
+      dynamic_cast<mfem::ParFiniteElementSpace *>(pmesh.GetNodes()->FESpace());
+  MFEM_VERIFY(nodal_fespace && nodal_fespace->GetVDim() == sdim &&
+                  std::string(nodal_fespace->FEColl()->Name()) == fec->Name(),
+              "The design velocities are not on the nodal space of the mesh!");
+  for (std::size_t p = 0; p < names.size(); p++)
+  {
+    nodal.push_back(std::make_unique<mfem::ParGridFunction>(nodal_fespace));
+    *nodal.back() = 0.0;
+  }
 }
 
 void NodalFields::Read(const std::string &path, const std::string &mesh_file,
@@ -573,6 +585,11 @@ void NodalFields::TransferToChildren(mfem::Mesh &new_mesh, const mfem::Array<int
 
 void NodalFields::Update()
 {
+  // On a parallel mesh, the nodal space was updated with the mesh.
+  for (auto &gf : nodal)
+  {
+    gf->Update();
+  }
   if (!values)
   {
     return;
@@ -586,6 +603,28 @@ NodalFields::Record NodalFields::TakeRecord()
 {
   // The space orders the values by component (byNODES).
   Record record;
+  if (!nodal.empty())
+  {
+    const auto &nodal_fespace = *nodal[0]->FESpace();
+    const int n = nodal_fespace.GetNDofs();
+    record.x = DofPositions(nodal_fespace);
+    record.v.SetSize(VDim() * n);
+    auto *h_v = record.v.HostWrite();
+    for (std::size_t p = 0; p < nodal.size(); p++)
+    {
+      const auto *h_gf = nodal[p]->HostRead();
+      for (int d = 0; d < sdim; d++)
+      {
+        const std::size_t c = sdim * p + d;
+        for (int i = 0; i < n; i++)
+        {
+          h_v[c * n + i] = h_gf[nodal_fespace.DofToVDof(i, d)];
+        }
+      }
+    }
+    Release();
+    return record;
+  }
   record.x = DofPositions(*fespace);
   record.v.Swap(*values);
   Release();
@@ -594,15 +633,40 @@ NodalFields::Record NodalFields::TakeRecord()
 
 void NodalFields::Reassign(mfem::Mesh &mesh, const Record &record)
 {
-  Reset(mesh);
-  const auto x = DofPositions(*fespace);
-
   // The positions are computed from the same nodes, up to rounding.
   const std::size_t n = record.x.size() / sdim;
   const PointIndex index(record.x.data(), n, sdim,
                          Tolerance(record.x.data(), n, sdim, 1.0e-12));
   const int vdim = VDim();
   const auto *h_v = record.v.HostRead();
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
+  {
+    ResetNodal(*pmesh);
+    const auto &nodal_fespace = *nodal[0]->FESpace();
+    const auto x = DofPositions(nodal_fespace);
+    std::vector<double *> h_nodal;
+    for (auto &gf : nodal)
+    {
+      h_nodal.push_back(gf->HostReadWrite());
+    }
+    std::vector<int> found;
+    for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
+    {
+      index.Find(&x[static_cast<std::size_t>(sdim) * i], found);
+      MFEM_VERIFY(!found.empty(),
+                  "A node of the mesh is not at a node of the mesh before its change!");
+      for (std::size_t p = 0; p < nodal.size(); p++)
+      {
+        for (int d = 0; d < sdim; d++)
+        {
+          h_nodal[p][nodal_fespace.DofToVDof(i, d)] = h_v[(sdim * p + d) * n + found[0]];
+        }
+      }
+    }
+    return;
+  }
+  Reset(mesh);
+  const auto x = DofPositions(*fespace);
   auto *h_values = values->HostReadWrite();
   std::vector<int> found;
   for (int i = 0; i < fespace->GetNDofs(); i++)
@@ -677,30 +741,51 @@ void NodalFields::SetPart(mfem::ParMesh &pmesh, const std::vector<double> &part)
 
 void NodalFields::Gather(mfem::Mesh &serial_mesh)
 {
+  // Each parameter in turn, on a serial space like the nodal space of the parallel mesh.
+  const auto &nodal_fespace = *nodal[0]->ParFESpace();
+  mfem::FiniteElementSpace serial_nodal_fespace(&serial_mesh, fec.get(), sdim,
+                                                nodal_fespace.GetOrdering());
   auto serial_fespace = std::make_unique<mfem::FiniteElementSpace>(
       &serial_mesh, fec.get(), VDim(), mfem::Ordering::byNODES);
-  auto serial = dynamic_cast<const mfem::ParGridFunction &>(*values).GetSerialGridFunction(
-      0, *serial_fespace);
+  auto serial_values = std::make_unique<mfem::GridFunction>(serial_fespace.get());
+  *serial_values = 0.0;
+  auto *h_values = serial_values->HostReadWrite();
+  for (std::size_t p = 0; p < nodal.size(); p++)
+  {
+    const auto gf = nodal[p]->GetSerialGridFunction(0, serial_nodal_fespace);
+    nodal[p].reset();
+    const auto *h_gf = gf.HostRead();
+    for (int i = 0; i < serial_nodal_fespace.GetNDofs(); i++)
+    {
+      for (int d = 0; d < sdim; d++)
+      {
+        h_values[serial_fespace->DofToVDof(i, sdim * static_cast<int>(p) + d)] =
+            h_gf[serial_nodal_fespace.DofToVDof(i, d)];
+      }
+    }
+  }
   Release();
   fespace = std::move(serial_fespace);
-  values = std::make_unique<mfem::GridFunction>(fespace.get());
-  values->Swap(serial);
+  values = std::move(serial_values);
 }
 
 void NodalFields::Copy(mfem::Mesh &mesh)
 {
-  auto old_fespace = std::move(fespace);
-  auto old_values = std::move(values);
-  Reset(mesh);
-  MFEM_VERIFY(values->Size() == old_values->Size(),
-              "The copy of the mesh of the design velocities has other nodes!");
-  values->Swap(*old_values);
+  auto old = std::move(nodal);
+  ResetNodal(dynamic_cast<mfem::ParMesh &>(mesh));
+  for (std::size_t p = 0; p < nodal.size(); p++)
+  {
+    MFEM_VERIFY(nodal[p]->Size() == old[p]->Size(),
+                "The copy of the mesh of the design velocities has other nodes!");
+    nodal[p]->Swap(*old[p]);
+  }
 }
 
 void NodalFields::Release()
 {
   std::vector<char>().swap(in_part);
   std::vector<double>().swap(positions);
+  nodal.clear();
   values.reset();
   fespace.reset();
 }
