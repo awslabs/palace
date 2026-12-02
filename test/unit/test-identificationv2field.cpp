@@ -1,0 +1,1519 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P7, commit p7-3: the store reader of the application of stored
+// responses (design note 2.3, 2.4; ruling P7-R3; the shared schema page of record,
+// SCHEMA.md draft 6b) and the binary64 developer dump (MAJOR-3). The test library
+// test/data/identificationv2/p7/store/ was written by the schema lane's reference tool
+// (tools/schema2.py; store-MANIFEST.tsv): round 6's O4 window w0003, O4 cut w0001 (two
+// owned sub-slots), S7 window w0017 (three groups), and the section rep002-F as BUILT, WALL
+// and NOT-BUILT. Every planted fault is a copy of one build written again here, its archive
+// STORED with its CRC-32 made and both sha256 made again, so that only the planted check
+// can refuse it.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <numeric>
+#include <optional>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "fixtures.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/surfaceresponseidentification.hpp"
+#include "models/surfaceresponselibrarycheck.hpp"
+#include "surfaceresponse-fixtures.hpp"
+#include "utils/iodata.hpp"
+#include "utils/npyarray.hpp"
+#include "utils/outputfile.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace
+{
+
+using Arrays = std::map<std::string, npy::NpyArray>;
+
+fs::path StoreDir()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+
+std::string Bytes(const fs::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  REQUIRE(in);
+  return std::string((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+}
+
+void WriteBytes(const fs::path &path, const std::string &bytes)
+{
+  fs::create_directories(path.parent_path());
+  WriteOutputFile(path, [&](std::ostream &out) { out.write(bytes.data(), bytes.size()); });
+}
+
+// ZIP's CRC-32 (the reflected polynomial 0xEDB88320), bit by bit.
+std::uint32_t Crc32(const std::string &bytes)
+{
+  std::uint32_t crc = 0xFFFFFFFFu;
+  for (const unsigned char b : bytes)
+  {
+    crc ^= b;
+    for (int k = 0; k < 8; k++)
+    {
+      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+  }
+  return crc ^ 0xFFFFFFFFu;
+}
+
+// One archive member as the test writes it: its name ('.npy' kept), its bytes and its ZIP
+// method (0 stored; 8: one raw deflate stream of stored blocks, a member any inflater
+// reads).
+struct Member
+{
+  std::string name, file;
+  int method = 0;
+};
+
+void Little(std::string &out, std::uint64_t value, int bytes)
+{
+  for (int i = 0; i < bytes; i++)
+  {
+    out.push_back(static_cast<char>((value >> (8 * i)) & 0xFF));
+  }
+}
+
+std::string DeflateStoredBlocks(const std::string &data)
+{
+  std::string out;
+  std::size_t at = 0;
+  do
+  {
+    const std::size_t n = std::min<std::size_t>(65535, data.size() - at);
+    out.push_back((at + n == data.size()) ? 1 : 0);  // BFINAL, BTYPE 00
+    Little(out, n, 2);
+    Little(out, 0xFFFF ^ n, 2);
+    out.append(data, at, n);
+    at += n;
+  } while (at < data.size());
+  return out;
+}
+
+// A ZIP archive of the members in their order: local headers and data, the central
+// directory, the end record (no ZIP64), every CRC-32 made.
+std::string ZipArchive(const std::vector<Member> &members)
+{
+  std::string out, directory;
+  for (const auto &m : members)
+  {
+    const std::string packed = (m.method == 8) ? DeflateStoredBlocks(m.file) : m.file;
+    std::string common;  // version, flags, method, time, date, CRC, sizes, name, extra
+    for (const std::uint64_t v : {20, 0})
+    {
+      Little(common, v, 2);
+    }
+    Little(common, m.method, 2);
+    Little(common, 0, 2);
+    Little(common, 0x21, 2);
+    Little(common, Crc32(m.file), 4);
+    Little(common, packed.size(), 4);
+    Little(common, m.file.size(), 4);
+    Little(common, m.name.size(), 2);
+    Little(common, 0, 2);
+    Little(directory, 0x02014b50, 4);
+    Little(directory, 20, 2);
+    directory += common;
+    Little(directory, 0, 6);  // comment, disk, internal attributes
+    Little(directory, 0, 4);  // external attributes
+    Little(directory, out.size(), 4);
+    directory += m.name;
+    Little(out, 0x04034b50, 4);
+    out += common + m.name + packed;
+  }
+  const std::size_t start = out.size();
+  out += directory;
+  Little(out, 0x06054b50, 4);
+  Little(out, 0, 4);
+  Little(out, members.size(), 2);
+  Little(out, members.size(), 2);
+  Little(out, directory.size(), 4);
+  Little(out, start, 4);
+  Little(out, 0, 2);
+  return out;
+}
+
+// A build of the test library copied alone into a new store: the index (its lists holding
+// the build's row alone), entry.json and the archive's members in their stored order. The
+// store is written by WritePlanted, after the plant.
+struct Planted
+{
+  fs::path store;
+  json index, row, entry;
+  std::vector<Member> members;
+  bool section = false;
+  std::string archive;         // written as the archive as it is, when not empty
+  bool keep_json_sha = false;  // the index keeps the unplanted entry.json's sha256
+  bool keep_npz_sha = false;   // entry.json keeps the unplanted archive's sha256
+  bool list_twice = false;  // the index lists the build twice (its row made, then copied)
+  std::function<void(std::string &)> text;  // an edit of entry.json's text (a NaN)
+};
+
+// The test library's builds by role: "window" (O4 w0003), "cut" (O4 cut w0001: two owned
+// sub-slots), "win3" (S7 win w0017: three groups), "section", "wall", "not-built".
+Planted CopyBuild(const fs::path &root, const std::string &role)
+{
+  const auto index = json::parse(Bytes(StoreDir() / "process-library.json"));
+  for (const char *list : {"Entries3D", "Sections"})
+  {
+    for (const auto &row : index.at(list))
+    {
+      const auto entry =
+          json::parse(Bytes(StoreDir() / row.at("name").get<std::string>() / "entry.json"));
+      const std::string kind = entry.at("kind"), state = entry.at("state");
+      const bool match =
+          (role == "window" && kind == "window-plain" && entry.at("groups").size() == 1) ||
+          (role == "cut" && kind == "corner-unrecorded" && entry.at("owned_slots") == 2) ||
+          (role == "win3" && kind == "window-plain" && entry.at("groups").size() == 3) ||
+          (role == "section" && kind == "section" && state == "BUILT") ||
+          (role == "wall" && state == "WALL") ||
+          (role == "not-built" && state == "NOT-BUILT");
+      if (!match)
+      {
+        continue;
+      }
+      Planted p{root / role, index, row, entry, {}, std::string(list) == "Sections"};
+      p.index["Entries3D"] = p.section ? json::array() : json::array({row});
+      p.index["Sections"] = p.section ? json::array({row}) : json::array();
+      for (const auto &m : npy::ReadNpzMembers(
+               StoreDir() / row.at("name").get<std::string>() / "entry.npz"))
+      {
+        p.members.push_back({m.name, m.file, 0});
+      }
+      return p;
+    }
+  }
+  FAIL("no build of role " << role);
+  return {};
+}
+
+Member &Find(Planted &p, const std::string &array)
+{
+  const auto it = std::find_if(p.members.begin(), p.members.end(),
+                               [&](const Member &m) { return m.name == array + ".npy"; });
+  REQUIRE(it != p.members.end());
+  return *it;
+}
+
+npy::NpyArray Get(Planted &p, const std::string &array)
+{
+  return npy::ParseNpy(Find(p, array).file);
+}
+
+void Put(Planted &p, const std::string &array, const npy::NpyArray &a)
+{
+  Find(p, array).file = npy::FormatNpy(a);
+}
+
+// A typed array of the given values and shape ('<f8', '<i4' or '|u1').
+template <typename T>
+npy::NpyArray Typed(const char *descr, std::vector<std::size_t> shape,
+                    const std::vector<T> &values)
+{
+  npy::NpyArray a{descr, false, std::move(shape),
+                  std::string(values.size() * sizeof(T), 0)};
+  if (!values.empty())
+  {
+    std::memcpy(a.data.data(), values.data(), a.data.size());
+  }
+  return a;
+}
+
+// Write the planted store: the archive from the members (or p.archive as it is), entry.json
+// with the archive's sha256, the index with the entry's sha256 (or, p.keep_json_sha, the
+// unplanted one's).
+void WritePlanted(Planted &p)
+{
+  const fs::path dir = p.store / p.row.at("name").get<std::string>();
+  const std::string npz = p.archive.empty() ? ZipArchive(p.members) : p.archive;
+  if (!p.entry.at("npz_sha256").is_null())
+  {
+    WriteBytes(dir / "entry.npz", npz);
+    p.entry["npz_sha256"] =
+        p.keep_npz_sha ? p.entry.at("npz_sha256").get<std::string>() : Sha256Hex(npz);
+  }
+  std::string text = p.entry.dump(1);
+  if (p.text)
+  {
+    p.text(text);
+  }
+  WriteBytes(dir / "entry.json", text);
+  auto &row = p.index.at(p.section ? "Sections" : "Entries3D")[0];
+  row["entry_json_sha256"] =
+      p.keep_json_sha ? p.row.at("entry_json_sha256").get<std::string>() : Sha256Hex(text);
+  if (p.list_twice)
+  {
+    p.index.at(p.section ? "Sections" : "Entries3D").push_back(row);
+  }
+  WriteBytes(p.store / "process-library.json", p.index.dump(1));
+}
+
+// The words of a store as the review battery reads them (rv_faults.py): "READ", the
+// refusals of its builds and keys joined, or the index's refusal.
+std::string Word(const fs::path &store, const StoreReadOptions &options)
+{
+  const auto words = ReadStoreWords(store, options);
+  if (words.count("index"))
+  {
+    return words.at("index") + " (index)";
+  }
+  std::string refused;
+  for (const auto &[name, word] : words)
+  {
+    refused += (word == "READ") ? "" : (refused.empty() ? "" : "; ") + word;
+  }
+  return refused.empty() ? "READ" : refused;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 store: the test library is read by every check of the page",
+          "[identificationv2][Serial]")
+{
+  // The six builds READ with "Developer": true, as the reference reader reads them
+  // (MANIFEST.tsv); the Test flag refuses the library without it, by name (SCH-R16).
+  StoreReadOptions options;
+  CHECK(Word(StoreDir(), options) == "REFUSED TEST-LIBRARY (index)");
+  options.developer = true;
+  const auto words = ReadStoreWords(StoreDir(), options);
+  CHECK(words.size() == 6);
+  for (const auto &[name, word] : words)
+  {
+    CAPTURE(name);
+    CHECK(word == "READ");
+  }
+  options.check_npz_sha256 = true;
+  CHECK(Word(StoreDir(), options) == "READ");
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(!index.refusal);
+  CHECK(index.test);
+  CHECK(index.matching_radius == 1.9);
+  CHECK(index.rows.size() == 6);
+  CHECK(index.key_refusals.empty());
+  std::map<std::string, int> states;
+  for (const auto &row : index.rows)
+  {
+    CAPTURE(row.name);
+    const auto build = ReadStoredBuild(StoreDir(), index, row, false, options);
+    REQUIRE(!build.refusal);
+    REQUIRE(build.has_arrays);
+    CHECK(build.prepared.accepted);
+    CHECK(build.prepared.check.empty());
+    const bool built = row.state == "BUILT";
+    const std::size_t slots = built ? build.entry.at("slots").get<std::size_t>() : 0;
+    CHECK(build.stored.responses.size() == 3 * slots);
+    CHECK(build.stored.wall_dimension == (row.family == "3D" ? 2 : 1));
+    CHECK(build.prepared.mode_row.size() == 80);
+    states[row.family + " " + row.state]++;
+  }
+  CHECK(states == std::map<std::string, int>{{"3D BUILT", 3},
+                                             {"SECTION BUILT", 1},
+                                             {"SECTION NOT-BUILT", 1},
+                                             {"SECTION WALL", 1}});
+}
+
+namespace
+{
+
+template <typename T>
+std::string RawBytes(const std::vector<T> &values)
+{
+  std::string bytes(values.size() * sizeof(T), '\0');
+  if (!values.empty())
+  {
+    std::memcpy(bytes.data(), values.data(), bytes.size());
+  }
+  return bytes;
+}
+
+// Each array of a read build as the reader holds it, by the page's name (F2), in the bytes
+// of its stored dtype: what the reference reader's arrays are compared with. A section's s
+// and w are not held (records of the build, never read by P7: F2's reader column).
+std::map<std::string, std::string> HeldArrays(const StoredBuild &b)
+{
+  const auto &s = b.stored;
+  std::map<std::string, std::string> held;
+  const std::vector<std::int32_t> group(s.group.begin(), s.group.end());
+  held["group"] = RawBytes(group);
+  const std::size_t n = s.group.size(), lifts = (s.groups - 1) * n;
+  if (s.wall_dimension == 1)
+  {
+    held["xy"] = RawBytes(s.X);
+    held["L"] = RawBytes(std::vector<double>(s.rows.begin(), s.rows.begin() + lifts));
+    held["Z"] = RawBytes(std::vector<double>(s.rows.begin() + lifts, s.rows.end()));
+  }
+  else
+  {
+    held["X"] = RawBytes(s.X);
+    held["T"] = RawBytes(std::vector<std::int32_t>(s.cells.begin(), s.cells.end()));
+    held["sheet"] = RawBytes(b.sheet);
+    held["V"] = RawBytes(s.rows);
+  }
+  for (std::size_t r = 0; r < s.responses.size(); r++)
+  {
+    const std::string cell =
+        "s" + std::to_string(s.responses[r].slot) + "_" + s.responses[r].type;
+    held["Q_" + cell] = RawBytes(s.responses[r].Q);
+    if (r < b.check_energies.size())
+    {
+      held["QC_" + cell] = RawBytes(
+          std::vector<double>(b.check_energies[r].begin(), b.check_energies[r].end()));
+    }
+  }
+  if (!s.check_combination.empty())
+  {
+    auto C = s.check_combination;
+    C.insert(C.end(), b.check2_combination.begin(), b.check2_combination.end());
+    held["C"] = RawBytes(C);
+  }
+  for (std::size_t i = 0; i < b.segments.size(); i++)
+  {
+    held["seg_s" + std::to_string(i)] = RawBytes(b.segments[i]);
+  }
+  return held;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 store: the arrays read equal the reference reader's bit for bit",
+    "[identificationv2][Serial]")
+{
+  // store-arrays.json: per build, the sha256 of each array the reference reader
+  // (tools/schema2.py read_build) returns, its C-order bytes (lane bin/p7c2_digests.py).
+  // Every array the reader holds equals it; a section's s and w only are not held.
+  const auto digests = json::parse(Bytes(StoreDir().parent_path() / "store-arrays.json"));
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(!index.refusal);
+  std::size_t compared = 0;
+  for (const auto &row : index.rows)
+  {
+    CAPTURE(row.name);
+    const auto build = ReadStoredBuild(StoreDir(), index, row, false, options);
+    REQUIRE(!build.refusal);
+    const auto held = HeldArrays(build);
+    const auto &want = digests.at(row.name);
+    for (const auto &[name, digest] : want.items())
+    {
+      CAPTURE(name);
+      if (row.family == "SECTION" && (name == "s" || name == "w"))
+      {
+        CHECK(!held.count(name));
+        continue;
+      }
+      REQUIRE(held.count(name));
+      CHECK(Sha256Hex(held.at(name)) == digest.get<std::string>());
+      compared++;
+    }
+    CHECK(held.size() + (row.family == "SECTION" ? 2 : 0) == want.size());
+  }
+  CHECK(compared == 19 + 26 + 19 + 7 + 4 + 4);
+}
+
+namespace
+{
+
+// One planted fault: what it is, the build it is planted on, the word wanted (the page's
+// name of the first check that must refuse it, as the reference reader names it; or READ
+// for a control), the plant.
+struct Plant
+{
+  std::string what, role, want;
+  std::function<void(Planted &)> plant;
+};
+
+// A float array of the planted build, edited in place by `edit` (flat, C order).
+void EditF(Planted &p, const std::string &array,
+           const std::function<void(std::vector<double> &)> &edit)
+{
+  auto a = Get(p, array);
+  auto values = npy::Float64Values(a);
+  edit(values);
+  Put(p, array, Typed("<f8", a.shape, values));
+}
+
+void EditI(Planted &p, const std::string &array,
+           const std::function<void(std::vector<std::int32_t> &)> &edit)
+{
+  auto a = Get(p, array);
+  auto values = npy::Int32Values(a);
+  edit(values);
+  Put(p, array, Typed("<i4", a.shape, values));
+}
+
+// The first vertex of the planted build whose group is g (or the first free one, g = -1).
+std::size_t VertexOfGroup(Planted &p, int g)
+{
+  const auto group = npy::Int32Values(Get(p, "group"));
+  const auto it = std::find(group.begin(), group.end(), g);
+  REQUIRE(it != group.end());
+  return it - group.begin();
+}
+
+// R1: entry.json's fields, their nested objects and enumerations, the levels, the pairing.
+std::vector<Plant> EntryJsonPlants()
+{
+  const json leg = {{"cause", "LEG"},
+                    {"chain", {"r:LIMIT"}},
+                    {"end_words", {{"r", "LIMIT"}}},
+                    {"node_h", 0.0}};
+  return {
+      {"entry_version 2", "window", "VERSION",
+       [](Planted &p) { p.entry["entry_version"] = 2; }},
+      {"K_cause missing", "window", "FIELD-MISSING",
+       [](Planted &p) { p.entry.erase("K_cause"); }},
+      {"a field the page does not name", "window", "FIELD-EXTRA",
+       [](Planted &p) { p.entry["model"] = "w0003"; }},
+      {"K as a string", "window", "FIELD-TYPE", [](Planted &p) { p.entry["K"] = "80"; }},
+      {"frame.z0 an integer", "window", "FIELD-TYPE",
+       [](Planted &p) { p.entry["frame"]["z0"] = 0; }},
+      {"a NaN in entry.json (frame.z0)", "window", "FIELD-TYPE",
+       [](Planted &p)
+       {
+         p.entry["frame"]["z0"] = "nan-here";
+         p.text = [](std::string &t) { t.replace(t.find("\"nan-here\""), 10, "NaN"); };
+       }},
+      {"a group kind LEAD", "section", "FIELD-TYPE",
+       [](Planted &p) { p.entry["groups"][0]["kind"] = "LEAD"; }},
+      {"a WALL entry with not_built filled", "wall", "FIELD-TYPE",
+       [leg](Planted &p) { p.entry["not_built"] = leg; }},
+      {"a NOT-BUILT entry with not_built null", "not-built", "FIELD-TYPE",
+       [](Planted &p) { p.entry["not_built"] = nullptr; }},
+      {"not_built.cause MESHER", "not-built", "FIELD-TYPE",
+       [](Planted &p) { p.entry["not_built"]["cause"] = "MESHER"; }},
+      {"a level of zero", "section", "LEVELS",
+       [](Planted &p) { p.entry["limit"]["levels_um"] = {0.002, 0.0}; }},
+      {"levels increasing", "section", "LEVELS",
+       [](Planted &p) { p.entry["limit"]["levels_um"] = {0.001, 0.002}; }},
+      {"a level as a string", "section", "FIELD-TYPE",
+       [](Planted &p) { p.entry["limit"]["levels_um"] = {"0.002", 0.001}; }},
+      {"npz_sha256 null on a BUILT build", "window", "FIELD-TYPE",
+       [](Planted &p) { p.entry["npz_sha256"] = nullptr; }},
+      {"a 3D box of two corners", "window", "FIELD-TYPE",
+       [](Planted &p) { p.entry["box"]["lo"].erase(2); }},
+      {"family 3d", "window", "FIELD-TYPE", [](Planted &p) { p.entry["family"] = "3d"; }}};
+}
+
+// R2, R3: the two sha256, the archive's form, its members, their headers.
+std::vector<Plant> ArchivePlants()
+{
+  const auto npy2 = [](const std::string &file)
+  {  // the same array as NPY format 2.0: a 4-byte header length
+    const std::size_t length = static_cast<unsigned char>(file[8]) +
+                               256 * static_cast<unsigned char>(file[9]);
+    std::string out = "\x93NUMPY\x02";
+    out.push_back('\0');
+    Little(out, length, 4);
+    return out + file.substr(10);
+  };
+  return {
+      {"entry.json changed after the index", "window", "JSON-SHA",
+       [](Planted &p)
+       {
+         p.entry["created_utc"] = "2026-12-02T00:00:00Z";
+         p.keep_json_sha = true;
+       }},
+      {"the archive changed after entry.json", "window", "NPZ-SHA",
+       [](Planted &p) { p.keep_npz_sha = true; }},
+      {"a truncated archive (half)", "window", "ZIP",
+       [](Planted &p)
+       {
+         p.archive = ZipArchive(p.members);
+         p.archive.resize(p.archive.size() / 2);
+       }},
+      {"a ZIP64 end record", "window", "ZIP",
+       [](Planted &p)
+       {
+         p.archive = ZipArchive(p.members);
+         p.archive.insert(p.archive.size() - 22, std::string("PK\x06\x07", 4) + std::string(16, '\0'));
+       }},
+      {"a member's byte changed (its CRC-32)", "window", "CRC",
+       [](Planted &p)
+       {  // a byte inside V's data: past every member before it and V's own headers
+         std::size_t at = 0;
+         for (std::size_t m = 0; p.members[m].name != "V.npy"; m++)
+         {
+           at += 30 + p.members[m].name.size() + p.members[m].file.size();
+         }
+         p.archive = ZipArchive(p.members);
+         p.archive[at + 30 + 5 + 1000] ^= 0x01;
+       }},
+      {"a deflated member (V)", "window", "DEFLATED", [](Planted &p) { Find(p, "V").method = 8; }},
+      {"a member missing (seg_s0)", "cut", "MEMBER-MISSING",
+       [](Planted &p) { std::erase_if(p.members, [](const Member &m) { return m.name == "seg_s0.npy"; }); }},
+      {"an offline member (kind)", "window", "MEMBER-EXTRA",
+       [](Planted &p) { p.members.push_back({"kind.npy", p.members[0].file, 0}); }},
+      {"a repeated member (two X.npy)", "window", "MEMBER-EXTRA",
+       [](Planted &p) { p.members.push_back(Find(p, "X")); }},
+      {"NPY format 2.0 (X)", "window", "NPY-FORMAT",
+       [npy2](Planted &p) { Find(p, "X").file = npy2(Find(p, "X").file); }},
+      {"T as <i8", "window", "DTYPE",
+       [](Planted &p)
+       {
+         const auto T = npy::Int32Values(Get(p, "T"));
+         Put(p, "T", Typed("<i8", Get(p, "T").shape, std::vector<std::int64_t>(T.begin(), T.end())));
+       }},
+      {"V big-endian (>f8)", "window", "DTYPE",
+       [](Planted &p)
+       {
+         auto a = Get(p, "V");
+         a.descr = ">f8";
+         Put(p, "V", a);
+       }},
+      {"X in Fortran order", "window", "ORDER",
+       [](Planted &p)
+       {
+         auto a = Get(p, "X");
+         a.fortran_order = true;
+         Put(p, "X", a);
+       }}};
+}
+
+// R3's shapes and values, R4, R5.
+std::vector<Plant> ArrayPlants()
+{
+  return {
+      {"Z transposed (n, K)", "section", "SHAPE",
+       [](Planted &p)
+       {
+         const auto a = Get(p, "Z");
+         const std::size_t K = a.shape[0], n = a.shape[1];
+         const auto Z = npy::Float64Values(a);
+         std::vector<double> t(Z.size());
+         for (std::size_t i = 0; i < K * n; i++)
+         {
+           t[(i % n) * K + i / n] = Z[i];
+         }
+         Put(p, "Z", Typed("<f8", {n, K}, t));
+       }},
+      {"w a 0-d array", "section", "SHAPE",
+       [](Planted &p) { Put(p, "w", Typed("<f8", {}, std::vector<double>{1.0})); }},
+      {"a check array inside Q (rows + 2)", "window", "CHECK-IN-Q",
+       [](Planted &p)
+       {
+         const auto Q = npy::Float64Values(Get(p, "Q_s0_SA"));
+         const std::size_t R = Get(p, "Q_s0_SA").shape[0], B = R + 2;
+         std::vector<double> big(B * B, 0.0);
+         for (std::size_t i = 0; i < R * R; i++)
+         {
+           big[(i / R + 2) * B + i % R + 2] = Q[i];
+         }
+         Put(p, "Q_s0_SA", Typed("<f8", {B, B}, big));
+       }},
+      {"a NaN in Q_s0_MA", "window", "NONFINITE",
+       [](Planted &p) { EditF(p, "Q_s0_MA", [](auto &q) { q[0] = std::nan(""); }); }},
+      {"-0.0 in X", "window", "ZERO", [](Planted &p)
+       { EditF(p, "X", [](auto &x) { *std::find(x.begin() + 2, x.end(), 0.0) = -0.0; }); }},
+      {"a frame entry 6.1e-17 (not canonical)", "window", "ZERO",
+       [](Planted &p) { p.entry["frame"]["M"][0][1] = 6.123233995736766e-17; }},
+      {"det M = -1 with mirror false", "window", "FRAME",
+       [](Planted &p) { p.entry["frame"]["M"] = {{0.0, 1.0}, {1.0, 0.0}}; }},
+      {"M of one row", "window", "FRAME",
+       [](Planted &p) { p.entry["frame"]["M"] = {{1.0, 0.0}}; }},
+      {"a contact of group 5 (G 1)", "window", "INDEX",
+       [](Planted &p) { EditI(p, "group", [&](auto &g) { g[VertexOfGroup(p, 0)] = 5; }); }},
+      {"a triangle naming vertex n", "window", "INDEX",
+       [](Planted &p)
+       {
+         const auto n = static_cast<std::int32_t>(Get(p, "X").shape[0]);
+         EditI(p, "T", [n](auto &t) { t[0] = n; });
+       }},
+      {"a free vertex flagged SHEET", "window", "SHEET",
+       [](Planted &p)
+       {
+         auto a = Get(p, "sheet");
+         a.data[VertexOfGroup(p, -1)] = 1;
+         Put(p, "sheet", a);
+       }},
+      {"a triangle of zero area", "window", "DEGENERATE",
+       [](Planted &p) { EditI(p, "T", [](auto &t) { t[2] = t[0]; }); }},
+      {"GROUND numbered 1 (section)", "section", "GROUPS",
+       [](Planted &p)
+       {
+         p.entry["groups"][0]["kind"] = "OWN";
+         p.entry["groups"][1]["kind"] = "GROUND";
+       }},
+      {"groups numbered 0, 2", "section", "GROUPS",
+       [](Planted &p) { p.entry["groups"][1]["group"] = 2; }}};
+}
+
+// A second group on the one-group window (the reference's pad_group): groups[1] OTHER, its
+// lift the first basis row (0 on every vertex, to be set by the caller), every Q and C
+// padded with a zero row and column first: the responses and CHECK unchanged.
+void AddSecondGroup(Planted &p)
+{
+  REQUIRE(p.entry.at("groups").size() == 1);
+  p.entry["groups"].push_back(
+      {{"group", 1}, {"kind", "OTHER"}, {"served", false}, {"sheets", {0}}});
+  p.entry["rep_conductors"].push_back(json::array());
+  const auto pad = [&](const std::string &name, bool rows)
+  {
+    const auto a = Get(p, name);
+    const auto v = npy::Float64Values(a);
+    const std::size_t m = a.shape[0], n = a.shape[1], M = rows ? m + 1 : m;
+    std::vector<double> out(M * (n + 1), 0.0);
+    for (std::size_t i = 0; i < m; i++)
+    {
+      for (std::size_t j = 0; j < n; j++)
+      {
+        out[(i + (rows ? 1 : 0)) * (n + 1) + j + 1] = v[i * n + j];
+      }
+    }
+    Put(p, name, Typed("<f8", {M, n + 1}, out));
+  };
+  for (auto &m : p.members)
+  {
+    const std::string name = m.name.substr(0, m.name.size() - 4);
+    if (name.starts_with("Q_s") || name == "C")
+    {
+      pad(name, name != "C");
+    }
+  }
+  const auto V = Get(p, "V");
+  auto values = npy::Float64Values(V);
+  values.insert(values.begin(), V.shape[1], 0.0);
+  Put(p, "V", Typed("<f8", {V.shape[0] + 1, V.shape[1]}, values));
+}
+
+// R6 to R9.
+std::vector<Plant> BasisPlants()
+{
+  return {{"a triangle wound inward", "window", "NORMAL-INWARD",
+           [](Planted &p) { EditI(p, "T", [](auto &t) { std::swap(t[1], t[2]); }); }},
+          {"a section wound clockwise (knots reversed)", "section", "NORMAL-INWARD",
+           [](Planted &p)
+           {
+             const std::size_t n = Get(p, "xy").shape[0];
+             const auto turn = [n](std::size_t k) { return (k == 0) ? 0 : n - k; };
+             EditF(p, "xy",
+                   [&](auto &xy)
+                   {
+                     const auto old = xy;
+                     for (std::size_t k = 0; k < n; k++)
+                     {
+                       xy[2 * k] = old[2 * turn(k)];
+                       xy[2 * k + 1] = old[2 * turn(k) + 1];
+                     }
+                   });
+             EditI(p, "group",
+                   [&](auto &g)
+                   {
+                     const auto old = g;
+                     for (std::size_t k = 0; k < n; k++)
+                     {
+                       g[k] = old[turn(k)];
+                     }
+                   });
+             for (const char *rows : {"L", "Z"})
+             {
+               EditF(p, rows,
+                     [&](auto &r)
+                     {
+                       const auto old = r;
+                       for (std::size_t i = 0; i < r.size(); i++)
+                       {
+                         r[i] = old[(i / n) * n + turn(i % n)];
+                       }
+                     });
+             }
+           }},
+          {"a group with no contact", "window", "NO-CONTACT", AddSecondGroup},
+          {"a lift not exactly 1 on its contact (1 - 2^-52)", "section", "BASIS",
+           [](Planted &p)
+           {
+             const auto v = VertexOfGroup(p, 1);
+             EditF(p, "L", [v](auto &l) { l[v] = 1.0 - std::ldexp(1.0, -52); });
+           }},
+          {"a mode not 0 on a contact", "window", "BASIS",
+           [](Planted &p)
+           {
+             const auto v = VertexOfGroup(p, 0);
+             EditF(p, "V", [v](auto &V) { V[v] = 1e-300; });
+           }},
+          {"a mode scaled by 1 + 1e-6", "window", "ORTHONORMAL", [](Planted &p)
+           {
+             const std::size_t n = Get(p, "X").shape[0];
+             EditF(p, "V",
+                   [n](auto &V)
+                   {
+                     std::for_each(V.begin(), V.begin() + n,
+                                   [](double &x) { x *= 1 + 1e-6; });
+                   });
+           }}};
+}
+
+// R9 and R10.
+std::vector<Plant> ResponseAndStampPlants()
+{
+  const auto product = [](Planted &p, bool served)
+  {
+    p.index["Test"] = false;
+    p.entry["converted_from"] = nullptr;
+    p.index["Entries3D"][0]["served"] = served;
+  };
+  return {{"Q_s0_SA asymmetric by 1e-9 of its largest", "window", "SYMMETRY",
+           [](Planted &p)
+           {
+             EditF(p, "Q_s0_SA",
+                   [](auto &q)
+                   {
+                     q[1] += 1e-9 * std::abs(*std::max_element(
+                                        q.begin(), q.end(), [](double a, double b)
+                                        { return std::abs(a) < std::abs(b); }));
+                   });
+           }},
+          {"CHECK's energy off by 1e-6 (QC_s1_SA[0], the cut)", "cut", "CHECK",
+           [](Planted &p) { EditF(p, "QC_s1_SA", [](auto &qc) { qc[0] *= 1 + 1e-6; }); }},
+          {"CHECK2's energy off by 1e-6 (QC_s0_MS[1], three groups)", "win3", "CHECK",
+           [](Planted &p)
+           {
+             EditF(p, "QC_s0_MS",
+                   [](auto &qc)
+                   {
+                     REQUIRE(qc[1] != 0.0);
+                     qc[1] *= 1 + 1e-6;
+                   });
+           }},
+          {"a segment twice (seg_s0's first repeated)", "cut", "SLOTS",
+           [](Planted &p)
+           {
+             auto a = Get(p, "seg_s0");
+             auto s = npy::Float64Values(a);
+             s.insert(s.end(), s.begin(), s.begin() + 6);
+             Put(p, "seg_s0", Typed("<f8", {a.shape[0] + 1, 2, 3}, s));
+           }},
+          {"a segment of slot 1 also in slot 0", "cut", "SLOTS",
+           [](Planted &p)
+           {
+             auto a = Get(p, "seg_s0");
+             auto s = npy::Float64Values(a);
+             const auto s1 = npy::Float64Values(Get(p, "seg_s1"));
+             s.insert(s.end(), s1.begin(), s1.begin() + 6);
+             Put(p, "seg_s0", Typed("<f8", {a.shape[0] + 1, 2, 3}, s));
+           }},
+          {"t_R 0.03 against the index's 0.02", "window", "STAMP",
+           [](Planted &p) { p.entry["stamps"]["t_R"] = 0.03; }},
+          {"the limit form THEORY", "window", "STAMP",
+           [](Planted &p) { p.entry["limit"]["form"] = "THEORY"; }},
+          {"K 80 with K_cause JUNCTION-GAP", "window", "STAMP",
+           [](Planted &p) { p.entry["K_cause"] = "JUNCTION-GAP"; }},
+          {"a recorded stamp among the compared (image)", "window", "STAMP-CLASS",
+           [](Planted &p)
+           {
+             p.entry["stamps"]["image"] = p.entry["recorded"]["image"];
+             p.entry["recorded"].erase("image");
+           }},
+          {"a compared stamp among the recorded (rule_version)", "window", "STAMP",
+           [](Planted &p)
+           {
+             p.entry["recorded"]["rule_version"] = p.entry["stamps"]["rule_version"];
+             p.entry["stamps"].erase("rule_version");
+           }},
+          {"a product library listing a converted build", "window", "CONVERTED",
+           [](Planted &p)
+           {
+             p.index["Test"] = false;
+             p.index["Entries3D"][0]["served"] = true;
+           }},
+          {"a product build in a test library", "window", "CONVERTED",
+           [](Planted &p) { p.entry["converted_from"] = nullptr; }},
+          {"a served build in a test library", "window", "SERVED",
+           [](Planted &p) { p.index["Entries3D"][0]["served"] = true; }},
+          {"a product library whose key has no served build", "window", "SERVED",
+           [product](Planted &p) { product(p, false); }},
+          {"control: that build served in a product library", "window", "READ",
+           [product](Planted &p) { product(p, true); }}};
+}
+
+// R10's LISTING, the index (R1 on it; a refused index: main's 'library file' STOP),
+// records/ (never opened) and the states read without a response.
+std::vector<Plant> ListingAndIndexPlants()
+{
+  return {{"the entry's name not its row's", "window", "LISTING",
+           [](Planted &p) { p.entry["name"] = p.entry["name"].get<std::string>() + "x"; }},
+          {"build_serial 2 in b0001", "window", "LISTING",
+           [](Planted &p) { p.entry["build_serial"] = 2; }},
+          {"the row's state WALL for a BUILT section", "section", "LISTING",
+           [](Planted &p) { p.index["Sections"][0]["state"] = "WALL"; }},
+          {"one build listed twice", "window", "LISTING",
+           [](Planted &p) { p.list_twice = true; }},
+          {"a listed build without its entry.json", "window", "LISTING",
+           [](Planted &p) { p.index["Entries3D"][0]["name"] = "3d/none/b0001"; }},
+          {"the index Version 3", "window", "REFUSED VERSION (index)",
+           [](Planted &p) { p.index["Version"] = 3; }},
+          {"the index's Fabrication without LengthUnit", "window",
+           "REFUSED FIELD-MISSING (index)",
+           [](Planted &p) { p.index["Fabrication"].erase("LengthUnit"); }},
+          {"the index's MatchingRadius an integer", "window", "REFUSED FIELD-TYPE (index)",
+           [](Planted &p) { p.index["MatchingRadius"] = 2; }},
+          {"an index row without its state", "window", "REFUSED FIELD-MISSING (index)",
+           [](Planted &p) { p.index["Entries3D"][0].erase("state"); }},
+          {"a WALL entry carrying a response (Q_s0_SA)", "wall", "MEMBER-EXTRA",
+           [](Planted &p)
+           { p.members.push_back({"Q_s0_SA.npy", p.members.back().file, 0}); }},
+          {"control: records/ absent", "window", "READ", [](Planted &) {}},
+          {"control: a NOT-BUILT build without an archive", "not-built", "READ",
+           [](Planted &p) { p.entry["npz_sha256"] = nullptr; }}};
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: each planted fault is refused by the page's name",
+                 "[identificationv2][Serial]")
+{
+  // Every check of the page's section R planted once (and the controls read): a copy of one
+  // build of the test library alone in a store, written again with every CRC-32 and both
+  // sha256 made, so that only the plant can refuse it; read with "Developer": true and the
+  // archive's sha256 checked (the reference reader's checks; records/ is never copied).
+  StoreReadOptions options;
+  options.developer = true;
+  options.check_npz_sha256 = true;
+  std::vector<Plant> plants;
+  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+                    ResponseAndStampPlants(), ListingAndIndexPlants()})
+  {
+    plants.insert(plants.end(), part.begin(), part.end());
+  }
+  std::set<std::string> names;
+  for (std::size_t k = 0; k < plants.size(); k++)
+  {
+    const auto &plant = plants[k];
+    CAPTURE(plant.what);
+    auto p = CopyBuild(temp_dir / ("case" + std::to_string(k)), plant.role);
+    plant.plant(p);
+    WritePlanted(p);
+    const std::string want = (plant.want == "READ" || plant.want.starts_with("REFUSED "))
+                                 ? plant.want
+                                 : "REFUSED " + plant.want;
+    CHECK(Word(p.store, options) == want);
+    names.insert(want);
+    fs::remove_all(p.store.parent_path());
+  }
+  CHECK(plants.size() == 76);
+  CHECK(names.size() == 40);
+}
+
+namespace
+{
+
+// A separate wall component added to a 3D build: one triangle of side 0.3 um on the box's
+// top face, wound out of the box, its three new vertices of group g (-1: free) with sheet
+// flag `sheet`; every mode 0 there, each lift 1 on its own group's new contacts, else 0.
+void AddComponent(Planted &p, int g, std::uint8_t sheet)
+{
+  const auto lo = p.entry["box"]["lo"].get<std::vector<double>>(),
+             hi = p.entry["box"]["hi"].get<std::vector<double>>();
+  const double cx = 0.5 * (lo[0] + hi[0]), cy = 0.5 * (lo[1] + hi[1]), z = hi[2];
+  const auto n = static_cast<std::int32_t>(Get(p, "X").shape[0]);
+  auto X = npy::Float64Values(Get(p, "X"));
+  X.insert(X.end(), {cx, cy, z, cx + 0.3, cy, z, cx, cy + 0.3, z});
+  Put(p, "X", Typed("<f8", {std::size_t(n) + 3, 3}, X));
+  const auto T = npy::Int32Values(Get(p, "T"));
+  auto t = T;
+  t.insert(t.end(), {n, n + 1, n + 2});
+  Put(p, "T", Typed("<i4", {t.size() / 3, 3}, t));
+  auto group = npy::Int32Values(Get(p, "group"));
+  group.insert(group.end(), 3, g);
+  Put(p, "group", Typed("<i4", {group.size()}, group));
+  auto flags = Get(p, "sheet");
+  flags.data.append(3, static_cast<char>(sheet));
+  flags.shape = {flags.data.size()};
+  Put(p, "sheet", flags);
+  const auto V = Get(p, "V");
+  const auto v = npy::Float64Values(V);
+  const std::size_t rows = V.shape[0], lifts = p.entry["groups"].size() - 1;
+  std::vector<double> out;
+  for (std::size_t r = 0; r < rows; r++)
+  {
+    out.insert(out.end(), v.begin() + r * n, v.begin() + (r + 1) * n);
+    out.insert(out.end(), 3, (r < lifts && g == static_cast<int>(r) + 1) ? 1.0 : 0.0);
+  }
+  Put(p, "V", Typed("<f8", {rows, std::size_t(n) + 3}, out));
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: a wall's components and their sheet contacts",
+                 "[identificationv2][Serial]")
+{
+  // Rulings P7-R30, R31 (P7M-R5), read on X, T, group and sheet alone: a component with no
+  // sheet contact, or the reference group with none: NO-SHEET-CONTACT in an electrostatic
+  // and a Maxwell run alike; a component sharing no group with the reference one: served in
+  // an electrostatic run (its components recorded), NO-SHARED-GROUP in a Maxwell run; a
+  // sound two-component wall: READ in both.
+  struct Case
+  {
+    std::string what, role, es, maxwell, message;
+    std::function<void(Planted &)> plant;
+  };
+  const std::string
+      none = "a wall component of 3 vertices holds no sheet contact",
+      shared = "a wall component of 3 vertices is not anchored (no sheet contact of "
+               "a group with a sheet contact on a component holding one of group 0)";
+  const std::vector<Case> cases = {
+      {"a free triangle apart", "window", "NO-SHEET-CONTACT", "NO-SHEET-CONTACT", none,
+       [](Planted &p) { AddComponent(p, -1, 0); }},
+      {"group 0's contacts all FAR-FACE", "win3", "NO-SHEET-CONTACT", "NO-SHEET-CONTACT",
+       "the reference group holds no sheet contact",
+       [](Planted &p)
+       {
+         const auto group = npy::Int32Values(Get(p, "group"));
+         auto flags = Get(p, "sheet");
+         for (std::size_t v = 0; v < group.size(); v++)
+         {
+           flags.data[v] = (group[v] == 0) ? 2 : flags.data[v];
+         }
+         Put(p, "sheet", flags);
+       }},
+      {"a triangle apart of a second group's sheet contacts", "window", "READ",
+       "NO-SHARED-GROUP", shared,
+       [](Planted &p)
+       {
+         AddSecondGroup(p);
+         AddComponent(p, 1, 1);
+       }},
+      {"a triangle apart of group 0's sheet contacts", "window", "READ", "READ", "",
+       [](Planted &p) { AddComponent(p, 0, 1); }}};
+  for (std::size_t k = 0; k < cases.size(); k++)
+  {
+    CAPTURE(cases[k].what);
+    auto p = CopyBuild(temp_dir / ("case" + std::to_string(k)), cases[k].role);
+    cases[k].plant(p);
+    WritePlanted(p);
+    for (const auto run : {StoreRunKind::kElectrostatic, StoreRunKind::kMaxwell})
+    {
+      const bool maxwell = run == StoreRunKind::kMaxwell;
+      CAPTURE(maxwell);
+      StoreReadOptions options;
+      options.developer = true;
+      options.run = run;
+      const auto index = ReadStoreIndex(p.store, options);
+      REQUIRE(!index.refusal);
+      const auto build = ReadStoredBuild(p.store, index, index.rows.at(0), false, options);
+      const auto &want = maxwell ? cases[k].maxwell : cases[k].es;
+      CHECK((build.refusal ? build.refusal->check : "READ") == want);
+      CHECK((build.refusal ? build.refusal->what : "") ==
+            (want == "READ" ? "" : cases[k].message));
+      CHECK(build.has_arrays == !build.refusal);
+      CHECK(build.components.size() == (build.refusal ? 0u : 2u));
+    }
+  }
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: the binary64 developer dump per owner",
+                 "[identificationv2][Serial]")
+{
+  // Two owners of the O4 window's entry, a planted load each (b = M g of a smooth g), their
+  // amplitudes and energies from the core: every number is written in binary64 unchanged
+  // and read back to the bit, each record's values between its offsets.
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  const auto &row =
+      *std::find_if(index.rows.begin(), index.rows.end(),
+                    [](const StoreIndexRow &r) { return r.kind == "window-plain"; });
+  const auto build = ReadStoredBuild(StoreDir(), index, row, false, options);
+  REQUIRE(build.has_arrays);
+  const auto &s = build.stored;
+  std::vector<OwnerDumpRecord> records;
+  for (int owner = 0; owner < 2; owner++)
+  {
+    std::vector<double> g(s.group.size());
+    for (std::size_t v = 0; v < g.size(); v++)
+    {
+      g[v] = std::sin(0.01 * s.X[3 * v] + owner) + 1e-3 * s.X[3 * v + 2];
+    }
+    std::vector<double> potentials(s.groups, 0.0);
+    for (int k = 1; k < s.groups; k++)
+    {
+      potentials[k] = 0.25 * k;
+    }
+    OwnerDumpRecord r{10 + owner, owner, row.name, g, WallMassProduct(s, g),
+                      potentials, {},    {}};
+    r.amplitudes = ProjectWallLoad(s, build.prepared, r.load, r.group_potentials);
+    r.energies = OwnedSlotEnergies(s, r.amplitudes, std::vector<int>{0});
+    records.push_back(std::move(r));
+  }
+  const auto files = OwnerDumpFiles(records);
+  CHECK(files.size() == 11);
+  WriteOwnerDump(temp_dir, files);
+  const auto owners = json::parse(Bytes(temp_dir / "owners.json"));
+  REQUIRE(owners.size() == 2);
+  using Field = std::vector<double> OwnerDumpRecord::*;
+  for (const auto &[name, field] : std::vector<std::pair<std::string, Field>>{
+           {"vertex_values", &OwnerDumpRecord::vertex_values},
+           {"load", &OwnerDumpRecord::load},
+           {"group_potentials", &OwnerDumpRecord::group_potentials},
+           {"amplitudes", &OwnerDumpRecord::amplitudes}})
+  {
+    CAPTURE(name);
+    const auto values = npy::ParseNpy(Bytes(temp_dir / (name + ".npy")));
+    const auto offsets = npy::ParseNpy(Bytes(temp_dir / (name + "_offsets.npy")));
+    CHECK(values.descr == "<f8");
+    CHECK(offsets.descr == "<i8");
+    std::vector<std::int64_t> at(3);
+    std::memcpy(at.data(), offsets.data.data(), 3 * sizeof(std::int64_t));
+    for (std::size_t r = 0; r < 2; r++)
+    {
+      const auto &want = records[r].*field;
+      CHECK(at[r + 1] - at[r] == static_cast<std::int64_t>(want.size()));
+      CHECK(values.data.substr(at[r] * 8, want.size() * 8) == RawBytes(want));
+      CHECK(owners[r].at("owner") == 10 + static_cast<int>(r));
+      CHECK(owners[r].at("entry") == row.name);
+    }
+  }
+  const auto energies = npy::Float64Values(npy::ParseNpy(Bytes(temp_dir / "energies.npy")));
+  REQUIRE(energies.size() == 6);
+  CHECK(owners[1].at("energy_types") == json({"SA", "MS", "MA"}));
+  CHECK(std::memcmp(&energies[3], &records[1].energies[0].energy, 8) == 0);
+}
+
+TEST_CASE("IdentificationV2 store: the index is judged by the load check on main",
+          "[identificationv2][Serial]")
+{
+  // T1: THE CHECK OWNS THE TEST. The index's R, layers, substrate, length unit and profile
+  // reach main's rule (FindLibraryLoadRows, JudgeLibraryRows) as its own reader's library
+  // does: the island's SA and MS targets at the index's R give no row; an MS permittivity
+  // 0.1 % off gives main's EFFECT row, the same as for the library written by hand.
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(!index.refusal);
+  const auto scaled = StoreCheckLibrary(index, StoreDir(), 1.0e-3);  // um to mm
+  CHECK(scaled.matching_radius == 1.9e-3);
+  CHECK(scaled.interface_layers.at(InterfaceDielectric::SA).thickness == 0.002 * 1.0e-3);
+  CHECK(scaled.interface_layers.at(InterfaceDielectric::SA).permittivity == 4.0);
+  CHECK(scaled.profile.front() ==
+        std::make_pair(std::string("MetalThickness"), std::optional<double>(0.1)));
+  const auto library = StoreCheckLibrary(index, StoreDir(), 1.0);  // the island's L0: um
+  CHECK(library.refusal.empty());
+  CHECK(library.matching_radius == 1.9);
+  CHECK(library.substrate_permittivity == 11.45);
+  CHECK(library.length_unit == "um");
+  CHECK(library.interface_layers.at(InterfaceDielectric::MS).permittivity == 11.45);
+  CHECK(library.interface_layers.at(InterfaceDielectric::MA).thickness == 0.002);
+  CHECK(library.profile.size() == 5);
+  LibraryCheckLibrary hand = library;
+  hand.name = "by hand";
+  test::SurfaceResponseFiles files;
+  json config = files.ConvexIslandConfig(test::CrackPolicy::Default);
+  auto &dielectric = config["Boundaries"]["Postprocessing"]["Dielectric"];
+  json ms = dielectric[0];
+  ms["Index"] = 5;
+  ms["Type"] = "MS";
+  ms["Permittivity"] = 11.45;
+  dielectric.push_back(ms);
+  for (auto &d : dielectric)
+  {
+    d["EdgeDistances"] = {1.9};
+  }
+  config["Solver"]["Electrostatic"]["ResponseCorrection"]["TargetInterfaces"] = {4, 5};
+  config["Domains"]["Materials"] = {{{"Attributes", {1}}},
+                                    {{"Attributes", {2}}, {"Permittivity", 11.45}}};
+  const auto judge = [](const json &c, const LibraryCheckLibrary &l)
+  {
+    IoData iodata(c, false);
+    const auto &request = *iodata.solver.electrostatic.response_correction;
+    const auto targets = LibraryCheckTargets(iodata, request);
+    return JudgeLibraryRows(FindLibraryLoadRows(iodata, request, targets, l), targets);
+  };
+  CHECK(judge(config, library).Empty());
+  config["Boundaries"]["Postprocessing"]["Dielectric"][1]["Permittivity"] = 11.45 * 1.001;
+  const auto report = judge(config, library), by_hand = judge(config, hand);
+  REQUIRE(report.rows.size() == 1);
+  CHECK(report.rows[0].kind == LibraryCheckRow::Kind::EFFECT);
+  CHECK(report.rows[0].mismatch == by_hand.rows[0].mismatch);
+  CHECK(report.target_effect == by_hand.target_effect);
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: what a read build holds for the core",
+                 "[identificationv2][Serial]")
+{
+  // The core's StoredEntry as the page's rows give it (F2): the lifts of groups 1 .. G - 1
+  // first; every slot's three responses with CHECK's energy; a sub-slot's distinct segments
+  // as chains joined at equal ends (O4 cut w0001's sub-slot 0 is two separate pieces, its
+  // sub-slot 1 one chain of four); a WALL and a NOT-BUILT section with the basis alone; the
+  // archive's sha256 read only under the developer option.
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  const auto read = [&](const std::function<bool(const StoredBuild &)> &pick)
+  {
+    for (const auto &row : index.rows)
+    {
+      auto build = ReadStoredBuild(StoreDir(), index, row, false, options);
+      if (pick(build))
+      {
+        return build;
+      }
+    }
+    FAIL("no such build");
+    return StoredBuild{};
+  };
+  const auto cut = read([](const auto &b) { return b.entry.value("owned_slots", 0) == 2; });
+  REQUIRE(cut.segments.size() == 2);
+  CHECK(cut.segments[0].size() == 2 * 6);
+  CHECK(cut.segments[1].size() == 4 * 6);
+  REQUIRE(cut.stored.sub_slots.size() == 3);
+  CHECK(cut.stored.sub_slots[0].slot == 0);
+  CHECK(cut.stored.sub_slots[0].polyline.size() == 6);
+  CHECK(cut.stored.sub_slots[1].slot == 0);
+  CHECK(cut.stored.sub_slots[2].slot == 1);
+  CHECK(cut.stored.sub_slots[2].polyline.size() == 5 * 3);
+  CHECK(cut.stored.responses.size() == 9);
+  CHECK(cut.check_energies.size() == 9);
+  const auto three = read([](const auto &b) { return b.stored.groups == 3; });
+  CHECK(three.stored.row_kind[0] == StoredRowKind::kLift);
+  CHECK(three.stored.row_group[1] == 2);
+  CHECK(three.stored.row_kind[2] == StoredRowKind::kMode);
+  CHECK(three.prepared.lift_row == std::vector<int>{-1, 0, 1});
+  for (const std::string state : {"WALL", "NOT-BUILT"})
+  {
+    CAPTURE(state);
+    const auto b = read([&](const auto &x) { return x.row.state == state; });
+    CHECK(b.has_arrays);
+    CHECK(b.stored.responses.empty());
+    CHECK(b.prepared.accepted);
+  }
+  auto p = CopyBuild(temp_dir / "npz-sha", "window");
+  p.keep_npz_sha = true;
+  WritePlanted(p);
+  CHECK(Word(p.store, options) == "READ");
+  options.check_npz_sha256 = true;
+  CHECK(Word(p.store, options) == "REFUSED NPZ-SHA");
+}
+
+TEST_CASE("IdentificationV2 store: the lane's battery against the reference reader's words",
+          "[identificationv2][Serial]")
+{
+  // PALACE_IDV2_P7C2_BATTERY = a directory of cases made by the lane (bin/p7c2_faults.py):
+  // per case a store and reference.json, the reference reader's words on it (tools/
+  // schema2.py read_library, with the case's Developer flag); this reader's must be the
+  // same. base/ holds the five entries the review battery plants on and base-arrays.json
+  // the reference's sha256 of every array it reads. Skipped without the variable.
+  const char *dir = std::getenv("PALACE_IDV2_P7C2_BATTERY");
+  if (!dir)
+  {
+    SKIP("PALACE_IDV2_P7C2_BATTERY is not set");
+  }
+  StoreReadOptions options;
+  options.developer = true;
+  options.check_npz_sha256 = true;
+  std::size_t cases = 0, equal = 0;
+  for (const auto &item : fs::directory_iterator(dir))
+  {
+    if (!fs::exists(item.path() / "reference.json"))
+    {
+      continue;
+    }
+    const auto reference = json::parse(Bytes(item.path() / "reference.json"));
+    options.developer = reference.at("developer").get<bool>();
+    const auto words = ReadStoreWords(item.path() / "store", options);
+    const json mine(words);
+    // The one difference the rulings make (P7-R30, R31): a wall component without a SHEET
+    // contact is refused here and read by the reference (its next amendment, SCH-R26).
+    json named = json::object();
+    for (const auto &[name, word] : words)
+    {
+      if (reference.at("words").contains(name) &&
+          reference.at("words").at(name) == "READ" && word == "REFUSED NO-SHEET-CONTACT")
+      {
+        named[name] = word;
+      }
+    }
+    json want = reference.at("words");
+    want.update(named);
+    cases++;
+    equal += (mine == want);
+    std::printf("BATTERY %s | %s | reference %s | this reader %s | named %zu\n",
+                item.path().filename().string().c_str(),
+                reference.at("fault").get<std::string>().c_str(),
+                reference.at("words").dump().c_str(), mine.dump().c_str(), named.size());
+    CAPTURE(item.path().string());
+    CHECK(mine == want);
+    if (fs::exists(item.path() / "arrays.json"))
+    {  // every array of every build both read, bit for bit (sha256 of its bytes)
+      const auto digests = json::parse(Bytes(item.path() / "arrays.json"));
+      const auto index = ReadStoreIndex(item.path() / "store", options);
+      std::size_t arrays = 0, same = 0;
+      for (const auto &row : index.rows)
+      {
+        const auto build =
+            ReadStoredBuild(item.path() / "store", index, row, false, options);
+        if (build.refusal)
+        {  // refused by a check the reference has not (P7-R30): no array is held
+          continue;
+        }
+        const auto held = HeldArrays(build);
+        for (const auto &[name, digest] : digests.at(row.name).items())
+        {
+          const bool skip = row.family == "SECTION" && (name == "s" || name == "w");
+          arrays += skip ? 0 : 1;
+          same += (!skip && held.count(name) &&
+                   Sha256Hex(held.at(name)) == digest.get<std::string>())
+                      ? 1
+                      : 0;
+        }
+      }
+      std::printf("BATTERY-ARRAYS %s %zu of %zu arrays equal\n",
+                  item.path().filename().string().c_str(), same, arrays);
+      CHECK(same == arrays);
+    }
+  }
+  std::printf("BATTERY-SUMMARY %zu of %zu cases equal\n", equal, cases);
+  CHECK(cases > 0);
+}
+
+TEST_CASE(
+    "IdentificationV2 store: a wall cut in two by a facing chip's film (lane battery)",
+    "[identificationv2][Serial]")
+{
+  // Ruling P7-R31 on one of round 6's 7 such walls (the lane battery's r31-* case: S7
+  // window w0004, the facing sheet flagged SHEET by the lane's override of the converter):
+  // an electrostatic run serves it through the reader and the core, equal to the offline
+  // reference drive3.py's form (ii) on round 6's bm field (its load, potentials, amplitudes
+  // and energies: the note's 1e-12 of the largest amplitude, 1e-12 relative a type); a
+  // Maxwell run refuses it, NO-SHARED-GROUP. Skipped without PALACE_IDV2_P7C2_BATTERY.
+  const char *dir = std::getenv("PALACE_IDV2_P7C2_BATTERY");
+  if (!dir)
+  {
+    SKIP("PALACE_IDV2_P7C2_BATTERY is not set");
+  }
+  std::size_t members = 0;
+  for (const auto &item : fs::directory_iterator(dir))
+  {
+    if (!fs::exists(item.path() / "drive3.npz"))
+    {
+      continue;
+    }
+    CAPTURE(item.path().string());
+    const auto d3 = npy::ReadNpz(item.path() / "drive3.npz");
+    const auto values = [&](const std::string &k) { return npy::Float64Values(d3.at(k)); };
+    StoreReadOptions options;
+    options.developer = true;
+    const auto index = ReadStoreIndex(item.path() / "store", options);
+    REQUIRE(index.rows.size() == 1);
+    const auto build =
+        ReadStoredBuild(item.path() / "store", index, index.rows[0], false, options);
+    REQUIRE(!build.refusal);
+    CHECK(build.components.size() == 2);
+    const auto &s = build.stored;
+    CHECK(std::vector<double>(s.group.begin(), s.group.end()) == values("group"));
+    CHECK(std::vector<double>(s.row_group.begin(), s.row_group.end()) ==
+          values("row_group"));
+    const double vinc = values("vinc").front();
+    for (const auto &[key, array] : d3)
+    {
+      if (!key.ends_with("_a_drive3"))
+      {
+        continue;
+      }
+      const std::string m = key.substr(0, key.size() - 8);
+      const auto a =
+          ProjectWallLoad(s, build.prepared, values(m + "b"), values(m + "potential"));
+      const auto a_d3 = values(key);
+      double largest = 0.0, departure = 0.0;
+      for (std::size_t i = 0; i < a.size(); i++)
+      {
+        largest = std::max(largest, std::abs(a_d3[i]));
+        departure = std::max(departure, std::abs(a[i] - a_d3[i]));
+      }
+      CHECK(departure <= 1.0e-12 * largest);
+      const auto slots = values(m + "slots");
+      const auto E = OwnedSlotEnergies(s, a, std::vector<int>(slots.begin(), slots.end()));
+      const auto E_d3 = values(m + "E_drive3");
+      for (std::size_t t = 0; t < 3; t++)
+      {
+        CHECK(std::abs(E[t].energy * vinc * vinc / E_d3[t] - 1.0) <= 1.0e-12);
+      }
+      std::printf("R31 %s %s: amplitudes %.3e of the largest, energies %s\n",
+                  item.path().filename().string().c_str(), m.c_str(), departure / largest,
+                  "compared");
+      members++;
+    }
+    options.run = StoreRunKind::kMaxwell;
+    const auto maxwell =
+        ReadStoredBuild(item.path() / "store", index, index.rows[0], false, options);
+    CHECK((maxwell.refusal ? maxwell.refusal->check : "READ") == "NO-SHARED-GROUP");
+  }
+  CHECK(members > 0);
+}
+
+TEST_CASE("IdentificationV2 store: palace::npy's typed readers and its archive members",
+          "[identificationv2][Serial]")
+{
+  // Page F7: Int32Values ('<i4') and UInt8Values ('|u1') beside Float64Values, each
+  // refusing any other dtype or order by name (std::runtime_error); ReadNpzMembers lists
+  // every member in its directory's order with its method (a STORED member: 0), a repeated
+  // name listed again.
+  const std::vector<std::int32_t> ints = {1, -2, 3};
+  const std::vector<std::uint8_t> bytes = {0, 1, 2};
+  CHECK(npy::Int32Values(Typed("<i4", {3}, ints)) == ints);
+  CHECK(npy::UInt8Values(Typed("|u1", {3}, bytes)) == bytes);
+  auto fortran = Typed("<i4", {3}, ints);
+  fortran.fortran_order = true;
+  for (const auto &[array, what] : std::vector<std::pair<npy::NpyArray, std::string>>{
+           {Typed("<i8", {3}, std::vector<std::int64_t>{1, 2, 3}), "'<i8' C-order data"},
+           {fortran, "'<i4' Fortran-order data"}})
+  {
+    CHECK_THROWS_AS(npy::Int32Values(array), std::runtime_error);
+    try
+    {
+      npy::Int32Values(array);
+    }
+    catch (const std::runtime_error &e)
+    {
+      CHECK(std::string(e.what()).find(what) != std::string::npos);
+    }
+  }
+  CHECK_THROWS_AS(npy::UInt8Values(Typed("<i4", {3}, ints)), std::runtime_error);
+  CHECK_THROWS_AS(npy::Float64Values(Typed("<i4", {3}, ints)), std::runtime_error);
+  const auto file = npy::FormatNpy(Typed("<i4", {3}, ints));
+  const std::string archive =
+      ZipArchive({{"a.npy", file, 0}, {"b.npy", file, 8}, {"a.npy", file, 0}});
+  palace::test::PerRankTempDir dir;
+  WriteBytes(dir.temp_dir / "m.npz", archive);
+  const auto members = npy::ReadNpzMembers(dir.temp_dir / "m.npz");
+  REQUIRE(members.size() == 3);
+  CHECK(members[0].name == "a.npy");
+  CHECK(members[0].method == 0);
+  CHECK(members[1].method == 8);
+  CHECK(members[2].name == "a.npy");
+  CHECK((members[0].unpacked && members[0].intact && members[0].file == file));
+  WriteBytes(dir.temp_dir / "cut.npz", archive.substr(0, archive.size() - 10));
+  CHECK_THROWS_AS(npy::ReadNpzMembers(dir.temp_dir / "cut.npz"), std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",
+          "[identificationv2][Serial]")
+{
+  // Toy walls, one triangle a component, each vertex (group, sheet flag: 0 free, 1 SHEET, 2
+  // FAR-FACE): every order of the components and a random renumbering of the vertices and
+  // triangles give the same word, for an electrostatic and a Maxwell run. A component is
+  // anchored by a SHEET contact of group 0 or of a group with a SHEET contact on a
+  // component holding one of group 0: one step, not transitive; far-face contacts anchor
+  // nothing.
+  using Vertex = std::pair<int, std::uint8_t>;
+  using Component = std::array<Vertex, 3>;
+  const Vertex free{-1, 0};
+  const auto sheet = [](int g) { return Vertex{g, 1}; };
+  struct Toy
+  {
+    std::string what, es, maxwell;
+    std::vector<Component> components;
+  };
+  const std::vector<Toy> toys = {
+      {"0 | 0+1 | 1",
+       "READ",
+       "READ",
+       {{sheet(0), free, free}, {sheet(0), sheet(1), free}, {sheet(1), free, free}}},
+      {"0+1 | 1+2 | 2 (one step)",
+       "READ",
+       "NO-SHARED-GROUP",
+       {{sheet(0), sheet(1), free}, {sheet(1), sheet(2), free}, {sheet(2), free, free}}},
+      {"0 | 1 with a far-face contact of group 0",
+       "READ",
+       "NO-SHARED-GROUP",
+       {{sheet(0), free, free}, {sheet(1), Vertex{0, 2}, free}}},
+      {"0+1 | 1", "READ", "READ", {{sheet(0), sheet(1), free}, {sheet(1), free, free}}},
+      {"0 | free",
+       "NO-SHEET-CONTACT",
+       "NO-SHEET-CONTACT",
+       {{sheet(0), free, free}, {free, free, free}}},
+      {"1 | 1+2 (no SHEET contact of group 0)",
+       "NO-SHEET-CONTACT",
+       "NO-SHEET-CONTACT",
+       {{sheet(1), Vertex{0, 2}, free}, {sheet(1), sheet(2), free}}}};
+  std::mt19937 random(20261202);
+  for (const auto &toy : toys)
+  {
+    CAPTURE(toy.what);
+    std::vector<std::size_t> order(toy.components.size());
+    std::iota(order.begin(), order.end(), 0);
+    do
+    {
+      std::vector<std::int32_t> T, group;
+      std::vector<std::uint8_t> flags;
+      for (const auto c : order)
+      {
+        for (const auto &[g, f] : toy.components[c])
+        {
+          T.push_back(static_cast<std::int32_t>(group.size()));
+          group.push_back(g);
+          flags.push_back(f);
+        }
+      }
+      for (const bool renumbered : {false, true})
+      {
+        auto t = T;
+        auto g = group;
+        auto fl = flags;
+        if (renumbered)
+        {  // vertices renumbered, triangles shuffled and each turned
+          std::vector<std::int32_t> perm(g.size());
+          std::iota(perm.begin(), perm.end(), 0);
+          std::shuffle(perm.begin(), perm.end(), random);
+          for (std::size_t v = 0; v < g.size(); v++)
+          {
+            g[perm[v]] = group[v];
+            fl[perm[v]] = flags[v];
+          }
+          std::vector<std::array<std::int32_t, 3>> tri;
+          for (std::size_t i = 0; i < T.size(); i += 3)
+          {
+            tri.push_back({perm[T[i + 1]], perm[T[i + 2]], perm[T[i]]});
+          }
+          std::shuffle(tri.begin(), tri.end(), random);
+          t.clear();
+          for (const auto &x : tri)
+          {
+            t.insert(t.end(), x.begin(), x.end());
+          }
+        }
+        const auto components = FindWallComponents(t, g, fl);
+        CHECK(components.size() == toy.components.size());
+        for (const auto run : {StoreRunKind::kElectrostatic, StoreRunKind::kMaxwell})
+        {
+          const auto refusal = WallComponentRefusal(components, run);
+          CHECK((refusal ? refusal->check : "READ") ==
+                (run == StoreRunKind::kMaxwell ? toy.maxwell : toy.es));
+        }
+      }
+    } while (std::next_permutation(order.begin(), order.end()));
+  }
+}

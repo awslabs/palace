@@ -112,6 +112,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     per owned slot, and a corner member's sub-slots (their cover chained along the member's
     stretch by geometry, no stored order read; reason SLOTS when more than 2 t of the stretch
     is uncovered or a sub-slot reaches more than 2 t beyond an end); its test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
+  - IDENTIFICATION v2, PACKAGE P7, THE STORE READER (commit p7-3; ruling P7-R3; the shared
+    schema page of record, draft 6b, decision 2488; reached by unit tests only): the index
+    `process-library.json` (Version 4, the Test flag) and per build `entry.json` and
+    `entry.npz` in `palace/models/identificationv2field.hpp` / `.cpp`, every check of the
+    page's section R in its order, each refusal by the page's name, then the array core's
+    at-load checks (which now name their failed check); records are never opened. A wall
+    component with no sheet contact is refused at load for every kind of run, one that no sheet
+    contact anchors (of group 0, or of a group with a sheet contact beside one of group 0) for a
+    Maxwell field only (rulings P7-R30, P7-R31, SCH-R29). `palace::npy` gains
+    `ReadNpzMembers`, `ParseNpyHeader`, `Int32Values` and `UInt8Values`, and its reading
+    throws `std::runtime_error` in every build. THE BINARY64 DEVELOPER DUMP per owner and
+    field. Its test reads a test library of six builds (`test/data/identificationv2/p7/store/`).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

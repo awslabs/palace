@@ -284,11 +284,13 @@ std::string OrthonormalityRefusal(const StoredEntry &entry,
   return {};
 }
 
-// Each Q symmetric within the bar of its largest entry; the CHECK source's c^T Q c against
-// its stored energy within its bar.
-std::string ResponseRefusal(const StoredEntry &entry)
+// Each Q symmetric within the bar of its largest entry (SYMMETRY), then for each the CHECK
+// source's c^T Q c against its stored energy within its bar (CHECK): `check` names the
+// first that fails, every response being read for the one before the other (the page's R9).
+std::string ResponseRefusal(const StoredEntry &entry, std::string &check)
 {
   const std::size_t R = entry.row_kind.size();
+  check = "SYMMETRY";
   for (const auto &response : entry.responses)
   {
     const auto &Q = response.Q;
@@ -308,6 +310,13 @@ std::string ResponseRefusal(const StoredEntry &entry)
       return name + " is not symmetric (" + Number(asymmetry) + " of " + Number(largest) +
              ")";
     }
+  }
+  check = "CHECK";
+  for (const auto &response : entry.responses)
+  {
+    const auto &Q = response.Q;
+    const std::string name =
+        "the response of slot " + std::to_string(response.slot) + " " + response.type;
     if (response.check_energy)
     {
       const double stored = *response.check_energy;
@@ -328,6 +337,7 @@ PreparedEntry PrepareStoredEntry(const StoredEntry &entry)
 {
   PreparedEntry prepared;
   prepared.refusal = StructureRefusal(entry);
+  prepared.check = "STRUCTURE";
   if (prepared.refusal.empty())
   {
     prepared.lift_row.assign(entry.groups, -1);
@@ -343,19 +353,23 @@ PreparedEntry PrepareStoredEntry(const StoredEntry &entry)
       }
     }
     prepared.refusal = ContactRefusal(entry);
+    prepared.check = "BASIS";
   }
   if (prepared.refusal.empty())
   {
     prepared.refusal = OrthonormalityRefusal(entry, prepared.mode_row);
+    prepared.check = "ORTHONORMAL";
   }
   if (prepared.refusal.empty())
   {
-    prepared.refusal = ResponseRefusal(entry);
+    prepared.refusal = ResponseRefusal(entry, prepared.check);
   }
   if (!prepared.refusal.empty())
   {
-    return PreparedEntry{false, std::move(prepared.refusal), {}, {}, {}, {}};
+    return PreparedEntry{
+        false, std::move(prepared.refusal), std::move(prepared.check), {}, {}, {}, {}};
   }
+  prepared.check.clear();
   // The mass products of the gauge (design note 4.1, the vertex form, ruling P7-R23): M 1
   // and, per group but the reference, M l_k, one value per vertex.
   const std::size_t n = entry.group.size();

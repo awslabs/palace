@@ -80,6 +80,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edges.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2filter.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
@@ -256,6 +257,7 @@ set_property(
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   set_property(
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2application.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2field.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()

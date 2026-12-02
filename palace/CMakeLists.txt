@@ -412,11 +412,12 @@ endif()
 # so contraction is off for these units alone. A unit case (the filter's bit canary) fails
 # if the option does not take effect.
 # The application core of package P7 is one of them: its sums are compared with the offline
-# reference's unfused arithmetic.
+# reference's unfused arithmetic; so is its mesh side (the store reader's at-load tests).
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")

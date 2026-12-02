@@ -1,0 +1,175 @@
+{
+ "offline_lib_json": {
+  "K": 80,
+  "K_rule": 80,
+  "check2_combination": [
+   [
+    0.7,
+    "mode-001.csv"
+   ],
+   [
+    0.25,
+    "mode-079.csv"
+   ]
+  ],
+  "check_combination": [
+   [
+    0.3,
+    "mode-005.csv"
+   ],
+   [
+    -0.2,
+    "mode-017.csv"
+   ]
+  ],
+  "config": "runs/r6/O4/lib/win/w0003/thick/config.json",
+  "entries": [
+   {
+    "index": 1,
+    "slot": 0,
+    "type": "SA"
+   },
+   {
+    "index": 2,
+    "slot": 1,
+    "type": "SA"
+   },
+   {
+    "index": 3,
+    "slot": 0,
+    "type": "MS"
+   },
+   {
+    "index": 4,
+    "slot": 1,
+    "type": "MS"
+   },
+   {
+    "index": 5,
+    "slot": 0,
+    "type": "MA"
+   },
+   {
+    "index": 6,
+    "slot": 1,
+    "type": "MA"
+   }
+  ],
+  "group_device": [
+   1
+  ],
+  "kind": "BENT",
+  "mesh_tag": "base",
+  "order": 4,
+  "own_slots": 1,
+  "region": {
+   "BoxMax": [
+    -7840.0,
+    -2540.0,
+    1.7
+   ],
+   "BoxMin": [
+    -8000.0,
+    -2690.0,
+    -1.7
+   ]
+  },
+  "slots": [
+   1,
+   7
+  ],
+  "solver": "MUMPS",
+  "sources": [
+   "check",
+   "check2",
+   "mode-000",
+   "mode-001",
+   "mode-002",
+   "mode-003",
+   "mode-004",
+   "mode-005",
+   "mode-006",
+   "mode-007",
+   "mode-008",
+   "mode-009",
+   "mode-010",
+   "mode-011",
+   "mode-012",
+   "mode-013",
+   "mode-014",
+   "mode-015",
+   "mode-016",
+   "mode-017",
+   "mode-018",
+   "mode-019",
+   "mode-020",
+   "mode-021",
+   "mode-022",
+   "mode-023",
+   "mode-024",
+   "mode-025",
+   "mode-026",
+   "mode-027",
+   "mode-028",
+   "mode-029",
+   "mode-030",
+   "mode-031",
+   "mode-032",
+   "mode-033",
+   "mode-034",
+   "mode-035",
+   "mode-036",
+   "mode-037",
+   "mode-038",
+   "mode-039",
+   "mode-040",
+   "mode-041",
+   "mode-042",
+   "mode-043",
+   "mode-044",
+   "mode-045",
+   "mode-046",
+   "mode-047",
+   "mode-048",
+   "mode-049",
+   "mode-050",
+   "mode-051",
+   "mode-052",
+   "mode-053",
+   "mode-054",
+   "mode-055",
+   "mode-056",
+   "mode-057",
+   "mode-058",
+   "mode-059",
+   "mode-060",
+   "mode-061",
+   "mode-062",
+   "mode-063",
+   "mode-064",
+   "mode-065",
+   "mode-066",
+   "mode-067",
+   "mode-068",
+   "mode-069",
+   "mode-070",
+   "mode-071",
+   "mode-072",
+   "mode-073",
+   "mode-074",
+   "mode-075",
+   "mode-076",
+   "mode-077",
+   "mode-078",
+   "mode-079"
+  ],
+  "wall_vertices": 2178,
+  "why": {
+   "facing_non_ground": false,
+   "narrowest_gap_um": 1000000000.0
+  },
+  "window": 3
+ },
+ "run": "lib6-O4-win-w0003",
+ "triangles_turned": 2133
+}
