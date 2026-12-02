@@ -105,8 +105,9 @@ class Process:
         if not isinstance(self.profile, Profile):
             raise ProfileRefused("profile must be a Profile, got %r" % (self.profile,))
         eps = _finite("substrate_permittivity", self.substrate_permittivity)
-        if not eps >= 1.0:
-            raise ProfileRefused("substrate_permittivity must be at least 1, got %r" % eps)
+        if not eps > 1.0:
+            # At 1 the etch foot is a homogeneous wedge with no singular root to solve.
+            raise ProfileRefused("substrate_permittivity must exceed 1, got %r" % eps)
         object.__setattr__(self, "substrate_permittivity", eps)
         layers = dict(self.layers)
         if sorted(layers) != sorted(INTERFACE_TYPES):

@@ -116,6 +116,16 @@ class ProcessTest(unittest.TestCase):
         with self.assertRaises(ProfileRefused):
             Process(None, 11.45, LAYERS)
 
+    def test_a_substrate_of_permittivity_1_or_less_is_refused_by_name(self):
+        # At 1 the etch foot has no singular root: refused here, not a bare ValueError later.
+        for eps in (1, 1.0, 0.999, 0.0, -11.45):
+            with self.subTest(eps=eps):
+                with self.assertRaises(ProfileRefused) as ctx:
+                    Process(profile(), eps, LAYERS)
+                self.assertEqual(ctx.exception.cause, "PROFILE")
+                self.assertIn("substrate_permittivity must exceed 1", str(ctx.exception))
+        self.assertEqual(Process(profile(), 1.0001, LAYERS).substrate_permittivity, 1.0001)
+
     def test_layers_are_ordered_and_comparable(self):
         a = Process(profile(), 11.45, LAYERS)
         b = Process(profile(), 11.45, dict(reversed(list(LAYERS.items()))))
