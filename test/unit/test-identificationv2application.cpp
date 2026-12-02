@@ -146,18 +146,24 @@ double LargestMagnitude(const std::vector<double> &a)
   return largest;
 }
 
-// The room an amplitude error leaves a quadratic form: |a^T Q a - c^T Q c| <= max|Q| x
-// ||a - c||_1 (||a||_1 + ||c||_1) for a symmetric Q.
+// The room an amplitude error leaves a quadratic form (code review MINOR-5): for a
+// symmetric Q, a^T Q a - c^T Q c = (a - c)^T Q (a + c), so the two differ by at most
+// |a - c|^T |Q| |a + c|, plus 4 eps |a|^T |Q| |a| for the rounding of the two forms.
 double EnergyRoom(const std::vector<double> &Q, const std::vector<double> &a,
                   const std::vector<double> &c)
 {
-  double difference = 0.0, sum = 0.0;
-  for (std::size_t i = 0; i < a.size(); i++)
+  const std::size_t R = a.size();
+  double exact = 0.0, rounding = 0.0;
+  for (std::size_t i = 0; i < R; i++)
   {
-    difference += std::abs(a[i] - c[i]);
-    sum += std::abs(a[i]) + std::abs(c[i]);
+    for (std::size_t j = 0; j < R; j++)
+    {
+      const double q = std::abs(Q[i * R + j]);
+      exact += std::abs(a[i] - c[i]) * q * std::abs(a[j] + c[j]);
+      rounding += std::abs(a[i]) * q * std::abs(a[j]);
+    }
   }
-  return LargestMagnitude(Q) * difference * sum;
+  return exact + 4.0 * std::numeric_limits<double>::epsilon() * rounding;
 }
 
 // A planted graded wall (the review's kind of trace, ruling P7-R23): a 12 x 6 grid of
@@ -650,27 +656,41 @@ TEST_CASE("IdentificationV2 application: a corner member's sub-slots (G-R6)",
   const double t = 0.02 * 1.9;
   const auto Stretch = [](double begin, double end, double z)
   { return std::vector<double>{4.0 + begin, 0.0, z, 10.0, 0.0, z, 10.0, 3.0 + end, z}; };
-  // The member 0.5 t off its representative: its sub-slot unchanged, its energies those of
-  // the representative's own slot, bit for bit (the identity).
+  // The member 0.5 t off its representative: its sub-slot unchanged. THE IDENTITY: two such
+  // members, one along each sub-slot, are served no sub-slot twice, and their energies sum
+  // to the representative's over all its slots (to 1e-12, per type).
   const auto near = AssignSubSlots(entry, Stretch(0.0, 0.0, 0.5 * t), t);
   CHECK(near.slots == std::vector<int>{1});
   CHECK_FALSE(near.to_fallback);
   CHECK(std::max({near.uncovered, near.excess[0], near.excess[1]}) <= 1.0e-12);
+  const auto first =
+      AssignSubSlots(entry, std::vector<double>{0.0, 0.0, 0.5 * t, 4.0, 0.0, 0.5 * t}, t);
+  CHECK(first.slots == std::vector<int>{0});
+  CHECK_FALSE(first.to_fallback);
   std::vector<double> a(entry.row_kind.size());
   for (std::size_t r = 0; r < a.size(); r++)
   {
     a[r] = std::cos(0.7 * static_cast<double>(r));
   }
-  const int own[1] = {1};
-  const auto served = OwnedSlotEnergies(entry, a, near.slots);
-  const auto representative = OwnedSlotEnergies(entry, a, own);
-  REQUIRE(served.size() == representative.size());
-  for (std::size_t k = 0; k < served.size(); k++)
+  const int all[2] = {0, 1};
+  const auto one = OwnedSlotEnergies(entry, a, first.slots);
+  const auto other = OwnedSlotEnergies(entry, a, near.slots);
+  const auto representative = OwnedSlotEnergies(entry, a, all);
+  REQUIRE(one.size() == representative.size());
+  REQUIRE(other.size() == representative.size());
+  for (std::size_t k = 0; k < representative.size(); k++)
   {
-    CHECK(served[k].type == representative[k].type);
-    CHECK(std::abs(served[k].energy - representative[k].energy) <=
+    CHECK(one[k].type == representative[k].type);
+    CHECK(std::abs(one[k].energy + other[k].energy - representative[k].energy) <=
           1.0e-12 * std::abs(representative[k].energy));
   }
+  // The tolerance pinned: a member 0.99 t off normal keeps its sub-slot; 1.5 t off, none.
+  const auto inside = AssignSubSlots(entry, Stretch(0.0, 0.0, 0.99 * t), t);
+  CHECK(inside.slots == std::vector<int>{1});
+  CHECK_FALSE(inside.to_fallback);
+  const auto outside = AssignSubSlots(entry, Stretch(0.0, 0.0, 1.5 * t), t);
+  CHECK(outside.slots.empty());
+  CHECK(outside.to_fallback);
   // An end 1.5 t short of the sub-slots: kept, the excess read; 3 t beyond them: SLOTS,
   // from either sense of the stretch; 3 t off the representative: no sub-slot, SLOTS; a
   // stretch over both sub-slots: both, in their order along it.
