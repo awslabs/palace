@@ -68,3 +68,27 @@ TEST_CASE("IdentificationV2 statement tail classes are tail_class's",
     CHECK(identv2::TailClass(guard, keys, true) == want->second);
   }
 }
+
+TEST_CASE("IdentificationV2 statement reads a null chain as a section with no keys",
+          "[identificationv2][Serial]")
+{
+  // [10ah:605-611, 1251-1256]: a chain of no length reads no member and zero cells; every
+  // point code 0 (SECTION) with theta, L and kR NaN, no band, no flag.
+  const identv2::Guard guard(10.0);
+  identv2::ReadingAtoms atoms;
+  atoms.null = true;
+  atoms.P = {1.0, 2.0, 1.0, 2.0};
+  const auto res = identv2::StageB(guard, atoms, {}, true);
+  CHECK(res.clusters.empty());
+  CHECK((res.cells[0] == std::vector<double>{0.0, 0.0} && res.cells[1] == res.cells[0]));
+  CHECK((res.loop_window.empty() && !res.loop_band && res.cons == 0.0));
+  const std::vector<double> q{0.0, 0.5, 3.0};
+  const auto r = identv2::Read(guard, res, q);
+  for (std::size_t i = 0; i < q.size(); i++)
+  {
+    CHECK((r.code[i] == 0 && std::isnan(r.theta[i]) && std::isnan(r.L[i]) &&
+           std::isnan(r.kR[i])));
+    CHECK((r.nsub[i] == 0 && r.mask[i] == 0 && !r.band[i] && !r.coarse[i] && !r.poly[i]));
+    CHECK((!r.tail[i] && r.tail_cls[i] == identv2::TailCode::kNone));
+  }
+}
