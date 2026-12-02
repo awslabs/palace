@@ -16,6 +16,14 @@ def stored():
         return [json.loads(line) for line in f]
 
 
+def of_record(raw):
+    """A raw reading given the process of record explicitly (R, profile, layers, eps_sub
+    have no default in canonical(): review MINOR-6); a partial profile completed from it."""
+    prof = dict(S.PROFILE, **raw.get("profile", {}))
+    out = {"R": S.R_UM, "layers": S.LAYERS, "eps_sub": S.EPS_SUB}
+    return dict(out, **dict(raw, profile=prof))
+
+
 def flip_chip(**kw):
     """A raw reading: the own strip [0, 2.6] beside ground; a grounded facing plane."""
     raw = {
@@ -25,7 +33,7 @@ def flip_chip(**kw):
         "facing": {"g": 4.8, "intervals": [[-5.7, 5.7, "gnd"]]},
     }
     raw.update(kw)
-    return raw
+    return of_record(raw)
 
 
 def mirrored_chip(**kw):
@@ -187,6 +195,21 @@ class RefusalTest(unittest.TestCase):
     def test_an_invalid_profile_is_refused_profile(self):
         with self.assertRaises(ProfileRefused):
             S.process(S.canonical(flip_chip(profile={"r_top": 0.2})))  # r_top >= t
+
+    def test_a_reading_without_its_process_is_refused_by_name(self):
+        # review MINOR-6: no silent default of R, the profile, the layers or eps_sub
+        full = flip_chip()
+        for drop in ("R", "profile", "layers", "eps_sub"):
+            with self.subTest(drop=drop), self.assertRaises(S.SMPError) as cm:
+                S.canonical({k: v for k, v in full.items() if k != drop})
+            self.assertIn("no " + drop, str(cm.exception))
+        for field in ("profile", "layers"):
+            part = dict(full[field])
+            first = sorted(part)[0]
+            del part[first]
+            with self.subTest(drop=first), self.assertRaises(S.SMPError) as cm:
+                S.canonical(dict(full, **{field: part}))
+            self.assertIn("%s.%s" % (field, first), str(cm.exception))
 
     def test_a_flip_chip_whose_chips_differ_is_refused_profile(self):
         for other in (

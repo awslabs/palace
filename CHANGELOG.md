@@ -301,10 +301,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - THE 2D SECTION BUILDER WITH A FACING PLANE (identification v2, package P10a; rulings
     P10AE-R1..R16): a Python subpackage `examples/surface_response_library/sections2d/`.
     `smp.py`: the section model problem (smp-1 read as stored; smp-2 adds the own edge's
-    curvature `kappa` and the dielectric steps `walls`, each written only when not default),
-    its canonical form and its name (the sha256, made by this tool only); a profile the
-    builder does not draw is refused `PROFILE`, a flip chip whose chips differ `PROFILE`, a
-    dielectric step `WALL`; the named state `CLIPPED-BOX`. `mesh2d.py`, `gates2d.py`: the
+    curvature `kappa` and the dielectric steps `walls`, each written only when not
+    default), its canonical form and its name (the sha256, made by this tool only; a
+    reading without its R, profile, layers or substrate permittivity is refused by name:
+    no default); a profile the builder does not draw is refused `PROFILE`, a flip chip
+    whose chips differ `PROFILE`, a dielectric step `WALL`; the named state
+    `CLIPPED-BOX`. `mesh2d.py`, `gates2d.py`: the
     thick and thin meshes with the facing plane (gmsh's built-in kernel on an explicit
     graph of lines and circle arcs: one problem, one mesh, byte for byte; the profile drawn:
     the film's face and the etched wall at the sidewall angle, the top and trench corners

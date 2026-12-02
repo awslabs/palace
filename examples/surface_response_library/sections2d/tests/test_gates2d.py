@@ -13,14 +13,17 @@ from sections2d import gates2d as GT
 from sections2d import mesh2d as MH
 from sections2d import smp as S
 from sections2d.tests.test_mesh2d import needs_gmsh
+from sections2d.tests.test_smp import of_record
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-RAW = {
-    "own": [[0, 9, "gnd"], [-3, -1, "q1"]],
-    "facing": {"g": 4.8, "intervals": [[-9, 0.59, "gnd2"], [2, 9, "gnd2"]]},
-    "own_label": "gnd",
-    "ground": ["gnd", "gnd2"],
-}
+RAW = of_record(
+    {
+        "own": [[0, 9, "gnd"], [-3, -1, "q1"]],
+        "facing": {"g": 4.8, "intervals": [[-9, 0.59, "gnd2"], [2, 9, "gnd2"]]},
+        "own_label": "gnd",
+        "ground": ["gnd", "gnd2"],
+    }
+)
 FAULTS = ("P1", "P2", "P3", "P4", "P5", "F1b")
 
 
@@ -115,7 +118,7 @@ class ProfileGateTest(unittest.TestCase):
 
     def test_the_drawn_profile_passes_and_a_sharp_or_vertical_drawing_fails_g6(self):
         smp = S.canonical(
-            dict(RAW, profile={"angle_deg": 80.0, "r_top": 0.01, "r_bot": 0.01})
+            of_record(dict(RAW, profile={"angle_deg": 80.0, "r_top": 0.01, "r_bot": 0.01}))
         )
         orig, got = MH.sheet_paths, {}
         for name, drop in (

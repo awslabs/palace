@@ -142,20 +142,26 @@ def _groups(labels, own_label, ground):
 def canonical(raw):
     """The canonical SMP of a raw reading {own: [[x0, x1, label]], facing: {g, intervals} or
     None, own_label, ground: [labels], mirrored (own metal on x < 0), a, R, profile, layers,
-    eps_sub, cell, kappa, walls, info}. Only kinds and groups of the labels are kept."""
-    R = float(raw.get("R", R_UM))
+    eps_sub, cell, kappa, walls, info}. Only kinds and groups of the labels are kept. R, the
+    profile (its five keys), the layers (SA, MS, MA) and eps_sub have no default: the
+    process is an input of the build (D2388): a reading without one is an SMPError naming
+    it."""
+    missing = [k for k in ("R", "profile", "layers", "eps_sub") if k not in raw]
+    missing += ["profile." + k for k in PROFILE if k not in raw.get("profile", PROFILE)]
+    missing += ["layers." + k for k in LAYERS if k not in raw.get("layers", LAYERS)]
+    if missing:
+        raise SMPError("the raw reading has no %s (no default)" % ", ".join(missing))
+    R = float(raw["R"])
     a = qz(raw.get("a", A_R * R))
     flip = bool(raw.get("mirrored", False))
     own = _sheet(raw["own"], a, flip)
     fac = raw.get("facing")
     g = None if not fac else qz(fac["g"])
-    prof = dict(PROFILE, **raw.get("profile", {}))
+    prof = dict(raw["profile"])
     beyond = g is not None and g + prof["oe"] >= a
     far = _sheet(fac["intervals"], a, flip) if (g is not None and not beyond) else []
-    layers = {
-        k: list(map(float, v)) for k, v in dict(LAYERS, **raw.get("layers", {})).items()
-    }
-    eps_sub = float(raw.get("eps_sub", EPS_SUB))
+    layers = {k: list(map(float, v)) for k, v in raw["layers"].items()}
+    eps_sub = float(raw["eps_sub"])
     _facing_process(fac, prof, eps_sub, layers)
     ol, ground = raw["own_label"], set(raw.get("ground", []))
     if not any(x0 == 0.0 and lab == ol for x0, _, lab in own):

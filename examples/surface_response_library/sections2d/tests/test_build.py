@@ -18,6 +18,7 @@ from sections2d import gates2d as GT
 from sections2d import mesh2d as MH
 from sections2d import smp as S
 from sections2d.tests.test_mesh2d import needs_gmsh
+from sections2d.tests.test_smp import of_record
 
 FAKE = os.path.join(os.path.dirname(__file__), "fake_palace.py")
 LEVELS = (0.008, 0.004)  # coarse levels: the tests mesh in seconds
@@ -31,7 +32,7 @@ def chip(**kw):
         "facing": {"g": 4.8, "intervals": [[-5.7, -1.0, "gnd"], [1.5, 5.7, "gnd"]]},
     }
     raw.update(kw)
-    return S.canonical(raw)
+    return S.canonical(of_record(raw))
 
 
 def fake_build(smp, env=None, timeout_s=60.0, **recipe):

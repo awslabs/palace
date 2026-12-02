@@ -14,6 +14,7 @@ from sections2d import drive as DV
 from sections2d import gates2d as GT
 from sections2d import mesh2d as MH
 from sections2d import smp as S
+from sections2d.tests.test_smp import of_record
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -79,7 +80,7 @@ def flip_chip():
         "ground": ["gnd"],
         "facing": {"g": 4.8, "intervals": [[-5.7, -1.0, "gnd"], [1.5, 5.7, "gnd"]]},
     }
-    return S.canonical(raw)
+    return S.canonical(of_record(raw))
 
 
 class GeometryTest(unittest.TestCase):
@@ -139,7 +140,7 @@ class GeometryTest(unittest.TestCase):
 
     def test_a_facing_sheet_beyond_the_wall_draws_two_regions(self):
         raw = {"own": [[0.0, 5.7, "g"]], "own_label": "g", "ground": ["g"]}
-        smp = S.canonical(dict(raw, facing={"g": 5.66, "intervals": []}))
+        smp = S.canonical(of_record(dict(raw, facing={"g": 5.66, "intervals": []})))
         edges = MH.final_edges(smp, "thick", DV.knots(smp))
         self.assertEqual([e[0] for e in edges], [1, 2])
 
@@ -150,7 +151,7 @@ ROUND = {"angle_deg": 80.0, "r_top": 0.01, "r_bot": 0.01}
 def edge(profile, **kw):
     """The isolated own edge (metal on x > 0) with the given profile."""
     raw = {"own": [[0.0, 5.7, "s"]], "own_label": "s", "profile": profile}
-    return S.canonical(dict(raw, **kw))
+    return S.canonical(of_record(dict(raw, **kw)))
 
 
 class ProfileTest(unittest.TestCase):
