@@ -297,7 +297,9 @@ private:
 // Python's math.degrees / np.degrees: x x (180 / pi) in binary64.
 double Degrees(double x);
 
-// numpy's maximum and minimum of two values: a NaN in either propagates.
+// numpy's maximum and minimum of two values: a NaN in either propagates; of -0.0 and +0.0
+// the maximum is +0.0 and the minimum -0.0 in either order (the IEEE signed-zero rule, as
+// numpy 2.5.5 does on this host in every path: shared commit S4).
 double NumpyMaximum(double a, double b);
 double NumpyMinimum(double a, double b);
 

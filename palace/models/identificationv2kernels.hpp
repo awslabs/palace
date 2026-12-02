@@ -21,7 +21,8 @@ namespace palace::identv2
 //
 
 // The order of a sum (design note 6.7 (iv)): the file's order left to right (the product),
-// or reversed, or numpy's pairwise blocks of 8 (the test binary's two other orders).
+// or reversed, or numpy's np.sum of a line (the test binary's two other orders); each
+// starts from numpy's identity 0.0 (shared commit S4).
 enum class SumOrder : std::uint8_t
 {
   kSequential,
