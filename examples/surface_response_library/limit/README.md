@@ -30,7 +30,8 @@ with another profile. Rounding in 3D is refused by name today (ruling P10AE-R10)
 
 ## The exponents come from the profile
 
-`exponents.type_rates(process)` solves the wedge at the etch's foot, the metal's foot (the
+`exponents.type_rates(process)` ({type: (rate, point)}, the input of `stamps.entry_stamps`)
+solves the wedge at the etch's foot, the metal's foot (the
 triple line) and the metal's top corner with the sectors of the sidewall angle and the
 substrate permittivity (the ambient is vacuum), at full precision: at 90 degrees SA 0.44857
 (foot), MS 0.74310 (triple line), MA 1/3 (top corner); at 80 degrees 0.48579 / 0.64213 /
@@ -38,6 +39,8 @@ substrate permittivity (the ambient is vacuum), at full precision: at 90 degrees
 triple). A rounded point leaves the list; no radius rounds the triple line, so a rounded
 profile still needs the levels and the extrapolation (ruling P10AE-R9 (a)). With no overetch
 the triple line sits on the flat substrate and its rate falls to about 0.05.
+`exponents.exponents(process)` gives the same rates as a {type: rate} map: the input of
+`forms.serve`, `forms.extrapolate_surface_csv` and `check.check_model`.
 
 ## One limit form per library
 
@@ -49,13 +52,15 @@ the triple line sits on the flat substrate and its rate falls to about 0.05.
 | `THEORY+CHECK` | h, h / 2, h / 4 | the finer pair's limit; the (h, h / 2) limit is kept for the check |
 
 The number of levels is the USER's after the rebuild's pilot: every form is buildable and the
-library stamps one (ruling P10AE-R7). `forms.serve` gives an entry's served Q;
-`forms.extrapolate_surface_csv` writes the limit of two levels' Palace CSVs with the types read
-from the configuration. Domain matrices are not extrapolated.
+library stamps one (ruling P10AE-R7). `forms.serve(form, levels_um, q_by_level, rates)` gives
+an entry's served Q; `forms.extrapolate_surface_csv` writes the limit of two levels' Palace CSVs
+with the types read from the configuration. Both take `rates = exponents.exponents(process)`.
+Domain matrices are not extrapolated.
 
 ## The third-level check
 
-`check.check_model(dimension, energies, rates)` gives, per type, S2.7's clauses (i) and (ii)
+`check.check_model(dimension, energies, exponents.exponents(process))` gives, per type, S2.7's
+clauses (i) and (ii)
 on the stored basis's drives each and on their sum (bars: 2D SA and MS 0.1 %, MA 1 %; 3D SA
 and MS 0.5 %, MA 1 %); both are recorded and the type's verdict is the summed form's (ruling
 P10AE-R8). It refuses nothing at build time.
@@ -84,6 +89,27 @@ the convergence bar) are equal on every entry (the exponents within `RATE_TOLERA
 `refuse_other_library` refuses another with the cause `STAMP`.
 The field names follow the draft of the shared schema page: a ruling on it changes
 `stamps.py` only.
+
+## A worked example
+
+From the repository root (`examples/surface_response_library` on `sys.path`), on a planted
+ladder whose sharp limit is 1; `tests/test_readme.py` runs this block as written.
+
+```python
+import sys; sys.path.insert(0, "examples/surface_response_library")  # the repository root
+from limit import check, convergence, exponents, forms, stamps
+from limit.profile import Layer, Process, Profile
+layers = {"SA": Layer(0.002, 4.0), "MS": Layer(0.002, 11.45), "MA": Layer(0.002, 10.0)}
+p = Process(Profile(0.1, 0.05, 80.0, 0.0, 0.0), 11.45, layers)  # t, OE, wall, radii
+a = exponents.exponents(p)  # {type: rate}: the input of forms.serve and check.check_model
+E = lambda h: {t: 1.0 - 0.1 * (h / 0.002) ** a[t] for t in a}  # a planted ladder, limit 1
+q = forms.serve("THEORY", [0.002, 0.001], {h: E(h) for h in (0.002, 0.001)}, a)
+chk = check.check_model("2D", {t: [E(h)[t] for h in (0.002, 0.001, 0.0005)] for t in a}, a)
+ladder = {t: [[0.99], [0.995], [0.9975], [0.99]] for t in a}  # orders 3, 4, 5 at h; 4 at 2h
+rec = convergence.model_record(ladder, 4, 0.001, 0.002)
+e = stamps.entry_stamps(p, limit_form="THEORY", levels_um=[0.002, 0.001], check=chk,
+    rates=exponents.type_rates(p), convergence=rec, thin_leg="meshed", builder={})
+```
 
 ## Tests
 
