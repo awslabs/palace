@@ -233,15 +233,26 @@ std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
                         const std::vector<OwnerDumpRecord> &want,
                         const std::vector<std::vector<bool>> &interior)
 {
-  REQUIRE(got.size() == want.size());
+  // CHECK, never REQUIRE: this runs on the root alone, between collective runs.
+  CHECK(got.size() == want.size());
+  if (got.size() != want.size())
+  {
+    return 0;
+  }
   const auto same = [](double x, double y) { return std::memcmp(&x, &y, sizeof(x)) == 0; };
   std::size_t bit_equal = 0;
   for (std::size_t i = 0; i < got.size(); i++)
   {
     const auto &a = got[i], &b = want[i], &keys = want[3 * (i / 3) + 2];
     CAPTURE(i, b.owner, b.field);
-    REQUIRE((a.owner == b.owner && a.field == b.field && a.entry == b.entry));
-    REQUIRE(a.vertex_values.size() == b.vertex_values.size());
+    CHECK((a.owner == b.owner && a.field == b.field && a.entry == b.entry));
+    CHECK(a.vertex_values.size() == b.vertex_values.size());
+    CHECK(a.group_potentials.size() == b.group_potentials.size());
+    if (a.vertex_values.size() != b.vertex_values.size() ||
+        a.group_potentials.size() != b.group_potentials.size())
+    {
+      continue;
+    }
     double largest = 0.0;
     for (const double x : b.vertex_values)
     {
@@ -254,7 +265,6 @@ std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
       bit_equal += same(x, y);
       CHECK((same(x, y) || (!exact && std::abs(x - y) <= 1.0e-13 * largest)));
     }
-    REQUIRE(a.group_potentials.size() == b.group_potentials.size());
     for (std::size_t k = 0; k < a.group_potentials.size(); k++)
     {
       const double x = a.group_potentials[k], y = b.group_potentials[k];
