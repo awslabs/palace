@@ -22,8 +22,14 @@ configuration. This directory holds the Python package `devcut/`:
     (rule B8), the facts the gates compare against, the content measure; no lumped port is
     drawn (rule F2).
   - `recipe.py`: the mesh recipe of record as named constants (no variable changes it), rule
-    B4, the one retry (the half recipe, only when every failed gate is G4 or G7), the levels,
-    another profile refused by name.
+    B4, the one retry (the half recipe, only when every failed gate is G4 or G7; `gapgrade`
+    in its place where P10c's trigger holds), the levels, another profile refused by name.
+  - `jgap.py` (P10c): the junction-gap class of a cut (two conductors of one plane less than
+    0.25 R apart, or a junction's lumped-port square inside the cut) and the trigger of the
+    `gapgrade` retry (the base numbers + rule B11, the window mesher's `gap_stations`), bounded
+    by the class: every failed gate is G4 and every ray of a failing plane lies in a gap of the
+    class. A model of the class is flagged K 160 and, once built, carries the departure
+    `D-jgap-1` in its build record.
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
     mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
     two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh.

@@ -3,7 +3,8 @@
 """THE MESH ATTEMPTS OF ONE CUT (design note P10b+c 4.1, 4.4, 4.7; ported from the builders' tools/v3/batch.py): one
 persistent Julia worker (devcut/mesher.jl) meshes the thick and thin legs of each attempt, a two-plane cut's per-plane
 thick meshes are JOINED (devcut.join, its own process), and the gates (devcut.gates) read them. THE BASE RECIPE, THEN THE
-ONE AUTOMATIC RETRY BY RULE (devcut.recipe.retry_tag: only when every failed gate is G4 or G7; never for NO-MESH, JOIN, a
+ONE AUTOMATIC RETRY BY RULE (devcut.recipe.retry_tag: only when every failed gate is G4 or G7, at the half recipe, or at
+'gapgrade' (the base numbers + rule B11) where P10c's class-bounded trigger holds (devcut.jgap); never for NO-MESH, JOIN, a
 thin-only G6 or any other failure; the round-1 lesson: a retry that rescues few and breaks many is not added). A Julia
 job longer than its timeout is stopped (class TIMEOUT) and a fresh worker continues. Every recipe number goes to the
 worker in full precision (repr): the value recorded is the value used. The worker and the join run single-threaded."""
@@ -16,7 +17,7 @@ import threading
 import time
 import traceback
 
-from . import gates, recipe
+from . import gates, jgap, recipe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -49,12 +50,13 @@ class Worker:
                 self.done.set()
         self.done.set()
 
-    def job(self, d, tag, numbers, timeout):
+    def job(self, d, tag, numbers, timeout, gap_stations=False):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want = "DONE %s %s" % (d, tag)
         self.done.clear()
-        self.p.stdin.write("%s %s %r %r %r %r %r\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,)))
+        self.p.stdin.write("%s %s %r %r %r %r %r %d\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
+                                                                               int(bool(gap_stations)))))
         self.p.stdin.flush()
         ok = self.done.wait(timeout)
         died = self.p.poll() is not None
@@ -93,10 +95,13 @@ def join(d, tag, gmsh):
 
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
-    """one attempt (the base or the retry): both legs meshed at NUMBERS, a two-plane thick leg joined, the gates."""
+    """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
+    recipe.GAP_STATIONS_TAGS), a two-plane thick leg joined, the gates."""
     t0 = time.time()
-    st = w.job(d, tag, numbers, timeout)
-    rec = {"tag": tag, "recipe": list(numbers), "mesh_status": st, "mesh_wall_s": round(time.time() - t0, 2)}
+    b11 = tag in recipe.GAP_STATIONS_TAGS
+    st = w.job(d, tag, numbers, timeout, gap_stations=b11)
+    rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
+           "mesh_wall_s": round(time.time() - t0, 2)}
     mp = os.path.join(d, "mesh-%s.json" % tag)
     if st == "DONE" and os.path.exists(mp):
         with open(mp) as f:
@@ -122,16 +127,26 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
 
 
 def base_and_retry(w, dev, d, R):
-    """the base attempt and, by rule, THE ONE RETRY (4.4): the record of the builders' batch (attempts, final, the
-    passing tag)."""
+    """the base attempt and, by rule, THE ONE RETRY (4.4; P10c 5.3-5.4): the cut's junction-gap class (devcut.jgap), the
+    gapgrade retry where the class-bounded trigger holds, else the half by 4.4; the record of the builders' batch
+    (attempts, final, the passing tag) with the class and the trigger."""
     t0 = time.time()
     with open(os.path.join(d, "facts.json")) as f:
         facts = json.load(f)
+    with open(os.path.join(d, "pset-thick.json")) as f:
+        pset = json.load(f)
+    squares = facts.get("port_squares", [])
+    cls = jgap.junction_gap_class(pset, squares, R)
     rec = {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "facts": {k: v for k, v in facts.items() if k != "claim_pts"}}
+           "facts": {k: v for k, v in facts.items() if k != "claim_pts"}, "junction_gap": cls}
     r0 = attempt(w, dev, d, "base", recipe.numbers(facts, "base"), R)
     rec["attempts"] = [r0]
-    retry = recipe.retry_tag(r0["gates"]["failed"])
+    trig = False
+    if r0["gates"]["failed"] == ["G4"]:
+        with open(os.path.join(d, "gates-base.json")) as f:
+            trig = jgap.gapgrade_trigger(json.load(f), facts, pset, squares, cls, R)
+    rec["junction_gap_trigger"] = trig
+    retry = recipe.retry_tag(r0["gates"]["failed"], trig)
     if r0["gates"]["pass"]:
         rec.update({"final": "PASS", "final_tag": "base"})
     elif retry is not None:

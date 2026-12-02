@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # THE MESH WORKER of the device-cut builder (design note P10b+c 4.1, 4.6-4.7; ported from
 # the builders' tools/v3/worker.jl): ONE Julia process meshes many attempts. Jobs on stdin,
-# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO" (devcut.mesh writes every
-# number in full precision; the values PARSED here are the ones recorded). For each job:
+# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO B11" (devcut.mesh writes every
+# number in full precision; the values PARSED here are the ones recorded; B11 = 0 | 1: P10c's
+# rule B11, the window mesher's keyword gap_stations, off | on). For each job:
 #   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
 #          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
 #          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
@@ -70,8 +71,8 @@ end
 
 # The thick options of record (the builders' worker.jl l.57-62, to the keyword): rule B8's
 # LocalSizes boxes of the polygon set, no h-twin size at R and no vertex ladder (NaN: off),
-# rule F3's vertex-column z ratio from the job line.
-function thick(pth, r, t, out, vcz; snap=NaN)
+# rule F3's vertex-column z ratio from the job line, rule B11 (gap_stations) from the job line.
+function thick(pth, r, t, out, vcz; snap=NaN, b11=false)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -90,7 +91,8 @@ function thick(pth, r, t, out, vcz; snap=NaN)
         local_boxes=read_local_boxes(pth),
         size_at_R_um=NaN,
         vertex_ladder_um=NaN,
-        vertex_column_z_ratio=vcz
+        vertex_column_z_ratio=vcz,
+        gap_stations=b11
     )
 end
 
@@ -108,16 +110,18 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) == 7 || continue
+    length(parts) == 8 || continue
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
+    b11 = parse(Int, parts[8]) == 1
     rec = Dict{String, Any}(
         "radial_um" => r,
         "tangential_um" => t,
         "lc_fine_um" => lcf,
         "lc_far_um" => lcfar,
         "mesher" => "window_validation",
-        "vertex_column_z_ratio" => vcz
+        "vertex_column_z_ratio" => vcz,
+        "gap_stations" => b11
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -129,7 +133,8 @@ for line in eachline(stdin)
                     t,
                     joinpath(d, "thick-$(tag)-plane-$(p).msh2"),
                     vcz;
-                    snap=SNAP_PER_PLANE_UM
+                    snap=SNAP_PER_PLANE_UM,
+                    b11=b11
                 )
             ) for p in planes
         )
@@ -156,7 +161,8 @@ for line in eachline(stdin)
                 r,
                 t,
                 joinpath(d, "thick-$(tag).msh2"),
-                vcz
+                vcz;
+                b11=b11
             )
         )
     end

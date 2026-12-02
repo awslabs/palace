@@ -83,14 +83,14 @@ def stamps():
             "versions": lock_check(), "code_version": code_version(), "python_executable": sys.executable}
 
 
-MANIFEST_HEAD = ["sha256", "bytes", "model", "level", "file", "kind", "recipe [r, t, lc_fine, lc_far]", "code_version"]
+MANIFEST_HEAD = ["sha256", "bytes", "model", "level", "file", "kind", "recipe [r, t, lc_fine, lc_far(, B11)]", "code_version"]
 
 
 def recipes_of(b):
-    """level tag -> the numbers it was meshed at (every attempt and level of a build record)."""
-    out = {a["tag"]: a.get("recipe") for a in (b.get("base") or {}).get("attempts") or []}
-    out.update({L["tag"]: L.get("recipe") for L in b.get("levels", [])})
-    return out
+    """level tag -> the numbers it was meshed at (every attempt and level of a build record), + "B11" where rule B11 was on."""
+    steps = ((b.get("base") or {}).get("attempts") or []) + b.get("levels", [])
+    return {s["tag"]: (s.get("recipe") or []) + (["B11"] if s.get("gap_stations") else []) if s.get("recipe") is not None
+            else None for s in steps}
 
 
 def manifest_rows(b, model):
@@ -118,20 +118,20 @@ def recheck(mdir, keep=False):
         b = json.load(f)
     d = os.path.join(mdir, "mesh", "w0000")
     steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", [])
-    sel = [(s["tag"], s["recipe"]) for s in steps if s.get("mesh_status") == "DONE"]
+    sel = [(s["tag"], s["recipe"], s.get("gap_stations", False)) for s in steps if s.get("mesh_status") == "DONE"]
     levels = {L["tag"] for L in b.get("levels", [])}
     w = mesh.Worker(open(os.path.join(d, "recheck-worker.log"), "a", buffering=1))
     rec = {"model": os.path.abspath(mdir), "jobs": []}
-    for tag, r in sel:
-        s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S)
+    for tag, r, b11 in sel:
+        s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11)
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
             mesh.join(d, tag, w.gmsh)
         if tag in levels and os.path.exists(os.path.join(d, "thin-%s.msh2" % tag)):
             os.remove(os.path.join(d, "thin-%s.msh2" % tag))  # a level's thin mesh is not kept (as the build)
-        rec["jobs"].append({"tag": tag, "recipe": r, "status": s})
+        rec["jobs"].append({"tag": tag, "recipe": r, "gap_stations": b11, "status": s})
     w.stop()
-    names = {"%s-%s%s.msh2" % (p, t, x) for t, _ in sel for p in ("thick", "thin") for x in ("", "-plane-L1", "-plane-L2")}
+    names = {"%s-%s%s.msh2" % (p, t, x) for t, _, _ in sel for p in ("thick", "thin") for x in ("", "-plane-L1", "-plane-L2")}
     want = {f: v[0] for f, v in b["meshes"].items() if f in names}
     got = {f: v[0] for f, v in keep_as_sha256(d, keep).items()}
     rec.update(equal=sorted(f for f in want if got.get(f) == want[f]), differ=sorted(f for f in want if f in got and got[f] != want[f]),

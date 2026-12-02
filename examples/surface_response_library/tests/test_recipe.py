@@ -27,7 +27,7 @@ class TestConstants(unittest.TestCase):
             self.assertEqual((gates.G7_BAR_R, recipe.VERTEX_COLUMN_Z_RATIO), (1.12, 16.0))
         self.assertEqual(recipe.RECIPES["base"], (0.01, 0.25, 0.25, 0.5))
         self.assertEqual(recipe.RECIPES["half"], (0.005, 0.125, 0.125, 0.25))
-        self.assertNotIn("quarter", recipe.RECIPES)  # replaced by the junction-gap recipe's retry (5.3), not in commit 3
+        self.assertNotIn("quarter", recipe.RECIPES)  # replaced by the junction-gap recipe's gapgrade retry (5.3)
         json.dumps(recipe.constants())
 
 
@@ -61,6 +61,8 @@ class TestNumbers(unittest.TestCase):
         self.assertEqual(recipe.numbers(facts(None), "base"), (0.01, 0.25, 0.25, 0.5))
         self.assertEqual(recipe.numbers(facts(0.3), "base"), (0.01, 0.25, 0.25 / 0.25 * 0.3 / 3.0, 0.5))
         self.assertEqual(recipe.numbers(facts(0.9, 0.6), "half")[2], 0.125 / 0.25 * 0.6 / 3.0)
+        # the junction gap 0.123 um: x / 3 and x * (1 / 3) differ in the last bit here (they do not at 0.3 and 0.6)
+        self.assertEqual(recipe.numbers(facts(0.123), "base")[2], 0.25 / 0.25 * 0.123 / 3.0)
         self.assertEqual(recipe.level_numbers((0.01, 0.25, 0.1, 0.5), "cr2"), (0.005, 0.25, 0.1, 0.5))
         self.assertEqual(recipe.level_numbers((0.01, 0.25, 0.1, 0.5), "cr4"), (0.0025, 0.25, 0.1, 0.5))
 

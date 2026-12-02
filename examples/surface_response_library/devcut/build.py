@@ -5,7 +5,8 @@ mesh_model.py): the base attempt and the one retry by rule (devcut.mesh), then t
 recipe with r divided, the same cut, rule F3 in every mesh, the same gates; a level that fails ends the model), the cause
 of a model that does not build as a NUMBER (S1.57's reason word, the kind, the cause chain per attempt, the sizes), and
 THE BUILD RECORD (MODEL_DIR/build.json): every attempt's gates with G7's h_max / R, the recipe's constants, the stamps of
-4.7; the meshes kept as sha256 + bytes (DISK rule 3) and removed unless asked to keep them.
+4.7, P10c's junction-gap class with its K-160 flag and the departures (D-jgap-1); the meshes kept as sha256 + bytes (DISK
+rule 3) and removed unless asked to keep them.
     build_model(MODEL_DIR, R, kind, levels)   (MODEL_DIR/device.npz, row.json; meshes in MODEL_DIR/mesh/w0000)"""
 import json
 import os
@@ -18,13 +19,14 @@ from .cut import PAD_UM
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
 
 
-def level(w, dev, d, tag, numbers, from_tag, R):
-    """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS, the join of a
-    two-plane cut, the gates; the worker's thin mesh beside it (the passing thin mesh again) is removed (not a level)."""
+def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False):
+    """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS (rule B11 as in the
+    passing attempt: GAP_STATIONS), the join of a two-plane cut, the gates; the worker's thin mesh beside it (the passing
+    thin mesh again) is removed (not a level)."""
     t0 = time.time()
-    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S)
-    rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "mesh_status": s,
-           "mesh_wall_s": round(time.time() - t0, 2)}
+    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations)
+    rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
+           "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2)}
     mp = os.path.join(d, "mesh-%s.json" % tag)
     if s == "DONE" and os.path.exists(mp):
         with open(mp) as f:
@@ -97,6 +99,18 @@ def number(rec, kind):
             "sizes": rec.get("sizes", [])}
 
 
+def junction_gap_record(base, built):
+    """P10c in the build record: the class (its inputs stay in the base record), the K-160 flag of the class (5.3; K's
+    use is the drive set's), whether the gapgrade trigger held; and the departures: 'D-jgap-1' (5.7) for every model of
+    the class that builds."""
+    jg = (base or {}).get("junction_gap")
+    if jg is None:
+        return None, []
+    rec = {"class": jg["class"], "by_sentence": jg["by_sentence"], "by_port": jg["by_port"],
+           "K_160_by_class": jg["class"], "gapgrade_trigger": base.get("junction_gap_trigger", False)}
+    return rec, [recipe.JGAP_DEPARTURE] if built and jg["class"] else []
+
+
 def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe: the window builder's
     inputs if not made, the base and the one retry, the levels asked; returns and writes MODEL_DIR/build.json."""
@@ -123,9 +137,10 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         rec["error"] = traceback.format_exc()[-800:]
     if rec.get("base", {}).get("final") == "PASS":
         tag0 = rec["base"]["final_tag"]
-        r0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]["recipe"]
+        a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
         for tag in levels:
-            rec["levels"].append(level(w, dev, d, tag, recipe.level_numbers(r0, tag), tag0, R))
+            rec["levels"].append(level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R,
+                                       a0.get("gap_stations", False)))
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     tags = [a["tag"] for a in rec.get("base", {}).get("attempts", [])] + [L["tag"] for L in rec["levels"]]
@@ -134,5 +149,6 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     rec["number"] = number(rec, kind)
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)
     rec["built"] = rec["cause"] is None
+    rec["junction_gap"], rec["departures"] = junction_gap_record(rec.get("base"), rec["built"])
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
