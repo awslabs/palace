@@ -56,7 +56,7 @@ def read_problem(path):
         kind, t_R = KIND_OF_V1.get(str(P.get("model_kind") or P["kind"]).lower().replace(" ", "_")), T_R_OF_RECORD
     else:
         raise InputRefused("problem %s: version %r" % (path, v))
-    if kind is None or sorted(prof) != sorted(PROFILE_NAMES):
+    if kind not in KIND_OF_V1.values() or sorted(prof) != sorted(PROFILE_NAMES):   # the page's A: seven kinds
         raise InputRefused("problem %s: kind %r profile %r" % (path, kind, prof))
     return {"key": key, "kind": kind, "t_R": t_R, "profile": {k: float(prof[k]) for k in PROFILE_NAMES}, "raw": raw}
 

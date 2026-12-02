@@ -297,6 +297,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S COMMAND AND GUIDE (design note P10b+c 9.3, 11; lane idv2-p10b2,
+    commit 7 of P10b): `python -m devcut.build_library device | mesh | configure | traces | plan |
+    entry | recheck | table` takes one model problem (the schema page's version 2, or the lanes'
+    version 1) from the chip's thin mesh and configuration to the files the job driver solves and
+    the entry writer stores, one step a call, each with one line and its records; `table` prints
+    the no-hand table by kind and cause. The README is the guide. The entry writer refuses a
+    version-2 problem whose kind is not one of the page's seven. No Palace code, output or schema
+    changes.
+
   - THE DEVICE-CUT BUILDER'S ENTRY WRITER AND TRACE TOOL (design note P10b+c 7.4, 8.2; the
     schema page draft 6b; rulings P10BC-R14, R34, R38, SCH-R28, SCH-R29; lane idv2-p10b2, commit
     6 of P10b): `devcut/traces.py` re-makes a model's wall traces byte for byte from its basis;
