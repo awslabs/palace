@@ -402,6 +402,10 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
            extra.SetSize(0))
       {
         fine_mesh.GeneralRefinement(extra, -1, refinement.max_nc_levels);
+        if (design_velocities)
+        {
+          design_velocities->Update();
+        }
         UpdateAfterMeshChange(*mesh.back());
       }
       const auto final_elem_count = fine_mesh.GetGlobalNE();
