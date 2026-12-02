@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from devcut import build, gates, recipe  # noqa: E402
+from devcut import build, gates, mesh, recipe  # noqa: E402
 
 
 def facts(gap, metal=None):
@@ -91,6 +91,17 @@ class TestCauses(unittest.TestCase):
         n = build.number(dict(ok, levels=[attempt("cr2", ["G1"]), attempt("cr4", [])]), "compound")
         self.assertEqual((n["cause"], n["cause_chain"]), ("cr2:G1", "r:PASS -> cr2:G1"))
         self.assertIsNone(build.number(dict(ok, levels=[attempt("cr2", [])]), "compound"))
+
+    def test_a_stopped_job_keeps_its_word(self):  # MINOR-1: a timeout or a dead worker is not NO-MESH
+        for st in ("TIMEOUT", "WORKER-DIED"):
+            w = mock.Mock()
+            w.job.return_value = st
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(mesh.gates, "main") as g:
+                a = mesh.attempt(w, None, d, "base", (0.01, 0.25, 0.25, 0.5), 1.9)
+            g.assert_not_called()
+            self.assertEqual(a["gates"], {"pass": False, "failed": [st]})
+            n = build.number({"base": {"final": "FAIL", "attempts": [a]}, "levels": []}, "k")
+            self.assertEqual((n["reason"], n["word"], n["cause"]), ("NOT-BUILT", st, "r:" + st))
 
 
 if __name__ == "__main__":

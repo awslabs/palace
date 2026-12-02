@@ -4,12 +4,15 @@
 gates.py, sha16 ee53a1ab48bb7250, the file every builder lane ran). Thresholds (no gate relaxed):
 G1 quality: no inverted or degenerate tetrahedron; min SICN >= 1e-4 (the resolved region of the thick reference of record
    D3-prime reaches 9.79e-5; 1e-4 is that value rounded up by 2 %; the pass share at 9.79e-5 and 1e-3 is printed beside).
-G2 film (thick): >= 2 element layers through t = 0.1 um on every metal sidewall; the sidewall area present.
-G3 overetch (thick): >= 2 element layers through 0.05 um on every trench wall; the wall area present.
+G2 film (thick): >= 2 element layers through t = 0.1 um on every metal sidewall; the sidewall area present; the
+   sidewalls' z-extent = the film (zp to zp + t) within WALL_TOL_UM = 1e-6 um (P10BC-R26).
+G3 overetch (thick): >= 2 element layers through 0.05 um on every trench wall; the wall area present; the trench walls'
+   z-extent = the over-etch depth within WALL_TOL_UM (a pocket's walls, on its outline, are B6's and not read here).
 G4 narrowest gap (fix round, minor 4): >= 2.5 elements across EVERY gap ray within 1.5 x the narrowest gap (at most 40
    rays, build_window.narrowest), thick and thin; the elements across the narrowest metal printed beside (not gated).
 G5 conductors: connected metal pieces thin = thick = the polygon set (devcut/conductors.py).
-G6 material probes: a 9 x 9 grid at 6 depths per plane; thin and thick against the device and the stamp; 1e-3 um of plan
+G6 material probes: a 9 x 9 grid at 10 depths per plane (6, and 0.9 and 1.1 of the film and of the over-etch depth:
+   PROFILE_PROBES, P10BC-R26); thin and thick against the device and the stamp; 1e-3 um of plan
    tolerance on EVERY plane (the round-1 widening on the upper plane is gone: one plan mesh per plane moves no edge).
    CUT-DOMAIN (a class, not a gate): a probe where the DEVICE has no element (outside a bump column) is not compared and
    the window is named CUT-DOMAIN: it leaves the device's meshed domain (the jagged edge of a cut of the chip's elements).
@@ -45,6 +48,8 @@ G7_BAR_R = 1.12  # G7's bar in R (P10BC-R3)
 POCKET_WALL_TOL = 0.25  # G6: probes this close (plan, um) to a pocket's wall are not compared (the prism deviation)
 MOVE_TOL = 1e-3  # G6b: a claim-edge point farther than this (um) from the mesh footprint's edge fails
 H_R_DECLARED = 0.5  # PRINT-ONLY (P10BC-R3): the declared figure printed beside G7, never a verdict
+WALL_TOL_UM = 1e-6  # G2 / G3 (P10BC-R26): a sidewall's / a trench wall's z-extent against the profile's film / over-etch
+PROFILE_PROBES = (0.9 * FILM, 1.1 * FILM, -0.9 * OE, -1.1 * OE)  # G6 (P10BC-R26): just inside / outside film and trench
 W_REG = np.linalg.inv(np.array([[1.0, 0.5, 0.5], [0.0, np.sqrt(3) / 2, np.sqrt(3) / 6], [0.0, 0.0, np.sqrt(2.0 / 3.0)]]))
 
 
@@ -52,7 +57,8 @@ def bars():
     """every gate bar, for the build record (C6); H_R_DECLARED is printed, never a verdict (P10BC-R3)."""
     return {"G1_sicn_floor": SICN_FLOOR, "G2_film_layers": N_FILM, "G3_overetch_layers": N_OE, "G4_gap_elements": N_GAP,
             "G7_bar_R": G7_BAR_R, "G7_declared_R_print_only": H_R_DECLARED, "G8_max_tets": N_EL_MAX,
-            "G6_pocket_wall_tol_um": POCKET_WALL_TOL, "G6b_move_tol_um": MOVE_TOL, "film_um": FILM, "overetch_um": OE}
+            "G6_pocket_wall_tol_um": POCKET_WALL_TOL, "G6b_move_tol_um": MOVE_TOL, "film_um": FILM, "overetch_um": OE,
+            "G2_G3_wall_tol_um": WALL_TOL_UM, "G6_profile_probes_um": list(PROFILE_PROBES)}
 
 
 def quality(m):
@@ -100,6 +106,55 @@ def layers(m, tags, zlo, zhi, thick):
     return float(thick / dz.max()), float(a[s].sum())
 
 
+def wall_z(m, tags, zlo, zhi, outline=None):
+    """G2 / G3 (P10BC-R26): [lowest, highest] z of the WALLS through (zlo, zhi): the vertical triangles of the tags that
+    overlap it and every vertical triangle of the tags joined to them through shared vertices (a wall that goes on past
+    the interval), leaving out those whose centre lies within 1e-3 um (plan) of `outline` (a pocket's walls); None when
+    there is none."""
+    T = m.tri[np.isin(m.trit, tags)]
+    P = m.xyz[T]
+    if not len(P):
+        return None
+    n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    z = P[:, :, 2]
+    vert = np.abs(n[:, 2]) <= 1e-6 * np.linalg.norm(n, axis=1)
+    if outline is not None and not outline.is_empty and vert.any():
+        c = P[vert].mean(axis=1)
+        vert[np.flatnonzero(vert)[shapely.distance(outline, shapely.points(c[:, :2])) < 1e-3]] = False
+    s = vert & (z.max(1) > zlo + 1e-7) & (z.min(1) < zhi - 1e-7)
+    if not s.any():
+        return None
+    grow = s
+    while grow.any():
+        grow = vert & ~s & np.isin(T, np.unique(T[grow])).any(axis=1)
+        s |= grow
+    return [float(z[s].min()), float(z[s].max())]
+
+
+def wall_height_ok(w, zlo, zhi):
+    """G2 / G3 (P10BC-R26): the walls' z-extent w (wall_z) is [zlo, zhi] (the profile's film / trench) within WALL_TOL_UM."""
+    return w is not None and max(abs(w[0] - zlo), abs(w[1] - zhi)) <= WALL_TOL_UM
+
+
+def film_and_trench(mt, th, pl, cavities, has_edges):
+    """G2 and G3 of the plane pl of the thick mesh mt (th: its surface attributes by name): the element layers through
+    the film and the over-etch depth, the wall areas, the walls' z-extent against the profile (P10BC-R26)."""
+    zp, s = pl["SurfaceZ"], (1.0 if pl["Facing"] == "up" else -1.0)
+    metal_air = [v for k, v in th.items() if k.endswith("_air") and not k.startswith("substrate")]
+    sub_air = [th["substrate_air"]] if "substrate_air" in th else []
+    zf, zo = sorted([zp, zp + s * FILM]), sorted([zp, zp - s * OE])
+    nf, af = layers(mt, metal_air, zf[0], zf[1], FILM)
+    no, ao = layers(mt, sub_air, zo[0], zo[1], OE)
+    pockets = [Polygon(f["Outer"], f["Holes"]) for c_ in cavities if c_["Plane"] == pl["Name"] for f in c_["Polygons"]]
+    wf = wall_z(mt, metal_air, zf[0], zf[1])
+    wo = wall_z(mt, sub_air, zo[0], zo[1], shapely.union_all(pockets).boundary if pockets else None)
+    hf, ho = wall_height_ok(wf, *zf), wall_height_ok(wo, *zo)
+    return ({"plane": pl["Name"], "edges": has_edges, "n_film": nf, "wall_area": af, "wall_z": wf,
+             "pass": (not has_edges) or (nf is not None and nf >= N_FILM and hf)},
+            {"plane": pl["Name"], "edges": has_edges, "n_overetch": no, "wall_area": ao, "wall_z": wo,
+             "pass": (not has_edges) or (no is not None and no >= N_OE and ho)})
+
+
 def gap_elements(m, tags, z, ends):
     """Elements across the narrowest gap: the gap width over the longest chord of the floor triangles (at z) on the ray."""
     sel = np.isin(m.trit, tags)
@@ -116,6 +171,11 @@ def gap_elements(m, tags, z, ends):
     if not chords:
         return None, g, 0
     return float(g / max(chords)), g, len(chords)
+
+
+def g4_pass(n_thick, n_thin):
+    """G4's verdict on a plane: at least N_GAP elements across its worst ray on both legs (None: no element read)."""
+    return n_thick is not None and n_thin is not None and n_thick >= N_GAP and n_thin >= N_GAP
 
 
 class DeviceIndex(dict):
@@ -262,7 +322,7 @@ def probes(d, facts, pset, dev, mt, mn, Ls):
     for k, pl in enumerate(pset["Planes"]):
         s = 1.0 if pl["Facing"] == "up" else -1.0
         zp = pl["SurfaceZ"]
-        for off in (-2.0, -0.5, -0.025, 0.05, 0.5, 2.0):
+        for off in (-2.0, -0.5, -0.025, 0.05, 0.5, 2.0) + PROFILE_PROBES:
             z = zp + s * off
             if not (zlo + 1e-3 < z < zhi - 1e-3):
                 continue
@@ -352,18 +412,13 @@ def main(d, tag, dev_path, R):
     for side, m in (("thick", mt), ("thin", mn)):
         res["G1"][side], Ls["len_" + side] = quality(m)
     th = {k: v["attribute"] for k, v in man_t["attributes"].items() if v["dimension"] == 2}
-    metal_air = [v for k, v in th.items() if k.endswith("_air") and not k.startswith("substrate")]
     res["G2"], res["G3"], res["G4"] = [], [], []
     for k, pl in enumerate(pset["Planes"]):
         zp, s = pl["SurfaceZ"], (1.0 if pl["Facing"] == "up" else -1.0)
         has_edges = facts["planes"][k]["narrowest"]["gap"] is not None or facts["planes"][k]["narrowest"]["metal"] is not None
-        zf = sorted([zp, zp + s * FILM]); zo = sorted([zp, zp - s * OE])
-        nf, af = layers(mt, metal_air, zf[0], zf[1], FILM)
-        no, ao = layers(mt, [th["substrate_air"]] if "substrate_air" in th else [], zo[0], zo[1], OE)
-        res["G2"].append({"plane": pl["Name"], "edges": has_edges, "n_film": nf, "wall_area": af,
-                          "pass": (not has_edges) or (nf is not None and nf >= N_FILM)})
-        res["G3"].append({"plane": pl["Name"], "edges": has_edges, "n_overetch": no, "wall_area": ao,
-                          "pass": (not has_edges) or (no is not None and no >= N_OE)})
+        g2, g3 = film_and_trench(mt, th, pl, pset.get("Cavities", []), has_edges)
+        res["G2"].append(g2)
+        res["G3"].append(g3)
         gap = facts["planes"][k]["narrowest"]["gap"]
         if gap is None:
             res["G4"].append({"plane": pl["Name"], "gap": None, "pass": True})
@@ -378,7 +433,7 @@ def main(d, tag, dev_path, R):
         rec4 = {"plane": pl["Name"], "gap_um": gap["width"], "rays": len(rays), "rays_within": gap.get("rays_within"),
                 "n_thick": n_thick, "n_thin": n_thin,
                 "worst_ray_um": rays[int(np.argmin([x if x is not None else -1 for x in nt]))]["width"],
-                "pass": n_thick is not None and n_thin is not None and n_thick >= N_GAP and n_thin >= N_GAP}
+                "pass": g4_pass(n_thick, n_thin)}
         met = facts["planes"][k]["narrowest"]["metal"]
         if met is not None:  # printed, not gated
             ms_all = [v for k_, v in th.items() if k_.endswith("_substrate") and not k_.startswith("substrate")]

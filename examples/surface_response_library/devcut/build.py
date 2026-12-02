@@ -126,6 +126,16 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         rec.update(cause="PROFILE", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
+    kp, refused = os.path.join(mdir, "kinds.json"), None
+    if os.path.exists(kp):
+        with open(kp) as f:
+            refused = json.load(f).get("refused")
+    if refused:  # P10BC-R25: the cut's conductors refused (devcut.cut.conductor_kinds): NOT-BUILT, nothing meshed
+        n = {"reason": "NOT-BUILT", "word": "CONDUCTORS", "kind": kind, "cause": "CONDUCTORS", "cause_chain": refused,
+             "sizes": []}
+        rec.update(cause="CONDUCTORS", built=False, meshes={}, number=n)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
     os.makedirs(d, exist_ok=True)
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
     w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1))
@@ -133,6 +143,12 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         if not os.path.exists(os.path.join(d, "facts.json")):
             window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
+    except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
+        n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
+        rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
+        rec.update(cause="GMSH", built=False, meshes={}, number=n)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
     except Exception:  # noqa: BLE001  (recorded, never repaired)
         rec["error"] = traceback.format_exc()[-800:]
     if rec.get("base", {}).get("final") == "PASS":
@@ -143,6 +159,7 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
                                        a0.get("gap_stations", False)))
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
+    rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
     tags = [a["tag"] for a in rec.get("base", {}).get("attempts", [])] + [L["tag"] for L in rec["levels"]]
     rec["sizes"] = [readings(d, t) for t in tags]
     rec.update(cause=cause(rec), wall_s=round(time.time() - t0, 2))

@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 # bld-jgap: unit tests of rule B11 (gap_graded_curve_nodes in structured_band.jl).
-#     julia --project=tools/mesher-v7 tools/mesher-v7/test_gap_stations.jl
+#     julia --project=. test_gap_stations.jl
 include(joinpath(@__DIR__, "PolygonWindowMesh.jl"))
 using .PolygonWindowMesh
 using Test

@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""P10c: the junction-gap class (5.1: S2.4's sentence on the cut OR a junction's port square in it; M14) and the
+"""P10c: the junction-gap class (5.1: S2.4's sentence on the cut OR a lumped port's square in it, of any R, L or C; M14) and the
 gapgrade retry's trigger bounded by the class (5.4; M15), on synthetic cuts: one plane, a ground strip and an island strip
 GAP um apart (R = 1.9 um), the facts' rays across that gap, a port square over it or not."""
 import os
@@ -69,6 +69,26 @@ class TestTrigger(unittest.TestCase):
     def test_m15_a_failing_ray_outside_every_gap_of_the_class_gives_no_gapgrade(self):
         self.assertEqual(retry(0.1 * R, wide=0.4 * R), "half")  # 0.4 R to a third conductor, no port over it
         self.assertEqual(retry(0.1 * R, port=False, wide=0.3 * R), "half")
+
+    def test_a_same_conductor_slit_gives_no_gapgrade_in_a_model_of_the_class(self):  # MINOR-3 (a review survivor)
+        pset, facts, _ = cut(0.1 * R, port=False)
+        for q in pset["Planes"][0]["Polygons"]:
+            q["Conductor"] = "ground"  # the 0.1-R gap is a slit of ONE conductor
+        far = [[[20.0, 20.0], [21.0, 20.0], [21.0, 21.0], [20.0, 21.0]]]  # of the class by a port square elsewhere
+        c = jgap.junction_gap_class(pset, far, R)
+        self.assertEqual((c["class"], c["by_sentence"]), (True, False))
+        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, far, c, R))
+
+    def test_a_ray_half_a_micron_outside_a_port_square_gives_no_gapgrade(self):  # MINOR-3 (a review survivor)
+        gap = 0.4 * R  # not of the class by the sentence
+        pset, facts, _ = cut(gap, port=False)
+        y = 4.0 + gap / 2 + 0.5  # the rays' midpoints lie 0.5 um below the square
+        near = [[[3.5, y], [6.5, y], [6.5, y + 1.0], [3.5, y + 1.0]]]
+        c = jgap.junction_gap_class(pset, near, R)
+        self.assertEqual((c["class"], c["by_port"]), (True, True))
+        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, near, c, R))
+        inside = [[[3.5, y - 1.0], [6.5, y - 1.0], [6.5, y + 1.0], [3.5, y + 1.0]]]  # the control: the midpoints inside
+        self.assertTrue(jgap.gapgrade_trigger(G4_ONLY, facts, pset, inside, jgap.junction_gap_class(pset, inside, R), R))
 
     def test_no_gapgrade_outside_the_class_or_for_another_failure(self):
         self.assertEqual(retry(0.4 * R, port=False), "half")  # G4 fails, the model is not of the class
