@@ -221,3 +221,38 @@ The manifest (`OUT.json`) records them with three additive keys: `step_face_z_gr
 in every manifest, and `band.vertex_column_grading` in the own structured band's record
 (`false`, or `min_turn_deg`, `vertices`, `graded_curve_ends`, `ladder_stations`,
 `min_wedge_angle_deg` and the `first_station_rule`).
+## mesher-v3 keys (lane pocketref, decision 2359 (A), ruling 2361; both optional, absent = mesher-v2's output byte for byte)
+
+| field      | type | meaning |
+|:---------- |:---- |:------- |
+| `Cavities` | array of `{"Plane": name, "Depth": d, "Polygons": [{"Outer": [[x, y], ...], "Holes": [...]}], "Source": {...}}` | etched pockets in the substrate of an `up`-facing plane (one entry per plane): vacuum for `SurfaceZ - Depth < z < SurfaceZ - Overetch` inside the polygons (`Overetch < Depth < SubstrateThickness`); polygons inside the `Box` (vertices may lie on it), never over that plane's metal, a bump, a port quad or another cavity (refused). The floor (horizontal substrate-vacuum faces at `SurfaceZ - Depth`) is attribute 11458 `pocket_floor_<plane>`, the walls (the other substrate-vacuum faces below the trench bottom, every node on the outline) 11459 `pocket_wall_<plane>`; the rest of the plane keeps 6 `substrate_air`. The outline is a band curve without a fabricated step (as a port quad's sides) with the graded cross-section of the cavity's plane; the floor level is an interface of every graded stack. The manifest's `cavities` lists the tagged floor / wall areas against the polygons' area and the outline length (off the box wall) x (Depth - Overetch) (refused beyond 1e-9 relative). Needs `--band-mode own`. |
+| `Exterior` | `{"EndsAttribute": 11460}` | the two z-end faces of the box get 11460 `exterior_ends` instead of 3 `exterior_boundary` (another value is refused) |
+
+The three numbers are fixed (ruling 2361 (3): the lowest triple unused as an attribute or an entry index in the chip lane's
+and block 1's configs and in the meshes). Tests: `julia --project=. test_cavity_key.jl`.
+
+## mesher-v4 key (lane pocketref, decision 2365 (A); optional, absent = mesher-v3's output byte for byte)
+
+| field      | type | meaning |
+|:---------- |:---- |:------- |
+| `Vacuum.SlabLevels` | `{"Count": n, "FirstInterval": h1}` (n an integer >= 1, h1 > 0 um; no other sub-key) | n z levels inside EVERY vacuum slab beyond a substrate backside (the backside to the box end beyond it), at the offsets h1 (1 + r + ... + r^(k-1)), k = 1..n, from the backside (rounded to 1e-3 um), the ratio r >= 1 solved so that the n + 1 intervals fill the slab exactly; each level is an interface of every graded stack (kept in every column). Refused: a slab thinner than (n + 1) h1; a key without a slab; a slab that would hold any other level. The manifest records them (`vacuum_slab_levels`). |
+
+Without the key a `Vacuum` slab is ONE z interval (mesher-v2 / v3). The far field's energy enters every participation's
+denominator, so a thick reference with 5,000-um slabs grades them (review pocketref-tools-r2359 MAJOR-1).
+Tests: `julia --project=. test_slab_levels_key.jl`.
+
+## The union's keys and keywords (lane idv2-p10b1; every one optional, absent = the meshes before the union byte for byte)
+
+The input keys `Ports` (a junction port's square, rendered only with `port_faces`) and `LocalSizes` (rule B8:
+`{"Plane", "Box": [x0, y0, x1, y1], "Size"}` plan size boxes over the narrow gaps) are read by `read_port_faces` and
+`read_local_boxes` and passed as keywords. A plane with no polygon inside the box is accepted (a bare plane; before the
+union it was refused). Keywords of `mesh_polygon_window` (not part of the input):
+
+| keyword | off | meaning |
+|:------- |:--- |:------- |
+| `port_faces`, `local_boxes`, `size_at_R_um` | empty, empty, NaN | the port faces; B8's boxes in the Gmsh region's size field; the region's plan size at the matching radius |
+| `vertex_column_z_ratio`, `vertex_ladder_um` | NaN, NaN | rule F3 (graded_sweep.jl `chain_far_row`): rows beyond the far row span the box where a capped column's plan cell is small in both directions; the vertex ladder's first rung (NaN = the radial size) |
+| `gap_stations` | false | rule B11 (structured_band.jl `gap_graded_curve_nodes`): the band's column stations follow h = min(t, min_b (s_b + d_b)) over the B8 boxes; needs `band_mode` own |
+
+Tests: `test_keywords_absent.jl` (every keyword absent or off = the pinned meshes, `pinned_mesh_sha256.jl`),
+`test_chain_far_row.jl`, `test_gap_stations.jl`, `test_bare_plane.jl`, `test_pocket_covers_window.jl`.

@@ -293,6 +293,63 @@ function vertex_graded_curve_nodes(
     return nodes, length(ladder_a) + length(ladder_b)
 end
 
+# Rule B11 (lane bld-jgap, the junction-gap recipe): GAP-GRADED STATIONS. The B8 zones (`local_boxes`,
+# (x0, y0, x1, y1, s) plan boxes over every gap narrower than 1 um, s = gap / 4) refine the Gmsh region
+# only; B11 refines the band's column stations with them. The target spacing at a plan point p is
+# h(p) = min(t, min_b (s_b + d_b(p))), d_b the distance from p to box b (0 inside; slope 1: about one
+# doubling per station outside). Each station interval [P, Q] of a curve is kept, or, where the integral
+# I = int_P^Q ds / h exceeds 1, split into n = ceil(I - 1e-6) parts at equal increments of I (midpoint
+# rule on GAP_STATION_SAMPLES equal sub-steps: the same split read from either end). No station is
+# removed; the first / last interval at a graded plan vertex is kept (its ladder rung and the clearance
+# rule own it); a curve with I <= 1 on every interval keeps its nodes bit for bit.
+const GAP_STATION_SAMPLES = 256
+
+gap_box_distance(p, b::NTuple{5, Float64}) =
+    hypot(max(b[1] - p[1], 0.0, p[1] - b[3]), max(b[2] - p[2], 0.0, p[2] - b[4]))
+
+function gap_target_spacing(p, boxes, tangential_um::Float64)
+    h = tangential_um
+    for b in boxes
+        h = min(h, b[5] + gap_box_distance(p, b))
+    end
+    return h
+end
+
+function gap_graded_curve_nodes(
+    nodes::Vector,
+    boxes,
+    tangential_um::Float64;
+    keep_first::Bool=false,
+    keep_last::Bool=false
+)
+    m = GAP_STATION_SAMPLES
+    out = [nodes[1]]
+    last = length(nodes) - 1
+    for i = 1:last
+        P, Q = nodes[i], nodes[i + 1]
+        if !((i == 1 && keep_first) || (i == last && keep_last))
+            ds = point_distance(P, Q) / m
+            w = [
+                ds / gap_target_spacing(
+                    P .+ (Q .- P) .* ((j - 0.5) / m),
+                    boxes,
+                    tangential_um
+                ) for j = 1:m
+            ]
+            c = cumsum(w)
+            n = max(1, ceil(Int, c[end] - 1.0e-6))
+            for k = 1:(n - 1)
+                target = c[end] * k / n
+                j = searchsortedfirst(c, target)
+                f = (j - 1 + (target - (j > 1 ? c[j - 1] : 0.0)) / w[j]) / m
+                push!(out, (P[1] + (Q[1] - P[1]) * f, P[2] + (Q[2] - P[2]) * f))
+            end
+        end
+        push!(out, Q)
+    end
+    return out
+end
+
 # A loop of a partition: vertex point tags and the curve (index into the plan curves) joining
 # vertex i to vertex i + 1, walked with the partition's interior on the left.
 struct PartitionLoop
@@ -864,7 +921,10 @@ function push_band_elements!(
             orient(b, c, d) > 0.0 &&
             orient(c, d, a) > 0.0 &&
             orient(d, a, b) > 0.0
-        ) || error("Band quad at $a is not strictly convex ($where); the fronts collide")
+        ) || error(
+            "Band quad at $a is not strictly convex ($where); the fronts collide " *
+            "(quad $a, $b, $c, $d)"
+        )
         statistics.quad_min_abs_sin =
             min(statistics.quad_min_abs_sin, quad_min_abs_sin(a, b, c, d))
         statistics.quads += 1
@@ -1043,13 +1103,101 @@ function region_loop_edges(
     return edges
 end
 
+# mesher-v6 (E6 round 3): the plan size field of a partition's Gmsh region (beyond the band).
+#   grading_size_um: the size on the band tops (the station size t; 0 = no grading, the tensor
+#     sweep); it grows with the distance to the band tops at REGION_GRADING_SLOPE (record);
+#   size_at_R_um (the h-twin; NaN = the grading of record): the size grows linearly from
+#     grading_size_um on the band tops to size_at_R_um at band_to_R_um from them (the matching
+#     radius R from the metal edge of an uncapped band) and on at REGION_GRADING_SLOPE beyond;
+#     the band (r, t) is unchanged;
+#   local_boxes (rule B8, the port-local refinement): (x0, y0, x1, y1, size) plan boxes in which
+#     the size is at most `size`, growing at REGION_GRADING_SLOPE outside them (a Gmsh Box field
+#     each, the minimum with the grading).
+struct RegionSizing
+    grading_size_um::Float64
+    size_at_R_um::Float64
+    band_to_R_um::Float64
+    local_boxes::Vector{NTuple{5, Float64}}
+end
+RegionSizing(grading_size_um::Float64) =
+    RegionSizing(grading_size_um, NaN, NaN, NTuple{5, Float64}[])
+
+function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
+    field = gmsh.model.mesh.field
+    graded = 0
+    if sizing.grading_size_um > 0.0 && !isempty(transfinite)
+        distance = field.add("Distance")
+        field.set_numbers(distance, "CurvesList", transfinite)
+        field.set_number(distance, "Sampling", REGION_GRADING_DISTANCE_SAMPLING)
+        threshold = field.add("Threshold")
+        field.set_number(threshold, "InField", distance)
+        if isnan(sizing.size_at_R_um)
+            field.set_number(threshold, "SizeMin", sizing.grading_size_um)
+            field.set_number(threshold, "SizeMax", REGION_MESH_SIZE_MAX_UM)
+            field.set_number(threshold, "DistMin", 0.0)
+            field.set_number(
+                threshold,
+                "DistMax",
+                (REGION_MESH_SIZE_MAX_UM - sizing.grading_size_um) / REGION_GRADING_SLOPE
+            )
+            graded = threshold
+        else
+            h, d = sizing.size_at_R_um, sizing.band_to_R_um
+            d > 0.0 && h > 0.0 ||
+                error("size_at_R needs a band thinner than R and a size > 0")
+            field.set_number(threshold, "SizeMin", sizing.grading_size_um)
+            field.set_number(threshold, "SizeMax", h)
+            field.set_number(threshold, "DistMin", 0.0)
+            field.set_number(threshold, "DistMax", d)
+            beyond = field.add("Threshold")
+            field.set_number(beyond, "InField", distance)
+            field.set_number(beyond, "SizeMin", h)
+            field.set_number(beyond, "SizeMax", REGION_MESH_SIZE_MAX_UM)
+            field.set_number(beyond, "DistMin", d)
+            field.set_number(
+                beyond,
+                "DistMax",
+                d + (REGION_MESH_SIZE_MAX_UM - h) / REGION_GRADING_SLOPE
+            )
+            graded = field.add("MathEval")
+            field.set_string(graded, "F", "F$(threshold) + F$(beyond) - $(repr(h))")
+        end
+    end
+    if isempty(sizing.local_boxes)
+        graded > 0 && field.set_as_background_mesh(graded)
+        return nothing
+    end
+    fields = graded > 0 ? [Float64(graded)] : Float64[]
+    for (x0, y0, x1, y1, s) in sizing.local_boxes
+        box = field.add("Box")
+        field.set_number(box, "VIn", s)
+        field.set_number(box, "VOut", REGION_MESH_SIZE_MAX_UM)
+        field.set_number(box, "XMin", x0)
+        field.set_number(box, "XMax", x1)
+        field.set_number(box, "YMin", y0)
+        field.set_number(box, "YMax", y1)
+        field.set_number(box, "ZMin", -1.0)
+        field.set_number(box, "ZMax", 1.0)
+        field.set_number(
+            box,
+            "Thickness",
+            (REGION_MESH_SIZE_MAX_UM - s) / REGION_GRADING_SLOPE
+        )
+        push!(fields, Float64(box))
+    end
+    minimum_field = field.add("Min")
+    field.set_numbers(minimum_field, "FieldsList", fields)
+    field.set_as_background_mesh(minimum_field)
+    return nothing
+end
+
 function mesh_region(
     partition::PartitionGeometry,
     loops_edges::Vector{Vector{RegionEdge}},
     class::Int,
     raw_triangles::Vector{Tuple{NTuple{3, Point2}, Int}},
     plan_model::String,
-    region_grading_size_um::Float64
+    sizing::RegionSizing
 )
     gmsh.model.add("region_$(partition.surface)")
     geo = gmsh.model.geo
@@ -1084,28 +1232,13 @@ function mesh_region(
         gmsh.model.mesh.set_transfinite_curve(line, 2)
     end
     # Region size grading (the graded sweep's plan, supervisor decision 275): the region's mesh
-    # size is `region_grading_size_um` on the band tops and grows with the distance to them at
+    # size is `sizing.grading_size_um` on the band tops and grows with the distance to them at
     # the slope REGION_GRADING_SLOPE up to the region size, so the plan triangles next to the
     # band are the band's own station size instead of the region size (a Gmsh Threshold field
     # on the distance to the transfinite band-top lines). Off (0) in the tensor sweep: its plan
-    # is the recorded family's.
-    if region_grading_size_um > 0.0 && !isempty(transfinite)
-        field = gmsh.model.mesh.field
-        distance = field.add("Distance")
-        field.set_numbers(distance, "CurvesList", transfinite)
-        field.set_number(distance, "Sampling", REGION_GRADING_DISTANCE_SAMPLING)
-        threshold = field.add("Threshold")
-        field.set_number(threshold, "InField", distance)
-        field.set_number(threshold, "SizeMin", region_grading_size_um)
-        field.set_number(threshold, "SizeMax", REGION_MESH_SIZE_MAX_UM)
-        field.set_number(threshold, "DistMin", 0.0)
-        field.set_number(
-            threshold,
-            "DistMax",
-            (REGION_MESH_SIZE_MAX_UM - region_grading_size_um) / REGION_GRADING_SLOPE
-        )
-        field.set_as_background_mesh(threshold)
-    end
+    # is the recorded family's. mesher-v6 (E6 round 3): `sizing.size_at_R_um` (the h-twin) and
+    # `sizing.local_boxes` (rule B8) change the field; with neither the field is the one above.
+    region_size_field!(transfinite, sizing)
     gmsh.model.mesh.generate(2)
     node_tags, node_coordinates, _ = gmsh.model.mesh.get_nodes()
     coordinate_by_tag = Dict{UInt64, Point2}()
@@ -1139,10 +1272,10 @@ end
 """
     mesh_partition_band(partition, curves, nodes_by_curve, heights, radial_um, fan_turn,
                         box, class, raw_triangles, statistics, plan_model, collision_cell_um,
-                        chains_out, region_grading_size_um) -> (band area, region area, minimum rows, band triangles)
+                        chains_out, sizing) -> (band area, region area, minimum rows, band triangles)
 
 Build the structured band of one partition (its own elements), refuse collisions, mesh the
-remaining region with Gmsh (graded from `region_grading_size_um` at the band tops when > 0),
+remaining region with Gmsh (graded from `sizing.grading_size_um` at the band tops when > 0),
 append every triangle (band and region) to `raw_triangles` with
 the partition's class, record every chain's columns in `chains_out` (closed flag, class,
 columns; the graded sweep's input), and check band + region = the OCC area.
@@ -1161,7 +1294,7 @@ function mesh_partition_band(
     plan_model::String,
     collision_cell_um::Float64,
     chains_out::Vector{Tuple{Bool, Int, Vector{BandColumn}}},
-    region_grading_size_um::Float64
+    sizing::RegionSizing
 )
     where = "partition $(partition.surface)"
     band = NTuple{3, Point2}[]
@@ -1203,14 +1336,8 @@ function mesh_partition_band(
     for triangle in band
         push!(raw_triangles, (triangle, class))
     end
-    region_mesh_area, region_polygon_area = mesh_region(
-        partition,
-        loops_edges,
-        class,
-        raw_triangles,
-        plan_model,
-        region_grading_size_um
-    )
+    region_mesh_area, region_polygon_area =
+        mesh_region(partition, loops_edges, class, raw_triangles, plan_model, sizing)
     total = band_area + region_mesh_area
     abs(total - partition.area) <= REGION_AREA_TOLERANCE * max(1.0, partition.area) ||
         error(

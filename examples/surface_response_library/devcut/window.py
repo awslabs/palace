@@ -1,0 +1,689 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE WINDOW OF ONE CUT (design note P10b+c 3.4, steps 3-4): one model's claim row -> its polygon sets (the window
+mesher's schema), the chip description of the thin mesher, and the facts the gates compare against.
+
+The box: the claim's box grown by MODEL_CUT_R (3 R + the pad) in plan, then its walls moved outward by rule B2r; in z, the
+planes within 3 R of the claim's plane, each keeping max(3 R, 10 R) + the pad of its own side. Inside it: every metal
+sheet of every plane cut from the device's metal triangles (union per conductor, clipped to the box), bump footprints,
+etched pockets (rule B6, from the device's volumes). NO LUMPED PORT IS DRAWN (rule F2, P10BC-R5): the port squares stay as
+records. Process stamp: film 0.1 um, overetch 0.05 um. R is an input (choice C2): no R is a constant of this module.
+"""
+import json
+import os
+
+import numpy as np
+import shapely
+import shapely.prepared
+from shapely.geometry import LineString, Point, Polygon, box as sbox
+from shapely.geometry.polygon import orient
+
+from . import split_planes
+from .jsonio import write_json
+
+POCKET_SLICE_UM = 0.06  # B6 reads the pocket's footprint this far below the surface (under the 0.05-um overetch)
+B2_STEP, B2_STEPS = 0.1, 19  # B2r: 0.1-um outward wall moves, at most 19 a wall (microns: C2 as ruled)
+RAY_FACTOR = 1.5   # G4 reads every gap / metal ray within this factor of the narrowest
+CORNER_FACTOR = 5.0  # a ray whose ends are closer than this x its length along one ring ...
+CORNER_DEG = 30.0    # ... on edges meeting at more than this spans a corner, not a gap
+MAX_RAYS = 40
+# BUILDER RULE B8 (round 3: the PORT-LOCAL REFINEMENT): every gap of a plane narrower than B8_GAP (the lead gap under and
+# beside a junction port, and a neighbouring junction's gap that the box wall cuts) gets a plan size of at most its width /
+# B8_DIVISOR in the boxes covering its rays (cells of B8_CELL, the rays buffered by max(width, B8_MARGIN)), in BOTH meshers
+B8_GAP, B8_DIVISOR, B8_MARGIN, B8_CELL = 1.0, 4.0, 0.25, 0.5
+B10_STEP, B10_TURN_TOL, B10_NEIGHBOUR, B10_RAMP = 0.01, 30.0, 10.0, 0.05  # B10 (round 3): sub-r ring steps
+SLIVER_WIDTH = 0.05      # B7 (fix round): same-conductor slits and metal slivers narrower than the 50-nm overetch ...
+SLIVER_MIN_LENGTH = 0.5  # ... and at least this long (um) are below the stamp's resolution: filled / removed
+FILM, OVERETCH = 0.1, 0.05
+Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of its sides
+
+
+def polys_of(g):
+    if g.is_empty:
+        return []
+    if g.geom_type == "Polygon":
+        return [g]
+    return [p for p in getattr(g, "geoms", []) if p.geom_type == "Polygon" and p.area > 0]
+
+
+def union_tris(X, tris):
+    return shapely.union_all([Polygon(X[t][:, :2]) for t in tris]) if len(tris) else Polygon()
+
+
+def unstep(c, B):
+    """BUILDER RULE B10 (round 3): a STEP of a metal ring shorter than B10_STEP (the first band row r: the device mesh's
+    tile seam leaves 3.7-nm steps) is replaced by a RAMP: an edge of that length between two turns of OPPOSITE sign, each
+    within B10_TURN_TOL of 90 deg, its neighbours at least max(B10_NEIGHBOUR x its length, 2 B10_RAMP) long, neither end
+    on the box wall, becomes its midpoint joined to the two points B10_RAMP along its neighbours (the footprint moves by at
+    most half the step at the step and not at all beyond B10_RAMP from it). Returns (ring, steps replaced)."""
+    x0, y0, x1, y1 = B.bounds
+    n = len(c)
+    if n < 5:
+        return c, 0
+    on_wall = lambda v: min(abs(v[0] - x0), abs(v[0] - x1), abs(v[1] - y0), abs(v[1] - y1)) < 1e-7  # noqa: E731
+    P = np.asarray(c, float)
+    rnd = lambda q: [round(float(q[0]), 6), round(float(q[1]), 6)]  # noqa: E731
+
+    def turn(i):
+        a, b = P[i] - P[i - 1], P[(i + 1) % n] - P[i]
+        return np.degrees(np.arctan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]))
+    drop, ramp = set(), {}
+    for i in range(n):
+        j = (i + 1) % n
+        e = np.linalg.norm(P[j] - P[i])
+        if not 0.0 < e < B10_STEP or i in drop or j in drop or i in ramp or (i - 1) % n in ramp:
+            continue
+        before, after = np.linalg.norm(P[i] - P[i - 1]), np.linalg.norm(P[(j + 1) % n] - P[j])
+        t1, t2 = turn(i), turn(j)
+        if (t1 * t2 < 0 and abs(abs(t1) - 90.0) <= B10_TURN_TOL and abs(abs(t2) - 90.0) <= B10_TURN_TOL
+                and min(before, after) >= max(B10_NEIGHBOUR * e, 2.0 * B10_RAMP)
+                and not on_wall(c[i]) and not on_wall(c[j])):
+            a = P[i] + (P[i - 1] - P[i]) * (B10_RAMP / before)
+            b = P[j] + (P[(j + 1) % n] - P[j]) * (B10_RAMP / after)
+            ramp[i] = [rnd(a), rnd(0.5 * (P[i] + P[j])), rnd(b)]
+            drop.add(j)
+    if not ramp:
+        return c, 0
+    out = []
+    for i, v in enumerate(c):
+        if i in drop:
+            continue
+        out.extend(ramp.get(i, [v]))
+    return out, len(ramp)
+
+
+def ring(coords):
+    """the ring's vertices rounded to 1e-6 um, with the vertices that the rounding makes coincide dropped (fix round:
+    pocket cut w250 had a zero-length edge, which both meshers refuse)."""
+    c = [[round(float(x), 6), round(float(y), 6)] for x, y in np.asarray(coords)[:-1]]
+    out = [v for i, v in enumerate(c) if v != c[i - 1]] if len(c) > 1 else c
+    return out
+
+
+
+def canonical_ring(r):
+    """bld-cut rule F1: the same ring started at its smallest vertex (x, then y); the sense is kept."""
+    if not r:
+        return r
+    i = min(range(len(r)), key=lambda k: (r[k][0], r[k][1]))
+    return r[i:] + r[:i]
+
+
+def canonical_polygons(pset):
+    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, first vertex), bumps by footprint:
+    the polygon set does not depend on the order of the device's triangles or pieces."""
+    for pl in pset["Planes"]:
+        for q in pl["Polygons"]:
+            q["Outer"] = canonical_ring(q["Outer"])
+            q["Holes"] = sorted((canonical_ring(h) for h in q["Holes"]), key=lambda h: h[0])
+        pl["Polygons"].sort(key=lambda q: (q["Conductor"], q["Outer"][0], len(q["Outer"])))
+    if pset.get("Bumps"):
+        for b in pset["Bumps"]:
+            b["Footprint"] = canonical_ring(b["Footprint"])
+        pset["Bumps"].sort(key=lambda b: (b["Conductor"], b["Footprint"][0]))
+
+def clean_slivers(u, B):
+    """BUILDER RULE B7 (fix round, minor 5): on ONE conductor's metal of one plane, a slit (a non-metal strip between two
+    parts of the SAME conductor) or a metal sliver narrower than SLIVER_WIDTH (the 50-nm overetch: below the stamp's
+    resolution) and at least SLIVER_MIN_LENGTH long is filled / removed; a sliver whose removal would split the
+    conductor is kept. Corner residues of the morphological closing / opening (about SLIVER_WIDTH long) are left alone.
+    Returns the cleaned metal and the record (counts, areas in um^2)."""
+    h = 0.5 * SLIVER_WIDTH
+    kw = {"join_style": "mitre", "mitre_limit": 10.0}
+    rec = {"slits": 0, "slit_area_um2": 0.0, "slivers": 0, "sliver_area_um2": 0.0, "pieces": []}
+    if u.is_empty:
+        return u, rec
+
+    def thin_long(g):
+        if g.area < 1e-6:
+            return False
+        c = np.array(g.minimum_rotated_rectangle.exterior.coords)
+        L = max(np.linalg.norm(c[1] - c[0]), np.linalg.norm(c[2] - c[1]))
+        return L >= SLIVER_MIN_LENGTH and g.area / L < SLIVER_WIDTH
+
+    fill = [g for g in polys_of(u.buffer(h, **kw).buffer(-h, **kw).intersection(B).difference(u)) if thin_long(g)]
+    cut = [g for g in polys_of(u.difference(u.buffer(-h, **kw).buffer(h, **kw))) if thin_long(g)]
+    if fill:
+        u = u.union(shapely.union_all(fill))
+        rec["slits"], rec["slit_area_um2"] = len(fill), float(sum(g.area for g in fill))
+    if cut:
+        v = u.difference(shapely.union_all(cut))
+        if len(polys_of(v)) == len(polys_of(u)):
+            u = v
+            rec["slivers"], rec["sliver_area_um2"] = len(cut), float(sum(g.area for g in cut))
+        else:
+            cut = []
+    rec["pieces"] = [[round(c, 4) for c in g.centroid.coords[0]] for g in fill + cut]
+    return shapely.simplify(u, 1e-9), rec
+
+
+def narrowest(planes_metal, B, R, step=0.05):
+    """Per plane: the narrowest gap (across non-metal, between metal boundaries) and the narrowest metal width, by rays
+    along the boundary normals; the ray's ends are returned for the mesh measurement. Box walls are not metal edges."""
+    out = []
+    wall = B.exterior
+    for k, metal in enumerate(planes_metal):
+        best = {"gap": (np.inf, None), "metal": (np.inf, None)}
+        rays = {"gap": [], "metal": []}
+        if metal.is_empty:
+            out.append({"gap": None, "metal": None})
+            continue
+        bnd = metal.boundary
+        prep = shapely.prepared.prep(metal)
+        rings = [r for g in polys_of(metal) for r in [g.exterior] + list(g.interiors)]
+
+        def corner(p, q, w, tp):
+            """the ray's two ends lie on one ring within CORNER_FACTOR x its length along it, on edges that meet at more
+            than CORNER_DEG: the two sides of one corner (a notch's tip), not a gap or a width (fix round)."""
+            for r in rings:
+                if r.distance(Point(p)) < 1e-9 and r.distance(Point(q)) < 1e-9:
+                    a, b = r.project(Point(p)), r.project(Point(q))
+                    if min(abs(a - b), r.length - abs(a - b)) >= CORNER_FACTOR * w:
+                        return False
+                    q0 = np.array(r.interpolate(max(0.0, b - 1e-3)).coords[0])
+                    q1 = np.array(r.interpolate(min(r.length, b + 1e-3)).coords[0])
+                    tq = (q1 - q0) / max(np.linalg.norm(q1 - q0), 1e-300)
+                    return np.degrees(np.arccos(min(1.0, abs(float(np.dot(tp, tq)))))) > CORNER_DEG
+            return False
+        edges = bnd.difference(wall.buffer(1e-7))
+        for line in getattr(edges, "geoms", [edges]):
+            if line.is_empty or line.length < 1e-9:
+                continue
+            n = max(2, int(np.ceil(line.length / step)))
+            verts = [line.project(Point(c)) for c in line.coords]
+            for s in np.linspace(0.0, line.length, n + 1)[1:-1]:
+                if min(abs(s - v) for v in verts) < 0.5 * step:
+                    continue  # next to a vertex the two normals disagree: no ray there
+                p = np.array(line.interpolate(s).coords[0])
+                if wall.distance(Point(p)) < 1e-6:
+                    continue  # a station on the box wall: the cut's, not the layout's (fix round)
+                a = np.array(line.interpolate(max(0.0, s - 1e-3)).coords[0])
+                b = np.array(line.interpolate(min(line.length, s + 1e-3)).coords[0])
+                tng = b - a
+                if np.linalg.norm(tng) < 1e-12:
+                    continue
+                tng /= np.linalg.norm(tng)
+                nrm = np.array([tng[1], -tng[0]])
+                d_in = nrm if prep.contains(Point(p + 1e-5 * nrm)) else -nrm  # into the metal
+                for side, d in (("metal", d_in), ("gap", -d_in)):
+                    seg = LineString([p + 1e-5 * d, p + 40 * R * d])
+                    hit = seg.intersection(bnd)
+                    if hit.is_empty:
+                        continue
+                    pts = [np.array(g.coords[0]) for g in getattr(hit, "geoms", [hit]) if not g.is_empty]
+                    dist = [np.linalg.norm(q - p) for q in pts]
+                    j = int(np.argmin(dist))
+                    q = pts[j]
+                    if wall.distance(Point(q)) < 1e-6:
+                        continue  # the ray reached the box wall: not a gap of the layout
+                    if corner(p, q, dist[j], tng):
+                        continue
+                    rays[side].append((float(dist[j]), [p.tolist(), q.tolist()]))
+                    if dist[j] < best[side][0]:
+                        best[side] = (float(dist[j]), [p.tolist(), q.tolist()])
+        rec = {}
+        for key, v in best.items():
+            if v[1] is None:
+                rec[key] = None
+                continue
+            # G4 (fix round, minor 4): every ray within RAY_FACTOR x the narrowest, at most MAX_RAYS (the narrowest
+            # ones first, then spread evenly over the rest)
+            near = sorted([r for r in rays[key] if r[0] <= RAY_FACTOR * v[0]], key=lambda r: r[0])
+            if len(near) > MAX_RAYS:
+                near = near[:MAX_RAYS // 2] + [near[i] for i in np.linspace(MAX_RAYS // 2, len(near) - 1,
+                                                                            MAX_RAYS - MAX_RAYS // 2).astype(int)]
+            rec[key] = {"width": v[0], "ends": v[1], "rays": [{"width": r[0], "ends": r[1]} for r in near],
+                        "rays_within": len([r for r in rays[key] if r[0] <= RAY_FACTOR * v[0]])}
+        zones = local_zones(rays["gap"])  # B8 (round 3); absent where B8 does not act (round 2's facts unchanged)
+        if zones:
+            rec["local_zones"] = zones
+        out.append(rec)
+    return out
+
+
+def local_zones(gap_rays):
+    """B8: the zones of the gap rays narrower than B8_GAP: the rays buffered by max(width, B8_MARGIN), unioned; each zone
+    -> its size (its narrowest ray / B8_DIVISOR), its margin and the axis-aligned boxes covering it (B8_CELL cells that meet
+    the zone, merged along x per row of cells)."""
+    narrow = [(w, e) for w, e in gap_rays if w < B8_GAP]
+    if not narrow:
+        return []
+    shapes = [LineString(e).buffer(max(w, B8_MARGIN)) for w, e in narrow]
+    u = shapely.unary_union(shapes)
+    zones = []
+    for z in polys_of(u):
+        ws = [w for (w, e), sh in zip(narrow, shapes) if sh.intersects(z)]
+        x0, y0, x1, y1 = z.bounds
+        nx, ny = max(1, int(np.ceil((x1 - x0) / B8_CELL))), max(1, int(np.ceil((y1 - y0) / B8_CELL)))
+        cx, cy = (x1 - x0) / nx, (y1 - y0) / ny
+        prep = shapely.prepared.prep(z)
+        boxes = []
+        for j in range(ny):
+            run = None
+            for i in range(nx + 1):
+                hit = i < nx and prep.intersects(sbox(x0 + i * cx, y0 + j * cy, x0 + (i + 1) * cx, y0 + (j + 1) * cy))
+                if hit and run is None:
+                    run = i
+                elif not hit and run is not None:
+                    boxes.append([x0 + run * cx, y0 + j * cy, x0 + i * cx, y0 + (j + 1) * cy])
+                    run = None
+        zones.append({"gap": min(ws), "size": min(ws) / B8_DIVISOR, "margin": max(min(ws), B8_MARGIN), "rays": len(ws),
+                      "boxes": boxes})
+    return zones
+
+
+def pockets(dev, X, B, planes, spec):
+    """BUILDER RULE B6 (E6; fix round: read at a SLICE): etched pockets read from the device's VOLUMES. The footprint is
+    the union of the cross-sections of the device's vacuum tetrahedra with the plane POCKET_SLICE_UM below an up-facing
+    plane's surface (inside the window); the depth is the plane's z minus the lowest z of the vacuum tetrahedra that reach
+    below the plane in the window (within 100 um). Round 1 took the vacuum tetrahedra lying wholly below the plane: where
+    the pocket's vacuum runs on above the plane (no surface there: the CTX-002 pocket cut), it missed the pocket. A
+    designers' pocket need not carry a tagged face (SCT-002-D2's walls and floor are untagged). The thick and the thin
+    meshes model the pocket as this footprint's VERTICAL prism: a sloped device wall differs from it by its slope's run."""
+    out = {}
+    vac = spec.get("vacuum", [])
+    T, tt = dev["tet"], dev["tett"]
+    if not len(T) or not vac:
+        return out
+    V = X[T]
+    zmin, zmax = V[:, :, 2].min(1), V[:, :, 2].max(1)
+    x0, y0, x1, y1 = B.bounds
+    inb = (V[:, :, 0].max(1) >= x0) & (V[:, :, 0].min(1) <= x1) & (V[:, :, 1].max(1) >= y0) & (V[:, :, 1].min(1) <= y1)
+    pairs = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
+    for p in planes:
+        if p["facing"] != "up":
+            continue
+        zs = p["z"] - POCKET_SLICE_UM
+        s = np.isin(tt, vac) & inb & (zmin < zs) & (zmax > zs)
+        if not s.any():
+            continue
+        cuts = []
+        for v in V[s]:
+            pts = [v[a, :2] + (zs - v[a, 2]) / (v[b, 2] - v[a, 2]) * (v[b, :2] - v[a, :2])
+                   for a, b in pairs if (v[a, 2] - zs) * (v[b, 2] - zs) < 0]
+            if len(pts) >= 3:
+                g = shapely.convex_hull(shapely.MultiPoint(pts))
+                if g.area > 0:
+                    cuts.append(g)
+        if not cuts:
+            continue
+        # seal the seams between the cross-sections (1e-5 um) and drop holes under 1e-4 um^2 (slice artifacts, not
+        # pillars of the device)
+        u = shapely.union_all(cuts).buffer(1e-5, join_style="mitre").buffer(-1e-5, join_style="mitre")
+        fp = shapely.simplify(u.intersection(B), 1e-9)
+        polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area >= 1e-4])
+                 for q in polys_of(fp) if q.area > 1e-6]
+        deep = np.isin(tt, vac) & inb & (zmin < p["z"] - 1e-6) & (zmin > p["z"] - 100.0)
+        if polys:
+            out[p["z"]] = (float(p["z"] - zmin[deep].min()), polys)
+    return out
+
+
+def plane_tris(X, tris, z, tol=1e-6):
+    tz = X[tris][:, :, 2]
+    return np.all(np.abs(tz - z) < tol, axis=1)
+
+
+def in_box(X, tris, B, margin=0.0):
+    x0, y0, x1, y1 = B.bounds
+    P = X[tris][:, :, :2]
+    lo, hi = P.min(1), P.max(1)
+    return (hi[:, 0] >= x0 - margin) & (lo[:, 0] <= x1 + margin) & (hi[:, 1] >= y0 - margin) & (lo[:, 1] <= y1 + margin)
+
+
+def main(dev_path, win_path, wid, outdir, pad, R):
+    dev = np.load(dev_path) if isinstance(dev_path, str) else dev_path  # a path, or the device read once (gates.DeviceIndex)
+    X = dev["X"]
+    planes_dev = json.loads(str(dev["planes_json"]))
+    names = json.loads(str(dev["names_json"]))
+    spec = json.loads(str(dev["spec_json"]))
+    with open(win_path) as f:
+        W = json.load(f)
+    w = [v for v in W["windows"] if v["id"] == wid][0]
+    lo, hi = dev["lo"], dev["hi"]
+    g = 3.0 * R + 0.5 * w["station_max"] + pad
+    cb = w["claim_bbox"]
+    x0, x1 = max(lo[0], cb[0] - g), min(hi[0], cb[1] + g)
+    y0, y1 = max(lo[1], cb[2] - g), min(hi[1], cb[3] + g)
+    B = sbox(x0, y0, x1, y1)
+    zc = w["z"]
+    shifts = {"x0": 0, "x1": 0, "y0": 0, "y1": 0}
+    mt0, mc0 = dev["metal_tri"], dev["metal_comp"]
+    (x0, x1, y0, y1), shifts, left = place_walls(lambda B: wall_severity(X, mt0, mc0, planes_dev, B),
+                                                 x0, x1, y0, y1, lo, hi)
+    B = sbox(x0, y0, x1, y1)
+    if left is not None:
+        w["wall_conflicts_left"] = left
+    w["wall_shifts"] = shifts
+    # BUILDER RULE B1 (E6): the planes within D + S = 3 R of the claim's plane are in the window, and EVERY plane in it
+    # keeps 3 R of its own substrate and of the space on its metal side (its edges need the same context as the claim's;
+    # a 0.9-um slab of the other substrate is refused by the graded sweep, which needs beta h_(K-1) ~ 1.9 um beyond a step)
+    # B1': the depth kept is max(3 R, Z_KEEP = 10 R): the graded sweep rounds every band row's z range outward to its
+    # coarser z levels (0.1 ... 5, 10, 20 um) and refuses a range that reaches the box face (5.7 um is too shallow for 8 rows)
+    planes = [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad]
+    zkeep = max(3.0 * R, Z_KEEP_R * R) + pad
+    pk = pockets(dev, X, B, planes, spec)
+    zlo = max(lo[2], min(p["z"] - max(zkeep, pk[p["z"]][0] + 3.0 * R if p["z"] in pk else 0.0) for p in planes))
+    zhi = min(hi[2], max(p["z"] for p in planes) + zkeep)
+    mt, ma, mc = dev["metal_tri"], dev["metal_attr"], dev["metal_comp"]
+    sel = in_box(X, mt, B)
+    mt, ma, mc = mt[sel], ma[sel], mc[sel]
+    ground = int(dev["ground_comp"])
+    label_of = {}
+    out_planes, metal_union, facts_planes = [], [], []
+    for k, p in enumerate(planes):
+        name = "L%d" % (k + 1) if len(planes) == 2 else "L1"
+        name = "L%d" % (planes_dev.index(p) + 1)
+        on = plane_tris(X, mt, p["z"])
+        polys = []
+        for c in sorted(set(mc[on].tolist())):
+            u = union_tris(X, mt[on & (mc == c)]).intersection(B)
+            u = shapely.simplify(u, 1e-9)
+            u, b7 = clean_slivers(u, B)
+            if b7["slits"] or b7["slivers"]:
+                w.setdefault("B7", []).append(dict(b7, plane=name, component=int(c)))
+            for q in polys_of(u):
+                if q.area < 1e-8:
+                    continue
+                if c not in label_of:
+                    att = int(np.bincount(ma[mc == c]).argmax())
+                    label_of[c] = "ground" if c == ground else "c%d_%s" % (c, names.get(str(att), str(att)))
+                q = orient(q, 1.0)
+                outer, holes = ring(q.exterior.coords), [ring(h.coords) for h in q.interiors]
+                outer, n10 = unstep(outer, B)
+                for k, h in enumerate(holes):
+                    holes[k], m10 = unstep(h, B)
+                    n10 += m10
+                if n10:
+                    w.setdefault("B10", []).append({"plane": name, "component": int(c), "steps": n10})
+                if len(outer) < 3:
+                    continue
+                polys.append({"Conductor": label_of[c], "Outer": outer, "Holes": [h for h in holes if len(h) >= 3]})
+        canonical_polygons({"Planes": [{"Polygons": polys}]})   # bld-cut rule F1: before the union and the gap rays
+        thick = p["z"] - zlo if p["facing"] == "up" else zhi - p["z"]
+        out_planes.append({"Name": name, "SurfaceZ": p["z"], "Facing": p["facing"],
+                           "SubstrateThickness": round(float(min(thick, p["substrate_thickness"])), 6),
+                           "Polygons": polys})
+        metal_union.append(shapely.union_all([Polygon(q["Outer"], q["Holes"]) for q in polys]) if polys else Polygon())
+    pset = {"Version": 1, "Name": "w%04d" % wid, "Box": {"X": [round(x0, 6), round(x1, 6)], "Y": [round(y0, 6), round(y1, 6)]},
+            "Process": {"MetalThickness": FILM, "Overetch": OVERETCH}, "Planes": out_planes,
+            "Vacuum": {"Below": 0.0, "Above": 0.0}, "MatchingRadius": R}
+    if len(planes) == 1:
+        p = planes[0]
+        pset["Vacuum"] = {"Below": 0.0, "Above": round(float(zhi - p["z"]), 6)} if p["facing"] == "up" else \
+            {"Below": round(float(p["z"] - zlo), 6), "Above": 0.0}
+    pset["_pockets"] = pk
+    return finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi)
+
+
+def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi):
+    notes = []
+    pname = {p["z"]: q["Name"] for p, q in zip(planes, out_planes)}
+    # bumps: components of the bump triangles; the footprint on the lower plane; only with two planes in the window
+    bumps = []
+    bt = dev["bump_tri"]
+    if len(planes) == 2 and len(bt):
+        sel = in_box(X, bt, B)
+        bt = bt[sel]
+        if len(bt):
+            from .device import components
+            bc = components(bt)
+            zl = min(p["z"] for p in planes)
+            for c in range(bc.max() + 1):
+                tri = bt[bc == c]
+                foot = union_tris(X, tri[plane_tris(X, tri, zl)])
+                fp = polys_of(shapely.simplify(foot.intersection(B), 1e-9))
+                if not fp:
+                    continue
+                if foot.difference(B).area > 1e-8:
+                    notes.append("BUMP-CUT: a bump footprint crosses the window wall (kept clipped)")
+                # its conductor: the metal piece on the lower plane under its centroid
+                lab = None
+                for q in out_planes[0]["Polygons"]:
+                    if Polygon(q["Outer"], q["Holes"]).contains(fp[0].representative_point()):
+                        lab = q["Conductor"]
+                for q in fp:
+                    bumps.append({"Conductor": lab or "ground", "Footprint": ring(orient(q, 1.0).exterior.coords)})
+    if bumps:
+        pset["Bumps"] = bumps
+    # the lumped-port squares inside the box (every LumpedPort of the device, whatever its R, L or C: P10BC-R23)
+    ports, thin_ports = [], []
+    pt, pa = dev["ports_tri"], dev["ports_attr"]
+    for a in sorted(set(pa.tolist())):
+        tri = pt[pa == a]
+        sq = shapely.simplify(union_tris(X, tri), 1e-9)
+        if not sq.intersects(B) or sq.intersection(B).area < 1e-9:
+            continue
+        z = float(X[tri[0][0], 2])
+        if sq.difference(B).area > 1e-9:
+            notes.append("PORT-CUT: port %d crosses the window wall (left out)" % a)
+            continue
+        corners = ring(orient(sq, 1.0).exterior.coords)
+        x = [c[0] for c in corners]; y = [c[1] for c in corners]
+        k = [i for i, p in enumerate(planes) if abs(p["z"] - z) < 1e-6][0]
+        lo_edge = LineString([(min(x), min(y)), (max(x), min(y))]); hi_edge = LineString([(min(x), max(y)), (max(x), max(y))])
+        def touching(e):
+            return [q["Conductor"] for q in out_planes[k]["Polygons"] if Polygon(q["Outer"], q["Holes"]).distance(e) < 1e-6]
+        bot, top = touching(lo_edge), touching(hi_edge)
+        ports.append({"Index": int(a), "Attribute": int(a), "Plane": out_planes[k]["Name"], "Outer": corners,
+                      "Direction": "+Y", "Across": {"Bottom": bot[:1], "Top": top[:1]}})
+        thin_ports.append((k, a, corners))
+        if len(bot) != 1 or len(top) != 1:
+            notes.append("PORT-LEADS: port %d touches %s below and %s above" % (a, bot, top))
+    # bld-cut RULE F2: a lumped port is not part of the model problem and the electrostatic operator has no port term:
+    # no port is drawn (no thick Ports, no thin port sheet); the squares stay as records for batch.port_gap_only
+    pset["_port_records"], thin_ports = ports, []
+    # etched pockets (B6: from the device's volumes)
+    cav = []
+    pk = pset.pop("_pockets", {})
+    for p, q in zip(planes, out_planes):
+        if p["z"] in pk:
+            depth, fp = pk[p["z"]]
+            cav.append({"Plane": q["Name"], "Depth": round(depth, 6),
+                        "Polygons": [{"Outer": ring(orient(f, 1.0).exterior.coords),
+                                      "Holes": [r for r in (ring(h.coords) for h in orient(f, 1.0).interiors) if len(r) >= 3]}
+                                     for f in fp if len(ring(orient(f, 1.0).exterior.coords)) >= 3]})
+    if cav:
+        pset["Cavities"] = cav
+        notes.append("POCKET: the window holds an etched pocket (thick: cavity, vertical walls; thin: pocket, fix 3)")
+    # BUILDER RULE B5 (E6): mesher-v4 needs a conductor named ground in every window; a window that holds no piece of the
+    # device's ground names its largest conductor (by metal area in the window) ground; the device's label is kept in
+    # facts["ground_alias"] (labels are attribute names only: the drive keeps the device's conductor identity)
+    labs = {q["Conductor"] for pl in out_planes for q in pl["Polygons"]}
+    if labs and "ground" not in labs:
+        area = {}
+        for pl in out_planes:
+            for q in pl["Polygons"]:
+                area[q["Conductor"]] = area.get(q["Conductor"], 0.0) + Polygon(q["Outer"], q["Holes"]).area
+        alias = max(sorted(area), key=lambda k: area[k])
+        for pl in out_planes:
+            for q in pl["Polygons"]:
+                if q["Conductor"] == alias:
+                    q["Conductor"] = "ground"
+        for b in pset.get("Bumps", []):
+            b["Conductor"] = "ground" if b["Conductor"] == alias else b["Conductor"]
+        for p_ in pset.get("Ports", []):
+            for side in ("Bottom", "Top"):
+                p_["Across"][side] = ["ground" if c == alias else c for c in p_["Across"][side]]
+        notes.append("GROUND-ALIAS: no device ground in the window; %s is named ground" % alias)
+        pset["GroundAlias"] = alias
+    terms = sorted({q["Conductor"] for pl in out_planes for q in pl["Polygons"]} - {"ground"})
+    pset["Terminals"] = terms
+    return write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, notes, spec, outdir, zlo, zhi)
+
+
+def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, notes, spec, outdir, zlo, zhi):
+    os.makedirs(outdir, exist_ok=True)
+    port_records = pset.pop("_port_records", [])
+    canonical_polygons(pset)   # bld-cut rule F1: rings from their smallest vertex, polygons sorted (order-free)
+    # the thin polygon set: the same geometry; a port square is a sheet of its own (label port_<attr>), no pocket
+    thin = json.loads(json.dumps(pset))
+    thin.pop("Ports", None)  # the thin mesher of the round cuts the pockets (fix 3): Cavities stay
+    for k, a, corners in thin_ports:
+        thin["Planes"][k]["Polygons"].append({"Conductor": "port_%d" % a, "Outer": corners, "Holes": []})
+        thin["Terminals"].append("port_%d" % a)
+    chip = {"Planes": [{"Name": q["Name"], "Attributes": [100 + k], "Gap": [200 + k]} for k, q in enumerate(out_planes)],
+            "Bump": [300], "Exterior": [400], "Volumes": {"Substrate": [1 + k for k in range(len(out_planes))],
+                                                         "Vacuum": 1 + len(out_planes)},
+            "TerminalAttributeBase": 1000}
+    # expected conductor pieces: polygons, joined by bumps (footprint on metal of both planes)
+    polys = [(k, Polygon(q["Outer"], q["Holes"]), q["Conductor"]) for k, pl in enumerate(out_planes) for q in pl["Polygons"]]
+    parent = list(range(len(polys)))
+
+    def f(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+    for b in pset.get("Bumps", []):
+        c = Polygon(b["Footprint"]).representative_point()
+        hit = [i for i, (k, p, lab) in enumerate(polys) if p.contains(c)]
+        for i in hit[1:]:
+            parent[f(i)] = f(hit[0])
+    pieces = len({f(i) for i in range(len(polys))})
+    gaps = narrowest(metal_union, B, pset["MatchingRadius"])
+    # B8 (round 3): the port-local sizes of every plane, in the thick and the thin polygon set
+    local = [{"Plane": q["Name"], "Box": b, "Size": z["size"], "Margin": z["margin"], "Gap": z["gap"]}
+             for q, g in zip(out_planes, gaps) if g for z in g.get("local_zones", []) for b in z["boxes"]]
+    if local:
+        pset["LocalSizes"] = local
+        thin["LocalSizes"] = local
+    claim = np.array(w["claim_pts"])
+    facts = {"id": wid, "box": list(B.bounds), "z": [zlo, zhi], "claim_z": w["z"], "planes": [
+        {"name": q["Name"], "z": q["SurfaceZ"], "facing": q["Facing"], "substrate": q["SubstrateThickness"],
+         "polygons": len(q["Polygons"]), "metal_area": float(m.area), "narrowest": gaps[k]}
+        for k, (q, m) in enumerate(zip(out_planes, metal_union))],
+        "pieces_expected": pieces, "conductors": sorted({lab for _, _, lab in polys}), "bumps": len(pset.get("Bumps", [])),
+        "ports": [p["Attribute"] for p in port_records], "port_squares": [p["Outer"] for p in port_records], "cavities": len(pset.get("Cavities", [])),
+        "notes": notes, "ground_alias": pset.get("GroundAlias"), "claim_len": w["claim_len"], "claim_diam": w["claim_diam"], "content": w["content"],
+        "side_x": B.bounds[2] - B.bounds[0], "side_y": B.bounds[3] - B.bounds[1],
+        "claim_pts": claim[:, :3].tolist(), "class": w.get("class"), "wall_shifts": w.get("wall_shifts")}
+    if w.get("B10"):  # B10 (round 3): the ring steps removed
+        facts["B10"] = w["B10"]
+    if w.get("wall_conflicts_left"):  # B2r (round 3): the conflicts a wall keeps after its moves, with their angles
+        facts["wall_conflicts_left"] = w["wall_conflicts_left"]
+    e_in = 0.0
+    for m in metal_union:
+        if not m.is_empty:
+            e_in += m.boundary.difference(B.exterior.buffer(1e-7)).length
+    facts["edge_in_um"] = e_in
+    facts["B7"] = w.get("B7", [])
+    check_no_port(pset, thin)
+    write_json(os.path.join(outdir, "pset-thick.json"), pset, indent=1)
+    for name, d in split_planes.plane_sets(pset):  # fix 1: one plan mesh per plane
+        write_json(os.path.join(outdir, "pset-plane-%s.json" % name), d, indent=1)
+    write_json(os.path.join(outdir, "pset-thin.json"), thin, indent=1)
+    write_json(os.path.join(outdir, "chip.json"), chip, indent=1)
+    write_json(os.path.join(outdir, "facts.json"), facts, indent=1)
+    return facts
+
+
+
+def content_check(facts, R, e_cap_R):
+    """THE CONTENT CAP X6 (S1.30; note 3.4), measured on the cut before meshing: E_in = the length of the metal edges inside
+    the box (facts['edge_in_um']; the box's own walls are not edges), in R. Returns (the reason word CONTENT or None, E_in
+    in R). E_cap is the caller's (P5's; no default here); the re-cut at L_cap,win / 2 is P5's."""
+    e_in_R = float(facts["edge_in_um"]) / float(R)
+    return ("CONTENT" if e_in_R > float(e_cap_R) else None), e_in_R
+
+
+def check_no_port(*psets):
+    """RULE F2 (P10BC-R5): NO LUMPED PORT IS DRAWN in a library model: no Ports in a polygon set and no port sheet (the
+    junction-gap windows included; the squares stay as records in the facts)."""
+    for s in psets:
+        sheets = [q["Conductor"] for pl in s["Planes"] for q in pl["Polygons"] if q["Conductor"].startswith("port_")]
+        if s.get("Ports") or sheets:
+            raise ValueError("F2: a lumped port is drawn in %s (%d ports, sheets %s)" % (s.get("Name"), len(s.get("Ports", [])), sheets))
+
+
+def place_walls(severity, x0, x1, y0, y1, lo, hi, rule="B2r"):
+    """B2 / B2r: the walls of the box (x0, x1, y0, y1) moved outward in B2_STEP moves (never past the device's own wall
+    lo / hi) until no wall conflicts; severity(box) -> {wall: the smallest angle of its conflicts}.
+    rule "B2r" (round 3): every wall has its own B2_STEPS moves, the box after the last move is checked, and a wall that
+    still conflicts goes back to the position it tried whose conflicts are the least shallow (the largest smallest angle;
+    a near touch counts 0 deg), the smaller move first. rule "round2": round 2's loop (B2_STEPS checks of all walls
+    together, the box after the last move unchecked), kept for the tests. Returns ((x0, x1, y0, y1), shifts, the
+    conflicts left or None)."""
+    shifts = {"x0": 0, "x1": 0, "y0": 0, "y1": 0}
+    X0, X1, Y0, Y1 = x0, x1, y0, y1
+    at_device = lambda b: ((b == "x0" and x0 <= lo[0]) or (b == "x1" and x1 >= hi[0]) or  # noqa: E731
+                           (b == "y0" and y0 <= lo[1]) or (b == "y1" and y1 >= hi[1]))
+    tried = {b: [] for b in shifts}
+    it = 0
+    while rule == "B2r" or it < B2_STEPS:
+        it += 1
+        sev = {b: a for b, a in severity(sbox(x0, y0, x1, y1)).items() if not at_device(b)}
+        for b, a in sev.items():
+            tried[b].append((a, shifts[b]))
+        bad = {b for b in sev if shifts[b] < B2_STEPS} if rule == "B2r" else set(sev)
+        if not bad:
+            break
+        for b in bad:
+            shifts[b] += 1
+        x0 = max(lo[0], x0 - B2_STEP * ("x0" in bad)); x1 = min(hi[0], x1 + B2_STEP * ("x1" in bad))
+        y0 = max(lo[1], y0 - B2_STEP * ("y0" in bad)); y1 = min(hi[1], y1 + B2_STEP * ("y1" in bad))
+    if rule != "B2r" or not sev:
+        return (x0, x1, y0, y1), shifts, None
+    for b in sev:
+        shifts[b] = max(tried[b], key=lambda t: (t[0], -t[1]))[1]
+    x0, x1, y0, y1 = X0, X1, Y0, Y1
+    for _ in range(shifts["x0"]):
+        x0 = max(lo[0], x0 - B2_STEP)
+    for _ in range(shifts["x1"]):
+        x1 = min(hi[0], x1 + B2_STEP)
+    for _ in range(shifts["y0"]):
+        y0 = max(lo[1], y0 - B2_STEP)
+    for _ in range(shifts["y1"]):
+        y1 = min(hi[1], y1 + B2_STEP)
+    return (x0, x1, y0, y1), shifts, severity(sbox(x0, y0, x1, y1))
+
+
+def wall_severity(X, mt0, mc0, planes_dev, B):
+    """B2 / B2r: {wall: the smallest angle (deg) of its conflicts} over every conductor of every plane in the box B."""
+    sel0 = in_box(X, mt0, B, 1.0)
+    sev = {}
+    for p in planes_dev:
+        on0 = plane_tris(X, mt0[sel0], p["z"])
+        for c in set(mc0[sel0][on0].tolist()):
+            u = shapely.simplify(union_tris(X, mt0[sel0][on0 & (mc0[sel0] == c)]).intersection(B), 1e-9)
+            for b, a in wall_conflicts(polys_of(u), B, angles=True).items():
+                sev[b] = min(sev.get(b, 90.0), a)
+    return sev
+
+
+def wall_conflicts(polys, B, delta=0.1, max_deg=30.0, angles=False):
+    """BUILDER RULE B2 (E6): the walls that a metal boundary runs along (closer than delta, at less than max_deg), touches
+    at a lone vertex, or nearly touches (a vertex closer than delta), which the thick mesher cannot band
+    (first row r never dropped; a gap partition touching itself). Returns the set of walls: 'x0', 'x1', 'y0', 'y1'
+    (angles=True, round 3: {wall: the smallest angle in degrees of its conflicts; 0 for a touch or a short run})."""
+    x0, y0, x1, y1 = B.bounds
+    walls = {"x0": (0, x0), "x1": (0, x1), "y0": (1, y0), "y1": (1, y1)}
+    bad, worst = set(), {}
+
+    def hit(name, a):
+        bad.add(name)
+        worst[name] = min(worst.get(name, 90.0), a)
+    for q in polys:
+        for r in [q.exterior] + list(q.interiors):
+            c = np.asarray(r.coords)[:-1]
+            n = len(c)
+            for name, (ax, v) in walls.items():
+                on = np.abs(c[:, ax] - v) < 1e-7
+                for i in range(n):
+                    a, b = c[i], c[(i + 1) % n]
+                    if on[i] and on[(i + 1) % n]:
+                        if 1e-12 < np.linalg.norm(b - a) < delta:
+                            hit(name, 0.0)  # a wall run shorter than delta between two metal edges (fix round)
+                        continue  # a run along the wall: not a metal edge
+                    da, db = abs(a[ax] - v), abs(b[ax] - v)
+                    seg = b - a
+                    ln = np.linalg.norm(seg)
+                    if ln < 1e-12:
+                        continue
+                    ang = np.degrees(np.arcsin(min(1.0, abs(seg[ax]) / ln)))
+                    if ang < max_deg and min(da, db) < delta and max(da, db) > 1e-7:
+                        hit(name, float(ang))
+                    if 1e-7 <= da < delta and not on[(i - 1) % n]:
+                        hit(name, 0.0)  # a corner that nearly touches the wall
+                    if on[i] and not on[(i - 1) % n] and not on[(i + 1) % n]:
+                        hit(name, 0.0)  # a lone vertex on the wall
+    return worst if angles else bad

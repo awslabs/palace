@@ -93,6 +93,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.
+  - IDENTIFICATION v2, PACKAGE P7 (the application of stored responses; in progress; decision
+    2478): THE SURFACE-RESPONSE POINT LOCATOR MOVED, with no change of behaviour, out of
+    `surfaceresponseoperator.cpp` into `palace/models/surfaceresponselocator.hpp` /
+    `.cpp` (`ElementBox`, `ElementPointLocator`, `DistributedPointLocator`, their exchange
+    helpers and `ResolveMaxwellLineCoverage`; the class bodies stay inline in the header,
+    as the operator's unit compiled them before), so that the new identification's
+    application can locate its walls with them; a unit case checks the moved classes and
+    `LocateDistributedPoints` / `FindMaxwellSegmentIntersections` against answers recorded
+    before the move, bit for bit. Every output is unchanged. THE ARRAY CORE of the application
+    (`palace/models/identificationv2application.hpp` / `.cpp`, standard C++ only, compiled
+    with contraction off as P1's array units; reached by unit tests only): a stored entry as
+    arrays (a window's or corner cut's wall triangles, or a section's closed polyline; its
+    contact groups, drive rows and responses), the at-load checks (a refused entry is named,
+    reason STAMP), the gauge's mass products, the L2 projection of a wall load with the
+    contacts at their conductors' potentials in the reference conductor's gauge (the reference
+    and lift parts subtracted at the vertices; no mass inverse), the energies
+    per owned slot, and a corner member's sub-slots (their cover chained along the member's
+    stretch by geometry, no stored order read; reason SLOTS when more than 2 t of the stretch
+    is uncovered or a sub-slot reaches more than 2 t beyond an end); its test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
@@ -278,6 +297,56 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
+    idv2-p10b1, commit 4 of P10b): `devcut/jgap.py` reads the junction-gap class on each cut
+    (two conductors of one plane less than 0.25 R apart, or a lumped-port square inside the
+    cut, whatever the port's R, L or C: ruling P10BC-R23) and the retry trigger bounded by it
+    (every failed gate is G4 and every ray
+    of a failing plane lies in a gap of the class); where it holds the one retry is `gapgrade`
+    (the base numbers + rule B11, the window mesher's `gap_stations`) in place of the half.
+    The build record carries the class with its inputs, the K-160 flag of the class and the
+    named departure `D-jgap-1` on every built model of the class. On the 97 kept assets of
+    the builder lanes the trigger selects the same retries as the offline one; every one of
+    the 22 base G4 failures among them lies in a port square where the sentence also holds
+    (the code review's reading: with the ports removed the sentence alone holds 22 of 22), so
+    the class's bound on the trigger is not tested by any asset. No Palace
+    code, output or schema changes.
+  - THE DEVICE-CUT BUILDER WRITES ONE CANONICAL ZERO (rule F1-ZERO, ruling P10BC-R17; lane
+    idv2-p10b1, commit 3b of P10b): every number the cut writes (frame, row, the polygon
+    sets of every plane with their pockets and zones, chip, facts, the cut's device
+    coordinates) leaves it as +0.0, never -0.0, so that a problem moved, turned, mirrored or
+    renumbered writes the same bytes and the same thin and thick meshes (a new meshing test).
+    A defect inherited from the offline builders: on their 72 model cuts 23 carried a
+    negative zero; the meshes of 12 change in bytes with equal tetrahedra counts and gate
+    verdicts (equal as numbers on the 3 compared). No Palace code, output or schema changes.
+  - THE DEVICE-CUT BUILDER'S RECIPE, GATES, RETRY AND LEVELS (design note P10b+c section 4,
+    decision 2477; lane idv2-p10b1, commit 3 of P10b): `devcut/` meshes a cut model by the
+    recipe of record held as named constants (no environment variable changes it; another
+    profile is refused by name), gates both legs by G1-G8 (G7 at 1.12 R, the 0.5-R figure
+    printed only), makes the one automatic retry by rule (the half recipe, only when every
+    failed gate is G4 or G7), meshes the corner levels asked, ends a model that does not build
+    as a NUMBER (reason, kind, cause chain, sizes), and writes a build record with its stamps
+    (`python-lock.txt`), a mesh manifest and a byte-for-byte recheck. The thin window mesher
+    takes the builders' `Cavities` and `LocalSizes` keys (absent: the meshes of before byte
+    for byte). No Palace code, output or schema changes.
+  - THE DEVICE-CUT BUILDER'S CUT (design note P10b+c sections 2-3, decision 2477; lane
+    idv2-p10b1, commit 2 of P10b): a new build-time package
+    `examples/surface_response_library/devcut/` (Python 3, numpy, scipy, shapely) reads a
+    device from its mesh and its Palace configuration by rule (no file per design), cuts one
+    model problem in its own frame (rule F1), with R from the problem and the cut's micron
+    constants kept, kinds its conductors (a ground the cut severs stays one conductor), and
+    writes the window mesher's polygon sets, pockets and facts with no lumped port drawn
+    (rule F2). The device-cut lane's 72 model cuts are reproduced byte for byte. No Palace
+    code, output or schema changes.
+  - THE WINDOW MESHER TAKES THE LIBRARY BUILDERS' RULES BEHIND KEYWORDS (design note P10b+c
+    section 4.6, decision 2477; lane idv2-p10b1, commit 1 of P10b): the lineage's mesher-v3
+    to v6 rules (cavities, the ends attribute, vacuum slab levels, the bare plane, port faces,
+    rule B8's size boxes, the size at R) and the device-cut builders' F3
+    (`vertex_column_z_ratio`, `vertex_ladder_um`) and B11 (`gap_stations`) merged into
+    `examples/cpw3d_surface/window_validation/`. Every keyword absent writes the meshes of
+    before byte for byte (`test_keywords_absent.jl` against sha256 pinned from main's mesher
+    on Linux aarch64); a plane with no metal is now accepted. No Palace code, output or
+    schema changes.
   - THE SHARP LIMIT AND THE PROFILE OF THE LIBRARY BUILDERS (identification v2, package
     P10e; rulings P10AE-R1..R15): a Python module `examples/surface_response_library/limit/`
     that the 2D section and 3D device-cut builders import: the five profile parameters, the
