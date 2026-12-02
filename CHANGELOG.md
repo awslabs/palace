@@ -287,7 +287,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (the base numbers + rule B11, the window mesher's `gap_stations`) in place of the half.
     The build record carries the class with its inputs, the K-160 flag of the class and the
     named departure `D-jgap-1` on every built model of the class. On the 97 kept assets of
-    the builder lanes the trigger selects the same retries as the offline one. No Palace
+    the builder lanes the trigger selects the same retries as the offline one; every one of
+    the 22 base G4 failures among them lies in a port square where the sentence also holds
+    (the code review's reading: with the ports removed the sentence alone holds 22 of 22), so
+    the class's bound on the trigger is not tested by any asset. No Palace
     code, output or schema changes.
   - THE DEVICE-CUT BUILDER WRITES ONE CANONICAL ZERO (rule F1-ZERO, ruling P10BC-R17; lane
     idv2-p10b1, commit 3b of P10b): every number the cut writes (frame, row, the polygon
