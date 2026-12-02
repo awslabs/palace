@@ -1188,6 +1188,9 @@ convergence checks. Agreement between orders is not a rigorous continuum error b
 For response matrices the selected ownership also applies to `Q_total_ij` and the
 localized surface `Q_ij`. Ownership does not partition localized volume diagnostics;
 use `SaveLocalEdgeEnergy: false` when enabling `LocalizeEdgeEnergy` for matrix output.
+The quadrature points an ownership entry keeps (its slot and its `Region`), with their
+weights, edge-distance windows and nearest edges, are found once per entry and mesh and
+reused by every source's energies; this changes run time only, never a value.
 
 This path does not by itself qualify a library, establish convergence of the PDE
 field, or prove stability of the assembled domain correction. It is separate from
