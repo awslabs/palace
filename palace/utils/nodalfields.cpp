@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -307,8 +308,23 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
   };
   for (int k = 0; k < n; k++)
   {
-    // Not std::from_chars, which libc++ only has for floating point from LLVM 20. scn skips
-    // the whitespace before the number and accepts a leading +.
+#if defined(__cpp_lib_to_chars)
+    // std::from_chars where the standard library has it for floating point: scn is about 5
+    // times slower, with its overhead for each number.
+    Skip();
+    if (s < e && *s == '+')
+    {
+      s++;
+    }
+    const auto [end, ec] = std::from_chars(s, e, row[k]);
+    if (ec != std::errc())
+    {
+      return false;
+    }
+    s = end;
+#else
+    // libc++ has std::from_chars for floating point only from LLVM 20. scn skips the
+    // whitespace before the number and accepts a leading +.
     const auto result = scn::scan_value<double>(std::string_view(s, e - s));
     if (!result)
     {
@@ -316,6 +332,7 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
     }
     row[k] = result->value();
     s = result->range().data();
+#endif
     Skip();
     if (k + 1 < n)
     {
