@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <span>
 #include <string>
@@ -198,10 +199,14 @@ TEST_CASE("IdentificationV2 application: round 6's stored entries pass the at-lo
   const auto &entry = test.entry;
   const std::size_t n = entry.group.size(), R = entry.row_kind.size();
   const auto prepared = PrepareStoredEntry(entry);
+  REQUIRE(prepared.accepted);
   const std::size_t mode = prepared.mode_row.front(), lift = prepared.lift_row[1];
   const std::size_t contact =
       std::find(entry.group.begin(), entry.group.end(), 1) - entry.group.begin();
   REQUIRE(contact < n);
+  const std::size_t free_vertex =
+      std::find(entry.group.begin(), entry.group.end(), -1) - entry.group.begin();
+  REQUIRE(free_vertex < n);
   const auto Refused = [](const StoredEntry &faulty, const std::string &what)
   {
     const auto refused = PrepareStoredEntry(faulty);
@@ -237,6 +242,15 @@ TEST_CASE("IdentificationV2 application: round 6's stored entries pass the at-lo
   faulty = entry;
   faulty.cells[7] = static_cast<int>(n);
   Refused(faulty, "names vertex");
+  faulty = entry;
+  faulty.rows[mode * n + free_vertex] = std::numeric_limits<double>::quiet_NaN();
+  Refused(faulty, "not finite");
+  faulty = entry;
+  faulty.X[0] = std::numeric_limits<double>::infinity();
+  Refused(faulty, "not finite");
+  faulty = entry;
+  faulty.responses[0].Q[0] = std::numeric_limits<double>::quiet_NaN();
+  Refused(faulty, "not a finite matrix");
 }
 
 TEST_CASE("IdentificationV2 application: the CHECK sources and a common shift (T17-a)",
