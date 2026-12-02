@@ -1,0 +1,270 @@
+{
+ "Boundaries": {
+  "Postprocessing": {
+   "Dielectric": [
+    {
+     "Index": 1,
+     "Type": "SA",
+     "Attributes": [
+      6
+     ],
+     "Thickness": 0.002,
+     "Permittivity": 4.0,
+     "LossTan": 0.001,
+     "Region": {
+      "BoxMin": [
+       -28.33,
+       -8.379999999999999,
+       -1.7
+      ],
+      "BoxMax": [
+       8.379999999999999,
+       27.607446,
+       1.7
+      ]
+     },
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipGroup": 1,
+     "OwnershipSlot": 0,
+     "OwnershipQuadratureOrder": 8,
+     "LocalizeEdgeEnergy": true,
+     "SaveLocalEdgeEnergy": false,
+     "EdgeAttributes": [
+      6
+     ],
+     "EdgeExcludeAttributes": [
+      3
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeDistanceSmoothing": 0.0
+    },
+    {
+     "Index": 2,
+     "Type": "SA",
+     "Attributes": [
+      6
+     ],
+     "Thickness": 0.002,
+     "Permittivity": 4.0,
+     "LossTan": 0.001,
+     "Region": {
+      "BoxMin": [
+       -28.33,
+       -8.379999999999999,
+       -1.7
+      ],
+      "BoxMax": [
+       8.379999999999999,
+       27.607446,
+       1.7
+      ]
+     },
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipGroup": 1,
+     "OwnershipSlot": 1,
+     "OwnershipQuadratureOrder": 8,
+     "LocalizeEdgeEnergy": true,
+     "SaveLocalEdgeEnergy": false,
+     "EdgeAttributes": [
+      6
+     ],
+     "EdgeExcludeAttributes": [
+      3
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeDistanceSmoothing": 0.0
+    },
+    {
+     "Index": 3,
+     "Type": "MS",
+     "Attributes": [
+      5,
+      8
+     ],
+     "Thickness": 0.002,
+     "Permittivity": 11.45,
+     "LossTan": 0.001,
+     "Region": {
+      "BoxMin": [
+       -28.33,
+       -8.379999999999999,
+       -1.7
+      ],
+      "BoxMax": [
+       8.379999999999999,
+       27.607446,
+       1.7
+      ]
+     },
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipGroup": 2,
+     "OwnershipSlot": 0,
+     "OwnershipQuadratureOrder": 8,
+     "LocalizeEdgeEnergy": true,
+     "SaveLocalEdgeEnergy": false,
+     "EdgeAttributes": [
+      6
+     ],
+     "EdgeExcludeAttributes": [
+      3
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeDistanceSmoothing": 0.0
+    },
+    {
+     "Index": 4,
+     "Type": "MS",
+     "Attributes": [
+      5,
+      8
+     ],
+     "Thickness": 0.002,
+     "Permittivity": 11.45,
+     "LossTan": 0.001,
+     "Region": {
+      "BoxMin": [
+       -28.33,
+       -8.379999999999999,
+       -1.7
+      ],
+      "BoxMax": [
+       8.379999999999999,
+       27.607446,
+       1.7
+      ]
+     },
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipGroup": 2,
+     "OwnershipSlot": 1,
+     "OwnershipQuadratureOrder": 8,
+     "LocalizeEdgeEnergy": true,
+     "SaveLocalEdgeEnergy": false,
+     "EdgeAttributes": [
+      6
+     ],
+     "EdgeExcludeAttributes": [
+      3
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeDistanceSmoothing": 0.0
+    },
+    {
+     "Index": 5,
+     "Type": "MA",
+     "Attributes": [
+      4,
+      7
+     ],
+     "Thickness": 0.002,
+     "Permittivity": 10.0,
+     "LossTan": 0.001,
+     "Region": {
+      "BoxMin": [
+       -28.33,
+       -8.379999999999999,
+       -1.7
+      ],
+      "BoxMax": [
+       8.379999999999999,
+       27.607446,
+       1.7
+      ]
+     },
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipGroup": 3,
+     "OwnershipSlot": 0,
+     "OwnershipQuadratureOrder": 8,
+     "LocalizeEdgeEnergy": true,
+     "SaveLocalEdgeEnergy": false,
+     "EdgeAttributes": [
+      6
+     ],
+     "EdgeExcludeAttributes": [
+      3
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeDistanceSmoothing": 0.0
+    },
+    {
+     "Index": 6,
+     "Type": "MA",
+     "Attributes": [
+      4,
+      7
+     ],
+     "Thickness": 0.002,
+     "Permittivity": 10.0,
+     "LossTan": 0.001,
+     "Region": {
+      "BoxMin": [
+       -28.33,
+       -8.379999999999999,
+       -1.7
+      ],
+      "BoxMax": [
+       8.379999999999999,
+       27.607446,
+       1.7
+      ]
+     },
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipGroup": 3,
+     "OwnershipSlot": 1,
+     "OwnershipQuadratureOrder": 8,
+     "LocalizeEdgeEnergy": true,
+     "SaveLocalEdgeEnergy": false,
+     "EdgeAttributes": [
+      6
+     ],
+     "EdgeExcludeAttributes": [
+      3
+     ],
+     "EdgeFrameNormal": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "EdgeDistances": [
+      1.9
+     ],
+     "EdgeDistanceSmoothing": 0.0
+    }
+   ]
+  }
+ }
+}
