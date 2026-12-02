@@ -150,6 +150,8 @@ def read(path, R, t_R):
     if held and len(held) < len(RECORD):
         miss = sorted(set(RECORD) - set(held))
         raise StationRefused(miss[0], "-", "a field of the station record is missing")
+    if held and not isinstance(head.get("metal_definition"), str):
+        raise StationRefused("metal_definition", "-", "the record's conductors not named")
     for name, (dtype, tail) in list(full_set().items()) + [(k, RECORD[k]) for k in held]:
         if name not in listed:
             raise StationRefused(name, "-", "a field of the full set is missing")
@@ -337,6 +339,7 @@ def record(st, k):
         K=int(a["K"][k]),
         K_cause=K_CAUSES[int(a["K_cause"][k])],
         K_grow=float(a["K_grow"][k]),
+        metal_definition=st.header["metal_definition"],  # T2: the one definition of metal
     )
 
 

@@ -2,35 +2,34 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The store of a 2D section build: one BUILD of the library written as the shared schema
-page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record by decision 2486, sha256
-016186152455333092ed52fbe54f786f9f12bc54c5a28eae428361a275609067; page sections cited).
+page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7b by decision
+2498, sha256 2ea4fe1e4794b11b2ef99445a9de0a20dc5f943eb288ef5db29bcb71ca921fe0; page sections
+cited).
 
-A build is the directory
-sections/<sha>/<recipe version>/<profile stamp>/<limit form>/b<NNNN> (I1) holding entry.json
-(B), entry.npz (F: numpy.savez, every member stored, functions as rows: xy, s, group, L, Z,
-w and the served Q_s0_<T> in J per 1-um slice) and records/ (I2: one stored file a record,
-<name>.gz by gzip level 6 with header time 0 and no name, the small build.json and
-convergence.json as they are, and records/manifest.json; a record's identity is the sha256
-of its uncompressed bytes), written as <target>.partial and renamed (C5): nothing stored is
-ever replaced; a re-make is a new serial with supersedes. A NOT-BUILT build is stored with
-its basis and no Q (X1), a WALL section in the same form, as a state with not_built null
-(X4, SCH-R23: the basis only where a model was made, else no entry.npz). The dispatch lock
-<store>/.lock/<sha> (an atomic mkdir) lets one driver build a sha at a time. THE INDEX IS
-NOT WRITTEN HERE (I3, Z5 (b); ruling P10AE-R17): after each batch the store calls THE ONE
-INDEX WRITER, the job driver's, through publish_batch(store, rows, index_writer): rows are
-the batch's Sections rows {key, name, entry_json_sha256, state, served, rank} (I3;
-index_row, served false); the writer takes <store>/.lock/index by an atomic mkdir, reports
-a stale lock and never breaks it, lists again every stored build no row names, marks each
-key's served build (SCH-R22: the newest BUILT, else WALL, else NOT-BUILT; one Changes row
-a change) and rewrites process-library.json as .partial + rename. write_file writes
-entry.json and
-entry.npz; write_records writes the records and read_record reads one back (I2). THE PAGE'S
-LINES: C5 l.21 (atomic write), B l.47-73 (entry.json), F1-F2 l.75-116 (entry.npz), G2 l.121
-(groups), N5 l.154 (the knots counterclockwise), S1 l.157 (one slot), Q1-Q2 l.166-176
-(limit, convergence), I1-I3 l.178-211 (names, THE RECORDS l.186-196, THE INDEX AND ITS ONE
-WRITER l.197-211), X l.212-225 (NOT-BUILT), T1-T2 l.227-243 (stamps), P2-P3 l.254-266 (the
-entry writer and the trace tool: their calls and exit words), R l.280-298 (the checks), Z5
-(b) l.325 (the one index-writer function)."""
+A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
+form>/b<NNNN> (I1) holding entry.json (B), entry.npz (F: numpy.savez, every member stored,
+functions as rows: xy, s, group, L, Z, w and the served Q_s0_<T> in J per 1-um slice) and
+records/ (I2: one stored file a record, <name>.gz by gzip level 6 with header time 0 and no
+name, the small build.json and convergence.json as they are, and records/manifest.json; a
+record's identity is the sha256 of its uncompressed bytes), written as <target>.partial and
+renamed (C5): nothing stored is ever replaced; a re-make is a new serial with supersedes. A
+NOT-BUILT build is stored with its basis and no Q (X1), a WALL section in the same form, as
+a state with not_built null (X4, SCH-R23: the basis only where a model was made, else no
+entry.npz). The dispatch lock <store>/.lock/<sha> (an atomic mkdir) lets one driver build a
+sha at a time. THE INDEX IS NOT WRITTEN HERE (I3, Z5 (b); ruling P10AE-R17): after each
+batch the store calls THE ONE INDEX WRITER, the job driver's, through publish_batch(store,
+rows, index_writer): rows are the batch's Sections rows {key, name, entry_json_sha256,
+state, served, rank} (I3; index_row, served false); the writer takes <store>/.lock/index by
+an atomic mkdir, reports a stale lock and never breaks it, lists again every stored build no
+row names, marks each key's served build (SCH-R22: the newest BUILT, else WALL, else NOT-
+BUILT; one Changes row a change) and rewrites process-library.json as .partial + rename.
+write_file writes entry.json and entry.npz; write_records writes the records and read_record
+reads one back (I2). THE PAGE'S LINES: C5 l.21 (atomic write), B l.47-73 (entry.json), F1-F2
+l.75-116 (entry.npz), G2 l.121 (groups), N5 l.154 (the knots counterclockwise), S1 l.157
+(one slot), Q1-Q2 l.166-176 (limit, convergence), I1-I3 l.178-211 (names, THE RECORDS
+l.186-196, THE INDEX AND ITS ONE WRITER l.197-211), X l.212-225 (NOT-BUILT), T1-T2 l.227-243
+(stamps), P2-P3 l.254-266 (the entry writer and the trace tool: their calls and exit words),
+R l.280-298 (the checks), Z5 (b) l.325 (the one index-writer function)."""
 
 import gzip
 import hashlib
@@ -56,8 +55,9 @@ from . import drive as DV
 from . import gates2d as GT
 from . import mesh2d as MH
 from . import smp as S
+from . import stations as STN
 
-PAGE_SHA256 = "016186152455333092ed52fbe54f786f9f12bc54c5a28eae428361a275609067"
+PAGE_SHA256 = "2ea4fe1e4794b11b2ef99445a9de0a20dc5f943eb288ef5db29bcb71ca921fe0"
 ENTRY_VERSION = 1
 RECIPE_VERSION = "p10a-1.0.0"
 TYPES = ("SA", "MS", "MA")
@@ -261,6 +261,46 @@ def k_cause(smp, K):
     return cause
 
 
+def station_record(station, rec, smp):
+    """P10AE-R32, R33: the representative station's record, required, of the product's
+    station file (in ANY library: a record of base 13's adapter is never stored); returns
+    the stored K and K_cause (the side that gave the stored K, the product's on a tie) and
+    the K_check."""
+    if station is None or station.get("substrate_side") not in (-1, 1):
+        raise ValueError(
+            "SHEET-SIDE: the station's substrate side %r"
+            % (station or {}).get("substrate_side")
+        )
+    if station.get("source") != STN.SCHEMA_P3B:
+        raise ValueError(
+            "K-RECORD: a record not of the product's station file: %r"
+            % station.get("source")
+        )
+    ok = type(station.get("K")) is int and type(station.get("K_grow")) is float
+    if not (
+        ok and station.get("K_cause") in STN.K_CAUSES and station.get("metal_definition")
+    ):
+        raise ValueError("K-RECORD: the station's record %r" % station)
+    if (station["K"] == 160) != (station["K_cause"] != "NONE") or station["K"] not in (
+        80,
+        160,
+    ):
+        raise ValueError(
+            "K-RECORD: K %r with K_cause %r" % (station["K"], station["K_cause"])
+        )
+    own = B.mode_count(smp)
+    builder = {"K": own, "K_cause": k_cause(smp, own)}
+    product = {"K": station["K"], "K_cause": station["K_cause"]}
+    K = rec.get("K", own)
+    if K < station["K"]:
+        raise ValueError(
+            "K-RECORD: the stored K %d below its record's %d" % (K, station["K"])
+        )
+    cause = product["K_cause"] if K == station["K"] else k_cause(smp, K)
+    word = "AGREE" if builder == product else "DISAGREE"
+    return K, cause, {"product": product, "builder": builder, "word": word}
+
+
 def entry_arrays(arr, smp, order, nl, built):
     """F2 in the page's layout: the knots (xy with one canonical zero, s, group in the
     canonical numbering), the basis as ROWS (L: the lifts in group order 1..G-1, Z: the
@@ -438,8 +478,10 @@ def state_of(rec, smp):
     return "NOT-BUILT", nb
 
 
-def entry_json(work, rec, smp, library, rank, state, not_built):
-    """B: entry.json of one build (name, serial, supersedes, npz_sha256 set at publish)."""
+def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
+    """B: entry.json of one build (name, serial, supersedes, npz_sha256 set at publish);
+    station: the representative station's record (station_record)."""
+    K, K_cause, rec["K_check"] = station_record(station, rec, smp)
     order, proc = group_order(smp), S.process(smp)
     a, legs = float(smp["a"]), rec.get("attempts", [{}])[-1].get("legs", [])
     conv = rec.get("attempts", [{}])[-1].get("convergence")
@@ -468,21 +510,23 @@ def entry_json(work, rec, smp, library, rank, state, not_built):
         npz_sha256=None, box={"lo": [-a, -a], "hi": [a, a]}, groups=groups_field(smp, order)
     )
     e.update(rep_conductors=[[int(g)] for g in order], slots=1, owned_slots=1)
-    K = rec.get("K", B.mode_count(smp))
     e.update(
         K=K,
-        K_cause=k_cause(smp, K),
+        K_cause=K_cause,
         convergence=None if conv is None else convergence_field(conv),
     )
     e["limit"] = limit_field(library.limit_form, levels, LE.exponents(proc))
     e["stamps"] = stamps_field(smp, library.rule_version, library.t_R)
     e["recorded"] = recorded_field(rec, legs, work)
+    e["recorded"]["metal_definition"] = station["metal_definition"]
+    e["substrate_side"] = station["substrate_side"]  # the preflight's, copied (SCH-R36)
     e["proof"] = {
         "builder_source_sha256": tree_sha(os.path.dirname(os.path.abspath(__file__)))
     }
     e["proof"].update(trace_tool="sections2d.store.make_traces " + RECIPE_VERSION)
     e["proof"]["trace_manifest"] = manifest
-    e.update(smp=S.identity(smp), rank=int(rank))
+    rec_K = {k: station[k] for k in ("K", "K_cause", "K_grow")}
+    e.update(smp=dict(S.identity(smp), **rec_K), rank=rank, box_of=None)
     e["created_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return e
 
@@ -603,11 +647,18 @@ def write_npz(part, A, state):
     return write_file(part, "entry.npz", buf.getvalue())[2]
 
 
-def write_build(store, work, library, rank):
+def write_build(store, work, library, rank, station=None, box=None):
     """P2, the entry writer of a section: the build in the work directory written as its
     store's next serial (<target>.partial, F5 (1) and the writer's checks, then the rename).
-    Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index row or None):
-    STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the .partial removed)."""
+    station: the plan's record of the representative station (P10AE-R32: required; else
+    K-RECORD or SHEET-SIDE); box: an entry built for a box (I4), which this builder does not
+    build (BOX). Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index
+    row or None): STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the
+    .partial removed)."""
+    if box is not None:  # P10AE-R32 (3): a named gap of v1, nothing stored
+        return "ENTRY REFUSED-INPUT - - (BOX: no section built for a box: P10AE-R32)", None
+    if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)):
+        return "ENTRY REFUSED-INPUT - - (RANK: rank %r is no integer)" % (rank,), None
     with open(os.path.join(work, "build-record.json")) as f:
         rec = json.load(f)
     with open(os.path.join(work, "smp.json")) as f:
@@ -620,7 +671,7 @@ def write_build(store, work, library, rank):
             why = "the box (a %g um) reaches the curvature axis (1 / |kappa| = %g um)"
             raise ValueError("CLIPPED-BOX: " + why % (smp["a"], 1.0 / abs(smp["kappa"])))
         state, nb = state_of(rec, smp)
-        e = entry_json(work, rec, smp, library, rank, state, nb)
+        e = entry_json(work, rec, smp, library, int(rank), state, nb, station)
     except ValueError as err:
         return "ENTRY REFUSED-INPUT - - (%s)" % err, None
     parent = "sections/%s/%s/%s/%s" % (

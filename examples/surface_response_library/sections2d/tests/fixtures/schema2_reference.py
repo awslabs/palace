@@ -28,12 +28,13 @@ TYPES, SNAP, EPS_M = ("SA", "MS", "MA"), 1e-6, 2.0 ** -40
 PROFILE = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
 STAMPS = {"profile", "interface_layers", "substrate_permittivity", "R_um", "length_unit", "t_R", "metal_law", "crack_form",
           "rule_version"}
-RECORDED = {"image", "tools", "threads", "platform", "ranks", "mesh_sha256", "inputs_sha256", "recipe_constants"}
+RECORDED = {"image", "tools", "threads", "platform", "ranks", "mesh_sha256", "inputs_sha256", "metal_definition", "recipe_constants"}
 COMMON = {"entry_version": int, "family": str, "kind": str, "key": str, "name": str, "build_serial": int, "supersedes": (str, None),
           "state": str, "flags": list, "not_built": (dict, None), "converted_from": (dict, None), "npz_sha256": (str, None),
           "box": dict, "groups": list, "rep_conductors": list, "K": int, "K_cause": str, "slots": int, "owned_slots": int,
-          "limit": dict, "convergence": (dict, None), "stamps": dict, "recorded": dict, "proof": dict, "created_utc": str}
-FIELDS = {"3D": dict(COMMON, frame=dict), "SECTION": dict(COMMON, smp=dict, rank=int)}
+          "limit": dict, "convergence": (dict, None), "stamps": dict, "recorded": dict, "proof": dict, "created_utc": str,
+          "rank": (int, None), "box_of": (dict, None), "substrate_side": int}                  # draft 7: rank both families (P6-R4); box_of (I4)
+FIELDS = {"3D": dict(COMMON, frame=dict, problem=(dict, None)), "SECTION": dict(COMMON, smp=dict)}   # problem: P6-R8
 INDEX = {"Version": int, "MatchingRadius": float, "MatchingTolerance": float, "Fabrication": dict, "MetalLaw": str,
          "CrackForm": str, "RuleVersion": str, "LimitForm": dict, "CurvatureTolerance": (float, None), "Test": bool, "Entries3D": list,
          "Sections": list, "Changes": list}
@@ -98,7 +99,7 @@ def strict(d, spec, where, version_key=None, version=None):
         raise Refused("FIELD-EXTRA", "%s %s" % (where, extra))
     for k, t in spec.items():
         ts = tuple(type(None) if x is None else x for x in (t if isinstance(t, tuple) else (t,)))
-        if not isinstance(d[k], ts) or (ts == (int,) and isinstance(d[k], bool)):
+        if not isinstance(d[k], ts) or (isinstance(d[k], bool) and bool not in ts):   # C4: a boolean is never an int (SCH-R36)
             raise Refused("FIELD-TYPE", "%s %s" % (where, k))
 
 
@@ -186,6 +187,17 @@ def check_records(bdir):
     return {n: hashlib.sha256(read_record(bdir, n, man)).hexdigest() for n in names}
 
 
+def check_convergence_record(bdir, e):
+    """Q2 (draft 7, P10BC-R38), the record reader's: a BUILT 3D product entry with convergence null holds records/convergence.json
+    = {state "NOT-MADE", reason (a non-empty str), ...}; else CONVERGENCE-REASON (the product never opens records/)."""
+    if e["family"] != "3D" or e["state"] != "BUILT" or e["converted_from"] is not None or e["convergence"] is not None:
+        return
+    man = load_json(os.path.join(bdir, "records", MANIFEST))
+    rec = json.loads(read_record(bdir, "convergence.json", man)) if "convergence.json" in [r["name"] for r in man["records"]] else None
+    if not (isinstance(rec, dict) and rec.get("state") == "NOT-MADE" and isinstance(rec.get("reason"), str) and rec["reason"].strip()):
+        raise Refused("CONVERGENCE-REASON", "convergence null and records/convergence.json %r" % (rec if rec is None else sorted(rec),))
+
+
 def zero_ok(x):
     """C3 on stored coordinates: no -0.0."""
     x = np.asarray(x, float)
@@ -235,6 +247,8 @@ def member_names(e):
         if s3:
             names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]
             names += ["seg_s%d" % i for i in range(e["owned_slots"])]
+        elif e["box_of"] is not None and e["box_of"]["region"]["cut"] == "OBLIQUE":   # I4, F2: an OBLIQUE section box entry
+            names += ["M%d_s0_%s" % (j, t) for j in (0, 1) for t in TYPES]
     return names
 
 
@@ -319,7 +333,7 @@ def check_shapes(e, A):
     want = {"X": (n, 3), "T": (lead(A["T"]), 3), "group": (n,), "sheet": (n,), "V": (rows, n)} if s3 else \
         {"xy": (n, 2), "s": (n,), "group": (n,), "L": (G - 1, n), "Z": (K, n), "w": (K,)}
     for k, a in A.items():
-        w = (rows, rows) if k.startswith("Q_s") else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" else \
+        w = (rows, rows) if k.startswith(("Q_s", "M0_s", "M1_s")) else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" else \
             (max(lead(a), 1), 2, 3) if k.startswith("seg_s") else want[k]
         if a.shape != w:
             q = k.startswith("Q_s") and a.shape == (rows + 2, rows + 2)
@@ -355,6 +369,8 @@ def check_geometry(e, A, R):
     area = walls(X, T)[2]
     if area.min() < 1e-14 * np.median(area):
         raise Refused("DEGENERATE", "%d" % int(np.sum(area < 1e-14 * np.median(area))))
+    if s3:
+        check_topology(A)                                                  # N6 (P7M-R19), after DEGENERATE
     kinds = [g["kind"] for g in e["groups"]]
     if [g["group"] for g in e["groups"]] != list(range(G)) or ("GROUND" in kinds and kinds[0] != "GROUND"):
         raise Refused("GROUPS", "groups %s kinds %s (G2)" % ([g["group"] for g in e["groups"]], kinds))
@@ -362,6 +378,16 @@ def check_geometry(e, A, R):
         raise Refused("NORMAL-INWARD", "%d of %d" % (int((~outward(X, T, lo, hi, R)).sum()), len(area)))
     if s3 and set(range(G)) - set(np.unique(g[g >= 0]).tolist()):
         raise Refused("NO-CONTACT", "groups %s" % sorted(set(range(G)) - set(np.unique(g[g >= 0]).tolist())))
+
+
+def check_topology(A):
+    """N6 (3D): THE WALL IS A SURFACE: no two triangles hold the same three vertices, no edge is held by more than two
+    triangles, every vertex lies in a triangle (exact counts; TOPOLOGY)."""
+    T = A["T"].astype(np.int64)
+    per_edge = np.unique(np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1), axis=0, return_counts=True)[1]
+    rep, lone = len(T) - len(np.unique(np.sort(T, axis=1), axis=0)), len(A["X"]) - len(np.unique(T.ravel()))
+    if rep or per_edge.max() > 2 or lone:
+        raise Refused("TOPOLOGY", "%d repeated, %d edges on more than two, %d vertices in none" % (rep, int((per_edge > 2).sum()), lone))
 
 
 def check_wall(A, field="electrostatic"):
@@ -384,8 +410,10 @@ def check_wall(A, field="electrostatic"):
     roots = np.unique(lab)
     sg = [set(g[(lab == k) & (sh == 1)].tolist()) for k in roots]
     ref = [i for i, s in enumerate(sg) if 0 in s]
-    if not ref or not all(sg):
-        raise Refused("NO-SHEET-CONTACT", "components %s of %d" % ([i for i, s in enumerate(sg) if not s], len(sg)))
+    ff = sorted(set(g[sh == 2].tolist()) - set(g[sh == 1].tolist()))   # G6 (draft 7): a group with FAR-FACE contacts only
+    if not ref or not all(sg) or ff:
+        raise Refused("NO-SHEET-CONTACT", "components %s of %d; far-face-only groups %s" % ([i for i, s in enumerate(sg) if not s],
+                                                                                         len(sg), ff))
     s0 = set().union(*(sg[i] for i in ref))                  # SCH-R29: the groups with a SHEET contact on a group-0 component
     apart = [i for i, s in enumerate(sg) if not s & s0]
     if apart and field == "maxwell":
@@ -412,6 +440,9 @@ def check_basis(e, A):
         Q = A["Q_s%d_%s" % (i, t)]
         if np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             raise Refused("SYMMETRY", "Q_s%d_%s" % (i, t))
+    for m in [k for k in A if k.startswith(("M0_s", "M1_s"))]:     # I4: a section box entry's moments, as Q (R9)
+        if np.abs(A[m] - A[m].T).max() > 1e-12 * np.abs(A[m]).max():
+            raise Refused("SYMMETRY", m)
     for i, t in cells if s3 else []:
         Q = A["Q_s%d_%s" % (i, t)]
         for c, qc in zip(A["C"], A["QC_s%d_%s" % (i, t)]):
@@ -430,7 +461,8 @@ def check_basis(e, A):
 
 
 def check_stamps(e, idx, item, fam, twice=False):
-    """R10 in the page's order: STAMP (T1 against the index, exact; K with K_cause), STAMP-CLASS (the two classes exact),
+    """R10 in the page's order: STAMP (T1 against the index, exact; K with K_cause), K-RECORD (the stored K at least its record's),
+    STAMP-CLASS (the two classes exact),
     CONVERTED and SERVED (the library's Test, I3), LISTING (the entry against its index row)."""
     fab, s = idx["Fabrication"], e["stamps"]
     want = {"profile": {k: fab[k] for k in PROFILE}, "interface_layers": fab["InterfaceLayers"],
@@ -442,9 +474,13 @@ def check_stamps(e, idx, item, fam, twice=False):
             raise Refused("STAMP", "%s: %r against the index's %r" % (k, s.get(k, "missing"), v))
     if {k: e["limit"][k] for k in ("form", "exponents")} != idx["LimitForm"]:
         raise Refused("STAMP", "limit %r" % e["limit"])
-    if e["K"] not in (80, 160) or e["K_cause"] not in ("JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "NONE") or \
-            (e["K"] == 160) != (e["K_cause"] != "NONE"):
+    if not k_domain_ok(e["K"], e["K_cause"]):
         raise Refused("STAMP", "K %r with K_cause %r" % (e["K"], e["K_cause"]))
+    rec = (e["problem"] if e["family"] == "3D" else e["smp"]) if e["converted_from"] is None else {"K": 0, "K_cause": "", "K_grow": 0.0}
+    if not (isinstance(rec, dict) and type(rec.get("K")) is int and isinstance(rec.get("K_cause"), str) and
+            type(rec.get("K_grow")) is float and e["K"] >= rec["K"]):     # P6-R28: at least the record's K; no record: K-RECORD
+        raise Refused("K-RECORD", "the stored K %d against its record %r" % (e["K"], {k: rec.get(k) for k in ("K", "K_cause", "K_grow")}
+                                                                         if isinstance(rec, dict) else None))
     if set(e["stamps"]) != STAMPS or set(e["recorded"]) != RECORDED:
         raise Refused("STAMP-CLASS", "stamps %s / recorded %s" % (sorted(set(e["stamps"]) ^ STAMPS),
                                                                sorted(set(e["recorded"]) ^ RECORDED)))
@@ -456,11 +492,60 @@ def check_stamps(e, idx, item, fam, twice=False):
         raise Refused("SERVED", "a served build in a test library")
     m, row = re.fullmatch(r".*/b(\d{4})", e["name"]), ("kind", e["kind"]) if fam == "3D" else ("rank", e.get("rank"))
     if twice or e["name"] != item["name"] or e["family"] != fam or e["key"] != item["key"] or e["state"] != item["state"] \
-            or item[row[0]] != row[1] or not m or int(m.group(1)) != e["build_serial"]:
+            or item[row[0]] != row[1] or item["rank"] != e["rank"] or not m or int(m.group(1)) != e["build_serial"]:
         raise Refused("LISTING", "%s%s" % (item["name"], " listed twice" if twice else " against its row"))
 
 
 CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG")
+
+
+PROBLEM = {"readings": list, "frames": list, "K": int, "K_cause": str, "K_grow": float}  # B's problem (P6-R8): strict top level
+REGION = {"3D": {"lo": list, "hi": list, "M": list}, "SECTION": {"cut": str, "interval": list, "inside": int, "z": (list, None)}}  # I4
+
+
+KCAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")   # B (SCH-R36; P6 note 7.6 (c): UNDECIDED)
+
+
+def k_domain_ok(K, cause):
+    """B: K 80 or 160, K_cause one of KCAUSES, 160 iff the cause is not NONE (the stored K and its record alike)."""
+    return type(K) is int and K in (80, 160) and cause in KCAUSES and (K == 160) == (cause != "NONE")
+
+
+def frame_form_ok(O, M):
+    """B (SCH-R36): a reading frame: O float[2], M float[2][2] passing H4 (1e-12) and C3 (the canonical zero)."""
+    if not (isinstance(O, list) and len(O) == 2 and all(type(v) is float for v in O) and isinstance(M, list) and len(M) == 2
+            and all(isinstance(r, list) and len(r) == 2 and all(type(v) is float for v in r) for r in M)):
+        return False
+    m = np.array(M, float)
+    return bool(np.array_equal(canon_m(m).view(np.uint64), m.view(np.uint64)) and zero_ok(O) and
+                np.abs(m @ m.T - np.eye(2)).max() <= 1e-12)
+
+
+def nested7(e):
+    """draft 7's nested objects (R1): frame.substrate_side -1 or +1; problem's readings (objects), frames and members rows;
+    box_of's region by family; a BUILT section that is not converted carries its convergence record (B, P10BC-R38)."""
+    if e["substrate_side"] not in (-1, 1):
+        raise Refused("FIELD-TYPE", "substrate_side %r" % (e["substrate_side"],))
+    p = e["problem"] if e["family"] == "3D" else None
+    if p is not None and not all(isinstance(r, dict) for r in p["readings"]):
+        raise Refused("FIELD-TYPE", "problem.readings: an object each")
+    for i, r in enumerate(p["frames"] if p else []):
+        strict(r, {"O": list, "M": list}, "problem.frames[%d]" % i)
+        if not frame_form_ok(r["O"], r["M"]):                     # B (SCH-R36): the shapes, H4 and C3
+            raise Refused("FIELD-TYPE", "problem.frames[%d] %r" % (i, r))
+    if p is not None and len(p["frames"]) != len(p["readings"]):
+        raise Refused("FIELD-TYPE", "problem: %d frames, %d readings" % (len(p["frames"]), len(p["readings"])))
+    rec = p if e["family"] == "3D" else e["smp"] if isinstance(e["smp"], dict) else None
+    if rec is not None and type(rec.get("K")) is int and isinstance(rec.get("K_cause"), str) and \
+            not k_domain_ok(rec["K"], rec["K_cause"]):              # B (SCH-R36): the K record's domain
+        raise Refused("FIELD-TYPE", "the K record: K %r, K_cause %r" % (rec["K"], rec["K_cause"]))
+    if e["box_of"] is not None:
+        strict(e["box_of"]["region"], REGION[e["family"]], "box_of.region")
+        if e["family"] == "SECTION" and (e["box_of"]["region"]["inside"] not in (-1, 1) or
+                                         e["box_of"]["region"]["cut"] not in ("ALONG", "OBLIQUE")):
+            raise Refused("FIELD-TYPE", "box_of.region.inside %r" % (e["box_of"]["region"]["inside"],))
+    if e["family"] == "SECTION" and e["state"] == "BUILT" and e["converted_from"] is None and e["convergence"] is None:
+        raise Refused("FIELD-TYPE", "a BUILT section without its convergence record (B; P10BC-R38)")
 
 
 def nested(e):
@@ -469,9 +554,12 @@ def nested(e):
            ("proof", {"builder_source_sha256": str, "trace_tool": str, "trace_manifest": dict})]
     sub += [("frame", {"O": list, "M": list, "mirror": bool, "z0": float})] if e["family"] == "3D" else []
     opt = [("not_built", {"cause": str, "chain": list, "end_words": dict, "node_h": float}),
-           ("converted_from", {"lane_path": str, "sha256": str}), ("convergence", {"eps_conv": float, "r_bar": float, "types": dict})]
+           ("converted_from", {"lane_path": str, "sha256": str}), ("convergence", {"eps_conv": float, "r_bar": float, "types": dict}),
+           ("box_of", {"parent": str, "region": dict, "region_sha256": str, "declared": dict})]   # I4; declared: SCH-R37
+    opt += [("problem", PROBLEM)] if e["family"] == "3D" else []
     for k, spec in sub + [(k, sp) for k, sp in opt if e[k] is not None]:
         strict(e[k], spec, k)
+    nested7(e)
     for i, g in enumerate(e["groups"]):
         strict(g, {"group": int, "kind": str, "served": bool, "sheets": list}, "groups[%d]" % i)
         if g["kind"] not in ("GROUND", "OWN", "OTHER"):
@@ -489,6 +577,139 @@ def nested(e):
         raise Refused("FIELD-TYPE", "limit.levels_um %r" % (lv,))
     if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):  # SCH-R24, R25
         raise Refused("LEVELS", "limit.levels_um %r" % (lv,))
+
+def canon_digest(obj):
+    """OP1's canonical key JSON: sha256 of json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)."""
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def key_of(e):
+    """B, I4: the key an entry must carry; None where the page checks none (a converted 3D entry's null problem; a section's
+    SMP sha, made by smp.py)."""
+    s3, b = e["family"] == "3D", e["box_of"]
+    owner = (e["problem"]["readings"] if e["problem"] is not None else None) if s3 else e["smp"]
+    if b is not None and owner is not None:
+        return canon_digest({"parent": b["parent"], "region_sha256": b["region_sha256"], "readings" if s3 else "smp": owner})
+    return canon_digest(owner) if s3 and owner is not None else None
+
+
+def check_box(e, idx):
+    """I4's conditions (BOX): the parent listed once in the same list, BUILT, ranked (not itself built for a box), and a 3D box
+    entry holding its owner's problem; the region cuts the model box (3D: the interiors meet by the separating-axis test on the
+    plan axes of both and on z, and not all box corners lie in the region's closure; a section: x0 < x1 inside the 2D box's x range,
+    z null or meeting its y range). Exact comparisons (the region's M: H4's 1e-12)."""
+    b, s3 = e["box_of"], e["family"] == "3D"
+    par = [r for r in idx["Entries3D" if s3 else "Sections"] if r["name"] == b["parent"]]
+    lo, hi, g = np.array(e["box"]["lo"], float), np.array(e["box"]["hi"], float), b["region"]
+    if len(par) != 1 or par[0]["state"] != "BUILT" or par[0]["rank"] is None or (s3 and e["problem"] is None) or \
+            (not idx["Test"] and not par[0]["served"]):            # SCH-R36 m1: the owner's SERVED entry (a product library)
+        raise Refused("BOX", "parent %s" % b["parent"])
+    if not s3:
+        x, z = g["interval"], g["z"]
+        if not (len(x) == 2 and lo[0] <= x[0] <= x[1] <= hi[0] and (x[0] < x[1]) == (g["cut"] == "OBLIQUE") and (z is None or (len(z) == 2 and max(z[0], lo[1]) < min(z[1], hi[1])))):
+            raise Refused("BOX", "region %s against the 2D box" % g)
+        return
+    rl, rh, M = np.array(g["lo"], float), np.array(g["hi"], float), np.array(g["M"], float)
+    ok = rl.shape == rh.shape == (3,) and M.shape == (2, 2) and np.abs(M @ M.T - np.eye(2)).max() <= 1e-12 and \
+        max(rl[2], lo[2]) < min(rh[2], hi[2])
+    if ok:
+        bc = np.array([[x, y] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])])          # the model box's plan corners
+        rc = np.array([[u, v] for u in (rl[0], rh[0]) for v in (rl[1], rh[1])]) @ M       # the region's, in the build frame
+        ok = all(max((bc @ a).min(), (rc @ a).min()) < min((bc @ a).max(), (rc @ a).max()) for a in np.vstack([np.eye(2), M]))
+        q = bc @ M.T
+        ok = ok and not (np.all((q >= rl[:2]) & (q <= rh[:2])) and rl[2] <= lo[2] and hi[2] <= rh[2])
+    if not ok:
+        raise Refused("BOX", "region %s does not cut the model box" % g)
+
+
+def check_json7(e, idx):
+    """R11 in the page's order (JSON-level): KEY (made and checked by the Python tools only: SCH-R31; the product computes no
+    digest), BOX, RANK (the entry's half; the index's in read_library)."""
+    k = key_of(e)
+    if k is not None and e["key"] != k:
+        raise Refused("KEY", "key %s against the digest %s of its problem" % (e["key"][:16], k[:16]))
+    if e["box_of"] is not None and e["box_of"]["region_sha256"] != canon_digest(e["box_of"]["declared"]):
+        raise Refused("KEY", "box_of.region_sha256 is not the digest of its declared Region (I4; SCH-R37)")
+    if e["box_of"] is not None:
+        check_box(e, idx)
+    if (e["rank"] is None) != (e["box_of"] is not None) or isinstance(e["rank"], bool):
+        raise Refused("RANK", "rank %r with box_of %s" % (e["rank"], "set" if e["box_of"] is not None else "null"))
+
+
+def json_equal(a, b):
+    """C2 (SCH-R33): equal AS JSON VALUES: every number as the binary64 it parses to (IEEE ==), arrays in order, objects by
+    their key sets and values; a boolean, a string and null only equal their own kind; never as bytes."""
+    if any(isinstance(v, (bool, str)) or v is None for v in (a, b)):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return float(a) == float(b)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(json_equal(a[k], b[k]) for k in a)
+    return False
+
+
+BOX_PLACED_TOL_UM = 1e-6   # I4 (SCH-R37): F2 / N2's coordinate tolerance, used for placed offsets: PROVISIONAL (Z2 (5))
+
+
+def find_box(entries, parent, problem, declared):
+    """I4 (SCH-R33, SCH-R37): the run's lookup of a box entry among the SERVED box entries' entry.json (ENTRIES): the parent
+    equal, the owner's problem (3D: problem; a section: smp) and declared equal AS JSON VALUES. Returns the entries found."""
+    return [x for x in entries if x["box_of"] is not None and x["box_of"]["parent"] == parent and
+            json_equal(x["problem"] if x["family"] == "3D" else x["smp"], problem) and
+            json_equal(x["box_of"]["declared"], declared)]
+
+
+def box_region_ok(region, declared, M_p, O_p, s_z, z_m, z0, tol=BOX_PLACED_TOL_UM):
+    """I4 (SCH-R37): THE GEOMETRY CHECK after a 3D box entry is found: the declared box (the tool's stand-in form {lo, hi}
+    float[3], device um: P4's form is provisional) mapped into the owner's build frame by the owner's placement (H2: M_p, O_p,
+    s_z, the member's sheet z_m, the entry's z0) equals the stored region: M = M_p^T within H4's 1e-12, lo and hi within tol
+    um. False: that owner's in-box part is RAW, reason BOX, counted (never a refusal of the entry)."""
+    L, H, Mp, Op = (np.array(v, float) for v in (declared["lo"], declared["hi"], M_p, O_p))
+    zl, zh = sorted((z0 + s_z * (L[2] - z_m), z0 + s_z * (H[2] - z_m)))
+    lo, hi = np.r_[L[:2] - Op, zl], np.r_[H[:2] - Op, zh]
+    return bool(np.abs(np.array(region["M"], float) - Mp.T).max() <= 1e-12 and
+                np.abs(np.array(region["lo"], float) - lo).max() <= tol and np.abs(np.array(region["hi"], float) - hi).max() <= tol)
+
+
+PROBLEM_FILE = {"problem_version": int, "kind": str, "key_digest": str, "t_R": float, "R": float, "O": list, "chord": list,
+                "S": list, "z0": float, "zf": (float, None), "dz_R": (float, None), "A": list, "B": list, "lab": list,
+                "cond": list, "own": list, "ground": list, "profile": dict, "owned": list, "members": list, "substrate_side": int,
+                "K": int, "K_cause": str, "K_grow": float, "device": dict}  # A (draft 7): no junction_ports (D2493)
+
+
+def read_problem(path):
+    """A's reader (C4): version 2 strict (a port field FIELD-EXTRA), members rows {member, stretch}, substrate_side +-1."""
+    P = load_json(path)
+    strict(P, PROBLEM_FILE, "problem file", "problem_version", 2)
+    for i, r in enumerate(P["members"]):
+        strict(r, {"member": str, "stretch": list}, "problem file members[%d]" % i)
+    if P["substrate_side"] not in (-1, 1):
+        raise Refused("FIELD-TYPE", "problem file substrate_side %r" % (P["substrate_side"],))
+    return P
+
+
+def read_plan_rows(rows, problem_of):
+    """H2 (SCH-R36 m9; P6 note v4 7.5, 11.2): THE PLAN RECORD's rows {member (the owner's canonical index, owners.npz), reading
+    [entry, i_r, i_m]} (C4), ONE ROW PER (member, entry), i_r in [0, len(problem.readings)) of its entry (problem_of: name ->
+    problem), i_m >= 0 (its bound: the member's own readings, the run's), else READING. Returns {(member, entry): (i_r, i_m)}."""
+    out = {}
+    for i, r in enumerate(rows):
+        strict(r, {"member": int, "reading": list}, "plan record row %d" % i)
+        rd = r["reading"]
+        if not (len(rd) == 3 and isinstance(rd[0], str) and all(type(v) is int for v in rd[1:])):
+            raise Refused("FIELD-TYPE", "plan record row %d reading %r" % (i, rd))
+        if rd[0] not in problem_of or not 0 <= rd[1] < len(problem_of[rd[0]]["readings"]) or rd[2] < 0 or (r["member"], rd[0]) in out:
+            raise Refused("READING", "plan record row %d: %r" % (i, r))
+        out[(r["member"], rd[0])] = (rd[1], rd[2])
+    return out
+
+
+def reading_finding(plan, member, entry, run_reading):
+    """H2: the run's own reading COMPARED with the plan record's: 'READING-DIFFERS' (a finding, counted), else None."""
+    return "READING-DIFFERS" if (member, entry) in plan and plan[(member, entry)] != run_reading else None
+
 
 def read_build(store, item, idx, fam, twice=False, path=None, field="electrostatic", facts=None):
     """every check of section R on one listed build IN THE PAGE'S ORDER (R1 ... R10; the first failure named); returns
@@ -515,11 +736,12 @@ def read_build(store, item, idx, fam, twice=False, path=None, field="electrostat
             facts.extend(got)
         check_basis(e, A)                                                      # R8, R9
     check_stamps(e, idx, item, fam, twice)                                     # R10
+    check_json7(e, idx)                                                        # R11 (draft 7)
     return e, A
 
 
-ITEM3D = {"key": str, "kind": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool}
-ITEM2D = {"key": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": int}
+ITEM3D = {"key": str, "kind": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": (int, None)}
+ITEM2D = {"key": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": (int, None)}
 
 
 def read_library(store, developer=None, field="electrostatic"):
@@ -549,7 +771,31 @@ def read_library(store, developer=None, field="electrostatic"):
     for (fam, k), v in served.items():
         if not idx["Test"] and sum(v) != 1:
             out["key " + k] = "REFUSED SERVED"
+    for rows in (idx["Entries3D"], idx["Sections"]):                        # R11 RANK, the index's half (I3): a key's rank
+        rk = {}
+        for r in rows:
+            rk.setdefault(r["key"], set()).add(r["rank"])
+        for k, s in rk.items():
+            if len(s) > 1 or any(x is not None and sum(x in t for t in rk.values()) > 1 for x in s):
+                out.setdefault("key " + k, "REFUSED RANK")
     return idx, out
+
+
+def scan(idx, fam, within, refused=(), K_of=None, k_member=0):
+    """I3's SCAN IN RANK, a REFERENCE of the page's sentence for its toys (P6's lookup is P6b's): WITHIN = the keys within t of a
+    member (3D) or a station (SECTION); REFUSED = names refused at load or at the read (R1-R11): each is PASSED OVER to the next in
+    rank (SCH-R32). Only each key's SERVED build, in rank, with ITS RECORD'S K at least the member's (K_of: name -> problem.K; a
+    section: its station record's smp.K; NEVER the stored K): the first BUILT one not refused serves (its name); a WALL one ends a
+    station's search; else 'NOT-BUILT' when one within t is NOT-BUILT; else 'STAMP' when every candidate was refused (a 3D owner
+    to tier 3, a station RAW, reason STAMP, counted); else None. Never another build of a served key."""
+    rows = sorted((r for r in idx["Entries3D" if fam == "3D" else "Sections"] if r["served"] and r["key"] in within and
+                   r["rank"] is not None and (K_of is None or K_of[r["name"]] >= k_member)), key=lambda r: r["rank"])
+    for r in rows:
+        if r["state"] == "WALL" and fam == "SECTION":
+            return "WALL"
+        if r["state"] == "BUILT" and r["name"] not in refused:
+            return r["name"]
+    return "NOT-BUILT" if any(r["state"] == "NOT-BUILT" for r in rows) else "STAMP" if rows else None   # both: tier 3 / RAW
 
 
 # ---------------------------------------------------------------- THE WRITER (the converter of section O; test-only)
@@ -652,7 +898,9 @@ def entry_json(fam, kind, key, recipe, profile, il, sub, box, groups, repc, K, K
          "stamps": {"profile": {k: float(profile[k]) for k in PROFILE}, "interface_layers": il,
                     "substrate_permittivity": sub, "R_um": 1.9, "length_unit": "um", "t_R": 0.02, "metal_law": "PEC",
                     "crack_form": "NONE", "rule_version": "10a"},
-         "recorded": recorded, "proof": proof, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+         "recorded": recorded, "proof": proof, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "rank": int(key[:7], 16), "box_of": None}         # draft 7: a converted key's rank from its digest (distinct keys)
+    e.update({"problem": None} if fam == "3D" else {})    # B: a converted 3D entry's problem is null
     e.update(extra)
     return e
 
@@ -662,13 +910,46 @@ def recorded_of(inputs):
     return {"image": "not recorded offline", "tools": {"numpy": np.__version__, "python": sys.version.split()[0]},
             "threads": {"OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "unset")}, "platform": "aarch64 AL2023",
             "ranks": None, "mesh_sha256": {}, "inputs_sha256": {os.path.basename(p): sha256(p) for p in inputs},
-            "recipe_constants": {}}
+            "metal_definition": None, "recipe_constants": {}}
+
+
+WALL_CHECKS = ("NO-CONTACT", "NO-SHEET-CONTACT")   # SCH-R34: a NOT-BUILT whose basis fails one is stored without it
+
+
+def stage(part, e, A, records):
+    """C5 / P2: the .partial directory: entry.npz STORED in F2's order (A None: none, npz_sha256 null), entry.json with
+    npz_sha256, records/ (I2: one file each, the manifest). Returns (the records' (name, bytes) items, the index item)."""
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(os.path.join(part, "records"))
+    e["npz_sha256"] = None
+    if A is not None:
+        np.savez(os.path.join(part, "entry.npz"),
+                 **{k: np.ascontiguousarray(A[k], dtype=np.dtype(dtype_of(k))) for k in member_names(e)})
+        e["npz_sha256"] = sha256(os.path.join(part, "entry.npz"))
+    with open(os.path.join(part, "entry.json"), "w") as f:
+        f.write(dumps(e))
+    items = [(fn, dumps(obj).encode("utf-8")) for fn, obj in records.items()]
+    write_records(os.path.join(part, "records"), items)
+    item = {"key": e["key"], "name": e["name"], "entry_json_sha256": sha256(os.path.join(part, "entry.json")),
+            "state": e["state"], "served": False}
+    item.update({"kind": e["kind"]} if e["family"] == "3D" else {}, rank=e["rank"])
+    return items, item
+
+
+def box_exists(store, idx, e):
+    """I4 (SCH-R37): a box entry whose key (its parent, its owner's readings or SMP, its declared box) already holds a build of
+    ANOTHER region is refused at store time (REFUSED-EXISTS); the same region is a re-make (I1)."""
+    for r in (idx["Entries3D" if e["family"] == "3D" else "Sections"] if e["box_of"] is not None else []):
+        if r["key"] == e["key"] and not json_equal(load_json(os.path.join(store, r["name"], "entry.json"))["box_of"]["region"],
+                                                   e["box_of"]["region"]):
+            raise SystemExit("REFUSED-EXISTS %s: a box entry of the same three with another region (SCH-R37)" % r["name"])
 
 
 def publish(store, idx, e, A, records):
     """C5 / P2: <target>.partial (entry.npz STORED in F2's order, entry.json with npz_sha256, records/), every check of R
     on the made files, then the rename. The serial is the next free under its parent (I1): a re-make is a NEW build whose
-    supersedes names the newest older one, which stays (nothing stored is replaced). Returns the index item."""
+    supersedes names the newest older one, which stays (nothing stored is replaced). SCH-R34: a NOT-BUILT whose stored basis
+    fails a wall check is stored WITHOUT it (npz_sha256 null; the refusal in records/build.json 'wall'). Returns the index item."""
     parent = os.path.dirname(e["name"])
     pd = os.path.join(store, parent)
     have = sorted(int(n[1:]) for n in (os.listdir(pd) if os.path.isdir(pd) else []) if re.fullmatch(r"b\d{4}", n))
@@ -678,24 +959,21 @@ def publish(store, idx, e, A, records):
     tgt = os.path.join(store, e["name"])
     if os.path.exists(tgt):
         raise SystemExit("REFUSED-EXISTS " + e["name"])
-    part = tgt + ".partial"
-    shutil.rmtree(part, ignore_errors=True)
-    os.makedirs(os.path.join(part, "records"))
-    np.savez(os.path.join(part, "entry.npz"),
-             **{k: np.ascontiguousarray(A[k], dtype=np.dtype(dtype_of(k))) for k in member_names(e)})
-    e["npz_sha256"] = sha256(os.path.join(part, "entry.npz"))
-    with open(os.path.join(part, "entry.json"), "w") as f:
-        f.write(dumps(e))
-    items = [(fn, dumps(obj).encode("utf-8")) for fn, obj in records.items()]
-    write_records(os.path.join(part, "records"), items)                # I2: one file each, the manifest
-    item = {"key": e["key"], "name": e["name"], "entry_json_sha256": sha256(os.path.join(part, "entry.json")),
-            "state": e["state"], "served": False}
-    item.update({"kind": e["kind"]} if e["family"] == "3D" else {"rank": e["rank"]})
-    fam = "3D" if e["family"] == "3D" else "SECTION"
+    box_exists(store, idx, e)                                          # I4 (SCH-R37)
+    part, fam = tgt + ".partial", "3D" if e["family"] == "3D" else "SECTION"
+    items, item = stage(part, e, A, records)
     try:
-        read_build(store, item, idx, fam, path=part)                   # refuses by name before anything is published
+        try:
+            read_build(store, item, idx, fam, path=part)               # refuses by name before anything is published
+        except Refused as r:                                           # SCH-R34: a NOT-BUILT whose wall fails a wall check
+            if e["state"] != "NOT-BUILT" or r.name not in WALL_CHECKS or A is None:
+                raise
+            records = dict(records, **{"build.json": dict(records.get("build.json", {}), wall={"refused": r.name, "why": str(r)})})
+            items, item = stage(part, e, None, records)                # stored WITHOUT its basis, the wall's facts in records
+            read_build(store, item, idx, fam, path=part)
         if check_records(part) != {n: hashlib.sha256(b).hexdigest() for n, b in items}:   # I2: the bytes back, sha256 equal
             raise Refused("RECORD-SHA", "the records read back are not the bytes written")
+        check_convergence_record(part, e)                              # Q2 (draft 7): a null record's reason
     except Refused as r:
         shutil.rmtree(part)
         raise SystemExit("ENTRY REFUSED-INPUT %s (%s) -" % (e["name"], r))
@@ -708,7 +986,7 @@ def index_row(store, name):
     p = os.path.join(store, name, "entry.json")
     e = load_json(p)
     row = {"key": e["key"], "name": name, "entry_json_sha256": sha256(p), "state": e["state"], "served": False}
-    row.update({"kind": e["kind"]} if e["family"] == "3D" else {"rank": e["rank"]})
+    row.update({"kind": e["kind"]} if e["family"] == "3D" else {}, rank=e["rank"])
     return row
 
 
@@ -722,8 +1000,13 @@ def relist(store, idx):
                 name = os.path.relpath(d, store)
                 if "entry.json" in files and name not in listed:
                     idx["Entries3D" if top == "3d" else "Sections"].append(index_row(store, name))
-    idx["Entries3D"].sort(key=lambda it: (it["key"], it["name"]))
-    idx["Sections"].sort(key=lambda it: it["rank"])
+    idx["Entries3D"].sort(key=list_order)
+    idx["Sections"].sort(key=list_order)
+
+
+def list_order(it):
+    """I3 (SCH-R36 m6): THE ONE ORDER of Entries3D and Sections: rank null last, rank, key, build serial, name."""
+    return (it["rank"] is None, it["rank"] or 0, it["key"], int(it["name"][-4:]), it["name"])
 
 
 def mark_served(idx, utc):
@@ -828,6 +1111,15 @@ def seg_rows(path, slots):
     return {i: np.array(v) for i, v in out.items()}
 
 
+def substrate_side(dev, z0):
+    """H4 (draft 7): a converted entry's own-sheet substrate side from its device record's plane at z0 (facing up: the substrate
+    below, -1; facing down: +1); never a literal."""
+    pl = [p for p in json.loads(str(np.load(dev)["planes_json"])) if abs(float(p["z"]) - z0) <= SNAP]
+    if len(pl) != 1 or pl[0].get("facing") not in ("up", "down"):
+        raise SystemExit("REFUSED-INPUT no one plane with its facing at z0 %r in %s" % (z0, dev))
+    return -1 if pl[0]["facing"] == "up" else 1
+
+
 def conv_r6(W, kind, wid):
     """O2: one window ('win') or corner cut ('cut') of end-to-end round 6 (built in the device frame: H4). The ground =
     device.npz ground_comp; the run = renames.json's name (route6.py:136-137); G2 by the metal its builder meshed (the device
@@ -887,7 +1179,8 @@ def build_r6(store, idx, W, kind, wid):
                    [[I["gdev"][I["inv"][k]]] for k in range(len(I["groups"]))], I["L"]["K"], I["K"], len(I["L"]["slots"]),
                    I["L"]["own_slots"], recorded_of([os.path.join(I["lib"], "basis.npz"), I["csv"], I["dev"]]), proof,
                    {"lane_path": os.path.relpath(I["lib"], V1), "sha256": sha256(os.path.join(I["lib"], "basis.npz"))},
-                   frame={"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]], "mirror": False, "z0": 0.0})
+                   frame={"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]], "mirror": False, "z0": 0.0},
+                   substrate_side=substrate_side(I["dev"], 0.0))
     rec = {"build.json": {"offline_lib_json": I["L"], "triangles_turned": turned, "run": I["run"]}}
     return publish(store, idx, e, A, rec), turned
 
@@ -916,7 +1209,8 @@ def conv_bldcut(chip="ctx002", model="corner-compound-m1618", run="bldcut-f3-ctx
     Kc = k_cause(L["K"], "junction" in w or "jgap" in w, "facing" in w and not w.startswith("nofacing"))
     M = canon_m(fr["M"])
     frame = {"O": canon(fr["O"]).tolist(), "M": M.tolist(), "mirror": bool(np.linalg.det(M) < 0), "z0": float(canon(P["z0"]))}
-    return A, box, turned, dict(L=L, lib=lib, P=P, csv=csvp, il=il, sub=sub, groups=groups, Kc=Kc, frame=frame, mdir=mdir)
+    side = substrate_side(os.path.join(mdir, "device.npz"), float(P["z0"]))
+    return A, box, turned, dict(L=L, lib=lib, P=P, csv=csvp, il=il, sub=sub, groups=groups, Kc=Kc, frame=frame, mdir=mdir, side=side)
 
 
 def build_bldcut(store, idx):
@@ -930,7 +1224,7 @@ def build_bldcut(store, idx):
                    box, I["groups"], [sorted(I["P"]["ground"])] + [[] for _ in I["groups"][1:]], I["L"]["K"], I["Kc"],
                    len(I["L"]["slots"]), 1, recorded_of([os.path.join(I["lib"], "basis.npz"), I["csv"], I["L"]["problem"]]),
                    proof, {"lane_path": os.path.relpath(I["lib"], V1), "sha256": sha256(os.path.join(I["lib"], "basis.npz"))},
-                   frame=I["frame"])
+                   frame=I["frame"], substrate_side=I["side"])
     rec = {"build.json": {"offline_lib_json": I["L"], "triangles_turned": turned}, "problem.json": I["P"]}
     return publish(store, idx, e, A, rec), turned
 
@@ -975,7 +1269,8 @@ def build_section(store, idx, rep="rep002-F", state="BUILT", not_built=None):
                    {"lo": lo.tolist(), "hi": hi.tolist()}, groups, [[order[k]] for k in range(len(order))], K,
                    k_cause(K, False, False), 1, 1, recorded_of([os.path.join(d, "response.npz"), os.path.join(d, "smp.json")]),
                    proof, {"lane_path": os.path.relpath(d, V1), "sha256": sha256(os.path.join(d, "response.npz"))},
-                   smp=ident, rank=int(smp["info"]["rank"]))
+                   smp=ident, rank=int(smp["info"]["rank"]),
+                   substrate_side=-1 if smp["facing"]["g"] > 0 else 1)   # H4: the facing sheet above: the substrate below
     e["limit"]["levels_um"] = sorted((float(h) for h in rec["levels_um"]), reverse=True)   # every level built, finest last
     if state != "BUILT":
         e.update(state=state, not_built=not_built)
@@ -1003,7 +1298,7 @@ def convert(store):
     out = {}
     for tag, fn in FIVE:
         item, turned = fn(store, idx)
-        idx["Sections" if "rank" in item else "Entries3D"].append(item)
+        idx["Entries3D" if "kind" in item else "Sections"].append(item)
         d = os.path.join(store, item["name"])
         out[tag] = {"name": item["name"], "triangles_turned": turned, "supersedes": load_json(os.path.join(d, "entry.json"))["supersedes"],
                     "bytes": {f: os.path.getsize(os.path.join(d, f)) for f in ("entry.json", "entry.npz")}}
@@ -1011,8 +1306,8 @@ def convert(store):
         out[tag]["records"] = {r["name"]: {"stored": stored_name(r["name"], r["bytes"]), "bytes": r["bytes"],
                                           "stored_bytes": r["stored_bytes"]} for r in man["records"]}
         out[tag]["records_read_back"] = check_records(d) == {r["name"]: r["sha256"] for r in man["records"]}
-    idx["Entries3D"].sort(key=lambda it: (it["key"], it["name"]))
-    idx["Sections"].sort(key=lambda it: it["rank"])
+    idx["Entries3D"].sort(key=list_order)
+    idx["Sections"].sort(key=list_order)
     write_index(store, idx)
     return out
 

@@ -299,7 +299,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
   - THE 2D SECTION BUILDER WITH A FACING PLANE (identification v2, package P10a; rulings
-    P10AE-R1..R30): a Python subpackage `examples/surface_response_library/sections2d/`.
+    P10AE-R1..R32): a Python subpackage `examples/surface_response_library/sections2d/`.
     `smp.py`: the section model problem (smp-1 read as stored; smp-2 adds the own edge's
     curvature `kappa` and the dielectric steps `walls`, each written only when not
     default), its canonical form and its name (the sha256, made by this tool only; a
@@ -323,10 +323,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     record names the Palace binary that ran, by its sha256 and GitTag, and the platform; a
     failed solve keeps its configuration and logs among the build's records).
     `store.py`: the build written to the store as the ruled schema page makes it
-    (decisions 2484, 2486, 2488; page sha256 af2e1e52...): one entry.json and one
+    (decisions 2484, 2486, 2488, 2498; the page at draft 7b, sha256 2ea4fe1e...): one
+    entry.json and one
     uncompressed entry.npz (the basis as rows, the served Q per type in J per 1-um
     slice), records/ (each record gzip'd with a manifest of its uncompressed and stored
     sha256; a non-finite number of a JSON record written null, the count stated in it),
+    the station's record copied from the product's station file (the own sheet's substrate
+    side, the product's K, K_cause and K_grow in the stored SMP; without it the write is
+    refused `SHEET-SIDE` or `K-RECORD`; the stored K at least the record's, the builder's
+    own beside it as a check), no entry built for a box (refused `BOX`), a rank an integer,
     a build serial, NOT-BUILT and WALL builds (a WALL in the NOT-BUILT form: the basis
     only, no response), the writer's checks of the levels (positive, strictly
     decreasing: `LEVELS`) and of the not_built field (filled exactly when NOT-BUILT:

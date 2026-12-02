@@ -156,6 +156,11 @@ def b13(path, rows=ROWS):
     return js, nz, keep
 
 
+MD = {
+    "metal_definition": "p3b-conductors planted"
+}  # the record's one definition of metal (T2)
+
+
 class TestStations(unittest.TestCase):
     def test_full_set_read_and_fold(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -288,26 +293,28 @@ class TestStations(unittest.TestCase):
             K_cause=np.zeros(len(ROWS), np.uint8),
             K_grow=np.full(len(ROWS), 0.25),
         )
+        rd = lambda p, a, **h: ST.read(write(p, a, **h), SM.R_UM, 0.02)  # noqa: E731
         with tempfile.TemporaryDirectory() as tmp:
-            f = ST.fold(
-                ST.read(write(tmp, dict(synth(), **recs())), SM.R_UM, 0.02), PROCESS
-            )
-            g = ST.fold(ST.read(write(tmp + "/b", synth()), SM.R_UM, 0.02), PROCESS)
+            f = ST.fold(rd(tmp, dict(synth(), **recs()), **MD), PROCESS)
+            g = ST.fold(rd(tmp + "/b", synth()), PROCESS)
             r = recs()
             del r["K_grow"]
             with self.assertRaises(ST.StationRefused) as cm:
-                ST.read(write(tmp + "/c", dict(synth(), **r)), SM.R_UM, 0.02)
-        want = dict(
-            source=ST.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.25
-        )
+                rd(tmp + "/c", dict(synth(), **r), **MD)
+            with self.assertRaises(ST.StationRefused) as cm2:
+                rd(tmp + "/d", dict(synth(), **recs()))  # its metal's definition unnamed
+        want = dict(source=ST.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE")
+        want.update(K_grow=0.25, metal_definition=MD["metal_definition"])
         self.assertEqual((f["record_of"], f["refused"]), ([want, want], {}))
         self.assertEqual(g["record_of"], [None, None])
-        self.assertEqual(cm.exception.field, "K_grow")
+        self.assertEqual(
+            (cm.exception.field, cm2.exception.field), ("K_grow", "metal_definition")
+        )
         for name, k, v in (("substrate_side", 0, 0), ("K", 1, 160), ("K_grow", 2, np.nan)):
             r = recs()
             r[name][k] = v
             with tempfile.TemporaryDirectory() as tmp:
-                h = ST.fold(ST.read(write(tmp, dict(synth(), **r)), SM.R_UM, 0.02), PROCESS)
+                h = ST.fold(rd(tmp, dict(synth(), **r), **MD), PROCESS)
             self.assertEqual(h["refused"][name]["stations"], 1, name)
 
     def test_adapter_refused_by_name(self):

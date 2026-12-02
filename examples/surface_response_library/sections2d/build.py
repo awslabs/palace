@@ -23,7 +23,7 @@ import os
 import platform
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -438,9 +438,13 @@ def run_attempts(smp, out, kn, src, recipe, palace, nd):
         growth = growth / 2.0
 
 
-def build(smp, out, recipe=None, palace=None):
-    """Build one section model into the work directory out; returns its build record."""
+def build(smp, out, recipe=None, palace=None, station=None):
+    """Build one section model into the work directory out; returns its build record.
+    station: the representative station's record (stations.record; P10AE-R32): where its K
+    is above the builder's own (S1.60), the build takes the larger (P10BC-R42)."""
     recipe = recipe or Recipe()
+    if station is not None and recipe.K is None and station["K"] > mode_count(smp):
+        recipe = replace(recipe, K=int(station["K"]))
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
@@ -448,6 +452,9 @@ def build(smp, out, recipe=None, palace=None):
         json.dump(smp, f, indent=1, sort_keys=True)
     rec = {"sha": S.sha(smp), "smp_version": smp["version"], "states": S.states(smp)}
     rec.update(status="NOT BUILT", causes=[], tool_versions=tool_versions())
+    rec["build_frame"] = "the own sheet's substrate drawn at y < 0"  # a fact, not the side
+    if station is not None:
+        rec["station"] = dict(station)
     refused = refusal(smp, recipe.wall_served)
     if refused is not None:
         rec.update(causes=[refused[0]], detail=refused[1])
