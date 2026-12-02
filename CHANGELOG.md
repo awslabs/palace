@@ -124,7 +124,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     their partials in an order that does not depend on their arrival, the least-squares
     potential, the conductor potentials, the spread, the residual, the closure, the
     imaginary share and the consistency reading over the field's largest conductor
-    potential difference (information: nothing acts on it here).
+    potential difference (information: nothing acts on it here). THE MEDIAN FORM's array
+    part (ruling P7M-R1): the 7-point rule's points on each stored triangle's medians, their
+    two stations, the weights made at load, a triangle's three complex loads from the field's
+    integrals along its medians, the owner's load for the electrostatic core's projection
+    (with the contacts at the conductor potentials) and the energies of both parts; on a
+    gradient it equals the electrostatic 7-point form.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

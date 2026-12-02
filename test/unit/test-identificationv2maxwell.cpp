@@ -1,12 +1,14 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Identification v2, package P7, commit p7-8a: the array core of the Maxwell feed (the
-// Maxwell part's design note 2.4-2.6, 2.9, 7.1, 9.2, 16; rulings P7M-R4..R6), on planted
-// walls: the unit known answers K1, K2 (array part), K2b (phi and the Im share), K3, K8,
-// K10 (array part), E-ORDER and FACTOR, each with the mutation that must fail it, and the
-// at-load refusals; beside them the comparison with the offline reference on stored walls
-// (a lane's export, PALACE_IDV2_P7M_REFERENCE).
+// Identification v2, package P7, commits p7-8a and p7-8d: the array core of the Maxwell
+// feed (the Maxwell part's design note 2.4-2.6, 2.9, 7.1, 9.2, 16; rulings P7M-R4..R6), on
+// planted walls: the unit known answers K1, K2 (array part), K2b (phi and the Im share),
+// K3, K8, K10 (array part), E-ORDER and FACTOR, each with the mutation that must fail it,
+// and the at-load refusals; for p7-8d (the median form's array part, ruling P7M-R1) K6,
+// K3-M2 (array part), K9, the energy parts of K2 and K2b and the station split; beside them
+// the comparison with the offline reference on stored walls (a lane's export,
+// PALACE_IDV2_P7M_REFERENCE).
 
 #include <algorithm>
 #include <cmath>
@@ -14,8 +16,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
@@ -406,6 +410,193 @@ PlantedWall TwoComponentWall(int groups, int second_group, std::uint8_t second_f
   const int second = AddGrid(wall, 6, 4, 6.0, 3.0, 0.0, 0.5, 0.5);
   MarkRow(wall, second, 6, 0, 0, 6, second_group, second_flag);
   return wall;
+}
+
+// THE MEDIAN FORM'S TEST SIDE (p7-8d). The four points of median k of triangle t: v_k, b_k,
+// the centroid, a_k, by their barycentric weights (the test's own, from the rule's orbits).
+void MedianPoints(const StoredEntry &entry, std::size_t t, int k, double P[4][3])
+{
+  const double *v[3] = {&entry.X[3 * entry.cells[3 * t]],
+                        &entry.X[3 * entry.cells[3 * t + 1]],
+                        &entry.X[3 * entry.cells[3 * t + 2]]};
+  const double own[4] = {1.0, kRuleOrbitB, 1.0 / 3.0, kRuleOrbitA};
+  for (int p = 0; p < 4; p++)
+  {
+    const double other = (p == 2) ? 1.0 / 3.0 : 0.5 * (1.0 - own[p]);
+    for (int x = 0; x < 3; x++)
+    {
+      P[p][x] = own[p] * v[k][x] + other * (v[(k + 1) % 3][x] + v[(k + 2) % 3][x]);
+    }
+  }
+}
+
+// A planted polynomial potential of degree 5 (V) and its linear in-plane rotation's
+// integral along a straight segment p -> q (exact by the midpoint rule: the field is
+// linear): R = omega (-(z - 1), 0, x - 2.5) in the wall's plane y = 0.
+double Quintic(const double *x)
+{
+  return 0.3 + 0.2 * x[0] - 0.1 * x[2] + 0.04 * x[0] * x[0] * x[2] -
+         0.003 * std::pow(x[0], 5) + 0.02 * std::pow(x[2], 4) * x[0];
+}
+
+double Rotation(const double *p, const double *q, double omega)
+{
+  const double m[3] = {0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * (p[2] + q[2])};
+  return omega * (-(m[2] - 1.0) * (q[0] - p[0]) + (m[0] - 2.5) * (q[2] - p[2]));
+}
+
+// The integral of E.dl along p -> q of a planted field (both parts).
+using LineIntegral = std::function<double(const double *, const double *)>;
+
+// The edge integrals of a planted field, in the wall's edge order.
+std::vector<double> EdgeIntegrals(const StoredEntry &entry, const MaxwellWall &wall,
+                                  const LineIntegral &field)
+{
+  std::vector<double> e(wall.edge_owner.size());
+  for (std::size_t i = 0; i < e.size(); i++)
+  {
+    e[i] = field(&entry.X[3 * wall.edges[2 * i]], &entry.X[3 * wall.edges[2 * i + 1]]);
+  }
+  return e;
+}
+
+// The median form's received loads of a planted field (both parts): each stretch held in
+// two halves, as by two cell ranks (one load a half a triangle), the halves' partials in
+// reverse.
+std::vector<TriangleMedianLoad> PlantedMedianLoads(const StoredEntry &entry,
+                                                   const MaxwellWall &wall,
+                                                   const LineIntegral &re,
+                                                   const LineIntegral &im)
+{
+  std::vector<TriangleMedianLoad> loads;
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    std::vector<MedianPartial> half[2];
+    for (int k = 0; k < 3; k++)
+    {
+      double P[4][3];
+      MedianPoints(entry, t, k, P);
+      for (int j = 0; j < 3; j++)
+      {
+        const double mid[3] = {0.5 * (P[j][0] + P[j + 1][0]), 0.5 * (P[j][1] + P[j + 1][1]),
+                               0.5 * (P[j][2] + P[j + 1][2])};
+        const int ti = static_cast<int>(t);
+        half[0].push_back({ti, k, j, re(P[j], mid), im(P[j], mid)});
+        half[1].insert(half[1].begin(), {ti, k, j, re(mid, P[j + 1]), im(mid, P[j + 1])});
+      }
+    }
+    for (int h = 0; h < 2; h++)
+    {
+      TriangleMedianLoad load;
+      load.triangle = static_cast<int>(t);
+      const auto l = TriangleMedianLoads(wall, static_cast<int>(t), half[h]);
+      std::copy(l.begin(), l.end(), load.load);
+      loads.push_back(load);
+    }
+  }
+  std::reverse(loads.begin(), loads.end());  // the owner reads no arrival order
+  return loads;
+}
+
+// b_i = SUM_T |T| SUM_q w_q g_q l_i(x_q) by the 7-point rule (the test's own sum), g given
+// per (triangle, median k, point p: 1 b_k, 2 the centroid (the mean over k is taken), 3
+// a_k).
+using RuleValue = std::function<double(std::size_t, int, int)>;
+std::vector<double> RuleLoad(const StoredEntry &entry, const RuleValue &g)
+{
+  std::vector<double> b(entry.group.size(), 0.0);
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    double grad[3][3];
+    const double area = Gradients(entry, t, grad);
+    const double gc = (g(t, 0, 2) + g(t, 1, 2) + g(t, 2, 2)) / 3.0;
+    for (int i = 0; i < 3; i++)
+    {
+      double s = kRuleWeightCentroid * gc / 3.0;
+      for (int k = 0; k < 3; k++)
+      {
+        const double lb = (i == k) ? kRuleOrbitB : 0.5 * (1.0 - kRuleOrbitB);
+        const double la = (i == k) ? kRuleOrbitA : 0.5 * (1.0 - kRuleOrbitA);
+        s += kRuleWeightB * lb * g(t, k, 1) + kRuleWeightA * la * g(t, k, 3);
+      }
+      b[entry.cells[3 * t + i]] += area * s;
+    }
+  }
+  return b;
+}
+
+// A drive basis and one response for a planted wall (the median form's tests): one lift a
+// group but the reference (1 on its contacts, 0 on the others, x / 5 on the free wall),
+// then K modes (0 on every contact; fixed polynomials M-orthonormalised twice on the wall's
+// P1 mass) and one SPD response Q over the rows (slot 0, SA).
+void AddBasis(PlantedWall &wall, std::size_t K)
+{
+  StoredEntry &entry = wall.entry;
+  const std::size_t n = entry.group.size();
+  for (int g = 1; g < entry.groups; g++)
+  {
+    entry.row_kind.push_back(StoredRowKind::kLift);
+    entry.row_group.push_back(g);
+    for (std::size_t v = 0; v < n; v++)
+    {
+      const int h = entry.group[v];
+      entry.rows.push_back((h < 0) ? entry.X[3 * v] / 5.0 : (h == g ? 1.0 : 0.0));
+    }
+  }
+  std::vector<std::vector<double>> modes;
+  const auto dot = [&entry](const std::vector<double> &u, const std::vector<double> &v)
+  {
+    const auto Mv = WallMassProduct(entry, v);
+    return std::inner_product(u.begin(), u.end(), Mv.begin(), 0.0);
+  };
+  for (std::size_t m = 0; m < K; m++)
+  {
+    std::vector<double> f(n, 0.0);
+    for (std::size_t v = 0; v < n; v++)
+    {
+      f[v] = (entry.group[v] < 0)
+                 ? std::pow(entry.X[3 * v], m % 3) * std::pow(entry.X[3 * v + 2], m / 3)
+                 : 0.0;
+    }
+    for (int pass = 0; pass < 2; pass++)
+    {
+      for (const auto &q : modes)
+      {
+        const double c = dot(q, f);
+        std::transform(f.begin(), f.end(), q.begin(), f.begin(),
+                       [c](double x, double y) { return x - c * y; });
+      }
+    }
+    const double norm = std::sqrt(dot(f, f));
+    std::transform(f.begin(), f.end(), f.begin(), [norm](double x) { return x / norm; });
+    modes.push_back(f);
+  }
+  for (const auto &f : modes)
+  {
+    entry.row_kind.push_back(StoredRowKind::kMode);
+    entry.row_group.push_back(-1);
+    entry.rows.insert(entry.rows.end(), f.begin(), f.end());
+  }
+  const std::size_t R = entry.row_kind.size();
+  std::vector<double> B(R * R), Q(R * R, 0.0);
+  std::uint64_t state = 21;
+  for (auto &x : B)
+  {
+    x = Uniform(state);
+  }
+  for (std::size_t i = 0; i < R; i++)
+  {
+    for (std::size_t j = 0; j <= i; j++)
+    {
+      double s = (i == j) ? 0.1 : 0.0;
+      for (std::size_t k = 0; k < R; k++)
+      {
+        s += B[k * R + i] * B[k * R + j];
+      }
+      Q[i * R + j] = Q[j * R + i] = s;
+    }
+  }
+  entry.responses.push_back({0, "SA", Q, std::nullopt});
 }
 
 }  // namespace
@@ -1127,4 +1318,331 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
       "%.1e, A_e %.1e\n",
       files, worst[0], worst[1], worst[2], worst[3], worst[8], worst[4], worst[5], worst[6],
       worst[7]);
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the median form = the electrostatic 7-point form on a "
+          "gradient (K6)",
+          "[identificationv2][Serial]")
+{
+  // Design note 3.3 (a), 9.2 K6 (ruling P7M-R1; commit p7-8d): a planted degree-5 V on a
+  // two-group wall with a drive basis; its edge integrals and its stretches' (V(start) -
+  // V(end), each stretch in two halves as by two cell ranks) through the Maxwell core and
+  // the median form give a = the electrostatic form (ii) (the test's own 7-point load of V,
+  // the contacts at the mean of V over each group's SHEET contacts) to 1e-12, both parts
+  // (Im = -0.6 Re). Mutation: the stations' parameters swapped.
+  auto planted = StandardWall(2);
+  AddBasis(planted, 6);
+  const auto &entry = planted.entry;
+  const auto prepared = PrepareStoredEntry(entry);
+  REQUIRE(prepared.accepted);
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  const LineIntegral re = [](const double *p, const double *q)
+  { return Quintic(p) - Quintic(q); };
+  const LineIntegral im = [](const double *p, const double *q)
+  { return -0.6 * (Quintic(p) - Quintic(q)); };
+  const auto read =
+      ReadMaxwellField(entry, wall, EdgeIntegrals(entry, wall, re),
+                       EdgeIntegrals(entry, wall, im), kNoSegments, kNoSegments, 1.0);
+  std::vector<double> b[2];
+  MedianLoad(entry, wall, read, PlantedMedianLoads(entry, wall, re, im), b);
+  const auto es = RuleLoad(entry,
+                           [&entry](std::size_t t, int k, int p)
+                           {
+                             double P[4][3];
+                             MedianPoints(entry, t, k, P);
+                             return Quintic(P[p]);
+                           });
+  std::vector<double> c(2, 0.0);
+  for (int g = 0; g < 2; g++)
+  {
+    for (const int v : wall.sheet_contacts[g])
+    {
+      c[g] += Quintic(&entry.X[3 * v]) / static_cast<double>(wall.sheet_contacts[g].size());
+    }
+  }
+  double worst = 0.0;
+  for (int p = 0; p < 2; p++)
+  {
+    const double scale = (p == 0) ? 1.0 : -0.6;
+    std::vector<double> es_p(es), c_p(c);
+    std::transform(es.begin(), es.end(), es_p.begin(),
+                   [scale](double x) { return scale * x; });
+    std::transform(c.begin(), c.end(), c_p.begin(),
+                   [scale](double x) { return scale * x; });
+    const auto a_m2 = ProjectWallLoad(entry, prepared, b[p], read.V[p]);
+    const auto a_es = ProjectWallLoad(entry, prepared, es_p, c_p);
+    double d = 0.0, s = 0.0;
+    for (std::size_t r = 0; r < a_es.size(); r++)
+    {
+      d = std::max(d, std::abs(a_m2[r] - a_es[r]));
+      s = std::max(s, std::abs(a_es[r]));
+    }
+    worst = std::max(worst, d / s);
+  }
+  CHECK(worst <= 1.0e-12);
+  std::printf("IDV2 P7M K6: |a(median form) - a(ES 7-point form)| / max %.2e (bar 1e-12)\n",
+              worst);
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the median form off a gradient (K3-M2, array part)",
+          "[identificationv2][Serial]")
+{
+  // Design note 3.3 (b), 9.2 K3-M2 (MINOR-5; p7-8d): E = -grad V + an O(1) in-plane
+  // rotation (linear: every line integral exact by the midpoint rule). The median form's
+  // load = the test's own 7-point load of g = phi(v_k) - the integral of E straight from
+  // v_k to each rule point, to 1e-12; printed: r, and the rotation's move of a under the
+  // median form and under the nodal form (b = M phi). Mutation: the median integrals not
+  // read (the nodal load M phi).
+  auto planted = StandardWall(2);
+  AddBasis(planted, 6);
+  const auto &entry = planted.entry;
+  const auto prepared = PrepareStoredEntry(entry);
+  REQUIRE(prepared.accepted);
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  const double omega = 0.5;
+  const LineIntegral field = [omega](const double *p, const double *q)
+  { return Quintic(p) - Quintic(q) + Rotation(p, q, omega); };
+  const LineIntegral none = [](const double *, const double *) { return 0.0; };
+  const auto e = EdgeIntegrals(entry, wall, field);
+  const std::vector<double> zero(e.size(), 0.0);
+  const auto read = ReadMaxwellField(entry, wall, e, zero, kNoSegments, kNoSegments, 1.0);
+  std::vector<double> b[2];
+  MedianLoad(entry, wall, read, PlantedMedianLoads(entry, wall, field, none), b);
+  const auto direct =
+      RuleLoad(entry,
+               [&](std::size_t t, int k, int p)
+               {
+                 double P[4][3];
+                 MedianPoints(entry, t, k, P);
+                 return read.phi[0][entry.cells[3 * t + k]] - field(P[0], P[p]);
+               });
+  double d = 0.0, s = 0.0;
+  for (std::size_t v = 0; v < direct.size(); v++)
+  {
+    d = std::max(d, std::abs(b[0][v] - direct[v]));
+    s = std::max(s, std::abs(direct[v]));
+  }
+  CHECK(d <= 1.0e-12 * s);
+  const LineIntegral gradient = [](const double *p, const double *q)
+  { return Quintic(p) - Quintic(q); };
+  const auto plain = ReadMaxwellField(entry, wall, EdgeIntegrals(entry, wall, gradient),
+                                      zero, kNoSegments, kNoSegments, 1.0);
+  std::vector<double> c[2];
+  MedianLoad(entry, wall, plain, PlantedMedianLoads(entry, wall, gradient, none), c);
+  const auto move = [](const std::vector<double> &x, const std::vector<double> &y)
+  {
+    double dd = 0.0, ss = 0.0;
+    for (std::size_t r = 0; r < x.size(); r++)
+    {
+      dd = std::max(dd, std::abs(x[r] - y[r]));
+      ss = std::max(ss, std::abs(y[r]));
+    }
+    return dd / ss;
+  };
+  const auto a_m2 = ProjectWallLoad(entry, prepared, b[0], read.V[0]);
+  const auto a_m2_plain = ProjectWallLoad(entry, prepared, c[0], plain.V[0]);
+  const auto a_m1 =
+      ProjectWallLoad(entry, prepared, WallMassProduct(entry, read.phi[0]), read.V[0]);
+  const auto a_m1_plain =
+      ProjectWallLoad(entry, prepared, WallMassProduct(entry, plain.phi[0]), plain.V[0]);
+  std::printf(
+      "IDV2 P7M K3-M2: the median load against the direct 7-point load of the planted "
+      "field %.2e (bar 1e-12); r %.3e; the rotation moves a by %.3e (median form) and "
+      "%.3e (nodal form) of the gradient's\n",
+      d / s, read.r, move(a_m2, a_m2_plain), move(a_m1, a_m1_plain));
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the contacts fixed at the SHEET potentials (K9)",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.7, 9.2 K9 (MAJOR-2; p7-8d): group 1's FAR-FACE contacts read 1.1 V, 0.1
+  // V/V off its SHEET contacts' 1 V (group 0 at 0 V; a P1 potential): the lift = 1 V to
+  // 1e-12 (the SHEET mean) and the median form's a = the planted projection (the test's own
+  // 7-point load of the potential, the contacts fixed at 0 and 1 V) to 1e-12. Mutation: V_k
+  // the mean over every contact of the group.
+  auto planted = StandardWall(2);
+  MarkRow(planted, 0, 10, 1, 8, 10, 1, kWallVertexFarFace);
+  AddBasis(planted, 6);
+  const auto &entry = planted.entry;
+  const auto prepared = PrepareStoredEntry(entry);
+  REQUIRE(prepared.accepted);
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  std::vector<double> V(entry.group.size());
+  for (std::size_t v = 0; v < V.size(); v++)
+  {
+    const int g = entry.group[v];
+    V[v] = (g < 0) ? 0.2 + 0.05 * entry.X[3 * v]
+                   : (g == 0 ? 0.0 : (planted.sheet[v] == kWallVertexSheet ? 1.0 : 1.1));
+  }
+  const auto Vh = [&](std::size_t t, int k, int p)
+  {
+    const double own[4] = {1.0, kRuleOrbitB, 1.0 / 3.0, kRuleOrbitA};
+    const double other = (p == 2) ? 1.0 / 3.0 : 0.5 * (1.0 - own[p]);
+    const int *T = &entry.cells[3 * t];
+    return own[p] * V[T[k]] + other * (V[T[(k + 1) % 3]] + V[T[(k + 2) % 3]]);
+  };
+  std::vector<double> e(wall.edge_owner.size()), zero(e.size(), 0.0);
+  for (std::size_t i = 0; i < e.size(); i++)
+  {
+    e[i] = V[wall.edges[2 * i]] - V[wall.edges[2 * i + 1]];
+  }
+  const auto read = ReadMaxwellField(entry, wall, e, zero, kNoSegments, kNoSegments, 1.0);
+  std::vector<TriangleMedianLoad> loads;
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    std::vector<MedianPartial> partials;
+    for (int k = 0; k < 3; k++)
+    {
+      for (int j = 0; j < 3; j++)
+      {
+        partials.push_back({static_cast<int>(t), k, j, Vh(t, k, j) - Vh(t, k, j + 1), 0.0});
+      }
+    }
+    TriangleMedianLoad load;
+    load.triangle = static_cast<int>(t);
+    const auto l = TriangleMedianLoads(wall, load.triangle, partials);
+    std::copy(l.begin(), l.end(), load.load);
+    loads.push_back(load);
+  }
+  std::vector<double> b[2];
+  MedianLoad(entry, wall, read, loads, b);
+  const auto planted_b = RuleLoad(entry, Vh);
+  const std::vector<double> fixed = {0.0, 1.0};
+  const auto a_planted = ProjectWallLoad(entry, prepared, planted_b, fixed);
+  const auto a = ProjectWallLoad(entry, prepared, b[0], read.V[0]);
+  double d = 0.0, s = 0.0;
+  for (std::size_t r = 0; r < a.size(); r++)
+  {
+    d = std::max(d, std::abs(a[r] - a_planted[r]));
+    s = std::max(s, std::abs(a_planted[r]));
+  }
+  const double lift = read.V[0][1] - read.V[0][0];
+  CHECK(std::abs(lift - 1.0) <= 1.0e-12);
+  CHECK(d <= 1.0e-12 * s);
+  std::printf(
+      "IDV2 P7M K9: the lift %.15f V (planted 1, the far face at 1.1); |a - the planted "
+      "a| / max %.2e (bar 1e-12)\n",
+      lift, d / s);
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the energies of both parts (K2, K2b energy parts)",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.7, 9.2 K2, K2b (ruling P7M-R4; p7-8d): through the median form and the
+  // electrostatic core, E = a_r^T Q a_r + a_i^T Q a_i: (K2) a gradient times exp(0.7 i) has
+  // the real field's energy to 1e-13; (K2b) two independent gradients have the sum of their
+  // energies to 1e-13, invariant under (Re, Im) -> exp(i theta) (Re, Im) to 1e-13.
+  // Mutations: the Im part dropped (x cos^2 0.7 = 0.585); a cross term 2 a_r^T Q a_i added.
+  auto planted = StandardWall(2);
+  AddBasis(planted, 6);
+  const auto &entry = planted.entry;
+  const auto prepared = PrepareStoredEntry(entry);
+  REQUIRE(prepared.accepted);
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  const std::vector<int> owned = {0};
+  const auto energy = [&](const LineIntegral &re, const LineIntegral &im)
+  {
+    const auto read =
+        ReadMaxwellField(entry, wall, EdgeIntegrals(entry, wall, re),
+                         EdgeIntegrals(entry, wall, im), kNoSegments, kNoSegments, 1.0);
+    std::vector<double> b[2];
+    MedianLoad(entry, wall, read, PlantedMedianLoads(entry, wall, re, im), b);
+    const auto a_re = ProjectWallLoad(entry, prepared, b[0], read.V[0]);
+    const auto a_im = ProjectWallLoad(entry, prepared, b[1], read.V[1]);
+    return MaxwellSlotEnergies(entry, a_re, a_im, owned).at(0).energy;
+  };
+  const auto second = [](const double *x)
+  { return 0.1 - 0.2 * x[2] + 0.05 * x[0] * x[2] + 0.01 * x[0] * x[0] * x[0]; };
+  const auto scaled = [](auto f, double c) -> LineIntegral
+  { return [f, c](const double *p, const double *q) { return c * (f(p) - f(q)); }; };
+  const auto mixed = [](auto f, auto g, double c, double s) -> LineIntegral
+  {
+    return [f, g, c, s](const double *p, const double *q)
+    { return c * (f(p) - f(q)) + s * (g(p) - g(q)); };
+  };
+  const LineIntegral none = [](const double *, const double *) { return 0.0; };
+  const double real = energy(scaled(Quintic, 1.0), none);
+  const double phased =
+      energy(scaled(Quintic, std::cos(0.7)), scaled(Quintic, std::sin(0.7)));
+  const double e1 = real, e2 = energy(scaled(second, 1.0), none);
+  const double both = energy(scaled(Quintic, 1.0), scaled(second, 1.0));
+  double rotation = 0.0;
+  for (const double theta : {0.4, 1.3, 2.9})
+  {
+    const double c = std::cos(theta), s = std::sin(theta);
+    rotation = std::max(rotation, std::abs(energy(mixed(Quintic, second, c, -s),
+                                                  mixed(Quintic, second, s, c)) /
+                                               both -
+                                           1.0));
+  }
+  CHECK(std::abs(phased / real - 1.0) <= 1.0e-13);
+  CHECK(std::abs(both / (e1 + e2) - 1.0) <= 1.0e-13);
+  CHECK(rotation <= 1.0e-13);
+  std::printf("IDV2 P7M K2/K2b ENERGY: phased / real - 1 %.2e, both / (E1 + E2) - 1 %.2e, "
+              "under rotation %.2e (bars 1e-13)\n",
+              phased / real - 1.0, both / (e1 + e2) - 1.0, rotation);
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the median form's station split and weights at load",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.2 (c), 3.3 (c) (p7-8d): on every triangle and median the stations lie at
+  // b_k = v_k + s_b (a_k - v_k) and the centroid at s_c (s_b 0.2155, s_c 0.7090) to 1e-15
+  // of the wall; each stretch's midpoint falls in its stretch; the weights at load sum to
+  // |T| (the rule's weights sum to 1) and M~ 1 = the P1 mass row sums, to 1e-14 relative
+  // (the rule's 15-digit constants).
+  const auto planted = StandardWall(2);
+  const auto &entry = planted.entry;
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  REQUIRE(wall.median_weights.size() == 9 * entry.cells.size());
+  double worst = 0.0, sum_error = 0.0;
+  std::vector<double> ones(entry.group.size(), 1.0), row(entry.group.size(), 0.0);
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    double g[3][3], total = 0.0;
+    const double area = Gradients(entry, t, g);
+    for (int k = 0; k < 3; k++)
+    {
+      double P[4][3];
+      MedianPoints(entry, t, k, P);
+      const double s[2] = {kMedianStationB, kMedianStationCentroid};
+      for (int x = 0; x < 3; x++)
+      {
+        for (int j = 0; j < 2; j++)
+        {
+          worst =
+              std::max(worst, std::abs(P[0][x] + s[j] * (P[3][x] - P[0][x]) - P[j + 1][x]));
+        }
+      }
+      for (int i = 0; i < 3; i++)
+      {
+        total += wall.median_weights[27 * t + 9 * k + i];
+        row[entry.cells[3 * t + i]] += wall.median_weights[27 * t + 9 * k + i];
+      }
+    }
+    sum_error = std::max(sum_error, std::abs(total / area - 1.0));
+  }
+  const auto mass = WallMassProduct(entry, ones);
+  double row_error = 0.0;
+  for (std::size_t v = 0; v < row.size(); v++)
+  {
+    row_error = std::max(row_error, std::abs(row[v] / mass[v] - 1.0));
+  }
+  CHECK(worst <= 1.0e-15 * 5.0);
+  // The rule's constants carry 15 digits: its weights sum to 1 within ~1e-15.
+  CHECK(sum_error <= 1.0e-14);
+  CHECK(row_error <= 1.0e-14);
+  const double s_b = kMedianStationB, s_c = kMedianStationCentroid;
+  CHECK(MedianStretch(0.5 * s_b) == 0);
+  CHECK(MedianStretch(0.5 * (s_b + s_c)) == 1);
+  CHECK(MedianStretch(0.5 * (s_c + 1.0)) == 2);
+  std::printf(
+      "IDV2 P7M STATIONS: s_b %.6f, s_c %.6f; the stations off the median %.2e um; the "
+      "weights' sum / |T| - 1 %.2e; M~ 1 / M 1 - 1 %.2e\n",
+      s_b, s_c, worst, sum_error, row_error);
 }

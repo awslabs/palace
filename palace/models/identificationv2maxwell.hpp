@@ -49,9 +49,10 @@ struct WallFactor
 // lowest vertex id) with one root each, the reference component, every group's SHEET
 // contacts (vertex ids ascending), R2.3's normal segments in vertex order (a FAR-FACE
 // vertex of a (component, group) with no SHEET contact, and its foot on the nearer sheet
-// plane) and the factor. Refused (reason STAMP, ruling P7M-R5): a component with no SHEET
-// contact; a component sharing no group with the reference one; no SHEET contact of group 0
-// (no V_ref); a group with no contact on the wall.
+// plane), the factor and the median form's weights (p7-8d). Refused (reason STAMP, ruling
+// P7M-R5): a component with no SHEET contact; a component sharing no group with the
+// reference one; no SHEET contact of group 0 (no V_ref); a group with no contact on the
+// wall.
 struct MaxwellWall
 {
   bool accepted = false;
@@ -67,6 +68,7 @@ struct MaxwellWall
   std::vector<int> segment_vertex;
   std::vector<double> segment_foot;
   WallFactor factor;
+  std::vector<double> median_weights;
 };
 
 // THE MAXWELL LOAD of a 3D entry: `sheet` = the stored flag per vertex, `sheet_planes` =
@@ -127,13 +129,80 @@ struct MaxwellFieldRead
 // integrals (vertex -> foot), both in the sense of the line (E.dl), both parts; A_max = the
 // field's largest conductor potential difference (an input: its maximum over ranks is the
 // caller's; IEEE's quotient when it is 0). phi solves K phi = -D^T M1 e by the factor, one
-// part after the other. Throws
-// on a refused wall or a size mismatch.
+// part after the other. Throws on a refused wall or a size mismatch.
 MaxwellFieldRead ReadMaxwellField(const StoredEntry &entry, const MaxwellWall &wall,
                                   std::span<const double> e_re,
                                   std::span<const double> e_im,
                                   std::span<const double> s_re,
                                   std::span<const double> s_im, double field_amplitude);
+
+//
+// THE MEDIAN FORM (commit p7-8d; ruling P7M-R1; design note 2.2 (c), 3.3): the
+// electrostatic 7-point rule (Dunavant degree 5, P7-R11) fed by the potential continued
+// along the medians. Median k of a triangle runs from vertex k to its a-orbit rule point;
+// its segment parameter s (0 at v_k, 1 at a_k) holds two stations, the b-orbit point and
+// the centroid, which cut it into three stretches (v_k -> b_k, b_k -> centroid, centroid ->
+// a_k). The potential at a rule point = phi(v_k) - the field's integral along the median up
+// to it (the centroid the mean of its three medians), so b_i = (M~ phi)_i - SUM over the
+// held intervals of I W_i.
+//
+
+// The rule: the a- and b-orbit points' barycentric weight at their own vertex, the weights.
+inline constexpr double kRuleOrbitA = 0.059715871789770, kRuleOrbitB = 0.797426985353087;
+inline constexpr double kRuleWeightA = 0.132394152788506, kRuleWeightB = 0.125939180544827,
+                        kRuleWeightCentroid = 0.225;
+
+// The stations in the segment parameter s: b_k at (1 - B) / (1 - A), the centroid at
+// (2 / 3) / (1 - A).
+inline constexpr double kMedianStationB = (1.0 - kRuleOrbitB) / (1.0 - kRuleOrbitA);
+inline constexpr double kMedianStationCentroid = (2.0 / 3.0) / (1.0 - kRuleOrbitA);
+
+// THE STATION SPLIT: the stretch (0, 1, 2) of a median interval, by its midpoint s.
+int MedianStretch(double s);
+
+// THE WEIGHTS AT LOAD (made by PrepareMaxwellWall into MaxwellWall::median_weights): per
+// triangle, median k, stretch j and vertex i, W = |T| x the sum of w_q l_i(x_q) over the
+// rule points of median k at or beyond stretch j's end (the centroid at w_0 / 3 on each
+// median; 27 a triangle, (k, j, i) row-major). M~_ik = W(k, 0, i): every point of median k
+// lies beyond v_k.
+std::vector<double> MedianWeights(const StoredEntry &entry);
+
+// One held median interval's integral of E.dl along the median (both parts).
+struct MedianPartial
+{
+  int triangle = 0, median = 0, stretch = 0;
+  double re = 0.0, im = 0.0;
+};
+
+// THE LOADS OF A TRIANGLE (what a cell rank sends, 3 complex loads, design note 3.3 (c)):
+// -SUM over its held intervals of I W(k, j, i), the intervals in the order of (median,
+// stretch, value): load[i] (Re), load[3 + i] (Im). Throws on another triangle's interval.
+std::vector<double> TriangleMedianLoads(const MaxwellWall &wall, int triangle,
+                                        std::span<const MedianPartial> partials);
+
+// A triangle's loads as received by the owner (one per cell rank that held a piece of it).
+struct TriangleMedianLoad
+{
+  int triangle = 0;
+  double load[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+};
+
+// THE OWNER'S LOAD of the median form, per part and vertex: triangle by triangle in the
+// stored order, (M~ phi)_i (phi of the field read, contacts included) and then the
+// triangle's received loads (ordered by their values: no arrival order is read). The input
+// b of the electrostatic core's ProjectWallLoad, with the field read's V as the group
+// potentials.
+void MedianLoad(const StoredEntry &entry, const MaxwellWall &wall,
+                const MaxwellFieldRead &read, std::span<const TriangleMedianLoad> loads,
+                std::vector<double> b[2]);
+
+// The energies per type of a member served by the entry, both parts: a_r^T Q a_r + a_i^T Q
+// a_i per owned slot (Q real symmetric: no cross term; design note 2.7), in
+// OwnedSlotEnergies' order.
+std::vector<TypeEnergy> MaxwellSlotEnergies(const StoredEntry &entry,
+                                            std::span<const double> a_re,
+                                            std::span<const double> a_im,
+                                            std::span<const int> owned_slots);
 
 }  // namespace palace::identv2
 

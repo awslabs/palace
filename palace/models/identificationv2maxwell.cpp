@@ -744,6 +744,7 @@ MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
     return refused;
   }
   wall.accepted = true;
+  wall.median_weights = MedianWeights(entry);
   return wall;
 }
 
@@ -855,6 +856,148 @@ MaxwellFieldRead ReadMaxwellField(const StoredEntry &entry, const MaxwellWall &w
   ResidualRecords(entry, wall, e, read);
   ContactRecords(entry, wall, field_amplitude, read);
   return read;
+}
+
+int MedianStretch(double s)
+{
+  return (s < kMedianStationB) ? 0 : ((s < kMedianStationCentroid) ? 1 : 2);
+}
+
+std::vector<double> MedianWeights(const StoredEntry &entry)
+{
+  const std::size_t nt = entry.cells.size() / 3;
+  std::vector<double> W(27 * nt);
+  for (std::size_t t = 0; t < nt; t++)
+  {
+    const double *p[3] = {&entry.X[3 * entry.cells[3 * t]],
+                          &entry.X[3 * entry.cells[3 * t + 1]],
+                          &entry.X[3 * entry.cells[3 * t + 2]]};
+    const double u[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+    const double v[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+    const double area =
+        0.5 * std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+                         u[0] * v[1] - u[1] * v[0]);
+    for (int k = 0; k < 3; k++)
+    {
+      for (int i = 0; i < 3; i++)
+      {
+        const double la = (i == k) ? kRuleOrbitA : 0.5 * (1.0 - kRuleOrbitA);
+        const double lb = (i == k) ? kRuleOrbitB : 0.5 * (1.0 - kRuleOrbitB);
+        const double beyond_centroid = kRuleWeightA * la;
+        const double beyond_b = beyond_centroid + kRuleWeightCentroid / 9.0;
+        double *w = &W[27 * t + 9 * k + i];
+        w[0] = area * (beyond_b + kRuleWeightB * lb);
+        w[3] = area * beyond_b;
+        w[6] = area * beyond_centroid;
+      }
+    }
+  }
+  return W;
+}
+
+std::vector<double> TriangleMedianLoads(const MaxwellWall &wall, int triangle,
+                                        std::span<const MedianPartial> partials)
+{
+  std::vector<MedianPartial> sorted(partials.begin(), partials.end());
+  for (const auto &p : sorted)
+  {
+    if (p.triangle != triangle || triangle < 0 ||
+        27 * static_cast<std::size_t>(triangle) >= wall.median_weights.size() ||
+        p.median < 0 || p.median > 2 || p.stretch < 0 || p.stretch > 2 ||
+        !std::isfinite(p.re) || !std::isfinite(p.im))
+    {
+      throw std::invalid_argument("a median partial is not of the triangle or not finite");
+    }
+  }
+  std::sort(sorted.begin(), sorted.end(),
+            [](const MedianPartial &p, const MedianPartial &q)
+            {
+              return std::tie(p.median, p.stretch, p.re, p.im) <
+                     std::tie(q.median, q.stretch, q.re, q.im);
+            });
+  std::vector<double> load(6, 0.0);
+  for (const auto &p : sorted)
+  {
+    const double *w = &wall.median_weights[27 * triangle + 9 * p.median + 3 * p.stretch];
+    for (int i = 0; i < 3; i++)
+    {
+      load[i] -= p.re * w[i];
+      load[3 + i] -= p.im * w[i];
+    }
+  }
+  return load;
+}
+
+void MedianLoad(const StoredEntry &entry, const MaxwellWall &wall,
+                const MaxwellFieldRead &read, std::span<const TriangleMedianLoad> loads,
+                std::vector<double> b[2])
+{
+  const std::size_t n = entry.group.size(), nt = entry.cells.size() / 3;
+  if (!wall.accepted || wall.median_weights.size() != 27 * nt || read.phi[0].size() != n ||
+      read.phi[1].size() != n)
+  {
+    throw std::invalid_argument(
+        "the median load's wall or field read does not match the entry");
+  }
+  std::vector<TriangleMedianLoad> sorted(loads.begin(), loads.end());
+  for (const auto &l : sorted)
+  {
+    if (l.triangle < 0 || static_cast<std::size_t>(l.triangle) >= nt ||
+        !std::all_of(l.load, l.load + 6, [](double x) { return std::isfinite(x); }))
+    {
+      throw std::invalid_argument("a triangle load is out of range or not finite");
+    }
+  }
+  std::sort(sorted.begin(), sorted.end(),
+            [](const TriangleMedianLoad &p, const TriangleMedianLoad &q)
+            {
+              return p.triangle < q.triangle ||
+                     (p.triangle == q.triangle &&
+                      std::lexicographical_compare(p.load, p.load + 6, q.load, q.load + 6));
+            });
+  std::size_t next = 0;
+  for (int p = 0; p < 2; p++)
+  {
+    b[p].assign(n, 0.0);
+  }
+  for (std::size_t t = 0; t < nt; t++)
+  {
+    const int *T = &entry.cells[3 * t];
+    const double *w = &wall.median_weights[27 * t];
+    for (int p = 0; p < 2; p++)
+    {
+      for (int i = 0; i < 3; i++)
+      {
+        double s = 0.0;
+        for (int k = 0; k < 3; k++)
+        {
+          s += w[9 * k + i] * read.phi[p][T[k]];
+        }
+        b[p][T[i]] += s;
+      }
+    }
+    for (; next < sorted.size() && sorted[next].triangle == static_cast<int>(t); next++)
+    {
+      for (int i = 0; i < 6; i++)
+      {
+        b[i / 3][T[i % 3]] += sorted[next].load[i];
+      }
+    }
+  }
+}
+
+std::vector<TypeEnergy> MaxwellSlotEnergies(const StoredEntry &entry,
+                                            std::span<const double> a_re,
+                                            std::span<const double> a_im,
+                                            std::span<const int> owned_slots)
+{
+  auto energies = OwnedSlotEnergies(entry, a_re, owned_slots);
+  const auto imaginary = OwnedSlotEnergies(entry, a_im, owned_slots);
+  for (std::size_t i = 0; i < energies.size(); i++)
+  {
+    energies[i].energy += imaginary[i].energy;
+  }
+  return energies;
 }
 
 }  // namespace palace::identv2
