@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2fold.hpp"
 #include "models/identificationv2geometry.hpp"
 
 using namespace palace;
@@ -208,4 +209,19 @@ TEST_CASE("IdentificationV2 fold inputs: P1's dump reads none of them; F is a co
   CHECK((fdump.chain_offsets == dump.chain_offsets && fdump.kept == dump.kept &&
          fdump.chain_ends == dump.chain_ends && fdump.raw_xyz == dump.raw_xyz &&
          fdump.piece_class == dump.piece_class && fdump.kept_offsets == dump.kept_offsets));
+}
+
+TEST_CASE("IdentificationV2 fold inputs: the reading's second form starts with no tie",
+          "[identificationv2][Serial]")
+{
+  // Fold-pin rulings FP-R6, FP-R7: an edge read without a tie at a branching point walks
+  // one section and carries no tie flag; the bound's flag is down until more than 4 tied
+  // branching points on one section or 16 sections in all.
+  const identv2::FoldReading r;
+  CHECK((!r.branch_tie && r.walks == 1 && !r.tie_bound));
+  identv2::FoldDecision d;
+  d.edges.resize(2);
+  d.edges[1].branch_tie = true;
+  d.edges[1].walks = 3;
+  CHECK((!d.edges[0].branch_tie && d.edges[0].walks == 1 && d.edges[1].walks == 3));
 }

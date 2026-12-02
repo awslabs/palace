@@ -7,6 +7,8 @@ its values concatenated with '<name>.off'; a list of records '<list>.off' and '<
 as its character). Columns are created as the C++ Writer creates them (a record field on its first record), so that a
 set written here and re-written by the C++ has the same columns and bytes. Used by dump_stage_a.py,
 dump_chain_reading.py and compare_chain_reading.py; numpy only."""
+import copy
+
 import numpy as np
 
 SEAMS = ["S-CONC", "S-EDGE", "S-MERGE", "S-JOIN", "S-LMAX", "S-THMAX", "S-MIX", "S-NSUB", "S-LCAP", "S-LOOP", "S-ALL",
@@ -212,6 +214,39 @@ def stage_a(cols, d, others, metal_left, X):
     cols.vector("others", np.asarray(others, float)[:, :2] if len(others) else [])
     cols.scalar("metal_left", 1 if metal_left else 0, "|u1")
     cols.scalar("guard_X", float(X))
+
+
+# THE STAGE-A CUT (design note 3.1): classify_chain's locals at the first line of stage B, read by a trace.
+CUT_NAMES = ("P", "s", "c", "T", "phi", "closed", "keep_map", "folds", "Fi", "Fo", "Fn", "st", "groups", "gV", "PhiV",
+             "FPhiV", "iso", "chain_pts", "vband_pts", "chain_g", "hulls", "isV", "isV_rec", "phiD", "wA", "C", "F_C",
+             "F_Cmax", "hi", "lo", "runs", "m_in")
+CAP = []   # per classify_chain call: (its locals at the cut, or None for a chain of no length; its res)
+
+
+def cut_line(fn):
+    """the first line of stage B in classify_chain (design note 3.1): 'subs = []' (fn: the function or its module)."""
+    import inspect
+    src, first = inspect.getsourcelines(getattr(fn, "classify_chain", fn))
+    hits = [first + k for k, line in enumerate(src) if line.strip() == "subs = []"]
+    if len(hits) != 1:
+        raise RuntimeError("dump: %d cut lines in classify_chain" % len(hits))   # not SystemExit: a pool worker
+    return hits[0]
+
+
+def tracer(code, cut):
+    """a trace of classify_chain only: its locals copied at the cut, paired with its return value."""
+    pending = {}
+
+    def local(frame, event, arg):
+        if event == "line" and frame.f_lineno == cut:
+            pending[id(frame)] = copy.deepcopy({k: frame.f_locals[k] for k in CUT_NAMES})
+        elif event == "return":
+            CAP.append((pending.pop(id(frame), None), arg))
+        return local
+
+    def glob(frame, event, arg):
+        return local if frame.f_code is code else None
+    return glob
 
 
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)   # every member's date: a set re-made gives the same bytes (the re-make proof)

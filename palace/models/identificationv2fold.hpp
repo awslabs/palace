@@ -17,12 +17,16 @@ namespace palace::identv2
 
 //
 // THE FOLD DECISION (package P2, design note 7; its pinned form is the fold-pin lane's
-// page, FOLD-PIN.md, and its goldens: ruling P2-R3). Every UNDECIDED edge of P1 (two metal
-// faces, not opposite) and every DIEL-UNDECIDED edge of the interface surface is read
-// SMOOTH or FOLD by the pinned statement on its NORMAL SECTION: the flood from the edge's
-// own triangles through shared sub-edges of every triangle the plane through M normal to d
-// cuts within D_section = R + sqrt 2 R of M, the two branches through the two faces, V = b2
-// reversed + b1, filtered with M fixed, read at M as one open chain. Standard headers only.
+// page, FOLD-PIN.md, and its goldens: ruling P2-R3; the form's SECOND VERSION, fold-pin
+// rulings FP-R2, FP-R6, FP-R7: golden v2 gates the fold commits). Every UNDECIDED edge of
+// P1 (two metal faces, not opposite) and every DIEL-UNDECIDED edge of the interface surface
+// is read SMOOTH or FOLD by the pinned statement on its NORMAL SECTION: the flood from the
+// edge's own triangles through shared sub-edges of every triangle the plane through M
+// normal to d cuts within D_section = R + sqrt 2 R of M (a vertex read on the plane pushes
+// every triangle holding it: the fan), the two branches through the two faces (at a
+// branching point the straightest continuation, site FP-TURN; a tie walks every candidate),
+// V = b2 reversed + b1, filtered with M fixed, read at M as one open chain. Standard
+// headers only.
 //
 
 // The answer, its kind and the edge's class after it (FOLD-PIN K2).
@@ -57,8 +61,9 @@ std::vector<Point3> CutTriangle(const std::array<Point3, 3> &P,
                                 const std::array<int, 3> &side);
 
 // One decision's margins in the goldens' form (FOLD-PIN K2 'margins'): the site's name
-// (FP-DIR, FP-AXIS, FP-NEAR, FP-BRANCH, FP-SENSE, FP-NORM / FP-NAXIS, FP-SIDE, FP-CLIP,
-// FP-JOIN, ...), the largest mu inside its guard, the smallest outside, the values inside.
+// (FP-DIR, FP-AXIS, FP-NEAR, FP-BRANCH, FP-TURN, FP-SENSE, FP-NORM / FP-NAXIS, FP-SIDE,
+// FP-CLIP, FP-JOIN, ...), the largest mu inside its guard, the smallest outside, the values
+// inside.
 struct FoldMargin
 {
   std::string site;
@@ -82,9 +87,17 @@ struct FoldSection
 
 // One edge's reading (FOLD-PIN K2; design note 7.3, 9.1): the edge (its index in the
 // classification's edge list, or in diel_edge when diel), its two ends (welded node ids,
-// lexicographic), the answer, kind and class after, the code of the reading at M, the four
-// orientation codes (d and the sense flipped), nseg / nV / nkept, FP-BRANCH, the kept
-// section's turn at M (deg) and length (statement um), and the decisions' margins.
+// lexicographic; a golden edge is matched by the unordered pair of their positions, FP-R4),
+// the answer, kind and class after, the code of the reading at M, the four orientation
+// codes (d and the sense flipped), nseg / nV / nkept, FP-BRANCH, the kept section's turn at
+// M (deg) and length (statement um), and the decisions' margins. THE FORM'S SECOND VERSION
+// (fold-pin rulings FP-R6, FP-R7): at a branching point the walk takes the straightest
+// continuation (site FP-TURN); where that singles out none (a tie, or no incoming segment)
+// every tied candidate is walked and the edge takes the first answer in the precedence
+// FOLD-TURN, FOLD-WINDOW, FOLD-SHORT, SMOOTH: branch_tie = a tie at a branch decided the
+// answer by the precedence; walks = the number of sections walked (1 with no tie);
+// tie_bound = the bound was reached (more than 4 tied branching points on one section or
+// more than 16 sections in all): the answer is FOLD-TURN by the bound.
 struct FoldReading
 {
   std::int64_t edge = -1;
@@ -97,6 +110,9 @@ struct FoldReading
   std::array<std::int8_t, 4> orient{};
   int nseg = 0, nV = 0, nkept = 0, branch = 0;
   double turn_deg = 0.0, kept_length = 0.0;
+  bool branch_tie = false;
+  int walks = 1;
+  bool tie_bound = false;
   std::vector<FoldMargin> margins;
 };
 

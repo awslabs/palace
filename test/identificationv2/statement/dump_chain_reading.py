@@ -12,7 +12,6 @@ writes <out.npz> (asset_layout.save: deflated, sorted members, a fixed date: a r
 <out>.index.json (per chain: family, case tag, chain index; the counts; the pinned files' sha256). Chains are written
 in the sorted families' order whatever order they are read in (--order=reverse: the re-make proof). --part i/n: block
 i of n of the sorted families (parts merge in order by asset_layout.py merge). Not run by CTest."""
-import copy
 import hashlib
 import json
 import os
@@ -40,38 +39,6 @@ import asset_layout as AL  # noqa: E402
 import harness as H  # noqa: E402
 
 PINNED = ("proofs/classify_r10a_h.py", "proofs/guard_r19h.py", "proofs/classify_r6_h.py")
-CUT_NAMES = ("P", "s", "c", "T", "phi", "closed", "keep_map", "folds", "Fi", "Fo", "Fn", "st", "groups", "gV", "PhiV",
-             "FPhiV", "iso", "chain_pts", "vband_pts", "chain_g", "hulls", "isV", "isV_rec", "phiD", "wA", "C", "F_C",
-             "F_Cmax", "hi", "lo", "runs", "m_in")
-CAP = []   # per classify_chain call: (its locals at the cut, or None for a chain of no length; its res)
-
-
-def cut_line(mod):
-    """the first line of stage B in classify_chain (design note 3.1): 'subs = []'."""
-    import inspect
-    src, first = inspect.getsourcelines(mod.classify_chain)
-    hits = [first + k for k, line in enumerate(src) if line.strip() == "subs = []"]
-    if len(hits) != 1:
-        raise SystemExit("dump: %d cut lines in classify_chain" % len(hits))
-    return hits[0]
-
-
-def tracer(code, cut):
-    """a trace of classify_chain only: its locals copied at the cut, paired with its return value."""
-    pending = {}
-
-    def local(frame, event, arg):
-        if event == "line" and frame.f_lineno == cut:
-            pending[id(frame)] = copy.deepcopy({k: frame.f_locals[k] for k in CUT_NAMES})
-        elif event == "return":
-            CAP.append((pending.pop(id(frame), None), arg))
-        return local
-
-    def glob(frame, event, arg):
-        return local if frame.f_code is code else None
-    return glob
-
-
 def main():
     mod = H.load(L + "/proofs/classify_r10a_h.py")
     fam_cols, fam_index, cur = {}, {}, [None, None]   # per family: its chains in case order
@@ -79,17 +46,17 @@ def main():
     ref = repr({k: v for k, v in mod.P_DEFAULT.items() if k != "metal_left"})   # the asset stores no p
 
     def wrapped(ins, prm=None):
-        del CAP[:]
+        del AL.CAP[:]
         rd = orig(ins, prm)
-        if STAGE_A and len(CAP) != len(rd):
-            raise SystemExit("dump: %d chains read, %d captured" % (len(rd), len(CAP)))
+        if STAGE_A and len(AL.CAP) != len(rd):
+            raise SystemExit("dump: %d chains read, %d captured" % (len(rd), len(AL.CAP)))
         cols, index = fam_cols.setdefault(cur[0], AL.Columns()), fam_index.setdefault(cur[0], [])
         for k, r in enumerate(rd):
             res = r["res"]
             if repr({k: v for k, v in res["p"].items() if k != "metal_left"}) != ref:
                 raise SystemExit("dump: a chain read with constants other than P_DEFAULT")
             if STAGE_A:
-                d, res_ = CAP[k]
+                d, res_ = AL.CAP[k]
                 assert res_ is res
                 d = dict(res, m_in=len(res["record"]["sag"])) if d is None else \
                     dict(d, record=res["record"], record_c=res["record_c"])
@@ -101,7 +68,7 @@ def main():
         return rd
     mod.suite_read = wrapped
     if STAGE_A:
-        sys.settrace(tracer(mod.classify_chain.__code__, cut_line(mod)))
+        sys.settrace(AL.tracer(mod.classify_chain.__code__, AL.cut_line(mod)))
     fams = H.FAM.families()
     every = [n for n in sorted(fams) if ONLY is None or n in ONLY]
     names = every[PI * len(every) // PN:(PI + 1) * len(every) // PN]   # part i of n: a block of the sorted order

@@ -485,7 +485,7 @@ StatementDump StatementDumpArrays(const StatementStageResult &stage,
                                   std::span<const StatementDumpPoints> points);
 // Every file of the dump by name with its bytes (.npy files; P1's WriteEdgeStageDump writes
 // them): the arrays above and, per edge of folds, edge, diel, answer, code at M, kept
-// length.
+// length and the second form's branch_tie, walks and tie_bound (FoldReading).
 std::map<std::string, std::string> StatementDumpFiles(const StatementDump &dump,
                                                       const FoldDecision &folds);
 
