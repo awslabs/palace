@@ -58,6 +58,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - For problems with damping, the SLEPc eigenvalue solver no longer searches for modes with
+    `|Q|` below `config["Solver"]["Eigenmode"]["MinQ"]` (new, default `0.54`), which could
+    stall the others. With adaptive mesh refinement, warm starts also follow two-cycle cold
+    solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
+    after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
+    [PR 1205](https://github.com/awslabs/palace/pull/1205).
 
 #### Performance Improvements
 
