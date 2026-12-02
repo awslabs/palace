@@ -304,7 +304,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     curvature `kappa` and the dielectric steps `walls`, each written only when not default),
     its canonical form and its name (the sha256, made by this tool only); a profile the
     builder does not draw is refused `PROFILE`, a flip chip whose chips differ `PROFILE`, a
-    dielectric step `WALL`; the named state `CLIPPED-BOX`. Palace's compiled code does not
+    dielectric step `WALL`; the named state `CLIPPED-BOX`. `mesh2d.py`, `gates2d.py`: the
+    thick and thin meshes with the facing plane (gmsh's built-in kernel on an explicit
+    straight-line graph: one problem, one mesh, byte for byte) and the gates G1-G8 with the
+    depth probes at +-t/8 and +-oe/8 about each plane (a failed gate: `GATE-Gn`); `drive.py`:
+    the wall and its trace knots. Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
