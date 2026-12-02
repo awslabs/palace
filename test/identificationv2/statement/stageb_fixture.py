@@ -15,7 +15,7 @@ writes in <out dir> (the in-tree copy: test/data/identificationv2/statement/; a 
   stageb-fixture-MANIFEST.json  the chains (name, kind, classification, points), each file's sha256, the rule lane's
                            files' sha256, the interpreter (python, numpy)
 THE CHAINS: the 10 map chains of asset-small (map12_arm_end_d3, map12_loop_p10, map12_pair_v90_d9, map12_taper_in_arm;
-cases hNone and h0.5) and two more map cases (MAP_EXTRA) at the harness's design points [harness.py:221-227], as the
+cases hNone and h0.5) and five more map cases (MAP_EXTRA) at the harness's design points [harness.py:221-227], as the
 gates read them; and 36 ATTACK chains of the review's kinds (hairpins exact and within round-off, 2- and 3-node chains,
 loops of perimeter 8 R, two tails of one class and of two classes meeting, three and four corners in one group, convex
 and concave fillets, coarse fillets, a vertex beside an arc, two arcs a short gap apart, cells far below R, a cusp, a
@@ -43,9 +43,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = [os.path.join(HERE, "..", "..", "..", "palace", "models", "identificationv2%s.cpp" % u)
            for u in ("members", "cells", "windows", "read")]
 MAP = ("map12_arm_end_d3", "map12_loop_p10", "map12_pair_v90_d9", "map12_taper_in_arm")
-# two more map cases: a loop of 32 nodes a quarter with a 1-nm jog (the members' template's raised factor, PQ19) and a
-# loop of perimeter 20 R (the join band of the members' keys, S-JOIN)
-MAP_EXTRA = (("map12_loop_p10", "nq32-even-n0-free-hNone-jog1"), ("map12_loop_p20", "nq1-even-n0-free-hNone"))
+# five more map cases, found from the pinned records and assets: a loop of 32 nodes a quarter with a 1-nm jog (the members'
+# template's raised factor, 10a:437:13 / 439:25); two jittered loops whose members read S-JOIN (the join band of their
+# keys); two graded / alternating loops with values inside the guard of read()'s nearest sub-cluster (10a:1179:13)
+MAP_EXTRA = (("map12_loop_p10", "nq32-even-n0-free-hNone-jog1"), ("map12_loop_p15", "nq4-jit30-n0-free-h0.5"),
+             ("map12_loop_p20", "nq3-jit30-n0-free-h0.5"), ("map12_loop_p10", "nq1-grade4-n0-free-hNone"),
+             ("map12_loop_p10", "nq2-alt2-n0-free-hNone"))
 RULE_FILES = ("proofs/classify_r10a_h.py", "proofs/guard_r19h.py", "proofs/classify_r6_h.py", "curve-suite/harness.py")
 FLIP_EXEMPT = ("10a:444:39", "10a:446:24")   # gate_wrappers.py's: flips at exact ties, not compared
 EDGE = 1e-12   # the offset of a point beside a node, a seam or a member's edge

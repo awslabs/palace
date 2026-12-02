@@ -78,11 +78,32 @@
 100
 ],
 [
+"map12_loop_p15",
+"map-extra",
+"nq4-jit30-n0-free-h0.5",
+0,
+150
+],
+[
 "map12_loop_p20",
 "map-extra",
-"nq1-even-n0-free-hNone",
+"nq3-jit30-n0-free-h0.5",
 0,
 200
+],
+[
+"map12_loop_p10",
+"map-extra",
+"nq1-grade4-n0-free-hNone",
+0,
+100
+],
+[
+"map12_loop_p10",
+"map-extra",
+"nq2-alt2-n0-free-hNone",
+0,
+100
 ],
 [
 "hairpin3-exact",
@@ -338,15 +359,15 @@
 ]
 ],
 "head": {
-"chains": 48,
+"chains": 51,
 "files": {
-"stageb-fixture-a.npz": "c384f23baabb44f109326fd1850c0b3c072747e7fa7c7c85cee43eaebb13612d",
-"stageb-fixture-q.npz": "4a4c1652d8295829f38d73ab2d93a761c7d76cd10c238bfcec997ea198ff4506",
-"stageb-fixture-r.npz": "6bae8ddec8a1e82817c283497e2998808a755c4ba08ef8c94c2fc15e69440180",
-"stageb-fixture-rec.json": "e4ebcf6ac52d2ab1fb9284e73d879c121881efc2d3d2fb22d81067775654440f"
+"stageb-fixture-a.npz": "9ca564ec5e98419b5add2f31207114af511d00b018d276b19abd21291e9f95d2",
+"stageb-fixture-q.npz": "6a982a9d44c38ce685ddb91a2f2f1f7940750e6d720419af26310bd2fe45b36b",
+"stageb-fixture-r.npz": "7f2e48776f061bd6058d135608dbf7d847e884e8e5512db2af4b2ca1017f057f",
+"stageb-fixture-rec.json": "028a222e336d8ce8cf8121727e85cd057f03e23b7d51bffd571fea09624139cb"
 },
 "numpy": "2.5.5",
-"points": 10909,
+"points": 11259,
 "python": "3.13.12",
 "rule_lane_sha256": {
 "curve-suite/harness.py": "7ebc94bb46c310415ed04d18ccb4bc01ad350205ccfa635f5c0dff7e2b610728",
@@ -355,8 +376,8 @@
 "proofs/guard_r19h.py": "0e7762b10271e4d5d393f171a5e4caf00525ce45753422ff6576759110b4b513"
 },
 "sites": 108,
-"sites_called": 100,
-"sites_inside": 54,
+"sites_called": 103,
+"sites_inside": 55,
 "tool": "test/identificationv2/statement/stageb_fixture.py"
 }
 }
