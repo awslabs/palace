@@ -1,0 +1,321 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Identification v2, package P2, worker B (design note 10.2 G1, 11.3 B6): THE PER-POINT GATE of the C++ statement.
+  python gate_wrappers.py points <identv2 lane> <set> <out.npz> [--part=i/n]
+writes the harness's design points of every chain of a set (read_case's sq: u = arange(0, len, du_R R) mapped through the
+node parameters onto the chain's arclength; rot 23.7, no start shift), chains in the dump tools' order (sorted families,
+cases, chains), as 'q' with its CSR 'q.off', and <out>.index.json (per chain: family, case tag, chain k). No statement is
+run: harness.build alone (SUITE_INPUT_FILTER=exact-r19e, SUITE_INPUT_WRITE=full-r19f, as the goldens were written).
+  python gate_wrappers.py golden <C++ read dir|npz> <points .index.json> <golden dir> [--tau=1e-7] [--json=out.json]
+compares palace-idv2-bridge read's per-point columns with a golden set (golden-r19h-<set> or golden-r19g-<set>), family by
+family: code nsub band mask coarse poly tail tail_cls EXACT, theta L kR within tau (NaN where NaN), and the golden's ctx /
+ctx_cls all NaN / 'nan' (the provider's, not the statement's). Exit 0 when every family read is equal.
+  python gate_wrappers.py sites <DECISIONS-r19h.tsv> <tally>... --sources=<stage B's .cpp,...> [--json=out.json]
+compares the guard's per-site tally of stage B and read() (palace-idv2-bridge record, one file per set) summed over the
+sets with the record's DECISIONS rows (calls, values, values inside the guard, values flipped, values inside the raised
+guard only: EQUAL; the largest raise g / g0 within 1e-9 relative) (the record's runs read the harness's checks too: informative).
+  python gate_wrappers.py record <identv2 lane> <set> <out dir>
+  python gate_wrappers.py recsites <record dir> <tally> --sources=<stage B's .cpp,...> [--json=out.json]
+the pinned file's own GUARD19H_RECORD of the gates' reading (suite_read and each chain's first at(); read_case's later
+reads off) and its per-site compare with the C++ tally of the same set: calls, values, values inside the guard and inside
+the raised guard only EQUAL, the largest raise within 1e-9 relative; the flips (plain against pinned) EQUAL at every site
+but the two of FLIP_EXEMPT, whose counts are listed.
+  python gate_wrappers.py pysum
+prints the unit case's table of Python's built-in sum() over its drawn cases (test-identificationv2members.cpp).
+Not run by CTest. REFUSES an interpreter other than CPython 3.12 or later (review MINOR-4, ruling P2-R19: the built-in
+sum() of floats is compensated from CPython 3.12 and plain before it, and the design points sum segment lengths with it,
+until round 19i states the sums); every file it makes names the interpreter (python, numpy)."""
+import json
+import os
+import platform
+import sys
+
+if sys.implementation.name != "cpython" or sys.version_info < (3, 12):
+    raise SystemExit("gate_wrappers: %s %s refused: the pinned sums need CPython 3.12 or later (ruling P2-R19)"
+                     % (platform.python_implementation(), platform.python_version()))
+
+import numpy as np  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import asset_layout as AL  # noqa: E402
+
+INTERP = dict(python=platform.python_version(), numpy=np.__version__)   # written into every output
+
+EXACT = ("code", "nsub", "band", "mask", "coarse", "poly", "tail", "tail_cls")
+KEYS = ("theta", "L", "kR")
+TAIL = {v: k for k, v in AL.TAIL.items() if k is not None}   # TailCode -> the golden's name
+# THE TWO SITES WHOSE FLIPS ARE NOT COMPARED (review MINOR-3, ruling P2-R19): their values sit at exact ties (a node at a
+# piece cut; a piece length a multiple of R / 8), where the plain answer (not the pinned one) follows the round-off of
+# the value: the plain answers differ there, the pinned answers do not; their counts are listed beside the compare.
+FLIP_EXEMPT = ("10a:444:39", "10a:446:24")
+# the sets' family lists, as dump_chain_reading.py names them
+FAMS = dict(main="families", map="families_r12", att="families_r13", r15="families_r15", scan="families_r15scan",
+            r16="families_r16", r17="families_r17", bd="families_r17bd", r18="families_r18", r19="families_r19")
+
+
+def points(L, SET, OUT, part):
+    """read_case's design points [harness.py:221-227], per chain in the dump tools' order."""
+    os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
+                      SUITE_FAMILIES=FAMS[SET], GUARD19H_MODE="pin", PYTHONDONTWRITEBYTECODE="1")
+    if SET == "bd":
+        os.environ.update(SUITE_PB_CAPS=L + "/curve-suite/pb_caps_r15.json", PROVIDER15_ARMS=L + "/proofs/arms_r16.json")
+    sys.path[:0] = [L + "/curve-suite", L + "/proofs"]
+    import harness as H
+    PI, PN = (int(x) for x in part.split("/"))
+    fams = H.FAM.families()
+    every = sorted(fams)
+    q, off, index = [], [0], []
+    for name in every[PI * len(every) // PN:(PI + 1) * len(every) // PN]:
+        fam = fams[name]
+        for ch in fam["chains"]:
+            ch["_len"] = sum(sg.length for sg in ch["segs"])
+        for c in H.cases(False):
+            for k, ch in enumerate(H.build(fam, c, name, 23.7)):
+                s = H.node_s(ch["P"], ch["closed"])
+                U = ch["U"]
+                U2 = np.r_[U, U[0] + ch["T"]] if ch["closed"] else U
+                u = np.arange(0.0, fam["chains"][k]["_len"], H.BARS["du_R"] * H.R)
+                q.append(np.interp(u, U2, s))
+                off.append(off[-1] + len(u))
+                index.append([name, H.tag(c), k])
+    np.savez(OUT, **{"q": np.concatenate(q) if q else np.zeros(0), "q.off": np.asarray(off, "<i8")})
+    with open(OUT[:-4] + ".index.json", "w") as f:
+        json.dump(dict(set=SET, part=part, chains=index, **INTERP), f)
+    print(json.dumps(dict(set=SET, part=part, chains=len(index), points=off[-1], **INTERP)))
+
+
+def record(L, SET, OUT_DIR):
+    """the pinned file's own GUARD19H_RECORD of a set read as the gates read it (read_case, rm off: suite_read, then each
+    chain's at() at its design points), written to OUT_DIR/rec-<pid>.json by guard_r19h's flush."""
+    os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
+                      SUITE_FAMILIES=FAMS[SET], GUARD19H_MODE="pin", GUARD19H_RECORD=OUT_DIR, PYTHONDONTWRITEBYTECODE="1")
+    if SET == "bd":
+        os.environ.update(SUITE_PB_CAPS=L + "/curve-suite/pb_caps_r15.json", PROVIDER15_ARMS=L + "/proofs/arms_r16.json")
+    sys.path[:0] = [L + "/curve-suite", L + "/proofs"]
+    import harness as H
+    import guard_r19h as GR
+    mod = H.load(L + "/proofs/classify_r10a_h.py")
+    orig, on = mod.suite_read, GR.REC_DIR
+
+    def first_at(at0):
+        """each chain's first at() (the design points) recorded; read_case's later reads (its own checks) not."""
+        seen = [False]
+
+        def at(q):
+            GR.REC_DIR = "" if seen[0] else on
+            seen[0] = True
+            try:
+                return at0(q)
+            finally:
+                GR.REC_DIR = ""
+        return at
+
+    def wrapped(ins, prm=None):
+        GR.REC_DIR = on
+        try:
+            rd = orig(ins, prm)
+        finally:
+            GR.REC_DIR = ""
+        for r in rd:
+            r["at"] = first_at(r["at"])
+        return rd
+    mod.suite_read = wrapped
+    fams = H.FAM.families()
+    for name in sorted(fams):
+        fam = fams[name]
+        for ch in fam["chains"]:
+            ch["_len"] = sum(sg.length for sg in ch["segs"])
+        for c in H.cases(False):
+            H.read_case(mod, fam, c, name, rm=False)
+    GR.REC_DIR = on
+    GR.flush()
+    os.makedirs(OUT_DIR, exist_ok=True)
+    with open(os.path.join(OUT_DIR, "interpreter.json"), "w") as f:   # not a rec-*.json: recsites skips it
+        json.dump(INTERP, f)
+    guard_r19h = GR
+    print(json.dumps(dict(set=SET, record=OUT_DIR, sites=len(guard_r19h._REC), **INTERP)))
+
+
+def recsites(REC_DIR, tally, sources, out_json):
+    """one set: the C++ tally of stage B's call strings against the pinned file's record of the same reading (record
+    above): calls, values, values inside the guard and inside the raised guard only EQUAL; the largest raise within 1e-9
+    relative; the flips EQUAL at every site but FLIP_EXEMPT's two (cpp / record [3]), listed with their counts."""
+    import re
+    want = set()
+    for src in sources:
+        for m in re.finditer(r"\bk(10a|r6)_(\d+)_(\d+)([a-z]?)\b", open(src).read()):
+            want.add("%s:%s:%s%s" % m.groups())
+    S, RA = {}, {}
+    for f in sorted(os.listdir(REC_DIR)):
+        if f.startswith("rec-") and f.endswith(".json"):
+            d = json.load(open(os.path.join(REC_DIR, f)))
+            S.update(d["sites"])
+            RA.update(d["raise_"])
+    cpp = {}
+    for line in open(tally):
+        if not line.startswith("#") and line.strip():
+            s, c, v, i, fl, q, mr, nr = line.split("\t")
+            cpp[s] = ([int(c), int(v), int(i), int(fl), int(nr)], float(mr), float(q))
+    rows = []
+    for s in sorted(want):
+        c, mr, q = cpp.get(s, ([0, 0, 0, 0, 0], 1.0, float("inf")))
+        e, ra = S.get(s, {}), RA.get(s, {})
+        rec = [int(e.get("calls", 0)), int(e.get("n", 0)), int(e.get("n_in", 0)), int(e.get("n_flip", 0)),
+               int(ra.get("n_raised", 0))]
+        rmr = float(ra.get("max_raise", 1.0))
+        # the flips (values whose plain answer differs from the pinned one) are compared at every site but FLIP_EXEMPT
+        keep = (0, 1, 2, 4) if s in FLIP_EXEMPT else (0, 1, 2, 3, 4)
+        ok = [rec[k] for k in keep] == [c[k] for k in keep] and \
+            abs(mr - rmr) <= 1e-9 * max(abs(mr), abs(rmr))
+        rows.append(dict(site=s, cpp=c, record=rec, max_raise=mr, max_raise_record=rmr, min_q=q,
+                         min_q_record=float(e.get("min_q", float("inf"))), equal=ok))
+    equal = sum(1 for r in rows if r["equal"])
+    head = dict(record=REC_DIR, tally=tally, sites=len(rows), equal=equal, **INTERP,
+                flips_not_compared={r["site"]: dict(cpp=r["cpp"][3], record=r["record"][3]) for r in rows
+                                    if r["site"] in FLIP_EXEMPT})
+    if out_json:
+        with open(out_json, "w") as f:
+            json.dump(dict(head, rows=rows), f, indent=1)
+    print(json.dumps(dict(head, differ=[r["site"] for r in rows if not r["equal"]][:12])))
+    return 0 if equal == len(rows) else 1
+
+
+def lcg_values(n, spread):
+    """the test values of Python's built-in sum (test-identificationv2members.cpp draws the same): binary64 exactly,
+    mantissa m in [-2^52, 2^52) times 2^(e - 52), e in [-spread, spread], from a 64-bit LCG seeded n 1000 + spread."""
+    import math
+    s, out, M = n * 1000 + spread, [], (1 << 64) - 1
+    for _ in range(n):
+        s = (s * 6364136223846793005 + 1442695040888963407) & M
+        m = ((s >> 11) & ((1 << 53) - 1)) - (1 << 52)
+        s = (s * 6364136223846793005 + 1442695040888963407) & M
+        e = (s >> 33) % (2 * spread + 1) - spread
+        out.append(math.ldexp(float(m), e - 52))
+    return out
+
+
+def pysum_cases():
+    """prints, as C++ for the unit case, Python's built-in sum() of each drawn case (sizes 1..64, 100, 128, 200, 333, 400;
+    spreads 0, 20, 60) and how many a plain left-to-right sum misses."""
+    import platform
+    rows, plain = [], 0
+    for spread in (0, 20, 60):
+        for n in list(range(1, 65)) + [100, 128, 200, 333, 400]:
+            v = lcg_values(n, spread)
+            r = 0.0
+            for x in v:
+                r += x
+            got = sum(v)
+            plain += r != got
+            rows.append('    {%d, %d, "%s"},' % (n, spread, got.hex()))
+    print("// Python %s's built-in sum() (gate_wrappers.py pysum); a plain sum differs on %d of %d."
+          % (platform.python_version(), plain, len(rows)))
+    print("\n".join(rows))
+
+
+def family_differs(cpp, lo, hi, offs, g, tau):
+    """the fields of one family that differ from its golden (the chains' point counts first)."""
+    if not np.array_equal(np.diff(offs), np.diff(g["off"])):
+        return ["off"]
+    bad = []
+    for f in EXACT:
+        a = cpp[f][lo:hi]
+        a = np.array([TAIL[int(x)] for x in a], dtype=g[f].dtype) if f == "tail_cls" else a.astype(g[f].dtype)
+        if not np.array_equal(a, g[f]):
+            bad.append(f)
+    for f in KEYS:
+        a, b = cpp[f][lo:hi], g[f]
+        same = (a == b) | (np.isnan(a) & np.isnan(b)) | (np.abs(a - b) <= tau)
+        if not same.all():
+            bad.append(f)
+    if not (np.isnan(g["ctx"]).all() and (g["ctx_cls"] == "nan").all()):
+        bad.append("ctx")   # the statement's goldens carry no context reading
+    return bad
+
+
+def golden(CPP, INDEX, GOLD, tau, out_json):
+    cpp, chains = AL.load(CPP), json.load(open(INDEX))["chains"]
+    off, fams = cpp["off"], {}
+    for i, (fam, _, _) in enumerate(chains):
+        fams.setdefault(fam, []).append(i)
+    rows = []
+    for fam, ch in fams.items():
+        if ch != list(range(ch[0], ch[-1] + 1)):
+            raise SystemExit("golden: the chains of %s are not contiguous" % fam)
+        lo, hi = int(off[ch[0]]), int(off[ch[-1] + 1])
+        with np.load(os.path.join(GOLD, fam + ".npz")) as z:
+            g = {k: z[k] for k in z.files}
+        rows.append(dict(family=fam, points=hi - lo, differ=family_differs(cpp, lo, hi, off[ch[0]:ch[-1] + 2], g, tau)))
+    equal = sum(1 for r in rows if not r["differ"])
+    head = dict(golden=GOLD, families=len(rows), equal=equal, points=int(sum(r["points"] for r in rows)), tau=tau,
+                **INTERP)
+    if out_json:
+        with open(out_json, "w") as f:
+            json.dump(dict(head, rows=rows), f, indent=1)
+    print(json.dumps(dict(head, differ=[r["family"] for r in rows if r["differ"]][:10])))
+    return 0 if equal == len(rows) else 1
+
+
+def sites(TSV, tallies, sources, out_json):
+    """stage B's guarded call strings (every k<site> its sources call) against the record's DECISIONS rows: the counts
+    EQUAL and the largest raise within 1e-9 relative; the smallest margin / guard beside the record's."""
+    import re
+    want = set()
+    for src in sources:
+        for m in re.finditer(r"\bk(10a|r6)_(\d+)_(\d+)([a-z]?)\b", open(src).read()):
+            want.add("%s:%s:%s%s" % m.groups())
+    cpp = {}
+    for path in tallies:
+        for line in open(path):
+            if line.startswith("#") or not line.strip():
+                continue
+            s, c, v, i, f, q, mr, nr = line.split("\t")
+            r = cpp.setdefault(s, [0, 0, 0, 0, 0, float("inf"), 1.0])
+            r[:5] = [x + int(y) for x, y in zip(r[:5], (c, v, i, f, nr))]
+            r[5], r[6] = min(r[5], float(q)), max(r[6], float(mr))
+    rec = {}
+    with open(TSV) as f:
+        head = f.readline().rstrip("\n").split("\t")
+        for line in f:
+            row = dict(zip(head, line.rstrip("\n").split("\t")))
+            rec[row["id"]] = row
+    rows = []
+    for s in sorted(want | set(cpp)):
+        c, r = cpp.get(s, [0, 0, 0, 0, 0, float("inf"), 1.0]), rec.get(s)
+        cols = ("calls", "values", "values_inside_19h_guard", "values_flipped", "values_inside_g19h_not_g19g")
+        want_c = [int(r[k] or 0) for k in cols] if r else None   # '' = none recorded (no 19g guard: argmin0, sort_by)
+        mr = float(r["max_g19h_over_g19g"] or 1.0) if r else None
+        same_raise = mr is not None and abs(c[6] - mr) <= 1e-9 * max(abs(c[6]), abs(mr))
+        keep = (0, 1, 2, 4) if s in FLIP_EXEMPT else (0, 1, 2, 3, 4)   # the flips as recsites compares them
+        rows.append(dict(site=s, cpp=c[:5], record=want_c, max_raise=c[6], max_raise_record=mr,
+                         equal=want_c is not None and [want_c[k] for k in keep] == [c[k] for k in keep] and same_raise,
+                         min_q=c[5],
+                         min_q_record=float(r["min_margin_19h_guards"] or "inf") if r else None))
+    equal = sum(1 for r in rows if r["equal"])
+    head = dict(record=TSV, sites=len(rows), equal=equal, sets=len(tallies), **INTERP)
+    if out_json:
+        with open(out_json, "w") as f:
+            json.dump(dict(head, rows=rows), f, indent=1)
+    print(json.dumps(dict(head, differ=[r["site"] for r in rows if not r["equal"]][:12])))
+    return 0 if equal == len(rows) else 1
+
+
+if __name__ == "__main__":
+    opt = {a.split("=")[0]: a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--")}
+    arg = [a for a in sys.argv[2:] if not a.startswith("--")]
+    if len(sys.argv) > 1 and sys.argv[1] == "points" and len(arg) == 3:
+        points(*arg, opt.get("--part", "0/1"))
+    elif len(sys.argv) > 1 and sys.argv[1] == "golden" and len(arg) == 3:
+        sys.exit(golden(*arg, float(opt.get("--tau", "1e-7")), opt.get("--json")))
+    elif len(sys.argv) > 1 and sys.argv[1] == "pysum":
+        pysum_cases()
+    elif len(sys.argv) > 1 and sys.argv[1] == "record" and len(arg) == 3:
+        record(*arg)
+    elif len(sys.argv) > 1 and sys.argv[1] == "recsites" and len(arg) == 2:
+        src = opt.get("--sources", "").split(",")
+        sys.exit(recsites(arg[0], arg[1], [s for s in src if s], opt.get("--json")))
+    elif len(sys.argv) > 1 and sys.argv[1] == "sites" and len(arg) >= 2:
+        src = opt.get("--sources", "").split(",")
+        sys.exit(sites(arg[0], arg[1:], [s for s in src if s], opt.get("--json")))
+    else:
+        raise SystemExit(__doc__)

@@ -121,6 +121,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     curve reading, the concentration's cores and runs, S-JOIN; `StageA`), the pinned file's
     (`classify_r10a_h.py`) one for one, every decision through the guard with its
     first-order factor. Nothing calls them yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P2, STAGE B OF THE CLASS STATEMENT (worker B; on no path
+    yet): from stage A's reading atoms to the per-chain interface P3 reads and the reading
+    at points, as round 19h's pinned file computes them (`identificationv2members.cpp`,
+    `-cells.cpp`, `-windows.cpp`, `-read.cpp`, with stage B's own internal header
+    `identificationv2stageb.hpp`): the sub-clusters and their keys, the compound pass, the
+    closing rule, the merge band, the owned extents, the cells, the section density, the
+    members' templates and reasons, the loop window and `read()`, every decision through
+    the guard with its first-order factor. Fed the pinned file's own stage-A arrays through
+    the developer bridge it equals the file's per-chain readings and the statement's
+    per-point goldens. `Read` refuses a guard of another domain than the classification's.
+    Nothing calls it yet: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
