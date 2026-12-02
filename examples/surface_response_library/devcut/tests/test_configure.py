@@ -4,11 +4,12 @@
 slots, the last slot's pieces in the box grown by R, R from the problem with the micron constants unchanged (M11), one
 leg's Palace configuration (sources in Palace's Index order, terminals, the reference's Ground, the owned-cell entries)."""
 import inspect
+import json
 import os
 import tempfile
 import unittest
 
-from devcut import configure, drive
+from devcut import configure, drive, gates
 
 CLAIM = [[0.0, 0.0, 0.0, 5.0, 0.0, 0.0], [5.0, 0.0, 0.0, 5.0, 1e-12, 0.0]]   # the second piece is shorter than a row
 PSET = {"Planes": [{"SurfaceZ": 0.0, "Polygons": [{"Outer": [[0.0, 0.0], [10.0, 0.0], [10.0, -3.0], [0.0, -3.0]],
@@ -82,6 +83,54 @@ class TestLegConfig(unittest.TestCase):
             configure.leg_config(DRIVE, MANIFEST, set(range(3, 10)) - {6}, "/m.msh2", "/t", "/o.csv", [0.0, 0.0, 1.0, 1.0],
                                  0.0, 1.9, 2)
         self.assertEqual(x.exception.sub, "NO-SA")
+
+
+def shifted(dy):
+    """CLAIM's first piece moved DY um off its edge's line (y = 0)."""
+    return [[0.0, dy, 0.0, 5.0, dy, 0.0]]
+
+
+class TestPartition(unittest.TestCase):
+    """P10BC-R57: the cover test at G6b's bar (gates.MOVE_TOL, 1 nm) and the check that the slots partition the edges."""
+    BOX = [0.0, 1.5, 10.0, 10.0]
+
+    def test_the_cover_bar_is_g6bs_one_constant(self):
+        self.assertEqual(configure.MOVE_TOL, 1e-3)
+        self.assertIs(configure.MOVE_TOL, gates.MOVE_TOL)
+        self.assertEqual(inspect.signature(configure.other_pieces).parameters["tol"].default, gates.MOVE_TOL)
+
+    def test_a_claim_1_5e_6_um_off_its_edge_covers_it_and_the_slots_partition(self):
+        claim = shifted(1.5e-6)
+        other = configure.other_pieces(PSET, 0.0, claim, self.BOX, 1.9)
+        self.assertEqual(sorted(round(p[0], 6) for p in other if p[1] == p[4] == 0.0), [5.0])  # y = 0 from x = 5 only
+        configure.check_partition(PSET, 0.0, [claim], other)       # no overlap: built
+        old = configure.other_pieces(PSET, 0.0, claim, self.BOX, 1.9, tol=1e-6)   # the ported tolerance: the defect
+        with self.assertRaises(configure.ConfigRefused) as x:
+            configure.check_partition(PSET, 0.0, [claim], old)
+        self.assertEqual(x.exception.sub, "OWNERSHIP")
+        self.assertIn("0 um of the owned slots off them, 5 um of the last slot on an owned piece", str(x.exception))
+
+    def test_a_claim_2_nm_off_its_edge_is_refused_ownership(self):
+        claim = shifted(2e-3)
+        with self.assertRaises(configure.ConfigRefused) as x:
+            configure.check_partition(PSET, 0.0, [claim], configure.other_pieces(PSET, 0.0, claim, self.BOX, 1.9))
+        self.assertEqual(x.exception.sub, "OWNERSHIP")
+        self.assertIn("5 um of the owned slots off them, 0 um of the last slot", str(x.exception))
+
+    def test_write_legs_refused_ownership_writes_no_ownership_file(self):
+        with tempfile.TemporaryDirectory() as m:
+            w = os.path.join(m, "mesh", "w0000")
+            os.makedirs(w)
+            for path, obj in ((os.path.join(m, "row.json"), {"windows": [{"z": 0.0, "claim_segments": shifted(2e-3)}]}),
+                              (os.path.join(w, "facts.json"), {"box": self.BOX}), (os.path.join(w, "pset-thick.json"), PSET)):
+                with open(path, "w") as f:
+                    json.dump(obj, f)
+            with self.assertRaises(configure.ConfigRefused) as x:
+                configure.write_legs(m, DRIVE, [], {}, os.path.join(m, "lib"), 1.9)
+            self.assertEqual(x.exception.sub, "OWNERSHIP")
+            self.assertEqual(os.listdir(os.path.join(m, "lib")), ["legs.json"])   # no ownership file, no leg
+            with open(os.path.join(m, "lib", "legs.json")) as f:
+                self.assertEqual(json.load(f)["refused"]["sub"], "OWNERSHIP")
 
 
 if __name__ == "__main__":

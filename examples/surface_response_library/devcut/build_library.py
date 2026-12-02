@@ -108,8 +108,8 @@ def step_configure(a):
            "ownership": os.path.join(rd, "lib", "ownership.csv")}
     try:
         configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"])
-    except configure.ConfigRefused as r:
-        return "CONFIGURE", "NUMBER", mdir, "MESH-GATE:configure:%s" % r.sub
+    except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57): NOT-BUILT by name, never a stored entry
+        return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
     return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(n for n, _ in legs))
 
 
@@ -164,7 +164,8 @@ def model_state(mdir):
         return kind, "DRIVE", "NOT-BUILT CONDUCTORS:%s" % entry.load(rp)["sub"], retry
     ref = entry.load(lp).get("refused") if os.path.isfile(lp) else None
     if ref:
-        return kind, "CONFIGURE", "NOT-BUILT MESH-GATE:configure:%s" % ref["sub"], retry
+        return kind, "CONFIGURE", "NOT-BUILT %s" % ("OWNERSHIP" if ref["sub"] == "OWNERSHIP" else
+                                                   "MESH-GATE:configure:%s" % ref["sub"]), retry
     return kind, "CONFIGURED" if os.path.isfile(lp) else "BUILT", "-", retry
 
 

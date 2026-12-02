@@ -54,7 +54,10 @@ configuration. This directory holds the Python package `devcut/`:
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
-    and its ownership file; the paths the run reads are inputs; its record lib/legs.json.
+    and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
+    file's slots PARTITION the claim plane's edges (P10BC-R57): an edge on the claim within gate
+    G6b's 1 nm (`gates.MOVE_TOL`) leaves the last slot; a claim off the edges, or a last-slot
+    piece on an owned piece, writes no file: the model is NOT-BUILT OWNERSHIP, never stored.
   - `traces.py` (P10b-2): THE TRACE TOOL (`python -m devcut.traces BASIS OUTDIR`): a model's wall
     traces byte for byte from its basis in entry.npz form (the stage and the proof of the job
     driver); `TRACES-OK` or `REFUSED-INPUT`.
@@ -137,7 +140,8 @@ entry (entry.json, entry.npz, records/) is the schema page's; the index is the j
 THE NO-HAND TABLE (`table`): the models by the page's kind; how many built with no hand step, how
 many of them on the one retry, and every other model by the first step that ended it with its
 cause: CUT CONDUCTORS, STAMP PROFILE or GMSH, MESH MESH-GATE <gates>, DRIVE CONDUCTORS:NO-CONTACT
-or NO-SHEET-CONTACT, CONFIGURE MESH-GATE:configure:NO-SA. No model is repaired by hand.
+or NO-SHEET-CONTACT, CONFIGURE MESH-GATE:configure:NO-SA, CONFIGURE NOT-BUILT OWNERSHIP. No model
+is repaired by hand.
 
 Rule F1-ZERO: every number the cut writes leaves it with one canonical zero (`jsonio.py`'s
 `canonical_zero`, used by the JSON writer and by F1's snap), so a problem moved, turned,

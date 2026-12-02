@@ -322,6 +322,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S OWNERSHIP FILE PARTITIONS THE CLAIM PLANE'S EDGES (ruling P10BC-R57,
+    decision 2502; lane idv2-p10b2): the last slot drops an edge the claim covers within gate G6b's
+    1 nm (it took 1e-6 um, so a claim 1.5e-6 um off its edge's line left the edge in the last
+    slot, overlapping the owned slot); a check before the file is written refuses a claim off the
+    plane's edges or a last-slot piece on an owned piece: the model is NOT-BUILT OWNERSHIP and no
+    entry is stored. The lane's 29 stored entries carry no overlap. No Palace code, output or
+    schema changes.
+
   - THE DEVICE-CUT ENTRY WRITER READS EVERY DIELECTRIC ENTRY OF A LEG AGAINST THE STAMP (lane
     idv2-p10b2, closing round C4: two real models of batch 1 built by the command from problem
     files of the schema page's form, stored and read back, their arrays byte-equal to the

@@ -179,6 +179,34 @@ class BuildLibrary(unittest.TestCase):
         with open(os.path.join(t, "models.tsv")) as f:
             self.assertEqual(len(f.read().splitlines()), 8)
 
+    def test_an_ownership_refusal_is_tabled_not_built_by_name(self):
+        """P10BC-R57: slots that do not partition the edges: the model NOT-BUILT OWNERSHIP, never a stored entry."""
+        m = planted(self.tmp, "h", "PLAIN", config_sub="OWNERSHIP")
+        self.assertEqual(bl.model_state(m), ("window-plain", "CONFIGURE", "NOT-BUILT OWNERSHIP", "-"))
+
+    def test_an_ownership_refusal_ends_the_configure_step_by_name_and_no_entry_is_stored(self):
+        mdir, prob, _ = se.write_model(self.tmp)
+        b = entry.load(os.path.join(mdir, "build.json"))
+        se.dump(os.path.join(mdir, "build.json"), dict(b, base=dict(b["base"], final_tag="base")))
+        dr, kept = entry.load(os.path.join(mdir, "drive", "drive.json")), os.path.join(self.tmp, "drive-kept")
+        shutil.move(os.path.join(mdir, "drive"), kept)
+        with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
+                mock.patch.object(bl.drive, "make", return_value=dr), mock.patch.object(
+                    bl.configure, "write_legs", side_effect=bl.configure.ConfigRefused("OWNERSHIP", "planted")):
+            rc, out = run(["configure", "--model", mdir, "--problem", prob])
+        self.assertEqual((rc, out[-1].split()[1], out[-1].split()[-2:]), (0, "NUMBER", ["OWNERSHIP:", "planted"]))
+        shutil.rmtree(os.path.join(mdir, "drive"), ignore_errors=True)
+        shutil.move(kept, os.path.join(mdir, "drive"))
+        se.dump(os.path.join(mdir, "lib", "legs.json"), {"slots": [], "owned_slots": 1, "legs": [],   # as write_legs records it
+                                                          "refused": {"sub": "OWNERSHIP", "why": "planted"}})
+        P = entry.read_problem(prob)
+        target = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]),
+                              "NONE", "b0001")
+        with self.assertRaises(entry.InputRefused) as x:
+            entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [], os.path.join(mdir, "drive", "basis.npz"), target)
+        self.assertIn("OWNERSHIP: the model is NOT-BUILT by its ownership file, nothing stored", str(x.exception))
+        self.assertFalse(os.path.exists(target) or os.path.exists(target + ".partial"))
+
     def test_a_drive_set_refusal_is_recorded_tabled_and_stored_not_built(self):
         mdir, prob, _ = se.write_model(self.tmp)
         b = entry.load(os.path.join(mdir, "build.json"))

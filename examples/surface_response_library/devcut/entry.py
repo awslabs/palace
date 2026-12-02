@@ -494,6 +494,8 @@ def state_of(build, drive, basis, rows):
         return "CONDUCTORS", ["drive:%s" % r["sub"]]
     lp = os.path.join(os.path.dirname(os.path.dirname(basis)), "lib", "legs.json")
     ref = load(lp).get("refused") if os.path.isfile(lp) else None
+    if ref and ref["sub"] == "OWNERSHIP":   # P10BC-R57: slots that do not partition the edges: never a stored entry
+        raise InputRefused("OWNERSHIP: the model is NOT-BUILT by its ownership file, nothing stored (%s)" % ref["why"])
     if ref:   # P10BC-R39 (NO-SA): X2's nearest cause; the page has none for a mesh lacking an interface type (named gap)
         return "MESH-GATE", ["configure:%s" % ref["sub"]]
     bad = ["%s:%s" % (r["lib"], r["end_word"]) for r in rows if r["end_word"] != DONE]

@@ -14,6 +14,7 @@ import numpy as np
 
 from . import msh2
 from .drive import WALL_NAMES
+from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
 ORDER = 4                                # S2.10: the thick legs at Order 4 ...
 LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 0.5, "EstimatorMaxIts": 5,
@@ -58,9 +59,9 @@ def remainder(a, b, C, tol):
     return out
 
 
-def other_pieces(pset, zc, claim, box, R, tol=1e-6):
+def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL):
     """the last slot (S1): every edge piece of the claim plane's polygons within the cut box grown by R, the parts on the
-    claim removed; rows [x0, y0, z, x1, y1, z]."""
+    claim (within G6b's bar) removed; rows [x0, y0, z, x1, y1, z]."""
     x0, y0, x1, y1 = box[0] - R, box[1] - R, box[2] + R, box[3] + R
     C = [(np.array(s[:2]), np.array(s[3:5])) for s in claim]
     out = []
@@ -75,6 +76,31 @@ def other_pieces(pset, zc, claim, box, R, tol=1e-6):
                         continue
                     out += [(a + t0 * (b - a), a + t1 * (b - a)) for t0, t1 in remainder(a, b, C, tol)]
     return [[p[0], p[1], zc, q[0], q[1], zc] for p, q in out]
+
+
+def check_partition(pset, zc, owned, other):
+    """P10BC-R57: the slots PARTITION the claim plane's edges, else ConfigRefused OWNERSHIP: no owned length off every edge
+    of the plane (remainder within G6b's bar), no last-slot piece ON an owned piece (its part over the owned piece's extent,
+    longer than the bar, within the bar of that piece's line at both ends: its exact length along it)."""
+    E = [(a, b) for pl in pset["Planes"] if abs(float(pl["SurfaceZ"]) - zc) <= 1e-6 for q in pl["Polygons"]
+         for P in [np.asarray(r, float) for r in [q["Outer"]] + q["Holes"]] for a, b in zip(P, np.roll(P, -1, axis=0))]
+    off, on = 0.0, 0.0
+    for s in (s for segs in owned for s in segs):
+        a, b = np.array(s[:2], float), np.array(s[3:5], float)
+        L = float(np.hypot(*(b - a)))
+        if L <= MOVE_TOL:
+            continue
+        off += L * sum(t1 - t0 for t0, t1 in remainder(a, b, E, MOVE_TOL))
+        u, n = (b - a) / L, np.array([a[1] - b[1], b[0] - a[0]]) / L
+        for p in other:
+            p0, p1 = np.array(p[:2], float), np.array(p[3:5], float)
+            t0, t1 = (p0 - a) @ u, (p1 - a) @ u
+            lo, hi = max(min(t0, t1), 0.0), min(max(t0, t1), L)
+            if hi - lo > MOVE_TOL and max(abs((p0 + (t - t0) / (t1 - t0) * (p1 - p0) - a) @ n) for t in (lo, hi)) <= MOVE_TOL:
+                on += hi - lo
+    if off > 0.0 or on > 0.0:
+        raise ConfigRefused("OWNERSHIP", "the slots do not partition the plane's edges: %.6g um of the owned slots off "
+                            "them, %.6g um of the last slot on an owned piece" % (off, on))
 
 
 def write_ownership(path, owned, other, R):
@@ -178,7 +204,15 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None):
     zc, claim = float(W["z"]), W["claim_segments"]
     owned = owned if owned is not None else [claim]
     os.makedirs(out, exist_ok=True)
-    n = write_ownership(os.path.join(out, "ownership.csv"), owned, other_pieces(pset, zc, claim, box, R), R)
+    other = other_pieces(pset, zc, claim, box, R)
+    try:                                   # P10BC-R57: no ownership file whose slots do not partition the edges
+        check_partition(pset, zc, owned, other)
+    except ConfigRefused as r:
+        with open(os.path.join(out, "legs.json"), "w") as f:
+            json.dump({"slots": [], "owned_slots": len(owned), "legs": [], "refused": {"sub": r.sub, "why": str(r)}}, f,
+                      indent=1, sort_keys=True)
+        raise
+    n = write_ownership(os.path.join(out, "ownership.csv"), owned, other, R)
     rec = {"slots": n, "owned_slots": len(owned), "legs": []}
     made = []
     try:                                   # every leg's configuration made before any is written (P10BC-R39)
