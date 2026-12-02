@@ -3130,6 +3130,27 @@ TEST_CASE("rectangular_guide_driven_absorbing_edges", "[Serial][Parallel][GPU][R
                                   "absorbing_edges", opts);
 }
 
+// The guide of rectangular_guide_driven_absorbing_edges at 0.5 GHz, with the m = 1 mode of
+// Hₓ = 0 at its ports, whose curl normal to the absorbing sides vanishes: it has the kₙ of
+// the first-order condition (test::ExactAbsorbingParallelPlateKn), and the two parts of the
+// term of the second-order condition along the edges of the ports, from ∇ₜEₙ and ikₙEₜ,
+// cancel (without the first, |S₁₁| is −49 dB instead of −98 dB).
+TEST_CASE("rectangular_guide_driven_absorbing_edges_m1",
+          "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k)
+      { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.5, k, 1, 1); }, 2.0,
+      -70.0, 1.0e-2, false);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_absorbing_edges_m1.json",
+                                  "absorbing_edges_m1", opts);
+}
+
 // The cross-section z = 0 of the guide of rectangular_guide_driven_aniso_te10, extracted
 // from the 3D mesh: with μ of principal values (2, 1.5, 1) rotated by 30 degrees about y,
 // tilted from the normal of the cross-section, the mode with E along y, a principal axis,
