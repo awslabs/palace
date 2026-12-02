@@ -93,6 +93,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.
+  - IDENTIFICATION v2, PACKAGE P7 (the application of stored responses; in progress; decision
+    2478): THE SURFACE-RESPONSE POINT LOCATOR MOVED, with no change of behaviour, out of
+    `surfaceresponseoperator.cpp` into `palace/models/surfaceresponselocator.hpp` /
+    `.cpp` (`ElementBox`, `ElementPointLocator`, `DistributedPointLocator`, their exchange
+    helpers and `ResolveMaxwellLineCoverage`; the class bodies stay inline in the header,
+    as the operator's unit compiled them before), so that the new identification's
+    application can locate its walls with them; a unit case checks the moved classes and
+    `LocateDistributedPoints` / `FindMaxwellSegmentIntersections` against answers recorded
+    before the move, bit for bit. Every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
