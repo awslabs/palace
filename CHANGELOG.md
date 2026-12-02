@@ -278,6 +278,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER WRITES ONE CANONICAL ZERO (rule F1-ZERO, ruling P10BC-R17; lane
+    idv2-p10b1, commit 3b of P10b): every number the cut writes (frame, row, the polygon
+    sets of every plane with their pockets and zones, chip, facts, the cut's device
+    coordinates) leaves it as +0.0, never -0.0, so that a problem moved, turned, mirrored or
+    renumbered writes the same bytes and the same thin and thick meshes (a new meshing test).
+    A defect inherited from the offline builders: on their 72 model cuts 23 carried a
+    negative zero; the meshes of 12 change in bytes with equal tetrahedra counts and gate
+    verdicts (equal as numbers on the 3 compared). No Palace code, output or schema changes.
   - THE DEVICE-CUT BUILDER'S RECIPE, GATES, RETRY AND LEVELS (design note P10b+c section 4,
     decision 2477; lane idv2-p10b1, commit 3 of P10b): `devcut/` meshes a cut model by the
     recipe of record held as named constants (no environment variable changes it; another

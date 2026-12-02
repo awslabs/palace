@@ -32,6 +32,12 @@ configuration. This directory holds the Python package `devcut/`:
     not build as a NUMBER (reason, kind, cause chain, sizes), the build record with its stamps
     (threads, platform, versions against `python-lock.txt`), the mesh manifest and the recheck.
 
-Tests (numpy, scipy and shapely on the path; Julia is not needed by them):
+Rule F1-ZERO: every number the cut writes leaves it with one canonical zero (`jsonio.py`'s
+`canonical_zero`, used by the JSON writer and by F1's snap), so a problem moved, turned,
+mirrored or renumbered writes the same bytes and the same meshes.
+
+Tests (numpy, scipy and shapely on the path; `test_invariance_meshes.py` also meshes, with
+Julia and the window mesher's environment, about 6 minutes on one core; it is skipped when
+`julia` is not on the path):
 
     python3 -m unittest discover -s examples/surface_response_library/tests

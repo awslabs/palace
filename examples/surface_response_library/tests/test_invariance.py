@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 from devcut import cut, frame, localdev, window  # noqa: E402
@@ -32,7 +34,12 @@ def build(dev, P, root, name):
         with open(os.path.join(out, f)) as fh:
             return json.load(fh)
     facts = {k: v for k, v in rd("facts.json").items() if k not in ("claim_pts",)}
-    return rec, rd("pset-thick.json"), rd("pset-thin.json"), facts
+    names = sorted(f for f in os.listdir(out) if f.startswith("pset-")) + ["chip.json"]
+    raw = {}
+    for f in names:  # the mesher's inputs, in bytes (F1-ZERO: P10BC-R17)
+        with open(os.path.join(out, f), "rb") as fh:
+            raw[f] = fh.read()
+    return rec, rd("pset-thick.json"), rd("pset-thin.json"), facts, raw
 
 
 class Invariance(unittest.TestCase):
@@ -47,10 +54,11 @@ class Invariance(unittest.TestCase):
         cls.tmp.cleanup()
 
     def check(self, name, dev, P):
-        rec, thick, thin, facts = build(dev, P, self.tmp.name, name.replace(" ", "_").replace("+", "p"))
-        r0, t0, n0, f0 = self.ref
+        rec, thick, thin, facts, raw = build(dev, P, self.tmp.name, name.replace(" ", "_").replace("+", "p"))
+        r0, t0, n0, f0, raw0 = self.ref
         self.assertEqual(thick, t0, name + ": thick polygon set")
         self.assertEqual(thin, n0, name + ": thin polygon set")
+        self.assertEqual(raw, raw0, name + ": the mesher's inputs in bytes (F1-ZERO)")
         self.assertEqual(rec["kinds"], r0["kinds"], name + ": conductor kinds")
         for k in ("box", "z", "conductors", "pieces_expected", "planes", "notes"):
             self.assertEqual(facts[k], f0[k], name + ": facts " + k)
@@ -66,6 +74,8 @@ class Invariance(unittest.TestCase):
     def test_renumbered_and_turned(self):
         d, p = synth.moved(self.dev, self.P, deg=301.1, shift=(17.0, 29.0), mirror=True)
         self.check("renumbered + mirrored + turned", *synth.renumbered(d, p, seed=11))
+        X = np.load(os.path.join(self.tmp.name, "renumbered_p_mirrored_p_turned", "device.npz"))["X"]
+        self.assertFalse(np.any((X == 0.0) & np.signbit(X)), "F1-ZERO: the cut's device carries no -0.0")
 
     def test_control_without_rule_f1(self):
         """the test can fail: with the frame fixed to the device's axes (no rule F1) a turned or mirrored input differs."""
@@ -74,7 +84,7 @@ class Invariance(unittest.TestCase):
         try:
             for name, m in (("turned 17.3", dict(deg=17.3)), ("mirrored", dict(mirror=True))):
                 d, p = synth.moved(self.dev, self.P, **m)
-                _, thick, _, _ = build(d, p, self.tmp.name, "control_" + name.replace(" ", "_"))
+                _, thick, _, _, _ = build(d, p, self.tmp.name, "control_" + name.replace(" ", "_"))
                 self.assertNotEqual(thick, self.ref[1], name)
         finally:
             frame.choose_frame = keep

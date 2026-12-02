@@ -6,6 +6,8 @@ SNAP_UM (the mesher's own cross-plane snap), the metal pieces renamed by kind (g
 vertex in the frame) so that nothing depends on the input's numbering, position, turn or mirror."""
 import numpy as np
 
+from .jsonio import canonical_zero
+
 SNAP_UM = 1e-6
 KEYS_TRI = (("metal_tri", ("metal_attr", "metal_comp")), ("ports_tri", ("ports_attr",)), ("bump_tri", ("bump_attr",)),
             ("tet", ("tett",)))
@@ -30,7 +32,8 @@ def box_dist(lo, hi, O):
 
 
 def snap(x):
-    return np.round(np.asarray(x, float) / SNAP_UM) * SNAP_UM
+    """F1's snap at SNAP_UM, leaving with the one canonical zero (F1-ZERO, P10BC-R17)."""
+    return canonical_zero(np.round(np.asarray(x, float) / SNAP_UM) * SNAP_UM)
 
 
 def local_device(dev, O, M, rc):
