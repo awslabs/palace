@@ -3782,9 +3782,15 @@
         },
         "EstimatorTol": {
           "type": "number",
-          "description": "Relative tolerance for the flux projection solve used in the error estimate calculation.",
+          "description": "Relative residual tolerance for the flux projection solve used in the error estimate calculation. The projection stops at this tolerance or at `\"EstimatorErrorTol\"`, whichever comes first, so a smaller value alone may not make the error estimate more accurate: set `\"EstimatorErrorTol\"` to zero to stop at this tolerance only.",
           "minimum": 0.0,
           "default": 1e-06
+        },
+        "EstimatorErrorTol": {
+          "type": "number",
+          "description": "Tolerance for the error of the flux projection solve used in the error estimate calculation, relative to the estimate. The projection stops once its error in the norm of the estimate, estimated from the decrease of the estimate over the iterations, is below this tolerance times the estimate, or at the relative residual `\"EstimatorTol\"`, whichever comes first. When this test stops the projection, the element indicators differ from those of the converged projection by about this tolerance times the estimate or less in the ℓ² norm over the elements. The error is estimated, not bounded: while the convergence stagnates, as on meshes with very flat elements, the projection can stop with a larger error, more often for larger tolerances. A tolerance of zero disables this test.",
+          "minimum": 0.0,
+          "default": 0.01
         },
         "EstimatorMaxIts": {
           "type": "integer",
