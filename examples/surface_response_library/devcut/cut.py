@@ -16,6 +16,7 @@ from .jsonio import write_json
 PAD_UM = 2.68                 # MODEL_CUT_R = 3 R + 2.68 um (= 4.41 R at R = 1.9 um) from the claim's box
 WALL_MOVES_UM = 1.9           # B2r: at most 19 moves of 0.1 um outward per wall
 CLAIM_STEP_UM = 0.1           # the claim's sample points (the window builder's form)
+OWN_PROBE_R = 1e-3            # P10BC-R25: an own piece's metal is probed this far (R) on its left: far below any gap (0.06 R)
 
 
 def model_cut_um(R):
@@ -37,15 +38,44 @@ def claim_row(S, z, reason, label):
             "station_max": 0.0, "claim_segments": [list(p0) + list(p1) for p0, p1 in segs], "member": label}
 
 
-def conductor_kinds(loc, ren, P, dev):
-    """CONDUCTORS KINDED (note 3.3, C4): every conductor of the cut (its id after rename_conductors) gets its kind, GROUND
-    (the device's ground), OWN (the conductors of the problem's slot-0 pieces, 'own'; the ground too when it is own, as
-    the problem's piece labels have it) or OTHER, and the sheets it has metal on (0 = the claim's plane z0, 1 = facing).
-    A problem whose ground is not the device's is refused."""
-    ground = int(dev["ground_comp"])
+def own_conductors(loc, P, O, M):
+    """the conductors (loc's ids) of the sheet-0 metal just left of each of the problem's sheet-0 SERVED and OWN pieces
+    (labels 4 x sheet + kind: 0 and 1; a piece has its metal on its left in the device's plan), one list a piece."""
+    X, T, C = loc["X"], loc["metal_tri"], loc["metal_comp"]
+    zt = X[T][:, :, 2]
+    on = (np.ptp(zt, axis=1) < 1e-9) & (np.abs(zt[:, 0] - float(P["z0"])) < 1e-6)
+    tri, comp = X[T[on]][:, :, :2], C[on]
+    a = np.asarray(P["A"], float)[:, :2][np.isin(np.asarray(P["lab"]), (0, 1))]
+    b = np.asarray(P["B"], float)[:, :2][np.isin(np.asarray(P["lab"]), (0, 1))]
+    a, b = a[np.linalg.norm(b - a, axis=1) > 1e-9], b[np.linalg.norm(b - a, axis=1) > 1e-9]
+    t = (b - a) / np.linalg.norm(b - a, axis=1)[:, None]
+    p = (0.5 * (a + b) + OWN_PROBE_R * float(P["R"]) * np.c_[-t[:, 1], t[:, 0]] - O) @ np.asarray(M, float).T
+    out = []
+    for q in p:
+        v = tri - q
+        c = [v[:, i, 0] * v[:, (i + 1) % 3, 1] - v[:, i, 1] * v[:, (i + 1) % 3, 0] for i in range(3)]
+        hit = ((c[0] >= 0) & (c[1] >= 0) & (c[2] >= 0)) | ((c[0] <= 0) & (c[1] <= 0) & (c[2] <= 0))
+        out.append(sorted(set(comp[hit].tolist())))
+    return out
+
+
+def conductor_kinds(loc, ren, P, dev, O, M):
+    """CONDUCTORS KINDED (note 3.3, C4; ruling P10BC-R25): every conductor of the cut (its id after rename_conductors) gets
+    its kind, GROUND (the device's ground), OWN (the device's metal under the problem's own pieces, own_conductors; the
+    ground too when it is own) or OTHER, and the sheets it has metal on (0 = the claim's plane z0, 1 = facing). Returns
+    (the kinds, the refusal or None): a problem whose ground is not the device's, or whose own conductors are not the
+    device's metal under its own pieces (a piece on no metal or on two; none in the cut), is refused 'CONDUCTORS: ...',
+    which the build makes a NUMBER (devcut.build)."""
+    ground, back = int(dev["ground_comp"]), {r: c for c, r in ren.items()}
+    under = own_conductors(loc, P, O, M)
+    own = {back[r] for g in under for r in g}
+    want = {int(c) for c in np.atleast_1d(P["own"])}
+    refused = None
     if sorted(int(g) for g in P["ground"]) != [ground]:
-        raise ValueError("CONDUCTORS: the problem's ground %s is not the device's (%d)" % (P["ground"], ground))
-    own = {int(c) for c in np.atleast_1d(P["own"])}
+        refused = "CONDUCTORS: the problem's ground %s is not the device's (%d)" % (P["ground"], ground)
+    elif not under or any(len(g) != 1 for g in under) or own != want:
+        refused = "CONDUCTORS: the device's metal under the problem's %d own pieces is %s (%d on no metal), its own is %s" % (
+            len(under), sorted(own), sum(not g for g in under), sorted(want))
     zt = loc["X"][loc["metal_tri"]][:, :, 2]
     flat = np.ptp(zt, axis=1) < 1e-9           # the sheets (a bump column's triangles are not on a plane)
     out = {}
@@ -54,7 +84,7 @@ def conductor_kinds(loc, ren, P, dev):
         sheets = sorted({0 if abs(zz - float(P["z0"])) < 1e-6 else 1 for zz in zt[on, 0].tolist()})
         kind = "OWN" if c in own else "GROUND" if c == ground else "OTHER"
         out[str(r)] = {"kind": kind, "sheets": sheets, "device_conductor": int(c)}
-    return out
+    return out, refused
 
 
 def cut_problem(dev, P, d, label):
@@ -77,7 +107,8 @@ def cut_problem(dev, P, d, label):
     os.makedirs(d, exist_ok=True)
     np.savez(os.path.join(d, "device.npz"), **loc)
     write_json(os.path.join(d, "row.json"), {"source": label, "windows": [row]})
-    write_json(os.path.join(d, "kinds.json"), {"conductors": conductor_kinds(loc, ren, P, dev)}, indent=1)
+    kinds, refused = conductor_kinds(loc, ren, P, dev, O, M)
+    write_json(os.path.join(d, "kinds.json"), dict({"conductors": kinds}, **({"refused": refused} if refused else {})), indent=1)
     rec = dict(problem=label, O=O.tolist(), M=M.tolist(), frame=finfo, rc_um=float(rc), conductors=len(ren),
                device_vertices=int(len(loc["X"])), cut_inside_device=inside, R_um=R, pad_um=PAD_UM)
     write_json(os.path.join(d, "frame.json"), rec, indent=1)

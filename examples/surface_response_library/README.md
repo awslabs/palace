@@ -16,7 +16,10 @@ configuration. This directory holds the Python package `devcut/`:
   - `frame.py`, `localdev.py`: rule F1, the model's own frame (order-, position-, turn- and
     mirror-free) and the device cropped and renamed in it.
   - `cut.py`: the cut of one model problem (the box: the claim's box + 3 R + 2.68 um, R from
-    the problem) and the conductor kinds (OWN, GROUND, OTHER per sheet).
+    the problem) and the conductor kinds (OWN, GROUND, OTHER per sheet). OWN is the device's
+    metal under the problem's own pieces; a problem whose own conductor or ground disagrees
+    with the device is refused (`kinds.json` 'refused'): the build makes it a NUMBER
+    (NOT-BUILT, cause CONDUCTORS), nothing meshed.
   - `window.py`, `split_planes.py`: the polygon sets of the window mesher
     (`examples/cpw3d_surface/window_validation/`), pockets (rule B6), the port-local sizes
     (rule B8), the facts the gates compare against, the content measure; no lumped port is
