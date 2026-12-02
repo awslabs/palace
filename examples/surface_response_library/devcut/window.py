@@ -37,6 +37,7 @@ SLIVER_WIDTH = 0.05      # B7 (fix round): same-conductor slits and metal sliver
 SLIVER_MIN_LENGTH = 0.5  # ... and at least this long (um) are below the stamp's resolution: filled / removed
 FILM, OVERETCH = 0.1, 0.05
 Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of its sides
+POCKET_SEARCH_UM = 100.0  # pockets(): a pocket's floor is searched this far below its plane (B1's deepest keep)
 # BUILDER RULE B14 (P10b-3 fix (vi), P10BC-R28): a union is kept when its pieces tile it within UNION_REL_TOL of their
 # sum (round-off <= 6.5e-16 on 1,392 sound unions of 549 cuts) or union_holds reads it sound at F1's SNAP_UM; else it is
 # redone on UNION_GRID_UM (1/1000 of SNAP_UM; CTX m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
@@ -345,7 +346,7 @@ def pockets(dev, X, B, planes, spec):
         fp = shapely.simplify(u.intersection(B), 1e-9)
         polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area >= 1e-4])
                  for q in polys_of(fp) if q.area > 1e-6]
-        deep = np.isin(tt, vac) & inb & (zmin < p["z"] - 1e-6) & (zmin > p["z"] - 100.0)
+        deep = np.isin(tt, vac) & inb & (zmin < p["z"] - 1e-6) & (zmin > p["z"] - POCKET_SEARCH_UM)
         if polys:
             out[p["z"]] = (float(p["z"] - zmin[deep].min()), polys)
     return out
@@ -444,6 +445,19 @@ def in_box(X, tris, B, margin=0.0):
     return (hi[:, 0] >= x0 - margin) & (lo[:, 0] <= x1 + margin) & (hi[:, 1] >= y0 - margin) & (lo[:, 1] <= y1 + margin)
 
 
+def window_planes(planes_dev, zc, R, pad):
+    """B1 / B1': the planes within D + S = 3 R of the claim's plane zc, and the depth each keeps on its two sides."""
+    return [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad], max(3.0 * R, Z_KEEP_R * R) + pad
+
+
+def widest_z(planes_dev, zc, R, pad, zlo_dev, zhi_dev):
+    """the widest z range that main's B1 / B1' can keep for a claim on the plane zc, whatever its box: below, the deepest
+    pocket that pockets() can find (POCKET_SEARCH_UM); devcut.shells' crop rests on it (P10BC-R22, the final box)."""
+    planes, zkeep = window_planes(planes_dev, zc, R, pad)
+    zlo = max(zlo_dev, min(p["z"] for p in planes) - max(zkeep, POCKET_SEARCH_UM + 3.0 * R))
+    return zlo, min(zhi_dev, max(p["z"] for p in planes) + zkeep)
+
+
 def main(dev_path, win_path, wid, outdir, pad, R):
     dev = np.load(dev_path) if isinstance(dev_path, str) else dev_path  # a path, or the device read once (gates.DeviceIndex)
     X = dev["X"]
@@ -473,8 +487,7 @@ def main(dev_path, win_path, wid, outdir, pad, R):
     # a 0.9-um slab of the other substrate is refused by the graded sweep, which needs beta h_(K-1) ~ 1.9 um beyond a step)
     # B1': the depth kept is max(3 R, Z_KEEP = 10 R): the graded sweep rounds every band row's z range outward to its
     # coarser z levels (0.1 ... 5, 10, 20 um) and refuses a range that reaches the box face (5.7 um is too shallow for 8 rows)
-    planes = [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad]
-    zkeep = max(3.0 * R, Z_KEEP_R * R) + pad
+    planes, zkeep = window_planes(planes_dev, zc, R, pad)
     pk = pockets(dev, X, B, planes, spec)
     zlo = max(lo[2], min(p["z"] - max(zkeep, pk[p["z"]][0] + 3.0 * R if p["z"] in pk else 0.0) for p in planes))
     zhi = min(hi[2], max(p["z"] for p in planes) + zkeep)

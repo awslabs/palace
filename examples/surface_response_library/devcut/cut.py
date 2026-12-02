@@ -5,12 +5,15 @@ claim row in the window builder's form. The device is read once for many problem
 
 R comes from the problem (choice C2 as ruled, P10BC-R13): the R parts of every cut length scale with it; the micron
 constants below stay microns for the profile of record (the 2.68 um in R is gap G-R3, named)."""
+import json
 import os
 
 import numpy as np
 
 from . import frame
 from . import localdev
+from . import shells
+from . import window
 from .jsonio import write_json
 
 PAD_UM = 2.68                 # MODEL_CUT_R = 3 R + 2.68 um (= 4.41 R at R = 1.9 um) from the claim's box
@@ -134,6 +137,13 @@ def cut_problem(dev, P, d, label):
     inside = bool(np.all((corners >= lo) & (corners <= hi)))
     os.makedirs(d, exist_ok=True)
     np.savez(os.path.join(d, "device.npz"), **loc)
+    # P10BC-R22 (P10b-3 FIX-NOTE s.12a): the closed conductor shells of the widest search region the window can make,
+    # as facts of the device; the gate decides on the final box. No file where there is none.
+    zw = window.widest_z(json.loads(str(dev["planes_json"])), float(P["z0"]), R, PAD_UM, float(dev["lo"][2]),
+                         float(dev["hi"][2]))
+    sh = shells.closed_shells(dev, O, M, rc, *shells.widest_region(cb, g + WALL_MOVES_UM, zw))
+    if sh is not None:
+        np.savez(os.path.join(d, shells.SHELLS_FILE), **sh)
     write_json(os.path.join(d, "row.json"), {"source": label, "windows": [row]})
     kinds, refused, extra = conductor_kinds(loc, ren, P, dev, O, M)
     write_json(os.path.join(d, "kinds.json"), dict({"conductors": kinds}, **extra, **({"refused": refused} if refused else {})),
