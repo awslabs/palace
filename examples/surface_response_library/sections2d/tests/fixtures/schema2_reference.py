@@ -227,10 +227,10 @@ def basis_rows(npz, fam):
 
 
 def member_names(e):
-    """F2: the exact member set of an entry (a NOT-BUILT build: the basis only, X1)."""
+    """F2: the exact member set of an entry (a NOT-BUILT or a WALL build: the basis only, X1, X4)."""
     s3 = e["family"] == "3D"
     names = ["X", "T", "group", "sheet", "V"] if s3 else ["xy", "s", "group", "L", "Z", "w"]
-    if e["state"] != "NOT-BUILT":
+    if e["state"] == "BUILT":
         names += ["Q_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES]
         if s3:
             names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]
@@ -377,7 +377,7 @@ def check_basis(e, A):
     Gm = gram(Zm, A["X"], A["T"]) if s3 else gram(Zm, A["xy"], None)
     if np.abs(Gm - np.eye(K)).max() > 1e-10:
         raise Refused("ORTHONORMAL", "%.2e" % np.abs(Gm - np.eye(K)).max())
-    built = e["state"] != "NOT-BUILT"
+    built = e["state"] == "BUILT"
     cells = [(i, t) for i in range(e["slots"]) for t in TYPES] if built else []
     for i, t in cells:
         Q = A["Q_s%d_%s" % (i, t)]
@@ -451,8 +451,15 @@ def nested(e):
     if e["state"] not in (("BUILT", "NOT-BUILT", "WALL") if sec else ("BUILT", "NOT-BUILT")) or \
             not set(e["flags"]) <= ({"CLIPPED-BOX"} if sec else set()):
         raise Refused("FIELD-TYPE", "state %r flags %r" % (e["state"], e["flags"]))
+    if (e["state"] == "NOT-BUILT") != (e["not_built"] is not None):  # SCH-R25: filled iff NOT-BUILT
+        raise Refused("FIELD-TYPE", "state %r not_built %r" % (e["state"], e["not_built"]))
     if e["not_built"] is not None and e["not_built"]["cause"] not in CAUSES:
         raise Refused("FIELD-TYPE", "not_built.cause %r" % e["not_built"]["cause"])
+    lv = e["limit"]["levels_um"]
+    if not all(type(h) in (int, float) for h in lv):
+        raise Refused("FIELD-TYPE", "limit.levels_um %r" % (lv,))
+    if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):  # SCH-R24, R25
+        raise Refused("LEVELS", "limit.levels_um %r" % (lv,))
 
 def read_build(store, item, idx, fam, twice=False, path=None):
     """every check of section R on one listed build IN THE PAGE'S ORDER (R1 ... R10; the first failure named); returns
@@ -461,7 +468,7 @@ def read_build(store, item, idx, fam, twice=False, path=None):
     e = load_json(os.path.join(d, "entry.json"))                               # R1
     strict(e, FIELDS.get(e.get("family") if isinstance(e, dict) else None, FIELDS["3D"]), "entry.json", "entry_version", 1)
     nested(e)
-    if e["npz_sha256"] is None and (e["state"] != "NOT-BUILT" or os.path.exists(os.path.join(d, "entry.npz"))):
+    if e["npz_sha256"] is None and (e["state"] == "BUILT" or os.path.exists(os.path.join(d, "entry.npz"))):
         raise Refused("FIELD-TYPE", "npz_sha256 null")
     if sha256(os.path.join(d, "entry.json")) != item["entry_json_sha256"]:   # R2
         raise Refused("JSON-SHA", item["name"])
@@ -660,6 +667,46 @@ def publish(store, idx, e, A, records):
     return item
 
 
+def index_row(store, name):
+    """I3, SCH-R22: a stored build's index row made again from its entry.json (served false until the mark)."""
+    p = os.path.join(store, name, "entry.json")
+    e = load_json(p)
+    row = {"key": e["key"], "name": name, "entry_json_sha256": sha256(p), "state": e["state"], "served": False}
+    row.update({"kind": e["kind"]} if e["family"] == "3D" else {"rank": e["rank"]})
+    return row
+
+
+def relist(store, idx):
+    """SCH-R22: every stored build (a b<NNNN> directory with entry.json) not listed is listed again; nothing stored is replaced."""
+    listed = {it["name"] for it in idx["Entries3D"] + idx["Sections"]}
+    for top in ("3d", "sections"):
+        for d, subs, files in os.walk(os.path.join(store, top)):
+            if re.fullmatch(r"b\d{4}", os.path.basename(d)):
+                subs[:] = []
+                name = os.path.relpath(d, store)
+                if "entry.json" in files and name not in listed:
+                    idx["Entries3D" if top == "3d" else "Sections"].append(index_row(store, name))
+    idx["Entries3D"].sort(key=lambda it: (it["key"], it["name"]))
+    idx["Sections"].sort(key=lambda it: it["rank"])
+
+
+def mark_served(idx, utc):
+    """SCH-R22 (a product library): a key's served build = its newest BUILT, else newest WALL, else newest NOT-BUILT (the
+    highest build_serial, then the greater name); every change of the mark one Changes row; a key's first mark no row."""
+    for rows in (idx["Entries3D"], idx["Sections"]):
+        for k in sorted({r["key"] for r in rows}):
+            rs = [r for r in rows if r["key"] == k]
+            st = next((s for s in ("BUILT", "WALL", "NOT-BUILT") if any(r["state"] == s for r in rs)), None)
+            if st is None:
+                raise SystemExit("REFUSED-INPUT key %s: no build of state BUILT, WALL or NOT-BUILT" % k)
+            new = max((r for r in rs if r["state"] == st), key=lambda r: (int(r["name"][-4:]), r["name"]))
+            old = [r["name"] for r in rs if r["served"]]
+            if old and old != [new["name"]]:
+                idx["Changes"].append({"utc": utc, "key": k, "from": ",".join(old), "to": new["name"], "why": "newest " + st})
+            for r in rs:
+                r["served"] = r is new
+
+
 def write_index(store, idx):
     """I3: the one mutable file, under the store's lock, as .partial + rename."""
     lock = os.path.join(store, ".lock", "index")
@@ -671,6 +718,9 @@ def write_index(store, idx):
     except FileExistsError:
         raise SystemExit("REFUSED-LOCKED %s: a stale lock is reported, never broken by a writer (I3)" % lock)
     try:
+        relist(store, idx)                                  # SCH-R22: a stored build not listed is listed again
+        if not idx["Test"]:
+            mark_served(idx, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         p = os.path.join(store, "process-library.json")
         with open(p + ".partial", "w") as f:
             f.write(dumps(idx))
@@ -846,8 +896,9 @@ def build_bldcut(store, idx):
     return publish(store, idx, e, A, rec), turned
 
 
-def build_section(store, idx, rep="rep002-F"):
-    """O2: one stored section of the section lane (its finest level as the form NONE; THEORY's '@lim' is not this library's)."""
+def build_section(store, idx, rep="rep002-F", state="BUILT", not_built=None):
+    """O2: one stored section of the section lane (its finest level as the form NONE; THEORY's '@lim' is not this library's);
+    state WALL (X4, SCH-R23) or NOT-BUILT (X1, with not_built): the same entry in X1's form, the basis only."""
     d = os.path.join(BS, "runs", "cover", "build-ctx", "models", rep)
     Z0, smp, rec = np.load(os.path.join(d, "response.npz")), json.load(open(os.path.join(d, "smp.json"))), \
         json.load(open(os.path.join(d, "record.json")))
@@ -887,6 +938,9 @@ def build_section(store, idx, rep="rep002-F"):
                    proof, {"lane_path": os.path.relpath(d, V1), "sha256": sha256(os.path.join(d, "response.npz"))},
                    smp=ident, rank=int(smp["info"]["rank"]))
     e["limit"]["levels_um"] = sorted((float(h) for h in rec["levels_um"]), reverse=True)   # every level built, finest last
+    if state != "BUILT":
+        e.update(state=state, not_built=not_built)
+        A = {k: A[k] for k in member_names(e)}
     return publish(store, idx, e, A, {"build.json": {"offline_record": rec, "form": "NONE = the finest (1-nm) level's Q"}}), 0
 
 
@@ -1013,7 +1067,8 @@ def faults(store, scratch, name):
         with open(os.path.join(d, "entry.json"), "w") as f:
             f.write(dumps(e))
         it = dict(item, entry_json_sha256=item["entry_json_sha256"] if stale else sha256(os.path.join(d, "entry.json")), **itc)
-        write_index(st, dict(idx, Entries3D=[it], Sections=[], **ixc))
+        with open(os.path.join(st, "process-library.json"), "w") as f:   # the case's index is a plant: not marked (SCH-R22)
+            f.write(dumps(dict(idx, Entries3D=[it], Sections=[], **ixc)))
         try:
             words = read_library(st, developer=dev)[1]
             got = "; ".join(sorted({v for v in words.values() if v != "READ"})) or "READ"

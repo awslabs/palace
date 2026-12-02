@@ -22,7 +22,7 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader (a byte copy, sha256 92e08693749c0424...
+# The schema page's REFERENCE writer and reader (a byte copy, sha256 3f2c7956ad7e6040...
 # ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
@@ -207,6 +207,8 @@ class StoreTest(unittest.TestCase):
         store = self.store()
         line, row = ST.write_build(store, work, LIBRARY, rank=0)
         self.assertEqual((line.split()[1], row["state"]), ("STORED", "WALL"))
+        with np.load(os.path.join(store, row["name"], "entry.npz")) as A:
+            self.assertEqual(sorted(A.files), sorted(ST.member_names("WALL")))  # X4: no Q
         ST.publish_batch(store, [row], index_writer)
         self.assertEqual(set(read_back(store).values()), {"READ"})
         shutil.rmtree(work)
@@ -218,13 +220,20 @@ class StoreTest(unittest.TestCase):
         line, row = ST.write_build(self.store(), work, LIBRARY, rank=0)
         self.assertTrue(line.startswith("ENTRY REFUSED-INPUT") and "K 4" in line, line)
 
-    def test_a_wall_refused_before_any_model_is_refused_input(self):
+    def test_a_wall_refused_before_any_model_is_stored_as_wall_without_an_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
-            work = os.path.join(tmp, "w")
+            work, store = os.path.join(tmp, "w"), os.path.join(tmp, "store")
             B.build(chip(walls=[["own", 5.0, 1, 20.0]]), work, B.Recipe(), None)
-            line, row = ST.write_build(os.path.join(tmp, "store"), work, LIBRARY, rank=0)
-        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
-        self.assertIsNone(row)
+            line, row = ST.write_build(store, work, LIBRARY, rank=0)
+            self.assertEqual((line.split()[1], line.split()[3]), ("STORED", "-"), line)
+            with open(os.path.join(store, row["name"], "entry.json")) as f:
+                e = json.load(f)
+            self.assertEqual(
+                (e["state"], e["not_built"], e["npz_sha256"]), ("WALL",) + (None,) * 2
+            )
+            self.assertFalse(os.path.exists(os.path.join(store, row["name"], "entry.npz")))
+            ST.publish_batch(store, [row], index_writer)
+            self.assertEqual(set(read_back(store).values()), {"READ"})  # X4, SCH-R23
 
     def test_the_writer_refuses_planted_faults_by_name(self):
         store = self.store()

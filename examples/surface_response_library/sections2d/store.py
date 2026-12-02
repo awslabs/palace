@@ -13,7 +13,8 @@ w and the served Q_s0_<T> in J per 1-um slice) and records/ (I2: one stored file
 convergence.json as they are, and records/manifest.json; a record's identity is the sha256
 of its uncompressed bytes), written as <target>.partial and renamed (C5): nothing stored is
 ever replaced; a re-make is a new serial with supersedes. A NOT-BUILT build is stored with
-its basis and no Q (X1), a WALL section as a state (B, OD5). The dispatch lock
+its basis and no Q (X1), a WALL section in the same form, as a state with not_built null
+(X4, SCH-R23: the basis only where a model was made, else no entry.npz). The dispatch lock
 <store>/.lock/<sha> (an atomic mkdir) lets one driver build a sha at a time. THE INDEX IS
 NOT WRITTEN HERE (I3, Z5 (b); ruling P10AE-R17): after each batch the store calls THE ONE
 INDEX WRITER, the job driver's, through publish_batch(store, rows, index_writer): rows are
@@ -397,14 +398,13 @@ def record_files(work, rec):
 
 
 def state_of(rec, smp):
-    """(state, not_built) of a build: BUILT, WALL (a built section holding a dielectric
-    step: stored, never served until its comparison passes), or NOT-BUILT with its cause
-    (X2)."""
+    """(state, not_built) of a build: BUILT, WALL (a section holding a dielectric step, in
+    X1's form with not_built null: X4, SCH-R23), or NOT-BUILT with its cause (X2)."""
     if rec["status"] == "BUILT":
         return ("WALL" if smp.get("walls") else "BUILT"), None
     cause = rec["causes"][0]
     if cause == "WALL":
-        raise ValueError("REFUSED-INPUT a WALL section is stored with its built model")
+        return "WALL", None
     chain, words = [], {}
     for a in rec.get("attempts", []):
         for lg in a["legs"]:
@@ -511,9 +511,10 @@ def recorded_field(rec, legs, work):
 
 
 def member_names(state):
-    """F2's members of a section entry: the basis, and the served Q unless NOT-BUILT."""
+    """F2's members of a section entry: the basis, and the served Q of a BUILT build only
+    (NOT-BUILT and WALL: the basis only, X1, X4)."""
     names = ["xy", "s", "group", "L", "Z", "w"]
-    return names + ([] if state == "NOT-BUILT" else ["Q_s0_%s" % t for t in TYPES])
+    return names + (["Q_s0_%s" % t for t in TYPES] if state == "BUILT" else [])
 
 
 def check_arrays(A, e):
@@ -625,10 +626,10 @@ def publish(part, target, work, rec, smp, e, state):
     problem = None
     if os.path.exists(path):
         arr = dict(np.load(path))
-        A = entry_arrays(arr, smp, group_order(smp), rec["n_lift"], state != "NOT-BUILT")
+        A = entry_arrays(arr, smp, group_order(smp), rec["n_lift"], state == "BUILT")
         e["npz_sha256"] = write_npz(part, A, state)
         problem = check_arrays(A, e)
-    elif state != "NOT-BUILT":
+    elif state == "BUILT":
         problem = "MEMBER-MISSING"
     items = record_files(work, rec)
     man = write_records(os.path.join(part, "records"), items)

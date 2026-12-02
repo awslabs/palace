@@ -318,14 +318,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     legs at the corner levels with orders p - 1 and p + 1 at the finest (the convergence
     record of limit/), the one automatic retry at half the levels and growth, the served Q
     under the library's one limit form and the stamps, into a build's work directory.
-    `store.py`: the build written to the store as the ruled schema page makes it (decisions
-    2484, 2486; page sha256 01618615...): one entry.json and one uncompressed entry.npz (the
-    basis as rows, the served Q per type in J per 1-um slice), records/ (each record gzip'd
-    with a manifest of its uncompressed and stored sha256; a non-finite number of a JSON
-    record written null, the count stated in it), a build serial, NOT-BUILT
-    and WALL builds, the atomic `.partial` + rename (a writer that fails removes its
-    `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha, the trace tool;
-    the index is left to the job driver's one index writer (ruling P10AE-R17).
+    `store.py`: the build written to the store as the ruled schema page makes it
+    (decisions 2484, 2486, 2488; page sha256 af2e1e52...): one entry.json and one
+    uncompressed entry.npz (the basis as rows, the served Q per type in J per 1-um
+    slice), records/ (each record gzip'd with a manifest of its uncompressed and stored
+    sha256; a non-finite number of a JSON record written null, the count stated in it),
+    a build serial, NOT-BUILT and WALL builds (a WALL in the NOT-BUILT form: the basis
+    only, no response), the atomic `.partial` + rename (a writer that fails removes its
+    `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha, the trace tool; the
+    index is left to the job driver's one index writer (ruling P10AE-R17).
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
