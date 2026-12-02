@@ -155,6 +155,8 @@ def _row_station(st, name, rows):
 
 def _require(st, name, bad, why):
     """refuse by name every station where bad holds (a ragged row: its station)."""
+    if not np.size(bad):  # a ragged field with no row (no facing sheet in the file)
+        return
     bad = np.asarray(bad).reshape(len(bad), -1).any(axis=1)
     if bad.any():
         refuse(st, name, np.unique(_row_station(st, name, np.flatnonzero(bad))), why)

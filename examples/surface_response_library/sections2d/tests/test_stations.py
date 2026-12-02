@@ -270,6 +270,13 @@ class TestStations(unittest.TestCase):
             f = ST.fold(ST.read(write(tmp, a), SM.R_UM, 0.02), PROCESS)
         self.assertEqual((f["refused"], f["weight"].tolist()), ({}, [550000, 500000]))
 
+    def test_a_file_with_no_facing_sheet_and_no_dielectric_reads(self):
+        """a ragged field with no row at all (no station faces a sheet, none holds a
+        dielectric) is read, not a crash of the checks."""
+        with tempfile.TemporaryDirectory() as tmp:
+            f = ST.fold(ST.read(write(tmp, synth(ROWS[:3], {})), SM.R_UM, 0.02), PROCESS)
+        self.assertEqual((f["refused"], f["weight"].tolist()), ({}, [600000]))
+
     def test_adapter_refused_by_name(self):
         """base 13's records: a weight that is not its cell's length, a WALL with no flag, a
         problem whose sha is not base 13's, an index that resolves to nothing."""
