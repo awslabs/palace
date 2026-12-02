@@ -297,6 +297,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
+    fix is one stated rule, set on the models that failed and tested on held-out draws: the
+    band collision reads no crossing from round-off; a plane's substrate and bump only where
+    the device has that plane's die (`DieFootprint`); a union keeps every piece or stops; a
+    conductor is the metal, its number a name; the ground is the cut's metal on the rule
+    piece; a vertex size zone where G7 alone fails; a port square's gap axis in the record;
+    the capped column cell width where G1 alone fails; G6 exempts probes inside a closed
+    one-conductor PEC shell of the cut's final box (P10BC-R22); the junction-gap retry on a
+    corner level's own G4 record; a relative model folder joined (P10BC-R49); the advancing
+    front, once, where Delaunay refuses a sound cavity's boundary (P10BC-R51). Each
+    re-meshed model that built before builds byte for byte. No Palace code, output or
+    schema changes.
+
   - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
     idv2-p10b1, commit 4 of P10b): `devcut/jgap.py` reads the junction-gap class on each cut
     (two conductors of one plane less than 0.25 R apart, or a lumped-port square inside the
