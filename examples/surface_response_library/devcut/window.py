@@ -532,6 +532,18 @@ def main(dev_path, win_path, wid, outdir, pad, R):
     return finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi)
 
 
+def port_gap_axis(sides):
+    """P10b-3 (v), ruling P10BC-R40: THE GEOMETRIC AXIS of the gap between the two leads that touch a lumped-port square's
+    opposite sides, from the metal alone (SIDES: per model-frame axis 'x' | 'y', the conductors touching its low and its
+    high side): the one axis with exactly one lead on each of its sides and those leads from the low side to the high
+    side, else ('UNDETERMINED', []). Information only (facts.json port_gap_axes): no gate, stamp, key or mesh rule reads
+    it, and no port field of a run's configuration (R, L, C, Direction) enters it."""
+    axes = [ax for ax in ("x", "y") if all(len(s) == 1 for s in sides[ax])]
+    if len(axes) != 1:
+        return "UNDETERMINED", []
+    return axes[0], [sides[axes[0]][0][0], sides[axes[0]][1][0]]
+
+
 def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi):
     notes = []
     pname = {p["z"]: q["Name"] for p, q in zip(planes, out_planes)}
@@ -577,15 +589,18 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
         corners = ring(orient(sq, 1.0).exterior.coords)
         x = [c[0] for c in corners]; y = [c[1] for c in corners]
         k = [i for i, p in enumerate(planes) if abs(p["z"] - z) < 1e-6][0]
-        lo_edge = LineString([(min(x), min(y)), (max(x), min(y))]); hi_edge = LineString([(min(x), max(y)), (max(x), max(y))])
         def touching(e):
             return [q["Conductor"] for q in out_planes[k]["Polygons"] if Polygon(q["Outer"], q["Holes"]).distance(e) < 1e-6]
-        bot, top = touching(lo_edge), touching(hi_edge)
+        sides = {ax: [touching(LineString(e)) for e in edges] for ax, edges in (
+            ("y", ([(min(x), min(y)), (max(x), min(y))], [(min(x), max(y)), (max(x), max(y))])),
+            ("x", ([(min(x), min(y)), (min(x), max(y))], [(max(x), min(y)), (max(x), max(y))])))}
+        # P10b-3 (v), ruling P10BC-R40: the square's gap axis and leads (port_gap_axis), information only
+        gap_axis, leads = port_gap_axis(sides)
         ports.append({"Index": int(a), "Attribute": int(a), "Plane": out_planes[k]["Name"], "Outer": corners,
-                      "Direction": "+Y", "Across": {"Bottom": bot[:1], "Top": top[:1]}})
+                      "GapAxis": gap_axis, "Leads": leads})  # the record's unused 'Direction: +Y' removed (R40)
         thin_ports.append((k, a, corners))
-        if len(bot) != 1 or len(top) != 1:
-            notes.append("PORT-LEADS: port %d touches %s below and %s above" % (a, bot, top))
+        if len(sides["y"][0]) != 1 or len(sides["y"][1]) != 1:  # the note as before (P10b-1's facts unchanged)
+            notes.append("PORT-LEADS: port %d touches %s below and %s above" % (a, sides["y"][0], sides["y"][1]))
     # bld-cut RULE F2: a lumped port is not part of the model problem and the electrostatic operator has no port term:
     # no port is drawn (no thick Ports, no thin port sheet); the squares stay as records for batch.port_gap_only
     pset["_port_records"], thin_ports = ports, []
@@ -618,9 +633,8 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
                     q["Conductor"] = "ground"
         for b in pset.get("Bumps", []):
             b["Conductor"] = "ground" if b["Conductor"] == alias else b["Conductor"]
-        for p_ in pset.get("Ports", []):
-            for side in ("Bottom", "Top"):
-                p_["Across"][side] = ["ground" if c == alias else c for c in p_["Across"][side]]
+        for p_ in pset.get("_port_records", []):  # the gap's leads (R40) take the alias as the polygons do
+            p_["Leads"] = ["ground" if c == alias else c for c in p_["Leads"]]
         notes.append("GROUND-ALIAS: no device ground in the window; %s is named ground" % alias)
         pset["GroundAlias"] = alias
     terms = sorted({q["Conductor"] for pl in out_planes for q in pl["Polygons"]} - {"ground"})
@@ -673,6 +687,9 @@ def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, 
         "notes": notes, "ground_alias": pset.get("GroundAlias"), "claim_len": w["claim_len"], "claim_diam": w["claim_diam"], "content": w["content"],
         "side_x": B.bounds[2] - B.bounds[0], "side_y": B.bounds[3] - B.bounds[1],
         "claim_pts": claim[:, :3].tolist(), "class": w.get("class"), "wall_shifts": w.get("wall_shifts")}
+    if port_records:  # P10b-3 (v), P10BC-R40: each square's gap axis and leads (geometry; information only)
+        facts["port_gap_axes"] = [{"attribute": p["Attribute"], "gap_axis": p["GapAxis"], "leads": p["Leads"]}
+                                   for p in port_records]
     if w.get("B10"):  # B10 (round 3): the ring steps removed
         facts["B10"] = w["B10"]
     if w.get("wall_conflicts_left"):  # B2r (round 3): the conflicts a wall keeps after its moves, with their angles
