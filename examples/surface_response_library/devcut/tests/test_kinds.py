@@ -1,0 +1,101 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE OWN CONDUCTOR (note 3.3, C4; ruling P10BC-R25): OWN is read from the device's metal under the problem's own pieces;
+the ground is OWN when the claim is on it; a problem whose ground is not the device's, whose own conductor is not the
+device's metal under its own pieces, or whose own pieces lie on no metal of the cut is refused 'CONDUCTORS', and the
+build makes it a NUMBER (NOT-BUILT, cause CONDUCTORS, nothing meshed), never an exception."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+import shapely
+from shapely.geometry import box
+from shapely.geometry.polygon import orient
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+from devcut import build, cut, localdev  # noqa: E402
+from devcut.tests import synth  # noqa: E402
+
+PROFILE = [0.1, 0.05, 90.0, 0.0, 0.0]
+
+
+def ground_corner_problem():
+    """the ground's concave corner at (-6, -6) on plane 0 with 8.5-R arms: the claim is on the ground (own 0); the
+    island's pieces are OTHER (3), the facing ground's GROUND + 4."""
+    S = np.array([(-6.0 + synth.ARM, -6.0), (-6.0, -6.0), (-6.0, -6.0 + synth.ARM)])
+    A, B, lab = [], [], []
+    for k, c in ((0, 0), (0, 1), (1, 0)):
+        u = orient(shapely.union_all([box(x0, y0, x1, y1) for kk, cc, (x0, x1, y0, y1) in synth.RECTS
+                                      if (kk, cc) == (k, c)]), 1.0)
+        P = np.asarray(u.exterior.coords)
+        A += P[:-1].tolist()
+        B += P[1:].tolist()
+        lab += [4 * k + (3 if c == 1 else 1 if k == 0 else 2)] * (len(P) - 1)
+    A += S[:-1].tolist()
+    B += S[1:].tolist()
+    lab += [0, 0]
+    return dict(synth.problem(), O=np.array([-6.0, -6.0]), chord=synth.chord(S), S=[S], A=np.array(A), B=np.array(B),
+                lab=np.array(lab), cond=np.zeros(len(lab), np.int64), own=0)
+
+
+def kinds_of(P):
+    """the kinds.json the cut writes for P: {device conductor: kind} and the refusal."""
+    with tempfile.TemporaryDirectory() as d:
+        cut.cut_problem(localdev.Device(synth.device()), P, d, "p")
+        with open(os.path.join(d, "kinds.json")) as f:
+            k = json.load(f)
+    return {v["device_conductor"]: v["kind"] for v in k["conductors"].values()}, k.get("refused")
+
+
+def built(P):
+    """the build record of the cut of P and the files of its directory (a refused cut stops before any mesh)."""
+    with tempfile.TemporaryDirectory() as d:
+        cut.cut_problem(localdev.Device(synth.device()), P, d, "p")
+        rec = build.build_model(d, synth.R, "PLAIN", PROFILE)
+        return rec, sorted(os.listdir(d))
+
+
+class OwnConductor(unittest.TestCase):
+    def test_the_own_conductor_is_the_metal_under_the_own_pieces(self):
+        self.assertEqual(kinds_of(synth.problem()), ({0: "GROUND", 1: "OWN"}, None))
+
+    def test_an_own_ground_is_kinded_own(self):  # the review's commit-2 survivor: an own ground kinded GROUND
+        self.assertEqual(kinds_of(ground_corner_problem()), ({0: "OWN", 1: "OTHER"}, None))
+
+    def test_another_ground_is_a_conductors_number(self):  # the review's commit-2 survivor: the ground refusal removed
+        k, refused = kinds_of(dict(synth.problem(), ground=[1]))
+        self.assertRegex(refused or "", "^CONDUCTORS: the problem's ground")
+        self.assert_number(dict(synth.problem(), ground=[1]))
+
+    def test_a_disagreeing_own_conductor_is_a_conductors_number(self):  # the review's four cuts: P's own not under it
+        k, refused = kinds_of(dict(synth.problem(), own=7))
+        self.assertEqual(k, {0: "GROUND", 1: "OWN"})  # kinded from the metal, refused for the disagreement
+        self.assertRegex(refused or "", r"^CONDUCTORS: the device's metal under the problem's 6 own pieces is \[1\] .*own is \[7\]")
+        self.assert_number(dict(synth.problem(), own=7))
+
+    def test_own_pieces_on_no_metal_of_the_cut_are_a_conductors_number(self):
+        P = synth.problem()
+        off = np.isin(P["lab"], (0, 1))[:, None] * np.array([100.0, 0.0])  # beyond the device's metal
+        k, refused = kinds_of(dict(P, A=P["A"] + off, B=P["B"] + off))
+        self.assertNotIn("OWN", k.values())
+        self.assertRegex(refused or "", r"\(6 on no metal\)")
+        self.assert_number(dict(P, A=P["A"] + off, B=P["B"] + off))
+
+    def assert_number(self, P):
+        meshed = AssertionError("a refused cut went on to the mesh")
+        with mock.patch.object(build.gates, "DeviceIndex", side_effect=meshed), \
+                mock.patch.object(build.mesh, "Worker", side_effect=meshed):
+            rec, files = built(P)
+        self.assertFalse(rec["built"])
+        self.assertEqual((rec["cause"], rec["number"]["reason"], rec["number"]["word"]),
+                         ("CONDUCTORS", "NOT-BUILT", "CONDUCTORS"))
+        self.assertEqual(files, ["build.json", "device.npz", "frame.json", "kinds.json", "row.json"])  # nothing meshed
+
+
+if __name__ == "__main__":
+    unittest.main()

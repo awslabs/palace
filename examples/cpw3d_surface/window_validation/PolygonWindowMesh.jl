@@ -18,6 +18,35 @@
 #     planes);
 #   * a truncated box: the plan rectangle, each plane's substrate thickness and optional
 #     vacuum beyond the outermost substrate backsides.
+#   * mesher-v3 (lane pocketref, decision 2359 (A), ruling 2361; a NEW copy of mesher-v2
+#     b051db4b, the files of record untouched): two OPTIONAL keys, absent = mesher-v2's output
+#     byte for byte. `Cavities`: etched pockets in the substrate of an `up`-facing plane (the
+#     lower chip), polygons + Depth; the pocket is cut from the substrate and added to the
+#     vacuum (SurfaceZ - Depth < z < SurfaceZ - Overetch), its FLOOR and WALLS get their own
+#     attributes (CAVITY_FLOOR_ATTRIBUTE / CAVITY_WALL_ATTRIBUTE); the outline is a band curve of
+#     the structured band without a fabricated step (as a port quad's sides), with the graded
+#     cross-section of the cavity's plane, so metal edges of the other plane cross it as they
+#     cross each other; the floor is an interface level of every graded stack.
+#     `Exterior`: {"EndsAttribute": 11460} gives the two z-end faces of the box the attribute
+#     EXTERIOR_ENDS_ATTRIBUTE (`exterior_ends`) instead of exterior_boundary (another value is
+#     refused).
+#   * mesher-v4 (lane pocketref, decision 2365 (A); a NEW copy of mesher-v3 4b377598, the files
+#     of record untouched): ONE more OPTIONAL key, absent = mesher-v3's output byte for byte.
+#     `Vacuum.SlabLevels`: {"Count": n, "FirstInterval": h1} puts n z levels inside every
+#     vacuum slab beyond a substrate backside (`slab_levels`), graded geometrically outward from
+#     the backside (first interval h1, the ratio solved so that n + 1 intervals fill the slab);
+#     they are interface levels of every graded stack (else the far field stays one interval).
+#   * the union (lane idv2-p10b1; design note P10b+c section 4.6, decision 2477): the lineage's
+#     mesher-v5 / v6 rules and the device-cut builders' F3 and B11 merged here, each behind its own
+#     keyword, every one absent = the meshes before the union byte for byte
+#     (test_keywords_absent.jl). mesher-v5: a plane with no metal inside the window is accepted
+#     (before: refused). mesher-v6: `port_faces` (a junction port's face, read from `Ports` by
+#     `read_port_faces`), `local_boxes` (rule B8's plan size boxes, read from `LocalSizes` by
+#     `read_local_boxes`), `size_at_R_um` (the region's plan size at the matching radius). F3:
+#     `vertex_column_z_ratio` (the vertex-column z rule, graded_sweep.jl `chain_far_row`; NaN =
+#     off) and `vertex_ladder_um` (the vertex ladder's first rung; NaN = the radial size). B11:
+#     `gap_stations` (the band's column stations graded from the B8 boxes, structured_band.jl
+#     `gap_graded_curve_nodes`; false = off).
 #
 # Process geometry as the transmon reference: metal thickness 0.1 um with vertical sidewalls,
 # 50-nm overetch recess of the exposed substrate, metal volume excluded from the domain, the
@@ -55,6 +84,7 @@
 #                              "Holes": [[[x, y], ...], ...]}, ...]}, ...],
 #    "Bumps": [{"Conductor": "ground", "Footprint": [[x, y], ...]}],
 #    "Vacuum": {"Below": 0.0, "Above": 0.0},
+#    (mesher-v4, optional inside "Vacuum": "SlabLevels": {"Count": 8, "FirstInterval": 425.0})
 #    "Terminals": ["island", ...] (optional attribute order; default sorted labels)}
 # Polygons of one plane must not overlap; vertices may lie on the box wall (a ground plane
 # reaching the wall); wall edges are not metal edges (no boundary layer).
@@ -73,7 +103,9 @@ using Printf
 using SHA
 using Statistics
 
-export read_polygon_set, mesh_polygon_window, plan_partitions, reconcile_planes
+export read_polygon_set,
+    mesh_polygon_window, plan_partitions, reconcile_planes, read_port_faces
+export read_local_boxes
 
 const Point2 = NTuple{2, Float64}
 
@@ -96,6 +128,43 @@ struct Bump
     footprint::Vector{Point2}
 end
 
+# mesher-v3: an etched pocket in the substrate of plane `plane` (an index into the sorted
+# planes; an `up`-facing plane only), `depth` below its SurfaceZ, plan polygons inside the box.
+struct Cavity
+    plane::Int
+    depth::Float64
+    polygons::Vector{Polygon}
+    source::Any
+end
+
+# mesher-v3 attribute numbers (ruling 2361 (3): the lowest triple unused as an attribute or an
+# entry index in the chip lane's and block 1's configs and in the meshes; reads/free-ids-*).
+const CAVITY_FLOOR_ATTRIBUTE = 11458
+const CAVITY_WALL_ATTRIBUTE = 11459
+const EXTERIOR_ENDS_ATTRIBUTE = 11460
+
+# Lane reschip-pilot-prep round 2 (decision 2037 R4; ruled face geometry): a junction-port face rendered in
+# the thick gap. The polygon set's `Ports` record (the chip's port square between two lead tips, its
+# Palace attribute and plane) is rendered as a PLANAR face IN THE PLANE OF THE THIN MODEL'S METAL SHEET
+# (the plane's SurfaceZ = the film's base on the substrate), spanning the gap between the two lead tips
+# with the thin port's width and length and touching both leads along their tip edges. Off unless the
+# caller passes port faces (`--port-faces film-base`): without them every output is the recorded one.
+struct PortFace
+    index::Int
+    attribute::Int
+    plane::String
+    outer::Vector{Point2}
+    bottom::String # the conductor across the square's low-y side (Across.Bottom; Direction +Y)
+    top::String # the conductor across its high-y side (Across.Top)
+end
+
+# mesher-v4: `count` z levels inside every vacuum slab beyond a substrate backside, the first
+# `first_interval` um from the backside, the intervals growing by one ratio to the box end.
+struct SlabLevels
+    count::Int
+    first_interval::Float64
+end
+
 struct PolygonSet
     name::String
     box::NTuple{4, Float64} # xmin, xmax, ymin, ymax
@@ -107,6 +176,9 @@ struct PolygonSet
     vacuum_above::Float64
     terminals::Vector{String}
     matching_radius::Float64 # the identification's R (um); NaN when the set has none
+    cavities::Vector{Cavity} # mesher-v3; empty = none
+    ends_attribute::Bool # mesher-v3: the z-end faces as exterior_ends
+    slab_levels::Union{Nothing, SlabLevels} # mesher-v4: graded levels in the vacuum slabs
 end
 
 const GROUND = "ground"
@@ -142,7 +214,9 @@ function read_polygon_set(data::AbstractDict)
             label == GROUND || push!(labels, label)
             push!(polygons, Polygon(label, outer, holes))
         end
-        isempty(polygons) && error("Plane $(plane["Name"]) has no polygons")
+        # mesher-v5 (E6 fix round, lane identv2-expmesh; from mesher-v4b): a plane with no metal inside the window
+        # (the other chip's bare surface under a claim; the bare plane of a per-plane mesh) is accepted; mesher-v4
+        # refused it here. Test: test_bare_plane.jl.
         push!(
             planes,
             Plane(
@@ -177,21 +251,175 @@ function read_polygon_set(data::AbstractDict)
     terminals = String.(get(data, "Terminals", sort!(collect(labels))))
     Set(terminals) == labels || error("Terminals must list every non-ground conductor once")
     length(unique(terminals)) == length(terminals) || error("Duplicate terminal label")
+    overetch = Float64(get(process, "Overetch", 0.05))
+    cavities = Cavity[]
+    for entry in get(data, "Cavities", [])
+        k = findfirst(p -> p.name == String(entry["Plane"]), planes)
+        k === nothing && error("Cavity on an unknown plane $(entry["Plane"])")
+        planes[k].facing == 1 || error("A cavity needs an up-facing plane (the lower chip)")
+        depth = Float64(entry["Depth"])
+        overetch < depth < planes[k].substrate_thickness || error(
+            "Cavity depth $depth must lie between the overetch and the substrate thickness"
+        )
+        polygons = Polygon[]
+        for polygon in entry["Polygons"]
+            outer = point_list(polygon["Outer"])
+            length(outer) >= 3 || error("Cavity outer loop needs 3 vertices")
+            holes = [point_list(h) for h in get(polygon, "Holes", [])]
+            all(h -> length(h) >= 3, holes) || error("Cavity hole needs 3 vertices")
+            push!(polygons, Polygon("cavity", outer, holes))
+        end
+        isempty(polygons) && error("Cavity without polygons")
+        push!(cavities, Cavity(k, depth, polygons, get(entry, "Source", nothing)))
+    end
+    length(unique(c.plane for c in cavities)) == length(cavities) ||
+        error("One Cavities entry per plane")
+    exterior = get(data, "Exterior", Dict())
+    ends = get(exterior, "EndsAttribute", nothing)
+    ends === nothing ||
+        ends == EXTERIOR_ENDS_ATTRIBUTE ||
+        error("Exterior.EndsAttribute must be $(EXTERIOR_ENDS_ATTRIBUTE)")
+    # mesher-v4: Vacuum.SlabLevels (optional; absent = mesher-v3).
+    slab = nothing
+    if haskey(vacuum, "SlabLevels")
+        entry = vacuum["SlabLevels"]
+        entry isa AbstractDict && Set(keys(entry)) == Set(["Count", "FirstInterval"]) ||
+            error("Vacuum.SlabLevels must be {\"Count\": n, \"FirstInterval\": h1}")
+        c = entry["Count"]
+        c isa Integer && !(c isa Bool) && c >= 1 ||
+            error("Vacuum.SlabLevels.Count must be an integer >= 1")
+        first_interval = Float64(entry["FirstInterval"])
+        first_interval > 0.0 || error("Vacuum.SlabLevels.FirstInterval must be positive")
+        slab = SlabLevels(Int(entry["Count"]), first_interval)
+    end
     return PolygonSet(
         String(get(data, "Name", "window")),
         (Float64(x[1]), Float64(x[2]), Float64(y[1]), Float64(y[2])),
         Float64(get(process, "MetalThickness", 0.1)),
-        Float64(get(process, "Overetch", 0.05)),
+        overetch,
         planes,
         bumps,
         Float64(get(vacuum, "Below", 0.0)),
         Float64(get(vacuum, "Above", 0.0)),
         terminals,
-        haskey(data, "MatchingRadius") ? Float64(data["MatchingRadius"]) : NaN
+        haskey(data, "MatchingRadius") ? Float64(data["MatchingRadius"]) : NaN,
+        cavities,
+        ends !== nothing,
+        slab
     )
 end
 
 read_polygon_set(path::AbstractString) = read_polygon_set(JSON.parsefile(path))
+
+"""
+    read_port_faces(data) -> Vector{PortFace}
+
+The polygon set's `Ports` records (Index, Attribute, Plane, Outer: four corners of the port square).
+"""
+function read_port_faces(data::AbstractDict)
+    ports = PortFace[]
+    for record in get(data, "Ports", [])
+        outer = point_list(record["Outer"])
+        length(outer) == 4 || error("Port $(record["Index"]): Outer needs 4 corners")
+        polygon_signed_area(outer) < 0.0 && (outer = reverse(outer))
+        get(record, "Direction", "+Y") == "+Y" ||
+            error("Port $(record["Index"]): only Direction +Y is supported")
+        across = record["Across"]
+        length(across["Bottom"]) == 1 && length(across["Top"]) == 1 ||
+            error("Port $(record["Index"]): Across needs one Bottom and one Top conductor")
+        push!(
+            ports,
+            PortFace(
+                Int(record["Index"]),
+                Int(record["Attribute"]),
+                String(record["Plane"]),
+                outer,
+                String(across["Bottom"][1]),
+                String(across["Top"][1])
+            )
+        )
+    end
+    length(unique(p.attribute for p in ports)) == length(ports) ||
+        error("Duplicate port attribute")
+    return ports
+end
+read_port_faces(path::AbstractString) = read_port_faces(JSON.parsefile(path))
+
+# mesher-v6 (E6 round 3, rule B8): the polygon set's optional `LocalSizes` records ({"Plane", "Box": [x0, y0, x1, y1],
+# "Size"}, the builder's port-local refinement) as (x0, y0, x1, y1, size) plan boxes; absent = none.
+read_local_boxes(data::AbstractDict) = NTuple{5, Float64}[
+    (Float64.(z["Box"])..., Float64(z["Size"])) for z in get(data, "LocalSizes", [])
+]
+read_local_boxes(path::AbstractString) = read_local_boxes(JSON.parsefile(path))
+
+# The port quad AFTER the cross-plane reconciliation (ruling 2037 R4 as written; 2043 withdrawn by 2044): THE FACE = THE
+# THIN PORT SQUARE (width and length), its low side on the Bottom conductor's tip and its high side on the Top conductor's
+# edge. Each corner is PROJECTED onto the reconciled boundary of its side's conductor (the low corners onto the Bottom
+# conductor's loops, the high corners onto the Top conductor's loops); a projection farther than the cross-plane snap
+# distance is refused (the square is not a gap between those two conductors). Where the snap moved nothing the quad IS the
+# square (to round-off). The checks: Bottom != Top; one plan fragment per quad; no metal of the port's plane inside.
+const PORT_CORNER_TOLERANCE_UM = 0.095
+function project_on_loops(c::Point2, loops)
+    best = (Inf, c)
+    for loop in loops, i in eachindex(loop)
+        d, _, foot = segment_projection(c, loop[i], loop[mod1(i + 1, length(loop))])
+        d < best[1] && (best = (d, foot))
+    end
+    return best
+end
+function port_quads(spec::PolygonSet, ports::Vector{PortFace})
+    quads = Tuple{PortFace, Int, Vector{Point2}, Vector{Float64}}[]
+    for port in ports
+        k = findfirst(p -> p.name == port.plane, spec.planes)
+        k === nothing && error("Port $(port.index): no plane $(port.plane)")
+        port.bottom != port.top ||
+            error("Port $(port.index): Bottom and Top are one conductor")
+        x0, x1 = extrema(p[1] for p in port.outer)
+        y0, y1 = extrema(p[2] for p in port.outer)
+        loops_of(label) = vcat(
+            [
+                vcat([q.outer], q.holes) for
+                q in spec.planes[k].polygons if q.conductor == label
+            ]...
+        )
+        bottom_loops, top_loops = loops_of(port.bottom), loops_of(port.top)
+        (isempty(bottom_loops) || isempty(top_loops)) &&
+            error("Port $(port.index): a conductor has no polygon on $(port.plane)")
+        corners = Point2[]
+        moves = Float64[]
+        for (c, loops) in (
+            ((x0, y0), bottom_loops),
+            ((x1, y0), bottom_loops),
+            ((x1, y1), top_loops),
+            ((x0, y1), top_loops)
+        )
+            d, foot = project_on_loops(c, loops)
+            d <= PORT_CORNER_TOLERANCE_UM || error(
+                "Port $(port.index): corner $c is $(d) um from its conductor's boundary"
+            )
+            push!(corners, foot)
+            push!(moves, d)
+        end
+        length(unique(corners)) == 4 || error("Port $(port.index): corners not distinct")
+        polygon_signed_area(corners) > 0.0 ||
+            error("Port $(port.index): quad not counterclockwise")
+        push!(quads, (port, k, corners, vcat(moves, [y1 - y0, x1 - x0])))
+    end
+    return quads
+end
+
+function point_in_loop(p::Point2, loop::Vector{Point2})
+    inside = false
+    n = length(loop)
+    for i = 1:n
+        a, b = loop[i], loop[mod1(i + 1, n)]
+        if (a[2] > p[2]) != (b[2] > p[2])
+            x = a[1] + (p[2] - a[2]) * (b[1] - a[1]) / (b[2] - a[2])
+            p[1] < x && (inside = !inside)
+        end
+    end
+    return inside
+end
 
 # ---------------------------------------------------------------------------------------------
 # Cross-plane reconciliation (supervisor decision on the S1p trial, 2026-10-01): edges of the
@@ -488,6 +716,8 @@ function reconcile_planes(spec::PolygonSet, delta::Float64)
     for plane in spec.planes
         check_same_plane_separation(plane, delta)
     end
+    # mesher-v5: with a bare plane there is nothing to reconcile across the planes (mesher-v4 reduced over an empty list).
+    (isempty(lower.polygons) || isempty(upper.polygons)) && return spec, report
     lower_loops = [copy(loop) for loop in plane_loops(lower)]
     upper_loops = [copy(loop) for loop in plane_loops(upper)]
     lower_vertices = reduce(vcat, lower_loops)
@@ -591,7 +821,10 @@ function reconcile_planes(spec::PolygonSet, delta::Float64)
         spec.vacuum_below,
         spec.vacuum_above,
         spec.terminals,
-        spec.matching_radius
+        spec.matching_radius,
+        spec.cavities,
+        spec.ends_attribute,
+        spec.slab_levels
     )
     return reconciled, report
 end
@@ -632,6 +865,16 @@ function physical_names(spec::PolygonSet)
         air, substrate = table[label]
         push!(names, (2, air, label * "_air"), (2, substrate, label * "_substrate"))
     end
+    # mesher-v3 (only with the keys).
+    for cavity in spec.cavities
+        plane = spec.planes[cavity.plane].name
+        push!(
+            names,
+            (2, CAVITY_FLOOR_ATTRIBUTE, "pocket_floor_" * plane),
+            (2, CAVITY_WALL_ATTRIBUTE, "pocket_wall_" * plane)
+        )
+    end
+    spec.ends_attribute && push!(names, (2, EXTERIOR_ENDS_ATTRIBUTE, "exterior_ends"))
     return sort!(names; by=entry -> (entry[1], entry[2]))
 end
 
@@ -656,10 +899,22 @@ end
 struct PartitionClass
     conductors::Vector{String}
     bump::Int
+    port::Int # lane reschip-pilot-prep r2: the port quad (index into the port quads) or 0
+    cavity::Int # mesher-v3: the cavity entry (index into spec.cavities) or 0
 end
+PartitionClass(conductors::Vector{String}, bump::Int) =
+    PartitionClass(conductors, bump, 0, 0)
+PartitionClass(conductors::Vector{String}, bump::Int, port::Int) =
+    PartitionClass(conductors, bump, port, 0)
 Base.:(==)(a::PartitionClass, b::PartitionClass) =
-    a.conductors == b.conductors && a.bump == b.bump
-Base.hash(c::PartitionClass, h::UInt) = hash((c.conductors, c.bump), h)
+    a.conductors == b.conductors &&
+    a.bump == b.bump &&
+    a.port == b.port &&
+    a.cavity == b.cavity
+# Without a cavity the hash is mesher-v2's (the Dict orders, hence the bytes, are unchanged).
+Base.hash(c::PartitionClass, h::UInt) =
+    c.cavity != 0 ? hash((c.conductors, c.bump, c.port, c.cavity, :cavity), h) :
+    c.port == 0 ? hash((c.conductors, c.bump), h) : hash((c.conductors, c.bump, c.port), h)
 
 function on_box_wall(box, bbox; tolerance=1.0e-5)
     return (abs(bbox[1] - box[1]) <= tolerance && abs(bbox[4] - box[1]) <= tolerance) ||
@@ -675,7 +930,10 @@ Build the fragmented plan in the current Gmsh model. Returns the partition surfa
 (dimtags), their classes, and the set of curve tags that are metal edges (a curve whose two
 adjacent partitions differ in conductor on some plane or in bump membership).
 """
-function plan_partitions(spec::PolygonSet)
+function plan_partitions(
+    spec::PolygonSet;
+    port_quads=Tuple{PortFace, Int, Vector{Point2}, Vector{Float64}}[]
+)
     occ = gmsh.model.occ
     box = spec.box
     rectangle = occ.add_rectangle(box[1], box[3], 0.0, box[2] - box[1], box[4] - box[3])
@@ -689,6 +947,15 @@ function plan_partitions(spec::PolygonSet)
         push!(tools, (2, add_polygon_surface(occ, bump.footprint, Vector{Point2}[])))
         push!(tool_meaning, (0, bump_index, bump.conductor))
     end
+    for (port_index, quad) in enumerate(port_quads)
+        push!(tools, (2, add_polygon_surface(occ, quad[3], Vector{Point2}[])))
+        push!(tool_meaning, (-1, port_index, "port"))
+    end
+    # mesher-v3: every cavity polygon is one more tool (absent: the tool list is mesher-v2's).
+    for (cavity_index, cavity) in enumerate(spec.cavities), polygon in cavity.polygons
+        push!(tools, (2, add_polygon_surface(occ, polygon.outer, polygon.holes)))
+        push!(tool_meaning, (-2, cavity_index, "cavity"))
+    end
     fragments, fragment_map = occ.fragment([(2, rectangle)], tools)
     occ.synchronize()
     all(entity -> entity[1] == 2, fragments) ||
@@ -697,7 +964,20 @@ function plan_partitions(spec::PolygonSet)
     surfaces = sort!(collect(rectangle_fragments))
     n_planes = length(spec.planes)
     classes = Dict(surface => PartitionClass(fill("", n_planes), 0) for surface in surfaces)
+    port_fragments = Dict{Int, Vector{Tuple{Int32, Int32}}}()
+    cavity_fragments = Dict{Int, Vector{Tuple{Int32, Int32}}}()
     for (tool_index, (plane_index, bump_index, label)) in enumerate(tool_meaning)
+        if plane_index == -1
+            port_fragments[bump_index] = collect(fragment_map[tool_index + 1])
+            continue
+        end
+        if plane_index == -2
+            append!(
+                get!(cavity_fragments, bump_index, Tuple{Int32, Int32}[]),
+                fragment_map[tool_index + 1]
+            )
+            continue
+        end
         for fragment in fragment_map[tool_index + 1]
             haskey(classes, fragment) || error(
                 "A polygon of $(label) leaves the plan rectangle (fragment $fragment)"
@@ -714,6 +994,31 @@ function plan_partitions(spec::PolygonSet)
                 classes[fragment] = PartitionClass(class.conductors, bump_index)
             end
         end
+    end
+    # A port quad is its own partition class: its two sides (no metal across them) become band
+    # curves of the structured band like a bump footprint's edges (no plane's fabricated step).
+    for (port_index, fragments) in port_fragments, fragment in fragments
+        haskey(classes, fragment) ||
+            error("Port quad $port_index leaves the plan rectangle")
+        class = classes[fragment]
+        class.bump == 0 || error("Port quad $port_index overlaps a bump")
+        classes[fragment] = PartitionClass(class.conductors, class.bump, port_index)
+    end
+    # mesher-v3: a cavity fragment carries its cavity; it holds no metal of the cavity's plane,
+    # no bump, no port quad and no other cavity (fail closed).
+    for (cavity_index, fragments) in sort!(collect(cavity_fragments)), fragment in fragments
+        haskey(classes, fragment) || error("Cavity $cavity_index leaves the plan rectangle")
+        class = classes[fragment]
+        k = spec.cavities[cavity_index].plane
+        class.cavity == 0 || error("Cavity polygons overlap (fragment $fragment)")
+        isempty(class.conductors[k]) || error(
+            "Cavity $cavity_index overlaps metal ($(class.conductors[k])) of plane " *
+            "$(spec.planes[k].name)"
+        )
+        class.bump == 0 || error("Cavity $cavity_index overlaps a bump")
+        class.port == 0 || error("Cavity $cavity_index overlaps a port quad")
+        classes[fragment] =
+            PartitionClass(class.conductors, class.bump, class.port, cavity_index)
     end
     for surface in surfaces
         class = classes[surface]
@@ -738,6 +1043,13 @@ function plan_partitions(spec::PolygonSet)
         end
     end
     isempty(metal_edge_curves) && error("No metal edges found")
+    for (port_index, quad) in enumerate(port_quads)
+        fragments = get(port_fragments, port_index, [])
+        length(fragments) == 1 ||
+            error("Port $(quad[1].index): $(length(fragments)) plan fragments (expected 1)")
+        isempty(classes[fragments[1]].conductors[quad[2]]) ||
+            error("Port $(quad[1].index): its quad holds metal of plane $(quad[1].plane)")
+    end
     return surfaces, classes, metal_edge_curves
 end
 
@@ -902,13 +1214,94 @@ function z_levels(
         end
     end
     push!(levels, z_bottom, z_top)
+    # mesher-v4: the graded levels inside the vacuum slabs (none without Vacuum.SlabLevels).
+    slab = slab_levels(spec, z_bottom, z_top, backsides)
+    append!(levels, slab)
+    # mesher-v3: every cavity floor is a level (-20 um is one of the record's levels already).
+    for cavity in spec.cavities
+        plane = planes[cavity.plane]
+        push!(levels, plane.surface_z - plane.facing * cavity.depth)
+    end
     filter!(z -> z_bottom - 1.0e-9 <= z <= z_top + 1.0e-9, levels)
     sort!(levels)
     merged = Float64[levels[1]]
     for z in levels[2:end]
         z - merged[end] > 1.0e-9 && push!(merged, z)
     end
+    # mesher-v4: a slab holds exactly its graded levels (fail closed).
+    if !isempty(slab)
+        inside = filter(
+            z -> any(
+                s -> min(s...) + 1.0e-9 < z < max(s...) - 1.0e-9,
+                vacuum_slabs(spec, z_bottom, z_top, backsides)
+            ),
+            merged
+        )
+        length(inside) == length(slab) &&
+        all(z -> any(w -> abs(z - w) <= 1.0e-9, slab), inside) ||
+            error("Vacuum.SlabLevels: the slabs hold other levels than the graded ones")
+    end
     return ZStack(merged, z_bottom, z_top, backsides, midpoint)
+end
+
+# mesher-v4: the vacuum slabs beyond the substrate backsides, as (backside, box end) with the
+# box end below (the lower backside) or above (the upper one).
+function vacuum_slabs(
+    spec::PolygonSet,
+    z_bottom::Float64,
+    z_top::Float64,
+    backsides::Vector{Float64}
+)
+    lowest_surface = minimum(p.surface_z for p in spec.planes)
+    return [b < lowest_surface ? (b, z_bottom) : (b, z_top) for b in backsides]
+end
+
+"""
+    slab_levels(spec, z_bottom, z_top, backsides) -> Vector{Float64}
+
+mesher-v4 (`Vacuum.SlabLevels` = {"Count": n, "FirstInterval": h1}): the z levels inside every
+vacuum slab beyond a substrate backside (the backside to the box end beyond it): n levels at
+the offsets h1 (1 + r + ... + r^(k-1)), k = 1..n, from the backside, rounded to 1e-3 um, with
+the ratio r >= 1 solved (bisection) so that the n + 1 intervals fill the slab exactly. Empty
+without the key. Refused: a slab thinner than (n + 1) h1 (the intervals would shrink), a key
+without any slab.
+"""
+function slab_levels(
+    spec::PolygonSet,
+    z_bottom::Float64,
+    z_top::Float64,
+    backsides::Vector{Float64}
+)
+    key = spec.slab_levels
+    key === nothing && return Float64[]
+    levels = Float64[]
+    for (backside, z_end) in vacuum_slabs(spec, z_bottom, z_top, backsides)
+        direction = z_end < backside ? -1.0 : 1.0
+        offsets = slab_offsets(key.count, key.first_interval, abs(z_end - backside))
+        append!(levels, backside .+ direction .* offsets)
+    end
+    isempty(levels) &&
+        error("Vacuum.SlabLevels needs a vacuum slab beyond a substrate backside")
+    return levels
+end
+
+# mesher-v4: the n offsets of the graded slab levels (see `slab_levels`).
+function slab_offsets(n::Int, h1::Float64, thickness::Float64)
+    (n + 1) * h1 <= thickness * (1.0 + 1.0e-12) || error(
+        "Vacuum.SlabLevels: $(n + 1) intervals of at least $h1 um do not fit in a " *
+        "$thickness-um slab (the intervals would shrink)"
+    )
+    filled(r) = h1 * sum(r^j for j = 0:n)
+    lo, hi = 1.0, max(2.0, thickness / h1)
+    for _ = 1:200
+        mid = 0.5 * (lo + hi)
+        filled(mid) < thickness ? (lo = mid) : (hi = mid)
+    end
+    r = 0.5 * (lo + hi)
+    offsets = [round(h1 * sum(r^j for j = 0:(k - 1)); digits=3) for k = 1:n]
+    all(diff([0.0; offsets; thickness]) .> 1.0e-9) ||
+        error("Vacuum.SlabLevels: the graded offsets are not increasing inside the slab")
+    return offsets
 end
 
 # Material of a prism at height z for a partition class: 1 substrate, 2 vacuum, 0 excluded.
@@ -918,6 +1311,12 @@ function material(spec::PolygonSet, class::PartitionClass, z::Float64)
         s, f = plane.surface_z, plane.facing
         d = f * (z - s) # signed distance from the surface toward the metal side
         metal = !isempty(class.conductors[k])
+        # mesher-v3: the pocket of a cavity column is vacuum from its floor up to the trench.
+        if class.cavity != 0 &&
+           spec.cavities[class.cavity].plane == k &&
+           -spec.cavities[class.cavity].depth < d < -o
+            return Int8(2)
+        end
         if -plane.substrate_thickness < d < -o
             return Int8(1)
         elseif -o < d < 0.0
@@ -931,6 +1330,59 @@ function material(spec::PolygonSet, class::PartitionClass, z::Float64)
         lower.surface_z + m < z < upper.surface_z - m && return Int8(0)
     end
     return Int8(2)
+end
+
+# ---------------------------------------------------------------------------------------------
+
+# mesher-v3: is the plan point p on an edge of one of the polygons (outer loops and holes)?
+function on_polygon_boundary(p::Point2, polygons::Vector{Polygon}; tolerance=1.0e-6)
+    for polygon in polygons, loop in vcat([polygon.outer], polygon.holes)
+        for i in eachindex(loop)
+            a, b = loop[i], loop[mod1(i + 1, length(loop))]
+            vx, vy = b[1] - a[1], b[2] - a[2]
+            t = clamp(
+                ((p[1] - a[1]) * vx + (p[2] - a[2]) * vy) / (vx * vx + vy * vy),
+                0.0,
+                1.0
+            )
+            hypot(p[1] - a[1] - t * vx, p[2] - a[2] - t * vy) <= tolerance && return true
+        end
+    end
+    return false
+end
+
+# mesher-v3: the attribute of a substrate|vacuum face when the set has cavities. `z` is the
+# face's level when it is horizontal, else NaN; `default` = mesher-v2's (6 or 9). A horizontal
+# face at a cavity's floor level is its FLOOR (it must lie in the cavity's columns); a
+# non-horizontal face below the trench bottom and above the floor is its WALL (every node on
+# the cavity's outline, else refused).
+function cavity_face_attribute(
+    spec::PolygonSet,
+    class::PartitionClass,
+    coordinates,
+    z,
+    default
+)
+    for (c, cavity) in enumerate(spec.cavities)
+        plane = spec.planes[cavity.plane]
+        s, f = plane.surface_z, plane.facing
+        if !isnan(z)
+            abs(z - (s - f * cavity.depth)) <= 1.0e-9 || continue
+            class.cavity == c || error(
+                "A substrate-vacuum face at the floor level of cavity $c lies outside it"
+            )
+            return CAVITY_FLOOR_ATTRIBUTE
+        else
+            d = f * (sum(p[3] for p in coordinates) / 3 - s)
+            -cavity.depth < d < -spec.overetch || continue
+            all(p -> on_polygon_boundary((p[1], p[2]), cavity.polygons), coordinates) ||
+                error(
+                    "A pocket wall face of cavity $c off its outline at $(coordinates[1])"
+                )
+            return CAVITY_WALL_ATTRIBUTE
+        end
+    end
+    return default
 end
 
 # ---------------------------------------------------------------------------------------------
@@ -1067,6 +1519,8 @@ include("structured_band.jl")
 # The region mesh size (Gmsh `Mesh.MeshSizeMax`); also the largest plan size the graded sweep's
 # interior stacks are thinned to.
 const REGION_MESH_SIZE_MAX_UM = 30.0
+# mesher-v6 (E6 round 3): the matching radius R of the library (um), the h-twin's reference distance.
+const MATCHING_RADIUS_UM = 1.9
 # Region size grading of the graded sweep's plan (decision 275): the region mesh size grows from
 # the band's station size t at the band tops with this slope (size per unit distance,
 # dimensionless) up to REGION_MESH_SIZE_MAX_UM; the Gmsh Distance field's sampling per curve.
@@ -1102,12 +1556,20 @@ function mesh_plan(
     region_grading::Bool=false,
     vertex_column_grading::Bool=false,
     vertex_grading_min_turn_deg::Float64=DEFAULT_VERTEX_GRADING_MIN_TURN_DEG,
-    verbose::Bool=true
+    vertex_ladder_um::Float64=NaN,  # bld-cut rule F3: the vertex-column ladder's r (NaN: the radial row, as recorded)
+    verbose::Bool=true,
+    port_quads=Tuple{PortFace, Int, Vector{Point2}, Vector{Float64}}[],
+    size_at_R_um::Float64=NaN,
+    matching_radius_um::Float64=MATCHING_RADIUS_UM,
+    local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
+    gap_stations::Bool=false
 )
     band_cap in (:none, :partition, :curve) ||
         error("band_cap must be :none, :partition or :curve")
     band_mode in (:own, :gmsh) || error("band_mode must be :own or :gmsh")
+    isempty(spec.cavities) || band_mode == :own || error("Cavities need band_mode own")
     region_grading && band_mode != :own && error("region_grading needs band_mode own")
+    gap_stations && band_mode != :own && error("gap_stations (B11) needs band_mode own")
     vertex_column_grading &&
         band_mode != :own &&
         error("vertex_column_grading needs band_mode own")
@@ -1120,7 +1582,8 @@ function mesh_plan(
         error("band_cap applies to band_mode gmsh only (own mode always applies the rule)")
     radial_layers = max(1, round(Int, log2(1.0 + radial_band_um / radial_um)))
     plan_model = gmsh.model.get_current()
-    surfaces, class_by_surface, metal_edge_curves = plan_partitions(spec)
+    surfaces, class_by_surface, metal_edge_curves =
+        plan_partitions(spec; port_quads=port_quads)
     rows_by_signature = band_cap_rows_by_curve(metal_edge_curves, radial_um, radial_layers)
     metal_signatures = Set(curve_signature(1, tag) for tag in metal_edge_curves)
     class_list = unique(class_by_surface[s] for s in surfaces)
@@ -1209,18 +1672,37 @@ function mesh_plan(
             ) : Dict{Int32, Float64}()
         ladder_stations = 0
         graded_curve_ends = 0
+        gap_stations_added = 0
         nodes_by_curve = Dict{Int, Vector{Point2}}()
         for (k, curve) in enumerate(curves)
             curve.metal || continue
             if vertex_column_grading
                 phi_a = get(vertex_angles, curve.points[1], NaN)
                 phi_b = get(vertex_angles, curve.points[2], NaN)
-                nodes_by_curve[k], added =
-                    vertex_graded_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b)
+                nodes_by_curve[k], added = vertex_graded_curve_nodes(
+                    curve,
+                    tangential_um,
+                    isnan(vertex_ladder_um) ? radial_um : vertex_ladder_um,
+                    phi_a,
+                    phi_b
+                )
                 ladder_stations += added
                 graded_curve_ends += !isnan(phi_a) + !isnan(phi_b)
             else
+                phi_a = phi_b = NaN
                 nodes_by_curve[k] = curve_transfinite_nodes(curve, tangential_um)
+            end
+            if gap_stations && !isempty(local_boxes)
+                # rule B11 (lane bld-jgap): stations graded from the B8 zones (structured_band.jl)
+                before = length(nodes_by_curve[k])
+                nodes_by_curve[k] = gap_graded_curve_nodes(
+                    nodes_by_curve[k],
+                    local_boxes,
+                    tangential_um;
+                    keep_first=(!isnan(phi_a)),
+                    keep_last=(!isnan(phi_b))
+                )
+                gap_stations_added += length(nodes_by_curve[k]) - before
             end
         end
         statistics = BandStatistics()
@@ -1242,7 +1724,12 @@ function mesh_plan(
                 plan_model,
                 max(2.0 * heights[end], tangential_um),
                 raw_chains,
-                region_grading ? tangential_um : 0.0
+                RegionSizing(
+                    region_grading ? tangential_um : 0.0,
+                    size_at_R_um,
+                    matching_radius_um - radial_thickness,
+                    local_boxes
+                )
             )
             append!(band_flags, trues(triangles))
             append!(band_flags, falses(length(raw_triangles) - length(band_flags)))
@@ -1305,10 +1792,19 @@ function mesh_plan(
                             REGION_GRADING_SLOPE
                     ) : false,
                 "wall_end_columns" => statistics.wall_end_columns,
+                "gap_stations" =>
+                    gap_stations ?
+                    Dict{String, Any}(
+                        "rule" => "B11: h = min(t, min_b (s_b + d_b)); intervals subdivided by equidistributed 1 / h",
+                        "zones" => length(local_boxes),
+                        "added_stations" => gap_stations_added
+                    ) : false,
                 "vertex_column_grading" =>
                     vertex_column_grading ?
                     Dict{String, Any}(
                         "min_turn_deg" => vertex_grading_min_turn_deg,
+                        "ladder_um" =>
+                            isnan(vertex_ladder_um) ? radial_um : vertex_ladder_um,
                         "vertices" => length(vertex_angles),
                         "graded_curve_ends" => graded_curve_ends,
                         "ladder_stations" => ladder_stations,
@@ -1543,9 +2039,13 @@ struct PlanTopology
     open_edges::Int
     plane_edge_conductor::Vector{Dict{Tuple{Int, Int}, String}} # per plane
     bump_edge_conductor::Dict{Tuple{Int, Int}, String}
+    port_edge_plane::Dict{Tuple{Int, Int}, Int} # lane reschip-pilot-prep r2: a port quad's side edges
+    cavity_edge_plane::Dict{Tuple{Int, Int}, Int} # mesher-v3: a cavity outline's edges -> its plane
 end
+PlanTopology(i, o, p, b) = PlanTopology(i, o, p, b, Dict{Tuple{Int, Int}, Int}())
+PlanTopology(i, o, p, b, e) = PlanTopology(i, o, p, b, e, Dict{Tuple{Int, Int}, Int}())
 
-function plan_topology(spec::PolygonSet, plan::PlanMesh)
+function plan_topology(spec::PolygonSet, plan::PlanMesh; port_planes::Vector{Int}=Int[])
     edge_incidence = Dict{Tuple{Int, Int}, Vector{Int}}()
     for (index, t) in enumerate(plan.triangles)
         for (a, b) in ((t[1], t[2]), (t[2], t[3]), (t[3], t[1]))
@@ -1568,6 +2068,8 @@ function plan_topology(spec::PolygonSet, plan::PlanMesh)
     unexpected == 0 || error("Plan mesh has $unexpected open edges off the box wall")
     plane_edge_conductor = [Dict{Tuple{Int, Int}, String}() for _ in spec.planes]
     bump_edge_conductor = Dict{Tuple{Int, Int}, String}()
+    port_edge_plane = Dict{Tuple{Int, Int}, Int}()
+    cavity_edge_plane = Dict{Tuple{Int, Int}, Int}()
     for (edge, owners) in edge_incidence
         length(owners) == 2 || continue
         c1 = plan.classes[plan.triangle_class[owners[1]]]
@@ -1583,12 +2085,22 @@ function plan_topology(spec::PolygonSet, plan::PlanMesh)
             (c1.bump == 0 || c2.bump == 0) || error("Bumps touch")
             bump_edge_conductor[edge] = spec.bumps[max(c1.bump, c2.bump)].conductor
         end
+        if c1.port != c2.port
+            (c1.port == 0 || c2.port == 0) || error("Port quads touch")
+            port_edge_plane[edge] = port_planes[max(c1.port, c2.port)]
+        end
+        if c1.cavity != c2.cavity
+            (c1.cavity == 0 || c2.cavity == 0) || error("Cavities touch")
+            cavity_edge_plane[edge] = spec.cavities[max(c1.cavity, c2.cavity)].plane
+        end
     end
     return PlanTopology(
         edge_incidence,
         length(open_edges),
         plane_edge_conductor,
-        bump_edge_conductor
+        bump_edge_conductor,
+        port_edge_plane,
+        cavity_edge_plane
     )
 end
 
@@ -1746,7 +2258,13 @@ function mesh_polygon_window(
     region_z_grading::Bool=false,
     step_face_z_grading::Symbol=:legacy,
     vertex_column_grading::Bool=false,
-    vertex_grading_min_turn_deg::Float64=DEFAULT_VERTEX_GRADING_MIN_TURN_DEG
+    vertex_grading_min_turn_deg::Float64=DEFAULT_VERTEX_GRADING_MIN_TURN_DEG,
+    vertex_ladder_um::Float64=NaN,  # bld-cut rule F3 (see the inner function)
+    vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3; graded_sweep.jl chain_far_row)
+    port_faces::Vector{PortFace}=PortFace[],
+    size_at_R_um::Float64=NaN,
+    local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
+    gap_stations::Bool=false
 )
     output = abspath(output)
     sweep in (:tensor, :graded) || error("sweep must be :tensor or :graded")
@@ -1766,6 +2284,7 @@ function mesh_polygon_window(
     radial_growth = 2.0
     snap_delta, snap_rule = cross_plane_snap_distance(spec, cross_plane_snap_um)
     spec, reconciliation = reconcile_planes(spec, snap_delta)
+    quads = port_quads(spec, port_faces)
     reconciliation["rule"] = snap_rule
     reconciliation["matching_radius_um"] =
         isnan(spec.matching_radius) ? nothing : spec.matching_radius
@@ -1794,12 +2313,17 @@ function mesh_polygon_window(
             region_grading=region_grading,
             vertex_column_grading=vertex_column_grading,
             vertex_grading_min_turn_deg=vertex_grading_min_turn_deg,
-            verbose=verbose
+            vertex_ladder_um=vertex_ladder_um,
+            verbose=verbose,
+            port_quads=quads,
+            size_at_R_um=size_at_R_um,
+            local_boxes=local_boxes,
+            gap_stations=gap_stations
         )
     finally
         gmsh.finalize()
     end
-    topology = plan_topology(spec, plan)
+    topology = plan_topology(spec, plan; port_planes=[q[2] for q in quads])
     box = spec.box
     plan_area = sum(
         triangle_area(plan.xy[t[1]], plan.xy[t[2]], plan.xy[t[3]]) for t in plan.triangles
@@ -1838,6 +2362,11 @@ function mesh_polygon_window(
         "radial_growth" => radial_growth,
         "radial_layers" => radial_layers,
         "radial_band_thickness_um" => radial_thickness,
+        (isnan(size_at_R_um) ? () : ("size_at_R_um" => size_at_R_um,))...,
+        (
+            isempty(local_boxes) ? () :
+            ("local_boxes" => [collect(b) for b in local_boxes],)
+        )...,
         "radial_band_thickness_mode" =>
             band_mode == :own ? "own_structured_band" :
             exact_band_thickness ? "exact_geometric_sum" : "geometric_sum_x_1p000001",
@@ -1878,6 +2407,21 @@ function mesh_polygon_window(
             (d, a, name) in physical_names(spec)
         )
     )
+    # mesher-v4: the graded slab levels (only with Vacuum.SlabLevels).
+    if spec.slab_levels !== nothing
+        manifest["vacuum_slab_levels"] = Dict(
+            "count" => spec.slab_levels.count,
+            "first_interval_um" => spec.slab_levels.first_interval,
+            "slabs" => [
+                Dict(
+                    "backside_z_um" => b,
+                    "end_z_um" => e,
+                    "levels_z_um" => sort!(filter(z -> min(b, e) < z < max(b, e), zs))
+                ) for (b, e) in
+                vacuum_slabs(spec, stack.z_bottom, stack.z_top, stack.backsides)
+            ]
+        )
+    end
     plan_only && return manifest
 
     # Nodes: every plan node at every z level, (level - 1) x plan nodes + plan index; the
@@ -1906,6 +2450,7 @@ function mesh_polygon_window(
                 beta;
                 region_ring=region_ring,
                 region_z_grading=region_z_grading,
+                vertex_column_z_ratio=vertex_column_z_ratio,
                 verbose=verbose
             )
         manifest["graded_sweep"] = graded_record
@@ -2007,7 +2552,7 @@ function mesh_polygon_window(
             if levels[1] == levels[2] == levels[3]
                 z = zs[levels[1]]
                 if levels[1] == 1 || levels[1] == n_levels
-                    attribute = 3
+                    attribute = spec.ends_attribute ? EXTERIOR_ENDS_ATTRIBUTE : 3
                 else
                     haskey(plane_by_z, z) || error("Unclassified horizontal face at z=$z")
                     k, side = plane_by_z[z]
@@ -2054,7 +2599,34 @@ function mesh_polygon_window(
             levels = (level_index(face[1]), level_index(face[2]), level_index(face[3]))
             z = levels[1] == levels[2] == levels[3] ? zs[levels[1]] : NaN
             attribute = any(b -> abs(z - b) <= 1.0e-9, stack.backsides) ? 9 : 6
+            if !isempty(spec.cavities)
+                attribute = cavity_face_attribute(
+                    spec,
+                    plan.classes[tetrahedron_class[owner]],
+                    (nodes[face[1]], nodes[face[2]], nodes[face[3]]),
+                    z,
+                    attribute
+                )
+            end
             push!(surface_elements, (attribute, face))
+        elseif count == 2 && attribute_sum == 4 && !isempty(quads)
+            # A vacuum-vacuum face: a port face iff horizontal at its plane's SurfaceZ with its
+            # centroid inside the port's quad.
+            levels = (level_index(face[1]), level_index(face[2]), level_index(face[3]))
+            if levels[1] == levels[2] == levels[3]
+                z = zs[levels[1]]
+                c = (
+                    (nodes[face[1]][1] + nodes[face[2]][1] + nodes[face[3]][1]) / 3,
+                    (nodes[face[1]][2] + nodes[face[2]][2] + nodes[face[3]][2]) / 3
+                )
+                for (port, k, corners, _) in quads
+                    if abs(z - spec.planes[k].surface_z) <= 1.0e-9 &&
+                       point_in_loop(c, corners)
+                        push!(surface_elements, (port.attribute, face))
+                        break
+                    end
+                end
+            end
         end
     end
     face_data = nothing
@@ -2082,7 +2654,13 @@ function mesh_polygon_window(
     ]
     nodes = compacted
 
-    names = physical_names(spec)
+    names = sort!(
+        vcat(
+            physical_names(spec),
+            [(2, q[1].attribute, "port_$(q[1].index)") for q in quads]
+        );
+        by=entry -> (entry[1], entry[2])
+    )
     valid_attributes = Set(a for (d, a, _) in names if d == 2)
     all(element -> element[1] in valid_attributes, surface_elements) ||
         error("Surface element with an attribute outside the table")
@@ -2104,11 +2682,108 @@ function mesh_polygon_window(
             signed_volume(nodes[t[1]], nodes[t[2]], nodes[t[3]], nodes[t[4]])
     end
     for (d, a, name) in names
+        # mesher-v5 (E6 fix round): a pocket that covers the whole window has no wall inside it (an empty wall group)
         d == 2 &&
             a != 9 &&
+            a != CAVITY_WALL_ATTRIBUTE &&
             !haskey(surface_counts, string(a)) &&
             error("Physical surface $name (attribute $a) is empty")
     end
+    if !isempty(quads)
+        port_records = []
+        for (port, k, corners, moves) in quads
+            a =
+                0.5 * abs(
+                    sum(
+                        corners[i][1] * corners[mod1(i + 1, 4)][2] -
+                        corners[mod1(i + 1, 4)][1] * corners[i][2] for i = 1:4
+                    )
+                )
+            tagged = get(surface_areas, string(port.attribute), 0.0)
+            abs(tagged - a) <= 1.0e-9 * a || error(
+                "Port $(port.index): tagged face area $tagged um^2 differs from its quad's $a"
+            )
+            push!(
+                port_records,
+                Dict(
+                    "index" => port.index,
+                    "attribute" => port.attribute,
+                    "plane" => port.plane,
+                    "z_um" => spec.planes[k].surface_z,
+                    "rule" => "film-base: the plane of the thin model's metal sheet (SurfaceZ)",
+                    "square" => port.outer,
+                    "quad" => corners,
+                    "corner_projection_um" => moves[1:4],
+                    "square_length_um" => moves[5],
+                    "square_width_um" => moves[6],
+                    "conductors" => Dict("bottom" => port.bottom, "top" => port.top),
+                    "quad_area_um2" => a,
+                    "triangles" => get(surface_counts, string(port.attribute), 0),
+                    "tagged_area_um2" => tagged
+                )
+            )
+        end
+        manifest["port_faces"] = port_records
+    end
+    if !isempty(spec.cavities)
+        # mesher-v3: the tagged floor and walls against the polygons' own areas (fail closed).
+        loop_area(l) =
+            0.5 * abs(
+                sum(
+                    l[i][1] * l[mod1(i + 1, length(l))][2] -
+                    l[mod1(i + 1, length(l))][1] * l[i][2] for i in eachindex(l)
+                )
+            )
+        cavity_records = []
+        for cavity in spec.cavities
+            floor = sum(
+                loop_area(p.outer) - sum(loop_area.(p.holes); init=0.0) for
+                p in cavity.polygons
+            )
+            perimeter = 0.0
+            for p in cavity.polygons, l in vcat([p.outer], p.holes), i in eachindex(l)
+                a, b = l[i], l[mod1(i + 1, length(l))]
+                on_box_wall(spec.box, (a[1], a[2], 0.0, b[1], b[2], 0.0)) ||
+                    (perimeter += hypot(b[1] - a[1], b[2] - a[2]))
+            end
+            wall = perimeter * (cavity.depth - spec.overetch)
+            tagged_floor = get(surface_areas, string(CAVITY_FLOOR_ATTRIBUTE), 0.0)
+            tagged_wall = get(surface_areas, string(CAVITY_WALL_ATTRIBUTE), 0.0)
+            abs(tagged_floor - floor) <= 1.0e-9 * floor || error(
+                "Cavity floor: tagged $tagged_floor um^2 against the polygons' $floor"
+            )
+            abs(tagged_wall - wall) <= 1.0e-9 * wall ||
+                error("Cavity walls: tagged $tagged_wall um^2 against the outline's $wall")
+            plane = spec.planes[cavity.plane]
+            push!(
+                cavity_records,
+                Dict(
+                    "plane" => plane.name,
+                    "depth_um" => cavity.depth,
+                    "floor_z_um" => plane.surface_z - plane.facing * cavity.depth,
+                    "wall_z_um" => [
+                        plane.surface_z - plane.facing * cavity.depth,
+                        plane.surface_z - plane.facing * spec.overetch
+                    ],
+                    "polygons" => length(cavity.polygons),
+                    "floor_attribute" => CAVITY_FLOOR_ATTRIBUTE,
+                    "wall_attribute" => CAVITY_WALL_ATTRIBUTE,
+                    "floor_area_polygons_um2" => floor,
+                    "floor_area_tagged_um2" => tagged_floor,
+                    "wall_outline_length_um" => perimeter,
+                    "wall_area_outline_um2" => wall,
+                    "wall_area_tagged_um2" => tagged_wall,
+                    "floor_triangles" =>
+                        get(surface_counts, string(CAVITY_FLOOR_ATTRIBUTE), 0),
+                    "wall_triangles" =>
+                        get(surface_counts, string(CAVITY_WALL_ATTRIBUTE), 0),
+                    "source" => cavity.source
+                )
+            )
+        end
+        manifest["cavities"] = cavity_records
+    end
+    spec.ends_attribute && (manifest["exterior_ends_attribute"] = EXTERIOR_ENDS_ATTRIBUTE)
     if sweep == :graded
         # The 3D backstop on the written mesh: positive tetrahedra (above) whose volume per
         # material equals the plan's analytic volume, so no cell overlaps or is missing.

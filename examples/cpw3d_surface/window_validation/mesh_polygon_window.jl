@@ -59,6 +59,7 @@ region_z_grading = false
 step_face_z_grading = :legacy
 vertex_column_grading = false
 vertex_grading_min_turn_deg = PolygonWindowMesh.DEFAULT_VERTEX_GRADING_MIN_TURN_DEG
+port_faces_mode = nothing # lane reschip-pilot-prep r2: --port-faces film-base renders the Ports records
 function parse_switch(option, value)
     value in ("on", "off") || error("$option takes on or off, not $value")
     return value == "on"
@@ -109,6 +110,10 @@ let i = 1
         elseif argument == "--vertex-grading-min-turn-deg"
             global vertex_grading_min_turn_deg = parse(Float64, ARGS[i + 1])
             i += 1
+        elseif argument == "--port-faces"
+            ARGS[i + 1] == "film-base" || error("--port-faces takes film-base only")
+            global port_faces_mode = ARGS[i + 1]
+            i += 1
         elseif startswith(argument, "--")
             error(
                 "Unknown option $argument; known: --plan-only --band-mode own|gmsh " *
@@ -116,7 +121,7 @@ let i = 1
                 "--band-cap none|partition|curve --sweep tensor|graded --alpha A --beta B " *
                 "--region-grading on|off --region-ring on|off --region-z-grading on|off " *
                 "--step-face-z-grading legacy|mirrored --vertex-column-grading on|off " *
-                "--vertex-grading-min-turn-deg A"
+                "--vertex-grading-min-turn-deg A --port-faces film-base"
             )
         else
             push!(positional, argument)
@@ -153,7 +158,9 @@ manifest = mesh_polygon_window(
     region_z_grading=region_z_grading,
     step_face_z_grading=step_face_z_grading,
     vertex_column_grading=vertex_column_grading,
-    vertex_grading_min_turn_deg=vertex_grading_min_turn_deg
+    vertex_grading_min_turn_deg=vertex_grading_min_turn_deg,
+    port_faces=port_faces_mode === nothing ? PolygonWindowMesh.PortFace[] :
+               read_port_faces(positional[1])
 )
 if plan_only
     JSON.print(stdout, manifest, 2)
