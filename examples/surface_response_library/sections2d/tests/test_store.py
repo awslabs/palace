@@ -1,0 +1,351 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from limit import convergence as LC
+from sections2d import build as B
+from sections2d import smp as S
+from sections2d import store as ST
+from sections2d.tests.test_build import FAKE, LEVELS, chip
+from sections2d.tests.test_mesh2d import needs_gmsh
+from sections2d.tests.test_smp import as_raw
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+# The schema page's REFERENCE writer and reader (a byte copy, sha256 f5a2a0fe589b2442...
+# ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
+_spec = importlib.util.spec_from_file_location(
+    "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
+)
+REF = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(REF)
+LIBRARY = ST.Library("THEORY", LEVELS, "10a")
+
+
+def index_writer(store, rows):
+    """THE STAND-IN of the job driver's one index writer (tests only): the reference's
+    new_index as a PRODUCT library (Test false) with the first entry's stamps, the rows
+    added to Sections in rank order, written by the reference's write_index."""
+    path = os.path.join(store, "process-library.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            idx = json.load(f)
+    else:
+        with open(os.path.join(store, rows[0]["name"], "entry.json")) as f:
+            e = json.load(f)
+        st = e["stamps"]
+        idx = REF.new_index(
+            st["interface_layers"], st["substrate_permittivity"], st["profile"]
+        )
+        idx.update(Test=False, MatchingRadius=st["R_um"], MatchingTolerance=st["t_R"])
+        idx.update(RuleVersion=st["rule_version"])
+        idx["LimitForm"] = {k: e["limit"][k] for k in ("form", "exponents")}
+    idx["Sections"] = sorted(idx["Sections"] + rows, key=lambda r: (r["rank"], r["name"]))
+    REF.write_index(store, idx)
+    return "INDEX WRITTEN"
+
+
+def make_work(root, name, smp, env=None):
+    """A build's work directory made on the planted Palace (fake_palace.py)."""
+    palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+    with mock.patch.dict(os.environ, env or {}):
+        B.build(smp, os.path.join(root, name), B.Recipe(levels_um=LEVELS), palace)
+    return os.path.join(root, name)
+
+
+def read_back(store):
+    """The reference reader on the store as a product library: {name: word}."""
+    return REF.read_library(store, developer=False)[1]
+
+
+def _files(d):
+    """Every file under d/records, relative to it."""
+    root = os.path.join(d, "records")
+    return {
+        os.path.relpath(os.path.join(p, f), root) for p, _, fs in os.walk(root) for f in fs
+    }
+
+
+@needs_gmsh
+class StoreTest(unittest.TestCase):
+    """Every build the store writes is read back by the reference reader with no refusal."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="sections2d-store-")
+        cls.built = make_work(cls.tmp, "built", chip())
+        cls.conv = make_work(
+            cls.tmp, "conv", chip(own=[[0.0, 2.6, "sig"]]), {"FAKE_PALACE_Q": "0.9"}
+        )
+        cls.prof = make_work(cls.tmp, "prof", chip(profile={"angle_deg": 80.0}))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def store(self):
+        d = tempfile.mkdtemp(dir=self.tmp)
+        return os.path.join(d, "store")
+
+    def test_a_built_section_is_stored_in_the_page_layout_and_read_back(self):
+        store = self.store()
+        line, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        self.assertTrue(line.startswith("ENTRY STORED sections/"), line)
+        self.assertEqual(ST.publish_batch(store, [row], index_writer), "INDEX WRITTEN")
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        A, arr = np.load(os.path.join(d, "entry.npz")), np.load(
+            os.path.join(self.built, "build.npz")
+        )
+        self.assertEqual(
+            list(A.keys()),
+            ["xy", "s", "group", "L", "Z", "w", "Q_s0_SA", "Q_s0_MS", "Q_s0_MA"],
+        )
+        # groups: 0 the ground (the reference), 1 the strip; one lift, then the 80 modes
+        self.assertEqual([g["kind"] for g in e["groups"]], ["GROUND", "OWN"])
+        np.testing.assert_array_equal(A["L"], arr["L"].T)
+        np.testing.assert_array_equal(A["Q_s0_SA"], arr["SA@served"])
+        self.assertEqual(
+            e["limit"],
+            {
+                "form": "THEORY",
+                "levels_um": list(LEVELS),
+                "exponents": e["limit"]["exponents"],
+            },
+        )
+        self.assertEqual(e["convergence"]["types"]["MA"]["graded"], False)
+        self.assertEqual(e["name"].split("/")[-1], "b0001")
+        self.assertEqual(e["name"].split("/")[3], REF.profile_stamp(e["stamps"]["profile"]))
+        self.assertIn("legs/0.004/thick-4nm-p5/surface-response-matrix.csv", _files(d))
+
+    def test_not_built_builds_are_stored_with_their_basis_only(self):
+        # one profile a library (S2.8): the 80-degree problem goes to a library of its own
+        for work, cause, members in (
+            (self.conv, "CONVERGENCE", 6),
+            (self.prof, "PROFILE", 0),
+        ):
+            store = self.store()
+            line, row = ST.write_build(store, work, LIBRARY, rank=0)
+            self.assertTrue(line.startswith("ENTRY NOT-BUILT "), line)
+            with open(os.path.join(store, row["name"], "entry.json")) as f:
+                e = json.load(f)
+            self.assertEqual((e["state"], e["not_built"]["cause"]), ("NOT-BUILT", cause))
+            npz = os.path.join(store, row["name"], "entry.npz")
+            self.assertEqual(
+                len(np.load(npz).keys()) if os.path.exists(npz) else 0, members
+            )
+            ST.publish_batch(store, [row], index_writer)
+            self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_a_remake_is_a_new_serial_that_supersedes_and_nothing_is_replaced(self):
+        store = self.store()
+        _, first = ST.write_build(store, self.built, LIBRARY, rank=0)
+        _, second = ST.write_build(store, self.built, LIBRARY, rank=0)
+        self.assertEqual([first["name"][-5:], second["name"][-5:]], ["b0001", "b0002"])
+        with open(os.path.join(store, second["name"], "entry.json")) as f:
+            self.assertEqual(json.load(f)["supersedes"], first["name"])
+        self.assertEqual((first["served"], second["served"]), (True, False))
+        ST.publish_batch(store, [first, second], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_the_trace_tool_remakes_the_build_traces_byte_for_byte(self):
+        store = self.store()
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        out = os.path.join(store, "remade")
+        self.assertEqual(ST.make_traces(os.path.join(store, row["name"]), out), "TRACES-OK")
+        made = sorted(f for f in os.listdir(out) if f.endswith(".csv"))
+        self.assertEqual(made, sorted(os.listdir(os.path.join(self.built, "traces"))))
+        for f in made:
+            with open(os.path.join(out, f), "rb") as a, open(
+                os.path.join(self.built, "traces", f), "rb"
+            ) as b:
+                self.assertEqual(a.read(), b.read(), f)
+
+    def test_a_built_section_holding_a_wall_is_stored_as_the_state_wall(self):
+        work = os.path.join(self.tmp, "wall-planted")
+        shutil.copytree(self.built, work)
+        # PLANTED: the built model's problem given a wall (the wall model itself is drawn by
+        # wall.py): the store maps a BUILT section with a dielectric step to the state WALL.
+        with open(os.path.join(work, "smp.json")) as f:
+            smp = json.load(f)
+        smp = S.canonical(dict(as_raw(smp), walls=[["own", 5.0, 1, 20.0]]))
+        with open(os.path.join(work, "smp.json"), "w") as f:
+            json.dump(smp, f)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(work, "build-record.json"), "w") as f:
+            json.dump(dict(rec, sha=S.sha(smp)), f)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0)
+        self.assertEqual((line.split()[1], row["state"]), ("STORED", "WALL"))
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        shutil.rmtree(work)
+
+    def test_a_mode_count_off_the_rule_is_refused_input(self):
+        work = os.path.join(self.tmp, "k4")
+        palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+        B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=4), palace)
+        line, row = ST.write_build(self.store(), work, LIBRARY, rank=0)
+        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT") and "K 4" in line, line)
+
+    def test_a_wall_refused_before_any_model_is_refused_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = os.path.join(tmp, "w")
+            B.build(chip(walls=[["own", 5.0, 1, 20.0]]), work, B.Recipe(), None)
+            line, row = ST.write_build(os.path.join(tmp, "store"), work, LIBRARY, rank=0)
+        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
+        self.assertIsNone(row)
+
+    def test_the_writer_refuses_planted_faults_by_name(self):
+        store = self.store()
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        good = dict(np.load(os.path.join(d, "entry.npz")))
+        self.assertIsNone(ST.check_arrays(good, e))
+        faults = {
+            "ZERO": lambda A: A["xy"].__setitem__((0, 1), -0.0)
+            or A["xy"].__setitem__((0, 0), -0.0),
+            "INDEX": lambda A: A["group"].__setitem__(0, 7),
+            "NORMAL-INWARD": lambda A: A.update(xy=A["xy"][::-1].copy()),
+            "BASIS": lambda A: A["L"].__setitem__(
+                (0, int(np.flatnonzero(A["group"] == 0)[0])), 0.1
+            ),
+            "ORTHONORMAL": lambda A: A["Z"].__setitem__(
+                (0, int(np.flatnonzero(A["group"] < 0)[0])), 1.0
+            ),
+            "SYMMETRY": lambda A: A["Q_s0_MS"].__setitem__(
+                (0, 1), A["Q_s0_MS"][0, 1] * 1.01
+            ),
+        }
+        for name, plant in faults.items():
+            with self.subTest(fault=name):
+                A = {k: v.copy() for k, v in good.items()}
+                plant(A)
+                self.assertEqual(ST.check_arrays(A, e), name)
+
+    def test_one_build_per_sha_and_a_stopped_build_leaves_the_index_unchanged(self):
+        store, smp = self.store(), chip()
+        self.assertTrue(ST.claim(store, smp, LIBRARY))
+        self.assertFalse(ST.claim(store, smp, LIBRARY))  # a live owner holds it
+        ST.release(store, smp)
+        lock = os.path.join(store, ".lock", S.sha(smp))
+        os.makedirs(lock)
+        with open(os.path.join(lock, "owner.json"), "w") as f:
+            json.dump(
+                {"host": ST.socket.gethostname(), "pid": 2**22 + 12345, "start": 0.0}, f
+            )
+        self.assertTrue(ST.claim(store, smp, LIBRARY))  # its owner is gone: reclaimed
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        ST.release(store, smp)
+        ST.publish_batch(store, [row], index_writer)
+        self.assertFalse(ST.claim(store, smp, LIBRARY))  # published: never built again
+        with open(os.path.join(store, "process-library.json"), "rb") as f:
+            before = f.read()
+        stopped = os.path.join(store, os.path.dirname(row["name"]), "b0002.partial")
+        os.makedirs(os.path.join(stopped, "records"))  # a build stopped mid-way
+        with open(os.path.join(store, "process-library.json"), "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        _, again = ST.write_build(store, self.built, LIBRARY, rank=0)
+        self.assertEqual((again["name"][-5:], os.path.exists(stopped)), ("b0002", False))
+
+
+class LayoutTest(unittest.TestCase):
+    """G2's numbering and F2's rows where the group ids are not the page's order."""
+
+    def smp(self):
+        own = [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [4.0, 5.7, "q2"]]
+        return chip(own=own, facing={"g": 4.8, "intervals": [[-5.7, -3.0, "q3"]]})
+
+    def test_the_groups_are_numbered_by_their_smallest_metal_vertex(self):
+        smp = self.smp()  # ids: gnd 0, sig 1, q2 2, q3 3 (the facing sheet's, at x = -a)
+        self.assertEqual(ST.group_order(smp), [0, 3, 1, 2])
+        kinds = [g["kind"] for g in ST.groups_field(smp, ST.group_order(smp))]
+        self.assertEqual(kinds, ["GROUND", "OTHER", "OWN", "OTHER"])
+
+    def test_the_lifts_and_q_are_stored_in_the_page_order(self):
+        smp, n, K = self.smp(), 6, 2
+        L = np.array([[g] * n for g in (1, 2, 3)], float).T  # the build's columns, by id
+        arr = {
+            "xy": np.zeros((n, 2)),
+            "s": np.arange(n, dtype=float),
+            "group": -np.ones(n, int),
+        }
+        arr.update(L=L, Z=np.zeros((n, K)), w=np.ones(K))
+        Q = np.diag([1.0, 2.0, 3.0, 10.0, 11.0])  # lifts of ids 1, 2, 3, then the modes
+        arr.update({"%s@served" % t: Q for t in ST.TYPES})
+        A = ST.entry_arrays(arr, smp, ST.group_order(smp), 3, True)
+        self.assertEqual(
+            A["L"][:, 0].tolist(), [3.0, 1.0, 2.0]
+        )  # groups 1, 2, 3 = ids 3, 1, 2
+        self.assertEqual(np.diag(A["Q_s0_MS"]).tolist(), [3.0, 1.0, 2.0, 10.0, 11.0])
+
+
+class ConvergenceFieldTest(unittest.TestCase):
+    def test_verdicts_pass_refused_and_not_converged(self):
+        slow = [[1.0], [1.9], [2.7], [1.9]]  # r = 0.89: refused where graded
+        fast = [[1.0], [1.001], [1.0011], [1.001]]
+        rec = LC.model_record({"SA": slow, "MS": fast, "MA": slow}, 4, 0.001, 0.002)
+        types = ST.convergence_field(rec)["types"]
+        verdicts = {t: (types[t]["graded"], types[t]["verdict"]) for t in ST.TYPES}
+        want = {
+            "SA": (True, "REFUSED"),
+            "MS": (True, "PASS"),
+            "MA": (False, "NOT-CONVERGED"),
+        }
+        self.assertEqual(verdicts, want)
+
+
+PALACE = os.environ.get(
+    "SECTIONS2D_PALACE"
+)  # a Palace executable of the main (T-M); else skipped
+
+
+@needs_gmsh
+@unittest.skipUnless(PALACE, "T-M needs SECTIONS2D_PALACE (and SECTIONS2D_LAUNCHER, _LIB)")
+class TodaysReaderTest(unittest.TestCase):
+    """T-M: the main's Palace stops on a Version-4 library by name (P10AE-R3)."""
+
+    def test_the_mains_binary_refuses_a_version_4_library_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+            work = os.path.join(tmp, "work")
+            B.build(chip(), work, B.Recipe(levels_um=LEVELS, keep_mesh=True), palace)
+            store = os.path.join(tmp, "store")
+            _, row = ST.write_build(store, work, LIBRARY, rank=0)
+            ST.publish_batch(store, [row], index_writer)
+            index = os.path.join(store, "process-library.json")
+            with open(os.path.join(work, "thick-8nm.json")) as f:
+                cfg = json.load(f)
+            es = cfg["Solver"]["Electrostatic"]
+            es["ResponseCorrection"] = {"Library": index, "TargetInterfaces": [1, 2, 3]}
+            with open(os.path.join(work, "tm.json"), "w") as f:
+                json.dump(cfg, f)
+            launcher = tuple(os.environ.get("SECTIONS2D_LAUNCHER", "mpirun -n").split())
+            real = B.Palace(PALACE, launcher, os.environ.get("SECTIONS2D_LIB"), 1, 600.0)
+            rc, _, _, _ = B.run_once(os.path.join(work, "tm.json"), real, "tm.log")
+            with open(os.path.join(work, "tm.log")) as f:
+                log = f.read()
+        self.assertNotEqual(rc, 0)
+        self.assertIn(
+            'Fabrication-process response library "%s" has unsupported version!' % index,
+            log,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

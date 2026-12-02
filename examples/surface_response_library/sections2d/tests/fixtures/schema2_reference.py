@@ -1,0 +1,964 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""idv2-schema round 3: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 3), written from the page
+alone; numpy and the standard library only; NOT product code. 'convert' writes five offline entries in the page's form (the
+converter of section O: test-only, stamped CONVERTED, a TEST library) into a store of this lane (a re-make is a new serial:
+nothing stored is replaced); 'read' runs every check of section R in the page's order and refuses by the first failing check's
+name; 'faults' plants the lane's faults on copies, each must be refused by its name. The developer flag of R10's TEST-LIBRARY
+(the run configuration's "Developer": true) is read_library's argument; a caller that cannot pass it (the review battery)
+sets SCHEMA2_DEVELOPER=1.
+    usage: schema2.py STORE SCRATCH OUT.json      (the proof: STORE and SCRATCH inside this lane; SCRATCH emptied at the end)
+           schema2.py --base STORE                (the five written afresh into an empty STORE: the review battery's base)"""
+import csv
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import zipfile
+from datetime import datetime, timezone
+
+import numpy as np
+
+V1 = "/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1"
+TYPES, SNAP, EPS_M = ("SA", "MS", "MA"), 1e-6, 2.0 ** -40
+PROFILE = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
+STAMPS = {"profile", "interface_layers", "substrate_permittivity", "R_um", "length_unit", "t_R", "metal_law", "crack_form",
+          "rule_version"}
+RECORDED = {"image", "tools", "threads", "platform", "ranks", "mesh_sha256", "inputs_sha256", "recipe_constants"}
+COMMON = {"entry_version": int, "family": str, "kind": str, "key": str, "name": str, "build_serial": int, "supersedes": (str, None),
+          "state": str, "flags": list, "not_built": (dict, None), "converted_from": (dict, None), "npz_sha256": (str, None),
+          "box": dict, "groups": list, "rep_conductors": list, "K": int, "K_cause": str, "slots": int, "owned_slots": int,
+          "limit": dict, "convergence": (dict, None), "stamps": dict, "recorded": dict, "proof": dict, "created_utc": str}
+FIELDS = {"3D": dict(COMMON, frame=dict), "SECTION": dict(COMMON, smp=dict, rank=int)}
+INDEX = {"Version": int, "MatchingRadius": float, "MatchingTolerance": float, "Fabrication": dict, "MetalLaw": str,
+         "CrackForm": str, "RuleVersion": str, "LimitForm": dict, "CurvatureTolerance": (float, None), "Test": bool, "Entries3D": list,
+         "Sections": list, "Changes": list}
+
+
+class Refused(Exception):
+    """a refusal by a check of the page; .name is the check's name (section R)."""
+
+    def __init__(self, name, why=""):
+        super().__init__("%s: %s" % (name, why))
+        self.name = name
+
+
+def canon(x):
+    """C3: a stored coordinate as computed, + 0.0 (no -0.0); never re-snapped."""
+    return np.asarray(x, float) + 0.0
+
+
+def canon_m(M):
+    """C3 for a frame matrix: 0.0 within 2^-40 of 0, +-1.0 within 2^-40 of +-1."""
+    M = np.array(M, float)
+    M[np.abs(M) <= EPS_M] = 0.0
+    one = np.abs(np.abs(M) - 1.0) <= EPS_M
+    M[one] = np.sign(M[one])
+    return M + 0.0
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def dumps(obj):
+    """C2."""
+    return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False)
+
+
+def load_json(path):
+    """C2: NaN and Infinity refused (FIELD-TYPE); a file that is not JSON likewise (never a crash)."""
+    def bad(c):
+        raise Refused("FIELD-TYPE", "%s: %s" % (path, c))
+    try:
+        with open(path) as f:
+            return json.load(f, parse_constant=bad)
+    except (ValueError, UnicodeDecodeError) as x:
+        raise Refused("FIELD-TYPE", "%s: not JSON (%s)" % (path, str(x)[:60]))
+
+
+def strict(d, spec, where, version_key=None, version=None):
+    """C4: VERSION first, then FIELD-MISSING, FIELD-EXTRA, FIELD-TYPE (no default, ever)."""
+    if not isinstance(d, dict):
+        raise Refused("FIELD-TYPE", where)
+    if version_key in d and d[version_key] != version:
+        raise Refused("VERSION", "%s %s = %r" % (where, version_key, d[version_key]))
+    miss, extra = sorted(set(spec) - set(d)), sorted(set(d) - set(spec))
+    if miss:
+        raise Refused("FIELD-MISSING", "%s %s" % (where, miss))
+    if extra:
+        raise Refused("FIELD-EXTRA", "%s %s" % (where, extra))
+    for k, t in spec.items():
+        ts = tuple(type(None) if x is None else x for x in (t if isinstance(t, tuple) else (t,)))
+        if not isinstance(d[k], ts) or (ts == (int,) and isinstance(d[k], bool)):
+            raise Refused("FIELD-TYPE", "%s %s" % (where, k))
+
+
+def zero_ok(x):
+    """C3 on stored coordinates: no -0.0."""
+    x = np.asarray(x, float)
+    return not bool(np.any(np.signbit(x) & (x == 0)))
+
+
+def walls(X, T):
+    """3D: (unit normals, centroids, areas) of the stored triangles; 2D (T None): of the closed curve's segments."""
+    if T is None:
+        d = np.roll(X, -1, axis=0) - X
+        ln = np.hypot(d[:, 0], d[:, 1])
+        return np.c_[d[:, 1], -d[:, 0]] / np.where(ln > 0, ln, 1)[:, None], X + 0.5 * d, ln
+    n = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+    a = np.linalg.norm(n, axis=1)
+    return n / np.where(a > 0, a, 1)[:, None], X[T].mean(1), 0.5 * a
+
+
+def outward(X, T, lo, hi, R):
+    """N2 / N3 / N5: c + delta n outside the box and c - delta n inside, per triangle (or segment)."""
+    n, c, _ = walls(X, T)
+    inside = lambda P: np.all((P > lo) & (P < hi), axis=1)   # noqa: E731
+    return ~inside(c + 1e-3 * R * n) & inside(c - 1e-3 * R * n)
+
+
+def gram(Z, X, T):
+    """Z M Z^T on the wall's own P1 mass, never forming M: a triangle of area A gives A / 12 (S S^T + sum_i z_i z_i^T) with
+    S = z_0 + z_1 + z_2 (M_loc = A / 12 (1 + delta_ij)); a segment of length l gives l / 6 (S S^T + z_0 z_0^T + z_1 z_1^T)."""
+    _, _, w = walls(X, T)
+    idx = [np.arange(len(X)), np.roll(np.arange(len(X)), -1)] if T is None else [T[:, 0], T[:, 1], T[:, 2]]
+    f = np.sqrt(w / (6.0 if T is None else 12.0))
+    parts = [Z[:, i] * f for i in idx]
+    S = sum(parts)
+    return S @ S.T + sum(p @ p.T for p in parts)
+
+
+def basis_rows(npz, fam):
+    """the basis rows in their stored order: 3D V; a section L then Z (the row order of V)."""
+    return npz["V"] if fam == "3D" else np.vstack([npz["L"], npz["Z"]])
+
+
+def member_names(e):
+    """F2: the exact member set of an entry (a NOT-BUILT build: the basis only, X1)."""
+    s3 = e["family"] == "3D"
+    names = ["X", "T", "group", "sheet", "V"] if s3 else ["xy", "s", "group", "L", "Z", "w"]
+    if e["state"] != "NOT-BUILT":
+        names += ["Q_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES]
+        if s3:
+            names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]
+            names += ["seg_s%d" % i for i in range(e["owned_slots"])]
+    return names
+
+
+def dtype_of(name):
+    return "<i4" if name in ("T", "group") else "|u1" if name == "sheet" else "<f8"
+
+
+def zip_check(path):
+    """R3 ZIP: an end record, no ZIP64 end record (palace::npy reads none: npyarray.cpp:294-296), every member inside the file;
+    a damaged archive refuses THAT entry, never a crash. Returns the open ZipFile."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        f.seek(max(0, size - 65557))
+        tail = f.read()
+    k = tail.rfind(b"PK\x05\x06")
+    if k < 0 or len(tail) - k < 22:
+        raise Refused("ZIP", "no end record")
+    if k >= 20 and tail[k - 20:k - 16] == b"PK\x06\x07":
+        raise Refused("ZIP", "a ZIP64 end record")
+    try:
+        z = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError) as x:
+        raise Refused("ZIP", str(x)[:60])
+    for i in z.infolist():
+        if i.header_offset + 30 + len(i.filename) + i.compress_size > size:
+            z.close()
+            raise Refused("ZIP", "member %s beyond the file" % i.filename)
+    return z
+
+
+def read_npz(path, e):
+    """R3 in the page's order: ZIP, CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA (a repeated name too), NPY-FORMAT, DTYPE, ORDER
+    (each over every member before the next); then the arrays."""
+    import io
+    import zlib
+    names, raw = member_names(e), {}
+    with zip_check(path) as z:
+        info = z.infolist()
+        try:
+            bad = z.testzip()                                  # every member's CRC-32 and size
+        except (zipfile.BadZipFile, zlib.error, OSError, EOFError, ValueError, NotImplementedError) as x:
+            raise Refused("CRC", str(x)[:60])
+        if bad is not None:
+            raise Refused("CRC", bad)
+        for i in info:
+            if i.compress_type != zipfile.ZIP_STORED:
+                raise Refused("DEFLATED", i.filename)
+        have = [i.filename[:-4] if i.filename.endswith(".npy") else i.filename for i in info]
+        if sorted(set(names) - set(have)):
+            raise Refused("MEMBER-MISSING", str(sorted(set(names) - set(have))))
+        if sorted(set(have) - set(names)) or len(have) != len(set(have)):
+            raise Refused("MEMBER-EXTRA", str(sorted(set(have) - set(names)) or "a repeated name"))
+        for n in names:
+            raw[n] = z.read(n + ".npy")
+    heads = {}
+    for n in names:                                            # NPY-FORMAT over every member
+        f = io.BytesIO(raw[n])
+        try:
+            if np.lib.format.read_magic(f) != (1, 0):
+                raise ValueError("not NPY 1.0")
+            heads[n] = np.lib.format.read_array_header_1_0(f)
+        except ValueError as x:
+            raise Refused("NPY-FORMAT", "%s: %s" % (n, x))
+    for n in names:                                            # then DTYPE, then ORDER
+        if heads[n][2].str != dtype_of(n):
+            raise Refused("DTYPE", "%s is %s" % (n, heads[n][2].str))
+    for n in names:
+        if heads[n][1]:
+            raise Refused("ORDER", n)
+    try:
+        return {n: np.lib.format.read_array(io.BytesIO(raw[n]), allow_pickle=False) for n in names}
+    except ValueError as x:
+        raise Refused("NPY-FORMAT", str(x)[:60])
+
+
+def check_shapes(e, A):
+    """R3: SHAPE over every member (a Q of side rows + 2 is named CHECK-IN-Q), then NONFINITE over every member."""
+    G, K, s3 = len(e["groups"]), e["K"], e["family"] == "3D"
+    rows = G - 1 + K
+    lead = lambda a: a.shape[0] if a.ndim else -1          # noqa: E731  (a 0-d member fails SHAPE, never a crash)
+    n = lead(A["X"] if s3 else A["xy"])
+    want = {"X": (n, 3), "T": (lead(A["T"]), 3), "group": (n,), "sheet": (n,), "V": (rows, n)} if s3 else \
+        {"xy": (n, 2), "s": (n,), "group": (n,), "L": (G - 1, n), "Z": (K, n), "w": (K,)}
+    for k, a in A.items():
+        w = (rows, rows) if k.startswith("Q_s") else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" else \
+            (max(lead(a), 1), 2, 3) if k.startswith("seg_s") else want[k]
+        if a.shape != w:
+            q = k.startswith("Q_s") and a.shape == (rows + 2, rows + 2)
+            raise Refused("CHECK-IN-Q" if q else "SHAPE", "%s %s, want %s" % (k, a.shape, w))
+    for k, a in A.items():
+        if a.dtype.kind == "f" and not np.all(np.isfinite(a)):
+            raise Refused("NONFINITE", k)
+
+
+def check_geometry(e, A, R):
+    """R4 ZERO, FRAME; R5 INDEX, SHEET, DEGENERATE, GROUPS; R6 NORMAL-INWARD; R7 NO-CONTACT (3D)."""
+    s3, G = e["family"] == "3D", len(e["groups"])
+    lo, hi = np.array(e["box"]["lo"], float), np.array(e["box"]["hi"], float)
+    coords = [A["X"] if s3 else A["xy"], lo, hi] + [a for k, a in A.items() if k.startswith("seg_s")]
+    if s3:
+        f = e["frame"]
+        M = np.array(f["M"], float)
+        coords += [np.array(f["O"], float), np.array([f["z0"]], float)]
+        if M.shape != (2, 2) or np.shape(f["O"]) != (2,):
+            raise Refused("FRAME", "M or O of the wrong shape")
+        if not np.array_equal(canon_m(M).view(np.uint64), M.view(np.uint64)):
+            raise Refused("ZERO", "frame M %s" % M.tolist())
+    if not all(zero_ok(c) for c in coords):
+        raise Refused("ZERO", "a stored coordinate is not canonical")
+    if s3 and (np.abs(M @ M.T - np.eye(2)).max() > 1e-12 or f["mirror"] != bool(np.linalg.det(M) < 0)):
+        raise Refused("FRAME", str(f))
+    g = A["group"]
+    if g.min() < -1 or g.max() > G - 1 or (s3 and (A["T"].min() < 0 or A["T"].max() >= len(A["X"]))):
+        raise Refused("INDEX", "group or T out of range")
+    if s3 and (np.any((g >= 0) != (A["sheet"] > 0)) or A["sheet"].max() > 2):
+        raise Refused("SHEET", "sheet against group")
+    X, T = (A["X"], A["T"]) if s3 else (A["xy"], None)
+    area = walls(X, T)[2]
+    if area.min() < 1e-14 * np.median(area):
+        raise Refused("DEGENERATE", "%d" % int(np.sum(area < 1e-14 * np.median(area))))
+    kinds = [g["kind"] for g in e["groups"]]
+    if [g["group"] for g in e["groups"]] != list(range(G)) or ("GROUND" in kinds and kinds[0] != "GROUND"):
+        raise Refused("GROUPS", "groups %s kinds %s (G2)" % ([g["group"] for g in e["groups"]], kinds))
+    if not outward(X, T, lo, hi, R).all():
+        raise Refused("NORMAL-INWARD", "%d of %d" % (int((~outward(X, T, lo, hi, R)).sum()), len(area)))
+    if s3 and set(range(G)) - set(np.unique(g[g >= 0]).tolist()):
+        raise Refused("NO-CONTACT", "groups %s" % sorted(set(range(G)) - set(np.unique(g[g >= 0]).tolist())))
+
+
+def check_basis(e, A):
+    """R8 BASIS, ORTHONORMAL; R9 SYMMETRY, CHECK, SLOTS."""
+    s3, G, K = e["family"] == "3D", len(e["groups"]), e["K"]
+    B, g = basis_rows(A, e["family"]), A["group"]
+    for k in range(1, G):
+        if not (np.all(B[k - 1, g == k] == 1.0) and np.all(B[k - 1, (g >= 0) & (g != k)] == 0.0)):
+            raise Refused("BASIS", "lift of group %d" % k)
+    if np.any(B[G - 1:, g >= 0] != 0.0):
+        raise Refused("BASIS", "a mode is not 0 on a contact")
+    Zm = B[G - 1:]
+    Gm = gram(Zm, A["X"], A["T"]) if s3 else gram(Zm, A["xy"], None)
+    if np.abs(Gm - np.eye(K)).max() > 1e-10:
+        raise Refused("ORTHONORMAL", "%.2e" % np.abs(Gm - np.eye(K)).max())
+    built = e["state"] != "NOT-BUILT"
+    cells = [(i, t) for i in range(e["slots"]) for t in TYPES] if built else []
+    for i, t in cells:
+        Q = A["Q_s%d_%s" % (i, t)]
+        if np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
+            raise Refused("SYMMETRY", "Q_s%d_%s" % (i, t))
+    for i, t in cells if s3 else []:
+        Q = A["Q_s%d_%s" % (i, t)]
+        for c, qc in zip(A["C"], A["QC_s%d_%s" % (i, t)]):
+            if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
+                raise Refused("CHECK", "slot %d %s: %.3e against %.3e" % (i, t, c @ Q @ c, qc))
+    want = e["owned_slots"] + 1 if s3 else 1
+    if e["slots"] != want or e["owned_slots"] < 1 or (not s3 and e["owned_slots"] != 1):
+        raise Refused("SLOTS", "slots %d owned %d" % (e["slots"], e["owned_slots"]))
+    seen = set()                                               # S2: the DISTINCT pieces, no segment twice
+    for i in range(e["owned_slots"]) if s3 and built else []:
+        for p, q in A["seg_s%d" % i].tolist():
+            s = (min(tuple(p), tuple(q)), max(tuple(p), tuple(q)))
+            if s in seen:
+                raise Refused("SLOTS", "a segment twice (S2): %s" % (s,))
+            seen.add(s)
+
+
+def check_stamps(e, idx, item, fam, twice=False):
+    """R10 in the page's order: STAMP (T1 against the index, exact; K with K_cause), STAMP-CLASS (the two classes exact),
+    CONVERTED and SERVED (the library's Test, I3), LISTING (the entry against its index row)."""
+    fab, s = idx["Fabrication"], e["stamps"]
+    want = {"profile": {k: fab[k] for k in PROFILE}, "interface_layers": fab["InterfaceLayers"],
+            "substrate_permittivity": fab["SubstratePermittivity"], "R_um": idx["MatchingRadius"],
+            "length_unit": fab["LengthUnit"], "t_R": idx["MatchingTolerance"], "metal_law": idx["MetalLaw"],
+            "crack_form": idx["CrackForm"], "rule_version": idx["RuleVersion"]}
+    for k, v in want.items():
+        if k not in s or s[k] != v:
+            raise Refused("STAMP", "%s: %r against the index's %r" % (k, s.get(k, "missing"), v))
+    if {k: e["limit"][k] for k in ("form", "exponents")} != idx["LimitForm"]:
+        raise Refused("STAMP", "limit %r" % e["limit"])
+    if e["K"] not in (80, 160) or e["K_cause"] not in ("JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "NONE") or \
+            (e["K"] == 160) != (e["K_cause"] != "NONE"):
+        raise Refused("STAMP", "K %r with K_cause %r" % (e["K"], e["K_cause"]))
+    if set(e["stamps"]) != STAMPS or set(e["recorded"]) != RECORDED:
+        raise Refused("STAMP-CLASS", "stamps %s / recorded %s" % (sorted(set(e["stamps"]) ^ STAMPS),
+                                                               sorted(set(e["recorded"]) ^ RECORDED)))
+    conv = e["converted_from"] is not None
+    if conv != idx["Test"]:                                    # SCH-R16: a product library holds no converted build
+        raise Refused("CONVERTED", "%s build in a %s library" % ("a converted" if conv else "a product",
+                                                              "test" if idx["Test"] else "product"))
+    if idx["Test"] and item["served"]:
+        raise Refused("SERVED", "a served build in a test library")
+    m, row = re.fullmatch(r".*/b(\d{4})", e["name"]), ("kind", e["kind"]) if fam == "3D" else ("rank", e.get("rank"))
+    if twice or e["name"] != item["name"] or e["family"] != fam or e["key"] != item["key"] or e["state"] != item["state"] \
+            or item[row[0]] != row[1] or not m or int(m.group(1)) != e["build_serial"]:
+        raise Refused("LISTING", "%s%s" % (item["name"], " listed twice" if twice else " against its row"))
+
+
+CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG")
+
+
+def nested(e):
+    """R1 on every nested object of B (C4), and the enumerations inside them."""
+    sub = [("box", {"lo": list, "hi": list}), ("limit", {"form": str, "levels_um": list, "exponents": (dict, None)}),
+           ("proof", {"builder_source_sha256": str, "trace_tool": str, "trace_manifest": dict})]
+    sub += [("frame", {"O": list, "M": list, "mirror": bool, "z0": float})] if e["family"] == "3D" else []
+    opt = [("not_built", {"cause": str, "chain": list, "end_words": dict, "node_h": float}),
+           ("converted_from", {"lane_path": str, "sha256": str}), ("convergence", {"eps_conv": float, "r_bar": float, "types": dict})]
+    for k, spec in sub + [(k, sp) for k, sp in opt if e[k] is not None]:
+        strict(e[k], spec, k)
+    for i, g in enumerate(e["groups"]):
+        strict(g, {"group": int, "kind": str, "served": bool, "sheets": list}, "groups[%d]" % i)
+        if g["kind"] not in ("GROUND", "OWN", "OTHER"):
+            raise Refused("FIELD-TYPE", "groups[%d].kind %r" % (i, g["kind"]))
+    sec = e["family"] == "SECTION"
+    if e["state"] not in (("BUILT", "NOT-BUILT", "WALL") if sec else ("BUILT", "NOT-BUILT")) or \
+            not set(e["flags"]) <= ({"CLIPPED-BOX"} if sec else set()):
+        raise Refused("FIELD-TYPE", "state %r flags %r" % (e["state"], e["flags"]))
+    if e["not_built"] is not None and e["not_built"]["cause"] not in CAUSES:
+        raise Refused("FIELD-TYPE", "not_built.cause %r" % e["not_built"]["cause"])
+
+def read_build(store, item, idx, fam, twice=False, path=None):
+    """every check of section R on one listed build IN THE PAGE'S ORDER (R1 ... R10; the first failure named); returns
+    (entry, arrays) or raises Refused. path: the directory read (default <store>/<name>; the writer's .partial)."""
+    d = path or os.path.join(store, item["name"])
+    e = load_json(os.path.join(d, "entry.json"))                               # R1
+    strict(e, FIELDS.get(e.get("family") if isinstance(e, dict) else None, FIELDS["3D"]), "entry.json", "entry_version", 1)
+    nested(e)
+    if e["npz_sha256"] is None and (e["state"] != "NOT-BUILT" or os.path.exists(os.path.join(d, "entry.npz"))):
+        raise Refused("FIELD-TYPE", "npz_sha256 null")
+    if sha256(os.path.join(d, "entry.json")) != item["entry_json_sha256"]:   # R2
+        raise Refused("JSON-SHA", item["name"])
+    A = {}
+    if e["npz_sha256"] is not None:
+        p = os.path.join(d, "entry.npz")
+        if not os.path.exists(p) or sha256(p) != e["npz_sha256"]:
+            raise Refused("NPZ-SHA", item["name"])
+        A = read_npz(p, e)                                                     # R3
+        check_shapes(e, A)
+        check_geometry(e, A, idx["MatchingRadius"])                            # R4-R7
+        check_basis(e, A)                                                      # R8, R9
+    check_stamps(e, idx, item, fam, twice)                                     # R10
+    return e, A
+
+
+ITEM3D = {"key": str, "kind": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool}
+ITEM2D = {"key": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": int}
+
+
+def read_library(store, developer=None):
+    """the index (I3; R1; TEST-LIBRARY before any entry), then every listed build (R1-R10); in a product library SERVED per
+    key. developer = the run configuration's "Developer" (None: SCHEMA2_DEVELOPER=1). Returns (index, {name: word}); a
+    failure of the index itself raises (main's 'library file' STOP row)."""
+    if developer is None:
+        developer = os.environ.get("SCHEMA2_DEVELOPER") == "1"
+    idx = load_json(os.path.join(store, "process-library.json"))
+    strict(idx, INDEX, "index", "Version", 4)
+    if idx["Test"] and not developer:
+        raise Refused("TEST-LIBRARY", "a test library is read only with Developer: true (SCH-R16)")
+    items = [(it, ITEM3D, "3D") for it in idx["Entries3D"]] + [(it, ITEM2D, "SECTION") for it in idx["Sections"]]
+    names = [it.get("name") if isinstance(it, dict) else None for it, _, _ in items]
+    out, served = {}, {}
+    for it, spec, fam in items:
+        strict(it, spec, "index item")
+        try:
+            read_build(store, it, idx, fam, twice=names.count(it["name"]) > 1)
+            out[it["name"]] = "READ"
+        except Refused as r:
+            out[it["name"]] = "REFUSED " + r.name
+        served.setdefault((fam, it["key"]), []).append(it["served"])
+    for (fam, k), v in served.items():
+        if not idx["Test"] and sum(v) != 1:
+            out["key " + k] = "REFUSED SERVED"
+    return idx, out
+
+
+# ---------------------------------------------------------------- THE WRITER (the converter of section O; test-only)
+def profile_stamp(p):
+    """I1: sha16 of the five profile numbers as floats, compact JSON."""
+    return hashlib.sha256(json.dumps([float(p[k]) for k in PROFILE], separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def tree_sha(d):
+    """P1 / Z5 (l): sha256 of the sorted lines '<sha256>  <relative path>' of the package's files (here: its *.py)."""
+    lines = sorted("%s  %s" % (sha256(os.path.join(d, f)), f) for f in os.listdir(d) if f.endswith(".py"))
+    return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+
+
+def layers(cfg):
+    """stamps.interface_layers and substrate_permittivity from a thick leg's resolved configuration."""
+    il = {e["Type"]: {"Thickness": e["Thickness"], "Permittivity": e["Permittivity"]}
+          for e in cfg["Boundaries"]["Postprocessing"]["Dielectric"]}
+    sub = [m["Permittivity"] for m in cfg["Domains"]["Materials"] if m["Permittivity"] != 1.0]
+    if len(sub) != 1 or set(il) != set(TYPES):
+        raise SystemExit("REFUSED-INPUT layers %s %s" % (sub, sorted(il)))
+    return il, float(sub[0])
+
+
+def palace_q(path, R_um):
+    """F3: {interface: the full symmetric matrix of 'Q_ij (J)' over Palace's indices 1..n} at 'R (m)' = R x 1e-6; one edge each."""
+    rows, edges = {}, {}
+    with open(path) as f:
+        rd = csv.reader(f)
+        ci = {h.strip(): k for k, h in enumerate(next(rd))}
+        for r in rd:
+            if not r or abs(float(r[ci["R (m)"]]) / (R_um * 1e-6) - 1.0) > 1e-9:
+                continue
+            itf = int(r[ci["interface"]])
+            edges.setdefault(itf, set()).add(int(r[ci["edge"]]))
+            rows.setdefault(itf, []).append((int(r[ci["basis_i"]]), int(r[ci["basis_j"]]), float(r[ci["Q_ij (J)"]])))
+    out = {}
+    for itf, rr in rows.items():
+        if len(edges[itf]) != 1:
+            raise SystemExit("REFUSED-INPUT interface %d has edges %s" % (itf, sorted(edges[itf])))
+        n = max(max(i, j) for i, j, _ in rr)
+        Q = np.zeros((n, n))
+        for i, j, q in rr:
+            Q[i - 1, j - 1] = Q[j - 1, i - 1] = q                # both halves from ONE value
+        out[itf] = Q
+    return out
+
+
+def wind(X, T, lo, hi, R):
+    """N2: every vertex on the box's boundary; each triangle (segment order for 2D: T None) wound out of the box, else turned."""
+    on = np.any((np.abs(X - lo) <= SNAP) | (np.abs(X - hi) <= SNAP), axis=1)
+    if not on.all():
+        raise SystemExit("REFUSED-INPUT %d wall vertices off the box" % int((~on).sum()))
+    if T is None:                                           # a section: counterclockwise knots (N5)
+        d = np.roll(X, -1, axis=0)
+        if np.sum(X[:, 0] * d[:, 1] - d[:, 0] * X[:, 1]) < 0:
+            raise SystemExit("REFUSED-INPUT clockwise knots (the converter does not reverse a section)")
+        return None
+    T = np.array(T, np.int32)
+    bad = ~outward(X, T, lo, hi, R)
+    T[bad] = T[bad][:, [0, 2, 1]]
+    if not outward(X, T, lo, hi, R).all():
+        raise SystemExit("REFUSED-INPUT a triangle fails both ways")
+    return T, int(bad.sum())
+
+
+def arrays3d(X, T, group, V, files, src, Qf, entries, combos, seg, z_sheets, R):
+    """F2 for a 3D entry from canonical inputs: X snapped (C3), T wound (N2), sheet (MINOR-8), Q / QC / C (F3, F4), seg_s<i>."""
+    X = canon(X)
+    lo, hi = X.min(0), X.max(0)
+    T, turned = wind(X, T, lo, hi, R)
+    contact = group >= 0
+    near = np.min(np.abs(X[:, 2][:, None] - np.asarray(z_sheets, float)[None, :]), axis=1) <= SNAP
+    sheet = np.where(contact, np.where(near, 1, 2), 0).astype(np.uint8)
+    A = {"X": X, "T": T, "group": group.astype(np.int32), "sheet": sheet, "V": V}
+    pos = {f: r for r, f in enumerate(files)}
+    if src[:2] != ["check.csv", "check2.csv"] or sorted(src[2:]) != sorted(files):
+        raise SystemExit("REFUSED-INPUT the leg's sources are not CHECK, CHECK2 and the rows")
+    p = [src.index(f) for f in files]                       # Palace Index - 1 of each canonical row
+    for e in entries:                                       # Palace's Dielectric index -> (Type, slot)
+        Q = Qf[e["index"]]
+        A["Q_s%d_%s" % (e["slot"], e["type"])] = Q[np.ix_(p, p)].copy()
+        A["QC_s%d_%s" % (e["slot"], e["type"])] = np.array([Q[0, 0], Q[1, 1]])
+    C = np.zeros((2, len(files)))
+    for r, comb in enumerate(combos):
+        for c, f in comb:
+            C[r, pos[f]] = c
+    A["C"] = C
+    A.update({"seg_s%d" % i: canon(s) for i, s in seg.items()})
+    return A, {"lo": lo.tolist(), "hi": hi.tolist()}, turned
+
+
+def entry_json(fam, kind, key, recipe, profile, il, sub, box, groups, repc, K, Kc, slots, owned, recorded, proof, conv, **extra):
+    """B: entry.json of a CONVERTED build (limit NONE, convergence null: O2)."""
+    name = "%s/%s/%s/%s/NONE/b0001" % ("3d" if fam == "3D" else "sections", key, recipe, profile_stamp(profile))
+    e = {"entry_version": 1, "family": fam, "kind": kind, "key": key, "name": name, "build_serial": 1, "supersedes": None,
+         "state": "BUILT", "flags": [], "not_built": None, "converted_from": conv, "npz_sha256": None, "box": box,
+         "groups": groups, "rep_conductors": repc, "K": K, "K_cause": Kc, "slots": slots, "owned_slots": owned,
+         "limit": {"form": "NONE", "levels_um": [], "exponents": None}, "convergence": None,
+         "stamps": {"profile": {k: float(profile[k]) for k in PROFILE}, "interface_layers": il,
+                    "substrate_permittivity": sub, "R_um": 1.9, "length_unit": "um", "t_R": 0.02, "metal_law": "PEC",
+                    "crack_form": "NONE", "rule_version": "10a"},
+         "recorded": recorded, "proof": proof, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    e.update(extra)
+    return e
+
+
+def recorded_of(inputs):
+    """T2 of a converted build: what the converter knows (offline runs did not record the rest)."""
+    return {"image": "not recorded offline", "tools": {"numpy": np.__version__, "python": sys.version.split()[0]},
+            "threads": {"OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "unset")}, "platform": "aarch64 AL2023",
+            "ranks": None, "mesh_sha256": {}, "inputs_sha256": {os.path.basename(p): sha256(p) for p in inputs},
+            "recipe_constants": {}}
+
+
+def publish(store, idx, e, A, records):
+    """C5 / P2: <target>.partial (entry.npz STORED in F2's order, entry.json with npz_sha256, records/), every check of R
+    on the made files, then the rename. The serial is the next free under its parent (I1): a re-make is a NEW build whose
+    supersedes names the newest older one, which stays (nothing stored is replaced). Returns the index item."""
+    parent = os.path.dirname(e["name"])
+    pd = os.path.join(store, parent)
+    have = sorted(int(n[1:]) for n in (os.listdir(pd) if os.path.isdir(pd) else []) if re.fullmatch(r"b\d{4}", n))
+    serial = have[-1] + 1 if have else 1
+    e.update(name="%s/b%04d" % (parent, serial), build_serial=serial,
+             supersedes="%s/b%04d" % (parent, have[-1]) if have else None)
+    tgt = os.path.join(store, e["name"])
+    if os.path.exists(tgt):
+        raise SystemExit("REFUSED-EXISTS " + e["name"])
+    part = tgt + ".partial"
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(os.path.join(part, "records"))
+    np.savez(os.path.join(part, "entry.npz"),
+             **{k: np.ascontiguousarray(A[k], dtype=np.dtype(dtype_of(k))) for k in member_names(e)})
+    e["npz_sha256"] = sha256(os.path.join(part, "entry.npz"))
+    with open(os.path.join(part, "entry.json"), "w") as f:
+        f.write(dumps(e))
+    for fn, obj in records.items():
+        with open(os.path.join(part, "records", fn), "w") as f:
+            f.write(dumps(obj))
+    item = {"key": e["key"], "name": e["name"], "entry_json_sha256": sha256(os.path.join(part, "entry.json")),
+            "state": e["state"], "served": False}
+    item.update({"kind": e["kind"]} if e["family"] == "3D" else {"rank": e["rank"]})
+    fam = "3D" if e["family"] == "3D" else "SECTION"
+    try:
+        read_build(store, item, idx, fam, path=part)                   # refuses by name before anything is published
+    except Refused as r:
+        shutil.rmtree(part)
+        raise SystemExit("ENTRY REFUSED-INPUT %s (%s) -" % (e["name"], r))
+    os.rename(part, tgt)
+    return item
+
+
+def write_index(store, idx):
+    """I3: the one mutable file, under the store's lock, as .partial + rename."""
+    lock = os.path.join(store, ".lock", "index")
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    if idx["Test"] and any(it["served"] for it in idx["Entries3D"] + idx["Sections"]):
+        raise SystemExit("REFUSED-INPUT a served build in a test library (SCH-R16)")
+    try:
+        os.mkdir(lock)                                      # an atomic mkdir: a second writer fails here
+    except FileExistsError:
+        raise SystemExit("REFUSED-LOCKED %s: a stale lock is reported, never broken by a writer (I3)" % lock)
+    try:
+        p = os.path.join(store, "process-library.json")
+        with open(p + ".partial", "w") as f:
+            f.write(dumps(idx))
+        os.replace(p + ".partial", p)
+    finally:
+        os.rmdir(lock)
+
+
+def new_index(il, sub, profile):
+    fab = dict({k: float(profile[k]) for k in PROFILE}, SubstratePermittivity=sub, LengthUnit="um", InterfaceLayers=il)
+    return {"Version": 4, "MatchingRadius": 1.9, "MatchingTolerance": 0.02, "Fabrication": fab, "MetalLaw": "PEC",
+            "CrackForm": "NONE", "RuleVersion": "10a", "LimitForm": {"form": "NONE", "exponents": None},
+            "CurvatureTolerance": None, "Test": True, "Entries3D": [], "Sections": [], "Changes": []}
+
+
+E2E, BC, BS = (os.path.join(V1, "lanes", n) for n in ("identv2-e2e", "bld-cut", "bld-section"))
+PROFILE_OF_RECORD = dict(zip(PROFILE, (0.1, 0.05, 90.0, 0.0, 0.0)))
+
+
+def canon_groups(cond, pts, ref):
+    """G2 on a converter's input: offline labels (-1 free) -> canonical: the reference 0, the others by their smallest metal
+    vertex (x, then y, then z) in the build frame; pts[label] = the points of the metal the builder meshed for that label."""
+    labs = sorted(set(cond[cond >= 0].tolist()) | {ref})
+    first = {}
+    for lb in labs:
+        P = pts[lb]
+        if lb != ref:
+            first[lb] = tuple(P[np.lexsort(P.T[::-1])[0]])
+    order = [ref] + sorted(first, key=lambda lb: first[lb])
+    m = {lb: k for k, lb in enumerate(order)}
+    return np.array([m[c] if c >= 0 else -1 for c in cond.tolist()], np.int32), m
+
+
+def k_cause(K, jgap, other):
+    c = "BOTH" if jgap and other else "JUNCTION-GAP" if jgap else "OTHER-PLANE-METAL" if other else "NONE"
+    if (K == 160) != (c != "NONE"):
+        raise SystemExit("REFUSED-INPUT K %d with the offline cause %s" % (K, c))
+    return c
+
+
+def rows_canon(B, m):
+    """offline rows (kind, j) -> the permutation into V's order (lifts of groups 1..G-1, then modes 0..K-1) and the files."""
+    rows = [(str(k), int(j)) for k, j in zip(B["kind"], B["j"])]
+    lifts = sorted((m[j], r) for r, (k, j) in enumerate(rows) if k in ("lift", "unit"))
+    modes = sorted((j, r) for r, (k, j) in enumerate(rows) if k == "mode")
+    if [g for g, _ in lifts] != list(range(1, len(m))) or [j for j, _ in modes] != list(range(len(modes))):
+        raise SystemExit("REFUSED-INPUT the offline rows are not one lift a group but the reference, then modes 0..K-1")
+    perm = [r for _, r in lifts] + [r for _, r in modes]
+    return perm, ["%s-%03d.csv" % rows[r] for r in perm]
+
+
+def seg_rows(path, slots):
+    """S2 (SCH-R15): seg_s<i> = the DISTINCT pieces of slot i: the rows of OwnershipGroup 1, in the file's order (X0..Z1);
+    REFUSED-INPUT when another OwnershipGroup's rows differ (Palace repeats every piece once per Dielectric Type)."""
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
+    by = {}
+    for r in rows:
+        by.setdefault(r["Group"], []).append(tuple(v for k, v in r.items() if k != "Group"))
+    if "1" not in by or any(v != by["1"] for v in by.values()):
+        raise SystemExit("REFUSED-INPUT the OwnershipGroups' rows differ (or no group 1): groups %s" % sorted(by))
+    out = {i: [] for i in range(slots)}
+    for r in rows:
+        if r["Group"] == "1" and int(r["Slot"]) in out:
+            out[int(r["Slot"])].append([[float(r["X0"]), float(r["Y0"]), float(r["Z0"])],
+                                        [float(r["X1"]), float(r["Y1"]), float(r["Z1"])]])
+    if not all(out.values()):
+        raise SystemExit("REFUSED-INPUT an owned slot without segments")
+    return {i: np.array(v) for i, v in out.items()}
+
+
+def conv_r6(W, kind, wid):
+    """O2: one window ('win') or corner cut ('cut') of end-to-end round 6 (built in the device frame: H4). The ground =
+    device.npz ground_comp; the run = renames.json's name (route6.py:136-137); G2 by the metal its builder meshed (the device
+    record's metal inside the cut box with the wall's contact vertices); REFUSED-INPUT if G2's reference is not the offline one."""
+    O = os.path.join(E2E, "runs", "r6", W)
+    lib = os.path.join(O, "lib", kind, "w%04d" % wid)
+    L, B = json.load(open(os.path.join(lib, "lib.json"))), np.load(os.path.join(lib, "basis.npz"))
+    rn, run = os.path.join(O, "lib", "renames.json"), "lib6-%s-%s-w%04d" % (W, kind, wid)
+    run = (json.load(open(rn)) if os.path.exists(rn) else {}).get(run, run)
+    csvp = os.path.join(E2E, "spr-run", "runs", run, "fetched", "postpro", "surface-response-matrix.csv")
+    cfg, dev = json.load(open(os.path.join(E2E, L["config"]))), np.load(os.path.join(O, "device.npz"))
+    gdev, ground = [int(g) for g in L["group_device"]], int(dev["ground_comp"])
+    ref = gdev.index(ground) if ground in gdev else 0         # G2: the ground if in the cut, else the slot-0 conductor
+    lifts = {int(j) for k, j in zip(B["kind"], B["j"]) if str(k) in ("lift", "unit")}
+    if [i for i in range(len(gdev)) if i not in lifts] != [ref]:
+        raise SystemExit("REFUSED-INPUT G2's reference %d is not the offline one (no re-gauge)" % gdev[ref])
+    cond, X = np.array([gdev.index(c) if c >= 0 else -1 for c in B["cond_dev"].tolist()]), B["X"]
+    lo, hi, pts = X.min(0), X.max(0), {}
+    for i, c in enumerate(gdev):
+        P = dev["X"][np.unique(dev["metal_tri"][dev["metal_comp"] == c].ravel())]
+        pts[i] = np.vstack([P[np.all((P >= lo - 1e-9) & (P <= hi + 1e-9), axis=1)], X[cond == i]])
+    group, m = canon_groups(cond, pts, ref)
+    perm, files = rows_canon(B, m)
+    src = [os.path.basename(p["DataFile"]) for p in sorted(cfg["Boundaries"]["PrescribedPotential"], key=lambda p: p["Index"])]
+    A, box, turned = arrays3d(B["X"], B["T"], group, B["V"][perm], files, src, palace_q(csvp, 1.9), L["entries"],
+                              [L["check_combination"], L["check2_combination"]],
+                              seg_rows(os.path.join(lib, "ownership.csv"), L["own_slots"]), [0.0], 1.9)
+    il, sub = layers(cfg)
+    inv = {k: off for off, k in m.items()}
+    groups = [{"group": k, "kind": "GROUND" if gdev[inv[k]] == ground else "OWN" if k == 0 else "OTHER", "served": k == 0,
+               "sheets": [0]} for k in range(len(m))]
+    jg, oth = L["why"]["narrowest_gap_um"] < 0.25 * 1.9, bool(L["why"]["facing_non_ground"])
+    return A, box, turned, dict(L=L, lib=lib, csv=csvp, cfg=cfg, il=il, sub=sub, groups=groups, gdev=gdev, inv=inv,
+                                K=k_cause(L["K"], jg, oth), dev=os.path.join(O, "device.npz"), run=run)
+
+
+def trace_rows(manifest, test, file_col, sha_col):
+    """proof.trace_manifest of a converted build: the offline lane's trace manifest rows of this entry (first host's)."""
+    out = {}
+    for r in csv.DictReader(open(manifest), delimiter="\t"):
+        if test(r) and "/traces/" in r[file_col]:
+            out.setdefault(os.path.basename(r[file_col]), r[sha_col])
+    return out
+
+
+def build_r6(store, idx, W, kind, wid):
+    A, box, turned, I = conv_r6(W, kind, wid)
+    key = sha256(os.path.join(I["lib"], "lib.json"))
+    proof = {"builder_source_sha256": tree_sha(os.path.join(E2E, "tools")), "trace_tool": "identv2-e2e-tools offline",
+             "trace_manifest": trace_rows(os.path.join(E2E, "runs", "r6", "TRACE-MANIFEST.tsv"),
+                                          lambda r: r["window"] == W and r["entry"] == "%s/w%04d" % (kind, wid), "file", "sha256")}
+    e = entry_json("3D", "window-plain" if kind == "win" else "corner-unrecorded", key, "converted-e2e-r6", PROFILE_OF_RECORD,
+                   I["il"], I["sub"], box, I["groups"],
+                   [[I["gdev"][I["inv"][k]]] for k in range(len(I["groups"]))], I["L"]["K"], I["K"], len(I["L"]["slots"]),
+                   I["L"]["own_slots"], recorded_of([os.path.join(I["lib"], "basis.npz"), I["csv"], I["dev"]]), proof,
+                   {"lane_path": os.path.relpath(I["lib"], V1), "sha256": sha256(os.path.join(I["lib"], "basis.npz"))},
+                   frame={"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]], "mirror": False, "z0": 0.0})
+    rec = {"build.json": {"offline_lib_json": I["L"], "triangles_turned": turned, "run": I["run"]}}
+    return publish(store, idx, e, A, rec), turned
+
+
+def conv_bldcut(chip="ctx002", model="corner-compound-m1618", run="bldcut-f3-ctx-c-compound-m1618-thick-r"):
+    """O2: one corner cut of the device-cut lane (built in its frame F1: frame.json; X already local)."""
+    mdir = os.path.join(BC, "runs", "models-f3", chip, model)
+    lib = os.path.join(mdir, "lib")
+    L, B = json.load(open(os.path.join(lib, "lib.json"))), np.load(os.path.join(lib, "basis.npz"))
+    P, fr = json.load(open(L["problem"])), json.load(open(os.path.join(mdir, "frame.json")))
+    chk, cfg = json.load(open(os.path.join(lib, "check.json"))), json.load(open(os.path.join(lib, "thick-r", "config.json")))
+    csvp = os.path.join(BC, "spr-run", "runs", run, "fetched", "postpro", "surface-response-matrix.csv")
+    if len(set(B["cond_dev"][B["cond_dev"] >= 0].tolist())) > 1:     # G2 needs the local device at rc: not read here
+        raise SystemExit("REFUSED-INPUT a bld-cut cut with two groups: G2's metal (the local device at rc) is not read here")
+    group, m = canon_groups(B["cond_dev"], {0: B["X"]}, 0)  # groups_of puts the Ground first: offline 0 = the ground
+    perm, files = rows_canon(B, m)
+    src = [os.path.basename(p["DataFile"]) for p in sorted(cfg["Boundaries"]["PrescribedPotential"], key=lambda p: p["Index"])]
+    zs = [P["z0"]] + ([P["zf"]] if P["zf"] is not None else [])
+    A, box, turned = arrays3d(B["X"], B["T"], group, B["V"][perm], files, src, palace_q(csvp, 1.9), L["legs"][0]["entries"],
+                              [chk["check"], chk["check2"]], seg_rows(os.path.join(lib, "ownership.csv"), 1), zs, 1.9)
+    il, sub = layers(cfg)
+    mid = 0.5 * (zs[0] + zs[-1])
+    groups = [{"group": k, "kind": "GROUND" if k == 0 else "OTHER", "served": k == 0 and P["own"] in P["ground"],
+               "sheets": sorted({int(z > mid) for z in A["X"][group == k, 2]}) if len(zs) > 1 else [0]} for k in range(len(m))]
+    w = L["K_why"].replace(" ", "").replace("-", "").lower()      # e.g. 'no facing other potential'
+    Kc = k_cause(L["K"], "junction" in w or "jgap" in w, "facing" in w and not w.startswith("nofacing"))
+    M = canon_m(fr["M"])
+    frame = {"O": canon(fr["O"]).tolist(), "M": M.tolist(), "mirror": bool(np.linalg.det(M) < 0), "z0": float(canon(P["z0"]))}
+    return A, box, turned, dict(L=L, lib=lib, P=P, csv=csvp, il=il, sub=sub, groups=groups, Kc=Kc, frame=frame, mdir=mdir)
+
+
+def build_bldcut(store, idx):
+    A, box, turned, I = conv_bldcut()
+    key = sha256(I["L"]["problem"])
+    proof = {"builder_source_sha256": tree_sha(os.path.join(BC, "tools", "bldcut")), "trace_tool": "bld-cut-tools offline",
+             "trace_manifest": trace_rows(os.path.join(BC, "TRACE-MANIFEST.tsv"),
+                                          lambda r: os.path.basename(I["mdir"]) + "/lib/" in r["path (relative to the lane twin)"],
+                                          "path (relative to the lane twin)", "sha256")}
+    e = entry_json("3D", "corner-compound", key, "converted-bld-cut", dict(zip(PROFILE, I["P"]["profile"])), I["il"], I["sub"],
+                   box, I["groups"], [sorted(I["P"]["ground"])] + [[] for _ in I["groups"][1:]], I["L"]["K"], I["Kc"],
+                   len(I["L"]["slots"]), 1, recorded_of([os.path.join(I["lib"], "basis.npz"), I["csv"], I["L"]["problem"]]),
+                   proof, {"lane_path": os.path.relpath(I["lib"], V1), "sha256": sha256(os.path.join(I["lib"], "basis.npz"))},
+                   frame=I["frame"])
+    rec = {"build.json": {"offline_lib_json": I["L"], "triangles_turned": turned}, "problem.json": I["P"]}
+    return publish(store, idx, e, A, rec), turned
+
+
+def build_section(store, idx, rep="rep002-F"):
+    """O2: one stored section of the section lane (its finest level as the form NONE; THEORY's '@lim' is not this library's)."""
+    d = os.path.join(BS, "runs", "cover", "build-ctx", "models", rep)
+    Z0, smp, rec = np.load(os.path.join(d, "response.npz")), json.load(open(os.path.join(d, "smp.json"))), \
+        json.load(open(os.path.join(d, "record.json")))
+    ident = {k: v for k, v in smp.items() if k != "info"}
+    key = hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if key != smp["info"]["sha"] or key != rec["sha"] or smp["facing"]["intervals"]:
+        raise SystemExit("REFUSED-INPUT the SMP's sha (P10AE-R2) or a facing interval this converter does not order")
+    ref, first = smp["reference"], {}
+    for x0, x1, kind, g in smp["own"]:
+        if g != ref:
+            first[g] = min(first.get(g, (np.inf, 0.0)), (min(x0, x1), 0.0))
+    order = [ref] + sorted(first, key=lambda g: first[g])
+    m = {g: k for k, g in enumerate(order)}
+    lg, nl, K = [int(g) for g in rec["lift_groups"]], int(rec["n_lift"]), Z0["Z"].shape[1]
+    if sorted(lg) != sorted(order[1:]) or nl != len(lg):
+        raise SystemExit("REFUSED-INPUT the lifts are not one a group but the reference")
+    p = [lg.index(order[k]) for k in range(1, len(order))] + [nl + j for j in range(K)]
+    a = float(smp["a"])
+    A = {"xy": canon(Z0["xy"]), "s": Z0["s"], "group": np.array([m[g] if g >= 0 else -1 for g in Z0["group"].tolist()]),
+         "L": Z0["L"].T[p[:nl]], "Z": Z0["Z"].T.copy(), "w": Z0["w"]}
+    A.update({"Q_s0_%s" % t: Z0["%s@1nm" % t][np.ix_(p, p)].copy() for t in TYPES})
+    lo, hi = np.array([-a, -a]), np.array([a, a])
+    wind(A["xy"], None, lo, hi, smp["R"])
+    kinds = {g["id"]: g["kind"] for g in smp["groups"]}
+    own = {g for _, _, kd, g in smp["own"] if kd == "OWN"}
+    groups = [{"group": k, "kind": kinds[order[k]] if kinds[order[k]] in ("GROUND", "OTHER") else "OWN",
+               "served": order[k] in own, "sheets": [0]} for k in range(len(order))]
+    il = {t: {"Thickness": smp["layers"][t][0], "Permittivity": smp["layers"][t][1]} for t in TYPES}
+    pr = smp["profile"]
+    profile = dict(zip(PROFILE, (pr["t"], pr["oe"], pr["angle_deg"], pr["r_top"], pr["r_bot"])))
+    tr = os.path.join(d, "traces")
+    proof = {"builder_source_sha256": tree_sha(os.path.join(BS, "tools")), "trace_tool": "bld-section-tools offline",
+             "trace_manifest": {f: sha256(os.path.join(tr, f)) for f in sorted(os.listdir(tr))}}
+    e = entry_json("SECTION", "section", key, "converted-bld-section", profile, il, float(smp["eps_sub"]),
+                   {"lo": lo.tolist(), "hi": hi.tolist()}, groups, [[order[k]] for k in range(len(order))], K,
+                   k_cause(K, False, False), 1, 1, recorded_of([os.path.join(d, "response.npz"), os.path.join(d, "smp.json")]),
+                   proof, {"lane_path": os.path.relpath(d, V1), "sha256": sha256(os.path.join(d, "response.npz"))},
+                   smp=ident, rank=int(smp["info"]["rank"]))
+    e["limit"]["levels_um"] = sorted((float(h) for h in rec["levels_um"]), reverse=True)   # every level built, finest last
+    return publish(store, idx, e, A, {"build.json": {"offline_record": rec, "form": "NONE = the finest (1-nm) level's Q"}}), 0
+
+
+FIVE = (("window r6 O4 win/w0003", lambda s, i: build_r6(s, i, "O4", "win", 3)), ("corner cut bld-cut m1618", build_bldcut),
+        ("section bld-section rep002-F", build_section),
+        ("corner cut r6 O4 cut/w0001 (two owned sub-slots)", lambda s, i: build_r6(s, i, "O4", "cut", 1)),
+        ("corner cut r6 S7 cut/w0007 (G 3: two lifts)", lambda s, i: build_r6(s, i, "S7", "cut", 7)))
+
+
+def convert(store):
+    """the five entries into STORE, a TEST library (SCH-R16). A store with an index keeps every build it lists (nothing
+    stored is replaced): a re-made entry gets the next serial; the index (the one mutable file) is rewritten in this page's
+    form, listing every published build."""
+    os.makedirs(store, exist_ok=True)
+    idx = new_index({t: {"Thickness": 0.002, "Permittivity": p} for t, p in zip(TYPES, (4.0, 11.45, 10.0))}, 11.45,
+                    PROFILE_OF_RECORD)
+    ip = os.path.join(store, "process-library.json")
+    if os.path.exists(ip):
+        old = json.load(open(ip))
+        idx.update(Entries3D=old["Entries3D"], Sections=old["Sections"], Changes=old["Changes"])
+    out = {}
+    for tag, fn in FIVE:
+        item, turned = fn(store, idx)
+        idx["Sections" if "rank" in item else "Entries3D"].append(item)
+        d = os.path.join(store, item["name"])
+        out[tag] = {"name": item["name"], "triangles_turned": turned, "supersedes": load_json(os.path.join(d, "entry.json"))["supersedes"],
+                    "bytes": {f: os.path.getsize(os.path.join(d, f)) for f in ("entry.json", "entry.npz")}}
+    idx["Entries3D"].sort(key=lambda it: (it["key"], it["name"]))
+    idx["Sections"].sort(key=lambda it: it["rank"])
+    write_index(store, idx)
+    return out
+
+
+# ---------------------------------------------------------------- THE TEN PLANTED FAULTS (each must be refused by its name)
+def pad_group(e, A):
+    """a second group with NO contact vertex: its (vacuous) lift row first, Q and C padded (the shapes stay consistent)."""
+    e["groups"].append({"group": len(e["groups"]), "kind": "OTHER", "served": False, "sheets": [0]})
+    e["rep_conductors"].append([])
+    A["V"] = np.vstack([np.zeros((1, A["V"].shape[1])), A["V"]])
+    A["C"] = np.hstack([np.zeros((2, 1)), A["C"]])
+    for k in [k for k in A if k.startswith("Q_s")]:
+        A[k] = np.pad(A[k], ((1, 0), (1, 0)))
+
+
+def check_in_q(e, A):
+    Q, qc = A["Q_s0_SA"], A["QC_s0_SA"]
+    big = np.zeros((len(Q) + 2,) * 2)
+    big[2:, 2:], big[0, 0], big[1, 1] = Q, qc[0], qc[1]
+    A["Q_s0_SA"] = big
+
+
+def neg_zero(e, A):
+    i = np.flatnonzero(A["X"][:, 2] == 0.0)[0]
+    A["X"][i, 2] = -0.0
+
+
+FAULTS = [  # (the fault, the name it must be refused by, the plant on (entry, arrays), members to deflate, the index's sha stale)
+    ("a deflated member", "DEFLATED", lambda e, A: None, ("V",), False),
+    ("a wrong dtype (T as <i8)", "DTYPE", lambda e, A: A.update(T=A["T"].astype("<i8")), (), False),
+    ("a missing field (K_cause)", "FIELD-MISSING", lambda e, A: e.pop("K_cause"), (), False),
+    ("an unknown version (entry_version 2)", "VERSION", lambda e, A: e.update(entry_version=2), (), False),
+    ("a triangle wound inward", "NORMAL-INWARD", lambda e, A: A["T"].__setitem__(0, A["T"][0][[0, 2, 1]]), (), False),
+    ("a non-canonical zero (-0.0 in X)", "ZERO", neg_zero, (), False),
+    ("a wrong sha256 (entry.json changed after the index)", "JSON-SHA", lambda e, A: e.update(created_utc="x"), (), True),
+    ("a group with no contact", "NO-CONTACT", pad_group, (), False),
+    ("a check array inside Q", "CHECK-IN-Q", check_in_q, (), False),
+    ("a stamp of the wrong class (image among the compared)", "STAMP-CLASS",
+     lambda e, A: e["stamps"].update(image=e["recorded"].pop("image")), (), False)]
+NOCONV = lambda e, A: e.update(converted_from=None)       # noqa: E731
+CASES3 = [  # ROUND 3 (MAJOR-1, MAJOR-2): (the case, the word wanted, the plant, the index's change, the row's change, Developer)
+    ("a segment twice (seg_s0's first row repeated)", "REFUSED SLOTS",
+     lambda e, A: A.update(seg_s0=np.concatenate([A["seg_s0"], A["seg_s0"][:1]])), {}, {}, True),
+    ("a product library (Test false) listing a converted build", "REFUSED CONVERTED", lambda e, A: None, {"Test": False},
+     {"served": True}, True),
+    ("a test library read without Developer", "REFUSED TEST-LIBRARY", lambda e, A: None, {}, {}, False),
+    ("a product library whose key has no served build", "REFUSED SERVED", NOCONV, {"Test": False}, {}, True),
+    ("control: that build served in a product library", "READ", NOCONV, {"Test": False}, {"served": True}, True)]
+
+
+def seg_case(scratch):
+    """the writer's half of MAJOR-1 (SCH-R15): an ownership file whose OwnershipGroup 2 differs from group 1: REFUSED-INPUT."""
+    rows = open(os.path.join(E2E, "runs", "r6", "O4", "lib", "win", "w0003", "ownership.csv")).read().splitlines()
+    k = next(i for i, r in enumerate(rows) if r.startswith("2,"))
+    rows[k] = ",".join(rows[k].split(",")[:-1] + ["%.9f" % (float(rows[k].split(",")[-1]) + 1e-3)])
+    p = os.path.join(scratch, "ownership-group2-differs.csv")
+    with open(p, "w") as f:
+        f.write("\n".join(rows) + "\n")
+    try:
+        seg_rows(p, 1)
+        got = "WRITTEN"
+    except SystemExit as x:
+        got = str(x).split(" ")[0]
+    return {"fault": "the writer: an OwnershipGroup's rows differ", "want": "REFUSED-INPUT", "got": got, "ok": got == "REFUSED-INPUT"}
+
+
+def faults(store, scratch, name):
+    """each case on its own copy of the build NAME (this round's round-6 window), in a scratch store whose index lists that
+    build alone; the words of every listed build and key that are not READ (or the index's refusal) are the case's result."""
+    import io
+    idx = load_json(os.path.join(store, "process-library.json"))
+    item = [it for it in idx["Entries3D"] if it["name"] == name][0]
+    e0, A0 = read_build(store, item, idx, "3D")
+    cases = [(w, "REFUSED " + n, p, df, st, {}, {}, True) for w, n, p, df, st in FAULTS] + \
+        [(w, want, p, (), False, ixc, itc, dev) for w, want, p, ixc, itc, dev in CASES3]
+    res = []
+    for c, (what, want, plant, deflate, stale, ixc, itc, dev) in enumerate(cases):
+        st = os.path.join(scratch, "case%02d" % c)
+        shutil.rmtree(st, ignore_errors=True)
+        d = os.path.join(st, item["name"])
+        shutil.copytree(os.path.join(store, item["name"]), d)
+        e, A = json.loads(json.dumps(e0)), {k: v.copy() for k, v in A0.items()}
+        plant(e, A)
+        with zipfile.ZipFile(os.path.join(d, "entry.npz"), "w") as z:
+            for k, a in A.items():
+                b = io.BytesIO()
+                np.lib.format.write_array(b, a, allow_pickle=False)
+                z.writestr(zipfile.ZipInfo(k + ".npy"), b.getvalue(),
+                           compress_type=zipfile.ZIP_DEFLATED if k in deflate else zipfile.ZIP_STORED)
+        e["npz_sha256"] = sha256(os.path.join(d, "entry.npz"))
+        with open(os.path.join(d, "entry.json"), "w") as f:
+            f.write(dumps(e))
+        it = dict(item, entry_json_sha256=item["entry_json_sha256"] if stale else sha256(os.path.join(d, "entry.json")), **itc)
+        write_index(st, dict(idx, Entries3D=[it], Sections=[], **ixc))
+        try:
+            words = read_library(st, developer=dev)[1]
+            got = "; ".join(sorted({v for v in words.values() if v != "READ"})) or "READ"
+        except Refused as r:
+            got = "REFUSED " + r.name
+        res.append({"fault": what, "want": want, "got": got, "ok": got == want})
+    return res + [seg_case(scratch)]
+
+
+def main(argv):
+    lane = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base, check = argv[0] == "--base", argv[0] == "--check"     # --check STORE SCRATCH OUT: read + cases, no conversion
+    store, scratch, out = (argv[1], None, None) if base else argv[1:4] if check else argv[:3]
+    for p in (store, scratch) if not base else (store,):
+        if not os.path.abspath(p).startswith(lane + os.sep):
+            raise SystemExit("STORE and SCRATCH must lie inside this lane: %s" % p)
+    if base:                                                   # the review battery's base: the five written afresh
+        if os.path.exists(store):
+            raise SystemExit("REFUSED-EXISTS " + store)
+        print(json.dumps({k: v["name"] for k, v in convert(store).items()}, indent=1))
+        return
+    w3 = os.path.join(E2E, "runs", "r6", "O4", "lib", "win", "w0003", "lib.json")
+    res = {"convert": json.load(open(out))["convert"] if check else convert(store)}   # --check keeps the run's record
+    res["read"] = read_library(store, developer=True)[1]
+    name = max(n for n in res["read"] if n.startswith("3d/%s/converted-e2e-r6/" % sha256(w3)))   # the newest w0003 build
+    res["faults"] = faults(store, scratch, name)
+    shutil.rmtree(scratch)
+    res["summary"] = {"read_back": sum(v == "READ" for v in res["read"].values()), "listed": len(res["read"]),
+                      "five_read_back": sum(res["read"].get(v["name"]) == "READ" for v in res["convert"].values()),
+                      "cases_as_wanted": sum(f["ok"] for f in res["faults"]), "cases": len(res["faults"])}
+    with open(out, "w") as f:
+        f.write(dumps(res))
+    print(json.dumps(res["summary"]))
+    for f in res["faults"]:
+        print("%-58s want %-20s got %s" % (f["fault"][:58], f["want"], f["got"]))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

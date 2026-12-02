@@ -314,6 +314,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     legs at the corner levels with orders p - 1 and p + 1 at the finest (the convergence
     record of limit/), the one automatic retry at half the levels and growth, the served Q
     under the library's one limit form and the stamps, into a build's work directory.
+    `store.py`: the build written to the store as the ruled schema page makes it (decision
+    2484; page sha256 af5818b1...): one entry.json and one uncompressed entry.npz (the basis
+    as rows, the served Q per type in J per 1-um slice), records/, a build serial, NOT-BUILT
+    and WALL builds, the atomic `.partial` + rename, the dispatch lock by sha, the trace tool;
+    the index is left to the job driver's one index writer (ruling P10AE-R17).
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level

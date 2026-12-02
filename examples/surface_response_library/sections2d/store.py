@@ -1,0 +1,627 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The store of a 2D section build: one BUILD of the library written as the shared schema
+page rules it (v1/lanes/idv2-schema/SCHEMA.md draft 3, ruled by decision 2484, sha256
+af5818b104d668f0de6a3e0519c8eeb3b35c7fa49e8c2b563675ffc5260a0f30; page sections cited).
+
+A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
+form>/b<NNNN> (I1) holding entry.json (B), entry.npz (F: numpy.savez, every member stored,
+functions as rows: xy, s, group, L, Z, w and the served Q_s0_<T> in J per 1-um slice) and
+records/ (I2), written as <target>.partial and renamed (C5): nothing stored is ever
+replaced; a re-make is a new serial with supersedes. A NOT-BUILT build is stored with its
+basis and no Q (X1), a WALL section as a state (B, OD5). The dispatch lock
+<store>/.lock/<sha> (an atomic mkdir) lets one driver build a sha at a time. THE INDEX IS
+NOT WRITTEN HERE (I3, Z5 (b); ruling P10AE-R17): after each batch the store calls THE ONE
+INDEX WRITER, the job driver's, through INDEX_WRITER(store, rows): rows are the batch's
+Sections rows {key, name, entry_json_sha256, state, served, rank} (I3); the writer takes
+<store>/.lock/index by an atomic mkdir, reports a stale lock and never breaks it, and
+rewrites process-library.json as .partial + rename. Every record file is written through
+write_file (name, bytes, sha256), one place. THE PAGE'S LINES: C5 l.21 (atomic write), B
+l.47-73 (entry.json), F1-F2 l.75-116 (entry.npz), G2 l.121 (groups), N5 l.154 (the knots
+counterclockwise), S1 l.157 (one slot), Q1-Q2 l.166-176 (limit, convergence), I1-I3
+l.178-204 (names, records, THE INDEX AND ITS ONE WRITER: l.190-204), X1-X2 l.206-214 (NOT-
+BUILT), T1-T2 l.220-236 (stamps), P2-P3 l.247-259 (the entry writer and the trace tool:
+their calls and exit words), R l.273-291 (the checks), Z5 (b) l.318 (the one index-writer
+function).
+"""
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import numpy as np
+
+from limit import exponents as LE
+from limit import stamps as LS
+
+from . import build as B
+from . import drive as DV
+from . import gates2d as GT
+from . import mesh2d as MH
+from . import smp as S
+
+PAGE_SHA256 = "af5818b104d668f0de6a3e0519c8eeb3b35c7fa49e8c2b563675ffc5260a0f30"
+ENTRY_VERSION = 1
+RECIPE_VERSION = "p10a-1.0.0"
+TYPES = ("SA", "MS", "MA")
+PROFILE_KEYS = (
+    "MetalThickness",
+    "OveretchDepth",
+    "SidewallAngle",
+    "TopRoundingRadius",
+    "BottomRoundingRadius",
+)
+# The page's one cause list (X2) of each cause the build names (WALL is a state, B).
+CAUSE_OF = {
+    "MESHER": "MESH-GATE",
+    "GATE-Gn": "MESH-GATE",
+    "SOLVE": "LEG",
+    "SIGNAL-TWICE": "LEG",
+    "LIMIT": "LEG",
+    "CONVERGENCE": "CONVERGENCE",
+    "PROFILE": "PROFILE",
+}
+# The section builder's constants stamped on every entry (T1): sections are built with
+# perfect conductors and no crack.
+METAL_LAW, CRACK_FORM = "PEC", "NONE"
+
+
+def sha256_of(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_file(root, name, data):
+    """THE ONE WRITER OF A STORED FILE (records and entry files alike): data (bytes) at
+    root/name; returns (name, bytes, sha256). An existing file is refused (C5)."""
+    path = os.path.join(root, name)
+    if os.path.exists(path):
+        raise FileExistsError("REFUSED-EXISTS %s" % path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    return name, len(data), sha256_of(data)
+
+
+def dumps(obj):
+    """C2: sorted keys, indent 1, no NaN or Infinity."""
+    return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False).encode()
+
+
+def profile_stamp(smp):
+    """I1: sha16 of the five profile numbers as floats, compact JSON."""
+    p = smp["profile"]
+    five = [float(p[k]) for k in ("t", "oe", "angle_deg", "r_top", "r_bot")]
+    return sha256_of(json.dumps(five, separators=(",", ":")).encode())[:16]
+
+
+def group_order(smp):
+    """G2: the SMP's group ids in the page's canonical order: the reference first (the
+    ground if any metal is ground, else the own conductor: smp.py's rule), then the others
+    by their smallest metal vertex (x, then y; an own film's lowest vertex at y = 0, a
+    facing film's at g - t)."""
+    first = {}
+    sheets = [(smp["own"], 0.0)]
+    if smp["facing"]:
+        sheets.append(
+            (smp["facing"]["intervals"], smp["facing"]["g"] - smp["profile"]["t"])
+        )
+    for ivs, y in sheets:
+        for x0, x1, _, g in ivs:
+            if g != smp["reference"]:
+                first[g] = min(first.get(g, (np.inf, np.inf)), (min(x0, x1), y))
+    return [smp["reference"]] + sorted(first, key=lambda g: (first[g], g))
+
+
+def groups_field(smp, order):
+    """B: one row a group in the canonical order: kind, served (holds the own edge's metal),
+    the sheets it lies on (0 own, 1 facing): information, never an index."""
+    kinds = {g["id"]: g["kind"] for g in smp["groups"]}
+    on = {g: set() for g in order}
+    for sheet, ivs in (
+        (0, smp["own"]),
+        (1, smp["facing"]["intervals"] if smp["facing"] else []),
+    ):
+        for _, _, _, g in ivs:
+            on[g].add(sheet)
+    served = {g for x0, _, kind, g in smp["own"] if kind == "OWN"}
+    rows = []
+    for k, g in enumerate(order):
+        kind = kinds[g] if kinds[g] in ("GROUND", "OTHER") else "OWN"
+        rows.append(
+            {"group": k, "kind": kind, "served": g in served, "sheets": sorted(on[g])}
+        )
+    return rows
+
+
+def k_cause(smp, K):
+    """B: why K is 160 (S1.60's triggers read for sections, build.mode_triggers), NONE at
+    80."""
+    if K not in (80, 160):
+        raise ValueError("REFUSED-INPUT K %r: the page stores 80 or 160 (B)" % K)
+    jgap, other = B.mode_triggers(smp)
+    cause = "BOTH" if jgap and other else "JUNCTION-GAP" if jgap else "OTHER-PLANE-METAL"
+    cause = cause if (jgap or other) else "NONE"
+    if (K == 160) != (cause != "NONE"):
+        raise ValueError("REFUSED-INPUT K %d with the triggers %s" % (K, cause))
+    return cause
+
+
+def entry_arrays(arr, smp, order, nl, built):
+    """F2 in the page's layout: the knots (xy with one canonical zero, s, group in the
+    canonical numbering), the basis as ROWS (L: the lifts in group order 1..G-1, Z: the
+    modes), w, and for a BUILT build the served Q of each Type over those rows."""
+    m = {g: k for k, g in enumerate(order)}
+    lift_groups = sorted(g for g in m if g != smp["reference"])
+    perm = [lift_groups.index(order[k]) for k in range(1, len(order))]
+    perm += [nl + j for j in range(arr["Z"].shape[1])]
+    out = {
+        "xy": np.asarray(arr["xy"], float) + 0.0,
+        "s": np.asarray(arr["s"], float) + 0.0,
+        "group": np.array(
+            [m[g] if g >= 0 else -1 for g in arr["group"].tolist()], np.int32
+        ),
+        "L": np.ascontiguousarray(np.asarray(arr["L"]).T[perm[: len(order) - 1]]),
+        "Z": np.ascontiguousarray(np.asarray(arr["Z"]).T),
+        "w": np.asarray(arr["w"], float),
+    }
+    if built:
+        for t in TYPES:
+            out["Q_s0_%s" % t] = np.ascontiguousarray(
+                arr["%s@served" % t][np.ix_(perm, perm)]
+            )
+    return out
+
+
+def _finite(x):
+    """A stored number: None where the record's value is infinite (b_conv at r >= 1; C2)."""
+    x = float(x)
+    return x if np.isfinite(x) else None
+
+
+def convergence_field(record):
+    """Q2 from limit's convergence record: per Type at the summed form, graded (SA, MS) or
+    recorded (MA), verdict PASS, REFUSED (graded) or NOT-CONVERGED (MA: served, flagged)."""
+    types = {}
+    for t in TYPES:
+        r, graded = record["types"][t], t in record["graded_types"]
+        summed = r["summed"]
+        verdict = "PASS" if r["converged"] else ("REFUSED" if graded else "NOT-CONVERGED")
+        types[t] = {"graded": graded, "verdict": verdict}
+        types[t].update({k: _finite(summed[k][0]) for k in ("delta", "r", "b_conv")})
+    return {
+        "eps_conv": float(record["eps_conv"]),
+        "r_bar": float(record["r_max"]),
+        "types": types,
+    }
+
+
+def limit_field(form, levels_um, exponents):
+    """Q1: the library's form, every level built (finest last), the exponents at full
+    precision ({type: rate}; null under NONE)."""
+    rates = None if form == "NONE" else {t: float(exponents[t]) for t in TYPES}
+    return {"form": form, "levels_um": [float(h) for h in levels_um], "exponents": rates}
+
+
+def stamps_field(smp, rule_version, t_R):
+    """T1, THE MAP OF limit/'s STAMP NAMES TO THE PAGE'S (one place; limit/ unchanged):
+    Fabrication.{the five} -> profile; Fabrication.SubstratePermittivity ->
+    substrate_permittivity; Layers {T: [Thickness, Permittivity]} -> interface_layers {T:
+    {Thickness, Permittivity}}; the SMP's R -> R_um; the builder's PEC / no crack ->
+    metal_law, crack_form; the library's rule version and t (in R) -> rule_version, t_R.
+    (LimitForm, Levels, Exponents -> limit; ConvergenceBar, Convergence -> convergence;
+    ThinLeg, Check, Builder -> records/build.json.)"""
+    proc = S.process(smp)
+    fab, layers = LS.fabrication_field(proc), LS.layers_field(proc)
+    return {
+        "profile": {k: float(fab[k]) for k in PROFILE_KEYS},
+        "interface_layers": {
+            t: {"Thickness": float(layers[t][0]), "Permittivity": float(layers[t][1])}
+            for t in TYPES
+        },
+        "substrate_permittivity": float(fab["SubstratePermittivity"]),
+        "R_um": float(smp["R"]),
+        "length_unit": "um",
+        "t_R": float(t_R),
+        "metal_law": METAL_LAW,
+        "crack_form": CRACK_FORM,
+        "rule_version": str(rule_version),
+    }
+
+
+def tree_sha(d):
+    """P1, Z5 (l): sha256 of the sorted lines '<sha256>  <file>' of the package's *.py
+    files."""
+    lines = []
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".py"):
+            with open(os.path.join(d, f), "rb") as fh:
+                lines.append("%s  %s" % (sha256_of(fh.read()), f))
+    return sha256_of(("\n".join(sorted(lines)) + "\n").encode())
+
+
+def recipe_constants():
+    """The builder's named constants (T2: recorded; refused at build by the builder's
+    check)."""
+    return {
+        "recipe_version": RECIPE_VERSION,
+        "size_rule": [MH.GROWTH, MH.H_NEAR, MH.H_FAR, MH.D_FAR],
+        "trace": [DV.SPACING_PER_A, DV.GRADE_FACTOR, DV.GRADE_SPANS],
+        "gates": [GT.SICN_FLOOR, GT.N_FILM, GT.N_OE, GT.N_GAP, GT.H_R, GT.N_EL_MAX],
+        "order": B.ORDER,
+        "box_a_R": S.A_R,
+        "quantum_um": S.QUANTUM_UM,
+    }
+
+
+def record_files(work, rec):
+    """I2's records as [(name under records/, bytes)]: build.json (the build record),
+    convergence.json (per probe and per drive), sources.json (the wall operator's
+    eigenvalues), and per solve legs/<level um>/<leg>/ its configuration, response matrices,
+    Palace's record and log (the last attempt's; a first attempt that was retried under
+    retried/legs/)."""
+    out = [("build.json", dumps(rec))]
+    attempts = rec.get("attempts", [])
+    if attempts and "convergence" in attempts[-1]:
+        out.append(("convergence.json", dumps(attempts[-1]["convergence"])))
+    path = os.path.join(work, "build.npz")
+    if os.path.exists(path):
+        w = np.load(path)["w"]
+        out.append(("sources.json", dumps({"w": [float(x) for x in w], "K": rec.get("K")})))
+    for i, a in enumerate(attempts):
+        adir = work if i == 0 else os.path.join(work, "retry")
+        top = "legs" if i == len(attempts) - 1 else "retried/legs"
+        for lg in a["legs"]:
+            for sv in lg.get("solves", []):
+                for rel in sv.get("records", []):
+                    with open(os.path.join(adir, rel), "rb") as f:
+                        data = f.read()
+                    name = "%s/%g/%s/%s" % (
+                        top,
+                        lg["h_um"],
+                        sv["tag"],
+                        os.path.basename(rel),
+                    )
+                    out.append((name, data))
+    return out
+
+
+def state_of(rec, smp):
+    """(state, not_built) of a build: BUILT, WALL (a built section holding a dielectric
+    step: stored, never served until its comparison passes), or NOT-BUILT with its cause
+    (X2)."""
+    if rec["status"] == "BUILT":
+        return ("WALL" if smp.get("walls") else "BUILT"), None
+    cause = rec["causes"][0]
+    if cause == "WALL":
+        raise ValueError("REFUSED-INPUT a WALL section is stored with its built model")
+    chain, words = [], {}
+    for a in rec.get("attempts", []):
+        for lg in a["legs"]:
+            words[lg["tag"]] = lg["status"] if lg["status"] != "NOT BUILT" else lg["cause"]
+            for sv in lg.get("solves", []):
+                words[sv["tag"]] = (
+                    sv["status"] if sv["status"] != "NOT BUILT" else sv["cause"]
+                )
+                if sv["status"] == "NOT BUILT":
+                    chain.append("a%d:%s:%s" % (a["attempt"], sv["tag"], sv["cause"]))
+            if lg["status"] == "NOT BUILT" and not lg.get("solves"):
+                chain.append("a%d:%s:%s" % (a["attempt"], lg["tag"], lg["cause"]))
+        if "convergence" in a and a["convergence"]["refused_types"]:
+            chain.append(
+                "a%d:CONVERGENCE:%s"
+                % (a["attempt"], ",".join(a["convergence"]["refused_types"]))
+            )
+    node_h = float(rec.get("core_s", 0.0)) / 3600.0 / 64.0
+    nb = {
+        "cause": CAUSE_OF[B.cause_of(cause)],
+        "chain": chain or [cause],
+        "end_words": words,
+    }
+    nb["node_h"] = node_h
+    return "NOT-BUILT", nb
+
+
+def entry_json(work, rec, smp, library, rank, state, not_built):
+    """B: entry.json of one build (name, serial, supersedes, npz_sha256 set at publish)."""
+    order, proc = group_order(smp), S.process(smp)
+    a, legs = float(smp["a"]), rec.get("attempts", [{}])[-1].get("legs", [])
+    conv = rec.get("attempts", [{}])[-1].get("convergence")
+    levels = rec.get("levels_um") or B.built_levels(
+        B.Recipe(library.limit_form, library.levels_um)
+    )
+    traces = os.path.join(work, "traces")
+    manifest = {}
+    for f in sorted(os.listdir(traces)) if os.path.isdir(traces) else []:
+        if not f.startswith(
+            "device"
+        ):  # a device drive is a comparison, not part of the model
+            with open(os.path.join(traces, f), "rb") as fh:
+                manifest[f] = sha256_of(fh.read())
+    e = {
+        "entry_version": ENTRY_VERSION,
+        "family": "SECTION",
+        "kind": "section",
+        "key": rec["sha"],
+    }
+    e.update(
+        name=None, build_serial=None, supersedes=None, state=state, not_built=not_built
+    )
+    e.update(flags=[f for f in S.states(smp) if f == S.CLIPPED_BOX], converted_from=None)
+    e.update(
+        npz_sha256=None, box={"lo": [-a, -a], "hi": [a, a]}, groups=groups_field(smp, order)
+    )
+    e.update(rep_conductors=[[int(g)] for g in order], slots=1, owned_slots=1)
+    K = rec.get("K", B.mode_count(smp))
+    e.update(
+        K=K,
+        K_cause=k_cause(smp, K),
+        convergence=None if conv is None else convergence_field(conv),
+    )
+    e["limit"] = limit_field(library.limit_form, levels, LE.exponents(proc))
+    e["stamps"] = stamps_field(smp, library.rule_version, library.t_R)
+    e["recorded"] = recorded_field(rec, legs, work)
+    e["proof"] = {
+        "builder_source_sha256": tree_sha(os.path.dirname(os.path.abspath(__file__)))
+    }
+    e["proof"].update(trace_tool="sections2d.store.make_traces " + RECIPE_VERSION)
+    e["proof"]["trace_manifest"] = manifest
+    e.update(smp=S.identity(smp), rank=int(rank))
+    e["created_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return e
+
+
+@dataclass(frozen=True)
+class Library:
+    """The library's choices a build is stored under: its one limit form and the stamped
+    levels, the identification rule version and the matching tolerance t (in R)."""
+
+    limit_form: str
+    levels_um: tuple
+    rule_version: str
+    t_R: float = 0.02
+
+
+def recorded_field(rec, legs, work):
+    """T2, recorded only: the Palace binary, the tools, threads, platform, ranks, each leg's
+    mesh sha256, the inputs' sha256, the recipe's constants."""
+    solves = [sv for lg in legs for sv in lg.get("solves", [])]
+    with open(os.path.join(work, "smp.json"), "rb") as f:
+        smp_sha = sha256_of(f.read())
+    return {
+        "image": rec.get("palace", {}),
+        "tools": rec.get("tool_versions", {}),
+        "threads": {"OMP_NUM_THREADS": "1", "gmsh": 1},
+        "platform": rec.get("platform", ""),
+        "ranks": solves[0]["nproc"] if solves else None,
+        "mesh_sha256": {lg["tag"]: lg["mesh_sha256"] for lg in legs if "mesh_sha256" in lg},
+        "inputs_sha256": {"smp.json": smp_sha},
+        "recipe_constants": recipe_constants(),
+    }
+
+
+def member_names(state):
+    """F2's members of a section entry: the basis, and the served Q unless NOT-BUILT."""
+    names = ["xy", "s", "group", "L", "Z", "w"]
+    return names + ([] if state == "NOT-BUILT" else ["Q_s0_%s" % t for t in TYPES])
+
+
+def check_arrays(A, e):
+    """The writer's checks of the section R lines on its own arrays before the rename (P2):
+    ZERO (C3), INDEX and GROUPS (R5), NORMAL-INWARD (N5), BASIS and ORTHONORMAL (R8),
+    SYMMETRY and NONFINITE (R9, R3). Returns the first failure's name or None."""
+    xy, g, G = A["xy"], A["group"], len(e["groups"])
+    if any(np.signbit(v) and v == 0.0 for v in xy.ravel()) or not all(
+        map(np.isfinite, xy.ravel())
+    ):
+        return "ZERO"
+    if (
+        g.min() < -1
+        or g.max() > G - 1
+        or [r["group"] for r in e["groups"]] != list(range(G))
+    ):
+        return "INDEX"
+    if (
+        any(r["kind"] == "GROUND" for r in e["groups"])
+        and e["groups"][0]["kind"] != "GROUND"
+    ):
+        return "GROUPS"
+    lo, hi, nxt = (
+        np.asarray(e["box"]["lo"]),
+        np.asarray(e["box"]["hi"]),
+        np.roll(xy, -1, axis=0),
+    )
+    on_box = np.any((np.abs(xy - lo) <= 1e-6) | (np.abs(xy - hi) <= 1e-6), axis=1).all()
+    if not on_box or 0.5 * np.sum(xy[:, 0] * nxt[:, 1] - nxt[:, 0] * xy[:, 1]) <= 0.0:
+        return "NORMAL-INWARD"
+    for k in range(1, G):
+        on, other = g == k, (g >= 0) & (g != k)
+        if not (np.all(A["L"][k - 1][on] == 1.0) and np.all(A["L"][k - 1][other] == 0.0)):
+            return "BASIS"
+    if np.any(A["Z"][:, g >= 0] != 0.0):
+        return "BASIS"
+    M, _ = DV.trace_fem({"s": A["s"], "perimeter": 8.0 * e["box"]["hi"][0]})
+    if np.abs(A["Z"] @ M @ A["Z"].T - np.eye(len(A["Z"]))).max() > 1e-10:
+        return "ORTHONORMAL"
+    for t in TYPES if "Q_s0_SA" in A else ():
+        Q = A["Q_s0_%s" % t]
+        if not np.all(np.isfinite(Q)) or np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
+            return "SYMMETRY"
+    return None
+
+
+def next_serial(store, parent):
+    """I1: (the next free serial under parent, the newest older build's name or None)."""
+    d = os.path.join(store, parent)
+    have = (
+        sorted(int(n[1:]) for n in os.listdir(d) if re.fullmatch(r"b\d{4}", n))
+        if os.path.isdir(d)
+        else []
+    )
+    serial = have[-1] + 1 if have else 1
+    return serial, ("%s/b%04d" % (parent, have[-1]) if have else None)
+
+
+def write_npz(part, A, state):
+    """F1: numpy.savez (every member stored) in F2's order and dtypes; its sha256."""
+    dtype = lambda k: np.int32 if k == "group" else np.float64
+    members = {k: np.ascontiguousarray(A[k], dtype=dtype(k)) for k in member_names(state)}
+    buf = io.BytesIO()
+    np.savez(buf, **members)
+    return write_file(part, "entry.npz", buf.getvalue())[2]
+
+
+def write_build(store, work, library, rank):
+    """P2, the entry writer of a section: the build in the work directory written as its
+    store's next serial (<target>.partial, F5 (1) and the writer's checks, then the rename).
+    Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index row or None):
+    STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the .partial removed)."""
+    with open(os.path.join(work, "build-record.json")) as f:
+        rec = json.load(f)
+    with open(os.path.join(work, "smp.json")) as f:
+        smp = S.read(json.load(f))
+    try:
+        if S.sha(smp) != rec["sha"]:
+            raise ValueError("REFUSED-INPUT the SMP's sha is not its record's")
+        state, nb = state_of(rec, smp)
+        e = entry_json(work, rec, smp, library, rank, state, nb)
+    except ValueError as err:
+        return "ENTRY REFUSED-INPUT - - (%s)" % err, None
+    parent = "sections/%s/%s/%s/%s" % (
+        rec["sha"],
+        RECIPE_VERSION,
+        profile_stamp(smp),
+        library.limit_form,
+    )
+    serial, older = next_serial(store, parent)
+    e.update(name="%s/b%04d" % (parent, serial), build_serial=serial, supersedes=older)
+    target = os.path.join(store, e["name"])
+    if os.path.exists(target):
+        return "ENTRY REFUSED-EXISTS %s -" % e["name"], None
+    part = target + ".partial"
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    return publish(part, target, work, rec, smp, e, state)
+
+
+def publish(part, target, work, rec, smp, e, state):
+    """Fill the .partial (entry.npz, records/, entry.json), check it, rename it (C5)."""
+    path = os.path.join(work, "build.npz")
+    problem = None
+    if os.path.exists(path):
+        arr = dict(np.load(path))
+        A = entry_arrays(arr, smp, group_order(smp), rec["n_lift"], state != "NOT-BUILT")
+        e["npz_sha256"] = write_npz(part, A, state)
+        problem = check_arrays(A, e)
+    elif state != "NOT-BUILT":
+        problem = "MEMBER-MISSING"
+    for name, data in record_files(work, rec):
+        write_file(os.path.join(part, "records"), name, data)
+    write_file(part, "entry.json", dumps(e))
+    if problem is not None:
+        shutil.rmtree(part)
+        return "ENTRY REFUSED-INPUT %s - (%s)" % (e["name"], problem), None
+    os.rename(part, target)
+    with open(os.path.join(target, "entry.json"), "rb") as f:
+        js = sha256_of(f.read())
+    row = {"key": e["key"], "name": e["name"], "entry_json_sha256": js, "state": state}
+    row.update(served=e["supersedes"] is None, rank=e["rank"])
+    word = "NOT-BUILT" if state == "NOT-BUILT" else "STORED"
+    return "ENTRY %s %s %s" % (word, e["name"], e["npz_sha256"] or "-"), row
+
+
+def parent_of(smp, library):
+    return "sections/%s/%s/%s/%s" % (
+        S.sha(smp),
+        RECIPE_VERSION,
+        profile_stamp(smp),
+        library.limit_form,
+    )
+
+
+def _alive(owner):
+    if owner.get("host") != socket.gethostname():
+        return True  # another host's owner cannot be read from here: reported as live
+    try:
+        os.kill(int(owner["pid"]), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def claim(store, smp, library):
+    """The dispatch lock <store>/.lock/<sha> (note 4.6 (vi)): an atomic mkdir with its owner
+    (host, pid, start). Returns True when taken; False when a build of the sha is published
+    under the library's parent or a live owner holds the lock. A lock whose owner on this
+    host is gone is reclaimed once."""
+    if next_serial(store, parent_of(smp, library))[0] > 1:
+        return False
+    lock = os.path.join(store, ".lock", S.sha(smp))
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    for _ in range(2):
+        try:
+            os.mkdir(lock)
+        except FileExistsError:
+            try:
+                with open(os.path.join(lock, "owner.json")) as f:
+                    owner = json.load(f)
+            except (OSError, ValueError):
+                return False  # an owner still writing its file
+            if _alive(owner):
+                return False
+            shutil.rmtree(lock)
+            continue
+        own = {"host": socket.gethostname(), "pid": os.getpid(), "start": time.time()}
+        write_file(lock, "owner.json", dumps(own))
+        return True
+    return False
+
+
+def release(store, smp):
+    shutil.rmtree(os.path.join(store, ".lock", S.sha(smp)), ignore_errors=True)
+
+
+def publish_batch(store, rows, index_writer):
+    """I3, Z5 (b): the batch's index rows handed to THE ONE INDEX WRITER (the job driver's;
+    ruling P10AE-R17): index_writer(store, rows) takes <store>/.lock/index, lists the rows
+    in process-library.json (.partial + rename) and returns its exit word; a held lock is
+    reported, never broken. The store writes no index."""
+    return index_writer(store, [dict(r) for r in rows]) if rows else "INDEX NOTHING"
+
+
+def make_traces(entry_dir, outdir):
+    """P3 for a section: the DataFiles of the stored basis rows (lift<group>.csv by the
+    representative's group id, mode<j>.csv) as closed x,y,z,V curves through the stored
+    knots, and trace-manifest.tsv, written as <outdir>.partial and renamed. Returns TRACES-
+    OK or REFUSED-INPUT."""
+    with open(os.path.join(entry_dir, "entry.json")) as f:
+        e = json.load(f)
+    if e["npz_sha256"] is None or os.path.exists(outdir):
+        return "REFUSED-INPUT"
+    A = np.load(os.path.join(entry_dir, "entry.npz"))
+    kn = {"xy": A["xy"]}
+    part = outdir + ".partial"
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    names = ["lift%02d.csv" % e["rep_conductors"][k][0] for k in range(1, len(e["groups"]))]
+    names += ["mode%03d.csv" % j for j in range(len(A["Z"]))]
+    for name, row in zip(names, np.vstack([A["L"], A["Z"]])):
+        DV.write_trace(os.path.join(part, name), kn, row)
+    lines = []
+    for name in sorted(names):
+        with open(os.path.join(part, name), "rb") as f:
+            lines.append("%s\t%s" % (name, sha256_of(f.read())))
+    write_file(
+        part, "trace-manifest.tsv", ("file\tsha256\n" + "\n".join(lines) + "\n").encode()
+    )
+    os.rename(part, outdir)
+    return "TRACES-OK"
