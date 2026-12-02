@@ -125,8 +125,9 @@ std::array<std::vector<double>, 2> AtomCurveAt(std::span<const double> ts,
     const auto k = std::upper_bound(tso.begin(), tso.end(), brk[j]) - tso.begin();
     const double head = (k > 0) ? cs[static_cast<std::size_t>(k - 1)] : 0.0;
     const double d = brk[j + 1] - brk[j];
-    Y[0].push_back(Y[0].back() + d * std::cos(head));
-    Y[1].push_back(Y[1].back() + d * std::sin(head));
+    // np.cumsum along axis 0: the first value, then running (after the leading (0, 0) row)
+    Y[0].push_back(j == 0 ? d * std::cos(head) : Y[0].back() + d * std::cos(head));
+    Y[1].push_back(j == 0 ? d * std::sin(head) : Y[1].back() + d * std::sin(head));
   }
   return CurveAt(Y, brk, q);
 }
@@ -193,7 +194,7 @@ void SpareTurning(const Guard &guard, std::span<const double> phi,
     double sw = 0.0;
     for (std::size_t k = 0; k < subs.size(); k++)
     {
-      sw = (k == 0) ? subs[k].w[i] : sw + subs[k].w[i];
+      sw = sw + subs[k].w[i];
     }
     if (mk[i])
     {
@@ -486,7 +487,7 @@ void SectionAndCons(const Guard &guard, const ReadingAtoms &at,
   const std::size_t n = at.s.size();
   std::vector<std::uint8_t> outside(n, 1);
   std::vector<std::array<double, 2>> ext;
-  double tts = 0.0;
+  std::vector<double> tt_sums;
   for (const auto &o : res.clusters)
   {
     const auto om = Owned(guard, at.s, at.T, at.closed, o.a, o.b, o.open_end);
@@ -495,7 +496,7 @@ void SectionAndCons(const Guard &guard, const ReadingAtoms &at,
       outside[i] = outside[i] && !om.mask[i];
     }
     ext.push_back({o.a, o.b});
-    tts = tts + Sum(o.tt, SumOrder::kSequential);
+    tt_sums.push_back(Sum(o.tt, SumOrder::kSequential));
   }
   const double h = p.ell_S * kRStatementUm;
   double sec_own = 0.0;
@@ -519,6 +520,9 @@ void SectionAndCons(const Guard &guard, const ReadingAtoms &at,
                                        at.T, mp.cw);
     sec_own = res.ks.own_total;
   }
+  // the members' template turning: Python's built-in sum() of the float of each np.sum
+  // [10ah:933]
+  const double tts = stageb::PythonSum(tt_sums);
   res.cons = Degrees(std::abs(Sum(at.phi, SumOrder::kSequential) - tts - sec_own));
 }
 

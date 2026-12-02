@@ -5,6 +5,7 @@
 // pinned file's own (kernel-cases.json, dump_constants.py).
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -184,6 +185,141 @@ const char *const kInterp[] = {"0x1.0000000000000p+0",  "0x1.0000000000000p+0",
                                "0x1.8000000000000p-3",  "0x1.0000000000000p+2",
                                "0x1.0000000000000p+2"};
 
+// THE CASES OF PYTHON'S BUILT-IN sum() [10ah:933, 1141]: per case its size n, the spread of
+// its exponents and the sum Python printed
+// (test/identificationv2/statement/gate_wrappers.py pysum).
+struct PythonSumCase
+{
+  int n, spread;
+  const char *sum;
+};
+// Python 3.13.12's built-in sum() (gate_wrappers.py pysum); a plain sum differs on 120 of
+// 207.
+const PythonSumCase kPythonSum[] = {
+    {1, 0, "-0x1.af62ce37827eep-1"},     {2, 0, "-0x1.f243c9a63f23cp-2"},
+    {3, 0, "0x1.24689ef4dfb1cp-2"},      {4, 0, "-0x1.e9971f73c50a0p-3"},
+    {5, 0, "-0x1.94b0ddcb1e9b0p+0"},     {6, 0, "-0x1.4335b8d95f94cp+1"},
+    {7, 0, "-0x1.51901ce0bde20p-1"},     {8, 0, "0x1.1d84d3e172babp+0"},
+    {9, 0, "0x1.0bdb02d240d14p+1"},      {10, 0, "0x1.45de2a45682a0p-3"},
+    {11, 0, "0x1.20cabd9a75410p-4"},     {12, 0, "-0x1.9d46a77d28006p+1"},
+    {13, 0, "0x1.4d77b21aec9a4p-1"},     {14, 0, "0x1.8753138243017p+0"},
+    {15, 0, "-0x1.a3290ee982052p+1"},    {16, 0, "-0x1.de84386bfb7aap+0"},
+    {17, 0, "-0x1.0c08847783f2cp+0"},    {18, 0, "0x1.f0fc4369c8640p-4"},
+    {19, 0, "-0x1.8f43043fad6c7p+0"},    {20, 0, "0x1.62b60b7451920p-3"},
+    {21, 0, "-0x1.0b166132551fcp+2"},    {22, 0, "0x1.e4b803de4af5bp+1"},
+    {23, 0, "-0x1.fe687cf887abap+2"},    {24, 0, "0x1.8dbd92bf8130ep-1"},
+    {25, 0, "-0x1.ad0726d82e528p+1"},    {26, 0, "-0x1.c41705d5a6ba3p+0"},
+    {27, 0, "-0x1.9870248cd5839p+1"},    {28, 0, "-0x1.303e6172537a2p+2"},
+    {29, 0, "-0x1.9627bd8bccbe7p+1"},    {30, 0, "-0x1.fbca2afa13be0p-3"},
+    {31, 0, "0x1.b13987812e462p+2"},     {32, 0, "-0x1.96bdc838a607ep-1"},
+    {33, 0, "0x1.a0301a6edc6c6p-1"},     {34, 0, "-0x1.cb93c88d432f8p+1"},
+    {35, 0, "0x1.9508377fea116p+1"},     {36, 0, "0x1.e1a7a833084fdp+1"},
+    {37, 0, "0x1.f70d54d4e04b6p-1"},     {38, 0, "-0x1.1975641daa31cp+1"},
+    {39, 0, "-0x1.7a2b726a21be0p-2"},    {40, 0, "-0x1.50f1e3d451777p+0"},
+    {41, 0, "-0x1.e868f18da7676p+0"},    {42, 0, "-0x1.e65a54fb98798p-1"},
+    {43, 0, "0x1.f2cbd4ce21ff8p+1"},     {44, 0, "0x1.2c3898a91fc52p+1"},
+    {45, 0, "0x1.7fff5179f88abp+0"},     {46, 0, "0x1.b9662439b1ddfp+1"},
+    {47, 0, "-0x1.16de3a28f3d5fp+3"},    {48, 0, "-0x1.e463967a498d1p+1"},
+    {49, 0, "-0x1.e166007d060cdp+2"},    {50, 0, "-0x1.22a029d59f95ap+2"},
+    {51, 0, "-0x1.0aee8c602a99ep+1"},    {52, 0, "0x1.6c1718cfb5a20p-2"},
+    {53, 0, "-0x1.08bd89187c9b7p+3"},    {54, 0, "0x1.b51381967d2c8p-2"},
+    {55, 0, "-0x1.e6b343e630c1dp+0"},    {56, 0, "0x1.713fd5fe368d2p+0"},
+    {57, 0, "-0x1.6aa7ad619464cp+2"},    {58, 0, "0x1.b1c8df79147ccp-2"},
+    {59, 0, "0x1.649aba8e39460p+2"},     {60, 0, "0x1.748cadd850669p+2"},
+    {61, 0, "-0x1.f0f443c0a7529p+2"},    {62, 0, "-0x1.28ba45284740bp+1"},
+    {63, 0, "-0x1.6636da2521adfp+3"},    {64, 0, "0x1.ff6b65e5f2629p+1"},
+    {100, 0, "0x1.edc4e444090fep+3"},    {128, 0, "0x1.c0e409ffe9401p+2"},
+    {200, 0, "0x1.3e3447e0fea46p+2"},    {333, 0, "0x1.913294534288ap+2"},
+    {400, 0, "0x1.29a4ada95eb98p+3"},    {1, 20, "0x1.ea397ff06c38ep-18"},
+    {2, 20, "0x1.eac0c62eb5c83p+3"},     {3, 20, "0x1.303b698d57588p-5"},
+    {4, 20, "0x1.cb9f43dfe55efp+11"},    {5, 20, "0x1.51de4a227c9b9p+14"},
+    {6, 20, "0x1.0ae750f26e214p+5"},     {7, 20, "-0x1.583a3fdb1591dp+19"},
+    {8, 20, "-0x1.1bf88fa8124fbp+16"},   {9, 20, "0x1.976bc028fa813p+9"},
+    {10, 20, "0x1.6277e7a819c41p+20"},   {11, 20, "0x1.fbe4c33e2c2bep+19"},
+    {12, 20, "-0x1.1e1ab820923c1p+19"},  {13, 20, "0x1.5bd82dae9b427p+18"},
+    {14, 20, "-0x1.945bd2990feb4p+17"},  {15, 20, "-0x1.d48216860b11bp+17"},
+    {16, 20, "0x1.4e208c10546d3p+15"},   {17, 20, "0x1.769472177da6fp+17"},
+    {18, 20, "0x1.b5ae465350677p+18"},   {19, 20, "0x1.530488bf9e666p+18"},
+    {20, 20, "-0x1.1bd88ef5d102ap+19"},  {21, 20, "-0x1.393d02ec91a33p+18"},
+    {22, 20, "0x1.f81a80b963ef0p+18"},   {23, 20, "-0x1.df68c9067605fp+13"},
+    {24, 20, "-0x1.fe0693dd05580p+19"},  {25, 20, "-0x1.0b732c9dbe979p+17"},
+    {26, 20, "-0x1.89072fbf215a2p+17"},  {27, 20, "-0x1.127069c1a1a9dp+18"},
+    {28, 20, "0x1.abca6500df743p+19"},   {29, 20, "-0x1.f5874dfff2b0ep+18"},
+    {30, 20, "-0x1.b4aa5985cce16p+13"},  {31, 20, "0x1.6e6f48ba0ae7dp+16"},
+    {32, 20, "-0x1.042ce6b2b81c9p+19"},  {33, 20, "0x1.3177107837cd7p+17"},
+    {34, 20, "0x1.d118a325f59f6p+18"},   {35, 20, "-0x1.1924dd7f89e47p+18"},
+    {36, 20, "-0x1.aa7a61521b7fdp+19"},  {37, 20, "0x1.d258815c8ce7ap+18"},
+    {38, 20, "-0x1.6449139990b89p+19"},  {39, 20, "0x1.fc34621cad882p+17"},
+    {40, 20, "0x1.e847515785c59p+16"},   {41, 20, "0x1.4a8bffc10eb1ap+19"},
+    {42, 20, "0x1.0a8d6e0ef4217p+15"},   {43, 20, "0x1.05df105aa0818p+19"},
+    {44, 20, "-0x1.2153e747fd5e4p+15"},  {45, 20, "-0x1.a867fb263d232p+19"},
+    {46, 20, "0x1.37d2efc751ed8p+17"},   {47, 20, "-0x1.beb37208e4295p+18"},
+    {48, 20, "0x1.399cbd9f949b7p+19"},   {49, 20, "-0x1.15c1536ca5c85p+20"},
+    {50, 20, "-0x1.da6d9957ebe23p+17"},  {51, 20, "0x1.8a37a6f7b5887p+19"},
+    {52, 20, "0x1.44654b21091c1p+20"},   {53, 20, "0x1.fb07902ac5f0ap+18"},
+    {54, 20, "0x1.b8d5ad1c5cf88p+20"},   {55, 20, "-0x1.2d27e86569df0p+17"},
+    {56, 20, "0x1.09e453bb8df8ep+19"},   {57, 20, "-0x1.c5333b0099669p+17"},
+    {58, 20, "0x1.1b0511d6f1136p+17"},   {59, 20, "-0x1.a550c857ec207p+16"},
+    {60, 20, "0x1.ce4c701b0abffp+18"},   {61, 20, "0x1.e3562c0e7ddd1p+14"},
+    {62, 20, "-0x1.a12978ed2b7e8p+15"},  {63, 20, "-0x1.c13aca0a555fep+18"},
+    {64, 20, "-0x1.b43a986cf2e73p+20"},  {100, 20, "-0x1.3dc02c8b6e1dfp+20"},
+    {128, 20, "-0x1.26ff62aaaa0f5p+19"}, {200, 20, "-0x1.0218be3660973p+22"},
+    {333, 20, "-0x1.f0e87134c0630p+19"}, {400, 20, "0x1.d47eb57e45effp+20"},
+    {1, 60, "0x1.1d721c4049a84p-45"},    {2, 60, "-0x1.ec46f5ca743f8p+53"},
+    {3, 60, "-0x1.a26730ba4c7eep+1"},    {4, 60, "-0x1.67cae3e66c4d6p+38"},
+    {5, 60, "0x1.228e32cbdd328p+13"},    {6, 60, "-0x1.8ae9fd58da03ep+52"},
+    {7, 60, "0x1.f64b336f9ee41p+57"},    {8, 60, "0x1.211ed5a352b64p+48"},
+    {9, 60, "0x1.07e4608078bfdp+57"},    {10, 60, "-0x1.1a532918e16dap+49"},
+    {11, 60, "0x1.60b81c9d86687p+51"},   {12, 60, "0x1.de7a5f396ceb9p+56"},
+    {13, 60, "-0x1.9522eae3e492ap+50"},  {14, 60, "0x1.7dafdc29641d1p+20"},
+    {15, 60, "0x1.893a1c1c667b0p+53"},   {16, 60, "-0x1.e8a42b8e11fc8p+52"},
+    {17, 60, "0x1.3ad830d78eac1p+52"},   {18, 60, "0x1.cbc0251337052p+54"},
+    {19, 60, "0x1.c84d317161568p+57"},   {20, 60, "-0x1.f9cbdf13502c0p+56"},
+    {21, 60, "0x1.2bf15d8884a96p+57"},   {22, 60, "0x1.511d8b033f80fp+56"},
+    {23, 60, "-0x1.71132fd9ac831p+57"},  {24, 60, "-0x1.f20ee0d349510p+45"},
+    {25, 60, "-0x1.63cd3223e1895p+50"},  {26, 60, "-0x1.9bff5ec8a76d5p+50"},
+    {27, 60, "-0x1.adf0166e5146cp+55"},  {28, 60, "0x1.41caf54b2ed7bp+59"},
+    {29, 60, "0x1.7ae2df34ba8f4p+49"},   {30, 60, "-0x1.b49d65317aa80p+58"},
+    {31, 60, "-0x1.c0acd3931d0d1p+59"},  {32, 60, "0x1.833ccc5486d66p+58"},
+    {33, 60, "-0x1.3200be885fa4ep+38"},  {34, 60, "0x1.20e1538f78bbdp+59"},
+    {35, 60, "-0x1.2699e6d36c694p+52"},  {36, 60, "0x1.2de9170328012p+54"},
+    {37, 60, "0x1.f3ef62065387ap+45"},   {38, 60, "-0x1.75d04b2b092c1p+59"},
+    {39, 60, "0x1.a1ea145d7d297p+56"},   {40, 60, "0x1.3da8b08eef248p+56"},
+    {41, 60, "-0x1.4d3eccd912f2ap+58"},  {42, 60, "-0x1.755db770f0c4ap+51"},
+    {43, 60, "-0x1.b126b7325c6ffp+56"},  {44, 60, "0x1.ace96bdd34401p+53"},
+    {45, 60, "-0x1.d95fd1c3aabffp+55"},  {46, 60, "0x1.17c32d6310d2dp+53"},
+    {47, 60, "0x1.ab2cc5febaac5p+55"},   {48, 60, "0x1.07abe1bf4f68bp+58"},
+    {49, 60, "0x1.cdc6e4ccdf447p+58"},   {50, 60, "-0x1.5e82c87234171p+58"},
+    {51, 60, "0x1.6834974574e40p+59"},   {52, 60, "0x1.8fa5bb956f76ep+58"},
+    {53, 60, "0x1.18358ec3f7b0bp+59"},   {54, 60, "0x1.e85a6ae6e5bb7p+49"},
+    {55, 60, "0x1.5b81ba63f282bp+54"},   {56, 60, "0x1.302716eb784c3p+56"},
+    {57, 60, "0x1.7f937740c3c2ep+58"},   {58, 60, "-0x1.d31e0556031f3p+53"},
+    {59, 60, "0x1.7ed76208cc439p+59"},   {60, 60, "0x1.9f7b3a05ff507p+58"},
+    {61, 60, "0x1.2129c1651b1bcp+59"},   {62, 60, "-0x1.4efe4718c314bp+60"},
+    {63, 60, "0x1.b78aa8fc44844p+57"},   {64, 60, "-0x1.4be65005e6837p+59"},
+    {100, 60, "-0x1.ad60e6f5bf7d2p+57"}, {128, 60, "0x1.322ada40d3365p+55"},
+    {200, 60, "-0x1.9362355a3a43ep+58"}, {333, 60, "0x1.50740c5e487dap+58"},
+    {400, 60, "0x1.ad5e1e56eb665p+58"},
+};
+
+// gate_wrappers.py lcg_values: the case's binary64 values, exactly as Python draws them.
+std::vector<double> LcgValues(int n, int spread)
+{
+  std::uint64_t s =
+      static_cast<std::uint64_t>(n) * 1000 + static_cast<std::uint64_t>(spread);
+  std::vector<double> v;
+  for (int k = 0; k < n; k++)
+  {
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    const auto m = static_cast<std::int64_t>((s >> 11) & ((1ULL << 53) - 1)) - (1LL << 52);
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    const int e =
+        static_cast<int>((s >> 33) % static_cast<std::uint64_t>(2 * spread + 1)) - spread;
+    v.push_back(std::ldexp(static_cast<double>(m), e - 52));
+  }
+  return v;
+}
+
 // The values of a table of hexadecimal binary64 strings.
 std::vector<double> Bits(std::span<const char *const> hex)
 {
@@ -271,4 +407,43 @@ TEST_CASE("IdentificationV2 statement public key is the pinned file's conversion
   CHECK(k.L == 0.95 / 1.9);
   CHECK((k.a == 1.5 && k.b == 2.5 && k.kind == 'V' && k.n_hull == 1));
   CHECK((k.F_theta && *k.F_theta == 3.0 && k.F_cmax == 0.0));
+}
+
+TEST_CASE(
+    "IdentificationV2 statement Python sums are CPython's compensated sum bit for bit",
+    "[identificationv2][Serial]")
+{
+  // Python's built-in sum() of floats [10ah:933, 1141] is Neumaier's compensated sum in
+  // CPython 3.12 and later: 207 cases equal bit for bit; a plain sum misses 120 of them.
+  int plain_differs = 0;
+  for (const auto &c : kPythonSum)
+  {
+    INFO("n " << c.n << ", spread " << c.spread);
+    const auto v = LcgValues(c.n, c.spread);
+    const double want = std::strtod(c.sum, nullptr);
+    CHECK(identv2::stageb::PythonSum(v) == want);
+    double plain = 0.0;
+    for (const double x : v)
+    {
+      plain += x;
+    }
+    plain_differs += (plain != want) ? 1 : 0;
+  }
+  CHECK(plain_differs == 120);
+  CHECK(identv2::stageb::PythonSum({}) == 0.0);
+}
+
+TEST_CASE("IdentificationV2 statement clip is numpy's with its signed zero",
+          "[identificationv2][Serial]")
+{
+  // np.clip [10ah:490, 1259] keeps a negative zero inside the range and a NaN (measured
+  // with numpy 2.5.5: np.clip(-0.0, 0, 1) = -0.0, np.clip(0.0, -0.0, 1) = 0.0, np.clip(0.0,
+  // -1, -0.0) = 0.0); the ends otherwise.
+  using identv2::stageb::NumpyClip;
+  CHECK((NumpyClip(-0.0, 0.0, 1.0) == 0.0 && std::signbit(NumpyClip(-0.0, 0.0, 1.0))));
+  CHECK(!std::signbit(NumpyClip(0.0, -0.0, 1.0)));
+  CHECK(!std::signbit(NumpyClip(0.0, -1.0, -0.0)));
+  CHECK(std::isnan(NumpyClip(std::nan(""), 0.0, 1.0)));
+  CHECK((NumpyClip(-1.0, 0.0, 1.0) == 0.0 && NumpyClip(2.0, 0.0, 1.0) == 1.0));
+  CHECK(NumpyClip(0.25, 0.0, 1.0) == 0.25);
 }

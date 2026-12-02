@@ -53,8 +53,8 @@ TailCode CodeOfName(std::string_view name)
 // ratio factor, PQ23) at least 2 R (10a:1017:20) and its whole turning at most 100 deg.
 TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
 {
-  std::vector<double> neg(keys.size()), Fr(keys.size());
-  double r_min = 0.0, th_sum = 0.0, F_sum = 0.0;
+  std::vector<double> neg(keys.size()), Fr(keys.size()), Fth(keys.size());
+  double r_min = 0.0, th_sum = 0.0;
   for (std::size_t i = 0; i < keys.size(); i++)
   {
     const SubCluster &k = keys[i];
@@ -63,8 +63,11 @@ TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
     neg[i] = -r;
     Fr[i] = r * (1.0 / PyMax(k.L * kRStatementUm, 1e-300) + k.F_theta.value_or(0.0) / ang);
     th_sum = (i == 0) ? 0.0 + std::abs(k.theta) : th_sum + std::abs(k.theta);
-    F_sum = (i == 0) ? 0.0 + k.F_theta.value_or(0.0) : F_sum + k.F_theta.value_or(0.0);
+    Fth[i] = k.F_theta.value_or(0.0);
   }
+  // [10ah:1141]: the sum of |theta| adds numpy scalars (a plain sum from 0); the sum of the
+  // factors adds Python floats: Python's built-in, compensated sum
+  const double F_sum = stageb::PythonSum(Fth);
   const bool wide =
       guard.Cmp(k10a_1017_20, r_min, CmpOp::kGe, 2.0 - 1e-9, 2.0, -1e-9, FAtMax(neg, Fr));
   return (wide &&
@@ -557,7 +560,7 @@ PointReading Read(const Guard &guard, const ChainReading &res, std::span<const d
   std::vector<double> q(n);
   for (std::size_t i = 0; i < n; i++)
   {
-    q[i] = at.closed ? NumpyMod(q_in[i], at.T) : std::min(std::max(q_in[i], 0.0), at.T);
+    q[i] = at.closed ? NumpyMod(q_in[i], at.T) : stageb::NumpyClip(q_in[i], 0.0, at.T);
   }
   const auto ks =
       stageb::SectionDensityAt(guard, res.ks, at.s, p.ell_S * R, at.closed, at.T, q);

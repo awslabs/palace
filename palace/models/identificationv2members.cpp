@@ -33,7 +33,7 @@ std::vector<double> Plateau(std::span<const double> s, double T, bool closed, do
   {
     const double rel = closed ? NumpyMod(s[i] - (a - ell), T) - ell : s[i] - a;
     const double x = NumpyMinimum(rel + ell, (b - a) + ell - rel) / (ell / 2);
-    w[i] = std::isnan(x) ? x : std::min(std::max(x, 0.0), 1.0);
+    w[i] = stageb::NumpyClip(x, 0.0, 1.0);
   }
   return w;
 }
@@ -170,6 +170,28 @@ double Interp(double x, std::span<const double> xp, std::span<const double> fp)
   return y;
 }
 
+double NumpyClip(double x, double lo, double hi)
+{
+  const double y = (x < lo) ? lo : x;
+  return (hi < y) ? hi : y;
+}
+
+double PythonSum(std::span<const double> v)
+{
+  if (v.empty())
+  {
+    return 0.0;
+  }
+  double f = 0.0 + v[0], c = 0.0;
+  for (std::size_t i = 1; i < v.size(); i++)
+  {
+    const double x = v[i], t = f + x;
+    c += (std::abs(f) >= std::abs(x)) ? (f - t) + x : (x - t) + f;
+    f = t;
+  }
+  return (c != 0.0 && std::isfinite(c)) ? f + c : f;
+}
+
 namespace
 {
 
@@ -196,7 +218,7 @@ double FineLOfArc(double La, double hL)
   for (std::size_t i = 0; i < x.size(); i++)
   {
     const double pw = K[i] / Ks, pos = x[i] - x[0];
-    o = o + pw;
+    o = (i == 0) ? pw : o + pw;
     m1[i] = pw * pos * (o - 0.5 * pw);
     m0[i] = pw * pos;
   }
@@ -211,7 +233,7 @@ void SubKeysGini(SubKeyValues &out, std::span<const double> pw, std::span<const 
   double cs = 0.0;
   for (std::size_t i = 0; i < pw.size(); i++)
   {
-    cs = cs + pw[i];
+    cs = (i == 0) ? pw[i] : cs + pw[i];
     t1[i] = pw[i] * pos[i] * (cs / Pm - 0.5 * pw[i] / Pm);
     t2[i] = pw[i] * pos[i];
     t3[i] = pw[i] * qs[i];
@@ -522,7 +544,7 @@ void ShareWeights(const PassContext &cx, std::vector<WorkSub> &subs,
     for (std::size_t i = 0; i < n; i++)
     {
       subs[k].w[i] = anyh[i] ? static_cast<double>(IH[k][i]) : subs[k].w[i];
-      wtot[i] = (k == 0) ? subs[k].w[i] : wtot[i] + subs[k].w[i];
+      wtot[i] = wtot[i] + subs[k].w[i];
     }
   }
   for (auto &sb : subs)
