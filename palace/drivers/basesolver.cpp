@@ -369,7 +369,7 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       Mpi::Print(" {:d} PML element{} not marked for refinement\n", masked_pml_elements,
                  masked_pml_elements == 1 ? "" : "s");
     }
-    const auto marked_elements = [&comm, &refinement](const Vector &indicators)
+    auto marked_elements = [&comm, &refinement](const Vector &indicators)
     {
       const auto [threshold, marked_error] =
           utils::ComputeDorflerThreshold(comm, indicators, refinement.update_fraction);
@@ -386,6 +386,10 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     // Refine.
     {
       mfem::ParMesh &fine_mesh = *mesh.back();
+      if (fine_mesh.Nonconforming())
+      {
+        AddMarkedElements(*mesh.back(), marked_elements);
+      }
       const auto initial_elem_count = fine_mesh.GetGlobalNE();
       fine_mesh.GeneralRefinement(marked_elements, -1, refinement.max_nc_levels);
       if (design_velocities)
@@ -393,6 +397,13 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
         design_velocities->Update();
       }
       UpdateAfterMeshChange(*mesh.back());
+      for (mfem::Array<int> extra;
+           fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);
+           extra.SetSize(0))
+      {
+        fine_mesh.GeneralRefinement(extra, -1, refinement.max_nc_levels);
+        UpdateAfterMeshChange(*mesh.back());
+      }
       const auto final_elem_count = fine_mesh.GetGlobalNE();
       Mpi::Print(" {} mesh refinement added {:d} elements (initial = {:d}, final = {:d})\n",
                  fine_mesh.Nonconforming() ? "Nonconforming" : "Conforming",

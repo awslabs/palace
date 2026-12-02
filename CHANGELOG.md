@@ -44,6 +44,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
     SchemaVer 6-4-0
     [PR 1157](https://github.com/awslabs/palace/pull/1157).
+  - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
+    total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
+    The outputs use the total field, the far field the scattered field, and with a
+    far-field surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
+    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
+    [PR 1212](https://github.com/awslabs/palace/pull/1212).
   - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
     writes the derivatives of the capacitance and inductance matrices (electrostatic and
     magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
@@ -52,7 +59,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
     which *Palace* carries through its refinement of the mesh, so that the derivatives are
     those of simulations on morphed input meshes, at fixed lumped port elements and source
-    currents. SchemaVer 6-5-0.
+    currents. SchemaVer 6-6-0.
     [PR 1127](https://github.com/awslabs/palace/pull/1127).
 
 #### Interface Changes
@@ -126,6 +133,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Added an MFEM patch for [mfem/mfem#5754](https://github.com/mfem/mfem/pull/5754): a
     prerequisite of the conformal rebalance of PR 1254; no other Palace path needs it.
     [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Fixed the partial assembly of nonsymmetric square operators (Floquet periodic boundary
+    conditions, nonsymmetric material tensors), whose transpose was taken equal to the
+    operator itself: the transposes are now assembled from the transposed integrators.
+    [PR 1212](https://github.com/awslabs/palace/pull/1212).
 
 #### Documentation
 
