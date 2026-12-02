@@ -71,8 +71,12 @@ end
 
 # The thick options of record (the builders' worker.jl l.57-62, to the keyword): rule B8's
 # LocalSizes boxes of the polygon set, no h-twin size at R and no vertex ladder (NaN: off),
-# rule F3's vertex-column z ratio from the job line, rule B11 (gap_stations) from the job line.
-function thick(pth, r, t, out, vcz; snap=NaN, b11=false)
+# rule F3's vertex-column z ratio from the job line, rule B11 (gap_stations) from the job
+# line, P10b-3 rule BAND-ROUNDOFF (collinear_roundoff) in every thick mesh:
+# COLLINEAR_ROUNDOFF, recorded in every attempt's mesh record (the collision backstop alters
+# no band that it passes).
+const COLLINEAR_ROUNDOFF = true
+function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -92,7 +96,8 @@ function thick(pth, r, t, out, vcz; snap=NaN, b11=false)
         size_at_R_um=NaN,
         vertex_ladder_um=NaN,
         vertex_column_z_ratio=vcz,
-        gap_stations=b11
+        gap_stations=b11,
+        collinear_roundoff=roundoff
     )
 end
 
@@ -121,7 +126,8 @@ for line in eachline(stdin)
         "lc_far_um" => lcfar,
         "mesher" => "window_validation",
         "vertex_column_z_ratio" => vcz,
-        "gap_stations" => b11
+        "gap_stations" => b11,
+        "collinear_roundoff" => COLLINEAR_ROUNDOFF
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -134,7 +140,8 @@ for line in eachline(stdin)
                     joinpath(d, "thick-$(tag)-plane-$(p).msh2"),
                     vcz;
                     snap=SNAP_PER_PLANE_UM,
-                    b11=b11
+                    b11=b11,
+                    roundoff=COLLINEAR_ROUNDOFF
                 )
             ) for p in planes
         )
@@ -162,7 +169,8 @@ for line in eachline(stdin)
                 t,
                 joinpath(d, "thick-$(tag).msh2"),
                 vcz;
-                b11=b11
+                b11=b11,
+                roundoff=COLLINEAR_ROUNDOFF
             )
         )
     end

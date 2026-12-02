@@ -46,7 +46,9 @@
 #     `vertex_column_z_ratio` (the vertex-column z rule, graded_sweep.jl `chain_far_row`; NaN =
 #     off) and `vertex_ladder_um` (the vertex ladder's first rung; NaN = the radial size). B11:
 #     `gap_stations` (the band's column stations graded from the B8 boxes, structured_band.jl
-#     `gap_graded_curve_nodes`; false = off).
+#     `gap_graded_curve_nodes`; false = off). P10b-3 BAND-ROUNDOFF: `collinear_roundoff`
+#     (the band collision backstop reads no crossing from four round-off orientations, so
+#     two disjoint collinear band edges are no collision; false = off; it alters no band).
 #
 # Process geometry as the transmon reference: metal thickness 0.1 um with vertical sidewalls,
 # 50-nm overetch recess of the exposed substrate, metal volume excluded from the domain, the
@@ -1562,7 +1564,8 @@ function mesh_plan(
     size_at_R_um::Float64=NaN,
     matching_radius_um::Float64=MATCHING_RADIUS_UM,
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
-    gap_stations::Bool=false
+    gap_stations::Bool=false,
+    collinear_roundoff::Bool=false
 )
     band_cap in (:none, :partition, :curve) ||
         error("band_cap must be :none, :partition or :curve")
@@ -1729,7 +1732,8 @@ function mesh_plan(
                     size_at_R_um,
                     matching_radius_um - radial_thickness,
                     local_boxes
-                )
+                );
+                collinear_roundoff=collinear_roundoff
             )
             append!(band_flags, trues(triangles))
             append!(band_flags, falses(length(raw_triangles) - length(band_flags)))
@@ -2264,7 +2268,8 @@ function mesh_polygon_window(
     port_faces::Vector{PortFace}=PortFace[],
     size_at_R_um::Float64=NaN,
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
-    gap_stations::Bool=false
+    gap_stations::Bool=false,
+    collinear_roundoff::Bool=false  # P10b-3 BAND-ROUNDOFF (structured_band.jl)
 )
     output = abspath(output)
     sweep in (:tensor, :graded) || error("sweep must be :tensor or :graded")
@@ -2318,7 +2323,8 @@ function mesh_polygon_window(
             port_quads=quads,
             size_at_R_um=size_at_R_um,
             local_boxes=local_boxes,
-            gap_stations=gap_stations
+            gap_stations=gap_stations,
+            collinear_roundoff=collinear_roundoff
         )
     finally
         gmsh.finalize()
