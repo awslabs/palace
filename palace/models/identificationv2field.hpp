@@ -113,12 +113,21 @@ std::vector<WallComponent> FindWallComponents(std::span<const std::int32_t> tria
 
 // Rulings P7-R30, R31 and SCH-R29 (= P7M-R14; the anchor rule is order-free) on the
 // components: NO-SHEET-CONTACT (a component without a SHEET contact, or no SHEET contact of
-// group 0) for every run; for a Maxwell run, NO-SHARED-GROUP when a component is not
-// ANCHORED: it holds no SHEET contact of group 0 nor of a group that has a SHEET contact on
-// a component holding one of group 0 (SHEET contacts only on both sides: a far-face contact
-// anchors nothing until measured, P7M-R13). std::nullopt: none.
+// group 0) for every run; for a run in refused_runs, NO-SHARED-GROUP when a component is
+// not ANCHORED: it holds no SHEET contact of group 0 nor of a group that has a SHEET
+// contact on a component holding one of group 0 (SHEET contacts only on both sides: a
+// far-face contact anchors nothing until measured, P7M-R13). std::nullopt: none.
+//
+// THE SCOPE OF NO-SHARED-GROUP (rulings P7-R31, BR-R15): the kinds of run whose read
+// refuses a wall with an unanchored component; any other kind serves it and lists the fact.
+// Today the Maxwell kind alone (the accuracy of such a wall served in electrostatics is
+// under question: round 6's S7 cut w0012, BR-R15): one constant, so that the ruling changes
+// by it alone.
+inline constexpr std::array<StoreRunKind, 1> kUnanchoredRefusedRuns = {
+    StoreRunKind::kMaxwell};
 std::optional<StoreRefusal>
-WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind run);
+WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind run,
+                     std::span<const StoreRunKind> refused_runs = kUnanchoredRefusedRuns);
 
 // The components no SHEET contact anchors (SCH-R29), by their index: refused for a Maxwell
 // field, served and listed (a fact) for an electrostatic one.

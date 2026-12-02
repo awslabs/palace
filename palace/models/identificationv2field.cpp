@@ -855,7 +855,8 @@ void CheckNormalsAndContacts(const json &e, const BuildArrays &a, double R)
 }  // namespace
 
 std::optional<StoreRefusal>
-WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind run)
+WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind run,
+                     std::span<const StoreRunKind> refused_runs)
 {
   const auto has = [](const std::vector<int> &groups, int g)
   { return std::find(groups.begin(), groups.end(), g) != groups.end(); };
@@ -874,7 +875,8 @@ WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind 
     return StoreRefusal{"NO-SHEET-CONTACT", "the reference group holds no sheet contact"};
   }
   const auto apart = UnanchoredComponents(components);
-  if (run == StoreRunKind::kMaxwell && !apart.empty())
+  if (!apart.empty() &&
+      std::find(refused_runs.begin(), refused_runs.end(), run) != refused_runs.end())
   {
     return StoreRefusal{"NO-SHARED-GROUP",
                         "a wall component of " +

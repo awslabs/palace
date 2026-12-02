@@ -27,6 +27,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -51,6 +52,14 @@ namespace
 {
 
 using Arrays = std::map<std::string, npy::NpyArray>;
+
+// Whether a read of this kind refuses a wall with an unanchored component (the reader's one
+// constant, rulings P7-R31, BR-R15): every expectation below follows it.
+bool Refuses(StoreRunKind run)
+{
+  return std::find(kUnanchoredRefusedRuns.begin(), kUnanchoredRefusedRuns.end(), run) !=
+         kUnanchoredRefusedRuns.end();
+}
 
 fs::path StoreDir()
 {
@@ -974,7 +983,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   // and a Maxwell run alike; a component sharing no group with the reference one: served in
   // an electrostatic run (its components recorded), NO-SHARED-GROUP in a Maxwell run; a
   // sound two-component wall: READ in both.
-  struct Case
+  struct Case  // es / maxwell: the word of a kind that serves / refuses an unanchored wall
   {
     std::string what, role, es, maxwell, message;
     std::function<void(Planted &)> plant;
@@ -1023,7 +1032,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
       const auto index = ReadStoreIndex(p.store, options);
       REQUIRE(!index.refusal);
       const auto build = ReadStoredBuild(p.store, index, index.rows.at(0), false, options);
-      const auto &want = maxwell ? cases[k].maxwell : cases[k].es;
+      const auto &want = Refuses(run) ? cases[k].maxwell : cases[k].es;
       CHECK((build.refusal ? build.refusal->check : "READ") == want);
       CHECK((build.refusal ? build.refusal->what : "") ==
             (want == "READ" ? "" : cases[k].message));
@@ -1299,11 +1308,14 @@ TEST_CASE(
     "[identificationv2][Serial]")
 {
   // Ruling P7-R31 on one of round 6's 7 such walls (the lane battery's r31-* case: S7
-  // window w0004, the facing sheet flagged SHEET by the lane's override of the converter):
-  // an electrostatic run serves it through the reader and the core, equal to the offline
-  // reference drive3.py's form (ii) on round 6's bm field (its load, potentials, amplitudes
-  // and energies: the note's 1e-12 of the largest amplitude, 1e-12 relative a type); a
-  // Maxwell run refuses it, NO-SHARED-GROUP. Skipped without PALACE_IDV2_P7C2_BATTERY.
+  // window w0004 as the reference tool of record converts it, SCH-R30). A TEST OF THE
+  // ARITHMETIC: where an electrostatic read serves it (kUnanchoredRefusedRuns), the reader
+  // and the core give the offline reference drive3.py's form (ii) on round 6's bm field
+  // (its load, potentials, amplitudes and energies: the note's 1e-12 of the largest
+  // amplitude, 1e-12 relative a type). THE OFFLINE VALUE ITSELF IS UNDER QUESTION (BR-R15:
+  // the same kind of wall, S7 cut w0012, serves MS +39 % against thick; the offline route
+  // drove its group 0 at 1 V where the device reads 0, lane REPORT step 27). A refusing
+  // kind refuses it, NO-SHARED-GROUP. Skipped without PALACE_IDV2_P7C2_BATTERY.
   const char *dir = std::getenv("PALACE_IDV2_P7C2_BATTERY");
   if (!dir)
   {
@@ -1325,6 +1337,11 @@ TEST_CASE(
     REQUIRE(index.rows.size() == 1);
     const auto build =
         ReadStoredBuild(item.path() / "store", index, index.rows[0], false, options);
+    if (Refuses(StoreRunKind::kElectrostatic))
+    {
+      CHECK((build.refusal ? build.refusal->check : "READ") == "NO-SHARED-GROUP");
+      continue;
+    }
     REQUIRE(!build.refusal);
     CHECK(build.components.size() == 2);
     const auto &s = build.stored;
@@ -1364,9 +1381,10 @@ TEST_CASE(
     options.run = StoreRunKind::kMaxwell;
     const auto maxwell =
         ReadStoredBuild(item.path() / "store", index, index.rows[0], false, options);
-    CHECK((maxwell.refusal ? maxwell.refusal->check : "READ") == "NO-SHARED-GROUP");
+    CHECK((maxwell.refusal ? maxwell.refusal->check : "READ") ==
+          (Refuses(StoreRunKind::kMaxwell) ? "NO-SHARED-GROUP" : "READ"));
   }
-  CHECK(members > 0);
+  CHECK((members > 0 || Refuses(StoreRunKind::kElectrostatic)));
 }
 
 TEST_CASE("IdentificationV2 store: palace::npy's typed readers and its archive members",
@@ -1518,7 +1536,7 @@ TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",
         {
           const auto refusal = WallComponentRefusal(components, run);
           CHECK((refusal ? refusal->check : "READ") ==
-                (run == StoreRunKind::kMaxwell ? toy.maxwell : toy.es));
+                (Refuses(run) ? toy.maxwell : toy.es));
           if (toy.es != "NO-SHEET-CONTACT")
           {  // unanchored: listed (served, a fact) where a Maxwell field refuses the wall
             CHECK(UnanchoredComponents(components).empty() ==
@@ -1528,4 +1546,32 @@ TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",
       }
     } while (std::next_permutation(order.begin(), order.end()));
   }
+}
+
+TEST_CASE("IdentificationV2 store: the scope of NO-SHARED-GROUP is one constant (BR-R15)",
+          "[identificationv2][Serial]")
+{
+  // kUnanchoredRefusedRuns today: the Maxwell kind alone (rulings P7-R31, BR-R15). Both
+  // settings on the toy wall 0 | 1 (its second component not anchored): Maxwell only (an
+  // electrostatic read serves it and lists it) and every run (both refuse it).
+  CHECK(kUnanchoredRefusedRuns.size() == 1);
+  CHECK(kUnanchoredRefusedRuns[0] == StoreRunKind::kMaxwell);
+  const std::vector<std::int32_t> T = {0, 1, 2, 3, 4, 5}, group = {0, -1, -1, 1, -1, -1};
+  const std::vector<std::uint8_t> sheet = {1, 0, 0, 1, 0, 0};
+  const auto components = FindWallComponents(T, group, sheet);
+  REQUIRE(components.size() == 2);
+  CHECK(UnanchoredComponents(components) == std::vector<std::size_t>{1});
+  const auto word = [&](StoreRunKind run, std::span<const StoreRunKind> scope)
+  {
+    const auto refusal = WallComponentRefusal(components, run, scope);
+    return refusal ? refusal->check : std::string("READ");
+  };
+  const std::array<StoreRunKind, 2> every = {StoreRunKind::kElectrostatic,
+                                             StoreRunKind::kMaxwell};
+  CHECK(word(StoreRunKind::kElectrostatic, kUnanchoredRefusedRuns) == "READ");
+  CHECK(word(StoreRunKind::kMaxwell, kUnanchoredRefusedRuns) == "NO-SHARED-GROUP");
+  CHECK(word(StoreRunKind::kElectrostatic, every) == "NO-SHARED-GROUP");
+  CHECK(word(StoreRunKind::kMaxwell, every) == "NO-SHARED-GROUP");
+  CHECK(WallComponentRefusal(components, StoreRunKind::kElectrostatic) ==
+        std::nullopt);  // the reader's default is the constant
 }
