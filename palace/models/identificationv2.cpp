@@ -7,9 +7,12 @@
 #include <chrono>
 #include <cstdint>
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2statement.hpp"
+#include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/outputdir.hpp"
 
 namespace palace::identv2
@@ -95,6 +98,64 @@ void PrintPerimeterTable(MPI_Comm comm, const EdgeStageResult &stage, double len
              stage.chains.nearband_nodes, stage.chains.nearband_chains);
 }
 
+// The statement stage's cost on the root (stage.json, P1's keys' form; design note 8.2):
+// the root's resident memory and the process high-water mark before it, the mark after the
+// dump's reading, and the seconds of the dump's reading (the classification's are the
+// result's).
+struct StatementStageCost
+{
+  long memory_before = 0, high_water_before = 0, high_water_after = 0;
+  double dump_seconds = 0.0;
+};
+
+// The statement stage's console block (root only): the chains read, their members by class,
+// the points dumped, the scale and the guard's domain; the root's memory and the seconds.
+void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
+                         const StatementDump &dump, const StatementStageCost &cost)
+{
+  std::int64_t read = 0, metal_right = 0, turn = 0;
+  for (const auto &c : st.chains)
+  {
+    read += c.frame.planar ? 1 : 0;
+    metal_right += (c.frame.planar && !c.reading.metal_left) ? 1 : 0;
+  }
+  for (const auto cls : dump.member_cls)
+  {
+    turn += (cls == std::uint8_t(MemberClass::kTurn)) ? 1 : 0;
+  }
+  const auto members = std::int64_t(dump.member_cls.size());
+  Mpi::Print(
+      comm,
+      "IDENTIFICATION v2: class statement (package P2) on the root: {:d} chains read "
+      "in their planes z = const ({:d} with the metal on the right); {:d} members "
+      "({:d} TURN, {:d} WINDOW); {:d} points dumped (the kept nodes and the members' "
+      "ends); scale 1.9 / R = {:.17g}, X = {:.17g} statement um; the fold decision "
+      "is not wired yet\n",
+      read, metal_right, members, turn, members - turn, std::int64_t(dump.s.size()),
+      st.scale, st.X);
+  Mpi::Print(comm,
+             "IDENTIFICATION v2: class statement: root memory {:d} B before; process "
+             "high-water mark {:d} B before, {:d} B after; {:.2f} s, the dump's reading "
+             "{:.2f} s\n",
+             cost.memory_before, cost.high_water_before, cost.high_water_after, st.seconds,
+             cost.dump_seconds);
+}
+
+// P2's keys in the pass's stage.json (P1's file of what depends on the rank count, the
+// partition and the host): the statement's seconds, its dump's reading's, the root's
+// memory.
+void AddStatementStageKeys(std::string &stage_json, const StatementStageResult &st,
+                           const StatementStageCost &cost)
+{
+  auto run = nlohmann::json::parse(stage_json);
+  run["StatementSeconds"] = st.seconds;
+  run["StatementDumpSeconds"] = cost.dump_seconds;
+  run["StatementRootMemoryBefore"] = cost.memory_before;
+  run["StatementRootProcessHighWaterMarkBefore"] = cost.high_water_before;
+  run["StatementRootProcessHighWaterMarkAfter"] = cost.high_water_after;
+  stage_json = run.dump(2) + "\n";
+}
+
 }  // namespace
 
 bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &request)
@@ -123,14 +184,49 @@ void RouteIdentification(
   const double length_scale = iodata.units.GetMeshLengthRelativeScale();
   PrintEdgeStage(comm, stage, seconds);
   PrintPerimeterTable(comm, stage, length_scale);
+  // PACKAGE P2 (design note 8): the class statement on P1's kept chains, on the root alone
+  // (ruling P2-R4: measured first), after the profile line; the fold decision is the
+  // integration round's.
+  StopOnProfile(iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6);
+  StatementStageResult statement;
+  StatementDump statement_dump;
+  StatementStageCost cost;
+  std::int64_t off_plane = 0;
+  if (Mpi::Root(comm))
+  {
+    cost.memory_before = memory_reporting::GetCurrentMemory();
+    cost.high_water_before = memory_reporting::GetPeakMemory();
+    const auto read_at = std::chrono::steady_clock::now();
+    statement = ClassifyChains(stage.classification, stage.chains, stage.X, stage.R);
+    const auto dump_at = std::chrono::steady_clock::now();
+    statement.seconds = std::chrono::duration<double>(dump_at - read_at).count();
+    off_plane = std::int64_t(statement.non_planar.size());
+    if (off_plane == 0)
+    {
+      statement_dump = StatementDumpArrays(
+          statement, StatementDumpPointsOf(statement, stage.classification, stage.chains,
+                                           length_scale));
+    }
+    cost.dump_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - dump_at).count();
+    cost.high_water_after = memory_reporting::GetPeakMemory();
+    statement.peak_gb = double(cost.high_water_after) / 1e9;
+  }
+  Mpi::Broadcast(1, &off_plane, 0, comm);
+  StopOnChainsOffZPlanes(off_plane);
+  PrintStatementStage(comm, statement, statement_dump, cost);
   // The dump for the bridge (design note 7): one directory per pass of the seam.
   const fs::path dir = fs::path(iodata.problem.output) / "diagnostics" /
                        "identification-v2" / fmt::format("iteration{:d}", ++seam_passes);
   EnsureDirectory(dir, comm);
   if (Mpi::Root(comm))
   {
-    WriteEdgeStageDump(dir,
-                       EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
+    // P1's files and P2's (kStatementDumpFileNames) in the one directory; P2's keys in
+    // stage.json.
+    auto files = EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds);
+    files.merge(StatementDumpFiles(statement_dump, FoldDecision{}));
+    AddStatementStageKeys(files.at("stage.json"), statement, cost);
+    WriteEdgeStageDump(dir, files);
   }
 }
 

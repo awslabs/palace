@@ -173,8 +173,10 @@ TEST_CASE_METHOD(
     const auto log =
         CaptureStdout(temp_dir / "on.log",
                       [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
-    // The pass's dump (package P1; design note 7): one new iteration<k> of 25 files, here
-    // of no chain.
+    // The pass's dump (package P1, design note 7; package P2, ruling P2-R29): one new
+    // iteration<k> holding EXACTLY P1's files and P2's (kStatementDumpFileNames) by name,
+    // here of no chain; a file of neither list, or a listed file absent, fails with its
+    // name (a later package appends its own list in one line).
     const fs::path dumps = temp_dir / "postpro" / "diagnostics" / "identification-v2";
     std::vector<fs::path> passes;
     for (const auto &entry : fs::directory_iterator(dumps))
@@ -182,7 +184,34 @@ TEST_CASE_METHOD(
       passes.push_back(entry.path());
     }
     CHECK(passes.size() == 1);
-    CHECK(std::distance(fs::directory_iterator(passes[0]), fs::directory_iterator()) == 25);
+    std::map<std::string, int>
+        names;  // 1 listed and absent, 2 present and unlisted, 3 both
+    for (const std::string_view name :
+         {"chain_ends.npy",    "chain_loop.npy",     "chain_offsets.npy",
+          "edge_class.npy",    "edge_conductor.npy", "edge_m.npy",
+          "edge_nodes.npy",    "kept.npy",           "kept_offsets.npy",
+          "lines.json",        "loop_start.npy",     "node_xyz.npy",
+          "perimeter.json",    "piece_class.npy",    "piece_conductor.npy",
+          "piece_nmetal.npy",  "raw_fixed.npy",      "raw_nearband.npy",
+          "raw_xyz.npy",       "stage.json",         "start_rule.npy",
+          "undecided_dir.npy", "undecided_edge.npy", "undecided_ends.npy",
+          "undecided_mid.npy"})
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kStatementDumpFileNames)
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto &entry : fs::directory_iterator(passes[0]))
+    {
+      names[entry.path().filename().string()] |= 2;
+    }
+    for (const auto &[name, seen] : names)
+    {
+      CAPTURE(name, seen);
+      CHECK(seen == 3);
+    }
     std::ifstream offsets(passes[0] / "chain_offsets.npy", std::ios::binary);
     const auto chain_offsets = npy::ParseNpy(std::string(
         std::istreambuf_iterator<char>(offsets), std::istreambuf_iterator<char>()));
