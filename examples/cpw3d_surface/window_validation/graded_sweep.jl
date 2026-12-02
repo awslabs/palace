@@ -162,7 +162,8 @@ function graded_stacks(
     beta::Float64,
     step_faces::NTuple{2, Float64},
     region_size_max::Float64;
-    range_cap::NTuple{2, Float64}=(-Inf, Inf)
+    range_cap::NTuple{2, Float64}=(-Inf, Inf),
+    far_row::Int=typemax(Int)  # bld-cut rule F3 (ADDENDUM 3): rows >= far_row span the box as row K does
 )
     alpha > 0.0 || error("alpha must be positive")
     beta > 0.0 || error("beta must be positive")
@@ -186,7 +187,7 @@ function graded_stacks(
     end
     ranges = Vector{NTuple{2, Int}}(undef, rows)
     for k = 1:rows
-        if k == rows
+        if k == rows || k >= far_row
             ranges[k] = (1, length(zs))
             continue
         end
@@ -706,10 +707,55 @@ function chain_planes(chain::GradedChain, spec::PolygonSet, topology::PlanTopolo
             haskey(topology.plane_edge_conductor[k], edge) && push!(planes, k)
         end
         haskey(topology.bump_edge_conductor, edge) && union!(planes, eachindex(spec.planes))
+        # lane reschip-pilot-prep r2: a port quad's side (a band curve without a fabricated
+        # step) takes the cross-section of the port's plane (its face lies at that SurfaceZ).
+        haskey(topology.port_edge_plane, edge) &&
+            push!(planes, topology.port_edge_plane[edge])
+        # mesher-v3: a cavity outline's edge (a band curve without a fabricated step) takes the
+        # cross-section of the cavity's plane (its rim lies at that plane's trench bottom).
+        haskey(topology.cavity_edge_plane, edge) &&
+            push!(planes, topology.cavity_edge_plane[edge])
     end
     isempty(planes) &&
         error("Graded sweep: a band chain whose base edges are no metal edge")
     return sort!(collect(planes))
+end
+
+"""
+    chain_far_row(chain, plan, heights, ratio) -> Int
+
+bld-cut rule F3 (ADDENDUM 3): the first row that spans the box in the chain's cross-section. A
+capped column (n < K rows) collapses the rows above n onto its top, so beyond its rows' range
+the (0, K) cell is h_n wide and one Z_K interval L tall with the base line's levels hanging;
+where its plan cell is small in BOTH plan directions (a vertex ladder station, a fan) the
+tetrahedra degrade as (a / L)^2. Per pair of consecutive columns with n = min rows < K:
+a = max(h_n, base spacing, top spacing), k = the largest row with w_k <= ratio a; the far row
+is the smallest max(n, k) over the pairs (K if none; always K when `ratio` is NaN).
+"""
+function chain_far_row(
+    chain::GradedChain,
+    plan::PlanMesh,
+    heights::Vector{Float64},
+    ratio::Float64
+)
+    rows = length(heights)
+    isnan(ratio) && return rows
+    ratio > 0.0 || error("vertex_column_z_ratio must be positive")
+    widths = [heights[k] - (k == 1 ? 0.0 : heights[k - 1]) for k = 1:rows]
+    far, m = rows, length(chain.plan_rows)
+    for c = 1:(chain.closed ? m : m - 1)
+        P, Q = chain.plan_rows[c], chain.plan_rows[mod1(c + 1, m)]
+        n = min(length(P), length(Q)) - 1
+        n < rows || continue
+        a = max(
+            heights[n],
+            point_distance(plan.xy[P[1]], plan.xy[Q[1]]),
+            point_distance(plan.xy[P[end]], plan.xy[Q[end]])
+        )
+        k = findlast(w -> w <= ratio * a * (1.0 + 1.0e-9), widths)
+        far = min(far, max(n, something(k, 1)))
+    end
+    return far
 end
 
 """
@@ -738,6 +784,7 @@ function graded_sweep_elements(
     beta::Float64;
     region_ring::Bool=true,
     region_z_grading::Bool=false,
+    vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3): see chain_far_row; NaN = off
     verbose::Bool=true
 )
     isempty(plan.chains) &&
@@ -761,6 +808,14 @@ function graded_sweep_elements(
         push!(interfaces, s - f * spec.overetch, s, s + f * spec.metal_thickness)
     end
     push!(interfaces, stack.z_bottom, stack.z_top, stack.backsides...)
+    # mesher-v3: a cavity floor is a material interface: every stack keeps it.
+    for cavity in spec.cavities
+        plane = spec.planes[cavity.plane]
+        push!(interfaces, plane.surface_z - plane.facing * cavity.depth)
+    end
+    # mesher-v4: the graded slab levels (Vacuum.SlabLevels) are interfaces: every stack keeps
+    # them, so the far field is graded in every column (empty without the key).
+    append!(interfaces, slab_levels(spec, stack.z_bottom, stack.z_top, stack.backsides))
     midpoint = n_planes == 2 ? stack.gap_midpoint : NaN
     n_planes == 2 && push!(interfaces, midpoint)
     surface_distance =
@@ -780,10 +835,10 @@ function graded_sweep_elements(
     )
     n_stacks = length(shared.levels)
     lists = copy(shared.levels)
-    variants = Dict{Vector{Int}, SweepVariant}()
-    variant_order = Vector{Int}[]
-    function variant_of(planes::Vector{Int})
-        return get!(variants, planes) do
+    variants = Dict{Tuple{Vector{Int}, Int}, SweepVariant}()
+    variant_order = Tuple{Vector{Int}, Int}[]
+    function variant_of(planes::Vector{Int}, far::Int)
+        return get!(variants, (planes, far)) do
             step = (
                 minimum(step_faces[k][1] for k in planes),
                 maximum(step_faces[k][2] for k in planes)
@@ -802,7 +857,8 @@ function graded_sweep_elements(
                 beta,
                 step,
                 REGION_MESH_SIZE_MAX_UM;
-                range_cap=cap
+                range_cap=cap,
+                far_row=far
             )
             stacks.levels == shared.levels ||
                 error("Graded sweep: the stacks differ between cross-section variants")
@@ -817,7 +873,7 @@ function graded_sweep_elements(
                 end for t in section.triangles
             ]
             swept = [pair[1] == 0 for pair in section.triangle_pair]
-            push!(variant_order, planes)
+            push!(variant_order, (planes, far))
             return SweepVariant(
                 planes,
                 stacks,
@@ -831,8 +887,13 @@ function graded_sweep_elements(
     end
     top_list_id(variant::SweepVariant, n::Int) =
         n == rows ? rows + 1 : variant.list_offset + n
-    chain_variant =
-        [variant_of(chain_planes(chain, spec, topology)) for chain in plan.chains]
+    chain_key = [
+        (
+            chain_planes(chain, spec, topology),
+            chain_far_row(chain, plan, heights, vertex_column_z_ratio)
+        ) for chain in plan.chains
+    ]
+    chain_variant = [variant_of(key...) for key in chain_key]
 
     # Plan nodes of the band: row (-1 for a region node), the most rows of a column through
     # the node, and, for column tops, the list id; the capped columns and the fans.
@@ -1207,9 +1268,9 @@ function graded_sweep_elements(
     end
 
     # The chains, columns, capped columns and fan sectors per variant.
-    variant_counts = Dict(planes => zeros(Int, 4) for planes in variant_order)
+    variant_counts = Dict(key => zeros(Int, 4) for key in variant_order)
     for (chain_index, chain) in enumerate(plan.chains)
-        v = variant_counts[chain_variant[chain_index].planes]
+        v = variant_counts[chain_key[chain_index]]
         v[1] += 1
         m = length(chain.plan_rows)
         for (c, plan_rows) in enumerate(chain.plan_rows)
@@ -1223,8 +1284,9 @@ function graded_sweep_elements(
     end
     cross_sections = [
         begin
-            variant = variants[planes]
-            v = variant_counts[planes]
+            planes = key[1]
+            variant = variants[key]
+            v = variant_counts[key]
             Dict{String, Any}(
                 "planes" => [spec.planes[k].name for k in planes],
                 "step_faces_z_um" => [
@@ -1247,7 +1309,7 @@ function graded_sweep_elements(
                     (pair, n) in variant.section.pair_triangles
                 ]
             )
-        end for planes in variant_order
+        end for key in variant_order
     ]
     record = Dict{String, Any}(
         "alpha" => alpha,
@@ -1286,6 +1348,15 @@ function graded_sweep_elements(
         "region_hanging_node_incidences" => counts.region_hanging_node_incidences,
         "region_tetrahedra" => counts.region_tetrahedra,
         "expected_volume_um3" => expected_volume
+    )
+    # bld-cut rule F3 (ADDENDUM 3): recorded only when on (the recorded manifests stay as they were).
+    isnan(vertex_column_z_ratio) || (
+        record["vertex_column_z_ratio"] = Dict{String, Any}(
+            "ratio" => vertex_column_z_ratio,
+            "far_row_by_cross_section" => [key[2] for key in variant_order],
+            "chains_by_cross_section" =>
+                [variant_counts[key][1] for key in variant_order]
+        )
     )
     verbose && println(
         "Graded sweep: alpha ",

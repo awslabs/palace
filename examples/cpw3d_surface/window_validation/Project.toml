@@ -1,10 +1,16 @@
 [deps]
 Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+OCCT_jll = "baad4e97-8daa-5946-aac2-2edac59d34e1"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+gmsh_jll = "630162c2-fc9b-58b3-9910-8442a8a132e6"
 
 [compat]
+Gmsh = "=0.3.1"
+JSON = "=1.10.0"
+OCCT_jll = "=7.9.3"
+gmsh_jll = "=4.15.2"
 julia = "1.10"

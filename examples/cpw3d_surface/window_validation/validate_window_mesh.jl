@@ -53,7 +53,12 @@ end
 function adjacency_rule(name)
     name == "exterior_boundary" && return :exterior
     name in ("substrate_air", "substrate_backside") && return (1, 1)
+    # mesher-v3 (lane pocketref): the z-end faces and an etched pocket's floor / walls
+    name == "exterior_ends" && return :exterior
+    (startswith(name, "pocket_floor_") || startswith(name, "pocket_wall_")) && return (1, 1)
     name == "lumped_element" && return (0, 2)
+    # lane reschip-pilot-prep r2 (mesher v2 --port-faces film-base): a junction-port face in the thick gap
+    startswith(name, "port_") && return (0, 2)
     endswith(name, "_air") && return (0, 1)
     endswith(name, "_substrate") && return (1, 0)
     return error("No adjacency rule for physical surface $name")
