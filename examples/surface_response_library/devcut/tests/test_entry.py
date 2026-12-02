@@ -30,8 +30,8 @@ class EntryWriter(unittest.TestCase):
             (os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"), getattr(self, "q", None))
         self.mdir, self.prob, self.q = mdir, prob, q
         names = {"base": "thick-r", "cr2": "thick-r2"}
-        plan = {"legs": [{"name": "run-" + names[t], "config": os.path.join(mdir, "lib", names[t], "config.json"), "level": i}
-                         for i, t in enumerate(levels)], "limit_form": form}
+        plan = dict(se.PLAN, legs=[{"name": "run-" + names[t], "config": os.path.join(mdir, "lib", names[t], "config.json"),
+                                    "level": i} for i, t in enumerate(levels)], limit_form=form)
         legs = [{"leg": "run-" + names[t], "dir": os.path.join(self.tmp, "runs", names[t], "fetched"),
                  "end_word": (words or {}).get(t, "DONE"), "node_h": 0.25} for t in levels]
         P = entry.read_problem(prob)
@@ -137,13 +137,17 @@ class EntryWriter(unittest.TestCase):
         with open(os.path.join(self.tmp, "t", "check.csv")) as f:
             self.assertEqual(f.read().splitlines()[1].split(",")[3], "%.17g" % want)
 
-    def test_a_version_1_problem_names_its_kind_in_the_lanes_spellings(self):
+    def test_a_version_1_problem_is_refused_unless_the_test_option_and_names_its_kind_in_the_lanes_spellings(self):
+        """P10BC-R53: REFUSED-INPUT VERSION by default; under TEST the lanes' spellings of the kind."""
         p = os.path.join(self.tmp, "p.json")
         got = []
         for mk in ("single vertex", "PORT", "FACING-OTHER", "PLAIN", "compound", "window"):
             se.dump(p, {"version": 1, "model_kind": mk, "kind": "x", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0})
+            with self.assertRaises(entry.InputRefused) as x:
+                entry.read_problem(p)
+            self.assertEqual(str(x.exception).split(":")[0], "VERSION")
             try:
-                got.append(entry.read_problem(p)["kind"])
+                got.append(entry.read_problem(p, test=True)["kind"])
             except entry.InputRefused:
                 got.append(None)
         self.assertEqual(got, ["corner-single-vertex", "window-port", "window-facing-other", "window-plain", "corner-compound",
@@ -186,9 +190,16 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual((word, e["not_built"]["chain"], e["K"], e["K_cause"], e["box"]),
                          ("NOT-BUILT", ["drive:NO-SHEET-CONTACT"], 160, "BOTH", box))
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
-        msg = self.refused(lambda m: (shutil.rmtree(os.path.join(m, "drive")), se.dump(os.path.join(self.tmp, "problem.json"), {
-            "version": 1, "kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0})), built=False)
-        self.assertEqual(msg.split(":")[0], "NO-K")
+        mdir, _, _ = se.write_model(self.tmp, built=False, problem_version=1)
+        shutil.rmtree(os.path.join(mdir, "drive"))
+        P = entry.read_problem(os.path.join(self.tmp, "problem.json"), test=True)
+        t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE", "b0001")
+        os.makedirs(os.path.join(self.tmp, "store"))
+        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True})      # a test library (W17)
+        with self.assertRaises(entry.InputRefused) as x:
+            entry.write_entry(os.path.join(self.tmp, "problem.json"), dict(se.PLAN, legs=[], limit_form="NONE"), [],
+                              os.path.join(mdir, "drive", "basis.npz"), t, test=True)
+        self.assertEqual(str(x.exception).split(":")[0], "NO-K")
 
     def refused(self, plant, **kw):
         """the writer on the synthetic model after PLANT(mdir): REFUSED-INPUT, nothing at the target, no .partial left."""
@@ -296,6 +307,123 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual((rc, len(lines), lines[-1].split()[:2], lines[-1].split()[-1]), (2, 2, ["ENTRY", "REFUSED-INPUT"], "-"))
         self.assertFalse(os.path.exists(t2) or os.path.exists(t2 + ".partial"))
 
+    def plan_refusal(self, edit_plan=None, edit_problem=None, test=False):
+        """the writer's word on the synthetic model with its plan row (and problem file) edited: the refusal's name."""
+        se.write_model(self.tmp)
+        if edit_problem:
+            P = json.load(open(os.path.join(self.tmp, "problem.json")))
+            edit_problem(P)
+            se.dump(os.path.join(self.tmp, "problem.json"), P)
+        prob, plan = os.path.join(self.tmp, "problem.json"), dict(se.PLAN, legs=[], limit_form="NONE")
+        plan = json.loads(json.dumps(plan))
+        (edit_plan or (lambda p: None))(plan)
+        try:
+            P = entry.read_problem(prob, test)
+            t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE",
+                             "b0001")
+        except entry.InputRefused:
+            t = os.path.join(self.tmp, "store", "x", "b0001")
+        with self.assertRaises(entry.InputRefused) as x:
+            entry.write_entry(prob, plan, [], os.path.join(self.tmp, "m", "drive", "basis.npz"), t, test=test)
+        shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+        return str(x.exception).split(":")[0]
+
+    def test_the_problem_file_is_read_strictly_by_the_pages_a(self):
+        """P10BC-R53 (draft 7b's A): a port field FIELD-EXTRA (decision 2493); 'window-port', K 120, a boolean K, a substrate
+        side 0: FIELD-TYPE; a field missing: FIELD-MISSING; version 3: VERSION."""
+        edits = [lambda P: P.update(junction_ports=[]), lambda P: P.update(kind="window-port"), lambda P: P.update(K=120),
+                 lambda P: P.update(K=True), lambda P: P.update(substrate_side=0), lambda P: P.pop("device"),
+                 lambda P: P.update(problem_version=3)]
+        self.assertEqual([self.plan_refusal(edit_problem=f) for f in edits], ["FIELD-EXTRA"] + ["FIELD-TYPE"] * 4 +
+                         ["FIELD-MISSING", "VERSION"])
+
+    def test_the_plan_rows_rank_problem_and_box_are_checked(self):
+        """W16 (P10BC-R53): the plan's readings with another digest KEY; its K record not the problem file's K-RECORD; a
+        rank missing, null or a boolean RANK; a frame M = 2 I FIELD-TYPE; a box entry asked BOX (a named gap)."""
+        edits = [lambda p: p["problem"]["readings"][0].update(S=[[0.0, 0.0], [3.0, 0.0]]),
+                 lambda p: p["problem"].update(K_grow=0.5), lambda p: p.pop("rank"), lambda p: p.update(rank=None),
+                 lambda p: p.update(rank=True), lambda p: p["problem"]["frames"][0].update(M=[[2.0, 0.0], [0.0, 2.0]]),
+                 lambda p: p.update(box_of={"declared": {"Box": [0, 1]}})]
+        self.assertEqual([self.plan_refusal(edit_plan=f) for f in edits],
+                         ["KEY", "K-RECORD", "RANK", "RANK", "RANK", "FIELD-TYPE", "BOX"])
+
+    def build_record(self):
+        import gzip
+        p = os.path.join(self.target, "records", "build.json")
+        return json.loads(open(p).read() if os.path.exists(p) else gzip.decompress(open(p + ".gz", "rb").read()))
+
+    def test_the_k_record_and_its_check_and_a_drive_set_not_built_with_the_larger_k(self):
+        """the page's B, K row: records/build.json K_check {product, builder, word}, 'K-CHECK AGREE <name>' said; a record
+        above the drive set's K (the drive set not built with the larger): K-SENTENCE."""
+        said = []
+        se.write_model(self.tmp)
+        self.write()
+        word, name, _ = entry.write_entry(*self.args[:4], self.target.replace("/b0001", "/b0002"), said=said.append)
+        self.assertEqual((said, self.build_record()["K_check"]), (["K-CHECK AGREE %s" % name], {
+            "product": {"K": 80, "K_cause": "NONE"}, "builder": {"K": 80, "K_cause": "NONE"}, "word": "AGREE"}))
+        shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+        up = {"K": 160, "K_cause": "UNDECIDED"}
+        self.assertEqual(self.plan_refusal(edit_plan=lambda p: p["problem"].update(up), edit_problem=lambda P: P.update(up)),
+                         "K-SENTENCE")
+
+    def test_a_wall_failing_the_wall_checks_is_stored_not_built_without_its_basis(self):
+        """SCH-R34 (draft 7b's G6): a group with FAR-FACE contacts only: NOT-BUILT CONDUCTORS, no entry.npz, the refusal in
+        records/build.json 'wall'; never a stop of the writer."""
+        def far_face(m):
+            p, dp = os.path.join(m, "drive", "basis.npz"), os.path.join(m, "drive", "drive.json")
+            A = dict(np.load(p))
+            A["sheet"][A["group"] == 1] = 2
+            np.savez(p, **A)
+            se.dump(dp, dict(json.load(open(dp)), wall_sha256=drive.wall_sha256(A["X"], A["T"], A["group"], A["sheet"])))
+        far_face(se.write_model(self.tmp)[0])
+        word, _, sha = self.write()
+        e, _ = self.stored()
+        self.assertEqual((word, sha, e["not_built"]["cause"], e["not_built"]["chain"], self.build_record()["wall"]["refused"]),
+                         ("NOT-BUILT", "-", "CONDUCTORS", ["wall:NO-SHEET-CONTACT"], "NO-SHEET-CONTACT"))
+        self.assertFalse(os.path.exists(os.path.join(self.target, "entry.npz")))
+
+    def test_the_store_check_names_an_index_out_of_the_one_order(self):
+        """SCH-R38: rows in the one order (rank null last, rank, key, build serial, name) pass; another order INDEX-ORDER."""
+        rows = [{"rank": r, "key": k, "name": "3d/%s/x/y/NONE/b%04d" % (k, s)} for r, k, s in
+                ((1, "b", 1), (1, "b", 2), (2, "a", 1), (None, "a", 3))]
+        entrycheck.index_order({"Entries3D": rows, "Sections": []})
+        with self.assertRaises(entrycheck.EntryRefused) as x:
+            entrycheck.index_order({"Entries3D": rows[::-1], "Sections": []})
+        self.assertEqual(x.exception.name, "INDEX-ORDER")
+
+    def test_the_test_option_reads_version_1_into_a_test_library_only(self):
+        """P10BC-R53, W17: no test library: TEST-LIBRARY; a version-2 problem under TEST: TEST; in a test library: stored,
+        converted from its problem file, no problem record, the substrate side from the device's plane at z0."""
+        v1 = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0}
+        got = [self.plan_refusal(edit_problem=lambda P: (P.clear(), P.update(v1)), test=True), self.plan_refusal(test=True)]
+        self.assertEqual(got, ["TEST-LIBRARY", "TEST"])
+        se.write_model(self.tmp, problem_version=1)
+        os.makedirs(os.path.join(self.tmp, "store"))
+        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True})
+        prob = os.path.join(self.tmp, "problem.json")
+        P = entry.read_problem(prob, test=True)
+        t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE", "b0001")
+        mdir = os.path.join(self.tmp, "m")
+        plan = dict(se.PLAN, legs=[{"name": "run-thick-r", "config": os.path.join(mdir, "lib", "thick-r", "config.json"),
+                                    "level": 0}], limit_form="NONE")
+        legs = [{"leg": "run-thick-r", "dir": os.path.join(self.tmp, "runs", "thick-r", "fetched"), "end_word": "DONE",
+                 "node_h": 0.25}]
+        word = entry.write_entry(prob, plan, legs, os.path.join(mdir, "drive", "basis.npz"), t, test=True)[0]
+        e = json.load(open(os.path.join(t, "entry.json")))
+        self.assertEqual((word, (e["converted_from"] or {}).get("sha256"), e["problem"], e["substrate_side"],
+                          e["recorded"]["metal_definition"]), ("STORED", entrycheck.sha256(prob), None, -1, None))
+
+    def test_a_page_entry_copies_the_problems_substrate_side_and_names_its_metal_definition(self):
+        """the page's B (substrate_side: A's, copied) and T2 (metal_definition '<name> <version>', W20); rank the plan's."""
+        se.write_model(self.tmp)
+        P = json.load(open(os.path.join(self.tmp, "problem.json")))
+        se.dump(os.path.join(self.tmp, "problem.json"), dict(P, substrate_side=1))
+        self.write()
+        e, _ = self.stored()
+        self.assertEqual((e["substrate_side"], e["recorded"]["metal_definition"], e["rank"], e["problem"], e["box_of"]),
+                         (1, entry.METAL_DEFINITION, 7, se.PLAN_PROBLEM, None))
+        self.assertTrue(entry.METAL_DEFINITION.startswith("devcut.device "))
+
     def test_the_builders_source_hash_covers_limit(self):
         """P10BC-R54 (MINOR-7): proof.builder_source_sha256 covers devcut/ and limit/ (which forms the served Q)."""
         lib = os.path.dirname(entry.HERE)
@@ -363,7 +491,17 @@ class EntryWriter(unittest.TestCase):
                  ("SLOTS", dict(edit_a=lambda e, A: A.update(seg_s0=np.concatenate([A["seg_s0"], A["seg_s0"][:1]])))),
                  ("LEVELS", dict(edit_e=lambda e, A: e["limit"].update(levels_um=[0.005, 0.01]))),
                  ("FIELD-TYPE", dict(edit_e=lambda e, A: e.update(not_built={"cause": "LEG", "chain": [], "end_words": {},
-                                                                            "node_h": 0.0})))]
+                                                                            "node_h": 0.0}))),
+                 ("TOPOLOGY", dict(edit_a=lambda e, A: A.update(T=np.vstack([A["T"], A["T"][:1]])))),     # draft 7b
+                 ("K-RECORD", dict(edit_e=lambda e, A: e["problem"].update(K=160, K_cause="UNDECIDED"))),
+                 ("KEY", dict(edit_e=lambda e, A: e["problem"]["readings"][0].update(S=[[0.0, 0.0], [2.0, 0.0]]))),
+                 ("BOX", dict(edit_e=lambda e, A: e.update(box_of={"parent": "3d/x/b0001", "region": {}, "region_sha256": "0",
+                                                                    "declared": {}}))),
+                 ("RANK", dict(edit_e=lambda e, A: e.update(rank=None))),
+                 ("FIELD-TYPE", dict(edit_e=lambda e, A: e.update(rank=True))),            # a boolean is never an int
+                 ("FIELD-TYPE", dict(edit_e=lambda e, A: e["problem"]["frames"][0].update(M=[[2.0, 0.0], [0.0, 2.0]]))),
+                 ("FIELD-EXTRA", dict(edit_e=lambda e, A: e.update(junction_ports=[]))),   # no port field (D2493)
+                 ("STAMP", dict(edit_e=lambda e, A: e.update(K_cause="UNDECIDED")))]
         self.assertEqual([plant(**kw) for _, kw in cases], [n for n, _ in cases])
 
     def convergence(self, e_hi_sa):
@@ -404,9 +542,9 @@ class EntryWriter(unittest.TestCase):
             rc2 = entry.main(argv)
             rc3 = entry.main(argv[:-1] + [t.replace("/b0001", "/x0003")])
         lines = out.getvalue().splitlines()
-        self.assertEqual((rc, lines[0].split()[:3]), (0, ["ENTRY", "STORED", os.path.relpath(argv[-1], os.path.join(self.tmp,
-                                                                                                               "store"))]))
-        self.assertEqual((rc2, lines[1].split()[:2], rc3, lines[-1].split()[:2]), (3, ["ENTRY", "REFUSED-EXISTS"], 2,
+        name = os.path.relpath(argv[-1], os.path.join(self.tmp, "store"))
+        self.assertEqual((rc, lines[0].split(), lines[1].split()[:3]), (0, ["K-CHECK", "AGREE", name], ["ENTRY", "STORED", name]))
+        self.assertEqual((rc2, lines[2].split()[:2], rc3, lines[-1].split()[:2]), (3, ["ENTRY", "REFUSED-EXISTS"], 2,
                                                                                  ["ENTRY", "REFUSED-INPUT"]))
         self.assertEqual(len(lines[-1].split()), 4)
 

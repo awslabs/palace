@@ -245,6 +245,18 @@ def k_of_inputs(inputs):
     return (K_RAISED if cause != "NONE" else K_BASE), cause
 
 
+def k_stored(K, cause, P):
+    """THE STORED K (the page's B, K row; P10BC-R42, R53): with the problem's record (a version-2 problem's K, K_cause:
+    the product's) the larger of it and the builder's (K, CAUSE), the cause of the side that gave it (the product's on a
+    tie), and K_check {product, builder, word AGREE or DISAGREE}; no record (a TEST problem): the builder's, no check."""
+    if P.get("K") is None:
+        return K, cause, None
+    prod = (int(P["K"]), P["K_cause"])
+    want = prod if prod[0] >= K else (K, cause)
+    return want[0], want[1], {"product": {"K": prod[0], "K_cause": prod[1]}, "builder": {"K": K, "K_cause": cause},
+                              "word": "AGREE" if prod == (K, cause) else "DISAGREE"}
+
+
 def outward(X, T, lo, hi, R):
     """N2's triangle test: c + 1e-3 R n outside the box [lo, hi] and c - 1e-3 R n inside, n = (X1 - X0) x (X2 - X0)."""
     a, b, c = X[T[:, 0]], X[T[:, 1]], X[T[:, 2]]
@@ -338,19 +350,20 @@ def make(mdir, tag, P, out=None):
     page refuses raises Refused (NOT-BUILT, cause CONDUCTORS) and writes nothing."""
     out = out or os.path.join(mdir, "drive")
     c = cut_wall(mdir, tag, P)
-    G, K, X, T, group = len(c["gmap"]), c["K"], c["X"], c["T"], c["group"]
+    G, X, T, group = len(c["gmap"]), c["X"], c["T"], c["group"]
+    K, cause, check = k_stored(c["K"], c["K_cause"], P)   # the record's K when larger: the basis holds the stored K
     zs = c["sheets_z"]  # P10BC-R34: every sheet plane of the cut, of both chips, from the cut's facts
     sheet = sheet_flags(X, group, zs)
     try:
         comps = wall_refusal(X, T, group, sheet, G)
     except Refused as r:                              # P10BC-R54: the refusal keeps the K and the box computed before it
-        r.computed = {"K": K, "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
+        r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
         raise
     V, lam = wall_basis(X, T, group, G, K)
     rows = ["lift-%03d" % k for k in range(1, G)] + ["mode-%03d" % j for j in range(K)]
     rec = {"tag": tag, "mesh_sha256": msh2.sha256_file(os.path.join(mdir, "mesh", "w0000", "thick-%s.msh2" % tag)),
-           "K": K, "K_cause": c["K_cause"], "k_inputs": c["k_inputs"], "eigen_gap_at_80": eigen_gap(lam, K_BASE),
+           "K": K, "K_cause": cause, "K_check": check, "k_inputs": c["k_inputs"], "eigen_gap_at_80": eigen_gap(lam, K_BASE),
            "groups": groups_record(c, c["gmap"], c["metal"], X, group, sheet, float(P["z0"])), "walls": c["walls"], "rows": rows,
            "wall_vertices": int(len(X)), "wall_triangles": int(len(T)), "wall_sha256": wall_sha256(X, T, group, sheet),
            "triangles_turned": c["turned"],

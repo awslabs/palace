@@ -1,13 +1,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """THE ENTRY WRITER'S OWN READ OF WHAT IT MADE (the schema page P2: '<target>.partial ... checked by F5 (1) and every check
-of R'; the page's reference tool idv2-schema tools/schema2.py, sha256 841f5610904921ca..., read_build, ported for a 3D
-entry): check(entry_dir, field) raises EntryRefused(name, why) with the page's name of the first check that fails, in the
+of R'; the page of record DRAFT 7b and its reference tool idv2-schema tools/schema2.py, sha256 ad2dfd25af41f0bf..., read_build,
+ported for a 3D entry): check(entry_dir, field) raises EntryRefused(name, why) with the page's name of the first check that fails, in the
 page's order: R1 the fields (C4: VERSION, FIELD-MISSING, FIELD-EXTRA, FIELD-TYPE; the nested objects; LEVELS), F5 (1)
 NPZ-SHA, R3 the archive (ZIP, CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA, NPY-FORMAT, DTYPE, ORDER, SHAPE, CHECK-IN-Q,
-NONFINITE), R4-R7 the geometry (ZERO, FRAME, INDEX, SHEET, DEGENERATE, GROUPS, NORMAL-INWARD, NO-CONTACT, the wall's
-NO-SHEET-CONTACT and, for a Maxwell field, NO-SHARED-GROUP: SCH-R26 / R29), R8-R9 the basis (BASIS, ORTHONORMAL, SYMMETRY,
-CHECK, SLOTS), R10's stamp classes and K (STAMP, STAMP-CLASS). What needs the index (JSON-SHA, the index's stamps,
+NONFINITE), R4-R7 the geometry (ZERO, FRAME, INDEX, SHEET, DEGENERATE, TOPOLOGY, GROUPS, NORMAL-INWARD, NO-CONTACT, the
+wall's NO-SHEET-CONTACT (a far-face-only group too) and, for a Maxwell field, NO-SHARED-GROUP: SCH-R26 / R29), R8-R9 the
+basis (BASIS, ORTHONORMAL, SYMMETRY, CHECK, SLOTS), R10's stamp classes and K (STAMP, K-RECORD, STAMP-CLASS), R11 (KEY,
+BOX, RANK). The store check index_order names INDEX-ORDER (SCH-R38). What needs the index (JSON-SHA, the index's stamps,
 CONVERTED, SERVED, LISTING) is the job driver's store step's (S4) and the reader's: the index is never this package's."""
 import hashlib
 import io
@@ -20,14 +21,23 @@ import numpy as np
 TYPES = ("SA", "MS", "MA")
 STAMPS = {"profile", "interface_layers", "substrate_permittivity", "R_um", "length_unit", "t_R", "metal_law", "crack_form",
           "rule_version"}
-RECORDED = {"image", "tools", "threads", "platform", "ranks", "mesh_sha256", "inputs_sha256", "recipe_constants"}
+RECORDED = {"image", "tools", "threads", "platform", "ranks", "mesh_sha256", "inputs_sha256", "metal_definition",
+            "recipe_constants"}
 FIELDS = {"entry_version": int, "family": str, "kind": str, "key": str, "name": str, "build_serial": int,
           "supersedes": (str, None), "state": str, "flags": list, "not_built": (dict, None), "converted_from": (dict, None),
           "npz_sha256": (str, None), "box": dict, "groups": list, "rep_conductors": list, "K": int, "K_cause": str,
           "slots": int, "owned_slots": int, "limit": dict, "convergence": (dict, None), "stamps": dict, "recorded": dict,
-          "proof": dict, "created_utc": str, "frame": dict}
+          "proof": dict, "created_utc": str, "frame": dict, "rank": (int, None), "box_of": (dict, None),
+          "substrate_side": int, "problem": (dict, None)}             # draft 7b's B for a 3D entry
+PROBLEM = {"readings": list, "frames": list, "K": int, "K_cause": str, "K_grow": float}   # B's problem (P6-R8)
+PROBLEM_FILE = {"problem_version": int, "kind": str, "key_digest": str, "t_R": float, "R": float, "O": list, "chord": list,
+                "S": list, "z0": float, "zf": (float, None), "dz_R": (float, None), "A": list, "B": list, "lab": list,
+                "cond": list, "own": list, "ground": list, "profile": dict, "owned": list, "members": list,
+                "substrate_side": int, "K": int, "K_cause": str, "K_grow": float, "device": dict}   # A (draft 7b)
+KINDS = ("corner-single-vertex", "corner-compound", "corner-fillet", "window-plain", "window-facing-other",
+         "window-junction-gap")                    # A's kinds (no 'window-port': decision 2493, SCH-R36)
 CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG")
-K_CAUSES = ("JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "NONE")
+K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")
 EPS_M = 2.0 ** -40
 
 
@@ -50,8 +60,19 @@ def strict(d, spec, where, version_key=None, version=None):
         raise EntryRefused("FIELD-MISSING" if miss else "FIELD-EXTRA", "%s %s" % (where, miss or extra))
     for k, t in spec.items():
         ts = tuple(type(None) if x is None else x for x in (t if isinstance(t, tuple) else (t,)))
-        if not isinstance(d[k], ts) or (ts == (int,) and isinstance(d[k], bool)):
+        if not isinstance(d[k], ts) or (isinstance(d[k], bool) and bool not in ts):   # a boolean never an int (C4)
             raise EntryRefused("FIELD-TYPE", "%s %s" % (where, k))
+
+
+def problem_file(P):
+    """A's reader (C4): version 2 strict (a port field FIELD-EXTRA), the kind one of A's six, members rows {member,
+    stretch}, substrate_side -1 or +1, the K record's domain (FIELD-TYPE)."""
+    strict(P, PROBLEM_FILE, "problem file", "problem_version", 2)
+    for i, r in enumerate(P["members"]):
+        strict(r, {"member": str, "stretch": list}, "problem file members[%d]" % i)
+    if P["kind"] not in KINDS or P["substrate_side"] not in (-1, 1) or not k_domain_ok(P["K"], P["K_cause"]):
+        raise EntryRefused("FIELD-TYPE", "problem file kind %r substrate_side %r K %r K_cause %r" % (
+            P["kind"], P["substrate_side"], P["K"], P["K_cause"]))
 
 
 def fields(e):
@@ -83,6 +104,47 @@ def fields(e):
         raise EntryRefused("FIELD-TYPE", "limit.levels_um %r" % (lv,))
     if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):
         raise EntryRefused("LEVELS", "limit.levels_um %r" % (lv,))
+    nested7(e)
+
+
+def nested7(e):
+    """draft 7b's nested objects (R1): substrate_side -1 or +1; problem (problem_record); box_of strict (I4, SCH-R37)."""
+    if e["substrate_side"] not in (-1, 1):
+        raise EntryRefused("FIELD-TYPE", "substrate_side %r" % (e["substrate_side"],))
+    if e["problem"] is not None:
+        problem_record(e["problem"])
+    if e["box_of"] is not None:
+        strict(e["box_of"], {"parent": str, "region": dict, "region_sha256": str, "declared": dict}, "box_of")
+
+
+def problem_record(p, where="problem"):
+    """B's problem (P6-R8; the plan's bytes): strict at its top level, an object a reading, one frame a reading of B's
+    form (O float[2], M float[2][2] passing H4 and C3), the K record's domain; else FIELD-TYPE (C4)."""
+    strict(p, PROBLEM, where)
+    if not all(isinstance(r, dict) for r in p["readings"]) or len(p["frames"]) != len(p["readings"]):
+        raise EntryRefused("FIELD-TYPE", "%s: %d readings, %d frames" % (where, len(p["readings"]), len(p["frames"])))
+    for i, r in enumerate(p["frames"]):
+        strict(r, {"O": list, "M": list}, "%s.frames[%d]" % (where, i))
+        if not frame_form_ok(r["O"], r["M"]):
+            raise EntryRefused("FIELD-TYPE", "%s.frames[%d] %r" % (where, i, r))
+    if not k_domain_ok(p["K"], p["K_cause"]):
+        raise EntryRefused("FIELD-TYPE", "%s: the K record K %r, K_cause %r" % (where, p["K"], p["K_cause"]))
+
+
+def k_domain_ok(K, cause):
+    """B: K 80 or 160, K_cause one of K_CAUSES, 160 iff the cause is not NONE (the stored K and its record alike)."""
+    return type(K) is int and K in (80, 160) and cause in K_CAUSES and (K == 160) == (cause != "NONE")
+
+
+def frame_form_ok(O, M):
+    """B (SCH-R36): a reading frame: O float[2], M float[2][2] passing H4 (1e-12) and C3 (the canonical zero)."""
+    if not (isinstance(O, list) and len(O) == 2 and all(type(v) is float for v in O) and isinstance(M, list) and len(M) == 2
+            and all(isinstance(r, list) and len(r) == 2 and all(type(v) is float for v in r) for r in M)):
+        return False
+    m, o = np.array(M, float), np.array(O, float)
+    canon = np.where(np.abs(m) <= EPS_M, 0.0, np.where(np.abs(np.abs(m) - 1.0) <= EPS_M, np.sign(m), m)) + 0.0
+    return bool(np.array_equal(canon.view(np.uint64), m.view(np.uint64)) and not np.any(np.signbit(o) & (o == 0)) and
+                np.abs(m @ m.T - np.eye(2)).max() <= 1e-12)
 
 
 def member_names(e):
@@ -171,11 +233,33 @@ def wall_components(A, field):
     e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
     n, comp = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(g), len(g))), directed=False)
     sg = [set(g[(comp == k) & (sh == 1)].tolist()) for k in range(n)]
-    if not all(sg) or not any(0 in s for s in sg):
-        raise EntryRefused("NO-SHEET-CONTACT", "components %s of %d" % ([k for k, s in enumerate(sg) if not s], n))
+    ff = sorted(set(g[sh == 2].tolist()) - set(g[sh == 1].tolist()))   # G6 (draft 7): a group with FAR-FACE contacts only
+    if not all(sg) or not any(0 in s for s in sg) or ff:
+        raise EntryRefused("NO-SHEET-CONTACT", "components %s of %d; far-face-only groups %s" % (
+            [k for k, s in enumerate(sg) if not s], n, ff))
     s0 = set().union(*(s for s in sg if 0 in s))
     if field == "maxwell" and any(not s & s0 for s in sg):
         raise EntryRefused("NO-SHARED-GROUP", "components %s of %d" % ([k for k, s in enumerate(sg) if not s & s0], n))
+
+
+def wall_refusal(A, G):
+    """SCH-R34: THE WALL CHECKS a NOT-BUILT is stored without its basis for (raised, never a stop of the writer):
+    NO-CONTACT (a group with no contact vertex), NO-SHEET-CONTACT (wall_components' electrostatic reading)."""
+    g = A["group"]
+    if set(range(G)) - set(np.unique(g[g >= 0]).tolist()):
+        raise EntryRefused("NO-CONTACT", "groups %s" % sorted(set(range(G)) - set(np.unique(g[g >= 0]).tolist())))
+    wall_components(A, "electrostatic")
+
+
+def topology(A):
+    """N6: THE WALL IS A SURFACE: no two triangles on the same three vertices, no edge on more than two triangles, every
+    vertex in a triangle (exact counts; TOPOLOGY)."""
+    T = A["T"].astype(np.int64)
+    per_edge = np.unique(np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1), axis=0, return_counts=True)[1]
+    rep, lone = len(T) - len(np.unique(np.sort(T, axis=1), axis=0)), len(A["X"]) - len(np.unique(T.ravel()))
+    if rep or per_edge.max() > 2 or lone:
+        raise EntryRefused("TOPOLOGY", "%d repeated, %d edges on more than two, %d vertices in none" % (
+            rep, int((per_edge > 2).sum()), lone))
 
 
 def geometry(e, A, R, field):
@@ -200,6 +284,7 @@ def geometry(e, A, R, field):
     area = triangles(A["X"], T)[2]
     if area.min() < 1e-14 * np.median(area):
         raise EntryRefused("DEGENERATE", "%d" % int(np.sum(area < 1e-14 * np.median(area))))
+    topology(A)                                             # N6 (P7M-R19), after DEGENERATE
     kinds = [x["kind"] for x in e["groups"]]
     if [x["group"] for x in e["groups"]] != list(range(G)) or ("GROUND" in kinds and kinds[0] != "GROUND"):
         raise EntryRefused("GROUPS", "groups %s kinds %s (G2)" % ([x["group"] for x in e["groups"]], kinds))
@@ -249,9 +334,15 @@ def basis(e, A):
 
 
 def stamps(e):
-    """R10's part without the index: STAMP (K with K_cause), STAMP-CLASS (the two classes exact)."""
-    if e["K"] not in (80, 160) or e["K_cause"] not in K_CAUSES or (e["K"] == 160) != (e["K_cause"] != "NONE"):
+    """R10's part without the index: STAMP (K with K_cause), K-RECORD (the stored K at least its record's, problem.K; a
+    converted entry has none), STAMP-CLASS (the two classes exact)."""
+    if not k_domain_ok(e["K"], e["K_cause"]):
         raise EntryRefused("STAMP", "K %r with K_cause %r" % (e["K"], e["K_cause"]))
+    rec = e["problem"] if e["converted_from"] is None else {"K": 0, "K_cause": "", "K_grow": 0.0}
+    if not (isinstance(rec, dict) and type(rec.get("K")) is int and isinstance(rec.get("K_cause"), str) and
+            type(rec.get("K_grow")) is float and e["K"] >= rec["K"]):     # P6-R28: no record, or below it: K-RECORD
+        raise EntryRefused("K-RECORD", "the stored K %d against its record %r" % (e["K"], rec and {
+            k: rec.get(k) for k in ("K", "K_cause", "K_grow")}))
     if set(e["stamps"]) != STAMPS or set(e["recorded"]) != RECORDED:
         raise EntryRefused("STAMP-CLASS", "stamps %s / recorded %s" % (sorted(set(e["stamps"]) ^ STAMPS),
                                                                     sorted(set(e["recorded"]) ^ RECORDED)))
@@ -263,6 +354,35 @@ def sha256(path):
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def canon_digest(obj):
+    """I1 (SCH-R31): THE KEY DIGEST's one definition: sha256 of the canonical JSON (sorted keys, ',' and ':', no NaN)."""
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def json7(e):
+    """R11 (JSON-level) in the page's order: KEY (the digest of problem.readings; a converted entry's null problem: none),
+    BOX (this builder stores no entry built for a box: P10BC-R53, a named gap), RANK (an integer, null exactly for a box
+    entry, never a boolean)."""
+    if e["problem"] is not None and e["key"] != canon_digest(e["problem"]["readings"]):
+        raise EntryRefused("KEY", "key %s against the digest of its problem's readings" % e["key"][:16])
+    if e["box_of"] is not None:
+        raise EntryRefused("BOX", "an entry built for a box: not built by the device-cut builder (a named gap)")
+    if (e["rank"] is None) != (e["box_of"] is not None) or isinstance(e["rank"], bool):
+        raise EntryRefused("RANK", "rank %r with box_of %s" % (e["rank"], "set" if e["box_of"] is not None else "null"))
+
+
+def index_order(idx):
+    """SCH-R38, THE STORE CHECK: the index's Entries3D and Sections each in THE ONE ORDER (rank null last, rank, key, build
+    serial, name); another order is the index writer's defect, named INDEX-ORDER (never a refusal of a run)."""
+    def order(r):
+        return (r["rank"] is None, r["rank"] if r["rank"] is not None else 0, r["key"], int(r["name"].rsplit("/b", 1)[1]),
+                r["name"])
+    for part in ("Entries3D", "Sections"):
+        rows = idx[part]
+        if [order(r) for r in rows] != sorted(order(r) for r in rows):
+            raise EntryRefused("INDEX-ORDER", "%s: the rows are not in the page's one order" % part)
 
 
 def check(d, field="electrostatic"):
@@ -286,4 +406,5 @@ def check(d, field="electrostatic"):
         geometry(e, A, float(e["stamps"]["R_um"]), field)
         basis(e, A)
     stamps(e)
+    json7(e)
     return A

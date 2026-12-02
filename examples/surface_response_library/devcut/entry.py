@@ -12,8 +12,9 @@ basis.npz beside drive.json; MODEL_DIR/build.json, kinds.json, frame.json; MODEL
 <leg>/config.json; the traces' manifest MODEL_DIR/traces/trace-manifest.tsv unless the plan row names one. EVERY INPUT IS
 BOUND TO THE MODEL (P10BC-R52): each leg by the harness's inputs.json beside its fetched directory, the basis by drive.json's
 wall_sha256, a BUILT entry by its trace manifest and the traces its stored archive re-makes.
-    python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T
-    -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->'"""
+    python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T [--test]
+    -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->' (before it 'K-CHECK <word>
+    <name>' when the problem holds its K record); the page of record: draft 7b (decision 2498)."""
 import argparse
 import csv
 import gzip
@@ -38,31 +39,84 @@ KIND_OF_V1 = {"single_vertex": "corner-single-vertex", "compound": "corner-compo
               "junction-gap": "window-junction-gap"}
 KEPT_PLAIN = ("build.json", "convergence.json", "problem.json")   # I2: kept as they are under 4,096 bytes
 HERE = os.path.dirname(os.path.abspath(__file__))
+METAL_DEFINITION = "devcut.device %s" % entrycheck.sha256(os.path.join(HERE, "device.py"))[:16]   # T2 (W20)
 
 
 class InputRefused(Exception):
     """an input of the entry writer missing or inconsistent (REFUSED-INPUT)."""
 
 
-def read_problem(path):
-    """the problem file: version 2 (the page's A: key_digest, kind, t_R, profile object) or version 1 (the device-cut lane's
-    problem_io, read by the tests and the A7 assets: key = the file's sha256 as the page's reference converter makes it;
-    kind from model_kind; profile a list; t_R of record). Returns {key, kind, t_R, profile, raw}."""
+def read_problem(path, test=False):
+    """THE PROBLEM FILE: version 2, strict by the page's A (C4; six kinds, no 'window-port': SCH-R36; members rows;
+    substrate_side +-1; the K record's domain); a version-1 file (the lanes' problem_io) REFUSED-INPUT VERSION unless
+    TEST (P10BC-R53: key = the file's sha256, kind from model_kind, profile a list, t_R of record, no K record). Returns
+    {key, kind, t_R, profile, raw, v1, K, K_cause, K_grow, substrate_side}."""
     with open(path, "rb") as f:
         raw = f.read()
-    P = json.loads(raw)
-    v = P.get("problem_version", P.get("version"))
-    if v == 2:
-        prof, key, kind, t_R = P["profile"], P["key_digest"], P["kind"], float(P["t_R"])
-    elif v == 1:
-        prof, key = dict(zip(PROFILE_NAMES, P["profile"])), hashlib.sha256(raw).hexdigest()
-        kind, t_R = KIND_OF_V1.get(str(P.get("model_kind") or P["kind"]).lower().replace(" ", "_")), T_R_OF_RECORD
+    P, out = json.loads(raw), {"raw": raw, "v1": False, "K": None, "K_cause": None, "K_grow": None, "substrate_side": None}
+    if P.get("problem_version", P.get("version")) == 1 and "problem_version" not in P:
+        if not test:
+            raise InputRefused("VERSION: %s is a version-1 problem file: read only under the TEST option" % path)
+        out.update(v1=True, key=hashlib.sha256(raw).hexdigest(), t_R=T_R_OF_RECORD, profile=dict(zip(PROFILE_NAMES, P["profile"])),
+                   kind=KIND_OF_V1.get(str(P.get("model_kind") or P["kind"]).lower().replace(" ", "_")))
+        if out["kind"] is None:
+            raise InputRefused("FIELD-TYPE: problem %s: kind %r" % (path, P.get("model_kind") or P["kind"]))
     else:
-        raise InputRefused("problem %s: version %r" % (path, v))
-    if kind not in KIND_OF_V1.values() or sorted(prof) != sorted(PROFILE_NAMES):   # the page's A: seven kinds
-        raise InputRefused("problem %s: kind %r profile %r" % (path, kind, prof))
-    return {"key": key, "kind": kind, "t_R": t_R, "profile": {k: float(prof[k]) for k in PROFILE_NAMES}, "raw": raw,
-            "K": P.get("K") if v == 2 else None, "K_cause": P.get("K_cause") if v == 2 else None}
+        try:
+            entrycheck.problem_file(P)
+        except entrycheck.EntryRefused as x:
+            raise InputRefused("%s (problem %s)" % (x, path))
+        out.update(key=P["key_digest"], kind=P["kind"], t_R=P["t_R"], profile=P["profile"], K=P["K"], K_cause=P["K_cause"],
+                   K_grow=P["K_grow"], substrate_side=P["substrate_side"])
+    if sorted(out["profile"]) != sorted(PROFILE_NAMES) or any(type(v) not in (int, float) for v in out["profile"].values()):
+        raise InputRefused("FIELD-TYPE: problem %s: profile %r" % (path, out["profile"]))
+    return dict(out, profile={k: float(out["profile"][k]) for k in PROFILE_NAMES})
+
+
+def plan_record(plan_row, P):
+    """THE PLAN'S PART OF THE ENTRY (W16): (rank, problem). An entry built for a box (the plan row's box_of) REFUSED-INPUT
+    BOX (this builder builds none: a named gap, P10BC-R53); the rank an integer (RANK); the problem = the plan's exact bytes
+    {readings, frames, K, K_cause, K_grow} (B; FIELD-* by C4), its readings' digest the problem file's key_digest (KEY,
+    SCH-R31) and its K record the problem file's (K-RECORD); a version-1 problem (TEST) has none."""
+    if plan_row.get("box_of") is not None:
+        raise InputRefused("BOX: the plan row asks an entry built for a box: the device-cut builder builds none (a named gap)")
+    rank = plan_row.get("rank")
+    if type(rank) is not int:
+        raise InputRefused("RANK: the plan row's rank %r is not an integer (null only for a box entry)" % (rank,))
+    if P["v1"]:
+        return rank, None
+    p = plan_row.get("problem")
+    try:
+        entrycheck.problem_record(p, "the plan row's problem")
+    except entrycheck.EntryRefused as x:
+        raise InputRefused(str(x))
+    if entrycheck.canon_digest(p["readings"]) != P["key"]:
+        raise InputRefused("KEY: the digest of the plan's readings is not the problem file's key_digest %s" % P["key"][:16])
+    if [p[k] for k in ("K", "K_cause", "K_grow")] != [P[k] for k in ("K", "K_cause", "K_grow")]:
+        raise InputRefused("K-RECORD: the plan's K record %r is not the problem file's %r" % (
+            [p[k] for k in ("K", "K_cause", "K_grow")], [P[k] for k in ("K", "K_cause", "K_grow")]))
+    return rank, p
+
+
+def test_library(target):
+    """W17 (P10BC-R53): what the TEST option stores goes to a TEST library: the target's store holds its index
+    process-library.json with Test true (I3, SCH-R16), else REFUSED-INPUT TEST-LIBRARY."""
+    store = target
+    for _ in range(6):
+        store = os.path.dirname(store)
+    p = os.path.join(store, "process-library.json")
+    if not (os.path.isfile(p) and load(p).get("Test") is True):
+        raise InputRefused("TEST-LIBRARY: the TEST option writes only into a test library (%s with Test true)" % p)
+
+
+def device_substrate_side(mdir, z0):
+    """H4's rule for an entry with no problem record (a TEST entry): the own sheet's substrate side from the device's plane
+    at z0 (facing up: the substrate below, -1; facing down: +1); never a literal."""
+    with np.load(os.path.join(mdir, "device.npz"), allow_pickle=False) as z:
+        pl = [p for p in json.loads(str(z["planes_json"])) if abs(float(p["z"]) - z0) <= 1e-6]
+    if len(pl) != 1 or pl[0].get("facing") not in ("up", "down"):
+        raise InputRefused("SUBSTRATE-SIDE: no one device plane with its facing at z0 = %r" % z0)
+    return -1 if pl[0]["facing"] == "up" else 1
 
 
 def profile_stamp(profile):
@@ -394,7 +448,7 @@ def target_name(target, P, form):
     parts = target.split("/")
     if len(parts) < 7 or "/".join(parts[-6:-1]) != parent or len(parts[-1]) != 5 or parts[-1][0] != "b" or \
             not parts[-1][1:].isdigit():
-        raise InputRefused("the target %s is not <store>/%s/b<NNNN>" % (target, parent))
+        raise InputRefused("TARGET: %s is not <store>/%s/b<NNNN>" % (target, parent))
     return "/".join(parts[-6:]), int(parts[-1][1:])
 
 
@@ -406,18 +460,27 @@ def drive_refusal(basis):
 
 
 def k_of(drive, refused, P):
-    """P10BC-R54 (MINOR-1, MINOR-3): the (K, K_cause) stored: the drive set's (or its refusal's, when it computed one),
-    re-read from its recorded inputs by the K sentence (devcut.drive.k_of_inputs: a mismatch K-SENTENCE); else the
-    problem's record; never a default (NO-K)."""
-    rec = drive if drive is not None else refused if refused and "K" in refused else None
-    if rec is not None:
-        if "k_inputs" not in rec or (rec["K"], rec["K_cause"]) != k_of_inputs(rec["k_inputs"]):
-            raise InputRefused("K-SENTENCE: the drive set's K %r %r is not the K sentence of its recorded inputs" % (
-                rec["K"], rec["K_cause"]))
-        return rec["K"], rec["K_cause"]
-    if P.get("K") is not None:
-        return P["K"], P["K_cause"]
-    raise InputRefused("NO-K: no K computed before the refusal and none recorded in the problem")
+    """P10BC-R53, R54: the (K, K_cause, K_check) stored. The builder's (K, K_cause) = the K sentence of the drive set's (or its
+    refusal's) recorded inputs (devcut.drive.k_of_inputs), as it recorded them (else K-SENTENCE); with the problem's record
+    (the product's): the larger K, the cause of the side that gave it (the product's on a tie), K_check {product, builder,
+    word AGREE|DISAGREE}, the drive set built with it (else K-SENTENCE); no builder evaluation: the record's; none: NO-K."""
+    src = drive if drive is not None else refused if refused and "K" in refused else None
+    prod = None if P.get("K") is None else (P["K"], P["K_cause"])
+    if src is None:
+        if prod is None:
+            raise InputRefused("NO-K: no K computed before the refusal and none recorded in the problem")
+        return prod[0], prod[1], None
+    chk = src.get("K_check")
+    b = (chk["builder"]["K"], chk["builder"]["K_cause"]) if chk else (src["K"], src["K_cause"])
+    if "k_inputs" not in src or b != k_of_inputs(src["k_inputs"]):
+        raise InputRefused("K-SENTENCE: the builder's K %r %r is not the K sentence of its recorded inputs" % b)
+    want = b if prod is None else prod if prod[0] >= b[0] else b
+    check = None if prod is None else {"product": {"K": prod[0], "K_cause": prod[1]}, "builder": {"K": b[0], "K_cause": b[1]},
+                                        "word": "AGREE" if prod == b else "DISAGREE"}
+    if drive is not None and ((drive["K"], drive["K_cause"]) != want or chk != check):
+        raise InputRefused("K-SENTENCE: the drive set's K %r %r is not the larger of its record and its sentence %r" % (
+            drive["K"], drive["K_cause"], want))
+    return want[0], want[1], check
 
 
 def state_of(build, drive, basis, rows):
@@ -438,12 +501,19 @@ def state_of(build, drive, basis, rows):
     return ("LEG", bad or ["no leg solved"]) if bad or not rows else (None, [])
 
 
-def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
+def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", test=False, said=None):
     """THE INTERFACE (the page's P2; T15-R3): the entry of the model whose basis is BASIS into TARGET (via .partial);
-    returns (word, name, npz sha256 or '-'), word STORED, NOT-BUILT or REFUSED-EXISTS; raises InputRefused."""
-    target, basis, P = os.path.abspath(target).rstrip("/"), os.path.abspath(basis), read_problem(problem)
+    returns (word, name, npz sha256 or '-'), word STORED, NOT-BUILT or REFUSED-EXISTS; raises InputRefused. TEST: a
+    version-1 problem's entry, stamped converted, into a test library (P10BC-R53, W17). SAID: a callable given the
+    writer's other printed lines ('K-CHECK <AGREE|DISAGREE> <name>')."""
+    target, basis, P = os.path.abspath(target).rstrip("/"), os.path.abspath(basis), read_problem(problem, test)
+    if test and not P["v1"]:
+        raise InputRefused("TEST: the TEST option reads version-1 problems only; %s is of the page's version 2" % problem)
     form = plan_row.get("limit_form") or "NONE"
     name, serial = target_name(target, P, form)
+    if P["v1"]:
+        test_library(target)
+    rank, prec = plan_record(plan_row, P)
     if os.path.exists(target):
         return "REFUSED-EXISTS", name, "-"
     part, mdir = target + ".partial", os.path.dirname(os.path.dirname(basis))
@@ -478,25 +548,37 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
         A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive else ({}, None)
     except legread.LegRefused as x:
         raise InputRefused(str(x))
+    wall = None
+    try:                                              # SCH-R34: a wall failing the wall checks: stored without its basis
+        entrycheck.wall_refusal(A, len(drive["groups"])) if drive else None
+    except entrycheck.EntryRefused as x:
+        wall, A, cause, chain = {"refused": x.name, "why": str(x)}, {}, "CONDUCTORS", ["wall:%s" % x.name]
     fr = load(os.path.join(mdir, "frame.json"))
     M = canon_m(fr["M"])
     X, refused = A.get("X"), drive_refusal(basis) if drive is None else None
-    K, K_cause = k_of(drive, refused, P)
+    K, K_cause, K_check = k_of(drive, refused, P)
+    if refused and refused.get("sub") in ("NO-CONTACT", "NO-SHEET-CONTACT"):
+        wall = {"refused": refused["sub"], "why": refused.get("why")}
+    if wall and drive:                                # the box of the wall refused (its basis not stored)
+        with np.load(basis, allow_pickle=False) as z:
+            X = z["X"]
     box = {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else (refused or {}).get(
         "box") or {"lo": [], "hi": []}               # P10BC-R54: the refusal's box; no wall at all: the empty form (named)
     e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
          "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
          "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in rows)),
                                                   "end_words": {r["leg"]: r["end_word"] for r in rows}},
-         "converted_from": None, "npz_sha256": None,
+         "converted_from": {"lane_path": os.path.abspath(problem), "sha256": hashlib.sha256(P["raw"]).hexdigest()} if P["v1"]
+         else None, "npz_sha256": None, "rank": rank, "box_of": None, "problem": prec,
+         "substrate_side": device_substrate_side(mdir, float(json.loads(P["raw"])["z0"])) if P["v1"] else P["substrate_side"],
          "box": box,
          "groups": [{k: g[k] for k in ("group", "kind", "served", "sheets")} for g in drive["groups"]] if drive else [],
          "rep_conductors": [[g["device_conductor"]] for g in drive["groups"]] if drive else [],
          "K": K, "K_cause": K_cause,
          "slots": libd["slots_n"], "owned_slots": libd["owned"],
          "limit": {"form": form, "levels_um": [r["level_um"] for r in rows], "exponents": expo}, "convergence": conv,
-         "stamps": st, "recorded": recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
-             mdir, "device.npz")}),
+         "stamps": st, "recorded": dict(recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
+             mdir, "device.npz")}), metal_definition=None if P["v1"] else METAL_DEFINITION),
          "proof": {"builder_source_sha256": tree_sha(os.path.dirname(HERE)), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
              os.path.join(HERE, "traces.py"))[:16], "trace_manifest": manifest},
          "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -510,7 +592,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
         e["limit"]["exponents"] = {t: None if rates[t] is None else float(rates[t]) for t in legread.TYPES}
     rec = {"build": build, "drive": {k: v for k, v in (drive or {}).items() if k != "lam"}, "legs": rows,
            "kinds": load(os.path.join(mdir, "kinds.json")) if os.path.isfile(os.path.join(mdir, "kinds.json")) else None,
-           "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"}}
+           "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"},
+           "K_check": K_check, "wall": wall}            # B's K row: the K check; X1 / SCH-R34: the wall's refusal
     items = [("build.json", dumps(rec).encode()), ("problem.json", P["raw"]), ("convergence.json", dumps(conv_rec).encode())]
     items += [("sources.json", dumps({"lam": drive["lam"], "rows": drive["rows"]}).encode())] if drive else []
     items += leg_items(rows, mdir)
@@ -535,6 +618,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
         shutil.rmtree(part, ignore_errors=True)
         raise
     os.rename(part, target)
+    if K_check is not None:                           # B's K row: printed and counted, never a refusal
+        (said or (lambda line: None))("K-CHECK %s %s" % (K_check["word"], name))
     return ("STORED" if cause is None else "NOT-BUILT"), name, e["npz_sha256"] or "-"
 
 
@@ -542,9 +627,10 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="python -m devcut.entry")
     for k in ("--problem", "--plan-row", "--legs", "--basis", "--target"):
         ap.add_argument(k, required=True)
+    ap.add_argument("--test", action="store_true", help="read a version-1 problem; its entry goes to a test library")
     a = ap.parse_args(argv)
     try:
-        word, name, sha = write_entry(a.problem, load(a.plan_row), load(a.legs), a.basis, a.target)
+        word, name, sha = write_entry(a.problem, load(a.plan_row), load(a.legs), a.basis, a.target, test=a.test, said=print)
     except Exception as x:                            # P10BC-R54 (MINOR-2): every failure ends in one ENTRY line
         why = str(x) if isinstance(x, InputRefused) else "%s: %s" % (type(x).__name__, x)
         print("REFUSED-INPUT %s" % why[:600].replace("\n", " "))

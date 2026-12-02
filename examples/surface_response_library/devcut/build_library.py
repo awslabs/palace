@@ -26,7 +26,6 @@ import numpy as np
 
 from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
 
-V2_FIELDS = ("kind", "key_digest", "t_R", "R", "O", "chord", "S", "z0", "A", "B", "lab", "cond", "own", "ground", "profile")
 R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
 LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
 
@@ -35,16 +34,13 @@ class StepRefused(Exception):
     """an input a step refuses (printed REFUSED, exit 2)."""
 
 
-def read_problem(path):
+def read_problem(path, test=False):
     """the model problem at PATH as the cut reads it, with 'page_kind' (the schema page's kind) and 'profile_list' (the
-    recipe's order): version 2 (the page's A; every field present) or version 1 (the device-cut lane's problem_io: the
-    lanes' assets). The version, the kind and the profile are checked by the entry writer's rule (one rule)."""
-    head = entry.read_problem(path)
+    recipe's order): version 2 (the page's A, strict) or, under TEST only, version 1 (the device-cut lane's problem_io: the
+    lanes' assets; P10BC-R53). The version, the kind and the profile are checked by the entry writer's rule (one rule)."""
+    head = entry.read_problem(path, test)
     with open(path) as f:
         P = json.load(f)
-    missing = [k for k in V2_FIELDS if k not in P] if P.get("problem_version") == 2 else []
-    if missing:
-        raise StepRefused("problem %s: the page's fields %s missing" % (path, ", ".join(missing)))
     for k in ("O", "chord", "A", "B"):
         P[k] = np.asarray(P[k], float)
     for k in ("lab", "cond"):
@@ -77,7 +73,7 @@ def step_mesh(a):
     one retry, the levels asked); the thick meshes kept for the drive set and the run, every other mesh kept as its sha256
     in build.json (the recheck re-makes it byte for byte)."""
     refuse_existing(os.path.join(a.model, "build.json"), "a build")
-    P = read_problem(a.problem)
+    P = read_problem(a.problem, a.test)
     cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
     levels = tuple(x for x in (a.levels or "").split(",") if x)
     b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True)
@@ -98,7 +94,7 @@ def step_configure(a):
     if not b["built"]:
         return "CONFIGURE", "NUMBER", mdir, "the build's %s" % b["cause"]
     refuse_existing(os.path.join(mdir, "drive"), "a drive set")
-    P, tag = read_problem(a.problem), b["base"]["final_tag"]
+    P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
     try:
         dr = drive.make(mdir, tag, P)
     except drive.Refused as r:
@@ -128,7 +124,7 @@ def step_plan(a):
     first) with the entry's parent name (I1: 3d/<key>/<recipe>/<profile stamp>/<limit form>; the serial is the driver's)."""
     out = os.path.join(a.model, "build-list.tsv")
     refuse_existing(out, "a build list")
-    pe = entry.read_problem(a.problem)
+    pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
     rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes)
     from limit import forms
@@ -208,6 +204,8 @@ def parser():
         s = sub.add_parser(name)
         for k in required:   # every path made absolute here: devcut.mesh.join runs in the package's directory
             s.add_argument(k, required=True, type=str if k == "--prefix" else os.path.abspath)
+        if "--problem" in required:     # P10BC-R53: a version-1 problem is read only under this option
+            s.add_argument("--test", action="store_true", help="read a version-1 problem (the lanes'; a test library's)")
     sub.choices["mesh"].add_argument("--levels", default="", help="the corner levels asked, e.g. cr2 (default: r only)")
     sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")

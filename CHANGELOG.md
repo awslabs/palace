@@ -297,6 +297,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT ENTRY WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7b
+    (decision 2498; ruling P10BC-R53; lane idv2-p10b2, closing round C3): a problem file of
+    version 1 is refused (REFUSED-INPUT VERSION) unless `--test`, whose entry is stamped converted
+    and goes only into a test library; version 2 is read strictly by the page's A (no port field,
+    six kinds); the plan row gives the rank and the plan's problem record, whose readings' digest
+    is asserted against the key (KEY) and whose K record against the problem file's; the stored K
+    is the larger of the record's and the builder's K sentence, the drive set is built with it and
+    the check (product, builder, AGREE or DISAGREE) is recorded and printed (`K-CHECK`); a wall
+    failing the wall checks is stored NOT-BUILT without its basis; an entry for a box is refused
+    (BOX: a named gap). `devcut/entrycheck.py` gains draft 7b's fields, a boolean never an integer,
+    TOPOLOGY, the far-face-only group, K-RECORD, KEY, BOX, RANK and the store check INDEX-ORDER.
+    The entries stored before stay of draft 6b's form. No Palace code, output or schema changes.
+
   - THE DEVICE-CUT ENTRY WRITER'S CLOSING FIXES (ruling P10BC-R54; lane idv2-p10b2, closing round
     C2): the served column (Q_ij, never Q_total_ij) and every end word but DONE (FAILED, LIMIT,
     CUT, CANCELED, NOT-RUN, any other) are tested; the stored K is re-read from the drive set's

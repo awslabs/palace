@@ -81,8 +81,9 @@ refuses (exit 2); a step never overwrites its own output: a re-make is a new mod
 No step calls the cluster: the job driver submits the legs, stores, proves and releases (P10BC-R14).
 
 INPUTS. The chip's thin device mesh (Gmsh 2.2) and its Palace configuration (JSON); the model
-problem (version 2, the schema page's A, written by the identification; version 1, the device-cut
-lane's files, read for the lanes' assets, its key the file's sha256): `kind`, `R` (um), the frame
+problem (version 2, the schema page's A of draft 7b, read strictly, written by the identification;
+version 1, the device-cut lane's files, read only under `--test` for the lanes' assets, its key the
+file's sha256): `kind`, `R` (um), the frame
 inputs `O`, `chord`, the pieces `A`, `B`, `lab` (4 x sheet + kind: 0 SERVED, 1 OWN, 2 GROUND,
 3 OTHER; a piece has its metal on its left), `cond`, the claim polylines `S`, the plane `z0`, `own`,
 `ground`, the `profile` (another than the recipe's is refused by name); the corner levels to build
@@ -113,12 +114,18 @@ THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is install
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
 
     ROW  {"legs": [{"name": "<leg run name>", "config": "DIR/lib/thick-r/config.json", "level": 0}],
-          "limit_form": "NONE", "trace_manifest": "DIR/traces/trace-manifest.tsv", "supersedes": null}
+          "limit_form": "NONE", "trace_manifest": "DIR/traces/trace-manifest.tsv", "supersedes": null,
+          "rank": 12, "problem": {"readings": [...], "frames": [{"O": [x, y], "M": [[..], [..]]}], "K": 80,
+                                "K_cause": "NONE", "K_grow": 0.0}}
     LEGS [{"leg": "<leg run name>", "dir": "<run dir>/fetched", "end_word": "DONE", "node_h": 0.12}]
 
-One ROW leg a build-list row (coarse level first); one LEGS row a solved leg: its fetched directory
-(the harness's `inputs.json` beside it binds the leg to the model's mesh, traces and ownership file),
-its end word (DONE, else the model is NOT-BUILT LEG) and its node-h (required).
+One ROW leg a build-list row (coarse level first); `rank` and `problem` are the plan's (P6's plan
+record: its exact bytes; the readings' digest must be the problem file's `key_digest`, its K record
+the problem file's); a `box_of` is refused (BOX: this builder builds no entry for a box). One LEGS
+row a solved leg: its fetched directory (the harness's `inputs.json` beside it binds the leg to
+the model's mesh, traces and ownership file), its end word (DONE, else NOT-BUILT LEG) and its node-h.
+A problem file of version 1 (the lanes') is refused (VERSION) unless `--test`, whose entry is
+stamped converted and goes only into a test library (an index with `Test: true`).
 
 RECORDS (in DIR): `device.npz`, `row.json`, `frame.json`, `kinds.json` (the cut); `build.json`
 (stamps, recipe, gates, attempts, levels, sizes, every mesh's sha256, a NUMBER's cause);

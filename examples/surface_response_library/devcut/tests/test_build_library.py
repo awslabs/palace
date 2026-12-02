@@ -35,7 +35,8 @@ def twins(root):
            "A": [[0.0, 0.0], [5.0, 0.0]], "B": [[5.0, 0.0], [5.0, 5.0]], "lab": [0, 2], "cond": [7, 0]}
     v1 = dict(geo, version=1, kind="compound", model_kind="compound", R=1.9000000000000001, own=7, ground=[0], profile=PROFILE)
     v2 = dict(geo, problem_version=2, kind="corner-compound", key_digest="k" * 64, t_R=0.02, R=1.9, own=[7], ground=[0],
-              zf=None, dz_R=None, profile=dict(zip(NAMES, PROFILE)))
+              zf=None, dz_R=None, profile=dict(zip(NAMES, PROFILE)), owned=[], members=[], substrate_side=-1, K=80,
+              K_cause="NONE", K_grow=0.0, device={"mesh_sha256": "0" * 64, "config_sha256": "0" * 64})   # A of draft 7b
     paths = []
     for name, p in (("v1.json", v1), ("v2.json", v2)):
         paths.append(os.path.join(root, name))
@@ -67,7 +68,10 @@ class BuildLibrary(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_both_problem_versions_read_as_the_same_cut_inputs(self):
-        p1, p2 = (bl.read_problem(p) for p in twins(self.tmp))
+        v1, v2 = twins(self.tmp)
+        with self.assertRaises(entry.InputRefused):                 # P10BC-R53: version 1 only under the TEST option
+            bl.read_problem(v1)
+        p1, p2 = bl.read_problem(v1, test=True), bl.read_problem(v2)
         for k in ("O", "chord", "A", "B", "lab", "cond"):
             self.assertTrue(np.array_equal(p1[k], p2[k]) and p1[k].dtype == p2[k].dtype, k)
         self.assertTrue(all(np.array_equal(a, b) for a, b in zip(p1["S"], p2["S"])))
@@ -111,7 +115,7 @@ class BuildLibrary(unittest.TestCase):
         self.assertEqual((len(rows), rows[0][0], rows[0][15], rows[0][11]), (1, "m-thick-r", parent, "0"))
         self.assertEqual(run(["plan", "--model", mdir, "--problem", prob, "--prefix", "m"])[0], 2)
         plan, legs = os.path.join(self.tmp, "plan-row.json"), os.path.join(self.tmp, "legs.json")
-        se.dump(plan, {"legs": [{"name": rows[0][0], "config": rows[0][1], "level": 0}], "limit_form": "NONE"})
+        se.dump(plan, dict(se.PLAN, legs=[{"name": rows[0][0], "config": rows[0][1], "level": 0}], limit_form="NONE"))
         se.dump(legs, [{"leg": rows[0][0], "dir": os.path.join(self.tmp, "runs", "thick-r", "fetched"), "end_word": "DONE",
                         "node_h": 0.25}])
         target = os.path.join(self.tmp, "store", parent, "b0001")
@@ -184,7 +188,7 @@ class BuildLibrary(unittest.TestCase):
         r = bl.drive.Refused("NO-SHEET-CONTACT", "planted")
         box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}       # P10BC-R54: what the drive set computed is kept
         r.computed = {"K": 160, "K_cause": "JUNCTION-GAP", "k_inputs": dict(se.K_INPUTS, junction_gap={"class": True}), "box": box}
-        with mock.patch.object(bl, "read_problem", lambda p: {"R": se.R}), \
+        with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
                 mock.patch.object(bl.drive, "make", side_effect=r):
             rc, out = run(["configure", "--model", mdir, "--problem", prob])
         self.assertEqual((rc, out[-1].split()[1], out[-1].split()[-1]), (0, "NUMBER", "CONDUCTORS:NO-SHEET-CONTACT"))
@@ -192,7 +196,7 @@ class BuildLibrary(unittest.TestCase):
         P = entry.read_problem(prob)
         target = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]),
                               "NONE", "b0001")
-        word, _, sha = entry.write_entry(prob, {"legs": [], "limit_form": "NONE"}, [], os.path.join(mdir, "drive", "basis.npz"),
+        word, _, sha = entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [], os.path.join(mdir, "drive", "basis.npz"),
                                          target)
         e = entry.load(os.path.join(target, "entry.json"))
         nb = e["not_built"]

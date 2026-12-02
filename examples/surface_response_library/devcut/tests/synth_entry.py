@@ -10,7 +10,7 @@ import os
 
 import numpy as np
 
-from devcut import configure, drive, traces
+from devcut import configure, drive, entrycheck, traces
 from devcut.tests import synth_wall as sw
 
 R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
@@ -50,7 +50,9 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": "NONE", "rows": rows, "groups": groups,
                                                      "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0},
                                                      "wall_sha256": drive.wall_sha256(X, T, g, sh), "wall_vertices": len(X),
-                                                     "wall_triangles": len(T), "k_inputs": K_INPUTS})
+                                                     "wall_triangles": len(T), "k_inputs": K_INPUTS,
+                                                     "K_check": drive.k_stored(K, "NONE", {"K": K, "K_cause": "NONE"} if
+                                                                               problem_version == 2 else {})[2]})
     man = [(n, hashlib.sha256(b).hexdigest()) for n, b in traces.trace_bodies(X, T, g, V, C)]
     if staged:
         os.makedirs(os.path.join(mdir, "traces"))
@@ -83,13 +85,25 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
         write_inputs(os.path.join(root, "runs", names[t]), "%064x" % k, dict(man), os.path.join(lib, "ownership.csv"))
     p = os.path.join(root, "problem.json")
     prob = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
-            "R": R} if problem_version == 1 else {"problem_version": 2, "key_digest": "k" * 64, "kind": "corner-compound",
-                                                  "t_R": 0.02, "z0": 0.0, "K": K, "K_cause": "NONE", "K_grow": 0.0,
-                                                  "profile": dict(zip(
-                                                      ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius",
-                                                       "BottomRoundingRadius"), (0.1, 0.05, 90.0, 0.0, 0.0)))}
+            "R": R} if problem_version == 1 else page_problem()
     dump(p, prob)
+    np.savez(os.path.join(mdir, "device.npz"), planes_json=np.array(json.dumps([{"z": 0.0, "facing": "up"}])))
     return mdir, p, q
+
+
+PLAN_PROBLEM = {"readings": [{"tag": "synthetic", "S": [[0.0, 0.0], [1.0, 0.0]]}],     # a stand-in of the plan's bytes
+                "frames": [{"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]]}], "K": K, "K_cause": "NONE", "K_grow": 0.0}
+PLAN = {"rank": 7, "problem": PLAN_PROBLEM}            # the plan row's part (W16)
+
+
+def page_problem():
+    """the page's A (draft 7b), every field, for the synthetic corner; its key the digest of PLAN_PROBLEM's readings."""
+    return {"problem_version": 2, "kind": "corner-compound", "key_digest": entrycheck.canon_digest(PLAN_PROBLEM["readings"]),
+            "t_R": 0.02, "R": R, "O": [0.0, 0.0], "chord": [[1.0, 0.0], [0.0, 1.0]], "S": [[[0.0, 0.0], [1.0, 0.0]]], "z0": 0.0,
+            "zf": None, "dz_R": None, "A": [], "B": [], "lab": [], "cond": [], "own": [1], "ground": [0],
+            "profile": dict(zip(("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius"),
+                                (0.1, 0.05, 90.0, 0.0, 0.0))), "owned": [], "members": [], "substrate_side": -1, "K": K,
+            "K_cause": "NONE", "K_grow": 0.0, "device": {"mesh_sha256": "0" * 64, "config_sha256": "0" * 64}}
 
 
 def write_leg(d, rows, q, C, slots):

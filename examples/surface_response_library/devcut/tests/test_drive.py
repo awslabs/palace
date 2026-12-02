@@ -200,6 +200,18 @@ class TestKSentence(unittest.TestCase):
                 drive.k_sentence(*args)
             self.assertEqual(e.exception.sub, "K-INPUTS")
 
+    def test_the_stored_k_is_the_larger_of_the_record_and_the_sentence(self):
+        """the page's B, K row (P10BC-R42, R53): the larger K, the cause of the side that gave it (the product's on a tie),
+        the check's word; no record: the builder's, no check."""
+        chk = lambda p, b, w: {"product": dict(zip(("K", "K_cause"), p)), "builder": dict(zip(("K", "K_cause"), b)), "word": w}  # noqa: E731
+        got = [drive.k_stored(80, "NONE", {"K": 160, "K_cause": "UNDECIDED"}), drive.k_stored(160, "BOTH", {"K": 80, "K_cause": "NONE"}),
+               drive.k_stored(160, "BOTH", {"K": 160, "K_cause": "JUNCTION-GAP"}), drive.k_stored(80, "NONE", {"K": 80, "K_cause": "NONE"}),
+               drive.k_stored(160, "BOTH", {})]
+        self.assertEqual(got, [(160, "UNDECIDED", chk((160, "UNDECIDED"), (80, "NONE"), "DISAGREE")),
+                               (160, "BOTH", chk((80, "NONE"), (160, "BOTH"), "DISAGREE")),
+                               (160, "JUNCTION-GAP", chk((160, "JUNCTION-GAP"), (160, "BOTH"), "DISAGREE")),
+                               (80, "NONE", chk((80, "NONE"), (80, "NONE"), "AGREE")), (160, "BOTH", None)])
+
 
 class TestChecksGapWinding(unittest.TestCase):
     def test_check_rows_are_exact_combinations(self):
