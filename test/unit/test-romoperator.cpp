@@ -92,11 +92,13 @@ public:
   using RomOperator::CalculateNormalizedPROMMatrices;
   using RomOperator::FitExactSplitDispersion;
   using RomOperator::FitScalarDispersion;
+  using RomOperator::KeptDirectionsMass;
   using RomOperator::NormalizedMatrices;
   using RomOperator::RomOperator;
   using RomOperator::WavePortAuxBlock;
   using RomOperator::WavePortDispersionFit;
   using RomOperator::WavePortLoadRows;
+  using RomOperator::WavePortReferenceAdmittance;
   using RomOperator::WavePortRegime;
   using RomOperator::wp_pairing_error;
   using RomOperator::ZeroRowsOfFactor;
@@ -5401,58 +5403,98 @@ TEST_CASE("RomOperator-AugmentedPencil-Eigenvalues", "[romoperator][Serial]")
 }
 
 // The reference admittance of a wave port is the Schur complement of the port's load onto
-// its physical row, and an internal row constrains it whatever the size of the row. So the
-// load must be exactly zero in the rows of the modes of other ports, where the dense
-// factorizations for the aux-state directions and the modal correction leave roundoff,
-// and a small row which the boundary mass of the port couples must be internal.
-TEST_CASE("RomOperator-WavePortLoadRows", "[romoperator][Serial]")
+// its terminal row, over the other rows of the port's own mode and auxiliary states. The
+// load of a fit with poles is realized on the directions of the boundary mass above the
+// rank tolerance, so on the terminal and the samples it is singular, and a Schur complement
+// over the samples would be set by roundoff. The dense factorizations for the aux-state
+// directions and the modal correction must also leave the load exactly zero in the rows of
+// the modes of the other ports.
+TEST_CASE("RomOperator-WavePortReferenceAdmittance", "[romoperator][Serial]")
 {
-  // Rows: the mode of another port, the mode of this port (the physical row), the mode of
-  // another port, two samples, a sample which the boundary mass couples at 1e-15, and the
-  // mode of another port.
-  Eigen::MatrixXd M = Eigen::MatrixXd::Zero(7, 7);
+  // Rows: the mode of port 2, the terminal of port 1, the mode of port 12 (whose label
+  // starts like those of port 1), a sample, the imaginary part of the mode of port 1, a
+  // sample which the boundary mass couples at 1e-15, a sample, and the mode of port 2.
+  const std::vector<std::string> labels = {
+      "waveport_2_re", "waveport_1_re",   "waveport_12_re",  "sample_e1_s0_re",
+      "waveport_1_im", "sample_e1_s0_im", "sample_e1_s1_re", "waveport_2_im"};
+  const long n = static_cast<long>(labels.size());
+  Eigen::MatrixXd M = Eigen::MatrixXd::Zero(n, n);
   M(1, 1) = 1.0;
+  M(4, 4) = 0.2;
   M(3, 3) = 0.5;
-  M(4, 4) = 0.8;
+  M(6, 6) = 0.8;
+  M(1, 4) = M(4, 1) = 0.1;
   M(1, 3) = M(3, 1) = 0.3;
-  M(1, 4) = M(4, 1) = -0.2;
-  M(3, 4) = M(4, 3) = 0.1;
+  M(1, 6) = M(6, 1) = -0.2;
+  M(3, 4) = M(4, 3) = 0.05;
+  M(4, 6) = M(6, 4) = 0.02;
+  M(3, 6) = M(6, 3) = 0.1;
   M(1, 5) = M(5, 1) = 1.0e-15;
   M(5, 5) = 1.0e-30;
 
   // A factor with roundoff in the rows of the other ports, larger than the entries of the
-  // small sample: no threshold can tell them apart.
-  Eigen::MatrixXd U = Eigen::MatrixXd::Constant(7, 2, 5.0e-13);
+  // weakly coupled sample: no threshold can tell them apart.
+  Eigen::MatrixXd U = Eigen::MatrixXd::Constant(n, 2, 5.0e-13);
   U.row(1) << 0.8, -0.5;
   U.row(3) << 0.4, 0.6;
-  U.row(4) << -0.3, 0.7;
+  U.row(4) << 0.1, 0.2;
   U.row(5) << 1.0e-15, -2.0e-15;
+  U.row(6) << -0.3, 0.7;
   Eigen::MatrixXd U_want = U;
-  for (long i : {0, 2, 6})
+  for (long i : {0, 2, 7})
   {
     U_want.row(i).setZero();
   }
   RomOperatorTest::ZeroRowsOfFactor(M, U);
   CHECK(U == U_want);
 
-  // The load of the port with its aux states. The eigendecomposition for their directions
-  // leaves roundoff in row 2.
+  // The load of port 1 with its aux states, with the polynomial part on the kept directions
+  // too, as for an active port. The eigendecomposition for the directions leaves roundoff
+  // in row 2.
   const std::complex<double> i1(0.0, 1.0);
   const Eigen::MatrixXcd Mp_r = i1 * M.cast<std::complex<double>>();
   RomOperatorTest::WavePortAuxBlock blk;
   blk.port_idx = 1;
   REQUIRE(RomOperatorTest::AddAuxBlockDirections(blk, Mp_r, 1.0e-12));
-  REQUIRE(blk.u_dirs.size() == 3);
+  REQUIRE(blk.u_dirs.size() == 4);
   blk.poles = {std::complex<double>(2.0, -0.5)};
   blk.residues = {std::complex<double>(0.3, 0.1)};
-  Eigen::MatrixXcd Kr = Eigen::MatrixXcd::Zero(7, 7), Cr = Kr, Mr = Kr;
-  RomOperatorTest::ApplyComplexPolynomialFitCorrections({0.4, 0.1}, {2.0, 0.0}, {0.1, 0.0},
-                                                        Mp_r, Kr, Cr, Mr);
+  const Eigen::MatrixXcd Mp_fit = RomOperatorTest::KeptDirectionsMass(blk, n);
+  const std::complex<double> alpha0(0.4, 0.1), alpha1(2.0, 0.0), alpha2(0.1, 0.0);
+  Eigen::MatrixXcd Kr = Eigen::MatrixXcd::Zero(n, n), Cr = Kr, Mr = Kr;
+  RomOperatorTest::ApplyComplexPolynomialFitCorrections(alpha0, alpha1, alpha2, Mp_fit, Kr,
+                                                        Cr, Mr);
   std::vector<std::string> aux_labels;
   const auto aug = RomOperatorTest::BuildAugmentedPencil(Kr, Cr, Mr, {blk}, aux_labels);
+  for (long i : {0, 2, 7})
+  {
+    INFO("row " << i);
+    for (const auto *A : {&aug.Kr, &aug.Cr, &aug.Mr})
+    {
+      CHECK(A->row(i).cwiseAbs().maxCoeff() == 0.0);
+      CHECK(A->col(i).cwiseAbs().maxCoeff() == 0.0);
+    }
+  }
+
+  // The rows of the reference admittance are the terminal, the imaginary part of the mode
+  // and the aux states of port 1.
+  std::vector<std::string> total_labels = labels;
+  total_labels.insert(total_labels.end(), aux_labels.begin(), aux_labels.end());
+  const auto rows = RomOperatorTest::WavePortLoadRows(total_labels, 1);
+  CHECK(rows == std::vector<long>{1, 4, 8, 9, 10, 11});
+
+  // Eliminating the aux states leaves i kₙ(ω) K on the rows of the basis, with kₙ the fit
+  // and K the kept part of M, so the reference admittance is i kₙ(ω) (K₁₁ - K₁₄ K₄₁ / K₄₄).
+  // Over the samples too, it would be the Schur complement of a singular matrix.
   const double omega = 1.3;
   const Eigen::MatrixXcd Y = aug.Kr + i1 * omega * aug.Cr - omega * omega * aug.Mr;
-  CHECK(RomOperatorTest::WavePortLoadRows(Y, 1) == std::vector<long>{1, 3, 4, 5, 7, 8, 9});
+  const std::complex<double> kn = alpha0 + alpha1 * omega + alpha2 * omega * omega +
+                                  blk.residues[0] / (omega - blk.poles[0]);
+  const Eigen::MatrixXd K = Mp_fit.imag();
+  const std::complex<double> y_want = i1 * kn * (K(1, 1) - K(1, 4) * K(4, 1) / K(4, 4));
+  const std::complex<double> y = RomOperatorTest::WavePortReferenceAdmittance(Y, rows);
+  INFO("Y_ref " << y << ", expected " << y_want);
+  CHECK(std::abs(y - y_want) <= 1.0e-12 * std::abs(y_want));
 }
 
 namespace

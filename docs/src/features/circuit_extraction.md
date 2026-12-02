@@ -81,19 +81,23 @@ of the driven solver as well as the following additional files:
     $R_{\mathrm{ref}}$ is the configured `R` when it is non-zero and $Z_0$ otherwise. The full RLC
     load remains in the synthesized matrices and `rom-portload-*` files. For a wave port,
     $Y_{\mathrm{ref}}(\omega)$ is the terminal admittance of that port's synthesized load pencil,
-    i.e. the Schur complement of the port's `rom-portload-<label>-*` block onto its terminal node,
-    over every other row and column of the block with a nonzero entry. The block is exactly zero in
-    all other rows, such as those of the modes of the other ports. It therefore carries the fitted
+    i.e. the Schur complement of the port's `rom-portload-<label>-*` block onto its terminal node
+    `waveport_<idx>_re`, over the other rows and columns of the port's own mode and auxiliary states
+    (the labels which start with `waveport_<idx>_`), with the rows of the other basis vectors held
+    at zero. The load of a port whose fit has poles is realized on the directions of the port's
+    boundary mass above a rank tolerance, so it is singular on the rows of the other basis vectors,
+    and a Schur complement over them would be set by round-off. The block is exactly zero in the
+    rows of the modes of the other ports. $Y_{\mathrm{ref}}$ therefore carries the fitted
     propagation constant $k_n(\omega)$ together with the modal correction $\bm{W}$ and any auxiliary
-    states, and may vary with frequency. It is the port's driving-point
-    admittance, not the incident/outgoing wave coupling: for a mode whose $\bm{n}\times\bm{H}$ shape
-    rotates with frequency (a hybrid / LSM wave port with $E_n\neq 0$) the terminal $Y_{\mathrm{ref}}$
-    alone does not reproduce the solver's S-parameters, and the frequency-dependent coupling maps
-    $\bm{G}(\omega)$, $\bm{H}(\omega)$ below are required. An inactive included wave port is reported at
-    polynomial order only (its rational auxiliary states cannot enter the unloaded total pencil), so its
-    $Y_{\mathrm{ref}}$ matches its exported `rom-portload-*` load exactly but drops any rational tail of
-    the $k_n(\omega)$ fit. The columns give frequency followed by the real and imaginary parts of
-    $Y_{\mathrm{ref}}$ and $Z_{\mathrm{ref}}$ for each circuit port label.
+    states, and may vary with frequency. It is the port's driving-point admittance, not the
+    incident/outgoing wave coupling: for a mode whose $\bm{n}\times\bm{H}$ shape rotates with
+    frequency (a hybrid / LSM wave port with $E_n\neq 0$) the terminal $Y_{\mathrm{ref}}$ alone does
+    not reproduce the solver's S-parameters, and the frequency-dependent coupling maps
+    $\bm{G}(\omega)$, $\bm{H}(\omega)$ below are required. An inactive included wave port is
+    reported at polynomial order only (its rational auxiliary states cannot enter the unloaded total
+    pencil), so its $Y_{\mathrm{ref}}$ matches its exported `rom-portload-*` load exactly but drops
+    any rational tail of the $k_n(\omega)$ fit. The columns give frequency followed by the real and
+    imaginary parts of $Y_{\mathrm{ref}}$ and $Z_{\mathrm{ref}}$ for each circuit port label.
   - `rom-coupled-G.csv`, `rom-coupled-H.csv`, `rom-coupled-S.csv`. The complete synthesized model of
     the included-port network is $\bm{Y}_{\mathrm{syn}}(\omega)\,\bm{y} = \bm{G}(\omega)\,\bm{a}$,
     $\bm{b} = \bm{H}(\omega)\,\bm{y} - \bm{a}$, where $\bm{a}$/$\bm{b}$ are the incident/outgoing wave

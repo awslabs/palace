@@ -128,12 +128,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     operator itself: the transposes are now assembled from the transposed integrators.
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
   - Fixed the reference admittance `Y_ref` of wave ports in `rom-port-reference.csv` with
-    `"AdaptiveCircuitSynthesis"`. The port's load in `rom-portload-<label>-*` held roundoff in
-    the rows of the modes of the other ports, and `Y_ref` took these rows as internal nodes,
-    each of which constrained it in a direction set by roundoff: for a symmetric two-port
-    coaxial line, `Y_ref` of the two ports differed by up to about 120%, depending on the
-    number of processes. These entries of the synthesized matrices are now exactly zero, so
-    the Schur complement of the exported load gives `Y_ref` too. The response of the
+    `"AdaptiveCircuitSynthesis"`, which was set by round-off: the Schur complement of the
+    port's load was over the rows of the modes of the other ports, which held round-off, and
+    of the samples, on which the load of a port whose fit has poles is singular. For a
+    symmetric two-port coaxial line, `Y_ref` of the two ports differed by more than 100%,
+    depending on the number of processes. `Y_ref` is now the Schur complement over the rows
+    of the port's own mode and auxiliary states, and the loads in `rom-portload-<label>-*`
+    are exactly zero in the rows of the modes of the other ports. The response of the
     synthesized circuit is unchanged.
     [PR 1217](https://github.com/awslabs/palace/pull/1217).
 

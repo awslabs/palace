@@ -490,10 +490,16 @@ protected:
   void PrintPortReferenceData(const Units &units, const fs::path &post_dir,
                               const NormalizedMatrices &matrices) const;
 
-  // Rows of the Schur complement for the reference admittance of a wave port, from its load
-  // Y = L⁻¹/s + R⁻¹ + s·C on the total labels: the physical row `phys` first, then every
-  // other row with a nonzero entry.
-  static std::vector<long> WavePortLoadRows(const Eigen::MatrixXcd &Y, long phys);
+  // Rows of the reference admittance of wave port `port_idx` in its load, on the total
+  // labels: the terminal row waveport_<index>_re first, then the other rows of the port's
+  // own mode and auxiliary states, whose labels start with waveport_<index>_.
+  static std::vector<long> WavePortLoadRows(const std::vector<std::string> &labels,
+                                            int port_idx);
+
+  // Schur complement of a port load Y = L⁻¹/s + R⁻¹ + s·C onto the row rows[0], over the
+  // other rows of `rows`: the terminal admittance with all other rows of Y held at zero.
+  static std::complex<double> WavePortReferenceAdmittance(const Eigen::MatrixXcd &Y,
+                                                          const std::vector<long> &rows);
 
   // Sample kₙ,ₚ(ω) on the sweep band, fit a quadratic, run AAA on the residual when
   // augmenting, and pack the result. The dense-grid residual is captured for both
