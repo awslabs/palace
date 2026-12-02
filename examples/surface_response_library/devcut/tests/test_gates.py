@@ -10,9 +10,9 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from devcut import conductors, gates  # noqa: E402
-import synth_tets  # noqa: E402
+from devcut.tests import synth_tets  # noqa: E402
 
 A, B = synth_tets.cells(1, 3, 1, 3), synth_tets.cells(5, 7, 1, 3)  # two metal sheets, 1 um apart
 

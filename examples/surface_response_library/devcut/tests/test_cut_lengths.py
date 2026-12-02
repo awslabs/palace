@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """MUTATION M11 (choice C2 as ruled, P10BC-R13): R scaled by 1.1 -> the R parts of every cut length scale with it, the
 micron constants (PAD_UM, the wall moves, the claim step) stay; R is a constant of no module of the builder.
-    run: python3 -m unittest discover -s examples/surface_response_library/tests"""
+    run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
 import importlib
 import json
 import os
@@ -14,10 +14,10 @@ import unittest
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, "..")]
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
 import devcut  # noqa: E402
 from devcut import cut, localdev, window  # noqa: E402
-import synth  # noqa: E402
+from devcut.tests import synth  # noqa: E402
 
 
 def build(root, R):

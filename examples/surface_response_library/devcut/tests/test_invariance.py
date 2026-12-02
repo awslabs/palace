@@ -3,7 +3,7 @@
 """RULE F1 (note 3.1, M7 at the mesher's input): THE CUT DOES NOT DEPEND ON THE INPUT'S NUMBERING, POSITION, TURN OR
 MIRROR: the frame, the cut box, the conductor kinds and the thick and thin polygon sets of the synthetic corner equal the
 unmoved one's exactly (the device-cut lane's tests/test_invariance.py, ported).
-    run: python3 -m unittest discover -s examples/surface_response_library/tests"""
+    run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
 import json
 import os
 import sys
@@ -13,9 +13,9 @@ import unittest
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, "..")]
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import cut, frame, localdev, window  # noqa: E402
-import synth  # noqa: E402
+from devcut.tests import synth  # noqa: E402
 
 MOTIONS = {"translated": dict(shift=(1234.567, -987.25)), "turned 17.3": dict(deg=17.3), "turned 123.456": dict(deg=123.456),
            "turned 233.7 + shift": dict(deg=233.7, shift=(5000.0, 4000.0)), "mirrored": dict(mirror=True),

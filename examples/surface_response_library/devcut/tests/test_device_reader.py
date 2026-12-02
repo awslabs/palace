@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE DEVICE FROM ITS MESH AND CONFIGURATION (rule C1), THE GROUND (note 2.1), A SEVERED GROUND STAYS ONE CONDUCTOR (C4,
 mutation M8), NO PORT DRAWN (F2, mutation M9), on the synthetic one-plane device of synth_mesh.py.
-    run: python3 -m unittest discover -s examples/surface_response_library/tests"""
+    run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
 import json
 import os
 import sys
@@ -12,9 +12,9 @@ import unittest
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, "..")]
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import cut, device, localdev, msh2, window  # noqa: E402
-import synth_mesh  # noqa: E402
+from devcut.tests import synth_mesh  # noqa: E402
 
 A = synth_mesh.ATTR
 

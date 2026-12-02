@@ -12,9 +12,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, "..")]
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import cut, localdev, mesh, recipe, records, window  # noqa: E402
-import synth  # noqa: E402
+from devcut.tests import synth  # noqa: E402
 
 MOVES = {"turned 90": dict(deg=90.0), "turned 123.456": dict(deg=123.456), "mirrored": dict(mirror=True),
          "mirrored + turned 41.7": dict(mirror=True, deg=41.7, shift=(-300.0, 77.7))}

@@ -42,8 +42,10 @@ Rule F1-ZERO: every number the cut writes leaves it with one canonical zero (`js
 `canonical_zero`, used by the JSON writer and by F1's snap), so a problem moved, turned,
 mirrored or renumbered writes the same bytes and the same meshes.
 
-Tests (numpy, scipy and shapely on the path; `test_invariance_meshes.py` also meshes, with
-Julia and the window mesher's environment, about 6 minutes on one core; it is skipped when
-`julia` is not on the path):
+Tests (in `devcut/tests/`, the layout of a builder subpackage that
+`scripts/check-identificationv2-builders` reads; numpy, scipy and shapely on the path;
+`test_invariance_meshes.py` also meshes, with Julia and the window mesher's environment, about
+6 minutes on one core; it is skipped when `julia` is not on the path):
 
-    python3 -m unittest discover -s examples/surface_response_library/tests
+    python3 -m unittest discover -s examples/surface_response_library/devcut/tests \
+        -t examples/surface_response_library
