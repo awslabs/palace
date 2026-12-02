@@ -24,7 +24,7 @@ class EntryWriter(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def write(self, levels=("base",), form="NONE", words=None, serial=1, **kw):
+    def write(self, levels=("base",), form="NONE", words=None, serial=1, raw=False, **kw):
         """the synthetic model built at LEVELS, its legs ending with WORDS (default DONE), written by the writer."""
         mdir, prob, q = se.write_model(self.tmp, levels, **kw) if not os.path.isdir(os.path.join(self.tmp, "m")) else \
             (os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"), getattr(self, "q", None))
@@ -38,7 +38,12 @@ class EntryWriter(unittest.TestCase):
         self.target = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]),
                                    form, "b%04d" % serial)
         self.args = (prob, plan, legs, os.path.join(mdir, "drive", "basis.npz"), self.target)
-        return entry.write_entry(*self.args)
+        if raw:
+            return entry.write_entry(*self.args)
+        try:
+            return entry.write_entry(*self.args)
+        except entry.InputRefused as x:     # a valid model the writer refuses: a failure of the writer
+            self.fail("the writer refused a valid model: %s" % x)
 
     def stored(self):
         with open(os.path.join(self.target, "entry.json")) as f:
@@ -91,6 +96,7 @@ class EntryWriter(unittest.TestCase):
         """M13 (P10BC-R14): a NUMBER with the end word and the node-h; the basis stored, no response."""
         word, _, sha = self.write(("base", "cr2"), "THEORY", words={"cr2": "LIMIT"})
         e, A = self.stored()
+        self.assertEqual(e["state"], "NOT-BUILT")
         self.assertEqual((word, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["not_built"]["node_h"]),
                          ("NOT-BUILT", "NOT-BUILT", "LEG", ["thick-r2:LIMIT"], 0.5))
         self.assertEqual(sorted(A), ["T", "V", "X", "group", "sheet"])
@@ -158,7 +164,7 @@ class EntryWriter(unittest.TestCase):
         se.write_model(self.tmp, **kw)
         plant(os.path.join(self.tmp, "m"))
         with self.assertRaises(entry.InputRefused) as x:
-            self.write()
+            self.write(raw=True)
         self.assertFalse(os.path.exists(self.target) or os.path.exists(self.target + ".partial"))
         return str(x.exception)
 
