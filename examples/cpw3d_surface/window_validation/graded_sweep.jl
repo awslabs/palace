@@ -715,6 +715,10 @@ function chain_planes(chain::GradedChain, spec::PolygonSet, topology::PlanTopolo
         # cross-section of the cavity's plane (its rim lies at that plane's trench bottom).
         haskey(topology.cavity_edge_plane, edge) &&
             push!(planes, topology.cavity_edge_plane[edge])
+        # P10b-3 fix (i): a DieFootprint outline's edge (no fabricated step) takes the
+        # cross-section of the die's plane (the die's rim lies at that plane's surface).
+        haskey(topology.die_edge_plane, edge) &&
+            push!(planes, topology.die_edge_plane[edge])
     end
     isempty(planes) &&
         error("Graded sweep: a band chain whose base edges are no metal edge")

@@ -144,6 +144,19 @@ end
 const CAVITY_FLOOR_ATTRIBUTE = 11458
 const CAVITY_WALL_ATTRIBUTE = 11459
 const EXTERIOR_ENDS_ATTRIBUTE = 11460
+# P10b-3 fix (i): the die wall of the lower / upper plane (the two numbers after
+# EXTERIOR_ENDS_ATTRIBUTE; a model's own table holds 1-11, terminals 7 up to
+# about 10 + 2 n).
+const DIE_WALL_ATTRIBUTES = (11461, 11462)
+
+# P10b-3 fix (i): where plane `plane`'s die is inside the box (an index into the sorted
+# planes; either facing). Outside these polygons the plane has no substrate, no trench, no
+# metal.
+struct DieFootprint
+    plane::Int
+    polygons::Vector{Polygon}
+    source::Any
+end
 
 # Lane reschip-pilot-prep round 2 (decision 2037 R4; ruled face geometry): a junction-port face rendered in
 # the thick gap. The polygon set's `Ports` record (the chip's port square between two lead tips, its
@@ -181,6 +194,7 @@ struct PolygonSet
     cavities::Vector{Cavity} # mesher-v3; empty = none
     ends_attribute::Bool # mesher-v3: the z-end faces as exterior_ends
     slab_levels::Union{Nothing, SlabLevels} # mesher-v4: graded levels in the vacuum slabs
+    die_footprints::Vector{DieFootprint} # P10b-3 fix (i); empty = none
 end
 
 const GROUND = "ground"
@@ -276,6 +290,24 @@ function read_polygon_set(data::AbstractDict)
     end
     length(unique(c.plane for c in cavities)) == length(cavities) ||
         error("One Cavities entry per plane")
+    # P10b-3 fix (i): DieFootprint (optional; absent = the set without it, byte for byte).
+    die_footprints = DieFootprint[]
+    for entry in get(data, "DieFootprint", [])
+        k = findfirst(p -> p.name == String(entry["Plane"]), planes)
+        k === nothing && error("DieFootprint on an unknown plane $(entry["Plane"])")
+        polygons = Polygon[]
+        for polygon in entry["Polygons"]
+            outer = point_list(polygon["Outer"])
+            length(outer) >= 3 || error("DieFootprint outer loop needs 3 vertices")
+            holes = [point_list(h) for h in get(polygon, "Holes", [])]
+            all(h -> length(h) >= 3, holes) || error("DieFootprint hole needs 3 vertices")
+            push!(polygons, Polygon("die", outer, holes))
+        end
+        isempty(polygons) && error("DieFootprint without polygons")
+        push!(die_footprints, DieFootprint(k, polygons, get(entry, "Source", nothing)))
+    end
+    length(unique(d.plane for d in die_footprints)) == length(die_footprints) ||
+        error("One DieFootprint entry per plane")
     exterior = get(data, "Exterior", Dict())
     ends = get(exterior, "EndsAttribute", nothing)
     ends === nothing ||
@@ -307,7 +339,8 @@ function read_polygon_set(data::AbstractDict)
         haskey(data, "MatchingRadius") ? Float64(data["MatchingRadius"]) : NaN,
         cavities,
         ends !== nothing,
-        slab
+        slab,
+        die_footprints
     )
 end
 
@@ -826,7 +859,8 @@ function reconcile_planes(spec::PolygonSet, delta::Float64)
         spec.matching_radius,
         spec.cavities,
         spec.ends_attribute,
-        spec.slab_levels
+        spec.slab_levels,
+        spec.die_footprints
     )
     return reconciled, report
 end
@@ -877,6 +911,11 @@ function physical_names(spec::PolygonSet)
         )
     end
     spec.ends_attribute && push!(names, (2, EXTERIOR_ENDS_ATTRIBUTE, "exterior_ends"))
+    # P10b-3 fix (i) (only with the key).
+    for die in spec.die_footprints
+        plane = spec.planes[die.plane].name
+        push!(names, (2, DIE_WALL_ATTRIBUTES[die.plane], "die_wall_" * plane))
+    end
     return sort!(names; by=entry -> (entry[1], entry[2]))
 end
 
@@ -903,18 +942,24 @@ struct PartitionClass
     bump::Int
     port::Int # lane reschip-pilot-prep r2: the port quad (index into the port quads) or 0
     cavity::Int # mesher-v3: the cavity entry (index into spec.cavities) or 0
+    off_die::Int # P10b-3 fix (i): bit k - 1 set = outside plane k's DieFootprint; 0 = none
 end
 PartitionClass(conductors::Vector{String}, bump::Int) =
-    PartitionClass(conductors, bump, 0, 0)
+    PartitionClass(conductors, bump, 0, 0, 0)
 PartitionClass(conductors::Vector{String}, bump::Int, port::Int) =
-    PartitionClass(conductors, bump, port, 0)
+    PartitionClass(conductors, bump, port, 0, 0)
+PartitionClass(conductors::Vector{String}, bump::Int, port::Int, cavity::Int) =
+    PartitionClass(conductors, bump, port, cavity, 0)
 Base.:(==)(a::PartitionClass, b::PartitionClass) =
     a.conductors == b.conductors &&
     a.bump == b.bump &&
     a.port == b.port &&
-    a.cavity == b.cavity
-# Without a cavity the hash is mesher-v2's (the Dict orders, hence the bytes, are unchanged).
+    a.cavity == b.cavity &&
+    a.off_die == b.off_die
+# Without a cavity the hash is mesher-v2's (the Dict orders, hence the bytes, are
+# unchanged); without a DieFootprint it is the hash before P10b-3.
 Base.hash(c::PartitionClass, h::UInt) =
+    c.off_die != 0 ? hash((c.conductors, c.bump, c.port, c.cavity, c.off_die, :die), h) :
     c.cavity != 0 ? hash((c.conductors, c.bump, c.port, c.cavity, :cavity), h) :
     c.port == 0 ? hash((c.conductors, c.bump), h) : hash((c.conductors, c.bump, c.port), h)
 
@@ -958,6 +1003,11 @@ function plan_partitions(
         push!(tools, (2, add_polygon_surface(occ, polygon.outer, polygon.holes)))
         push!(tool_meaning, (-2, cavity_index, "cavity"))
     end
+    # P10b-3 fix (i): every DieFootprint polygon is one more tool (absent: the list above).
+    for (die_index, die) in enumerate(spec.die_footprints), polygon in die.polygons
+        push!(tools, (2, add_polygon_surface(occ, polygon.outer, polygon.holes)))
+        push!(tool_meaning, (-3, die_index, "die"))
+    end
     fragments, fragment_map = occ.fragment([(2, rectangle)], tools)
     occ.synchronize()
     all(entity -> entity[1] == 2, fragments) ||
@@ -968,9 +1018,17 @@ function plan_partitions(
     classes = Dict(surface => PartitionClass(fill("", n_planes), 0) for surface in surfaces)
     port_fragments = Dict{Int, Vector{Tuple{Int32, Int32}}}()
     cavity_fragments = Dict{Int, Vector{Tuple{Int32, Int32}}}()
+    die_fragments = Dict{Int, Set{Tuple{Int32, Int32}}}()
     for (tool_index, (plane_index, bump_index, label)) in enumerate(tool_meaning)
         if plane_index == -1
             port_fragments[bump_index] = collect(fragment_map[tool_index + 1])
+            continue
+        end
+        if plane_index == -3
+            union!(
+                get!(die_fragments, bump_index, Set{Tuple{Int32, Int32}}()),
+                fragment_map[tool_index + 1]
+            )
             continue
         end
         if plane_index == -2
@@ -1021,6 +1079,28 @@ function plan_partitions(
         class.port == 0 || error("Cavity $cavity_index overlaps a port quad")
         classes[fragment] =
             PartitionClass(class.conductors, class.bump, class.port, cavity_index)
+    end
+    # P10b-3 fix (i): a fragment outside plane k's DieFootprint is off plane k's die; it
+    # holds no metal of plane k, no bump, no port quad of plane k, no cavity of plane k
+    # (fail closed).
+    for (die_index, die) in enumerate(spec.die_footprints)
+        on_die = get(die_fragments, die_index, Set{Tuple{Int32, Int32}}())
+        all(f -> haskey(classes, f), on_die) ||
+            error("DieFootprint $die_index leaves the plan rectangle")
+        k, name = die.plane, spec.planes[die.plane].name
+        for surface in surfaces
+            surface in on_die && continue
+            c = classes[surface]
+            isempty(c.conductors[k]) || error("DIE-METAL: metal of plane $name off its die")
+            c.bump == 0 || error("DIE-METAL: a bump off the die of plane $name")
+            c.port != 0 && port_quads[c.port][2] == k &&
+                error("DIE-METAL: a port quad of plane $name off its die")
+            c.cavity != 0 && spec.cavities[c.cavity].plane == k &&
+                error("DIE-METAL: a cavity off the die of plane $name")
+            classes[surface] = PartitionClass(
+                c.conductors, c.bump, c.port, c.cavity, c.off_die | (1 << (k - 1))
+            )
+        end
     end
     for surface in surfaces
         class = classes[surface]
@@ -1313,6 +1393,8 @@ function material(spec::PolygonSet, class::PartitionClass, z::Float64)
         s, f = plane.surface_z, plane.facing
         d = f * (z - s) # signed distance from the surface toward the metal side
         metal = !isempty(class.conductors[k])
+        # P10b-3 fix (i): off plane k's die, plane k has no substrate, trench or metal.
+        class.off_die & (1 << (k - 1)) != 0 && continue
         # mesher-v3: the pocket of a cavity column is vacuum from its floor up to the trench.
         if class.cavity != 0 &&
            spec.cavities[class.cavity].plane == k &&
@@ -1383,6 +1465,20 @@ function cavity_face_attribute(
                 )
             return CAVITY_WALL_ATTRIBUTE
         end
+    end
+    return default
+end
+
+# P10b-3 fix (i): a vertical substrate|vacuum face on plane k's DieFootprint outline, inside
+# plane k's substrate span, is plane k's die wall; any other face keeps `default`.
+function die_face_attribute(spec::PolygonSet, coordinates, z, default)
+    isnan(z) || return default
+    for die in spec.die_footprints
+        plane = spec.planes[die.plane]
+        d = plane.facing * (sum(p[3] for p in coordinates) / 3 - plane.surface_z)
+        -plane.substrate_thickness < d < 0.0 || continue
+        all(p -> on_polygon_boundary((p[1], p[2]), die.polygons), coordinates) || continue
+        return DIE_WALL_ATTRIBUTES[die.plane]
     end
     return default
 end
@@ -1571,6 +1667,8 @@ function mesh_plan(
         error("band_cap must be :none, :partition or :curve")
     band_mode in (:own, :gmsh) || error("band_mode must be :own or :gmsh")
     isempty(spec.cavities) || band_mode == :own || error("Cavities need band_mode own")
+    isempty(spec.die_footprints) || band_mode == :own ||
+        error("DieFootprint needs band_mode own")
     region_grading && band_mode != :own && error("region_grading needs band_mode own")
     gap_stations && band_mode != :own && error("gap_stations (B11) needs band_mode own")
     vertex_column_grading &&
@@ -2045,9 +2143,12 @@ struct PlanTopology
     bump_edge_conductor::Dict{Tuple{Int, Int}, String}
     port_edge_plane::Dict{Tuple{Int, Int}, Int} # lane reschip-pilot-prep r2: a port quad's side edges
     cavity_edge_plane::Dict{Tuple{Int, Int}, Int} # mesher-v3: a cavity outline's edges -> its plane
+    die_edge_plane::Dict{Tuple{Int, Int}, Int} # P10b-3 fix (i): a DieFootprint's outline
 end
 PlanTopology(i, o, p, b) = PlanTopology(i, o, p, b, Dict{Tuple{Int, Int}, Int}())
 PlanTopology(i, o, p, b, e) = PlanTopology(i, o, p, b, e, Dict{Tuple{Int, Int}, Int}())
+PlanTopology(i, o, p, b, e, c) =
+    PlanTopology(i, o, p, b, e, c, Dict{Tuple{Int, Int}, Int}())
 
 function plan_topology(spec::PolygonSet, plan::PlanMesh; port_planes::Vector{Int}=Int[])
     edge_incidence = Dict{Tuple{Int, Int}, Vector{Int}}()
@@ -2074,6 +2175,7 @@ function plan_topology(spec::PolygonSet, plan::PlanMesh; port_planes::Vector{Int
     bump_edge_conductor = Dict{Tuple{Int, Int}, String}()
     port_edge_plane = Dict{Tuple{Int, Int}, Int}()
     cavity_edge_plane = Dict{Tuple{Int, Int}, Int}()
+    die_edge_plane = Dict{Tuple{Int, Int}, Int}()
     for (edge, owners) in edge_incidence
         length(owners) == 2 || continue
         c1 = plan.classes[plan.triangle_class[owners[1]]]
@@ -2097,6 +2199,11 @@ function plan_topology(spec::PolygonSet, plan::PlanMesh; port_planes::Vector{Int
             (c1.cavity == 0 || c2.cavity == 0) || error("Cavities touch")
             cavity_edge_plane[edge] = spec.cavities[max(c1.cavity, c2.cavity)].plane
         end
+        if c1.off_die != c2.off_die
+            x = xor(c1.off_die, c2.off_die)
+            count_ones(x) == 1 || error("The die outlines of two planes share an edge")
+            die_edge_plane[edge] = trailing_zeros(x) + 1
+        end
     end
     return PlanTopology(
         edge_incidence,
@@ -2104,7 +2211,8 @@ function plan_topology(spec::PolygonSet, plan::PlanMesh; port_planes::Vector{Int
         plane_edge_conductor,
         bump_edge_conductor,
         port_edge_plane,
-        cavity_edge_plane
+        cavity_edge_plane,
+        die_edge_plane
     )
 end
 
@@ -2605,11 +2713,15 @@ function mesh_polygon_window(
             levels = (level_index(face[1]), level_index(face[2]), level_index(face[3]))
             z = levels[1] == levels[2] == levels[3] ? zs[levels[1]] : NaN
             attribute = any(b -> abs(z - b) <= 1.0e-9, stack.backsides) ? 9 : 6
-            if !isempty(spec.cavities)
+            coordinates = (nodes[face[1]], nodes[face[2]], nodes[face[3]])
+            if !isempty(spec.die_footprints)
+                attribute = die_face_attribute(spec, coordinates, z, attribute)
+            end
+            if !isempty(spec.cavities) && !(attribute in DIE_WALL_ATTRIBUTES)
                 attribute = cavity_face_attribute(
                     spec,
                     plan.classes[tetrahedron_class[owner]],
-                    (nodes[face[1]], nodes[face[2]], nodes[face[3]]),
+                    coordinates,
                     z,
                     attribute
                 )
@@ -2788,6 +2900,41 @@ function mesh_polygon_window(
             )
         end
         manifest["cavities"] = cavity_records
+    end
+    # P10b-3 fix (i): the die wall's tagged area lies between the outline (off the box wall)
+    # times the substrate below the trench and times the whole substrate (metal at the
+    # edge).
+    if !isempty(spec.die_footprints)
+        die_records = []
+        for die in spec.die_footprints
+            plane, a = spec.planes[die.plane], string(DIE_WALL_ATTRIBUTES[die.plane])
+            perimeter = 0.0
+            for p in die.polygons, l in vcat([p.outer], p.holes), i in eachindex(l)
+                u, v = l[i], l[mod1(i + 1, length(l))]
+                on_box_wall(spec.box, (u[1], u[2], 0.0, v[1], v[2], 0.0)) ||
+                    (perimeter += hypot(v[1] - u[1], v[2] - u[2]))
+            end
+            low = perimeter * (plane.substrate_thickness - spec.overetch)
+            high = perimeter * plane.substrate_thickness
+            tagged = get(surface_areas, a, 0.0)
+            low * (1 - 1.0e-9) <= tagged <= high * (1 + 1.0e-9) || error(
+                "Die wall of $(plane.name): tagged $tagged um^2 outside [$low, $high]"
+            )
+            die_loop_area(l) =
+                0.5 * abs(sum(
+                    l[i][1] * l[mod1(i + 1, length(l))][2] -
+                    l[mod1(i + 1, length(l))][1] * l[i][2] for i in eachindex(l)
+                ))
+            footprint = sum(
+                die_loop_area(p.outer) - sum(die_loop_area.(p.holes); init=0.0) for
+                p in die.polygons
+            )
+            push!(die_records, Dict("plane" => plane.name,
+                "wall_attribute" => DIE_WALL_ATTRIBUTES[die.plane],
+                "footprint_area_um2" => footprint, "wall_area_um2" => tagged,
+                "outline_um" => perimeter, "source" => die.source))
+        end
+        manifest["die_footprints"] = die_records
     end
     spec.ends_attribute && (manifest["exterior_ends_attribute"] = EXTERIOR_ENDS_ATTRIBUTE)
     if sweep == :graded
