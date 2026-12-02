@@ -418,6 +418,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   set_property(
