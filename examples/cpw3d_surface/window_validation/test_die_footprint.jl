@@ -24,13 +24,22 @@ const THIN = joinpath(@__DIR__, "..", "..", "surface_response_identification")
 include(joinpath(THIN, "mesh_thin_window.jl"))
 const PWM = PolygonWindowMesh
 
-const OPTS = (verbose=false, sweep=:graded, step_face_z_grading=:mirrored,
-    vertex_column_grading=true)
+const OPTS = (
+    verbose=false,
+    sweep=:graded,
+    step_face_z_grading=:mirrored,
+    vertex_column_grading=true
+)
 const R, T = 0.05, 5.0
 directory = mktempdir()
 rect(x0, x1, y0, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-run_thick(data, name) = mesh_polygon_window(read_polygon_set(data), R, T,
-    joinpath(directory, name * ".msh2"); OPTS...)
+run_thick(data, name) = mesh_polygon_window(
+    read_polygon_set(data),
+    R,
+    T,
+    joinpath(directory, name * ".msh2");
+    OPTS...
+)
 area(m, a) = get(m["surface_area_um2"], string(a), 0.0)
 volume(m, a) = m["graded_sweep"]["expected_volume_um3"][string(a)]
 filesha(name) = bytes2hex(open(sha256, joinpath(directory, name * ".msh2")))
@@ -41,17 +50,26 @@ function cut_die(base; footprint=true, ground_top=46.0)
     data = deepcopy(base)
     ground = data["Planes"][2]["Polygons"][1]
     ground["Outer"] = rect(0.0, 80.0, 0.0, ground_top)
-    footprint && (data["DieFootprint"] =
-        [Dict("Plane" => "L2", "Polygons" => [Dict("Outer" => rect(0, 80.0, 0, 50.0))])])
+    footprint && (
+        data["DieFootprint"] = [
+            Dict("Plane" => "L2", "Polygons" => [Dict("Outer" => rect(0, 80.0, 0, 50.0))])
+        ]
+    )
     return data
 end
 
 # The thin mesher's chip description (its own attribute numbers; volumes 2 / 1 / 3).
-const CHIP = Dict("Name" => "synthetic", "Bump" => [131], "Exterior" => [132],
-    "Planes" => [Dict("Name" => "L1", "Attributes" => [95], "Gap" => [124]),
-        Dict("Name" => "L2", "Attributes" => [106], "Gap" => [26])],
+const CHIP = Dict(
+    "Name" => "synthetic",
+    "Bump" => [131],
+    "Exterior" => [132],
+    "Planes" => [
+        Dict("Name" => "L1", "Attributes" => [95], "Gap" => [124]),
+        Dict("Name" => "L2", "Attributes" => [106], "Gap" => [26])
+    ],
     "Volumes" => Dict("Substrate" => [2, 1], "Vacuum" => 3),
-    "TerminalAttributeBase" => 1000)
+    "TerminalAttributeBase" => 1000
+)
 function run_thin(data, name)
     w, c = joinpath(directory, name * "-thin.json"), joinpath(directory, "chip.json")
     open(io -> JSON.print(io, data), w, "w")
@@ -78,8 +96,12 @@ function read_mesh(path, points, surface)
         for t in Iterators.partition(vcat(nodes...), 3)
             a, b, c = (gmsh.model.mesh.getNode(n)[1] for n in t)
             u, v = b .- a, c .- a
-            total += 0.5 * hypot(u[2] * v[3] - u[3] * v[2], u[3] * v[1] - u[1] * v[3],
-                u[1] * v[2] - u[2] * v[1])
+            total +=
+                0.5 * hypot(
+                    u[2] * v[3] - u[3] * v[2],
+                    u[3] * v[1] - u[1] * v[3],
+                    u[1] * v[2] - u[2] * v[1]
+                )
         end
     end
     gmsh.finalize()

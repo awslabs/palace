@@ -1093,12 +1093,18 @@ function plan_partitions(
             c = classes[surface]
             isempty(c.conductors[k]) || error("DIE-METAL: metal of plane $name off its die")
             c.bump == 0 || error("DIE-METAL: a bump off the die of plane $name")
-            c.port != 0 && port_quads[c.port][2] == k &&
+            c.port != 0 &&
+                port_quads[c.port][2] == k &&
                 error("DIE-METAL: a port quad of plane $name off its die")
-            c.cavity != 0 && spec.cavities[c.cavity].plane == k &&
+            c.cavity != 0 &&
+                spec.cavities[c.cavity].plane == k &&
                 error("DIE-METAL: a cavity off the die of plane $name")
             classes[surface] = PartitionClass(
-                c.conductors, c.bump, c.port, c.cavity, c.off_die | (1 << (k - 1))
+                c.conductors,
+                c.bump,
+                c.port,
+                c.cavity,
+                c.off_die | (1 << (k - 1))
             )
         end
     end
@@ -1680,7 +1686,8 @@ function mesh_plan(
         error("band_cap must be :none, :partition or :curve")
     band_mode in (:own, :gmsh) || error("band_mode must be :own or :gmsh")
     isempty(spec.cavities) || band_mode == :own || error("Cavities need band_mode own")
-    isempty(spec.die_footprints) || band_mode == :own ||
+    isempty(spec.die_footprints) ||
+        band_mode == :own ||
         error("DieFootprint needs band_mode own")
     region_grading && band_mode != :own && error("region_grading needs band_mode own")
     gap_stations && band_mode != :own && error("gap_stations (B11) needs band_mode own")
@@ -2936,18 +2943,27 @@ function mesh_polygon_window(
                 "Die wall of $(plane.name): tagged $tagged um^2 outside [$low, $high]"
             )
             die_loop_area(l) =
-                0.5 * abs(sum(
-                    l[i][1] * l[mod1(i + 1, length(l))][2] -
-                    l[mod1(i + 1, length(l))][1] * l[i][2] for i in eachindex(l)
-                ))
+                0.5 * abs(
+                    sum(
+                        l[i][1] * l[mod1(i + 1, length(l))][2] -
+                        l[mod1(i + 1, length(l))][1] * l[i][2] for i in eachindex(l)
+                    )
+                )
             footprint = sum(
                 die_loop_area(p.outer) - sum(die_loop_area.(p.holes); init=0.0) for
                 p in die.polygons
             )
-            push!(die_records, Dict("plane" => plane.name,
-                "wall_attribute" => DIE_WALL_ATTRIBUTES[die.plane],
-                "footprint_area_um2" => footprint, "wall_area_um2" => tagged,
-                "outline_um" => perimeter, "source" => die.source))
+            push!(
+                die_records,
+                Dict(
+                    "plane" => plane.name,
+                    "wall_attribute" => DIE_WALL_ATTRIBUTES[die.plane],
+                    "footprint_area_um2" => footprint,
+                    "wall_area_um2" => tagged,
+                    "outline_um" => perimeter,
+                    "source" => die.source
+                )
+            )
         end
         manifest["die_footprints"] = die_records
     end

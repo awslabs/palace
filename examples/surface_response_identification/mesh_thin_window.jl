@@ -162,10 +162,8 @@ function unshared_tool_images(domain_map, n_objects, tool_labels, footprint_colu
             length(volumes) == 2 && continue
             if length(volumes) == 1
                 bounds = gmsh.model.getBoundingBox(2, tag)
-                any(
-                    column -> bbox_within(bounds, column..., tol),
-                    footprint_columns
-                ) && continue
+                any(column -> bbox_within(bounds, column..., tol), footprint_columns) &&
+                    continue
             end
             push!(unshared, ("$(label) (plane $(k))", tag, length(volumes)))
         end
@@ -329,12 +327,14 @@ function mesh_thin_window(
         end
         off, _ = occ.cut([(3, substrate_boxes[k])], prisms, -1, false, false)
         on, _ = occ.intersect([(3, substrate_boxes[k])], prisms, -1, true, true)
-        length(on) == 1 || error("DIE-SPLIT: plane $(planes[k]["Name"])'s die is $(length(on)) pieces")
+        length(on) == 1 ||
+            error("DIE-SPLIT: plane $(planes[k]["Name"])'s die is $(length(on)) pieces")
         substrate_boxes[k] = on[1][2]
         occ.synchronize()
         off_die_volume += sum(gmsh.model.occ.getMass(d, t) for (d, t) in off; init=0.0)
         fused, _ = occ.fuse([(3, vacuum_boxes[1])], off)
-        length(fused) == 1 || error("the off-die region of plane $(planes[k]["Name"]) is not one vacuum")
+        length(fused) == 1 ||
+            error("the off-die region of plane $(planes[k]["Name"]) is not one vacuum")
         vacuum_boxes[1] = fused[1][2]
     end
     # E6 fix round (fix 3): pockets, cut from the plane's substrate and fused into the vacuum next to that plane
@@ -408,7 +408,8 @@ function mesh_thin_window(
         error(
             "conformity gate: $(length(unshared)) metal sheet image(s) not shared by two " *
             "volumes after the fragment (a free sheet would be meshed twice); no mesh " *
-            "written. First: " * join(first_unshared, "; ")
+            "written. First: " *
+            join(first_unshared, "; ")
         )
     end
     shared = shared_tool_images(domain_map, n_objects, tool_labels)
@@ -420,7 +421,8 @@ function mesh_thin_window(
         error(
             "conformity gate: $(length(shared)) fragment image(s) claimed by more than " *
             "one metal sheet (coincident sheets would carry duplicate triangles); no mesh " *
-            "written. First: " * join(first_shared, "; ")
+            "written. First: " *
+            join(first_shared, "; ")
         )
     end
     substrate_tags = [Int32[] for _ in planes]
@@ -484,7 +486,8 @@ function mesh_thin_window(
         if !isempty(die_polygons) && bounds[6] - bounds[3] > tol
             cx, cy, _ = gmsh.model.occ.getCenterOfMass(dim, tag)
             k = findfirst(
-                j -> haskey(die_polygons, j) &&
+                j ->
+                    haskey(die_polygons, j) &&
                     substrate_span[j][1] - tol <= bounds[3] &&
                     bounds[6] <= substrate_span[j][2] + tol &&
                     on_footprint_outline(cx, cy, die_polygons[j], tol),
