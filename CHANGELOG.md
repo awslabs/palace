@@ -366,6 +366,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every x_w within t); the station list's wall segments become steps with the pocket's
     side as their own field. Until the comparison N1 passes, a wall section is not served:
     refused `WALL` at build, stored as the state `WALL`, skipped by the plan (one switch).
+    See `examples/surface_response_library/sections2d/README.md`.
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level

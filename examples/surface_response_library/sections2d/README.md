@@ -1,0 +1,94 @@
+<!---
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: Apache-2.0
+--->
+
+# sections2d: the 2D section builder with a facing plane
+
+Identification v2, package P10a (design note P10a+P10e, rulings P10AE-R1..R30). A *section*
+is the normal cross-section of a straight (or gently curved) metal edge whose content is the
+same along the edge over its box: the builder solves it in 2D and stores its response in the
+shared library layout (`v1/lanes/idv2-schema/SCHEMA.md`). Palace's compiled code does not read
+these files.
+
+## The modules
+
+| module | what it holds |
+|---|---|
+| `smp.py` | the section model problem (SMP): `smp-1` as stored, `smp-2` with the curvature `kappa` and the dielectric steps `walls`; the canonical form and its sha256 (made here only); refusals `PROFILE`, `WALL`; the named state `CLIPPED-BOX`; the wall section's one switch `WALL_SECTIONS_SERVED` |
+| `mesh2d.py` | the thick and thin meshes (gmsh's built-in kernel on an explicit planar graph: one SMP, one mesh, byte for byte); the profile drawn (sloped faces, rounded corners) or refused `PROFILE` |
+| `wall.py` | the dielectric step drawn on a sheet's surface path, or refused `WALL` |
+| `gates2d.py` | the mesh gates G1-G8 (a failed gate: `GATE-Gn`) |
+| `drive.py` | the wall's trace knots and the drive set (lifts, K wall modes, a device drive's projection) |
+| `config2d.py`, `palace_run.py` | the Palace configuration of a leg and its run |
+| `axisym.py` | the curved section (`Model.Axisymmetric`; the response per unit length) |
+| `build.py` | one build: every leg at the corner levels, the record's orders, the one retry, the served Q under the library's limit form, a work directory |
+| `store.py` | the build written to the store as the ruled page makes it (entry.json, entry.npz, records/), the lock, the trace tool; the index is the job driver's |
+| `stations.py` | the identification's stations read (`p3b-stations-1`; base 13's records by the adapter `base13-sr1`), folded by sha |
+| `cover_ref.py` | the section cover of record, ported (K4 in 2D, round 13's greedy) |
+| `plan.py` | the library's build plan: a bounded cover of built representatives; the run-time choice |
+
+## One build
+
+`python -m sections2d.build SMP.json OUT --palace PALACE [--np 4] [--form THEORY]
+[--levels 0.002,0.001] [--thin meshed]` (from `examples/surface_response_library`): the SMP
+is refused first if the builder does not build it (`PROFILE`: a profile it does not draw or
+its films and gaps cannot hold; `WALL`: a dielectric step while the wall section is not
+served, or one it cannot draw); else the drive set is made, every leg is meshed, gated and
+solved at the corner levels (the finest also at the orders p - 1 and p + 1 for the
+convergence record of `limit/`), retried once at half the levels and growth, and the served
+Q is written with the stamps into the work directory `OUT` (its `build.json` record names
+every cause). `store.write_build(store, work, library, rank, station)` then writes the build
+to a library as the page rules (BUILT, NOT-BUILT with one cause of the page's list, or the
+state WALL), given the representative station's record from the product's station file
+(`stations.record`: the own sheet's substrate side, the product's K, K_cause and K_grow);
+without it nothing is stored (`SHEET-SIDE`, `K-RECORD`): base 13's adapter holds none, so its
+plans are counted, never stored. A build given that record takes the larger K.
+
+## The plan of a library's sections
+
+`stations.read` (or `stations.from_base13` until the identification writes its list) ->
+`stations.fold` (the member stations' SMPs by sha, weights in 1-pm quanta; a station of
+weight zero, a wall, a refused one: counted, no member) -> `plan.plan(smps, shas, weight,
+radius_R)` (a product plan at t - t / 8) -> the representatives in rank order; at run time
+`plan.serve` picks the first within t. The distance is K4 in 2D with the curvature clause
+and the wall clause.
+
+## Named states and switches
+
+- `CLIPPED-BOX`: a curved section whose box reaches its curvature axis: refused by the store
+  by name (P10AE-R23, R25).
+- `WALL`: a section holding a dielectric step. `smp.WALL_SECTIONS_SERVED` is `False` until
+  the comparison N1 (the 2D wall section against a 3D thick cut of a straight rim, like for
+  like) passes on every site run (P10AE-R4, R30): until then a wall SMP is refused at build,
+  stored as the state WALL and skipped by the plan; its stations go to the fallback, counted.
+
+## Tests
+
+`scripts/check-identificationv2-builders` runs `limit/` and `sections2d/` tests (`PYTHON`:
+numpy, scipy; gmsh's Python API for the meshers). The solves of `tests/test_store.py` run only
+with a Palace binary: `SECTIONS2D_PALACE` (and `SECTIONS2D_LAUNCHER`, `SECTIONS2D_LIB`,
+`SECTIONS2D_NP`); without it they are skipped. The fixtures under `tests/fixtures/` are
+small; `schema2_reference.py` is the byte copy of the schema lane's reference writer and
+reader (its sha256 in `tests/fixtures/README.md`), read by the tests only.
+
+## The large-asset gates (run by the code lane, not by the repository's tests)
+
+Their inputs are the offline builder's records (`v1/lanes/bld-section/`, version 3) and base
+13's cover, outside the repository; the code lane's driver runs them once before a merge and
+its RESULT gives the outputs:
+
+- T-A: every stored leg (1,787 legs, 658 distinct meshes of 243 SMPs) re-meshed by `mesh2d`,
+  byte-equal by sha256, its gates equal to the record's;
+- T-C, T-L: the stored flat records and the end-to-end limit rows rebuilt by `build`, every
+  device value within 1e-9 of the record;
+- T-K2: round 13's covers re-made by `plan` (1,147 and 635 representatives, the same ones).
+
+## What this builder does not do
+
+- A section built for a box (the page's I4: the response inside a declared box and, where
+  the box wall is oblique to the edge, the zeroth and first lateral moments per linear piece):
+  refused `BOX`, nothing stored; at run time such a part is raw, reason BOX, counted.
+- Serve a wall section before N1 (`WALL`), or a section whose box reaches its curvature
+  axis (`CLIPPED-BOX`).
+- Place stations: it reads the identification's (P10AE-R26).
