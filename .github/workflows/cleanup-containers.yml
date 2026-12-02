@@ -26,6 +26,7 @@ permissions: {}
 
 jobs:
   cleanup:
+    if: github.repository == 'awslabs/palace'
     runs-on: ubuntu-latest
     # A half-finished sweep is harmless: deletes are idempotent and the next run
     # resumes. Overlapping sweeps would race on the same batch-delete-image
