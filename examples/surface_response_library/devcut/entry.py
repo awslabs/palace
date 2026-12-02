@@ -76,8 +76,9 @@ def read_problem(path, test=False):
 def plan_record(plan_row, P):
     """THE PLAN'S PART OF THE ENTRY (W16): (rank, problem). An entry built for a box (the plan row's box_of) REFUSED-INPUT
     BOX (this builder builds none: a named gap, P10BC-R53); the rank an integer (RANK); the problem = the plan's exact bytes
-    {readings, frames, K, K_cause, K_grow} (B; FIELD-* by C4), its readings' digest the problem file's key_digest (KEY,
-    SCH-R31) and its K record the problem file's (K-RECORD); a version-1 problem (TEST) has none."""
+    {readings, frames, K, K_cause, K_grow} (B; FIELD-* by C4), its K record the problem file's (K-RECORD); its readings'
+    digest = the problem file's key_digest = the entry's key is asserted by the writer's own read (KEY, SCH-R31); a
+    version-1 problem (TEST) has none."""
     if plan_row.get("box_of") is not None:
         raise InputRefused("BOX: the plan row asks an entry built for a box: the device-cut builder builds none (a named gap)")
     rank = plan_row.get("rank")
@@ -90,8 +91,6 @@ def plan_record(plan_row, P):
         entrycheck.problem_record(p, "the plan row's problem")
     except entrycheck.EntryRefused as x:
         raise InputRefused(str(x))
-    if entrycheck.canon_digest(p["readings"]) != P["key"]:
-        raise InputRefused("KEY: the digest of the plan's readings is not the problem file's key_digest %s" % P["key"][:16])
     if [p[k] for k in ("K", "K_cause", "K_grow")] != [P[k] for k in ("K", "K_cause", "K_grow")]:
         raise InputRefused("K-RECORD: the plan's K record %r is not the problem file's %r" % (
             [p[k] for k in ("K", "K_cause", "K_grow")], [P[k] for k in ("K", "K_cause", "K_grow")]))

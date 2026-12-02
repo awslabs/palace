@@ -389,7 +389,8 @@ class EntryWriter(unittest.TestCase):
         far_face(se.write_model(self.tmp)[0])
         word, _, sha = self.write()
         e, _ = self.stored()
-        self.assertEqual((word, sha, e["not_built"]["cause"], e["not_built"]["chain"], self.build_record()["wall"]["refused"]),
+        nb, wall = e["not_built"] or {}, self.build_record()["wall"] or {}
+        self.assertEqual((word, sha, nb.get("cause"), nb.get("chain"), wall.get("refused")),
                          ("NOT-BUILT", "-", "CONDUCTORS", ["wall:NO-SHEET-CONTACT"], "NO-SHEET-CONTACT"))
         self.assertFalse(os.path.exists(os.path.join(self.target, "entry.npz")))
 
@@ -419,7 +420,10 @@ class EntryWriter(unittest.TestCase):
                                     "level": 0}], limit_form="NONE")
         legs = [{"leg": "run-thick-r", "dir": os.path.join(self.tmp, "runs", "thick-r", "fetched"), "end_word": "DONE",
                  "node_h": 0.25}]
-        word = entry.write_entry(prob, plan, legs, os.path.join(mdir, "drive", "basis.npz"), t, test=True)[0]
+        try:
+            word = entry.write_entry(prob, plan, legs, os.path.join(mdir, "drive", "basis.npz"), t, test=True)[0]
+        except entry.InputRefused as x:
+            self.fail("the TEST entry was refused: %s" % x)
         e = json.load(open(os.path.join(t, "entry.json")))
         self.assertEqual((word, (e["converted_from"] or {}).get("sha256"), e["problem"], e["substrate_side"],
                           e["recorded"]["metal_definition"]), ("STORED", entrycheck.sha256(prob), None, -1, None))

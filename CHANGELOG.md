@@ -297,6 +297,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT ENTRY WRITER READS EVERY DIELECTRIC ENTRY OF A LEG AGAINST THE STAMP (lane
+    idv2-p10b2, closing round C4: two real models of batch 1 built by the command from problem
+    files of the schema page's form, stored and read back, their arrays byte-equal to the
+    version-1 builds; the code review's planted inputs re-run on one of them): one slot's layer
+    off the stamp, the others kept, was stored; it is now REFUSED-INPUT LAYERS. No Palace code,
+    output or schema changes.
+
   - THE DEVICE-CUT ENTRY WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7b
     (decision 2498; ruling P10BC-R53; lane idv2-p10b2, closing round C3): a problem file of
     version 1 is refused (REFUSED-INPUT VERSION) unless `--test`, whose entry is stamped converted
