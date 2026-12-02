@@ -217,15 +217,25 @@ if(PALACE_BUILD_EXTERNAL_DEPS)
   # HYPRE_LIBRARIES by the MFEM CMake build. However, this ignores the include directories
   # (for #include <cusparse.h>, for example), which we can add this way via CMake defining
   # CUDAToolkit_INCLUDE_DIRS (and the HIP counterpart).
+  # MFEM links hypre's dependencies only from HYPRE_REQUIRED_PACKAGES, which is empty by
+  # default, so list the external BLAS/LAPACK that hypre links to.
+  if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
+    set(MFEM_HYPRE_BLAS_LAPACK "LAPACK$<SEMICOLON>BLAS$<SEMICOLON>")
+  else()
+    set(MFEM_HYPRE_BLAS_LAPACK "")
+  endif()
   if(PALACE_WITH_CUDA)
     list(APPEND MFEM_OPTIONS
-      "-DHYPRE_REQUIRED_PACKAGES=CUDAToolkit"
+      "-DHYPRE_REQUIRED_PACKAGES=${MFEM_HYPRE_BLAS_LAPACK}CUDAToolkit"
     )
   endif()
   if(PALACE_WITH_HIP)
     list(APPEND MFEM_OPTIONS
-      "-DHYPRE_REQUIRED_PACKAGES=rocsparse"
+      "-DHYPRE_REQUIRED_PACKAGES=${MFEM_HYPRE_BLAS_LAPACK}rocsparse"
     )
+  endif()
+  if(NOT PALACE_WITH_CUDA AND NOT PALACE_WITH_HIP AND NOT "${MFEM_HYPRE_BLAS_LAPACK}" STREQUAL "")
+    list(APPEND MFEM_OPTIONS "-DHYPRE_REQUIRED_PACKAGES=LAPACK$<SEMICOLON>BLAS")
   endif()
 
   # Need to pass gfortran (or similar) dependency to C++ linker for MFEM link line
