@@ -364,6 +364,35 @@ def check_geometry(e, A, R):
         raise Refused("NO-CONTACT", "groups %s" % sorted(set(range(G)) - set(np.unique(g[g >= 0]).tolist())))
 
 
+def check_wall(A, field="electrostatic"):
+    """SCH-R26 as ruled by P7-R31, the anchor rule of SCH-R29 (3D): the wall's components by its triangles. NO-SHEET-CONTACT
+    (every run): a component with no SHEET contact, or none with a SHEET contact of group 0. A component is ANCHORED when it holds
+    a SHEET contact of a group that has a SHEET contact on a component holding a group-0 SHEET contact (group 0 among them; one
+    step, order-free). NO-SHARED-GROUP (a Maxwell field only): a component not anchored; in the electrostatic reading such an
+    entry is served and the fact returned (a list of words)."""
+    if field not in ("electrostatic", "maxwell"):
+        raise SystemExit("REFUSED-INPUT field kind %r" % field)
+    T, g, sh = A["T"], A["group"], A["sheet"]
+    lab = np.arange(len(A["X"]))
+    while True:                                             # each vertex: the least vertex index of its component
+        new = lab.copy()
+        np.minimum.at(new, T.ravel(), np.repeat(lab[T].min(1), 3))
+        new = new[new]
+        if np.array_equal(new, lab):
+            break
+        lab = new
+    roots = np.unique(lab)
+    sg = [set(g[(lab == k) & (sh == 1)].tolist()) for k in roots]
+    ref = [i for i, s in enumerate(sg) if 0 in s]
+    if not ref or not all(sg):
+        raise Refused("NO-SHEET-CONTACT", "components %s of %d" % ([i for i, s in enumerate(sg) if not s], len(sg)))
+    s0 = set().union(*(sg[i] for i in ref))                  # SCH-R29: the groups with a SHEET contact on a group-0 component
+    apart = [i for i, s in enumerate(sg) if not s & s0]
+    if apart and field == "maxwell":
+        raise Refused("NO-SHARED-GROUP", "components %s of %d" % (apart, len(sg)))
+    return ["NO-SHARED-GROUP served (electrostatic): components %s of %d" % (apart, len(sg))] if apart else []
+
+
 def check_basis(e, A):
     """R8 BASIS, ORTHONORMAL; R9 SYMMETRY, CHECK, SLOTS."""
     s3, G, K = e["family"] == "3D", len(e["groups"]), e["K"]
@@ -461,9 +490,10 @@ def nested(e):
     if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):  # SCH-R24, R25
         raise Refused("LEVELS", "limit.levels_um %r" % (lv,))
 
-def read_build(store, item, idx, fam, twice=False, path=None):
+def read_build(store, item, idx, fam, twice=False, path=None, field="electrostatic", facts=None):
     """every check of section R on one listed build IN THE PAGE'S ORDER (R1 ... R10; the first failure named); returns
-    (entry, arrays) or raises Refused. path: the directory read (default <store>/<name>; the writer's .partial)."""
+    (entry, arrays) or raises Refused. path: the directory read (default <store>/<name>; the writer's .partial). field: the
+    run's field kind for check_wall (SCH-R26, P7-R31); facts: a list that receives the facts of a build served."""
     d = path or os.path.join(store, item["name"])
     e = load_json(os.path.join(d, "entry.json"))                               # R1
     strict(e, FIELDS.get(e.get("family") if isinstance(e, dict) else None, FIELDS["3D"]), "entry.json", "entry_version", 1)
@@ -480,6 +510,9 @@ def read_build(store, item, idx, fam, twice=False, path=None):
         A = read_npz(p, e)                                                     # R3
         check_shapes(e, A)
         check_geometry(e, A, idx["MatchingRadius"])                            # R4-R7
+        got = check_wall(A, field) if e["family"] == "3D" else []              # R7: SCH-R26 (P7-R31)
+        if facts is not None:
+            facts.extend(got)
         check_basis(e, A)                                                      # R8, R9
     check_stamps(e, idx, item, fam, twice)                                     # R10
     return e, A
@@ -489,9 +522,10 @@ ITEM3D = {"key": str, "kind": str, "name": str, "entry_json_sha256": str, "state
 ITEM2D = {"key": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": int}
 
 
-def read_library(store, developer=None):
+def read_library(store, developer=None, field="electrostatic"):
     """the index (I3; R1; TEST-LIBRARY before any entry), then every listed build (R1-R10); in a product library SERVED per
-    key. developer = the run configuration's "Developer" (None: SCHEMA2_DEVELOPER=1). Returns (index, {name: word}); a
+    key. developer = the run configuration's "Developer" (None: SCHEMA2_DEVELOPER=1); field = the run's field kind (check_wall;
+    a fact of a build READ is listed as 'fact <name>'). Returns (index, {name: word}); a
     failure of the index itself raises (main's 'library file' STOP row)."""
     if developer is None:
         developer = os.environ.get("SCHEMA2_DEVELOPER") == "1"
@@ -505,8 +539,10 @@ def read_library(store, developer=None):
     for it, spec, fam in items:
         strict(it, spec, "index item")
         try:
-            read_build(store, it, idx, fam, twice=names.count(it["name"]) > 1)
+            facts = []
+            read_build(store, it, idx, fam, twice=names.count(it["name"]) > 1, field=field, facts=facts)
             out[it["name"]] = "READ"
+            out.update({"fact " + it["name"]: "; ".join(facts)} if facts else {})
         except Refused as r:
             out[it["name"]] = "REFUSED " + r.name
         served.setdefault((fam, it["key"]), []).append(it["served"])
@@ -804,6 +840,7 @@ def conv_r6(W, kind, wid):
     csvp = os.path.join(E2E, "spr-run", "runs", run, "fetched", "postpro", "surface-response-matrix.csv")
     cfg, dev = json.load(open(os.path.join(E2E, L["config"]))), np.load(os.path.join(O, "device.npz"))
     gdev, ground = [int(g) for g in L["group_device"]], int(dev["ground_comp"])
+    planes = [float(p["z"]) for p in json.loads(str(dev["planes_json"]))]   # SCH-R27: every chip's sheet plane
     ref = gdev.index(ground) if ground in gdev else 0         # G2: the ground if in the cut, else the slot-0 conductor
     lifts = {int(j) for k, j in zip(B["kind"], B["j"]) if str(k) in ("lift", "unit")}
     if [i for i in range(len(gdev)) if i not in lifts] != [ref]:
@@ -818,11 +855,13 @@ def conv_r6(W, kind, wid):
     src = [os.path.basename(p["DataFile"]) for p in sorted(cfg["Boundaries"]["PrescribedPotential"], key=lambda p: p["Index"])]
     A, box, turned = arrays3d(B["X"], B["T"], group, B["V"][perm], files, src, palace_q(csvp, 1.9), L["entries"],
                               [L["check_combination"], L["check2_combination"]],
-                              seg_rows(os.path.join(lib, "ownership.csv"), L["own_slots"]), [0.0], 1.9)
+                              seg_rows(os.path.join(lib, "ownership.csv"), L["own_slots"]), planes, 1.9)
     il, sub = layers(cfg)
     inv = {k: off for off, k in m.items()}
+    on = [sorted(i for i, z in enumerate(planes) if np.any((A["sheet"] == 1) & (group == k) & (np.abs(A["X"][:, 2] - z) <= SNAP)))
+          for k in range(len(m))]                         # SCH-R28: the planes of a group's SHEET contacts (0 own, 1 facing)
     groups = [{"group": k, "kind": "GROUND" if gdev[inv[k]] == ground else "OWN" if k == 0 else "OTHER", "served": k == 0,
-               "sheets": [0]} for k in range(len(m))]
+               "sheets": on[k]} for k in range(len(m))]
     jg, oth = L["why"]["narrowest_gap_um"] < 0.25 * 1.9, bool(L["why"]["facing_non_ground"])
     return A, box, turned, dict(L=L, lib=lib, csv=csvp, cfg=cfg, il=il, sub=sub, groups=groups, gdev=gdev, inv=inv,
                                 K=k_cause(L["K"], jg, oth), dev=os.path.join(O, "device.npz"), run=run)

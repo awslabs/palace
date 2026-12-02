@@ -24,7 +24,7 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader (a byte copy, sha256 3f2c7956ad7e6040...
+# The schema page's REFERENCE writer and reader (a byte copy, sha256 841f5610904921ca...
 # ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
