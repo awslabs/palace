@@ -14,8 +14,8 @@
 #   thin:  the repository's thin window mesher (surface_response_identification/
 #          mesh_thin_window.jl) -> DIR/thin-TAG.msh2
 # and writes DIR/mesh-TAG.json {thick|thin: {ok, error, wall_s, hwm_mb}, thick_planes};
-# prints "DONE DIR TAG". At start it prints "GMSH_LIB <dir>" and "GMSH_LIBPATH <paths>":
-# the ONE pinned Gmsh (the window mesher's Manifest), whose Python module devcut.join uses.
+# prints "DONE DIR TAG". At start it prints "GMSH_LIB <dir>", "GMSH_LIBPATH <paths>", "GMSH_VERSION <api>" and
+# "GMSH_JLL <version>": the ONE pinned Gmsh (window_validation's Project.toml), whose Python module devcut.join uses.
 #     julia --project=<examples/cpw3d_surface/window_validation> mesher.jl
 const M = joinpath(@__DIR__, "..", "..", "cpw3d_surface", "window_validation")
 include(joinpath(M, "PolygonWindowMesh.jl"))
@@ -98,13 +98,16 @@ end
 
 function gmsh_library()
     jll = only(m for m in values(Base.loaded_modules) if nameof(m) == :gmsh_jll)
-    return dirname(Gmsh.gmsh.lib), jll.LIBPATH[]
+    lib = dirname(Gmsh.gmsh.lib)
+    return lib, jll.LIBPATH[], Gmsh.gmsh.GMSH_API_VERSION, pkgversion(jll)
 end
 
 println("MESHER ", M)
-let (lib, path) = gmsh_library()
+let (lib, path, version, jll_version) = gmsh_library()
     println("GMSH_LIB ", lib)
     println("GMSH_LIBPATH ", path)
+    println("GMSH_VERSION ", version)
+    println("GMSH_JLL ", jll_version)
 end
 println("READY")
 flush(stdout)

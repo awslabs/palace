@@ -54,16 +54,32 @@ def code_version():
     return h.hexdigest()[:16]
 
 
-def lock_check():
-    """the running Python and library versions against the package's lock file (name==version a line)."""
+class GmshRefused(RuntimeError):
+    """the mesh worker's Gmsh is not the lock file's gmsh (P10BC-R24): every byte-equality record rests on that one Gmsh."""
+
+
+def lock_check(gmsh=None):
+    """the running Python and library versions against the package's lock file (name==version a line); the mesh
+    worker's Gmsh (GMSH_VERSION, its API version) is compared when given."""
     import numpy
     import scipy
     import shapely
     have = {"python": platform.python_version(), "numpy": numpy.__version__, "scipy": scipy.__version__,
             "shapely": shapely.__version__, "geos": shapely.geos_version_string}
+    if gmsh is not None:
+        have["gmsh"] = gmsh
     with open(LOCK_FILE) as f:
         want = dict(x.strip().split("==", 1) for x in f if x.strip() and not x.startswith("#"))
-    return {"have": have, "lock": want, "differs": sorted(k for k in want if have.get(k) != want[k])}
+    return {"have": have, "lock": want, "differs": sorted(k for k in want if k in have and have[k] != want[k])}
+
+
+def check_gmsh(gmsh):
+    """refuses by name (GmshRefused) a mesh worker whose Gmsh differs from the lock file's or was not reported."""
+    v = lock_check(gmsh)
+    if gmsh is None or "gmsh" in v["differs"]:
+        raise GmshRefused("GMSH: the mesh worker's Gmsh %s is not the lock file's gmsh==%s (%s); instantiate "
+                          "examples/cpw3d_surface/window_validation (README)" % (gmsh, v["lock"].get("gmsh"), LOCK_FILE))
+    return v
 
 
 def os_release():

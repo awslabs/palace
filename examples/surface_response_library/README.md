@@ -37,6 +37,13 @@ configuration. This directory holds the Python package `devcut/`:
   - `build.py`, `records.py`: one model's build (base, retry, levels asked), a model that does
     not build as a NUMBER (reason, kind, cause chain, sizes), the build record with its stamps
     (threads, platform, versions against `python-lock.txt`), the mesh manifest and the recheck.
+    A mesh worker whose Gmsh is not the lock file's `gmsh==` is refused by name (cause GMSH).
+
+THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
+mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll, JSON; its
+Manifest.toml is not tracked), so the environment is resolved from it:
+
+    julia --project=examples/cpw3d_surface/window_validation -e 'using Pkg; Pkg.instantiate()'
 
 Rule F1-ZERO: every number the cut writes leaves it with one canonical zero (`jsonio.py`'s
 `canonical_zero`, used by the JSON writer and by F1's snap), so a problem moved, turned,

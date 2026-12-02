@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 
-from . import gates, jgap, recipe
+from . import gates, jgap, recipe, records
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -39,12 +39,17 @@ class Worker:
         threading.Thread(target=self._read, daemon=True).start()
         if not (self.done.wait(900) and self.p.poll() is None):
             raise RuntimeError("the mesh worker did not start (log: %s)" % getattr(self.log, "name", "?"))
+        try:
+            records.check_gmsh(self.gmsh.get("GMSH_VERSION"))  # P10BC-R24: another Gmsh is refused by name
+        except records.GmshRefused:
+            self.stop()
+            raise
 
     def _read(self):
         for line in self.p.stdout:
             self.log.write(line)
             k, _, v = line.rstrip("\n").partition(" ")
-            if k in ("GMSH_LIB", "GMSH_LIBPATH"):
+            if k in ("GMSH_LIB", "GMSH_LIBPATH", "GMSH_VERSION", "GMSH_JLL"):
                 self.gmsh[k] = v
             if self.want and line.strip() == self.want:
                 self.done.set()

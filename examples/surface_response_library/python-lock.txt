@@ -3,9 +3,11 @@
 # THE PYTHON LOCK FILE of the device-cut builder (design note P10b+c 4.7, MINOR-6): the versions every byte-equality
 # record of this package was made with (aarch64, Amazon Linux 2023). devcut.records.stamps() compares the running
 # versions with these and writes the differences into every build record; a rebuild proof holds per platform.
-# Gmsh is pinned by examples/cpw3d_surface/window_validation's Manifest.toml (gmsh_jll 4.15.2+0).
+# Gmsh: the mesh worker's Gmsh (its API version) must be gmsh== below, or the build refuses it by name (cause GMSH);
+# examples/cpw3d_surface/window_validation/Project.toml pins it exactly ([compat] gmsh_jll, Gmsh, OCCT_jll, JSON).
 python==3.13.12
 numpy==2.5.5
 scipy==1.18.1
 shapely==2.2.0
 geos==3.14.1
+gmsh==4.15.2
