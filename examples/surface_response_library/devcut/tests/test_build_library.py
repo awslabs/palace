@@ -141,6 +141,19 @@ class BuildLibrary(unittest.TestCase):
         self.assertEqual((rc, out[-1].split()[:2]), (0, ["CONFIGURE", "NUMBER"]))
         self.assertIn("r:G7", out[-1])
 
+    def test_every_path_is_made_absolute_before_a_step_runs(self):
+        """devcut.mesh.join runs in the package's directory: a relative --model failed the join (P10b-2's JGAP13)."""
+        cwd = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            here = os.getcwd()
+            a = bl.parser().parse_args(["mesh", "--device", "d.npz", "--problem", "p.json", "--model", "m"])
+            p = bl.parser().parse_args(["plan", "--model", "m", "--problem", "p.json", "--prefix", "x-"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual([a.device, a.problem, a.model], [os.path.join(here, f) for f in ("d.npz", "p.json", "m")])
+        self.assertEqual((p.model, p.prefix), (os.path.join(here, "m"), "x-"))
+
     def test_the_no_hand_table_counts_each_model_once_by_the_step_that_ended_it(self):
         t = self.tmp
         ms = [planted(t, "a", "compound", configured=True), planted(t, "b", "corner-compound"),

@@ -206,8 +206,8 @@ def parser():
              "recheck": ("--model",)}
     for name, required in steps.items():
         s = sub.add_parser(name)
-        for k in required:
-            s.add_argument(k, required=True)
+        for k in required:   # every path made absolute here: devcut.mesh.join runs in the package's directory
+            s.add_argument(k, required=True, type=str if k == "--prefix" else os.path.abspath)
     sub.choices["mesh"].add_argument("--levels", default="", help="the corner levels asked, e.g. cr2 (default: r only)")
     sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
