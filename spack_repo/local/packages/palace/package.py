@@ -563,7 +563,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "3316062b3655bed6aba8e856e066c20ac213f98c/extern/patch/mfem/"
                 "mfem_pr5711.diff",
                 sha256="4613a04c1cad8953b640c415ad093f4206390bc9bc49ad5d7042ec3bb8f6b470",
-                when="@4.10:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5494 (from the PR range)
             patch(
