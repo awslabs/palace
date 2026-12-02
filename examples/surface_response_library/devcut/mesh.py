@@ -91,7 +91,9 @@ def sha16(path):
 
 def join(d, tag, gmsh):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
-    pinned Gmsh the worker reported; returns the record (or the JOIN error)."""
+    pinned Gmsh the worker reported; returns the record (or the JOIN error). The process runs in the package's directory,
+    so the model folder D is made absolute first (P10BC-R49: a relative folder failed)."""
+    d = os.path.abspath(d)
     env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
     pkg = os.path.dirname(HERE)
     r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag], cwd=pkg, env=env,
