@@ -203,6 +203,23 @@ class SurfaceCsvTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             forms.read_surface_csv(twice)
 
+    def test_a_missing_or_unknown_q_column_is_refused_by_name(self):
+        for new, missing, unknown in (
+            ("Q_ij nrm (J)", "['Q_ij normal (J)']", "['Q_ij nrm (J)']"),
+            ("normal (J)", "['Q_ij normal (J)']", "[]"),
+        ):
+            pair = []
+            for path in (self.coarse, self.fine):
+                renamed = Path(self.tmp.name) / path.name
+                renamed.write_text(path.read_text().replace("Q_ij normal (J)", new, 1))
+                pair.append(renamed)
+            with self.subTest(new=new):
+                with self.assertRaises(ValueError) as ctx:
+                    forms.extrapolate_surface_csv(*pair, self.out, self.types, RATES)
+                said = "Q columns missing %s, unknown %s" % (missing, unknown)
+                self.assertIn(said, str(ctx.exception))
+                self.assertFalse(self.out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

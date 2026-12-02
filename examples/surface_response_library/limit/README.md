@@ -54,7 +54,8 @@ the triple line sits on the flat substrate and its rate falls to about 0.05.
 The number of levels is the USER's after the rebuild's pilot: every form is buildable and the
 library stamps one (ruling P10AE-R7). `forms.serve(form, levels_um, q_by_level, rates)` gives
 an entry's served Q; `forms.extrapolate_surface_csv` writes the limit of two levels' Palace CSVs
-with the types read from the configuration. Both take `rates = exponents.exponents(process)`.
+with the types read from the configuration (the six Q columns Palace writes, each by name; a
+missing or unknown Q column is refused). Both take `rates = exponents.exponents(process)`.
 Domain matrices are not extrapolated.
 
 ## The third-level check

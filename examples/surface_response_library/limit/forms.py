@@ -144,7 +144,8 @@ def extrapolate_surface_csv(coarse_path, fine_path, out_path, types, rates):
 
     types maps each interface index to its type (interface_types); every Q column of a row
     is extrapolated with its type's rate (a converged type keeps the fine value); the other
-    fields, the row order and the layout are the fine file's."""
+    fields, the row order and the layout are the fine file's. A Q column missing from the six
+    Palace writes, or a Q_ column of another name, is refused by name (ValueError)."""
     hc, coarse = read_surface_csv(coarse_path)
     hf, fine = read_surface_csv(fine_path)
     if [h.strip() for h in hc] != [h.strip() for h in hf] or set(coarse) != set(fine):
@@ -152,7 +153,14 @@ def extrapolate_surface_csv(coarse_path, fine_path, out_path, types, rates):
             "the two levels do not share their columns and rows (basis, edges, R)"
         )
     names = [h.strip() for h in hf]
-    q_at = [names.index(k) for k in Q_COLUMNS if k in names]
+    missing = [k for k in Q_COLUMNS if k not in names]
+    unknown = [k for k in names if k.startswith("Q_") and k not in Q_COLUMNS]
+    if missing or unknown:
+        raise ValueError(
+            "%s: the Q columns missing %s, unknown %s (Palace writes %s)"
+            % (fine_path, missing, unknown, list(Q_COLUMNS))
+        )
+    q_at = [names.index(k) for k in Q_COLUMNS]
     out = [",".join(hf)]
     for key, fields in fine.items():
         rate = rates[types[int(key[0])]]
