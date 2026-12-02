@@ -56,6 +56,7 @@ RAGGED = {  # per row of a ragged field: name -> (dtype, trailing shape); offset
 DIEL = {
     "seg": ("float64", (4,)),
     "flag": ("uint8", ()),
+    "side": ("int8", ()),  # the pocket's side of the segment, a sign along n_m (P3B-R20)
 }  # (x0, h0, x1, h1); inside / outline
 FLAG_WALL_INSIDE, FLAG_WALL_OUTLINE, FLAG_S_TAPER, FLAG_S_TAPER_NEAR, FLAG_ANCHOR = (
     1,
@@ -65,6 +66,7 @@ FLAG_WALL_INSIDE, FLAG_WALL_OUTLINE, FLAG_S_TAPER, FLAG_S_TAPER_NEAR, FLAG_ANCHO
     16,
 )
 OWNER_T1, OWNER_3D = 0, 1
+WALL_FLAGS = FLAG_WALL_INSIDE | FLAG_WALL_OUTLINE
 # P3b 11.7 (e): du/ds = kap n_m, kap > 0 where the metal side is convex
 KAP_SIGN = "metal-convex-positive"
 B13_HELD = ("chain", "s", "s_lo", "s_hi", "flags", "status", "problem")
@@ -241,6 +243,7 @@ def _check_content(st):
     _require(
         st, "flags", (np.diff(a["diel_off"]) > 0) & ~wall, "a dielectric with no wall flag"
     )
+    _require(st, "diel_side", np.abs(a["diel_side"]) != 1, "a pocket side not -1 / +1")
     R = float(st.header["R"])
     _require(
         st,
@@ -341,6 +344,28 @@ def _sheet(st, part, k):
     return [[float(x0), float(x1), int(ci)] for (x0, x1), ci in zip(x, c)], c, rel
 
 
+def walls_of(st, k):
+    """station k's dielectric steps [[sheet, x_w, side, depth]] in the raw frame
+    (W-P10a-28): each wall segment vertical to one quantum, one end on a sheet's plane, the
+    other in that sheet's substrate, its side the field diel_side (P3B-R20, never inferred);
+    None if a segment is no such step or there is none."""
+    a, q = st.a, SM.QUANTUM_UM
+    lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
+    h_f, out = float(a["fac_h"][k]), []
+    planes = [("own", 0.0, -1.0)] + ([("facing", h_f, 1.0)] if h_f >= 0 else [])
+    for (x0, h0, x1, h1), side in zip(a["diel_seg"][lo:hi], a["diel_side"][lo:hi]):
+        if abs(x1 - x0) > q:
+            return None
+        for sheet, y0, sgn in planes:
+            near, far = sorted((float(h0), float(h1)), key=lambda h: abs(h - y0))
+            if abs(near - y0) <= q and sgn * (far - y0) > q:
+                out.append([sheet, float(x0 + x1) / 2, int(side), sgn * (far - y0)])
+                break
+        else:
+            return None
+    return out or None
+
+
 def raw_reading(st, k, process):
     """the raw reading smp.canonical takes, from station k's content under 'p3b-stations-1':
     x along n_m from the own edge (metal of the own conductor on x > 0), the facing sheet at
@@ -357,6 +382,9 @@ def raw_reading(st, k, process):
     h = float(st.a["fac_h"][k])
     facing = None if h < 0 else dict(g=h, intervals=_sheet(st, "fac", k)[0])
     info = dict(station=int(k), chain=int(st.a["chain"][k]), s=float(st.a["s"][k]))
+    walls = walls_of(st, k) if st.a["flags"][k] & WALL_FLAGS else []
+    if walls is None:
+        raise StationRefused("diel_seg", k, "a dielectric that is no step (WALL-NOT-STEP)")
     return dict(
         process,
         own=own,
@@ -364,19 +392,25 @@ def raw_reading(st, k, process):
         facing=facing,
         ground=[],
         kappa=float(st.a["kap"][k]),
+        walls=walls,
         info=info,
     )
 
 
 def _skip(st, k, wq):
-    """why station k is not a member (None: it is): weight 0 (P10AE-R27), a wall (the state
-    WALL, A10), not a section or an error of the reading (base 13's status)."""
+    """why station k is not a member (None: it is): weight 0 (P10AE-R27), a wall (WALL: the
+    state, held while smp.WALL_SECTIONS_SERVED is False, and always under 'base13-sr1',
+    which holds no problem of a wall station: W-P10a-29; WALL-NOT-STEP: a dielectric that is
+    no step), not a section or an error of the reading (base 13's status)."""
     if st.bad[k]:
         return "REFUSED"
     if wq[k] == 0:
         return "ANCHOR" if st.a["flags"][k] & FLAG_ANCHOR else "WEIGHT-0"
-    if st.a["flags"][k] & (FLAG_WALL_INSIDE | FLAG_WALL_OUTLINE):
-        return "WALL"
+    if st.a["flags"][k] & WALL_FLAGS:
+        if st.schema == SCHEMA_P3B and walls_of(st, k) is None:
+            return "WALL-NOT-STEP"
+        if st.schema != SCHEMA_P3B or not SM.WALL_SECTIONS_SERVED:
+            return "WALL"
     if st.schema == SCHEMA_B13 and st.a["status"][k] != 0:
         return ("READ", "WALL", "NOT-SECTION", "ERROR")[int(st.a["status"][k])]
     return None
@@ -395,7 +429,7 @@ FIELDS_READ = {
         "flags",
     )
     + tuple("%s_%s" % (p, f) for p in SHEETS for f in ("off", "x", "cond", "rel"))
-    + ("fac_h",),
+    + ("fac_h", "diel_off", "diel_seg", "diel_side"),
 }
 
 

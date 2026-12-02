@@ -22,6 +22,7 @@ import numpy as np
 from limit.profile import ProfileRefused
 
 from . import smp as S
+from . import wall as WL
 
 GROWTH, H_NEAR, H_FAR, D_FAR = 0.1, 0.1, 10.0, 8.0
 REGION_NAMES = {1: "substrate", 2: "air", 3: "facing_substrate"}
@@ -147,6 +148,16 @@ def sheet_paths(ivs, a, y0, prof, sheet, kind):
     return (sub, sub) if kind == "thin" else (sub, air)
 
 
+def wall_misfit(smp):
+    """None if both legs draw every step of the SMP, else the reason (refused WALL)."""
+    for kind in ("thick", "thin") if smp.get("walls") else ():
+        try:
+            region_loops(smp, kind)
+        except WL.WallMisfit as e:
+            return str(e)
+    return None
+
+
 MIN_RADIUS_UM = 1e-4  # 0.1 nm = 100 quanta of the SMP (W-P10a-15)
 
 
@@ -227,28 +238,39 @@ def arcs(smp, kind):
 
 
 def region_loops(smp, kind):
-    """[(region, closed Path)] counter-clockwise: 1 own substrate, 2 air, 3 facing
-    substrate."""
+    """[(region, closed Path)] counter-clockwise: 1 own substrate, 2 air (with the pockets'
+    vacuum), 3 facing substrate."""
     a = smp["a"]
     W = ("WALL", -1)
-    o_sub, o_air = sheet_paths(smp["own"], a, 0.0, smp["profile"], "own", kind)
+    o_sub, o_air = WL.walled(
+        smp, "own", kind, *sheet_paths(smp["own"], a, 0.0, smp["profile"], "own", kind)
+    )
     fac = smp["facing"]
-    L1 = Path((-a, -a))
-    L1.to((a, -a), W), L1.to((a, o_sub.v[-1][1]), W)
+    L1 = Path((-a, -a) if o_sub.v[0][0] == -a else o_sub.v[0])
+    if o_sub.v[-1][0] == a:  # else the pocket's floor is the box's: the step's foot
+        L1.to((a, -a), W)
+    L1.to(o_sub.v[-1], W)
     _follow(L1, o_sub.reversed())
-    L1.to((-a, -a), W)
+    L1.to(L1.v[0], W)
     L2 = Path(o_air.v[0])
     _follow(L2, o_air)
     out = [(1, L1), (2, L2)]
     if fac:
-        f_sub, f_air = sheet_paths(
-            fac["intervals"], a, fac["g"], smp["profile"], "facing", kind
+        f_sub, f_air = WL.walled(
+            smp,
+            "facing",
+            kind,
+            *sheet_paths(fac["intervals"], a, fac["g"], smp["profile"], "facing", kind)
         )
         L2.to((a, f_air.v[-1][1]), W)
         _follow(L2, f_air.reversed())
         L3 = Path(f_sub.v[0])
         _follow(L3, f_sub)
-        L3.to((a, a), W), L3.to((-a, a), W), L3.to(f_sub.v[0], W)
+        if L3.v[-1][0] == a:
+            L3.to((a, a), W)
+        if f_sub.v[0][0] == -a:
+            L3.to((-a, a), W)
+        L3.to(f_sub.v[0], W)
         out.append((3, L3))
     else:
         L2.to((a, a), W), L2.to((-a, a), W)

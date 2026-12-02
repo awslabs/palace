@@ -34,6 +34,11 @@ CLIPPED_BOX = "CLIPPED-BOX"  # the named state of a curved section whose box hol
 WALL = (
     "WALL"  # the named state (and NOT BUILT cause) of a section holding a dielectric step
 )
+# THE ONE SWITCH of the wall section (P10AE-R4, R30): served only once N1 (the 2D wall
+# section against a 3D thick cut of a straight rim, like for like) passes on every site run;
+# until then a wall SMP is refused WALL at build, stored as the state WALL, skipped by the
+# plan.
+WALL_SECTIONS_SERVED = False
 
 
 class SMPError(ValueError):
@@ -285,12 +290,14 @@ def box_x(smp):
     return (-a, 1.0 / k) if k > 0.0 else (1.0 / k, a)
 
 
-def buildable(smp, drawn, wall_served=False):
+def buildable(smp, drawn, wall_served=None):
     """The SMP's process if the builder may build it: a profile it does not draw is refused
-    PROFILE; a dielectric step WALL until the wall section's comparison passes (P10AE-R4).
+    PROFILE; a dielectric step WALL unless the wall section is served (WALL_SECTIONS_SERVED;
+    wall_served True: a measurement build, N1's).
     """
     proc = refuse_undrawn(process(smp), drawn)
-    if smp.get("walls") and not wall_served:
+    served = WALL_SECTIONS_SERVED if wall_served is None else wall_served
+    if smp.get("walls") and not served:
         raise WallRefused(
             "%d dielectric step(s) in the box: the fallback serves" % len(smp["walls"])
         )

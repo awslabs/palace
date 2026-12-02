@@ -94,6 +94,7 @@ def synth(rows=ROWS, diel=DIEL_ROWS):
         )
     a["diel_off"], a["diel_seg"] = ragged([diel.get(k, []) for k in range(n)], 4)
     a["diel_flag"] = np.ones(len(a["diel_seg"]), np.uint8)
+    a["diel_side"] = np.ones(len(a["diel_seg"]), np.int8)  # the pocket at x > x_w (P3B-R20)
     return a
 
 

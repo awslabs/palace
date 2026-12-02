@@ -402,10 +402,12 @@ def record_files(work, rec):
 
 
 def state_of(rec, smp):
-    """(state, not_built) of a build: BUILT, WALL (a section holding a dielectric step, in
-    X1's form with not_built null: X4, SCH-R23), or NOT-BUILT with its cause (X2)."""
+    """(state, not_built) of a build: BUILT, WALL (a section holding a dielectric step while
+    smp.WALL_SECTIONS_SERVED is False, in X1's form with not_built null: X4, SCH-R23), or
+    NOT-BUILT with its cause (X2)."""
     if rec["status"] == "BUILT":
-        return ("WALL" if smp.get("walls") else "BUILT"), None
+        held = smp.get("walls") and not S.WALL_SECTIONS_SERVED
+        return ("WALL" if held else "BUILT"), None
     cause = rec["causes"][0]
     if cause == "WALL":
         return "WALL", None

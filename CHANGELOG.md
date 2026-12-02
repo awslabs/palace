@@ -299,7 +299,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
   - THE 2D SECTION BUILDER WITH A FACING PLANE (identification v2, package P10a; rulings
-    P10AE-R1..R29): a Python subpackage `examples/surface_response_library/sections2d/`.
+    P10AE-R1..R30): a Python subpackage `examples/surface_response_library/sections2d/`.
     `smp.py`: the section model problem (smp-1 read as stored; smp-2 adds the own edge's
     curvature `kappa` and the dielectric steps `walls`, each written only when not
     default), its canonical form and its name (the sha256, made by this tool only; a
@@ -353,6 +353,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     k-d tree query a ball, no ball or pair list held; the curvature within t at the box
     wall; built representatives first, in their ranks; one that did not build re-covered
     before the fallback, at most three times; the run-time choice the first within t).
+    THE DIELECTRIC WALL (P10AE-R4, R30): a vertical substrate step of either sheet in the
+    ring beyond D (`walls`: the sheet, x_w, the pocket's side, the depth) is drawn (the
+    pocket's vacuum in the air region; a floor at the box edge is the box wall) and gated
+    (G6's probes either side of the step and its floor); a step the mesher cannot draw is
+    refused `WALL`; the plan keys the steps (the same per sheet and side with one depth,
+    every x_w within t); the station list's wall segments become steps with the pocket's
+    side as their own field. Until the comparison N1 passes, a wall section is not served:
+    refused `WALL` at build, stored as the state `WALL`, skipped by the plan (one switch).
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level

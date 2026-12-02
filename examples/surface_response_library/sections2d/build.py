@@ -95,6 +95,7 @@ class Recipe:
     K: int = None
     keep_mesh: bool = False
     devices: list = field(default_factory=list)
+    wall_served: bool = None  # None: smp.WALL_SECTIONS_SERVED; True: a measurement (N1)
 
 
 def mode_triggers(smp):
@@ -397,15 +398,19 @@ def palace_identity(palace, out):
     return {"binary": palace.binary, "sha256": sha, "GitTag": tag}
 
 
-def refusal(smp):
-    """None if this builder builds the SMP, else (cause, reason): PROFILE, WALL. A curved
-    section (kappa) is built through axisym.py's mesher, configuration and scale."""
+def refusal(smp, wall_served=None):
+    """None if this builder builds the SMP, else (cause, reason): PROFILE, WALL (a step it
+    does not serve yet, or cannot draw: mesh2d.wall_misfit). A curved section (kappa) is
+    built through axisym.py's mesher, configuration and scale."""
     try:
-        S.buildable(smp, DRAWN)
+        S.buildable(smp, DRAWN, wall_served)
     except (ProfileRefused, S.WallRefused) as e:
         return e.cause, e.reason
     why = MH.profile_misfit(smp)
-    return None if why is None else ("PROFILE", why)
+    if why is not None:
+        return "PROFILE", why
+    why = MH.wall_misfit(smp)
+    return None if why is None else (S.WALL, why)
 
 
 def run_attempts(smp, out, kn, src, recipe, palace, nd):
@@ -443,7 +448,7 @@ def build(smp, out, recipe=None, palace=None):
         json.dump(smp, f, indent=1, sort_keys=True)
     rec = {"sha": S.sha(smp), "smp_version": smp["version"], "states": S.states(smp)}
     rec.update(status="NOT BUILT", causes=[], tool_versions=tool_versions())
-    refused = refusal(smp)
+    refused = refusal(smp, recipe.wall_served)
     if refused is not None:
         rec.update(causes=[refused[0]], detail=refused[1])
         return write_record(out, rec, t0)

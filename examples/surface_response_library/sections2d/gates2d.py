@@ -40,10 +40,14 @@ def _walls(data, types, X, smp):
         for P, ivs, _, _ in _sheets(smp)
     }
     out = {}
+    steps = {(w[0] == "facing", w[1]) for w in smp.get("walls", [])}
     for lt, (c, e) in _lines(data, types).items():
         P = X[e]
+        f = c[0].startswith("F")
+        if any(f == s and np.all(np.abs(P[:, :, 0] - x) < 1e-9) for s, x in steps):
+            continue  # a dielectric step, not a pedestal wall
         if np.ptp(P[:, :, 1]) > 1e-9:
-            E = ends["F" if c[0].startswith("F") else ""]
+            E = ends["F" if f else ""]
             x = float(E[np.argmin(np.abs(E - P[0, 0, 0]))])
             key = (c[0].startswith("F"), round(x, 6))
             out[key] = out.get(key, 0) + len(e)
@@ -154,6 +158,8 @@ def _drawn(smp, ivs, y0, sgn, x, y):
 
 def expected_region(smp, kind, x, y):
     """The SMP's material at (x, y): 1 own substrate, 2 air, 3 facing substrate, 0 metal."""
+    if in_pocket(smp, x, y):
+        return 2
     if kind == "thick":
         film, sub = _drawn(smp, smp["own"], 0.0, 1.0, x, y)
         if film or sub:
@@ -250,12 +256,43 @@ def profile_probes(smp):
     return out
 
 
+def _plane(smp, sheet):
+    """(the sheet's plane y0, the sign from it into its substrate)."""
+    return (0.0, -1.0) if sheet == "own" else (smp["facing"]["g"], 1.0)
+
+
+def in_pocket(smp, x, y):
+    """(x, y) lies in a pocket's vacuum: on a step's pocket side, between its sheet's plane
+    and the pocket's floor (written apart from the mesher's: W-P10a-27)."""
+    for sheet, xw, side, depth in smp.get("walls", []):
+        y0, sgn = _plane(smp, sheet)
+        if side * (x - xw) > 0 and 0 < sgn * (y - y0) < depth:
+            return True
+    return False
+
+
+def wall_probes(smp):
+    """For every step: probes t/8 either side of it below the etched floor, at half its
+    depth and t/8 above its floor, and t/8 either side of a floor inside the box half-way
+    along it: a step or a floor displaced by t/4 crosses one."""
+    a, t, oe = smp["a"], smp["profile"]["t"], smp["profile"]["oe"]
+    out = []
+    for sheet, xw, side, depth in smp.get("walls", []):
+        y0, sgn = _plane(smp, sheet)
+        at = lambda x, z: (x + NUDGE_UM, y0 + sgn * z + NUDGE_UM)  # noqa: E731
+        zs = sorted({oe + t / 8, depth / 2, depth - t / 8})
+        out += [at(xw + d, z) for z in zs for d in (-t / 8, t / 8)]
+        if abs(y0 + sgn * depth) < a:  # a floor inside the box
+            out += [at((xw + side * a) / 2, depth + d) for d in (-t / 8, t / 8)]
+    return out
+
+
 def probes(smp, n=21, depths=True):
-    """The probe grid (+ the depth rows and the profile's probes), nudged off every
-    interface line."""
+    """The probe grid (+ the depth rows, the profile's probes and the steps' probes), nudged
+    off every interface line."""
     a = smp["a"]
     v = np.linspace(-a, a, n + 2)[1:-1] + NUDGE_UM
-    rows = depth_probes(smp, v) + profile_probes(smp) if depths else []
+    rows = depth_probes(smp, v) + profile_probes(smp) + wall_probes(smp) if depths else []
     return np.array([(x, y) for x in v for y in v] + rows)
 
 
@@ -304,16 +341,18 @@ def probe_gate(smp, data, kind):
     want = np.array([expected_region(smp, kind, x, y) for x, y in P])
     bad = np.flatnonzero(got != want)
     first = [[float(P[i, 0]), float(P[i, 1]), int(want[i]), int(got[i])] for i in bad[:5]]
-    n_prof = len(profile_probes(smp))
+    n_prof, n_wall = len(profile_probes(smp)), len(wall_probes(smp))
     rec = {
         "probes": len(P),
-        "depth_probes": n_all - 21 * 21 - n_prof,
+        "depth_probes": n_all - 21 * 21 - n_prof - n_wall,
         "mismatch": int(len(bad)),
         "pass": bool(len(bad) == 0),
         "first_mismatches": first,
     }
     if n_prof:  # a sloped or rounded profile only: a vertical sharp one keeps A2's record
         rec["profile_probes"] = n_prof
+    if n_wall:  # a section holding a dielectric step only
+        rec["wall_probes"] = n_wall
     if len(P) < n_all:  # a clipped box only
         rec["beyond_axis"] = n_all - len(P)
     return rec

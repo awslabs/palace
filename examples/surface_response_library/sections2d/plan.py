@@ -1,11 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The build plan of a library's sections: a bounded cover of built representatives
-(package P10a; design note 4.4-4.6; rulings P10AE-R26..R29; A9).
+"""The build plan of a library's sections: a bounded cover of built representatives (package
+P10a; design note 4.4-4.6; rulings P10AE-R26..R29; A9).
 
-The members are the folded station problems of positive weight (stations.fold: a station
-of weight zero is no member). Round 13's exact duplicates are folded first
+The members are the folded station problems of positive weight (stations.fold: a station of
+weight zero is no member). Round 13's exact duplicates are folded first
 (cover_ref.fold_exact); then every leader's ball weight is found by ONE query of a k-d tree
 in the max norm (a tree a bucket of the discrete part and the own role; cover_ref.within2d
 and the curvature clause decide each candidate), no ball or pair list is ever stored; the
@@ -13,13 +13,15 @@ lazy greedy of round 13 (cover_ref.greedy_cover's rule) chooses the representati
 ball recomputed when it is needed. Built representatives enter as seeds, first, and keep
 their ranks; a representative that did not build is re-covered before any fallback.
 
-THE PLAN'S DISTANCE: K4 in 2D (cover_ref.within2d, its role the constant cover_ref.ROLE) and
-the curvature clause (note 5.4 (A)): |d kappa| a^2 / 2 <= t. The radius is an argument: a
-product plan covers at t - t / 8 (the stations lie within t / 8 of every point they stand
-for), round 13's known answer at t - 2e-6 R.
+THE PLAN'S DISTANCE: K4 in 2D (cover_ref.within2d, its role the constant cover_ref.ROLE),
+the curvature clause (note 5.4 (A)): |d kappa| a^2 / 2 <= t, and the wall clause (note 6.3):
+the same steps per sheet and side with the same depth, every |d x_w| <= t. The radius is an
+argument: a product plan covers at t - t / 8 (the stations lie within t / 8 of every point
+they stand for), round 13's known answer at t - 2e-6 R.
 """
 
 import heapq
+import json
 import os
 import resource
 import time
@@ -44,11 +46,42 @@ def kappa_feature(m):
     return m.get("kappa", 0.0) * m["a"] ** 2 / 2
 
 
-def numbers(P, kap):
-    """the finder's numbers of prepared problems: cover_ref.features and the curvature."""
+def wall_key(m):
+    """K4's wall clause (note 6.3): the steps' discrete part [(sheet, side, depth)] and
+    their offsets x_w, in one order (one step a sheet and side: mesh2d.walled; a depth
+    beyond the box is its floor, smp.canonical)."""
+    ws = sorted((w[0], w[2], w[3], w[1]) for w in m.get("walls", []))
+    return [list(w[:3]) for w in ws], [w[3] for w in ws]
+
+
+def prep(m, role=CR.ROLE):
+    """cover_ref.prep with the steps' discrete part joined to its discrete part (no step:
+    cover_ref.prep's own)."""
+    p, (key, _) = CR.prep(m, role), wall_key(m)
+    if key:
+        p["disc"] = (p["disc"][0] + json.dumps(key), p["disc"][1])
+    return p
+
+
+def extras(smps, width=None):
+    """the finder's numbers beyond cover_ref.features: the curvature, then every step's
+    x_w (1-Lipschitz; zero-padded to width steps: the discrete part holds the count)."""
+    xw = [wall_key(m)[1] for m in smps]
+    n = max([len(x) for x in xw] + [0]) if width is None else width
+    rows = [[kappa_feature(m)] + x + [0.0] * (n - len(x)) for m, x in zip(smps, xw)]
+    return np.array(rows, float).reshape(len(smps), 1 + n)
+
+
+def numbers(P, X):
+    """the finder's numbers of prepared problems: cover_ref.features and the extras."""
     if not len(P):
         return np.zeros((0, 1))
-    return np.c_[np.array([CR.features(p) for p in P]), kap]
+    return np.c_[np.array([CR.features(p) for p in P]), X]
+
+
+def near(xa, xb, t):
+    """the extras agree: the same step count, |d (kappa a^2 / 2)| and every |d x_w| <= t."""
+    return len(xa) == len(xb) and float(np.max(np.abs(xa - xb))) <= t
 
 
 class Finder:
@@ -56,9 +89,10 @@ class Finder:
     one k-d tree a (discrete part, own role) bucket; ball(i) by one query."""
 
     def __init__(self, smps, role=CR.ROLE):
-        self.P = [CR.prep(m, role) for m in smps]
-        self.kap = np.array([kappa_feature(m) for m in smps])
-        self.F = numbers(self.P, self.kap)
+        self.P = [prep(m, role) for m in smps]
+        self.X = extras(smps)
+        self.width = self.X.shape[1] - 1
+        self.F = numbers(self.P, self.X)
         bk = {}
         for i, p in enumerate(self.P):
             bk.setdefault((p["disc"], p["own_role"]), []).append(i)
@@ -71,10 +105,7 @@ class Finder:
 
     def within(self, i, j, r_R):
         t = r_R * self.P[i]["R"]
-        return (
-            abs(self.kap[i] - self.kap[j]) <= t
-            and CR.within2d(self.P[i], self.P[j], r_R)[0]
-        )
+        return near(self.X[i], self.X[j], t) and CR.within2d(self.P[i], self.P[j], r_R)[0]
 
     def ball(self, i, r_R):
         """the problems within r_R of i (i excluded), sorted."""
@@ -175,10 +206,10 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
         raise ValueError(
             "a member of weight zero (P10AE-R27: a station that weighs nothing)"
         )
-    P0 = [CR.prep(m, role) for m in smps]
-    k0 = np.array([kappa_feature(m) for m in smps])
-    # round 13's exact duplicates; the curvature a number of the grid (a cell <= EXACT_R R)
-    lead = CR.fold_exact(P0, list(shas), numbers(P0, k0)) if len(smps) else k0.astype(int)
+    P0 = [prep(m, role) for m in smps]
+    k0 = extras(smps)
+    # round 13's exact duplicates; the extras numbers of the grid (a cell <= EXACT_R R)
+    lead = CR.fold_exact(P0, list(shas), numbers(P0, k0)) if len(smps) else np.zeros(0, int)
     L = np.flatnonzero(lead == np.arange(len(smps)))
     pos = np.full(len(smps), -1, np.int64)
     pos[L] = np.arange(len(L))
@@ -249,8 +280,8 @@ def _within_member(finder, r, Pm, m, radius_R):
     """a member within its representative's radius (a leader's duplicate: within radius + 2
     EXACT_R, as round 13's)."""
     t = (radius_R + 2 * CR.EXACT_R) * Pm["R"]
-    near = abs(finder.kap[r] - kappa_feature(m)) <= t
-    return near and CR.within2d(finder.P[r], Pm, radius_R + 2 * CR.EXACT_R)[0]
+    close = near(finder.X[r], extras([m], finder.width)[0], t)
+    return close and CR.within2d(finder.P[r], Pm, radius_R + 2 * CR.EXACT_R)[0]
 
 
 def recover(prev, smps, shas, weight, radius_R, failed, tries=None, nproc=1, role=CR.ROLE):
@@ -287,8 +318,8 @@ def recover(prev, smps, shas, weight, radius_R, failed, tries=None, nproc=1, rol
 def serve(rep_smps, m, t_R, role=CR.ROLE):
     """The run-time choice (note 4.6 (v)): the first representative within t in the stored
     rank order (rep_smps in rank order); None: no model within t (the fallback, named)."""
-    Pm, km, t = CR.prep(m, role), kappa_feature(m), t_R * m["R"]
+    Pm, xm, t = prep(m, role), extras([m])[0], t_R * m["R"]
     for k, r in enumerate(rep_smps):
-        if abs(kappa_feature(r) - km) <= t and CR.within2d(CR.prep(r, role), Pm, t_R)[0]:
+        if near(extras([r])[0], xm, t) and CR.within2d(prep(r, role), Pm, t_R)[0]:
             return k
     return None
