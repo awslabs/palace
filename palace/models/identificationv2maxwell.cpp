@@ -47,28 +47,35 @@ void BuildEdges(const StoredEntry &entry, MaxwellWall &wall)
   }
 }
 
-// The local Whitney edge mass of a triangle (the offline wallrec.Wall._whitney): M_km = the
-// integral of w_k . w_m, w_ab = l_a grad l_b - l_b grad l_a, from int l_a l_c = |T| (1 +
-// delta_ac) / 12 and the barycentric gradients by the metric G = J^T J. False if |T| = 0.
+// The local Whitney edge mass of a triangle (the offline wallrec.Wall._whitney's closed
+// form): M_km = the integral of w_k . w_m, w_ab = l_a grad l_b - l_b grad l_a, from int l_a
+// l_c = |T| (1 + delta_ac) / 12 and THE BARYCENTRIC GRADIENTS BY CROSS PRODUCTS (ruling
+// P7M-R16): grad l_i = n x (p_i+2 - p_i+1) / |n|^2, n = (p1 - p0) x (p2 - p0), |T| = |n| /
+// 2 (the metric's form G = J^T J loses eps / sin^2 of the smallest angle). False if |T| =
+// 0.
 bool TriangleWhitney(const double *p0, const double *p1, const double *p2, double M[9])
 {
+  const double *p[3] = {p0, p1, p2};
   const double u[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
   const double v[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-  const double g00 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
-  const double g01 = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-  const double g11 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-  const double det = g00 * g11 - g01 * g01;
+  const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+                       u[0] * v[1] - u[1] * v[0]};
+  const double det = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
   if (!(det > 0.0) || !std::isfinite(det))
   {
     return false;
   }
-  const double i00 = g11 / det, i01 = -g01 / det, i11 = g00 / det;
   double grad[3][3];
-  for (int x = 0; x < 3; x++)
+  for (int i = 0; i < 3; i++)
   {
-    grad[1][x] = u[x] * i00 + v[x] * i01;
-    grad[2][x] = u[x] * i01 + v[x] * i11;
-    grad[0][x] = -(grad[1][x] + grad[2][x]);
+    double edge[3];
+    for (int x = 0; x < 3; x++)
+    {
+      edge[x] = (p[(i + 2) % 3][x] - p[(i + 1) % 3][x]) / det;
+    }
+    grad[i][0] = n[1] * edge[2] - n[2] * edge[1];
+    grad[i][1] = n[2] * edge[0] - n[0] * edge[2];
+    grad[i][2] = n[0] * edge[1] - n[1] * edge[0];
   }
   double gg[3][3], Ml[3][3];
   const double area = 0.5 * std::sqrt(det);

@@ -116,7 +116,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     P7M-R1..R12): THE ARRAY CORE OF THE MAXWELL FEED (`palace/models/identificationv2maxwell.hpp`
     / `.cpp`, standard C++ only, compiled with contraction off; reached by unit tests only:
     every output is unchanged): at load, a stored wall's edges and edge owners, the
-    closed-form Whitney edge mass, its components with one root each, the sheet contacts by
+    closed-form Whitney edge mass (its gradients by cross products: accurate on thin
+    triangles), its components with one root each, the sheet contacts by
     the stored sheet flag, the normal segments of a far-face-only conductor, and the wall
     stiffness factored once (an envelope Cholesky in a reverse Cuthill-McKee order); an
     entry with a component that holds no sheet contact, or one not anchored by the

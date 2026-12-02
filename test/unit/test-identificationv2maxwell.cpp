@@ -397,6 +397,80 @@ const std::vector<double> kNoSegments;
 // bottom vertices 0-3 SHEET contacts of group 0 and 7-10 FAR-FACE contacts of group 1
 // lifted to z = 0.1 (their foot on the sheet plane z0 = 0); component 1 = a 6 x 4 grid at y
 // = 3 whose bottom row is of group `second_group` with the flag `second_flag`.
+// A graded wall with slivers (ruling P7M-R16): 6 x 7 cells in the tilted plane y = 0.3 x,
+// cell width 0.5, row heights 0.4, 5e-4, 5e-5, 5e-6, 5e-5, 5e-4, 0.4 (the smallest angles'
+// sines 1e-3 down to 1e-5), the inner vertical lines jittered, two triangles a cell with
+// alternating diagonals; the bottom row a SHEET contact of group 0.
+PlantedWall SliverWall()
+{
+  PlantedWall wall;
+  wall.entry.groups = 1;
+  const double height[7] = {0.4, 5e-4, 5e-5, 5e-6, 5e-5, 5e-4, 0.4};
+  double z = 0.0;
+  for (int j = 0; j <= 7; j++)
+  {
+    for (int i = 0; i <= 6; i++)
+    {
+      const double x =
+          0.5 * i + ((i > 0 && i < 6) ? 0.06 * std::sin(1.7 * i + 2.3 * j) : 0.0);
+      wall.entry.X.insert(wall.entry.X.end(), {x, 0.3 * x, z});
+      wall.entry.group.push_back((j == 0) ? 0 : -1);
+      wall.sheet.push_back((j == 0) ? kWallVertexSheet : kWallVertexFree);
+    }
+    z += (j < 7) ? height[j] : 0.0;
+  }
+  for (int j = 0; j < 7; j++)
+  {
+    for (int i = 0; i < 6; i++)
+    {
+      const int a = i + 7 * j, b = a + 1, c = a + 7, d = c + 1;
+      const std::vector<int> two = ((i + j) % 2) ? std::vector<int>{a, b, d, a, d, c}
+                                                 : std::vector<int>{a, b, c, b, d, c};
+      wall.entry.cells.insert(wall.entry.cells.end(), two.begin(), two.end());
+    }
+  }
+  return wall;
+}
+
+// K1 on a wall of any size: max |D^T M1 D - the test's P1 stiffness| over their entries
+// (sparse), over the largest |P1 entry|.
+double SparseK1(const StoredEntry &entry, const MaxwellWall &wall)
+{
+  std::map<std::pair<int, int>, double> K, P;
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    for (int k = 0; k < 9; k++)
+    {
+      const int *a = &wall.edges[2 * wall.triangle_edges[3 * t + k / 3]];
+      const int *b = &wall.edges[2 * wall.triangle_edges[3 * t + k % 3]];
+      for (int x = 0; x < 4; x++)
+      {
+        K[{a[x / 2], b[x % 2]}] +=
+            ((x / 2 == x % 2) ? 1.0 : -1.0) * wall.whitney[9 * t + k];
+      }
+    }
+    double g[3][3];
+    const double area = Gradients(entry, t, g);
+    for (int k = 0; k < 9; k++)
+    {
+      const double *gi = g[k / 3], *gj = g[k % 3];
+      P[{entry.cells[3 * t + k / 3], entry.cells[3 * t + k % 3]}] +=
+          area * (gi[0] * gj[0] + gi[1] * gj[1] + gi[2] * gj[2]);
+    }
+  }
+  double worst = 0.0, scale = 0.0;
+  for (const auto &[key, value] : K)
+  {
+    const auto at = P.find(key);
+    worst = std::max(worst, std::abs(value - ((at == P.end()) ? 0.0 : at->second)));
+  }
+  for (const auto &[key, value] : P)
+  {
+    scale = std::max(scale, std::abs(value));
+  }
+  return worst / scale;
+}
+
 // THE SOLVE'S SCALES (ruling P7M-R18 (3)): the wall stiffness with its roots removed, K, by
 // the core's product and the factor's solves: ||K||_1 (= ||K||_inf) and cond1(K) = ||K||_1
 // ||K^-1||_1, exact (one product and one solve a free vertex).
@@ -795,6 +869,58 @@ TEST_CASE("IdentificationV2 Maxwell: the wall's edges and D^T M1 D = the P1 stif
                 "quadrature| / max %.2e (bar 1e-14)\n",
                 static_cast<int>(seed), worst / scale, worst_mass / mass_scale);
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the edge mass on slivers (K1, sin 1e-3 to 1e-5)",
+          "[identificationv2][Serial]")
+{
+  // Ruling P7M-R16: on a graded wall whose smallest angles' sines run from 1e-3 down to
+  // 1e-5, D^T M1 D = the test's P1 stiffness and M1 = the test's quadrature of the Whitney
+  // forms, each to 1e-14 of its largest entry (K1's bars). Mutation: the gradients by the
+  // metric G = J^T J (p7-8a's form, which loses eps / sin^2).
+  const auto planted = SliverWall();
+  const auto &entry = planted.entry;
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  double sine = 1.0;
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    double g[3][3], len[3];
+    const double area = Gradients(entry, t, g);
+    for (int k = 0; k < 3; k++)
+    {
+      const double *a = &entry.X[3 * entry.cells[3 * t + k]];
+      const double *b = &entry.X[3 * entry.cells[3 * t + (k + 1) % 3]];
+      len[k] = std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    }
+    std::sort(len, len + 3);
+    sine = std::min(sine, 2.0 * area / (len[1] * len[2]));
+  }
+  CHECK(sine <= 2.0e-5);
+  const double stiffness = SparseK1(entry, wall);
+  const auto M = DenseWhitney(entry, wall);
+  const std::size_t ne = wall.edge_owner.size();
+  std::vector<double> core(ne * ne, 0.0);
+  for (std::size_t t = 0; t < entry.cells.size() / 3; t++)
+  {
+    for (int k = 0; k < 9; k++)
+    {
+      core[wall.triangle_edges[3 * t + k / 3] * ne + wall.triangle_edges[3 * t + k % 3]] +=
+          wall.whitney[9 * t + k];
+    }
+  }
+  double worst = 0.0, scale = 0.0;
+  for (std::size_t i = 0; i < ne * ne; i++)
+  {
+    worst = std::max(worst, std::abs(core[i] - M[i]));
+    scale = std::max(scale, std::abs(M[i]));
+  }
+  CHECK(stiffness <= 1.0e-14);
+  CHECK(worst <= 1.0e-14 * scale);
+  std::printf(
+      "IDV2 P7M K1 SLIVERS: the smallest angle's sine %.1e; |K - P1 stiffness| / max "
+      "%.2e, |M1 - quadrature| / max %.2e (bars 1e-14)\n",
+      sine, stiffness, worst / scale);
 }
 
 TEST_CASE("IdentificationV2 Maxwell: a gradient with a global phase (K2, array part)",
@@ -1475,6 +1601,12 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
                                                MaxwellAnchor::kSheetOrFarFace);
     CAPTURE(wall.refusal);
     REQUIRE(wall.accepted);
+    // Ruling P7M-R16: K1 on the stored wall (the review read 3.4e-10 / 4.8e-12 / 5.9e-10 on
+    // w0006 / w0000 / w0022 with p7-8a's metric form).
+    const double k1 = SparseK1(entry, wall);
+    CHECK(k1 <= 1.0e-14);
+    std::printf("IDV2 P7M REFERENCE %s: K1 |K - P1 stiffness| / max %.2e (bar 1e-14)\n",
+                path.filename().string().c_str(), k1);
     std::vector<double> edges(wall.edges.begin(), wall.edges.end());
     CHECK(edges == values(z, "edges"));
     const auto far = values(z, "far_vertex"), far_re = values(z, "far_re"),
