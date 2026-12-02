@@ -278,6 +278,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S RECIPE, GATES, RETRY AND LEVELS (design note P10b+c section 4,
+    decision 2477; lane idv2-p10b1, commit 3 of P10b): `devcut/` meshes a cut model by the
+    recipe of record held as named constants (no environment variable changes it; another
+    profile is refused by name), gates both legs by G1-G8 (G7 at 1.12 R, the 0.5-R figure
+    printed only), makes the one automatic retry by rule (the half recipe, only when every
+    failed gate is G4 or G7), meshes the corner levels asked, ends a model that does not build
+    as a NUMBER (reason, kind, cause chain, sizes), and writes a build record with its stamps
+    (`python-lock.txt`), a mesh manifest and a byte-for-byte recheck. The thin window mesher
+    takes the builders' `Cavities` and `LocalSizes` keys (absent: the meshes of before byte
+    for byte). No Palace code, output or schema changes.
   - THE DEVICE-CUT BUILDER'S CUT (design note P10b+c sections 2-3, decision 2477; lane
     idv2-p10b1, commit 2 of P10b): a new build-time package
     `examples/surface_response_library/devcut/` (Python 3, numpy, scipy, shapely) reads a

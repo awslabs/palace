@@ -1,0 +1,426 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE JOIN of a two-plane cut (design note P10b+c 4.1; ported from the builders' tools/v3/join_planes.py, fix 1: one
+plan mesh per plane): join the two per-plane thick meshes of a two-plane model.
+
+Each per-plane mesh (split_planes.py, then the mesher) covers the whole window and holds only ITS plane's edges (and the
+bumps); the gap midpoint z_m is a z level of every stack of the graded sweep, so no tetrahedron crosses it. The joined
+mesh keeps the LOWER plane's mesh below z_m and the UPPER plane's above it, except the tetrahedra that touch z_m (the
+CAVITY: vacuum only, checked); the cavity is re-meshed by Gmsh's 3D mesher on its own closed boundary: the faces it
+shares with the kept tetrahedra (unchanged) and, on each box wall and each bump wall facet it meets, a new planar
+triangulation of the wall strip between the kept wall triangles below and above (no new node on the strip's edges).
+No device surface is moved: the cavity lies in the gap between the chips; a bump wall in it keeps its plane.
+Checks (a failure raises JoinError: the window fails with class JOIN): no tetrahedron crosses z_m; the cavity is vacuum;
+its boundary is closed (every edge in two triangles); the 3D mesh keeps that boundary exactly; every tetrahedron has
+positive volume; the volume is conserved. Attributes are remapped by physical NAME to the whole window's table
+(mesher-v4's attribute_table: ground 4 / 5, the terminals in the window's order 7 / 8, 10 / 11, ...).
+Run by devcut.mesh in its own process, with the ONE pinned Gmsh's Python module and libraries (devcut/mesher.jl prints
+them): python -B -m devcut.join GMSH_LIB DIR TAG  (DIR/thick-TAG-plane-L1/L2.msh2 -> DIR/thick-TAG.msh2 + .json and
+the record DIR/join-TAG.json)."""
+import json
+import os
+import resource
+import sys
+import time
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from . import msh2
+
+Z_TOL = 1.0e-9          # a node is on z_m (or on a wall plane) within this (um); the levels are exact
+VACUUM = 2
+FIXED = {"substrate": (3, 1), "vacuum": (3, 2), "exterior_boundary": (2, 3), "ground_air": (2, 4),
+         "ground_substrate": (2, 5), "substrate_air": (2, 6), "substrate_backside": (2, 9), "exterior_ends": (2, 11460)}
+
+
+class JoinError(RuntimeError):
+    pass
+
+
+def window_table(pset):
+    """{physical name: (dim, attribute)} of the whole window (mesher-v4's attribute_table and physical_names)."""
+    labels = sorted({q["Conductor"] for pl in pset["Planes"] for q in pl["Polygons"]} - {"ground"})
+    terms = pset.get("Terminals", labels)
+    t = dict(FIXED)
+    for i, lab in enumerate(terms):
+        a, s = (7, 8) if i == 0 else (10 + 2 * (i - 1), 11 + 2 * (i - 1))
+        t[lab + "_air"], t[lab + "_substrate"] = (2, a), (2, s)
+    for c in pset.get("Cavities", []):
+        t["pocket_floor_" + c["Plane"]], t["pocket_wall_" + c["Plane"]] = (2, 11458), (2, 11459)
+    return t
+
+
+def remap(m, table, alias=None):
+    """the half's element tags mapped to the window's attributes by physical name; unnamed tags (port faces) kept. With
+    a PlaneGroundAlias X (a per-plane set without the window's ground: X stood for ground there) ground_* maps to X_*."""
+    def f(dim, tags):
+        out = tags.copy()
+        for t in np.unique(tags):
+            n = m.names.get((dim, int(t)))
+            if alias and n in ("ground_air", "ground_substrate"):
+                n = alias + n[len("ground"):]
+            if n is not None and n in table:
+                out[tags == t] = table[n][1]
+            elif n is not None and not n.startswith("port_"):  # port faces keep their attribute (the polygon set's)
+                raise JoinError("physical name %s of a half is not in the window's table" % n)
+        return out
+    return f(2, m.trit), f(3, m.tett)
+
+
+def write_msh2(path, xyz, tri, trit, tet, tett, names):
+    """MSH 2.2 binary; two tags per element (physical = elementary = the attribute); nodes 1-based."""
+    with open(path, "wb") as f:
+        f.write(b"$MeshFormat\n2.2 1 8\n")
+        f.write(np.array([1], "<i4").tobytes() + b"\n$EndMeshFormat\n")
+        f.write(b"$PhysicalNames\n%d\n" % len(names))
+        for (dim, tag), n in sorted(names.items()):
+            f.write(b'%d %d "%s"\n' % (dim, tag, n.encode()))
+        f.write(b"$EndPhysicalNames\n$Nodes\n%d\n" % len(xyz))
+        rec = np.zeros(len(xyz), dtype=np.dtype([("id", "<i4"), ("x", "<f8", (3,))]))
+        rec["id"], rec["x"] = np.arange(1, len(xyz) + 1), xyz
+        f.write(rec.tobytes() + b"\n$EndNodes\n$Elements\n%d\n" % (len(tri) + len(tet)))
+        eid = 1
+        for etype, conn, tags in ((2, tri, trit), (4, tet, tett)):
+            if len(conn) == 0:
+                continue
+            f.write(np.array([etype, len(conn), 2], "<i4").tobytes())
+            blk = np.empty((len(conn), 3 + conn.shape[1]), "<i4")
+            blk[:, 0] = np.arange(eid, eid + len(conn)); blk[:, 1] = tags; blk[:, 2] = tags; blk[:, 3:] = conn + 1
+            f.write(blk.tobytes())
+            eid += len(conn)
+        f.write(b"\n$EndElements\n")
+
+
+def tet_volume(X, T):
+    a = X[T[:, 0]]
+    return np.einsum("ij,ij->i", np.cross(X[T[:, 1]] - a, X[T[:, 2]] - a), X[T[:, 3]] - a) / 6.0
+
+
+W_REG = np.linalg.inv(np.array([[1.0, 0.5, 0.5], [0.0, np.sqrt(3) / 2, np.sqrt(3) / 6], [0.0, 0.0, np.sqrt(2.0 / 3.0)]]))
+
+
+def sicn(X, T, chunk=500000):
+    """G1's measure (gates.quality): 3 / (|A| |A^-1|) of the Jacobian against the regular tetrahedron, signed by the
+    orientation (positive = the volume's sign)."""
+    out = np.empty(len(T))
+    for k in range(0, len(T), chunk):
+        V = X[T[k:k + chunk]]
+        E = np.transpose(V[:, 1:] - V[:, :1], (0, 2, 1))
+        det = np.linalg.det(E)
+        A = E @ W_REG
+        ok = np.abs(det) > 0
+        Ai = np.zeros_like(A)
+        Ai[ok] = np.linalg.inv(A[ok])
+        kap = np.linalg.norm(A, axis=(1, 2)) * np.linalg.norm(Ai, axis=(1, 2))
+        out[k:k + chunk] = np.where(ok, 3.0 / np.maximum(kap, 1e-300), 0.0) * np.sign(det)
+    return out
+
+
+def faces_of(T):
+    """the 4 faces of each tetrahedron, sorted node triples (n x 4 x 3) and the opposite node (n x 4)."""
+    F = np.stack([T[:, [1, 2, 3]], T[:, [0, 2, 3]], T[:, [0, 1, 3]], T[:, [0, 1, 2]]], axis=1)
+    return np.sort(F, axis=2), T
+
+
+def key3(F):
+    """one int64 per sorted node triple (node ids < 2^21 each)."""
+    F = F.astype(np.int64)
+    return (F[..., 0] << 42) | (F[..., 1] << 21) | F[..., 2]
+
+
+def half(m, zm, below, tags):
+    """one per-plane mesh on its side of z_m: the kept tetrahedra and boundary triangles (none touches z_m), the cavity
+    part (the tetrahedra that touch z_m; vacuum) with its lid faces (shared with kept tetrahedra, oriented out of the
+    cavity) and its boundary triangles (box and bump walls)."""
+    X, trit, tett = m.xyz, tags[0], tags[1]
+    if len(X) >= 2 ** 21:
+        raise JoinError("too many nodes for the face keys")
+    zt = X[m.tet, 2]
+    if ((zt.min(1) < zm - Z_TOL) & (zt.max(1) > zm + Z_TOL)).any():
+        raise JoinError("tetrahedra cross z_m = %.9g" % zm)
+    sel = zt.mean(1) < zm if below else zt.mean(1) > zm
+    tet, tt = m.tet[sel], tett[sel]
+    on = np.abs(X[:, 2] - zm) < Z_TOL
+    touch = on[tet].any(1)
+    if (tt[touch] != VACUUM).any():
+        raise JoinError("the cavity at z_m holds non-vacuum tetrahedra")
+    zs = X[m.tri, 2].mean(1)
+    tsel = zs < zm if below else zs > zm
+    tri, trt = m.tri[tsel], trit[tsel]
+    Fr, _ = faces_of(tet[touch]); Fk, _ = faces_of(tet[~touch])
+    kr, kk = key3(Fr), key3(Fk)
+    tk = key3(np.sort(tri, axis=1))
+    ttouch = np.isin(tk, kr)  # boundary triangles of the cavity's tetrahedra
+    order = np.argsort(kr.ravel())
+    pos = order[np.searchsorted(kr.ravel()[order], tk[ttouch])]
+    wopp = tet[touch][pos // 4, pos % 4]  # the node opposite each of them in its cavity tetrahedron
+    lid = np.isin(kr, kk)
+    rows, cols = np.nonzero(lid)
+    T4 = tet[touch][rows]
+    opp = T4[np.arange(len(rows)), cols]
+    L = np.stack([T4[np.arange(len(rows)), (cols + 1) % 4], T4[np.arange(len(rows)), (cols + 2) % 4],
+                  T4[np.arange(len(rows)), (cols + 3) % 4]], axis=1)
+    n = np.cross(X[L[:, 1]] - X[L[:, 0]], X[L[:, 2]] - X[L[:, 0]])
+    inward = np.einsum("ij,ij->i", n, X[opp] - X[L[:, 0]]) > 0
+    L[inward] = L[inward][:, [0, 2, 1]]  # normals out of the cavity
+    return {"X": X, "tet": tet[~touch], "tett": tt[~touch], "tri": tri[~ttouch], "trit": trt[~ttouch],
+            "cav_tet": tet[touch], "lid": L, "wall": tri[ttouch], "wallt": trt[ttouch], "wopp": wopp}
+
+
+def wall_groups(X, tri, pset):
+    """the planar facet each cavity wall triangle lies on: ("box", k) for the box walls x0 x1 y0 y1, ("bump", b, e) for
+    edge e of bump b's footprint; with the facet's outward normal of the domain (out of the vacuum)."""
+    bx, by = pset["Box"]["X"], pset["Box"]["Y"]
+    P = X[tri]
+    out = {}
+    for k, (ax, val, nrm) in enumerate(((0, bx[0], (-1, 0, 0)), (0, bx[1], (1, 0, 0)),
+                                        (1, by[0], (0, -1, 0)), (1, by[1], (0, 1, 0)))):
+        sel = np.all(np.abs(P[:, :, ax] - val) < Z_TOL, axis=1)
+        for i in np.where(sel)[0]:
+            out[int(i)] = (("box", k), np.array(nrm, float))
+    for b, bump in enumerate(pset.get("Bumps", [])):
+        F = np.array(bump["Footprint"], float)
+        area = 0.5 * np.sum(F[:, 0] * np.roll(F[:, 1], -1) - np.roll(F[:, 0], -1) * F[:, 1])
+        for e in range(len(F)):
+            p0, p1 = F[e], F[(e + 1) % len(F)]
+            d = (p1 - p0) / np.linalg.norm(p1 - p0)
+            inward = np.array([-d[1], d[0]]) * np.sign(area)  # into the bump = out of the vacuum
+            dist = np.abs((P[:, :, 0] - p0[0]) * d[1] - (P[:, :, 1] - p0[1]) * d[0])
+            sel = np.all(dist < 1e-7, axis=1)
+            for i in np.where(sel)[0]:
+                if int(i) not in out:
+                    out[int(i)] = (("bump", b, e), np.array([inward[0], inward[1], 0.0]))
+    return out  # the others (device surfaces a cavity tetrahedron reaches, e.g. a metal face) stay as they are
+
+
+def strip(X, groups_tris, zm, normal, new_xyz, base):
+    """re-triangulate one wall strip: groups_tris = [lower triangles, upper triangles] (global ids); the boundary of each
+    side's part, without its edges on z_m, closes into one loop (the two sides' z_m end nodes coincide; mapped to the
+    lower's). Returns the triangles (global ids; new interior nodes appended to new_xyz from id base) and the node map."""
+    loop_edges, zmap = [], {}
+    ends = []
+    for T in groups_tris:
+        if len(T) == 0:
+            continue
+        E = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+        u, c = np.unique(E, axis=0, return_counts=True)
+        u = u[c == 1]
+        onz = np.abs(X[u, 2] - zm) < Z_TOL
+        keep = ~(onz[:, 0] & onz[:, 1])
+        loop_edges.append(u[keep])
+        ends.append(np.unique(u[keep][onz[keep]]))
+    if len(ends) == 2:
+        tree = cKDTree(X[ends[0]])
+        d, j = tree.query(X[ends[1]])
+        if (d > 1e-9).any():
+            raise JoinError("a wall strip's two sides do not meet at z_m")
+        zmap = {int(a): int(ends[0][k]) for a, k in zip(ends[1], j)}
+    E = np.concatenate(loop_edges)
+    E = np.vectorize(lambda i: zmap.get(int(i), int(i)))(E) if zmap else E
+    nbr = {}
+    for a, b in E:
+        nbr.setdefault(int(a), []).append(int(b)); nbr.setdefault(int(b), []).append(int(a))
+    if any(len(v) != 2 for v in nbr.values()):
+        raise JoinError("a wall strip's boundary is not one simple loop")
+    loop, prev = [int(E[0, 0])], None
+    while True:
+        nx = [v for v in nbr[loop[-1]] if v != prev]
+        prev = loop[-1]
+        if nx[0] == loop[0]:
+            break
+        loop.append(nx[0])
+    if len(loop) != len(nbr):
+        raise JoinError("a wall strip's boundary has %d loops" % (1 + (len(nbr) > len(loop))))
+    import gmsh  # the pinned Gmsh's Python module (see join)
+    gmsh.model.add("strip")
+    P = X[loop]
+    seg = np.linalg.norm(P - np.roll(P, -1, axis=0), axis=1)
+    lc = np.minimum(seg, np.roll(seg, 1))
+    pts = [gmsh.model.geo.addPoint(*P[i], lc[i]) for i in range(len(loop))]
+    lines = [gmsh.model.geo.addLine(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
+    cl = gmsh.model.geo.addCurveLoop(lines)
+    sf = gmsh.model.geo.addPlaneSurface([cl])
+    gmsh.model.geo.synchronize()
+    for ln in lines:
+        gmsh.model.mesh.setTransfiniteCurve(ln, 2)
+    gmsh.model.mesh.generate(2)
+    nt, nc, _ = gmsh.model.mesh.getNodes(2, sf, includeBoundary=True)
+    C = np.array(nc).reshape(-1, 3)
+    d, j = cKDTree(P).query(C)
+    idmap = {}
+    for tag, dd, jj, c in zip(nt, d, j, C):
+        if dd < 1e-9:
+            idmap[int(tag)] = loop[jj]
+        else:
+            idmap[int(tag)] = base + len(new_xyz); new_xyz.append(c)
+    _, _, en = gmsh.model.mesh.getElements(2, sf)
+    T = np.array([idmap[int(t)] for t in en[0]], np.int64).reshape(-1, 3)
+    gmsh.model.remove()
+    allX = np.concatenate([X, np.array(new_xyz).reshape(-1, 3)]) if new_xyz else X
+    n = np.cross(allX[T[:, 1]] - allX[T[:, 0]], allX[T[:, 2]] - allX[T[:, 0]])
+    flip = n @ normal < 0
+    T[flip] = T[flip][:, [0, 2, 1]]
+    return T, zmap
+
+
+def closed_check(S, what):
+    E = np.concatenate([S[:, [0, 1]], S[:, [1, 2]], S[:, [2, 0]]])
+    k = np.sort(E, axis=1)
+    u, inv, c = np.unique(k, axis=0, return_inverse=True, return_counts=True)
+    if (c != 2).any():
+        raise JoinError("%s is not closed: %d edges in %s triangles" % (what, (c != 2).sum(), sorted(set(c.tolist()))))
+    fwd = (E[:, 0] < E[:, 1]).astype(int)
+    if (np.bincount(inv.ravel(), weights=fwd) != 1).any():
+        raise JoinError("%s is not consistently oriented" % what)
+
+
+def join(lower, upper, pset, out, aliases=(None, None)):
+    import gmsh  # the pinned Gmsh's Python module (main puts its directory first on sys.path)
+    rec = {"lower": lower, "upper": upper, "ground_aliases": list(aliases)}
+    mA, mB = msh2.read(lower), msh2.read(upper)
+    table = window_table(pset)
+    pl = pset["Planes"]
+    zm = 0.5 * (pl[0]["SurfaceZ"] + pl[1]["SurfaceZ"])
+    rec["z_m"] = zm
+    A, B = half(mA, zm, True, remap(mA, table, aliases[0])), half(mB, zm, False, remap(mB, table, aliases[1]))
+    nL = len(A["X"])
+    X = np.concatenate([A["X"], B["X"]])
+    sh = lambda a: a + nL  # noqa: E731
+    cav = np.concatenate([A["cav_tet"], sh(B["cav_tet"])])
+    lids = np.concatenate([A["lid"], sh(B["lid"])])
+    walls = [(A["wall"], A["wallt"], A["wopp"], 0), (sh(B["wall"]), B["wallt"], sh(B["wopp"]), 1)]
+    groups, fixed, fixedt = {}, [], []
+    for T, tg, opp, s in walls:
+        wg = wall_groups(X, T, pset)
+        for i in range(len(T)):
+            if i in wg:
+                key, nrm = wg[i]
+                g = groups.setdefault(key, {"tris": [[], []], "tags": set(), "normal": nrm})
+                g["tris"][s].append(T[i]); g["tags"].add(int(tg[i]))
+            else:
+                if (np.abs(X[T[i], 2] - zm) < Z_TOL).any():
+                    raise JoinError("a device surface triangle off the walls touches z_m")
+                t = T[i].copy()
+                n = np.cross(X[t[1]] - X[t[0]], X[t[2]] - X[t[0]])
+                if np.dot(n, X[opp[i]] - X[t[0]]) > 0:
+                    t = t[[0, 2, 1]]
+                fixed.append(t); fixedt.append(int(tg[i]))
+    fixed = np.array(fixed, np.int64).reshape(-1, 3)
+    rec["fixed_device_triangles"] = int(len(fixed))
+    new_xyz, strips, stript = [], [], []
+    gmsh.initialize()
+    try:
+        gmsh.option.setNumber("General.Verbosity", 1)
+        for key, g in sorted(groups.items()):
+            if len(g["tags"]) != 1:
+                raise JoinError("wall facet %s carries attributes %s" % (key, sorted(g["tags"])))
+            T, _ = strip(X, [np.array(t, np.int64).reshape(-1, 3) for t in g["tris"]], zm, g["normal"], new_xyz, len(X))
+            strips.append(T); stript.append(np.full(len(T), g["tags"].pop()))
+        S = np.concatenate([lids, fixed] + strips)
+        closed_check(S, "the cavity's boundary")
+        X2 = np.concatenate([X, np.array(new_xyz).reshape(-1, 3)])
+        ids = np.unique(S)
+        gmsh.model.add("cavity")
+        e = gmsh.model.addDiscreteEntity(2)
+        gmsh.model.mesh.addNodes(2, e, (ids + 1).tolist(), X2[ids].ravel().tolist())
+        gmsh.model.mesh.addElementsByType(e, 2, [], (S + 1).ravel().tolist())
+        v = gmsh.model.geo.addVolume([gmsh.model.geo.addSurfaceLoop([e])])
+        gmsh.model.geo.synchronize()
+        for k, val in (("Mesh.Algorithm3D", 1), ("Mesh.Optimize", 1), ("Mesh.OptimizeNetgen", 1), ("Mesh.Renumber", 0),
+                       ("Mesh.MeshSizeMax", 30.0)):
+            gmsh.option.setNumber(k, val)
+        gmsh.model.mesh.generate(3)
+        nt, nc, _ = gmsh.model.mesh.getNodes()
+        _, _, en = gmsh.model.mesh.getElements(3, v)
+    finally:
+        gmsh.finalize()
+    nt = np.array(nt, np.int64); nc = np.array(nc).reshape(-1, 3)
+    known = np.isin(nt - 1, ids)
+    if not np.allclose(nc[known], X2[nt[known] - 1], atol=1e-12, rtol=0):
+        raise JoinError("gmsh moved a node of the cavity's boundary")
+    gid = np.full(nt.max() + 1, -1, np.int64)
+    gid[nt[known]] = nt[known] - 1
+    gid[nt[~known]] = len(X2) + np.arange((~known).sum())
+    X3 = np.concatenate([X2, nc[~known]])
+    CT = gid[np.array(en[0], np.int64).reshape(-1, 4)]
+    F, _ = faces_of(CT)
+    kf, cf = np.unique(key3(F).ravel(), return_counts=True)
+    if not np.array_equal(np.sort(kf[cf == 1]), np.sort(key3(np.sort(S, axis=1)))):
+        a, b = set(kf[cf == 1].tolist()), set(key3(np.sort(S, axis=1)).tolist())
+        raise JoinError("gmsh changed the cavity's boundary (%d faces against %d; %d new, %d lost; counts %s)" %
+                        ((cf == 1).sum(), len(S), len(a - b), len(b - a), np.bincount(cf).tolist()))
+    sgn = np.sign(np.median(tet_volume(A["X"], A["tet"][:1000])))
+    vc = tet_volume(X3, CT)
+    CT[vc * sgn < 0] = CT[vc * sgn < 0][:, [1, 0, 2, 3]]
+    tet = np.concatenate([A["tet"], sh(B["tet"]), CT])
+    tett = np.concatenate([A["tett"], B["tett"], np.full(len(CT), VACUUM)])
+    tri = np.concatenate([A["tri"], sh(B["tri"]), fixed] + strips)
+    trit = np.concatenate([A["trit"], B["trit"], np.array(fixedt, np.int64)] + stript)
+    vol = sgn * tet_volume(X3, tet)
+    vin = abs(tet_volume(X, cav)).sum()
+    if not (vol > 0).all() or abs(abs(vc).sum() - vin) > 1e-9 * vin:
+        raise JoinError("joined tetrahedra: min volume %.3g; cavity %.12g vs %.12g um^3" % (vol.min(), abs(vc).sum(), vin))
+    used = np.unique(np.concatenate([tet.ravel(), tri.ravel()]))
+    re = np.full(len(X3), -1, np.int64); re[used] = np.arange(len(used))
+    xyz, tet, tri = X3[used], re[tet], re[tri]
+    q = sgn * sicn(xyz, tet)
+    qc = q[len(tet) - len(CT):]
+    rec.update({"cavity_tets_removed": int(len(cav)), "cavity_tets_new": int(len(CT)), "lid_faces": int(len(lids)),
+                "wall_strips": len(strips), "strip_triangles": int(sum(len(t) for t in strips)),
+                "new_nodes": int(len(X3) - len(X)), "tets": int(len(tet)), "nodes": int(len(xyz)),
+                "triangles": int(len(tri)), "min_sicn_all": float(q.min()), "min_sicn_cavity": float(qc.min()),
+                "n_cavity_sicn_below_1e-3": int((qc < 1e-3).sum()),
+                "min_sicn_kept": float(q[:len(tet) - len(CT)].min())})
+    used_t = set(map(int, np.unique(trit))) | set(map(int, np.unique(tett)))
+    names = {dt: n for n, dt in table.items() if dt[1] in used_t}
+    for m in (mA, mB):
+        for (dim, t), n in m.names.items():
+            if n not in table and t in used_t:
+                names[(dim, t)] = n
+    write_msh2(out, xyz, tri, trit, tet, tett, names)
+    return rec, names
+
+
+def write_manifest(out, lower, upper, rec, names):
+    """OUT.json: the joined mesh's attribute table (what the gates read), counts, the join record and both halves'."""
+    man = {"mesh": os.path.abspath(out), "joined_from": [lower, upper], "join": rec,
+           "attributes": {n: {"attribute": t, "dimension": d} for (d, t), n in names.items()},
+           "tetrahedra": rec["tets"], "nodes": rec["nodes"]}
+    for k, path in (("lower", lower), ("upper", upper)):
+        mj = os.path.splitext(path)[0] + ".json"
+        if os.path.exists(mj):
+            h = json.load(open(mj))
+            man[k] = {x: h.get(x) for x in ("tetrahedra", "first_layer_normal_height_um", "band", "z_levels",
+                                            "cross_plane_reconciliation", "plan_nodes", "plan_triangles")}
+    with open(os.path.splitext(out)[0] + ".json", "w") as f:
+        json.dump(man, f, indent=1, default=float)
+
+
+def main(gmsh_lib, d, tag):
+    """the builders' batch.join: the per-plane meshes of attempt TAG -> DIR/thick-TAG.msh2 + .json; the record (or the
+    JOIN error, never hidden) -> DIR/join-TAG.json."""
+    sys.path.insert(0, gmsh_lib)
+    t0 = time.time()
+    lo, up = [os.path.join(d, "thick-%s-plane-%s.msh2" % (tag, p)) for p in ("L1", "L2")]
+    out = os.path.join(d, "thick-%s.msh2" % tag)
+    try:
+        with open(os.path.join(d, "pset-thick.json")) as f:
+            pset = json.load(f)
+        aliases = []
+        for p in ("L1", "L2"):
+            with open(os.path.join(d, "pset-plane-%s.json" % p)) as f:
+                aliases.append(json.load(f).get("PlaneGroundAlias"))
+        rec, names = join(lo, up, pset, out, aliases=tuple(aliases))
+        write_manifest(out, lo, up, rec, names)
+        ok, err = True, None
+    except Exception as e:  # JoinError or anything else: a failure of class JOIN, never hidden
+        rec, ok, err = {}, False, repr(e)[:600]
+    res = {"ok": ok, "error": err, "wall_s": round(time.time() - t0, 2),
+           "peak_rss_mb_process": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1), "record": rec}
+    with open(os.path.join(d, "join-%s.json" % tag), "w") as f:
+        json.dump(res, f, indent=1, default=float)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:4])

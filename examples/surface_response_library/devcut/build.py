@@ -1,0 +1,138 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE MESHES OF ONE CUT MODEL, BY THE RECIPE, WITH NO HAND STEP (design note P10b+c 4.1-4.7; ported from the builders'
+mesh_model.py): the base attempt and the one retry by rule (devcut.mesh), then the corner levels ASKED (each the passing
+recipe with r divided, the same cut, rule F3 in every mesh, the same gates; a level that fails ends the model), the cause
+of a model that does not build as a NUMBER (S1.57's reason word, the kind, the cause chain per attempt, the sizes), and
+THE BUILD RECORD (MODEL_DIR/build.json): every attempt's gates with G7's h_max / R, the recipe's constants, the stamps of
+4.7; the meshes kept as sha256 + bytes (DISK rule 3) and removed unless asked to keep them.
+    build_model(MODEL_DIR, R, kind, levels)   (MODEL_DIR/device.npz, row.json; meshes in MODEL_DIR/mesh/w0000)"""
+import json
+import os
+import time
+import traceback
+
+from . import gates, mesh, recipe, records, window
+from .cut import PAD_UM
+
+LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
+
+
+def level(w, dev, d, tag, numbers, from_tag, R):
+    """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS, the join of a
+    two-plane cut, the gates; the worker's thin mesh beside it (the passing thin mesh again) is removed (not a level)."""
+    t0 = time.time()
+    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S)
+    rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "mesh_status": s,
+           "mesh_wall_s": round(time.time() - t0, 2)}
+    mp = os.path.join(d, "mesh-%s.json" % tag)
+    if s == "DONE" and os.path.exists(mp):
+        with open(mp) as f:
+            rec["mesh"] = json.load(f)
+        if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
+            rec["join"] = mesh.join(d, tag, w.gmsh)
+        if rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"]):
+            try:
+                g = gates.main(d, tag, dev, R)
+                rec.update(gates={"pass": g["pass"], "failed": g["failed"]}, thick_tets=g["G8"].get("thick_tets"))
+            except Exception as e:  # noqa: BLE001  (recorded, never repaired)
+                rec["gates"] = {"pass": False, "failed": ["GATE-ERROR"], "error": repr(e)[-400:]}
+            rec["thick_sha16"] = mesh.sha16(os.path.join(d, "thick-%s.msh2" % tag))
+        else:
+            rec["gates"] = {"pass": False, "failed": ["JOIN" if rec.get("join") else "NO-MESH"]}
+        th = os.path.join(d, "thin-%s.msh2" % tag)
+        if os.path.exists(th):
+            os.remove(th)
+    else:
+        rec["gates"] = {"pass": False, "failed": [s]}
+    return rec
+
+
+def cause(rec):
+    """the first stage that stopped the model and its failed gates (a NUMBER's cause)."""
+    b = rec.get("base") or {}
+    if rec.get("error"):
+        return "BUILD-ERROR"
+    if b.get("final") != "PASS":
+        att = b.get("attempts") or [{}]
+        return "r:" + "+".join(att[-1].get("gates", {}).get("failed", [b.get("class", "?")])) + (
+            "(after %s)" % att[-1]["tag"] if len(att) > 1 else "")
+    for L in rec.get("levels", []):
+        if not L["gates"]["pass"]:
+            return "%s:%s" % (L["tag"], "+".join(L["gates"]["failed"]))
+    return None
+
+
+NOT_BUILT = {"BUILD-ERROR", "NO-MESH", "JOIN", "TIMEOUT", "WORKER-DIED", "GATE-ERROR"}
+
+
+def readings(d, tag):
+    """an attempt's or level's sizes and G7's h_max / R per leg (P10BC-R3), from its gate record."""
+    p = os.path.join(d, "gates-%s.json" % tag)
+    if not os.path.exists(p):
+        return {"tag": tag}
+    with open(p) as f:
+        g = json.load(f)
+    g8, g7 = g.get("G8") or {}, g.get("G7") or {}
+    return {"tag": tag, "thick_tets": g8.get("thick_tets"), "thin_tets": g8.get("thin_tets"),
+            "g7_h_max_over_R": {k: v.get("h_max_over_R") for k, v in g7.items() if isinstance(v, dict)}}
+
+
+def number(rec, kind):
+    """A MODEL THAT DOES NOT BUILD IS A NUMBER (4.4, S1.57): its reason word (CONDUCTORS when G5 failed, NOT-BUILT with
+    the end word when no mesh was gated, else MESH-GATE with the failed gates), the kind, the cause chain per attempt
+    and level (e.g. 'r:G7 -> half:G8'; r = the base), the sizes; None for a model that builds."""
+    c = cause(rec)
+    if c is None:
+        return None
+    steps = [(a["tag"], a["gates"]["failed"]) for a in (rec.get("base") or {}).get("attempts", [])]
+    for L in rec.get("levels", []):
+        steps.append((L["tag"], L["gates"]["failed"]))
+        if L["gates"]["failed"]:
+            break
+    failed = ["BUILD-ERROR"] if rec.get("error") else (steps[-1][1] if steps else ["BUILD-ERROR"])
+    reason = "NOT-BUILT" if set(failed) & NOT_BUILT else ("CONDUCTORS" if "G5" in failed else "MESH-GATE")
+    chain = " -> ".join("%s:%s" % ("r" if t == "base" else t, "+".join(f) or "PASS") for t, f in steps)
+    return {"reason": reason, "word": "+".join(failed), "kind": kind, "cause": c, "cause_chain": chain or c,
+            "sizes": rec.get("sizes", [])}
+
+
+def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
+    """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe: the window builder's
+    inputs if not made, the base and the one retry, the levels asked; returns and writes MODEL_DIR/build.json."""
+    t0 = time.time()
+    d = os.path.join(mdir, "mesh", "w0000")
+    rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
+           "R_um": R, "levels_asked": list(levels), "levels": [], "recipe": recipe.constants(), "gate_bars": gates.bars(),
+           "stamps": records.stamps()}
+    try:
+        recipe.check_profile(profile)
+    except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
+        n = {"reason": "STAMP", "word": "PROFILE", "kind": kind, "cause": "PROFILE", "cause_chain": str(e), "sizes": []}
+        rec.update(cause="PROFILE", built=False, meshes={}, number=n)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
+    os.makedirs(d, exist_ok=True)
+    dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
+    w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1))
+    try:
+        if not os.path.exists(os.path.join(d, "facts.json")):
+            window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R)
+        rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
+    except Exception:  # noqa: BLE001  (recorded, never repaired)
+        rec["error"] = traceback.format_exc()[-800:]
+    if rec.get("base", {}).get("final") == "PASS":
+        tag0 = rec["base"]["final_tag"]
+        r0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]["recipe"]
+        for tag in levels:
+            rec["levels"].append(level(w, dev, d, tag, recipe.level_numbers(r0, tag), tag0, R))
+    w.stop()
+    rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
+    tags = [a["tag"] for a in rec.get("base", {}).get("attempts", [])] + [L["tag"] for L in rec["levels"]]
+    rec["sizes"] = [readings(d, t) for t in tags]
+    rec.update(cause=cause(rec), wall_s=round(time.time() - t0, 2))
+    rec["number"] = number(rec, kind)
+    rec["meshes"] = records.keep_as_sha256(d, keep_meshes)
+    rec["built"] = rec["cause"] is None
+    records.write_json(os.path.join(mdir, "build.json"), rec)
+    return rec

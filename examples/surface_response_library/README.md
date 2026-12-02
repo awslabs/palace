@@ -21,7 +21,17 @@ configuration. This directory holds the Python package `devcut/`:
     (`examples/cpw3d_surface/window_validation/`), pockets (rule B6), the port-local sizes
     (rule B8), the facts the gates compare against, the content measure; no lumped port is
     drawn (rule F2).
+  - `recipe.py`: the mesh recipe of record as named constants (no variable changes it), rule
+    B4, the one retry (the half recipe, only when every failed gate is G4 or G7), the levels,
+    another profile refused by name.
+  - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
+    mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
+    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh.
+  - `gates.py`, `conductors.py`: the gates G1-G8 (G7 at 1.12 R; the 0.5-R figure printed only).
+  - `build.py`, `records.py`: one model's build (base, retry, levels asked), a model that does
+    not build as a NUMBER (reason, kind, cause chain, sizes), the build record with its stamps
+    (threads, platform, versions against `python-lock.txt`), the mesh manifest and the recheck.
 
-Tests (numpy, scipy and shapely on the path):
+Tests (numpy, scipy and shapely on the path; Julia is not needed by them):
 
     python3 -m unittest discover -s examples/surface_response_library/tests
