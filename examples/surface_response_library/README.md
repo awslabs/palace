@@ -54,7 +54,16 @@ configuration. This directory holds the Python package `devcut/`:
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
-    and its ownership file; the paths the run reads are inputs.
+    and its ownership file; the paths the run reads are inputs; its record lib/legs.json.
+  - `traces.py` (P10b-2): THE TRACE TOOL (`python -m devcut.traces BASIS OUTDIR`): a model's wall
+    traces byte for byte from its basis in entry.npz form (the stage and the proof of the job
+    driver); `TRACES-OK` or `REFUSED-INPUT`.
+  - `legread.py`, `entrycheck.py`, `entry.py` (P10b-2): THE ENTRY WRITER (`python -m devcut.entry
+    --problem P --plan-row ROW --legs LEGS --basis B --target T`): a solved leg's tables read, the
+    stored entry of the schema page (entry.json, entry.npz, records/), its served Q through
+    limit/, NOT-BUILT with one cause, read back by the page's checks before its rename; never
+    replaces a stored entry; the index is the job driver's.
+  - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
 mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll, JSON; its

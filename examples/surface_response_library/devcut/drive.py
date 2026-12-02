@@ -104,25 +104,25 @@ def sheet_flags(X, group, z_sheets):
 def wall_refusal(X, T, group, sheet, G):
     """the page's refusals of a wall (L1; SCH-R26 as amended by P10BC-R34), raised as Refused (NOT-BUILT, cause CONDUCTORS):
     NO-CONTACT a group 0..G-1 with no contact vertex (an island); NO-SHEET-CONTACT a wall component with no sheet contact, or
-    group 0 with none. A component sharing no group with the reference component (the lowest-numbered one holding a sheet
-    contact of group 0; components numbered by their lowest vertex) is RECORDED, not refused (P10BC-R34: an electrostatic
-    run serves it). Returns [{component, groups, shares_reference}] for the records."""
+    none with a sheet contact of group 0. ANCHORED (SCH-R29, order-free, one step): a component holding a SHEET contact of a
+    group that has a SHEET contact on a component holding a group-0 SHEET contact; SHEET contacts only on both sides. A
+    component not anchored is RECORDED, not refused (P10BC-R34: an electrostatic run serves it). Components numbered by
+    their lowest vertex. Returns [{component, groups, sheet_groups, anchored}] for the records."""
     missing = sorted(set(range(G)) - set(group[group >= 0].tolist()))
     if missing:
         raise Refused("NO-CONTACT", "group(s) %s touch no wall (an island, page L1)" % missing)
     e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
     A = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(X), len(X)))
     n, comp = csgraph.connected_components(A, directed=False)
-    ref = None
-    for k in range(n):
-        if not np.any((comp == k) & (sheet == 1)):
-            raise Refused("NO-SHEET-CONTACT", "wall component %d of %d has no sheet contact" % (k, n))
-        if ref is None and np.any((comp == k) & (sheet == 1) & (group == 0)):
-            ref = k
-    if ref is None:
+    sg = [set(group[(comp == k) & (sheet == 1)].tolist()) for k in range(n)]
+    bare = [k for k in range(n) if not sg[k]]
+    if bare:
+        raise Refused("NO-SHEET-CONTACT", "wall component(s) %s of %d have no sheet contact" % (bare, n))
+    s0 = set().union(*(s for s in sg if 0 in s))
+    if not s0:
         raise Refused("NO-SHEET-CONTACT", "group 0 has no sheet contact")
     groups = [sorted(set(group[(comp == k) & (group >= 0)].tolist())) for k in range(n)]
-    return [{"component": k, "groups": g, "reference": k == ref, "shares_reference": bool(set(g) & set(groups[ref]))}
+    return [{"component": k, "groups": g, "sheet_groups": sorted(sg[k]), "anchored": bool(sg[k] & s0)}
             for k, g in enumerate(groups)]
 
 
@@ -288,15 +288,16 @@ def cut_wall(mdir, tag, P):
                 turned=turned, kinds=kinds, ground=ground, sheets_z=sorted(float(p["z"]) for p in facts["planes"]))
 
 
-def groups_record(c, gmap, metal, X, group, z0, zs):
+def groups_record(c, gmap, metal, X, group, sheet, z0):
     """the page's groups[k] (kind GROUND for the device's ground, else OWN where it holds slot-0 pieces, else OTHER; served;
-    sheets from its contacts) + the record's: the cut conductor, its device conductor and its metal attributes."""
-    own, zo = set(c["k_inputs"]["own"]), [z for z in zs if abs(z - z0) > SHEET_TOL_UM]
+    sheets = the planes (0 own, 1 facing) on which it has a SHEET contact: SCH-R28) + the record's: the cut conductor, its
+    device conductor and its metal attributes."""
+    own = set(c["k_inputs"]["own"])
     out = []
     for cid, k in sorted(gmap.items(), key=lambda kv: kv[1]):
-        z = X[group == k, 2]
+        z = X[(group == k) & (sheet == 1), 2]
         out.append({"group": k, "kind": "GROUND" if cid == c["ground"] else "OWN" if cid in own else "OTHER",
-                    "served": cid in own, "sheets": sorted({int(bool(zo) and abs(v - zo[0]) < abs(v - z0)) for v in z.tolist()}),
+                    "served": cid in own, "sheets": sorted({int(abs(v - z0) > SHEET_TOL_UM) for v in z.tolist()}),
                     "conductor": cid, "device_conductor": c["kinds"][str(cid)]["device_conductor"],
                     "attributes": sorted(a for a, m in metal.items() if m == cid)})
     return out
@@ -324,7 +325,7 @@ def make(mdir, tag, P, out=None):
     rows = ["lift-%03d" % k for k in range(1, G)] + ["mode-%03d" % j for j in range(K)]
     rec = {"tag": tag, "mesh_sha256": msh2.sha256_file(os.path.join(mdir, "mesh", "w0000", "thick-%s.msh2" % tag)),
            "K": K, "K_cause": c["K_cause"], "k_inputs": c["k_inputs"], "eigen_gap_at_80": eigen_gap(lam, K_BASE),
-           "groups": groups_record(c, c["gmap"], c["metal"], X, group, float(P["z0"]), zs), "walls": c["walls"], "rows": rows,
+           "groups": groups_record(c, c["gmap"], c["metal"], X, group, sheet, float(P["z0"])), "walls": c["walls"], "rows": rows,
            "wall_vertices": int(len(X)), "wall_triangles": int(len(T)), "triangles_turned": c["turned"],
            "wall_components": comps, "grading": wall_grading(X, T, group, float(P["R"])), "start_seed": START_SEED,
            "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}, "z_sheets": zs, "lam": lam.tolist()}

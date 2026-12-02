@@ -297,6 +297,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S ENTRY WRITER AND TRACE TOOL (design note P10b+c 7.4, 8.2; the
+    schema page draft 6b; rulings P10BC-R14, R34, R38, SCH-R28, SCH-R29; lane idv2-p10b2, commit
+    6 of P10b): `devcut/traces.py` re-makes a model's wall traces byte for byte from its basis;
+    `devcut/legread.py` reads a solved leg; `devcut/entry.py` writes the stored entry (entry.json,
+    entry.npz, records/) with its served Q through `limit/`, NOT-BUILT with one cause, and reads
+    it back by the page's checks (`devcut/entrycheck.py`) before its rename; `devcut/buildlist.py`
+    writes the job driver's build list. The drive set records each wall component's anchor by
+    the page's order-free rule. No Palace code, output or schema changes.
+
   - THE DEVICE'S REFERENCE METAL FROM THE METAL ALONE (ruling P10BC-R36; lane idv2-p10b2):
     `devcut/device.py` takes the reference conductor as the device's largest connected metal
     piece by area under every configuration (a tie refused, GROUND-TIE); the configuration's

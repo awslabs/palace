@@ -1,0 +1,464 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE ENTRY WRITER (design note P10b+c 7.4, 8.2 (c); the schema page B, F, G, H, I, P2, Q, S, T, X; rulings P10BC-R14,
+R34, R38): ONE MODEL'S STORED ENTRY, made from its build and its solved legs and written to <target>.partial (entry.json,
+entry.npz with every member STORED, records/ in the page's stored form I2), read back by every check of the page's section
+R that needs no index (devcut.entrycheck), then renamed to <target>. Nothing stored is replaced: an existing target is
+REFUSED-EXISTS; a re-make is a new serial chosen by the caller (the job driver's S4 TARGET row). The index is the job
+driver's (P10AE-R17): never written here. THE SERVED Q is formed by limit/ for the levels built (one level: NONE; two or
+three: the form the caller names); the convergence record is stored when the caller gives it (P10BC-R38), else null.
+THE MODEL LAYOUT (devcut.cut, devcut.build, devcut.drive.make, devcut.configure.write_legs): BASIS = MODEL_DIR/drive/
+basis.npz beside drive.json; MODEL_DIR/build.json, kinds.json, frame.json; MODEL_DIR/lib/legs.json, ownership.csv,
+<leg>/config.json; the traces' manifest MODEL_DIR/traces/trace-manifest.tsv unless the plan row names one.
+    python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T
+    -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->'"""
+import argparse
+import csv
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import sys
+import time
+
+import numpy as np
+
+from . import entrycheck, legread
+from .recipe import PROFILE_NAMES, RECIPE_VERSION
+
+METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a", "um"   # what this builder builds (T1)
+T_R_OF_RECORD = 0.02      # the matching tolerance (in R) of a version-1 problem, which does not carry it
+DONE = "DONE"             # the end word of a leg that completed (the job driver's S3)
+KIND_OF_V1 = {"single_vertex": "corner-single-vertex", "compound": "corner-compound", "fillet": "corner-fillet",
+              "plain": "window-plain", "port": "window-port", "facing-other": "window-facing-other",
+              "junction-gap": "window-junction-gap"}
+KEPT_PLAIN = ("build.json", "convergence.json", "problem.json")   # I2: kept as they are under 4,096 bytes
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class InputRefused(Exception):
+    """an input of the entry writer missing or inconsistent (REFUSED-INPUT)."""
+
+
+def read_problem(path):
+    """the problem file: version 2 (the page's A: key_digest, kind, t_R, profile object) or version 1 (the device-cut lane's
+    problem_io, read by the tests and the A7 assets: key = the file's sha256 as the page's reference converter makes it;
+    kind from model_kind; profile a list; t_R of record). Returns {key, kind, t_R, profile, raw}."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    P = json.loads(raw)
+    v = P.get("problem_version", P.get("version"))
+    if v == 2:
+        prof, key, kind, t_R = P["profile"], P["key_digest"], P["kind"], float(P["t_R"])
+    elif v == 1:
+        prof, key = dict(zip(PROFILE_NAMES, P["profile"])), hashlib.sha256(raw).hexdigest()
+        kind, t_R = KIND_OF_V1.get(P.get("model_kind") or P["kind"]), T_R_OF_RECORD
+    else:
+        raise InputRefused("problem %s: version %r" % (path, v))
+    if kind is None or sorted(prof) != sorted(PROFILE_NAMES):
+        raise InputRefused("problem %s: kind %r profile %r" % (path, kind, prof))
+    return {"key": key, "kind": kind, "t_R": t_R, "profile": {k: float(prof[k]) for k in PROFILE_NAMES}, "raw": raw}
+
+
+def profile_stamp(profile):
+    """I1: sha16 of the five profile numbers as floats, compact JSON."""
+    return hashlib.sha256(json.dumps([float(profile[k]) for k in PROFILE_NAMES], separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def load(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def level_of(build, tag):
+    """a mesh tag's corner level in um: the first recipe number of its attempt or level (4.5)."""
+    for a in build["base"]["attempts"] + build.get("levels", []):
+        if a["tag"] == tag:
+            return float(a["recipe"][0])
+    raise InputRefused("no attempt or level %r in build.json" % tag)
+
+
+def leg_rows(mdir, plan_row, legs):
+    """[{leg, lib, tag, level_um, dir, end_word, node_h}] coarse level first: each driver leg's plan row (by name) names its
+    configuration MODEL_DIR/lib/<lib leg>/config.json; lib/legs.json gives that leg's mesh tag; build.json its level."""
+    rows = {m["name"]: m for m in plan_row.get("legs") or []}
+    tags = {x["name"]: x["tag"] for x in load(os.path.join(mdir, "lib", "legs.json"))["legs"]}
+    build, out = load(os.path.join(mdir, "build.json")), []
+    for x in legs:
+        m = rows.get(x["leg"])
+        if m is None:
+            raise InputRefused("leg %s is not in the plan row" % x["leg"])
+        lib = os.path.basename(os.path.dirname(m["config"]))
+        if lib not in tags:
+            raise InputRefused("leg %s: %s is not a leg of lib/legs.json" % (x["leg"], lib))
+        out.append({"leg": x["leg"], "lib": lib, "tag": tags[lib], "level_um": level_of(build, tags[lib]), "dir": x["dir"],
+                    "end_word": x["end_word"], "node_h": float(x.get("node_h", 0.0))})
+    out.sort(key=lambda r: -r["level_um"])
+    if len({r["level_um"] for r in out}) != len(out):
+        raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in out])
+    return out
+
+
+def dumps(obj):
+    """C2: the page's JSON form."""
+    return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False)
+
+
+def write_records(rdir, items):
+    """THE ONE WRITER OF A BUILD'S RECORDS (I2; SCH-R19, R20): items [(name, bytes)], one stored file each (<name>.gz =
+    gzip.compress(raw, compresslevel=6, mtime=0); build.json, convergence.json, problem.json under 4,096 bytes as they are),
+    then records/manifest.json {records_version 1, records [{name, bytes, sha256, stored_bytes, stored_sha256}] by name}."""
+    rows = []
+    for name, raw in sorted(items):
+        plain = name in KEPT_PLAIN and len(raw) < 4096
+        sname, data = (name, raw) if plain else (name + ".gz", gzip.compress(raw, compresslevel=6, mtime=0))
+        path = os.path.join(rdir, sname)
+        if name == "manifest.json" or os.path.exists(path):
+            raise InputRefused("record %s twice" % name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        rows.append({"name": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "stored_bytes": len(data),
+                     "stored_sha256": hashlib.sha256(data).hexdigest()})
+    with open(os.path.join(rdir, "manifest.json"), "w") as f:
+        f.write(dumps({"records_version": 1, "records": rows}))
+
+
+def read_records(rdir):
+    """THE ONE READER OF A BUILD'S RECORDS (I2): {name: sha256 of the uncompressed bytes}; RECORD-SHA (a file missing or
+    unlisted, a stored or an uncompressed count or sha256 not as listed), RECORD-FORM (a .gz whose header is not the
+    writer's: 1f 8b, deflate, time 0, no name, extra field or comment) raise entrycheck.EntryRefused."""
+    man, out = load(os.path.join(rdir, "manifest.json")), {}
+    listed = set()
+    for r in man["records"]:
+        sname = r["name"] if r["name"] in KEPT_PLAIN and r["bytes"] < 4096 else r["name"] + ".gz"
+        listed.add(sname)
+        p = os.path.join(rdir, sname)
+        if not os.path.isfile(p):
+            raise entrycheck.EntryRefused("RECORD-SHA", "%s missing" % sname)
+        with open(p, "rb") as f:
+            data = f.read()
+        if len(data) != r["stored_bytes"] or hashlib.sha256(data).hexdigest() != r["stored_sha256"]:
+            raise entrycheck.EntryRefused("RECORD-SHA", "%s stored" % sname)
+        if sname.endswith(".gz"):
+            if data[:3] != b"\x1f\x8b\x08" or data[4:8] != b"\0\0\0\0" or data[3] & 0xFC:
+                raise entrycheck.EntryRefused("RECORD-FORM", sname)
+            try:
+                data = gzip.decompress(data)
+            except (OSError, EOFError) as x:
+                raise entrycheck.EntryRefused("RECORD-FORM", "%s: %s" % (sname, x))
+        if len(data) != r["bytes"] or hashlib.sha256(data).hexdigest() != r["sha256"]:
+            raise entrycheck.EntryRefused("RECORD-SHA", "%s uncompressed" % sname)
+        out[r["name"]] = r["sha256"]
+    files = {os.path.relpath(os.path.join(t, f), rdir) for t, _, fs in os.walk(rdir) for f in fs} - {"manifest.json"}
+    if files - listed:
+        raise entrycheck.EntryRefused("RECORD-SHA", "unlisted %s" % sorted(files - listed)[:3])
+    return out
+
+
+def served(form, levels, per_level, process):
+    """{(Type, slot): (Q, QC)} at the library's form (limit.forms.serve; one level: NONE); PER_LEVEL {level: {"Q": {(T, s): Q},
+    "QC": {(T, s): QC}}}; the exponents {T: rate} (None for NONE). Every limit form is linear in Q: QC by the same operation."""
+    from limit import exponents, forms
+    rates = {t: None for t in legread.TYPES} if form == "NONE" else exponents.exponents(process)
+    out = {}
+    for key in sorted(per_level[levels[-1]]["Q"]):
+        t = key[0]
+        q = forms.serve(form, levels, {h: {t: per_level[h]["Q"][key]} for h in levels}, {t: rates[t]})[t]
+        qc = forms.serve(form, levels, {h: {t: per_level[h]["QC"][key]} for h in levels}, {t: rates[t]})[t]
+        out[key] = (np.asarray(q, float), np.asarray(qc, float))
+    return out, (None if form == "NONE" else {t: float(rates[t]) if rates[t] is not None else None for t in legread.TYPES})
+
+
+def build_cause(build):
+    """X2's cause and chain of a model the build did not make (its NUMBER): CONDUCTORS, PROFILE, CONTENT, CAP, else MESH-GATE."""
+    n = build.get("number") or {"reason": "MESH-GATE", "word": build.get("cause") or "?", "cause": build.get("cause"),
+                                "cause_chain": build.get("cause") or "?"}
+    c = n["cause"] if n.get("cause") in ("PROFILE", "CONDUCTORS") else "CONDUCTORS" if n["reason"] == "CONDUCTORS" else \
+        next((w for w in ("CONTENT", "CAP") if w in str(n["word"])), "MESH-GATE")
+    return c, str(n["cause_chain"]).split(" -> ")
+
+
+def segments(path, owned):
+    """S2 (SCH-R15): seg_s<i> = the rows of OwnershipGroup 1 of slot i in the file's order, (m, 2, 3); refused when another
+    group's rows differ (Palace repeats every piece once per Dielectric Type) or an owned slot has none."""
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
+    by = {}
+    for r in rows:
+        by.setdefault(r["Group"], []).append(tuple(v for k, v in r.items() if k != "Group"))
+    if "1" not in by or any(v != by["1"] for v in by.values()):
+        raise InputRefused("the ownership file's groups differ (or no group 1): %s" % sorted(by))
+    out = {i: [] for i in range(owned)}
+    for r in rows:
+        if r["Group"] == "1" and int(r["Slot"]) in out:
+            out[int(r["Slot"])].append([[float(r[k]) + 0.0 for k in ("X0", "Y0", "Z0")],
+                                        [float(r[k]) + 0.0 for k in ("X1", "Y1", "Z1")]])
+    if not all(out.values()):
+        raise InputRefused("an owned slot without segments")
+    return {i: np.array(v, float) for i, v in out.items()}
+
+
+def canon_m(M):
+    """C3 for the frame matrix: 0.0 within 2^-40 of 0, +-1.0 within 2^-40 of +-1."""
+    M = np.array(M, float)
+    M[np.abs(M) <= entrycheck.EPS_M] = 0.0
+    one = np.abs(np.abs(M) - 1.0) <= entrycheck.EPS_M
+    M[one] = np.sign(M[one])
+    return M + 0.0
+
+
+def tree_sha(d):
+    """P1: sha256 of the sorted lines '<sha256>  <file>' of the builder package's source files (*.py, *.jl)."""
+    lines = sorted("%s  %s" % (entrycheck.sha256(os.path.join(d, f)), f) for f in os.listdir(d) if f.endswith((".py", ".jl")))
+    return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+
+
+def trace_manifest(path):
+    """{file: sha256} of a trace-manifest.tsv (file TAB sha256); {} when there is none (a model whose wall was never made)."""
+    if not path or not os.path.isfile(path):
+        return {}
+    with open(path) as f:
+        return dict(line.rstrip("\n").split("\t")[:2] for line in f if "\t" in line)
+
+
+def run_record(leg_dir, name):
+    """a key of the harness's run request beside a leg's fetched directory (request.json), or None."""
+    p = os.path.join(os.path.dirname(os.path.abspath(leg_dir)), "request.json")
+    return load(p).get(name) if os.path.isfile(p) else None
+
+
+def stamps_of(problem, R):
+    """T1, THE COMPARED STAMPS: the profile, the configuration's interface layers and substrate (devcut.configure's
+    constants), R, and what this builder builds."""
+    from . import configure
+    il = {t: {"Thickness": float(configure.INTERFACE_LAYERS[t][0]), "Permittivity": float(configure.INTERFACE_LAYERS[t][1])}
+          for t in legread.TYPES}
+    return {"profile": dict(problem["profile"]), "interface_layers": il,
+            "substrate_permittivity": float(configure.SUBSTRATE_PERMITTIVITY), "R_um": float(R), "length_unit": LENGTH_UNIT,
+            "t_R": float(problem["t_R"]), "metal_law": METAL_LAW, "crack_form": CRACK_FORM, "rule_version": RULE_VERSION}
+
+
+def recorded_of(build, rows, inputs):
+    """T2, THE RECORDED STAMPS (never compared)."""
+    s = build.get("stamps") or {}
+    return {"image": {r["leg"]: run_record(r["dir"], "selector") or "not recorded" for r in rows},
+            "tools": dict((s.get("versions") or {}).get("have") or {}, devcut=s.get("code_version")),
+            "threads": s.get("threads_env"), "platform": s.get("platform"),
+            "ranks": {r["leg"]: (run_record(r["dir"], "nodes") or 0) * (run_record(r["dir"], "ranks_per_node") or 0)
+                      for r in rows},
+            "mesh_sha256": {k: v[0] for k, v in sorted((build.get("meshes") or {}).items()) if k.startswith("thick-")},
+            "inputs_sha256": {k: entrycheck.sha256(p) for k, p in sorted(inputs.items()) if p and os.path.isfile(p)},
+            "recipe_constants": build.get("recipe") or {}}
+
+
+def page_convergence(rec):
+    """Q2's entry form of limit.convergence.model_record: {eps_conv, r_bar, types {T: {graded, delta, r, b_conv,
+    verdict}}} at the summed form; verdict PASS, REFUSED (a graded type) or NOT-CONVERGED (MA); an infinite number null."""
+    def num(x):
+        return float(x) if x is not None and np.isfinite(x) else None
+    types = {}
+    for t in legread.TYPES:
+        s, g, ok = rec["types"][t]["summed"], t in rec["graded_types"], rec["types"][t]["converged"]
+        types[t] = {"graded": g, "delta": num(s["delta"][0]), "r": num(s["r"][0]), "b_conv": num(s["b_conv"][0]),
+                    "verdict": "PASS" if ok else "REFUSED" if g else "NOT-CONVERGED"}
+    return {"eps_conv": float(rec["eps_conv"]), "r_bar": float(rec["r_max"]), "types": types}
+
+
+def json_safe(x):
+    """a record with every infinite or undefined number as null (C2: no NaN, no Infinity in a stored JSON)."""
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    return None if isinstance(x, float) and not np.isfinite(x) else x
+
+
+def convergence_records(plan_row, rows, form):
+    """(entry.json's convergence, records/convergence.json): the caller's record (P10e's limit/convergence.py
+    model_record, given as plan_row['convergence']) in the page's form; else null and NOT-MADE with the evidence that does
+    exist (P10BC-R38: the levels built, the limit's form, a third level)."""
+    rec = plan_row.get("convergence")
+    if rec is not None:
+        return page_convergence(rec), json_safe(rec)
+    return None, {"state": "NOT-MADE", "reason": "no order legs (p - 1, p + 1) in this build (P10BC-R38)",
+                  "evidence": {"levels_um": [r["level_um"] for r in rows], "limit_form": form,
+                               "third_level": len(rows) >= 3, "end_words": {r["leg"]: r["end_word"] for r in rows}}}
+
+
+def leg_items(rows, mdir):
+    """records/legs/<level um>/<leg>/<file>: every fetched file of each leg (but the transfer's own sums) and its
+    configuration's ownership file."""
+    items = []
+    for r in rows:
+        base = "legs/%.6g/%s/" % (r["level_um"], r["lib"])
+        for t, _, fs in os.walk(r["dir"]) if os.path.isdir(r["dir"]) else []:
+            for f in sorted(fs):
+                if f not in ("remote.sha256", "local.sha256"):
+                    with open(os.path.join(t, f), "rb") as fh:
+                        items.append((base + os.path.relpath(os.path.join(t, f), r["dir"]), fh.read()))
+        with open(os.path.join(mdir, "lib", "ownership.csv"), "rb") as fh:
+            items.append((base + "ownership.csv", fh.read()))
+    return items
+
+
+def arrays_of(basis, drive, rows, lib, form, problem):
+    """F2: the basis arrays (X, T, group, sheet, V) and, for a BUILT entry, Q_s<i>_<T> and QC_s<i>_<T> at the served form,
+    C and seg_s<i>; returns (arrays, exponents)."""
+    from limit import stamps as lstamps
+    with np.load(basis, allow_pickle=False) as z:
+        A = {k: z[k] for k in ("X", "T", "group", "sheet", "V", "C")}
+    C = A.pop("C")
+    if not rows:
+        return A, None
+    levels = [r["level_um"] for r in rows]
+    per = {r["level_um"]: legread.read_leg(r["dir"], drive["rows"], drive_R(rows), lib["slots_n"]) for r in rows}
+    fab = dict({k: problem["profile"][k] for k in PROFILE_NAMES}, SubstratePermittivity=float(lib["substrate"]))
+    proc = lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in lib["layers"].items()})
+    sq, expo = served(form, levels, per, proc)
+    for (t, s), (q, qc) in sq.items():
+        A["Q_s%d_%s" % (s, t)], A["QC_s%d_%s" % (s, t)] = q, qc
+    A["C"] = C
+    A.update({"seg_s%d" % i: s for i, s in segments(os.path.join(lib["dir"], "ownership.csv"), lib["owned"]).items()})
+    return A, expo
+
+
+def drive_R(rows):
+    """R of the legs (the resolved configurations' EdgeDistances, one value for every leg and entry)."""
+    Rs = {d.get("EdgeDistances", [None])[0] for r in rows for d in
+          load(os.path.join(r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]}
+    if len(Rs) != 1 or None in Rs:
+        raise InputRefused("the legs' EdgeDistances %s are not one R" % sorted(map(str, Rs)))
+    return float(Rs.pop())
+
+
+def target_name(target, P, form):
+    """I1: the target must be <store>/3d/<key>/<recipe version>/<profile stamp>/<limit form>/b<NNNN>; (name, serial)."""
+    parent = "3d/%s/%s/%s/%s" % (P["key"], RECIPE_VERSION, profile_stamp(P["profile"]), form)
+    parts = target.split("/")
+    if len(parts) < 7 or "/".join(parts[-6:-1]) != parent or len(parts[-1]) != 5 or parts[-1][0] != "b" or \
+            not parts[-1][1:].isdigit():
+        raise InputRefused("the target %s is not <store>/%s/b<NNNN>" % (target, parent))
+    return "/".join(parts[-6:]), int(parts[-1][1:])
+
+
+def state_of(build, drive, basis, rows):
+    """(cause, chain) of a model that is NOT-BUILT (X2), or (None, []): the build's number, the drive set's refusal
+    (MODEL_DIR/drive/refused.json), a leg whose end word is not DONE."""
+    if not build.get("built"):
+        return build_cause(build)
+    if drive is None:
+        rp = os.path.join(os.path.dirname(basis), "refused.json")
+        if not os.path.isfile(rp):
+            raise InputRefused("no basis %s and no refusal of its drive set" % basis)
+        r = load(rp)
+        return "CONDUCTORS", ["drive:%s" % r["sub"]]
+    bad = ["%s:%s" % (r["lib"], r["end_word"]) for r in rows if r["end_word"] != DONE]
+    return ("LEG", bad or ["no leg solved"]) if bad or not rows else (None, [])
+
+
+def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
+    """THE INTERFACE (the page's P2; T15-R3): the entry of the model whose basis is BASIS into TARGET (via .partial);
+    returns (word, name, npz sha256 or '-'), word STORED, NOT-BUILT or REFUSED-EXISTS; raises InputRefused."""
+    target, basis, P = os.path.abspath(target).rstrip("/"), os.path.abspath(basis), read_problem(problem)
+    form = plan_row.get("limit_form") or "NONE"
+    name, serial = target_name(target, P, form)
+    if os.path.exists(target):
+        return "REFUSED-EXISTS", name, "-"
+    part, mdir = target + ".partial", os.path.dirname(os.path.dirname(basis))
+    if os.path.exists(part):
+        raise InputRefused("%s exists" % part)
+    build, dj = load(os.path.join(mdir, "build.json")), os.path.join(os.path.dirname(basis), "drive.json")
+    drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
+    rows = leg_rows(mdir, plan_row, legs) if legs else []
+    cause, chain = state_of(build, drive, basis, rows)
+    conv, conv_rec = convergence_records(plan_row, rows, form)
+    if cause is None and conv is not None and any(v["verdict"] == "REFUSED" for v in conv["types"].values()):
+        cause, chain = "CONVERGENCE", ["%s:REFUSED" % t for t, v in sorted(conv["types"].items()) if v["verdict"] == "REFUSED"]
+    st = stamps_of(P, drive_R(rows) if cause is None else float(build["R_um"]))
+    lp = os.path.join(mdir, "lib", "legs.json")
+    if drive is not None and not os.path.isfile(lp):
+        raise InputRefused("a drive set without its legs' configuration (%s)" % lp)
+    lib = load(lp) if drive is not None else {"slots": [], "owned_slots": 0}
+    libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
+            "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
+    for r in rows if cause is None else []:
+        have = {d["Type"]: {"Thickness": d["Thickness"], "Permittivity": d["Permittivity"]} for d in load(os.path.join(
+            r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]}
+        if have != st["interface_layers"]:
+            raise InputRefused("leg %s: its interface layers %s are not the stamp's" % (r["leg"], have))
+    try:
+        A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive else ({}, None)
+    except legread.LegRefused as x:
+        raise InputRefused(str(x))
+    fr = load(os.path.join(mdir, "frame.json"))
+    M = canon_m(fr["M"])
+    X = A.get("X")
+    e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
+         "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
+         "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in rows)),
+                                                  "end_words": {r["leg"]: r["end_word"] for r in rows}},
+         "converted_from": None, "npz_sha256": None,
+         "box": {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else {"lo": [], "hi": []},
+         "groups": [{k: g[k] for k in ("group", "kind", "served", "sheets")} for g in drive["groups"]] if drive else [],
+         "rep_conductors": [[g["device_conductor"]] for g in drive["groups"]] if drive else [],
+         "K": drive["K"] if drive else 80, "K_cause": drive["K_cause"] if drive else "NONE",
+         "slots": libd["slots_n"], "owned_slots": libd["owned"],
+         "limit": {"form": form, "levels_um": [r["level_um"] for r in rows], "exponents": expo}, "convergence": conv,
+         "stamps": st, "recorded": recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
+             mdir, "device.npz")}),
+         "proof": {"builder_source_sha256": tree_sha(HERE), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
+             os.path.join(HERE, "traces.py"))[:16], "trace_manifest": trace_manifest(plan_row.get("trace_manifest") or
+                                                                                    os.path.join(mdir, "traces", "trace-manifest.tsv"))},
+         "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+         "frame": {"O": (np.asarray(fr["O"], float) + 0.0).tolist(), "M": M.tolist(), "mirror": bool(np.linalg.det(M) < 0),
+                   "z0": float(json.loads(P["raw"])["z0"]) + 0.0}}
+    if form != "NONE":                                # the library's exponents: the profile's, BUILT or not (T1)
+        from limit import exponents as lexp, stamps as lstamps
+        fab = dict(st["profile"], SubstratePermittivity=st["substrate_permittivity"])
+        rates = lexp.exponents(lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in
+                                                                  st["interface_layers"].items()}))
+        e["limit"]["exponents"] = {t: None if rates[t] is None else float(rates[t]) for t in legread.TYPES}
+    rec = {"build": build, "drive": {k: v for k, v in (drive or {}).items() if k != "lam"}, "legs": rows,
+           "kinds": load(os.path.join(mdir, "kinds.json")) if os.path.isfile(os.path.join(mdir, "kinds.json")) else None,
+           "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"}}
+    items = [("build.json", dumps(rec).encode()), ("problem.json", P["raw"]), ("convergence.json", dumps(conv_rec).encode())]
+    items += [("sources.json", dumps({"lam": drive["lam"], "rows": drive["rows"]}).encode())] if drive else []
+    items += leg_items(rows, mdir)
+    try:
+        os.makedirs(os.path.join(part, "records"))
+        if A:
+            np.savez(os.path.join(part, "entry.npz"), **{k: np.ascontiguousarray(A[k], dtype=np.dtype(entrycheck.dtype_of(k)))
+                                                         for k in entrycheck.member_names(e)})
+            e["npz_sha256"] = entrycheck.sha256(os.path.join(part, "entry.npz"))
+        with open(os.path.join(part, "entry.json"), "w") as f:
+            f.write(dumps(e))
+        write_records(os.path.join(part, "records"), items)
+        entrycheck.check(part, field)
+        if read_records(os.path.join(part, "records")) != {n: hashlib.sha256(b).hexdigest() for n, b in items}:
+            raise entrycheck.EntryRefused("RECORD-SHA", "the records read back are not the bytes written")
+    except (entrycheck.EntryRefused, InputRefused, legread.LegRefused) as x:
+        shutil.rmtree(part, ignore_errors=True)
+        raise InputRefused(str(x))
+    os.rename(part, target)
+    return ("STORED" if cause is None else "NOT-BUILT"), name, e["npz_sha256"] or "-"
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="python -m devcut.entry")
+    for k in ("--problem", "--plan-row", "--legs", "--basis", "--target"):
+        ap.add_argument(k, required=True)
+    a = ap.parse_args(argv)
+    try:
+        word, name, sha = write_entry(a.problem, load(a.plan_row), load(a.legs), a.basis, a.target)
+    except (InputRefused, OSError, KeyError, ValueError) as x:
+        print("REFUSED-INPUT %s" % str(x)[:600].replace("\n", " "))
+        print("ENTRY REFUSED-INPUT %s -" % a.target.rstrip("/").split("/store/", 1)[-1])
+        return 2
+    print("ENTRY %s %s %s" % (word, name, sha))
+    return 3 if word == "REFUSED-EXISTS" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

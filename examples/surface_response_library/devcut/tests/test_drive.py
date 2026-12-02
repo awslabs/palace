@@ -106,13 +106,31 @@ class TestRefusals(unittest.TestCase):
         self.assertEqual(self.refusal(*self.two_boxes([]), 1), "NO-SHEET-CONTACT")
         X, T, group = self.two_boxes([(1, "y0", 4.0, 6.0)])     # P10BC-R34: sharing no group is recorded, BUILT
         c = drive.wall_refusal(X, T, group, drive.sheet_flags(X, group, [0.0]), 2)
-        self.assertEqual([(x["groups"], x["reference"], x["shares_reference"]) for x in c], [([0], True, True), ([1], False, False)])
+        self.assertEqual([(x["groups"], x["sheet_groups"], x["anchored"]) for x in c], [([0], [0], True), ([1], [1], False)])
         X, T, group = self.two_boxes([(0, "y0", 4.0, 6.0)])
         self.assertEqual(len(drive.wall_refusal(X, T, group, drive.sheet_flags(X, group, [0.0]), 1)), 2)
         far = group.copy()
         far[(far >= 0) & (X[:, 0] < 15.0)] = -1
         far[(X[:, 0] < 15.0) & (np.abs(X[:, 2] - 5.0) < 1e-9) & (X[:, 1] < 1.0)] = 0   # group 0 on far faces only
         self.assertEqual(self.refusal(X, T, far, 1), "NO-SHEET-CONTACT")
+
+    def test_the_anchor_rule_is_order_free_and_one_step(self):
+        """SCH-R29: components A {1}, B {0, 1}, C {1, 2}, D {2}: A and C anchored by group 1 (a SHEET contact on B, which
+        holds group 0), whatever the order; D not (2 is not on a group-0 component: one step, not transitive)."""
+        X0, T0 = sw.box_wall()
+        parts = [[(1, "x0", 2.0, 8.0)], [(0, "x0", 2.0, 4.0), (1, "x0", 6.0, 8.0)],
+                 [(1, "x0", 2.0, 4.0), (2, "x0", 6.0, 8.0)], [(2, "x0", 2.0, 8.0)]]
+        Xs, gs = [], []
+        for i, contacts in enumerate(parts):
+            g = np.full(len(X0), -1)
+            for grp, face, lo, hi in contacts:
+                sw.crossing(X0, g, grp, face, lo, hi)
+            Xs.append(X0 + [20.0 * i, 0.0, 0.0]), gs.append(g)
+        X, group = np.vstack(Xs), np.concatenate(gs).astype(np.int32)
+        T = np.vstack([T0 + i * len(X0) for i in range(len(parts))])
+        c = drive.wall_refusal(X, T, group, drive.sheet_flags(X, group, [0.0]), 3)
+        self.assertEqual([(x["sheet_groups"], x["anchored"]) for x in c],
+                         [([1], True), ([0, 1], True), ([1, 2], True), ([2], False)])
 
     def test_a_flip_chip_wall_cut_in_two_by_a_continuous_facing_film(self):
         lo, Tl = sw.box_wall(z=(-5.0, 4.7))            # below the facing film (4.7 to 4.8): its lower face 4.7 is FAR-FACE

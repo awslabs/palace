@@ -156,7 +156,8 @@ def write_json_as_palace_reads(path, cfg):
 def write_legs(mdir, drive, legs, run, out, R, owned=None):
     """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
     set DRIVE (devcut.drive.make's record) of the cut MDIR. RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
-    directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim). Returns the record."""
+    directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim). Returns the record,
+    also written to OUT/legs.json (the entry writer reads the slots and each leg's mesh tag from it)."""
     w = os.path.join(mdir, "mesh", "w0000")
     with open(os.path.join(mdir, "row.json")) as f:
         W = json.load(f)["windows"][0]
@@ -179,4 +180,6 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None):
         diel = cfg["Boundaries"]["Postprocessing"]["Dielectric"]
         rec["legs"].append({"name": name, "tag": tag, "sources": len(cfg["Boundaries"]["PrescribedPotential"]),
                             "entries": [{"index": e["Index"], "type": e["Type"], "slot": e["OwnershipSlot"]} for e in diel]})
+    with open(os.path.join(out, "legs.json"), "w") as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
     return rec

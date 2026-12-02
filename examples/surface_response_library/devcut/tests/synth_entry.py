@@ -1,0 +1,107 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""TEST CODE: a synthetic solved model for the entry writer: the model directory in the product's layout (build.json,
+kinds.json, frame.json, drive/ from devcut.drive's own basis on the box wall, lib/ from devcut.configure's ownership file)
+and each leg's fetched tables as Palace writes them (palace_config_resolved.json, surface-response-matrix.csv), the
+response a known symmetric matrix over [CHECK, CHECK2, rows] made from the rows' matrix and C, so every value is known."""
+import json
+import os
+
+import numpy as np
+
+from devcut import configure, drive
+from devcut.tests import synth_wall as sw
+
+R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
+LEVELS = {"base": 0.01, "cr2": 0.005}
+
+
+def basis():
+    """(X, T, group, sheet, V, C, lam): two groups on the box wall (ground 0 on face x0, conductor 1 on face x1)."""
+    X, T = sw.box_wall()
+    g = sw.crossing(X, np.full(len(X), -1), 0, "x0", 2.0, 8.0)
+    g = sw.crossing(X, g, 1, "x1", 3.0, 7.0).astype(np.int32)
+    X = X + 0.0
+    T, _, _ = drive.wind(X, T, R)
+    V, lam = drive.wall_basis(X, T, g, 2, K)
+    return X, T, g, drive.sheet_flags(X, g, [0.0]), V, drive.check_rows(2, K), lam
+
+
+def rows_q(n, seed, scale):
+    """a symmetric positive matrix over the basis rows (J)."""
+    a = np.random.RandomState(seed).standard_normal((n, n))
+    return scale * 1e-24 * (a @ a.T + n * np.eye(n))
+
+
+def write_model(root, levels=("base",), built=True, problem_version=1):
+    """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)})."""
+    mdir = os.path.join(root, "m")
+    os.makedirs(os.path.join(mdir, "drive"))
+    X, T, g, sh, V, C, lam = basis()
+    rows = ["lift-001"] + ["mode-%03d" % j for j in range(K)]
+    drive.save_npz(os.path.join(mdir, "drive", "basis.npz"), X=X, T=T, group=g, sheet=sh, V=V, C=C)
+    groups = [{"group": 0, "kind": "GROUND", "served": False, "sheets": [0], "conductor": 0, "device_conductor": 0},
+              {"group": 1, "kind": "OWN", "served": True, "sheets": [0], "conductor": 1, "device_conductor": 7}]
+    comps = drive.wall_refusal(X, T, g, sh, 2)
+    dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": "NONE", "rows": rows, "groups": groups,
+                                                     "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0}})
+    att = [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5]}]
+    lv = [{"tag": "cr2", "recipe": [0.005, 0.25, 0.25, 0.5]}]
+    dump(os.path.join(mdir, "build.json"), {"built": built, "R_um": R, "cause": None if built else "r:G7", "levels": lv,
+                                            "base": {"attempts": att, "final": "PASS" if built else "FAIL"},
+                                            "number": None if built else {"reason": "MESH-GATE", "word": "G7", "cause": "r:G7",
+                                                                          "cause_chain": "r:G7 -> half:G7"},
+                                            "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},
+                                            "stamps": {"platform": {"machine": "test"}}, "recipe": {"version": "test"},
+                                            "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k)} for k, t in enumerate(levels)]})
+    dump(os.path.join(mdir, "kinds.json"), {"conductors": {"0": {"kind": "GROUND"}, "1": {"kind": "OWN"}}})
+    dump(os.path.join(mdir, "frame.json"), {"O": [12.5, -3.25], "M": [[0.0, 1.0], [-1.0, 0.0]]})
+    lib = os.path.join(mdir, "lib")
+    os.makedirs(lib)
+    n = configure.write_ownership(os.path.join(lib, "ownership.csv"), [[[10.0, 3.0, 0.0, 10.0, 7.0, 0.0]]],
+                                  [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R)
+    names = {"base": "thick-r", "cr2": "thick-r2"}
+    dump(os.path.join(lib, "legs.json"), {"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
+                                                                                  for t in levels]})
+    q = {}
+    for k, t in enumerate(levels):
+        os.makedirs(os.path.join(lib, names[t]))
+        q[t] = {(ty, s): rows_q(len(rows), 10 * k + 3 * i + s, 1.0 + 0.1 * k)
+                for i, ty in enumerate(TYPES) for s in range(len(n))}
+        write_leg(os.path.join(root, "runs", names[t], "fetched"), rows, q[t], C, len(n))
+    p = os.path.join(root, "problem.json")
+    prob = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
+            "R": R} if problem_version == 1 else {"problem_version": 2, "key_digest": "k" * 64, "kind": "corner-compound",
+                                                  "t_R": 0.02, "z0": 0.0, "profile": dict(zip(
+                                                      ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius",
+                                                       "BottomRoundingRadius"), (0.1, 0.05, 90.0, 0.0, 0.0)))}
+    dump(p, prob)
+    return mdir, p, q
+
+
+def write_leg(d, rows, q, C, slots):
+    """a leg's fetched tables: the resolved configuration and the response over [CHECK, CHECK2, rows] (+ rows at 2 R)."""
+    os.makedirs(os.path.join(d, "postpro"))
+    src = ["check", "check2"] + rows
+    diel, lines, k = [], ["interface,edge,R (m),basis_i,basis_j,Q_ij (J),Q_total_ij (J)"], 0
+    E = np.vstack([C, np.eye(len(rows))])                       # the sources over the rows
+    for ty in TYPES:
+        for s in range(slots):
+            k += 1
+            lay = configure.INTERFACE_LAYERS[ty]
+            diel.append({"Index": k, "Type": ty, "OwnershipSlot": s, "EdgeDistances": [R], "Thickness": lay[0],
+                         "Permittivity": lay[1]})
+            F = E @ q[(ty, s)] @ E.T
+            for Rr in (R, 2 * R):
+                lines += ["%d,1,%.12e,%d,%d,%.17g,%.17g" % (k, Rr * 1e-6, i + 1, j + 1, F[i, j] * (Rr / R), F[i, j])
+                          for i in range(len(src)) for j in range(i, len(src))]
+    cfg = {"Boundaries": {"PrescribedPotential": [{"Index": i + 1, "DataFile": "/r/traces/%s.csv" % r} for i, r in enumerate(src)],
+                          "Postprocessing": {"Dielectric": diel}}}
+    dump(os.path.join(d, "postpro", "palace_config_resolved.json"), cfg)
+    with open(os.path.join(d, "postpro", "surface-response-matrix.csv"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def dump(path, obj):
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=1)
