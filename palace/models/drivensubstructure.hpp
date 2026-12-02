@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
@@ -193,10 +194,11 @@ private:
 // The environment of a driven substructuring, condensed at a frequency: the environment
 // operator A_E(ω) = K_E + iω C_E - ω² M_E + A2_E(ω), assembled with Palace's operators
 // restricted to the environment, is condensed onto the interface Γ by a partial complex
-// symmetric factorization, which gives S_E(ω) and the condensations of vectors of the
-// environment (see CondenseEnvironment). Online, with a saved model, the environment is
-// not assembled: the class classifies the DOFs of Γ and of the two sides, and gives the
-// fingerprints and the port and boundary queries of the run (see EnvironmentOperator).
+// symmetric factorization, which gives S_E(ω), and with it the condensations of vectors of
+// the environment bordering its system (see Condense). Online, with a saved model, the
+// environment is not assembled: the class classifies the DOFs of Γ and of the two sides,
+// and gives the fingerprints and the port and boundary queries of the run (see
+// EnvironmentOperator).
 //
 class DrivenSubstructure
 {
@@ -220,17 +222,22 @@ public:
   ~DrivenSubstructure();
 
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
-  // TakeSchur), and its factorization for CondenseEnvironment. The analysis of the first
-  // frequency is reused at the next ones. Offline only. Collective.
-  void Condense(double omega);
+  // TakeSchur), and with it vectors y of the environment's interior and Γ (its sources and
+  // functionals; their entries elsewhere are ignored), which border its system: their
+  // condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E, and their pairings y_j^T A_EE^-1 y_k (see
+  // TakeBorder), from the one partial factorization. The analysis of the first frequency is
+  // reused at the next ones, so the vectors keep their supports: their nonzeros at the
+  // first frequency, and the DOFs of the environment's wave ports they touch. Offline only.
+  // Collective.
+  void Condense(double omega, const std::vector<const ComplexVector *> &y);
 
-  // Condensation onto Γ of vectors supported on the environment interior and Γ with the
-  // environment factorization of the last condensation, b_Γ - A_ΓE A_EE^-1 b_E, on rank 0
-  // (|Γ| x |b|, column-major), and with x the environment interior solutions A_EE^-1 b_E
-  // (true DOFs, 0 elsewhere). Offline only. Collective.
-  std::vector<std::complex<double>>
-  CondenseEnvironment(const std::vector<const ComplexVector *> &b,
-                      std::vector<ComplexVector> *x = nullptr);
+  // The condensations onto Γ (|Γ| x |y|) and the pairings (|y| x |y|) of the vectors of the
+  // last condensation, column-major, on rank 0 (empty on the others), handed over.
+  std::pair<std::vector<std::complex<double>>, std::vector<std::complex<double>>>
+  TakeBorder()
+  {
+    return {std::move(red_y), std::move(pair_y)};
+  }
 
   // The environment's part u_E = A_EE^-1 (b_E - A_EΓ u_Γ) of the solution E of the region
   // and Γ (zero on the environment's interior, where it is set) of the right-hand side b,
@@ -329,13 +336,21 @@ private:
     std::vector<int> wave_ports, term_ports;
     std::vector<std::vector<int>> term_dofs;
     double border = 1.0;
+    // The vectors y bordering the system (see Condense): an extra unknown per vector after
+    // those of the modal terms, on the last rank, which is a Schur variable with Γ, with
+    // the entries a y against the DOFs of its support (local true DOFs, in the system) and
+    // none on its diagonal. a scales the largest entry of the vector at the first frequency
+    // to border: MUMPS's BLR tolerance is absolute, after its scaling of the matrix.
+    std::vector<std::vector<int>> border_dofs;
+    std::vector<double> border_scale;
   };
   Side env;
-  // The share of this process of the lower triangle of S_E of the last condensation, and
-  // the grid of the interface, of all the processes, on which the environment is condensed
-  // (offline).
-  std::vector<std::complex<double>> S;
-  std::unique_ptr<BlockCyclicGrid> gamma_grid;
+  // The share of this process of the lower triangle of S_E of the last condensation, and on
+  // rank 0 the condensations and pairings of the vectors bordering the system (see
+  // TakeBorder), with the grid of the Schur complement (of Γ and the bordering unknowns),
+  // of all the processes, on which the environment is condensed (offline).
+  std::vector<std::complex<double>> S, red_y, pair_y;
+  std::unique_ptr<BlockCyclicGrid> schur_grid;
 
   // The local true DOFs of the wave ports (each in the wave_ports of its side).
   std::map<int, std::vector<char>> wave_port_dofs;
@@ -360,16 +375,18 @@ private:
   std::vector<std::unique_ptr<mfem::HypreParMatrix>> ExtraParts(const Side &side,
                                                                 double omega);
 
-  // The pattern and entries of a side at the first frequency.
-  void Setup(Side &side, double omega);
+  // The pattern and entries of a side at the first frequency, bordered by the vectors y.
+  void Setup(Side &side, double omega, const std::vector<const ComplexVector *> &y);
 
   // Factor a side (set up at ω), or refactor it at another frequency.
-  void Factor(Side &side, double omega);
+  void Factor(Side &side, double omega, const std::vector<const ComplexVector *> &y);
 
-  // The entries of a side at ω on its pattern, given its A2(ω) and modal terms.
+  // The entries of a side at ω on its pattern, given its A2(ω), modal terms and bordering
+  // vectors.
   void Fill(const Side &side, double omega,
             const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
             const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
+            const std::vector<const ComplexVector *> &y,
             std::vector<std::complex<double>> &val) const;
 };
 

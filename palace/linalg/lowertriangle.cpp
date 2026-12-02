@@ -591,10 +591,12 @@ template void RedistributeTriangle<std::complex<double>>(
     std::vector<std::complex<double>> &);
 
 template <typename T>
-std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &local)
+std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &local,
+                             long long lead)
 {
   MPI_Comm comm = grid.GetComm();
-  const long long n = grid.Size();
+  const long long n = (lead >= 0) ? lead : grid.Size();
+  MFEM_VERIFY(n <= grid.Size(), "A leading block larger than the matrix on its grid!");
   const int rank = Mpi::Rank(comm);
   // The first entry of the share of each process, to find the owner of an entry.
   const auto size = TriangleShareSizes(n, comm);
@@ -602,7 +604,7 @@ std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &
   std::partial_sum(size.begin(), size.end(), start.begin() + 1);
   std::vector<T> y(static_cast<std::size_t>(start[rank + 1] - start[rank]), T(0.0));
   auto entry = [n](int g, int h) { return TriangleColumnStart(n, h) + (g - h); };
-  // The local entries on or below the diagonal, in rounds of local columns.
+  // The local entries of the block on or below the diagonal, in rounds of local columns.
   const int mloc = grid.LocalRows(), nloc = grid.LocalCols();
   const std::size_t lld = grid.LeadingDim();
   const long long cols = std::max(1LL, kTriangleChunk / std::max(1, mloc));
@@ -614,10 +616,10 @@ std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &
              jl < std::min<long long>(nloc, (round + 1) * cols); jl++)
         {
           const int h = grid.GlobalCol(static_cast<int>(jl));
-          for (int il = 0; il < mloc; il++)
+          for (int il = 0; il < mloc && h < n; il++)
           {
             const int g = grid.GlobalRow(il);
-            if (g >= h)
+            if (g >= h && g < n)
             {
               add(g, h, local[il + lld * static_cast<std::size_t>(jl)]);
             }
@@ -634,8 +636,9 @@ std::vector<T> ShareFromGrid(const BlockCyclicGrid &grid, const std::vector<T> &
 }
 
 template std::vector<double> ShareFromGrid(const BlockCyclicGrid &,
-                                           const std::vector<double> &);
+                                           const std::vector<double> &, long long);
 template std::vector<std::complex<double>>
-ShareFromGrid(const BlockCyclicGrid &, const std::vector<std::complex<double>> &);
+ShareFromGrid(const BlockCyclicGrid &, const std::vector<std::complex<double>> &,
+              long long);
 
 }  // namespace palace

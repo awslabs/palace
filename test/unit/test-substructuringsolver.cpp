@@ -6019,9 +6019,9 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
           "[substructure][Serial][Parallel][Long]")
 {
   // S_E(ω) from the partial factorization of the environment operator against a dense
-  // condensation of the same operator, and the condensations and interior solutions of
-  // vectors of the environment: PEC in the region, a lumped port in the environment, a
-  // second-order absorbing boundary on both sides, an impedance sheet crossing Γ, a lossy
+  // condensation of the same operator, and the condensations and pairings of vectors of the
+  // environment bordering its system: PEC in the region, a lumped port in the environment,
+  // a second-order absorbing boundary on both sides, an impedance sheet crossing Γ, a lossy
   // dielectric region and a conducting environment. A second frequency reuses the analyses.
   // Hex meshes with an impedance sheet, conforming and nonconforming (hanging nodes on Γ
   // and on the sheet from either side), and tet meshes with a non-planar interface (where
@@ -6292,11 +6292,27 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     return d / m;
   };
 
+  // The vectors bordering the environment's system: the port excitation (an environment
+  // source), a random vector on both sides (whose entries off the environment are ignored)
+  // and a functional of the environment interior (as of a port voltage).
+  std::vector<ComplexVector> b(3, ComplexVector(nt));
   for (const double omega : {1.3, 0.7})
   {
     CAPTURE(omega);
     const auto A = dense_operator(omega);
-    ds.Condense(omega);
+    space_op.GetExcitationVector(1, omega, b[0]);
+    b[1].Real().Randomize(3 + Mpi::Rank(comm));
+    b[1].Imag().Randomize(5 + Mpi::Rank(comm));
+    b[2].Real().Randomize(13 + Mpi::Rank(comm));
+    b[2].Imag() = 0.0;
+    for (int i = 0; i < nt; i++)
+    {
+      if (!ds.GetInterface().env_int[i])
+      {
+        b[2].Real()(i) = 0.0;
+      }
+    }
+    ds.Condense(omega, {&b[0], &b[1], &b[2]});
     // The shares of the processes of the lower triangle of S_E, by columns on rank 0.
     std::vector<std::complex<double>> lower;
     ToRoot<std::complex<double>>(comm, ds.TakeSchur(), TriangleShareSizes(nG, comm),
@@ -6322,47 +6338,55 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       CHECK(d <= exact_tol * m);
     }
 
-    // The condensations of the port excitation (an environment source), of a random vector
-    // on both sides and of a functional of the environment interior (as of a port voltage),
-    // and their interior solutions (0 on Γ).
-    std::vector<ComplexVector> b(3, ComplexVector(nt)), x;
-    space_op.GetExcitationVector(1, omega, b[0]);
-    b[1].Real().Randomize(3 + Mpi::Rank(comm));
-    b[1].Imag().Randomize(5 + Mpi::Rank(comm));
-    b[2].Real().Randomize(13 + Mpi::Rank(comm));
-    b[2].Imag() = 0.0;
-    for (int i = 0; i < nt; i++)
-    {
-      if (!ds.GetInterface().env_int[i])
-      {
-        b[2].Real()(i) = 0.0;
-      }
-    }
-    const auto red = ds.CondenseEnvironment({&b[0], &b[1], &b[2]}, &x);
-    CHECK(ds.CondenseEnvironment({}).empty());  // an environment without ports
-    REQUIRE(x.size() == 3);
+    // Their condensations, and their pairings b_j^T A_EE^-1 b_k, against the dense ones.
+    const auto [red, pairings] = ds.TakeBorder();
+    std::vector<std::vector<std::complex<double>>> bk(3), xk(3);
     for (int k = 0; k < 3; k++)
     {
-      const auto bk = gather(b[k]), xk = gather(x[k]);
-      if (!root)
-      {
-        continue;
-      }
-      const auto [red_ref, x_ref] = dense_condense(A, bk);
+      bk[k] = gather(b[k]);
+    }
+    if (root)
+    {
       REQUIRE(red.size() == 3 * static_cast<std::size_t>(nG));
-      const double d_red = rel_diff(red.data() + static_cast<std::size_t>(k) * nG, red_ref),
-                   d_x = rel_diff(xk.data(), x_ref);
-      double x_gamma = 0.0;
-      for (int a = 0; a < nG; a++)
+      REQUIRE(pairings.size() == 9);
+      for (int k = 0; k < 3; k++)
       {
-        x_gamma = std::max(x_gamma, std::abs(xk[nE + a]));
+        const auto [red_ref, x_ref] = dense_condense(A, bk[k]);
+        xk[k] = x_ref;
+        const double d_red =
+            rel_diff(red.data() + static_cast<std::size_t>(k) * nG, red_ref);
+        CAPTURE(k, d_red);
+        CHECK(d_red <= exact_tol);
       }
-      CAPTURE(k, d_red, d_x, x_gamma);
-      CHECK(d_red <= exact_tol);
-      CHECK(d_x <= exact_tol);
-      CHECK(x_gamma == 0.0);
+      std::vector<std::complex<double>> p_ref(9, 0.0);
+      for (int k = 0; k < 3; k++)
+      {
+        for (int j = 0; j < 3; j++)
+        {
+          for (int i = 0; i < nE; i++)
+          {
+            p_ref[3 * k + j] += bk[j][i] * xk[k][i];
+          }
+        }
+      }
+      const double d_pair = rel_diff(pairings.data(), p_ref);
+      CAPTURE(d_pair);
+      CHECK(d_pair <= exact_tol);
     }
   }
+
+  // The vectors keep their number, and their supports of the first frequency.
+  CHECK_THROWS_WITH(ds.Condense(1.0, {&b[0], &b[1]}),
+                    Catch::Matchers::ContainsSubstring("changed between frequencies"));
+  for (int i = 0; i < nt; i++)
+  {
+    if (ds.GetInterface().gamma[i])
+    {
+      b[2].Real()(i) = 1.0;
+    }
+  }
+  CHECK_THROWS_WITH(ds.Condense(1.0, {&b[0], &b[1], &b[2]}),
+                    Catch::Matchers::ContainsSubstring("outside its support"));
 }
 #endif
 

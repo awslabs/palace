@@ -326,38 +326,41 @@ std::vector<const ComplexVector *> DrivenSubstructuredSweep::PortFunctionals(dou
   return L;
 }
 
-// The record alone, from the environment (not factoring the region): with the condensed
-// sources g_k and interior solutions x_k = A_EE^-1 b_E,k (Γ held at 0) of the excitations
-// with environment sources, c_jk = l_j^T x_k, since l_j^T u_k = l_j^T x_k + h_j^T u_Γ,k.
+// The record alone, from the environment (not factoring the region): the sources b_k of
+// the excitations with environment sources and the functionals l_j of the environment's
+// ports border its system, so that its partial factorization gives S_E with the condensed
+// sources g_k and functionals h_j, and the pairings c_jk = l_j^T A_EE^-1 b_E,k (Γ held at
+// 0), since l_j^T u_k = c_jk + h_j^T u_Γ,k.
 DrivenSubstructureModel::Record DrivenSubstructuredSweep::CondensedEnvironment(double omega)
 {
-  std::vector<const ComplexVector *> B(ne);
+  std::vector<const ComplexVector *> Y(ne);
   for (int e = 0; e < ne; e++)
   {
     const int k =
         static_cast<int>(std::ranges::find(ex_idx, model.excitations[e]) - ex_idx.begin());
     space_op.GetExcitationVector(ex_idx[k], omega, rhs[k]);
-    B[e] = &rhs[k];
+    Y[e] = &rhs[k];
   }
-  ds->Condense(omega);
+  const auto L = PortFunctionals(omega);
+  Y.insert(Y.end(), L.begin(), L.end());
+  ds->Condense(omega, Y);
+  auto [red, pairings] = ds->TakeBorder();
   DrivenSubstructureModel::Record rec;
-  rec.h = ds->CondenseEnvironment(PortFunctionals(omega));
-  std::vector<ComplexVector> x;
-  auto g = ds->CondenseEnvironment(B, &x);
-  std::vector<std::complex<double>> c(static_cast<std::size_t>(np) * ne);
-  for (int e = 0; e < ne; e++)
-  {
-    for (int j = 0; j < np; j++)
-    {
-      c[static_cast<std::size_t>(e) * np + j] = port_l[j].TransposeDot(x[e]);
-    }
-  }
-  Mpi::GlobalSum(static_cast<int>(c.size()), c.data(), comm);
   rec.S = ds->TakeSchur();
   if (root)
   {
-    rec.g = std::move(g);
-    rec.c = std::move(c);
+    const std::size_t m = static_cast<std::size_t>(ne) + np;
+    const auto split = red.begin() + static_cast<std::ptrdiff_t>(nG) * ne;
+    rec.g.assign(red.begin(), split);
+    rec.h.assign(split, red.end());
+    rec.c.resize(static_cast<std::size_t>(np) * ne);
+    for (int e = 0; e < ne; e++)
+    {
+      for (int j = 0; j < np; j++)
+      {
+        rec.c[static_cast<std::size_t>(e) * np + j] = pairings[e * m + ne + j];
+      }
+    }
   }
   return rec;
 }
