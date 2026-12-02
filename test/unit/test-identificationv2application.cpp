@@ -1,0 +1,684 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P7, commit p7-2: the array core of the application of stored
+// responses (design note 2.4, 4.1, 21; tests T17-a, -c, -e, G-R6), on three stored entries
+// of end-to-end round 6 (test/data/identificationv2/p7/: the wall, groups, rows and
+// Palace's responses of each, and per served member the offline reference drive3.py's form
+// (ii) load, potentials, amplitudes and energies beside route6's nodal values).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <span>
+#include <string>
+#include <vector>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2application.hpp"
+#include "utils/npyarray.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+using Arrays = std::map<std::string, npy::NpyArray>;
+
+std::vector<double> Values(const Arrays &arrays, const std::string &name)
+{
+  return npy::Float64Values(arrays.at(name));
+}
+
+std::vector<int> Integers(const Arrays &arrays, const std::string &name)
+{
+  const auto values = Values(arrays, name);
+  return std::vector<int>(values.begin(), values.end());
+}
+
+// A stored entry of the test data (p7_2_testdata.py's arrays, every one binary64).
+struct TestEntry
+{
+  StoredEntry entry;
+  Arrays arrays;
+  std::vector<double> check2_combination, check2_energy;
+};
+
+TestEntry LoadEntry(const fs::path &path)
+{
+  TestEntry test{{}, npy::ReadNpz(path), {}, {}};
+  const auto &z = test.arrays;
+  StoredEntry &entry = test.entry;
+  entry.wall_dimension = 2;
+  entry.X = Values(z, "X");
+  entry.cells = Integers(z, "T");
+  entry.group = Integers(z, "group");
+  entry.groups = Integers(z, "groups").front();
+  for (const int kind : Integers(z, "row_kind"))
+  {
+    entry.row_kind.push_back(kind == 0 ? StoredRowKind::kLift : StoredRowKind::kMode);
+  }
+  entry.row_group = Integers(z, "row_group");
+  entry.rows = Values(z, "rows");
+  entry.check_combination = Values(z, "check_combination");
+  const auto Q = Values(z, "Q");
+  const auto slot = Integers(z, "response_slot"), type = Integers(z, "response_type");
+  const auto check = Values(z, "check_energy");
+  const std::size_t R = entry.row_kind.size();
+  const char *types[] = {"SA", "MS", "MA"};
+  for (std::size_t p = 0; p < slot.size(); p++)
+  {
+    entry.responses.push_back(
+        {slot[p], types[type[p]],
+         std::vector<double>(Q.begin() + p * R * R, Q.begin() + (p + 1) * R * R),
+         check[p]});
+  }
+  test.check2_combination = Values(z, "check2_combination");
+  if (z.count("check2_energy"))
+  {
+    test.check2_energy = Values(z, "check2_energy");
+  }
+  return test;
+}
+
+fs::path DataDir()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7";
+}
+
+const std::vector<std::string> kEntryFiles = {"r6-O4-win-w0005.npz", "r6-S7-win-w0005.npz",
+                                              "r6-S7-win-w0017.npz"};
+
+// The combination sum_r c_r row_r: a P1 function on the wall.
+std::vector<double> Combination(const StoredEntry &entry, const std::vector<double> &c)
+{
+  const std::size_t n = entry.group.size();
+  std::vector<double> w(n, 0.0);
+  for (std::size_t r = 0; r < c.size(); r++)
+  {
+    for (std::size_t i = 0; i < n; i++)
+    {
+      w[i] += c[r] * entry.rows[r * n + i];
+    }
+  }
+  return w;
+}
+
+// The conductor potentials of a combination's own trace: each group but the reference at
+// its lift's coefficient, the reference at 0, every one shifted by s.
+std::vector<double> CombinationPotentials(const StoredEntry &entry,
+                                          const PreparedEntry &prepared,
+                                          const std::vector<double> &c, double s)
+{
+  std::vector<double> potentials(entry.groups, s);
+  for (int g = 1; g < entry.groups; g++)
+  {
+    potentials[g] += c[prepared.lift_row[g]];
+  }
+  return potentials;
+}
+
+double LargestDifference(const std::vector<double> &a, const std::vector<double> &b)
+{
+  REQUIRE(a.size() == b.size());
+  double largest = 0.0;
+  for (std::size_t i = 0; i < a.size(); i++)
+  {
+    largest = std::max(largest, std::abs(a[i] - b[i]));
+  }
+  return largest;
+}
+
+double LargestMagnitude(const std::vector<double> &a)
+{
+  double largest = 0.0;
+  for (const double x : a)
+  {
+    largest = std::max(largest, std::abs(x));
+  }
+  return largest;
+}
+
+// The size of the terms the gauge cancels in the modes' amplitudes (design note 4.1): 1 +
+// |V_ref| max|u_0| + sum_k |V_k - V_ref| max|u_k|. The L2 form subtracts them after the
+// mass product, so its round-off is relative to this scale, not to the amplitudes.
+double GaugeScale(const StoredEntry &entry, const PreparedEntry &prepared,
+                  const std::vector<double> &potentials)
+{
+  const std::size_t K = prepared.mode_row.size();
+  double scale = 1.0 + std::abs(potentials[0]) * LargestMagnitude(prepared.u_reference);
+  for (int g = 1; g < entry.groups; g++)
+  {
+    const std::vector<double> u(prepared.u_lift.begin() + K * g,
+                                prepared.u_lift.begin() + K * (g + 1));
+    scale += std::abs(potentials[g] - potentials[0]) * LargestMagnitude(u);
+  }
+  return scale;
+}
+
+// The room an amplitude error leaves a quadratic form: |a^T Q a - c^T Q c| <= max|Q| x
+// ||a - c||_1 (||a||_1 + ||c||_1) for a symmetric Q.
+double EnergyRoom(const std::vector<double> &Q, const std::vector<double> &a,
+                  const std::vector<double> &c)
+{
+  double difference = 0.0, sum = 0.0;
+  for (std::size_t i = 0; i < a.size(); i++)
+  {
+    difference += std::abs(a[i] - c[i]);
+    sum += std::abs(a[i]) + std::abs(c[i]);
+  }
+  return LargestMagnitude(Q) * difference * sum;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 application: round 6's stored entries pass the at-load checks",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.4: the three entries (1, 2 and 3 groups) are accepted with K = 80 and
+  // their K-vectors; then one planted fault at a time is refused, the failed check named.
+  for (const auto &file : kEntryFiles)
+  {
+    CAPTURE(file);
+    const auto test = LoadEntry(DataDir() / file);
+    const auto prepared = PrepareStoredEntry(test.entry);
+    CHECK(prepared.accepted);
+    CHECK(prepared.refusal.empty());
+    CHECK(prepared.mode_row.size() == 80);
+    CHECK(prepared.u_reference.size() == 80);
+    CHECK(prepared.u_lift.size() == 80 * static_cast<std::size_t>(test.entry.groups));
+  }
+  const auto test = LoadEntry(DataDir() / kEntryFiles[2]);
+  const auto &entry = test.entry;
+  const std::size_t n = entry.group.size(), R = entry.row_kind.size();
+  const auto prepared = PrepareStoredEntry(entry);
+  const std::size_t mode = prepared.mode_row.front(), lift = prepared.lift_row[1];
+  const std::size_t contact =
+      std::find(entry.group.begin(), entry.group.end(), 1) - entry.group.begin();
+  REQUIRE(contact < n);
+  const auto Refused = [](const StoredEntry &faulty, const std::string &what)
+  {
+    const auto refused = PrepareStoredEntry(faulty);
+    CAPTURE(what, refused.refusal);
+    CHECK(!refused.accepted);
+    CHECK(refused.refusal.find(what) != std::string::npos);
+    CHECK(refused.u_reference.empty());
+  };
+  auto faulty = entry;
+  faulty.rows[mode * n + contact] = 1.0e-300;
+  Refused(faulty, "on contact vertex");
+  faulty = entry;
+  faulty.rows[lift * n + contact] = 1.0 - 1.0e-16;
+  Refused(faulty, "on contact vertex");
+  faulty = entry;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    faulty.rows[mode * n + i] *= 1.0 + 1.0e-9;
+  }
+  Refused(faulty, "M-orthonormal");
+  faulty = entry;
+  faulty.responses[1].Q[1] += 1.0e-11 * LargestMagnitude(faulty.responses[1].Q);
+  Refused(faulty, "not symmetric");
+  faulty = entry;
+  *faulty.responses[2].check_energy *= 1.0 + 1.0e-8;
+  Refused(faulty, "CHECK source reads");
+  faulty = entry;
+  faulty.row_group[lift] = 2;
+  Refused(faulty, "group 1 has 0 lifts");
+  faulty = entry;
+  faulty.check_combination.resize(R - 1);
+  Refused(faulty, "not over the rows");
+  faulty = entry;
+  faulty.cells[7] = static_cast<int>(n);
+  Refused(faulty, "names vertex");
+}
+
+TEST_CASE("IdentificationV2 application: the CHECK sources and a common shift (T17-a)",
+          "[identificationv2][Serial]")
+{
+  // The trace of each stored CHECK combination c (round 6 keeps CHECK and CHECK2, both with
+  // a lift where the entry has one), fed as its exact load b = M w with its own conductor
+  // potentials, returns a = c, and a^T Q a of each slot and type reads Palace's energy of
+  // that source; a common shift of 0.37 V of the trace and of every conductor moves no
+  // amplitude. The amplitudes' bar is 1e-14 of the gauge's scale (GaugeScale: the terms the
+  // L2 form cancels after its mass product); an energy's is 1e-9 of it plus the room the
+  // amplitudes' round-off leaves it (EnergyRoom: a source almost empty in a slot moves by
+  // more than 1e-9 of itself), beside c^T Q c against it at 1e-9 (the route's known
+  // answer).
+  for (const auto &file : kEntryFiles)
+  {
+    const auto test = LoadEntry(DataDir() / file);
+    const auto &entry = test.entry;
+    const auto prepared = PrepareStoredEntry(entry);
+    REQUIRE(prepared.accepted);
+    for (const int source : {1, 2})
+    {
+      CAPTURE(file, source);
+      const auto &c = (source == 1) ? entry.check_combination : test.check2_combination;
+      const auto w = Combination(entry, c);
+      const auto a = ProjectWallLoad(entry, prepared, WallMassProduct(entry, w),
+                                     CombinationPotentials(entry, prepared, c, 0.0));
+      CHECK(LargestDifference(a, c) <=
+            1.0e-14 * GaugeScale(entry, prepared,
+                                 CombinationPotentials(entry, prepared, c, 0.0)));
+      auto shifted = w;
+      for (double &x : shifted)
+      {
+        x += 0.37;
+      }
+      const auto a_shifted =
+          ProjectWallLoad(entry, prepared, WallMassProduct(entry, shifted),
+                          CombinationPotentials(entry, prepared, c, 0.37));
+      CHECK(LargestDifference(a_shifted, a) <=
+            1.0e-14 * GaugeScale(entry, prepared,
+                                 CombinationPotentials(entry, prepared, c, 0.37)));
+      for (std::size_t p = 0; p < entry.responses.size(); p++)
+      {
+        const auto &response = entry.responses[p];
+        const double stored =
+            (source == 1) ? *response.check_energy : test.check2_energy[p];
+        const int slot[1] = {response.slot};
+        double energy = 0.0;
+        for (const auto &typed : OwnedSlotEnergies(entry, a, slot))
+        {
+          energy += (typed.type == response.type) ? typed.energy : 0.0;
+        }
+        CAPTURE(response.slot, response.type, energy, stored);
+        CHECK(std::abs(ResponseEnergy(response.Q, c) - stored) <=
+              1.0e-9 * std::abs(stored));
+        CHECK(std::abs(energy - stored) <=
+              1.0e-9 * std::abs(stored) + EnergyRoom(response.Q, a, c));
+      }
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 application: V_ref = 0 reads the plain form exactly (T17-c)",
+          "[identificationv2][Serial]")
+{
+  // With the reference conductor at 0 V the gauge's terms vanish exactly: the amplitudes
+  // are those of the plain form alpha_k = V_k, beta = Z^T b_f - sum_k V_k u_k, bit for bit.
+  // And route6's nodal route of round 6 (its amplitudes a1 of the member) is the core's L2
+  // form fed b = M v~, v~ = the member's vertex samples with the contacts at their
+  // conductors' potentials (design note 4.2: the identity), within the route's own bar.
+  for (const auto &file : kEntryFiles)
+  {
+    const auto test = LoadEntry(DataDir() / file);
+    const auto &entry = test.entry;
+    const auto prepared = PrepareStoredEntry(entry);
+    REQUIRE(prepared.accepted);
+    const std::size_t n = entry.group.size(), K = prepared.mode_row.size();
+    std::vector<double> b(n), potentials(entry.groups, 0.0);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      b[i] = std::sin(0.37 * static_cast<double>(i)) * 1.0e-3;
+    }
+    for (int g = 1; g < entry.groups; g++)
+    {
+      potentials[g] = 0.5 * g;
+    }
+    const auto a = ProjectWallLoad(entry, prepared, b, potentials);
+    std::vector<double> plain(entry.row_kind.size(), 0.0);
+    for (int g = 1; g < entry.groups; g++)
+    {
+      plain[prepared.lift_row[g]] = potentials[g];
+    }
+    for (std::size_t m = 0; m < K; m++)
+    {
+      double beta = 0.0;
+      for (std::size_t i = 0; i < n; i++)
+      {
+        beta +=
+            (entry.group[i] < 0) ? entry.rows[prepared.mode_row[m] * n + i] * b[i] : 0.0;
+      }
+      for (int g = 1; g < entry.groups; g++)
+      {
+        beta -= potentials[g] * prepared.u_lift[K * g + m];
+      }
+      plain[prepared.mode_row[m]] = beta;
+    }
+    CHECK(a == plain);
+    for (const int member : Integers(test.arrays, "members"))
+    {
+      const std::string key = "m" + std::to_string(member) + "_";
+      const auto potential = Values(test.arrays, key + "potential");
+      if (potential.front() != 0.0)
+      {
+        continue;  // the members at V_ref != 0: the next case
+      }
+      CAPTURE(file, member);
+      const auto a_route = Values(test.arrays, key + "a_route6");
+      const auto a_core = ProjectWallLoad(
+          entry, prepared, WallMassProduct(entry, Values(test.arrays, key + "Vt")),
+          potential);
+      CHECK(LargestDifference(a_core, a_route) <= 1.0e-9 * LargestMagnitude(a_route));
+    }
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 application: the offline reference's loads (drive3.py, form (ii))",
+    "[identificationv2][Serial]")
+{
+  // Per member of the test data (V_ref 0 and 1 V; 1, 2 and 3 groups): drive3.py's form (ii)
+  // load (one 7-point rule a stored triangle, on round 6's bm field) and conductor
+  // potentials give the core's amplitudes and energies; drive3 solved M_ff c_f = b_f - M_fc
+  // c_c and projected (no K-vectors): the same algebra, to round-off. The nodal route6 the
+  // same way.
+  for (const auto &file : kEntryFiles)
+  {
+    const auto test = LoadEntry(DataDir() / file);
+    const auto &entry = test.entry;
+    const auto prepared = PrepareStoredEntry(entry);
+    REQUIRE(prepared.accepted);
+    const double vinc = Values(test.arrays, "vinc").front();
+    for (const int member : Integers(test.arrays, "members"))
+    {
+      CAPTURE(file, member);
+      const std::string key = "m" + std::to_string(member) + "_";
+      const auto potential = Values(test.arrays, key + "potential");
+      const auto a =
+          ProjectWallLoad(entry, prepared, Values(test.arrays, key + "b"), potential);
+      const auto a_drive3 = Values(test.arrays, key + "a_drive3");
+      const double scale = LargestMagnitude(a_drive3);
+      CHECK(LargestDifference(a, a_drive3) / scale <= 1.0e-12);
+      const auto slots = Integers(test.arrays, key + "slots");
+      const auto energies = OwnedSlotEnergies(entry, a, slots);
+      const auto E_drive3 = Values(test.arrays, key + "E_drive3");
+      REQUIRE(energies.size() == 3);
+      for (std::size_t t = 0; t < 3; t++)
+      {
+        CAPTURE(energies[t].type);
+        CHECK(std::abs(energies[t].energy * vinc * vinc / E_drive3[t] - 1.0) <= 1.0e-12);
+      }
+      const auto a_route = Values(test.arrays, key + "a_route6");
+      const auto a_nodal = ProjectWallLoad(
+          entry, prepared, WallMassProduct(entry, Values(test.arrays, key + "Vt")),
+          potential);
+      CHECK(LargestDifference(a_nodal, a_route) / LargestMagnitude(a_route) <= 1.0e-12);
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 application: a non-zero reference with a lift (T17-e)",
+          "[identificationv2][Serial]")
+{
+  // G-U8, planted on the stored 2-group and 3-group entries: g = V_ref + sum_k alpha_k l_k
+  // + sum_m beta_m psi_m with V_ref = 0.37 V, alpha = (-1.0, 0.5), beta fixed and spread,
+  // given as point values at each stored triangle's 7-point rule (the ruled form (ii);
+  // exact for a P1 g). The core returns a = (alpha, beta), and a^T Q a per slot and type.
+  const double s15 = std::sqrt(15.0);
+  const double a1 = (6.0 - s15) / 21.0, b1 = (9.0 + 2.0 * s15) / 21.0;
+  const double a2 = (6.0 + s15) / 21.0, b2 = (9.0 - 2.0 * s15) / 21.0;
+  const double w1 = (155.0 - s15) / 1200.0, w2 = (155.0 + s15) / 1200.0, third = 1.0 / 3.0;
+  const double rule[7][4] = {{third, third, third, 9.0 / 40.0},
+                             {a1, a1, b1, w1},
+                             {a1, b1, a1, w1},
+                             {b1, a1, a1, w1},
+                             {a2, a2, b2, w2},
+                             {a2, b2, a2, w2},
+                             {b2, a2, a2, w2}};
+  for (const auto &file : {kEntryFiles[1], kEntryFiles[2]})
+  {
+    CAPTURE(file);
+    const auto test = LoadEntry(DataDir() / file);
+    const auto &entry = test.entry;
+    const auto prepared = PrepareStoredEntry(entry);
+    REQUIRE(prepared.accepted);
+    const std::size_t n = entry.group.size();
+    const double reference = 0.37, alpha[2] = {-1.0, 0.5};
+    std::vector<double> planted(entry.row_kind.size(), 0.0),
+        potentials(entry.groups, reference);
+    for (int g = 1; g < entry.groups; g++)
+    {
+      planted[prepared.lift_row[g]] = alpha[g - 1];
+      potentials[g] += alpha[g - 1];
+    }
+    for (std::size_t m = 0; m < prepared.mode_row.size(); m++)
+    {
+      planted[prepared.mode_row[m]] = std::sin(1.3 * static_cast<double>(m) + 0.2);
+    }
+    auto g = Combination(entry, planted);
+    for (double &x : g)
+    {
+      x += reference;
+    }
+    std::vector<double> b(n, 0.0);
+    for (std::size_t c = 0; c < entry.cells.size() / 3; c++)
+    {
+      const int *id = &entry.cells[3 * c];
+      const double *p0 = &entry.X[3 * id[0]], *p1 = &entry.X[3 * id[1]],
+                   *p2 = &entry.X[3 * id[2]];
+      const double u[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+      const double v[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+      const double cross[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+                               u[0] * v[1] - u[1] * v[0]};
+      const double area =
+          0.5 * std::sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]);
+      for (const auto &point : rule)
+      {
+        const double value =
+            point[0] * g[id[0]] + point[1] * g[id[1]] + point[2] * g[id[2]];
+        for (int k = 0; k < 3; k++)
+        {
+          b[id[k]] += area * point[3] * value * point[k];
+        }
+      }
+    }
+    const auto a = ProjectWallLoad(entry, prepared, b, potentials);
+    // The lifts' amplitudes exactly (to 1e-14); the modes' up to the stored modes' own
+    // departure from M-orthonormal (epsilon, read here) times the planted sum: 80 spread
+    // modes carry a few 1e-14 of it (design note 14.2's 1e-14 is the CHECK sources' few
+    // terms).
+    double epsilon = 0.0, planted_sum = 0.0;
+    for (const int m : prepared.mode_row)
+    {
+      const auto product =
+          WallMassProduct(entry, std::span<const double>(&entry.rows[m * n], n));
+      planted_sum += std::abs(planted[m]);
+      for (const int l : prepared.mode_row)
+      {
+        double inner = 0.0;
+        for (std::size_t i = 0; i < n; i++)
+        {
+          inner += entry.rows[l * n + i] * product[i];
+        }
+        epsilon = std::max(epsilon, std::abs(inner - ((l == m) ? 1.0 : 0.0)));
+      }
+    }
+    for (int g = 1; g < entry.groups; g++)
+    {
+      CHECK(std::abs(a[prepared.lift_row[g]] - planted[prepared.lift_row[g]]) <= 1.0e-14);
+    }
+    CAPTURE(epsilon, planted_sum, LargestDifference(a, planted));
+    CHECK(LargestDifference(a, planted) <=
+          1.0e-14 * GaugeScale(entry, prepared, potentials) + epsilon * planted_sum);
+    for (const auto &response : entry.responses)
+    {
+      const int slot[1] = {response.slot};
+      double energy = 0.0;
+      for (const auto &typed : OwnedSlotEnergies(entry, a, slot))
+      {
+        energy += (typed.type == response.type) ? typed.energy : 0.0;
+      }
+      const double want = ResponseEnergy(response.Q, planted);
+      CAPTURE(response.slot, response.type, energy, want);
+      CHECK(std::abs(energy - want) <= 1.0e-12 * std::abs(want));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 application: a corner member's sub-slots (G-R6)",
+          "[identificationv2][Serial]")
+{
+  // Design note 21 (Q18 (A)): the representative's stretch (um) bends at (10, 0, 0);
+  // sub-slot 0 is (0, 0, 0)-(4, 0, 0), sub-slot 1 is (4, 0, 0)-(10, 0, 0)-(10, 3, 0); t =
+  // 0.02 R.
+  auto test = LoadEntry(DataDir() / kEntryFiles[0]);
+  auto &entry = test.entry;
+  entry.sub_slots = {{0, {0.0, 0.0, 0.0, 4.0, 0.0, 0.0}},
+                     {1, {4.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 3.0, 0.0}}};
+  const auto prepared = PrepareStoredEntry(entry);
+  REQUIRE(prepared.accepted);
+  const double t = 0.02 * 1.9;
+  const auto Stretch = [](double begin, double end, double z)
+  { return std::vector<double>{4.0 + begin, 0.0, z, 10.0, 0.0, z, 10.0, 3.0 + end, z}; };
+  // The member 0.5 t off its representative: its sub-slot unchanged, its energies those of
+  // the representative's own slot, bit for bit (the identity).
+  const auto near = AssignSubSlots(entry, Stretch(0.0, 0.0, 0.5 * t), t);
+  CHECK(near.slots == std::vector<int>{1});
+  CHECK_FALSE(near.to_fallback);
+  CHECK(std::max({near.uncovered[0], near.uncovered[1], near.excess[0], near.excess[1]}) <=
+        1.0e-12);
+  std::vector<double> a(entry.row_kind.size());
+  for (std::size_t r = 0; r < a.size(); r++)
+  {
+    a[r] = std::cos(0.7 * static_cast<double>(r));
+  }
+  const int own[1] = {1};
+  const auto served = OwnedSlotEnergies(entry, a, near.slots);
+  const auto representative = OwnedSlotEnergies(entry, a, own);
+  REQUIRE(served.size() == representative.size());
+  for (std::size_t k = 0; k < served.size(); k++)
+  {
+    CHECK(served[k].type == representative[k].type);
+    CHECK(std::abs(served[k].energy - representative[k].energy) <=
+          1.0e-12 * std::abs(representative[k].energy));
+  }
+  // An end 1.5 t short of the sub-slots: kept, the excess read; 3 t beyond them: SLOTS,
+  // from either sense of the stretch; 3 t off the representative: no sub-slot, SLOTS; a
+  // stretch over both sub-slots: both, in the stored order.
+  const auto short_end = AssignSubSlots(entry, Stretch(1.5 * t, 0.0, 0.0), t);
+  CHECK(short_end.slots == std::vector<int>{1});
+  CHECK_FALSE(short_end.to_fallback);
+  CHECK(std::abs(short_end.excess[0] - 1.5 * t) <= 1.0e-12);
+  CHECK(short_end.uncovered[0] <= 1.0e-12);
+  const auto long_end = AssignSubSlots(entry, Stretch(0.0, 3.0 * t, 0.0), t);
+  CHECK(long_end.slots == std::vector<int>{1});
+  CHECK(long_end.to_fallback);
+  CHECK(std::abs(long_end.uncovered[1] - 3.0 * t) <= 1.0e-12);
+  const std::vector<double> reversed = {10.0, 3.0 + 3.0 * t, 0.0, 10.0, 0.0,
+                                        0.0,  4.0,           0.0, 0.0};
+  const auto long_reversed = AssignSubSlots(entry, reversed, t);
+  CHECK(long_reversed.to_fallback);
+  CHECK(std::abs(long_reversed.uncovered[0] - 3.0 * t) <= 1.0e-12);
+  const auto far = AssignSubSlots(entry, Stretch(0.0, 0.0, 3.0 * t), t);
+  CHECK(far.slots.empty());
+  CHECK(far.to_fallback);
+  const auto both = AssignSubSlots(
+      entry, std::vector<double>{0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 3.0, 0.0}, t);
+  CHECK(both.slots == std::vector<int>{0, 1});
+  CHECK_FALSE(both.to_fallback);
+  CHECK(std::string(kSubSlotRefusalReason) == "SLOTS");
+}
+
+TEST_CASE("IdentificationV2 application battery on the end-to-end records (T17-b, T17-d)",
+          "[identificationv2][Serial]")
+{
+  // The lane's battery (p7_2_battery_export.py): lib10/ holds every stored entry of rounds
+  // 4-5 with its ladder samples s4-s6 (contacts at route5's conductor potentials), route5's
+  // route_J and relproj10's relative_J; r6/ every stored entry of round 6 with CHECK and
+  // CHECK2. T17-b: the core fed b = M v~ reads route5's energies within 1e-12 (and
+  // relproj10's); T17-d: c^T Q c of each CHECK source against Palace's energy of it within
+  // 1e-9 (route6.known_answers' bar), the core's projection of its trace returning c within
+  // 1e-14 of the gauge's scale, and its energy through the core within its room (T17-a).
+  const char *dir = std::getenv("PALACE_IDV2_P7_BATTERY");
+  if (!dir)
+  {
+    SKIP("Set PALACE_IDV2_P7_BATTERY to the battery's directory (lib10/, r6/) to run it");
+  }
+  std::size_t entries = 0, cells = 0, refused = 0;
+  double worst_route = 0.0, worst_relproj = 0.0, worst_check = 0.0, worst_a = 0.0,
+         worst_room = 0.0;
+  for (const auto &item : fs::directory_iterator(fs::path(dir) / "lib10"))
+  {
+    const auto test = LoadEntry(item.path());
+    const auto prepared = PrepareStoredEntry(test.entry);
+    CAPTURE(item.path().string(), prepared.refusal);
+    CHECK(prepared.accepted);
+    if (!prepared.accepted)
+    {
+      refused++;
+      continue;
+    }
+    const auto &entry = test.entry;
+    const auto potential = Values(test.arrays, "potential");
+    const auto route = Values(test.arrays, "route_J");
+    const bool relproj = test.arrays.count("relproj_J") > 0;
+    const auto relative =
+        relproj ? Values(test.arrays, "relproj_J") : std::vector<double>();
+    for (int level = 0; level < 3; level++)
+    {
+      const auto b =
+          WallMassProduct(entry, Values(test.arrays, "Vt_" + std::to_string(level)));
+      const auto a = ProjectWallLoad(entry, prepared, b, potential);
+      for (std::size_t p = 0; p < entry.responses.size(); p++, cells++)
+      {
+        const double energy = ResponseEnergy(entry.responses[p].Q, a);
+        const double want = route[3 * p + level];
+        const double off = (want != 0.0) ? std::abs(energy / want - 1.0) : std::abs(energy);
+        worst_route = std::max(worst_route, off);
+        CHECK(off <= 1.0e-12);
+        if (relproj)
+        {
+          const double r = relative[3 * p + level];
+          worst_relproj = std::max(worst_relproj, (r != 0.0) ? std::abs(energy / r - 1.0)
+                                                             : std::abs(energy));
+        }
+      }
+    }
+    entries++;
+  }
+  for (const auto &item : fs::directory_iterator(fs::path(dir) / "r6"))
+  {
+    const auto test = LoadEntry(item.path());
+    const auto &entry = test.entry;
+    const auto prepared = PrepareStoredEntry(entry);
+    CAPTURE(item.path().string(), prepared.refusal);
+    CHECK(prepared.accepted);
+    if (!prepared.accepted)
+    {
+      refused++;
+      continue;
+    }
+    for (const int source : {1, 2})
+    {
+      const auto &c = (source == 1) ? entry.check_combination : test.check2_combination;
+      const auto a =
+          ProjectWallLoad(entry, prepared, WallMassProduct(entry, Combination(entry, c)),
+                          CombinationPotentials(entry, prepared, c, 0.0));
+      const double scale =
+          GaugeScale(entry, prepared, CombinationPotentials(entry, prepared, c, 0.0));
+      worst_a = std::max(worst_a, LargestDifference(a, c) / scale);
+      for (std::size_t p = 0; p < entry.responses.size(); p++, cells++)
+      {
+        const auto &Q = entry.responses[p].Q;
+        const double stored =
+            (source == 1) ? *entry.responses[p].check_energy : test.check2_energy[p];
+        const double known = std::abs(ResponseEnergy(Q, c) - stored) / std::abs(stored);
+        worst_check = std::max(worst_check, known);
+        CHECK(known <= 1.0e-9);
+        const double room = 1.0e-9 * std::abs(stored) + EnergyRoom(Q, a, c);
+        worst_room = std::max(worst_room, std::abs(ResponseEnergy(Q, a) - stored) / room);
+      }
+    }
+    entries++;
+  }
+  CHECK(refused == 0);
+  CHECK(worst_relproj <= 1.0e-12);
+  CHECK(worst_a <= 1.0e-14);
+  CHECK(worst_room <= 1.0);
+  std::printf(
+      "IDENTIFICATION v2 P7 BATTERY: %zu entries, %zu cells, %zu refused; route5 (T17-b) "
+      "%.2e, relproj10 %.2e, CHECK / CHECK2 c^T Q c (T17-d) %.2e, |a - c| / gauge scale "
+      "%.2e, "
+      "energy through the core / its room %.2e\n",
+      entries, cells, refused, worst_route, worst_relproj, worst_check, worst_a,
+      worst_room);
+}

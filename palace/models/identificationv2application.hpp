@@ -1,0 +1,157 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_APPLICATION_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_APPLICATION_HPP
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace palace::identv2
+{
+
+//
+// THE ARRAY CORE OF THE APPLICATION OF STORED RESPONSES (package P7; design note 2, 4.1,
+// 21): plain binary64 arrays in and out, no mesh, no file. A stored entry is a P1 wall (the
+// triangles of a window or corner cut, or the closed polyline of a section model), the
+// contact group of each vertex, the drive basis (one lift per group but the reference, then
+// the K wall modes) and the responses Q over that basis. Its translation unit is compiled
+// with floating-point contraction off, as P1's array units (palace/CMakeLists.txt).
+//
+
+enum class StoredRowKind : std::uint8_t
+{
+  kLift,
+  kMode
+};
+
+// One stored response (SPEC S1.59): the symmetric matrix Q over the basis rows (row-major)
+// of one interface type in one owned slot, and Palace's energy of the entry's CHECK source
+// for it where the store keeps one.
+struct StoredResponse
+{
+  int slot = 0;
+  std::string type;
+  std::vector<double> Q;
+  std::optional<double> check_energy;
+};
+
+// A sub-slot of a corner cut (design note 21): its slot id and its piece of the
+// representative's stretch, a polyline in the entry's frame (x, y, z per point, in the
+// stretch's order).
+struct StoredSubSlot
+{
+  int slot = 0;
+  std::vector<double> polyline;
+};
+
+// A stored entry as arrays (design note 2.1, 2.2). wall_dimension 2: a window or corner
+// cut, triangles, x y z per vertex in the entry's frame; 1: a section model, the segments
+// of its closed wall, x y per knot in the section's plane. group: per vertex its contact
+// group, -1 on the free wall, 0 for the reference conductor (which has no lift). The rows
+// of the drive basis are in the stored order, one value per vertex each; a lift's row_group
+// is its group (1 or more), a mode's -1.
+struct StoredEntry
+{
+  int wall_dimension = 2;
+  std::vector<double> X;
+  std::vector<int> cells;
+  std::vector<int> group;
+  int groups = 1;
+  std::vector<StoredRowKind> row_kind;
+  std::vector<int> row_group;
+  std::vector<double> rows;
+  std::vector<StoredResponse> responses;
+  std::vector<double> check_combination;  // the CHECK source over the rows; empty: none
+  std::vector<StoredSubSlot> sub_slots;   // a corner cut's; empty: none
+};
+
+// The bars of the at-load checks (design note 2.4; named settings, S0.6): the modes
+// M-orthonormal on the wall's own P1 mass; each Q symmetric relative to its largest entry;
+// the CHECK source's c^T Q c against Palace's energy of it.
+inline constexpr double kStoredModeOrthonormalityBar = 1.0e-10;
+inline constexpr double kStoredResponseSymmetryBar = 1.0e-12;
+inline constexpr double kStoredCheckEnergyBar = 1.0e-9;
+
+// What the load makes of an entry (design note 2.4, 4.1): accepted, or refused to the
+// fallback with reason STAMP (SPEC S1.57) and the check that failed; the mode rows and each
+// group's lift row (-1 for the reference group) in the stored order; the K-vectors
+// u_0 = Z^T (M 1) and, per group, u_k = Z^T (M l_k) (K values each; zero for group 0), Z
+// the modes and l_k the whole lift row. Nothing is recomputed from a basis: the stored rows
+// are the ones the responses are over.
+struct PreparedEntry
+{
+  bool accepted = false;
+  std::string refusal;
+  std::vector<int> mode_row;
+  std::vector<int> lift_row;
+  std::vector<double> u_reference;
+  std::vector<double> u_lift;
+};
+inline constexpr const char *kStoredEntryRefusalReason = "STAMP";
+
+// M v on the wall's own P1 mass, one value per vertex: per triangle |T| / 12 (1 + delta_ij)
+// (the offline wallbasis.surface_fem), per segment |S| / 6 (1 + delta_ij).
+std::vector<double> WallMassProduct(const StoredEntry &entry, std::span<const double> v);
+
+// THE AT-LOAD CHECKS (design note 2.4), once per entry and run: the sizes and indices;
+// every value finite; rows = lifts + K with one lift for each group but the reference;
+// every mode 0 on every contact vertex and every lift 1 on its group's contacts and 0 on
+// the others'; the modes M-orthonormal; each Q symmetric; the CHECK source's c^T Q c
+// against its stored energy. A failure refuses the entry; an accepted one carries its
+// K-vectors.
+PreparedEntry PrepareStoredEntry(const StoredEntry &entry);
+
+// THE PROJECTION IN THE REFERENCE CONDUCTOR'S GAUGE (design note 4.1; SPEC S1.61, S1.62;
+// decision 2427): the L2 projection of g onto the wall with the contact vertices at their
+// conductors' potentials, from the load b (b_i = the wall integral of phi_i g, one value
+// per vertex; the contact rows of b are not read) and each group's potential (group 0's is
+// V_ref). Returns a = (alpha, beta) in the stored row order: alpha_k = V_k - V_ref and
+// beta = Z^T b - V_ref u_0 - sum_k alpha_k u_k, summed in vertex and group order (no mass
+// inverse). Throws on a refused entry or a size mismatch.
+std::vector<double> ProjectWallLoad(const StoredEntry &entry, const PreparedEntry &prepared,
+                                    std::span<const double> b,
+                                    std::span<const double> group_potentials);
+
+// a^T Q a over the stored rows (row-major Q), summed row by row in the stored order.
+double ResponseEnergy(std::span<const double> Q, std::span<const double> a);
+
+// The energies per slot of a member served by the entry (design note 4.1): for each
+// interface type, in the order of its first stored response, the sum of a^T Q a over the
+// responses whose slot is one of `owned_slots`, in the stored order.
+struct TypeEnergy
+{
+  std::string type;
+  double energy = 0.0;
+};
+std::vector<TypeEnergy> OwnedSlotEnergies(const StoredEntry &entry,
+                                          std::span<const double> a,
+                                          std::span<const int> owned_slots);
+
+// G-R6 (design note 21; ruling P7-R10, Q18 (A)): which of the representative's stored
+// sub-slots serve a corner member. `member_stretch` = the member's owned stretch mapped
+// into the entry's frame (a polyline, x y z per point); t = the matching tolerance. A
+// sub-slot goes to the member when the midpoint of its polyline (by length) lies within t
+// of the stretch. At each end of the stretch, paired with the nearer end of the assigned
+// sub-slots' union: UNCOVERED = the stretch's length from its end to the union end's
+// nearest point on it, EXCESS = the union's length from its end to the stretch end's
+// nearest point on it. Above kSubSlotEndBound x t at either end, or with no sub-slot
+// assigned, the member goes to the fallback, reason SLOTS.
+inline constexpr double kSubSlotEndBound = 2.0;
+inline constexpr const char *kSubSlotRefusalReason = "SLOTS";
+struct SubSlotAssignment
+{
+  std::vector<int> slots;  // the assigned sub-slots' ids, in the stored order
+  double uncovered[2] = {0.0, 0.0};
+  double excess[2] = {0.0, 0.0};
+  bool to_fallback = false;
+};
+SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
+                                 std::span<const double> member_stretch, double t);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_APPLICATION_HPP

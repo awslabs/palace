@@ -101,7 +101,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     as the operator's unit compiled them before), so that the new identification's
     application can locate its walls with them; a unit case checks the moved classes and
     `LocateDistributedPoints` / `FindMaxwellSegmentIntersections` against answers recorded
-    before the move, bit for bit. Every output is unchanged.
+    before the move, bit for bit. Every output is unchanged. THE ARRAY CORE of the application
+    (`palace/models/identificationv2application.hpp` / `.cpp`, standard C++ only, compiled
+    with contraction off as P1's array units; reached by unit tests only): a stored entry as
+    arrays (a window's or corner cut's wall triangles, or a section's closed polyline; its
+    contact groups, drive rows and responses), the at-load checks (a refused entry is named,
+    reason STAMP), the K-vectors, the L2 projection of a wall load with the contacts at their
+    conductors' potentials in the reference conductor's gauge (no mass inverse), the energies
+    per owned slot, and a corner member's sub-slots (reason SLOTS beyond 2 t at an end); its
+    test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
