@@ -190,5 +190,15 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)
     rec["built"] = rec["cause"] is None
     rec["junction_gap"], rec["departures"] = junction_gap_record(rec.get("base"), rec["built"])
+    tried = rec.get("base", {}).get("attempts", []) + [x for L in rec["levels"] for x in (L.get("first"), L) if x]
+    front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
+    if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
+        rec["joined_by_front"] = front
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
+
+
+def front_join_count(recs):
+    """P10BC-R51: how many build records of a build set were joined (at any attempt or level) by the advancing front; the
+    set builder prints it beside its other counts."""
+    return sum(1 for b in recs if b.get("joined_by_front"))

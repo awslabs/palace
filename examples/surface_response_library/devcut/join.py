@@ -6,7 +6,8 @@ plan mesh per plane): join the two per-plane thick meshes of a two-plane model.
 Each per-plane mesh (split_planes.py, then the mesher) covers the whole window and holds only ITS plane's edges (and the
 bumps); the gap midpoint z_m is a z level of every stack of the graded sweep, so no tetrahedron crosses it. The joined
 mesh keeps the LOWER plane's mesh below z_m and the UPPER plane's above it, except the tetrahedra that touch z_m (the
-CAVITY: vacuum only, checked); the cavity is re-meshed by Gmsh's 3D mesher on its own closed boundary: the faces it
+CAVITY: vacuum only, checked); the cavity is re-meshed by Gmsh's 3D mesher on its own closed boundary (Delaunay; where
+Delaunay refuses the boundary recovery, the advancing front, once: P10BC-R51): the faces it
 shares with the kept tetrahedra (unchanged) and, on each box wall and each bump wall facet it meets, a new planar
 triangulation of the wall strip between the kept wall triangles below and above (no new node on the strip's edges).
 No device surface is moved: the cavity lies in the gap between the chips; a bump wall in it keeps its plane.
@@ -30,6 +31,9 @@ from . import msh2
 
 Z_TOL = 1.0e-9          # a node is on z_m (or on a wall plane) within this (um); the levels are exact
 VACUUM = 2
+# P10BC-R51: the cavity by Gmsh's Delaunay (Algorithm3D 1); where Delaunay refuses its boundary recovery (Gmsh's words
+# below), by the advancing front (Algorithm3D 4: it meshes from the boundary inward), once; the join's checks after either
+DELAUNAY, FRONT, DELAUNAY_REFUSAL = 1, 4, "Could not recover boundary mesh"
 FIXED = {"substrate": (3, 1), "vacuum": (3, 2), "exterior_boundary": (2, 3), "ground_air": (2, 4),
          "ground_substrate": (2, 5), "substrate_air": (2, 6), "substrate_backside": (2, 9), "exterior_ends": (2, 11460)}
 
@@ -279,6 +283,64 @@ def closed_check(S, what):
         raise JoinError("%s is not consistently oriented" % what)
 
 
+def mesh_cavity(gmsh, X2, S, ids, algorithm):
+    """the cavity's 3D mesh by Gmsh's ALGORITHM on its closed boundary S (one discrete surface, its volume); returns the
+    nodes' tags and coordinates and the volume's tetrahedra (the Gmsh calls of the join's first form, in their order)."""
+    gmsh.model.add("cavity")
+    e = gmsh.model.addDiscreteEntity(2)
+    gmsh.model.mesh.addNodes(2, e, (ids + 1).tolist(), X2[ids].ravel().tolist())
+    gmsh.model.mesh.addElementsByType(e, 2, [], (S + 1).ravel().tolist())
+    v = gmsh.model.geo.addVolume([gmsh.model.geo.addSurfaceLoop([e])])
+    gmsh.model.geo.synchronize()
+    for k, val in (("Mesh.Algorithm3D", algorithm), ("Mesh.Optimize", 1), ("Mesh.OptimizeNetgen", 1), ("Mesh.Renumber", 0),
+                   ("Mesh.MeshSizeMax", 30.0)):
+        gmsh.option.setNumber(k, val)
+    gmsh.model.mesh.generate(3)
+    nt, nc, _ = gmsh.model.mesh.getNodes()
+    _, _, en = gmsh.model.mesh.getElements(3, v)
+    return nt, nc, en
+
+
+def cavity_by_rule(gmsh, X2, S, ids, rec):
+    """P10BC-R51: the cavity by Delaunay; where Delaunay refuses its boundary recovery (Gmsh's words DELAUNAY_REFUSAL),
+    by the advancing front, once, named in REC (join_method, delaunay_refusal); any other error, or a refusal of the
+    front too, propagates (the JOIN error)."""
+    try:
+        return mesh_cavity(gmsh, X2, S, ids, DELAUNAY)
+    except Exception as ex:
+        if DELAUNAY_REFUSAL not in str(ex):
+            raise
+        rec.update(join_method="front", delaunay_refusal=str(ex)[:300])
+        # in a FRESH Gmsh session: the pinned Gmsh's front, run in the session of the refusal, makes no tetrahedron
+        gmsh.finalize()
+        gmsh.initialize()
+        gmsh.option.setNumber("General.Verbosity", 1)
+        return mesh_cavity(gmsh, X2, S, ids, FRONT)
+
+
+def checked_cavity(nt, nc, en, X2, S, ids):
+    """the cavity's tetrahedra in the join's numbering (new nodes after X2), CHECKED whatever the method: no boundary node
+    moved, the tetrahedra's one-sided faces are exactly the boundary S handed in (none split, none missing)."""
+    nt = np.array(nt, np.int64); nc = np.array(nc).reshape(-1, 3)
+    if not len(en):
+        raise JoinError("gmsh made no tetrahedron in the cavity")
+    known = np.isin(nt - 1, ids)
+    if not np.allclose(nc[known], X2[nt[known] - 1], atol=1e-12, rtol=0):
+        raise JoinError("gmsh moved a node of the cavity's boundary")
+    gid = np.full(nt.max() + 1, -1, np.int64)
+    gid[nt[known]] = nt[known] - 1
+    gid[nt[~known]] = len(X2) + np.arange((~known).sum())
+    X3 = np.concatenate([X2, nc[~known]])
+    CT = gid[np.array(en[0], np.int64).reshape(-1, 4)]
+    F, _ = faces_of(CT)
+    kf, cf = np.unique(key3(F).ravel(), return_counts=True)
+    if not np.array_equal(np.sort(kf[cf == 1]), np.sort(key3(np.sort(S, axis=1)))):
+        a, b = set(kf[cf == 1].tolist()), set(key3(np.sort(S, axis=1)).tolist())
+        raise JoinError("gmsh changed the cavity's boundary (%d faces against %d; %d new, %d lost; counts %s)" %
+                        ((cf == 1).sum(), len(S), len(a - b), len(b - a), np.bincount(cf).tolist()))
+    return X3, CT
+
+
 def join(lower, upper, pset, out, aliases=(None, None)):
     import gmsh  # the pinned Gmsh's Python module (main puts its directory first on sys.path)
     rec = {"lower": lower, "upper": upper, "ground_aliases": list(aliases)}
@@ -325,35 +387,10 @@ def join(lower, upper, pset, out, aliases=(None, None)):
         closed_check(S, "the cavity's boundary")
         X2 = np.concatenate([X, np.array(new_xyz).reshape(-1, 3)])
         ids = np.unique(S)
-        gmsh.model.add("cavity")
-        e = gmsh.model.addDiscreteEntity(2)
-        gmsh.model.mesh.addNodes(2, e, (ids + 1).tolist(), X2[ids].ravel().tolist())
-        gmsh.model.mesh.addElementsByType(e, 2, [], (S + 1).ravel().tolist())
-        v = gmsh.model.geo.addVolume([gmsh.model.geo.addSurfaceLoop([e])])
-        gmsh.model.geo.synchronize()
-        for k, val in (("Mesh.Algorithm3D", 1), ("Mesh.Optimize", 1), ("Mesh.OptimizeNetgen", 1), ("Mesh.Renumber", 0),
-                       ("Mesh.MeshSizeMax", 30.0)):
-            gmsh.option.setNumber(k, val)
-        gmsh.model.mesh.generate(3)
-        nt, nc, _ = gmsh.model.mesh.getNodes()
-        _, _, en = gmsh.model.mesh.getElements(3, v)
+        nt, nc, en = cavity_by_rule(gmsh, X2, S, ids, rec)
     finally:
         gmsh.finalize()
-    nt = np.array(nt, np.int64); nc = np.array(nc).reshape(-1, 3)
-    known = np.isin(nt - 1, ids)
-    if not np.allclose(nc[known], X2[nt[known] - 1], atol=1e-12, rtol=0):
-        raise JoinError("gmsh moved a node of the cavity's boundary")
-    gid = np.full(nt.max() + 1, -1, np.int64)
-    gid[nt[known]] = nt[known] - 1
-    gid[nt[~known]] = len(X2) + np.arange((~known).sum())
-    X3 = np.concatenate([X2, nc[~known]])
-    CT = gid[np.array(en[0], np.int64).reshape(-1, 4)]
-    F, _ = faces_of(CT)
-    kf, cf = np.unique(key3(F).ravel(), return_counts=True)
-    if not np.array_equal(np.sort(kf[cf == 1]), np.sort(key3(np.sort(S, axis=1)))):
-        a, b = set(kf[cf == 1].tolist()), set(key3(np.sort(S, axis=1)).tolist())
-        raise JoinError("gmsh changed the cavity's boundary (%d faces against %d; %d new, %d lost; counts %s)" %
-                        ((cf == 1).sum(), len(S), len(a - b), len(b - a), np.bincount(cf).tolist()))
+    X3, CT = checked_cavity(nt, nc, en, X2, S, ids)
     sgn = np.sign(np.median(tet_volume(A["X"], A["tet"][:1000])))
     vc = tet_volume(X3, CT)
     CT[vc * sgn < 0] = CT[vc * sgn < 0][:, [1, 0, 2, 3]]
