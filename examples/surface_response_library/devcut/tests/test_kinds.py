@@ -40,7 +40,7 @@ def ground_corner_problem():
     B += S[1:].tolist()
     lab += [0, 0]
     return dict(synth.problem(), O=np.array([-6.0, -6.0]), chord=synth.chord(S), S=[S], A=np.array(A), B=np.array(B),
-                lab=np.array(lab), cond=np.zeros(len(lab), np.int64), own=0)
+                lab=np.array(lab), cond=(np.array(lab) == 3).astype(np.int64), own=0)  # the island 1, the rest 0
 
 
 def kinds_of(P):
@@ -72,18 +72,22 @@ class OwnConductor(unittest.TestCase):
         self.assertRegex(refused or "", "^CONDUCTORS: the problem's ground")
         self.assert_number(dict(synth.problem(), ground=[1]))
 
-    def test_a_disagreeing_own_conductor_is_a_conductors_number(self):  # the review's four cuts: P's own not under it
-        k, refused = kinds_of(dict(synth.problem(), own=7))
-        self.assertEqual(k, {0: "GROUND", 1: "OWN"})  # kinded from the metal, refused for the disagreement
-        self.assertRegex(refused or "", r"^CONDUCTORS: the device's metal under the problem's 6 own pieces is \[1\] .*own is \[7\]")
-        self.assert_number(dict(synth.problem(), own=7))
+    def test_a_renumbered_own_conductor_builds_with_its_label_map(self):  # P10BC-R32 (the review's four cuts)
+        P = synth.problem()
+        P = dict(P, cond=np.where(P["cond"] == 1, 7, 0), own=7)  # the own pieces named 7: the same partition
+        self.assertEqual(kinds_of(P), ({0: "GROUND", 1: "OWN"}, None))
+        with tempfile.TemporaryDirectory() as d:
+            cut.cut_problem(localdev.Device(synth.device()), P, d, "p")
+            with open(os.path.join(d, "kinds.json")) as f:
+                k = json.load(f)
+        self.assertEqual((k["label_map"], "label_split" in k), ({"7": 1}, False))
 
     def test_own_pieces_on_no_metal_of_the_cut_are_a_conductors_number(self):
         P = synth.problem()
         off = np.isin(P["lab"], (0, 1))[:, None] * np.array([100.0, 0.0])  # beyond the device's metal
         k, refused = kinds_of(dict(P, A=P["A"] + off, B=P["B"] + off))
         self.assertNotIn("OWN", k.values())
-        self.assertRegex(refused or "", r"\(6 on no metal\)")
+        self.assertRegex(refused or "", r"^CONDUCTORS: PIECE-NO-METAL: 6 of 17 edges")
         self.assert_number(dict(P, A=P["A"] + off, B=P["B"] + off))
 
     def assert_number(self, P):
