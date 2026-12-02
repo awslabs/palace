@@ -144,3 +144,34 @@ TEST_CASE("IdentificationV2 statement stage B equals the in-tree assets' reading
     CHECK(bad.empty());
   }
 }
+
+TEST_CASE("IdentificationV2 statement stage B reads no sign of a zero concentration",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R16: stage A's windowed concentration sums k1, k2 may differ from the full
+  // form only in the sign of an exact zero. Stage B reads neither sum: it reads C =
+  // degrees( ell max(0, |k1| - |k2|)) [10ah:673], made in stage A, by comparisons and
+  // extrema only. With every exact zero of C negated, every column of the reading but C
+  // itself is byte-equal (and C carries the negated zeros).
+  for (const std::string stem : {"asset-small", "stageb-fixture"})
+  {
+    std::size_t chains = 0, flipped = 0;
+    const auto path = StatementData() / (stem + "-a.npz");
+    const auto a = StageBColumns(path, chains), b = StageBColumns(path, chains, &flipped);
+    std::vector<std::string> bad;
+    for (const auto &[name, col] : a)
+    {
+      const auto it = b.find(name);
+      if (name != "C" && (it == b.end() || it->second.descr != col.descr ||
+                          it->second.shape != col.shape || it->second.data != col.data))
+      {
+        bad.push_back(name);
+      }
+    }
+    INFO(stem << ": " << flipped << " zeros of C negated; " << bad.size()
+              << " columns differ" << (bad.empty() ? std::string() : ", " + bad.front()));
+    CHECK(flipped > 0);
+    CHECK(a.at("C").data != b.at("C").data);
+    CHECK(bad.empty());
+  }
+}
