@@ -4094,6 +4094,16 @@ SurfacePostOperator::GetOwnedInterfaceSamples(int idx) const
       }
     }
   }
+  // The nine vectors grew by push_back (capacity up to twice their size): stored at size.
+  samples.elements.shrink_to_fit();
+  samples.rules.shrink_to_fit();
+  samples.points.shrink_to_fit();
+  samples.weights.shrink_to_fit();
+  samples.owned.shrink_to_fit();
+  samples.windows.shrink_to_fit();
+  samples.segments.shrink_to_fit();
+  samples.segment_distances.shrink_to_fit();
+  samples.vertex_distances.shrink_to_fit();
   return owned_interface_samples.emplace(idx, std::move(samples)).first->second;
 }
 
