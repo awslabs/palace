@@ -1,8 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import json
 import os
+import platform
 import sys
 import tempfile
 import unittest
@@ -49,6 +51,16 @@ def fake_build(smp, env=None, timeout_s=60.0, **recipe):
 class PlantedBuildTest(unittest.TestCase):
     """The build's legs, record, served form and stamps on the planted Palace."""
 
+    def test_the_palace_binary_is_recorded_by_its_sha256(self):
+        with tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(out, "post-a"))
+            with open(os.path.join(out, "post-a", "palace.json"), "w") as f:
+                json.dump({"GitTag": "v0-g1"}, f)
+            got = B.palace_identity(B.Palace(FAKE), out)
+        with open(FAKE, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(got, {"binary": FAKE, "sha256": sha, "GitTag": "v0-g1"})
+
     def test_a_converged_build_is_built_served_and_stamped(self):
         rec, arr = fake_build(chip())
         self.assertEqual(
@@ -60,11 +72,15 @@ class PlantedBuildTest(unittest.TestCase):
         self.assertEqual(legs[2]["status"], "MESHED")
         kept = [
             "post-thick-4nm/domain-response-matrix.csv",
+            "post-thick-4nm/palace.json",
             "post-thick-4nm/surface-response-matrix.csv",
         ]
         self.assertEqual(
             legs[1]["solves"][0]["records"], kept + ["thick-4nm.json", "thick-4nm.log"]
         )
+        # review MINOR-2: the record names the Palace that ran and the platform
+        palace = {"binary": "planted", "sha256": None, "GitTag": "planted-fake"}
+        self.assertEqual((rec["palace"], rec["platform"]), (palace, platform.platform()))
         self.assertEqual(rec["stamps"]["LimitForm"], "THEORY")
         self.assertEqual(rec["stamps"]["Levels"], list(LEVELS))
         self.assertEqual(rec["stamps"]["ThinLeg"], "meshed")

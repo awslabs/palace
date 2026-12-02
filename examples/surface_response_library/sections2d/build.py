@@ -369,6 +369,26 @@ def drive_set(smp, out, recipe):
     return kn, lift, Z, w, src
 
 
+def palace_identity(palace, out):
+    """T2 (recorded, never compared): the Palace binary that ran, the sha256 of its file
+    (null when the name is no file) and the GitTag of the build's first palace.json."""
+    path = shutil.which(palace.binary) or palace.binary
+    sha = None
+    if os.path.isfile(path):
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        sha = h.hexdigest()
+    tag = None
+    for d, subs, files in sorted(os.walk(out)):
+        if "palace.json" in files:
+            with open(os.path.join(d, "palace.json")) as f:
+                tag = json.load(f).get("GitTag")
+            break
+    return {"binary": palace.binary, "sha256": sha, "GitTag": tag}
+
+
 def refusal(smp):
     """None if this builder builds the SMP, else (cause, reason): PROFILE, WALL; a curved
     section is built by the axisymmetric builder, not this straight one (SMPError)."""
@@ -429,6 +449,7 @@ def build(smp, out, recipe=None, palace=None):
         smp, out, kn, src, recipe, palace, nd
     )
     rec["attempts"] = attempts
+    rec.update(palace=palace_identity(palace, out), platform=platform.platform())
     arr = {"s": kn["s"], "xy": kn["xy"], "group": kn["group"], "Z": Z, "w": w}
     arr["L"] = (
         np.stack([lift[g] for g in sorted(lift)], 1)

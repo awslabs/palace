@@ -75,6 +75,8 @@ def main(argv):
         for i in range(1, n + 1):
             for j in range(i, n + 1):
                 f.write("%d,%d,%.16e\n" % (i, j, 3.0 * (i == j) + 0.1))
+    with open(os.path.join(out, "palace.json"), "w") as f:
+        json.dump({"GitTag": "planted-fake"}, f)  # Palace's own record names its build
     print("fake Palace: %d sources, h %g um, order %d" % (n, h, cfg["Solver"]["Order"]))
     return 0
 
