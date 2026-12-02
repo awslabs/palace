@@ -177,13 +177,7 @@ eigenvalues ``\omega`` is solved:
 ```
 
 where the matrix ``\bm{K}`` represents the discretized curl-curl operator, ``\bm{M}`` the
-mass term, and ``\bm{C}`` the port impedance boundary conditions. The damped frequency
-``\omega_d`` and quality factor ``Q`` are postprocessed from each of the resulting
-eigenvalues as
-
-```math
-\omega_d = \text{Re}\{\omega\} \,, \qquad Q = \frac{|\omega|}{2|\text{Im}\{\omega\}|} \,.
-```
+mass term, and ``\bm{C}`` the port impedance boundary conditions.
 
 When wave port, surface conductivity, or second-order absorbing boundary conditions are used,
 a nonlinear eigenvalue problem is solved:
@@ -193,6 +187,45 @@ a nonlinear eigenvalue problem is solved:
 ```
 
 where the matrix ``\bm{A}_2`` represents the nonlinear frequency-dependent boundary conditions.
+
+The damped frequency ``\omega_d`` and quality factor ``Q`` are postprocessed from each of the
+resulting eigenpairs ``(\omega, \bm{x})``. For an exact eigenpair, the energy balance of the
+eigenvector vanishes,
+
+```math
+\bm{x}^H(\bm{K}+i\omega\bm{C}-\omega^2\bm{M}+\bm{A}_2(\omega))\bm{x} = 0 \,,
+```
+
+where the real part balances the magnetic and electric energies of the mode, and the
+imaginary part the power it dissipates against the decay of its stored energy. The
+frequency is that of the eigenvalue, and the decay rate ``\gamma`` is the root of the
+imaginary part of the energy balance at that frequency:
+
+```math
+\omega_d = \text{Re}\{\omega\} \,, \qquad
+\text{Im}\left\{\bm{x}^H(\bm{K}+i\omega_{EB}\bm{C}-\omega_{EB}^2\bm{M}+\bm{A}_2(\omega_{EB}))\bm{x}\right\} = 0 \,, \quad
+\omega_{EB} = \omega_d + i\gamma \,, \qquad
+Q = \frac{|\omega_{EB}|}{2|\gamma|} \,.
+```
+
+`eig.csv` reports ``\omega_{EB}`` (`Re{f}` and `Im{f}`, divided by ``2\pi``) and ``Q``. An
+error of the eigenvalue solve, for example from the inexact linear solves of the spectral
+transformation, perturbs the eigenvalue ``\omega`` by an absolute error which is shared by
+its real and imaginary parts: for a weakly damped mode, the relative error of the quality
+factor ``|\omega|/(2|\text{Im}\{\omega\}|)`` of the eigenvalue is up to ``2Q`` times its
+relative error. The decay rate ``\gamma`` depends on the eigenvector through the quadratic
+forms of the operators, and an error of the eigenvector perturbs it to first order, without
+this amplification. The frequency is not taken from the energy balance: its real part
+involves the magnetic energy, which amplifies the error of the eigenvector at the scale of
+the mesh, an error which the shift-and-invert eigenvalue solve suppresses in the eigenvalue.
+*Palace* warns when the eigenvalue of a requested mode differs from ``\omega_{EB}`` by more
+than ten times the tolerance of the eigenvalue solve, relative to ``|\omega_{EB}|``: the
+real part of the eigenvalue is then not converged to the tolerance either. The eigenvalue is
+kept, with a warning, when the energy balance cannot be used: when its imaginary part has no
+real root, when the iteration with the frequency-dependent terms does not converge or they
+cannot be evaluated (a wave port mode solve which does not converge), and when its real part
+does not vanish at ``\omega_{EB}``, so that the eigenvector does not solve the problem at
+the frequency of its eigenvalue, as for a spurious gradient field.
 
 The eigenmodes are normalized such that they have unit norm and their mean phase is a positive real number.
 
@@ -894,10 +927,11 @@ current ``I_{mj} = \overline{V}_{mj}/R_j``:
 where ``\bm{E}_{m,t}`` is the tangential electric field of mode ``m`` on element ``e`` of
 the port and ``R_{s,e}`` is the sheet resistance of that element.
 
-When the active resistive ports are the only loss,
-``\sum_j |\kappa_{mj}| = 2\,\text{Im}\{\omega_m\}``, so ``\sum_j 1/Q_{mj}`` is
-``|\omega_m|/\text{Re}\{\omega_m\}`` times the ``1/Q`` of the eigenvalue above, and close
-to it only when ``Q \gg 1``.
+When the active resistive ports are the only loss, the energy balance of the eigenvector
+gives ``\sum_j |\kappa_{mj}| = 2\,\text{Im}\{\omega_m\}`` to round-off (see
+[Eigenmode calculations](#Eigenmode-calculations)), so ``\sum_j 1/Q_{mj}`` is
+``|\omega_m|/\text{Re}\{\omega_m\}`` times the ``1/Q`` of `eig.csv`, and close to it only
+when ``Q \gg 1``.
 
 ## Bulk and interface dielectric loss
 

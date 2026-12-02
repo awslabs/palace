@@ -12,7 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 For eigenmode simulations,
 [`config["Problem"]["Type"]: "Eigenmode"`](../config/reference.md#config-problem),
 the user should specify a nonzero (but arbitrarily small) frequency above which to search
-for eigenmodes. The computed eigenvalues are written to an ASCII file named `eig.csv`, in
+for eigenmodes. The computed eigenfrequencies are written to an ASCII file named `eig.csv`, in
 the directory specified by
 [`config["Problem"]["Output"]`](../config/reference.md#config-problem). Also in
 this file are the mode quality factors and errors (absolute and backward) computed for each
@@ -21,11 +21,43 @@ eigenpair, and, for models with
 field energy of each mode in the PML regions, which identifies the spurious modes of the
 layer.
 
+The real part of each frequency, `Re{f}`, is that of the eigenvalue, while its imaginary
+part, `Im{f}`, and the quality factor `Q` are computed from the energy balance of the
+eigenvector: the decay rate at which the power the mode dissipates balances the decay of
+its stored energy ([reference](../reference.md#Eigenmode-calculations)). The eigenvalue
+solver computes an eigenvalue to within an absolute error which is shared by its real and
+imaginary parts, and for a weakly damped mode, whose imaginary part is a fraction
+``1/(2Q)`` of the frequency, the quality factor of the eigenvalue can be far less accurate
+than its backward error suggests. *Palace* warns when an eigenvalue differs from the energy
+balance of its eigenvector by more than ten times
+[`config["Solver"]["Eigenmode"]["Tol"]`](../config/reference.md#config-solver-eigenmode),
+relative to the frequency: the eigenvalues are then not converged to the tolerance, and a
+smaller [`config["Solver"]["Linear"]["Tol"]`](../config/reference.md#config-solver-linear)
+reduces the error of `Re{f}`.
+
 With adaptive mesh refinement, the eigenvalue solves of later adaptation iterations can
 start from the eigenmodes of the previous one, transferred to the refined mesh, and then
 need fewer Krylov restarts. Setting
 [`config["Solver"]["Eigenmode"]["StartVector"]`](../config/reference.md#config-solver-eigenmode-startvector)
 to `false` turns this off.
+
+For problems with damping, the SLEPc eigenvalue solver does not search for strongly damped
+or growing modes with a quality factor `|Q|` below
+[`config["Solver"]["Eigenmode"]["MinQ"]`](../config/reference.md#config-solver-eigenmode-minq),
+whose slow convergence would delay the other modes. ARPACK and the `"SLP"` nonlinear solver
+search for all modes, and the `"Hybrid"` nonlinear solver restricts only its initial guess,
+so its refinement can still return a mode below `MinQ`. Structures whose wanted modes have
+quality factors close to 0.5 need a lower `MinQ`: otherwise these modes are not found, and
+the solve can end with fewer modes than requested. With adaptive mesh refinement, a solve
+which starts from the eigenmodes of the previous adaptation iteration then accepts an
+eigenpair at its first Krylov restart only if its error estimate is below a tenth of the
+tolerance: the eigenvalue errors of damped modes can be several times their error
+estimates, and without the strongly damped Ritz values nothing else delays these first
+acceptances. After a solve which takes more than 10 Krylov cycles, as on a dense cluster of
+modes, the later solves use 6 more basis vectors than the default
+[`config["Solver"]["Eigenmode"]["MaxSize"]`](../config/reference.md#config-solver-eigenmode-maxsize),
+and converge to a tenth of the tolerance: with more vectors, the error estimates can fall
+below the tolerance well before the eigenvalue errors do.
 
 With a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity), the
 eigenvalue problem is nonlinear in the frequency. When the `Drude`, `Debye`, `Lorentz`, and
