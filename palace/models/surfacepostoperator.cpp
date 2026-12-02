@@ -1785,6 +1785,12 @@ void SurfacePostOperator::WalkOwnedInterfaceSamples(const OwnedInterfaceSamples 
   }
 }
 
+bool SurfacePostOperator::UsesFrequencyDependentSubstrate(
+    const InterfaceDielectricData &data) const
+{
+  return data.type == InterfaceDielectric::MS && mat_op.HasFrequencyDependentPermittivity();
+}
+
 double SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridFunction &E,
                                                             double omega,
                                                             const GridFunction *D) const
@@ -1835,8 +1841,7 @@ double SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridF
 
   // A frequency-dependent substrate of an MS interface uses |D_n| = |ε(iω)| |E_n|.
   std::optional<mfem::DenseTensor> epsilon_s;
-  if (it->second.type == InterfaceDielectric::MS &&
-      mat_op.HasFrequencyDependentPermittivity())
+  if (UsesFrequencyDependentSubstrate(it->second))
   {
     epsilon_s = MetalSubstratePermittivity(mat_op, omega);
   }
@@ -1945,7 +1950,7 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyAndEdgeEnergies(
   // The energy's coefficient equals the edge energies' (TOTAL, no substrate table) unless
   // an MS substrate is frequency dependent: then, and off the cache, the two calls.
   if (!data.ownership || data.edge_distances.empty() ||
-      (data.type == InterfaceDielectric::MS && mat_op.HasFrequencyDependentPermittivity()))
+      UsesFrequencyDependentSubstrate(data))
   {
     const double energy = GetInterfaceElectricFieldEnergy(idx, E, omega, D);
     return {energy, GetInterfaceEdgeElectricFieldEnergies(idx, E, D)};

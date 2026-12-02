@@ -824,6 +824,10 @@ private:
   // The owned-sample caches of the ownership entries, by postprocessing index.
   mutable std::map<int, OwnedInterfaceSamples> owned_interface_samples;
 
+  // Whether the entry is MS with a frequency-dependent substrate (|D_n| = |ε(iω)| |E_n|):
+  // the energy and the combined energy + edge-energy call test it alike (one place).
+  bool UsesFrequencyDependentSubstrate(const InterfaceDielectricData &data) const;
+
   // The per-source walk of an owned-sample cache: visit(k, T, ip) per kept point k, in the
   // cached order, with the point set on its boundary element's transformation T.
   template <typename Visit>
