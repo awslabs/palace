@@ -210,4 +210,18 @@ TEST_CASE("IdentificationV2 statement reads no field at no point",
          none.poly.empty() && none.tail.empty() && none.tail_cls.empty()));
   const std::vector<double> q{100.0};
   CHECK(identv2::Read(guard, readings[0], q).code.size() == 1);
+  // ... and so does every chain of stage B's fixture (members with sub-keys among them: the
+  // chip's case, where the nearest sub-key was sought among no point).
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  auto fixture = identv2::io::StageAFromColumns(
+      identv2::io::ReadColumns(dir / "stageb-fixture-a.npz"));
+  std::size_t read_none = 0;
+  for (auto &c : fixture)
+  {
+    const identv2::Guard g(c.X);
+    const auto res = identv2::StageB(g, std::move(c.atoms), c.others, c.metal_left);
+    read_none += identv2::Read(g, res, {}).code.empty() ? 1 : 0;
+  }
+  CHECK((fixture.size() == 51 && read_none == fixture.size()));
 }
