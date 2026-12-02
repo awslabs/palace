@@ -11,6 +11,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <stdexcept>
 #include "models/identificationv2sites.hpp"
 
 namespace palace::identv2
@@ -841,17 +842,43 @@ ConcSum::ConcSum(Spread spread, std::span<const double> s, std::span<const doubl
       }
     }
   }
+  // operator()'s window (ruling P2-R16) needs the spread nodes ascending: s is, and so are
+  // its images period by period.
+  for (std::size_t k = 1; k < xs_.size(); k++)
+  {
+    if (!(xs_[k - 1] <= xs_[k]))
+    {
+      throw std::logic_error(
+          "identification v2: conc_sum's spread nodes are not ascending");
+    }
+  }
 }
 
-// conc_sum's f(q) [10ah:591-597]: the point nodes' HatSum, then each spread node in turn.
+// conc_sum's f(q) [10ah:591-597]: the point nodes' HatSum, then each spread node in turn,
+// in the windowed form of ruling P2-R16: station q visits only the spread nodes within r =
+// 2 st + max w (and a pad far above rounding) of it. BSplineCdf is exactly 0 or 1 beyond 2
+// st, so a skipped term is an exact zero, and each station's sum keeps its order (the nodes
+// ascending): the full form's value bit for bit but the sign of an exact zero. A non-finite
+// amplitude (no skipped term would be a zero) reads every node, as the full form.
 std::vector<double> ConcSum::operator()(std::span<const double> q) const
 {
   std::vector<double> out = base_(q);
+  double wmax = 0.0;
+  bool finite = true;
   for (std::size_t k = 0; k < xs_.size(); k++)
   {
-    const double x0 = xs_[k], a0 = xa_[k], w0 = xw_[k];
-    for (std::size_t j = 0; j < q.size(); j++)
+    wmax = std::max(wmax, xw_[k]);
+    finite = finite && std::isfinite(xa_[k]);
+  }
+  const double r = finite ? 2 * st_ + wmax : std::numeric_limits<double>::infinity();
+  for (std::size_t j = 0; j < q.size(); j++)
+  {
+    const double pad = 1e-9 * (std::abs(q[j]) + r) + 1e-12;
+    const auto lo = std::lower_bound(xs_.begin(), xs_.end(), q[j] - r - pad) - xs_.begin();
+    const auto hi = std::upper_bound(xs_.begin(), xs_.end(), q[j] + r + pad) - xs_.begin();
+    for (auto k = lo; k < hi; k++)
     {
+      const double x0 = xs_[k], a0 = xa_[k], w0 = xw_[k];
       out[j] = out[j] +
                a0 * (BSplineCdf(q[j] - x0 + w0, st_) - BSplineCdf(q[j] - x0 - w0, st_)) /
                    (2 * w0);

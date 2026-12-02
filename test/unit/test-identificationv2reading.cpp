@@ -28,6 +28,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "identificationv2statementio.hpp"
+#include "models/identificationv2sites.hpp"
 #include "models/identificationv2statement.hpp"
 
 using namespace palace;
@@ -527,6 +528,47 @@ std::vector<std::pair<std::string, std::filesystem::path>> StageASets(const char
   return sets;
 }
 
+// conc_sum's FULL form (every spread node at every station, nodes period by period), as
+// ConcSum read it before ruling P2-R16's window: the windowed form's reference. This unit
+// is compiled with contraction on: its one product feeding a sum (j T) is exact here.
+std::vector<double> ConcSumFull(const identv2::Guard &guard, std::span<const double> s,
+                                std::span<const double> a, std::span<const double> w,
+                                double h, bool closed, double T, identv2::SumOrder order,
+                                std::span<const double> q)
+{
+  const auto box = guard.Cmp(identv2::sites_statement::k10a_491_10, identv2::Operand(w),
+                             identv2::CmpOp::kGt, 0.0);
+  std::vector<double> point_a(a.size()), xs, xa, xw;
+  double wmax = 0.0;
+  for (std::size_t i = 0; i < a.size(); i++)
+  {
+    point_a[i] = box[i] ? 0.0 : a[i];
+    wmax = box[i] ? std::max(wmax, w[i]) : wmax;
+  }
+  std::vector<double> out = identv2::HatSum(s, point_a, h, closed, T, order)(q);
+  const double st = h / std::sqrt(2.0);
+  const long k = closed ? static_cast<long>(std::ceil((2 * st + wmax) / T)) + 1 : 0;
+  REQUIRE(k <= 2);
+  for (long j = -k; j <= k; j++)
+  {
+    for (std::size_t i = 0; i < s.size(); i++)
+    {
+      if (box[i])
+      {
+        const double x0 = closed ? s[i] + static_cast<double>(j) * T : s[i];
+        for (std::size_t m = 0; m < q.size(); m++)
+        {
+          out[m] = out[m] + a[i] *
+                                (identv2::BSplineCdf(q[m] - x0 + w[i], st) -
+                                 identv2::BSplineCdf(q[m] - x0 - w[i], st)) /
+                                (2 * w[i]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 statement concentration sum is conc_sum's",
@@ -557,6 +599,72 @@ TEST_CASE("IdentificationV2 statement concentration sum is conc_sum's",
             std::bit_cast<std::uint64_t>(want[k]));
     }
   }
+}
+
+// Ruling P2-R16: ConcSum's windowed form = the full form bit for bit, both sum orders, on
+// the kernel cases and on a long chain read closed and open (stations on the supports'
+// edges).
+TEST_CASE(
+    "IdentificationV2 statement concentration sum's window is the full form bit for bit",
+    "[identificationv2][Serial]")
+{
+  const auto same = [](const identv2::Guard &guard, const std::vector<double> &s,
+                       const std::vector<double> &a, const std::vector<double> &w,
+                       bool closed, double T, const std::vector<double> &q)
+  {
+    for (const auto order : {identv2::SumOrder::kSequential, identv2::SumOrder::kPairwise})
+    {
+      const auto got = identv2::ConcSum(guard, s, a, w, 2 * 1.9, closed, T, order)(q);
+      const auto want = ConcSumFull(guard, s, a, w, 2 * 1.9, closed, T, order, q);
+      REQUIRE(got.size() == want.size());
+      std::size_t differ = 0;
+      for (std::size_t m = 0; m < q.size(); m++)
+      {
+        differ +=
+            std::bit_cast<std::uint64_t>(got[m]) != std::bit_cast<std::uint64_t>(want[m]);
+      }
+      CHECK(differ == 0);
+    }
+  };
+  std::ifstream in(std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                   "statement" / "kernel-cases.json");
+  REQUIRE(in.good());
+  const auto doc = nlohmann::json::parse(in);
+  for (const std::string name : {"loop", "open"})
+  {
+    INFO(name);
+    const auto &c = doc.at("cases").at(name);
+    const identv2::Guard guard(
+        std::strtod(c.at("X").at("hex").get<std::string>().c_str(), nullptr));
+    same(guard, Hexes(c.at("s")), Hexes(c.at("phi")), Hexes(c.at("w")), name == "loop",
+         std::strtod(c.at("T").at("hex").get<std::string>().c_str(), nullptr),
+         Hexes(c.at("q")));
+  }
+  // A long chain: 200 nodes on T = 500 um, point and spread nodes of four widths, signed
+  // and zero amplitudes; stations every 0.1 um past both ends and on the supports' edges
+  // (and one ulp either side); read closed and open.
+  const double T = 500.0, r = 2 * (2 * 1.9) / std::sqrt(2.0);
+  std::vector<double> s, a, w, q;
+  for (int i = 0; i < 200; i++)
+  {
+    s.push_back(2.5 * i + 0.4 * std::sin(1.3 * i));
+    a.push_back(i % 7 == 0 ? 0.0 : std::sin(0.7 * i));
+    w.push_back(std::array{0.0, 0.3, 1.7, 6.0, 0.0}[i % 5]);
+  }
+  for (int m = -200; m <= 5200; m++)
+  {
+    q.push_back(0.1 * m);
+  }
+  for (std::size_t i = 0; i < s.size(); i++)
+  {
+    for (const double x :
+         {s[i] - r - w[i], s[i] + r + w[i], s[i] - r - 6.0, s[i] + r + 6.0})
+    {
+      q.insert(q.end(), {std::nextafter(x, -1e9), x, std::nextafter(x, 1e9)});
+    }
+  }
+  same(identv2::Guard(T), s, a, w, true, T, q);
+  same(identv2::Guard(T), s, a, w, false, T, q);
 }
 
 TEST_CASE("IdentificationV2 statement stage A reads the pinned file's stage-A atoms",
