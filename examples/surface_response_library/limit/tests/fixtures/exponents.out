@@ -1,0 +1,4 @@
+pedestal foot (substrate 270 / air 90 deg, no conductor; SA wall + floor)                                      lambda 0.7243  surface-energy rate a = 2 lambda - 1 = 0.4486
+triple line (metal 90; substrate 90 + air 180 deg between the metal faces; MS bottom, MA sidewall, SA wall)    lambda 0.8716  surface-energy rate a = 2 lambda - 1 = 0.7431
+metal top corner (air 270 deg; MA top + sidewall)                                                              lambda 0.6667  surface-energy rate a = 2 lambda - 1 = 0.3333
+check: conductor 270 deg in one medium (lambda = 2/3)                                                          lambda 0.6667  surface-energy rate a = 2 lambda - 1 = 0.3333
