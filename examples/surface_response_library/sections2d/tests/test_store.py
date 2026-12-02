@@ -269,36 +269,30 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(set(read_back(store).values()), {"READ"})
         shutil.rmtree(work)
 
-    def test_a_rounded_section_is_stored_in_a_test_library_only(self):
-        # ruling P10AE-R21: profiles planted on copies of the built work directory
-        held = "(PROFILE rounded 2D sections wait for ruling P10AE-R21)"
-        test_library = ST.Library("THEORY", LEVELS, "10a", test=True)
-        for name, prof, word in (
-            ("rounded", {"r_top": 0.01, "r_bot": 0.01}, "REFUSED-INPUT"),
-            ("bottom", {"r_bot": 0.0025}, "REFUSED-INPUT"),
-            ("sloped", {"angle_deg": 80.0}, "STORED"),
-        ):
-            with self.subTest(profile=name):
-                work = os.path.join(self.tmp, "r21-" + name)
-                shutil.copytree(self.built, work)
-                with open(os.path.join(work, "smp.json")) as f:
-                    raw = as_raw(json.load(f))
-                smp = S.canonical(dict(raw, profile=dict(raw["profile"], **prof)))
-                with open(os.path.join(work, "smp.json"), "w") as f:
-                    json.dump(smp, f)
-                with open(os.path.join(work, "build-record.json")) as f:
-                    rec = json.load(f)
-                with open(os.path.join(work, "build-record.json"), "w") as f:
-                    json.dump(dict(rec, sha=S.sha(smp)), f)
-                store = self.store()
-                line, row = ST.write_build(store, work, LIBRARY, rank=0)
-                self.assertEqual(line.split()[1], word, line)
-                if word == "REFUSED-INPUT":
-                    self.assertEqual((line.endswith(held), row), (True, None))
-                    self.assertFalse(os.path.exists(store))  # nothing stored
-                line, _ = ST.write_build(self.store(), work, test_library, rank=0)
-                self.assertEqual(line.split()[1], "STORED", line)
-                shutil.rmtree(work)
+    def test_a_rounded_section_is_stored_built_in_a_product_library(self):
+        # ruling P10AE-R22 (the hold of R21 lifted): a rounded profile planted on a copy of
+        # the built work directory is stored and read; its profile stamp names the radius
+        work = os.path.join(self.tmp, "r22-rounded")
+        shutil.copytree(self.built, work)
+        with open(os.path.join(work, "smp.json")) as f:
+            raw = as_raw(json.load(f))
+        prof = dict(raw["profile"], angle_deg=80.0, r_top=0.01, r_bot=0.01)
+        smp = S.canonical(dict(raw, profile=prof))
+        with open(os.path.join(work, "smp.json"), "w") as f:
+            json.dump(smp, f)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(work, "build-record.json"), "w") as f:
+            json.dump(dict(rec, sha=S.sha(smp)), f)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0)
+        self.assertEqual((line.split()[1], row["state"]), ("STORED", "BUILT"), line)
+        sharp = S.canonical(dict(raw, profile=dict(prof, r_top=0.0, r_bot=0.0)))
+        # the stamp names the radius: not the sharp profile's at the same angle
+        self.assertNotEqual(ST.profile_stamp(smp), ST.profile_stamp(sharp))
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        shutil.rmtree(work)
 
     def test_a_mode_count_off_the_rule_is_refused_input(self):
         work = os.path.join(self.tmp, "k4")

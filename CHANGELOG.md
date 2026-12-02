@@ -335,9 +335,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     taken; a lock with no owner is stale after 60 s), the trace tool, the builder's
     source hash (its own files and limit/'s); the index is left to the job driver's one
     index writer (ruling P10AE-R17), which marks each key's served build (SCH-R22) and
-    lists again a stored build that no row names (`store.index_row`). Until ruling
-    P10AE-R21, a section with a rounding radius above 0 is refused (`PROFILE`) in a
-    product library and stored in a test library only.
+    lists again a stored build that no row names (`store.index_row`).
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
