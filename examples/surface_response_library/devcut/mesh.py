@@ -119,7 +119,9 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
             if os.path.exists(f):
                 rec["mesh"][side]["sha16"] = sha16(f)
     t1 = time.time()
-    if rec.get("join") and not rec["join"]["ok"]:
+    if st != "DONE":  # MINOR-1: a job stopped by its timeout or a dead worker keeps its word (as build.level)
+        rec["gates"] = {"pass": False, "failed": [st]}
+    elif rec.get("join") and not rec["join"]["ok"]:
         rec["gates"] = {"pass": False, "failed": ["JOIN"]}
     else:
         try:
