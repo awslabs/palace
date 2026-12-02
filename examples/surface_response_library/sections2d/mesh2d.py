@@ -398,15 +398,19 @@ def attribute_name(c):
     return "%s:%d:%d" % c
 
 
-def make_mesh(smp, kind, h, kn, out_msh, growth=GROWTH):
+def make_mesh(smp, kind, h, kn, out_msh, growth=GROWTH, clip=None, place=None):
     """Mesh one leg at corner level h (um) and write it as Gmsh 2.2 ASCII; return its record
-    and the arrays the gates read. One thread, so the bytes are the SMP's alone."""
+    and the arrays the gates read. One thread, so the bytes are the SMP's alone. A curved
+    section (axisym.py) hands clip (the region loops cut at the axis) and place (the mesh
+    moved to the (r, z) half-plane before it is written; the gates read the SMP's frame)."""
     why = profile_misfit(smp) if kind == "thick" else None
     if why:
         raise ProfileRefused(why)
     import gmsh as gm
 
     edges = final_edges(smp, kind, kn)
+    if clip is not None:
+        edges = clip(edges)
     attr = attributes(edges)
     gm.initialize(readConfigFiles=False)
     try:
@@ -425,8 +429,10 @@ def make_mesh(smp, kind, h, kn, out_msh, growth=GROWTH):
         for k, v in GMSH_OPTIONS:
             gm.option.setNumber(k, v)
         gm.model.mesh.generate(2)
-        gm.write(out_msh)
         data = mesh_arrays(gm, edges, lcls)
+        if place is not None:
+            place(gm)
+        gm.write(out_msh)
     finally:
         gm.finalize()
     names = {attribute_name(c): i for c, i in attr.items()}

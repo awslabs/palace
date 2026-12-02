@@ -34,6 +34,7 @@ from limit import forms as LF
 from limit import stamps as LS
 from limit.profile import INTERFACE_TYPES, Drawn, ProfileRefused
 
+from . import axisym as AX
 from . import config2d as CF
 from . import drive as DV
 from . import gates2d as GT
@@ -121,13 +122,14 @@ def write_sources(smp, kn, lift, Z, tdir, devices=()):
     """
     os.makedirs(tdir, exist_ok=True)
     src = []
+    pl = (lambda xy: AX.place_xy(smp, xy)) if AX.curved(smp) else None
     for gr in sorted(lift):
         p = os.path.join(tdir, "lift%02d.csv" % gr)
-        DV.write_trace(p, kn, lift[gr])
+        DV.write_trace(p, kn, lift[gr], pl)
         src.append((p, gr))
     for j in range(Z.shape[1]):
         p = os.path.join(tdir, "mode%03d.csv" % j)
-        DV.write_trace(p, kn, Z[:, j])
+        DV.write_trace(p, kn, Z[:, j], pl)
         src.append((p, None))
     for k, device in enumerate(devices):
         src.append(device_source(smp, device, os.path.join(tdir, "device%03d.csv" % k)))
@@ -147,7 +149,8 @@ def device_source(smp, device, path):
     s = sgn[0] if sgn else 1.0
     n = int(np.ceil(8 * smp["a"] / DEVICE_SPACING_UM))
     xy = DV.perimeter_xy(smp["a"], np.arange(n) * 8 * smp["a"] / n)
-    DV.write_trace(path, {"xy": xy}, (np.asarray(device["fun"](xy), float) - vref) / s)
+    pl = (lambda q: AX.place_xy(smp, q)) if AX.curved(smp) else None
+    DV.write_trace(path, {"xy": xy}, (np.asarray(device["fun"](xy), float) - vref) / s, pl)
     return path, (sorted(offs) or None)
 
 
@@ -162,8 +165,9 @@ def mesh_leg(smp, kn, kind, h, out, growth):
     msh = os.path.join(out, tag + ".msh")
     r = {"tag": tag, "kind": kind, "h_um": h, "growth": growth}
     t0 = time.time()
+    mk = AX.make_mesh if AX.curved(smp) else MH.make_mesh
     try:
-        mrec, data = MH.make_mesh(smp, kind, h, kn, msh, growth=growth)
+        mrec, data = mk(smp, kind, h, kn, msh, growth=growth)
     except Exception as e:  # a mesher failure is a cause, never repaired
         r.update(
             status="NOT BUILT", cause="MESHER", detail=str(e)[:200], mesh_s=time.time() - t0
@@ -219,13 +223,15 @@ def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order):
     """One solve of a meshed leg at one order: (its record, its matrices or None)."""
     tag = leg_tag(kind, h, order)
     cfgp, post = os.path.join(out, tag + ".json"), os.path.join(out, "post-" + tag)
-    CF.write(cfgp, CF.config(smp, mrec, msh, src, post, order=order))
+    cfg = CF.config(smp, mrec, msh, src, post, order=order)
+    CF.write(cfgp, AX.configure(cfg) if AX.curved(smp) else cfg)
     r, cause = run_leg(cfgp, out, tag, palace)
     r.update(tag=tag, order=order, entries=[list(e) for e in CF.dielectric_entries(mrec)])
     mats = None
     if cause is None:
         try:
             mats = read_leg(post, len(src), r["entries"])
+            mats = AX.per_length(smp, mats) if AX.curved(smp) else mats
         except Exception as e:  # an unreadable output is a failed solve
             cause, r["detail"] = "SOLVE", str(e)[:200]
     if cause is not None:
@@ -392,10 +398,8 @@ def palace_identity(palace, out):
 
 
 def refusal(smp):
-    """None if this builder builds the SMP, else (cause, reason): PROFILE, WALL; a curved
-    section is built by the axisymmetric builder, not this straight one (SMPError)."""
-    if smp.get("kappa", 0.0) != 0.0:
-        raise S.SMPError("kappa %r: a curved section is not built straight" % smp["kappa"])
+    """None if this builder builds the SMP, else (cause, reason): PROFILE, WALL. A curved
+    section (kappa) is built through axisym.py's mesher, configuration and scale."""
     try:
         S.buildable(smp, DRAWN)
     except (ProfileRefused, S.WallRefused) as e:

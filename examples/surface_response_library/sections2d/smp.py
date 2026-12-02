@@ -270,6 +270,15 @@ def states(smp):
     return out
 
 
+def box_x(smp):
+    """The box's x range (lo, hi): [-a, a], or for CLIPPED-BOX the part on the own edge's
+    side of the axis x = 1 / kappa (r = 0 of the curved section: axisym.py)."""
+    a, k = smp["a"], smp.get("kappa", 0.0)
+    if abs(k) * a <= 1.0:
+        return -a, a
+    return (-a, 1.0 / k) if k > 0.0 else (1.0 / k, a)
+
+
 def buildable(smp, drawn, wall_served=False):
     """The SMP's process if the builder may build it: a profile it does not draw is refused
     PROFILE; a dielectric step WALL until the wall section's comparison passes (P10AE-R4).

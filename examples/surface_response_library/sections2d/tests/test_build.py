@@ -185,9 +185,9 @@ class RuleTest(unittest.TestCase):
         cause, why = B.refusal(chip(profile={"r_bot": 5e-5}))
         self.assertEqual((cause, why), ("PROFILE", "r_bot 5e-05 um is below 0.0001 um"))
 
-    def test_a_curved_section_is_not_built_straight(self):
-        with tempfile.TemporaryDirectory() as out, self.assertRaises(S.SMPError):
-            B.build(chip(kappa=0.05), out, B.Recipe(), None)
+    def test_a_curved_section_is_built_not_refused(self):
+        # commit A6: a curved SMP is built through axisym.py (test_axisym.py)
+        self.assertIsNone(B.refusal(chip(kappa=0.05)))
 
     def test_the_mode_count_rule(self):
         self.assertEqual(B.mode_count(chip()), 80)

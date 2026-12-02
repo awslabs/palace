@@ -20,6 +20,8 @@ import math
 import numpy as np
 from scipy.spatial import cKDTree
 
+from . import smp as S
+
 SICN_FLOOR, N_FILM, N_OE, N_GAP, H_R, N_EL_MAX = 1e-4, 2.0, 2.0, 2.5, 1.0, 5.2e6
 GATES = ("G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8")
 
@@ -60,9 +62,12 @@ def _narrowest_gap(smp, data, kind, X):
     """The narrowest gap between two metal intervals of one sheet (both ends inside the
     domain): the elements across its floor."""
     worst = None
+    lo, hi = S.box_x(smp)
     for P, ivs, y0, sgn in _sheets(smp):
         yfl = y0 if kind == "thin" else y0 + sgn * smp["profile"]["oe"]
         for (_, r, _, _), (l, _, _, _) in zip(ivs[:-1], ivs[1:]):
+            if not lo < r < l < hi:  # a gap beyond the axis of a clipped box
+                continue
             hmax = 0.0
             for lt, (c, e) in _lines(data, (P + "SA",)).items():
                 Q = X[e]
@@ -80,7 +85,7 @@ def _narrowest_gap(smp, data, kind, X):
 def _metal_pieces(data, kind, smp):
     """Connected components of the metal boundary elements by shared nodes, joined through
     the wall where one film meets it (the wall carries no metal line, so a film it cuts
-    joins).
+    joins; a film the axis of a clipped box cuts keeps its drawn end or a wall: no join).
     """
     types = ("METAL", "FMETAL") if kind == "thin" else ("MS", "MA", "FMS", "FMA")
     E = [e for _, (c, e) in _lines(data, types).items()]
@@ -271,8 +276,9 @@ def gates(smp, data, kind):
             g[G] = {"min_elements": min(w.values()) if w else None}
             g[G]["pass"] = (min(w.values()) >= n) if w else True
     gap = _narrowest_gap(smp, data, kind, X)
+    lo, hi = S.box_x(smp)
     g["G4"] = {"across_narrowest": gap, "pass": True if gap is None else bool(gap >= N_GAP)}
-    n_iv = len(smp["own"]) + (len(smp["facing"]["intervals"]) if smp["facing"] else 0)
+    n_iv = sum(1 for _, ivs, _, _ in _sheets(smp) for l, r, *_ in ivs if r > lo and l < hi)
     g["G5"] = {"pieces": _metal_pieces(data, kind, smp), "intervals": n_iv}
     g["G5"]["pass"] = g["G5"]["pieces"] == n_iv
     g["G6"] = probe_gate(smp, data, kind)
@@ -288,8 +294,12 @@ def gates(smp, data, kind):
 
 
 def probe_gate(smp, data, kind):
-    """G6: the material at every probe is the SMP's."""
+    """G6: the material at every probe is the SMP's (a clipped box: the probes on its side
+    of the axis)."""
     P = probes(smp)
+    n_all, (lo, hi) = len(P), S.box_x(smp)
+    if (lo, hi) != (-smp["a"], smp["a"]):
+        P = P[(P[:, 0] > lo) & (P[:, 0] < hi)]
     got = locate(data, P)
     want = np.array([expected_region(smp, kind, x, y) for x, y in P])
     bad = np.flatnonzero(got != want)
@@ -297,13 +307,15 @@ def probe_gate(smp, data, kind):
     n_prof = len(profile_probes(smp))
     rec = {
         "probes": len(P),
-        "depth_probes": len(P) - 21 * 21 - n_prof,
+        "depth_probes": n_all - 21 * 21 - n_prof,
         "mismatch": int(len(bad)),
         "pass": bool(len(bad) == 0),
         "first_mismatches": first,
     }
     if n_prof:  # a sloped or rounded profile only: a vertical sharp one keeps A2's record
         rec["profile_probes"] = n_prof
+    if len(P) < n_all:  # a clipped box only
+        rec["beyond_axis"] = n_all - len(P)
     return rec
 
 

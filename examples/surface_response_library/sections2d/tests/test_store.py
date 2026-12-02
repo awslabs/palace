@@ -294,6 +294,32 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(set(read_back(store).values()), {"READ"})
         shutil.rmtree(work)
 
+    def test_a_curved_section_is_stored_and_a_clipped_one_refused_by_name(self):
+        # commit A6, ruling P10AE-R23: an unclipped curved section is stored BUILT and read;
+        # a CLIPPED-BOX one is refused by name and nothing is stored (its basis is measured)
+        for kappa, stored in ((0.05, True), (-0.3, False)):
+            work = os.path.join(self.tmp, "a6-%g" % kappa)
+            shutil.copytree(self.built, work)
+            with open(os.path.join(work, "smp.json")) as f:
+                smp = S.canonical(dict(as_raw(json.load(f)), kappa=kappa))
+            with open(os.path.join(work, "smp.json"), "w") as f:
+                json.dump(smp, f)
+            with open(os.path.join(work, "build-record.json")) as f:
+                rec = json.load(f)
+            with open(os.path.join(work, "build-record.json"), "w") as f:
+                json.dump(dict(rec, sha=S.sha(smp), states=S.states(smp)), f)
+            store = self.store()
+            line, row = ST.write_build(store, work, LIBRARY, rank=0)
+            if stored:
+                self.assertEqual((line.split()[1], row["state"]), ("STORED", "BUILT"), line)
+                ST.publish_batch(store, [row], index_writer)
+                self.assertEqual(set(read_back(store).values()), {"READ"})
+            else:
+                self.assertIsNone(row)
+                self.assertIn("REFUSED-INPUT - - (CLIPPED-BOX", line)
+                self.assertFalse(os.path.exists(os.path.join(store, "sections")))
+            shutil.rmtree(work)
+
     def test_a_mode_count_off_the_rule_is_refused_input(self):
         work = os.path.join(self.tmp, "k4")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)

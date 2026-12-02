@@ -164,13 +164,15 @@ def drive_vector(kn, lift, Z, V, v_ref, c):
     return np.r_[al, Z.T @ (M @ rest)]
 
 
-def write_trace(path, kn, values):
+def write_trace(path, kn, values, place=None):
     """A Palace PrescribedPotential DataFile: the closed curve 'x,y,z,V' through the knots
     (Palace interpolates linearly on the closest segment), so a P1 trace is carried exactly.
+    place maps the knots to the mesh's frame (a curved section's (r, z): axisym.py).
     """
+    xy = kn["xy"] if place is None else place(kn["xy"])
     with open(path, "w") as f:
         f.write("x,y,z,V\n")
-        for (x, y), v in zip(kn["xy"], values):
+        for (x, y), v in zip(xy, values):
             f.write("%.16e,%.16e,0.0,%.16e\n" % (x, y, v))
 
 
