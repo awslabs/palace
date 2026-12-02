@@ -555,6 +555,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "b22f654ab36fe01f1f3176349c60626efed1a6a2/extern/patch/mfem/"
                 "mfem_pr5353.diff",
                 sha256="c35f584090f97c84c12fc80e6d5c068512911d192132e18f5aa4254f507c5e4f",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5711 (rebased onto the PR 5353
             # snapshot above, applied after it)
@@ -564,6 +565,19 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "mfem_pr5711.diff",
                 sha256="4613a04c1cad8953b640c415ad093f4206390bc9bc49ad5d7042ec3bb8f6b470",
                 when="@4.10.0",
+            ),
+            # https://github.com/mfem/mfem/pull/5353 as it is today, only for MFEM after
+            # 4.10.0: the pull request from the commit of MFEM master that is merged into
+            # it. It stands for the two patches above, since MFEM master has
+            # mfem/mfem#5711 and the pull request applies the DofTransformation in its
+            # delta assembly the same way (remove once the pull request is merged
+            # upstream and Lookahead flags it)
+            patch(
+                "https://github.com/mfem/mfem/compare/"
+                "dfa8f4edb44553e1bbfab196b559d64292c1dac6..."
+                "bac7e2205bb7a3fb706a90d46ebcd36ff165c485.diff",
+                sha256="926fca4634d9bd78fdcc0967722d31c71764f9018d8c356e0413b35bc4b3722a",
+                when="@4.10.1:",
             ),
             # https://github.com/mfem/mfem/pull/5494 (from the PR range)
             patch(
