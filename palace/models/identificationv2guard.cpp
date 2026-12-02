@@ -99,7 +99,7 @@ double NumpyMaximum(double a, double b)
   {
     return std::isnan(a) ? a : b;
   }
-  return (a < b) ? b : a;
+  return (a < b || (a == b && std::signbit(a))) ? b : a;
 }
 
 bool NumpyLess(double a, double b)
@@ -113,7 +113,7 @@ double NumpyMinimum(double a, double b)
   {
     return std::isnan(a) ? a : b;
   }
-  return (b < a) ? b : a;
+  return (b < a || (a == b && std::signbit(b))) ? b : a;
 }
 
 // begin() [Gh:29-36]: gL = 4096.0 * EPS * (X + R), in the file's order.

@@ -173,20 +173,9 @@ double Interp(double x, std::span<const double> xp, std::span<const double> fp)
 namespace
 {
 
-// np.add.reduce / np.sum of binary64 as the table's sums take it: numpy's pairwise loop
-// over all n from the identity 0.0. THE INTERIM FORM OF RULING P2-R10: the shared
-// Sum(kPairwise) reads the first element apart, so the shared pairwise loop runs here on
-// [0.0] + v (the same order: 0.0 + PairwiseSum(v)); when the shared S4 fix lands this is
-// Sum(v, kPairwise).
-double NumpySum(std::span<const double> v)
-{
-  std::vector<double> z(v.size() + 1, 0.0);
-  std::copy(v.begin(), v.end(), z.begin() + 1);
-  return Sum(z, SumOrder::kPairwise);
-}
-
-// _fine_L_of_arc(La, hL) [10ah:407-420]: numpy's sums (K's rows, K, the two moments:
-// NumpySum), its sequential cumsum.
+// _fine_L_of_arc(La, hL) [10ah:407-420]: numpy's np.sum of K's rows, of K and of the two
+// moments (the shared Sum in its pairwise order: numpy's since the shared S4, ruling
+// P2-R10), its cumsum (the first value, then running).
 double FineLOfArc(double La, double hL)
 {
   const double st = hL / std::sqrt(2.0);
@@ -200,9 +189,9 @@ double FineLOfArc(double La, double hL)
     {
       row[j] = BSplineWeight(std::abs(x[i] - t[j]) / st);
     }
-    K[i] = NumpySum(row);
+    K[i] = Sum(row, SumOrder::kPairwise);
   }
-  const double Ks = NumpySum(K);
+  const double Ks = Sum(K, SumOrder::kPairwise);
   double o = 0.0;
   for (std::size_t i = 0; i < x.size(); i++)
   {
@@ -211,7 +200,7 @@ double FineLOfArc(double La, double hL)
     m1[i] = pw * pos * (o - 0.5 * pw);
     m0[i] = pw * pos;
   }
-  return 12.0 * NumpySum(m1) - 6.0 * NumpySum(m0);
+  return 12.0 * Sum(m1, SumOrder::kPairwise) - 6.0 * Sum(m0, SumOrder::kPairwise);
 }
 
 // sub_keys' Gini reading [10ah:479-481]: o = cumsum(pw) / Pm, L, cen.

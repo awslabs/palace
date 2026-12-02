@@ -54,11 +54,14 @@ double FAtMax(std::span<const double> v, std::span<const double> F);
 
 // _f_run(sel, Fi, Fo, closed) [10ah:187-198]: the factor of a sum of node turnings at the
 // node indices sel: one run of consecutive nodes (cyclic on a loop) telescopes to
-// Fi[first] + Fo[last]; else the sum of Fi + Fo over the nodes. A mask form beside it.
+// Fi[first] + Fo[last]; else the sum of Fi + Fo over the nodes in the stated order (the
+// product's by default; numpy's np.sum is kPairwise). A mask form beside it.
 double FRun(std::span<const std::size_t> sel, std::span<const double> Fi,
-            std::span<const double> Fo, bool closed);
+            std::span<const double> Fo, bool closed,
+            SumOrder order = SumOrder::kSequential);
 double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
-                std::span<const double> Fo, bool closed);
+                std::span<const double> Fo, bool closed,
+                SumOrder order = SumOrder::kSequential);
 
 }  // namespace palace::identv2
 

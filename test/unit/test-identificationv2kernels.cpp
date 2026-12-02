@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -202,6 +203,13 @@ TEST_CASE(
     CHECK(identv2::FRun(wrap, F.in, F.out, closed) == Hex(c.at("f_run_wrap")));
     CHECK(MaxRel({identv2::FRun(gaps, F.in, F.out, closed)}, {Hex(c.at("f_run_gaps"))}) <=
           1e-15);
+    // In numpy's order (shared commit S4) _f_hat, _f_lin and _f_run bit for bit.
+    constexpr auto pw = identv2::SumOrder::kPairwise;
+    CHECK(identv2::FHat(s, aphi, u, du, F.in, F.out, h, closed, T, q, pw) ==
+          Hexes(c.at("f_hat")));
+    CHECK(identv2::FLin(u, aphi, F.in, F.out, closed, identv2::Operand(du), pw) ==
+          Hex(c.at("f_lin")));
+    CHECK(identv2::FRun(gaps, F.in, F.out, closed, pw) == Hex(c.at("f_run_gaps")));
     std::vector<double> Fn(n);
     for (std::size_t i = 0; i < n; i++)
     {
@@ -248,12 +256,145 @@ TEST_CASE(
 
 TEST_CASE("IdentificationV2 statement sums in three orders", "[identificationv2][Serial]")
 {
-  // The product sums left to right; the test binary also reads reversed and numpy's
-  // pairwise blocks (design note 6.7 (iv)); the values are CPython's sums in those orders.
-  const std::vector<double> v(20, 0.1), w{1e16, 1.0, -1e16, 1.0};
+  // The product sums left to right; the test binary also reads reversed and numpy's np.sum
+  // (design note 6.7 (iv)); each from numpy's identity 0.0 (shared commit S4): numpy's
+  // np.sum of w is 1.0 and of negative zeros +0.0.
+  const std::vector<double> v(20, 0.1), w{1e16, 1.0, -1e16, 1.0}, z(3, -0.0);
   CHECK(identv2::Sum(v, identv2::SumOrder::kSequential) == 2.0000000000000004);
   CHECK(identv2::Sum(w, identv2::SumOrder::kSequential) == 1.0);
   CHECK(identv2::Sum(w, identv2::SumOrder::kReversed) == 0.0);
   CHECK(identv2::Sum({}, identv2::SumOrder::kPairwise) == 0.0);
-  CHECK(identv2::Sum(w, identv2::SumOrder::kPairwise) == 0.0);
+  CHECK(identv2::Sum(w, identv2::SumOrder::kPairwise) == 1.0);
+  for (const auto order : {identv2::SumOrder::kSequential, identv2::SumOrder::kReversed,
+                           identv2::SumOrder::kPairwise})
+  {
+    CHECK(SameBits(identv2::Sum(z, order), 0.0));
+    CHECK(SameBits(identv2::Sum({}, order), 0.0));
+  }
+}
+
+namespace
+{
+
+// sum_cases.py's draws(): splitmix64 from (set index << 32) + n, two draws z, y a value.
+std::uint64_t SplitMix64(std::uint64_t &state)
+{
+  state += 0x9E3779B97F4A7C15ULL;
+  std::uint64_t z = (state ^ (state >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+
+std::vector<double> Draws(const std::string &name, std::size_t set, std::size_t n)
+{
+  std::uint64_t state = (static_cast<std::uint64_t>(set) << 32) + n;
+  std::vector<double> out;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::uint64_t z = SplitMix64(state), y = SplitMix64(state);
+    const double u = static_cast<double>(z >> 11) * 0x1p-53, m = (u + u) - 1.0;
+    double v = (name == "positive") ? u : m;
+    v = (name == "cancel") ? std::ldexp(m, static_cast<int>(y % 86) - 30) : v;
+    v = (name == "tinyhuge")
+            ? ((i % 7 == 0) ? std::ldexp(static_cast<double>(1 + y % 8), -1074)
+                            : std::ldexp(m, static_cast<int>(y % 1961) - 960))
+            : v;
+    v = (name == "negzero") ? -0.0 : (name == "mixzero") ? ((z & 1) ? -0.0 : 0.0) : v;
+    v = (name == "nan" && i % 19 == 7) ? std::numeric_limits<double>::quiet_NaN() : v;
+    out.push_back(v);
+  }
+  return out;
+}
+
+// float.hex() strings ('nan' a NaN); equal = bit for bit, a NaN equal to a NaN.
+std::vector<double> HexList(const nlohmann::json &j)
+{
+  std::vector<double> v;
+  for (const auto &x : j)
+  {
+    const std::string s = x.get<std::string>();
+    v.push_back(s == "nan" ? std::numeric_limits<double>::quiet_NaN()
+                           : std::strtod(s.c_str(), nullptr));
+  }
+  return v;
+}
+
+bool SameValue(double a, double b)
+{
+  return (std::isnan(a) && std::isnan(b)) || SameBits(a, b);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 statement sums and extrema are numpy's over sizes",
+          "[identificationv2][Serial]")
+{
+  // sum-cases.json (sum_cases.py; numpy 2.5.5, shared commit S4): numpy's np.sum of seven
+  // sets at sizes 0..400 and np.max / np.min of three; a sequential sum is numpy's below 8.
+  std::ifstream in(StatementData() / "sum-cases.json");
+  REQUIRE(in.good());
+  const auto doc = nlohmann::json::parse(in);
+  const auto sets = doc.at("sets").get<std::vector<std::string>>();
+  for (std::size_t k = 0; k < sets.size(); k++)
+  {
+    INFO(sets[k]);
+    const auto want = HexList(doc.at("sum").at(sets[k]));
+    const bool extrema = doc.at("max").contains(sets[k]);
+    const auto hi = extrema ? HexList(doc.at("max").at(sets[k])) : std::vector<double>{};
+    const auto lo = extrema ? HexList(doc.at("min").at(sets[k])) : std::vector<double>{};
+    std::size_t pairwise = 0, sequential = 0, max = 0, min = 0;
+    for (std::size_t n = 0; n < want.size(); n++)
+    {
+      const auto v = Draws(sets[k], k, n);
+      pairwise += !SameValue(identv2::Sum(v, identv2::SumOrder::kPairwise), want[n]);
+      sequential +=
+          n < 8 && !SameValue(identv2::Sum(v, identv2::SumOrder::kSequential), want[n]);
+      double a = n ? v[0] : 0.0, b = a;
+      for (std::size_t i = 1; i < n; i++)
+      {
+        a = identv2::NumpyMaximum(a, v[i]);
+        b = identv2::NumpyMinimum(b, v[i]);
+      }
+      max += extrema && n && !SameValue(a, hi[n - 1]);
+      min += extrema && n && !SameValue(b, lo[n - 1]);
+    }
+    CHECK(want.size() == 401);
+    CHECK(pairwise == 0);
+    CHECK(sequential == 0);
+    CHECK(max == 0);
+    CHECK(min == 0);
+  }
+  // numpy's maximum and minimum of opposite zeros, in either order (the IEEE rule).
+  CHECK(!std::signbit(identv2::NumpyMaximum(-0.0, 0.0)));
+  CHECK(!std::signbit(identv2::NumpyMaximum(0.0, -0.0)));
+  CHECK(std::signbit(identv2::NumpyMinimum(0.0, -0.0)));
+  CHECK(std::signbit(identv2::NumpyMinimum(-0.0, 0.0)));
+}
+
+TEST_CASE("IdentificationV2 statement run factor in numpy's order is _f_run's",
+          "[identificationv2][Serial]")
+{
+  // sum-cases.json: the pinned file's own _f_run over m = 2..400 nodes with one gap (its
+  // np.sum branch), Fi a positive set and Fo |cancel| of 401 nodes (shared commit S4).
+  std::ifstream in(StatementData() / "sum-cases.json");
+  REQUIRE(in.good());
+  const auto doc = nlohmann::json::parse(in);
+  const auto want = HexList(doc.at("f_run"));
+  const auto Fi = Draws("positive", 0, 401);
+  auto Fo = Draws("cancel", 2, 401);
+  std::transform(Fo.begin(), Fo.end(), Fo.begin(), [](double x) { return std::abs(x); });
+  std::size_t pairwise = 0, sequential = 0;
+  for (std::size_t m = 2; m < 401; m++)
+  {
+    std::vector<std::size_t> sel(m);
+    std::iota(sel.begin(), sel.end(), 0);
+    std::transform(sel.begin() + m / 2, sel.end(), sel.begin() + m / 2,
+                   [](std::size_t i) { return i + 1; });
+    pairwise += !SameBits(identv2::FRun(sel, Fi, Fo, false, identv2::SumOrder::kPairwise),
+                          want[m - 2]);
+    sequential += m < 8 && !SameBits(identv2::FRun(sel, Fi, Fo, false), want[m - 2]);
+  }
+  CHECK(want.size() == 399);
+  CHECK(pairwise == 0);
+  CHECK(sequential == 0);
 }
