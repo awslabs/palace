@@ -54,6 +54,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - `Im{f}` and `Q` in `eig.csv` are computed from the energy balance of the eigenvectors
+    instead of the eigenvalues, whose error is amplified by up to 2Q in the quality factor.
+    A warning is printed when an eigenvalue differs from the energy balance by more than 10
+    times `Solver.Eigenmode.Tol`. [PR 1320](https://github.com/awslabs/palace/pull/1320).
   - Eigenmode simulations now postprocess the converged modes, with a warning, when fewer than
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.

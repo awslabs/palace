@@ -7,6 +7,7 @@
 #include <array>
 #include <complex>
 #include <functional>
+#include <map>
 #include <numbers>
 #include <vector>
 #include <mfem.hpp>
@@ -16,6 +17,7 @@
 #include "fem/mesh.hpp"
 #include "linalg/arpack.hpp"
 #include "linalg/divfree.hpp"
+#include "linalg/energybalance.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/floquetcorrection.hpp"
 #include "linalg/ksp.hpp"
@@ -912,8 +914,14 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     eigen->SetBMat(*KM);
     eigen->RescaleEigenvectors(num_report);
   }
-  std::vector<std::complex<double>> eigenvalues(num_report);
+  std::vector<std::complex<double>> eigenvalues(num_report), omegas(num_report);
   std::vector<double> errors_bkwd(num_report), errors_abs(num_report);
+  // Modes whose eigenvalue differs from the energy balance by more than 10 times the
+  // tolerance, and modes for which the eigenvalue is kept, by reason.
+  const double tol_eb = 10.0 * iodata.solver.eigenmode.tol;
+  std::vector<int> modes_eb;
+  double max_error_eb = 0.0;
+  std::map<EnergyBalanceStatus, std::vector<int>> modes_kept;
 
   // Combine the converged eigenvectors to start the next adaptation iteration: only the
   // combinations follow the refinement and rebalancing of the mesh.
@@ -944,15 +952,57 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
   ComplexVector E(Curl.Width());
   E.UseDevice(true);
-  for (int i = 0; i < num_report; i++)
   {
-    eigenvalues[i] = eigen->GetEigenvalue(i);
-    errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
-    errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
-    if (stage_eigenvectors)
+    // The frequency reported for each mode keeps the real part of the eigenvalue and takes
+    // the imaginary part from the energy balance of the eigenvector, with the operators of
+    // the problem it solves (the frequency-dependent terms of a nonlinear problem
+    // included): see GetEnergyBalanceFrequency.
+    ComplexVector y(Curl.Width());
+    y.UseDevice(true);
+    // As funcA2_full, with no value where a wave port mode solve does not converge, instead
+    // of an error after the eigenvalue solve.
+    const ExtraSystemMatrixFunction funcA2_eb = [&space_op](std::complex<double> lambda)
+        -> std::optional<std::unique_ptr<ComplexOperator>>
     {
+      auto A2 = space_op.TryGetExtraSystemOperator(lambda / 1i, Operator::DIAG_ZERO);
+      if (!A2.available)
+      {
+        return std::nullopt;
+      }
+      return std::move(A2.A2);
+    };
+    for (int i = 0; i < num_report; i++)
+    {
+      eigenvalues[i] = eigen->GetEigenvalue(i);
+      errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
+      errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
       eigen->GetEigenvector(i, E);
-      E.Get(eigenvectors[i].data(), E.Size(), false);
+
+      // Linear EVP has eigenvalue μ = -λ² = ω², quadratic EVP solves for eigenvalue λ = iω.
+      const std::complex<double> omega =
+          (!has_C && !has_A2) ? std::sqrt(eigenvalues[i]) : eigenvalues[i] / 1i;
+      const auto eb = GetEnergyBalanceFrequency(space_op.GetComm(), E, omega, *K, C.get(),
+                                                *M, has_A2 ? &funcA2_eb : nullptr, y);
+      omegas[i] = eb.omega;
+      if (eb.status != EnergyBalanceStatus::CONVERGED)
+      {
+        modes_kept[eb.status].push_back(i + 1);
+      }
+      if (i < num_requested)
+      {
+        // Relative difference of the eigenvalue and the frequency of the mode, that of
+        // their imaginary parts (a NaN is listed, but not kept as the maximum).
+        const double error_eb = std::abs(omega - omegas[i]) / std::abs(omegas[i]);
+        if (!(error_eb <= tol_eb))
+        {
+          modes_eb.push_back(i + 1);
+          max_error_eb = std::max(max_error_eb, error_eb);
+        }
+      }
+      if (stage_eigenvectors)
+      {
+        E.Get(eigenvectors[i].data(), E.Size(), false);
+      }
     }
   }
 
@@ -1022,20 +1072,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   std::vector<int> longitudinal;
   for (int i = 0; i < num_report; i++)
   {
-    // Get the eigenvalue and relative error.
-    std::complex<double> omega = eigenvalues[i];
+    // Get the frequency of the mode and the errors of the eigenpair.
+    std::complex<double> omega = omegas[i];
     double error_bkwd = errors_bkwd[i];
     double error_abs = errors_abs[i];
-    if (!has_C && !has_A2)
-    {
-      // Linear EVP has eigenvalue μ = -λ² = ω².
-      omega = std::sqrt(omega);
-    }
-    else
-    {
-      // Quadratic EVP solves for eigenvalue λ = iω.
-      omega /= 1i;
-    }
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
     // PostOperator for all postprocessing operations.
@@ -1088,6 +1128,61 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         (longitudinal.size() > 1) ? "have" : "has", longitudinal_tol);
   }
   post_op.MeasureFinalize(indicator);
+  if (!modes_kept.empty())
+  {
+    std::string reasons;
+    for (const auto &[status, modes] : modes_kept)
+    {
+      const char *reason = "";
+      switch (status)
+      {
+        case EnergyBalanceStatus::NO_ROOT:
+          reason = "no decay rate balances the imaginary part of the energy balance at the "
+                   "frequency of the eigenvalue";
+          break;
+        case EnergyBalanceStatus::NOT_CONVERGED:
+          reason = "the energy balance did not converge with the frequency-dependent terms";
+          break;
+        case EnergyBalanceStatus::NOT_EVALUATED:
+          reason = "the frequency-dependent terms could not be evaluated near the "
+                   "eigenvalue (a wave port mode solve did not converge)";
+          break;
+        case EnergyBalanceStatus::UNBALANCED:
+          reason = "the eigenvector does not balance its magnetic and electric energies at "
+                   "the frequency of the eigenvalue, so that it does not solve the problem "
+                   "there (as for a spurious gradient field)";
+          break;
+        case EnergyBalanceStatus::CONVERGED:
+          break;
+      }
+      reasons += fmt::format("\n Mode{} {}: {}", (modes.size() > 1) ? "s" : "",
+                             fmt::join(modes, ", "), reason);
+    }
+    Mpi::Warning("Im{{f}} and Q of the following modes are those of the eigenvalue, not of "
+                 "the energy balance of the eigenvector:{}\n",
+                 reasons);
+  }
+  if (!modes_eb.empty())
+  {
+    // The absolute error of an eigenvalue is shared by its real and imaginary parts, while
+    // the energy balance of the eigenvector, which gives the imaginary part of the reported
+    // frequency, is not affected by the error of the eigenvalue.
+    const bool unrefined = hybrid_seed && !iodata.solver.eigenmode.refine_nonlinear;
+    const bool plural = modes_eb.size() > 1;
+    Mpi::Warning("The eigenvalue{} of mode{} {} differ{} from the energy balance of the "
+                 "eigenvector{} by {}a relative {:.2e}, more than 10 times "
+                 "config[\"Solver\"][\"Eigenmode\"][\"Tol\"]: {}!\n",
+                 plural ? "s" : "", plural ? "s" : "", fmt::join(modes_eb, ", "),
+                 plural ? "" : "s", plural ? "s" : "", plural ? "up to " : "", max_error_eb,
+                 unrefined
+                     ? "the eigenpairs of the nonlinear problem are not refined "
+                       "(config[\"Solver\"][\"Eigenmode\"][\"RefineNonlinear\"]), and the "
+                       "frequencies are not accurate"
+                     : "the eigenvalues are not converged to the tolerance. Im{f} and Q "
+                       "are those of the energy balance, while Re{f}, that of the "
+                       "eigenvalue, can be off by a similar amount, which a smaller "
+                       "config[\"Solver\"][\"Linear\"][\"Tol\"] reduces");
+  }
   if (num_combined > 0 && ContinueAdaptation(adapt_it, space_op.GlobalTrueVSize(),
                                              indicator.Norml2(space_op.GetComm())))
   {

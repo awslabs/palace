@@ -12,7 +12,7 @@ SPDX-License-Identifier: Apache-2.0
 For eigenmode simulations,
 [`config["Problem"]["Type"]: "Eigenmode"`](../config/reference.md#config-problem),
 the user should specify a nonzero (but arbitrarily small) frequency above which to search
-for eigenmodes. The computed eigenvalues are written to an ASCII file named `eig.csv`, in
+for eigenmodes. The computed eigenfrequencies are written to an ASCII file named `eig.csv`, in
 the directory specified by
 [`config["Problem"]["Output"]`](../config/reference.md#config-problem). Also in
 this file are the mode quality factors and errors (absolute and backward) computed for each
@@ -20,6 +20,20 @@ eigenpair, and, for models with
 [perfectly matched layers](boundaries.md#Perfectly-matched-layer), the fraction of the
 field energy of each mode in the PML regions, which identifies the spurious modes of the
 layer.
+
+The real part of each frequency, `Re{f}`, is that of the eigenvalue, while its imaginary
+part, `Im{f}`, and the quality factor `Q` are computed from the energy balance of the
+eigenvector: the decay rate at which the power the mode dissipates balances the decay of
+its stored energy ([reference](../reference.md#Eigenmode-calculations)). The eigenvalue
+solver computes an eigenvalue to within an absolute error which is shared by its real and
+imaginary parts, and for a weakly damped mode, whose imaginary part is a fraction
+``1/(2Q)`` of the frequency, the quality factor of the eigenvalue can be far less accurate
+than its backward error suggests. *Palace* warns when an eigenvalue differs from the energy
+balance of its eigenvector by more than ten times
+[`config["Solver"]["Eigenmode"]["Tol"]`](../config/reference.md#config-solver-eigenmode),
+relative to the frequency: the eigenvalues are then not converged to the tolerance, and a
+smaller [`config["Solver"]["Linear"]["Tol"]`](../config/reference.md#config-solver-linear)
+reduces the error of `Re{f}`.
 
 With adaptive mesh refinement, the eigenvalue solves of later adaptation iterations can
 start from the eigenmodes of the previous one, transferred to the refined mesh, and then
