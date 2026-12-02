@@ -31,6 +31,26 @@ ChordRecord Record(const Guard &guard, std::span<const double> phi,
                    std::span<const std::uint8_t> isV, std::span<const double> Fi,
                    std::span<const double> Fo);
 
+// THE FACTOR AT AN EXTREMUM OF COMPUTED KEYS (gap G-U32, ruling P2-R14). Stage A reads
+// every factor taken at a maximum (a node group's F_pk [10ah:368], a core's F_cores [:695])
+// or at a minimum (F_Cmax [:678], a gap's F_gaps [:701], S-JOIN's [:713]) of keys through
+// these two, and each chooses the station whose factor is taken in one line: today the
+// pinned rule, _f_at_max's (the element that is the extremum; at an exact tie the largest
+// F). It does not tell apart keys within the arithmetic bound of each other (the gate lists
+// such ties: ruling P2-R12); the tie-free form owed by the rule lane (the largest F among
+// the stations within tau of the extremum) replaces these two lines.
+double FactorAtMaximum(std::span<const double> keys, std::span<const double> F)
+{
+  return FAtMax(keys, F);
+}
+
+double FactorAtMinimum(std::span<const double> keys, std::span<const double> F)
+{
+  std::vector<double> negated(keys.size());
+  std::transform(keys.begin(), keys.end(), negated.begin(), [](double x) { return -x; });
+  return FAtMax(negated, F);
+}
+
 namespace
 {
 
@@ -255,7 +275,7 @@ SharpGroup LowGroup(const Guard &guard, const ReadingAtoms &atoms,
   {
     q.peak = NumpyMaximum(q.peak, x);
   }
-  q.F_pk = FAtMax(vs, Fs);
+  q.F_pk = FactorAtMaximum(vs, Fs);
   q.F_tot = FRunMask(sel, atoms.Fi, atoms.Fo, atoms.closed);
   return q;
 }
@@ -560,7 +580,7 @@ void Concentration(const Guard &guard, const StatementDefaults &p, ReadingAtoms 
   const ConcSum K1(guard, atoms.s, atoms.phiD, atoms.wA, ell, atoms.closed, atoms.T);
   const ConcSum K2(guard, atoms.s, atoms.phiD, atoms.wA, 2 * ell, atoms.closed, atoms.T);
   const auto k1 = K1(atoms.st), k2 = K2(atoms.st);
-  std::vector<double> aphiD(n), uD(n), zeros(n, 0.0), mC(ns);
+  std::vector<double> aphiD(n), uD(n), zeros(n, 0.0);
   for (std::size_t i = 0; i < n; i++)
   {
     aphiD[i] = std::abs(atoms.phiD[i]);
@@ -576,9 +596,8 @@ void Concentration(const Guard &guard, const StatementDefaults &p, ReadingAtoms 
   {
     atoms.C[k] = Degrees(ell * NumpyMaximum(0.0, std::abs(k1[k]) - std::abs(k2[k])));
     atoms.F_C[k] = ell * (f1[k] + f2[k]);
-    mC[k] = -atoms.C[k];
   }
-  atoms.F_Cmax = ns ? FAtMax(mC, atoms.F_C) : 0.0;
+  atoms.F_Cmax = ns ? FactorAtMinimum(atoms.C, atoms.F_C) : 0.0;
   atoms.hi = guard.Cmp(k10a_581_13, Operand(atoms.C), CmpOp::kGt, Operand(p.c_hi),
                        WithF(atoms.F_C));
   atoms.lo = guard.Cmp(k10a_581_28, Operand(atoms.C), CmpOp::kGt, Operand(p.c_lo),
@@ -605,14 +624,15 @@ void RunCores(std::span<const double> pos, std::span<const double> Cs,
         cmax = NumpyMaximum(cmax, Cs[i]);
       }
       run.cores.push_back(Core{pos[j], pos[k], cmax});
-      run.F_cores.push_back(FAtMax(Cs.subspan(j, k + 1 - j), Fs.subspan(j, k + 1 - j)));
+      run.F_cores.push_back(
+          FactorAtMaximum(Cs.subspan(j, k + 1 - j), Fs.subspan(j, k + 1 - j)));
       j = k;
     }
   }
 }
 
 // The gaps between a run's cores [10ah:698-701]: the smallest C of each (inf when empty)
-// and its factor (FAtMax of -C; 0 for an empty gap).
+// and its factor (at that minimum; 0 for an empty gap).
 void RunGaps(std::span<const double> pos, std::span<const double> Cs,
              std::span<const double> Fs, ConcRun &run)
 {
@@ -623,14 +643,14 @@ void RunGaps(std::span<const double> pos, std::span<const double> Cs,
     const std::size_t g1 =
         std::lower_bound(pos.begin(), pos.end(), run.cores[q + 1].a) - pos.begin();
     double cmin = std::numeric_limits<double>::infinity();
-    std::vector<double> mC;
     for (std::size_t i = g0; i < g1; i++)
     {
       cmin = NumpyMinimum(cmin, Cs[i]);
-      mC.push_back(-Cs[i]);
     }
     run.gaps_c.push_back(cmin);
-    run.F_gaps.push_back((g1 > g0) ? FAtMax(mC, Fs.subspan(g0, g1 - g0)) : 0.0);
+    run.F_gaps.push_back(
+        (g1 > g0) ? FactorAtMinimum(Cs.subspan(g0, g1 - g0), Fs.subspan(g0, g1 - g0))
+                  : 0.0);
   }
 }
 
@@ -672,7 +692,8 @@ void ConcRuns(ReadingAtoms &atoms)
 }
 
 // One gap between two runs A, B (the station indices gap): S-JOIN when its smallest C is at
-// or above c_lo (1 - band) [10ah:712-714] (10a:611:24; F = FAtMax(-seg, F_seg): PQ13).
+// or above c_lo (1 - band) [10ah:712-714] (10a:611:24; F = the factor at seg's minimum:
+// PQ13).
 void SJoinGap(const Guard &guard, const StatementDefaults &p, const ReadingAtoms &atoms,
               std::span<const std::size_t> gap, ConcRun &A, ConcRun &B)
 {
@@ -680,16 +701,16 @@ void SJoinGap(const Guard &guard, const StatementDefaults &p, const ReadingAtoms
   {
     return;
   }
-  std::vector<double> mseg, F_seg;
+  std::vector<double> seg, F_seg;
   double smin = atoms.C[gap.front()];
   for (const std::size_t k : gap)
   {
     smin = NumpyMinimum(smin, atoms.C[k]);
-    mseg.push_back(-atoms.C[k]);
+    seg.push_back(atoms.C[k]);
     F_seg.push_back(atoms.F_C[k]);
   }
   if (guard.Cmp(k10a_611_24, smin, CmpOp::kGe, p.c_lo * (1 - p.band), std::nullopt, 0.0,
-                FAtMax(mseg, F_seg)))
+                FactorAtMinimum(seg, F_seg)))
   {
     A.jn_out = B.jn_in = true;
   }

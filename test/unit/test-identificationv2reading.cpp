@@ -31,6 +31,16 @@
 #include "models/identificationv2sites.hpp"
 #include "models/identificationv2statement.hpp"
 
+namespace palace::identv2
+{
+
+// The factor at an extremum of computed keys (gap G-U32, ruling P2-R14), defined in
+// identificationv2reading.cpp (stage A's one place for that choice).
+double FactorAtMaximum(std::span<const double> keys, std::span<const double> F);
+double FactorAtMinimum(std::span<const double> keys, std::span<const double> F);
+
+}  // namespace palace::identv2
+
 using namespace palace;
 
 namespace
@@ -204,7 +214,8 @@ void AtomsCompare::AtMax(const std::string &f, double got, double want,
       std::ostringstream o;
       o.precision(17);
       o << "chain " << chain_ << " " << f << ": stations +" << imax << " / +" << i
-        << ", keys " << kmax << " / " << keys[i] << ", F " << want << " / " << F[i];
+        << ", keys " << kmax << " / " << keys[i] << ", F " << want << " / " << F[i]
+        << ", F ratio " << std::max(want, got) / std::min(want, got);
       ties_.push_back(o.str());
       return;
     }
@@ -599,6 +610,24 @@ TEST_CASE("IdentificationV2 statement concentration sum is conc_sum's",
             std::bit_cast<std::uint64_t>(want[k]));
     }
   }
+}
+
+// Gap G-U32 (ruling P2-R14): stage A's factor at an extremum of keys is the pinned rule's
+// (_f_at_max: the element that is the extremum; at an exact tie, signed zeros too, the
+// largest F); a key one ulp off the extremum is not a tie.
+TEST_CASE("IdentificationV2 statement factor at an extremum is the pinned rule's",
+          "[identificationv2][Serial]")
+{
+  const std::vector<double> F = {5.0, 2.0, 7.0, 4.0, 9.0};
+  const std::vector<double> high = {1.0, 3.0, 2.0, 3.0, std::nextafter(3.0, 0.0)};
+  const std::vector<double> low = {2.0, -1.0, 0.5, -1.0, std::nextafter(-1.0, 0.0)};
+  CHECK(identv2::FactorAtMaximum(high, F) == 4.0);
+  CHECK(identv2::FactorAtMinimum(low, F) == 4.0);
+  const std::vector<double> zeros = {0.0, -0.0, 1.0}, zeros_low = {0.0, -0.0, -1.0};
+  const std::vector<double> F3 = {5.0, 2.0, 7.0}, F3r = {2.0, 5.0, 7.0};
+  CHECK(identv2::FactorAtMaximum(zeros_low, F3) == 5.0);
+  CHECK(identv2::FactorAtMinimum(zeros, F3) == 5.0);
+  CHECK(identv2::FactorAtMaximum(zeros_low, F3r) == 5.0);
 }
 
 // Ruling P2-R16: ConcSum's windowed form = the full form bit for bit, both sum orders, on
