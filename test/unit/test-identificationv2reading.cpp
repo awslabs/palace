@@ -523,14 +523,15 @@ bool NeedleTip(const std::string &name)
 }
 
 // The sets of PALACE_IDV2_STAGE_A: every <set>-in.npz with its asset <set>-a.npz (every
-// atom) or <set>-r.npz (the atoms res holds).
-std::vector<std::pair<std::string, std::filesystem::path>> StageASets(const char *dir)
+// atom) or <set>-r.npz (the atoms res holds); with a prefix, the sets whose name has it.
+std::vector<std::pair<std::string, std::filesystem::path>>
+StageASets(const char *dir, const std::string &prefix = "")
 {
   std::vector<std::pair<std::string, std::filesystem::path>> sets;
   for (const auto &e : std::filesystem::directory_iterator(dir))
   {
     const std::string name = e.path().filename().string();
-    if (name.ends_with("-in.npz"))
+    if (name.starts_with(prefix) && name.ends_with("-in.npz"))
     {
       sets.emplace_back(name.substr(0, name.size() - 7), e.path().parent_path());
     }
@@ -696,86 +697,175 @@ TEST_CASE(
   same(identv2::Guard(T), s, a, w, false, T, q);
 }
 
+namespace
+{
+
+// THE STAGE-A GATE OF ONE SET (base / set-in.npz): StageA on every chain against the set's
+// asset, set-a.npz (dump_stage_a.py: every atom) or set-r.npz (dump_chain_reading.py: the
+// atoms res holds), compared as AtomsCompare does; a summary warned; the C++ atoms written
+// under out / set when out is given. Returns the factors taken at a tie (ruling P2-R12).
+std::size_t StageAGateSet(const std::string &set, const std::filesystem::path &base,
+                          const char *out)
+{
+  const bool full = std::filesystem::exists(base / (set + "-a.npz"));
+  const auto inputs = StageAInputs(identv2::io::ReadColumns(base / (set + "-in.npz")));
+  std::vector<identv2::ReadingAtoms> want;
+  if (full)
+  {
+    want = identv2::io::AtomsFromColumns(identv2::io::ReadColumns(base / (set + "-a.npz")));
+  }
+  else
+  {
+    for (auto &r : identv2::io::ReadingsFromColumns(
+             identv2::io::ReadColumns(base / (set + "-r.npz"))))
+    {
+      want.push_back(std::move(r.atoms));
+    }
+  }
+  REQUIRE(want.size() == inputs.size());
+  AtomsCompare cmp(1e-7);
+  std::vector<identv2::ReadingAtoms> got;
+  std::size_t equal = 0;
+  for (std::size_t k = 0; k < inputs.size(); k++)
+  {
+    const identv2::Guard guard(inputs[k].X);
+    got.push_back(identv2::StageA(guard, inputs[k].chain));
+    equal += cmp.Chain(got.back(), want[k], full, k);
+  }
+  std::ostringstream summary;
+  summary.precision(3);
+  summary << "stage A " << set << (full ? " (every atom)" : " (res's atoms)") << ": "
+          << equal << " of " << inputs.size() << " chains equal; largest key difference "
+          << cmp.MaxKey() << ", largest factor difference (relative) " << cmp.MaxFactor()
+          << "; factors at a tie of their keys (ruling P2-R12) " << cmp.Ties().size();
+  for (const auto &[field, n] : cmp.Fails())
+  {
+    summary << "; " << field << " " << n;
+  }
+  for (const auto &tie : cmp.Ties())
+  {
+    summary << "; tie: " << tie;
+  }
+  WARN(summary.str());
+  for (const auto &line : cmp.First())
+  {
+    UNSCOPED_INFO(line);
+  }
+  CHECK(equal == inputs.size());
+  if (out)
+  {
+    identv2::io::WriteColumns(std::filesystem::path(out) / set,
+                              identv2::io::AtomsColumns(got));
+  }
+  return cmp.Ties().size();
+}
+
+}  // namespace
+
 TEST_CASE("IdentificationV2 statement stage A reads the pinned file's stage-A atoms",
           "[identificationv2][Serial]")
 {
-  // PALACE_IDV2_STAGE_A: a directory of <set>-in.npz (the lane tool stagea_inputs.py)
-  // beside the shared commits' assets of the same set, <set>-a.npz (dump_stage_a.py: every
-  // atom) or <set>-r.npz (dump_chain_reading.py: the atoms res holds); deflated members
-  // need a build with zlib (else a directory of .npy). PALACE_IDV2_STAGE_A_OUT: where the
-  // C++ atoms of each set are written (io::AtomsColumns) for compare_chain_reading.py and
-  // the byte compare of two builds.
+  // PALACE_IDV2_STAGE_A: a directory of <set>-in.npz (stagea_inputs.py) beside the assets
+  // of the same set, <set>-a.npz or <set>-r.npz (StageAGateSet); deflated members need a
+  // build with zlib (else a directory of .npy). PALACE_IDV2_STAGE_A_OUT: where the C++
+  // atoms of each set are written (io::AtomsColumns) for compare_chain_reading.py and the
+  // byte compare of two builds.
   const char *dir = std::getenv("PALACE_IDV2_STAGE_A");
   if (!dir)
   {
     SKIP("Set PALACE_IDV2_STAGE_A to a directory of stage-A inputs and assets to run it");
   }
-  const char *out = std::getenv("PALACE_IDV2_STAGE_A_OUT");
   const auto sets = StageASets(dir);
   REQUIRE(!sets.empty());
   for (const auto &[set, base] : sets)
   {
-    const bool full = std::filesystem::exists(base / (set + "-a.npz"));
-    const auto inputs = StageAInputs(identv2::io::ReadColumns(base / (set + "-in.npz")));
-    std::vector<identv2::ReadingAtoms> want;
-    if (full)
-    {
-      want =
-          identv2::io::AtomsFromColumns(identv2::io::ReadColumns(base / (set + "-a.npz")));
-    }
-    else
-    {
-      for (auto &r : identv2::io::ReadingsFromColumns(
-               identv2::io::ReadColumns(base / (set + "-r.npz"))))
-      {
-        want.push_back(std::move(r.atoms));
-      }
-    }
-    REQUIRE(want.size() == inputs.size());
-    AtomsCompare cmp(1e-7);
-    std::vector<identv2::ReadingAtoms> got;
-    std::size_t equal = 0;
-    for (std::size_t k = 0; k < inputs.size(); k++)
-    {
-      const identv2::Guard guard(inputs[k].X);
-      got.push_back(identv2::StageA(guard, inputs[k].chain));
-      equal += cmp.Chain(got.back(), want[k], full, k);
-    }
-    std::ostringstream summary;
-    summary.precision(3);
-    summary << "stage A " << set << (full ? " (every atom)" : " (res's atoms)") << ": "
-            << equal << " of " << inputs.size() << " chains equal; largest key difference "
-            << cmp.MaxKey() << ", largest factor difference (relative) " << cmp.MaxFactor()
-            << "; factors at a tie of their keys (ruling P2-R12) " << cmp.Ties().size();
-    for (const auto &[field, n] : cmp.Fails())
-    {
-      summary << "; " << field << " " << n;
-    }
-    for (const auto &tie : cmp.Ties())
-    {
-      summary << "; tie: " << tie;
-    }
-    WARN(summary.str());
-    for (const auto &line : cmp.First())
-    {
-      UNSCOPED_INFO(line);
-    }
-    CHECK(equal == inputs.size());
-    if (out)
-    {
-      identv2::io::WriteColumns(std::filesystem::path(out) / set,
-                                identv2::io::AtomsColumns(got));
-    }
+    StageAGateSet(set, base, std::getenv("PALACE_IDV2_STAGE_A_OUT"));
   }
 }
+
+namespace
+{
+
+// THE GUARD RECORDS OF ONE SET (base / set-sites.jsonl, stagea_inputs.py --sites): per
+// chain and call string the records, values and flips of the pinned file's stage A, which
+// the C++ must make; the values inside the guard are counted and listed (equal but for
+// values within the arithmetic bound of the guard's edge, design note 6.5 (c)). A set
+// without its records is passed over.
+void StageARecordsSet(const std::string &set, const std::filesystem::path &base)
+{
+  std::ifstream lines(base / (set + "-sites.jsonl"));
+  if (!lines.good())
+  {
+    return;
+  }
+  const auto inputs = StageAInputs(identv2::io::ReadColumns(base / (set + "-in.npz")));
+  std::set<std::string> sites, bad;
+  std::vector<std::string> first_bad;  // the first bad chain of each site
+  std::size_t k = 0, equal = 0, inside = 0;
+  for (std::string line; std::getline(lines, line); k++)
+  {
+    const auto rec = nlohmann::json::parse(line);
+    REQUIRE(rec.at("k").get<std::size_t>() == k);
+    SiteCounts sink;
+    const identv2::Guard guard(inputs.at(k).X, &sink);
+    identv2::StageA(guard, inputs[k].chain);
+    std::map<std::string, SiteRecord> want;
+    for (const auto &[site, v] : rec.at("s").items())
+    {
+      want[site] = {v[0].get<long>(), v[1].get<long>(), v[2].get<long>(), v[3].get<long>(),
+                    (v.size() > 4 && !v[4].is_null()) ? v[4].get<double>() : std::nan("")};
+    }
+    bool same = true;
+    for (const auto &[site, w] : want)
+    {
+      sites.insert(site);
+      const auto it = sink.counts.find(site);
+      const SiteRecord g = (it == sink.counts.end()) ? SiteRecord{} : it->second;
+      const bool gs = std::isnan(w.gsum) || g.gsum == w.gsum ||
+                      std::abs(g.gsum - w.gsum) <= 1e-9 * std::abs(w.gsum);
+      const bool ok =
+          g.records == w.records && g.values == w.values && g.flips == w.flips && gs;
+      inside += (g.inside != w.inside);
+      if (!ok && bad.insert(site).second)
+      {
+        std::ostringstream o;
+        o << "chain " << k << " site " << site << ": " << g.records << " " << g.values
+          << " " << g.flips << " " << g.gsum << " for " << w.records << " " << w.values
+          << " " << w.flips << " " << w.gsum;
+        first_bad.push_back(o.str());
+      }
+      same = same && ok;
+    }
+    for (const auto &[site, g] : sink.counts)
+    {
+      if (!want.count(site) && bad.insert(site).second)
+      {
+        first_bad.push_back("chain " + std::to_string(k) + " site " + site + ": " +
+                            std::to_string(g.records) + " records for 0");
+      }
+      same = same && want.count(site);
+      sites.insert(site);
+    }
+    equal += same;
+  }
+  REQUIRE(k == inputs.size());
+  for (const auto &line : first_bad)  // kept until here: a passing REQUIRE drops an info
+  {
+    UNSCOPED_INFO(line);
+  }
+  CHECK(bad.empty());
+  WARN("stage A's guard records "
+       << set << ": " << equal << " of " << k << " chains equal; sites equal "
+       << sites.size() - bad.size() << " of " << sites.size() << "; " << inside
+       << " (chain, site) inside-guard counts differ");
+}
+
+}  // namespace
 
 TEST_CASE("IdentificationV2 statement stage A makes the pinned file's guard records",
           "[identificationv2][Serial]")
 {
-  // PALACE_IDV2_STAGE_A's <set>-sites.jsonl (stagea_inputs.py --sites): per chain and call
-  // string the records, values and flips of the pinned file's stage A, which the C++ must
-  // make; the values inside the guard are counted and listed (equal but for values within
-  // the arithmetic bound of the guard's edge, design note 6.5 (c)).
+  // PALACE_IDV2_STAGE_A's <set>-sites.jsonl beside its inputs (StageARecordsSet).
   const char *dir = std::getenv("PALACE_IDV2_STAGE_A");
   if (!dir)
   {
@@ -783,67 +873,30 @@ TEST_CASE("IdentificationV2 statement stage A makes the pinned file's guard reco
   }
   for (const auto &[set, base] : StageASets(dir))
   {
-    std::ifstream lines(base / (set + "-sites.jsonl"));
-    if (!lines.good())
-    {
-      continue;
-    }
-    const auto inputs = StageAInputs(identv2::io::ReadColumns(base / (set + "-in.npz")));
-    std::set<std::string> sites, bad;
-    std::size_t k = 0, equal = 0, inside = 0;
-    for (std::string line; std::getline(lines, line); k++)
-    {
-      const auto rec = nlohmann::json::parse(line);
-      REQUIRE(rec.at("k").get<std::size_t>() == k);
-      SiteCounts sink;
-      const identv2::Guard guard(inputs.at(k).X, &sink);
-      identv2::StageA(guard, inputs[k].chain);
-      std::map<std::string, SiteRecord> want;
-      for (const auto &[site, v] : rec.at("s").items())
-      {
-        want[site] = {
-            v[0].get<long>(), v[1].get<long>(), v[2].get<long>(), v[3].get<long>(),
-            (v.size() > 4 && !v[4].is_null()) ? v[4].get<double>() : std::nan("")};
-      }
-      bool same = true;
-      for (const auto &[site, w] : want)
-      {
-        sites.insert(site);
-        const auto it = sink.counts.find(site);
-        const SiteRecord g = (it == sink.counts.end()) ? SiteRecord{} : it->second;
-        const bool gs = std::isnan(w.gsum) || g.gsum == w.gsum ||
-                        std::abs(g.gsum - w.gsum) <= 1e-9 * std::abs(w.gsum);
-        const bool ok =
-            g.records == w.records && g.values == w.values && g.flips == w.flips && gs;
-        inside += (g.inside != w.inside);
-        if (!ok && bad.insert(site).second)
-        {
-          UNSCOPED_INFO("chain " << k << " site " << site << ": " << g.records << " "
-                                 << g.values << " " << g.flips << " " << g.gsum << " for "
-                                 << w.records << " " << w.values << " " << w.flips << " "
-                                 << w.gsum);
-        }
-        same = same && ok;
-      }
-      for (const auto &[site, g] : sink.counts)
-      {
-        if (!want.count(site) && bad.insert(site).second)
-        {
-          UNSCOPED_INFO("chain " << k << " site " << site << ": " << g.records
-                                 << " records for 0");
-        }
-        same = same && want.count(site);
-        sites.insert(site);
-      }
-      equal += same;
-    }
-    REQUIRE(k == inputs.size());
-    WARN("stage A's guard records "
-         << set << ": " << equal << " of " << k << " chains equal; sites equal "
-         << sites.size() - bad.size() << " of " << sites.size() << "; " << inside
-         << " (chain, site) inside-guard counts differ");
-    CHECK(bad.empty());
+    StageARecordsSet(set, base);
   }
+}
+
+// THE ALWAYS-RUN STAGE-A GATE (rulings P2-R18, P2-R22): the in-tree fixture stagea-* (the
+// review's four families map12_arm_end_d3, map12_loop_p10, r16_cvertex135, f17_c170_r2 by
+// stagea_inputs.py --fixture's rule; every member stored, so read on any build) read as the
+// lane's gate reads the ten sets: every stage-A field (the ties of P2-R12 counted) and the
+// guard records.
+TEST_CASE("IdentificationV2 statement stage A reads the in-tree fixture as the pinned file",
+          "[identificationv2][Serial]")
+{
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  const auto sets = StageASets(dir.c_str(), "stagea-");
+  REQUIRE(sets.size() == 5);  // att and r18: one chain each (the gate's), map, r16, r17
+  std::size_t ties = 0;
+  for (const auto &[set, base] : sets)
+  {
+    REQUIRE(std::filesystem::exists(base / (set + "-sites.jsonl")));
+    ties += StageAGateSet(set, base, nullptr);
+    StageARecordsSet(set, base);
+  }
+  WARN("stage A on the in-tree fixture: factors at a tie of their keys " << ties);
 }
 
 TEST_CASE("IdentificationV2 statement stage A keeps its discrete fields under input moves",
