@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_HPP
 
+#include <cstdint>
 #include <string_view>
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -55,6 +56,15 @@ bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &req
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     const IoData &iodata, const mfem::ParMesh &mesh, double matching_radius);
+
+// THE SEAM's NAMED STOPS of package P2 (P1's form: each on every process alike, its
+// argument a global quantity). PERMANENT in version 1 (ruling P2-R2; design note 8.4): the
+// class statement reads at the library radius 1.9 um only, |R_um / 1.9 - 1| <= 1e-12.
+void StopOnProfile(double R_um);
+// TEMPORARY (ruling P2-R27 (2); THE INTEGRATION ROUND REMOVES IT when it wires the fold
+// page's frame of a plane): version 1 reads no chain off the z planes; chains = the count
+// ClassifyChains lists on the root, broadcast.
+void StopOnChainsOffZPlanes(std::int64_t chains);
 
 }  // namespace palace::identv2
 

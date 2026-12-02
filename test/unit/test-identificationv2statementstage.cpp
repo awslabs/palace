@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "models/identificationv2.hpp"
 #include "models/identificationv2statement.hpp"
 
 using namespace palace;
@@ -221,4 +223,32 @@ TEST_CASE("IdentificationV2 statement stage lists chains off the z planes (tempo
   CHECK(stage.chains[1].reading.atoms.P.empty());
   CHECK(stage.chains[0].frame.planar);
   CHECK(!stage.chains[0].reading.atoms.P.empty());
+}
+
+TEST_CASE("IdentificationV2 seam stops by name off the profile radius 1.9 um",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R2 (design note 8.4), PERMANENT in version 1: the seam's named stop on every
+  // process alike, at the profile line.
+  using Catch::Matchers::ContainsSubstring;
+  CHECK_NOTHROW(identv2::StopOnProfile(1.9));
+  CHECK_NOTHROW(identv2::StopOnProfile(1.9 * (1 + 0.5e-12)));
+  CHECK_THROWS_WITH(identv2::StopOnProfile(1.9 * (1 + 2e-12)),
+                    ContainsSubstring("IDENTIFICATION v2 STOP (ruling P2-R2)"));
+  CHECK_THROWS_WITH(identv2::StopOnProfile(2.0),
+                    ContainsSubstring("this run's matching radius is 2 um"));
+}
+
+TEST_CASE("IdentificationV2 seam stops by name on chains off the z planes (temporary stop)",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R27 (2), TEMPORARY: THE INTEGRATION ROUND REMOVES THIS STOP when it wires the
+  // fold page's frame of a plane (a design with an air bridge or a bump's rim must not stop
+  // a run on our main).
+  using Catch::Matchers::ContainsSubstring;
+  CHECK_NOTHROW(identv2::StopOnChainsOffZPlanes(0));
+  CHECK_THROWS_WITH(
+      identv2::StopOnChainsOffZPlanes(3),
+      ContainsSubstring("IDENTIFICATION v2 STOP (ruling P2-R27, temporary): 3 "
+                        "chains do not lie in a plane z = const"));
 }

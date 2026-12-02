@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <fmt/format.h>
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2statement.hpp"
 #include "utils/iodata.hpp"
 #include "utils/outputdir.hpp"
 
@@ -131,6 +132,26 @@ void RouteIdentification(
     WriteEdgeStageDump(dir,
                        EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
   }
+}
+
+void StopOnProfile(double R_um)
+{
+  MFEM_VERIFY(ProfileAccepted(R_um),
+              "IDENTIFICATION v2 STOP (ruling P2-R2): the class statement reads at the "
+              "library radius 1.9 um only; this run's matching radius is "
+                  << fmt::format("{:.17g}", R_um)
+                  << " um (|R / 1.9 - 1| above 1e-12): the statement's windows at another "
+                     "radius are a rule question (design note 2.2 (c)).");
+}
+
+void StopOnChainsOffZPlanes(std::int64_t chains)
+{
+  MFEM_VERIFY(chains == 0,
+              "IDENTIFICATION v2 STOP (ruling P2-R27, temporary): "
+                  << chains
+                  << " chains do not lie in a plane z = const (the spread of their z is "
+                     "beyond the length guard); version 1 reads no chain off the z planes "
+                     "until the fold page's frame of a plane is wired.");
 }
 
 }  // namespace palace::identv2
