@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include "models/identificationv2sites.hpp"
 #include "models/identificationv2sitesp2.hpp"
 
@@ -126,6 +127,28 @@ std::vector<int> PlaneLayers(const Guard &guard, std::span<const double> z, doub
     layer[order[k]] = cur;
   }
   return layer;
+}
+
+// meets(zlo, zhi, lo, hi, link) [plane_rule.py]: per layer the two guarded compares, the
+// second read only when the first holds (Python's 'and').
+std::vector<int> LayersMet(const Guard &guard, std::span<const double> lo,
+                           std::span<const double> hi, double zlo, double zhi, double link)
+{
+  if (lo.size() != hi.size())
+  {
+    throw std::invalid_argument(
+        "LayersMet: the layers' lower and upper bounds differ in count");
+  }
+  std::vector<int> met;
+  for (std::size_t k = 0; k < lo.size(); k++)
+  {
+    if (guard.Cmp(sites_p2::kp2_meets_lo, lo[k] - link, CmpOp::kLe, zhi) &&
+        guard.Cmp(sites_p2::kp2_meets_hi, hi[k] + link, CmpOp::kGe, zlo))
+    {
+      met.push_back(int(k));
+    }
+  }
+  return met;
 }
 
 // HatSum's weight [r6h:88]: np.where(x <= 1, 2.0 / 3.0 - x ** 2 + 0.5 * x ** 3, np.where(x

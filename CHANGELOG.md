@@ -97,7 +97,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried
     through the statement, `identificationv2firstorder.cpp`), its shared kernels
-    (`identificationv2kernels.cpp`, with the plane and layer rules of a chain), the
+    (`identificationv2kernels.cpp`, with the plane and layer rules of a chain and the layers
+    a chain off the planes meets), the
     constants as one table (`identificationv2statementconstants.hpp`) and one generated
     site table per pinned file (`identificationv2sites*.hpp`, written by
     `test/identificationv2/statement/gen_sites.py`; `scripts/check-identificationv2-sites`

@@ -365,8 +365,10 @@ TEST_CASE("IdentificationV2 site tables are keyed on the record's call strings",
   CHECK(st::k10a_292_14b.rows.empty());
   CHECK(st::kr6_38_11.file == "r6");
   CHECK(identv2::sites_p2::kp2_plane.kind == identv2::GuardKind::kL);
-  CHECK(identv2::sites_p2::kTable.size() == 2);
+  CHECK(identv2::sites_p2::kTable.size() == 4);
   CHECK(identv2::sites_p2::kp2_layer.call == "p2:layer");
+  CHECK(identv2::sites_p2::kp2_meets_lo.call == "p2:meets-lo");
+  CHECK(identv2::sites_p2::kp2_meets_hi.kind == identv2::GuardKind::kL);
 }
 
 namespace

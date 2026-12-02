@@ -119,6 +119,15 @@ bool PlanarChain(const Guard &guard, std::span<const double> xyz);
 // it meets.
 std::vector<int> PlaneLayers(const Guard &guard, std::span<const double> z, double link);
 
+// THE LAYERS A NON-PLANAR CHAIN MEETS (ruling P2-R27; P3-R1 (c); plane_rule.py meets; sites
+// 'p2:meets-lo', 'p2:meets-hi', kind L): the chain's z range [zlo, zhi] (statement um)
+// meets layer k of extent [lo[k], hi[k]] (the smallest and largest plane height of its
+// planar chains) when lo[k] - link <= zhi and hi[k] + link >= zlo, each by the rule of a
+// decision (within the guard it reads as at the threshold: met); the layers met, in
+// increasing order. link: the layer rule's own (kLayerLinkUm).
+std::vector<int> LayersMet(const Guard &guard, std::span<const double> lo,
+                           std::span<const double> hi, double zlo, double zhi, double link);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_KERNELS_HPP

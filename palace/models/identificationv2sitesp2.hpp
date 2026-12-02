@@ -5,7 +5,7 @@
 // when its pinned file moves (the command is in the tool's help). THE SITE TABLE OF ONE
 // GROUP (identificationv2guard.hpp, SiteInfo): one row per call string of the group's
 // pinned file. Written from (sha256, file):
-//   35a2c7e440375cefe0df9c0fd2dc9fa2f862dc2e0b577fae8b0667d85c4a5f44 plane_rule.py
+//   3d563969ad720269f6eb2b6441b4c988e177e5d4bf742f493a2cf475f1ba615c plane_rule.py
 // The lines below are read by scripts/check-identificationv2-sites (paths under palace/):
 // SITE-GROUP p2
 // CALLED-IN models/identificationv2kernels.cpp
@@ -20,13 +20,17 @@ namespace palace::identv2::sites_p2
 {
 
 // clang-format off
-inline constexpr std::array<SiteInfo, 2> kTable = {{
-    SiteInfo{"p2", 0, "p2:plane", GuardHelper::kCmp, GuardKind::kL, "", "", "p2", "planar", 18, 1, ""},
-    SiteInfo{"p2", 1, "p2:layer", GuardHelper::kCmp, GuardKind::kL, "", "", "p2", "layers", 30, 1, ""},
+inline constexpr std::array<SiteInfo, 4> kTable = {{
+    SiteInfo{"p2", 0, "p2:plane", GuardHelper::kCmp, GuardKind::kL, "", "", "p2", "planar", 21, 1, ""},
+    SiteInfo{"p2", 1, "p2:layer", GuardHelper::kCmp, GuardKind::kL, "", "", "p2", "layers", 33, 1, ""},
+    SiteInfo{"p2", 2, "p2:meets-hi", GuardHelper::kCmp, GuardKind::kL, "", "", "p2", "meets", 46, 1, ""},
+    SiteInfo{"p2", 3, "p2:meets-lo", GuardHelper::kCmp, GuardKind::kL, "", "", "p2", "meets", 46, 1, ""},
 }};
 
-inline constexpr const SiteInfo &kp2_plane = kTable[0];  // planar p2:18
-inline constexpr const SiteInfo &kp2_layer = kTable[1];  // layers p2:30
+inline constexpr const SiteInfo &kp2_plane = kTable[0];  // planar p2:21
+inline constexpr const SiteInfo &kp2_layer = kTable[1];  // layers p2:33
+inline constexpr const SiteInfo &kp2_meets_hi = kTable[2];  // meets p2:46
+inline constexpr const SiteInfo &kp2_meets_lo = kTable[3];  // meets p2:46
 // clang-format on
 
 }  // namespace palace::identv2::sites_p2

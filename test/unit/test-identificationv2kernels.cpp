@@ -12,9 +12,11 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -162,6 +164,46 @@ TEST_CASE("IdentificationV2 plane rule takes a chain as planar within the length
   const std::vector<double> heights{4.8, 0.0, 0.3, 5.2, 0.6 + guard.gL() / 2, 9.0};
   CHECK(identv2::PlaneLayers(guard, heights, identv2::kLayerLinkUm) ==
         std::vector<int>{1, 0, 0, 1, 0, 2});
+}
+
+TEST_CASE("IdentificationV2 layers a non-planar chain meets within the layer rule's link",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R27 (P3-R1 (c); base 13's layers_of): layers [0, 0.6], [4.8, 5.2] and [9, 9]
+  // (statement um); a chain of z range [zlo, zhi] meets a layer within 0.5 um of its range.
+  struct Tally : identv2::GuardSink
+  {
+    std::map<std::string_view, long> calls;
+    void OnCall(const identv2::GuardCall &c) override { calls[c.site.Info().call]++; }
+    void OnHalfTurn(const identv2::HalfTurnCall &) override {}
+  };
+  for (const double shift : {0.0, 1000.0})  // a rigid shift in z changes nothing
+  {
+    Tally tally;
+    const identv2::Guard guard(10000.0, &tally);
+    const double gL = guard.gL();
+    const std::vector<double> lo{shift, 4.8 + shift, 9.0 + shift},
+        hi{0.6 + shift, 5.2 + shift, 9.0 + shift};
+    auto met = [&](double zlo, double zhi)
+    {
+      return identv2::LayersMet(guard, lo, hi, zlo + shift, zhi + shift,
+                                identv2::kLayerLinkUm);
+    };
+    CHECK(met(0.2, 4.9) == std::vector<int>{0, 1});  // down a pocket wall: two layers
+    CHECK(met(2.0, 3.0).empty());                    // between the layers: none
+    const double lo1 = (4.8 + shift) - identv2::kLayerLinkUm - shift;
+    CHECK(met(2.0, lo1 - gL / 2) == std::vector<int>{1});  // zhi inside the guard: met
+    CHECK(met(2.0, lo1 - 2 * gL).empty());
+    const double hi0 = (0.6 + shift) + identv2::kLayerLinkUm - shift;
+    CHECK(met(hi0 + gL / 2, 2.0) == std::vector<int>{0});  // zlo inside the guard: met
+    CHECK(met(hi0 + 2 * gL, 2.0).empty());
+    // The second compare is read only where the first holds (Python's 'and').
+    CHECK(tally.calls["p2:meets-lo"] == 18);
+    CHECK(tally.calls["p2:meets-hi"] == 8);
+  }
+  const identv2::Guard guard(10000.0);
+  CHECK_THROWS(identv2::LayersMet(guard, std::vector<double>{0.0}, std::vector<double>{},
+                                  0.0, 1.0, identv2::kLayerLinkUm));
 }
 
 TEST_CASE(
