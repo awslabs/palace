@@ -45,8 +45,9 @@ class DeviceReader(unittest.TestCase):
     def test_spec_by_rule(self):
         spec = device.spec_from_config(self.config, self.m)
         want = {"metal": [A["ground"], A["island"], A["bump"]], "bump": [A["bump"]], "exterior": [A["exterior"]],
-                "ports": [A["port"]], "gap": [A["gap"]], "substrate": [1], "vacuum": [3], "ground": []}
+                "ports": [A["port"]], "gap": [A["gap"]], "substrate": [1], "vacuum": [3]}
         self.assertEqual({k: spec[k] for k in want}, want)
+        self.assertNotIn("ground", spec)                               # P10BC-R36: the Ground block is not an input
         self.assertEqual(spec["mesh_sha256"], msh2.sha256_file(self.mesh))
 
     def test_conductors_and_ground(self):
@@ -56,14 +57,36 @@ class DeviceReader(unittest.TestCase):
         self.assertEqual(self.dev["ground_comp"], int(comp[attr == A["ground"]][0]))  # no Ground block: the largest
         self.assertEqual(json.loads(str(self.dev["planes_json"])), [{"z": 0.0, "facing": "up", "substrate_thickness": 10.0}])
 
-    def test_ground_block(self):
-        c = json.loads(json.dumps(self.config))
-        c["Boundaries"]["Ground"] = {"Attributes": [A["island"]]}
-        d = device.read_device(self.m, c)
-        self.assertEqual(d["ground_comp"], int(d["metal_comp"][d["metal_attr"] == A["island"]][0]))
-        c["Boundaries"]["Ground"] = {"Attributes": [A["island"], A["ground"]]}
-        with self.assertRaisesRegex(ValueError, "CONDUCTORS"):
-            device.read_device(self.m, c)
+    def test_the_reference_metal_is_read_from_the_metal_alone(self):
+        """P10BC-R36: the largest piece (the U) under every Ground block, the block's pieces recorded as information; one
+        cut under a configuration without a Ground block, with one on the U, and with one on the island: every file the
+        cut writes (kinds, the row, the local device, the polygon sets and facts the mesher reads) byte for byte equal."""
+        u = int(self.dev["metal_comp"][self.dev["metal_attr"] == A["ground"]][0])
+        isl = int(self.dev["metal_comp"][self.dev["metal_attr"] == A["island"]][0])
+        seen = []
+        for name, block, pieces in (("none", None, []), ("on-u", [A["ground"]], [u]), ("on-island", [A["island"]], [isl]),
+                                    ("on-both", [A["ground"], A["island"]], sorted([u, isl]))):
+            c = json.loads(json.dumps(self.config))
+            if block:
+                c["Boundaries"]["Ground"] = {"Attributes": block}
+            d = device.read_device(self.m, c)
+            self.assertEqual((int(d["ground_comp"]), json.loads(str(d["ground_block_json"]))), (u, {"pieces": pieces, "rule_piece": u}))
+            out = os.path.join(self.tmp.name, "r36-" + name)
+            cut.cut_problem(localdev.Device(d), island_problem(d), out, "r36")
+            window.main(os.path.join(out, "device.npz"), os.path.join(out, "row.json"), 0, os.path.join(out, "w"), cut.PAD_UM, 1.9)
+            files = {}
+            for t, _, fs in os.walk(out):
+                for f in fs:
+                    with open(os.path.join(t, f), "rb") as fh:
+                        files[os.path.relpath(os.path.join(t, f), out)] = fh.read()
+            seen.append(files)
+        self.assertIn("kinds.json", seen[0])
+        self.assertTrue(all(s == seen[0] for s in seen[1:]))
+
+    def test_a_tie_of_the_two_largest_pieces_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "GROUND-TIE"):
+            device.ground_conductor([2.0, 5.0, 5.0 * (1.0 - 1e-12)])
+        self.assertEqual(device.ground_conductor([2.0, 5.0, 5.0 * (1.0 - 1e-6)]), 1)
 
     def cut(self, name, R=1.9):
         d = os.path.join(self.tmp.name, name)

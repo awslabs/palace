@@ -12,7 +12,8 @@ configuration. This directory holds the Python package `devcut/`:
   - `msh2.py`: a Gmsh 2.2 reader (ASCII or binary).
   - `device.py`: the device from its mesh and configuration by rule C1 (metal = PEC, Ground,
     Terminal and Ls sheets minus the exterior box; bumps; lumped-port squares; SA gaps;
-    substrate and vacuum volumes), its conductors by connectivity and its ground.
+    substrate and vacuum volumes), its conductors by connectivity and its ground (the largest
+    connected metal piece by area under every configuration: P10BC-R36).
   - `frame.py`, `localdev.py`: rule F1, the model's own frame (order-, position-, turn- and
     mirror-free) and the device cropped and renamed in it.
   - `cut.py`: the cut of one model problem (the box: the claim's box + 3 R + 2.68 um, R from

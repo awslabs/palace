@@ -297,6 +297,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE'S REFERENCE METAL FROM THE METAL ALONE (ruling P10BC-R36; lane idv2-p10b2):
+    `devcut/device.py` takes the reference conductor as the device's largest connected metal
+    piece by area under every configuration (a tie refused, GROUND-TIE); the configuration's
+    Ground block is no longer an input, its pieces are recorded as information. On both chips
+    the device arrays are unchanged. No Palace code, output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S DRIVE SET AND LEG CONFIGURATIONS (design note P10b+c 7.1-7.3;
     rulings P10BC-R7, R33, R34; lane idv2-p10b2, commit 5 of P10b): `devcut/drive.py` makes a
     built cut's drive set on its r leg's wall (groups by the schema page's rule G2 from the
