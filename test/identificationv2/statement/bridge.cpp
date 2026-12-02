@@ -5,8 +5,16 @@
 // test executable, built with the unit tests and never installed. It reads a family's
 // chains in the bridge's form (test/unit/identificationv2statementio.hpp, FamilyCases:
 // binary64 P, closed, X, R, optional fixed and metal_left) and puts them through the
-// product's exact filter. The statement's path and the golden layout's writer are stage
-// B6's.
+// product's exact filter. The statement's path (stage B6, design note 9.2, G1):
+//   palace-idv2-bridge fullread <set's stage-A inputs .npz> <points .npz> <out dir>
+//   [<stage-A asset>]
+// reads worker A's <set>-in.npz (per chain P after the harness's exact filter, closed,
+// metal_left, the guard's X; its .index.json names each chain's family and case) case by
+// case through Classify (StageA, then StageB with each chain's context = every other
+// chain's nodes of its case, built here), then Read at the chain's points (the harness's
+// design points, gate_wrappers.py points): the read mode's per-point columns; with a
+// stage-A asset the context built here is compared with the asset's 'others' (stderr).
+// gate_wrappers.py lays the columns out as the goldens (layout) and compares (golden, g1).
 //   palace-idv2-bridge filter <family .npz or directory of .npy> <out dir>
 // writes per chain <case>#<k>__kept ('<i8', the kept raw indices) and <case>#<k>__Pk
 // ('<f8', the kept rows x, y flattened) as .npy files, and one line per family to stdout.
@@ -154,6 +162,77 @@ void ClassifyOfInputs(const std::string &inputs, const std::string &asset,
   chains = in.size();
 }
 
+// THE FIRST FULL READING (design note 9.2, G1; stage B6): the C++ statement end to end on a
+// set's inputs, case by case (the chains of one family and case tag, consecutive in the
+// index); see the header. Returns the read mode's per-point columns, chains in order.
+identv2::io::Columns FullRead(const std::string &inputs, const fs::path &points,
+                              const std::string &asset, std::size_t &chains)
+{
+  const auto in = InputChains(inputs);
+  auto index_path = fs::path(inputs);
+  std::ifstream index_file(index_path.replace_extension(".index.json"));
+  const auto index = nlohmann::json::parse(index_file).at("chains");
+  const auto pc = identv2::io::ReadColumns(points);
+  const auto q = npy::Float64Values(pc.at("q"));
+  const auto off = Values<std::int64_t>(pc, "q.off");
+  const auto a = asset.empty()
+                     ? std::vector<identv2::io::StageAChain>{}
+                     : identv2::io::StageAFromColumns(identv2::io::ReadColumns(asset));
+  if (index.size() != in.size() || off.size() != in.size() + 1 ||
+      (!a.empty() && a.size() != in.size()))
+  {
+    throw std::runtime_error("fullread: the inputs, their index, the points or the asset "
+                             "differ in chains");
+  }
+  identv2::PointReading all;
+  std::size_t context_differs = 0;
+  for (std::size_t first = 0, last = 0; first < in.size(); first = last)
+  {
+    while (last < in.size() && index[last][0] == index[first][0] &&
+           index[last][1] == index[first][1])
+    {
+      last++;
+    }
+    identv2::StatementInput input;
+    input.X = in[first].X;
+    for (std::size_t k = first; k < last; k++)
+    {
+      if (in[k].X != input.X)
+      {
+        throw std::runtime_error("fullread: the chains of a case differ in the guard's X");
+      }
+      input.chains.push_back(in[k].chain);
+    }
+    // the context [10ah:1355]: every other chain's nodes, in the case's order
+    for (std::size_t k = first; k < last; k++)
+    {
+      auto &others = input.others.emplace_back();
+      for (std::size_t j = first; j < last; j++)
+      {
+        if (j != k)
+        {
+          others.insert(others.end(), in[j].chain.P.begin(), in[j].chain.P.end());
+        }
+      }
+      context_differs += (!a.empty() && a[k].others != others) ? 1 : 0;
+    }
+    const auto readings = identv2::Classify(input);
+    const identv2::Guard guard(input.X);
+    for (std::size_t k = first; k < last; k++)
+    {
+      const std::span<const double> at(q.data() + off[k], q.data() + off[k + 1]);
+      identv2::stagebtest::AppendPoints(all, identv2::Read(guard, readings[k - first], at));
+    }
+  }
+  if (!a.empty())
+  {
+    std::cerr << "fullread: the context built of " << context_differs << " of " << in.size()
+              << " chains differs from the stage-A asset's\n";
+  }
+  chains = in.size();
+  return identv2::stagebtest::PointColumns(all, off);
+}
+
 // P1's dump of a pass read back into what ClassifyChains reads (P1's AppendChain: per chain
 // its raw nodes in walk order, its pieces, its kept raw indices, its loop flag): the node
 // positions (raw_xyz), the pieces' metal normals (piece_nmetal), X and R (perimeter.json's
@@ -296,6 +375,7 @@ int main(int argc, char *argv[])
   const std::string mode = (argc > 1) ? argv[1] : "";
   if (!((argc == 4 && (mode == "filter" || mode == "stageb")) ||
         (argc == 5 && mode == "read") || (argc == 4 && mode == "record") ||
+        ((argc == 5 || argc == 6) && mode == "fullread") ||
         (argc == 5 && mode == "asset" &&
          (std::string(argv[2]) == "r" || std::string(argv[2]) == "a")) ||
         (argc == 5 && mode == "classify") || (argc == 4 && mode == "chip") ||
@@ -309,6 +389,8 @@ int main(int argc, char *argv[])
            "       palace-idv2-bridge read <stage-A asset> <points .npz or directory> <out "
            "dir>\n"
            "       palace-idv2-bridge record <stage-A asset> <points .npz or directory>\n"
+           "       palace-idv2-bridge fullread <stage-A inputs .npz> <points .npz>\n"
+           "                          <out dir> [<stage-A asset>]\n"
            "       palace-idv2-bridge classify <stage-A inputs .npz> <stage-A asset> <out "
            "dir>\n"
            "       palace-idv2-bridge chip <a pass's dump directory> <out dir>\n"
@@ -339,6 +421,15 @@ int main(int argc, char *argv[])
       identv2::io::WriteColumns(argv[4], ReadOfAsset(argv[2], argv[3], chains));
       std::cout << "bridge read: " << argv[2] << ": " << chains << " chains -> " << argv[4]
                 << "\n";
+      return 0;
+    }
+    if (mode == "fullread")
+    {
+      std::size_t chains = 0;
+      identv2::io::WriteColumns(
+          argv[4], FullRead(argv[2], argv[3], (argc == 6) ? argv[5] : "", chains));
+      std::cout << "bridge fullread: " << argv[2] << ": " << chains << " chains -> "
+                << argv[4] << "\n";
       return 0;
     }
     if (mode == "stageb")

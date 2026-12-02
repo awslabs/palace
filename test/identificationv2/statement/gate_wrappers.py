@@ -10,6 +10,12 @@ run: harness.build alone (SUITE_INPUT_FILTER=exact-r19e, SUITE_INPUT_WRITE=full-
 compares palace-idv2-bridge read's per-point columns with a golden set (golden-r19h-<set> or golden-r19g-<set>), family by
 family: code nsub band mask coarse poly tail tail_cls EXACT, theta L kR within tau (NaN where NaN), and the golden's ctx /
 ctx_cls all NaN / 'nan' (the provider's, not the statement's). Exit 0 when every family read is equal.
+  python gate_wrappers.py layout <C++ read dir|npz> <points .index.json> <out dir>
+writes the C++ columns (palace-idv2-bridge fullread or read) in THE GOLDEN LAYOUT (design note 9.2): per family
+<family>.npz with the goldens' fields and dtypes (per-chain CSR off, the case tags; ctx NaN, ctx_cls 'nan').
+  python gate_wrappers.py g1 <identv2 lane> <layout dir> <golden dir> --json=out.json [--tau=1e-7]
+G1 BOTH WAYS (MINOR-2): the rule lane's rules19g/cmp19g.py <layout> <golden> and <golden> <layout>; exit 0 only when
+both list every golden family, none missing, all discrete-equal with keys within tau, and the field sets are equal.
   python gate_wrappers.py sites <DECISIONS-r19h.tsv> <tally>... --sources=<stage B's .cpp,...> [--json=out.json]
 compares the guard's per-site tally of stage B and read() (palace-idv2-bridge record, one file per set) summed over the
 sets with the record's DECISIONS rows (calls, values, values inside the guard, values flipped, values inside the raised
@@ -256,6 +262,72 @@ def golden(CPP, INDEX, GOLD, tau, out_json):
     return 0 if equal == len(rows) else 1
 
 
+# THE GOLDEN LAYOUT (design note 9.2): a golden set's per-family fields, in its order and dtypes (strings: numpy's)
+GOLDEN_FIELDS = ("code", "nsub", "band", "mask", "coarse", "poly", "tail", "tail_cls", "ctx", "ctx_cls", "theta", "L",
+                 "kR", "off", "tags")
+GOLDEN_DTYPE = dict(code=np.int64, nsub=np.int64, band=bool, mask=np.int64, coarse=bool, poly=bool, tail=bool)
+CMP19G = os.path.join("rules19g", "cmp19g.py")   # in the rule lane: <dirA> <dirB> <out.json> [key_tol]
+
+
+def families_of(chains):
+    """family -> its chains' indices, contiguous as the dump tools order them."""
+    fams = {}
+    for i, (fam, _, _) in enumerate(chains):
+        fams.setdefault(fam, []).append(i)
+    for fam, ch in fams.items():
+        if ch != list(range(ch[0], ch[-1] + 1)):
+            raise SystemExit("the chains of %s are not contiguous" % fam)
+    return fams
+
+
+def layout(CPP, INDEX, OUT):
+    """the bridge's per-point columns as a golden set: per family <family>.npz with GOLDEN_FIELDS (the per-chain CSR
+    'off', the case tags in order; ctx NaN and ctx_cls 'nan': the provider's, not the statement's)."""
+    cpp, chains = AL.load(CPP), json.load(open(INDEX))["chains"]
+    off = cpp["off"]
+    os.makedirs(OUT, exist_ok=True)
+    for fam, ch in families_of(chains).items():
+        lo, hi = int(off[ch[0]]), int(off[ch[-1] + 1])
+        col = {f: cpp[f][lo:hi].astype(t) for f, t in GOLDEN_DTYPE.items()}
+        u, inv = np.unique(cpp["tail_cls"][lo:hi], return_inverse=True)
+        col["tail_cls"] = np.array([TAIL[int(v)] for v in u] or [""], dtype="<U24")[inv.reshape(-1)]
+        col["ctx"], col["ctx_cls"] = np.full(hi - lo, np.nan), np.full(hi - lo, "nan", dtype="<U24")
+        col.update({f: cpp[f][lo:hi].astype(np.float64) for f in KEYS})
+        col["off"] = (off[ch[0]:ch[-1] + 2] - lo).astype(np.int64)
+        tags = [chains[i][1] for i in ch]
+        col["tags"] = np.array([t for k, t in enumerate(tags) if k == 0 or tags[k - 1] != t])
+        np.savez_compressed(os.path.join(OUT, fam + ".npz"), **{f: col[f] for f in GOLDEN_FIELDS})
+    print(json.dumps(dict(layout=OUT, families=len(families_of(chains)), points=int(off[-1]), **INTERP)))
+    return 0
+
+
+def g1(LANE, PROD, GOLD, tol, out_json):
+    """G1 BOTH WAYS (design note 10.2, MINOR-2): cmp19g.py <product> <golden> and <golden> <product> (it reads its FIRST
+    argument's families and fields); 0 only when both ways list every golden family, none missing, each discrete-equal
+    with keys within tol, and the FIELD SETS EQUAL."""
+    import subprocess
+    names = lambda d: sorted(f[:-4] for f in os.listdir(d) if f.endswith(".npz"))
+    res = {}
+    for way, (a, b) in dict(pg=(PROD, GOLD), gp=(GOLD, PROD)).items():
+        j = "%s.%s.json" % (out_json, way)
+        subprocess.run([sys.executable, os.path.join(LANE, CMP19G), a, b, j, repr(tol)], check=True,
+                       stdout=subprocess.DEVNULL)
+        res[way] = json.load(open(j))["families"]
+    fields = [f for f in names(GOLD) if os.path.exists(os.path.join(PROD, f + ".npz")) and
+              sorted(np.load(os.path.join(PROD, f + ".npz")).files) != sorted(np.load(os.path.join(GOLD, f + ".npz")).files)]
+    c = {k: [sum(1 for v in res[w].values() if v.get(k)) for w in ("pg", "gp")] for k in ("missing", "bit", "disc", "keys")}
+    n = len(names(GOLD))
+    dmax = {k: max([v.get("dmax", {}).get(k, 0.0) for v in res["pg"].values()] + [0.0]) for k in KEYS}
+    head = dict(product=PROD, golden=GOLD, key_tol=tol, golden_files=n, files=[len(res["pg"]), len(res["gp"])], **c,
+                key_max_diff=dmax, field_sets_differ=fields, **INTERP)
+    head["equal"] = (head["files"] == [n, n] and c["missing"] == [0, 0] and c["disc"] == [n, n] and
+                     c["keys"] == [n, n] and not fields)
+    with open(out_json, "w") as f:
+        json.dump(head, f, indent=1)
+    print(json.dumps(head))
+    return 0 if head["equal"] else 1
+
+
 def sites(TSV, tallies, sources, out_json):
     """stage B's guarded call strings (every k<site> its sources call) against the record's DECISIONS rows: the counts
     EQUAL and the largest raise within 1e-9 relative; the smallest margin / guard beside the record's."""
@@ -307,6 +379,10 @@ if __name__ == "__main__":
         points(*arg, opt.get("--part", "0/1"))
     elif len(sys.argv) > 1 and sys.argv[1] == "golden" and len(arg) == 3:
         sys.exit(golden(*arg, float(opt.get("--tau", "1e-7")), opt.get("--json")))
+    elif len(sys.argv) > 1 and sys.argv[1] == "layout" and len(arg) == 3:
+        sys.exit(layout(*arg))
+    elif len(sys.argv) > 1 and sys.argv[1] == "g1" and len(arg) == 3 and opt.get("--json"):
+        sys.exit(g1(*arg, float(opt.get("--tau", "1e-7")), opt["--json"]))
     elif len(sys.argv) > 1 and sys.argv[1] == "pysum":
         pysum_cases()
     elif len(sys.argv) > 1 and sys.argv[1] == "record" and len(arg) == 3:
