@@ -17,8 +17,10 @@
 #include <nlohmann/json.hpp>
 #include "identificationv2statementio.hpp"
 #include "models/identificationv2statement.hpp"
+#include "stageb-testing.hpp"
 
 using namespace palace;
+using identv2::stagebtest::ColumnsDiffer;
 
 namespace
 {
@@ -33,52 +35,33 @@ std::vector<double> Hexes(const nlohmann::json &j)
   return v;
 }
 
-// A factor column of the per-chain compare: its last name part starts with 'F' (the part
-// before '.none' for an optional's flags); '.off' and '.none' columns are discrete.
-bool IsFactor(const std::string &name)
+std::filesystem::path StatementData()
 {
-  const bool none = name.ends_with(".none");
-  const std::string stem = none ? name.substr(0, name.size() - 5) : name;
-  const std::string last =
-      stem.substr(stem.rfind('.') == std::string::npos ? 0 : stem.rfind('.') + 1);
-  return last.starts_with("F") && !none && !name.ends_with(".off");
+  return std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
 }
 
-// THE PER-CHAIN COMPARE (compare_chain_reading.py's rule; design note G13): every column of
-// the asset present with its dtype and shape; discrete columns exact; a factor within 1e-9
-// relative; any other float within tau; NaN where NaN. The names of the columns that
-// differ.
-std::vector<std::string> ColumnsDiffer(const identv2::io::Columns &ref,
-                                       const identv2::io::Columns &got, double tau)
+// A stage-A asset's chains through StageB, each with its own guard, as io::ReadingColumns.
+// With flipped: every exact zero of the concentration C negated first and counted there.
+identv2::io::Columns StageBColumns(const std::filesystem::path &asset, std::size_t &chains,
+                                   std::size_t *flipped = nullptr)
 {
-  std::vector<std::string> bad;
-  for (const auto &[name, a] : ref)
+  auto in = identv2::io::StageAFromColumns(identv2::io::ReadColumns(asset));
+  std::vector<identv2::ChainReading> out;
+  for (auto &c : in)
   {
-    const auto it = got.find(name);
-    if (it == got.end() || it->second.descr != a.descr || it->second.shape != a.shape ||
-        it->second.data.size() != a.data.size() ||
-        (a.descr != "<f8" && it->second.data != a.data))
+    for (double &x : c.atoms.C)
     {
-      bad.push_back(name);
-      continue;
-    }
-    const std::size_t n = (a.descr == "<f8") ? a.data.size() / sizeof(double) : 0;
-    std::vector<double> x(n), y(n);
-    std::memcpy(x.data(), a.data.data(), n * sizeof(double));
-    std::memcpy(y.data(), it->second.data.data(), n * sizeof(double));
-    for (std::size_t i = 0; i < n; i++)
-    {
-      const double lim =
-          IsFactor(name) ? 1e-9 * std::max(std::abs(x[i]), std::abs(y[i])) : tau;
-      if (!(x[i] == y[i] || (std::isnan(x[i]) && std::isnan(y[i])) ||
-            std::abs(x[i] - y[i]) <= lim))
+      if (flipped && x == 0.0)
       {
-        bad.push_back(name);
-        break;
+        x = -x;
+        (*flipped)++;
       }
     }
+    const identv2::Guard guard(c.X);
+    out.push_back(identv2::StageB(guard, std::move(c.atoms), c.others, c.metal_left));
   }
-  return bad;
+  chains = out.size();
+  return identv2::io::ReadingColumns(out);
 }
 
 }  // namespace
@@ -130,17 +113,34 @@ TEST_CASE("IdentificationV2 statement stage B equals the per-chain asset",
     const std::size_t p1 = std::min(sets.find(',', p0), sets.size());
     const std::string set = sets.substr(p0, p1 - p0);
     p0 = p1 + 1;
-    auto in = identv2::io::StageAFromColumns(identv2::io::ReadColumns(path(set + "-a")));
-    std::vector<identv2::ChainReading> out;
-    for (auto &c : in)
-    {
-      const identv2::Guard guard(c.X);
-      out.push_back(identv2::StageB(guard, std::move(c.atoms), c.others, c.metal_left));
-    }
-    const auto bad = ColumnsDiffer(identv2::io::ReadColumns(path(set + "-r")),
-                                   identv2::io::ReadingColumns(out), 1e-7);
-    INFO(set << ": " << out.size() << " chains; " << bad.size() << " columns differ"
+    std::size_t chains = 0;
+    const auto got = StageBColumns(path(set + "-a"), chains);
+    const auto bad = ColumnsDiffer(identv2::io::ReadColumns(path(set + "-r")), got, 1e-7);
+    INFO(set << ": " << chains << " chains; " << bad.size() << " columns differ"
              << (bad.empty() ? std::string() : ", the first " + bad.front()));
+    CHECK(bad.empty());
+  }
+}
+
+TEST_CASE("IdentificationV2 statement stage B equals the in-tree assets' readings",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R18 (review MAJOR-1), ALWAYS ON: the pinned file's own stage-A arrays of the
+  // small asset (10 map chains, dump_chain_reading.py) and of stage B's fixture (those 10
+  // and 26 attack chains, stageb_fixture.py) through StageB equal the file's per-chain
+  // readings: discrete columns exact, factors within 1e-9 relative, keys within 1e-7.
+  for (const auto &[stem, want] :
+       {std::pair<std::string, std::size_t>{"asset-small", 10},
+        std::pair<std::string, std::size_t>{"stageb-fixture", 36}})
+  {
+    std::size_t chains = 0;
+    const auto got = StageBColumns(StatementData() / (stem + "-a.npz"), chains);
+    const auto ref = identv2::io::ReadColumns(StatementData() / (stem + "-r.npz"));
+    const auto bad = ColumnsDiffer(ref, got, 1e-7);
+    INFO(stem << ": " << chains << " chains, " << ref.size() << " columns; " << bad.size()
+              << " differ" << (bad.empty() ? std::string() : ", the first " + bad.front()));
+    CHECK(chains == want);
+    CHECK(ref.size() == 114);
     CHECK(bad.empty());
   }
 }

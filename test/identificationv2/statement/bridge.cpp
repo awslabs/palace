@@ -23,8 +23,11 @@
 #include <string>
 #include <vector>
 #include "identificationv2statementio.hpp"
+#include "stageb-testing.hpp"
 
 using namespace palace;
+using identv2::stagebtest::ReadOfAsset;
+using identv2::stagebtest::SiteTally;
 
 namespace
 {
@@ -82,134 +85,6 @@ identv2::io::Columns StageBOfAsset(const std::string &path, std::size_t &chains)
   }
   chains = out.size();
   return identv2::io::ReadingColumns(out);
-}
-
-// THE GUARD'S RECORD PER SITE (GUARD19H_RECORD's tally [Gh:323-386] in C++, design note
-// G9): per call string the calls holding a finite value of a positive guard, those values,
-// the values inside the guard (margin / guard <= 1), the values flipped and the smallest
-// margin / guard; as rules19h/DECISIONS-r19h.tsv counts them.
-class SiteTally : public identv2::GuardSink
-{
-public:
-  struct Row
-  {
-    long calls = 0, values = 0, inside = 0, flipped = 0, raised = 0;
-    double min_q = std::numeric_limits<double>::infinity(), max_raise = 1.0;
-  };
-  std::map<std::string, Row> rows;
-  void OnCall(const identv2::GuardCall &c) override
-  {
-    Raise(c);
-    long n = 0, in = 0;
-    double mq = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < c.d.size(); i++)
-    {
-      const double g = c.g[c.g.size() == 1 ? 0 : i];
-      if (std::isfinite(c.d[i]) && g > 0)
-      {
-        n++;
-        in += (c.d[i] / g <= 1.0) ? 1 : 0;
-        mq = std::min(mq, c.d[i] / g);
-      }
-    }
-    if (n == 0)
-    {
-      return;
-    }
-    auto &r = rows[std::string(c.site.Info().call)];
-    r.calls++;
-    r.values += n;
-    r.inside += in;
-    r.flipped += c.flips;
-    r.min_q = std::min(r.min_q, mq);
-  }
-  void OnHalfTurn(const identv2::HalfTurnCall &) override {}
-
-private:
-  // _rec_raise [Gh:365-380]: the largest raise g / g0 and the values inside g but not g0.
-  void Raise(const identv2::GuardCall &c)
-  {
-    for (std::size_t i = 0; i < c.d.size() && !c.g0.empty(); i++)
-    {
-      const std::size_t j = (c.g.size() == 1) ? 0 : i, j0 = (c.g0.size() == 1) ? 0 : i;
-      if (std::isfinite(c.d[i]) && c.g0[j0] > 0)
-      {
-        auto &r = rows[std::string(c.site.Info().call)];
-        r.max_raise = std::max(r.max_raise, c.g[j] / c.g0[j0]);
-        r.raised += (c.d[i] <= c.g[j] && c.d[i] > c.g0[j0]) ? 1 : 0;
-      }
-    }
-  }
-};
-
-// A column of typed values (descr: numpy's, little-endian).
-template <typename T>
-npy::NpyArray Typed(const char *descr, const std::vector<T> &v)
-{
-  npy::NpyArray a;
-  a.descr = descr;
-  a.shape = {v.size()};
-  a.data.assign(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(T));
-  return a;
-}
-
-// One chain's per-point reading appended to the set's.
-void AppendPoints(identv2::PointReading &all, const identv2::PointReading &r)
-{
-  const auto add = [](auto &to, const auto &from)
-  { to.insert(to.end(), from.begin(), from.end()); };
-  add(all.code, r.code);
-  add(all.theta, r.theta);
-  add(all.L, r.L);
-  add(all.nsub, r.nsub);
-  add(all.kR, r.kR);
-  add(all.band, r.band);
-  add(all.mask, r.mask);
-  add(all.coarse, r.coarse);
-  add(all.poly, r.poly);
-  add(all.tail, r.tail);
-  add(all.tail_cls, r.tail_cls);
-}
-
-// The per-point columns (tail_cls as its TailCode; off the chains' CSR).
-identv2::io::Columns PointColumns(const identv2::PointReading &all,
-                                  const std::vector<std::int64_t> &off)
-{
-  std::vector<std::int8_t> tc;
-  for (const auto t : all.tail_cls)
-  {
-    tc.push_back(static_cast<std::int8_t>(t));
-  }
-  return {{"code", Typed("|i1", all.code)}, {"theta", Typed("<f8", all.theta)},
-          {"L", Typed("<f8", all.L)},       {"nsub", Typed("<i4", all.nsub)},
-          {"kR", Typed("<f8", all.kR)},     {"band", Typed("|u1", all.band)},
-          {"mask", Typed("<u4", all.mask)}, {"coarse", Typed("|u1", all.coarse)},
-          {"poly", Typed("|u1", all.poly)}, {"tail", Typed("|u1", all.tail)},
-          {"tail_cls", Typed("|i1", tc)},   {"off", Typed("<i8", off)}};
-}
-
-// THE PER-POINT READING (design note 9.2, G1): a stage-A asset's chains through stage B,
-// each read at its points ('q' with its CSR 'q.off', the harness's design points on the
-// reading arclength, gate_wrappers.py points); per point read()'s fields, chains in order.
-identv2::io::Columns ReadOfAsset(const std::string &path, const std::string &points,
-                                 std::size_t &chains, identv2::GuardSink *sink = nullptr)
-{
-  auto in = identv2::io::StageAFromColumns(identv2::io::ReadColumns(path));
-  const auto pc = identv2::io::ReadColumns(points);
-  const auto q = npy::Float64Values(pc.at("q"));
-  std::vector<std::int64_t> off(in.size() + 1, 0);
-  std::memcpy(off.data(), pc.at("q.off").data.data(), off.size() * sizeof(std::int64_t));
-  identv2::PointReading all;
-  for (std::size_t k = 0; k < in.size(); k++)
-  {
-    const identv2::Guard guard(in[k].X, sink);
-    const auto res =
-        identv2::StageB(guard, std::move(in[k].atoms), in[k].others, in[k].metal_left);
-    const std::span<const double> qk(q.data() + off[k], q.data() + off[k + 1]);
-    AppendPoints(all, identv2::Read(guard, res, qk));
-  }
-  chains = in.size();
-  return PointColumns(all, off);
 }
 
 }  // namespace

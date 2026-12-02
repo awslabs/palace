@@ -15,9 +15,14 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "identificationv2statementio.hpp"
 #include "models/identificationv2statement.hpp"
+#include "stageb-testing.hpp"
 
 using namespace palace;
+using identv2::stagebtest::ColumnsDiffer;
+using identv2::stagebtest::ReadOfAsset;
+using identv2::stagebtest::SiteTally;
 
 namespace
 {
@@ -108,4 +113,80 @@ TEST_CASE("IdentificationV2 statement read refuses a guard of another domain",
   CHECK(res.guard_X == 10.0);
   CHECK_NOTHROW(identv2::Read(guard, res, q));
   CHECK_THROWS_AS(identv2::Read(other, res, q), std::invalid_argument);
+}
+
+TEST_CASE("IdentificationV2 statement read equals the pinned read at the fixture's points",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R18 (review MAJOR-1), ALWAYS ON: stage B's fixture (stageb_fixture.py: the 10
+  // map chains of the small asset at the harness's design points and 26 attack chains at
+  // their ends, nodes, seams and members' edges +- 1e-12 and a grid) through StageB, read
+  // at its points: every per-point field equals the pinned read() there (code nsub band
+  // mask coarse poly tail tail_cls exact; theta L kR within 1e-7, NaN where NaN).
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  std::size_t chains = 0;
+  const auto got =
+      ReadOfAsset(dir / "stageb-fixture-a.npz", dir / "stageb-fixture-q.npz", chains);
+  auto ref = identv2::io::ReadColumns(dir / "stageb-fixture-q.npz");
+  const auto points = ref.at("q").shape.at(0);
+  ref.erase("q");
+  ref.erase("q.off");
+  const auto bad = ColumnsDiffer(ref, got, 1e-7);
+  INFO(chains << " chains, " << points << " points; " << bad.size() << " fields differ"
+              << (bad.empty() ? std::string() : ", the first " + bad.front()));
+  CHECK(chains == 36);
+  CHECK(ref.size() == 11);
+  CHECK(bad.empty());
+}
+
+TEST_CASE("IdentificationV2 statement guard tally equals the pinned record on the fixture",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R18 (review MAJOR-1), ALWAYS ON: the guard's per-site tally of stage B and
+  // read() on the fixture's reading against the pinned file's own record of the same
+  // reading (stageb-fixture-rec.json; guard_r19h's _rec and _rec_raise), per stage-B call
+  // string: calls, values, values inside the guard and inside the raised guard only equal,
+  // the largest raise within 1e-9 relative, and the flips equal at every site but the two
+  // whose values sit at exact ties (review MINOR-3: the plain answer's round-off there).
+  const std::vector<std::string> exempt{"10a:444:39", "10a:446:24"};
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  std::ifstream in(dir / "stageb-fixture-rec.json");
+  const auto rec = nlohmann::json::parse(in);
+  CHECK(rec.at("flip_exempt").get<std::vector<std::string>>() == exempt);
+  SiteTally tally;
+  std::size_t chains = 0;
+  ReadOfAsset(dir / "stageb-fixture-a.npz", dir / "stageb-fixture-q.npz", chains, &tally);
+  std::vector<std::string> bad, flips;
+  std::size_t called = 0;
+  for (const auto &[site, row] : rec.at("sites").items())
+  {
+    const auto it = tally.rows.find(site);
+    const auto r = (it == tally.rows.end()) ? SiteTally::Row{} : it->second;
+    const double mr = row[5].get<double>();
+    const bool free_flips = std::find(exempt.begin(), exempt.end(), site) != exempt.end();
+    const bool same = r.calls == row[0].get<long>() && r.values == row[1].get<long>() &&
+                      r.inside == row[2].get<long>() && r.raised == row[4].get<long>() &&
+                      std::abs(r.max_raise - mr) <= 1e-9 * std::max(r.max_raise, mr) &&
+                      (free_flips || r.flipped == row[3].get<long>());
+    if (!same)
+    {
+      bad.push_back(site);
+    }
+    if (free_flips)
+    {
+      flips.push_back(site + " " + std::to_string(r.flipped) + " / " + row[3].dump());
+    }
+    called += (r.calls > 0) ? 1 : 0;
+  }
+  REQUIRE(flips.size() == exempt.size());
+  INFO(rec.at("sites").size() << " sites, " << called << " called; " << bad.size()
+                              << " differ"
+                              << (bad.empty() ? std::string() : ", the first " + bad[0])
+                              << "; flips not compared (C++ / record): " << flips[0] << ", "
+                              << flips[1]);
+  CHECK(rec.at("sites").size() == 108);
+  CHECK(called == 99);
+  CHECK(bad.empty());
 }
