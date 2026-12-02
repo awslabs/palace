@@ -124,6 +124,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `ReadNpzMembers`, `ParseNpyHeader`, `Int32Values` and `UInt8Values`, and its reading
     throws `std::runtime_error` in every build. THE BINARY64 DEVELOPER DUMP per owner and
     field. Its test reads a test library of six builds (`test/data/identificationv2/p7/store/`).
+  - IDENTIFICATION v2, PACKAGE P7, THE MESH SIDE (commit p7-4a; design note 19.2-19.9; reached
+    by unit tests only): placements from a developer list; the owner blocks cut by the stored
+    triangle count alone; the entries a rank holds, read once; the placed walls' vertices
+    located in the device mesh, a vertex in no cell served within DELTA_OUT = 0.01 R by the
+    nearest boundary face's cell (a property of the mesh, not of the partition), else the
+    placement to the fallback (DRIVE); the device fields at the vertices returned to the owner
+    rank by key; each stored group's potential read by position at its placed sheet contacts
+    (rulings P7-R33, P7-R35), the entry CONDUCTORS above the 2 % spread; the owners' dump
+    records gathered on the root (`identificationv2placement.cpp`, compiled as the operator's
+    unit). Its tests (T-RANK (a), (c)) run at every rank count, partition and a renumbered mesh.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

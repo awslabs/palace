@@ -11,9 +11,18 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <mpi.h>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2application.hpp"
 #include "utils/filesystem.hpp"
+
+namespace mfem
+{
+
+class ParGridFunction;
+class ParMesh;
+
+}  // namespace mfem
 
 namespace palace
 {
@@ -29,6 +38,7 @@ namespace identv2
 // entry.json and entry.npz in the form of the shared schema page of record
 // (v1/lanes/idv2-schema/SCHEMA.md, draft 6b, decision 2488), every check of the page's
 // section R run in its order, each refusal by the page's name. records/ is never opened.
+// The mesh side (commit p7-4a; below the dump) places and locates the stored walls.
 //
 
 // A refusal by a check of the schema page: the check's name (its section R: VERSION,
@@ -201,6 +211,124 @@ OwnerDumpFiles(const std::vector<OwnerDumpRecord> &records);
 
 // Write the files into dir on this process (not collective), through the checked writer.
 void WriteOwnerDump(const fs::path &dir, const std::map<std::string, std::string> &files);
+
+//
+// THE MESH SIDE, COMMON TO EVERY PROJECTION FORM (commit p7-4a; design note 19.2-19.5,
+// 19.7, 19.8 (6), 19.9): the placements of a DEVELOPER LIST, the owner blocks, the entries
+// a rank holds, the placed walls' vertices located in the device mesh and the device
+// field's values there by key, the group potentials by position. No projection form (the
+// ruled 7-point walk is commit p7-4b's) and no product path calls it yet.
+//
+
+// One placement of a stored 3D build at an owner (design note 3; schema page H2), from a
+// developer list (P6's lookup hands the same later): the owner's canonical index (P4's
+// order), the build's name in the index, the member's F1 frame (O_m in um, M_m row-major
+// with rows e1 and e2, z_m in um) and its owned slots. No conductor map (ruling P7-R33):
+// each group's potential is read by position at its placed SHEET contacts.
+struct Placement
+{
+  std::int64_t owner = -1;
+  std::string build;
+  std::array<double, 2> origin = {0.0, 0.0};
+  std::array<double, 4> frame = {1.0, 0.0, 0.0, 1.0};
+  double z = 0.0;
+  std::vector<int> owned_slots;
+};
+
+// The developer list {"Placements": [{"Owner", "Build", "O", "M", "z", "OwnedSlots"}]}:
+// every field required, typed and finite, no other field, owners strictly increasing, M
+// orthonormal entrywise to 1e-12 (page H4's bar). Throws std::runtime_error naming what
+// fails.
+std::vector<Placement> ParsePlacementList(const nlohmann::json &list);
+
+// THE OWNER BLOCKS (design note 19.2): owner o of `work` (canonical order) goes to the rank
+// r with r W <= P w_o < (r + 1) W, w_o the work before it, W the total and P `ranks` (W =
+// 0: every owner to rank 0). The blocks depend on the work and P alone.
+std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks);
+
+// Each placement's work, its build's stored triangle count (the rows of T), read on the
+// root from T's NPY header and broadcast; 0 for a build not listed or whose archive gives
+// no T (it goes to the fallback when read). The index holds no count (a gap of the page):
+// the root reads each used archive once. Collective.
+std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
+                                        const std::vector<Placement> &placements,
+                                        MPI_Comm comm);
+
+// THE ENTRIES A RANK HOLDS (design note 19.3, way (a)): every build its block's placements
+// use, read once by ReadStoredBuild and kept for the run. HoldEntries makes the held set
+// exactly `names` (reads the missing, drops the others): a new block assignment
+// re-distributes by it. A name the index does not list is held refused (LISTING). `reads`
+// counts the builds read.
+struct HeldEntries
+{
+  std::map<std::string, StoredBuild> builds;
+  std::size_t reads = 0;
+};
+void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
+                 const std::vector<std::string> &names, const StoreReadOptions &options);
+
+// DELTA_OUT (design note 19.9; a named setting, S0.6): a wall point outside every cell by
+// at most this many R is evaluated by the nearest boundary cell's polynomial extended.
+inline constexpr double kDeltaOutOverR = 0.01;
+
+// THE PLACED WALLS OF A RANK'S BLOCK, LOCATED (design note 19.4 (1), 19.8 (6), 19.9): per
+// placement (in the block's order) its build's wall vertices placed by H2 and scaled by
+// `length_scale` (um to the mesh's unit; none for a build without arrays), each located by
+// DistributedPointLocator (no gslib fallback) and each one in no cell by THE SECOND PASS:
+// the cells whose boxes expanded by `delta_out` (absolute, mesh units) hold it are the
+// candidates; the nearest of their boundary faces (the distance to the triangle of the
+// face's canonical vertices, ties by those vertices: a property of the mesh) gives the
+// cell, whose polynomial is extended there when that distance is at most `delta_out`;
+// beyond, the vertex is held by none and its placement goes to the fallback, reason DRIVE
+// (`drive`, its count of such vertices). No decision reads a rank, an element number or the
+// locator's own tolerances. Collective. (LocatePlacedWalls and EvaluatePlacedVertices are
+// defined in identificationv2placement.cpp, the one unit of this header that calls the
+// locator.)
+struct LocatedWalls
+{
+  std::vector<std::size_t> offsets;  // placement p's vertices: [offsets[p], offsets[p + 1])
+  std::vector<double> points;        // x y z a vertex, in the mesh's unit
+  std::vector<int> rank, element;    // the holding cell's rank and local element; -1: none
+  std::vector<double> reference;     // the reference coordinates there, 3 a vertex
+  std::vector<double> outside;     // 0 in a cell, else the nearest boundary face's distance
+  std::vector<std::size_t> drive;  // per placement: its vertices held by none
+};
+LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &block,
+                               const HeldEntries &held, double length_scale,
+                               double delta_out);
+
+// THE VERTEX VALUES OF A FIELD BATCH (design note 19.5 on the vertex set; 19.7's keys): per
+// field and located vertex the device field there, evaluated by the holding cell's rank
+// from its local dofs at the vertex's reference coordinates and returned to the owner rank,
+// in the key order (placement, stored vertex id): values[f][v], NaN for a vertex held by
+// none. Scalar fields. Collective.
+std::vector<std::vector<double>>
+EvaluatePlacedVertices(const LocatedWalls &walls,
+                       std::span<const mfem::ParGridFunction *const> fields, MPI_Comm comm);
+
+// THE GROUP POTENTIALS BY POSITION (rulings P7-R33, P7-R35; design note 5.1, 5.3): per
+// stored group k, V_k = the mean of the device potential at k's placed SHEET contacts
+// (sheet flag 1; a FAR-FACE contact lies off the device's sheet and is never read), summed
+// in vertex order, and spread_k = the largest difference of two reads there (max - min).
+// The entry is CONDUCTORS at this field (served by the fallback, never raw) when a spread
+// exceeds kGroupSpreadBar of the excitation's largest potential floored at
+// kGroupSpreadFloor (ruling P7-R7), or a group has no SHEET contact or a value that is not
+// finite (held by none).
+inline constexpr double kGroupSpreadBar = 0.02;
+inline constexpr double kGroupSpreadFloor = 1.0e-3;
+struct GroupPotentials
+{
+  std::vector<double> potential, spread;  // per group, group 0's (V_ref) first
+  bool conductors = false;
+};
+GroupPotentials ReadGroupPotentials(const StoredBuild &build,
+                                    std::span<const double> vertex_values,
+                                    double excitation_potential);
+
+// The owners' dump records of every rank on the root, ordered by (owner, field); empty on
+// the other ranks. Collective.
+std::vector<OwnerDumpRecord>
+GatherOwnerDumpRecords(const std::vector<OwnerDumpRecord> &records, MPI_Comm comm);
 
 }  // namespace identv2
 

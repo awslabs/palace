@@ -83,6 +83,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2filter.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp

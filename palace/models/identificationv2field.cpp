@@ -14,10 +14,12 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 #include <fmt/format.h>
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
+#include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 #include "utils/outputfile.hpp"
 
@@ -1502,6 +1504,363 @@ void WriteOwnerDump(const fs::path &dir, const std::map<std::string, std::string
     WriteOutputFile(dir / name,
                     [&](std::ostream &out) { out.write(bytes.data(), bytes.size()); });
   }
+}
+
+namespace
+{
+
+[[noreturn]] void PlacementError(const std::string &what)
+{
+  throw std::runtime_error("Identification v2 placement list: " + what);
+}
+
+// A finite JSON number, or the list's error naming `what`.
+double PlacementNumber(const json &value, const std::string &what)
+{
+  if (!value.is_number() || !std::isfinite(value.get<double>()))
+  {
+    PlacementError(what + " is not a finite number");
+  }
+  return value.get<double>();
+}
+
+// A JSON array of `count` finite numbers.
+std::vector<double> PlacementNumbers(const json &value, std::size_t count,
+                                     const std::string &what)
+{
+  if (!value.is_array() || value.size() != count)
+  {
+    PlacementError(what + " is not an array of " + std::to_string(count) + " numbers");
+  }
+  std::vector<double> numbers;
+  for (std::size_t i = 0; i < count; i++)
+  {
+    numbers.push_back(PlacementNumber(value[i], what));
+  }
+  return numbers;
+}
+
+}  // namespace
+
+std::vector<Placement> ParsePlacementList(const json &list)
+{
+  if (!list.is_object() || list.size() != 1 || !list.contains("Placements") ||
+      !list.at("Placements").is_array())
+  {
+    PlacementError("not an object with the one field Placements (an array)");
+  }
+  const std::set<std::string> fields = {"Owner", "Build", "O", "M", "z", "OwnedSlots"};
+  std::vector<Placement> placements;
+  for (const auto &p : list.at("Placements"))
+  {
+    const std::string where = "placement " + std::to_string(placements.size());
+    if (!p.is_object() || p.size() != fields.size() ||
+        !std::all_of(fields.begin(), fields.end(),
+                     [&](const auto &f) { return p.contains(f); }))
+    {
+      PlacementError(where +
+                     ": not an object of the fields Owner, Build, O, M, z, OwnedSlots");
+    }
+    Placement placement;
+    if (!p.at("Owner").is_number_integer() || p.at("Owner").get<std::int64_t>() < 0 ||
+        (!placements.empty() &&
+         p.at("Owner").get<std::int64_t>() <= placements.back().owner))
+    {
+      PlacementError(where + ": Owner is not an integer above the previous owner's");
+    }
+    placement.owner = p.at("Owner").get<std::int64_t>();
+    if (!p.at("Build").is_string() || p.at("Build").get<std::string>().empty())
+    {
+      PlacementError(where + ": Build is not a name");
+    }
+    placement.build = p.at("Build").get<std::string>();
+    const auto O = PlacementNumbers(p.at("O"), 2, where + ": O");
+    placement.origin = {O[0], O[1]};
+    if (!p.at("M").is_array() || p.at("M").size() != 2)
+    {
+      PlacementError(where + ": M is not two rows");
+    }
+    const auto e1 = PlacementNumbers(p.at("M")[0], 2, where + ": M"),
+               e2 = PlacementNumbers(p.at("M")[1], 2, where + ": M");
+    placement.frame = {e1[0], e1[1], e2[0], e2[1]};
+    // Page H4's bar: |M M^T - I| <= 1e-12 entrywise.
+    const double m11 = e1[0] * e1[0] + e1[1] * e1[1], m22 = e2[0] * e2[0] + e2[1] * e2[1],
+                 m12 = e1[0] * e2[0] + e1[1] * e2[1];
+    if (!(std::abs(m11 - 1.0) <= 1.0e-12 && std::abs(m22 - 1.0) <= 1.0e-12 &&
+          std::abs(m12) <= 1.0e-12))
+    {
+      PlacementError(where + ": M is not orthonormal to 1e-12");
+    }
+    placement.z = PlacementNumber(p.at("z"), where + ": z");
+    const auto &slots = p.at("OwnedSlots");
+    for (std::size_t i = 0; slots.is_array() && i < slots.size(); i++)
+    {
+      if (!slots[i].is_number_integer() || slots[i].get<int>() < 0 ||
+          (i > 0 && slots[i].get<int>() <= placement.owned_slots.back()))
+      {
+        PlacementError(where + ": OwnedSlots is not increasing slot numbers");
+      }
+      placement.owned_slots.push_back(slots[i].get<int>());
+    }
+    if (!slots.is_array())
+    {
+      PlacementError(where + ": OwnedSlots is not an array");
+    }
+    placements.push_back(std::move(placement));
+  }
+  return placements;
+}
+
+std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
+{
+  MFEM_VERIFY(ranks > 0, "Owner blocks need at least one rank!");
+  using Wide = __int128;
+  Wide total = 0;
+  for (const auto w : work)
+  {
+    MFEM_VERIFY(w >= 0, "An owner's work is a triangle count!");
+    total += w;
+  }
+  std::vector<int> rank(work.size(), 0);
+  Wide before = 0;
+  for (std::size_t o = 0; o < work.size(); o++)
+  {
+    // r W <= P w_o < (r + 1) W: r = floor(P w_o / W), exact in integers.
+    rank[o] = (total > 0) ? static_cast<int>((before * ranks) / total) : 0;
+    before += work[o];
+  }
+  return rank;
+}
+
+std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
+                                        const std::vector<Placement> &placements,
+                                        MPI_Comm comm)
+{
+  std::vector<std::int64_t> work(placements.size(), 0);
+  if (Mpi::Root(comm))
+  {
+    std::map<std::string, std::int64_t> triangles;
+    for (const auto &row : index.rows)
+    {
+      triangles.emplace(row.name, 0);
+    }
+    for (auto &[name, count] : triangles)
+    {
+      const bool used = std::any_of(placements.begin(), placements.end(),
+                                    [&](const Placement &p) { return p.build == name; });
+      try
+      {
+        for (const auto &member : used ? npy::ReadNpzMembers(store / name / "entry.npz")
+                                       : std::vector<npy::NpzMember>{})
+        {
+          const auto header = (member.name == "T.npy")
+                                  ? std::optional(npy::ParseNpyHeader(member.file))
+                                  : std::nullopt;
+          count = (header && header->shape.size() == 2) ? header->shape[0] : count;
+        }
+      }
+      catch (const std::exception &)
+      {
+        count = 0;  // no readable T: the build is refused when its rank reads it
+      }
+    }
+    for (std::size_t p = 0; p < placements.size(); p++)
+    {
+      const auto it = triangles.find(placements[p].build);
+      work[p] = (it != triangles.end()) ? it->second : 0;
+    }
+  }
+  Mpi::Broadcast(static_cast<int>(work.size()), work.data(), 0, comm);
+  return work;
+}
+
+void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
+                 const std::vector<std::string> &names, const StoreReadOptions &options)
+{
+  const std::set<std::string> wanted(names.begin(), names.end());
+  std::erase_if(held.builds, [&](const auto &b) { return !wanted.contains(b.first); });
+  for (const auto &name : wanted)
+  {
+    if (held.builds.contains(name))
+    {
+      continue;
+    }
+    const auto listed =
+        std::count_if(index.rows.begin(), index.rows.end(),
+                      [&](const StoreIndexRow &r) { return r.name == name; });
+    if (listed == 0)
+    {
+      StoredBuild build;
+      build.row.name = name;
+      build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
+      held.builds.emplace(name, std::move(build));
+      continue;
+    }
+    const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
+                                    [&](const StoreIndexRow &r) { return r.name == name; });
+    held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options));
+    held.reads++;
+  }
+}
+
+GroupPotentials ReadGroupPotentials(const StoredBuild &build,
+                                    std::span<const double> vertex_values,
+                                    double excitation_potential)
+{
+  const auto &group = build.stored.group;
+  MFEM_VERIFY(build.has_arrays && vertex_values.size() == group.size() &&
+                  build.sheet.size() == group.size(),
+              "Group potentials need a read 3D build and one value per wall vertex!");
+  const auto G = static_cast<std::size_t>(build.stored.groups);
+  GroupPotentials read;
+  read.potential.assign(G, 0.0);
+  read.spread.assign(G, 0.0);
+  std::vector<std::size_t> contacts(G, 0);
+  const auto sheet_contact = [&](std::size_t v)
+  {
+    return group[v] >= 0 && static_cast<std::size_t>(group[v]) < G && build.sheet[v] == 1;
+  };
+  for (std::size_t v = 0; v < group.size(); v++)
+  {
+    if (sheet_contact(v))
+    {
+      read.potential[group[v]] += vertex_values[v];
+      contacts[group[v]]++;
+    }
+  }
+  for (std::size_t k = 0; k < G; k++)
+  {
+    read.potential[k] = contacts[k] ? read.potential[k] / static_cast<double>(contacts[k])
+                                    : std::numeric_limits<double>::quiet_NaN();
+  }
+  // The spread: the largest difference of two reads of the group (a planted group on two
+  // conductors at 0 and 1 reads 1), NaN when a read is not finite.
+  std::vector<double> low(G, std::numeric_limits<double>::infinity()),
+      high(G, -std::numeric_limits<double>::infinity());
+  for (std::size_t v = 0; v < group.size(); v++)
+  {
+    if (sheet_contact(v))
+    {
+      const auto k = static_cast<std::size_t>(group[v]);
+      low[k] = std::min(low[k], vertex_values[v]);
+      high[k] = std::max(high[k], vertex_values[v]);
+      read.spread[k] = (std::isfinite(read.spread[k]) && std::isfinite(vertex_values[v]))
+                           ? high[k] - low[k]
+                           : std::numeric_limits<double>::quiet_NaN();
+    }
+  }
+  const double bar =
+      kGroupSpreadBar * std::max(std::abs(excitation_potential), kGroupSpreadFloor);
+  for (std::size_t k = 0; k < G; k++)
+  {
+    read.conductors = read.conductors || !std::isfinite(read.potential[k]) ||
+                      !std::isfinite(read.spread[k]) || read.spread[k] > bar;
+  }
+  return read;
+}
+
+namespace
+{
+
+// A dump record as bytes (native binary64 and integers; a gather within one run only).
+void PackRecord(const OwnerDumpRecord &r, std::string &out)
+{
+  const auto put = [&](const void *data, std::size_t bytes)
+  {
+    if (bytes > 0)
+    {
+      out.append(static_cast<const char *>(data), bytes);
+    }
+  };
+  const auto put_size = [&](std::uint64_t n) { put(&n, sizeof(n)); };
+  put(&r.owner, sizeof(r.owner));
+  put(&r.field, sizeof(r.field));
+  put_size(r.entry.size());
+  put(r.entry.data(), r.entry.size());
+  for (const auto *a : {&r.vertex_values, &r.load, &r.group_potentials, &r.amplitudes})
+  {
+    put_size(a->size());
+    put(a->data(), a->size() * sizeof(double));
+  }
+  put_size(r.energies.size());
+  for (const auto &[type, energy] : r.energies)
+  {
+    put_size(type.size());
+    put(type.data(), type.size());
+    put(&energy, sizeof(energy));
+  }
+}
+
+// The record packed at `at` (advanced past it).
+OwnerDumpRecord UnpackRecord(const std::string &in, std::size_t &at)
+{
+  const auto get = [&](void *data, std::size_t bytes)
+  {
+    MFEM_VERIFY(at + bytes <= in.size(), "A gathered dump record is cut short!");
+    if (bytes > 0)
+    {
+      std::memcpy(data, in.data() + at, bytes);
+    }
+    at += bytes;
+  };
+  const auto get_size = [&]()
+  {
+    std::uint64_t n = 0;
+    get(&n, sizeof(n));
+    return static_cast<std::size_t>(n);
+  };
+  OwnerDumpRecord r;
+  get(&r.owner, sizeof(r.owner));
+  get(&r.field, sizeof(r.field));
+  r.entry.resize(get_size());
+  get(r.entry.data(), r.entry.size());
+  for (auto *a : {&r.vertex_values, &r.load, &r.group_potentials, &r.amplitudes})
+  {
+    a->resize(get_size());
+    get(a->data(), a->size() * sizeof(double));
+  }
+  r.energies.resize(get_size());
+  for (auto &[type, energy] : r.energies)
+  {
+    type.resize(get_size());
+    get(type.data(), type.size());
+    get(&energy, sizeof(energy));
+  }
+  return r;
+}
+
+}  // namespace
+
+std::vector<OwnerDumpRecord>
+GatherOwnerDumpRecords(const std::vector<OwnerDumpRecord> &records, MPI_Comm comm)
+{
+  std::string packed;
+  for (const auto &r : records)
+  {
+    PackRecord(r, packed);
+  }
+  MFEM_VERIFY(packed.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
+              "A rank's dump records exceed one gather!");
+  const int size = Mpi::Size(comm), bytes = static_cast<int>(packed.size());
+  std::vector<int> counts(Mpi::Root(comm) ? size : 0), offsets(counts.size() + 1, 0);
+  MPI_Gather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  for (std::size_t r = 0; r < counts.size(); r++)
+  {
+    MFEM_VERIFY(offsets[r] <= std::numeric_limits<int>::max() - counts[r],
+                "The gathered dump records exceed one gather!");
+    offsets[r + 1] = offsets[r] + counts[r];
+  }
+  std::string all(Mpi::Root(comm) ? offsets.back() : 0, '\0');
+  MPI_Gatherv(packed.data(), bytes, MPI_CHAR, all.data(), counts.data(), offsets.data(),
+              MPI_CHAR, 0, comm);
+  std::vector<OwnerDumpRecord> gathered;
+  for (std::size_t at = 0; at < all.size();)
+  {
+    gathered.push_back(UnpackRecord(all, at));
+  }
+  std::stable_sort(gathered.begin(), gathered.end(), [](const auto &a, const auto &b)
+                   { return std::tie(a.owner, a.field) < std::tie(b.owner, b.field); });
+  return gathered;
 }
 
 }  // namespace palace::identv2

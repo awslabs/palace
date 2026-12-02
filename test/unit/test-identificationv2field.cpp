@@ -1039,6 +1039,19 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
       CHECK(build.has_arrays == !build.refusal);
       CHECK(build.components.size() == (build.refusal ? 0u : 2u));
     }
+    // The fact word of an electrostatic read that serves an unanchored wall (the
+    // reference's 'fact <name>', SCH-R30; read here as well as by the lane battery).
+    StoreReadOptions es;
+    es.developer = true;
+    const auto words = ReadStoreWords(p.store, es);
+    const auto fact = "fact " + ReadStoreIndex(p.store, es).rows.at(0).name;
+    const bool served_apart = cases[k].es == "READ" &&
+                              cases[k].maxwell == "NO-SHARED-GROUP" &&
+                              !Refuses(StoreRunKind::kElectrostatic);
+    CHECK(words.contains(fact) == served_apart);
+    CHECK(
+        (!served_apart ||
+         words.at(fact) == "NO-SHARED-GROUP served (electrostatic): components [1] of 2"));
   }
 }
 

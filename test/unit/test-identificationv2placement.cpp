@@ -1,0 +1,625 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// THE MESH SIDE OF THE APPLICATION OF STORED RESPONSES (package P7, commit p7-4a; design
+// note 19.2-19.5, 19.7, 19.8 (6), 19.9; rulings P7-R33, P7-R35): the developer placement
+// list, the owner blocks, the entries a rank holds, the placed walls located in a device
+// mesh and the device field at their vertices (T-RANK (a), (c): the same values and keys at
+// every rank count, partition and numbering), the group potentials by position.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "models/identificationv2field.hpp"
+#include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace
+{
+
+fs::path StoreDir()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+
+// The test library's 3D builds (store-MANIFEST.tsv): round 6's O4 window w0003 (2,178
+// vertices, 4,266 triangles), O4 cut w0001 (3,898, 7,712) and S7 window w0017 (4,337,
+// 8,528), each converted in the device frame (O = 0, M = I, z0 = 0).
+const std::string kWindow =
+    "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+const std::string kCut =
+    "3d/c08d856368274104b509184ff86c126d2df56012d6aa14a65dc12913bb8cb979/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+const std::string kS7 =
+    "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+
+// The device box [-30, 30]^3 um in 6 x 6 x 6 cubes of six tetrahedra (planes at every 10
+// um, z = 0 among them); `renumbered`: the same cells with vertices, cells and boundary
+// faces in reversed order, each cell's corners in their order (its reference coordinates
+// and dofs the same).
+mfem::Mesh DeviceBox(bool renumbered = false)
+{
+  auto box =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+  mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE());
+  const auto Old = [&](int i, int n) { return renumbered ? n - 1 - i : i; };
+  const auto Remap = [&](mfem::Element *element)
+  {
+    int *w = element->GetVertices();
+    for (int k = 0; k < element->GetNVertices(); k++)
+    {
+      w[k] = Old(w[k], box.GetNV());
+    }
+    return element;
+  };
+  for (int i = 0; i < box.GetNV(); i++)
+  {
+    const double *x = box.GetVertex(Old(i, box.GetNV()));
+    mesh.AddVertex(x[0] - 30.0, x[1] - 30.0, x[2] - 30.0);
+  }
+  for (int i = 0; i < box.GetNE(); i++)
+  {
+    mesh.AddElement(Remap(box.GetElement(Old(i, box.GetNE()))->Duplicate(&mesh)));
+  }
+  for (int i = 0; i < box.GetNBE(); i++)
+  {
+    mesh.AddBdrElement(Remap(box.GetBdrElement(Old(i, box.GetNBE()))->Duplicate(&mesh)));
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, false);
+  return mesh;
+}
+
+// A non-polynomial field, interpolated (not exactly) by H1 of order 1.
+double Wavy(const mfem::Vector &x)
+{
+  return std::sin(0.3 * x(0)) * std::cos(0.2 * x(1)) + 0.1 * x(2);
+}
+
+// The planted device field: a quadratic, interpolated exactly by H1 of order 2.
+double Quadratic(const mfem::Vector &x)
+{
+  return 0.3 + 0.1 * x(0) - 0.05 * x(1) + 0.02 * x(2) + 0.01 * x(0) * x(1) -
+         0.004 * x(2) * x(2) + 0.002 * x(0) * x(0);
+}
+
+// A placement of `build` whose stored plan centre c lands at d: O = d - c M (page H2).
+Placement Place(std::int64_t owner, const std::string &build, const HeldEntries &held,
+                std::array<double, 4> M, std::array<double, 2> d, double z = 0.0)
+{
+  const auto &X = held.builds.at(build).stored.X;
+  std::array<double, 2> lo = {X[0], X[1]}, hi = lo;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      lo[k] = std::min(lo[k], X[3 * v + k]);
+      hi[k] = std::max(hi[k], X[3 * v + k]);
+    }
+  }
+  const std::array<double, 2> c = {0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])};
+  Placement p;
+  p.owner = owner;
+  p.build = build;
+  p.frame = M;
+  p.origin = {d[0] - (c[0] * M[0] + c[1] * M[2]), d[1] - (c[0] * M[1] + c[1] * M[3])};
+  p.z = z;
+  p.owned_slots = {0};
+  return p;
+}
+
+// One run of the mesh side on `mesh` at its communicator: the work and the owner blocks,
+// this rank's block held, located and evaluated; per placement three records gathered on
+// the root: fields 0 and 1 = the batch's two device fields at its vertices (with the group
+// potentials by position), field 2 = each vertex's outside distance (0 in a cell; the
+// second pass's; +inf none) as the test's view of the location's keys. `drive` per
+// placement.
+struct MeshSideRun
+{
+  std::vector<OwnerDumpRecord> records;
+  std::vector<std::int64_t> drive;
+  std::vector<double> reference;  // the root's own located reference coordinates (1 rank)
+};
+MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
+                        HeldEntries &held)
+{
+  MPI_Comm comm = mesh.GetComm();
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  const auto work = PlacementWork(StoreDir(), index, placements, comm);
+  const auto blocks = OwnerBlocks(work, Mpi::Size(comm));
+  std::vector<Placement> block;
+  std::vector<std::string> names;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    if (blocks[p] == Mpi::Rank(comm))
+    {
+      block.push_back(placements[p]);
+      names.push_back(placements[p].build);
+    }
+  }
+  HoldEntries(held, StoreDir(), index, names, options);
+  const double delta_out = kDeltaOutOverR * index.matching_radius;
+  // A batch of two fields: the quadratic in H1 of order 2 (exact) and a piecewise-linear
+  // interpolant of a non-polynomial field (two cells' extensions differ: which cell serves
+  // a vertex beyond the wall shows in its value).
+  mfem::H1_FECollection fec(2, 3), fec1(1, 3);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec), fes1(&mesh, &fec1);
+  mfem::ParGridFunction field(&fes), rough(&fes1);
+  mfem::FunctionCoefficient planted(Quadratic), wavy(Wavy);
+  field.ProjectCoefficient(planted);
+  rough.ProjectCoefficient(wavy);
+  const auto walls = LocatePlacedWalls(mesh, block, held, 1.0, delta_out);
+  const std::array<const mfem::ParGridFunction *, 2> fields = {&field, &rough};
+  const auto values = EvaluatePlacedVertices(walls, fields, comm);
+  MeshSideRun run;
+  run.drive.assign(placements.size(), 0);
+  std::vector<OwnerDumpRecord> records;
+  for (std::size_t b = 0; b < block.size(); b++)
+  {
+    const auto begin = walls.offsets[b], end = walls.offsets[b + 1];
+    for (int f = 0; f < 2; f++)
+    {
+      OwnerDumpRecord r{block[b].owner, f, block[b].build};
+      r.vertex_values.assign(values[f].begin() + begin, values[f].begin() + end);
+      const auto &build = held.builds.at(block[b].build);
+      r.group_potentials = ReadGroupPotentials(build, r.vertex_values, 1.0).potential;
+      records.push_back(r);
+    }
+    OwnerDumpRecord keys{block[b].owner, 2, block[b].build};
+    keys.vertex_values.assign(walls.outside.begin() + begin, walls.outside.begin() + end);
+    records.push_back(keys);
+    const auto p = std::find_if(placements.begin(), placements.end(),
+                                [&](const auto &q) { return q.owner == block[b].owner; }) -
+                   placements.begin();
+    run.drive[p] = static_cast<std::int64_t>(walls.drive[b]);
+  }
+  Mpi::GlobalSum(static_cast<int>(run.drive.size()), run.drive.data(), comm);
+  run.records = GatherOwnerDumpRecords(records, comm);
+  run.reference = walls.reference;
+  return run;
+}
+
+// A two-plane wall in memory (the case of ruling P7-R35): group 0's three SHEET contacts on
+// the facing chip's film (z = 4.8 um) right above group 1's three on a terminal of the near
+// chip (z = z0 = 0, the same x and y), a FAR-FACE contact of group 0 at z = 4.7 and a free
+// vertex; frame z0 = 0. Only what the mesh side reads is set.
+StoredBuild TwoPlaneBuild()
+{
+  StoredBuild b;
+  b.row.name = "3d/two-plane";
+  b.has_arrays = true;
+  b.entry = {{"frame", {{"z0", 0.0}}}};
+  b.stored.wall_dimension = 2;
+  b.stored.groups = 2;
+  b.stored.X = {1, 1, 4.8, 2, 1, 4.8, 1, 2, 4.8, 1.5, 1.5, 4.7,
+                1, 1, 0.0, 2, 1, 0.0, 1, 2, 0.0, 5.0, 5.0, 2.0};
+  b.stored.group = {0, 0, 0, 0, 1, 1, 1, -1};
+  b.sheet = {1, 1, 1, 2, 1, 1, 1, 0};
+  return b;
+}
+
+// T-RANK's comparison on the root (design note 19.7, 19.8 (6)): the same records (owners,
+// fields, entries, sizes); the outside distances (the location's keys, field 2) bit-equal;
+// each field value BIT-EQUAL where the one-rank run held the vertex strictly inside one
+// cell
+// (`interior`, per placement) or served it by the second pass (a decision of the mesh, not
+// of the partition), else (a vertex on a face: the locator's lowest rank, then element)
+// within 1e-13 of the record's largest; the group potentials the same way. Returns the
+// count of bit-equal values.
+std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
+                        const std::vector<OwnerDumpRecord> &want,
+                        const std::vector<std::vector<bool>> &interior)
+{
+  REQUIRE(got.size() == want.size());
+  const auto same = [](double x, double y) { return std::memcmp(&x, &y, sizeof(x)) == 0; };
+  std::size_t bit_equal = 0;
+  for (std::size_t i = 0; i < got.size(); i++)
+  {
+    const auto &a = got[i], &b = want[i], &keys = want[3 * (i / 3) + 2];
+    CAPTURE(i, b.owner, b.field);
+    REQUIRE((a.owner == b.owner && a.field == b.field && a.entry == b.entry));
+    REQUIRE(a.vertex_values.size() == b.vertex_values.size());
+    double largest = 0.0;
+    for (const double x : b.vertex_values)
+    {
+      largest = std::isfinite(x) ? std::max(largest, std::abs(x)) : largest;
+    }
+    for (std::size_t v = 0; v < a.vertex_values.size(); v++)
+    {
+      const double x = a.vertex_values[v], y = b.vertex_values[v];
+      const bool exact = b.field == 2 || interior[i / 3][v] || keys.vertex_values[v] > 0.0;
+      bit_equal += same(x, y);
+      CHECK((same(x, y) || (!exact && std::abs(x - y) <= 1.0e-13 * largest)));
+    }
+    REQUIRE(a.group_potentials.size() == b.group_potentials.size());
+    for (std::size_t k = 0; k < a.group_potentials.size(); k++)
+    {
+      const double x = a.group_potentials[k], y = b.group_potentials[k];
+      CHECK((same(x, y) || std::abs(x - y) <= 1.0e-13 * largest));
+    }
+  }
+  return bit_equal;
+}
+
+// T-RANK's runs at this rank count against the one-rank `reference`: METIS's partition; a
+// rank wall at z = 0; every cell on its own stride; an empty root; then the mesh
+// renumbered, in METIS's partition of that numbering. At least 2 `inside` + `keys` values
+// bit-equal (both fields' interior values and every outside distance).
+void CompareAtThisRankCount(const std::vector<Placement> &placements,
+                            const MeshSideRun &reference,
+                            const std::vector<std::vector<bool>> &interior,
+                            std::size_t inside, std::size_t keys)
+{
+  auto whole_serial = DeviceBox();
+  const int np = Mpi::Size(MPI_COMM_WORLD);
+  std::vector<int> wall, strided, empty_root;
+  mfem::Array<int> v;
+  for (int e = 0; e < whole_serial.GetNE(); e++)
+  {
+    whole_serial.GetElementVertices(e, v);
+    double z = 0.0;
+    for (int i = 0; i < v.Size(); i++)
+    {
+      z += whole_serial.GetVertex(v[i])[2] / v.Size();
+    }
+    wall.push_back((z < 0.0) ? 0 : 1 % np);
+    strided.push_back(e % np);
+    empty_root.push_back((np > 1) ? 1 + e % (np - 1) : 0);
+  }
+  for (const auto &[name, partition] :
+       std::vector<std::pair<std::string, std::vector<int>>>{{"metis", {}},
+                                                             {"wall", wall},
+                                                             {"strided", strided},
+                                                             {"empty root", empty_root},
+                                                             {"renumbered", {}}})
+  {
+    CAPTURE(name, np);
+    auto serial = DeviceBox(name == "renumbered");
+    mfem::ParMesh mesh(MPI_COMM_WORLD, serial,
+                       partition.empty() ? nullptr : partition.data());
+    HeldEntries held;
+    const auto run = RunMeshSide(mesh, placements, held);
+    CHECK(run.drive == reference.drive);
+    if (Mpi::Root(MPI_COMM_WORLD))
+    {
+      const auto bit_equal = CompareRuns(run.records, reference.records, interior);
+      CHECK(bit_equal >= 2 * inside + keys);
+    }
+    else
+    {
+      CHECK(run.records.empty());
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 mesh side: the developer placement list",
+          "[identificationv2][Serial]")
+{
+  const auto row = [](json owner)
+  {
+    return json{{"Owner", owner},   {"Build", "3d/b"},
+                {"O", {1.5, -2.0}}, {"M", {{0.0, 1.0}, {-1.0, 0.0}}},
+                {"z", 0.25},        {"OwnedSlots", {0, 2}}};
+  };
+  const auto list = ParsePlacementList({{"Placements", {row(3), row(7)}}});
+  REQUIRE(list.size() == 2);
+  CHECK((list[0].owner == 3 && list[1].owner == 7 && list[0].build == "3d/b"));
+  CHECK((list[0].origin == std::array<double, 2>{1.5, -2.0} && list[0].z == 0.25));
+  CHECK(list[0].frame == std::array<double, 4>{0.0, 1.0, -1.0, 0.0});
+  CHECK(list[0].owned_slots == std::vector<int>{0, 2});
+  const std::vector<std::pair<std::string, std::function<void(json &)>>> faults = {
+      {"owners not increasing", [](json &l) { l["Placements"][1]["Owner"] = 3; }},
+      {"a field missing", [](json &l) { l["Placements"][0].erase("z"); }},
+      {"a field more", [](json &l) { l["Placements"][0]["Group"] = 1; }},
+      {"M not orthonormal", [](json &l) { l["Placements"][0]["M"][0][1] = 1.0 + 1e-9; }},
+      {"O not finite", [](json &l) { l["Placements"][0]["O"][0] = "inf"; }},
+      {"slots not increasing", [](json &l) { l["Placements"][0]["OwnedSlots"] = {2, 2}; }},
+      {"a negative owner", [](json &l) { l["Placements"][0]["Owner"] = -1; }},
+      {"another top field", [](json &l) { l["Version"] = 1; }}};
+  for (const auto &[what, plant] : faults)
+  {
+    CAPTURE(what);
+    json l = {{"Placements", {row(3), row(7)}}};
+    plant(l);
+    CHECK_THROWS_AS(ParsePlacementList(l), std::runtime_error);
+  }
+}
+
+TEST_CASE("IdentificationV2 mesh side: the owner blocks are cut by work alone",
+          "[identificationv2][Serial]")
+{
+  // Design note 19.2: owner o to the rank r with r W <= P w_o < (r + 1) W.
+  const std::vector<std::int64_t> work = {3, 1, 4, 1, 5};  // W = 14; before: 0 3 4 8 9
+  CHECK(OwnerBlocks(work, 1) == std::vector<int>{0, 0, 0, 0, 0});
+  CHECK(OwnerBlocks(work, 2) == std::vector<int>{0, 0, 0, 1, 1});
+  CHECK(OwnerBlocks(work, 4) == std::vector<int>{0, 0, 1, 2, 2});
+  CHECK(OwnerBlocks(work, 14) == std::vector<int>{0, 3, 4, 8, 9});
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{0, 0, 0}, 8) == std::vector<int>{0, 0, 0});
+  // An owner of no work sits at the rank of the work before it; a large count does not
+  // overflow (P w_o is formed in 128 bits).
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{5, 0, 5}, 2) == std::vector<int>{0, 1, 1});
+  const std::int64_t big = std::int64_t(1) << 60;
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{big, big, big, big}, 1024) ==
+        std::vector<int>{0, 256, 512, 768});
+  // Contiguous and non-decreasing whatever the work.
+  std::vector<std::int64_t> random_work;
+  for (int i = 0; i < 200; i++)
+  {
+    random_work.push_back((i * 7919) % 97);
+  }
+  const auto blocks = OwnerBlocks(random_work, 8);
+  CHECK(std::is_sorted(blocks.begin(), blocks.end()));
+  CHECK((blocks.front() == 0 && blocks.back() <= 7));
+}
+
+TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
+          "[identificationv2][Serial][Parallel]")
+{
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(StoreDir(), options);
+  REQUIRE(!index.refusal);
+  HeldEntries held;
+  HoldEntries(held, StoreDir(), index, {kWindow, kCut, kWindow}, options);
+  CHECK((held.reads == 2 && held.builds.size() == 2));
+  CHECK((held.builds.at(kWindow).has_arrays && !held.builds.at(kWindow).refusal));
+  HoldEntries(held, StoreDir(), index, {kCut, kWindow}, options);  // the same block again
+  CHECK(held.reads == 2);
+  HoldEntries(held, StoreDir(), index, {kCut, kS7, "3d/none"}, options);  // a new block
+  CHECK((held.reads == 3 && held.builds.size() == 3 && !held.builds.contains(kWindow)));
+  CHECK(held.builds.at("3d/none").refusal->check == "LISTING");
+  // The work: T's rows read on the root, the same on every rank; 0 for a build not listed.
+  std::vector<Placement> placements(4);
+  for (const auto &[p, name] : std::vector<std::pair<int, std::string>>{
+           {0, kWindow}, {1, kCut}, {2, kS7}, {3, "3d/none"}})
+  {
+    placements[p].owner = p;
+    placements[p].build = name;
+  }
+  const auto work = PlacementWork(StoreDir(), index, placements, MPI_COMM_WORLD);
+  CHECK(work == std::vector<std::int64_t>{4266, 7712, 8528, 0});
+}
+
+TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
+          "[identificationv2][Serial]")
+{
+  // Rulings P7-R33, P7-R7 on arrays: V_k the mean of k's SHEET reads, the spread their
+  // range, CONDUCTORS above 2 % of the excitation's largest potential floored at 1e-3.
+  const auto b = TwoPlaneBuild();
+  const double far = 1.0e6;  // a FAR-FACE or free vertex's value is never read
+  auto read =
+      ReadGroupPotentials(b, std::vector<double>{0.25, 0.25, 0.25, far, 1, 1, 1, far}, 1);
+  CHECK((read.potential == std::vector<double>{0.25, 1.0} && !read.conductors));
+  CHECK(read.spread == std::vector<double>{0.0, 0.0});
+  // A planted group on two conductors (0 and 1 V): spread 1, CONDUCTORS.
+  read = ReadGroupPotentials(b, std::vector<double>{0, 1, 1, far, 1, 1, 1, far}, 1);
+  CHECK((read.spread[0] == 1.0 && read.potential[0] == 2.0 / 3.0 && read.conductors));
+  // The bar: 0.019 passes and 0.021 fails at 1 V; at 1e-5 V the floor 1e-3 sets it (2e-5).
+  CHECK(!ReadGroupPotentials(b, std::vector<double>{0, 0.019, 0, far, 1, 1, 1, far}, 1)
+             .conductors);
+  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 0.021, 0, far, 1, 1, 1, far}, 1)
+            .conductors);
+  CHECK(!ReadGroupPotentials(b, std::vector<double>{0, 1.9e-5, 0, far, 0, 0, 0, far}, 1e-5)
+             .conductors);
+  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 2.1e-5, 0, far, 0, 0, 0, far}, -1e-5)
+            .conductors);
+  // A read held by none (NaN), a group with no SHEET contact: CONDUCTORS.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  read = ReadGroupPotentials(b, std::vector<double>{0, nan, 0, far, 1, 1, 1, far}, 1);
+  CHECK((read.conductors && std::isnan(read.spread[0]) && read.potential[1] == 1.0));
+  auto far_only = b;
+  far_only.sheet = {2, 2, 2, 2, 1, 1, 1, 0};
+  read = ReadGroupPotentials(far_only, std::vector<double>{0, 0, 0, 0, 1, 1, 1, 0}, 1);
+  CHECK((read.conductors && std::isnan(read.potential[0])));
+}
+
+TEST_CASE("IdentificationV2 mesh side: a group on the facing film reads the film (P7-R35)",
+          "[identificationv2][Serial]")
+{
+  // The case the offline route failed (round 6's S7 cut w0012, +39 % MS): a group whose
+  // SHEET contacts lie on the facing chip's film above a terminal of the near chip takes
+  // the film's potential, read at the placed contacts on the plane they lie on. The planted
+  // field is 1 on the near chip's sheet (z = 0) and 0 on the film (z = 4.8 um).
+  auto serial = DeviceBox();
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  mfem::H1_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  mfem::ParGridFunction field(&fes);
+  mfem::FunctionCoefficient planted([](const mfem::Vector &x) { return 1.0 - x(2) / 4.8; });
+  field.ProjectCoefficient(planted);
+  HeldEntries held;
+  held.builds.emplace("3d/two-plane", TwoPlaneBuild());
+  Placement p;
+  p.owner = 0;
+  p.build = "3d/two-plane";
+  const auto walls = LocatePlacedWalls(mesh, {p}, held, 1.0, kDeltaOutOverR * 1.9);
+  REQUIRE((walls.drive == std::vector<std::size_t>{0}));
+  const std::array<const mfem::ParGridFunction *, 1> fields = {&field};
+  const auto values = EvaluatePlacedVertices(walls, fields, MPI_COMM_SELF);
+  const auto read = ReadGroupPotentials(held.builds.at("3d/two-plane"), values[0], 1.0);
+  CHECK(std::abs(read.potential[0]) <= 1.0e-12);        // the film's, not the terminal's
+  CHECK(std::abs(read.potential[1] - 1.0) <= 1.0e-12);  // the terminal's
+  CHECK(!read.conductors);
+  // The FAR-FACE contact (z = 4.7) reads the field there and is not among group 0's reads.
+  CHECK(std::abs(values[0][3] - (1.0 - 4.7 / 4.8)) <= 1.0e-12);
+}
+
+TEST_CASE(
+    "IdentificationV2 mesh side: T-RANK (a), the same vertex values at every rank count",
+    "[identificationv2][Serial][Parallel]")
+{
+  StoreReadOptions options;
+  options.developer = true;
+  HeldEntries all;
+  HoldEntries(all, StoreDir(), ReadStoreIndex(StoreDir(), options), {kWindow, kCut, kS7},
+              options);
+  const std::array<double, 4> I = {1, 0, 0, 1}, turn = {0, 1, -1, 0},
+                              mirror = {1, 0, 0, -1};
+  const std::vector<Placement> placements = {Place(0, kWindow, all, I, {0.0, 0.0}),
+                                             Place(3, kCut, all, I, {0.0, 0.0}),
+                                             Place(5, kWindow, all, turn, {5.0, -3.0}),
+                                             Place(8, kWindow, all, mirror, {-4, 6}, 1.5),
+                                             Place(9, kS7, all, I, {1.0, 2.0}),
+                                             Place(12, kCut, all, turn, {-1.0, 0.5})};
+  // The reference: the whole mesh on one process.
+  auto whole_serial = DeviceBox();
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  HeldEntries held_whole;
+  const auto reference = RunMeshSide(whole, placements, held_whole);
+  REQUIRE(reference.records.size() == 3 * placements.size());
+  CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
+  // Strictly inside one cell (every barycentric coordinate above 1e-6), and the values the
+  // planted quadratic's at the placed points (page H2) within 1e-12 of the largest.
+  std::vector<std::vector<bool>> interior;
+  std::size_t at = 0, inside = 0;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    const auto &X = all.builds.at(placements[p].build).stored.X;
+    const auto &values = reference.records[3 * p].vertex_values;
+    REQUIRE(values.size() == X.size() / 3);
+    interior.emplace_back(values.size());
+    for (std::size_t v = 0; v < values.size(); v++, at++)
+    {
+      const double *r = reference.reference.data() + 3 * at;
+      interior[p][v] = std::min({1.0 - r[0] - r[1] - r[2], r[0], r[1], r[2]}) > 1.0e-6;
+      inside += interior[p][v];
+      const auto &[o, M, z] =
+          std::tie(placements[p].origin, placements[p].frame, placements[p].z);
+      mfem::Vector x(3);
+      x(0) = o[0] + (X[3 * v] * M[0] + X[3 * v + 1] * M[2]);
+      x(1) = o[1] + (X[3 * v] * M[1] + X[3 * v + 1] * M[3]);
+      x(2) = X[3 * v + 2] + z;
+      CHECK(std::abs(values[v] - Quadratic(x)) <= 1.0e-12 * 10.0);
+    }
+  }
+  CHECK(inside > at / 2);
+  CHECK(reference.records[0].group_potentials.size() == 1);
+  CHECK(reference.records[12].group_potentials.size() == 3);  // S7's three groups
+
+  CompareAtThisRankCount(placements, reference, interior, inside, at);
+}
+
+TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.9, 19.8 (6): the window's x-max face (331 vertices) placed on the
+  // domain's wall x = 30 um, beyond it by DELTA_OUT / 2 (served by the nearest boundary
+  // cell's polynomial extended) and by 2 DELTA_OUT (held by none: DRIVE); DELTA_OUT = 0.019
+  // um.
+  StoreReadOptions options;
+  options.developer = true;
+  HeldEntries all;
+  HoldEntries(all, StoreDir(), ReadStoreIndex(StoreDir(), options), {kWindow}, options);
+  const auto &X = all.builds.at(kWindow).stored.X;
+  double lo = X[0], hi = X[0];
+  std::size_t face = 0;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    lo = std::min(lo, X[3 * v]);
+    hi = std::max(hi, X[3 * v]);
+  }
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    face += (X[3 * v] == hi);
+  }
+  REQUIRE(face == 331);
+  const double delta_out = kDeltaOutOverR * 1.9, half = 0.5 * (hi - lo);
+  const std::array<double, 4> I = {1, 0, 0, 1};
+  const std::vector<Placement> placements = {
+      Place(0, kWindow, all, I, {30.0 - half, 0.0}),
+      Place(1, kWindow, all, I, {30.0 - half + 0.5 * delta_out, 1.0}),
+      Place(2, kWindow, all, I, {30.0 - half + 2.0 * delta_out, -1.0})};
+  auto whole_serial = DeviceBox();
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  HeldEntries held_whole;
+  const auto reference = RunMeshSide(whole, placements, held_whole);
+  CHECK(reference.drive == std::vector<std::int64_t>{0, 0, 331});
+  std::vector<std::vector<bool>> interior;
+  std::array<std::size_t, 3> second_pass = {0, 0, 0};
+  std::size_t at = 0;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    const auto &values = reference.records[3 * p].vertex_values;
+    const auto &outside = reference.records[3 * p + 2].vertex_values;
+    interior.emplace_back(values.size(), false);
+    for (std::size_t v = 0; v < values.size(); v++, at++)
+    {
+      const bool on_face = X[3 * v] == hi;
+      mfem::Vector x(3);
+      x(0) = placements[p].origin[0] + X[3 * v];
+      x(1) = placements[p].origin[1] + X[3 * v + 1];
+      x(2) = X[3 * v + 2];
+      second_pass[p] += (outside[v] > 0.0);
+      if (p == 2 && on_face)
+      {
+        CHECK((std::isnan(values[v]) && outside[v] > delta_out));
+        continue;
+      }
+      CHECK(outside[v] <= ((p == 1 && on_face) ? 0.6 * delta_out : 1.0e-9));
+      CHECK(std::abs(values[v] - Quadratic(x)) <= 1.0e-12 * 10.0);
+    }
+  }
+  CHECK((second_pass[1] == 331 && second_pass[2] == 331));
+  CompareAtThisRankCount(placements, reference, interior, 0, at);
+}
+
+TEST_CASE("IdentificationV2 mesh side: the vertex values in the binary64 dump",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 14 (MAJOR-3): the owners' records gathered on the root and written as the
+  // per-owner dump: vertex_values.npy holds every value bit for bit, by its offsets.
+  StoreReadOptions options;
+  options.developer = true;
+  HeldEntries all;
+  HoldEntries(all, StoreDir(), ReadStoreIndex(StoreDir(), options), {kWindow, kCut},
+              options);
+  const std::array<double, 4> I = {1, 0, 0, 1};
+  const std::vector<Placement> placements = {Place(4, kCut, all, I, {0.0, 0.0}),
+                                             Place(6, kWindow, all, I, {2.0, -1.0})};
+  auto serial = DeviceBox();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  HeldEntries held;
+  const auto run = RunMeshSide(mesh, placements, held);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(run.records.empty());
+    return;
+  }
+  REQUIRE(run.records.size() == 6);
+  const auto files = OwnerDumpFiles(run.records);
+  const auto values = npy::Float64Values(npy::ParseNpy(files.at("vertex_values.npy")));
+  const auto offsets = npy::ParseNpy(files.at("vertex_values_offsets.npy"));
+  std::vector<std::int64_t> at(offsets.shape[0]);
+  std::memcpy(at.data(), offsets.data.data(), at.size() * sizeof(std::int64_t));
+  REQUIRE(at == std::vector<std::int64_t>{0, 3898, 7796, 11694, 13872, 16050, 18228});
+  for (std::size_t r = 0; r < run.records.size(); r++)
+  {
+    const auto &v = run.records[r].vertex_values;
+    CHECK(std::memcmp(values.data() + at[r], v.data(), v.size() * sizeof(double)) == 0);
+  }
+}
