@@ -52,6 +52,21 @@ Manifest.toml is not tracked), so the environment is resolved from it:
 
     julia --project=examples/cpw3d_surface/window_validation -e 'using Pkg; Pkg.instantiate()'
 
+BUILDING ONE MODEL (until P10b-2's command), from `examples/surface_response_library` with the
+Julia environment instantiated and `julia` on the path:
+
+    from devcut import build, cut, device, localdev, msh2
+    dev = localdev.Device(device.read_device(msh2.read("chip.msh"), config))  # or Device("dev.npz")
+    cut.cut_problem(dev, P, "m1", "m1")   # -> m1/device.npz, row.json, frame.json, kinds.json
+    rec = build.build_model("m1", P["R"], P["kind"], [0.1, 0.05, 90.0, 0.0, 0.0], levels=("cr2",))
+
+`config` is the chip's Palace configuration (a dict). `P` is the model problem: `kind`, `R`
+(um), the frame inputs `O` (2), `chord` (2 x 2), `A` and `B` (the pieces' ends, n x 2) and `lab`
+(n; 4 x sheet (0 own, 1 facing) + kind (0 SERVED, 1 OWN, 2 GROUND, 3 OTHER); a piece has its
+metal on its left), the claim polylines `S`, the plane `z0`, `own` (the own conductor) and
+`ground` (a list), conductors in the device's numbering. The build writes `m1/build.json`
+(built, or a NUMBER with its cause) and the meshes under `m1/mesh/w0000/`.
+
 Rule F1-ZERO: every number the cut writes leaves it with one canonical zero (`jsonio.py`'s
 `canonical_zero`, used by the JSON writer and by F1's snap), so a problem moved, turned,
 mirrored or renumbered writes the same bytes and the same meshes.
