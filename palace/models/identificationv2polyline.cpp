@@ -195,7 +195,7 @@ std::vector<std::uint8_t> NilHeads(bool closed,
       nil[i] = st.isnil[keep[i]];
     }
   }
-  if (!closed)
+  if (!closed && !nil.empty())
   {
     nil.front() = nil.back() = 0;
   }
