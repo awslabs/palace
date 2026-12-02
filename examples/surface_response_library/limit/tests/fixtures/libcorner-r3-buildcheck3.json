@@ -1,0 +1,282 @@
+{
+ "cluster": {
+  "trace-1 SA": {
+   "tail_th_pct": 2.1765376207446563,
+   "tail_free_pct": null,
+   "a_free": null,
+   "i_pct": Infinity,
+   "ii_pct": 2.5685482932050814,
+   "error_pct": Infinity,
+   "pass": false,
+   "E_J": [
+    8.345004110401519e-18,
+    8.393544654822987e-18,
+    8.487642758246271e-18
+   ],
+   "wrong_a_passing": []
+  },
+  "trace-1 MS": {
+   "tail_th_pct": 0.0991203548787567,
+   "tail_free_pct": null,
+   "a_free": null,
+   "i_pct": Infinity,
+   "ii_pct": 0.0735390748799155,
+   "error_pct": Infinity,
+   "pass": false,
+   "E_J": [
+    1.6725383345556303e-17,
+    1.6732056854408264e-17,
+    1.673108787301877e-17
+   ],
+   "wrong_a_passing": []
+  },
+  "trace-1 MA": {
+   "tail_th_pct": 4.993926012140193,
+   "tail_free_pct": 2.7359563051154057,
+   "a_free": 0.6816711172950911,
+   "i_pct": 2.1505717452300126,
+   "ii_pct": 0.8098134822993177,
+   "error_pct": 2.96038522752933,
+   "pass": false,
+   "E_J": [
+    4.39280552197779e-19,
+    4.438062150898832e-19,
+    4.466277065984952e-19
+   ],
+   "wrong_a_passing": [
+    "0.6",
+    "0.7431",
+    "0.75",
+    "1"
+   ]
+  },
+  "trace-2 SA": {
+   "tail_th_pct": 2.1455921745035855,
+   "tail_free_pct": null,
+   "a_free": null,
+   "i_pct": Infinity,
+   "ii_pct": 2.6163882744094287,
+   "error_pct": Infinity,
+   "pass": false,
+   "E_J": [
+    3.727933995153232e-17,
+    3.7493100374803627e-17,
+    3.791599164908792e-17
+   ],
+   "wrong_a_passing": []
+  },
+  "trace-2 MS": {
+   "tail_th_pct": 0.09690713853365285,
+   "tail_free_pct": null,
+   "a_free": null,
+   "i_pct": Infinity,
+   "ii_pct": 0.06871515142196193,
+   "error_pct": Infinity,
+   "pass": false,
+   "E_J": [
+    7.803034388073095e-17,
+    7.806078317665923e-17,
+    7.805736437450363e-17
+   ],
+   "wrong_a_passing": []
+  },
+  "trace-2 MA": {
+   "tail_th_pct": 4.670547137656245,
+   "tail_free_pct": 2.4021170551505877,
+   "a_free": 0.739655349730701,
+   "i_pct": 2.1672095393963593,
+   "ii_pct": 0.8693058799227101,
+   "error_pct": 3.0365154193190693,
+   "pass": false,
+   "E_J": [
+    1.979613635813247e-18,
+    1.998687835146646e-18,
+    2.0101110375026325e-18
+   ],
+   "wrong_a_passing": [
+    "0.6",
+    "0.7431",
+    "0.75",
+    "1"
+   ]
+  }
+ },
+ "rows": {
+  "isolated-edge 2D lc 2/1/0.5 nm SA": {
+   "tail_th_pct": 1.145743801839294,
+   "tail_free_pct": 1.3947075581402846,
+   "a_free": 0.35760584239458393,
+   "i_pct": 0.24614358147265597,
+   "ii_pct": 0.054038686892983766,
+   "error_pct": 0.3001822683656397,
+   "pass": false,
+   "wrong_a_passing": [
+    "0.3333"
+   ]
+  },
+  "isolated-edge 2D lc 2/1/0.5 nm MS": {
+   "tail_th_pct": 0.08135628209997581,
+   "tail_free_pct": 0.0766495405780443,
+   "a_free": 0.8040591629583916,
+   "i_pct": 0.004702915404799345,
+   "ii_pct": 0.0020093889804787208,
+   "error_pct": 0.006712304385278066,
+   "pass": true,
+   "wrong_a_passing": [
+    "0.3",
+    "0.3333",
+    "0.6",
+    "0.75",
+    "1"
+   ]
+  },
+  "isolated-edge 2D lc 2/1/0.5 nm MA": {
+   "tail_th_pct": 4.779251417530639,
+   "tail_free_pct": 12.934555877537047,
+   "a_free": 0.11438907068741468,
+   "i_pct": 7.783320027272051,
+   "ii_pct": 0.5932959240484669,
+   "error_pct": 8.376615951320519,
+   "pass": false,
+   "wrong_a_passing": []
+  },
+  "isolated-edge 2D lc 4/2/1 nm SA": {
+   "tail_th_pct": 1.6572105114444735,
+   "tail_free_pct": 1.4493727466798445,
+   "a_free": 0.5260970428173997,
+   "i_pct": 0.20444960442943427,
+   "ii_pct": 0.06247349072886738,
+   "error_pct": 0.26692309515830165,
+   "pass": false,
+   "wrong_a_passing": []
+  },
+  "isolated-edge 2D lc 4/2/1 nm MS": {
+   "tail_th_pct": 0.1135404448139532,
+   "tail_free_pct": 0.1614270584392674,
+   "a_free": 0.4802214061807081,
+   "i_pct": 0.04783230461388892,
+   "ii_pct": 0.013542875203081619,
+   "error_pct": 0.061375179816970535,
+   "pass": true,
+   "wrong_a_passing": [
+    "0.3",
+    "0.3333",
+    "0.6",
+    "0.75",
+    "1"
+   ]
+  },
+  "isolated-edge 2D lc 4/2/1 nm MA": {
+   "tail_th_pct": 7.134092037333772,
+   "tail_free_pct": 4.596042987552362,
+   "a_free": 0.5568668967628793,
+   "i_pct": 2.3690395853608983,
+   "ii_pct": 0.7586213555463174,
+   "error_pct": 3.127660940907216,
+   "pass": false,
+   "wrong_a_passing": [
+    "0.6",
+    "0.7431",
+    "0.75"
+   ]
+  },
+  "convex-corner-90deg 3D 20/10/5 nm SA": {
+   "tail_th_pct": 3.180986901327043,
+   "tail_free_pct": 2.1002968111156095,
+   "a_free": 0.7484465201546823,
+   "i_pct": 1.0473732832628397,
+   "ii_pct": 0.4239304471865643,
+   "error_pct": 1.471303730449404,
+   "pass": false,
+   "wrong_a_passing": [
+    "0.6",
+    "0.7431",
+    "0.75",
+    "1"
+   ]
+  },
+  "convex-corner-90deg 3D 20/10/5 nm MS": {
+   "tail_th_pct": 0.5496679368960367,
+   "tail_free_pct": 0.37781643708871826,
+   "a_free": 1.2710627758625646,
+   "i_pct": 0.17091205106234422,
+   "ii_pct": 0.10009388691717622,
+   "error_pct": 0.27100593797952044,
+   "pass": true,
+   "wrong_a_passing": [
+    "0.6",
+    "0.75",
+    "1"
+   ]
+  },
+  "convex-corner-90deg 3D 20/10/5 nm MA": {
+   "tail_th_pct": 11.180297788252735,
+   "tail_free_pct": 15.474025707106943,
+   "a_free": 0.23286315502317254,
+   "i_pct": 3.861950367349958,
+   "ii_pct": 0.5756451711611751,
+   "error_pct": 4.4375955385111325,
+   "pass": false,
+   "wrong_a_passing": []
+  }
+ },
+ "positive_control": {
+  "D3-prime O3 B1P30-L2 SA": {
+   "tail_th_pct": 3.770472623686616,
+   "tail_free_pct": 3.9472177540437636,
+   "a_free": 0.42522979288460366,
+   "i_pct": 0.17032314288293393,
+   "ii_pct": 0.043480074392315625,
+   "error_pct": 0.21380321727524956,
+   "pass": true,
+   "wrong_a_passing": []
+  },
+  "D3-prime O3 B1P30-L1 SA": {
+   "tail_th_pct": 1.630685593981851,
+   "tail_free_pct": 1.2593387229050013,
+   "a_free": 0.6127490501816583,
+   "i_pct": 0.36538853290864987,
+   "ii_pct": 0.12644291530560106,
+   "error_pct": 0.49183144821425095,
+   "pass": true,
+   "wrong_a_passing": [
+    "0.6",
+    "0.7431",
+    "0.75",
+    "1"
+   ]
+  },
+  "pocket O3 B1P30-L2 SA": {
+   "tail_th_pct": 3.846661874866175,
+   "tail_free_pct": 3.9284089876188366,
+   "a_free": 0.43769209382632773,
+   "i_pct": 0.07871905680623098,
+   "ii_pct": 0.020599615246499857,
+   "error_pct": 0.09931867205273084,
+   "pass": true,
+   "wrong_a_passing": []
+  },
+  "pocket O3 B1P30-L1 SA": {
+   "tail_th_pct": 1.883752189054122,
+   "tail_free_pct": 1.9077903409367325,
+   "a_free": 0.4419854095629153,
+   "i_pct": 0.023593704949134178,
+   "ii_pct": 0.00622588620161843,
+   "error_pct": 0.029819591150752608,
+   "pass": true,
+   "wrong_a_passing": [
+    "0.6"
+   ]
+  },
+  "D3-prime O3 B2-L2 SA": {
+   "tail_th_pct": 3.0076488058666584,
+   "tail_free_pct": 3.321203394115657,
+   "a_free": 0.39976014971828244,
+   "i_pct": 0.3043993255684782,
+   "ii_pct": 0.07366941925381074,
+   "error_pct": 0.3780687448222889,
+   "pass": true,
+   "wrong_a_passing": []
+  }
+ }
+}
