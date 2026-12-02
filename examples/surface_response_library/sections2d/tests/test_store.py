@@ -340,6 +340,20 @@ class StoreTest(unittest.TestCase):
                     self.assertEqual(json.load(f)["not_built"]["cause"], want)
         shutil.rmtree(work)
 
+    def test_a_failed_solve_keeps_its_configuration_and_logs(self):
+        # review MINOR-3: a solve ended by a signal twice (SIGNAL-TWICE), stored NOT-BUILT
+        work = make_work(self.tmp, "signal", chip(), {"FAKE_PALACE_END": "signal"})
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0)
+        self.assertTrue(line.startswith("ENTRY NOT-BUILT "), line)
+        rec = _records(os.path.join(store, row["name"]))
+        names = sorted(n for n in rec if n.startswith("legs/"))
+        top = names[0].rsplit("/", 1)[0]
+        tag = top.split("/")[-1]
+        want = ["%s/%s%s" % (top, tag, x) for x in (".json", ".log", ".signal.log")]
+        self.assertEqual(names, want)
+        shutil.rmtree(work)
+
     def test_the_writer_refuses_planted_faults_by_name(self):
         store = self.store()
         _, row = ST.write_build(store, self.built, LIBRARY, rank=0)

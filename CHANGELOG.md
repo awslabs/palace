@@ -318,7 +318,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     legs at the corner levels with orders p - 1 and p + 1 at the finest (the convergence
     record of limit/), the one automatic retry at half the levels and growth, the served Q
     under the library's one limit form and the stamps, into a build's work directory (its
-    record names the Palace binary that ran, by its sha256 and GitTag, and the platform).
+    record names the Palace binary that ran, by its sha256 and GitTag, and the platform; a
+    failed solve keeps its configuration and logs among the build's records).
     `store.py`: the build written to the store as the ruled schema page makes it
     (decisions 2484, 2486, 2488; page sha256 af2e1e52...): one entry.json and one
     uncompressed entry.npz (the basis as rows, the served Q per type in J per 1-um

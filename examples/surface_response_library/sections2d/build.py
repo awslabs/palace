@@ -230,6 +230,8 @@ def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order):
             cause, r["detail"] = "SOLVE", str(e)[:200]
     if cause is not None:
         r.update(status="NOT BUILT", cause=cause)
+        logs = [os.path.basename(cfgp), tag + ".log", tag + ".signal.log"]
+        r["records"] = [n for n in logs if os.path.exists(os.path.join(out, n))]
         return r, None
     r["status"] = "BUILT"
     r["records"] = keep_records(post) + [os.path.basename(cfgp), tag + ".log"]
