@@ -131,6 +131,18 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual(got, ["corner-single-vertex", "window-port", "window-facing-other", "window-plain", "corner-compound",
                                None])
 
+    def test_a_mesh_without_substrate_air_is_stored_not_built_never_a_zero(self):
+        """P10BC-R39: the configuration refused NO-SA (lib/legs.json 'refused'): NOT-BUILT MESH-GATE with the sub-cause,
+        the basis stored, no response member (never a stored zero)."""
+        mdir, _, _ = se.write_model(self.tmp)
+        lp = os.path.join(mdir, "lib", "legs.json")
+        rec = json.load(open(lp))
+        se.dump(lp, dict(rec, legs=[], refused={"sub": "NO-SA", "why": "no substrate-air surface"}))
+        word, _, _ = self.write(levels=())
+        e, A = self.stored()
+        self.assertEqual((word, e["not_built"]["cause"], e["not_built"]["chain"]), ("NOT-BUILT", "MESH-GATE", ["configure:NO-SA"]))
+        self.assertEqual(sorted(A), ["T", "V", "X", "group", "sheet"])
+
     def test_a_model_the_build_did_not_make_is_stored_not_built_with_its_cause(self):
         """X1, X2: the build's NUMBER (MESH-GATE, its chain), no wall made: no archive, npz_sha256 null."""
         se.write_model(self.tmp, built=False)

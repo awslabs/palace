@@ -75,6 +75,13 @@ class TestLegConfig(unittest.TestCase):
                                                      {"Attributes": [2], "Permittivity": 1.0}])
         self.assertEqual((c["Solver"]["Order"], c["Solver"]["Linear"]["Type"], c["Solver"]["Linear"]["MGMaxLevels"]),
                          (4, "MUMPS", 1))
+    def test_a_mesh_without_substrate_air_is_refused_never_configured(self):
+        """P10BC-R39: no SA surface, no edge source (EdgeAttributes would be empty: Palace refuses that at load,
+        palace/utils/configfile.cpp: EdgeDistances needs EdgeAttributes): NOT-BUILT, sub-cause NO-SA."""
+        with self.assertRaises(configure.ConfigRefused) as x:
+            configure.leg_config(DRIVE, MANIFEST, set(range(3, 10)) - {6}, "/m.msh2", "/t", "/o.csv", [0.0, 0.0, 1.0, 1.0],
+                                 0.0, 1.9, 2)
+        self.assertEqual(x.exception.sub, "NO-SA")
 
 
 if __name__ == "__main__":

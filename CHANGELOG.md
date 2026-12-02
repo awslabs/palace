@@ -304,7 +304,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     entry.npz, records/) with its served Q through `limit/`, NOT-BUILT with one cause, and reads
     it back by the page's checks (`devcut/entrycheck.py`) before its rename; `devcut/buildlist.py`
     writes the job driver's build list. The drive set records each wall component's anchor by
-    the page's order-free rule. No Palace code, output or schema changes.
+    the page's order-free rule; a model whose mesh holds no substrate-air surface is stored
+    NOT-BUILT (NO-SA, ruling P10BC-R39). No Palace code, output or schema changes.
 
   - THE DEVICE'S REFERENCE METAL FROM THE METAL ALONE (ruling P10BC-R36; lane idv2-p10b2):
     `devcut/device.py` takes the reference conductor as the device's largest connected metal

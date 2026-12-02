@@ -27,6 +27,14 @@ TYPES = ("SA", "MS", "MA")               # OwnershipGroup 1, 2, 3
 SEG_MIN_UM = 1e-9                        # a piece shorter than this is not a row
 
 
+class ConfigRefused(Exception):
+    """a model whose legs cannot be configured as every measured model was: NOT-BUILT (.sub its sub-cause, P10BC-R39)."""
+
+    def __init__(self, sub, why):
+        super().__init__("%s: %s" % (sub, why))
+        self.sub = sub
+
+
 def remainder(a, b, C, tol):
     """the parameter intervals of the segment a-b NOT covered by the collinear claim segments C (within tol)."""
     d = b - a
@@ -124,6 +132,8 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
     leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
     reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots."""
     by, vols, walls = interface_attributes(manifest, have)
+    if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
+        raise ConfigRefused("NO-SA", "the leg's mesh holds no substrate-air surface (the edges are its perimeter)")
     grp = {g["group"]: sorted(a for a in g["attributes"] if a in have) for g in drive["groups"]}
     lifts = [r for r in drive["rows"] if r.startswith("lift-")]
     pp = []
@@ -170,11 +180,17 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None):
     os.makedirs(out, exist_ok=True)
     n = write_ownership(os.path.join(out, "ownership.csv"), owned, other_pieces(pset, zc, claim, box, R), R)
     rec = {"slots": n, "owned_slots": len(owned), "legs": []}
-    for name, tag in legs:
-        with open(os.path.join(w, "thick-%s.json" % tag)) as f:
-            manifest = json.load(f)["attributes"]
-        have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
-        cfg = leg_config(drive, manifest, have, run["mesh"][tag], run["traces"], run["ownership"], box, zc, R, len(n))
+    made = []
+    try:                                   # every leg's configuration made before any is written (P10BC-R39)
+        for name, tag in legs:
+            with open(os.path.join(w, "thick-%s.json" % tag)) as f:
+                manifest = json.load(f)["attributes"]
+            have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
+            made.append((name, tag, leg_config(drive, manifest, have, run["mesh"][tag], run["traces"], run["ownership"],
+                                               box, zc, R, len(n))))
+    except ConfigRefused as r:
+        rec["refused"] = {"sub": r.sub, "why": str(r)}
+    for name, tag, cfg in made if "refused" not in rec else []:
         os.makedirs(os.path.join(out, name), exist_ok=True)
         write_json_as_palace_reads(os.path.join(out, name, "config.json"), cfg)
         diel = cfg["Boundaries"]["Postprocessing"]["Dielectric"]
@@ -182,4 +198,6 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None):
                             "entries": [{"index": e["Index"], "type": e["Type"], "slot": e["OwnershipSlot"]} for e in diel]})
     with open(os.path.join(out, "legs.json"), "w") as f:
         json.dump(rec, f, indent=1, sort_keys=True)
+    if "refused" in rec:
+        raise ConfigRefused(rec["refused"]["sub"], rec["refused"]["why"])
     return rec
