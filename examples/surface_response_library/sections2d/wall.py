@@ -14,7 +14,8 @@ refused WALL by name). Read apart from the drawing: the gates (gates2d.in_pocket
 wall_probes), the plan's key (plan.wall_key), the station list's steps (stations.walls_of,
 the side its own field: P3B-R20).
 
-THE SERVED STATE is smp.WALL_SECTIONS_SERVED: off until the comparison N1 passes.
+THE SERVED STATE is smp.walls_served: the switch WALL_SECTIONS_SERVED is on since N1' passed
+(P10AE-R34) and serves the near ring |x_w| < smp.NEAR_RING_R R; a far step is held WALL.
 """
 
 from . import smp as S

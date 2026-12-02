@@ -34,11 +34,13 @@ CLIPPED_BOX = "CLIPPED-BOX"  # the named state of a curved section whose box hol
 WALL = (
     "WALL"  # the named state (and NOT BUILT cause) of a section holding a dielectric step
 )
-# THE ONE SWITCH of the wall section (P10AE-R4, R30): served only once N1 (the 2D wall
-# section against a 3D thick cut of a straight rim, like for like) passes on every site run;
-# until then a wall SMP is refused WALL at build, stored as the state WALL, skipped by the
-# plan.
-WALL_SECTIONS_SERVED = False
+# THE ONE SWITCH of the wall section (P10AE-R4, R30, R34): N1' (the 2D wall section against
+# the device's own cross-section at a near parallel rim, like for like) passed on two sites:
+# a section whose every step lies in the NEAR RING (|x_w| < NEAR_RING_R R) is built and
+# served; a step in the far ring (no site long enough to test it) is refused WALL at build,
+# stored as the state WALL, skipped by the plan (walls_served).
+WALL_SECTIONS_SERVED = True
+NEAR_RING_R = 2.7
 
 
 class SMPError(ValueError):
@@ -290,16 +292,27 @@ def box_x(smp):
     return (-a, 1.0 / k) if k > 0.0 else (1.0 / k, a)
 
 
+def walls_served(walls, R):
+    """True if the wall section of these steps [[sheet, x_w, side, depth]] is served: the
+    switch on and every step in the near ring D <= |x_w| < NEAR_RING_R R (P10AE-R34: a rim
+    within D or in the far ring is held); no step: True."""
+    R = float(R)
+    near = all(D_R * R <= abs(qz(float(w[1]))) < NEAR_RING_R * R for w in walls or [])
+    return near and (WALL_SECTIONS_SERVED or not walls)
+
+
 def buildable(smp, drawn, wall_served=None):
     """The SMP's process if the builder may build it: a profile it does not draw is refused
-    PROFILE; a dielectric step WALL unless the wall section is served (WALL_SECTIONS_SERVED;
-    wall_served True: a measurement build, N1's).
+    PROFILE; a dielectric step WALL unless the wall section is served (walls_served: the
+    near ring; wall_served True: a measurement build, N1's).
     """
     proc = refuse_undrawn(process(smp), drawn)
-    served = WALL_SECTIONS_SERVED if wall_served is None else wall_served
-    if smp.get("walls") and not served:
+    walls = smp.get("walls")
+    served = walls_served(walls, smp["R"]) if wall_served is None else wall_served
+    if walls and not served:
         raise WallRefused(
-            "%d dielectric step(s) in the box: the fallback serves" % len(smp["walls"])
+            "%d dielectric step(s) in the box, one at |x_w| >= %g R or the switch off:"
+            " the fallback serves" % (len(walls), NEAR_RING_R)
         )
     return proc
 

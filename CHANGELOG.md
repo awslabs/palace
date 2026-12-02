@@ -364,8 +364,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (G6's probes either side of the step and its floor); a step the mesher cannot draw is
     refused `WALL`; the plan keys the steps (the same per sheet and side with one depth,
     every x_w within t); the station list's wall segments become steps with the pocket's
-    side as their own field. Until the comparison N1 passes, a wall section is not served:
-    refused `WALL` at build, stored as the state `WALL`, skipped by the plan (one switch).
+    side as their own field. THE NEAR RING IS SERVED (P10AE-R34): the comparison N1' (the
+    2D wall section against the device's own cross-section at a near parallel rim, like
+    for like) passed on DS-CTX-002 and DS-SCT-002-D2 (SA and MS within 0.08 %, a rim moved
+    by 0.05 um missed by 4.4-9.7 %): a section whose every step lies at |x_w| < 2.7 R is
+    built and served; a step in the far ring is refused `WALL` at build, stored as the
+    state `WALL`, skipped by the plan (`smp.walls_served`).
     See `examples/surface_response_library/sections2d/README.md`.
     Palace's compiled code does not
     read these files: no output and no value changes.

@@ -225,8 +225,11 @@ class RefusalTest(unittest.TestCase):
             S.sha(S.canonical(flip_chip(facing=same))), S.sha(S.canonical(flip_chip()))
         )
 
-    def test_a_wall_is_refused_wall_until_its_comparison_passes(self):
-        smp = S.canonical(flip_chip(walls=[["own", 5.0, 1, 20.0]]))
+    def test_a_far_ring_wall_is_refused_wall_and_a_near_one_served(self):
+        """P10AE-R34: N1' passed for the near ring |x_w| < 2.7 R only."""
+        near = S.canonical(flip_chip(walls=[["own", 5.0, 1, 20.0]]))
+        self.assertEqual(S.buildable(near, STRAIGHT).profile.metal_thickness_um, 0.1)
+        smp = S.canonical(flip_chip(walls=[["own", 5.3, 1, 20.0]]))
         with self.assertRaises(S.WallRefused) as cm:
             S.buildable(smp, STRAIGHT)
         self.assertEqual(cm.exception.cause, "WALL")

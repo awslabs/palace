@@ -58,10 +58,13 @@ and the wall clause.
 
 - `CLIPPED-BOX`: a curved section whose box reaches its curvature axis: refused by the store
   by name (P10AE-R23, R25).
-- `WALL`: a section holding a dielectric step. `smp.WALL_SECTIONS_SERVED` is `False` until
-  the comparison N1 (the 2D wall section against a 3D thick cut of a straight rim, like for
-  like) passes on every site run (P10AE-R4, R30): until then a wall SMP is refused at build,
-  stored as the state WALL and skipped by the plan; its stations go to the fallback, counted.
+- `WALL`: a section holding a dielectric step the wall section does not serve
+  (`smp.walls_served`). The switch `smp.WALL_SECTIONS_SERVED` is on since the comparison N1'
+  (the 2D wall section against the device's own cross-section at a near parallel rim, like
+  for like, on two chips) passed (P10AE-R4, R30, R34): a step in the near ring
+  (`|x_w| < smp.NEAR_RING_R R` = 2.7 R) is built and served; a step in the far ring is refused
+  at build, stored as the state WALL and skipped by the plan; its stations go to the
+  fallback, counted.
 
 ## Tests
 
@@ -89,6 +92,6 @@ its RESULT gives the outputs:
 - A section built for a box (the page's I4: the response inside a declared box and, where
   the box wall is oblique to the edge, the zeroth and first lateral moments per linear piece):
   refused `BOX`, nothing stored; at run time such a part is raw, reason BOX, counted.
-- Serve a wall section before N1 (`WALL`), or a section whose box reaches its curvature
-  axis (`CLIPPED-BOX`).
+- Serve a wall section with a step in the far ring (`WALL`: no site long enough to test it),
+  or a section whose box reaches its curvature axis (`CLIPPED-BOX`).
 - Place stations: it reads the identification's (P10AE-R26).

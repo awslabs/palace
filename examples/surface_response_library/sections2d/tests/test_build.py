@@ -170,7 +170,7 @@ class RuleTest(unittest.TestCase):
     def test_refusals_are_recorded_before_any_leg(self):
         for smp, cause in (
             (chip(profile={"angle_deg": 2.0}), "PROFILE"),  # its 2-um gap: 2 x 1.43 um
-            (chip(walls=[["own", 5.0, 1, 20.0]]), "WALL"),
+            (chip(walls=[["own", 5.3, 1, 20.0]]), "WALL"),  # the far ring (P10AE-R34)
         ):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as out:
                 rec = B.build(smp, out, B.Recipe(), None)

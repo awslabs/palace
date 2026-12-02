@@ -141,16 +141,27 @@ class WallRefusedTest(unittest.TestCase):
             self.assertEqual((cause, why in reason), (S.WALL, True), reason)
         self.assertIsNone(B.refusal(wall_smp([["own", 5.0, 1, 20.0]]), wall_served=True))
 
-    def test_the_wall_section_is_held_until_N1(self):
-        """W-P10a-26: with the switch off a step is refused WALL at build and a built wall
-        section is the state WALL; the switch on: built and BUILT (N1 passed)."""
-        m, built = wall_smp([["own", 5.0, 1, 20.0]]), {"status": "BUILT"}
-        self.assertFalse(S.WALL_SECTIONS_SERVED)
-        self.assertEqual(B.refusal(m)[0], S.WALL)
-        self.assertEqual(SR.state_of(built, m), ("WALL", None))
-        with mock.patch.object(S, "WALL_SECTIONS_SERVED", True):
-            self.assertIsNone(B.refusal(m))
-            self.assertEqual(SR.state_of(built, m), ("BUILT", None))
+    def test_the_near_ring_is_served_and_the_far_ring_held(self):
+        """P10AE-R34 (N1' passed): a step at |x_w| < 2.7 R is built and BUILT; a step at
+        |x_w| >= 2.7 R (or any step with the switch off) is refused WALL at build and a
+        built one is the state WALL."""
+        built, edge = {"status": "BUILT"}, S.NEAR_RING_R * S.R_UM
+        self.assertTrue(S.WALL_SECTIONS_SERVED)
+        for xw, served in ((5.0, True), (edge - 2e-6, True), (edge, False), (5.3, False)):
+            m = wall_smp([["own", xw, 1, 20.0]])
+            self.assertEqual(B.refusal(m) is None, served, xw)
+            self.assertEqual(
+                SR.state_of(built, m), ("BUILT" if served else "WALL", None), xw
+            )
+        D = S.D_R * S.R_UM  # a rim within D is held (the rule lane has it), not refused
+        self.assertEqual(
+            [S.walls_served([["own", x, 1, 20.0]], S.R_UM) for x in (4.5, D, 5.0)],
+            [False, True, True],
+        )
+        near = wall_smp([["own", 5.0, 1, 20.0]])
+        with mock.patch.object(S, "WALL_SECTIONS_SERVED", False):
+            self.assertEqual(B.refusal(near)[0], S.WALL)
+            self.assertEqual(SR.state_of(built, near), ("WALL", None))
         self.assertEqual(SR.state_of(built, wall_smp([])), ("BUILT", None))
 
 
@@ -186,7 +197,7 @@ class WallKeyTest(unittest.TestCase):
 
 
 class WallStationTest(unittest.TestCase):
-    def fold(self, side=1):
+    def fold(self, side=1, xw=5.0):
         """three wall stations after three plain ones: a step (x_w 5, the pocket's side the
         field diel_side), a sloped segment, a segment off the sheet's plane."""
         from sections2d import stations as ST
@@ -197,7 +208,7 @@ class WallStationTest(unittest.TestCase):
             (1, 1, s, s + 0.2, ST.FLAG_WALL_INSIDE, own, -1.0, []) for s in (0.0, 0.2, 0.4)
         ]
         diel = {
-            3: [(5.0, 0.0, 5.0, -A)],
+            3: [(xw, 0.0, xw, -A)],
             4: [(5.0, 0.0, 5.3, -A)],
             5: [(5.0, -1.0, 5.0, -A)],
         }
@@ -207,16 +218,23 @@ class WallStationTest(unittest.TestCase):
             return ST.fold(ST.read(TS.write(tmp, a), S.R_UM, 0.02), TS.PROCESS)
 
     def test_the_side_is_the_field_and_the_step_is_held(self):
-        """W-P10a-28, P3B-R20: switch off: the step WALL, the others WALL-NOT-STEP, none a
-        member; switch on: the step a member with the field's side, depth to the floor."""
-        out = self.fold()
+        """W-P10a-28, P3B-R20, P10AE-R34: switch off: the step WALL, the others
+        WALL-NOT-STEP, none a member; switch on (N1' passed; x_w 5 in the near ring): the
+        step a member with the field's side, depth to the floor."""
+        with mock.patch.object(S, "WALL_SECTIONS_SERVED", False):
+            out = self.fold()
         self.assertEqual([out["skipped"][k][0] for k in ("WALL", "WALL-NOT-STEP")], [1, 2])
         self.assertFalse(any(m.get("walls") for m in out["smps"]))
         for side in (1, -1):
-            with mock.patch.object(S, "WALL_SECTIONS_SERVED", True):
-                out = self.fold(side)
+            out = self.fold(side)
             self.assertEqual(out["skipped"]["WALL-NOT-STEP"][0], 2)
             self.assertEqual(
                 out["smps"][out["problem_of"][3]]["walls"], [["own", 5.0, side, 5.7]]
             )
         self.assertEqual(self.fold(0)["refused"]["diel_side"]["stations"], 1)
+
+    def test_a_far_ring_step_stays_WALL(self):
+        """P10AE-R34: a step at |x_w| >= 2.7 R (5.3 um) is no member with the switch on."""
+        out = self.fold(1, 5.3)
+        self.assertEqual([out["skipped"][k][0] for k in ("WALL", "WALL-NOT-STEP")], [1, 2])
+        self.assertFalse(any(m.get("walls") for m in out["smps"]))

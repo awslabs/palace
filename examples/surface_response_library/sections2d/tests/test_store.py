@@ -339,7 +339,7 @@ class StoreTest(unittest.TestCase):
         # wall.py): the store maps a BUILT section with a dielectric step to the state WALL.
         with open(os.path.join(work, "smp.json")) as f:
             smp = json.load(f)
-        smp = S.canonical(dict(as_raw(smp), walls=[["own", 5.0, 1, 20.0]]))
+        smp = S.canonical(dict(as_raw(smp), walls=[["own", 5.3, 1, 20.0]]))
         with open(os.path.join(work, "smp.json"), "w") as f:
             json.dump(smp, f)
         with open(os.path.join(work, "build-record.json")) as f:
@@ -424,7 +424,7 @@ class StoreTest(unittest.TestCase):
     def test_a_wall_refused_before_any_model_is_stored_as_wall_without_an_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             work, store = os.path.join(tmp, "w"), os.path.join(tmp, "store")
-            B.build(chip(walls=[["own", 5.0, 1, 20.0]]), work, B.Recipe(), None)
+            B.build(chip(walls=[["own", 5.3, 1, 20.0]]), work, B.Recipe(), None)
             line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
             self.assertEqual((line.split()[1], line.split()[3]), ("STORED", "-"), line)
             with open(os.path.join(store, row["name"], "entry.json")) as f:

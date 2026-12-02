@@ -450,17 +450,19 @@ def raw_reading(st, k, process):
 
 def _skip(st, k, wq):
     """why station k is not a member (None: it is): weight 0 (P10AE-R27), a wall (WALL: the
-    state, held while smp.WALL_SECTIONS_SERVED is False, and always under 'base13-sr1',
-    which holds no problem of a wall station: W-P10a-29; WALL-NOT-STEP: a dielectric that is
-    no step), not a section or an error of the reading (base 13's status)."""
+    state, held where smp.walls_served is False (a step in the far ring, or the switch off),
+    and always under 'base13-sr1', which holds no problem of a wall station: W-P10a-29;
+    WALL-NOT-STEP: a dielectric that is no step), not a section or an error of the reading
+    (base 13's status)."""
     if st.bad[k]:
         return "REFUSED"
     if wq[k] == 0:
         return "ANCHOR" if st.a["flags"][k] & FLAG_ANCHOR else "WEIGHT-0"
     if st.a["flags"][k] & WALL_FLAGS:
-        if st.schema == SCHEMA_P3B and walls_of(st, k) is None:
+        steps = walls_of(st, k) if st.schema == SCHEMA_P3B else None
+        if st.schema == SCHEMA_P3B and steps is None:
             return "WALL-NOT-STEP"
-        if st.schema != SCHEMA_P3B or not SM.WALL_SECTIONS_SERVED:
+        if st.schema != SCHEMA_P3B or not SM.walls_served(steps, st.header["R"]):
             return "WALL"
     if st.schema == SCHEMA_B13 and st.a["status"][k] != 0:
         return ("READ", "WALL", "NOT-SECTION", "ERROR")[int(st.a["status"][k])]
