@@ -321,8 +321,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `store.py`: the build written to the store as the ruled schema page makes it (decisions
     2484, 2486; page sha256 01618615...): one entry.json and one uncompressed entry.npz (the
     basis as rows, the served Q per type in J per 1-um slice), records/ (each record gzip'd
-    with a manifest of its uncompressed and stored sha256), a build serial, NOT-BUILT
-    and WALL builds, the atomic `.partial` + rename, the dispatch lock by sha, the trace tool;
+    with a manifest of its uncompressed and stored sha256; a non-finite number of a JSON
+    record written null, the count stated in it), a build serial, NOT-BUILT
+    and WALL builds, the atomic `.partial` + rename (a writer that fails removes its
+    `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha, the trace tool;
     the index is left to the job driver's one index writer (ruling P10AE-R17).
     Palace's compiled code does not
     read these files: no output and no value changes.

@@ -306,6 +306,40 @@ class StoreTest(unittest.TestCase):
             ST.next_serial(store, ST.parent_of(chip(), LIBRARY))[0], 1
         )  # nothing stored
 
+    def test_a_drive_with_no_geometric_tail_is_stored_with_its_infinities_null(self):
+        work = os.path.join(self.store() + "-work")
+        shutil.copytree(self.built, work)
+        path = os.path.join(work, "build-record.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec["attempts"][-1]["convergence"]["types"]["SA"]["per_drive"]["b_conv"][0] = np.inf
+        with open(path, "w") as f:
+            json.dump(rec, f)  # Infinity, as a real build writes r >= 1 (P10AE-R18)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0)
+        self.assertTrue(line.startswith("ENTRY STORED"), line)
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        rdir = os.path.join(store, row["name"], "records")
+        man = json.load(open(os.path.join(rdir, "manifest.json")))
+        for name in ("build.json", "convergence.json"):
+            js = json.loads(ST.read_record(rdir, name, man))
+            self.assertEqual(js["non_finite_to_null"], 1, name)
+        self.assertIsNone(js["types"]["SA"]["per_drive"]["b_conv"][0])
+
+    def test_a_writer_that_fails_leaves_no_partial_and_says_refused_input(self):
+        store = self.store()
+        with mock.patch.object(ST, "record_files", side_effect=RuntimeError("planted")):
+            line, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        self.assertEqual(
+            (line.split()[:2], line[-23:], row),
+            (["ENTRY", "REFUSED-INPUT"], "(RuntimeError: planted)", None),
+        )
+        left = [d for _, ds, _ in os.walk(store) for d in ds if d.endswith(".partial")]
+        self.assertEqual(
+            (left, ST.next_serial(store, ST.parent_of(chip(), LIBRARY))[0]), ([], 1)
+        )
+
     def test_one_build_per_sha_and_a_stopped_build_leaves_the_index_unchanged(self):
         store, smp = self.store(), chip()
         self.assertTrue(ST.claim(store, smp, LIBRARY))
@@ -414,6 +448,37 @@ class TodaysReaderTest(unittest.TestCase):
             'Fabrication-process response library "%s" has unsupported version!' % index,
             log,
         )
+
+
+@needs_gmsh
+@unittest.skipUnless(
+    PALACE, "a real build needs SECTIONS2D_PALACE (and _LAUNCHER, _LIB, _NP)"
+)
+class RealBuildStoreTest(unittest.TestCase):
+    """P10AE-R18: a REAL build (key010-F: three drives with no geometric tail) is stored
+    with its records' infinities null and read back by the reference reader."""
+
+    def test_a_real_build_with_infinite_per_drive_tails_is_stored_and_read(self):
+        with open(
+            os.path.join(os.path.dirname(__file__), "fixtures", "smp_key010F.json")
+        ) as f:
+            smp = S.read(json.load(f))
+        launcher = tuple(os.environ.get("SECTIONS2D_LAUNCHER", "mpirun -n").split())
+        nproc = int(os.environ.get("SECTIONS2D_NP", "4"))
+        real = B.Palace(PALACE, launcher, os.environ.get("SECTIONS2D_LIB"), nproc)
+        with tempfile.TemporaryDirectory() as tmp:
+            work, store = os.path.join(tmp, "work"), os.path.join(tmp, "store")
+            self.assertEqual(B.build(smp, work, B.Recipe(), real)["status"], "BUILT")
+            line, row = ST.write_build(store, work, LIBRARY, rank=0)
+            self.assertTrue(line.startswith("ENTRY STORED"), line)
+            ST.publish_batch(store, [row], index_writer)
+            self.assertEqual(set(read_back(store).values()), {"READ"})
+            rdir = os.path.join(store, row["name"], "records")
+            man = json.load(open(os.path.join(rdir, "manifest.json")))
+            nulled = json.loads(ST.read_record(rdir, "build.json", man))[
+                "non_finite_to_null"
+            ]
+        self.assertGreater(nulled, 0)
 
 
 if __name__ == "__main__":

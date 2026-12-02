@@ -32,6 +32,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -99,6 +100,29 @@ def write_file(root, name, data):
 def dumps(obj):
     """C2: sorted keys, indent 1, no NaN or Infinity."""
     return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False).encode()
+
+
+def finite_json(obj):
+    """(obj with every non-finite number made null, their count): the one sanitizer of the
+    records (P10AE-R18; a drive with no geometric tail has b_conv = inf)."""
+    n = 0
+
+    def walk(x):
+        nonlocal n
+        if isinstance(x, float) and not math.isfinite(x):
+            n += 1
+            return None
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        return [walk(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+    return walk(obj), n
+
+
+def record_json(obj):
+    """A JSON record through finite_json, the count of its nulled numbers stated in it."""
+    clean, n = finite_json(obj)
+    return dumps(dict(clean, non_finite_to_null=n))
 
 
 # I2: the small JSON records kept as they are below this size; every other record <name>.gz.
@@ -346,10 +370,10 @@ def record_files(work, rec):
     eigenvalues), and per solve legs/<level um>/<leg>/ its configuration, response matrices,
     Palace's record and log (the last attempt's; a first attempt that was retried under
     retried/legs/)."""
-    out = [("build.json", dumps(rec))]
+    out = [("build.json", record_json(rec))]
     attempts = rec.get("attempts", [])
     if attempts and "convergence" in attempts[-1]:
-        out.append(("convergence.json", dumps(attempts[-1]["convergence"])))
+        out.append(("convergence.json", record_json(attempts[-1]["convergence"])))
     path = os.path.join(work, "build.npz")
     if os.path.exists(path):
         w = np.load(path)["w"]
@@ -587,7 +611,12 @@ def write_build(store, work, library, rank):
     part = target + ".partial"
     shutil.rmtree(part, ignore_errors=True)
     os.makedirs(part)
-    return publish(part, target, work, rec, smp, e, state)
+    try:
+        return publish(part, target, work, rec, smp, e, state)
+    except Exception as err:  # never a .partial left behind (P10AE-R18)
+        shutil.rmtree(part, ignore_errors=True)
+        why = "%s: %s" % (type(err).__name__, err)
+        return "ENTRY REFUSED-INPUT %s - (%s)" % (e["name"], why), None
 
 
 def publish(part, target, work, rec, smp, e, state):
