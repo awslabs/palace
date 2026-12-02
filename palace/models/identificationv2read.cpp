@@ -559,9 +559,9 @@ PointReading Read(const Guard &guard, const ChainReading &res, std::span<const d
                    std::vector<std::uint8_t>(n, 0),
                    std::vector<std::uint8_t>(n, 0),
                    std::vector<TailCode>(n, TailCode::kNone)};
-  if (at.null)
+  if (at.null || n == 0)
   {
-    return out;
+    return out;  // no length, or no point to read
   }
   std::vector<double> q(n);
   for (std::size_t i = 0; i < n; i++)

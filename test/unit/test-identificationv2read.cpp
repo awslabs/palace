@@ -191,3 +191,23 @@ TEST_CASE("IdentificationV2 statement guard tally equals the pinned record on th
   CHECK(called == 103);
   CHECK(bad.empty());
 }
+
+TEST_CASE("IdentificationV2 statement reads no field at no point",
+          "[identificationv2][Serial]")
+{
+  // read(res, q) at an empty q gives empty fields (found by the chip's by-position compare:
+  // it read out of bounds before, on a chain given no point). An L corner: one member.
+  identv2::StatementInput input;
+  input.X = 200.0;
+  input.chains.push_back({{-100.0, 0.0, 0.0, 0.0, 0.0, 100.0}, false, true});
+  const auto readings = identv2::Classify(input);
+  REQUIRE(readings.size() == 1);
+  REQUIRE(!readings[0].clusters.empty());
+  const identv2::Guard guard(200.0);
+  const auto none = identv2::Read(guard, readings[0], {});
+  CHECK((none.code.empty() && none.theta.empty() && none.L.empty() && none.nsub.empty() &&
+         none.kR.empty() && none.band.empty() && none.mask.empty() && none.coarse.empty() &&
+         none.poly.empty() && none.tail.empty() && none.tail_cls.empty()));
+  const std::vector<double> q{100.0};
+  CHECK(identv2::Read(guard, readings[0], q).code.size() == 1);
+}
