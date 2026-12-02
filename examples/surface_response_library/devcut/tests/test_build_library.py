@@ -94,7 +94,7 @@ class BuildLibrary(unittest.TestCase):
                 self.fail("%s: read" % word)
 
     def test_traces_plan_and_entry_steps_on_a_solved_model(self):
-        mdir, prob, _ = se.write_model(self.tmp)
+        mdir, prob, _ = se.write_model(self.tmp, staged=False)
         rc, out = run(["traces", "--model", mdir])
         self.assertEqual((rc, out[-1].split()[:2]), (0, ["TRACES", "OK"]))
         ref = traces.make_traces(os.path.join(mdir, "drive", "basis.npz"), os.path.join(self.tmp, "ref-traces"))

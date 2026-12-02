@@ -9,7 +9,9 @@ driver's (P10AE-R17): never written here. THE SERVED Q is formed by limit/ for t
 three: the form the caller names); the convergence record is stored when the caller gives it (P10BC-R38), else null.
 THE MODEL LAYOUT (devcut.cut, devcut.build, devcut.drive.make, devcut.configure.write_legs): BASIS = MODEL_DIR/drive/
 basis.npz beside drive.json; MODEL_DIR/build.json, kinds.json, frame.json; MODEL_DIR/lib/legs.json, ownership.csv,
-<leg>/config.json; the traces' manifest MODEL_DIR/traces/trace-manifest.tsv unless the plan row names one.
+<leg>/config.json; the traces' manifest MODEL_DIR/traces/trace-manifest.tsv unless the plan row names one. EVERY INPUT IS
+BOUND TO THE MODEL (P10BC-R52): each leg by the harness's inputs.json beside its fetched directory, the basis by drive.json's
+wall_sha256, a BUILT entry by its trace manifest and the traces its stored archive re-makes.
     python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T
     -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->'"""
 import argparse
@@ -24,7 +26,8 @@ import time
 
 import numpy as np
 
-from . import entrycheck, legread
+from . import entrycheck, legread, traces
+from .drive import wall_sha256
 from .recipe import PROFILE_NAMES, RECIPE_VERSION
 
 METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a", "um"   # what this builder builds (T1)
@@ -229,6 +232,51 @@ def run_record(leg_dir, name):
     return load(p).get(name) if os.path.isfile(p) else None
 
 
+def bind_basis(A, drive):
+    """P10BC-R52 (b): the basis is the drive set's own wall (devcut.drive.wall_sha256 and the counts in drive.json)."""
+    want = (drive.get("wall_sha256"), drive.get("wall_vertices"), drive.get("wall_triangles"))
+    have = (wall_sha256(A["X"], A["T"], A["group"], A["sheet"]), len(A["X"]), len(A["T"]))
+    if have != want:
+        raise InputRefused("BASIS-WALL: the basis (%d vertices, %d triangles, wall %s) is not drive.json's (%s, %s, %s)" % (
+            have[1], have[2], have[0][:16], want[1], want[2], str(want[0])[:16]))
+
+
+def bind_leg(r, build, manifest, ownership_sha):
+    """P10BC-R52 (a): a leg is the model's by the harness's record of its run's inputs (inputs.json beside fetched/): its
+    /Model/Mesh the sha256 build.json records for the leg's tag, its PrescribedPotential DataFiles the plan row's trace
+    manifest file for file, its OwnershipDataFile the model's lib/ownership.csv. A leg not DONE with no record: unbound."""
+    p = os.path.join(os.path.dirname(os.path.abspath(r["dir"])), "inputs.json")
+    if not os.path.isfile(p):
+        if r["end_word"] != DONE:
+            return
+        raise InputRefused("LEG-INPUTS: leg %s has no record of its run's inputs (%s)" % (r["leg"], p))
+    files = load(p)["files"]
+    if any(f.get("state") != "OK" or not f.get("sha256") for f in files):
+        raise InputRefused("LEG-INPUTS: leg %s: an input of its run not recorded OK" % r["leg"])
+    mesh, want = [f["sha256"] for f in files if f["key"] == "/Model/Mesh"], (build.get("meshes") or {}).get(
+        "thick-%s.msh2" % r["tag"], [None])[0]
+    if mesh != [want]:
+        raise InputRefused("LEG-MESH: leg %s read the mesh %s; build.json's thick-%s is %s" % (r["leg"], mesh, r["tag"], want))
+    tl = [(os.path.basename(f["path"]), f["sha256"]) for f in files if f["key"].startswith("/Boundaries/PrescribedPotential")
+          and f["key"].endswith("/DataFile")]
+    if len(tl) != len(dict(tl)) or dict(tl) != manifest:
+        raise InputRefused("LEG-TRACES: leg %s read %d traces, %d of them not as the plan row's manifest of %d" % (
+            r["leg"], len(tl), sum(manifest.get(k) != v for k, v in tl), len(manifest)))
+    own = {f["sha256"] for f in files if f["key"].endswith("/OwnershipDataFile")}
+    if own != {ownership_sha}:
+        raise InputRefused("LEG-OWNERSHIP: leg %s read the ownership file %s, not lib/ownership.csv" % (r["leg"], sorted(own)))
+
+
+def prove_traces(npz, manifest):
+    """P10BC-R52 (c): the traces re-made from the archive a BUILT entry stores (devcut.traces, as the proof step S5) are
+    the plan row's manifest, file for file (before the rename)."""
+    got = {n: hashlib.sha256(b).hexdigest() for n, b in traces.trace_bodies(*traces.read_basis(npz))}
+    if got != manifest:
+        bad = sorted(k for k in set(got) | set(manifest) if got.get(k) != manifest.get(k))
+        raise InputRefused("TRACES: %d of %d traces re-made from the basis differ from the manifest's %d (%s)" % (
+            len(bad), len(got), len(manifest), ", ".join(bad[:3])))
+
+
 def stamps_of(problem, R):
     """T1, THE COMPARED STAMPS: the profile, the configuration's interface layers and substrate (devcut.configure's
     constants), R, and what this builder builds."""
@@ -309,6 +357,7 @@ def arrays_of(basis, drive, rows, lib, form, problem):
     from limit import stamps as lstamps
     with np.load(basis, allow_pickle=False) as z:
         A = {k: z[k] for k in ("X", "T", "group", "sheet", "V", "C")}
+    bind_basis(A, drive)
     C = A.pop("C")
     if not rows:
         return A, None
@@ -376,6 +425,12 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
     build, dj = load(os.path.join(mdir, "build.json")), os.path.join(os.path.dirname(basis), "drive.json")
     drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
     rows = leg_rows(mdir, plan_row, legs) if legs else []
+    manifest = trace_manifest(plan_row.get("trace_manifest") or os.path.join(mdir, "traces", "trace-manifest.tsv"))
+    op = os.path.join(mdir, "lib", "ownership.csv")
+    if rows and not manifest:                         # P10BC-R52 (c): a leg read traces: never an empty proof
+        raise InputRefused("TRACE-MANIFEST: no trace manifest (the plan row's or traces/trace-manifest.tsv) for the legs")
+    for r in rows:                                    # P10BC-R52 (a): every leg bound to this model
+        bind_leg(r, build, manifest, entrycheck.sha256(op) if os.path.isfile(op) else None)
     cause, chain = state_of(build, drive, basis, rows)
     conv, conv_rec = convergence_records(plan_row, rows, form)
     if cause is None and conv is not None and any(v["verdict"] == "REFUSED" for v in conv["types"].values()):
@@ -413,8 +468,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
          "stamps": st, "recorded": recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
              mdir, "device.npz")}),
          "proof": {"builder_source_sha256": tree_sha(HERE), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
-             os.path.join(HERE, "traces.py"))[:16], "trace_manifest": trace_manifest(plan_row.get("trace_manifest") or
-                                                                                    os.path.join(mdir, "traces", "trace-manifest.tsv"))},
+             os.path.join(HERE, "traces.py"))[:16], "trace_manifest": manifest},
          "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
          "frame": {"O": (np.asarray(fr["O"], float) + 0.0).tolist(), "M": M.tolist(), "mirror": bool(np.linalg.det(M) < 0),
                    "z0": float(json.loads(P["raw"])["z0"]) + 0.0}}
@@ -442,7 +496,9 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
         entrycheck.check(part, field)
         if read_records(os.path.join(part, "records")) != {n: hashlib.sha256(b).hexdigest() for n, b in items}:
             raise entrycheck.EntryRefused("RECORD-SHA", "the records read back are not the bytes written")
-    except (entrycheck.EntryRefused, InputRefused, legread.LegRefused) as x:
+        if cause is None:                             # P10BC-R52 (c): the stored basis re-makes the traces the legs read
+            prove_traces(os.path.join(part, "entry.npz"), manifest)
+    except (entrycheck.EntryRefused, InputRefused, legread.LegRefused, traces.RefusedInput) as x:
         shutil.rmtree(part, ignore_errors=True)
         raise InputRefused(str(x))
     os.rename(part, target)

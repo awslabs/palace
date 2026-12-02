@@ -13,7 +13,7 @@ import unittest
 
 import numpy as np
 
-from devcut import entry, entrycheck, traces
+from devcut import drive, entry, entrycheck, traces
 from devcut.tests import synth_entry as se
 
 
@@ -175,12 +175,16 @@ class EntryWriter(unittest.TestCase):
             k = next(i for i, r in enumerate(rows) if r.startswith("2,"))
             rows[k] = rows[k][:-1] + "9"
             open(p, "w").write("\n".join(rows) + "\n")
+            se.write_inputs(os.path.join(self.tmp, "runs", "thick-r"), "%064x" % 0,     # the leg read that file
+                            entry.trace_manifest(os.path.join(m, "traces", "trace-manifest.tsv")), p)
 
         def neg_zero(m):                                        # C3: a -0.0 in the stored X
             p = os.path.join(m, "drive", "basis.npz")
             A = dict(np.load(p))
             A["X"][np.flatnonzero(A["X"][:, 2] == 0.0)[0], 2] = -0.0
             np.savez(p, **A)
+            dp = os.path.join(m, "drive", "drive.json")             # the drive set made that wall
+            se.dump(dp, dict(json.load(open(dp)), wall_sha256=drive.wall_sha256(A["X"], A["T"], A["group"], A["sheet"])))
 
         def sources_reordered(m):                               # F3: Palace's sources are not CHECK, CHECK2, the rows
             p = os.path.join(self.tmp, "runs", "thick-r", "fetched", "postpro", "palace_config_resolved.json")
@@ -193,6 +197,45 @@ class EntryWriter(unittest.TestCase):
         self.assertIn("ZERO", self.refused(neg_zero))
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
         self.assertIn("sources", self.refused(sources_reordered))
+
+    def edit_inputs(self, k, sha="%064x" % 7):
+        """a plant: the leg's record of its inputs with file K's sha256 another (None: no record at all)."""
+        p = os.path.join(self.tmp, "runs", "thick-r", "inputs.json")
+        if k is None:
+            return os.remove(p)
+        r = json.load(open(p))
+        r["files"][k]["sha256"] = sha
+        se.dump(p, r)
+
+    def test_a_leg_is_bound_to_the_models_mesh_traces_and_ownership_file(self):
+        """P10BC-R52 (a) (the review's P05: a leg of another model): REFUSED-INPUT by name."""
+        got = []
+        for k in (0, 1, -1, None):
+            shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+            got.append(self.refused(lambda m: self.edit_inputs(k)).split(":")[0])
+        self.assertEqual(got, ["LEG-MESH", "LEG-TRACES", "LEG-OWNERSHIP", "LEG-INPUTS"])
+
+    def edit_basis(self, m, edit):
+        p = os.path.join(m, "drive", "basis.npz")
+        A = dict(np.load(p))
+        edit(A)
+        np.savez(p, **A)
+
+    def test_the_basis_is_bound_to_the_drive_sets_wall(self):
+        """P10BC-R52 (b) (the review's P06: another wall's basis; P07: the wall moved by 1e-3 um): BASIS-WALL."""
+        got = []
+        for edit in (lambda A: A.update(T=A["T"][:-1]), lambda A: A["X"].__setitem__((0, 0), A["X"][0, 0] + 1e-3)):
+            shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+            got.append(self.refused(lambda m: self.edit_basis(m, edit)).split(":")[0])
+        self.assertEqual(got, ["BASIS-WALL", "BASIS-WALL"])
+
+    def test_a_built_entry_needs_its_trace_manifest_and_the_traces_its_basis_remakes(self):
+        """P10BC-R52 (c) (the review's P27: no manifest): TRACE-MANIFEST; a mode's sign turned in the basis (its wall and
+        its orthonormality kept, the legs' record unchanged): TRACES, before the rename."""
+        got = [self.refused(lambda m: os.remove(os.path.join(m, "traces", "trace-manifest.tsv"))).split(":")[0]]
+        shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+        got.append(self.refused(lambda m: self.edit_basis(m, lambda A: A["V"].__setitem__(5, -A["V"][5]))).split(":")[0])
+        self.assertEqual(got, ["TRACE-MANIFEST", "TRACES"])
 
     def test_a_target_outside_the_name_rule_is_refused(self):
         se.write_model(self.tmp)

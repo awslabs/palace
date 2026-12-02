@@ -4,12 +4,13 @@
 kinds.json, frame.json, drive/ from devcut.drive's own basis on the box wall, lib/ from devcut.configure's ownership file)
 and each leg's fetched tables as Palace writes them (palace_config_resolved.json, surface-response-matrix.csv), the
 response a known symmetric matrix over [CHECK, CHECK2, rows] made from the rows' matrix and C, so every value is known."""
+import hashlib
 import json
 import os
 
 import numpy as np
 
-from devcut import configure, drive
+from devcut import configure, drive, traces
 from devcut.tests import synth_wall as sw
 
 R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
@@ -33,8 +34,9 @@ def rows_q(n, seed, scale):
     return scale * 1e-24 * (a @ a.T + n * np.eye(n))
 
 
-def write_model(root, levels=("base",), built=True, problem_version=1):
-    """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)})."""
+def write_model(root, levels=("base",), built=True, problem_version=1, staged=True):
+    """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)}). STAGED: its
+    traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it)."""
     mdir = os.path.join(root, "m")
     os.makedirs(os.path.join(mdir, "drive"))
     X, T, g, sh, V, C, lam = basis()
@@ -44,7 +46,14 @@ def write_model(root, levels=("base",), built=True, problem_version=1):
               {"group": 1, "kind": "OWN", "served": True, "sheets": [0], "conductor": 1, "device_conductor": 7}]
     comps = drive.wall_refusal(X, T, g, sh, 2)
     dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": "NONE", "rows": rows, "groups": groups,
-                                                     "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0}})
+                                                     "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0},
+                                                     "wall_sha256": drive.wall_sha256(X, T, g, sh), "wall_vertices": len(X),
+                                                     "wall_triangles": len(T)})
+    man = [(n, hashlib.sha256(b).hexdigest()) for n, b in traces.trace_bodies(X, T, g, V, C)]
+    if staged:
+        os.makedirs(os.path.join(mdir, "traces"))
+        with open(os.path.join(mdir, "traces", "trace-manifest.tsv"), "w") as f:   # the manifest (no trace files)
+            f.write("".join("%s\t%s\n" % r for r in man))
     att = [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5]}]
     lv = [{"tag": "cr2", "recipe": [0.005, 0.25, 0.25, 0.5]}]
     dump(os.path.join(mdir, "build.json"), {"built": built, "R_um": R, "cause": None if built else "r:G7", "levels": lv,
@@ -69,6 +78,7 @@ def write_model(root, levels=("base",), built=True, problem_version=1):
         q[t] = {(ty, s): rows_q(len(rows), 10 * k + 3 * i + s, 1.0 + 0.1 * k)
                 for i, ty in enumerate(TYPES) for s in range(len(n))}
         write_leg(os.path.join(root, "runs", names[t], "fetched"), rows, q[t], C, len(n))
+        write_inputs(os.path.join(root, "runs", names[t]), "%064x" % k, dict(man), os.path.join(lib, "ownership.csv"))
     p = os.path.join(root, "problem.json")
     prob = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
             "R": R} if problem_version == 1 else {"problem_version": 2, "key_digest": "k" * 64, "kind": "corner-compound",
@@ -100,6 +110,18 @@ def write_leg(d, rows, q, C, slots):
     dump(os.path.join(d, "postpro", "palace_config_resolved.json"), cfg)
     with open(os.path.join(d, "postpro", "surface-response-matrix.csv"), "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def write_inputs(run, mesh_sha, man, ownership):
+    """the harness's record of a leg's inputs (RUN/inputs.json beside fetched/): the mesh, the traces, the ownership file."""
+    with open(ownership, "rb") as f:
+        osha = hashlib.sha256(f.read()).hexdigest()
+    files = [{"key": "/Model/Mesh", "path": "/r/mesh.msh2", "state": "OK", "sha256": mesh_sha}]
+    files += [{"key": "/Boundaries/PrescribedPotential[%d]/DataFile" % i, "path": "/r/traces/" + n, "state": "OK", "sha256": s}
+              for i, (n, s) in enumerate(man.items())]
+    files += [{"key": "/Boundaries/Postprocessing/Dielectric[0]/OwnershipDataFile", "path": "/r/lib/ownership.csv",
+               "state": "OK", "sha256": osha}]
+    dump(os.path.join(run, "inputs.json"), {"utc": "2026-12-02T00:00:00Z", "files": files})
 
 
 def dump(path, obj):

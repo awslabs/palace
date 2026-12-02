@@ -297,6 +297,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT ENTRY WRITER BINDS EVERY INPUT TO ITS MODEL (ruling P10BC-R52; lane
+    idv2-p10b2, closing round C1): each leg by the harness's record of its run's inputs (the mesh
+    build.json records for the leg's tag, every trace as the plan row's manifest, the model's
+    ownership file), the basis by the wall sha256 and counts the drive set records, and a BUILT
+    entry only with its trace manifest and the traces its stored archive re-makes; each failure
+    REFUSED-INPUT by name (LEG-INPUTS, LEG-MESH, LEG-TRACES, LEG-OWNERSHIP, BASIS-WALL,
+    TRACE-MANIFEST, TRACES). No Palace code, output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S COMMAND AND GUIDE (design note P10b+c 9.3, 11; lane idv2-p10b2,
     commit 7 of P10b): `python -m devcut.build_library device | mesh | configure | traces | plan |
     entry | recheck | table` takes one model problem (the schema page's version 2, or the lanes'

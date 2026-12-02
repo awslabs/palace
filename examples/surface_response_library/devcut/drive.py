@@ -10,6 +10,7 @@ group 0, K wall modes (zero on every contact, M-orthonormal; a fixed start vecto
 them), CHECK and CHECK2 as exact combinations (F4). The K SENTENCE with its inputs (P10BC-R7). What the page refuses at the
 builder (cause CONDUCTORS): a group with no wall contact (L1, NO-CONTACT), a wall component with no sheet contact
 (SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), K's inputs unreadable."""
+import hashlib
 import json
 import os
 import re
@@ -310,6 +311,15 @@ def save_npz(path, **arrays):
     os.replace(path + ".partial", path)
 
 
+def wall_sha256(X, T, group, sheet):
+    """P10BC-R52 (b): THE WALL'S IDENTITY, recorded in drive.json when the drive set is made and asserted by the entry
+    writer on the basis it stores: sha256 of the bytes of X ('<f8'), T ('<i4'), group ('<i4'), sheet ('|u1'), C order."""
+    h = hashlib.sha256()
+    for a, dt in ((X, "<f8"), (T, "<i4"), (group, "<i4"), (sheet, "|u1")):
+        h.update(np.ascontiguousarray(a, dtype=np.dtype(dt)).tobytes())
+    return h.hexdigest()
+
+
 def make(mdir, tag, P, out=None):
     """THE DRIVE SET of the built cut MDIR on its thick mesh TAG (the r level's: every leg of the model reuses it): writes
     OUT (MDIR/drive)/basis.npz in the entry.npz form without a response (X, T, group, sheet, V, C: the trace tool's input)
@@ -326,7 +336,8 @@ def make(mdir, tag, P, out=None):
     rec = {"tag": tag, "mesh_sha256": msh2.sha256_file(os.path.join(mdir, "mesh", "w0000", "thick-%s.msh2" % tag)),
            "K": K, "K_cause": c["K_cause"], "k_inputs": c["k_inputs"], "eigen_gap_at_80": eigen_gap(lam, K_BASE),
            "groups": groups_record(c, c["gmap"], c["metal"], X, group, sheet, float(P["z0"])), "walls": c["walls"], "rows": rows,
-           "wall_vertices": int(len(X)), "wall_triangles": int(len(T)), "triangles_turned": c["turned"],
+           "wall_vertices": int(len(X)), "wall_triangles": int(len(T)), "wall_sha256": wall_sha256(X, T, group, sheet),
+           "triangles_turned": c["turned"],
            "wall_components": comps, "grading": wall_grading(X, T, group, float(P["R"])), "start_seed": START_SEED,
            "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}, "z_sheets": zs, "lam": lam.tolist()}
     os.makedirs(out, exist_ok=True)
