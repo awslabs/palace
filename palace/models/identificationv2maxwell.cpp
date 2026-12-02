@@ -4,6 +4,7 @@
 #include "identificationv2maxwell.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <stdexcept>
@@ -377,6 +378,53 @@ std::string WallRefusal(const StoredEntry &entry, std::span<const std::uint8_t> 
   return {};
 }
 
+// The wall as a surface (ruling P7M-R19: refusals no check of the reader or of the
+// electrostatic load makes, each an exact condition): DUPLICATE-TRIANGLE, two triangles on
+// the same three vertices; NON-MANIFOLD-EDGE, an edge held by three triangles or more;
+// ORPHAN-VERTEX, a vertex in no triangle. Empty when none, else the first.
+std::string SurfaceRefusal(const StoredEntry &entry)
+{
+  const std::size_t n = entry.group.size(), nt = entry.cells.size() / 3;
+  std::vector<std::array<int, 3>> triples(nt);
+  std::vector<std::pair<int, int>> edges;
+  std::vector<char> held(n, 0);
+  for (std::size_t t = 0; t < nt; t++)
+  {
+    const int *T = &entry.cells[3 * t];
+    triples[t] = {T[0], T[1], T[2]};
+    std::sort(triples[t].begin(), triples[t].end());
+    for (int k = 0; k < 3; k++)
+    {
+      held[T[k]] = 1;
+      edges.emplace_back(std::min(T[k], T[(k + 1) % 3]), std::max(T[k], T[(k + 1) % 3]));
+    }
+  }
+  std::sort(triples.begin(), triples.end());
+  std::sort(edges.begin(), edges.end());
+  for (std::size_t t = 1; t < nt; t++)
+  {
+    if (triples[t] == triples[t - 1])
+    {
+      return "DUPLICATE-TRIANGLE: two triangles on vertices " +
+             std::to_string(triples[t][0]) + ", " + std::to_string(triples[t][1]) + ", " +
+             std::to_string(triples[t][2]);
+    }
+  }
+  for (std::size_t i = 2; i < edges.size(); i++)
+  {
+    if (edges[i] == edges[i - 2])
+    {
+      return "NON-MANIFOLD-EDGE: edge " + std::to_string(edges[i].first) + " - " +
+             std::to_string(edges[i].second) + " is held by three triangles or more";
+    }
+  }
+  const auto orphan = std::find(held.begin(), held.end(), 0);
+  return (orphan == held.end())
+             ? std::string()
+             : "ORPHAN-VERTEX: vertex " + std::to_string(orphan - held.begin()) +
+                   " is in no triangle";
+}
+
 // The roots, every group's SHEET contacts and the anchored set (design note 2.5, 2.6;
 // rulings P7M-R5, R14, R15, R21: MaxwellAnchor's sentence, one step, order-free): on_sheet
 // / on_far per (component, group); per component the group fixing its offset (0 on a
@@ -440,27 +488,13 @@ std::string BuildAnchors(const StoredEntry &entry, std::span<const std::uint8_t>
   return {};
 }
 
-// Every group holds a contact (the lane's W3); then R2.3's segments: per (component, group)
-// with FAR-FACE but no SHEET contacts, its FAR-FACE vertices, each with its foot on the
-// nearer sheet plane. Empty when it holds, else the first failure.
-std::string BuildSegments(const StoredEntry &entry, std::span<const std::uint8_t> sheet,
-                          std::span<const double> planes, MaxwellWall &wall,
-                          const std::vector<char> &on_sheet,
-                          const std::vector<char> &on_far)
+// R2.3's segments: per (component, group) with FAR-FACE but no SHEET contacts, its
+// FAR-FACE vertices, each with its foot on the nearer sheet plane.
+void BuildSegments(const StoredEntry &entry, std::span<const std::uint8_t> sheet,
+                   std::span<const double> planes, MaxwellWall &wall,
+                   const std::vector<char> &on_sheet)
 {
-  const int C = static_cast<int>(wall.root.size()), G = entry.groups;
-  for (int g = 0; g < G; g++)
-  {
-    bool held = false;
-    for (int c = 0; c < C; c++)
-    {
-      held = held || on_sheet[c * G + g] || on_far[c * G + g];
-    }
-    if (!held)
-    {
-      return "group " + std::to_string(g) + " holds no contact on the wall";
-    }
-  }
+  const int G = entry.groups;
   for (std::size_t v = 0; v < entry.group.size(); v++)
   {
     const int c = wall.component[v], g = entry.group[v];
@@ -476,7 +510,6 @@ std::string BuildSegments(const StoredEntry &entry, std::span<const std::uint8_t
                                {entry.X[3 * v], entry.X[3 * v + 1], foot});
     }
   }
-  return {};
 }
 
 // M1 x, one value per edge, the triangles in the stored order.
@@ -661,7 +694,10 @@ void ContactRecords(const StoredEntry &entry, const MaxwellWall &wall,
         std::max(read.entry_amplitude,
                  std::hypot(read.V[0][g] - read.V[0][0], read.V[1][g] - read.V[1][0]));
   }
-  const double spread_scale = (G > 1) ? read.entry_amplitude : field_amplitude;
+  // Ruling P7M-R19: A_max normalises the spread of every entry; a field with A_max = 0 (all
+  // its conductors at one potential) has no reading: the flag, the ratio and spreads at 0.
+  read.has_reading = field_amplitude > 0.0;
+  const double spread_scale = read.has_reading ? field_amplitude : 1.0;
   read.spread.assign(G, 0.0);
   for (int g = 0; g < G; g++)
   {
@@ -678,11 +714,11 @@ void ContactRecords(const StoredEntry &entry, const MaxwellWall &wall,
       read.reading = std::max(read.reading, std::hypot(read.phi[0][v] - read.V[0][g],
                                                        read.phi[1][v] - read.V[1][g]));
     }
-    read.spread[g] = (contacts.size() > 1)
+    read.spread[g] = (contacts.size() > 1 && read.has_reading)
                          ? std::hypot(hi[0] - lo[0], hi[1] - lo[1]) / spread_scale
                          : 0.0;
   }
-  read.ratio = read.reading / field_amplitude;
+  read.ratio = read.has_reading ? read.reading / field_amplitude : 0.0;
 }
 
 }  // namespace
@@ -695,6 +731,24 @@ MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
   wall.anchor = anchor;
   std::string refusal = WallRefusal(entry, sheet, sheet_planes);
   const std::size_t n = entry.group.size(), nt = entry.cells.size() / 3;
+  if (refusal.empty())
+  {
+    // A group with no contact on the wall leaves its potential undetermined: the reader's
+    // NO-CONTACT refuses such an entry first, so here it is a contract violation (P7M-R21).
+    std::vector<char> held(entry.groups, 0);
+    for (const int g : entry.group)
+    {
+      held[std::max(g, 0)] = held[std::max(g, 0)] || g >= 0;
+    }
+    const auto missing = std::find(held.begin(), held.end(), 0);
+    if (missing != held.end())
+    {
+      throw std::invalid_argument(
+          "PrepareMaxwellWall: group " + std::to_string(missing - held.begin()) +
+          " holds no contact on the wall (the reader's NO-CONTACT)");
+    }
+    refusal = SurfaceRefusal(entry);
+  }
   if (refusal.empty())
   {
     BuildEdges(entry, wall);
@@ -732,7 +786,7 @@ MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
   }
   if (refusal.empty())
   {
-    refusal = BuildSegments(entry, sheet, sheet_planes, wall, on_sheet, on_far);
+    BuildSegments(entry, sheet, sheet_planes, wall, on_sheet);
   }
   if (refusal.empty())
   {

@@ -66,9 +66,12 @@ inline constexpr MaxwellAnchor kMaxwellAnchor = MaxwellAnchor::kSheet;
 // gauge component (the one holding the wall's lowest-id group-0 SHEET vertex), R2.3's
 // normal segments in vertex order (a FAR-FACE vertex of a (component, group) with no SHEET
 // contact, and its foot on the nearer sheet plane), the factor and the median form's
-// weights (p7-8d). Refused (reason STAMP, rulings P7M-R5, R14, R15): NO-SHEET-CONTACT, a
-// component with no SHEET contact; NO-SHARED-GROUP, a component not anchored (an entry with
-// no SHEET contact of group 0 anchors none); a group with no contact on the wall.
+// weights (p7-8d). Refused (reason STAMP, rulings P7M-R5, R14, R15, R19): NO-SHEET-CONTACT,
+// a component with no SHEET contact; NO-SHARED-GROUP, a component not anchored (an entry
+// with no SHEET contact of group 0 anchors none); DUPLICATE-TRIANGLE, NON-MANIFOLD-EDGE
+// (an edge held by three triangles or more), ORPHAN-VERTEX (in no triangle). The entry has
+// passed the reader's and the electrostatic load's checks: a group with no contact on the
+// wall (the reader's NO-CONTACT) is a contract violation (std::invalid_argument).
 struct MaxwellWall
 {
   bool accepted = false;
@@ -131,14 +134,15 @@ void AssembleSegmentIntegrals(std::size_t segments,
 // a second anchored component only when no component of group 0 gives it: the pooled mean
 // over its SHEET contacts on those components, else over R2.3's feet anywhere; a group's
 // SHEET contacts on every component enter the spread and the reading. spread:
-// per group, hypot(ptp Re, ptp Im) of phi over its SHEET contacts over A_e (G > 1) or the
-// field's A_max (one group). r: ||D phi + e||_M1 / ||e||_M1 over the edges with both ends
+// per group, hypot(ptp Re, ptp Im) of phi over its SHEET contacts over the field's A_max
+// (every entry, P7M-R19). r: ||D phi + e||_M1 / ||e||_M1 over the edges with both ends
 // free, the parts by their energy weights (W-M10), each part's beside. closure: per part
 // ||D1 e|| / || |D1| |e| || over the triangles with three free vertices. gram: e_r^T M1
 // e_r, e_r^T M1 e_i, e_i^T M1 e_i on r's edges; imaginary_share = lambda_min / (lambda_min
 // + lambda_max) of it (P7M-R4). reading: max over groups and their SHEET contacts of |phi_c
 // - V_k|; A_e = max_k |V_k - V_ref|; ratio = reading / A_max (P7M-R6; nothing acts on it
-// here).
+// here). has_reading: A_max > 0; A_max = 0 (all the field's conductors at one potential):
+// NO READING, the ratio and the spreads 0 (the caller prints it; no refusal; P7M-R19).
 struct MaxwellFieldRead
 {
   std::vector<double> phi[2];
@@ -147,12 +151,13 @@ struct MaxwellFieldRead
   double r = 0.0, r_part[2] = {0.0, 0.0}, closure[2] = {0.0, 0.0};
   double gram[3] = {0.0, 0.0, 0.0}, imaginary_share = 0.0;
   double reading = 0.0, entry_amplitude = 0.0, ratio = 0.0;
+  bool has_reading = false;
 };
 
 // THE FIELD READ: e = the edge integrals in the stored edge order and s = R2.3's segment
 // integrals (vertex -> foot), both in the sense of the line (E.dl), both parts; A_max = the
 // field's largest conductor potential difference (an input: its maximum over ranks is the
-// caller's; IEEE's quotient when it is 0). phi solves K phi = -D^T M1 e by the factor, one
+// caller's; 0: no reading). phi solves K phi = -D^T M1 e by the factor, one
 // part after the other. Throws on a refused wall or a size mismatch.
 MaxwellFieldRead ReadMaxwellField(const StoredEntry &entry, const MaxwellWall &wall,
                                   std::span<const double> e_re,

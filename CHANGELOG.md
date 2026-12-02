@@ -123,12 +123,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     entry with a component that holds no sheet contact, or one not anchored by the
     order-free rule (a sheet contact of the reference conductor, or of a conductor that has
     one on a component holding the reference conductor's; far-face contacts anchor nothing
-    until measured: one named constant), is refused (reason STAMP); per field, both parts,
+    until measured: one named constant), or a wall that is not a surface (a duplicated
+    triangle, an edge held by three triangles, a vertex in no triangle), is refused (reason
+    STAMP); per field, both parts,
     the edge integrals summed from
     their partials in an order that does not depend on their arrival, the least-squares
     potential, the conductor potentials, the spread, the residual, the closure, the
-    imaginary share and the consistency reading over the field's largest conductor
-    potential difference (information: nothing acts on it here). THE MEDIAN FORM's array
+    imaginary share and the consistency reading and spreads over the field's largest
+    conductor potential difference (information: nothing acts on it here; none when that
+    difference is 0). THE MEDIAN FORM's array
     part (ruling P7M-R1): the 7-point rule's points on each stored triangle's medians, their
     two stations, the weights made at load, a triangle's three complex loads from the field's
     integrals along its medians, the owner's load for the electrostatic core's projection

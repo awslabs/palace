@@ -22,6 +22,7 @@
 #include <numeric>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1366,12 +1367,15 @@ TEST_CASE("IdentificationV2 Maxwell: the foot on the nearer sheet plane (P7M-R17
 TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
           "[identificationv2][Serial]")
 {
-  // Rulings P7M-R5, R14, R15 and the lane's W3: planted entries refused at load (reason
-  // STAMP, the electrostatic core's), the failed condition named: (a) NO-SHEET-CONTACT, a
-  // component with no SHEET contact; (b) NO-SHARED-GROUP, a component not anchored (its
-  // offset undetermined); (c) no SHEET contact of group 0: no component anchored (the
-  // reader's NO-SHEET-CONTACT refuses it first); (d) a group with no contact on the wall;
-  // (e) a flag that disagrees with the groups. Mutation: (b) accepted.
+  // Rulings P7M-R5, R14, R15, R19, R21: planted entries refused at load (reason STAMP, the
+  // electrostatic core's), the failed condition named: (a) NO-SHEET-CONTACT, a component
+  // with no SHEET contact; (b) NO-SHARED-GROUP, a component not anchored (its offset
+  // undetermined); (c) no SHEET contact of group 0: no component anchored (the reader's
+  // NO-SHEET-CONTACT refuses it first); (e) a flag that disagrees with the groups; (f) a
+  // duplicated triangle; (g) an edge held by three triangles; (h) a SHEET vertex of group 0
+  // in no triangle; (i) a triangle of zero area. (d) a group with no contact on the wall
+  // (the reader's NO-CONTACT refuses it first) throws: a contract violation. Mutations: (b)
+  // accepted; (f) - (h) accepted.
   struct Planted
   {
     PlantedWall wall;
@@ -1385,10 +1389,23 @@ TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
   {
     cases.back().wall.sheet[v] = kWallVertexFarFace;
   }
-  cases.push_back({StandardWall(2), "group 2 holds no contact on the wall"});
-  cases.back().wall.entry.groups = 3;
   cases.push_back({StandardWall(2), "sheet flag"});
   cases.back().wall.sheet[20] = kWallVertexSheet;
+  cases.push_back({StandardWall(2), "DUPLICATE-TRIANGLE"});
+  auto &cells = cases.back().wall.entry.cells;
+  cells.insert(cells.end(), {cells[3], cells[4], cells[5]});
+  cases.push_back({StandardWall(2), "NON-MANIFOLD-EDGE"});
+  cases.back().wall.entry.X.insert(cases.back().wall.entry.X.end(), {0.25, 1.0, 0.2});
+  cases.back().wall.entry.group.push_back(-1);
+  cases.back().wall.sheet.push_back(kWallVertexFree);
+  cases.back().wall.entry.cells.insert(cases.back().wall.entry.cells.end(), {1, 11, 66});
+  cases.push_back({StandardWall(2), "ORPHAN-VERTEX"});
+  cases.back().wall.entry.X.insert(cases.back().wall.entry.X.end(), {-1.0, 0.0, 0.0});
+  cases.back().wall.entry.group.push_back(0);
+  cases.back().wall.sheet.push_back(kWallVertexSheet);
+  cases.push_back({StandardWall(2), "triangle 0 has no area"});
+  std::copy_n(std::vector<double>{0.25, 0.0, 0.0}.begin(), 3,
+              &cases.back().wall.entry.X[33]);
   std::size_t refused = 0;
   for (const auto &item : cases)
   {
@@ -1404,6 +1421,10 @@ TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
         (!wall.accepted && wall.refusal.find(item.reason) != std::string::npos) ? 1 : 0;
   }
   CHECK(refused == cases.size());
+  auto unheld = StandardWall(2);
+  unheld.entry.groups = 3;
+  CHECK_THROWS_AS(PrepareMaxwellWall(unheld.entry, unheld.sheet, kOnePlane),
+                  std::invalid_argument);
   CHECK(std::string(kStoredEntryRefusalReason) == "STAMP");
   const auto kept = AnchoredTwoComponentWall();
   CHECK(PrepareMaxwellWall(kept.entry, kept.sheet, kOnePlane).accepted);
@@ -1411,7 +1432,7 @@ TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
   CHECK(PrepareMaxwellWall(far.entry, far.sheet, kOnePlane, MaxwellAnchor::kSheetOrFarFace)
             .accepted);
   std::printf("IDV2 P7M REFUSALS: %zu of %zu planted entries refused at load with their "
-              "reason named\n",
+              "reason named; a group with no contact throws (a contract violation)\n",
               refused, cases.size());
 }
 
@@ -1561,10 +1582,27 @@ TEST_CASE(
   CHECK(quiet.entry_amplitude == 0.0);
   CHECK(std::abs(quiet.spread[0] - 5.0e-5) <= 1.0e-12);
   CHECK(quiet.ratio < 0.02);
+  // Ruling P7M-R19: A_max normalises every entry's spread (the two-group entry's at twice
+  // its A_e reads half); A_max = 0 (all conductors at one potential): no reading, the ratio
+  // and the spreads 0, no throw. Mutation: the spread of a two-group entry over its A_e.
+  const auto wide = ReadMaxwellField(entry, wall, MinusGradient(wall, psi), zero,
+                                     kNoSegments, kNoSegments, 2.0 * amplitude);
+  CHECK(departed.has_reading);
+  CHECK(std::abs(departed.spread[1] * amplitude - 0.03) <= 1.0e-12);
+  CHECK(std::abs(wide.spread[1] * 2.0 * amplitude - 0.03) <= 1.0e-12);
+  const auto none =
+      ReadMaxwellField(entry, wall, zero, zero, kNoSegments, kNoSegments, 0.0);
+  CHECK_FALSE(none.has_reading);
+  CHECK(none.ratio == 0.0);
+  CHECK(none.spread == std::vector<double>(2, 0.0));
   std::printf(
       "IDV2 P7M K10: a 3 %% departure reads %.4f (above 0.02), the clean field %.2e; "
-      "the one-group entry spread %.6e (planted 5e-5), ratio %.2e (below 0.02)\n",
-      departed.ratio, clean.ratio, quiet.spread[0], quiet.ratio);
+      "the one-group entry spread %.6e (planted 5e-5), ratio %.2e (below 0.02); the "
+      "two-group spread x A_max %.6f, at twice A_max %.6f (planted 0.03 V); A_max = 0: "
+      "%s\n",
+      departed.ratio, clean.ratio, quiet.spread[0], quiet.ratio,
+      departed.spread[1] * amplitude, wide.spread[1] * 2.0 * amplitude,
+      none.has_reading ? "a reading" : "no reading");
 }
 
 TEST_CASE("IdentificationV2 Maxwell: e does not depend on the partials' arrival (E-ORDER)",
@@ -1861,9 +1899,12 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
                                     read.V[1][g] - read.V[1][0] - alpha[2 * (g - 1) + 1]) /
                              read.entry_amplitude);
     }
+    // The export's spread is the lane's W4 form (over A_e when G > 1): taken to A_max, the
+    // normaliser of every entry (ruling P7M-R19).
+    const double to_max = (entry.groups > 1) ? values(z, "A_e")[0] / A_max : 1.0;
     for (int g = 0; g < entry.groups; g++)
     {
-      d[2] = std::max(d[2], std::abs(read.spread[g] - values(z, "spread")[g]));
+      d[2] = std::max(d[2], std::abs(read.spread[g] - values(z, "spread")[g] * to_max));
     }
     const auto r_part = values(z, "r_part"), closure = values(z, "closure");
     d[3] = std::abs(read.r - values(z, "r")[0]);
