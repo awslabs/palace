@@ -345,12 +345,13 @@ def stamps_field(smp, rule_version, t_R):
 
 def tree_sha(d):
     """P1, Z5 (l): sha256 of the sorted lines '<sha256>  <file>' of the package's *.py
-    files."""
+    files and '<sha256>  limit/<file>' of its sibling limit/'s, which make the served Q."""
     lines = []
-    for f in sorted(os.listdir(d)):
-        if f.endswith(".py"):
-            with open(os.path.join(d, f), "rb") as fh:
-                lines.append("%s  %s" % (sha256_of(fh.read()), f))
+    for pre, root in (("", d), ("limit/", os.path.join(os.path.dirname(d), "limit"))):
+        for f in sorted(os.listdir(root)):
+            if f.endswith(".py"):
+                with open(os.path.join(root, f), "rb") as fh:
+                    lines.append("%s  %s%s" % (sha256_of(fh.read()), pre, f))
     return sha256_of(("\n".join(sorted(lines)) + "\n").encode())
 
 

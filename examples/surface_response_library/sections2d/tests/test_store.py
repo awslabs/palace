@@ -602,6 +602,23 @@ class ConvergenceFieldTest(unittest.TestCase):
         self.assertEqual(verdicts, want)
 
 
+class BuilderSourceTest(unittest.TestCase):
+    def test_the_builder_source_hash_lists_limit(self):
+        # review MINOR-7: limit/ makes the served Q: a change of a limit file changes it
+        here = os.path.dirname(os.path.abspath(ST.__file__))
+        skip = shutil.ignore_patterns("tests", "__pycache__")
+        with tempfile.TemporaryDirectory() as tmp:
+            for pkg in ("sections2d", "limit"):
+                src = os.path.join(os.path.dirname(here), pkg)
+                shutil.copytree(src, os.path.join(tmp, pkg), ignore=skip)
+            before = ST.tree_sha(os.path.join(tmp, "sections2d"))
+            with open(os.path.join(tmp, "limit", "forms.py"), "a") as f:
+                f.write("\n")
+            after = ST.tree_sha(os.path.join(tmp, "sections2d"))
+        self.assertEqual(before, ST.tree_sha(here))
+        self.assertNotEqual(after, before)
+
+
 PALACE = os.environ.get(
     "SECTIONS2D_PALACE"
 )  # a Palace executable of the main (T-M); else skipped
