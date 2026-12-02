@@ -204,11 +204,13 @@ StoredEntry PlantedGrid(int groups)
   return entry;
 }
 
-// The planted wall's K modes: 0 on every contact, smooth on the free wall,
-// M-orthonormalised on the wall's own P1 mass (modified Gram-Schmidt, two passes).
-std::vector<std::vector<double>> PlantedModes(const StoredEntry &entry, std::size_t K)
+// The planted wall's K modes: 0 on every contact, smooth on the free wall (in lengths of
+// `unit`), M-orthonormalised on the wall's own P1 mass, a wall's or a section's (modified
+// Gram-Schmidt, two passes).
+std::vector<std::vector<double>> PlantedModes(const StoredEntry &entry, std::size_t K,
+                                              double unit)
 {
-  const std::size_t n = entry.group.size();
+  const std::size_t n = entry.group.size(), w = (entry.wall_dimension == 2) ? 3 : 2;
   const auto Inner = [&](const std::vector<double> &u, const std::vector<double> &v)
   {
     const auto product = WallMassProduct(entry, v);
@@ -225,7 +227,7 @@ std::vector<std::vector<double>> PlantedModes(const StoredEntry &entry, std::siz
     std::vector<double> psi(n, 0.0);
     for (std::size_t i = 0; i < n; i++)
     {
-      const double x = 0.125 * entry.X[3 * i], y = 0.125 * entry.X[3 * i + 1],
+      const double x = entry.X[w * i] / unit, y = entry.X[w * i + 1] / unit,
                    s = static_cast<double>(m);
       psi[i] = (entry.group[i] < 0)
                    ? std::sin(0.37 * (s + 1.0) * x + 0.23 * (s + 2.0) * y + s)
@@ -257,7 +259,7 @@ std::vector<std::vector<double>> PlantedModes(const StoredEntry &entry, std::siz
 StoredEntry PlantedWall(int groups, std::size_t K)
 {
   auto entry = PlantedGrid(groups);
-  const auto modes = PlantedModes(entry, K);
+  const auto modes = PlantedModes(entry, K, 8.0);
   const std::size_t n = entry.group.size(), lifts = entry.rows.size() / n;
   std::vector<double> rows;
   std::size_t lift = 0, mode = 0;
@@ -271,6 +273,33 @@ StoredEntry PlantedWall(int groups, std::size_t K)
     mode += take_lift ? 0 : 1;
   }
   entry.rows = std::move(rows);
+  return entry;
+}
+
+// A planted section (code review MINOR-7): the closed polyline of a 2 x 1 rectangle, 24
+// knots 0.25 apart from (0, 0) counter-clockwise; the reference group 0 on knots 2-4, group
+// 1 on knots 14-16; group 1's lift linear in arclength between them both ways round.
+StoredEntry PlantedSection()
+{
+  StoredEntry entry;
+  entry.wall_dimension = 1;
+  entry.groups = 2;
+  std::vector<double> lift;
+  for (int k = 0; k < 24; k++)
+  {
+    const double s = 0.25 * k;
+    const double x = (s < 2.0) ? s : (s < 3.0) ? 2.0 : (s < 5.0) ? 5.0 - s : 0.0;
+    const double y = (s < 2.0) ? 0.0 : (s < 3.0) ? s - 2.0 : (s < 5.0) ? 1.0 : 6.0 - s;
+    entry.X.insert(entry.X.end(), {x, y});
+    entry.cells.insert(entry.cells.end(), {k, (k + 1) % 24});
+    entry.group.push_back((k >= 2 && k <= 4) ? 0 : (k >= 14 && k <= 16) ? 1 : -1);
+    lift.push_back((k <= 1)    ? 1.0 - (s + 2.0) / 2.5
+                   : (k <= 4)  ? 0.0
+                   : (k <= 13) ? (s - 1.0) / 2.5
+                   : (k <= 16) ? 1.0
+                               : 1.0 - (s - 4.0) / 2.5);
+  }
+  entry.rows = lift;
   return entry;
 }
 
@@ -639,6 +668,73 @@ TEST_CASE("IdentificationV2 application: planted graded walls of 1 to 4 groups (
       CHECK(LargestDifference(a, c) <= 1.0e-14);
     }
   }
+}
+
+TEST_CASE("IdentificationV2 application: the section form on a planted closed polyline",
+          "[identificationv2][Serial]")
+{
+  // Code review MINOR-7: wall dimension 1 (a section's closed polyline; the 1D P1 mass
+  // |S| / 6 (1 + delta)). 1^T M 1 is the perimeter; a trace g = V_ref + alpha l + sum_m
+  // beta_m psi_m (V_ref = 0.37 V, 6 modes) fed as b = M g returns a = (alpha, beta) to the
+  // note's 1e-14 and its energy a^T Q a over a planted SPD Q; the at-load checks hold.
+  auto entry = PlantedSection();
+  const std::size_t n = entry.group.size(), R = 7;
+  for (const auto &mode : PlantedModes(entry, R - 1, 0.25))
+  {
+    entry.rows.insert(entry.rows.end(), mode.begin(), mode.end());
+  }
+  entry.row_kind.assign(R, StoredRowKind::kMode);
+  entry.row_kind[0] = StoredRowKind::kLift;
+  entry.row_group.assign(R, -1);
+  entry.row_group[0] = 1;
+  std::vector<double> Q(R * R, 0.0), c(R);
+  for (std::size_t i = 0; i < R; i++)
+  {
+    c[i] = (i == 0) ? -0.8 : std::cos(0.9 * static_cast<double>(i) + 0.1);
+    for (std::size_t j = 0; j < R; j++)
+    {
+      for (std::size_t k = 0; k < R; k++)
+      {
+        Q[i * R + j] +=
+            std::sin(1.1 * static_cast<double>(k) + 0.7 * static_cast<double>(i)) *
+            std::sin(1.1 * static_cast<double>(k) + 0.7 * static_cast<double>(j));
+      }
+      Q[i * R + j] += (i == j) ? 0.5 : 0.0;
+    }
+  }
+  entry.check_combination = c;
+  entry.responses = {{0, "SA", Q, ResponseEnergy(Q, c)}};
+  const auto prepared = PrepareStoredEntry(entry);
+  CAPTURE(prepared.refusal);
+  REQUIRE(prepared.accepted);
+  double perimeter = 0.0;
+  for (const double x : WallMassProduct(entry, std::vector<double>(n, 1.0)))
+  {
+    perimeter += x;
+  }
+  CHECK(std::abs(perimeter - 6.0) <= 1.0e-15);
+  auto g = Combination(entry, c);
+  for (double &x : g)
+  {
+    x += 0.37;
+  }
+  const std::vector<double> potentials = {0.37, 0.37 + c[0]};
+  const auto a = ProjectWallLoad(entry, prepared, WallMassProduct(entry, g), potentials);
+  CAPTURE(LargestDifference(a, c));
+  CHECK(LargestDifference(a, c) <= 1.0e-14);
+  const int slot[1] = {0};
+  const auto energies = OwnedSlotEnergies(entry, a, slot);
+  REQUIRE(energies.size() == 1);
+  CHECK(std::abs(energies[0].energy - ResponseEnergy(Q, c)) <= EnergyRoom(Q, a, c));
+  auto faulty = entry;
+  faulty.rows[n + 3] = 1.0e-300;  // the first mode on contact knot 3
+  CHECK(PrepareStoredEntry(faulty).refusal.find("on contact vertex") != std::string::npos);
+  faulty = entry;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    faulty.rows[2 * n + i] *= 1.0 + 1.0e-9;
+  }
+  CHECK(PrepareStoredEntry(faulty).refusal.find("M-orthonormal") != std::string::npos);
 }
 
 TEST_CASE("IdentificationV2 application: a corner member's sub-slots (G-R6)",
