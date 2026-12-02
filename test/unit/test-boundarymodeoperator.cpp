@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -2503,6 +2504,55 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     CAPTURE(type);
     CHECK(CountTraceEdges(type, bc) == pec);
+  }
+}
+
+// A box of two materials, z < L/2 and z > L/2, with the cross-section z = 0 of the first:
+// a permeability tilted from the normal of the cross-section warns where it is on the
+// cross-section, and not elsewhere in the 3D model, where the 2D solve does not see it.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode warns about a tilted permeability on the cross-section",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int tilted_attr = GENERATE(1, 2);
+  const auto mesh_path = temp_dir / "box.mesh";
+  if (Mpi::Root(comm))
+  {
+    auto box =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.4, 1.0);
+    mfem::Vector c;
+    for (int e = 0; e < box.GetNE(); e++)
+    {
+      box.GetElementCenter(e, c);
+      box.SetAttribute(e, (c(2) < 0.5) ? 1 : 2);
+    }
+    box.SetAttributes();
+    std::ofstream out(mesh_path);
+    box.Print(out);
+  }
+  Mpi::Barrier(comm);
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
+  const nlohmann::json tilted = {
+      {"Attributes", {tilted_attr}},
+      {"Permeability", {2.0, 1.5, 1.0}},
+      {"MaterialAxes", {{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}}};
+  const nlohmann::json other = {{"Attributes", {3 - tilted_attr}}};
+  const nlohmann::json setup = {
+      {"Problem", {{"Type", "BoundaryMode"}, {"Output", temp_dir.string()}}},
+      {"Model", {{"Mesh", mesh_path.string()}, {"L0", 1.0}}},
+      {"Domains", {{"Materials", nlohmann::json::array({tilted, other})}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {2, 3, 4, 5}}}}}},
+      {"Solver", {{"BoundaryMode", {{"Attributes", {1}}, {"Freq", 0.5}}}}}};
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = mesh::Load(iodata, comm);
+  BoundaryModeSolver solver(iodata, Mpi::Root(comm), Mpi::Size(comm), 1, nullptr);
+  const auto out = test::CaptureStdout([&] { solver.Preprocess(iodata, smesh, comm); });
+  if (Mpi::Root(comm))
+  {
+    CAPTURE(tilted_attr);
+    CHECK((out.find("has no principal axis along the normal of the cross-section") !=
+           std::string::npos) == (tilted_attr == 1));
   }
 }
 

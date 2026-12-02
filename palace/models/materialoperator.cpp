@@ -1178,17 +1178,28 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
 }
 
 void WarnTiltedPermeability(const std::vector<config::MaterialData> &materials,
-                            const mfem::Vector &normal,
-                            const std::function<bool(std::size_t)> &used,
-                            const std::string &where)
+                            const mfem::Vector &normal, const mfem::Mesh *mesh,
+                            MPI_Comm comm, const std::string &where)
 {
+  // The materials of the elements of the cross-section, on any process.
+  std::vector<int> used(materials.size(), 0);
+  for (int e = 0; mesh && e < mesh->GetNE(); e++)
+  {
+    const int attr = mesh->GetAttribute(e);
+    for (std::size_t i = 0; i < materials.size(); i++)
+    {
+      const auto &attrs = materials[i].attributes;
+      used[i] = used[i] || (std::ranges::find(attrs, attr) != attrs.end());
+    }
+  }
+  Mpi::GlobalMax(static_cast<int>(used.size()), used.data(), comm);
   mfem::Vector n(normal), mu_n(3);
   n /= n.Norml2();
   std::vector<int> attributes;
   for (std::size_t i = 0; i < materials.size(); i++)
   {
     const auto &mu_r = materials[i].mu_r;
-    if (!used(i) || internal::mat::IsIsotropic(mu_r))
+    if (!used[i] || internal::mat::IsIsotropic(mu_r))
     {
       continue;
     }
@@ -1205,12 +1216,13 @@ void WarnTiltedPermeability(const std::vector<config::MaterialData> &materials,
   {
     std::ranges::sort(attributes);
     Mpi::Warning(
-        "The permeability of the materials with attributes {} has no principal "
-        "axis along the normal of {}: the 2D mode solve keeps the inverse of the "
-        "in-plane part of μ and the normal part of μ⁻¹, and drops the terms which "
-        "couple the normal and in-plane parts of the magnetic field, so that only "
-        "the modes with the electric field along a principal axis in the plane are "
-        "exact.\n",
+        "The permeability of the materials with attributes {} has no principal axis along "
+        "the normal of {}: the 2D mode solve keeps the inverse of the in-plane part of μ "
+        "and "
+        "the normal part of μ⁻¹, and drops the terms which couple the normal and in-plane "
+        "parts of the magnetic field. The propagation constant of the modes with the "
+        "electric field along a principal axis in the plane is then exact, but not their "
+        "field, nor the impedances and wave port S-parameters computed from it.\n",
         fmt::join(attributes, ", "), where);
   }
 }

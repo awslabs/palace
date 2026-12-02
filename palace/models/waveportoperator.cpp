@@ -893,25 +893,10 @@ WavePortData::WavePortData(const config::WavePortData &data,
   // attribute lookups which correctly reference the remapped submesh.
   port_mat_op = std::make_unique<MaterialOperator>(domains.materials, boundaries.periodic,
                                                    problem_type, *port_mesh);
-  {
-    // The materials of the port elements, which carry the attributes of the neighboring
-    // domain elements, on any process.
-    const auto &port_pmesh = port_mesh->Get();
-    std::vector<int> used(domains.materials.size(), 0);
-    for (int e = 0; e < port_pmesh.GetNE(); e++)
-    {
-      const int attr = port_pmesh.GetAttribute(e);
-      for (std::size_t i = 0; i < domains.materials.size(); i++)
-      {
-        const auto &attrs = domains.materials[i].attributes;
-        used[i] = used[i] || (std::ranges::find(attrs, attr) != attrs.end());
-      }
-    }
-    Mpi::GlobalMax(static_cast<int>(used.size()), used.data(), port_mesh->GetComm());
-    WarnTiltedPermeability(
-        domains.materials, port_normal, [&](std::size_t i) { return used[i] > 0; },
-        fmt::format("the wave port with attributes {}", fmt::join(attr_list, ", ")));
-  }
+  // The port elements carry the attributes of the neighboring domain elements.
+  WarnTiltedPermeability(
+      domains.materials, port_normal, &port_mesh->Get(), port_mesh->GetComm(),
+      fmt::format("the wave port with attributes {}", fmt::join(attr_list, ", ")));
   // The absorbing boundaries of the mode solve leave out the essential attributes of the
   // port (PEC, WavePortPEC, and the other ports), where the mode vanishes: WavePortPEC
   // overrides an absorbing boundary of the 3D model for the port, and the second-order

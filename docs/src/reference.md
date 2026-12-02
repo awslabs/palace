@@ -439,8 +439,10 @@ magnetic field ``H_x``. The same holds for the 2D eigenvalue problem of a
 normal is a principal axis of ``\mu_r``. Otherwise, the terms which couple the normal and
 in-plane parts of the magnetic field are odd in ``k_n`` and are left out, the in-plane terms
 use the inverse of the in-plane block of ``\mu_r``, and the normal ones the normal component
-of ``\mu_r^{-1}``: only the modes with the electric field along a principal axis in the plane
-are then exact, and *Palace* warns about such materials.
+of ``\mu_r^{-1}``. The propagation constant of the modes with the electric field along a
+principal axis in the plane is then exact, but not their field, which lacks a phase across
+the cross-section, nor the impedances and wave port S-parameters computed from it, and
+*Palace* warns about such materials.
 
 The modes of a lossy cross-section are orthogonal under the unconjugated (reciprocity) pairing
 ``\int_\Gamma (\bm{E}_m\times\bm{H}_k)\cdot\bm{n}\,dS``, and not under the power pairing
