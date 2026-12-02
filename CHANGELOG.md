@@ -297,6 +297,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT ENTRY WRITER'S CLOSING FIXES (ruling P10BC-R54; lane idv2-p10b2, closing round
+    C2): the served column (Q_ij, never Q_total_ij) and every end word but DONE (FAILED, LIMIT,
+    CUT, CANCELED, NOT-RUN, any other) are tested; the stored K is re-read from the drive set's
+    recorded inputs by the one K sentence (`drive.k_of_inputs`; a mismatch REFUSED-INPUT
+    K-SENTENCE); a refused drive set keeps the K and the box it computed (`drive/refused.json`) and
+    the entry stores them, never a default (none computed and no record: NO-K); a leg without its
+    node-h is refused (LEG-NODE-H); every exception of the writer ends in one `ENTRY REFUSED-INPUT`
+    line; the builder's source sha256 covers `limit/`; the modes' sign fix is tested; the README
+    gives the entry step's JSON forms and the path with no job driver. No Palace code, output or
+    schema changes.
+
   - THE DEVICE-CUT ENTRY WRITER BINDS EVERY INPUT TO ITS MODEL (ruling P10BC-R52; lane
     idv2-p10b2, closing round C1): each leg by the harness's record of its run's inputs (the mesh
     build.json records for the leg's tag, every trace as the plan row's manifest, the model's

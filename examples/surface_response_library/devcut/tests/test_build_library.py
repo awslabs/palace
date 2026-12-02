@@ -181,8 +181,11 @@ class BuildLibrary(unittest.TestCase):
         b["base"].update(final_tag="base")
         se.dump(os.path.join(mdir, "build.json"), dict(b, kind="compound"))
         shutil.rmtree(os.path.join(mdir, "drive"))
+        r = bl.drive.Refused("NO-SHEET-CONTACT", "planted")
+        box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}       # P10BC-R54: what the drive set computed is kept
+        r.computed = {"K": 160, "K_cause": "JUNCTION-GAP", "k_inputs": dict(se.K_INPUTS, junction_gap={"class": True}), "box": box}
         with mock.patch.object(bl, "read_problem", lambda p: {"R": se.R}), \
-                mock.patch.object(bl.drive, "make", side_effect=bl.drive.Refused("NO-SHEET-CONTACT", "planted")):
+                mock.patch.object(bl.drive, "make", side_effect=r):
             rc, out = run(["configure", "--model", mdir, "--problem", prob])
         self.assertEqual((rc, out[-1].split()[1], out[-1].split()[-1]), (0, "NUMBER", "CONDUCTORS:NO-SHEET-CONTACT"))
         self.assertIn("DRIVE NOT-BUILT CONDUCTORS:NO-SHEET-CONTACT: 1", run(["table", mdir])[1][1])
@@ -191,8 +194,10 @@ class BuildLibrary(unittest.TestCase):
                               "NONE", "b0001")
         word, _, sha = entry.write_entry(prob, {"legs": [], "limit_form": "NONE"}, [], os.path.join(mdir, "drive", "basis.npz"),
                                          target)
-        nb = entry.load(os.path.join(target, "entry.json"))["not_built"]
+        e = entry.load(os.path.join(target, "entry.json"))
+        nb = e["not_built"]
         self.assertEqual((word, sha, nb["cause"], nb["chain"]), ("NOT-BUILT", "-", "CONDUCTORS", ["drive:NO-SHEET-CONTACT"]))
+        self.assertEqual((e["K"], e["K_cause"], e["box"]), (160, "JUNCTION-GAP", box))
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ class Refused(Exception):
 
     def __init__(self, sub, why):
         super().__init__("%s: %s" % (sub, why))
-        self.sub, self.why = sub, why
+        self.sub, self.why, self.computed = sub, why, {}   # computed: what the drive set had before it (P10BC-R54)
 
 
 def metal_attributes(manifest, ground, ground_alias=None):
@@ -231,11 +231,18 @@ def k_sentence(dev, kinds, box, z0, zf, jgap):
     for c, a in zip(C[other].tolist(), area.tolist()):
         k = kinds[str(c)]["kind"]  # the cut kinds OWN from the metal under the own pieces (one or two, P10BC-R33)
         by[k] = by.get(k, 0.0) + a
-    raised = {"JUNCTION-GAP": bool(jgap["class"]),
+    inputs = {"junction_gap": jgap, "other_plane_area_um2": by, "own": own, "planes_z": planes, "box": list(box)}
+    return k_of_inputs(inputs) + (inputs,)
+
+
+def k_of_inputs(inputs):
+    """THE K SENTENCE ON ITS RECORDED INPUTS (k_sentence's; the entry writer re-reads a drive set's K by it, P10BC-R54):
+    (K, K_cause) from the junction-gap class and the other-plane area of the ground and the OTHER conductors in the box."""
+    by = inputs["other_plane_area_um2"]
+    raised = {"JUNCTION-GAP": bool(inputs["junction_gap"]["class"]),
               "OTHER-PLANE-METAL": by.get("GROUND", 0.0) + by.get("OTHER", 0.0) >= OTHER_AREA_MIN_UM2}
     cause = "BOTH" if all(raised.values()) else next((k for k, v in raised.items() if v), "NONE")
-    inputs = {"junction_gap": jgap, "other_plane_area_um2": by, "own": own, "planes_z": planes, "box": list(box)}
-    return (K_RAISED if cause != "NONE" else K_BASE), cause, inputs
+    return (K_RAISED if cause != "NONE" else K_BASE), cause
 
 
 def outward(X, T, lo, hi, R):
@@ -277,11 +284,15 @@ def cut_wall(mdir, tag, P):
         manifest = json.load(f)["attributes"]
     dev = dict(np.load(os.path.join(mdir, "device.npz")))
     K, cause, kin = k_sentence(dev, kinds, facts.get("box"), P["z0"], P.get("zf"), b.get("junction_gap"))
-    ground = int(dev["ground_comp"])
-    metal = metal_attributes(manifest, ground, facts.get("ground_alias"))
-    X, T, walls, cond, present = wall(os.path.join(w, "thick-%s.msh2" % tag), manifest, metal)
-    metal = {a: c for a, c in metal.items() if a in present}
-    gmap = canonical_groups(dev, metal.values(), ground, kin["own"])
+    try:
+        ground = int(dev["ground_comp"])
+        metal = metal_attributes(manifest, ground, facts.get("ground_alias"))
+        X, T, walls, cond, present = wall(os.path.join(w, "thick-%s.msh2" % tag), manifest, metal)
+        metal = {a: c for a, c in metal.items() if a in present}
+        gmap = canonical_groups(dev, metal.values(), ground, kin["own"])
+    except Refused as r:                              # P10BC-R54: the refusal keeps the K computed before it
+        r.computed = {"K": K, "K_cause": cause, "k_inputs": kin}
+        raise
     group = np.array([gmap[c] if c >= 0 else -1 for c in cond.tolist()], np.int32)
     X = X + 0.0  # C3: one canonical zero; X otherwise stored as computed
     T, box, turned = wind(X, T, float(P["R"]))
@@ -330,7 +341,12 @@ def make(mdir, tag, P, out=None):
     G, K, X, T, group = len(c["gmap"]), c["K"], c["X"], c["T"], c["group"]
     zs = c["sheets_z"]  # P10BC-R34: every sheet plane of the cut, of both chips, from the cut's facts
     sheet = sheet_flags(X, group, zs)
-    comps = wall_refusal(X, T, group, sheet, G)
+    try:
+        comps = wall_refusal(X, T, group, sheet, G)
+    except Refused as r:                              # P10BC-R54: the refusal keeps the K and the box computed before it
+        r.computed = {"K": K, "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
+                      "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
+        raise
     V, lam = wall_basis(X, T, group, G, K)
     rows = ["lift-%03d" % k for k in range(1, G)] + ["mode-%03d" % j for j in range(K)]
     rec = {"tag": tag, "mesh_sha256": msh2.sha256_file(os.path.join(mdir, "mesh", "w0000", "thick-%s.msh2" % tag)),

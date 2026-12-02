@@ -15,6 +15,8 @@ from devcut.tests import synth_wall as sw
 
 R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
 LEVELS = {"base": 0.01, "cr2": 0.005}
+K_INPUTS = {"junction_gap": {"class": False}, "other_plane_area_um2": {}, "own": [1], "planes_z": [0.0],
+            "box": [0.0, 0.0, 10.0, 10.0]}          # the K sentence's inputs: K 80, NONE
 
 
 def basis():
@@ -34,7 +36,7 @@ def rows_q(n, seed, scale):
     return scale * 1e-24 * (a @ a.T + n * np.eye(n))
 
 
-def write_model(root, levels=("base",), built=True, problem_version=1, staged=True):
+def write_model(root, levels=("base",), built=True, problem_version=2, staged=True):
     """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)}). STAGED: its
     traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it)."""
     mdir = os.path.join(root, "m")
@@ -48,7 +50,7 @@ def write_model(root, levels=("base",), built=True, problem_version=1, staged=Tr
     dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": "NONE", "rows": rows, "groups": groups,
                                                      "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0},
                                                      "wall_sha256": drive.wall_sha256(X, T, g, sh), "wall_vertices": len(X),
-                                                     "wall_triangles": len(T)})
+                                                     "wall_triangles": len(T), "k_inputs": K_INPUTS})
     man = [(n, hashlib.sha256(b).hexdigest()) for n, b in traces.trace_bodies(X, T, g, V, C)]
     if staged:
         os.makedirs(os.path.join(mdir, "traces"))
@@ -82,7 +84,8 @@ def write_model(root, levels=("base",), built=True, problem_version=1, staged=Tr
     p = os.path.join(root, "problem.json")
     prob = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
             "R": R} if problem_version == 1 else {"problem_version": 2, "key_digest": "k" * 64, "kind": "corner-compound",
-                                                  "t_R": 0.02, "z0": 0.0, "profile": dict(zip(
+                                                  "t_R": 0.02, "z0": 0.0, "K": K, "K_cause": "NONE", "K_grow": 0.0,
+                                                  "profile": dict(zip(
                                                       ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius",
                                                        "BottomRoundingRadius"), (0.1, 0.05, 90.0, 0.0, 0.0)))}
     dump(p, prob)
@@ -102,8 +105,8 @@ def write_leg(d, rows, q, C, slots):
             diel.append({"Index": k, "Type": ty, "OwnershipSlot": s, "EdgeDistances": [R], "Thickness": lay[0],
                          "Permittivity": lay[1]})
             F = E @ q[(ty, s)] @ E.T
-            for Rr in (R, 2 * R):
-                lines += ["%d,1,%.12e,%d,%d,%.17g,%.17g" % (k, Rr * 1e-6, i + 1, j + 1, F[i, j] * (Rr / R), F[i, j])
+            for Rr in (R, 2 * R):          # Q_total_ij (J) another number (3 Q_ij at R): the served column is Q_ij (J)
+                lines += ["%d,1,%.12e,%d,%d,%.17g,%.17g" % (k, Rr * 1e-6, i + 1, j + 1, F[i, j] * (Rr / R), 3.0 * F[i, j])
                           for i in range(len(src)) for j in range(i, len(src))]
     cfg = {"Boundaries": {"PrescribedPotential": [{"Index": i + 1, "DataFile": "/r/traces/%s.csv" % r} for i, r in enumerate(src)],
                           "Postprocessing": {"Dielectric": diel}}}

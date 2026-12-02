@@ -27,7 +27,7 @@ import time
 import numpy as np
 
 from . import entrycheck, legread, traces
-from .drive import wall_sha256
+from .drive import k_of_inputs, wall_sha256
 from .recipe import PROFILE_NAMES, RECIPE_VERSION
 
 METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a", "um"   # what this builder builds (T1)
@@ -61,7 +61,8 @@ def read_problem(path):
         raise InputRefused("problem %s: version %r" % (path, v))
     if kind not in KIND_OF_V1.values() or sorted(prof) != sorted(PROFILE_NAMES):   # the page's A: seven kinds
         raise InputRefused("problem %s: kind %r profile %r" % (path, kind, prof))
-    return {"key": key, "kind": kind, "t_R": t_R, "profile": {k: float(prof[k]) for k in PROFILE_NAMES}, "raw": raw}
+    return {"key": key, "kind": kind, "t_R": t_R, "profile": {k: float(prof[k]) for k in PROFILE_NAMES}, "raw": raw,
+            "K": P.get("K") if v == 2 else None, "K_cause": P.get("K_cause") if v == 2 else None}
 
 
 def profile_stamp(profile):
@@ -95,8 +96,11 @@ def leg_rows(mdir, plan_row, legs):
         lib = os.path.basename(os.path.dirname(m["config"]))
         if lib not in tags:
             raise InputRefused("leg %s: %s is not a leg of lib/legs.json" % (x["leg"], lib))
+        nh = x.get("node_h")
+        if type(nh) not in (int, float) or not 0.0 <= nh < float("inf"):   # P10BC-R54 (MINOR-5): a NUMBER's cost, never 0
+            raise InputRefused("LEG-NODE-H: leg %s has no node_h (%r)" % (x["leg"], nh))
         out.append({"leg": x["leg"], "lib": lib, "tag": tags[lib], "level_um": level_of(build, tags[lib]), "dir": x["dir"],
-                    "end_word": x["end_word"], "node_h": float(x.get("node_h", 0.0))})
+                    "end_word": x["end_word"], "node_h": float(nh)})
     out.sort(key=lambda r: -r["level_um"])
     if len({r["level_um"] for r in out}) != len(out):
         raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in out])
@@ -213,8 +217,10 @@ def canon_m(M):
 
 
 def tree_sha(d):
-    """P1: sha256 of the sorted lines '<sha256>  <file>' of the builder package's source files (*.py, *.jl)."""
-    lines = sorted("%s  %s" % (entrycheck.sha256(os.path.join(d, f)), f) for f in os.listdir(d) if f.endswith((".py", ".jl")))
+    """P1: sha256 of the sorted lines '<sha256>  <package>/<file>' of the builder's source files: this package's (*.py,
+    *.jl) and limit/'s (*.py: it forms the served Q and its exponents; P10BC-R54, MINOR-7), D the library directory."""
+    lines = sorted("%s  %s/%s" % (entrycheck.sha256(os.path.join(d, p, f)), p, f) for p in ("devcut", "limit")
+                   for f in os.listdir(os.path.join(d, p)) if f.endswith((".py", ".jl")))
     return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
 
 
@@ -392,16 +398,37 @@ def target_name(target, P, form):
     return "/".join(parts[-6:]), int(parts[-1][1:])
 
 
+def drive_refusal(basis):
+    """MODEL_DIR/drive/refused.json (the drive set's refusal, with what it computed before it: K, K_cause, k_inputs, the
+    box), or None."""
+    rp = os.path.join(os.path.dirname(basis), "refused.json")
+    return load(rp) if os.path.isfile(rp) else None
+
+
+def k_of(drive, refused, P):
+    """P10BC-R54 (MINOR-1, MINOR-3): the (K, K_cause) stored: the drive set's (or its refusal's, when it computed one),
+    re-read from its recorded inputs by the K sentence (devcut.drive.k_of_inputs: a mismatch K-SENTENCE); else the
+    problem's record; never a default (NO-K)."""
+    rec = drive if drive is not None else refused if refused and "K" in refused else None
+    if rec is not None:
+        if "k_inputs" not in rec or (rec["K"], rec["K_cause"]) != k_of_inputs(rec["k_inputs"]):
+            raise InputRefused("K-SENTENCE: the drive set's K %r %r is not the K sentence of its recorded inputs" % (
+                rec["K"], rec["K_cause"]))
+        return rec["K"], rec["K_cause"]
+    if P.get("K") is not None:
+        return P["K"], P["K_cause"]
+    raise InputRefused("NO-K: no K computed before the refusal and none recorded in the problem")
+
+
 def state_of(build, drive, basis, rows):
     """(cause, chain) of a model that is NOT-BUILT (X2), or (None, []): the build's number, the drive set's refusal
     (MODEL_DIR/drive/refused.json), a leg whose end word is not DONE."""
     if not build.get("built"):
         return build_cause(build)
     if drive is None:
-        rp = os.path.join(os.path.dirname(basis), "refused.json")
-        if not os.path.isfile(rp):
+        r = drive_refusal(basis)
+        if r is None:
             raise InputRefused("no basis %s and no refusal of its drive set" % basis)
-        r = load(rp)
         return "CONDUCTORS", ["drive:%s" % r["sub"]]
     lp = os.path.join(os.path.dirname(os.path.dirname(basis)), "lib", "legs.json")
     ref = load(lp).get("refused") if os.path.isfile(lp) else None
@@ -453,21 +480,24 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
         raise InputRefused(str(x))
     fr = load(os.path.join(mdir, "frame.json"))
     M = canon_m(fr["M"])
-    X = A.get("X")
+    X, refused = A.get("X"), drive_refusal(basis) if drive is None else None
+    K, K_cause = k_of(drive, refused, P)
+    box = {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else (refused or {}).get(
+        "box") or {"lo": [], "hi": []}               # P10BC-R54: the refusal's box; no wall at all: the empty form (named)
     e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
          "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
          "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in rows)),
                                                   "end_words": {r["leg"]: r["end_word"] for r in rows}},
          "converted_from": None, "npz_sha256": None,
-         "box": {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else {"lo": [], "hi": []},
+         "box": box,
          "groups": [{k: g[k] for k in ("group", "kind", "served", "sheets")} for g in drive["groups"]] if drive else [],
          "rep_conductors": [[g["device_conductor"]] for g in drive["groups"]] if drive else [],
-         "K": drive["K"] if drive else 80, "K_cause": drive["K_cause"] if drive else "NONE",
+         "K": K, "K_cause": K_cause,
          "slots": libd["slots_n"], "owned_slots": libd["owned"],
          "limit": {"form": form, "levels_um": [r["level_um"] for r in rows], "exponents": expo}, "convergence": conv,
          "stamps": st, "recorded": recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
              mdir, "device.npz")}),
-         "proof": {"builder_source_sha256": tree_sha(HERE), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
+         "proof": {"builder_source_sha256": tree_sha(os.path.dirname(HERE)), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
              os.path.join(HERE, "traces.py"))[:16], "trace_manifest": manifest},
          "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
          "frame": {"O": (np.asarray(fr["O"], float) + 0.0).tolist(), "M": M.tolist(), "mirror": bool(np.linalg.det(M) < 0),
@@ -501,6 +531,9 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic"):
     except (entrycheck.EntryRefused, InputRefused, legread.LegRefused, traces.RefusedInput) as x:
         shutil.rmtree(part, ignore_errors=True)
         raise InputRefused(str(x))
+    except Exception:                                 # anything else: nothing left behind, the caller names it
+        shutil.rmtree(part, ignore_errors=True)
+        raise
     os.rename(part, target)
     return ("STORED" if cause is None else "NOT-BUILT"), name, e["npz_sha256"] or "-"
 
@@ -512,8 +545,9 @@ def main(argv):
     a = ap.parse_args(argv)
     try:
         word, name, sha = write_entry(a.problem, load(a.plan_row), load(a.legs), a.basis, a.target)
-    except (InputRefused, OSError, KeyError, ValueError) as x:
-        print("REFUSED-INPUT %s" % str(x)[:600].replace("\n", " "))
+    except Exception as x:                            # P10BC-R54 (MINOR-2): every failure ends in one ENTRY line
+        why = str(x) if isinstance(x, InputRefused) else "%s: %s" % (type(x).__name__, x)
+        print("REFUSED-INPUT %s" % why[:600].replace("\n", " "))
         print("ENTRY REFUSED-INPUT %s -" % a.target.rstrip("/").split("/store/", 1)[-1])
         return 2
     print("ENTRY %s %s %s" % (word, name, sha))

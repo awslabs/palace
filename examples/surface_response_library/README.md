@@ -109,6 +109,17 @@ entry's name without its serial; one level is served as NONE, two or three by a 
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
 
+THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
+hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
+
+    ROW  {"legs": [{"name": "<leg run name>", "config": "DIR/lib/thick-r/config.json", "level": 0}],
+          "limit_form": "NONE", "trace_manifest": "DIR/traces/trace-manifest.tsv", "supersedes": null}
+    LEGS [{"leg": "<leg run name>", "dir": "<run dir>/fetched", "end_word": "DONE", "node_h": 0.12}]
+
+One ROW leg a build-list row (coarse level first); one LEGS row a solved leg: its fetched directory
+(the harness's `inputs.json` beside it binds the leg to the model's mesh, traces and ownership file),
+its end word (DONE, else the model is NOT-BUILT LEG) and its node-h (required).
+
 RECORDS (in DIR): `device.npz`, `row.json`, `frame.json`, `kinds.json` (the cut); `build.json`
 (stamps, recipe, gates, attempts, levels, sizes, every mesh's sha256, a NUMBER's cause);
 `mesh/w0000/` (the thick meshes the run reads; the others kept as sha256); `drive/drive.json` and

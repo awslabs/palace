@@ -103,7 +103,7 @@ def step_configure(a):
         dr = drive.make(mdir, tag, P)
     except drive.Refused as r:
         os.makedirs(os.path.join(mdir, "drive"), exist_ok=True)
-        records.write_json(os.path.join(mdir, "drive", "refused.json"), {"sub": r.sub, "why": r.why})
+        records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))

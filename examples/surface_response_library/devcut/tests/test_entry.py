@@ -102,6 +102,18 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual(sorted(A), ["T", "V", "X", "group", "sheet"])
         entrycheck.check(self.target)
 
+    def test_every_end_word_but_done_makes_the_model_not_built_leg(self):
+        """P10BC-R54 (MAJOR-3): the harness's words (sprrun/packrule.classify: FAILED, LIMIT, CUT when the memory watch or
+        the remote limit ended the job, CANCELED, NOT-RUN) and any other (SIGNAL): NOT-BUILT LEG; DONE alone is BUILT."""
+        words, got = ("FAILED", "LIMIT", "CUT", "CANCELED", "NOT-RUN", "SIGNAL", "DONE"), []
+        for w in words:
+            shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+            word, _, _ = self.write(words={"base": w})
+            nb = self.stored()[0]["not_built"]
+            got.append((word, nb and (nb["cause"], nb["chain"], nb["end_words"])))
+        self.assertEqual(got, [("NOT-BUILT", ("LEG", ["thick-r:%s" % w], {"run-thick-r": w})) for w in words[:-1]] +
+                         [("STORED", None)])
+
     def test_a_profile_the_builder_does_not_draw_is_not_built_profile(self):
         """M10: the build refuses the profile by name (devcut.recipe.check_profile); the entry says PROFILE."""
         mdir, _, _ = se.write_model(self.tmp, built=False)
@@ -158,6 +170,25 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual((word, sha, e["npz_sha256"], e["not_built"]["cause"], e["not_built"]["chain"]),
                          ("NOT-BUILT", "-", None, "MESH-GATE", ["r:G7", "half:G7"]))
         self.assertFalse(os.path.exists(os.path.join(self.target, "entry.npz")))
+        self.assertEqual((e["K"], e["K_cause"], e["box"]), (80, "NONE", {"lo": [], "hi": []}))   # the record's K; no wall
+
+    def test_a_drive_set_refused_stores_the_k_and_box_it_computed_never_a_default(self):
+        """P10BC-R54 (MINOR-3): refused.json's K, K_cause (re-read from its inputs) and box are stored; with none computed
+        and no record in the problem: NO-K."""
+        mdir, prob, _ = se.write_model(self.tmp)
+        os.remove(os.path.join(mdir, "drive", "basis.npz"))
+        kin = dict(se.K_INPUTS, junction_gap={"class": True}, other_plane_area_um2={"GROUND": 50.0})
+        box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}
+        se.dump(os.path.join(mdir, "drive", "refused.json"), {"sub": "NO-SHEET-CONTACT", "why": "planted", "K": 160,
+                                                             "K_cause": "BOTH", "k_inputs": kin, "box": box})
+        word, _, _ = self.write(levels=())
+        e, _ = self.stored()
+        self.assertEqual((word, e["not_built"]["chain"], e["K"], e["K_cause"], e["box"]),
+                         ("NOT-BUILT", ["drive:NO-SHEET-CONTACT"], 160, "BOTH", box))
+        shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+        msg = self.refused(lambda m: (shutil.rmtree(os.path.join(m, "drive")), se.dump(os.path.join(self.tmp, "problem.json"), {
+            "version": 1, "kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0})), built=False)
+        self.assertEqual(msg.split(":")[0], "NO-K")
 
     def refused(self, plant, **kw):
         """the writer on the synthetic model after PLANT(mdir): REFUSED-INPUT, nothing at the target, no .partial left."""
@@ -228,6 +259,52 @@ class EntryWriter(unittest.TestCase):
             shutil.rmtree(self.tmp), os.makedirs(self.tmp)
             got.append(self.refused(lambda m: self.edit_basis(m, edit)).split(":")[0])
         self.assertEqual(got, ["BASIS-WALL", "BASIS-WALL"])
+
+    def test_k_is_re_read_from_its_recorded_inputs_and_a_leg_needs_its_node_h(self):
+        """P10BC-R54: the review's P09 (K 80 NONE while its recorded inputs hold 50 um2 of other-plane ground): K-SENTENCE;
+        MINOR-5: a leg without node_h: LEG-NODE-H."""
+        def k_planted(m):
+            p = os.path.join(m, "drive", "drive.json")
+            d = json.load(open(p))
+            se.dump(p, dict(d, k_inputs=dict(d["k_inputs"], other_plane_area_um2={"GROUND": 50.0})))
+        got = [self.refused(k_planted).split(":")[0]]
+        shutil.rmtree(self.tmp), os.makedirs(self.tmp)
+        se.write_model(self.tmp)
+        self.write()
+        prob, plan, legs, b, t = self.args
+        with self.assertRaises(entry.InputRefused) as x:
+            entry.write_entry(prob, plan, [{k: v for k, v in legs[0].items() if k != "node_h"}], b, t.replace("/b0001", "/b0002"))
+        self.assertEqual(got + [str(x.exception).split(":")[0]], ["K-SENTENCE", "LEG-NODE-H"])
+
+    def test_a_truncated_basis_ends_in_one_entry_line(self):
+        """P10BC-R54 (MINOR-2; the review's P22): any exception of the writer: 'ENTRY REFUSED-INPUT <target> -', rc 2."""
+        se.write_model(self.tmp)
+        self.write()
+        prob, plan, legs, b, t = self.args
+        for n, obj in (("plan.json", plan), ("legs.json", legs)):
+            se.dump(os.path.join(self.tmp, n), obj)
+        with open(b, "r+b") as f:
+            f.truncate(os.path.getsize(b) // 2)
+        out, t2 = io.StringIO(), t.replace("/b0001", "/b0002")
+        with contextlib.redirect_stdout(out):
+            try:
+                rc = entry.main(["--problem", prob, "--plan-row", os.path.join(self.tmp, "plan.json"), "--legs",
+                                 os.path.join(self.tmp, "legs.json"), "--basis", b, "--target", t2])
+            except Exception as x:                       # a traceback instead of the ENTRY line: a failure
+                self.fail("the writer's command raised %r" % x)
+        lines = out.getvalue().splitlines()
+        self.assertEqual((rc, len(lines), lines[-1].split()[:2], lines[-1].split()[-1]), (2, 2, ["ENTRY", "REFUSED-INPUT"], "-"))
+        self.assertFalse(os.path.exists(t2) or os.path.exists(t2 + ".partial"))
+
+    def test_the_builders_source_hash_covers_limit(self):
+        """P10BC-R54 (MINOR-7): proof.builder_source_sha256 covers devcut/ and limit/ (which forms the served Q)."""
+        lib = os.path.dirname(entry.HERE)
+        for p in ("devcut", "limit"):
+            shutil.copytree(os.path.join(lib, p), os.path.join(self.tmp, p), ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        self.assertEqual(entry.tree_sha(self.tmp), entry.tree_sha(lib))
+        with open(os.path.join(self.tmp, "limit", "forms.py"), "a") as f:
+            f.write("\n")
+        self.assertNotEqual(entry.tree_sha(self.tmp), entry.tree_sha(lib))
 
     def test_a_built_entry_needs_its_trace_manifest_and_the_traces_its_basis_remakes(self):
         """P10BC-R52 (c) (the review's P27: no manifest): TRACE-MANIFEST; a mode's sign turned in the basis (its wall and

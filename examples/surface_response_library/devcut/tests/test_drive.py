@@ -4,6 +4,7 @@
 wall, its repeat to the bit, the groups from the metal (a renumbering changes nothing: P10BC-R33), the severed ground (M8),
 the island (L1), the wall components, the K sentence and its refusal (M4), the eigen-gap (M16)."""
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -51,6 +52,15 @@ class TestBasis(unittest.TestCase):
         V1, V2 = basis(X, T, cond)[2], basis(X, T, cond)[2]
         self.assertTrue(np.array_equal(V1, V2))
 
+    def test_the_modes_sign_is_fixed_whatever_the_eigensolvers_start(self):
+        """P10BC-R54 (MINOR-4; the review's MU1): another start vector gives the same modes, sign for sign: equal within
+        1e-9 of the largest entry (the eigensolver's iterations differ in round-off, so not to the bit)."""
+        X, T, cond = two_conductor_wall()
+        V1 = basis(X, T, cond)[2]
+        with mock.patch.object(drive, "START_SEED", 7):
+            V2 = basis(X, T, cond)[2]
+        self.assertLess(np.abs(V1 - V2).max(), 1e-9 * np.abs(V1).max())
+
     def test_a_renumbering_of_the_conductors_changes_no_array(self):
         X, T, cond = two_conductor_wall()           # P10BC-R33: the number is a name; G2 reads the metal's coordinates
         ref = basis(X, T, cond)
@@ -84,6 +94,18 @@ class TestRefusals(unittest.TestCase):
         with self.assertRaises(drive.Refused) as e:
             drive.wall_refusal(X, T, group, sheet, 2)
         self.assertEqual(e.exception.sub, "NO-CONTACT")
+
+    def test_a_refused_drive_set_keeps_the_k_and_box_it_computed(self):
+        """P10BC-R54 (MINOR-3): the wall's refusal carries K, K_cause, the K sentence's inputs and the box (refused.json)."""
+        X, T, cond = two_conductor_wall()
+        cond[cond == 7] = -1
+        c = {"gmap": {0: 0, 7: 1}, "K": 160, "K_cause": "BOTH", "k_inputs": {"planted": 1}, "X": X, "T": T,
+             "group": np.array([0 if v == 0 else -1 for v in cond.tolist()], np.int32), "sheets_z": [0.0],
+             "box": (X.min(axis=0), X.max(axis=0))}
+        with mock.patch.object(drive, "cut_wall", return_value=c), self.assertRaises(drive.Refused) as e:
+            drive.make("/nonexistent", "base", {"z0": 0.0, "R": 1.9})
+        self.assertEqual((e.exception.sub, e.exception.computed), ("NO-CONTACT", {
+            "K": 160, "K_cause": "BOTH", "k_inputs": {"planted": 1}, "box": {"lo": X.min(axis=0).tolist(), "hi": X.max(axis=0).tolist()}}))
 
     def two_boxes(self, second):
         """two wall components (the box and its copy 20 um along x): ground (group 0) on the first's face x0, SECOND's
