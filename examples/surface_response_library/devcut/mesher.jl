@@ -6,7 +6,8 @@
 # number in full precision; the values PARSED here are the ones recorded; B11 = 0 | 1: P10c's
 # rule B11, the window mesher's keyword gap_stations, off | on; VZ = 0 | 1, absent = 0: P10b-3
 # rule VERTEX-ZONE, the thick leg reads DIR/pset-*.vz.json (devcut.vzone) in place of
-# DIR/pset-*.json; the thin leg never). For each job:
+# DIR/pset-*.json; the thin leg never; CW = 0 | 1, absent = 0, only after VZ: P10b-3 rule
+# CAPPED-CELL-WIDTH, the thick leg's keyword capped_cell_width). For each job:
 #   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
 #          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
 #          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
@@ -78,7 +79,7 @@ end
 # COLLINEAR_ROUNDOFF, recorded in every attempt's mesh record (the collision backstop alters
 # no band that it passes).
 const COLLINEAR_ROUNDOFF = true
-function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false)
+function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -99,7 +100,8 @@ function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false)
         vertex_ladder_um=NaN,
         vertex_column_z_ratio=vcz,
         gap_stations=b11,
-        collinear_roundoff=roundoff
+        collinear_roundoff=roundoff,
+        capped_cell_width=cw
     )
 end
 
@@ -120,11 +122,12 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in (8, 9) || continue
+    length(parts) in (8, 9, 10) || continue
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
-    vz = length(parts) == 9 && parse(Int, parts[9]) == 1
+    vz = length(parts) >= 9 && parse(Int, parts[9]) == 1
+    cw = length(parts) == 10 && parse(Int, parts[10]) == 1
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -135,7 +138,8 @@ for line in eachline(stdin)
         "vertex_column_z_ratio" => vcz,
         "gap_stations" => b11,
         "collinear_roundoff" => COLLINEAR_ROUNDOFF,
-        "vertex_zones" => vz
+        "vertex_zones" => vz,
+        "capped_cell_width" => cw
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -149,7 +153,8 @@ for line in eachline(stdin)
                     vcz;
                     snap=SNAP_PER_PLANE_UM,
                     b11=b11,
-                    roundoff=COLLINEAR_ROUNDOFF
+                    roundoff=COLLINEAR_ROUNDOFF,
+                    cw=cw
                 )
             ) for p in planes
         )
@@ -178,7 +183,8 @@ for line in eachline(stdin)
                 joinpath(d, "thick-$(tag).msh2"),
                 vcz;
                 b11=b11,
-                roundoff=COLLINEAR_ROUNDOFF
+                roundoff=COLLINEAR_ROUNDOFF,
+                cw=cw
             )
         )
     end

@@ -4,7 +4,8 @@
 persistent Julia worker (devcut/mesher.jl) meshes the thick and thin legs of each attempt, a two-plane cut's per-plane
 thick meshes are JOINED (devcut.join, its own process), and the gates (devcut.gates) read them. THE BASE RECIPE, THEN THE
 ONE AUTOMATIC RETRY BY RULE (devcut.recipe.retry_tag: only when every failed gate is G4 or G7, at the half recipe, or at
-'gapgrade' (the base numbers + rule B11) where P10c's class-bounded trigger holds (devcut.jgap); never for NO-MESH, JOIN, a
+'gapgrade' (the base numbers + rule B11) where P10c's class-bounded trigger holds (devcut.jgap); 'vzone' / 'capwidth'
+(P10b-3: G7 / G1 alone on the thick mesh alone: devcut.vzone, devcut.capwidth); never for NO-MESH, JOIN, a
 thin-only G6 or any other failure; the round-1 lesson: a retry that rescues few and breaks many is not added). A Julia
 job longer than its timeout is stopped (class TIMEOUT) and a fresh worker continues. Every recipe number goes to the
 worker in full precision (repr): the value recorded is the value used. The worker and the join run single-threaded."""
@@ -17,7 +18,7 @@ import threading
 import time
 import traceback
 
-from . import gates, jgap, recipe, records, vzone
+from . import capwidth, gates, jgap, recipe, records, vzone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -55,12 +56,14 @@ class Worker:
                 self.done.set()
         self.done.set()
 
-    def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False):
+    def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want = "DONE %s %s" % (d, tag)
         self.done.clear()
         vz = " 1" if vertex_zones else ""  # P10b-3 VERTEX-ZONE: the 9th token only when on (the job line of today else)
+        if capped_cell_width:  # P10b-3 CAPPED-CELL-WIDTH: the 10th token only when on (after the 9th, written then)
+            vz = " %d 1" % int(bool(vertex_zones))
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -102,15 +105,18 @@ def join(d, tag, gmsh):
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
     """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
-    recipe.GAP_STATIONS_TAGS; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG), a two-plane thick
-    leg joined, the gates."""
+    recipe.GAP_STATIONS_TAGS; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG; CAPPED-CELL-WIDTH's
+    keyword where it is recipe.CAPWIDTH_RETRY_TAG), a two-plane thick leg joined, the gates."""
     t0 = time.time()
-    b11, vz = tag in recipe.GAP_STATIONS_TAGS, tag == recipe.VZONE_RETRY_TAG
-    st = w.job(d, tag, numbers, timeout, gap_stations=b11, **({"vertex_zones": True} if vz else {}))  # absent = today's call
+    b11, vz, cw = tag in recipe.GAP_STATIONS_TAGS, tag == recipe.VZONE_RETRY_TAG, tag == recipe.CAPWIDTH_RETRY_TAG
+    kw = dict(({"vertex_zones": True} if vz else {}), **({"capped_cell_width": True} if cw else {}))  # none: today's call
+    st = w.job(d, tag, numbers, timeout, gap_stations=b11, **kw)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2)}
     if vz:
         rec["vertex_zones"] = True
+    if cw:
+        rec["capped_cell_width"] = True
     mp = os.path.join(d, "mesh-%s.json" % tag)
     if st == "DONE" and os.path.exists(mp):
         with open(mp) as f:
@@ -160,7 +166,10 @@ def base_and_retry(w, dev, d, R):
     vzn = vzone.retry_zones(d, "base", R) if r0["gates"]["failed"] == ["G7"] else 0  # P10b-3 VERTEX-ZONE's trigger
     if vzn:
         rec["vertex_zones"] = vzn
-    retry = recipe.retry_tag(r0["gates"]["failed"], trig, vzn > 0)
+    cw = r0["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, "base")  # P10b-3 CAPPED-CELL-WIDTH's trigger
+    if cw:
+        rec["capped_cell_width"] = True
+    retry = recipe.retry_tag(r0["gates"]["failed"], trig, vzn > 0, cw)
     if r0["gates"]["pass"]:
         rec.update({"final": "PASS", "final_tag": "base"})
     elif retry is not None:

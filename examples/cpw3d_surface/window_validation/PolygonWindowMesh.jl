@@ -49,6 +49,8 @@
 #     `gap_graded_curve_nodes`; false = off). P10b-3 BAND-ROUNDOFF: `collinear_roundoff`
 #     (the band collision backstop reads no crossing from four round-off orientations, so
 #     two disjoint collinear band edges are no collision; false = off; it alters no band).
+#     P10b-3 CAPPED-CELL-WIDTH: `capped_cell_width` (F3's capped pair measured by its row height
+#     h_n alone, graded_sweep.jl `chain_far_row`; false = off, byte for byte).
 #
 # Process geometry as the transmon reference: metal thickness 0.1 um with vertical sidewalls,
 # 50-nm overetch recess of the exposed substrate, metal volume excluded from the domain, the
@@ -2393,6 +2395,7 @@ function mesh_polygon_window(
     vertex_grading_min_turn_deg::Float64=DEFAULT_VERTEX_GRADING_MIN_TURN_DEG,
     vertex_ladder_um::Float64=NaN,  # bld-cut rule F3 (see the inner function)
     vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3; graded_sweep.jl chain_far_row)
+    capped_cell_width::Bool=false,  # P10b-3 CAPPED-CELL-WIDTH (graded_sweep.jl chain_far_row)
     port_faces::Vector{PortFace}=PortFace[],
     size_at_R_um::Float64=NaN,
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
@@ -2585,6 +2588,7 @@ function mesh_polygon_window(
                 region_ring=region_ring,
                 region_z_grading=region_z_grading,
                 vertex_column_z_ratio=vertex_column_z_ratio,
+                capped_cell_width=capped_cell_width,
                 verbose=verbose
             )
         manifest["graded_sweep"] = graded_record

@@ -735,12 +735,18 @@ where its plan cell is small in BOTH plan directions (a vertex ladder station, a
 tetrahedra degrade as (a / L)^2. Per pair of consecutive columns with n = min rows < K:
 a = max(h_n, base spacing, top spacing), k = the largest row with w_k <= ratio a; the far row
 is the smallest max(n, k) over the pairs (K if none; always K when `ratio` is NaN).
+
+P10b-3 rule CAPPED-CELL-WIDTH (`capped_cell_width`; lane idv2-p10b3 FIX-NOTE s.10b): the (0, K) cell
+lies in the (n, z) cross-section, so its fan over the base's hanging levels degrades as
+(h_n / L)^2 whatever the chain's plan spacing (SICN 2.07 (h_1 / L)^2 measured on 7 cuts at r / 2):
+with the keyword a = h_n alone; false = the plan measure above, byte for byte.
 """
 function chain_far_row(
     chain::GradedChain,
     plan::PlanMesh,
     heights::Vector{Float64},
-    ratio::Float64
+    ratio::Float64;
+    capped_cell_width::Bool=false
 )
     rows = length(heights)
     isnan(ratio) && return rows
@@ -751,11 +757,13 @@ function chain_far_row(
         P, Q = chain.plan_rows[c], chain.plan_rows[mod1(c + 1, m)]
         n = min(length(P), length(Q)) - 1
         n < rows || continue
-        a = max(
-            heights[n],
-            point_distance(plan.xy[P[1]], plan.xy[Q[1]]),
-            point_distance(plan.xy[P[end]], plan.xy[Q[end]])
-        )
+        a =
+            capped_cell_width ? heights[n] :
+            max(
+                heights[n],
+                point_distance(plan.xy[P[1]], plan.xy[Q[1]]),
+                point_distance(plan.xy[P[end]], plan.xy[Q[end]])
+            )
         k = findlast(w -> w <= ratio * a * (1.0 + 1.0e-9), widths)
         far = min(far, max(n, something(k, 1)))
     end
@@ -789,6 +797,7 @@ function graded_sweep_elements(
     region_ring::Bool=true,
     region_z_grading::Bool=false,
     vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3): see chain_far_row; NaN = off
+    capped_cell_width::Bool=false,  # P10b-3 CAPPED-CELL-WIDTH: F3's capped pair measured by h_n alone
     verbose::Bool=true
 )
     isempty(plan.chains) &&
@@ -894,7 +903,13 @@ function graded_sweep_elements(
     chain_key = [
         (
             chain_planes(chain, spec, topology),
-            chain_far_row(chain, plan, heights, vertex_column_z_ratio)
+            chain_far_row(
+                chain,
+                plan,
+                heights,
+                vertex_column_z_ratio;
+                capped_cell_width=capped_cell_width
+            )
         ) for chain in plan.chains
     ]
     chain_variant = [variant_of(key...) for key in chain_key]
@@ -1362,6 +1377,10 @@ function graded_sweep_elements(
                 [variant_counts[key][1] for key in variant_order]
         )
     )
+    # P10b-3 CAPPED-CELL-WIDTH: recorded only when on (today's manifests stay as they were).
+    isnan(vertex_column_z_ratio) ||
+        !capped_cell_width ||
+        (record["vertex_column_z_ratio"]["capped_cell_width"] = true)
     verbose && println(
         "Graded sweep: alpha ",
         alpha,
