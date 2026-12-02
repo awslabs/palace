@@ -422,6 +422,14 @@ public:
   std::vector<InterfaceEdgeEnergy>
   GetInterfaceEdgeElectricFieldEnergies(int idx, const GridFunction &E,
                                         const GridFunction *D = nullptr) const;
+  // The two above in one call, the same values and global sums in the same order (the
+  // energy's, then the edge energies'): an ownership entry with edge distances and no
+  // frequency-dependent substrate takes ONE field evaluation per kept point for both
+  // (P10D-R8); every other entry the two calls.
+  std::pair<double, std::vector<InterfaceEdgeEnergy>>
+  GetInterfaceElectricFieldEnergyAndEdgeEnergies(int idx, const GridFunction &E,
+                                                 double omega,
+                                                 const GridFunction *D = nullptr) const;
   InterfaceEdgeEnergy
   GetInterfaceOuterElectricFieldEnergy(int idx, const GridFunction &E,
                                        const GridFunction *D = nullptr) const;
@@ -796,6 +804,13 @@ public:
   const OwnedInterfaceSamples &GetOwnedInterfaceSamples(int idx) const;
   static bool KeepsOwnedInterfaceSample(bool owned, double weight,
                                         const std::vector<double> &windows);
+  // The edge-energy term of a kept point, in today's association: the physical weight times
+  // (window x f), the value EdgeDistanceCoefficient returns (inline: the accumulation fuses
+  // with it as GetLocalSurfaceIntegral's does).
+  static double OwnedEdgeEnergyTerm(double weight, double window, double value)
+  {
+    return weight * (window * value);
+  }
 
   // P3-16: the batched amplitudes of the two forms above cannot represent the summed
   // energies of both sides of an interior sheet (SD-401 (d)), so the runs that use them

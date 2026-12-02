@@ -7,6 +7,8 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <random>
+#include <tuple>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "fem/fespace.hpp"
@@ -529,6 +531,30 @@ config::BoundaryPostData TwoGroupEntries(const OwnedSampleBox &box,
 }
 }  // namespace
 
+TEST_CASE("Owned-sample cache edge term association",
+          "[interfaceownership][Serial][Parallel]")
+{
+  // The cached edge-energy term is w x (window x f), today's association (the window times
+  // the field inside EdgeDistanceCoefficient, then the weight): single terms on planted
+  // values, so no accumulation can absorb a last-bit change; (w x window) x f differs on
+  // many of them (the check can see a re-association).
+  std::mt19937_64 random(20261202);
+  std::uniform_real_distribution<double> unit(0.0, 1.0), exponent(-12.0, 4.0);
+  int same = 0, reassociated_differs = 0;
+  const int count = 100000;
+  for (int i = 0; i < count; i++)
+  {
+    const double w = unit(random) * std::pow(10.0, exponent(random));
+    const double window = unit(random), f = std::pow(10.0, exponent(random)) * unit(random);
+    const double term = SurfacePostOperator::OwnedEdgeEnergyTerm(w, window, f);
+    const double today = w * (window * f), other = (w * window) * f;
+    same += std::memcmp(&term, &today, sizeof(double)) == 0;
+    reassociated_differs += std::memcmp(&today, &other, sizeof(double)) != 0;
+  }
+  CHECK(same == count);
+  CHECK(reassociated_differs > count / 10);
+}
+
 TEST_CASE("Owned-sample cache selection per entry",
           "[interfaceownership][Serial][Parallel]")
 {
@@ -802,6 +828,56 @@ TEST_CASE("Owned-sample cache energies bit for bit",
                Same(e.energy_annulus_polarized[1], reference[4][4 * entry + 3]);
       }
       CHECK(same);
+    }
+  }
+}
+
+TEST_CASE("Owned-sample cache energy and edge energies in one call",
+          "[interfaceownership][Serial][Parallel]")
+{
+  // P10D-R8 (3): one field evaluation per kept point for both: the combined call equals the
+  // two separate calls bit for bit, per source (two fields) and per output, on the
+  // two-group layouts (a point one slot owns, the other's region and edge distances do not
+  // take).
+  const auto Same = [](double a, double b)
+  { return std::memcmp(&a, &b, sizeof(double)) == 0; };
+  using Type = InterfaceDielectric;
+  for (const auto &[epsilon_r, a, b, region_b1] :
+       {std::tuple{1.0, Type::MA, Type::SA, true},
+        std::tuple{11.45, Type::MS, Type::DEFAULT, false}})
+  {
+    OwnedSampleBox box(epsilon_r);
+    GridFunction second(box.nd_space, false);
+    mfem::VectorFunctionCoefficient other(3,
+                                          [](const mfem::Vector &x, mfem::Vector &E)
+                                          {
+                                            E(0) = -0.3 + x(1) - 1.5 * x(2);
+                                            E(1) = 2.0 - 0.8 * x(0);
+                                            E(2) = 0.5 + 1.2 * x(0) + x(1);
+                                          });
+    second.Real().ProjectCoefficient(other);
+    SurfacePostOperator post(TwoGroupEntries(box, a, b, region_b1),
+                             ProblemType::ELECTROSTATIC, box.materials, box.h1_space,
+                             box.nd_space);
+    for (const GridFunction *field : {&box.field, &second})
+    {
+      for (const auto &[idx, data] : post.eps_surfs)
+      {
+        const double energy = post.GetInterfaceElectricFieldEnergy(idx, *field, 0.0);
+        const auto edges = post.GetInterfaceEdgeElectricFieldEnergies(idx, *field);
+        const auto [combined_energy, combined_edges] =
+            post.GetInterfaceElectricFieldEnergyAndEdgeEnergies(idx, *field, 0.0);
+        INFO("entry " << idx);
+        CHECK(energy > 0.0);
+        CHECK(Same(combined_energy, energy));
+        REQUIRE(combined_edges.size() == edges.size());
+        for (std::size_t i = 0; i < edges.size(); i++)
+        {
+          CHECK(combined_edges[i].distance == edges[i].distance);
+          CHECK(Same(combined_edges[i].energy_outside, edges[i].energy_outside));
+          CHECK(Same(combined_edges[i].energy_annulus, edges[i].energy_annulus));
+        }
+      }
     }
   }
 }

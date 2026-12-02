@@ -137,9 +137,8 @@ double EdgeDistanceWindowWeight(double distance, double distance_min, double dis
   return EdgeDistanceOutsideWeight(distance, radius, smoothing);
 }
 
-// The cached local-edge products, out of line: the filtered loop's compiled code rounds
-// each product before adding it (no fused multiply-add there); a fused one changes the last
-// bit.
+// The cached local-edge products, out of line: the filtered loop rounds each product before
+// adding it (no fused multiply-add there); a fused one changes the last bit.
 [[gnu::noinline]] double OwnedSampleProduct(double a, double b)
 {
   return a * b;
@@ -1905,7 +1904,7 @@ SurfacePostOperator::GetInterfaceEdgeElectricFieldEnergies(int idx, const GridFu
           const double *windows = samples.windows.data() + window_count * k;
           for (std::size_t j = 0; j < window_count; j++)
           {
-            local_energy[j] += weight * (windows[j] * value);
+            local_energy[j] += OwnedEdgeEnergyTerm(weight, windows[j], value);
           }
         });
   }
@@ -1933,6 +1932,55 @@ SurfacePostOperator::GetInterfaceEdgeElectricFieldEnergies(int idx, const GridFu
         {data.edge_distances[i], local_energy[2 * i], local_energy[2 * i + 1]});
   }
   return energies;
+}
+
+std::pair<double, std::vector<SurfacePostOperator::InterfaceEdgeEnergy>>
+SurfacePostOperator::GetInterfaceElectricFieldEnergyAndEdgeEnergies(
+    int idx, const GridFunction &E, double omega, const GridFunction *D) const
+{
+  auto it = eps_surfs.find(idx);
+  MFEM_VERIFY(it != eps_surfs.end(),
+              "Unknown interface dielectric postprocessing index requested!");
+  const auto &data = it->second;
+  // The energy's coefficient equals the edge energies' (TOTAL, no substrate table) unless
+  // an MS substrate is frequency dependent: then, and off the cache, the two calls.
+  if (!data.ownership || data.edge_distances.empty() ||
+      (data.type == InterfaceDielectric::MS && mat_op.HasFrequencyDependentPermittivity()))
+  {
+    const double energy = GetInterfaceElectricFieldEnergy(idx, E, omega, D);
+    return {energy, GetInterfaceEdgeElectricFieldEnergies(idx, E, D)};
+  }
+  // ONE field evaluation per kept point for the energy and the 2n edge energies: each
+  // integral's terms as in the two calls (w x f; w x (window x f)), in the cached order.
+  const auto &samples = GetOwnedInterfaceSamples(idx);
+  auto f = data.GetUnfilteredCoefficient(E, D, mat_op);
+  double dot = 0.0;
+  std::vector<double> local_energy(2 * data.edge_distances.size());
+  const std::size_t window_count = local_energy.size();
+  WalkOwnedInterfaceSamples(
+      samples,
+      [&](std::size_t k, mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
+      {
+        const double value = samples.owned[k] ? f->Eval(T, ip) : 0.0;
+        const double weight = samples.weights[k];
+        dot += weight * value;
+        const double *windows = samples.windows.data() + window_count * k;
+        for (std::size_t j = 0; j < window_count; j++)
+        {
+          local_energy[j] += OwnedEdgeEnergyTerm(weight, windows[j], value);
+        }
+      });
+  Mpi::GlobalSum(1, &dot, E.GetComm());
+  const double energy = electromagnetics::TimeAverageWeight(E.HasImag()) * dot;
+  Mpi::GlobalSum(static_cast<int>(local_energy.size()), local_energy.data(), E.GetComm());
+  ApplyTimeAverage(E, local_energy);
+  std::vector<InterfaceEdgeEnergy> edges;
+  edges.reserve(data.edge_distances.size());
+  for (std::size_t i = 0; i < data.edge_distances.size(); i++)
+  {
+    edges.push_back({data.edge_distances[i], local_energy[2 * i], local_energy[2 * i + 1]});
+  }
+  return {energy, edges};
 }
 
 std::map<int, SurfacePostOperator::UncoveredEdgeEnergy>
