@@ -287,6 +287,17 @@ class EntryWriter(unittest.TestCase):
             entry.write_entry(prob, plan, [{k: v for k, v in legs[0].items() if k != "node_h"}], b, t.replace("/b0001", "/b0002"))
         self.assertEqual(got + [str(x.exception).split(":")[0]], ["K-SENTENCE", "LEG-NODE-H"])
 
+    def test_every_dielectric_entry_of_a_leg_is_at_the_stamps_layer(self):
+        """found by the review's plant P17 re-run on the real model (closing round C4): ONE slot's SA Thickness doubled in
+        a leg's resolved configuration (the other SA slot kept) is REFUSED-INPUT LAYERS, never stored."""
+        def one_slot(m):
+            p = os.path.join(self.tmp, "runs", "thick-r", "fetched", "postpro", "palace_config_resolved.json")
+            c = json.load(open(p))
+            d = c["Boundaries"]["Postprocessing"]["Dielectric"][0]
+            d["Thickness"] *= 2.0
+            se.dump(p, c)
+        self.assertEqual(self.refused(one_slot).split(":")[0], "LAYERS")
+
     def test_a_truncated_basis_ends_in_one_entry_line(self):
         """P10BC-R54 (MINOR-2; the review's P22): any exception of the writer: 'ENTRY REFUSED-INPUT <target> -', rc 2."""
         se.write_model(self.tmp)

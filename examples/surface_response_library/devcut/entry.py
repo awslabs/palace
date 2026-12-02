@@ -539,11 +539,13 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     lib = load(lp) if drive is not None else {"slots": [], "owned_slots": 0}
     libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
             "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
-    for r in rows if cause is None else []:
-        have = {d["Type"]: {"Thickness": d["Thickness"], "Permittivity": d["Permittivity"]} for d in load(os.path.join(
-            r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]}
-        if have != st["interface_layers"]:
-            raise InputRefused("leg %s: its interface layers %s are not the stamp's" % (r["leg"], have))
+    for r in rows if cause is None else []:           # EVERY Dielectric entry (one a Type and slot) at the stamp's layer
+        ds = load(os.path.join(r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]
+        bad = [d["Index"] for d in ds if st["interface_layers"].get(d["Type"]) != {"Thickness": d["Thickness"],
+                                                                                 "Permittivity": d["Permittivity"]}]
+        if bad or {d["Type"] for d in ds} != set(st["interface_layers"]):
+            raise InputRefused("LAYERS: leg %s: its Dielectric entries %s are not at the stamp's interface layers" % (
+                r["leg"], bad or "(a Type missing)"))
     try:
         A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive else ({}, None)
     except legread.LegRefused as x:
