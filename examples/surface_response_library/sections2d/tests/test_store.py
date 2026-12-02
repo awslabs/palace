@@ -3,6 +3,7 @@
 
 import gzip
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -318,6 +319,25 @@ class StoreTest(unittest.TestCase):
             ST.publish_batch(store, [row], index_writer)
             self.assertEqual(set(read_back(store).values()), {"READ"})  # X4, SCH-R23
 
+    def test_each_build_cause_is_stored_under_the_pages_cause(self):
+        # review MINOR-1: X2's map, one planted NOT-BUILT record a cause (WALL is a state)
+        page = {"MESHER": "MESH-GATE", "GATE-G7": "MESH-GATE", "SOLVE": "LEG"}
+        page.update({"SIGNAL-TWICE": "LEG", "LIMIT": "LEG", "CONVERGENCE": "CONVERGENCE"})
+        page["PROFILE"] = "PROFILE"
+        work = os.path.join(self.tmp, "nb-causes")
+        shutil.copytree(self.built, work)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        for cause, want in page.items():
+            with self.subTest(cause=cause):
+                with open(os.path.join(work, "build-record.json"), "w") as f:
+                    json.dump(dict(rec, status="NOT BUILT", causes=[cause]), f)
+                store = self.store()
+                _, row = ST.write_build(store, work, LIBRARY, rank=0)
+                with open(os.path.join(store, row["name"], "entry.json")) as f:
+                    self.assertEqual(json.load(f)["not_built"]["cause"], want)
+        shutil.rmtree(work)
+
     def test_the_writer_refuses_planted_faults_by_name(self):
         store = self.store()
         _, row = ST.write_build(store, self.built, LIBRARY, rank=0)
@@ -401,9 +421,13 @@ class StoreTest(unittest.TestCase):
                 raw, compresslevel=9, mtime=0
             )  # another deflate's bytes: READ
             row = [r for r in man["records"] if r["name"] == "legs/x/s.csv"][0]
+            buf = io.BytesIO()  # review MINOR-1: a gzip member whose header names a file
+            with gzip.GzipFile(filename="x", mode="wb", fileobj=buf, mtime=0) as gz:
+                gz.write(raw)
             for data, want in (
                 (good[:20] + bytes([good[20] ^ 1]) + good[21:], "RECORD-SHA"),
                 (good[:4] + b"\x01\x00\x00\x00" + good[8:], "RECORD-FORM"),
+                (buf.getvalue(), "RECORD-FORM"),
                 (level9, None),
             ):
                 with open(path, "wb") as f:
@@ -510,6 +534,8 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(ST.group_order(smp), [0, 3, 1, 2])
         kinds = [g["kind"] for g in ST.groups_field(smp, ST.group_order(smp))]
         self.assertEqual(kinds, ["GROUND", "OTHER", "OWN", "OTHER"])
+        served = [g["served"] for g in ST.groups_field(smp, ST.group_order(smp))]
+        self.assertEqual(served, [False, False, True, False])  # the own conductor's only
 
     def test_the_lifts_and_q_are_stored_in_the_page_order(self):
         smp, n, K = self.smp(), 6, 2

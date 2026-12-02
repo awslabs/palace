@@ -85,6 +85,17 @@ class DriveSetTest(unittest.TestCase):
         V[smp["reference"]] = 0.0
         np.testing.assert_allclose(DV.drive_vector(kn, lift, Z, V, 0.0, c), a, atol=1e-9)
 
+    def test_the_drive_vector_is_taken_in_the_reference_gauge(self):
+        # review MINOR-1: the reference conductor at V_ref = 2.5 V gives the same drive
+        smp = stored_configs()[1]["smp"]
+        kn = DV.knots(smp)
+        lift, (Z, _) = DV.lifts(kn, smp), DV.modes(kn, 30)
+        self.assertGreater(len(lift), 0)
+        a = np.r_[[0.7] * len(lift), np.linspace(-1.0, 1.0, 30)]
+        c = DV.trace_of(kn, lift, Z, a) + 2.5
+        V = {g: 3.2 for g in lift}
+        np.testing.assert_allclose(DV.drive_vector(kn, lift, Z, V, 2.5, c), a, atol=1e-9)
+
 
 class ConfigTest(unittest.TestCase):
     def test_the_stored_configurations_are_remade(self):

@@ -67,6 +67,13 @@ class StoredProblemTest(unittest.TestCase):
                 self.assertEqual(S.sha(again), row["sha"])
                 self.assertEqual(again["version"], S.VERSION_1)
 
+    def test_the_owned_cell_is_remade_from_the_stored_ends(self):
+        # known answer (review MINOR-1): each stored cell, from a raw reading given none
+        for row in stored():
+            with self.subTest(sha=row["sha"][:12]):
+                raw = dict(as_raw(row["smp"]), cell=None)
+                self.assertEqual(S.canonical(raw)["cell"], row["smp"]["cell"])
+
     def test_a_one_pm_move_of_one_end_changes_the_sha(self):
         smp = stored()[0]["smp"]
         raw = as_raw(smp)
