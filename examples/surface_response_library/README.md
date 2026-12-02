@@ -78,3 +78,8 @@ Tests (in `devcut/tests/`, the layout of a builder subpackage that
 
     python3 -m unittest discover -s examples/surface_response_library/devcut/tests \
         -t examples/surface_response_library
+
+LINE LENGTH (an exception, ruling P10BC-R27): the lines of `devcut/*.py` run up to 155 columns,
+while `limit/` and the repository keep 92; one reflow commit to 92 columns follows when the
+builder's parallel lanes (P10b-2, P10b-3) have joined main (a reflow now would touch every line
+they edit).
