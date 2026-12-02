@@ -58,6 +58,21 @@ DIEL = {
     "flag": ("uint8", ()),
     "side": ("int8", ()),  # the pocket's side of the segment, a sign along n_m (P3B-R20)
 }  # (x0, h0, x1, h1); inside / outline
+# THE STATION'S RECORD, written once by the product in its station file (P6's StationSMP;
+# P6-R25, R28 (4), R31; P10AE-R32), never a field of P3b's list: all of it or none.
+RECORD = {
+    "substrate_side": (
+        "int8",
+        (),
+    ),  # -1 | +1: the side (along n_z) of the own sheet's substrate
+    "K": ("uint8", ()),  # the product's mode count for the station: 80 | 160
+    "K_cause": ("uint8", ()),  # an index of K_CAUSES: NONE iff K = 80
+    "K_grow": (
+        "float64",
+        (),
+    ),  # um: the builder's largest wall move the sentence was grown by
+}
+K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")
 FLAG_WALL_INSIDE, FLAG_WALL_OUTLINE, FLAG_S_TAPER, FLAG_S_TAPER_NEAR, FLAG_ANCHOR = (
     1,
     2,
@@ -131,7 +146,11 @@ def read(path, R, t_R):
                 key, "-", "header says %r, the builder %r" % (head.get(key), want)
             )
     arrays, listed = {}, head.get("arrays", {})
-    for name, (dtype, tail) in full_set().items():
+    held = [k for k in RECORD if k in listed]  # the station record: all its fields or none
+    if held and len(held) < len(RECORD):
+        miss = sorted(set(RECORD) - set(held))
+        raise StationRefused(miss[0], "-", "a field of the station record is missing")
+    for name, (dtype, tail) in list(full_set().items()) + [(k, RECORD[k]) for k in held]:
         if name not in listed:
             raise StationRefused(name, "-", "a field of the full set is missing")
         x = np.load(os.path.join(path, name + ".npy"), allow_pickle=False)
@@ -290,6 +309,35 @@ def check(st, R, t_R):
     _check_content(st)
     if st.schema == SCHEMA_P3B:
         _check_frame_and_rule(st, t_R)
+    if "K" in st.a:
+        _check_record(st)
+
+
+def _check_record(st):
+    """the station record's domain (the page's B and A rows): a side -1 or +1; K 80 or 160,
+    160 exactly when its cause is not NONE; K_grow a finite length >= 0."""
+    a = st.a
+    _require(st, "substrate_side", np.abs(a["substrate_side"]) != 1, "a side not -1 / +1")
+    k, c = a["K"].astype(np.int64), a["K_cause"].astype(np.int64)
+    bad = ((k != 80) & (k != 160)) | (c >= len(K_CAUSES)) | ((k == 160) != (c != 0))
+    _require(st, "K", bad, "K not 80 / 160, or 160 not exactly with a cause")
+    g = a["K_grow"]
+    _require(st, "K_grow", ~np.isfinite(g) | (g < 0), "K_grow not a finite length >= 0")
+
+
+def record(st, k):
+    """station k's record (P10AE-R32) as the store takes it, its source the file's schema;
+    None where the file holds none (base 13's records hold none: P10AE-R28)."""
+    if "K" not in st.a:
+        return None
+    a = st.a
+    return dict(
+        source=st.schema,
+        substrate_side=int(a["substrate_side"][k]),
+        K=int(a["K"][k]),
+        K_cause=K_CAUSES[int(a["K_cause"][k])],
+        K_grow=float(a["K_grow"][k]),
+    )
 
 
 def file_sha(path):
@@ -451,9 +499,9 @@ def fold(st, process=None):
     are one problem with the sum of their weights (1-pm quanta). A station of weight 0 is
     not a member (P10AE-R27); nor a wall, a refused station or, under 'base13-sr1', one not
     READ: each counted by kind. Returns {schema, fields_read, not_held, shas, smps, weight,
-    problem_of, skipped, refused}."""
+    problem_of, skipped, refused, record_of: the record of each problem's first station}."""
     wq = st.weight_quanta()
-    index, shas, smps, weight = {}, [], [], []
+    index, shas, smps, weight, record_of = {}, [], [], [], []
     problem_of, skipped, held = np.full(st.n, -1, np.int64), {}, {}
     for k in range(st.n):
         why = _skip(st, k, wq)
@@ -471,6 +519,7 @@ def fold(st, process=None):
         if j is None:
             j = index[h] = len(shas)
             shas.append(h), smps.append(m), weight.append(0)
+            record_of.append(record(st, k))
         weight[j] += int(wq[k])
         problem_of[k] = j
     return dict(
@@ -483,4 +532,5 @@ def fold(st, process=None):
         problem_of=problem_of,
         skipped=skipped,
         refused=st.refused,
+        record_of=record_of,
     )

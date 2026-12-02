@@ -278,6 +278,38 @@ class TestStations(unittest.TestCase):
             f = ST.fold(ST.read(write(tmp, synth(ROWS[:3], {})), SM.R_UM, 0.02), PROCESS)
         self.assertEqual((f["refused"], f["weight"].tolist()), ({}, [600000]))
 
+    def test_the_station_record_read_with_the_stations(self):
+        """P10AE-R32: the product's record of each station (substrate side, K, K_cause,
+        K_grow) read all or none, checked by field; each problem keeps its first station's.
+        """
+        recs = lambda: dict(  # noqa: E731
+            substrate_side=np.full(len(ROWS), -1, np.int8),
+            K=np.full(len(ROWS), 80, np.uint8),
+            K_cause=np.zeros(len(ROWS), np.uint8),
+            K_grow=np.full(len(ROWS), 0.25),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            f = ST.fold(
+                ST.read(write(tmp, dict(synth(), **recs())), SM.R_UM, 0.02), PROCESS
+            )
+            g = ST.fold(ST.read(write(tmp + "/b", synth()), SM.R_UM, 0.02), PROCESS)
+            r = recs()
+            del r["K_grow"]
+            with self.assertRaises(ST.StationRefused) as cm:
+                ST.read(write(tmp + "/c", dict(synth(), **r)), SM.R_UM, 0.02)
+        want = dict(
+            source=ST.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.25
+        )
+        self.assertEqual((f["record_of"], f["refused"]), ([want, want], {}))
+        self.assertEqual(g["record_of"], [None, None])
+        self.assertEqual(cm.exception.field, "K_grow")
+        for name, k, v in (("substrate_side", 0, 0), ("K", 1, 160), ("K_grow", 2, np.nan)):
+            r = recs()
+            r[name][k] = v
+            with tempfile.TemporaryDirectory() as tmp:
+                h = ST.fold(ST.read(write(tmp, dict(synth(), **r)), SM.R_UM, 0.02), PROCESS)
+            self.assertEqual(h["refused"][name]["stations"], 1, name)
+
     def test_adapter_refused_by_name(self):
         """base 13's records: a weight that is not its cell's length, a WALL with no flag, a
         problem whose sha is not base 13's, an index that resolves to nothing."""
