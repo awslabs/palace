@@ -299,7 +299,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
   - THE 2D SECTION BUILDER WITH A FACING PLANE (identification v2, package P10a; rulings
-    P10AE-R1..R25): a Python subpackage `examples/surface_response_library/sections2d/`.
+    P10AE-R1..R29): a Python subpackage `examples/surface_response_library/sections2d/`.
     `smp.py`: the section model problem (smp-1 read as stored; smp-2 adds the own edge's
     curvature `kappa` and the dielectric steps `walls`, each written only when not
     default), its canonical form and its name (the sha256, made by this tool only; a
@@ -342,6 +342,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     unit length of the edge; where the axis lies inside the box the box is cut at it
     (natural there; `CLIPPED-BOX`): a build whose box reaches its curvature axis is refused
     by the store by name, nothing stored (P10AE-R23, R25).
+    `stations.py`: the plan's stations, READ, never placed (P10AE-R26..R29): the
+    identification's typed station list (schema `p3b-stations-1`, every field required)
+    and, until that code lands, base 13's records under `base13-sr1` (the fields it holds
+    only, the others listed); an inconsistent station is refused by its field and counted;
+    a station of weight zero is no member; byte-equal problems folded by sha.
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
