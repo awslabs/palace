@@ -78,18 +78,19 @@ inline constexpr double kStoredCheckEnergyBar = 1.0e-9;
 
 // What the load makes of an entry (design note 2.4, 4.1): accepted, or refused to the
 // fallback with reason STAMP (SPEC S1.57) and the check that failed; the mode rows and each
-// group's lift row (-1 for the reference group) in the stored order; the K-vectors
-// u_0 = Z^T (M 1) and, per group, u_k = Z^T (M l_k) (K values each; zero for group 0), Z
-// the modes and l_k the whole lift row. Nothing is recomputed from a basis: the stored rows
-// are the ones the responses are over.
+// group's lift row (-1 for the reference group) in the stored order; the mass products of
+// the gauge, made at load (design note 4.1, the vertex form, ruling P7-R23): M 1 and, per
+// group k = 1 .. G - 1, M l_k (l_k the whole lift row; block k - 1), one value per vertex
+// each (G vectors of the wall's size an entry). Nothing is recomputed from a basis: the
+// stored rows are the ones the responses are over.
 struct PreparedEntry
 {
   bool accepted = false;
   std::string refusal;
   std::vector<int> mode_row;
   std::vector<int> lift_row;
-  std::vector<double> u_reference;
-  std::vector<double> u_lift;
+  std::vector<double> mass_reference;
+  std::vector<double> mass_lift;
 };
 inline constexpr const char *kStoredEntryRefusalReason = "STAMP";
 
@@ -102,7 +103,7 @@ std::vector<double> WallMassProduct(const StoredEntry &entry, std::span<const do
 // every mode 0 on every contact vertex and every lift 1 on its group's contacts and 0 on
 // the others'; the modes M-orthonormal; each Q symmetric; the CHECK source's c^T Q c
 // against its stored energy. A failure refuses the entry; an accepted one carries its
-// K-vectors.
+// mass products.
 PreparedEntry PrepareStoredEntry(const StoredEntry &entry);
 
 // THE PROJECTION IN THE REFERENCE CONDUCTOR'S GAUGE (design note 4.1; SPEC S1.61, S1.62;
@@ -110,7 +111,8 @@ PreparedEntry PrepareStoredEntry(const StoredEntry &entry);
 // conductors' potentials, from the load b (b_i = the wall integral of phi_i g, one value
 // per vertex; the contact rows of b are not read) and each group's potential (group 0's is
 // V_ref). Returns a = (alpha, beta) in the stored row order: alpha_k = V_k - V_ref and
-// beta = Z^T b - V_ref u_0 - sum_k alpha_k u_k, summed in vertex and group order (no mass
+// beta = Z^T r over the free vertices, r = b - V_ref (M 1) - sum_k alpha_k (M l_k) formed
+// at each free vertex first (the vertex form), summed in vertex and group order (no mass
 // inverse). Throws on a refused entry or a size mismatch.
 std::vector<double> ProjectWallLoad(const StoredEntry &entry, const PreparedEntry &prepared,
                                     std::span<const double> b,

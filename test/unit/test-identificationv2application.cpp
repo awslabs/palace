@@ -146,23 +146,6 @@ double LargestMagnitude(const std::vector<double> &a)
   return largest;
 }
 
-// The size of the terms the gauge cancels in the modes' amplitudes (design note 4.1): 1 +
-// |V_ref| max|u_0| + sum_k |V_k - V_ref| max|u_k|. The L2 form subtracts them after the
-// mass product, so its round-off is relative to this scale, not to the amplitudes.
-double GaugeScale(const StoredEntry &entry, const PreparedEntry &prepared,
-                  const std::vector<double> &potentials)
-{
-  const std::size_t K = prepared.mode_row.size();
-  double scale = 1.0 + std::abs(potentials[0]) * LargestMagnitude(prepared.u_reference);
-  for (int g = 1; g < entry.groups; g++)
-  {
-    const std::vector<double> u(prepared.u_lift.begin() + K * g,
-                                prepared.u_lift.begin() + K * (g + 1));
-    scale += std::abs(potentials[g] - potentials[0]) * LargestMagnitude(u);
-  }
-  return scale;
-}
-
 // The room an amplitude error leaves a quadratic form: |a^T Q a - c^T Q c| <= max|Q| x
 // ||a - c||_1 (||a||_1 + ||c||_1) for a symmetric Q.
 double EnergyRoom(const std::vector<double> &Q, const std::vector<double> &a,
@@ -177,13 +160,122 @@ double EnergyRoom(const std::vector<double> &Q, const std::vector<double> &a,
   return LargestMagnitude(Q) * difference * sum;
 }
 
+// A planted graded wall (the review's kind of trace, ruling P7-R23): a 12 x 6 grid of
+// triangles over 96 x 48 um (a window wall's size), bent; contact group k = 1 .. groups - 1
+// on 3 vertices of its bottom edge, the reference group 0 with no contact; its lift 1 on
+// its own contacts, 0 on the others', smooth on the free wall.
+StoredEntry PlantedGrid(int groups)
+{
+  StoredEntry entry;
+  entry.groups = groups;
+  const int nx = 12, ny = 6;
+  for (int j = 0; j <= ny; j++)
+  {
+    for (int i = 0; i <= nx; i++)
+    {
+      entry.X.insert(entry.X.end(), {8.0 * i, 8.0 * j, 1.2 * std::sin(0.5 * i + 0.3 * j)});
+      entry.group.push_back((j == 0 && i % 4 < 3 && i / 4 + 1 < groups) ? i / 4 + 1 : -1);
+    }
+  }
+  for (int j = 0; j < ny; j++)
+  {
+    for (int i = 0; i < nx; i++)
+    {
+      const int v = j * (nx + 1) + i;
+      entry.cells.insert(entry.cells.end(),
+                         {v, v + 1, v + nx + 2, v, v + nx + 2, v + nx + 1});
+    }
+  }
+  for (int k = 1; k < groups; k++)
+  {
+    for (std::size_t v = 0; v < entry.group.size(); v++)
+    {
+      const double d = std::abs(entry.X[3 * v] - 32.0 * k + 24.0) + entry.X[3 * v + 1];
+      entry.rows.push_back((entry.group[v] >= 0) ? ((entry.group[v] == k) ? 1.0 : 0.0)
+                                                 : 0.5 * std::exp(-0.0625 * d));
+    }
+  }
+  return entry;
+}
+
+// The planted wall's K modes: 0 on every contact, smooth on the free wall,
+// M-orthonormalised on the wall's own P1 mass (modified Gram-Schmidt, two passes).
+std::vector<std::vector<double>> PlantedModes(const StoredEntry &entry, std::size_t K)
+{
+  const std::size_t n = entry.group.size();
+  const auto Inner = [&](const std::vector<double> &u, const std::vector<double> &v)
+  {
+    const auto product = WallMassProduct(entry, v);
+    double inner = 0.0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      inner += u[i] * product[i];
+    }
+    return inner;
+  };
+  std::vector<std::vector<double>> modes;
+  for (std::size_t m = 0; m < K; m++)
+  {
+    std::vector<double> psi(n, 0.0);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      const double x = 0.125 * entry.X[3 * i], y = 0.125 * entry.X[3 * i + 1],
+                   s = static_cast<double>(m);
+      psi[i] = (entry.group[i] < 0)
+                   ? std::sin(0.37 * (s + 1.0) * x + 0.23 * (s + 2.0) * y + s)
+                   : 0.0;
+    }
+    for (int pass = 0; pass < 2; pass++)
+    {
+      for (const auto &other : modes)
+      {
+        const double inner = Inner(psi, other);
+        for (std::size_t i = 0; i < n; i++)
+        {
+          psi[i] -= inner * other[i];
+        }
+      }
+      const double norm = std::sqrt(Inner(psi, psi));
+      for (double &x : psi)
+      {
+        x /= norm;
+      }
+    }
+    modes.push_back(std::move(psi));
+  }
+  return modes;
+}
+
+// The planted wall with its drive basis, the rows interleaved: a lift at every odd row
+// while lifts last, the modes between.
+StoredEntry PlantedWall(int groups, std::size_t K)
+{
+  auto entry = PlantedGrid(groups);
+  const auto modes = PlantedModes(entry, K);
+  const std::size_t n = entry.group.size(), lifts = entry.rows.size() / n;
+  std::vector<double> rows;
+  std::size_t lift = 0, mode = 0;
+  for (std::size_t r = 0; r < lifts + K; r++)
+  {
+    const bool take_lift = lift < lifts && (r % 2 == 1 || mode == K);
+    const double *row = take_lift ? &entry.rows[lift * n] : modes[mode].data();
+    rows.insert(rows.end(), row, row + n);
+    entry.row_kind.push_back(take_lift ? StoredRowKind::kLift : StoredRowKind::kMode);
+    entry.row_group.push_back(take_lift ? static_cast<int>(++lift) : -1);
+    mode += take_lift ? 0 : 1;
+  }
+  entry.rows = std::move(rows);
+  return entry;
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 application: round 6's stored entries pass the at-load checks",
           "[identificationv2][Serial]")
 {
   // Design note 2.4: the three entries (1, 2 and 3 groups) are accepted with K = 80 and
-  // their K-vectors; then one planted fault at a time is refused, the failed check named.
+  // their mass products; then one planted fault at a time is refused, the failed check
+  // named.
   for (const auto &file : kEntryFiles)
   {
     CAPTURE(file);
@@ -192,8 +284,9 @@ TEST_CASE("IdentificationV2 application: round 6's stored entries pass the at-lo
     CHECK(prepared.accepted);
     CHECK(prepared.refusal.empty());
     CHECK(prepared.mode_row.size() == 80);
-    CHECK(prepared.u_reference.size() == 80);
-    CHECK(prepared.u_lift.size() == 80 * static_cast<std::size_t>(test.entry.groups));
+    CHECK(prepared.mass_reference.size() == test.entry.group.size());
+    CHECK(prepared.mass_lift.size() ==
+          test.entry.group.size() * static_cast<std::size_t>(test.entry.groups - 1));
   }
   const auto test = LoadEntry(DataDir() / kEntryFiles[2]);
   const auto &entry = test.entry;
@@ -213,7 +306,7 @@ TEST_CASE("IdentificationV2 application: round 6's stored entries pass the at-lo
     CAPTURE(what, refused.refusal);
     CHECK(!refused.accepted);
     CHECK(refused.refusal.find(what) != std::string::npos);
-    CHECK(refused.u_reference.empty());
+    CHECK(refused.mass_reference.empty());
   };
   auto faulty = entry;
   faulty.rows[mode * n + contact] = 1.0e-300;
@@ -260,11 +353,10 @@ TEST_CASE("IdentificationV2 application: the CHECK sources and a common shift (T
   // a lift where the entry has one), fed as its exact load b = M w with its own conductor
   // potentials, returns a = c, and a^T Q a of each slot and type reads Palace's energy of
   // that source; a common shift of 0.37 V of the trace and of every conductor moves no
-  // amplitude. The amplitudes' bar is 1e-14 of the gauge's scale (GaugeScale: the terms the
-  // L2 form cancels after its mass product); an energy's is 1e-9 of it plus the room the
-  // amplitudes' round-off leaves it (EnergyRoom: a source almost empty in a slot moves by
-  // more than 1e-9 of itself), beside c^T Q c against it at 1e-9 (the route's known
-  // answer).
+  // amplitude. The amplitudes' bar is the note's 1e-14 (the vertex form, ruling P7-R23); an
+  // energy's is 1e-9 of it plus the room the amplitudes' round-off leaves it (EnergyRoom: a
+  // source almost empty in a slot moves by more than 1e-9 of itself), beside c^T Q c
+  // against it at 1e-9 (the route's known answer).
   for (const auto &file : kEntryFiles)
   {
     const auto test = LoadEntry(DataDir() / file);
@@ -278,9 +370,8 @@ TEST_CASE("IdentificationV2 application: the CHECK sources and a common shift (T
       const auto w = Combination(entry, c);
       const auto a = ProjectWallLoad(entry, prepared, WallMassProduct(entry, w),
                                      CombinationPotentials(entry, prepared, c, 0.0));
-      CHECK(LargestDifference(a, c) <=
-            1.0e-14 * GaugeScale(entry, prepared,
-                                 CombinationPotentials(entry, prepared, c, 0.0)));
+      CAPTURE(LargestDifference(a, c));
+      CHECK(LargestDifference(a, c) <= 1.0e-14);
       auto shifted = w;
       for (double &x : shifted)
       {
@@ -289,9 +380,8 @@ TEST_CASE("IdentificationV2 application: the CHECK sources and a common shift (T
       const auto a_shifted =
           ProjectWallLoad(entry, prepared, WallMassProduct(entry, shifted),
                           CombinationPotentials(entry, prepared, c, 0.37));
-      CHECK(LargestDifference(a_shifted, a) <=
-            1.0e-14 * GaugeScale(entry, prepared,
-                                 CombinationPotentials(entry, prepared, c, 0.37)));
+      CAPTURE(LargestDifference(a_shifted, a));
+      CHECK(LargestDifference(a_shifted, a) <= 1.0e-14);
       for (std::size_t p = 0; p < entry.responses.size(); p++)
       {
         const auto &response = entry.responses[p];
@@ -317,7 +407,8 @@ TEST_CASE("IdentificationV2 application: V_ref = 0 reads the plain form exactly 
           "[identificationv2][Serial]")
 {
   // With the reference conductor at 0 V the gauge's terms vanish exactly: the amplitudes
-  // are those of the plain form alpha_k = V_k, beta = Z^T b_f - sum_k V_k u_k, bit for bit.
+  // are those of the plain form alpha_k = V_k, beta = Z^T (b - sum_k V_k M l_k) over the
+  // free vertices, bit for bit.
   // And route6's nodal route of round 6 (its amplitudes a1 of the member) is the core's L2
   // form fed b = M v~, v~ = the member's vertex samples with the contacts at their
   // conductors' potentials (design note 4.2: the identity), within the route's own bar.
@@ -348,12 +439,12 @@ TEST_CASE("IdentificationV2 application: V_ref = 0 reads the plain form exactly 
       double beta = 0.0;
       for (std::size_t i = 0; i < n; i++)
       {
-        beta +=
-            (entry.group[i] < 0) ? entry.rows[prepared.mode_row[m] * n + i] * b[i] : 0.0;
-      }
-      for (int g = 1; g < entry.groups; g++)
-      {
-        beta -= potentials[g] * prepared.u_lift[K * g + m];
+        double x = b[i];
+        for (int g = 1; g < entry.groups; g++)
+        {
+          x -= potentials[g] * prepared.mass_lift[n * (g - 1) + i];
+        }
+        beta += (entry.group[i] < 0) ? entry.rows[prepared.mode_row[m] * n + i] * x : 0.0;
       }
       plain[prepared.mode_row[m]] = beta;
     }
@@ -486,33 +577,13 @@ TEST_CASE("IdentificationV2 application: a non-zero reference with a lift (T17-e
       }
     }
     const auto a = ProjectWallLoad(entry, prepared, b, potentials);
-    // The lifts' amplitudes exactly (to 1e-14); the modes' up to the stored modes' own
-    // departure from M-orthonormal (epsilon, read here) times the planted sum: 80 spread
-    // modes carry a few 1e-14 of it (design note 14.2's 1e-14 is the CHECK sources' few
-    // terms).
-    double epsilon = 0.0, planted_sum = 0.0;
-    for (const int m : prepared.mode_row)
-    {
-      const auto product =
-          WallMassProduct(entry, std::span<const double>(&entry.rows[m * n], n));
-      planted_sum += std::abs(planted[m]);
-      for (const int l : prepared.mode_row)
-      {
-        double inner = 0.0;
-        for (std::size_t i = 0; i < n; i++)
-        {
-          inner += entry.rows[l * n + i] * product[i];
-        }
-        epsilon = std::max(epsilon, std::abs(inner - ((l == m) ? 1.0 : 0.0)));
-      }
-    }
+    // a = (alpha, beta) to the note's 1e-14 (14.2; the vertex form, ruling P7-R23).
     for (int g = 1; g < entry.groups; g++)
     {
       CHECK(std::abs(a[prepared.lift_row[g]] - planted[prepared.lift_row[g]]) <= 1.0e-14);
     }
-    CAPTURE(epsilon, planted_sum, LargestDifference(a, planted));
-    CHECK(LargestDifference(a, planted) <=
-          1.0e-14 * GaugeScale(entry, prepared, potentials) + epsilon * planted_sum);
+    CAPTURE(LargestDifference(a, planted));
+    CHECK(LargestDifference(a, planted) <= 1.0e-14);
     for (const auto &response : entry.responses)
     {
       const int slot[1] = {response.slot};
@@ -524,6 +595,42 @@ TEST_CASE("IdentificationV2 application: a non-zero reference with a lift (T17-e
       const double want = ResponseEnergy(response.Q, planted);
       CAPTURE(response.slot, response.type, energy, want);
       CHECK(std::abs(energy - want) <= 1.0e-12 * std::abs(want));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 application: planted graded walls of 1 to 4 groups (T17-a, -e)",
+          "[identificationv2][Serial]")
+{
+  // The review's kind of trace (ruling P7-R23): on planted walls of 1 to 4 groups (the
+  // reference group without a contact, lift and mode rows interleaved) a trace g = V_ref +
+  // sum_k alpha_k l_k + sum_m beta_m psi_m with V_ref in [-1, 1], fed as its exact load
+  // b = M g with its conductors' potentials, returns a = (alpha, beta) to the note's 1e-14.
+  for (int groups = 1; groups <= 4; groups++)
+  {
+    const auto entry = PlantedWall(groups, 12);
+    const auto prepared = PrepareStoredEntry(entry);
+    CAPTURE(groups, prepared.refusal);
+    REQUIRE(prepared.accepted);
+    for (int trace = 0; trace < 3; trace++)
+    {
+      const double reference = std::sin(1.7 * trace + 0.4 * groups);
+      std::vector<double> c(entry.row_kind.size()), potentials(groups, reference);
+      for (std::size_t r = 0; r < c.size(); r++)
+      {
+        c[r] = std::cos(2.3 * static_cast<double>(r) + 0.9 * trace + groups);
+        potentials[std::max(entry.row_group[r], 0)] +=
+            (entry.row_group[r] > 0) ? c[r] : 0.0;
+      }
+      auto g = Combination(entry, c);
+      for (double &x : g)
+      {
+        x += reference;
+      }
+      const auto a =
+          ProjectWallLoad(entry, prepared, WallMassProduct(entry, g), potentials);
+      CAPTURE(trace, reference, LargestDifference(a, c));
+      CHECK(LargestDifference(a, c) <= 1.0e-14);
     }
   }
 }
@@ -601,7 +708,7 @@ TEST_CASE("IdentificationV2 application battery on the end-to-end records (T17-b
   // CHECK2. T17-b: the core fed b = M v~ reads route5's energies within 1e-12 (and
   // relproj10's); T17-d: c^T Q c of each CHECK source against Palace's energy of it within
   // 1e-9 (route6.known_answers' bar), the core's projection of its trace returning c within
-  // 1e-14 of the gauge's scale, and its energy through the core within its room (T17-a).
+  // the note's 1e-14, and its energy through the core within its room (T17-a).
   const char *dir = std::getenv("PALACE_IDV2_P7_BATTERY");
   if (!dir)
   {
@@ -667,9 +774,7 @@ TEST_CASE("IdentificationV2 application battery on the end-to-end records (T17-b
       const auto a =
           ProjectWallLoad(entry, prepared, WallMassProduct(entry, Combination(entry, c)),
                           CombinationPotentials(entry, prepared, c, 0.0));
-      const double scale =
-          GaugeScale(entry, prepared, CombinationPotentials(entry, prepared, c, 0.0));
-      worst_a = std::max(worst_a, LargestDifference(a, c) / scale);
+      worst_a = std::max(worst_a, LargestDifference(a, c));
       for (std::size_t p = 0; p < entry.responses.size(); p++, cells++)
       {
         const auto &Q = entry.responses[p].Q;
@@ -690,7 +795,7 @@ TEST_CASE("IdentificationV2 application battery on the end-to-end records (T17-b
   CHECK(worst_room <= 1.0);
   std::printf(
       "IDENTIFICATION v2 P7 BATTERY: %zu entries, %zu cells, %zu refused; route5 (T17-b) "
-      "%.2e, relproj10 %.2e, CHECK / CHECK2 c^T Q c (T17-d) %.2e, |a - c| / gauge scale "
+      "%.2e, relproj10 %.2e, CHECK / CHECK2 c^T Q c (T17-d) %.2e, |a - c| "
       "%.2e, "
       "energy through the core / its room %.2e\n",
       entries, cells, refused, worst_route, worst_relproj, worst_check, worst_a,

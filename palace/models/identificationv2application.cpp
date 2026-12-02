@@ -356,28 +356,16 @@ PreparedEntry PrepareStoredEntry(const StoredEntry &entry)
   {
     return PreparedEntry{false, std::move(prepared.refusal), {}, {}, {}, {}};
   }
-  // The K-vectors (design note 4.1): u_0 = Z^T (M 1), u_k = Z^T (M l_k), in vertex order.
-  const std::size_t n = entry.group.size(), K = prepared.mode_row.size();
-  const auto Project = [&](const std::vector<double> &load, double *out)
-  {
-    for (std::size_t m = 0; m < K; m++)
-    {
-      const double *psi = &entry.rows[prepared.mode_row[m] * n];
-      double sum = 0.0;
-      for (std::size_t i = 0; i < n; i++)
-      {
-        sum += psi[i] * load[i];
-      }
-      out[m] = sum;
-    }
-  };
-  prepared.u_reference.assign(K, 0.0);
-  prepared.u_lift.assign(K * static_cast<std::size_t>(entry.groups), 0.0);
-  Project(WallMassProduct(entry, std::vector<double>(n, 1.0)), prepared.u_reference.data());
+  // The mass products of the gauge (design note 4.1, the vertex form, ruling P7-R23): M 1
+  // and, per group but the reference, M l_k, one value per vertex.
+  const std::size_t n = entry.group.size();
+  prepared.mass_reference = WallMassProduct(entry, std::vector<double>(n, 1.0));
+  prepared.mass_lift.assign(n * static_cast<std::size_t>(entry.groups - 1), 0.0);
   for (int g = 1; g < entry.groups; g++)
   {
-    const std::span<const double> lift(&entry.rows[prepared.lift_row[g] * n], n);
-    Project(WallMassProduct(entry, lift), &prepared.u_lift[K * g]);
+    const auto product = WallMassProduct(
+        entry, std::span<const double>(&entry.rows[prepared.lift_row[g] * n], n));
+    std::copy(product.begin(), product.end(), prepared.mass_lift.begin() + n * (g - 1));
   }
   prepared.accepted = true;
   return prepared;
@@ -401,6 +389,20 @@ std::vector<double> ProjectWallLoad(const StoredEntry &entry, const PreparedEntr
   {
     a[prepared.lift_row[g]] = group_potentials[g] - reference;
   }
+  // The reference and lift parts subtracted at each free vertex, then Z^T over them.
+  std::vector<double> r(n, 0.0);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    if (entry.group[i] < 0)
+    {
+      double x = b[i] - reference * prepared.mass_reference[i];
+      for (int g = 1; g < entry.groups; g++)
+      {
+        x -= a[prepared.lift_row[g]] * prepared.mass_lift[n * (g - 1) + i];
+      }
+      r[i] = x;
+    }
+  }
   for (std::size_t m = 0; m < K; m++)
   {
     const double *psi = &entry.rows[prepared.mode_row[m] * n];
@@ -409,13 +411,8 @@ std::vector<double> ProjectWallLoad(const StoredEntry &entry, const PreparedEntr
     {
       if (entry.group[i] < 0)
       {
-        beta += psi[i] * b[i];
+        beta += psi[i] * r[i];
       }
-    }
-    beta -= reference * prepared.u_reference[m];
-    for (int g = 1; g < entry.groups; g++)
-    {
-      beta -= a[prepared.lift_row[g]] * prepared.u_lift[K * g + m];
     }
     a[prepared.mode_row[m]] = beta;
   }
