@@ -483,7 +483,8 @@ nothing # hide
 
 The first column `i` indicates the iteration and corresponds to the `Index`
 associated to each `Terminal`, whereas the `[1]` in column headers corresponds
-to the `Index` we specified in the `Probe` section.
+to the `Index` we specified in the `Probe` section. These fields are for the
+terminal voltage of about 19.41 V written to `terminal-V.csv`, not for 1 V.
 
 One of the key outputs of the `Electrostatics` problem type is the capacitance
 matrix, saved in `terminal-C.csv`:

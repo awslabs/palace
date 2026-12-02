@@ -77,11 +77,14 @@ excited port delivers 1 W of time-averaged incident power.
 
 Electrostatic and magnetostatic simulations write their excitations to `terminal-V.csv`
 (terminal voltages), `terminal-I.csv` (surface current sources), and `terminal-Phi.csv`
-(the flux imposed by flux loops, in webers). A terminal voltage or source current is one
-unit in the non-dimensional unit system, about 19.41 V or 51.5 mA, and the energies and
-fields of each excitation are those of this voltage or current (see
+(flux loops). A terminal voltage or source current is one unit in the non-dimensional unit
+system, about 19.41 V or 51.5 mA, and the energies and fields of each terminal or surface
+current source are those of this voltage or current (see
 [Electrostatic problems](problem.md#Electrostatic-problems) and
-[Magnetostatic problems](problem.md#Magnetostatic-problems)).
+[Magnetostatic problems](problem.md#Magnetostatic-problems)). For a flux loop,
+`terminal-Phi.csv` gives the imposed fluxoid in webers, which is the magnetic flux through
+the hole for a perfectly conducting film (see [Flux boundary](boundaries.md#Flux-boundary),
+also for grouped excitations).
 
 ## Domain postprocessing
 

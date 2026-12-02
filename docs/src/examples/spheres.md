@@ -124,7 +124,7 @@ for i = 1:size(C, 1) #hide
 end #hide
 ```
 
-which is close to the matrix computed from the field energies above.
+which is within about 2% of the matrix computed from the field energies above.
 
 Finally, the `postpro/paraview` directory contains files for visualizing the computed field
 solutions with ParaView. Below we present the electrostatic potential fields for each

@@ -285,7 +285,7 @@ Like the unit voltage of [electrostatic problems](#Electrostatic-problems), the 
 is not 1 A but one unit of current in the non-dimensional unit system,
 ``I_{inc} = \sqrt{1\text{ W}/Z_0} \approx 51.5\text{ mA}``. It is written to
 `terminal-I.csv`. The inductances do not depend on it, but the energies, fields, and fluxes
-computed for each source (`domain-E.csv`, `probe-B.csv`, `surface-F.csv`, and the
+computed for each current source (`domain-E.csv`, `probe-B.csv`, `surface-F.csv`, and the
 visualization output) are those of this current. To scale them to 1 A, multiply fields and
 fluxes by ``(1\text{ A})/I_{inc} \approx 19.41`` and energies and energy densities by
 ``((1\text{ A})/I_{inc})^2 \approx 376.7``.
