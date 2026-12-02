@@ -89,14 +89,26 @@ boundaries next to a frequency-dependent material, and `DjordjevicSarkar` terms.
 With any of them, for constant and frequency-dependent materials alike, the nonlinear
 eigensolver of `"NonlinearType"` is used. With `"Hybrid"`, its starting values come from the
 same linearization of the pole terms of the materials, with only the other
-frequency-dependent terms interpolated between `Target` and `TargetUpper`. It returns
-converged modes, but not always the ones nearest the target: a small error for a returned
-mode does not show that no lower mode was missed. Changing `Target`, `TargetUpper`, or the
-number of modes changes its starting values. It can also converge fewer modes than were
-requested, for example near a material resonance with a wave port or an absorbing boundary
-next to the material, or with `"SLP"` or `"PEPLinear": false`, which do not linearize the
-pole terms; the solve then stops with an error. A wave port or an absorbing boundary next
-to a frequency-dependent material can make it miss modes nearest the target also without a
+frequency-dependent terms interpolated between `Target` and `TargetUpper`. The iteration
+from a starting value converges to a mode which need not be the one the starting value
+approximates. The starting values are refined in turn until the requested number of modes is
+found: with more of them than requested modes, those with an error within 100 times the
+smallest come first, nearest the target first in each group. Each starting value left which
+is nearer the target than the last of these modes, in frequency and in the complex plane, or
+equal to the starting value of that mode, is then refined once, and the nearest modes found
+are returned, with all those found of a degenerate last mode. An attempt ends when it stalls
+(see `NonlinearMaxIts`). A starting value which stalls before the requested number of modes
+is found is refined again: without this end before a random start if fewer modes are found,
+and otherwise once, with it, as a starting value left, if it is nearer the target. These are
+converged modes, but not always the ones nearest the target: a mode which no starting value
+leads to is missed, such as a strongly damped mode far from the real frequencies where the
+interpolated terms are accurate, and a small error for a returned mode does not show that no
+lower mode was missed. Changing `Target`, `TargetUpper`, or the number of modes changes its
+starting values. It can also converge fewer modes than were requested, for example near a
+material resonance with a wave port or an absorbing boundary next to the material, or with
+`"SLP"` or `"PEPLinear": false`, which do not linearize the pole terms; the converged modes
+are then postprocessed, with a warning. A wave port or an absorbing boundary next to a
+frequency-dependent material can make it miss modes nearest the target also without a
 resonance, as with a `Debye` or `Drude` material, and *Palace* warns of such a boundary on
 this route. A wave port mode solve at a complex frequency that does not converge is fatal.
 

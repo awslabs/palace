@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-6-0",
+  "$id": "urn:palace:schema:6-6-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3103,7 +3103,7 @@
         },
         "PreconditionerLag": {
           "type": "integer",
-          "description": "Number of eigensolver iterations between preconditioner updates.",
+          "description": "Number of quasi-Newton iterations between preconditioner updates (`0` updates it at every iteration, as `1`), and the length of the windows in which an attempt stalls (see `NonlinearMaxIts`).",
           "minimum": 0,
           "default": 10,
           "x-palace-advanced": true
@@ -3117,14 +3117,14 @@
         },
         "MaxRestart": {
           "type": "integer",
-          "description": "Maximum number of restarts for the eigensolver.",
+          "description": "Maximum number of restarts of the quasi-Newton refinement of an initial guess in the `\"Hybrid\"` nonlinear eigenvalue solver, after attempts which do not give a new eigenvalue above the target. Of those which converge below the target, the first `MaxRestart` do not count (none does for the random guess, until an eigenvalue is found above the target).",
           "minimum": 0,
           "default": 2,
           "x-palace-advanced": true
         },
         "NonlinearMaxIts": {
           "type": "integer",
-          "description": "Maximum number of quasi-Newton iterations of each attempt to converge an eigenpair in the `\"Hybrid\"` nonlinear eigenvalue solver, before restarting.",
+          "description": "Maximum number of quasi-Newton iterations of each attempt to converge an eigenpair in the `\"Hybrid\"` nonlinear eigenvalue solver, before restarting. An attempt ends earlier when it stalls, when its residual decreases by less than 10% in two windows of `PreconditionerLag` iterations in a row. An initial guess which stalls before `N` eigenpairs are found is refined again: without this end if fewer are found, and once, with it, if it is nearer the target than those found.",
           "exclusiveMinimum": 0,
           "default": 100,
           "x-palace-advanced": true
