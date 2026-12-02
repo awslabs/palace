@@ -38,6 +38,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     electric field and the magnetic flux density can be reconstructed at all output
     frequencies from a few basis files. SchemaVer 6-2-0
     [PR 1294](https://github.com/awslabs/palace/pull/1294).
+  - Added quasistatic anchor solves to adaptive driven circuit synthesis: a lumped port with
+    `"SynthesisAnchor": true`, such as a Josephson junction, adds its screened quasistatic
+    response to the reduced basis as the column `anchor_<index>_re`, with the screening
+    frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
+    SchemaVer 6-4-0
+    [PR 1157](https://github.com/awslabs/palace/pull/1157).
+  - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
+    total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
+    The outputs use the total field, the far field the scattered field, and with a
+    far-field surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
+    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
+    [PR 1212](https://github.com/awslabs/palace/pull/1212).
 
 #### Interface Changes
 
@@ -48,6 +61,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
+    inversion: the solves with the fronts distributed over several processes use products
+    with inverted triangular factors instead of distributed triangular solves, for a slower
+    factorization. The STRUMPACK coarse solvers use it for all problem types except driven
+    simulations, where a factorization serves too few solves.
+    [PR 1300](https://github.com/awslabs/palace/pull/1300).
   - The STRUMPACK coarse solvers map the elimination tree to the processes by factor size,
     the cost of a triangular solve, instead of by the operations of the factorization. On a
     model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.
@@ -103,6 +123,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Added an MFEM patch for [mfem/mfem#5754](https://github.com/mfem/mfem/pull/5754): a
     prerequisite of the conformal rebalance of PR 1254; no other Palace path needs it.
     [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Fixed the partial assembly of nonsymmetric square operators (Floquet periodic boundary
+    conditions, nonsymmetric material tensors), whose transpose was taken equal to the
+    operator itself: the transposes are now assembled from the transposed integrators.
+    [PR 1212](https://github.com/awslabs/palace/pull/1212).
 
 #### Documentation
 

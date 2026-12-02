@@ -264,6 +264,200 @@ palace::test::CustomCheck TestFarfieldDipole(double rtol, double tol_dipole)
   };
 }
 
+// Far field of an incident plane wave of amplitude 1 V/m scattered by an object with
+// mirror symmetry about the planes phi = 0 and phi = 90 deg (with the incident field
+// polarized in one of them). Besides the magnitude comparison with the reference data (as
+// in TestFarfield), check the magnitude |r E| (V) against closed-form values at the given
+// (theta, phi) directions (deg), to tol_closed of each value, and the cross-polarized far
+// field on the two planes (E . phi_hat on phi = 0, E . theta_hat on phi = 90), which
+// vanishes by symmetry, to tol_cross of the largest closed-form value.
+palace::test::CustomCheck
+TestFarfieldPlaneWave(double rtol, double tol_closed, double tol_cross,
+                      std::vector<std::array<double, 3>> closed_form)
+{
+  return [rtol, tol_closed, tol_cross, closed_form = std::move(closed_form)](
+             palace::Table &a, palace::Table &r, const std::filesystem::path &path)
+  {
+    TestFarfield(rtol)(a, r, path);
+    REQUIRE(a.n_cols() >= 8);
+    const std::size_t e0 = a.n_cols() - 6, it = e0 - 2, ip = e0 - 1;
+    double amax = 0.0;
+    for (const auto &[theta, phi, value] : closed_form)
+    {
+      amax = std::max(amax, value);
+    }
+    for (const auto &[theta, phi, value] : closed_form)
+    {
+      bool found = false;
+      for (std::size_t i = 0; i < a.n_rows() && !found; ++i)
+      {
+        if (std::abs(a[it].data[i] - theta) > 1.0e-6 ||
+            std::abs(a[ip].data[i] - phi) > 1.0e-6)
+        {
+          continue;
+        }
+        found = true;
+        double m = 0.0;
+        for (std::size_t j = e0; j < e0 + 6; j++)
+        {
+          m += a[j].data[i] * a[j].data[i];
+        }
+        m = std::sqrt(m);
+        INFO("theta = " << theta << ", phi = " << phi << ": |r E| = " << m
+                        << ", closed form = " << value);
+        CHECK(std::abs(m - value) <= tol_closed * value);
+      }
+      INFO("theta = " << theta << ", phi = " << phi);
+      CHECK(found);
+    }
+    for (std::size_t i = 0; i < a.n_rows(); ++i)
+    {
+      const double theta = a[it].data[i] * std::numbers::pi / 180.0;
+      const double phi = a[ip].data[i] * std::numbers::pi / 180.0;
+      const double st = std::sin(theta), ct = std::cos(theta);
+      const double sp = std::sin(phi), cp = std::cos(phi);
+      const bool e_plane = std::abs(sp) < 1.0e-6, h_plane = std::abs(cp) < 1.0e-6;
+      if (!e_plane && !h_plane)
+      {
+        continue;
+      }
+      // Cross-polarized direction on the plane: phi_hat on phi = 0, theta_hat on phi = 90.
+      const double u[3] = {e_plane ? -sp : ct * cp, e_plane ? cp : ct * sp,
+                           e_plane ? 0.0 : -st};
+      std::complex<double> e_cross = 0.0;
+      for (int d = 0; d < 3; d++)
+      {
+        e_cross +=
+            std::complex<double>(a[e0 + 2 * d].data[i], a[e0 + 2 * d + 1].data[i]) * u[d];
+      }
+      INFO("row " << i + 1 << ": theta = " << a[it].data[i] << ", phi = " << a[ip].data[i]
+                  << ", cross-polarized |r E| = " << std::abs(e_cross));
+      CHECK(std::abs(e_cross) <= tol_cross * amax);
+    }
+  };
+}
+
+// Far field of an incident plane wave on an empty total-field region: the scattered field
+// vanishes, and what remains is the leakage of the TF/SF source. Check that |r E| (V) stays
+// below tol at all directions, independently of the reference data (the leakage is
+// discretization noise).
+palace::test::CustomCheck TestFarfieldLeakage(double tol)
+{
+  return [tol](palace::Table &a, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(a.n_cols() >= 6);
+    const std::size_t e0 = a.n_cols() - 6;
+    for (std::size_t i = 0; i < a.n_rows(); ++i)
+    {
+      double m = 0.0;
+      for (std::size_t j = e0; j < e0 + 6; j++)
+      {
+        m += a[j].data[i] * a[j].data[i];
+      }
+      INFO("row " << i + 1 << ": |r E| = " << std::sqrt(m));
+      CHECK(std::sqrt(m) <= tol);
+    }
+  };
+}
+
+// The radar cross section of a plane wave of amplitude E0 (V/m) must follow from the far
+// field of the same run (farfield-rE.csv, next to the checked file): in farfield-rcs.csv,
+// sigma_theta = 4 pi |r E . theta_hat|^2 / E0^2, sigma_phi likewise, and sigma their sum;
+// in rcs-monostatic.csv (single plane wave along direction khat with polarization phat),
+// sigma_co and sigma_cross from the far field along phat and khat x phat in the
+// backscattering direction -khat, at each frequency (the far field has the same directions
+// at every frequency, in consecutive blocks). The tolerance is relative to the largest
+// value. With compare_ref, the table is also compared with the reference data (as for the
+// other CSVs).
+palace::test::CustomCheck TestRCS(double tol, double E0, std::array<double, 3> khat,
+                                  std::array<double, 3> phat, bool compare_ref,
+                                  palace::test::RegressionOptions opts)
+{
+  return [=](palace::Table &a, palace::Table &r, const std::filesystem::path &path)
+  {
+    if (compare_ref)
+    {
+      palace::test::CompareCSVFiles(a, r, opts);
+    }
+    palace::TableWithCSVFile ff_file((path.parent_path() / "farfield-rE.csv").string(),
+                                     true);
+    palace::Table &ff = ff_file.table;
+    REQUIRE(ff.n_cols() >= 8);
+    const std::size_t e0 = ff.n_cols() - 6, it = e0 - 2, ip = e0 - 1;
+    auto E = [&](std::size_t i, int d)
+    { return std::complex<double>(ff[e0 + 2 * d].data[i], ff[e0 + 2 * d + 1].data[i]); };
+    auto sigma = [&](std::size_t i, const double(&u)[3])
+    {
+      return 4.0 * std::numbers::pi *
+             std::norm(E(i, 0) * u[0] + E(i, 1) * u[1] + E(i, 2) * u[2]) / (E0 * E0);
+    };
+    if (path.filename() == "farfield-rcs.csv")
+    {
+      REQUIRE(a.n_rows() == ff.n_rows());
+      REQUIRE(a.n_cols() >= 3);
+      const std::size_t is = a.n_cols() - 3;
+      double smax = 0.0;
+      for (std::size_t i = 0; i < a.n_rows(); ++i)
+      {
+        smax = std::max(smax, a[is].data[i]);
+      }
+      for (std::size_t i = 0; i < a.n_rows(); ++i)
+      {
+        const double theta = ff[it].data[i] * std::numbers::pi / 180.0;
+        const double phi = ff[ip].data[i] * std::numbers::pi / 180.0;
+        const double st = std::sin(theta), ct = std::cos(theta);
+        const double sp = std::sin(phi), cp = std::cos(phi);
+        const double theta_hat[3] = {ct * cp, ct * sp, -st}, phi_hat[3] = {-sp, cp, 0.0};
+        const double s_theta = sigma(i, theta_hat), s_phi = sigma(i, phi_hat);
+        INFO("row " << i + 1 << ": sigma = " << a[is].data[i]
+                    << ", from r E = " << s_theta + s_phi);
+        CHECK(std::abs(a[is].data[i] - (s_theta + s_phi)) <= tol * smax);
+        CHECK(std::abs(a[is + 1].data[i] - s_theta) <= tol * smax);
+        CHECK(std::abs(a[is + 2].data[i] - s_phi) <= tol * smax);
+      }
+    }
+    else
+    {
+      // Backscattering direction -khat.
+      const double theta_b =
+          std::acos(std::clamp(-khat[2], -1.0, 1.0)) * 180.0 / std::numbers::pi;
+      double phi_b = std::atan2(-khat[1], -khat[0]) * 180.0 / std::numbers::pi;
+      REQUIRE(a.n_rows() > 0);
+      REQUIRE(ff.n_rows() % a.n_rows() == 0);
+      const std::size_t n_dir = ff.n_rows() / a.n_rows();
+      std::size_t ib = n_dir;
+      for (std::size_t i = 0; i < n_dir; ++i)
+      {
+        if (std::abs(ff[it].data[i] - theta_b) < 1.0e-6 &&
+            (std::abs(std::sin(theta_b * std::numbers::pi / 180.0)) < 1.0e-12 ||
+             std::abs(std::remainder(ff[ip].data[i] - phi_b, 360.0)) < 1.0e-6))
+        {
+          ib = i;
+          break;
+        }
+      }
+      INFO("backscattering direction theta = " << theta_b << ", phi = " << phi_b);
+      REQUIRE(ib < n_dir);
+      REQUIRE(a.n_cols() == 4);  // f, sigma, sigma_co, sigma_cross
+      const double p[3] = {phat[0], phat[1], phat[2]};
+      const double q[3] = {khat[1] * phat[2] - khat[2] * phat[1],
+                           khat[2] * phat[0] - khat[0] * phat[2],
+                           khat[0] * phat[1] - khat[1] * phat[0]};
+      for (std::size_t k = 0; k < a.n_rows(); ++k)
+      {
+        const std::size_t i = ib + k * n_dir;
+        REQUIRE(std::abs(ff[0].data[i] - a[0].data[k]) <= 1.0e-9 * a[0].data[k]);
+        const double s_co = sigma(i, p), s_cross = sigma(i, q);
+        INFO("row " << k + 1 << ": sigma = " << a[1].data[k]
+                    << ", from r E = " << s_co + s_cross);
+        CHECK(std::abs(a[1].data[k] - (s_co + s_cross)) <= tol * (s_co + s_cross));
+        CHECK(std::abs(a[2].data[k] - s_co) <= tol * (s_co + s_cross));
+        CHECK(std::abs(a[3].data[k] - s_cross) <= tol * (s_co + s_cross));
+      }
+    }
+  };
+}
+
 // Generalised comparison for any CSV with paired "Re{X} (unit)" / "Im{X} (unit)" complex
 // columns. For each Re column it pairs the matching Im (looked up by header_text), then
 // compares either the magnitudes |X| = sqrt(Re^2 + Im^2), or the complex values with a
@@ -3454,6 +3648,83 @@ TEST_CASE("farfield_interior", "[Serial][Parallel][GPU][Regression]")
                                   "farfield_interior", opts);
 }
 
+// Plane wave scattering by a coated sphere (examples/rcs_coated_sphere): PEC core of radius
+// 5 cm with a lossy magnetic coating (eps_r = 4, mu_r = 2, sigma = 0.5 S/m) to 7.5 cm,
+// plane wave of 1 V/m along +z polarized along +x at 600 MHz. The far field is checked
+// against the Mie series of the coated sphere, and the radar cross section against the far
+// field.
+TEST_CASE("rcs_coated_sphere", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 2.0e-2;
+  opts.atol = 1.0e-10;
+  opts.paraview_fields = false;  // "SaveStep": 0
+  // |r E| (V) of the Mie series on the E-plane (phi = 0) and H-plane (phi = 90 deg).
+  std::vector<std::array<double, 3>> mie = {
+      {0.0, 0.0, 7.2510022e-02},    {30.0, 0.0, 6.2770498e-02},
+      {60.0, 0.0, 3.8238762e-02},   {90.0, 0.0, 1.3388941e-02},
+      {120.0, 0.0, 2.5369425e-02},  {150.0, 0.0, 4.2185252e-02},
+      {180.0, 0.0, 4.8259146e-02},  {30.0, 90.0, 7.0169882e-02},
+      {60.0, 90.0, 6.4338504e-02},  {90.0, 90.0, 5.7641865e-02},
+      {120.0, 90.0, 5.2317057e-02}, {150.0, 90.0, 4.9228392e-02}};
+  opts.custom_checks["farfield-rE.csv"] =
+      TestFarfieldPlaneWave(opts.rtol, 5.0e-2, 1.0e-3, std::move(mie));
+  opts.custom_checks["farfield-rcs.csv"] =
+      TestRCS(1.0e-8, 1.0, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, true, opts);
+  opts.custom_checks["rcs-monostatic.csv"] =
+      TestRCS(1.0e-8, 1.0, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, true, opts);
+  palace::test::RunRegressionCase("rcs_coated_sphere", "rcs_coated_sphere.json",
+                                  "rcs_coated_sphere", opts);
+}
+
+// The same plane wave on the empty box: the far field measures the leakage of the TF/SF
+// source, which must stay well below the far field of the sphere (-46 dB of its maximum
+// here); the radar cross section is only checked against the far field of the run.
+TEST_CASE("rcs_empty", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 2.0e-2;
+  opts.atol = 1.0e-10;
+  opts.paraview_fields = false;  // "SaveStep": 0
+  opts.custom_checks["farfield-rE.csv"] = TestFarfieldLeakage(1.0e-3);
+  opts.custom_checks["farfield-rcs.csv"] =
+      TestRCS(1.0e-8, 1.0, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, false, opts);
+  opts.custom_checks["rcs-monostatic.csv"] =
+      TestRCS(1.0e-8, 1.0, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, false, opts);
+  palace::test::RunRegressionCase("rcs_coated_sphere", "rcs_empty.json", "rcs_empty", opts);
+}
+
+// A uniform frequency sweep of the coated sphere at first order, from 500 to 700 MHz, and
+// the same with an adaptive sweep, which is checked against the reference data of the
+// uniform sweep (its reference files link to those of rcs_sweep, so that the two cases run
+// in separate directories): the plane wave excitation of the reduced-order model is exact
+// at each frequency, so the outputs agree to AdaptiveTol = 1e-5 (the radar cross section,
+// as the square of the far field, to twice that). The error indicators of the two sweeps
+// differ.
+TEST_CASE("rcs_sweep", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 2.0e-2;
+  opts.atol = 1.0e-10;
+  opts.paraview_fields = false;  // "SaveStep": 0
+  opts.custom_checks["farfield-rcs.csv"] =
+      TestRCS(1.0e-8, 1.0, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, true, opts);
+  opts.custom_checks["rcs-monostatic.csv"] =
+      TestRCS(1.0e-8, 1.0, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, true, opts);
+  palace::test::RunRegressionCase("rcs_coated_sphere", "rcs_sweep.json", "rcs_sweep", opts);
+}
+
+TEST_CASE("rcs_sweep_adaptive", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-7;
+  opts.paraview_fields = false;  // "SaveStep": 0
+  opts.excluded_files = {"error-indicators.csv"};
+  palace::test::RunRegressionCase("rcs_coated_sphere", "rcs_sweep_adaptive.json",
+                                  "rcs_sweep_adaptive", opts);
+}
+
 // --- coaxial + cpw non-adaptive + cpw eigen: reltol still 2e-2 (from  ---
 // --- antenna block), abstol drops to 1e-11 before the coaxial block.  ---
 
@@ -3838,6 +4109,118 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       CHECK_THAT(p, Catch::Matchers::WithinRel(Q[q_p].data[r], 1.0e-9));
     }
   }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "coaxial_lumped_anchor_synth: anchor solve of the synthesized circuit",
+                 "[Serial][Parallel][Regression]")
+{
+  // The coaxial line of coaxial_lumped_pec_synth, driven by a 50 Ω lumped port at one end
+  // and terminated by an inductive lumped port at the other, which is not excited and has
+  // an anchor. Through the driven solver, the exported matrices and orthogonalization
+  // matrix must have the anchor column after the port modes, whose coordinates v satisfy
+  // (Re L⁻¹ + ν² Re C) v = s e_p on the rows and columns of the basis, at the default
+  // screening frequency of the resolved configuration.
+  namespace fs = std::filesystem;
+  constexpr double L = 1.0e-9, f_min = 0.5;
+  const std::string mesh =
+      std::string(PALACE_TEST_DATA_DIR) + "/regression/input/coaxial/mesh/coaxial.msh";
+  nlohmann::json config = {
+      {"Problem", {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir.string()}}},
+      {"Model", {{"Mesh", mesh}, {"L0", 1.0e-3}}},
+      {"Domains",
+       {{"Materials",
+         {{{"Attributes", {1}}, {"Permeability", 1.0}, {"Permittivity", 2.08}}}}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2}}}},
+        {"LumpedPort",
+         {{{"Index", 1},
+           {"Attributes", {3}},
+           {"R", 50.0},
+           {"Direction", "+R"},
+           {"Excitation", 1}},
+          {{"Index", 2},
+           {"Attributes", {4}},
+           {"L", L},
+           {"Direction", "+R"},
+           {"SynthesisAnchor", true}}}}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Device", "CPU"},
+        {"Driven",
+         {{"MinFreq", f_min},
+          {"MaxFreq", 20.0},
+          {"FreqStep", 0.5},
+          {"AdaptiveTol", 1.0e-4},
+          {"AdaptiveCircuitSynthesis", true},
+          {"SaveStep", 0}}},
+        {"Linear",
+         {{"Type", "Default"}, {"KSPType", "GMRES"}, {"Tol", 1.0e-12}, {"MaxIts", 400}}}}}};
+  MPI_Comm comm = palace::Mpi::World();
+  palace::IoData iodata(config, false);
+  // The screening frequency, one tenth of the lowest sweep frequency by default, as the
+  // resolved configuration records it.
+  const double f_nu =
+      palace::IoData::ConcretizeDefaults(
+          iodata, config)["Solver"]["Driven"]["AdaptiveCircuitSynthesisAnchorFreq"]
+          .get<double>();
+  CHECK_THAT(f_nu, Catch::Matchers::WithinRel(0.1 * f_min, 1.0e-12));
+  palace::MakeOutputFolder(iodata, comm);
+  palace::BlockTimer::Reset();
+  palace::Run(iodata, comm, palace::utils::ConfigureOmp());
+  palace::Mpi::Barrier(comm);
+  if (!palace::Mpi::Root(comm))
+  {
+    return;
+  }
+
+  // A synthesized matrix (column c header = node label, data[r] = M(r, c)).
+  auto read = [](const fs::path &p, std::vector<std::string> &labels) -> Eigen::MatrixXd
+  {
+    REQUIRE(fs::is_regular_file(p));
+    palace::TableWithCSVFile w(p.string(), true);
+    palace::Table &t = w.table;
+    Eigen::MatrixXd M(t.n_rows(), t.n_cols());
+    labels.clear();
+    for (std::size_t c = 0; c < t.n_cols(); c++)
+    {
+      labels.push_back(t[c].header_text);
+      for (std::size_t r = 0; r < t.n_rows(); r++)
+      {
+        M(r, c) = t[c].data[r];
+      }
+    }
+    return M;
+  };
+  std::vector<std::string> labels, labels_R, labels_L;
+  const Eigen::MatrixXd C = read(temp_dir / "rom-C-re.csv", labels);
+  const Eigen::MatrixXd L_inv = read(temp_dir / "rom-Linv-re.csv", labels_L);
+  const Eigen::MatrixXd R = read(temp_dir / "rom-orthogonalization-matrix-R.csv", labels_R);
+  REQUIRE(labels.size() >= 3);
+  CHECK(labels[0] == "port_1_re");
+  CHECK(labels[1] == "port_2_re");
+  CHECK(labels[2] == "anchor_2_re");
+  CHECK(labels_L == labels);
+  const long n = R.rows();
+  REQUIRE(R.cols() == n);
+  REQUIRE(labels_R.size() == static_cast<std::size_t>(n));
+  CHECK(labels_R[2] == "anchor_2_re");
+  REQUIRE(C.rows() >= n);
+
+  const double nu = 2.0 * std::numbers::pi * f_nu * 1.0e9;
+
+  // The coordinates of the anchor, with the port rows divided by their diagonal entries.
+  Eigen::VectorXd v = R.col(2);
+  for (long i = 0; i < 2; i++)
+  {
+    v(i) /= R(i, i);
+  }
+  const Eigen::VectorXd r =
+      (L_inv.topLeftCorner(n, n) + nu * nu * C.topLeftCorner(n, n)) * v;
+  Eigen::VectorXd r_off = r;
+  r_off(1) = 0.0;
+  INFO("identity residual " << r_off.norm() / std::abs(r(1)));
+  CHECK(r_off.norm() <= 1.0e-8 * std::abs(r(1)));
 }
 
 TEST_CASE("rational_impedance", "[Serial][Parallel][GPU][Regression]")
