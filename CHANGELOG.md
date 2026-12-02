@@ -349,6 +349,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a station of weight zero is no member; byte-equal problems folded by sha.
     `cover_ref.py`: the section cover of record, ported (the model key K4 read in 2D and
     round 13's greedy: a representative serves only what lies within t of it).
+    `plan.py`: the library's build plan, a bounded cover of built representatives (one
+    k-d tree query a ball, no ball or pair list held; the curvature within t at the box
+    wall; built representatives first, in their ranks; one that did not build re-covered
+    before the fallback, at most three times; the run-time choice the first within t).
     Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
