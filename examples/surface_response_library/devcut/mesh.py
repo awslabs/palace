@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 
-from . import gates, jgap, recipe, records
+from . import gates, jgap, recipe, records, vzone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -55,13 +55,14 @@ class Worker:
                 self.done.set()
         self.done.set()
 
-    def job(self, d, tag, numbers, timeout, gap_stations=False):
+    def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want = "DONE %s %s" % (d, tag)
         self.done.clear()
-        self.p.stdin.write("%s %s %r %r %r %r %r %d\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
-                                                                               int(bool(gap_stations)))))
+        vz = " 1" if vertex_zones else ""  # P10b-3 VERTEX-ZONE: the 9th token only when on (the job line of today else)
+        self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
+                                                                                 int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
         ok = self.done.wait(timeout)
         died = self.p.poll() is not None
@@ -101,12 +102,15 @@ def join(d, tag, gmsh):
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
     """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
-    recipe.GAP_STATIONS_TAGS), a two-plane thick leg joined, the gates."""
+    recipe.GAP_STATIONS_TAGS; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG), a two-plane thick
+    leg joined, the gates."""
     t0 = time.time()
-    b11 = tag in recipe.GAP_STATIONS_TAGS
-    st = w.job(d, tag, numbers, timeout, gap_stations=b11)
+    b11, vz = tag in recipe.GAP_STATIONS_TAGS, tag == recipe.VZONE_RETRY_TAG
+    st = w.job(d, tag, numbers, timeout, gap_stations=b11, **({"vertex_zones": True} if vz else {}))  # absent = today's call
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2)}
+    if vz:
+        rec["vertex_zones"] = True
     mp = os.path.join(d, "mesh-%s.json" % tag)
     if st == "DONE" and os.path.exists(mp):
         with open(mp) as f:
@@ -153,7 +157,10 @@ def base_and_retry(w, dev, d, R):
         with open(os.path.join(d, "gates-base.json")) as f:
             trig = jgap.gapgrade_trigger(json.load(f), facts, pset, squares, cls, R)
     rec["junction_gap_trigger"] = trig
-    retry = recipe.retry_tag(r0["gates"]["failed"], trig)
+    vzn = vzone.retry_zones(d, "base", R) if r0["gates"]["failed"] == ["G7"] else 0  # P10b-3 VERTEX-ZONE's trigger
+    if vzn:
+        rec["vertex_zones"] = vzn
+    retry = recipe.retry_tag(r0["gates"]["failed"], trig, vzn > 0)
     if r0["gates"]["pass"]:
         rec.update({"final": "PASS", "final_tag": "base"})
     elif retry is not None:

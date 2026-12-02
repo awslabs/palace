@@ -15,11 +15,19 @@ PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundin
 PROFILE_OF_RECORD = (0.1, 0.05, 90.0, 0.0, 0.0)
 # (r, t, lc_fine, lc_far) in um: the thick mesh's radial first row and tangential size; the thin mesh's fine and far sizes;
 # gapgrade (P10c, 5.3) = the base numbers + rule B11 in the thick mesh (the band's stations graded from the B8 zones)
-RECIPES = {"base": (0.01, 0.25, 0.25, 0.5), "half": (0.005, 0.125, 0.125, 0.25), "gapgrade": (0.01, 0.25, 0.25, 0.5)}
+RECIPES = {"base": (0.01, 0.25, 0.25, 0.5), "half": (0.005, 0.125, 0.125, 0.25), "gapgrade": (0.01, 0.25, 0.25, 0.5),
+           "vzone": (0.01, 0.25, 0.25, 0.5)}
 GAP_STATIONS_TAGS = frozenset({"gapgrade"})  # rule B11 (the mesher's keyword gap_stations) on in these attempts
 RETRY_ON = frozenset({"G4", "G7"})  # THE ONE RETRY is made only when every failed gate is one of these (4.4)
 RETRY_TAG = "half"  # never for NO-MESH, JOIN, a thin-only G6, or any other failure
 JGAP_RETRY_TAG = "gapgrade"  # in place of the half where the class-bounded trigger holds (devcut.jgap; 5.4, P10BC-R4)
+# P10b-3 rule VERTEX-ZONE (devcut.vzone; lane idv2-p10b3 FIX-NOTE s.4): in place of the half where G7 alone failed, on the
+# thick mesh alone, and the cut has a vertex the rule zones: 'vzone' = the base numbers + the zones in the thick sets; the
+# same retry at a corner level. Size 0.85 R (the bar 1.12 R over the mesher's measured 12 % overshoot of a zone's size,
+# 15 % under it), half-width 2 R (the farthest high target, 1.08 R from the vertex, + one realised edge, 0.95 R), turn
+# 10 deg (below it the wedge's arc at R, R x turn < 0.17 R, is under the region's own triangles there)
+VZONE_RETRY_TAG = "vzone"
+VZONE_SIZE_R, VZONE_HALF_R, VZONE_MIN_TURN_DEG = 0.85, 2.0, 10.0
 JGAP_K = 160  # the junction-gap class's mode count (5.3; flagged in the build record; K's use is the drive set's)
 JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of every model of the class that builds
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
@@ -49,13 +57,16 @@ def numbers(facts, tag):
     return r, t, lcf, lcfar
 
 
-def retry_tag(failed, junction_gap_rays=False):
+def retry_tag(failed, junction_gap_rays=False, vertex_zones=False):
     """THE ONE RETRY (4.4): 'gapgrade' where the class-bounded trigger holds (JUNCTION_GAP_RAYS: devcut.jgap.
-    gapgrade_trigger, which requires every failed gate to be G4), else the half recipe when every failed gate is G4 or
-    G7; None otherwise (NO-MESH, JOIN, TIMEOUT, GATE-ERROR, CUT-DOMAIN, a thin-only G6, ...: never retried)."""
+    gapgrade_trigger, which requires every failed gate to be G4), 'vzone' where VERTEX-ZONE's trigger holds
+    (VERTEX_ZONES: devcut.vzone.thick_only_g7 and a zoned vertex in the cut), else the half recipe when every failed gate
+    is G4 or G7; None otherwise (NO-MESH, JOIN, TIMEOUT, GATE-ERROR, CUT-DOMAIN, a thin-only G6, ...: never retried)."""
     failed = set(failed)
     if junction_gap_rays and failed == {"G4"}:
         return JGAP_RETRY_TAG
+    if vertex_zones and failed == {"G7"}:
+        return VZONE_RETRY_TAG
     return RETRY_TAG if failed and failed <= RETRY_ON else None
 
 
@@ -70,5 +81,6 @@ def constants():
     return {"recipe_version": RECIPE_VERSION, "profile": dict(zip(PROFILE_NAMES, PROFILE_OF_RECORD)),
             "recipes": {k: list(v) for k, v in RECIPES.items()}, "retry_on": sorted(RETRY_ON), "retry_tag": RETRY_TAG,
             "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG, "jgap_K": JGAP_K,
-            "jgap_departure": JGAP_DEPARTURE,
+            "jgap_departure": JGAP_DEPARTURE, "vzone_retry_tag": VZONE_RETRY_TAG, "vzone_size_R": VZONE_SIZE_R,
+            "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG,
             "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR}

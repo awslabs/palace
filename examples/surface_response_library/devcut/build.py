@@ -13,20 +13,22 @@ import os
 import time
 import traceback
 
-from . import gates, mesh, recipe, records, window
+from . import gates, mesh, recipe, records, vzone, window
 from .cut import PAD_UM
 
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
 
 
-def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False):
+def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False):
     """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS (rule B11 as in the
-    passing attempt: GAP_STATIONS), the join of a two-plane cut, the gates; the worker's thin mesh beside it (the passing
-    thin mesh again) is removed (not a level)."""
+    passing attempt: GAP_STATIONS; VERTEX-ZONE's zoned thick sets: VERTEX_ZONES), the join of a two-plane cut, the gates;
+    the worker's thin mesh beside it (the passing thin mesh again) is removed (not a level)."""
     t0 = time.time()
-    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations)
+    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **({"vertex_zones": True} if vertex_zones else {}))
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
            "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2)}
+    if vertex_zones:
+        rec["vertex_zones"] = True
     mp = os.path.join(d, "mesh-%s.json" % tag)
     if s == "DONE" and os.path.exists(mp):
         with open(mp) as f:
@@ -161,9 +163,13 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     if rec.get("base", {}).get("final") == "PASS":
         tag0 = rec["base"]["final_tag"]
         a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
-        for tag in levels:
-            rec["levels"].append(level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R,
-                                       a0.get("gap_stations", False)))
+        for tag in levels:  # P10b-3 VERTEX-ZONE: a vzone attempt's levels keep the zones; a level failing G7 alone on its
+            vz = bool(a0.get("vertex_zones"))  # thick mesh alone takes the zones as its one retry ("first": the level before)
+            args = (w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R, a0.get("gap_stations", False))
+            L = level(*args, vertex_zones=vz)
+            if not vz and L["gates"]["failed"] == ["G7"] and vzone.retry_zones(d, tag, R):
+                L = dict(level(*args, vertex_zones=True), first=L)
+            rec["levels"].append(L)
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))

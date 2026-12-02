@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # THE MESH WORKER of the device-cut builder (design note P10b+c 4.1, 4.6-4.7; ported from
 # the builders' tools/v3/worker.jl): ONE Julia process meshes many attempts. Jobs on stdin,
-# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO B11" (devcut.mesh writes every
+# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO B11 [VZ]" (devcut.mesh writes every
 # number in full precision; the values PARSED here are the ones recorded; B11 = 0 | 1: P10c's
-# rule B11, the window mesher's keyword gap_stations, off | on). For each job:
+# rule B11, the window mesher's keyword gap_stations, off | on; VZ = 0 | 1, absent = 0: P10b-3
+# rule VERTEX-ZONE, the thick leg reads DIR/pset-*.vz.json (devcut.vzone) in place of
+# DIR/pset-*.json; the thin leg never). For each job:
 #   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
 #          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
 #          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
@@ -118,10 +120,12 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) == 8 || continue
+    length(parts) in (8, 9) || continue
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
+    vz = length(parts) == 9 && parse(Int, parts[9]) == 1
+    thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
         "tangential_um" => t,
@@ -130,14 +134,15 @@ for line in eachline(stdin)
         "mesher" => "window_validation",
         "vertex_column_z_ratio" => vcz,
         "gap_stations" => b11,
-        "collinear_roundoff" => COLLINEAR_ROUNDOFF
+        "collinear_roundoff" => COLLINEAR_ROUNDOFF,
+        "vertex_zones" => vz
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
         rec["thick_planes"] = Dict(
             p => run_one(
                 () -> thick(
-                    joinpath(d, "pset-plane-$(p).json"),
+                    thickset("pset-plane-$(p).json"),
                     r,
                     t,
                     joinpath(d, "thick-$(tag)-plane-$(p).msh2"),
@@ -167,7 +172,7 @@ for line in eachline(stdin)
     else
         rec["thick"] = run_one(
             () -> thick(
-                joinpath(d, "pset-thick.json"),
+                thickset("pset-thick.json"),
                 r,
                 t,
                 joinpath(d, "thick-$(tag).msh2"),
