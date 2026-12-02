@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <utility>
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -353,14 +354,14 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
     }
   }
   auto GlobalElement = [elem_offset](int e)
-  { return static_cast<double>(elem_offset + e); };
+  { return static_cast<real_t>(elem_offset + e); };
 
   // Union-find where each component carries the smallest global element number of its
   // members as its label.
   const int nn = static_cast<int>(node_elem.size());
   std::vector<int> parent(nn);
   std::iota(parent.begin(), parent.end(), 0);
-  std::vector<double> label(nn);
+  std::vector<real_t> label(nn);
   for (int k = 0; k < nn; k++)
   {
     label[k] = GlobalElement(node_elem[k]);
@@ -424,18 +425,18 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
   {
     // Globally unique vertex identifiers: (rank, local index) of the owning process, which
     // is the master of the group of a shared vertex.
-    std::vector<double> vert_id(nv);
+    std::vector<real_t> vert_id(nv);
     for (int v = 0; v < nv; v++)
     {
-      vert_id[v] = std::ldexp(static_cast<double>(Mpi::Rank(comm)), 32) + v;
+      vert_id[v] = std::ldexp(static_cast<real_t>(Mpi::Rank(comm)), 32) + v;
     }
     {
-      std::vector<double> buf(shared_verts.size());
+      std::vector<real_t> buf(shared_verts.size());
       for (std::size_t p = 0; p < shared_verts.size(); p++)
       {
         buf[p] = vert_id[shared_verts[p]];
       }
-      gc_vert->Bcast<double>(buf.data());
+      gc_vert->Bcast<real_t>(buf.data());
       for (std::size_t p = 0; p < shared_verts.size(); p++)
       {
         vert_id[shared_verts[p]] = buf[p];
@@ -462,7 +463,7 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
         continue;
       }
       mesh.GetFaceVertices(f, fv);
-      std::vector<std::pair<double, int>> verts;
+      std::vector<std::pair<real_t, int>> verts;
       for (auto v : fv)
       {
         verts.emplace_back(GlobalVertex(v), v);
@@ -478,7 +479,7 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
       if (dim == 3)
       {
         mesh.GetFaceEdges(f, fe, fo);
-        std::vector<std::pair<std::array<double, 2>, int>> edges;
+        std::vector<std::pair<std::array<real_t, 2>, int>> edges;
         for (auto edge : fe)
         {
           mesh.GetEdgeVertices(edge, edge_verts);
@@ -496,14 +497,14 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
         }
       }
     }
-    std::vector<double> buf(slot_node.size());
+    std::vector<real_t> buf(slot_node.size());
     while (true)
     {
       for (std::size_t k = 0; k < slot_node.size(); k++)
       {
         buf[k] = (slot_node[k] >= 0) ? label[Find(slot_node[k])] : mfem::infinity();
       }
-      ReduceShared(*gc_slots, faces, nslots, buf, mfem::GroupCommunicator::Min<double>);
+      ReduceShared(*gc_slots, faces, nslots, buf, mfem::GroupCommunicator::Min<real_t>);
       int changed = 0;
       for (std::size_t k = 0; k < slot_node.size(); k++)
       {
@@ -539,7 +540,7 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
       EntityInfo{(dim == 3) ? nf : 0, gc_face.get(), &shared_faces}};
   auto EntityReduce = [&](auto &&value, bool use_max)
   {
-    std::array<std::vector<double>, 3> out;
+    std::array<std::vector<real_t>, 3> out;
     for (int type = VERTEX; type <= FACE; type++)
     {
       const auto &info = entity_info[type];
@@ -547,7 +548,7 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
     }
     for (int k = 0; k < nn; k++)
     {
-      const double v = value(k);
+      const real_t v = value(k);
       if (!std::isnan(v))
       {
         auto &x = out[node_type[k]][node_ent[k]];
@@ -560,15 +561,15 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
       if (type != FACE || dim == 3)
       {
         ReduceSharedEntities(*info.gc, *info.shared, out[type],
-                             use_max ? mfem::GroupCommunicator::Max<double>
-                                     : mfem::GroupCommunicator::Min<double>);
+                             use_max ? mfem::GroupCommunicator::Max<real_t>
+                                     : mfem::GroupCommunicator::Min<real_t>);
       }
     }
     return out;
   };
 
   // An entity is split when the elements around it form more than one group.
-  std::vector<double> comp(nn);
+  std::vector<real_t> comp(nn);
   for (int k = 0; k < nn; k++)
   {
     comp[k] = label[Find(k)];
@@ -606,7 +607,7 @@ CrackSides ComputeCrackSides(const mfem::ParMesh &cmesh,
       auto next = EntityReduce(
           [&](int k)
           {
-            const double p = prev[node_type[k]][node_ent[k]];
+            const real_t p = prev[node_type[k]][node_ent[k]];
             return (comp[k] > p) ? comp[k] : std::nan("");
           },
           false);
@@ -658,7 +659,7 @@ namespace
 // the vertex lists of edges and faces, in MFEM's local ordering.
 struct ReferenceTopology
 {
-  std::vector<std::array<double, 3>> verts;
+  std::vector<std::array<real_t, 3>> verts;
   std::vector<std::vector<int>> edges, faces;
 };
 
@@ -718,11 +719,11 @@ const ReferenceTopology &GetReferenceTopology(mfem::Geometry::Type geom)
   return *t;
 }
 
-using Point = std::array<double, 3>;
+using Point = std::array<real_t, 3>;
 
 bool SamePoint(const Point &p, const Point &q)
 {
-  constexpr double tol = 1.0e-10;
+  constexpr real_t tol = RoundoffTol(1.0e-10);
   return std::abs(p[0] - q[0]) < tol && std::abs(p[1] - q[1]) < tol &&
          std::abs(p[2] - q[2]) < tol;
 }
@@ -737,7 +738,7 @@ Point Cross(const Point &a, const Point &b)
   return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
-double Dot(const Point &a, const Point &b)
+real_t Dot(const Point &a, const Point &b)
 {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -745,14 +746,14 @@ double Dot(const Point &a, const Point &b)
 // Point on the (closed) segment [a, b].
 bool OnSegment(const Point &p, const Point &a, const Point &b)
 {
-  constexpr double tol = 1.0e-10;
+  constexpr real_t tol = RoundoffTol(1.0e-10);
   const auto ab = Sub(b, a), ap = Sub(p, a);
   const auto c = Cross(ab, ap);
   if (Dot(c, c) > tol * tol * Dot(ab, ab))
   {
     return false;
   }
-  const double t = Dot(ap, ab) / Dot(ab, ab);
+  const real_t t = Dot(ap, ab) / Dot(ab, ab);
   return t > -tol && t < 1.0 + tol;
 }
 
@@ -760,7 +761,7 @@ bool OnSegment(const Point &p, const Point &a, const Point &b)
 // reference element, it then lies on the face.
 bool OnFacePlane(const Point &p, const std::vector<Point> &face)
 {
-  constexpr double tol = 1.0e-10;
+  constexpr real_t tol = RoundoffTol(1.0e-10);
   const auto n = Cross(Sub(face[1], face[0]), Sub(face[2], face[0]));
   return std::abs(Dot(n, Sub(p, face[0]))) < tol * std::sqrt(Dot(n, n));
 }
@@ -832,8 +833,8 @@ CrackSides InheritCrackSides(int dim, const std::vector<mfem::Geometry::Type> &f
     pts.resize(nv_f);
     for (int i = 0; i < nv_f; i++)
     {
-      pts[i] = {pm(0, i), (pm.Height() > 1) ? pm(1, i) : 0.0,
-                (pm.Height() > 2) ? pm(2, i) : 0.0};
+      pts[i] = {pm(0, i), (pm.Height() > 1) ? pm(1, i) : real_t{0},
+                (pm.Height() > 2) ? pm(2, i) : real_t{0}};
     }
 
     // Local index of the smallest entity of the parent containing all given points (the
@@ -988,7 +989,7 @@ const std::vector<int> &GetReferenceFacetVertices(mfem::Geometry::Type geom, int
 }
 
 // Measure of a segment, triangle, or (planar) quadrilateral with the given vertices.
-double Measure(const std::vector<Point> &x)
+real_t Measure(const std::vector<Point> &x)
 {
   if (x.size() == 2)
   {
@@ -1006,7 +1007,7 @@ double Measure(const std::vector<Point> &x)
 struct RootFacet
 {
   int root, facet;
-  double fraction;
+  real_t fraction;
 };
 
 // The root element entity containing the local codimension-1 entity f of the local element
@@ -1020,8 +1021,8 @@ RootFacet GetRootFacet(const mfem::Mesh &mesh, const mfem::CoarseFineTransformat
   std::vector<Point> x;
   for (auto v : GetReferenceFacetVertices(mesh.GetElementGeometry(e), f))
   {
-    x.push_back(
-        {pm(0, v), (pm.Height() > 1) ? pm(1, v) : 0.0, (pm.Height() > 2) ? pm(2, v) : 0.0});
+    x.push_back({pm(0, v), (pm.Height() > 1) ? pm(1, v) : real_t{0},
+                 (pm.Height() > 2) ? pm(2, v) : real_t{0}});
   }
   const int facet = FindReferenceFacet(root_geom, x);
   if (facet < 0)
@@ -1105,7 +1106,7 @@ bool ComputeRootCrackSides(const mfem::ParMesh &cmesh,
   // marked faces). Interior boundaries must be unions of faces of the root elements.
   int valid = 1;
   std::vector<int> sheet, exterior;
-  std::vector<double> sheet_fraction;
+  std::vector<real_t> sheet_fraction;
   auto Append = [&](std::vector<int> &list, int e, int f)
   {
     const auto [root, facet, fraction] = GetRootFacet(mesh, cf, e, f);
@@ -1152,7 +1153,7 @@ bool ComputeRootCrackSides(const mfem::ParMesh &cmesh,
     std::unordered_map<int, int> node_vertex;
     std::vector<std::vector<int>> root_vertices(num_roots);
     mfem::Array<int> nodes;
-    const double origin[3] = {0.0, 0.0, 0.0};
+    const real_t origin[3] = {0.0, 0.0, 0.0};
     for (int r = 0; r < num_roots; r++)
     {
       ncmesh.GetElementCornerNodes(r, nodes);
@@ -1171,7 +1172,7 @@ bool ComputeRootCrackSides(const mfem::ParMesh &cmesh,
       root->SetAttribute(el.GetAttribute());
       root_mesh.AddElement(root);
     }
-    std::map<std::vector<int>, double> facets;  // Covered fraction of each marked face
+    std::map<std::vector<int>, real_t> facets;  // Covered fraction of each marked face
     for (std::size_t i = 0; i < global_sheet.size(); i += 2)
     {
       const int r = global_sheet[i], k = global_sheet[i + 1];
@@ -1495,7 +1496,7 @@ void BuildBrokenProlongation(const mfem::ParMesh &mesh, mfem::HypreParMatrix &P,
   int *diag_i = mfem::Memory<int>(nrows + 1), *offd_i = mfem::Memory<int>(nrows + 1);
   std::vector<int> diag_j;
   std::vector<HYPRE_BigInt> offd_col;
-  std::vector<double> diag_a, offd_a;
+  std::vector<real_t> diag_a, offd_a;
   diag_i[0] = offd_i[0] = 0;
   int num_invalid = 0;
   for (int r = 0; r < nrows; r++)
@@ -1533,7 +1534,7 @@ void BuildBrokenProlongation(const mfem::ParMesh &mesh, mfem::HypreParMatrix &P,
         const int c = offd.GetJ()[k], v = ver ? ver[entry++] : 0;
         const bool valid = (v < std::lround(ghost_versions[c]));
         num_invalid += !valid;
-        const double g = (v > 0 && valid) ? ghost_copy[c] + v - 1 : ghost_col[c];
+        const real_t g = (v > 0 && valid) ? ghost_copy[c] + v - 1 : ghost_col[c];
         offd_col.push_back(static_cast<HYPRE_BigInt>(g));
         offd_a.push_back(offd.GetData()[k]);
       }
@@ -1554,8 +1555,8 @@ void BuildBrokenProlongation(const mfem::ParMesh &mesh, mfem::HypreParMatrix &P,
   const int diag_nnz = static_cast<int>(diag_j.size()),
             offd_nnz = static_cast<int>(offd_col.size());
   int *diag_jj = mfem::Memory<int>(diag_nnz), *offd_jj = mfem::Memory<int>(offd_nnz);
-  double *diag_aa = mfem::Memory<double>(diag_nnz),
-         *offd_aa = mfem::Memory<double>(offd_nnz);
+  real_t *diag_aa = mfem::Memory<real_t>(diag_nnz),
+         *offd_aa = mfem::Memory<real_t>(offd_nnz);
   std::copy(diag_j.begin(), diag_j.end(), diag_jj);
   std::copy(diag_a.begin(), diag_a.end(), diag_aa);
   std::copy(offd_a.begin(), offd_a.end(), offd_aa);

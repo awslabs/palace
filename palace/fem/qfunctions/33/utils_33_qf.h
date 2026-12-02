@@ -33,7 +33,8 @@ CEED_QFUNCTION_HELPER CeedScalar AdjJt33(const CeedScalar J[9], CeedScalar adjJt
   adjJt[2] = J[3] * J[7] - J[6] * J[4];
   adjJt[5] = J[6] * J[1] - J[0] * J[7];
   adjJt[8] = J[0] * J[4] - J[3] * J[1];
-  return ComputeDet ? (J[0] * adjJt[0] + J[1] * adjJt[1] + J[2] * adjJt[2]) : 0.0;
+  return ComputeDet ? (J[0] * adjJt[0] + J[1] * adjJt[1] + J[2] * adjJt[2])
+                    : (CeedScalar)0.0;
 }
 
 // Compute y = A x for a 3x3 matrix A stored column-major.

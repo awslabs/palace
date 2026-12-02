@@ -6,12 +6,14 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <numeric>
 #include <tuple>
 #include "fem/coefficient.hpp"
 #include "fem/mesh.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -25,12 +27,11 @@ void NormalizeReferencePoint(mfem::IntegrationPoint &ip);
 
 CoordinateKey MakeCoordinateKey(mfem::IntegrationPoint ip)
 {
-  // Reference-coordinate signed zero is not a distinct evaluation point. We retain
-  // every other IEEE-754 coordinate bit exactly and intentionally do not inspect the
-  // quadrature weight: it is irrelevant to a physical point-value evaluation.
+  // Reference-coordinate signed zero is not a distinct evaluation point. Coordinates are
+  // otherwise matched as ReferenceKey does, and the quadrature weight is intentionally
+  // left out: it is irrelevant to a physical point-value evaluation.
   NormalizeReferencePoint(ip);
-  return {std::bit_cast<long long>(ip.x), std::bit_cast<long long>(ip.y),
-          std::bit_cast<long long>(ip.z)};
+  return {ReferenceKey(ip.x), ReferenceKey(ip.y), ReferenceKey(ip.z)};
 }
 
 void AppendPointRuleSignature(std::vector<long long> &key,
@@ -39,10 +40,10 @@ void AppendPointRuleSignature(std::vector<long long> &key,
   key.push_back(static_cast<long long>(pts.size()));
   for (const auto &ip : pts)
   {
-    key.push_back(std::bit_cast<long long>(ip.x));
-    key.push_back(std::bit_cast<long long>(ip.y));
-    key.push_back(std::bit_cast<long long>(ip.z));
-    key.push_back(std::bit_cast<long long>(ip.weight));
+    key.push_back(ReferenceKey(ip.x));
+    key.push_back(ReferenceKey(ip.y));
+    key.push_back(ReferenceKey(ip.z));
+    key.push_back(ReferenceKey(ip.weight));
   }
 }
 
@@ -74,7 +75,7 @@ bool CanonicalPointLess(const mfem::IntegrationPoint &a, const mfem::Integration
 int ReferenceFacet(mfem::Geometry::Type geometry,
                    const std::vector<mfem::IntegrationPoint> &points)
 {
-  constexpr double tol = 1.0e-12;
+  constexpr real_t tol = RoundoffTol(1.0e-12);
   auto OnFacet = [&](auto predicate)
   {
     return !points.empty() &&

@@ -17,6 +17,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -64,7 +65,7 @@ void SuperconductorSheetOperator::SetUpBoundaryProperties(
     // Two-sided sheet: the diagonal self-term inductance of each side is λ·tanh(d/λ), so
     // 1/Ls = coth(d/λ)/λ, and the cross term is assembled with it in
     // AssembleBrokenSheetMatrix. Otherwise the single-sheet L_ksq applies.
-    const double Ls =
+    const real_t Ls =
         data.two_sided
             ? data.lambda_L * std::tanh(data.thickness / data.lambda_L)
             : ((data.Ls > 0.0) ? data.Ls
@@ -156,8 +157,8 @@ void SuperconductorSheetOperator::PrintBoundaryInfo(const Units &units,
   Mpi::Print("{}", fmt::to_string(buffer));
 }
 
-double SuperconductorSheetOperator::KineticSheetInductance(double lambda_L,
-                                                           double thickness)
+real_t SuperconductorSheetOperator::KineticSheetInductance(real_t lambda_L,
+                                                           real_t thickness)
 {
   // Finite-thickness London sheet inductance L_ksq = lambda * coth(d/lambda), with
   // coth(x) = 1/tanh(x). Reduces to lambda^2/d for d << lambda; saturates at lambda for
@@ -176,7 +177,7 @@ mfem::Array<int> SuperconductorSheetOperator::GetAttrList() const
 }
 
 void SuperconductorSheetOperator::AddStiffnessBdrCoefficients(
-    double coeff, MaterialPropertyCoefficient &fb) const
+    real_t coeff, MaterialPropertyCoefficient &fb) const
 {
   // Kinetic sheet inductance boundaries: add (coeff / L_ksq) as a tangential surface mass.
   for (const auto &bdr : boundaries)
@@ -187,7 +188,7 @@ void SuperconductorSheetOperator::AddStiffnessBdrCoefficients(
     }
     for (auto attr : bdr.attr_list)
     {
-      const double s = bdr.attr_scaling.at(attr);
+      const real_t s = bdr.attr_scaling.at(attr);
       fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(attr), coeff / (bdr.Ls * s));
     }
   }
@@ -251,7 +252,7 @@ std::vector<int> GetFaceAttributes(const mfem::ParMesh &cmesh, const std::set<in
 
 // Add the tangential surface mass ∫ coeff u_t·v_t over the local face i of element e, with
 // the shape functions of the element, to elmat (in the reference element DOFs).
-void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, double coeff,
+void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, real_t coeff,
                         const mfem::FiniteElement &fe, mfem::IsoparametricTransformation &T,
                         mfem::DenseMatrix &elmat)
 {
@@ -262,7 +263,7 @@ void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, double coeff,
   const mfem::IntegrationRule &verts = *mfem::Geometries.GetVertices(el.GetGeometryType());
   const mfem::IntegrationRule &ir =
       mfem::IntRules.Get(face_geom, fem::DefaultIntegrationOrder::Get(mesh, face_geom));
-  double V[4][3];
+  real_t V[4][3];
   for (int k = 0; k < nfv; k++)
   {
     const auto &v = verts.IntPoint(fv[k]);
@@ -278,8 +279,8 @@ void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, double coeff,
     // Point on the face in the reference element, and the tangent vectors of the face
     // parametrization.
     const mfem::IntegrationPoint &ipf = ir.IntPoint(q);
-    const double x = ipf.x, y = ipf.y;
-    double X[3], dx[3], dy[3];
+    const real_t x = ipf.x, y = ipf.y;
+    real_t X[3], dx[3], dy[3];
     for (int c = 0; c < 3; c++)
     {
       if (nfv == 3)
@@ -300,7 +301,7 @@ void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, double coeff,
     ip.Set3(X[0], X[1], X[2]);
     T.SetIntPoint(&ip);
     const mfem::DenseMatrix &J = T.Jacobian();
-    double t1[3], t2[3], n[3];
+    real_t t1[3], t2[3], n[3];
     for (int r = 0; r < 3; r++)
     {
       t1[r] = J(r, 0) * dx[0] + J(r, 1) * dx[1] + J(r, 2) * dx[2];
@@ -309,7 +310,7 @@ void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, double coeff,
     n[0] = t1[1] * t2[2] - t1[2] * t2[1];
     n[1] = t1[2] * t2[0] - t1[0] * t2[2];
     n[2] = t1[0] * t2[1] - t1[1] * t2[0];
-    const double dA = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    const real_t dA = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     for (auto &c : n)
     {
       c /= dA;
@@ -319,7 +320,7 @@ void AddElementFaceMass(const mfem::ParMesh &mesh, int e, int i, double coeff,
     {
       un(a) = vshape(a, 0) * n[0] + vshape(a, 1) * n[1] + vshape(a, 2) * n[2];
     }
-    const double w = coeff * ipf.weight * dA;
+    const real_t w = coeff * ipf.weight * dA;
     for (int b = 0; b < ndof; b++)
     {
       for (int a = 0; a < ndof; a++)
@@ -345,7 +346,7 @@ SuperconductorSheetOperator::AssembleBrokenSheetMatrix(
   MPI_Comm comm = nd_fespace.GetComm();
 
   // Coefficients a + b (each side) and b (sum of the sides) per film attribute.
-  std::map<int, std::pair<double, double>> coeffs;
+  std::map<int, std::pair<real_t, real_t>> coeffs;
   std::set<int> attrs;
   for (const auto &bdr : boundaries)
   {
@@ -353,8 +354,8 @@ SuperconductorSheetOperator::AssembleBrokenSheetMatrix(
     {
       continue;
     }
-    const double D = bdr.thickness / bdr.lambda_L;
-    const double a = 1.0 / (bdr.lambda_L * std::tanh(D)),
+    const real_t D = bdr.thickness / bdr.lambda_L;
+    const real_t a = 1.0 / (bdr.lambda_L * std::tanh(D)),
                  b = 1.0 / (bdr.lambda_L * std::sinh(D));
     for (auto attr : bdr.attr_list)
     {
@@ -434,7 +435,7 @@ SuperconductorSheetOperator::AssembleBrokenSheetMatrix(
     // One-sided sheets: each boundary element is integrated by its adjacent element with
     // the DOFs of its side, so that a sheet standing on one side of a two-sided film reads
     // the versions of that side (both sides read a sheet away from the films).
-    std::map<int, double> one_sided;
+    std::map<int, real_t> one_sided;
     for (const auto &bdr : boundaries)
     {
       if (!bdr.two_sided)

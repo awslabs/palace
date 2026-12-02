@@ -13,6 +13,7 @@
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -277,7 +278,7 @@ void DomainPostOperator::SetUpFrequencyDependentForms(
       MaterialPropertyCoefficient f(mat_op.MaxCeedAttribute());
       if (!attributes.empty())
       {
-        f.AddMaterialProperty(mat_op.GetCeedAttributes(attributes), 1.0);
+        f.AddMaterialProperty(mat_op.GetCeedAttributes(attributes), real_t{1});
       }
       // Only ever applied, as M_elec_i: assembled on the lossy element set, which contains
       // the material (SpaceOperator::SetUpCeedElementSets).
@@ -328,7 +329,7 @@ double DomainPostOperator::GetFrequencyDependentEnergyWeight(std::size_t materia
              : mat_op->GetFrequencyDependentSusceptibilityReal(material_idx, omega);
 }
 
-double DomainPostOperator::ElectricFieldEnergy(const Operator &M,
+real_t DomainPostOperator::ElectricFieldEnergy(const Operator &M,
                                                const FrequencyDependentForms &M_fd,
                                                const GridFunction &E, double omega,
                                                ElectricEnergy type) const
@@ -336,7 +337,7 @@ double DomainPostOperator::ElectricFieldEnergy(const Operator &M,
   auto dot = [&](const Operator &op)
   {
     op.Mult(E.Real(), D);
-    double d = linalg::LocalDot(E.Real(), D);
+    real_t d = linalg::LocalDot(E.Real(), D);
     if (E.HasImag())
     {
       op.Mult(E.Imag(), D);
@@ -344,7 +345,7 @@ double DomainPostOperator::ElectricFieldEnergy(const Operator &M,
     }
     return d;
   };
-  double energy = dot(M);
+  real_t energy = dot(M);
   for (const auto &[m, op] : M_fd)
   {
     energy += GetFrequencyDependentEnergyWeight(m, omega, type) * dot(*op);
@@ -353,13 +354,13 @@ double DomainPostOperator::ElectricFieldEnergy(const Operator &M,
   return EnergyWeight(E.HasImag()) * energy;
 }
 
-double DomainPostOperator::GetFieldEnergy(const Operator &M, const GridFunction &u,
+real_t DomainPostOperator::GetFieldEnergy(const Operator &M, const GridFunction &u,
                                           Vector &Mu)
 {
   // Instantaneous energy 1/2 uᵀ M u for a real field, or time-averaged energy
   // 1/4 (u_rᵀ M u_r + u_iᵀ M u_i) for a complex peak phasor.
   M.Mult(u.Real(), Mu);
-  double dot = linalg::LocalDot(u.Real(), Mu);
+  real_t dot = linalg::LocalDot(u.Real(), Mu);
   if (u.HasImag())
   {
     M.Mult(u.Imag(), Mu);
@@ -369,17 +370,17 @@ double DomainPostOperator::GetFieldEnergy(const Operator &M, const GridFunction 
   return EnergyWeight(u.HasImag()) * dot;
 }
 
-double DomainPostOperator::GetPMLElectricFieldEnergy(const GridFunction &E) const
+real_t DomainPostOperator::GetPMLElectricFieldEnergy(const GridFunction &E) const
 {
   return M_elec_pml ? GetFieldEnergy(*M_elec_pml, E, D) : 0.0;
 }
 
-double DomainPostOperator::GetPMLMagneticFieldEnergy(const GridFunction &B) const
+real_t DomainPostOperator::GetPMLMagneticFieldEnergy(const GridFunction &B) const
 {
   return M_mag_pml ? GetFieldEnergy(*M_mag_pml, B, H) : 0.0;
 }
 
-double DomainPostOperator::GetElectricFieldEnergy(const GridFunction &E, double omega,
+real_t DomainPostOperator::GetElectricFieldEnergy(const GridFunction &E, double omega,
                                                   ElectricEnergy type) const
 {
   MFEM_VERIFY(M_elec, "Domain postprocessing is not configured for electric field energy "
@@ -395,7 +396,7 @@ DomainPostOperator::GetElectricFieldEnergies(const GridFunction &E, double omega
   auto dot = [&](const Operator &op)
   {
     op.Mult(E.Real(), D);
-    double d = linalg::LocalDot(E.Real(), D);
+    real_t d = linalg::LocalDot(E.Real(), D);
     if (E.HasImag())
     {
       op.Mult(E.Imag(), D);
@@ -404,11 +405,11 @@ DomainPostOperator::GetElectricFieldEnergies(const GridFunction &E, double omega
     return d;
   };
   const bool stored = HasStoredElectricFieldEnergy();
-  double energy[2];  // STORED, MATERIAL
+  real_t energy[2];  // STORED, MATERIAL
   energy[0] = energy[1] = dot(*M_elec);
   for (const auto &[m, op] : M_elec_fd)
   {
-    const double d = dot(*op);
+    const real_t d = dot(*op);
     if (stored)
     {
       energy[0] += GetFrequencyDependentEnergyWeight(m, omega, ElectricEnergy::STORED) * d;
@@ -416,19 +417,19 @@ DomainPostOperator::GetElectricFieldEnergies(const GridFunction &E, double omega
     energy[1] += GetFrequencyDependentEnergyWeight(m, omega, ElectricEnergy::MATERIAL) * d;
   }
   Mpi::GlobalSum(2, energy, E.GetComm());
-  const double weight = EnergyWeight(E.HasImag());
-  return {stored ? std::optional<double>(weight * energy[0]) : std::nullopt,
+  const real_t weight = EnergyWeight(E.HasImag());
+  return {stored ? std::optional<real_t>(weight * energy[0]) : std::nullopt,
           weight * energy[1]};
 }
 
-double DomainPostOperator::GetHighFrequencyElectricFieldEnergy(const GridFunction &E) const
+real_t DomainPostOperator::GetHighFrequencyElectricFieldEnergy(const GridFunction &E) const
 {
   MFEM_VERIFY(M_elec, "Domain postprocessing is not configured for electric field energy "
                       "calculation!");
   return ElectricFieldEnergy(*M_elec, {}, E, 0.0, ElectricEnergy::STORED);
 }
 
-double DomainPostOperator::GetMagneticFieldEnergy(const GridFunction &B) const
+real_t DomainPostOperator::GetMagneticFieldEnergy(const GridFunction &B) const
 {
   if (M_mag)
   {
@@ -437,7 +438,7 @@ double DomainPostOperator::GetMagneticFieldEnergy(const GridFunction &B) const
   return 0.0;
 }
 
-double DomainPostOperator::GetDomainElectricFieldEnergy(int idx, const GridFunction &E,
+real_t DomainPostOperator::GetDomainElectricFieldEnergy(int idx, const GridFunction &E,
                                                         double omega,
                                                         ElectricEnergy type) const
 {
@@ -455,7 +456,7 @@ double DomainPostOperator::GetDomainElectricFieldEnergy(int idx, const GridFunct
                              (fd != M_elec_fd_i.end()) ? fd->second : none, E, omega, type);
 }
 
-double DomainPostOperator::GetDomainMagneticFieldEnergy(int idx,
+real_t DomainPostOperator::GetDomainMagneticFieldEnergy(int idx,
                                                         const GridFunction &B) const
 {
   // Compute the magnetic field energy integral for only a portion of the domain.
@@ -469,31 +470,31 @@ double DomainPostOperator::GetDomainMagneticFieldEnergy(int idx,
   return GetFieldEnergy(*it->second.second, B, H);
 }
 
-double DomainPostOperator::GetMagneticFieldEnergy(const Vector &a_l, MPI_Comm comm) const
+real_t DomainPostOperator::GetMagneticFieldEnergy(const Vector &a_l, MPI_Comm comm) const
 {
   if (!M_mag)
   {
     return 0.0;
   }
   M_mag->Mult(a_l, H);
-  double dot = linalg::LocalDot(a_l, H);
+  real_t dot = linalg::LocalDot(a_l, H);
   Mpi::GlobalSum(1, &dot, comm);
   return EnergyWeight(false) * dot;
 }
 
-double DomainPostOperator::GetLondonKineticEnergy(const Vector &a_l, MPI_Comm comm) const
+real_t DomainPostOperator::GetLondonKineticEnergy(const Vector &a_l, MPI_Comm comm) const
 {
   if (!M_london)
   {
     return 0.0;
   }
   M_london->Mult(a_l, H);
-  double dot = linalg::LocalDot(a_l, H);
+  real_t dot = linalg::LocalDot(a_l, H);
   Mpi::GlobalSum(1, &dot, comm);
   return EnergyWeight(false) * dot;
 }
 
-double DomainPostOperator::GetDomainMagneticFieldEnergy(int idx, const Vector &a_l,
+real_t DomainPostOperator::GetDomainMagneticFieldEnergy(int idx, const Vector &a_l,
                                                         MPI_Comm comm) const
 {
   auto it = M_i.find(idx);
@@ -504,7 +505,7 @@ double DomainPostOperator::GetDomainMagneticFieldEnergy(int idx, const Vector &a
     return 0.0;
   }
   it->second.second->Mult(a_l, H);
-  double dot = linalg::LocalDot(a_l, H);
+  real_t dot = linalg::LocalDot(a_l, H);
   Mpi::GlobalSum(1, &dot, comm);
   return EnergyWeight(false) * dot;
 }

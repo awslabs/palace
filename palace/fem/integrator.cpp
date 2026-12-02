@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include "fem/libceed/integrator.hpp"
 #include "models/materialoperator.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -192,7 +193,7 @@ void BoundaryLFIntegrator::AssembleRHSElementVect(const mfem::FiniteElement &fe,
     T.SetIntPoint(&ip);
     fe.CalcShape(ip, shape);
 
-    double val = ip.weight * T.Weight() * Q.Eval(T, ip);
+    real_t val = ip.weight * T.Weight() * Q.Eval(T, ip);
     elvect.Add(val, shape);
   }
 }

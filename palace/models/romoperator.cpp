@@ -34,6 +34,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -56,13 +57,13 @@ namespace
 
 constexpr auto ORTHOG_TOL = 1.0e-12;
 constexpr std::size_t WAVEPORT_AAA_ORDER_MAX = 12;
-constexpr double WAVEPORT_SYNTHESIS_RANK_TOL_MAX = 1.0e-6;
+constexpr real_t WAVEPORT_SYNTHESIS_RANK_TOL_MAX = 1.0e-6;
 // Cross-section EVP tolerances for sampling kₙ(ω)/M(ω) during synthesis, decoupled from the
 // user's EigenTol/KSPTol so the fit is not resolved below the port-mode accuracy floor
 // (fitting eigensolver noise makes the synthesized pencil MPI-partition dependent). The fit
 // and rank tolerances below are floored at WAVEPORT_SYNTHESIS_EIG_TOL to match.
-constexpr double WAVEPORT_SYNTHESIS_EIG_TOL = 1.0e-11;
-constexpr double WAVEPORT_SYNTHESIS_KSP_TOL = 1.0e-12;
+constexpr real_t WAVEPORT_SYNTHESIS_EIG_TOL = 1.0e-11;
+constexpr real_t WAVEPORT_SYNTHESIS_KSP_TOL = 1.0e-12;
 // Wave-port modal-correction synthesis subspace: band samples used to build the per-port
 // subspace Q (each is one small cross-section EVP solve), and a rank cap (r(r+1)/2 scalar
 // fits follow). The modal correction is low-rank for tested TM/hybrid modes (iris resolves
@@ -74,13 +75,13 @@ constexpr int WAVEPORT_SYNTHESIS_SUBSPACE_RANK_MAX = 12;
 // physical directions in modal-correction and boundary-mass residues, changing the realized
 // Schur complement by percent-level amounts. A 1e-6 floor retains those directions while
 // avoiding rank decisions in the numerical tail when AdaptiveTol is much tighter.
-constexpr double WAVEPORT_SYNTHESIS_AUX_RANK_TOL = 1.0e-6;
+constexpr real_t WAVEPORT_SYNTHESIS_AUX_RANK_TOL = 1.0e-6;
 // Absolute floor for a modal-correction residue part, guarding the phase-noise Im(Q_p Q_qᵀ)
 // (machine-eps) from spending aux states. Significance itself is measured by the part's
 // in-band contribution ‖part‖/dist(p, band) against max_ω ‖M(ω)‖, not the pole's own
 // residue norm (a far pole's residue can be O(10-100)×W via near-cancellation with the poly
 // part).
-constexpr double WAVEPORT_SYNTHESIS_MODAL_PART_FLOOR = 1.0e-10;
+constexpr real_t WAVEPORT_SYNTHESIS_MODAL_PART_FLOOR = 1.0e-10;
 // Chebyshev nodes of the fits of the frequency-dependent PML terms, and of the independent
 // grid to check them.
 constexpr int PML_FIT_SAMPLES = 30, PML_CHECK_SAMPLES = 20;
@@ -96,10 +97,10 @@ inline long LabelIndex(const std::vector<std::string> &labels, const std::string
 // Chebyshev–Gauss–Lobatto nodes (endpoints included, well-conditioned LSQ); dense
 // validation grids use Chebyshev–Gauss (interior) nodes, which interlace the CGL fit
 // nodes so validation points never coincide with fit points.
-inline std::vector<double> SampleChebyshevLobatto(double w_lo, double w_hi, int n)
+inline std::vector<real_t> SampleChebyshevLobatto(real_t w_lo, real_t w_hi, int n)
 {
-  const double w_mid = 0.5 * (w_lo + w_hi), w_half = 0.5 * (w_hi - w_lo);
-  std::vector<double> ws(n);
+  const real_t w_mid = 0.5 * (w_lo + w_hi), w_half = 0.5 * (w_hi - w_lo);
+  std::vector<real_t> ws(n);
   if (n == 1)
   {
     ws[0] = w_mid;
@@ -112,10 +113,10 @@ inline std::vector<double> SampleChebyshevLobatto(double w_lo, double w_hi, int 
   return ws;
 }
 
-inline std::vector<double> SampleChebyshevGauss(double w_lo, double w_hi, int n)
+inline std::vector<real_t> SampleChebyshevGauss(real_t w_lo, real_t w_hi, int n)
 {
-  const double w_mid = 0.5 * (w_lo + w_hi), w_half = 0.5 * (w_hi - w_lo);
-  std::vector<double> ws(n);
+  const real_t w_mid = 0.5 * (w_lo + w_hi), w_half = 0.5 * (w_hi - w_lo);
+  std::vector<real_t> ws(n);
   for (int j = 0; j < n; j++)
   {
     ws[j] = w_mid - w_half * std::cos(std::numbers::pi * (2 * j + 1) / (2.0 * n));
@@ -126,17 +127,17 @@ inline std::vector<double> SampleChebyshevGauss(double w_lo, double w_hi, int n)
 // Complex LSQ quadratic fit y(ω) ≈ c0 + c1·ω + c2·ω² on the given nodes (real inputs
 // come through with zero imaginary parts and produce real coefficients).
 // With weights, each row is divided by its weight (a weighted least-squares fit).
-inline Eigen::Vector3cd FitQuadratic(const std::vector<double> &omegas,
-                                     const Eigen::VectorXcd &y,
-                                     const std::vector<double> &weights = {})
+inline Eigen::Matrix<std::complex<real_t>, 3, 1>
+FitQuadratic(const std::vector<real_t> &omegas, const utils::CVector &y,
+             const std::vector<real_t> &weights = {})
 {
   const auto n = static_cast<long>(omegas.size());
-  Eigen::MatrixXcd vandermonde(n, 3);
-  Eigen::VectorXcd rhs = y;
+  utils::CMatrix vandermonde(n, 3);
+  utils::CVector rhs = y;
   for (long i = 0; i < n; i++)
   {
-    const double w = omegas[static_cast<std::size_t>(i)];
-    const double s = weights.empty() ? 1.0 : weights[static_cast<std::size_t>(i)];
+    const real_t w = omegas[static_cast<std::size_t>(i)];
+    const real_t s = weights.empty() ? 1.0 : weights[static_cast<std::size_t>(i)];
     vandermonde(i, 0) = 1.0 / s;
     vandermonde(i, 1) = w / s;
     vandermonde(i, 2) = w * w / s;
@@ -147,8 +148,8 @@ inline Eigen::Vector3cd FitQuadratic(const std::vector<double> &omegas,
 
 // The pointwise scale of the fit residual of f at ω: |f(ω)|, floored at a fraction of
 // max |f| over the band so that a zero of f does not demand an exact fit there.
-constexpr double SCALAR_FIT_SCALE_FLOOR = 1.0e-8;
-inline double PointwiseScale(std::complex<double> f, double f_max)
+constexpr real_t SCALAR_FIT_SCALE_FLOOR = 1.0e-8;
+inline real_t PointwiseScale(std::complex<real_t> f, real_t f_max)
 {
   return std::max(std::abs(f), SCALAR_FIT_SCALE_FLOOR * f_max);
 }
@@ -156,31 +157,32 @@ inline double PointwiseScale(std::complex<double> f, double f_max)
 // AAA rational fit of a residual sampled on the fit grid, with the synthesis tolerance
 // converted from "relative to the full function" (scale = max |truth| on the grid) to
 // AAA's internal "relative to max |residual|" convention.
-inline utils::AAAPoleResidue FitResidualPoles(const std::vector<double> &omegas,
-                                              const Eigen::VectorXcd &residual, double tol,
-                                              double truth_scale, std::size_t order_max)
+inline utils::AAAPoleResidue FitResidualPoles(const std::vector<real_t> &omegas,
+                                              const utils::CVector &residual, real_t tol,
+                                              real_t truth_scale, std::size_t order_max)
 {
   const auto n = static_cast<long>(omegas.size());
-  Eigen::VectorXcd z(n);
+  utils::CVector z(n);
   for (long i = 0; i < n; i++)
   {
     z(i) = omegas[static_cast<std::size_t>(i)];
   }
-  const double aaa_tol_rel =
+  const real_t aaa_tol_rel =
       (truth_scale > 0.0)
-          ? tol * truth_scale / std::max(residual.cwiseAbs().maxCoeff(), 1.0e-300)
+          ? tol * truth_scale /
+                std::max(residual.cwiseAbs().maxCoeff(), ClampToReal(1.0e-300))
           : tol;
   auto aaa = utils::RunAAA(z, residual, aaa_tol_rel, std::max<std::size_t>(order_max, 1));
   return utils::AAAToPoleResidue(aaa);
 }
 
 // Unpack an AAAPoleResidue into the std::vector storage used by WavePortAuxBlock.
-inline std::pair<std::vector<std::complex<double>>, std::vector<std::complex<double>>>
+inline std::pair<std::vector<std::complex<real_t>>, std::vector<std::complex<real_t>>>
 ToPoleResidueVectors(const utils::AAAPoleResidue &pr)
 {
-  std::vector<std::complex<double>> poles(pr.poles.data(),
+  std::vector<std::complex<real_t>> poles(pr.poles.data(),
                                           pr.poles.data() + pr.poles.size());
-  std::vector<std::complex<double>> residues(pr.residues.data(),
+  std::vector<std::complex<real_t>> residues(pr.residues.data(),
                                              pr.residues.data() + pr.residues.size());
   return {std::move(poles), std::move(residues)};
 }
@@ -189,9 +191,9 @@ ToPoleResidueVectors(const utils::AAAPoleResidue &pr)
 // synthesis pencil. Higher-degree quotients cannot be represented by K + iωC − ω²M and
 // must not be silently discarded.
 inline void FoldAAAPolynomialIntoQuadratic(const utils::AAAPoleResidue &pr,
-                                           std::complex<double> &a0,
-                                           std::complex<double> &a1,
-                                           std::complex<double> &a2)
+                                           std::complex<real_t> &a0,
+                                           std::complex<real_t> &a1,
+                                           std::complex<real_t> &a2)
 {
   MFEM_VERIFY(pr.polynomial.size() <= 3,
               "AAA polynomial quotient has degree "
@@ -200,32 +202,32 @@ inline void FoldAAAPolynomialIntoQuadratic(const utils::AAAPoleResidue &pr,
   MFEM_VERIFY(pr.polynomial_scale > 0.0,
               "AAA polynomial quotient must have a positive affine scale!");
 
-  const std::complex<double> q0 = pr.polynomial.size() > 0 ? pr.polynomial(0) : 0.0;
-  const std::complex<double> q1 = pr.polynomial.size() > 1 ? pr.polynomial(1) : 0.0;
-  const std::complex<double> q2 = pr.polynomial.size() > 2 ? pr.polynomial(2) : 0.0;
-  const double inverse_scale = 1.0 / pr.polynomial_scale;
+  const std::complex<real_t> q0 = pr.polynomial.size() > 0 ? pr.polynomial(0) : 0.0;
+  const std::complex<real_t> q1 = pr.polynomial.size() > 1 ? pr.polynomial(1) : 0.0;
+  const std::complex<real_t> q2 = pr.polynomial.size() > 2 ? pr.polynomial(2) : 0.0;
+  const real_t inverse_scale = 1.0 / pr.polynomial_scale;
 
   // AAA stores q in x = (ω-ωc)/s. Equivalently, x = ω/s-ω̂c with the nondimensional
   // center ω̂c = ωc/s. Compose q0+q1*x+q2*x² analytically into powers of the physical
   // omega used by the existing synthesis pencil; do not first expand it into an
   // ill-conditioned temporary vector of physical-omega monomial coefficients.
-  const std::complex<double> nondimensional_center = pr.polynomial_center * inverse_scale;
+  const std::complex<real_t> nondimensional_center = pr.polynomial_center * inverse_scale;
   a0 +=
       q0 - q1 * nondimensional_center + q2 * nondimensional_center * nondimensional_center;
-  a1 += (q1 - 2.0 * q2 * nondimensional_center) * inverse_scale;
+  a1 += (q1 - real_t{2} * q2 * nondimensional_center) * inverse_scale;
   a2 += q2 * inverse_scale * inverse_scale;
 }
 
 // Evaluate the complex synthesis model α₀ + α₁ω + α₂ω² + Σₖ rₖ/(ω − pₖ).
-inline std::complex<double> EvaluatePolyPlusPoles(std::complex<double> a0,
-                                                  std::complex<double> a1,
-                                                  std::complex<double> a2,
-                                                  const utils::AAAPoleResidue &pr, double w)
+inline std::complex<real_t> EvaluatePolyPlusPoles(std::complex<real_t> a0,
+                                                  std::complex<real_t> a1,
+                                                  std::complex<real_t> a2,
+                                                  const utils::AAAPoleResidue &pr, real_t w)
 {
-  std::complex<double> val = a0 + a1 * w + a2 * w * w;
+  std::complex<real_t> val = a0 + a1 * w + a2 * w * w;
   for (long k = 0; k < pr.poles.size(); k++)
   {
-    val += pr.residues(k) / (std::complex<double>(w, 0.0) - pr.poles(k));
+    val += pr.residues(k) / (std::complex<real_t>(w, 0.0) - pr.poles(k));
   }
   return val;
 }
@@ -243,13 +245,13 @@ private:
     const Operator *A;  // Applied to x if not null
     const Vector *x;
     int i0;
-    std::complex<double> *out;  // Row i0
+    std::complex<real_t> *out;  // Row i0
     bool imag;
   };
   const std::vector<Vector> &V;
   const int n0, n;
   std::vector<Column> columns;
-  std::vector<Eigen::MatrixXcd *> symmetric;
+  std::vector<utils::CMatrix *> symmetric;
 
 public:
   BasisProjection(const std::vector<Vector> &V, int n0)
@@ -258,7 +260,7 @@ public:
     MFEM_VERIFY(0 <= n0 && n0 <= n, "Invalid dimensions in PROM projection!");
   }
 
-  void Add(const Operator *A, const Vector &x, int i0, std::complex<double> *out, bool imag)
+  void Add(const Operator *A, const Vector &x, int i0, std::complex<real_t> *out, bool imag)
   {
     columns.push_back({A, &x, i0, out, imag});
   }
@@ -266,7 +268,7 @@ public:
   // Update Ar = Vᴴ A V. Without symmetry the lower-left block (rows [n0, n), columns
   // [0, n0)) is computed directly, so this works for Hermitian, anti-symmetric, or general
   // operators.
-  void AddOperator(const ComplexOperator &A, Eigen::MatrixXcd &Ar, bool sym)
+  void AddOperator(const ComplexOperator &A, utils::CMatrix &Ar, bool sym)
   {
     MFEM_VERIFY(A.Real() || A.Imag(), "Invalid zero ComplexOperator for PROM projection!");
     MFEM_VERIFY(Ar.rows() == n && Ar.cols() == n, "Invalid dimensions in PROM projection!");
@@ -293,7 +295,7 @@ public:
   }
 
   // Update rows [n0, n) of Vᴴ b, starting at out.
-  void AddVector(const ComplexVector &b, std::complex<double> *out)
+  void AddVector(const ComplexVector &b, std::complex<real_t> *out)
   {
     Add(nullptr, b.Real(), n0, out, false);
     Add(nullptr, b.Imag(), n0, out, true);
@@ -360,10 +362,10 @@ public:
 };
 
 // Vᴴ b of complex vectors b, one column each.
-Eigen::MatrixXcd ProjectVectors(MPI_Comm comm, const std::vector<Vector> &V,
-                                std::initializer_list<const ComplexVector *> b)
+utils::CMatrix ProjectVectors(MPI_Comm comm, const std::vector<Vector> &V,
+                              std::initializer_list<const ComplexVector *> b)
 {
-  Eigen::MatrixXcd B(V.size(), b.size());
+  utils::CMatrix B(V.size(), b.size());
   BasisProjection proj(V, 0);
   for (Eigen::Index l = 0; const auto *x : b)
   {
@@ -373,14 +375,14 @@ Eigen::MatrixXcd ProjectVectors(MPI_Comm comm, const std::vector<Vector> &V,
   return B;
 }
 
-inline void ComputeMRI(const Eigen::MatrixXcd &R, Eigen::VectorXcd &q)
+inline void ComputeMRI(const utils::CMatrix &R, utils::CVector &q)
 {
   // Compute the coefficients of the minimal rational interpolation (MRI):
   // u = [sum_i u_i q_i / (z - z_i)] / [sum_i q_i / (z - z_i)]. The coefficients are given
   // by the right singular vector of R corresponding to the minimum singular value.
   const auto S = R.rows();
   MFEM_ASSERT(S > 0 && R.cols() == S, "Invalid dimension mismatch when computing MRI!");
-  Eigen::JacobiSVD<Eigen::MatrixXcd, Eigen::ComputeFullV> svd;
+  Eigen::JacobiSVD<utils::CMatrix, Eigen::ComputeFullV> svd;
   svd.compute(R);
   const auto &sigma = svd.singularValues();
   auto m = S - 1;
@@ -407,7 +409,7 @@ std::vector<Eigen::MatrixXd> ProjectSymmetricOperators(MPI_Comm comm,
   // The lower triangle, one operator at a time, which bounds the temporary storage.
   const auto n = static_cast<Eigen::Index>(V.size());
   std::vector<Eigen::MatrixXd> result;
-  Eigen::MatrixXcd Ar(n, n);
+  utils::CMatrix Ar(n, n);
   for (const auto *At : A)
   {
     BasisProjection proj(V, 0);
@@ -416,7 +418,7 @@ std::vector<Eigen::MatrixXd> ProjectSymmetricOperators(MPI_Comm comm,
       proj.Add(At, V[j], static_cast<int>(j), &Ar(j, j), false);
     }
     proj.Compute(comm);
-    auto &R = result.emplace_back(Ar.real());
+    auto &R = result.emplace_back(Ar.real().cast<double>());
     R.triangularView<Eigen::StrictlyUpper>() = R.transpose().eval();
   }
   return result;
@@ -446,23 +448,22 @@ bool SolveReducedSystem(MPI_Comm comm, const Eigen::MatrixXcd &A, Eigen::MatrixX
   return use_qr;
 }
 
-void MinimalRationalInterpolation::AddSolutionSample(double omega,
-                                                     const Eigen::VectorXcd &c)
+void MinimalRationalInterpolation::AddSolutionSample(real_t omega, const utils::CVector &c)
 {
   // Compute the coefficients for the minimal rational interpolation of the state u = V c
   // used as an error indicator. The complex-valued snapshot matrix U = [{u_i, (iω) u_i}] is
   // stored by its QR decomposition, computed from the coefficients since V is orthonormal.
   const auto S = static_cast<Eigen::Index>(z.size());
   const auto m = std::max(Q.rows(), 2 * c.size());
-  Eigen::VectorXcd x = Eigen::VectorXcd::Zero(m);
+  utils::CVector x = utils::CVector::Zero(m);
   x(Eigen::seqN(0, c.size(), 2)) = c;
-  x(Eigen::seqN(1, c.size(), 2)) = (1i * omega) * c;
-  Q.conservativeResizeLike(Eigen::MatrixXcd::Zero(m, S + 1));
-  R.conservativeResizeLike(Eigen::MatrixXcd::Zero(S + 1, S + 1));
-  const double x_norm = x.norm();
+  x(Eigen::seqN(1, c.size(), 2)) = (std::complex<real_t>(0, 1) * omega) * c;
+  Q.conservativeResizeLike(utils::CMatrix::Zero(m, S + 1));
+  R.conservativeResizeLike(utils::CMatrix::Zero(S + 1, S + 1));
+  const real_t x_norm = x.norm();
   for (int pass = 0; pass < 2; pass++)  // CGS2
   {
-    const Eigen::VectorXcd h = Q.leftCols(S).adjoint() * x;
+    const utils::CVector h = Q.leftCols(S).adjoint() * x;
     x -= Q.leftCols(S) * h;
     R.col(S).head(S) += h;
   }
@@ -475,7 +476,7 @@ void MinimalRationalInterpolation::AddSolutionSample(double omega,
   z.push_back(omega);
 }
 
-double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
+real_t MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
 {
   // Return an estimate for argmax_z ||u(z) - V y(z)|| as argmin_z |Q(z)| with Q(z) =
   // sum_i q_z / (z - z_i) (denominator of the barycentric interpolation of u), on a uniform
@@ -484,15 +485,15 @@ double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
   BlockTimer bt(Timer::CONSTRUCT_PROM);
   MFEM_VERIFY(z.size() >= 2, "Maximum error can only be found once two sample points have "
                              "been added to the PROM to define the parameter domain!");
-  const double start = *std::ranges::min_element(z);
-  const double end = *std::ranges::max_element(z);
-  Eigen::Map<const Eigen::VectorXd> z_map(z.data(), z.size());
+  const real_t start = *std::ranges::min_element(z);
+  const real_t end = *std::ranges::max_element(z);
+  Eigen::Map<const utils::RVector> z_map(z.data(), z.size());
 
   // Number of uniformly spaced sample points for brute-force minimization of |Q(z)|. TODO:
   // Consider making configurable or scaling with the parameter range, so that it is e.g.
   // always 1 kHz.
   constexpr int nr_sample = 1000000;
-  const double delta = (end - start) / nr_sample;
+  const real_t delta = (end - start) / nr_sample;
 
   // With a communicator, each process scans a contiguous part of the grid.
   int i_begin = 0, i_end = nr_sample + 1;
@@ -502,13 +503,13 @@ double MinimalRationalInterpolation::FindMaxError(MPI_Comm comm) const
     i_begin = static_cast<int>((nr_sample + 1L) * rank / np);
     i_end = static_cast<int>((nr_sample + 1L) * (rank + 1) / np);
   }
-  double best_v = std::numeric_limits<double>::infinity();
+  real_t best_v = std::numeric_limits<real_t>::infinity();
   int best_i = i_begin;
   for (int i = i_begin; i < i_end; i++)
   {
     // Index the points rather than accumulate delta, which can be below the spacing of
     // doubles near z. A value which is not finite is never smaller.
-    const double v = std::abs((q.array() / (z_map.array() - (start + i * delta))).sum());
+    const real_t v = std::abs((q.array() / (z_map.array() - (start + i * delta))).sum());
     if (v < best_v)
     {
       best_v = v;
@@ -549,9 +550,9 @@ HybridBulkBoundaryOperator::HybridBulkBoundaryOperator(
     for (const auto &elem : data.elems)
     {
       // Want to add eta corresponding to a nominal Z_r = 1
-      double eta_norm = data.GetToSquare(*elem);
+      real_t eta_norm = data.GetToSquare(*elem);
       fb_port.AddMaterialProperty(data.mat_op.GetCeedBdrAttributes(elem->GetAttrList()),
-                                  1.0 / eta_norm);
+                                  real_t{1} / eta_norm);
       port_attr_list_local.Append(elem->GetAttrList());
     }
   }
@@ -576,7 +577,7 @@ HybridBulkBoundaryOperator::HybridBulkBoundaryOperator(
       }
     }
   }
-  fb_port.AddMaterialProperty(mat_op.GetCeedBdrAttributes(wave_port_attr_list), 1.0);
+  fb_port.AddMaterialProperty(mat_op.GetCeedBdrAttributes(wave_port_attr_list), real_t{1});
   port_attr_list_local.Append(wave_port_attr_list);
   // Need to check this as this per MPI rank. Ranks where the material property is empty
   // should not add this integrator.
@@ -757,13 +758,13 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
         {
           const auto f = GetBoundaryTermCoefficient(term, omega);
           term.op->Mult(x, z);
-          y.Add(-f, z);
+          y.Add(std::complex<real_t>(-f), z);
           scale += std::abs(f) * linalg::Norml2(space_op.GetComm(), z);
         }
       }
       const double error = linalg::Norml2(space_op.GetComm(), y);
       MFEM_VERIFY(
-          error <= 1.0e-10 * scale,
+          error <= RoundoffTol(1.0e-10) * scale,
           "PROM factored terms do not reproduce the frequency-dependent system matrix "
           "(relative error "
               << error / scale << ")!");
@@ -778,9 +779,13 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
   const auto &sample_f = iodata.solver.driven.sample_f;
   if (!sample_f.empty())
   {
-    sweep_omega_samples = sample_f;
-    sweep_omega_min = *std::ranges::min_element(sample_f);
-    sweep_omega_max = *std::ranges::max_element(sample_f);
+    sweep_omega_samples.clear();
+    for (double f : sample_f)
+    {
+      sweep_omega_samples.push_back(static_cast<real_t>(f));
+    }
+    sweep_omega_min = static_cast<real_t>(*std::ranges::min_element(sample_f));
+    sweep_omega_max = static_cast<real_t>(*std::ranges::max_element(sample_f));
   }
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
@@ -827,8 +832,8 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
   // Floor the fit/rank tolerances at the synthesis EVP accuracy floor: resolving finer than
   // the port modes are solved just chases eigensolver noise (see
   // WAVEPORT_SYNTHESIS_EIG_TOL).
-  waveport_synthesis_tol =
-      std::max(iodata.solver.driven.adaptive_tol, WAVEPORT_SYNTHESIS_EIG_TOL);
+  waveport_synthesis_tol = std::max(static_cast<real_t>(iodata.solver.driven.adaptive_tol),
+                                    WAVEPORT_SYNTHESIS_EIG_TOL);
   waveport_synthesis_order_max = WAVEPORT_AAA_ORDER_MAX;
   for (const auto &[idx, data] : iodata.boundaries.waveport)
   {
@@ -985,11 +990,12 @@ std::complex<double> RomOperator::GetBoundaryTermCoefficient(const BoundaryTerm 
   return 0.0;
 }
 
-Eigen::VectorXcd RomOperator::GetFloquetModeProjection(std::size_t k, bool is_te) const
+utils::CVector RomOperator::GetFloquetModeProjection(std::size_t k, bool is_te) const
 {
   // v = Σ_d e_d v_d for the polarization e at the current frequency.
   const auto &e = floquet_orders[k].second->e_pol[is_te ? 0 : 1];
-  return floquet_comp_V.middleCols(3 * k, 3) * Eigen::Vector3cd(e(0), e(1), e(2));
+  return floquet_comp_V.middleCols(3 * k, 3) *
+         Eigen::Matrix<std::complex<real_t>, 3, 1>(e(0), e(1), e(2));
 }
 
 Eigen::Index RomOperator::GetExcitationColumn(int excitation_idx) const
@@ -1007,7 +1013,7 @@ Eigen::Index RomOperator::GetExcitationColumn(int excitation_idx) const
   return -1;
 }
 
-void RomOperator::AddWavePortModalCorrection(double omega)
+void RomOperator::AddWavePortModalCorrection(real_t omega)
 {
   auto &wave_port_op = space_op.GetWavePortOp();
   if (wave_port_op.Size() == 0)
@@ -1035,7 +1041,7 @@ void RomOperator::AddWavePortModalCorrection(double omega)
     V_wp_dim = V.size();
   }
   wave_port_op.PrepareFrequency(omega);
-  Eigen::MatrixXcd sV(n, 2 * wave_port_op.Size());
+  utils::CMatrix sV(n, 2 * wave_port_op.Size());
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto &vp = V_wp.at(port_idx);
@@ -1048,7 +1054,7 @@ void RomOperator::AddWavePortModalCorrection(double omega)
     p++;
   }
   Mpi::GlobalSum(static_cast<int>(sV.size()), sV.data(), space_op.GetComm());
-  Eigen::MatrixXcd Wr = Eigen::MatrixXcd::Zero(n, n);
+  utils::CMatrix Wr = utils::CMatrix::Zero(n, n);
   for (Eigen::Index p = 0; const auto &[port_idx, port_data] : wave_port_op)
   {
     const auto s_full = sV.col(2 * p), s_scalar = sV.col(2 * p + 1);
@@ -1072,9 +1078,9 @@ void RomOperator::AddWavePortModalCorrection(double omega)
       }
       continue;
     }
-    Wr.noalias() += (std::complex<double>(0.0, -omega) / port_data.modal_reaction) *
+    Wr.noalias() += (std::complex<real_t>(0.0, -omega) / port_data.modal_reaction) *
                     s_full * s_full.transpose();
-    Wr.noalias() += (std::complex<double>(0.0, omega) / port_data.modal_reaction_scalar) *
+    Wr.noalias() += (std::complex<real_t>(0.0, omega) / port_data.modal_reaction_scalar) *
                     s_scalar * s_scalar.transpose();
   }
   if (wp_pairing_error < 0.0 && n > 0)
@@ -1084,26 +1090,26 @@ void RomOperator::AddWavePortModalCorrection(double omega)
   Ar += Wr;
 }
 
-void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd &Wr)
+void RomOperator::CheckWavePortModePairings(real_t omega, const utils::CMatrix &Wr)
 {
   // The same integrals as the port-space pairings, assembled on the full space.
   MPI_Comm comm = space_op.GetComm();
   auto &wave_port_op = space_op.GetWavePortOp();
-  Eigen::MatrixXcd Wr_hdm = Eigen::MatrixXcd::Zero(Wr.rows(), Wr.cols());
+  utils::CMatrix Wr_hdm = utils::CMatrix::Zero(Wr.rows(), Wr.cols());
   for (const auto &term : wave_port_op.GetModalCorrectionTerms(
            omega, space_op.GetNDSpace(), space_op.GetNDDbcTDofLists().back()))
   {
-    const Eigen::VectorXcd sV = ProjectVectors(comm, V, {term.s.get()}).col(0);
+    const utils::CVector sV = ProjectVectors(comm, V, {term.s.get()}).col(0);
     Wr_hdm.noalias() += term.g * sV * sV.transpose();
   }
-  double err = (Wr - Wr_hdm).cwiseAbs().maxCoeff();
-  double ref = std::max(Wr.cwiseAbs().maxCoeff(), Wr_hdm.cwiseAbs().maxCoeff());
+  real_t err = (Wr - Wr_hdm).cwiseAbs().maxCoeff();
+  real_t ref = std::max(Wr.cwiseAbs().maxCoeff(), Wr_hdm.cwiseAbs().maxCoeff());
   for (const auto &[port_idx, port_data] : wave_port_op)
   {
     if (port_data.active)
     {
       const auto s = space_op.GetWavePortModeVector(port_idx, omega);
-      const Eigen::VectorXcd sV = ProjectVectors(comm, V, {s.get()}).col(0);
+      const utils::CVector sV = ProjectVectors(comm, V, {s.get()}).col(0);
       const auto &sV_port = sV_wp_full.at(port_idx);
       err = std::max(err, (sV_port - sV).cwiseAbs().maxCoeff());
       ref = std::max({ref, sV_port.cwiseAbs().maxCoeff(), sV.cwiseAbs().maxCoeff()});
@@ -1167,10 +1173,10 @@ void RomOperator::ApplyPlaneWaveCoupling(const ComplexOperator &X, const Vector 
   Mask(x, t, transpose);
   Apply(t, u);
   Mask(u, t, !transpose);
-  linalg::AXPY(-1.0, t, y);
+  linalg::AXPY(real_t{-1}, t, y);
 }
 
-bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
+bool RomOperator::SolveHDM(int excitation_idx, real_t omega, ComplexVector &u,
                            bool initial_guess, double max_rel_correction)
 {
   // Compute HDM solution at the given frequency. The HDM system operator is applied through
@@ -1182,14 +1188,16 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
     hdm_A.reset();
     hdm_A2_full.reset();
     hdm_P.reset();
-    hdm_P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 1i * omega,
-                                                              -omega * omega + 0.0i, omega);
+    hdm_P = space_op.GetPreconditionerMatrix<ComplexOperator>(
+        std::complex<real_t>{1, 0}, std::complex<real_t>{0, 1} * omega,
+        -omega * omega + std::complex<real_t>{0, 0}, omega);
     hdm_A = space_op.GetSystemOperator(omega, *hdm_P);
     if (!hdm_A)
     {
       hdm_A2_full = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
-      hdm_A = space_op.GetSystemMatrix(std::complex<double>(1.0, 0.0), 1i * omega,
-                                       std::complex<double>(-omega * omega, 0.0), K.get(),
+      hdm_A = space_op.GetSystemMatrix(std::complex<real_t>(1.0, 0.0),
+                                       std::complex<real_t>{0, 1} * omega,
+                                       std::complex<real_t>(-omega * omega, 0.0), K.get(),
                                        C.get(), M.get(), hdm_A2_full.get());
     }
     ksp->SetOperators(*hdm_A, *hdm_P);
@@ -1201,7 +1209,7 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
   space_op.GetExcitationVector2(excitation_idx, omega, r);
   if (const auto k = GetExcitationColumn(excitation_idx); has_RHS1[k])
   {
-    r.Add(1i * omega, RHS1[k]);
+    r.Add(std::complex<real_t>{0, 1} * omega, RHS1[k]);
   }
   space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *hdm_A, r);
 
@@ -1245,7 +1253,7 @@ void RomOperator::RefineHDM(ComplexVector &u)
   res.UseDevice(true);
   d.UseDevice(true);
   hdm_A->Mult(u, res);
-  linalg::AXPBY(1.0, hdm_b, -1.0, res);
+  linalg::AXPBY(real_t{1}, hdm_b, real_t{-1}, res);
   d = 0.0;
   // The correction is solved from zero: GMRES restarted on the residual can stall for a few
   // iterations before it converges again, so a correction often costs as many iterations
@@ -1352,14 +1360,14 @@ void RomOperator::AddLumpedPortModesForSynthesis()
   // Check that the ports don't have any overlap. These should be exactly zero, if the ports
   // are distinct. But add this here for future case where lumped ports could on same attrs.
   // Mix orthogonalization error and reduction error.
-  auto diag_tol = std::max(ORTHOG_TOL, std::numeric_limits<double>::epsilon() *
+  auto diag_tol = std::max(ORTHOG_TOL, std::numeric_limits<real_t>::epsilon() *
                                            std::sqrt(Mpi::Size(space_op.GetComm())));
   MFEM_VERIFY(orth_R.isDiagonal(diag_tol),
               "Lumped port fields on the mesh should have exactly zero overlap. This may "
               "be non-zero if attributes share edges.");
 }
 
-void RomOperator::AddWavePortModesForSynthesis(double omega_ref)
+void RomOperator::AddWavePortModesForSynthesis(real_t omega_ref)
 {
   // Add the modal field of each wave port to the basis as a port mode for synthesis,
   // analogous to AddLumpedPortModesForSynthesis. The modal field is evaluated at a
@@ -1474,11 +1482,10 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   {
     const SpaceOperator::QuasistaticLimit qs{nu[k] * nu[k]};
     auto A2_qs = space_op.GetExtraSystemMatrix(qs, Operator::DIAG_ZERO);
-    auto A = space_op.GetSystemMatrix(
-        std::complex<double>(1.0, 0.0), std::complex<double>(0.0, 0.0),
-        std::complex<double>(nu[k] * nu[k], 0.0), K.get(), C.get(), M.get(), A2_qs.get());
-    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 0.0 + 0.0i,
-                                                               nu[k] * nu[k] + 0.0i, qs);
+    const complex_t one(1), zero(0), nu2(nu[k] * nu[k]);
+    auto A = space_op.GetSystemMatrix(one, zero, nu2, K.get(), C.get(), M.get(),
+                                      A2_qs.get());
+    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(one, zero, nu2, qs);
     // The solver of the HDM solves, repurposed for the anchor solves. Each starts from
     // zero, not from the response of the previous port (or the contents of u before the
     // first solve).
@@ -1522,9 +1529,8 @@ void RomOperator::AddLumpedPortAnchorModesForSynthesis(const std::vector<double>
   ReleaseHDMOperators();
 }
 
-Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
-                                         std::string_view node_label,
-                                         bool abort_if_dependent)
+utils::CVector RomOperator::UpdatePROM(const ComplexVector &u, std::string_view node_label,
+                                       bool abort_if_dependent)
 {
   // Update PROM basis V. The basis is always real (each complex solution adds two basis
   // vectors, if it has a nonzero real and imaginary parts).
@@ -1541,7 +1547,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
 
   const std::size_t dim_V_old = V.size();
   const auto dim_V_max = static_cast<Eigen::Index>(dim_V_old + has_real + has_imag);
-  orth_R.conservativeResizeLike(Eigen::MatrixXd::Zero(dim_V_max, dim_V_max));
+  orth_R.conservativeResizeLike(utils::RMatrix::Zero(dim_V_max, dim_V_max));
 
   // Small lambda to add the real or imaginary part of u to the basis. It returns the
   // coefficients of the part in the basis, its column of R: the projections onto the
@@ -1563,7 +1569,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
     // MGS and DEFAULT are applied as CGS2, which is as stable with two reductions instead
     // of one per basis vector.
     const bool refine = (orthog_type != Orthogonalization::CGS);
-    double *H = orth_R.col(dim_V).data();
+    real_t *H = orth_R.col(dim_V).data();
     const auto [pre_norm, norm] = linalg::OrthogonalizeColumnCGS(
         comm, std::span(V), H, refine, weight_op_W ? &*weight_op_W : nullptr, &r);
     if (norm <= ORTHOG_TOL * pre_norm)
@@ -1576,17 +1582,17 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
                    "orthogonalization tolerance (relative remainder {:.3e}): not added\n",
                    imag ? "Imaginary" : "Real", node_label, norm / pre_norm);
       }
-      return Eigen::VectorXd(orth_R.col(dim_V));
+      return utils::RVector(orth_R.col(dim_V));
     }
     orth_R(dim_V, dim_V) = norm;
     v *= 1.0 / norm;
     v_node_label.emplace_back(fmt::format("{}_{}", node_label, imag ? "im" : "re"));
-    return Eigen::VectorXd(orth_R.col(dim_V));
+    return utils::RVector(orth_R.col(dim_V));
   };
 
   // Coefficients of u in the updated basis (a part below the tolerance relative to u is
   // dropped).
-  Eigen::VectorXcd c = Eigen::VectorXcd::Zero(dim_V_max);
+  utils::CVector c = utils::CVector::Zero(dim_V_max);
   if (has_real)
   {
     c.real() = add_real_vector_to_basis(u.Real(), false);
@@ -1635,7 +1641,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
     term.Ar.conservativeResize(n, n);
     proj.AddOperator(*term.op, term.Ar, term.symmetric);
   }
-  RHS1r.conservativeResizeLike(Eigen::MatrixXcd::Zero(n, RHS1.size()));
+  RHS1r.conservativeResizeLike(utils::CMatrix::Zero(n, RHS1.size()));
   for (std::size_t k = 0; k < RHS1.size(); k++)
   {
     if (has_RHS1[k])
@@ -1703,7 +1709,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
     }
   }
   // Inner products of the new basis vectors with the basis, for the Gram matrix.
-  Eigen::MatrixXcd G = Eigen::MatrixXcd::Zero(n, n - n0);
+  utils::CMatrix G = utils::CMatrix::Zero(n, n - n0);
   if (weight_op_W)
   {
     for (int j = n0; j < n; j++)
@@ -1716,7 +1722,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
   if (weight_op_W)
   {
     // Extend the Cholesky factor of VᵀV.
-    const Eigen::MatrixXd Gr = G.real();
+    const Eigen::MatrixXd Gr = G.real().cast<double>();
     gram_L.conservativeResizeLike(Eigen::MatrixXd::Zero(n, n));
     auto L21 = gram_L.bottomLeftCorner(n - n0, n0);
     L21 = gram_L.topLeftCorner(n0, n0)
@@ -1799,7 +1805,7 @@ void RomOperator::TruncatePROM(std::size_t n)
   sV_wp_full.clear();
 }
 
-RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double omega,
+RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, real_t omega,
                                                      ComplexVector &u,
                                                      std::string_view node_label,
                                                      double tol)
@@ -1811,16 +1817,16 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
   // PROM solution at ω before the update. TruncatePROM restores this PROM exactly, so only
   // the sample changes between the attempts below.
   SolvePROM(omega, excitation_idx);
-  const Eigen::VectorXcd x0 = GetReducedSolution(excitation_idx);
+  const utils::CVector x0 = GetReducedSolution(excitation_idx);
   while (true)
   {
     // Relative PROM error at ω before the update, from the coefficients of u in the updated
     // basis. The error decides whether to sample again, so it must be the same on every
     // process, while the replicated dense computations can differ in round-off between
     // them.
-    Eigen::VectorXcd d = -x0;
+    utils::CVector d = -x0;
     update.c = UpdatePROM(u, node_label, false);
-    d.conservativeResizeLike(Eigen::VectorXcd::Zero(update.c.size()));
+    d.conservativeResizeLike(utils::CVector::Zero(update.c.size()));
     update.error = BasisNorm(update.c + d) / BasisNorm(update.c);
     Mpi::GlobalMax(1, &update.error, comm);
     // Relative PROM error at ω with u in the basis: the Galerkin PROM reproduces an
@@ -1831,7 +1837,7 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
     if (V.size() > n0)
     {
       SolvePROM(omega, excitation_idx);
-      const Eigen::VectorXcd y = GetReducedSolution(excitation_idx);
+      const utils::CVector y = GetReducedSolution(excitation_idx);
       error_full = BasisNorm(update.c - y) / BasisNorm(update.c);
       Mpi::GlobalMax(1, &error_full, comm);
     }
@@ -1850,12 +1856,12 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
   return update;
 }
 
-double RomOperator::FindMaxError(int excitation_idx) const
+real_t RomOperator::FindMaxError(int excitation_idx) const
 {
   return mri.at(excitation_idx).FindMaxError(space_op.GetComm());
 }
 
-void RomOperator::UpdateMRI(int excitation_idx, double omega, const Eigen::VectorXcd &c)
+void RomOperator::UpdateMRI(int excitation_idx, real_t omega, const utils::CVector &c)
 {
   BlockTimer bt(Timer::CONSTRUCT_PROM);
   // The MRI needs the coefficients in an orthonormal basis: with a weight operator, those
@@ -1863,7 +1869,7 @@ void RomOperator::UpdateMRI(int excitation_idx, double omega, const Eigen::Vecto
   auto &mri_e = mri.at(excitation_idx);
   if (weight_op_W)
   {
-    mri_e.AddSolutionSample(omega, gram_L.topRows(c.size()).transpose() * c);
+    mri_e.AddSolutionSample(omega, gram_L.topRows(c.size()).transpose().cast<real_t>() * c);
   }
   else
   {
@@ -1871,9 +1877,10 @@ void RomOperator::UpdateMRI(int excitation_idx, double omega, const Eigen::Vecto
   }
 }
 
-double RomOperator::BasisNorm(const Eigen::VectorXcd &c) const
+real_t RomOperator::BasisNorm(const utils::CVector &c) const
 {
-  return weight_op_W ? (gram_L.topRows(c.size()).transpose() * c).norm() : c.norm();
+  return weight_op_W ? (gram_L.topRows(c.size()).transpose().cast<real_t>() * c).norm()
+                     : c.norm();
 }
 
 void RomOperator::PrepareOnlinePhase()
@@ -1909,7 +1916,7 @@ void RomOperator::PrepareOnlinePhase()
   }
 }
 
-void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
+void RomOperator::SolvePROM(real_t omega, std::optional<int> only_excitation)
 {
   BlockTimer bt(Timer::SOLVE_PROM);
 
@@ -1940,7 +1947,7 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
   Ar = Kr;
   if (C)
   {
-    Ar += (1i * omega) * Cr;
+    Ar += (std::complex<real_t>{0, 1} * omega) * Cr;
   }
   Ar += (-omega * omega) * Mr;
   for (const auto &term : bdr_terms)
@@ -1948,7 +1955,7 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     const auto f = GetBoundaryTermCoefficient(term, omega);
     if (f != 0.0)
     {
-      Ar += f * term.Ar;
+      Ar += std::complex<real_t>(f) * term.Ar;
     }
   }
   if (has_pml_A2)
@@ -1957,7 +1964,8 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     // terms are evaluated from the rational fit for the final basis during the online
     // phase, or otherwise assembled and projected at each frequency (n HDM operator
     // applications).
-    Ar += pml_online_fit ? pml_online_fit->Evaluate(omega) : ProjectPMLExtraSystem(omega);
+    Ar += (pml_online_fit ? pml_online_fit->Evaluate(omega) : ProjectPMLExtraSystem(omega))
+              .cast<std::complex<real_t>>();
   }
 
   // Add the low-rank wave-port modal correction Wᵣ(ω) = Σ_k g_k(ω) (Vᵀs_k)(Vᵀs_k)ᵀ, the
@@ -1981,9 +1989,9 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     for (bool is_te : {true, false})
     {
       const auto g = port.ComputeDtNCorrectionCoeff(*order, is_te);
-      if (g != 0.0)
+      if (g != real_t{0})
       {
-        const Eigen::VectorXcd vV = GetFloquetModeProjection(k, is_te);
+        const utils::CVector vV = GetFloquetModeProjection(k, is_te);
         Ar.noalias() += g * vV * vV.adjoint();
       }
     }
@@ -2001,12 +2009,12 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
     // Wave-port excitation RHS2(ω) = −2iω sqrt(2) Σ_p s_full,p over the ports excited by
     // this excitation index (see WavePortOperator::AddExcitationBdrCoefficients), from the
     // pairings Vᵀs_full,p at this frequency.
-    Eigen::VectorXcd b = (1i * omega) * RHS1r.col(k);
+    utils::CVector b = (std::complex<real_t>{0, 1} * omega) * RHS1r.col(k);
     for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
     {
       if (port_data.excitation == excitation_idx)
       {
-        b += std::complex<double>(0.0, -2.0 * omega *
+        b += std::complex<real_t>(0.0, -2.0 * omega *
                                            electromagnetics::UnitPowerAmplitude(true)) *
              sV_wp_full.at(port_idx);
       }
@@ -2024,7 +2032,7 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
       const auto s = port.GetExcitationCoefficients(omega);
       for (bool is_te : {true, false})
       {
-        if (s[is_te ? 0 : 1] != 0.0)
+        if (s[is_te ? 0 : 1] != real_t{0})
         {
           b += s[is_te ? 0 : 1] * GetFloquetModeProjection(l, is_te).conjugate();
         }
@@ -2048,7 +2056,8 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
       {
         gl(i) = std::complex<double>(gr[pw.tdofs[i]], gi[pw.tdofs[i]]);
       }
-      const std::array<std::complex<double>, 3> c_X = {1.0, 1i * omega, -omega * omega};
+      const double w = omega;
+      const std::array<std::complex<double>, 3> c_X = {1.0, 1i * w, -w * w};
       Eigen::VectorXcd bl = Eigen::VectorXcd::Zero(b.size());
       for (std::size_t x = 0; x < c_X.size(); x++)
       {
@@ -2059,11 +2068,15 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
       }
       Mpi::GlobalSum(2 * static_cast<int>(bl.size()), reinterpret_cast<double *>(bl.data()),
                      space_op.GetComm());
-      b += bl;
+      b += bl.cast<std::complex<real_t>>();
     }
     Y.col(k++) = b;
   }
-  if (SolveReducedSystem(space_op.GetComm(), Ar, Y) && !warned_qr)
+  const Eigen::MatrixXcd Ar_d = Ar.cast<std::complex<double>>();
+  Eigen::MatrixXcd Y_d = Y.cast<std::complex<double>>();
+  const bool used_qr = SolveReducedSystem(space_op.GetComm(), Ar_d, Y_d);
+  Y = Y_d.cast<std::complex<real_t>>();
+  if (used_qr && !warned_qr)
   {
     Mpi::Warning(space_op.GetComm(),
                  "PROM system is singular or its LU solution is inaccurate at ω = "
@@ -2082,12 +2095,13 @@ void RomOperator::ExpandPROMSolution(int excitation_idx, ComplexVector &u) const
     u = 0.0;
     return;
   }
-  const Eigen::VectorXcd y = Y.col(GetExcitationColumn(excitation_idx));
+  const Eigen::VectorXcd y =
+      Y.col(GetExcitationColumn(excitation_idx)).cast<std::complex<double>>();
   linalg::LinearCombination(V, {y.data(), static_cast<std::size_t>(y.size())}, u);
 }
 
 RomOperator::WavePortDispersionFit
-RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) const
+RomOperator::FitWavePortDispersion(int port_idx, const utils::CMatrix &Mp_r) const
 {
   // Sample kₙ,p on the sweep band, fit a quadratic, optionally augment with AAA on the
   // residual. Returns a packed result describing the chosen regime and the fit data.
@@ -2114,7 +2128,7 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
   // reduced-order models. For a lossless port mode, the imaginary part is roundoff: drop it
   // when it is below the fit tolerance, so that a lossless port line keeps a real fit (and
   // real-valued port load matrices).
-  Eigen::VectorXcd y_fit(n_fit), y_dense(n_dense);
+  utils::CVector y_fit(n_fit), y_dense(n_dense);
   for (int i = 0; i < n_fit; i++)
   {
     y_fit(i) = space_op.GetWavePortOp().GetWavePortKn(port_idx, fit_omegas[i]);
@@ -2123,21 +2137,21 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
   {
     y_dense(i) = space_op.GetWavePortOp().GetWavePortKn(port_idx, dense_omegas[i]);
   }
-  const double max_abs_kn =
+  const real_t max_abs_kn =
       std::max(y_fit.cwiseAbs().maxCoeff(), y_dense.cwiseAbs().maxCoeff());
-  const double max_abs_imag =
+  const real_t max_abs_imag =
       std::max(y_fit.imag().cwiseAbs().maxCoeff(), y_dense.imag().cwiseAbs().maxCoeff());
   if (max_abs_imag <= waveport_synthesis_tol * max_abs_kn)
   {
-    y_fit = y_fit.real().cast<std::complex<double>>();
-    y_dense = y_dense.real().cast<std::complex<double>>();
+    y_fit = y_fit.real().cast<std::complex<real_t>>();
+    y_dense = y_dense.real().cast<std::complex<real_t>>();
   }
-  const double max_abs_truth = y_dense.cwiseAbs().maxCoeff();
+  const real_t max_abs_truth = y_dense.cwiseAbs().maxCoeff();
 
   // LSQ polynomial fit at order 2 in ω. Higher orders cannot be absorbed into the
   // K + iωC − ω²M synthesis structure (cf. design notes). Real samples give real
   // coefficients (imaginary parts exactly zero).
-  Eigen::Vector3cd coeffs = FitQuadratic(fit_omegas, y_fit);
+  Eigen::Matrix<std::complex<real_t>, 3, 1> coeffs = FitQuadratic(fit_omegas, y_fit);
   fit.alpha0c = coeffs(0);
   fit.alpha1c = coeffs(1);
   fit.alpha2c = coeffs(2);
@@ -2145,7 +2159,7 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
   // Residual on the dense grid: relative error on kₙ. The 1/(ωμ) factor in the
   // wave-port admittance Y_p(ω) = kₙ,p(ω)/(iωμ) cancels in the ratio, so kₙ is the
   // right proxy for the user-visible synthesis accuracy (no HDM data required).
-  double max_rel = 0.0;
+  real_t max_rel = 0.0;
   for (int i = 0; i < n_dense; i++)
   {
     // fit.aux is still empty here, so EvaluateWavePortKnFit returns the bare polynomial.
@@ -2170,7 +2184,7 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
 
   // Augmented regime: AAA rational fit on the polynomial residual δkₙ(ω). Cap the
   // pole count at the internal guard waveport_synthesis_order_max.
-  Eigen::VectorXcd F_aaa(n_fit);
+  utils::CVector F_aaa(n_fit);
   for (int i = 0; i < n_fit; i++)
   {
     F_aaa(i) = y_fit(i) - EvaluateWavePortKnFit(fit, fit_omegas[i]);
@@ -2181,7 +2195,7 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
   // Fold any polynomial quotient from the barycentric-to-pole conversion into the base
   // quadratic.
   FoldAAAPolynomialIntoQuadratic(pr, fit.alpha0c, fit.alpha1c, fit.alpha2c);
-  const std::complex<double> aaa_q0 = pr.polynomial.size() > 0 ? pr.polynomial(0) : 0.0;
+  const std::complex<real_t> aaa_q0 = pr.polynomial.size() > 0 ? pr.polynomial(0) : 0.0;
 
   auto [poles, residues] = ToPoleResidueVectors(pr);
 
@@ -2226,15 +2240,15 @@ RomOperator::FitWavePortDispersion(int port_idx, const Eigen::MatrixXcd &Mp_r) c
   return fit;
 }
 
-std::complex<double> RomOperator::EvaluateWavePortKnFit(const WavePortDispersionFit &fit,
-                                                        std::complex<double> omega)
+std::complex<real_t> RomOperator::EvaluateWavePortKnFit(const WavePortDispersionFit &fit,
+                                                        std::complex<real_t> omega)
 {
   // Wave-port dispersion model: kₙ(ω) ≈ α₀ + α₁ω + α₂ω² + Σₖ rₖ/(ω−pₖ). The pole sum is
   // present only in the Augmented regime (fit.aux holds the AAA poles/residues); in the
   // Polynomial regime fit.aux is empty and this reduces to the quadratic. This is the same
   // analytic expression the synthesis pencil realizes via Kr/Cr/Mr (α-part) plus aux states
   // (pole part).
-  std::complex<double> kn = fit.alpha0c + fit.alpha1c * omega + fit.alpha2c * omega * omega;
+  std::complex<real_t> kn = fit.alpha0c + fit.alpha1c * omega + fit.alpha2c * omega * omega;
   if (fit.aux)
   {
     for (std::size_t k = 0; k < fit.aux->poles.size(); k++)
@@ -2246,9 +2260,9 @@ std::complex<double> RomOperator::EvaluateWavePortKnFit(const WavePortDispersion
 }
 
 void RomOperator::ApplyComplexPolynomialFitCorrections(
-    std::complex<double> alpha0, std::complex<double> alpha1, std::complex<double> alpha2,
-    const Eigen::MatrixXcd &Mp_r, Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr,
-    Eigen::MatrixXcd &Mr_corr)
+    std::complex<real_t> alpha0, std::complex<real_t> alpha1, std::complex<real_t> alpha2,
+    const utils::CMatrix &Mp_r, utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr,
+    utils::CMatrix &Mr_corr)
 {
   // Mp_r = i·M_proj. The target contribution to Aᵣ(ω) is i·(α₀+α₁ω+α₂ω²)·M_proj·v =
   // (α₀+α₁ω+α₂ω²)·Mp_r·v, matched into K + iωC − ω²M by: α₀ → Kr (constant), α₁ → Cr via
@@ -2257,54 +2271,55 @@ void RomOperator::ApplyComplexPolynomialFitCorrections(
   // of Kr (which becomes Im(L⁻¹)), α₁·M_proj in the real part of Cr (Re(R⁻¹)), and
   // −α₂·M_proj in the imaginary part of Mr (Im(C)).
   Kr_corr += alpha0 * Mp_r;
-  Cr_corr += std::complex<double>(0.0, -1.0) * alpha1 * Mp_r;
+  Cr_corr += std::complex<real_t>(0.0, -1.0) * alpha1 * Mp_r;
   Mr_corr += (-alpha2) * Mp_r;
 }
 
-Eigen::MatrixXcd RomOperator::KeptDirectionsMass(const WavePortAuxBlock &blk, long n)
+utils::CMatrix RomOperator::KeptDirectionsMass(const WavePortAuxBlock &blk, long n)
 {
   // i Σⱼ λⱼ uⱼuⱼᵀ: the part of the imaginary-slot mass on which the poles are realized.
-  Eigen::MatrixXcd M = Eigen::MatrixXcd::Zero(n, n);
+  utils::CMatrix M = utils::CMatrix::Zero(n, n);
   for (std::size_t j = 0; j < blk.weights.size(); j++)
   {
-    M += (std::complex<double>(0.0, 1.0) * blk.weights[j]) *
-         (blk.u_dirs[j] * blk.u_dirs[j].transpose()).cast<std::complex<double>>();
+    M += (std::complex<real_t>(0.0, 1.0) * blk.weights[j]) *
+         (blk.u_dirs[j] * blk.u_dirs[j].transpose()).cast<std::complex<real_t>>();
   }
   return M;
 }
 
-bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::MatrixXcd &Mp_r,
-                                        double rank_tol)
+bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const utils::CMatrix &Mp_r,
+                                        real_t rank_tol)
 {
   // Mp_r = i M_proj by convention. M_proj is real symmetric, but modal-correction
   // matrices are generally indefinite (for example q_p q_qᵀ + q_q q_pᵀ). An SVD with
   // unsigned singular values would realize |M_proj| rather than M_proj in the auxiliary
   // Schur complement. Use a signed self-adjoint eigendecomposition instead:
   //                         M_proj = Σ_j λ_j u_j u_jᵀ.
-  const double matrix_scale = std::max(Mp_r.cwiseAbs().maxCoeff(), 1.0e-300);
-  const double real_rel = Mp_r.real().cwiseAbs().maxCoeff() / matrix_scale;
-  MFEM_VERIFY(real_rel <= 1.0e-10,
+  const real_t matrix_scale = std::max(Mp_r.cwiseAbs().maxCoeff(), ClampToReal(1.0e-300));
+  const real_t real_rel = Mp_r.real().cwiseAbs().maxCoeff() / matrix_scale;
+  MFEM_VERIFY(real_rel <= RoundoffTol(1.0e-10),
               "Synthesis residue direction matrix must use the purely imaginary slot "
                   << "(relative real part " << real_rel << ")!");
-  Eigen::MatrixXd M_proj = Mp_r.imag().eval();
-  const double sym_scale = std::max(M_proj.cwiseAbs().maxCoeff(), 1.0e-300);
-  const double skew_rel = (M_proj - M_proj.transpose()).cwiseAbs().maxCoeff() / sym_scale;
+  utils::RMatrix M_proj = Mp_r.imag().eval();
+  const real_t sym_scale = std::max(M_proj.cwiseAbs().maxCoeff(), ClampToReal(1.0e-300));
+  const real_t skew_rel = (M_proj - M_proj.transpose()).cwiseAbs().maxCoeff() / sym_scale;
   // Fit noise leaves ~1e-10 relative skew (backend/int-width dependent); symmetrized next,
   // so tolerate it while still catching an O(1) sign/index bug.
-  MFEM_VERIFY(skew_rel <= 1.0e-8, "Synthesis residue direction matrix must be symmetric "
-                                      << "(relative skew part " << skew_rel << ")!");
+  MFEM_VERIFY(skew_rel <= RoundoffTol(1.0e-8),
+              "Synthesis residue direction matrix must be symmetric "
+                  << "(relative skew part " << skew_rel << ")!");
   M_proj = 0.5 * (M_proj + M_proj.transpose()).eval();
-  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(M_proj);
+  Eigen::SelfAdjointEigenSolver<utils::RMatrix> eig(M_proj);
   MFEM_VERIFY(eig.info() == Eigen::Success,
               "Failed symmetric eigendecomposition of synthesis residue matrix!");
   if (eig.eigenvalues().size() == 0)
   {
     return false;
   }
-  const double weight_max = eig.eigenvalues().cwiseAbs().maxCoeff();
+  const real_t weight_max = eig.eigenvalues().cwiseAbs().maxCoeff();
   // Do not let an extremely tight fit tolerance resolve the partition-dependent numerical
   // tail, but retain physical modal-correction directions below the old 3e-3 floor.
-  const double eff_tol = std::max(rank_tol, WAVEPORT_SYNTHESIS_AUX_RANK_TOL);
+  const real_t eff_tol = std::max(rank_tol, WAVEPORT_SYNTHESIS_AUX_RANK_TOL);
   // SelfAdjointEigenSolver orders eigenvalues increasingly. Iterate from largest absolute
   // weight only for deterministic labels; the factorization itself is order independent.
   std::vector<long> order(static_cast<std::size_t>(eig.eigenvalues().size()));
@@ -2314,7 +2329,7 @@ bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::Matr
       { return std::abs(eig.eigenvalues()(a)) > std::abs(eig.eigenvalues()(b)); });
   for (long j : order)
   {
-    const double weight = eig.eigenvalues()(j);
+    const real_t weight = eig.eigenvalues()(j);
     if (weight_max > 0.0 && std::abs(weight) / weight_max > eff_tol)
     {
       blk.weights.push_back(weight);
@@ -2325,10 +2340,10 @@ bool RomOperator::AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::Matr
 }
 
 std::optional<RomOperator::WavePortAuxBlock>
-RomOperator::MakeAuxBlock(std::string label, const Eigen::MatrixXcd &Mp_r,
-                          const std::vector<std::complex<double>> &poles,
-                          const std::vector<std::complex<double>> &residues,
-                          double rank_tol)
+RomOperator::MakeAuxBlock(std::string label, const utils::CMatrix &Mp_r,
+                          const std::vector<std::complex<real_t>> &poles,
+                          const std::vector<std::complex<real_t>> &residues,
+                          real_t rank_tol)
 {
   // Build an aux block from a projected boundary mass Mp_r (purely imaginary = i·M_proj)
   // and a pole-residue list: eigendecompose the real symmetric M_proj into signed coupling
@@ -2355,8 +2370,8 @@ RomOperator::MakeAuxBlock(std::string label, const Eigen::MatrixXcd &Mp_r,
 }
 
 RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
-    const std::string &label, const Eigen::MatrixXcd &Mp_r,
-    const std::function<std::complex<double>(std::complex<double>)> &f,
+    const std::string &label, const utils::CMatrix &Mp_r,
+    const std::function<std::complex<real_t>(std::complex<real_t>)> &f,
     bool allow_augment) const
 {
   // Generalized scalar-dispersion fit for a non-wave-port frequency-dependent BC. Mirrors
@@ -2379,20 +2394,20 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
   // at SCALAR_FIT_SCALE_FLOOR max |f| (PointwiseScale). Over a wide band f varies by
   // orders of magnitude (as ω² for a volume term, ω and 1/ω for an absorbing boundary), and
   // a residual relative to max |f| would not bound the error where f is small.
-  Eigen::VectorXcd y(n_fit);
+  utils::CVector y(n_fit);
   for (int i = 0; i < n_fit; i++)
   {
-    y(i) = f(std::complex<double>(fit_omegas[i], 0.0));
+    y(i) = f(std::complex<real_t>(fit_omegas[i], 0.0));
   }
-  std::vector<std::complex<double>> truth(n_dense);
-  double f_max = y.cwiseAbs().maxCoeff();
+  std::vector<std::complex<real_t>> truth(n_dense);
+  real_t f_max = y.cwiseAbs().maxCoeff();
   for (int i = 0; i < n_dense; i++)
   {
-    truth[i] = f(std::complex<double>(dense_omegas[i], 0.0));
+    truth[i] = f(std::complex<real_t>(dense_omegas[i], 0.0));
     f_max = std::max(f_max, std::abs(truth[i]));
   }
-  std::vector<double> fit_scale(n_fit);
-  double min_scale = f_max;
+  std::vector<real_t> fit_scale(n_fit);
+  real_t min_scale = f_max;
   for (int i = 0; i < n_fit; i++)
   {
     fit_scale[i] = PointwiseScale(y(i), f_max);
@@ -2400,13 +2415,13 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
   }
 
   // Weighted complex LSQ polynomial fit of f(ω) ≈ c0 + c1 ω + c2 ω² at order 2.
-  Eigen::Vector3cd c = FitQuadratic(fit_omegas, y, fit_scale);
+  Eigen::Matrix<std::complex<real_t>, 3, 1> c = FitQuadratic(fit_omegas, y, fit_scale);
   fit.alpha0c = c(0);
   fit.alpha1c = c(1);
   fit.alpha2c = c(2);
   auto PointwiseResidual = [&](auto &&model)
   {
-    double max_rel = 0.0;
+    real_t max_rel = 0.0;
     for (int i = 0; i < n_dense; i++)
     {
       max_rel = std::max(max_rel, std::abs(model(dense_omegas[i]) - truth[i]) /
@@ -2416,7 +2431,7 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
   };
   fit.rel_err_polynomial =
       (f_max > 0.0)
-          ? PointwiseResidual([&](double w) { return c(0) + c(1) * w + c(2) * w * w; })
+          ? PointwiseResidual([&](real_t w) { return c(0) + c(1) * w + c(2) * w * w; })
           : 0.0;
   fit.rel_err_augmented = fit.rel_err_polynomial;
   const bool meets_tol = (fit.rel_err_polynomial <= waveport_synthesis_tol);
@@ -2436,17 +2451,17 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
 
   // Augmented regime: AAA on the complex polynomial residual, to the tolerance at the
   // smallest pointwise scale of f.
-  Eigen::VectorXcd F_aaa(n_fit);
+  utils::CVector F_aaa(n_fit);
   for (int i = 0; i < n_fit; i++)
   {
-    const double w = fit_omegas[i];
+    const real_t w = fit_omegas[i];
     F_aaa(i) = y(i) - (c(0) + c(1) * w + c(2) * w * w);
   }
   auto pr = FitResidualPoles(fit_omegas, F_aaa, waveport_synthesis_tol, min_scale,
                              waveport_synthesis_order_max);
   FoldAAAPolynomialIntoQuadratic(pr, fit.alpha0c, fit.alpha1c, fit.alpha2c);
   fit.rel_err_augmented = PointwiseResidual(
-      [&](double w)
+      [&](real_t w)
       { return EvaluatePolyPlusPoles(fit.alpha0c, fit.alpha1c, fit.alpha2c, pr, w); });
 
   auto [poles, residues] = ToPoleResidueVectors(pr);
@@ -2465,7 +2480,7 @@ RomOperator::WavePortDispersionFit RomOperator::FitScalarDispersion(
 }
 
 RomOperator::WavePortDispersionFit
-RomOperator::FitExactSplitDispersion(const std::string &label, const Eigen::MatrixXcd &Mp_r,
+RomOperator::FitExactSplitDispersion(const std::string &label, const utils::CMatrix &Mp_r,
                                      const SurfaceTerms::ExactSplit &split) const
 {
   // Exact split of the scale of a frequency-dependent boundary mass term, c(s) = P(s) +
@@ -2486,29 +2501,31 @@ RomOperator::FitExactSplitDispersion(const std::string &label, const Eigen::Matr
   // Polynomial part, exact: with P(s) = Σ_k P_k s^k, f_P(ω) = Σ_k P_k i^{k-1} ω^k.
   const auto &P = split.polynomial;
   const auto n_P = static_cast<int>(P.size());
-  auto P_coeff = [&](int k) -> double  // P_k, coefficient of s^k (stored high-first)
+  auto P_coeff = [&](int k) -> real_t  // P_k, coefficient of s^k (stored high-first)
   { return (k < n_P) ? P[n_P - 1 - k] : 0.0; };
-  fit.alpha0c = P_coeff(0) / std::complex<double>(0.0, 1.0);
+  fit.alpha0c = P_coeff(0) / std::complex<real_t>(0.0, 1.0);
   fit.alpha1c = P_coeff(1);
-  fit.alpha2c = P_coeff(2) * std::complex<double>(0.0, 1.0);
+  fit.alpha2c = P_coeff(2) * std::complex<real_t>(0.0, 1.0);
 
   constexpr int n_fit = 30;
   constexpr int n_dense = 200;
   auto fit_omegas = SampleChebyshevLobatto(sweep_omega_min, sweep_omega_max, n_fit);
   auto dense_omegas = SampleChebyshevGauss(sweep_omega_min, sweep_omega_max, n_dense);
-  auto f_rem = [&split](double w) -> std::complex<double>
+  auto f_rem = [&split](real_t w) -> std::complex<real_t>
   {
-    return split.remainder(std::complex<double>(0.0, w)) / std::complex<double>(0.0, 1.0);
+    return std::complex<real_t>(split.remainder(std::complex<double>(0.0, w)) /
+                                std::complex<double>(0.0, 1.0));
   };
-  auto f_full = [&split](double w) -> std::complex<double>
+  auto f_full = [&split](real_t w) -> std::complex<real_t>
   {
-    return split.coefficient(std::complex<double>(0.0, w)) / std::complex<double>(0.0, 1.0);
+    return std::complex<real_t>(split.coefficient(std::complex<double>(0.0, w)) /
+                                std::complex<double>(0.0, 1.0));
   };
 
   // AAA directly on the strictly proper remainder (no LSQ residual step — the
   // polynomial part is already exact from the long division).
-  Eigen::VectorXcd F_aaa(n_fit);
-  double max_abs_truth = 0.0;
+  utils::CVector F_aaa(n_fit);
+  real_t max_abs_truth = 0.0;
   for (int i = 0; i < n_fit; i++)
   {
     F_aaa(i) = f_rem(fit_omegas[i]);
@@ -2521,10 +2538,10 @@ RomOperator::FitExactSplitDispersion(const std::string &label, const Eigen::Matr
   FoldAAAPolynomialIntoQuadratic(pr, fit.alpha0c, fit.alpha1c, fit.alpha2c);
 
   // Dense-grid residual of the full reconstruction (polynomial part + pole-residue).
-  double max_rel = 0.0;
+  real_t max_rel = 0.0;
   for (int i = 0; i < n_dense; i++)
   {
-    const double w = dense_omegas[i];
+    const real_t w = dense_omegas[i];
     max_rel = std::max(max_rel, std::abs(EvaluatePolyPlusPoles(fit.alpha0c, fit.alpha1c,
                                                                fit.alpha2c, pr, w) -
                                          f_full(w)));
@@ -2547,9 +2564,9 @@ RomOperator::FitExactSplitDispersion(const std::string &label, const Eigen::Matr
 }
 
 void RomOperator::AddScalarDispersionSynthesis(
-    const std::string &label, const Eigen::MatrixXcd &Mp_r,
-    const std::function<std::complex<double>(std::complex<double>)> &f,
-    Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr, Eigen::MatrixXcd &Mr_corr,
+    const std::string &label, const utils::CMatrix &Mp_r,
+    const std::function<std::complex<real_t>(std::complex<real_t>)> &f,
+    utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr, utils::CMatrix &Mr_corr,
     std::vector<WavePortAuxBlock> &aux) const
 {
   // The full term is i·f(ω)·M, with the i on the imaginary slot of Mp_r.
@@ -2558,8 +2575,7 @@ void RomOperator::AddScalarDispersionSynthesis(
   // Djordjevic-Sarkar material: on the full mass, the directions below the rank cutoff
   // carry the complement of the pole part, which can exceed f by orders of magnitude where
   // the two parts cancel (near a resonance of the material).
-  const Eigen::MatrixXcd Mp_fit =
-      fit.aux ? KeptDirectionsMass(*fit.aux, Mp_r.rows()) : Mp_r;
+  const utils::CMatrix Mp_fit = fit.aux ? KeptDirectionsMass(*fit.aux, Mp_r.rows()) : Mp_r;
   ApplyComplexPolynomialFitCorrections(fit.alpha0c, fit.alpha1c, fit.alpha2c, Mp_fit,
                                        Kr_corr, Cr_corr, Mr_corr);
   if (fit.aux)
@@ -2569,8 +2585,8 @@ void RomOperator::AddScalarDispersionSynthesis(
 }
 
 void RomOperator::AddFrequencyDependentPermittivitySynthesis(
-    const std::string &label, const Eigen::MatrixXcd &Mp_r, std::size_t material_idx,
-    Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr, Eigen::MatrixXcd &Mr_corr,
+    const std::string &label, const utils::CMatrix &Mp_r, std::size_t material_idx,
+    utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr, utils::CMatrix &Mr_corr,
     std::vector<WavePortAuxBlock> &aux) const
 {
   // The full term is g(iω)·B with g(s) = s²χ(s) and Mp_r = i·VᵀBV = i·Σ_j λ_j u_j u_jᵀ.
@@ -2588,19 +2604,23 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
   exact.frequency_coupled = true;
   for (const auto &term : mat_op.GetPermittivityPoleTerms(material_idx))
   {
-    exact.poles.push_back(term.pole);
-    exact.residues.push_back(term.residue);
+    exact.poles.push_back(std::complex<real_t>(term.pole));
+    exact.residues.push_back(std::complex<real_t>(term.residue));
   }
   if (mat_op.HasDjordjevicSarkarPermittivity(material_idx))
   {
     MFEM_VERIFY(sweep_omega_max > sweep_omega_min,
                 "Circuit synthesis of a DjordjevicSarkar permittivity requires a nonzero "
                 "frequency band!");
-    auto f = [&mat_op, material_idx, i](std::complex<double> omega)
-    { return mat_op.EvaluateDjordjevicSarkarPermittivityA2(material_idx, i * omega) / i; };
+    auto f = [&mat_op, material_idx, i](std::complex<real_t> omega) -> std::complex<real_t>
+    {
+      return std::complex<real_t>(mat_op.EvaluateDjordjevicSarkarPermittivityA2(
+                                      material_idx, i * std::complex<double>(omega)) /
+                                  i);
+    };
     const auto ds = FitScalarDispersion(label + "_djordjevic_sarkar", Mp_r, f,
                                         /*allow_augment=*/true);
-    Eigen::MatrixXcd Mp_kept = Mp_r;
+    utils::CMatrix Mp_kept = Mp_r;
     if (ds.aux)
     {
       Mp_kept = KeptDirectionsMass(*ds.aux, Mp_r.rows());
@@ -2623,8 +2643,8 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
 }
 
 RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
-    const Eigen::MatrixXcd &Kr_total, const Eigen::MatrixXcd &Cr_total,
-    const Eigen::MatrixXcd &Mr_total, const std::vector<WavePortAuxBlock> &aux_blocks,
+    const utils::CMatrix &Kr_total, const utils::CMatrix &Cr_total,
+    const utils::CMatrix &Mr_total, const std::vector<WavePortAuxBlock> &aux_blocks,
     std::vector<std::string> &aux_labels)
 {
   // Per pole–residue (pₖ, rₖ) at port p, with the signed symmetric factorization
@@ -2650,9 +2670,9 @@ RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
   const long n_v = Kr_total.rows();
   const long n_aug = n_v + static_cast<long>(n_aux_total);
   AugmentedPencil aug;
-  aug.Kr = Eigen::MatrixXcd::Zero(n_aug, n_aug);
-  aug.Cr = Eigen::MatrixXcd::Zero(n_aug, n_aug);
-  aug.Mr = Eigen::MatrixXcd::Zero(n_aug, n_aug);
+  aug.Kr = utils::CMatrix::Zero(n_aug, n_aug);
+  aug.Cr = utils::CMatrix::Zero(n_aug, n_aug);
+  aug.Mr = utils::CMatrix::Zero(n_aug, n_aug);
   aug.Kr.topLeftCorner(n_v, n_v) = Kr_total;
   aug.Cr.topLeftCorner(n_v, n_v) = Cr_total;
   aug.Mr.topLeftCorner(n_v, n_v) = Mr_total;
@@ -2667,7 +2687,7 @@ RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
       {
         auto u = [&blk, j](long i)
         {
-          return blk.u_dirs_c.empty() ? std::complex<double>(blk.u_dirs[j](i))
+          return blk.u_dirs_c.empty() ? std::complex<real_t>(blk.u_dirs[j](i))
                                       : blk.u_dirs_c[j](i);
         };
         if (blk.frequency_coupled)
@@ -2675,7 +2695,7 @@ RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
           // Aux diagonal s - pₖ (K_aa = -pₖ, C_aa = 1) and couplings s·q·uⱼ (C_va = C_av =
           // q·uⱼ): eliminating the aux state gives -q²·s²/(s - pₖ)·uⱼuⱼᵀ, which is the term
           // rₖ·λⱼ·s²/(s - pₖ)·uⱼuⱼᵀ for q² = -rₖ·λⱼ.
-          const std::complex<double> q = std::sqrt(-rk * blk.weights[j]);
+          const std::complex<real_t> q = std::sqrt(-rk * blk.weights[j]);
           aug.Kr(aux_row, aux_row) = -pk;
           aug.Cr(aux_row, aux_row) = 1.0;
           for (long i = 0; i < n_v; i++)
@@ -2686,10 +2706,10 @@ RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
         }
         else
         {
-          std::complex<double> coupling =
-              std::sqrt(std::complex<double>(0.0, -1.0) * rk * blk.weights[j]);
+          std::complex<real_t> coupling =
+              std::sqrt(std::complex<real_t>(0.0, -1.0) * rk * blk.weights[j]);
           aug.Kr(aux_row, aux_row) = -pk;
-          aug.Cr(aux_row, aux_row) = std::complex<double>(0.0, -1.0);
+          aug.Cr(aux_row, aux_row) = std::complex<real_t>(0.0, -1.0);
           for (long i = 0; i < n_v; i++)
           {
             aug.Kr(i, aux_row) = coupling * u(i);
@@ -2709,11 +2729,11 @@ RomOperator::AugmentedPencil RomOperator::BuildAugmentedPencil(
 RomOperator::NormalizedMatrices
 RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
 {
-  using mat_t = Eigen::MatrixXcd;
+  using mat_t = utils::CMatrix;
   NormalizedMatrices out;
 
   // Port-row/column scaling (see GetSynthesisPortScaling).
-  const Eigen::VectorXd v_conc = GetSynthesisPortScaling();
+  const utils::RVector v_conc = GetSynthesisPortScaling();
 
   // Wave-port dispersion handling. Online, SolvePROM assembles
   //   Ar(ω) = Kr + iω Cr − ω² Mr + Σₚ kₙ,ₚ(ω)·Mp_r,
@@ -2728,16 +2748,16 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   // FitWavePortDispersion does the per-port sampling, fitting and regime selection;
   // the Apply*FitCorrections helpers accumulate the top-left contributions;
   // BuildAugmentedPencil extends the pencil with the aux states from collected fit results.
-  Eigen::MatrixXcd Kr_total_corr = Eigen::MatrixXcd::Zero(Kr.rows(), Kr.cols());
-  Eigen::MatrixXcd Cr_total_corr = Eigen::MatrixXcd::Zero(Kr.rows(), Kr.cols());
-  Eigen::MatrixXcd Mr_total_corr = Eigen::MatrixXcd::Zero(Kr.rows(), Kr.cols());
+  utils::CMatrix Kr_total_corr = utils::CMatrix::Zero(Kr.rows(), Kr.cols());
+  utils::CMatrix Cr_total_corr = utils::CMatrix::Zero(Kr.rows(), Kr.cols());
+  utils::CMatrix Mr_total_corr = utils::CMatrix::Zero(Kr.rows(), Kr.cols());
   std::vector<WavePortAuxBlock> aux_blocks_total;
   struct PendingPortLoad
   {
     std::string label;
-    Eigen::MatrixXcd Kr_corr;
-    Eigen::MatrixXcd Cr_corr;
-    Eigen::MatrixXcd Mr_corr;
+    utils::CMatrix Kr_corr;
+    utils::CMatrix Cr_corr;
+    utils::CMatrix Mr_corr;
     std::vector<WavePortAuxBlock> aux_blocks;
   };
   std::vector<PendingPortLoad> pending_port_loads;
@@ -2772,13 +2792,13 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       // the fit whose residual is reported: on the full mass, the dropped directions carry
       // the complement of the pole part, which can exceed kₙ by orders of magnitude where
       // the two parts cancel (a resonant port material).
-      const Eigen::MatrixXcd Mp_fit =
+      const utils::CMatrix Mp_fit =
           (port_data.active && fit.aux) ? KeptDirectionsMass(*fit.aux, Mp_r.rows()) : Mp_r;
       PendingPortLoad port_load;
       port_load.label = fmt::format("waveport_{:d}_re", port_idx);
-      port_load.Kr_corr = Eigen::MatrixXcd::Zero(Kr.rows(), Kr.cols());
-      port_load.Cr_corr = Eigen::MatrixXcd::Zero(Kr.rows(), Kr.cols());
-      port_load.Mr_corr = Eigen::MatrixXcd::Zero(Kr.rows(), Kr.cols());
+      port_load.Kr_corr = utils::CMatrix::Zero(Kr.rows(), Kr.cols());
+      port_load.Cr_corr = utils::CMatrix::Zero(Kr.rows(), Kr.cols());
+      port_load.Mr_corr = utils::CMatrix::Zero(Kr.rows(), Kr.cols());
       ApplyComplexPolynomialFitCorrections(fit.alpha0c, fit.alpha1c, fit.alpha2c, Mp_fit,
                                            port_load.Kr_corr, port_load.Cr_corr,
                                            port_load.Mr_corr);
@@ -2811,17 +2831,17 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   // load.
   if (has_wave_port_terms && sweep_omega_max > sweep_omega_min)
   {
-    const double omega_c = 0.5 * (sweep_omega_min + sweep_omega_max);
+    const real_t omega_c = 0.5 * (sweep_omega_min + sweep_omega_max);
     const int nr = static_cast<int>(Kr.rows());
     const auto build_omegas = SampleChebyshevLobatto(sweep_omega_min, sweep_omega_max,
                                                      WAVEPORT_SYNTHESIS_SUBSPACE_SAMPLES);
     auto sample_reduced =
-        [this, nr](int port_idx, std::complex<double> w, Eigen::VectorXcd &sf,
-                   Eigen::VectorXcd &ss) -> WavePortOperator::ModalCorrectionSample
+        [this, nr](int port_idx, std::complex<real_t> w, utils::CVector &sf,
+                   utils::CVector &ss) -> WavePortOperator::ModalCorrectionSample
     {
       auto smp = space_op.SampleModalCorrectionVectors(port_idx, w);
-      sf = Eigen::VectorXcd::Zero(nr);
-      ss = Eigen::VectorXcd::Zero(nr);
+      sf = utils::CVector::Zero(nr);
+      ss = utils::CVector::Zero(nr);
       if (smp.active)
       {
         const auto P =
@@ -2835,21 +2855,21 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
     {
       // Stack reduced, unit-normalized samples as columns; truncated-SVD left vectors span
       // Q.
-      Eigen::MatrixXcd cols(nr, 2 * static_cast<int>(build_omegas.size()));
+      utils::CMatrix cols(nr, 2 * static_cast<int>(build_omegas.size()));
       int ncol = 0;
-      for (double wr : build_omegas)
+      for (real_t wr : build_omegas)
       {
-        Eigen::VectorXcd sf, ss;
-        auto smp = sample_reduced(port_idx, std::complex<double>(wr, 0.0), sf, ss);
+        utils::CVector sf, ss;
+        auto smp = sample_reduced(port_idx, std::complex<real_t>(wr, 0.0), sf, ss);
         if (!smp.active)
         {
           continue;
         }
-        if (double n = sf.norm(); n > 0.0)
+        if (real_t n = sf.norm(); n > 0.0)
         {
           cols.col(ncol++) = sf / n;
         }
-        if (double n = ss.norm(); n > 0.0)
+        if (real_t n = ss.norm(); n > 0.0)
         {
           cols.col(ncol++) = ss / n;
         }
@@ -2859,12 +2879,12 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
         continue;
       }
       cols.conservativeResize(nr, ncol);
-      Eigen::BDCSVD<Eigen::MatrixXcd, Eigen::ComputeThinU> svd;
+      Eigen::BDCSVD<utils::CMatrix, Eigen::ComputeThinU> svd;
       svd.compute(cols);
       const auto &sv = svd.singularValues();
       // Adaptive rank: grow until the discarded SVD tail energy (modal content the subspace
       // cannot represent) falls below the synthesis tolerance.
-      const double sv_total = std::sqrt(sv.array().square().sum());
+      const real_t sv_total = std::sqrt(sv.array().square().sum());
       int r = 0;
       while (r < sv.size() &&
              (sv_total <= 0.0 ||
@@ -2879,7 +2899,7 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       }
       if (r > WAVEPORT_SYNTHESIS_SUBSPACE_RANK_MAX)
       {
-        const double tail =
+        const real_t tail =
             std::sqrt(sv.tail(sv.size() - WAVEPORT_SYNTHESIS_SUBSPACE_RANK_MAX)
                           .array()
                           .square()
@@ -2892,7 +2912,7 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
                      waveport_synthesis_tol);
         r = WAVEPORT_SYNTHESIS_SUBSPACE_RANK_MAX;
       }
-      const Eigen::MatrixXcd Q = svd.matrixU().leftCols(r);
+      const utils::CMatrix Q = svd.matrixU().leftCols(r);
       Mpi::Print(" Wave port {:d} modal-correction synthesis subspace rank {:d}\n",
                  port_idx, r);
       // M(ω), shared by a common-pole matrix-valued rational fit. Fitting every entry
@@ -2904,27 +2924,27 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       // correction Wₑ(ω)=g_f ŝ_f ŝ_fᵀ+g_s ŝ_s ŝ_sᵀ (nr×nr) reuse one EVP solve per ω.
       struct ModalSample
       {
-        Eigen::MatrixXcd M;           // Qᴴ correction, r×r
-        Eigen::VectorXcd sf, ss;      // full reduced n×H vectors
-        std::complex<double> gf, gs;  // scalar dispersion weights
+        utils::CMatrix M;             // Qᴴ correction, r×r
+        utils::CVector sf, ss;        // full reduced n×H vectors
+        std::complex<real_t> gf, gs;  // scalar dispersion weights
         bool active = false;
       };
-      std::map<std::pair<double, double>, ModalSample> M_cache;
-      auto sample_at = [&](std::complex<double> w) -> const ModalSample &
+      std::map<std::pair<real_t, real_t>, ModalSample> M_cache;
+      auto sample_at = [&](std::complex<real_t> w) -> const ModalSample &
       {
         const auto key = std::make_pair(w.real(), w.imag());
         auto it = M_cache.find(key);
         if (it == M_cache.end())
         {
           ModalSample e;
-          e.M = Eigen::MatrixXcd::Zero(r, r);
+          e.M = utils::CMatrix::Zero(r, r);
           auto smp = sample_reduced(port_idx, w, e.sf, e.ss);
           e.active = smp.active;
           e.gf = smp.g_full;
           e.gs = smp.g_scalar;
           if (smp.active)
           {
-            const Eigen::VectorXcd af = Q.adjoint() * e.sf, as = Q.adjoint() * e.ss;
+            const utils::CVector af = Q.adjoint() * e.sf, as = Q.adjoint() * e.ss;
             e.M = smp.g_full * (af * af.transpose()) + smp.g_scalar * (as * as.transpose());
             e.M = 0.5 * (e.M + e.M.transpose()).eval();
           }
@@ -2932,21 +2952,21 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
         }
         return it->second;
       };
-      auto eval_M = [&](std::complex<double> w) -> const Eigen::MatrixXcd &
+      auto eval_M = [&](std::complex<real_t> w) -> const utils::CMatrix &
       { return sample_at(w).M; };
       // Exact full-space correction Wₑ(ω) in nr coordinates (no subspace projection).
-      auto exact_W = [&](std::complex<double> w) -> Eigen::MatrixXcd
+      auto exact_W = [&](std::complex<real_t> w) -> utils::CMatrix
       {
         const auto &e = sample_at(w);
         if (!e.active)
         {
-          return Eigen::MatrixXcd::Zero(nr, nr);
+          return utils::CMatrix::Zero(nr, nr);
         }
         return e.gf * (e.sf * e.sf.transpose()) + e.gs * (e.ss * e.ss.transpose());
       };
-      auto pack_matrix = [r](const Eigen::MatrixXcd &M)
+      auto pack_matrix = [r](const utils::CMatrix &M)
       {
-        Eigen::RowVectorXcd v(r * r);
+        utils::CRowVector v(r * r);
         for (int i = 0; i < r; i++)
         {
           for (int j = 0; j < r; j++)
@@ -2956,9 +2976,9 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
         }
         return v;
       };
-      auto unpack_matrix = [r](const Eigen::RowVectorXcd &v)
+      auto unpack_matrix = [r](const utils::CRowVector &v)
       {
-        Eigen::MatrixXcd M(r, r);
+        utils::CMatrix M(r, r);
         for (int i = 0; i < r; i++)
         {
           for (int j = 0; j < r; j++)
@@ -2974,53 +2994,53 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       const auto fit_real = SampleChebyshevLobatto(sweep_omega_min, sweep_omega_max, n_fit);
       const auto dense_real =
           SampleChebyshevGauss(sweep_omega_min, sweep_omega_max, n_dense);
-      Eigen::VectorXcd z(n_fit);
-      Eigen::MatrixXcd Y(n_fit, r * r), poly_design(n_fit, 3);
+      utils::CVector z(n_fit);
+      utils::CMatrix Y(n_fit, r * r), poly_design(n_fit, 3);
       for (int i = 0; i < n_fit; i++)
       {
-        const std::complex<double> w(fit_real[static_cast<std::size_t>(i)], 0.0);
+        const std::complex<real_t> w(fit_real[static_cast<std::size_t>(i)], 0.0);
         z(i) = w;
         Y.row(i) = pack_matrix(eval_M(w));
         poly_design(i, 0) = 1.0;
         poly_design(i, 1) = w;
         poly_design(i, 2) = w * w;
       }
-      const Eigen::MatrixXcd poly_coeff = poly_design.colPivHouseholderQr().solve(Y);
-      const Eigen::MatrixXcd residual = Y - poly_design * poly_coeff;
+      const utils::CMatrix poly_coeff = poly_design.colPivHouseholderQr().solve(Y);
+      const utils::CMatrix residual = Y - poly_design * poly_coeff;
       auto aaa = utils::RunAAA(z, residual, waveport_synthesis_tol,
                                std::max<std::size_t>(waveport_synthesis_order_max, 1));
       auto denominator = utils::AAAToPoleResidue(aaa);
       const int n_poles = static_cast<int>(denominator.poles.size());
 
-      Eigen::MatrixXcd design(n_fit, 3 + n_poles);
+      utils::CMatrix design(n_fit, 3 + n_poles);
       design.leftCols(3) = poly_design;
       for (int i = 0; i < n_fit; i++)
       {
         for (int k = 0; k < n_poles; k++)
         {
-          design(i, 3 + k) = 1.0 / (z(i) - denominator.poles(k));
+          design(i, 3 + k) = real_t{1} / (z(i) - denominator.poles(k));
         }
       }
-      const Eigen::MatrixXcd coeff = design.colPivHouseholderQr().solve(Y);
-      const Eigen::MatrixXcd P0 = unpack_matrix(coeff.row(0));
-      const Eigen::MatrixXcd P1 = unpack_matrix(coeff.row(1));
-      const Eigen::MatrixXcd P2 = unpack_matrix(coeff.row(2));
+      const utils::CMatrix coeff = design.colPivHouseholderQr().solve(Y);
+      const utils::CMatrix P0 = unpack_matrix(coeff.row(0));
+      const utils::CMatrix P1 = unpack_matrix(coeff.row(1));
+      const utils::CMatrix P2 = unpack_matrix(coeff.row(2));
 
       // Q·X·Qᵀ is complex symmetric for symmetric X, but the residue of a far pole can be
       // O(10-100)× the correction (near-cancellation with the polynomial part), so the
       // product carries roundoff skew well above machine precision relative to the small
       // in-band result. Symmetrize explicitly so the downstream residue factorization sees
       // the analytic symmetric matrix rather than that noise.
-      auto lift_symmetric = [&Q](const Eigen::MatrixXcd &X)
+      auto lift_symmetric = [&Q](const utils::CMatrix &X)
       {
-        const Eigen::MatrixXcd X_full = Q * X * Q.transpose();
+        const utils::CMatrix X_full = Q * X * Q.transpose();
         return (0.5 * (X_full + X_full.transpose())).eval();
       };
-      const Eigen::MatrixXcd P0_full = lift_symmetric(P0);
-      const Eigen::MatrixXcd P1_full = lift_symmetric(P1);
-      const Eigen::MatrixXcd P2_full = lift_symmetric(P2);
+      const utils::CMatrix P0_full = lift_symmetric(P0);
+      const utils::CMatrix P1_full = lift_symmetric(P1);
+      const utils::CMatrix P2_full = lift_symmetric(P2);
       Kr_total_corr += P0_full;
-      Cr_total_corr += std::complex<double>(0.0, -1.0) * P1_full;
+      Cr_total_corr += std::complex<real_t>(0.0, -1.0) * P1_full;
       Mr_total_corr -= P2_full;
 
       const auto load_label = fmt::format("waveport_{:d}_re", port_idx);
@@ -3029,40 +3049,40 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       if (pl != pending_port_loads.end())
       {
         pl->Kr_corr += P0_full;
-        pl->Cr_corr += std::complex<double>(0.0, -1.0) * P1_full;
+        pl->Cr_corr += std::complex<real_t>(0.0, -1.0) * P1_full;
         pl->Mr_corr -= P2_full;
       }
 
-      const std::complex<double> imag_unit(0.0, 1.0);
+      const std::complex<real_t> imag_unit(0.0, 1.0);
       // In-band correction scale: ‖M‖_F is invariant under the orthonormal Q, so this
       // equals max ‖W_e(ω)‖_F over the fit grid.
-      const double M_scale = Y.rowwise().norm().maxCoeff();
-      auto band_distance = [&](std::complex<double> p)
+      const real_t M_scale = Y.rowwise().norm().maxCoeff();
+      auto band_distance = [&](std::complex<real_t> p)
       {
         // Distance from the pole to the real sweep interval, floored so a pole on the band
         // is never treated as insignificant.
-        const double dre =
-            std::max({sweep_omega_min - p.real(), p.real() - sweep_omega_max, 0.0});
+        const real_t dre =
+            std::max({sweep_omega_min - p.real(), p.real() - sweep_omega_max, real_t{0}});
         return std::max(std::hypot(dre, p.imag()),
-                        1.0e-3 * (sweep_omega_max - sweep_omega_min));
+                        real_t{1.0e-3} * (sweep_omega_max - sweep_omega_min));
       };
       // Part significance: max in-band contribution relative to the correction scale, at
       // the requested tolerance (bounded below by the phase-noise floor).
-      const double part_tol =
-          std::max(0.1 * waveport_synthesis_tol, WAVEPORT_SYNTHESIS_MODAL_PART_FLOOR);
+      const real_t part_tol = std::max(real_t{0.1} * waveport_synthesis_tol,
+                                       WAVEPORT_SYNTHESIS_MODAL_PART_FLOOR);
       // Track the actually-realized residues (kept parts only) so the residual below
       // reflects the significance truncation, not the untruncated fit.
-      std::vector<std::pair<std::complex<double>, Eigen::MatrixXcd>> realized_poles;
+      std::vector<std::pair<std::complex<real_t>, utils::CMatrix>> realized_poles;
       for (int k = 0; k < n_poles; k++)
       {
-        const Eigen::MatrixXcd R = unpack_matrix(coeff.row(3 + k));
-        const Eigen::MatrixXcd R_full = lift_symmetric(R);
-        const double residue_norm = R_full.norm();
-        const std::array<std::pair<Eigen::MatrixXd, std::complex<double>>, 2> parts = {
-            std::make_pair(R_full.real(), std::complex<double>(0.0, -1.0)),
-            std::make_pair(R_full.imag(), std::complex<double>(1.0, 0.0))};
+        const utils::CMatrix R = unpack_matrix(coeff.row(3 + k));
+        const utils::CMatrix R_full = lift_symmetric(R);
+        const real_t residue_norm = R_full.norm();
+        const std::array<std::pair<utils::RMatrix, std::complex<real_t>>, 2> parts = {
+            std::make_pair(R_full.real(), std::complex<real_t>(0.0, -1.0)),
+            std::make_pair(R_full.imag(), std::complex<real_t>(1.0, 0.0))};
         const char *suffix[2] = {"re", "im"};
-        Eigen::MatrixXcd R_kept = Eigen::MatrixXcd::Zero(nr, nr);
+        utils::CMatrix R_kept = utils::CMatrix::Zero(nr, nr);
         for (int part = 0; part < 2; part++)
         {
           if (residue_norm == 0.0 || M_scale <= 0.0 ||
@@ -3071,8 +3091,8 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
           {
             continue;
           }
-          const Eigen::MatrixXcd Mp =
-              imag_unit * parts[part].first.cast<std::complex<double>>();
+          const utils::CMatrix Mp =
+              imag_unit * parts[part].first.cast<std::complex<real_t>>();
           auto blk = MakeAuxBlock(
               fmt::format("waveport_{:d}_modal_p{:d}_{}", port_idx, k, suffix[part]), Mp,
               {denominator.poles(k)}, {parts[part].second}, waveport_synthesis_rank_tol);
@@ -3081,13 +3101,13 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
             // Accumulate the residue from the directions the aux block actually retained
             // (AUX_RANK_TOL applied), not the untruncated part, so the residual below sees
             // the exported pencil rather than a hidden rank floor.
-            Eigen::MatrixXd M_kept = Eigen::MatrixXd::Zero(nr, nr);
+            utils::RMatrix M_kept = utils::RMatrix::Zero(nr, nr);
             for (std::size_t j = 0; j < blk->weights.size(); ++j)
             {
               M_kept.noalias() +=
                   blk->weights[j] * blk->u_dirs[j] * blk->u_dirs[j].transpose();
             }
-            R_kept += imag_unit * parts[part].second * M_kept.cast<std::complex<double>>();
+            R_kept += imag_unit * parts[part].second * M_kept.cast<std::complex<real_t>>();
             aux_blocks_total.push_back(*blk);
             if (pl != pending_port_loads.end())
             {
@@ -3104,20 +3124,20 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       // Residual of the realized correction (subspace + fit + kept residues) against the
       // exact full W(ω) on an independent grid: the error the eigenmode/S paths actually
       // see.
-      double max_err = 0.0, max_ref = 0.0;
-      for (const double wr : dense_real)
+      real_t max_err = 0.0, max_ref = 0.0;
+      for (const real_t wr : dense_real)
       {
-        const std::complex<double> w(wr, 0.0);
-        Eigen::MatrixXcd W_realized = P0_full + w * P1_full + w * w * P2_full;
+        const std::complex<real_t> w(wr, 0.0);
+        utils::CMatrix W_realized = P0_full + w * P1_full + w * w * P2_full;
         for (const auto &[pole, R_kept] : realized_poles)
         {
           W_realized += R_kept / (w - pole);
         }
-        const Eigen::MatrixXcd W_ex = exact_W(w);
+        const utils::CMatrix W_ex = exact_W(w);
         max_err = std::max(max_err, (W_realized - W_ex).norm());
         max_ref = std::max(max_ref, W_ex.norm());
       }
-      const double rel_err = (max_ref > 0.0) ? max_err / max_ref : 0.0;
+      const real_t rel_err = (max_ref > 0.0) ? max_err / max_ref : 0.0;
       Mpi::Print(" Wave port {:d} common-pole modal synthesis: rank {:d}, {:d} pole{}, "
                  "realized residual {:.3e} (tol {:.3e})\n",
                  port_idx, r, n_poles, n_poles == 1 ? "" : "s", rel_err,
@@ -3153,8 +3173,8 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
             // frozen aux block. This is the synthesis analogue of the NLEPS frozen-ABC
             // seed.
             auto blk =
-                MakeAuxBlock("farfield", term.Ar, {std::complex<double>(0.0, 0.0)},
-                             {std::complex<double>(0.5, 0.0)}, waveport_synthesis_rank_tol);
+                MakeAuxBlock("farfield", term.Ar, {std::complex<real_t>(0.0, 0.0)},
+                             {std::complex<real_t>(0.5, 0.0)}, waveport_synthesis_rank_tol);
             if (blk)
             {
               aux_blocks_total.push_back(*blk);
@@ -3181,8 +3201,13 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
             const auto &surface_terms = space_op.GetSurfaceTerms();
             const auto label = surface_terms.GetExtraSystemBdrMassTermLabel(term.idx);
             const auto split = surface_terms.GetExtraSystemBdrMassTermSplit(term.idx);
-            auto f = [&surface_terms, &term](std::complex<double> omega)
-            { return surface_terms.GetExtraSystemBdrMassTermScale(term.idx, omega) / 1i; };
+            auto f = [&surface_terms,
+                      &term](std::complex<real_t> omega) -> std::complex<real_t>
+            {
+              return std::complex<real_t>(surface_terms.GetExtraSystemBdrMassTermScale(
+                                              term.idx, std::complex<double>(omega)) /
+                                          1i);
+            };
             if (!split)
             {
               AddScalarDispersionSynthesis(label, term.Ar, f, Kr_total_corr, Cr_total_corr,
@@ -3204,8 +3229,12 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
             const auto k = static_cast<std::size_t>(term.idx);
             AddScalarDispersionSynthesis(
                 fmt::format("farfield_permittivity_curlcurl_{:d}", term.idx), term.Ar,
-                [&farfield_op, k](std::complex<double> omega)
-                { return 0.5 / (omega * farfield_op.GetDispersiveScale(k, omega)); },
+                [&farfield_op, k](std::complex<real_t> omega) -> std::complex<real_t>
+                {
+                  const std::complex<double> w(omega);
+                  return std::complex<real_t>(0.5 /
+                                              (w * farfield_op.GetDispersiveScale(k, w)));
+                },
                 Kr_total_corr, Cr_total_corr, Mr_total_corr, aux_blocks_total);
           }
           break;
@@ -3223,7 +3252,7 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
       {
         // The polynomial part on the directions of the poles, as for the terms without a
         // split.
-        const Eigen::MatrixXcd Mp_fit =
+        const utils::CMatrix Mp_fit =
             fit->aux ? KeptDirectionsMass(*fit->aux, term.Ar.rows()) : term.Ar;
         ApplyComplexPolynomialFitCorrections(fit->alpha0c, fit->alpha1c, fit->alpha2c,
                                              Mp_fit, Kr_total_corr, Cr_total_corr,
@@ -3260,9 +3289,9 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   // matched port/reference realization. Per-port load matrices are emitted separately below
   // so downstream tools can remove internal port loads and add back only external loads
   // during matrix-level network assembly.
-  Eigen::MatrixXcd Kr_total = Kr + Kr_total_corr;
-  Eigen::MatrixXcd Mr_total = Mr + Mr_total_corr;
-  Eigen::MatrixXcd Cr_total = Cr_total_corr;
+  utils::CMatrix Kr_total = Kr + Kr_total_corr;
+  utils::CMatrix Mr_total = Mr + Mr_total_corr;
+  utils::CMatrix Cr_total = Cr_total_corr;
   if (C)
   {
     Cr_total += Cr;
@@ -3283,7 +3312,7 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   {
     const long n_v = Kr.rows();
     const long n_aug = aug_in.Kr.rows();
-    Eigen::VectorXcd v_conc_aug = Eigen::VectorXcd::Ones(n_aug);
+    utils::CVector v_conc_aug = utils::CVector::Ones(n_aug);
     for (long j = 0; j < n_v; j++)
     {
       v_conc_aug(j) = v_conc(j);
@@ -3313,9 +3342,9 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   auto make_zero_augmented = [](long n) -> AugmentedPencil
   {
     AugmentedPencil z;
-    z.Kr = Eigen::MatrixXcd::Zero(n, n);
-    z.Cr = Eigen::MatrixXcd::Zero(n, n);
-    z.Mr = Eigen::MatrixXcd::Zero(n, n);
+    z.Kr = utils::CMatrix::Zero(n, n);
+    z.Cr = utils::CMatrix::Zero(n, n);
+    z.Mr = utils::CMatrix::Zero(n, n);
     return z;
   };
 
@@ -3415,7 +3444,7 @@ Eigen::MatrixXcd RomOperator::PMLRationalFit::Evaluate(double omega) const
 Eigen::MatrixXcd RomOperator::ProjectPMLExtraSystem(double omega) const
 {
   const auto n = static_cast<long>(V.size());
-  Eigen::MatrixXcd A = Eigen::MatrixXcd::Zero(n, n);
+  utils::CMatrix A = utils::CMatrix::Zero(n, n);
   if (auto A2_pml = space_op.GetExtraSystemPMLMatrix(omega, Operator::DIAG_ZERO))
   {
     // All of Vᵀ A2_pml V, which is not symmetric with a Floquet wave vector.
@@ -3423,7 +3452,7 @@ Eigen::MatrixXcd RomOperator::ProjectPMLExtraSystem(double omega) const
     proj.AddOperator(*A2_pml, A, false);
     proj.Compute(space_op.GetComm());
   }
-  return A;
+  return A.cast<std::complex<double>>();
 }
 
 const RomOperator::PMLSamples &RomOperator::GetPMLSamples() const
@@ -3432,10 +3461,12 @@ const RomOperator::PMLSamples &RomOperator::GetPMLSamples() const
   {
     const auto n = static_cast<long>(V.size());
     PMLSamples samples;
-    samples.w_fit =
+    const auto w_fit =
         SampleChebyshevLobatto(sweep_omega_min, sweep_omega_max, PML_FIT_SAMPLES);
-    samples.w_check =
+    const auto w_check =
         SampleChebyshevGauss(sweep_omega_min, sweep_omega_max, PML_CHECK_SAMPLES);
+    samples.w_fit.assign(w_fit.begin(), w_fit.end());
+    samples.w_check.assign(w_check.begin(), w_check.end());
     for (auto [ws, Y] : {std::pair{&samples.w_fit, &samples.Y_fit},
                          std::pair{&samples.w_check, &samples.Y_check}})
     {
@@ -3531,8 +3562,8 @@ RomOperator::FitPMLExtraSystem(const std::vector<std::complex<double>> &poles) c
   return fit;
 }
 
-void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr,
-                                  Eigen::MatrixXcd &Mr_corr,
+void RomOperator::AddPMLSynthesis(utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr,
+                                  utils::CMatrix &Mr_corr,
                                   std::vector<WavePortAuxBlock> &aux_blocks) const
 {
   // The reduced PML terms A2ᵣ(ω) are a matrix-valued rational function of ω, not of the
@@ -3595,8 +3626,8 @@ void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &C
       WavePortAuxBlock blk;
       blk.port_idx = -1;
       blk.label = fmt::format("pml_p{:d}", k);
-      blk.poles = {p};
-      blk.residues = {std::complex<double>(0.0, -1.0)};  // i·(-i)·Σⱼ σⱼ uⱼ uⱼᵀ = R
+      blk.poles = {std::complex<real_t>(p)};
+      blk.residues = {std::complex<real_t>(0.0, -1.0)};  // i·(-i)·Σⱼ σⱼ uⱼ uⱼᵀ = R
       R.setZero();
       for (long j = 2 * nr - 1; j >= 0 && eig.eigenvalues()(j) > weight_tol; j--)
       {
@@ -3605,7 +3636,7 @@ void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &C
             std::complex<double>(0.0, 1.0) *
                 eig.eigenvectors().col(j).tail(nr).cast<std::complex<double>>();
         blk.weights.push_back(eig.eigenvalues()(j));
-        blk.u_dirs_c.push_back(u);
+        blk.u_dirs_c.push_back(u.cast<std::complex<real_t>>());
         R += eig.eigenvalues()(j) * (u * u.transpose());
       }
       if (!blk.weights.empty())
@@ -3641,9 +3672,9 @@ void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &C
   }
 
   // Fold the polynomial part into the pencil: ω P₁ = iω (-i P₁), ω² P₂ = -ω² (-P₂).
-  Kr_corr += best.fit.P0;
-  Cr_corr += std::complex<double>(0.0, -1.0) * best.fit.P1;
-  Mr_corr -= best.fit.P2;
+  Kr_corr += best.fit.P0.cast<std::complex<real_t>>();
+  Cr_corr += std::complex<real_t>(0.0, -1.0) * best.fit.P1.cast<std::complex<real_t>>();
+  Mr_corr -= best.fit.P2.cast<std::complex<real_t>>();
   for (auto &blk : best.blocks)
   {
     aux_blocks.push_back(std::move(blk));
@@ -3718,15 +3749,15 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     return;
   }
 
-  const double unit_GHz =
+  const real_t unit_GHz =
       units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) / (2.0 * std::numbers::pi);
-  const double unit_ohm_inv = 1.0 / units.GetScaleFactor<Units::ValueType::IMPEDANCE>();
+  const real_t unit_ohm_inv = 1.0 / units.GetScaleFactor<Units::ValueType::IMPEDANCE>();
 
   // Physical frequency scale s_phys = iω·ω0 with ω0 = unit_henry_inv/unit_ohm_inv, so
   // Y(s_phys) = L⁻¹/s_phys + R⁻¹ + s_phys·C reproduces the old scalar reference and also
   // carries the W modal correction and aux states baked into the per-port load pencil.
-  const double unit_henry_inv = 1.0 / units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
-  const double omega0 = unit_henry_inv / unit_ohm_inv;
+  const real_t unit_henry_inv = 1.0 / units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
+  const real_t omega0 = unit_henry_inv / unit_ohm_inv;
 
   std::vector<std::string> total_labels = v_node_label;
   for (const auto &lab : matrices.aux_labels)
@@ -3734,7 +3765,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     total_labels.push_back(lab);
   }
 
-  auto wave_y_ref = [&](const RefPort &ref, double omega) -> std::complex<double>
+  auto wave_y_ref = [&](const RefPort &ref, real_t omega) -> std::complex<real_t>
   {
     if (!(omega > 0.0))
     {
@@ -3748,8 +3779,8 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     MFEM_VERIFY(phys >= 0, "Missing wave-port physical row for port reference output!");
 
     // Full-size port admittance from the load pencil (already in physical units).
-    const std::complex<double> s_phys = 1i * omega * omega0;
-    Eigen::MatrixXcd Y = (*load_it->L_inv) / s_phys + s_phys * (*load_it->C);
+    const std::complex<real_t> s_phys = std::complex<real_t>{0, 1} * omega * omega0;
+    utils::CMatrix Y = (*load_it->L_inv) / s_phys + s_phys * (*load_it->C);
     if (load_it->R_inv)
     {
       Y += *load_it->R_inv;
@@ -3768,7 +3799,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
       }
     }
     const long n = static_cast<long>(rows.size());
-    Eigen::MatrixXcd Ys(n, n);
+    utils::CMatrix Ys(n, n);
     for (long i = 0; i < n; i++)
     {
       for (long j = 0; j < n; j++)
@@ -3776,16 +3807,16 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
         Ys(i, j) = Y(rows[i], rows[j]);
       }
     }
-    std::complex<double> y_eff = Ys(0, 0);
+    std::complex<real_t> y_eff = Ys(0, 0);
     if (n > 1)
     {
       // The internal block spans a huge dynamic range (L⁻¹ ~ 1e14, C ~ 1e-14), so the
       // default rank threshold spuriously flags it as deficient; keep all pivots and guard
       // only against a genuinely singular solve producing non-finite entries.
       const long ni = n - 1;
-      Eigen::FullPivLU<Eigen::MatrixXcd> lu(Ys.bottomRightCorner(ni, ni));
+      Eigen::FullPivLU<utils::CMatrix> lu(Ys.bottomRightCorner(ni, ni));
       lu.setThreshold(1.0e-300);
-      const std::complex<double> corr =
+      const std::complex<real_t> corr =
           (Ys.block(0, 1, 1, ni) * lu.solve(Ys.block(1, 0, ni, 1)))(0, 0);
       if (std::isfinite(corr.real()) && std::isfinite(corr.imag()))
       {
@@ -3818,7 +3849,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     out.table["idx"] << omega * unit_GHz;
     for (const auto &ref : refs)
     {
-      std::complex<double> y_ref = 0.0;
+      std::complex<real_t> y_ref = 0.0;
       if (ref.type == RefType::Lumped)
       {
         // Use the same real reference resistance as Palace's own S-parameter measurement
@@ -3835,8 +3866,8 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
       {
         y_ref = wave_y_ref(ref, omega);
       }
-      const std::complex<double> z_ref =
-          (std::abs(y_ref) > 0.0) ? (1.0 / y_ref) : std::complex<double>{0.0, 0.0};
+      const std::complex<real_t> z_ref =
+          (std::abs(y_ref) > 0.0) ? (real_t{1} / y_ref) : std::complex<real_t>{0.0, 0.0};
       out.table[fmt::format("re_yref_{}", ref.label)] << y_ref.real();
       out.table[fmt::format("im_yref_{}", ref.label)] << y_ref.imag();
       out.table[fmt::format("re_zref_{}", ref.label)] << z_ref.real();
@@ -3866,10 +3897,10 @@ void RomOperator::PrintPROMMatrices(
   // QZ runs redundantly on every rank (replicated dense matrices); the HDM error
   // evaluation is collective (prolongation, operator application, norms), so it must
   // also run on every rank before the root-only output below.
-  const double fmin_GHz =
+  const real_t fmin_GHz =
       units.Dimensionalize<Units::ValueType::FREQUENCY>(sweep_omega_min) /
       (2.0 * std::numbers::pi);
-  const double fmax_GHz =
+  const real_t fmax_GHz =
       units.Dimensionalize<Units::ValueType::FREQUENCY>(sweep_omega_max) /
       (2.0 * std::numbers::pi);
   auto eigs = ComputeEigenvalueEstimates(*matrices.L_inv, matrices.R_inv.get(), *matrices.C,
@@ -3893,13 +3924,13 @@ void RomOperator::PrintPROMMatrices(
   {
     const long n = static_cast<long>(V.size());
     const long na = matrices.C->rows();
-    const Eigen::VectorXd d = GetSynthesisPortScaling();
+    const Eigen::VectorXd d = GetSynthesisPortScaling().cast<double>();
     const double unit_farad = units.GetScaleFactor<Units::ValueType::CAPACITANCE>();
-    const Eigen::MatrixXd C_re = matrices.C->real();
+    const Eigen::MatrixXd C_re = matrices.C->real().cast<double>();
     std::vector<double> energies(eigs.size());
     for (std::size_t k = 0; k < eigs.size(); k++)
     {
-      const auto &y = eigs[k].eigvec;
+      const Eigen::VectorXcd y = eigs[k].eigvec.cast<std::complex<double>>();
       energies[k] = (y.adjoint() * C_re * y)(0).real();
     }
     std::vector<std::string> causes;
@@ -3932,7 +3963,7 @@ void RomOperator::PrintPROMMatrices(
 
       for (std::size_t k = 0; k < eigs.size(); k++)
       {
-        const auto &y = eigs[k].eigvec;
+        const Eigen::VectorXcd y = eigs[k].eigvec.cast<std::complex<double>>();
         participations[k].push_back((energies[k] > 0.0)
                                         ? (y.adjoint() * C_i * y)(0).real() / energies[k]
                                         : std::numeric_limits<double>::quiet_NaN());
@@ -3968,28 +3999,28 @@ void RomOperator::PrintPROMMatrices(
     }
   }
   const std::size_t n_ports = coupled_ports.size();
-  std::vector<Eigen::MatrixXcd> coupled_g,
+  std::vector<utils::CMatrix> coupled_g,
       coupled_h;  // per freq: na x n_ports, n_ports x na (boundary-plane maps)
-  std::vector<std::vector<std::complex<double>>> coupled_s;
+  std::vector<std::vector<std::complex<real_t>>> coupled_s;
   // Per-port de-embedding factor exp(i·kₙ·d_offset), applied to rom-coupled-S so it matches
   // Palace's offset-de-embedded port-S; G/H stay boundary-plane and are exported unphased.
-  std::vector<std::vector<std::complex<double>>> coupled_deembed;
+  std::vector<std::vector<std::complex<real_t>>> coupled_deembed;
   if (n_ports > 0)
   {
     const long nr = static_cast<long>(V.size());
     const long na = matrices.L_inv->rows();
-    Eigen::VectorXd d = Eigen::VectorXd::Ones(na);
+    utils::RVector d = utils::RVector::Ones(na);
     d.head(nr) = GetSynthesisPortScaling();
-    const double unit_ohm_inv = 1.0 / units.GetScaleFactor<Units::ValueType::IMPEDANCE>();
-    const double unit_henry_inv =
+    const real_t unit_ohm_inv = 1.0 / units.GetScaleFactor<Units::ValueType::IMPEDANCE>();
+    const real_t unit_henry_inv =
         1.0 / units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
-    const double omega0 = unit_henry_inv / unit_ohm_inv;
+    const real_t omega0 = unit_henry_inv / unit_ohm_inv;
     // A lumped port couples through its voltage functional on the basis vectors: S + 1 is
     // V/√R_ref, and its drive is 2/√R_ref times the same mode overlap. This is not a unit
     // selector on the terminal row: the port basis vector is the L2 projection of the port
     // mode, normalized in the W norm, so its voltage is orth_R(row, row), not 1, and the
     // other basis vectors carry small voltages.
-    std::map<int, Eigen::VectorXd> lumped_voltage;
+    std::map<int, utils::RVector> lumped_voltage;
     for (const auto &[is_wave, port_idx] : coupled_ports)
     {
       if (is_wave)
@@ -3999,7 +4030,7 @@ void RomOperator::PrintPROMMatrices(
       const auto &port = space_op.GetLumpedPortOp().GetPort(port_idx);
       GridFunction E(space_op.GetNDSpace(), true);
       E.Imag() = 0.0;
-      Eigen::VectorXd voltage(nr);
+      utils::RVector voltage(nr);
       for (long j = 0; j < nr; j++)
       {
         E.Real().SetFromTrueDofs(V[j]);
@@ -4008,35 +4039,36 @@ void RomOperator::PrintPROMMatrices(
       lumped_voltage.emplace(port_idx, std::move(voltage));
     }
     const std::size_t n_freq = sweep_omega_samples.size();
-    coupled_g.assign(n_freq, Eigen::MatrixXcd::Zero(na, n_ports));
-    coupled_h.assign(n_freq, Eigen::MatrixXcd::Zero(n_ports, na));
+    coupled_g.assign(n_freq, utils::CMatrix::Zero(na, n_ports));
+    coupled_h.assign(n_freq, utils::CMatrix::Zero(n_ports, na));
     coupled_s.resize(n_freq);
-    coupled_deembed.assign(n_freq, std::vector<std::complex<double>>(n_ports, {1.0, 0.0}));
+    coupled_deembed.assign(n_freq, std::vector<std::complex<real_t>>(n_ports, {1.0, 0.0}));
     for (std::size_t fi = 0; fi < n_freq; fi++)
     {
-      const double omega = sweep_omega_samples[fi];
+      const real_t omega = sweep_omega_samples[fi];
       // Source map G forces the reduced circuit from an incident wave; observation map H
       // reads the outgoing wave off the circuit state, for a wave port with the
       // unconjugated modal reaction of WavePortData::GetSParameter (relative to the
       // reaction R of the mode, R = -1 for a lossless mode). Aux rows carry no port
       // coupling.
-      Eigen::MatrixXcd &G = coupled_g[fi];
-      Eigen::MatrixXcd &H = coupled_h[fi];
+      utils::CMatrix &G = coupled_g[fi];
+      utils::CMatrix &H = coupled_h[fi];
       for (std::size_t p = 0; p < n_ports; p++)
       {
-        Eigen::VectorXcd cvec = Eigen::VectorXcd::Zero(nr);
-        double y_ref = unit_ohm_inv;  // wave-port modal (unit-overlap) reference
-        std::complex<double> h_scale = 1.0;
+        utils::CVector cvec = utils::CVector::Zero(nr);
+        real_t y_ref = unit_ohm_inv;  // wave-port modal (unit-overlap) reference
+        std::complex<real_t> h_scale = 1.0;
         if (coupled_ports[p].is_wave)
         {
           auto s = space_op.GetWavePortModeVector(coupled_ports[p].idx, omega);
           cvec = ProjectVectors(space_op.GetComm(), V, {s.get()}).col(0);
           // kn0 is current (GetWavePortModeVector just Initialized at omega).
           const auto &pd = space_op.GetWavePortOp().GetPort(coupled_ports[p].idx);
-          coupled_deembed[fi][p] = std::exp(1i * pd.kn0 * pd.d_offset);
+          coupled_deembed[fi][p] =
+              std::exp(std::complex<real_t>{0, 1} * pd.kn0 * pd.d_offset);
           if (std::abs(pd.modal_reaction) > 0.0)
           {
-            h_scale = -1.0 / pd.modal_reaction;
+            h_scale = real_t{-1} / pd.modal_reaction;
           }
         }
         else
@@ -4044,24 +4076,24 @@ void RomOperator::PrintPROMMatrices(
           // Lumped port: its voltage on each basis vector, referenced to R_ref. The sign
           // aligns the terminal current polarity with the wave-port n×H convention so mixed
           // lumped↔wave cross-terms match Palace's port-S.
-          cvec = -lumped_voltage.at(coupled_ports[p].idx).cast<std::complex<double>>();
+          cvec = -lumped_voltage.at(coupled_ports[p].idx).cast<std::complex<real_t>>();
           y_ref = unit_ohm_inv / space_op.GetLumpedPortOp()
                                      .GetPort(coupled_ports[p].idx)
                                      .GetExcitationRefResistance();
         }
-        const Eigen::VectorXcd dsv =
-            d.head(nr).cast<std::complex<double>>().cwiseProduct(cvec);
-        const double root_y = std::sqrt(y_ref);
+        const utils::CVector dsv =
+            d.head(nr).cast<std::complex<real_t>>().cwiseProduct(cvec);
+        const real_t root_y = std::sqrt(y_ref);
         G.col(p).head(nr) = -2.0 * root_y * dsv;
         H.row(p).head(nr) = -root_y * h_scale * dsv.transpose();
       }
-      const std::complex<double> s_phys = 1i * omega * omega0;
-      Eigen::MatrixXcd Y = (*matrices.L_inv) / s_phys + s_phys * (*matrices.C);
+      const std::complex<real_t> s_phys = std::complex<real_t>{0, 1} * omega * omega0;
+      utils::CMatrix Y = (*matrices.L_inv) / s_phys + s_phys * (*matrices.C);
       if (matrices.R_inv)
       {
         Y += *matrices.R_inv;
       }
-      Eigen::MatrixXcd s_mat = H * Y.fullPivLu().solve(G);  // boundary-plane S + I
+      utils::CMatrix s_mat = H * Y.fullPivLu().solve(G);  // boundary-plane S + I
       s_mat.diagonal().array() -= 1.0;
       auto &vals = coupled_s[fi];
       vals.resize(n_ports * n_ports);
@@ -4112,7 +4144,7 @@ void RomOperator::PrintPROMMatrices(
       out.table.insert(fmt::format("re_{}", key), fmt::format("Re{{{}}}", key));
       out.table.insert(fmt::format("im_{}", key), fmt::format("Im{{{}}}", key));
     }
-    const double unit_GHz =
+    const real_t unit_GHz =
         units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) / (2.0 * std::numbers::pi);
     for (std::size_t fi = 0; fi < sweep_omega_samples.size(); fi++)
     {
@@ -4141,7 +4173,7 @@ void RomOperator::PrintPROMMatrices(
   // zero) so an external user can rebuild S = H Y_syn^{-1} G - I off the exported pencil.
   if (!coupled_g.empty())
   {
-    const double unit_GHz =
+    const real_t unit_GHz =
         units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) / (2.0 * std::numbers::pi);
     auto write_coupling = [&](std::string_view filename, bool source)
     {
@@ -4166,7 +4198,7 @@ void RomOperator::PrintPROMMatrices(
         {
           for (std::size_t i = 0; i < labels.size(); i++)
           {
-            const std::complex<double> value =
+            const std::complex<real_t> value =
                 source ? coupled_g[fi](static_cast<long>(i), static_cast<long>(p))
                        : coupled_h[fi](static_cast<long>(p), static_cast<long>(i));
             out.table[fmt::format("re_{}_{}", p, i)] << value.real();
@@ -4213,14 +4245,14 @@ void RomOperator::PrintPROMMatrices(
       print_table(mat, filename, table_labels);
     }
   };
-  print_if_nonzero(inductance_L_inv->real(), "rom-Linv-re.csv", labels);
-  print_if_nonzero(inductance_L_inv->imag(), "rom-Linv-im.csv", labels);
-  print_if_nonzero(capacitance_C->real(), "rom-C-re.csv", labels);
-  print_if_nonzero(capacitance_C->imag(), "rom-C-im.csv", labels);
+  print_if_nonzero(inductance_L_inv->real().cast<double>(), "rom-Linv-re.csv", labels);
+  print_if_nonzero(inductance_L_inv->imag().cast<double>(), "rom-Linv-im.csv", labels);
+  print_if_nonzero(capacitance_C->real().cast<double>(), "rom-C-re.csv", labels);
+  print_if_nonzero(capacitance_C->imag().cast<double>(), "rom-C-im.csv", labels);
   if (resistance_R_inv)
   {
-    print_if_nonzero(resistance_R_inv->real(), "rom-Rinv-re.csv", labels);
-    print_if_nonzero(resistance_R_inv->imag(), "rom-Rinv-im.csv", labels);
+    print_if_nonzero(resistance_R_inv->real().cast<double>(), "rom-Rinv-re.csv", labels);
+    print_if_nonzero(resistance_R_inv->imag().cast<double>(), "rom-Rinv-im.csv", labels);
   }
   for (const auto &[idx, C_i] : interface_C)
   {
@@ -4236,14 +4268,20 @@ void RomOperator::PrintPROMMatrices(
   for (const auto &load : matrices.port_loads)
   {
     const auto prefix = fmt::format("rom-portload-{}", load.label);
-    print_if_nonzero(load.L_inv->real(), fmt::format("{}-Linv-re.csv", prefix), labels);
-    print_if_nonzero(load.L_inv->imag(), fmt::format("{}-Linv-im.csv", prefix), labels);
-    print_if_nonzero(load.C->real(), fmt::format("{}-C-re.csv", prefix), labels);
-    print_if_nonzero(load.C->imag(), fmt::format("{}-C-im.csv", prefix), labels);
+    print_if_nonzero(load.L_inv->real().cast<double>(),
+                     fmt::format("{}-Linv-re.csv", prefix), labels);
+    print_if_nonzero(load.L_inv->imag().cast<double>(),
+                     fmt::format("{}-Linv-im.csv", prefix), labels);
+    print_if_nonzero(load.C->real().cast<double>(), fmt::format("{}-C-re.csv", prefix),
+                     labels);
+    print_if_nonzero(load.C->imag().cast<double>(), fmt::format("{}-C-im.csv", prefix),
+                     labels);
     if (load.R_inv)
     {
-      print_if_nonzero(load.R_inv->real(), fmt::format("{}-Rinv-re.csv", prefix), labels);
-      print_if_nonzero(load.R_inv->imag(), fmt::format("{}-Rinv-im.csv", prefix), labels);
+      print_if_nonzero(load.R_inv->real().cast<double>(),
+                       fmt::format("{}-Rinv-re.csv", prefix), labels);
+      print_if_nonzero(load.R_inv->imag().cast<double>(),
+                       fmt::format("{}-Rinv-im.csv", prefix), labels);
     }
   }
 
@@ -4252,7 +4290,7 @@ void RomOperator::PrintPROMMatrices(
   // nodes with no basis-orthogonality content; identity preserves the diagonal
   // form expected by downstream consumers.
   Eigen::MatrixXd orth_R_padded = Eigen::MatrixXd::Identity(labels.size(), labels.size());
-  orth_R_padded.topLeftCorner(orth_R.rows(), orth_R.cols()) = orth_R;
+  orth_R_padded.topLeftCorner(orth_R.rows(), orth_R.cols()) = orth_R.cast<double>();
   print_table(orth_R_padded, "rom-orthogonalization-matrix-R.csv", labels);
 
   PrintPortReferenceData(units, post_dir, matrices);
@@ -4304,9 +4342,9 @@ void RomOperator::PrintPROMMatrices(
       }
       vec_out.WriteFullTableTrunc();
     };
-    print_eigvecs([](std::complex<double> v) { return v.real(); },
+    print_eigvecs([](std::complex<real_t> v) { return v.real(); },
                   "rom-eigenvectors-re.csv");
-    print_eigvecs([](std::complex<double> v) { return v.imag(); },
+    print_eigvecs([](std::complex<real_t> v) { return v.imag(); },
                   "rom-eigenvectors-im.csv");
     std::vector<int> interface_idx;
     for (const auto &[idx, C_i] : interface_C)
@@ -4334,8 +4372,8 @@ void RomOperator::PrintPROMMatrices(
 }
 
 std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstimates(
-    const Eigen::MatrixXcd &L_inv, const Eigen::MatrixXcd *R_inv, const Eigen::MatrixXcd &C,
-    double fmin_GHz, double fmax_GHz)
+    const utils::CMatrix &L_inv, const utils::CMatrix *R_inv, const utils::CMatrix &C,
+    real_t fmin_GHz, real_t fmax_GHz)
 {
   // Solve the quadratic eigenvalue problem (L⁻¹ + iωR⁻¹ − ω²C)v = 0 via companion
   // linearization. SI matrices span ~28 orders of magnitude (L⁻¹ ~ 1e14, C ~ 1e-14), so
@@ -4345,14 +4383,14 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
   const int n = static_cast<int>(L_inv.rows());
   MFEM_VERIFY(n > 0 && C.rows() == n, "Empty synthesis matrices in eigenvalue estimate!");
 
-  const double norm_K = L_inv.cwiseAbs().maxCoeff();
-  const double norm_C = C.cwiseAbs().maxCoeff();
-  const double w0 = (norm_K > 0.0 && norm_C > 0.0) ? std::sqrt(norm_K / norm_C) : 1.0;
-  const double scale = (norm_K > 0.0) ? norm_K : 1.0;
+  const real_t norm_K = L_inv.cwiseAbs().maxCoeff();
+  const real_t norm_C = C.cwiseAbs().maxCoeff();
+  const real_t w0 = (norm_K > 0.0 && norm_C > 0.0) ? std::sqrt(norm_K / norm_C) : 1.0;
+  const real_t scale = (norm_K > 0.0) ? norm_K : 1.0;
 
-  Eigen::MatrixXcd Ks = L_inv / scale;
-  Eigen::MatrixXcd Cs = (w0 * w0 / scale) * C;
-  Eigen::MatrixXcd Gs = Eigen::MatrixXcd::Zero(n, n);
+  utils::CMatrix Ks = L_inv / scale;
+  utils::CMatrix Cs = (w0 * w0 / scale) * C;
+  utils::CMatrix Gs = utils::CMatrix::Zero(n, n);
   if (R_inv)
   {
     Gs = (w0 / scale) * (*R_inv);
@@ -4363,12 +4401,12 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
   // positive), so with x = [v; s·v]:
   //   [0 I; -Ks -Gs] x = s [I 0; 0 Cs] x.
   // The eigenvalue is s = iω, converted back below via ω = s / i.
-  Eigen::MatrixXcd A = Eigen::MatrixXcd::Zero(2 * n, 2 * n);
-  Eigen::MatrixXcd B = Eigen::MatrixXcd::Zero(2 * n, 2 * n);
-  A.topRightCorner(n, n) = Eigen::MatrixXcd::Identity(n, n);
+  utils::CMatrix A = utils::CMatrix::Zero(2 * n, 2 * n);
+  utils::CMatrix B = utils::CMatrix::Zero(2 * n, 2 * n);
+  A.topRightCorner(n, n) = utils::CMatrix::Identity(n, n);
   A.bottomLeftCorner(n, n) = -Ks;
   A.bottomRightCorner(n, n) = -Gs;
-  B.topLeftCorner(n, n) = Eigen::MatrixXcd::Identity(n, n);
+  B.topLeftCorner(n, n) = utils::CMatrix::Identity(n, n);
   B.bottomRightCorner(n, n) = Cs;
 
   // Dense generalized eigenvalue solve via LAPACK zggev (complex QZ). B may be singular
@@ -4376,27 +4414,31 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
   // standard-EVP approach cannot handle; the QZ factorization returns inf for those
   // and finite values for physical modes.
   int N2 = 2 * n;
-  Eigen::MatrixXcd A_col = A;  // zggev overwrites; column-major by default
-  Eigen::MatrixXcd B_col = B;
-  Eigen::VectorXcd alpha(N2), beta(N2);
-  Eigen::MatrixXcd vl_dummy(1, 1), vr(N2, N2);
+  // zggev_ is double precision only, so the pencil is solved in double and narrowed back.
+  Eigen::MatrixXcd A_col = A.cast<std::complex<double>>();  // zggev overwrites
+  Eigen::MatrixXcd B_col = B.cast<std::complex<double>>();
+  Eigen::VectorXcd alpha_d(N2), beta_d(N2);
+  Eigen::MatrixXcd vl_dummy(1, 1), vr_d(N2, N2);
   int ldvl = 1, ldvr = N2;
   int lwork = 4 * N2;
   Eigen::VectorXcd work(lwork);
   Eigen::VectorXd rwork(8 * N2);
   int info = 0;
   char jobN = 'N', jobV = 'V';
-  zggev_(&jobN, &jobV, &N2, A_col.data(), &N2, B_col.data(), &N2, alpha.data(), beta.data(),
-         vl_dummy.data(), &ldvl, vr.data(), &ldvr, work.data(), &lwork, rwork.data(),
-         &info);
+  zggev_(&jobN, &jobV, &N2, A_col.data(), &N2, B_col.data(), &N2, alpha_d.data(),
+         beta_d.data(), vl_dummy.data(), &ldvl, vr_d.data(), &ldvr, work.data(), &lwork,
+         rwork.data(), &info);
   MFEM_VERIFY(info == 0, "zggev failed with info = " << info);
+  const utils::CMatrix vr = vr_d.cast<std::complex<real_t>>();
 
-  // Eigenvalues are alpha/beta; infinite when |beta| ≈ 0.
-  Eigen::VectorXcd s(N2);
+  // Eigenvalues are alpha/beta; infinite when |beta| ≈ 0. Divide before narrowing, so a
+  // small beta keeps its digits.
+  utils::CVector s(N2);
   for (int k = 0; k < N2; k++)
   {
-    s(k) = (std::abs(beta(k)) > 1.0e-300) ? alpha(k) / beta(k)
-                                          : std::complex<double>(1.0e300, 0.0);
+    s(k) = (std::abs(beta_d(k)) > 1.0e-300)
+               ? std::complex<real_t>(alpha_d(k) / beta_d(k))
+               : std::complex<real_t>(ClampToReal(1.0e300), real_t{0});
   }
 
   // Convert eigenvalues back to physical frequencies (GHz): the companion eigenvalue is
@@ -4406,7 +4448,7 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
   // eigenmode solver's eig.csv convention directly. Filter to the trained band only; the
   // reported HDM absolute/backward residuals let the user reject spurious roots (including
   // the aux-state near-critically-damped ones) rather than a fixed Q or coordinate cutoff.
-  const std::complex<double> inv_i(0.0, -1.0);  // 1/i = -i
+  const std::complex<real_t> inv_i(0.0, -1.0);  // 1/i = -i
   std::vector<EigenvalueEstimate> modes;
   for (int k = 0; k < s.size(); k++)
   {
@@ -4414,19 +4456,19 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
     {
       continue;
     }
-    const std::complex<double> omega_phys = w0 * (s(k) * inv_i);
-    const double f_re = omega_phys.real() / (2.0 * std::numbers::pi * 1.0e9);
-    const double f_im = omega_phys.imag() / (2.0 * std::numbers::pi * 1.0e9);
+    const std::complex<real_t> omega_phys = w0 * (s(k) * inv_i);
+    const real_t f_re = omega_phys.real() / (2.0 * std::numbers::pi * 1.0e9);
+    const real_t f_im = omega_phys.imag() / (2.0 * std::numbers::pi * 1.0e9);
     if (f_re < fmin_GHz || f_re > fmax_GHz)
     {
       continue;
     }
     // Match the eigenmode postprocessor's convention Q = |ω| / (2 |Im ω|) (full complex
     // magnitude in the numerator, not |Re ω|) so synthesized and eigensolver Q agree.
-    const double abs_omega = std::abs(omega_phys);
-    const double abs_omega_im = std::abs(omega_phys.imag());
-    const double Q = (abs_omega_im > 1.0e-20) ? abs_omega / (2.0 * abs_omega_im)
-                                              : std::numeric_limits<double>::infinity();
+    const real_t abs_omega = std::abs(omega_phys);
+    const real_t abs_omega_im = std::abs(omega_phys.imag());
+    const real_t Q = (abs_omega_im > 1.0e-20) ? abs_omega / (2.0 * abs_omega_im)
+                                              : std::numeric_limits<real_t>::infinity();
     EigenvalueEstimate est;
     est.freq_re_GHz = f_re;
     est.freq_im_GHz = f_im;
@@ -4437,7 +4479,7 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
     // arbitrary (and MPI-partition dependent), so fixing it makes the printed
     // eigenvectors reproducible across runs.
     est.eigvec = vr.col(k).head(n);
-    const double vnorm = est.eigvec.norm();
+    const real_t vnorm = est.eigvec.norm();
     if (vnorm > 0.0)
     {
       est.eigvec /= vnorm;
@@ -4445,7 +4487,7 @@ std::vector<RomOperator::EigenvalueEstimate> RomOperator::ComputeEigenvalueEstim
       // gauge-dependent, so the reported HDM residuals classify aux-pole artifacts instead.
       Eigen::Index i_max;
       est.eigvec.cwiseAbs().maxCoeff(&i_max);
-      const std::complex<double> pivot = est.eigvec(i_max);
+      const std::complex<real_t> pivot = est.eigvec(i_max);
       if (std::abs(pivot) > 0.0)
       {
         est.eigvec *= std::abs(pivot) / pivot;
@@ -4495,7 +4537,7 @@ void RomOperator::WarnGrowingEigenvalueEstimates(
   }
 }
 
-Eigen::VectorXd RomOperator::GetSynthesisPortScaling() const
+utils::RVector RomOperator::GetSynthesisPortScaling() const
 {
   // Port-row/column scaling of the synthesized matrices. The port block of the synthesised
   // admittance matrices is independent of HDM solutions; for HDM rows we leave v_conc = 1
@@ -4503,7 +4545,7 @@ Eigen::VectorXd RomOperator::GetSynthesisPortScaling() const
   // ill-conditioned). Lumped ports come first in the basis (real-valued, in order);
   // wave-port basis vectors follow (real and imag parts each count separately, see
   // AddWavePortModesForSynthesis → UpdatePROM).
-  Eigen::VectorXd v_conc = Eigen::VectorXd::Ones(GetReducedDimension());
+  utils::RVector v_conc = utils::RVector::Ones(GetReducedDimension());
 
   // Only ports with include_in_synthesis contribute a basis row, so the number of leading
   // lumped-port rows is NumSynthesisPortModes(), NOT the total number of lumped ports.
@@ -4573,18 +4615,18 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
   // v_conc(j) = orth_R(j,j) on the port rows and 1 elsewhere). An eigenvector y of the
   // synthesized pencil therefore corresponds to reduced-basis coordinates
   // y_reduced = v_conc ∘ y.
-  const Eigen::VectorXd v_conc = GetSynthesisPortScaling();
+  const utils::RVector v_conc = GetSynthesisPortScaling();
 
   // Spectral norms of the ω-independent operators (SLEPc/ARPACK use these for backward
   // scaling too). Computed once.
-  const double normK = linalg::SpectralNorm(comm, *K, K->IsReal());
-  const double normC = C ? linalg::SpectralNorm(comm, *C, C->IsReal()) : 0.0;
-  const double normM = linalg::SpectralNorm(comm, *M, M->IsReal());
+  const real_t normK = linalg::SpectralNorm(comm, *K, K->IsReal());
+  const real_t normC = C ? linalg::SpectralNorm(comm, *C, C->IsReal()) : 0.0;
+  const real_t normM = linalg::SpectralNorm(comm, *M, M->IsReal());
 
   ComplexVector u(K->Width()), res(K->Width());
   u.UseDevice(true);
   res.UseDevice(true);
-  const double freq_to_omega_nd =
+  const real_t freq_to_omega_nd =
       2.0 * std::numbers::pi * units.Nondimensionalize<Units::ValueType::FREQUENCY>(1.0);
   std::string unavailable;
   for (auto &est : estimates)
@@ -4592,7 +4634,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
     // Physical complex frequency f (GHz) → nondimensional complex angular frequency.
     // Palace's driven/eigenmode time convention is e^{iωt}: a decaying mode (positive
     // Im{f} in eig.csv) has eigenfrequency ω = 2π(Re{f} + i·Im{f})·tc.
-    const std::complex<double> omega(freq_to_omega_nd * est.freq_re_GHz,
+    const std::complex<real_t> omega(freq_to_omega_nd * est.freq_re_GHz,
                                      freq_to_omega_nd * est.freq_im_GHz);
     est.errors_available = true;  // Unless a wave port mode does not converge, below
 
@@ -4605,7 +4647,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
       y[j] = v_conc[static_cast<long>(j)] * est.eigvec(j);
     }
     linalg::LinearCombination(std::span(V).first(m), y, u);
-    const double unorm = linalg::Norml2(comm, u);
+    const real_t unorm = linalg::Norml2(comm, u);
     if (unorm == 0.0)
     {
       // Pure aux-state root: no basis content at all; flag with an O(1) sentinel since
@@ -4633,7 +4675,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
     K->Mult(u, res);
     if (C)
     {
-      C->AddMult(u, res, 1i * omega);
+      C->AddMult(u, res, std::complex<real_t>{0, 1} * omega);
     }
     M->AddMult(u, res, -omega * omega);
     if (A2_omega.A2)
@@ -4642,7 +4684,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
     }
 
     est.error_abs = linalg::Norml2(comm, res) / unorm;
-    const double t = std::abs(omega);
+    const real_t t = std::abs(omega);
     est.error_bkwd = est.error_abs / (normK + t * normC + t * t * normM);
   }
   if (!unavailable.empty())

@@ -88,12 +88,12 @@ ComplexLocalCSR::ComplexLocalCSR(const ComplexOperator &op, bool drop_small_entr
       for (HYPRE_Int k = hypre_CSRMatrixI(diag)[i]; k < hypre_CSRMatrixI(diag)[i + 1]; k++)
       {
         row.emplace_back(first_col + hypre_CSRMatrixJ(diag)[k],
-                         s * hypre_CSRMatrixData(diag)[k]);
+                         s * static_cast<double>(hypre_CSRMatrixData(diag)[k]));
       }
       for (HYPRE_Int k = hypre_CSRMatrixI(offd)[i]; k < hypre_CSRMatrixI(offd)[i + 1]; k++)
       {
         row.emplace_back(col_map[hypre_CSRMatrixJ(offd)[k]],
-                         s * hypre_CSRMatrixData(offd)[k]);
+                         s * static_cast<double>(hypre_CSRMatrixData(offd)[k]));
       }
     }
     std::sort(row.begin(), row.end(),

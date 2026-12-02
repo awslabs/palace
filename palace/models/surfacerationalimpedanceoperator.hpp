@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "utils/configfile.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -44,20 +45,20 @@ private:
   const MaterialOperator &mat_op;
 
   // Frequency scale factor [GHz], used to report physical frequencies in warnings.
-  double freq_scale = 1.0;
+  real_t freq_scale = 1.0;
 
   // Rational surface impedance per boundary: Zs(s) = N(s)/D(s), s = iω, with N and D real
   // polynomial coefficients stored nondimensionalized and highest-degree-first.
   struct RationalImpedanceData
   {
-    std::vector<double> num, den;
+    std::vector<real_t> num, den;
     // Long division s·D(s) = P(s)·N(s) + R(s) with deg(R) < deg(N), splitting the Robin
     // coefficient g(s) = s·D/N = P + R/N into a polynomial part P (exactly representable
     // in a polynomial eigenvalue pencil) and a strictly proper remainder R/N (the pole
     // part). Highest-degree-first; an empty vector is the zero polynomial.
-    std::vector<double> robin_quotient, robin_remainder;
+    std::vector<real_t> robin_quotient, robin_remainder;
     mfem::Array<int> attr_list;
-    std::unordered_map<int, double> attr_scaling;
+    std::unordered_map<int, real_t> attr_scaling;
     bool warned_passivity = false;  // One-shot guard for the per-frequency passivity check.
   };
   std::vector<RationalImpedanceData> boundaries;
@@ -90,14 +91,14 @@ public:
   // g = EvalRobinCoefficient(idx, ·). Used for the frequency-dependent boundary mass terms
   // of SurfaceTerms.
   void AddUnitBdrCoefficients(int idx, MaterialPropertyCoefficient &fb,
-                              double coeff = 1.0) const;
+                              real_t coeff = 1.0) const;
 
   // Evaluate the scalar Robin coefficient g(s) = s·D(s)/N(s) of boundary idx at complex
   // s = iω = λ (nondimensional): the term iω / Zs(iω) per square which the Robin BC adds
   // to the frequency-dependent system matrix A2(ω), exactly as the parallel admittance Ys =
   // 1/Rs + 1/(iωLs) + iωCs contributes iω·Ys to K + iωC - ω²M. Errors when the admittance
   // is singular (Zs = 0) at s.
-  std::complex<double> EvalRobinCoefficient(int idx, std::complex<double> s) const;
+  std::complex<real_t> EvalRobinCoefficient(int idx, std::complex<real_t> s) const;
 
   // The static limit of the Robin coefficient of boundary idx, lim g(s) as s → 0: nonzero
   // when Zs has a simple zero at s = 0 (Zs ~ s·L, an inductive sheet, which carries DC
@@ -112,7 +113,7 @@ public:
   // Evaluate the strictly proper (pole) part R(s)/N(s) of the Robin coefficient of
   // boundary idx, from the long division g = P + R/N. The polynomial part P = g - R/N is
   // exactly representable in a polynomial eigenvalue pencil whenever deg(P) <= 2.
-  std::complex<double> EvalRobinRemainder(int idx, std::complex<double> s) const;
+  std::complex<real_t> EvalRobinRemainder(int idx, std::complex<real_t> s) const;
 
   // Effective degree of the polynomial part P of the Robin coefficient of boundary idx
   // (-1 for the zero polynomial).
@@ -120,7 +121,7 @@ public:
 
   // Coefficients of the polynomial part P of the Robin coefficient of boundary idx
   // (highest-degree-first, nondimensionalized; empty is the zero polynomial).
-  const std::vector<double> &GetRobinQuotient(int idx) const
+  const std::vector<real_t> &GetRobinQuotient(int idx) const
   {
     return boundaries[idx].robin_quotient;
   }

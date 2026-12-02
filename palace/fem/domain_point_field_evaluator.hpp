@@ -10,6 +10,7 @@
 #include <mfem.hpp>
 #include "fem/ceed_group_operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -75,7 +76,7 @@ private:
   mutable std::array<Vector, 2> field_staging;
 
   void Assemble(const Mesh &mesh, const MaterialOperator &mat_op,
-                const mfem::ParFiniteElementSpace &target_fespace, double scaling,
+                const mfem::ParFiniteElementSpace &target_fespace, real_t scaling,
                 bool build_gridfunction, bool build_buffer);
 
 public:
@@ -85,7 +86,7 @@ public:
                             const mfem::ParFiniteElementSpace *nd_fespace,
                             const mfem::ParFiniteElementSpace *rt_fespace,
                             const mfem::ParFiniteElementSpace &target_fespace,
-                            double scaling, bool build_gridfunction = true,
+                            real_t scaling, bool build_gridfunction = true,
                             bool build_buffer = true);
   ~DomainPointFieldEvaluator();
 

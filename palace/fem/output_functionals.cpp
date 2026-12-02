@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -38,6 +39,7 @@ PalacePragmaDiagnosticDisableUnused
 
 #include "fem/qfunctions/21/surf_21_qf.h"
 #include "fem/qfunctions/32/surf_32_qf.h"
+#include "utils/precision.hpp"
 
 PalacePragmaDiagnosticPop
 
@@ -61,17 +63,17 @@ constexpr int FarFieldMaxDirectionsPerBatch = 256;
 void AppendPointRuleSignature(FaceConfigKey &key,
                               const std::vector<mfem::IntegrationPoint> &pts)
 {
-  // Coordinate and weight bits are ordered by quadrature point and component. This is
-  // part of the process-lifetime registry identity, not merely a collision guard.
-  // Every IEEE-754 bit, including signed zero, is kept so the registry never reuses a
-  // rule whose supplied point data differ.
+  // Coordinate and weight keys are ordered by quadrature point and component. This is
+  // part of the process-lifetime registry identity, not merely a collision guard. Keys
+  // keep every bit in double (see ReferenceKey), so the registry never reuses a rule
+  // whose supplied point data differ beyond roundoff.
   key.push_back(static_cast<long long>(pts.size()));
   for (const auto &ip : pts)
   {
-    key.push_back(std::bit_cast<long long>(ip.x));
-    key.push_back(std::bit_cast<long long>(ip.y));
-    key.push_back(std::bit_cast<long long>(ip.z));
-    key.push_back(std::bit_cast<long long>(ip.weight));
+    key.push_back(ReferenceKey(ip.x));
+    key.push_back(ReferenceKey(ip.y));
+    key.push_back(ReferenceKey(ip.z));
+    key.push_back(ReferenceKey(ip.weight));
   }
 }
 
@@ -84,9 +86,9 @@ void VerifyMappedRuleMatches(const mfem::IntegrationRule &ir,
   {
     const auto &a = ir.IntPoint(q);
     const auto &b = pts[static_cast<std::size_t>(q)];
-    const double err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
+    const real_t err = std::max({std::abs(a.x - b.x), std::abs(a.y - b.y),
                                  std::abs(a.z - b.z), std::abs(a.weight - b.weight)});
-    MFEM_VERIFY(err <= 1.0e-12,
+    MFEM_VERIFY(err <= ReferenceKeyTol(),
                 "Canonical trace-rule key reused for different mapped reference points; "
                 "refine the finite MFEM/NCMesh face-map key before using this group!");
   }
@@ -261,8 +263,8 @@ struct FaceGroup
   // Separable two-sided operations use two one-sided fixed-rule operators which
   // ApplyAdd into the same output slots. side_scale carries averages and normal_scale
   // is the effective oriented sign, including the boundary-element flip when relevant.
-  double side_scale = 1.0;
-  double normal_scale = 1.0;
+  real_t side_scale = 1.0;
+  real_t normal_scale = 1.0;
   const mfem::IntegrationRule *mapped_ir_a = nullptr;  // Registry, application lifetime
   const mfem::IntegrationRule *mapped_ir_b = nullptr;
   std::vector<int> bdr_indices, vol_indices_a, vol_indices_b;
@@ -287,12 +289,12 @@ struct FaceGroup
   std::vector<std::vector<mfem::IntegrationPoint>> face_nbr_points;
 };
 
-long long EncodeDiscreteHalfScale(double scale)
+long long EncodeDiscreteHalfScale(real_t scale)
 {
   // Separable face operations use only +/-1 and +/-1/2. Keep that exact discrete state
   // in the group key instead of allowing rounded floating-point scale values to alias.
   const long long encoded = std::llround(2.0 * scale);
-  MFEM_VERIFY(std::abs(2.0 * scale - static_cast<double>(encoded)) <= 1.0e-12,
+  MFEM_VERIFY(std::abs(2.0 * scale - static_cast<real_t>(encoded)) <= 1.0e-12,
               "Unexpected non-half-integer face side/normal scale!");
   return encoded;
 }
@@ -399,7 +401,7 @@ SurfaceFunctional::SurfaceFunctional(
 SurfaceFunctional::SurfaceFunctional(
     PointFieldKind kind, const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
     const mfem::ParFiniteElementSpace &fespace, const MaterialOperator &mat_op, int lod,
-    double scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan_,
+    real_t scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan_,
     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache_, bool imag_permittivity)
   : kind(ToKernelKind(kind)), flux_imag_permittivity(imag_permittivity),
     nd_fespace((kind == PointFieldKind::FLUX_Q || kind == PointFieldKind::ENERGY_E)
@@ -424,7 +426,7 @@ SurfaceFunctional::SurfaceFunctional(
     PointFieldKind kind, const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
     const mfem::ParFiniteElementSpace &nd_fespace,
     const mfem::ParFiniteElementSpace &rt_fespace, const MaterialOperator &mat_op, int lod,
-    double scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan_,
+    real_t scaling, std::shared_ptr<const FaceSamplingPlan> sampling_plan_,
     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache_)
   : kind(ToKernelKind(kind)), nd_fespace(&nd_fespace), rt_fespace(&rt_fespace),
     mat_op(&mat_op), comm(mesh.GetComm()), viz_lod(lod), viz_scaling(scaling),
@@ -440,7 +442,7 @@ SurfaceFunctional::SurfaceFunctional(const Mesh &mesh,
                                      const mfem::Array<int> &bdr_attr_marker,
                                      const mfem::ParFiniteElementSpace &nd_fespace,
                                      const MaterialOperator &mat_op,
-                                     InterfaceDielectric type, double t_i, double epsilon_i,
+                                     InterfaceDielectric type, real_t t_i, real_t epsilon_i,
                                      const mfem::Array<int> *sum_sides_marker)
   : kind(KernelKind::INTERFACE_EPR), epr_type(type), epr_t(t_i), epr_epsilon(epsilon_i),
     nd_fespace(&nd_fespace), rt_fespace(nullptr), mat_op(&mat_op), comm(mesh.GetComm())
@@ -477,7 +479,7 @@ SurfaceFunctional::SurfaceFunctional(const Mesh &mesh,
                                      const mfem::ParFiniteElementSpace &nd_fespace,
                                      const mfem::ParFiniteElementSpace &rt_fespace,
                                      const MaterialOperator &mat_op,
-                                     const std::vector<std::array<double, 3>> &r_naughts)
+                                     const std::vector<std::array<real_t, 3>> &r_naughts)
   : kind(KernelKind::FARFIELD), farfield_dirs(r_naughts), nd_fespace(&nd_fespace),
     rt_fespace(&rt_fespace), mat_op(&mat_op), comm(mesh.GetComm())
 {
@@ -824,8 +826,8 @@ std::vector<CeedIntScalar> SurfaceFunctional::BuildBaseContext(int dim, bool is_
   return base_ctx;
 }
 
-void SurfaceFunctional::ConfigureGroupQFunction(bool is_2d, bool has_b, double side_scale,
-                                                double normal_scale, int bdr_attr,
+void SurfaceFunctional::ConfigureGroupQFunction(bool is_2d, bool has_b, real_t side_scale,
+                                                real_t normal_scale, int bdr_attr,
                                                 const std::vector<CeedIntScalar> &base_ctx,
                                                 std::vector<CeedIntScalar> &ctx,
                                                 ceed::CeedQFunctionInfo &info) const
@@ -1038,8 +1040,8 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
                         const std::vector<long long> &point_key_a, int elem_b, bool ghost_b,
                         mfem::Geometry::Type geom_b,
                         const std::vector<mfem::IntegrationPoint> &pts_b,
-                        const std::vector<long long> &point_key_b, double side_scale,
-                        double normal_scale)
+                        const std::vector<long long> &point_key_b, real_t side_scale,
+                        real_t normal_scale)
     {
       // INTERFACE_EPR is the only non-separable paired operation. Keep its two sides
       // in their common legacy q order. Every one-sided group (including the split
@@ -1086,7 +1088,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       const bool uses_normal =
           kind == KernelKind::SURFACE_FLUX || kind == KernelKind::FARFIELD ||
           kind == KernelKind::BDR_FLUX_Q || kind == KernelKind::BDR_CURRENT_J;
-      const double effective_normal_scale =
+      const real_t effective_normal_scale =
           uses_normal ? (plan.flip ? -normal_scale : normal_scale) : 1.0;
       key.push_back(EncodeDiscreteHalfScale(side_scale));
       key.push_back(EncodeDiscreteHalfScale(effective_normal_scale));
@@ -1213,8 +1215,8 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       // Surface-flux sides are separable. The normal scale preserves the established
       // two-sided difference or one-sided-value average while both operators reduce
       // into the same boundary-element output slot.
-      const double scale_a = flux_two_sided ? 1.0 : 0.5;
-      const double scale_b = flux_two_sided ? -1.0 : 0.5;
+      const real_t scale_a = flux_two_sided ? 1.0 : 0.5;
+      const real_t scale_b = flux_two_sided ? -1.0 : 0.5;
       AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a, -1,
                false, mfem::Geometry::INVALID, {}, {}, 1.0, scale_a);
       AddGroup(plan.elem_b, plan.ghost_b, vol_geom_b, plan.pts_b, plan.point_key_b, -1,
@@ -1247,7 +1249,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
           kind == KernelKind::BDR_FIELD_E || kind == KernelKind::BDR_FIELD_B ||
           kind == KernelKind::BDR_FIELD_H1 || kind == KernelKind::BDR_ENERGY_E ||
           kind == KernelKind::BDR_ENERGY_M || kind == KernelKind::BDR_POYNTING;
-      const double side_scale = trace_side >= 0 ? 1.0 : (average_quantity ? 0.5 : 1.0);
+      const real_t side_scale = trace_side >= 0 ? 1.0 : (average_quantity ? 0.5 : 1.0);
       if (trace_side != 1)
       {
         AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a, -1,
@@ -1364,7 +1366,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
           pmesh.GetBdrElementTransformation(i, &T);
           const auto &ip = mfem::Geometries.GetCenter(T.GetGeometryType());
           T.SetIntPoint(&ip);
-          double n_data[3], dx_data[3];
+          real_t n_data[3], dx_data[3];
           mfem::Vector n(n_data, sdim), dx(dx_data, sdim);
           BdrGridFunctionCoefficient::GetNormal(T, n, flip);
           T.Transform(ip, dx);
@@ -2314,7 +2316,7 @@ void SurfaceFunctional::ApplyAdd(const std::array<const Vector *, 4> &srcs) cons
   }
 }
 
-double SurfaceFunctional::EvalLocal(const std::array<const Vector *, 4> &srcs) const
+real_t SurfaceFunctional::EvalLocal(const std::array<const Vector *, 4> &srcs) const
 {
   MFEM_VERIFY(valid, "Eval called on an invalid (unassembled) SurfaceFunctional!");
   // A process holding the face neighbor exchange must still apply (the exchange is
@@ -2333,8 +2335,8 @@ double SurfaceFunctional::EvalLocal(const std::array<const Vector *, 4> &srcs) c
 }
 
 void SurfaceFunctional::BinLocalOutByAttribute(const mfem::Array<int> &attr_to_bin,
-                                               int num_bins, std::vector<double> &bins,
-                                               double scale) const
+                                               int num_bins, std::vector<real_t> &bins,
+                                               real_t scale) const
 {
   if (local_out.Size() == 0)
   {
@@ -2342,7 +2344,7 @@ void SurfaceFunctional::BinLocalOutByAttribute(const mfem::Array<int> &attr_to_b
   }
   MFEM_VERIFY(local_out_attrs.size() == static_cast<std::size_t>(local_out.Size()),
               "SurfaceFunctional attribute bins require one output slot per element!");
-  const double *vals = local_out.HostRead();
+  const real_t *vals = local_out.HostRead();
   for (int i = 0; i < local_out.Size(); i++)
   {
     const int attr = local_out_attrs[i];
@@ -2355,7 +2357,7 @@ void SurfaceFunctional::BinLocalOutByAttribute(const mfem::Array<int> &attr_to_b
   }
 }
 
-double SurfaceFunctional::Eval(const Vector *u) const
+real_t SurfaceFunctional::Eval(const Vector *u) const
 {
   MFEM_VERIFY(kind == KernelKind::AREA || u,
               "SurfaceFunctional::Eval requires a field vector for functionals with "
@@ -2363,19 +2365,19 @@ double SurfaceFunctional::Eval(const Vector *u) const
   MFEM_VERIFY(!HasFrequencyDependentMaterialTable(),
               "SurfaceFunctional::Eval of a frequency-dependent material requires the "
               "frequency of the fields!");
-  double dot = EvalLocal({u, nullptr});
+  real_t dot = EvalLocal({u, nullptr});
   Mpi::GlobalSum(1, &dot, comm);
   return dot;
 }
 
-double SurfaceFunctional::Eval(const GridFunction &u, double omega) const
+real_t SurfaceFunctional::Eval(const GridFunction &u, double omega) const
 {
   MFEM_VERIFY(valid, "Eval called on an invalid (unassembled) SurfaceFunctional!");
   MFEM_VERIFY(kind == KernelKind::HCURL_NORM2 || kind == KernelKind::INTERFACE_EPR,
               "SurfaceFunctional::Eval with a grid function is only valid for functionals "
               "quadratic in a single field!");
   UpdateMaterialTable(omega);
-  double dot = 0.0;
+  real_t dot = 0.0;
   if (local_out.Size() > 0 || face_nbr_exchange)
   {
     if (local_out.Size() > 0)
@@ -2396,12 +2398,12 @@ double SurfaceFunctional::Eval(const GridFunction &u, double omega) const
   return dot;
 }
 
-std::complex<double> SurfaceFunctional::EvalModeOverlap(const GridFunction &E) const
+std::complex<real_t> SurfaceFunctional::EvalModeOverlap(const GridFunction &E) const
 {
   MFEM_VERIFY(kind == KernelKind::MODE_OVERLAP,
               "SurfaceFunctional::EvalModeOverlap is only valid for mode-overlap "
               "functionals!");
-  std::complex<double> dot(EvalLocal({&E.Real(), nullptr}), 0.0);
+  std::complex<real_t> dot(EvalLocal({&E.Real(), nullptr}), 0.0);
   if (E.HasImag())
   {
     dot.imag(EvalLocal({&E.Imag(), nullptr}));
@@ -2410,14 +2412,14 @@ std::complex<double> SurfaceFunctional::EvalModeOverlap(const GridFunction &E) c
   return dot;
 }
 
-std::vector<std::complex<double>> SurfaceFunctional::EvalModeOverlapByAttribute(
+std::vector<std::complex<real_t>> SurfaceFunctional::EvalModeOverlapByAttribute(
     const GridFunction &E, const mfem::Array<int> &attr_to_bin, int num_bins) const
 {
   MFEM_VERIFY(kind == KernelKind::MODE_OVERLAP,
               "SurfaceFunctional::EvalModeOverlapByAttribute is only valid for "
               "mode-overlap functionals!");
   MFEM_VERIFY(num_bins >= 0, "Invalid number of output bins!");
-  auto AccumulateBins = [&](const Vector &u, std::vector<double> &bins)
+  auto AccumulateBins = [&](const Vector &u, std::vector<real_t> &bins)
   {
     if (local_out.Size() > 0)
     {
@@ -2429,14 +2431,14 @@ std::vector<std::complex<double>> SurfaceFunctional::EvalModeOverlapByAttribute(
     BinLocalOutByAttribute(attr_to_bin, num_bins, bins, 1.0);
   };
 
-  std::vector<double> real(num_bins, 0.0), imag(num_bins, 0.0);
+  std::vector<real_t> real(num_bins, 0.0), imag(num_bins, 0.0);
   AccumulateBins(E.Real(), real);
   if (E.HasImag())
   {
     AccumulateBins(E.Imag(), imag);
   }
 
-  std::vector<double> packed(2 * num_bins, 0.0);
+  std::vector<real_t> packed(2 * num_bins, 0.0);
   for (int i = 0; i < num_bins; i++)
   {
     packed[2 * i + 0] = real[i];
@@ -2444,7 +2446,7 @@ std::vector<std::complex<double>> SurfaceFunctional::EvalModeOverlapByAttribute(
   }
   Mpi::GlobalSum(static_cast<int>(packed.size()), packed.data(), comm);
 
-  std::vector<std::complex<double>> result(num_bins);
+  std::vector<std::complex<real_t>> result(num_bins);
   for (int i = 0; i < num_bins; i++)
   {
     result[i] = {packed[2 * i + 0], packed[2 * i + 1]};
@@ -2532,7 +2534,7 @@ void SurfaceFunctional::WarmUpBufferOperators() const
   DestroyStaging();
 }
 
-std::complex<double> SurfaceFunctional::EvalFlux(const GridFunction *E,
+std::complex<real_t> SurfaceFunctional::EvalFlux(const GridFunction *E,
                                                  const GridFunction *B, double omega) const
 {
   MFEM_VERIFY(kind == KernelKind::SURFACE_FLUX,
@@ -2548,11 +2550,11 @@ std::complex<double> SurfaceFunctional::EvalFlux(const GridFunction *E,
   // stationary real part and not the part which has double the frequency (the real and
   // imaginary part contributions add).
   const bool has_imag = E ? E->HasImag() : B->HasImag();
-  std::complex<double> dot(EvalLocal({E ? &E->Real() : nullptr, B ? &B->Real() : nullptr}),
+  std::complex<real_t> dot(EvalLocal({E ? &E->Real() : nullptr, B ? &B->Real() : nullptr}),
                            0.0);
   if (has_imag)
   {
-    const double doti = EvalLocal({E ? &E->Imag() : nullptr, B ? &B->Imag() : nullptr});
+    const real_t doti = EvalLocal({E ? &E->Imag() : nullptr, B ? &B->Imag() : nullptr});
     if (flux_type == SurfaceFlux::POWER)
     {
       dot += doti;
@@ -2658,9 +2660,9 @@ void SurfaceFunctional::EvalBuffer(const GridFunction &E, const GridFunction &B,
   }
 }
 
-std::vector<std::array<std::complex<double>, 3>>
+std::vector<std::array<std::complex<real_t>, 3>>
 SurfaceFunctional::EvalFarField(const GridFunction &E, const GridFunction &B,
-                                std::complex<double> omega)
+                                std::complex<real_t> omega)
 {
   MFEM_VERIFY(kind == KernelKind::FARFIELD && E.HasImag() && B.HasImag(),
               "SurfaceFunctional::EvalFarField requires a far-field functional and "
@@ -2676,7 +2678,7 @@ SurfaceFunctional::EvalFarField(const GridFunction &E, const GridFunction &B,
               "Invalid far-field batch output layout!");
   // The wave speed of a frequency-dependent exterior medium is that at Re{ω}.
   UpdateMaterialTable(omega.real());
-  std::vector<double> integrals(6 * N, 0.0);
+  std::vector<real_t> integrals(6 * N, 0.0);
   const std::array<const Vector *, 4> srcs = {&E.Real(), &E.Imag(), &B.Real(), &B.Imag()};
   if (face_nbr_exchange)
   {
@@ -2713,20 +2715,20 @@ SurfaceFunctional::EvalFarField(const GridFunction &E, const GridFunction &B,
     fem::ApplyAddGroupOperators(groups, srcs, local_out,
                                 face_nbr_exchange ? &face_nbr_exchange->Imported()
                                                   : nullptr);
-    const double *batch_data = local_out.HostRead();
+    const real_t *batch_data = local_out.HostRead();
     std::copy_n(batch_data, 6 * batch_count, integrals.data() + 6 * first);
   }
   farfield_omega = omega;
   Mpi::GlobalSum(6 * N, integrals.data(), comm);
 
-  std::vector<std::array<std::complex<double>, 3>> result(N);
+  std::vector<std::array<std::complex<real_t>, 3>> result(N);
   for (int d = 0; d < N; d++)
   {
     const auto &r = farfield_dirs[d];
-    const double *Ir = integrals.data() + 6 * d, *Ii = integrals.data() + 6 * d + 3;
-    const double cr[3] = {r[1] * Ir[2] - r[2] * Ir[1], r[2] * Ir[0] - r[0] * Ir[2],
+    const real_t *Ir = integrals.data() + 6 * d, *Ii = integrals.data() + 6 * d + 3;
+    const real_t cr[3] = {r[1] * Ir[2] - r[2] * Ir[1], r[2] * Ir[0] - r[0] * Ir[2],
                           r[0] * Ir[1] - r[1] * Ir[0]};
-    const double ci[3] = {r[1] * Ii[2] - r[2] * Ii[1], r[2] * Ii[0] - r[0] * Ii[2],
+    const real_t ci[3] = {r[1] * Ii[2] - r[2] * Ii[1], r[2] * Ii[0] - r[0] * Ii[2],
                           r[0] * Ii[1] - r[1] * Ii[0]};
     for (int c = 0; c < 3; c++)
     {
@@ -2736,7 +2738,7 @@ SurfaceFunctional::EvalFarField(const GridFunction &E, const GridFunction &B,
   return result;
 }
 
-std::complex<double> SurfaceFunctional::EvalComplexPower(const GridFunction &E,
+std::complex<real_t> SurfaceFunctional::EvalComplexPower(const GridFunction &E,
                                                          const GridFunction &B) const
 {
   MFEM_VERIFY(kind == KernelKind::SURFACE_FLUX && flux_type == SurfaceFlux::POWER &&
@@ -2754,7 +2756,7 @@ std::complex<double> SurfaceFunctional::EvalComplexPower(const GridFunction &E,
   //   Re{P} = S(E_re, B_re) + S(E_im, B_im)
   //   Im{P} = S(E_im, B_re) - S(E_re, B_im) .
   const bool has_imag = E.HasImag();
-  std::complex<double> dot(EvalLocal({&E.Real(), &B.Real()}), 0.0);
+  std::complex<real_t> dot(EvalLocal({&E.Real(), &B.Real()}), 0.0);
   if (has_imag)
   {
     dot += EvalLocal({&E.Imag(), &B.Imag()});
@@ -2764,7 +2766,7 @@ std::complex<double> SurfaceFunctional::EvalComplexPower(const GridFunction &E,
   return dot;
 }
 
-std::vector<std::complex<double>>
+std::vector<std::complex<real_t>>
 SurfaceFunctional::EvalComplexPowerByAttribute(const GridFunction &E, const GridFunction &B,
                                                const mfem::Array<int> &attr_to_bin,
                                                int num_bins) const
@@ -2779,7 +2781,7 @@ SurfaceFunctional::EvalComplexPowerByAttribute(const GridFunction &E, const Grid
   MFEM_VERIFY(num_bins >= 0, "Invalid number of output bins!");
 
   auto AccumulateBins = [&](const std::array<const Vector *, 4> &srcs,
-                            std::vector<double> &bins, double scale)
+                            std::vector<real_t> &bins, real_t scale)
   {
     if (local_out.Size() > 0)
     {
@@ -2792,7 +2794,7 @@ SurfaceFunctional::EvalComplexPowerByAttribute(const GridFunction &E, const Grid
     BinLocalOutByAttribute(attr_to_bin, num_bins, bins, scale);
   };
 
-  std::vector<double> real(num_bins, 0.0), imag(num_bins, 0.0);
+  std::vector<real_t> real(num_bins, 0.0), imag(num_bins, 0.0);
   AccumulateBins({&E.Real(), &B.Real()}, real, 1.0);
   if (E.HasImag())
   {
@@ -2801,7 +2803,7 @@ SurfaceFunctional::EvalComplexPowerByAttribute(const GridFunction &E, const Grid
     AccumulateBins({&E.Real(), &B.Imag()}, imag, -1.0);
   }
 
-  std::vector<double> packed(2 * num_bins, 0.0);
+  std::vector<real_t> packed(2 * num_bins, 0.0);
   for (int i = 0; i < num_bins; i++)
   {
     packed[2 * i + 0] = real[i];
@@ -2809,7 +2811,7 @@ SurfaceFunctional::EvalComplexPowerByAttribute(const GridFunction &E, const Grid
   }
   Mpi::GlobalSum(static_cast<int>(packed.size()), packed.data(), comm);
 
-  std::vector<std::complex<double>> result(num_bins);
+  std::vector<std::complex<real_t>> result(num_bins);
   for (int i = 0; i < num_bins; i++)
   {
     result[i] = {packed[2 * i + 0], packed[2 * i + 1]};

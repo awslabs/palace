@@ -8,6 +8,7 @@
 #include "fem/gridfunction.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -78,7 +79,7 @@ InterpolationOperator::InterpolationOperator(const IoData &iodata,
 {
 }
 
-std::vector<double> InterpolationOperator::ProbeField(const mfem::ParGridFunction &U)
+std::vector<real_t> InterpolationOperator::ProbeField(const mfem::ParGridFunction &U)
 {
 #if defined(MFEM_USE_GSLIB)
   // Interpolate with byVDIM output ordering. GSLIB moves the result to the device when U is
@@ -87,7 +88,7 @@ std::vector<double> InterpolationOperator::ProbeField(const mfem::ParGridFunctio
   const int vdim = U.VectorDim();
   mfem::Vector v(npts * vdim);
   op.Interpolate(U, v, mfem::Ordering::byVDIM);
-  const double *h_v = v.HostRead();
+  const real_t *h_v = v.HostRead();
   return {h_v, h_v + npts * vdim};
 #else
   MFEM_ABORT("InterpolationOperator class requires MFEM_USE_GSLIB!");
@@ -95,15 +96,15 @@ std::vector<double> InterpolationOperator::ProbeField(const mfem::ParGridFunctio
 #endif
 }
 
-std::vector<std::complex<double>> InterpolationOperator::ProbeField(const GridFunction &U)
+std::vector<std::complex<real_t>> InterpolationOperator::ProbeField(const GridFunction &U)
 {
-  std::vector<double> vr = ProbeField(U.Real());
+  std::vector<real_t> vr = ProbeField(U.Real());
   if (U.HasImag())
   {
-    std::vector<double> vi = ProbeField(U.Imag());
-    std::vector<std::complex<double>> vals(vr.size());
-    std::ranges::transform(vr, vi, vals.begin(), [](double xr, double xi)
-                           { return std::complex<double>(xr, xi); });
+    std::vector<real_t> vi = ProbeField(U.Imag());
+    std::vector<std::complex<real_t>> vals(vr.size());
+    std::ranges::transform(vr, vi, vals.begin(), [](real_t xr, real_t xi)
+                           { return std::complex<real_t>(xr, xi); });
     return vals;
   }
   else

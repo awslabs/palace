@@ -33,6 +33,7 @@
 #include "models/waveportoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 
@@ -142,17 +143,17 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   }
 
   // Compute B = -1/(iω) ∇ x E on the true dofs.
-  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega)
+  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, real_t omega)
   {
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
-    B *= -1.0 / (1i * omega);
+    B *= real_t{-1} / (complex_t{0, 1} * omega);
     if (space_op.GetMaterialOp().HasWaveVector())
     {
       // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
       // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
-      floquet_corr->AddMult(
-          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      const bool scaled = space_op.GetMaterialOp().HasFloquetFrequencyScaling();
+      floquet_corr->AddMult(E, B, scaled ? real_t{1} : real_t{1} / omega);
     }
   };
 
@@ -221,11 +222,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         (excitation_counter == excitation_restart_counter) ? freq_restart_idx : 0;
     for (std::size_t omega_i = omega_start; omega_i < omega_sample.size(); omega_i++)
     {
-      auto omega = omega_sample[omega_i];
+      auto omega = static_cast<real_t>(omega_sample[omega_i]);
       // Assemble frequency dependent matrices and initialize operators in linear
       // solver. A refers to P and A2, so both must outlive it.
       auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-          1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
+          complex_t{1, 0}, complex_t{0, 1} * omega, complex_t{-omega * omega}, omega);
       std::unique_ptr<ComplexOperator> A2;
       auto A = space_op.GetSystemOperator(omega, *P);
       if (!A)
@@ -237,8 +238,9 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
           M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
         }
         A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
-        A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, K.get(),
-                                     C.get(), M.get(), A2.get());
+        A = space_op.GetSystemMatrix(complex_t{1, 0}, complex_t{0, 1} * omega,
+                                     complex_t{-omega * omega}, K.get(), C.get(), M.get(),
+                                     A2.get());
       }
       ksp->SetOperators(*A, *P);
 
@@ -338,7 +340,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   PostOperator<ProblemType::DRIVEN> post_op(iodata, space_op);
 
   // Configure PROM parameters if not specified.
-  double offline_tol = iodata.solver.driven.adaptive_tol;
+  real_t offline_tol = iodata.solver.driven.adaptive_tol;
   std::size_t convergence_memory = iodata.solver.driven.adaptive_memory;
   std::size_t max_size_per_excitation = iodata.solver.driven.adaptive_max_size;
   std::size_t nprom_indices = iodata.solver.driven.prom_indices.size();
@@ -369,17 +371,17 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   }
 
   // Compute B = -1/(iω) ∇ x E on the true dofs.
-  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega)
+  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, real_t omega)
   {
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
-    B *= -1.0 / (1i * omega);
+    B *= real_t{-1} / (complex_t{0, 1} * omega);
     if (space_op.GetMaterialOp().HasWaveVector())
     {
       // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
       // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
-      floquet_corr->AddMult(
-          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      const bool scaled = space_op.GetMaterialOp().HasFloquetFrequencyScaling();
+      floquet_corr->AddMult(E, B, scaled ? real_t{1} : real_t{1} / omega);
     }
   };
 
@@ -404,7 +406,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // construction during the offline phase as well as the PROM solution during the online
   // phase.
   auto t0 = Timer::Now();
-  const double unit_GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
+  const real_t unit_GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
                           (2 * std::numbers::pi);
   Mpi::Print("\nBeginning PROM construction offline phase:\n"
              " {:d} points for frequency sweep over [{:.3e}, {:.3e}] GHz\n",
@@ -428,7 +430,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Use the band center as the reference frequency for seeding wave-port modes.
       // The choice rescales the basis vector but does not change correctness.
-      const double omega_ref = 0.5 * (omega_sample.front() + omega_sample.back());
+      const real_t omega_ref = 0.5 * (omega_sample.front() + omega_sample.back());
       prom_op.AddWavePortModesForSynthesis(omega_ref);
     }
     if (prom_op.NumSynthesisAnchorPorts() > 0)
@@ -460,7 +462,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // of the RomOperator. Returns the relative error of the PROM solution at the sample
   // before the update, from the coefficients of the HDM solution in the updated basis.
   std::size_t num_refined_samples = 0, num_unreproduced = 0;
-  auto UpdatePROM = [&](int excitation_idx, double omega, std::size_t sample_idx)
+  auto UpdatePROM = [&](int excitation_idx, real_t omega, std::size_t sample_idx)
   {
     // Add the HDM solution to the PROM reduced basis, refined if the PROM does not
     // reproduce it (see RomOperator::AddSamplePROM). A certified solution, started from the
@@ -528,7 +530,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     const int num_it = prom_op.GetLinearSolver().NumTotalMultIterations();
     const bool converged = prom_op.SolveHDM(excitation_idx, omega, E, true, offline_tol);
     const int cert_it = prom_op.GetLinearSolver().NumTotalMultIterations() - num_it;
-    linalg::AXPY(-1.0, E, Eh);
+    linalg::AXPY(real_t{-1}, E, Eh);
     const double correction =
         linalg::Norml2(space_op.GetComm(), Eh) / linalg::Norml2(space_op.GetComm(), E);
     const bool certified = converged && correction < offline_tol;
@@ -554,12 +556,12 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                  ++excitation_counter, port_excitations.Size());
     }
     // Initialize PROM with explicit HDM samples, record the estimate but do not act on it.
-    std::vector<double> max_errors;
+    std::vector<real_t> max_errors;
     std::size_t counter_rom_sample = 0;
     num_refined_samples = num_unreproduced = 0;
     for (auto i : iodata.solver.driven.prom_indices)
     {
-      auto omega = omega_sample[i];
+      auto omega = static_cast<real_t>(omega_sample[i]);
       prom_op.SolveHDM(excitation_idx, omega, E);
       max_errors.push_back(UpdatePROM(excitation_idx, omega, counter_rom_sample++));
     }
@@ -568,8 +570,8 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                 "was added to the PROM basis: they are zero, or in the span of the port "
                 "modes to the orthogonalization tolerance!");
     // The estimates associated to the end points are assumed inaccurate.
-    max_errors[0] = std::numeric_limits<double>::infinity();
-    max_errors[1] = std::numeric_limits<double>::infinity();
+    max_errors[0] = std::numeric_limits<real_t>::infinity();
+    max_errors[1] = std::numeric_limits<real_t>::infinity();
     auto memory = std::distance(max_errors.rbegin(),
                                 std::find_if(max_errors.rbegin(), max_errors.rend(),
                                              [=](auto x) { return x > offline_tol; }));
@@ -584,7 +586,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Compute the location of the maximum error in parameter domain (bounded by the
       // previous samples).
-      double omega_star = prom_op.FindMaxError(excitation_idx);
+      real_t omega_star = prom_op.FindMaxError(excitation_idx);
 
       // Sample HDM and add solution to basis. Basis vectors are solved from zero: a
       // solution started from the PROM solution keeps the error of the PROM in the
@@ -651,7 +653,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     }
     utils::PrettyPrint(prom_op.GetSamplePoints(excitation_idx), unit_GHz,
                        " Sampled frequencies (GHz):");
-    utils::PrettyPrint(max_errors, 1.0, " Sample errors:");
+    utils::PrettyPrint(max_errors, real_t{1}, " Sample errors:");
     if (certified_last)
     {
       Mpi::Print(" Last sample certified: its error is the correction of the PROM solution "
@@ -700,7 +702,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   space_op.GetWavePortOp().SetSuppressOutput(false);  // Disable output suppression
   auto postprocess_online_point = [&](int excitation_idx, std::size_t omega_i)
   {
-    const auto omega = omega_sample[omega_i];
+    const auto omega = static_cast<real_t>(omega_sample[omega_i]);
     Mpi::Print("\nIt {:d}/{:d}, excitation {:d}: ω/2π = {:.3e} GHz "
                "(total elapsed time = {:.2e} s)\n",
                omega_i + 1, omega_sample.size(), excitation_idx,
@@ -710,10 +712,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 
     // Reduced postprocessing evaluates the outputs from the reduced solution, mostly
     // without expanding it.
-    const Eigen::VectorXcd y = prom_op.GetReducedSolution(excitation_idx);
+    const utils::CVector y = prom_op.GetReducedSolution(excitation_idx);
     if (save_basis)
     {
-      post_op.RecordBasisCoefficients(excitation_idx, omega_i, omega_sample.size(), y);
+      post_op.RecordBasisCoefficients(excitation_idx, omega_i, omega_sample.size(),
+                                      y.cast<std::complex<double>>());
     }
     const bool reduced = post_op.HasReducedPostprocessing() &&
                          !post_op.WillWriteFields(static_cast<int>(omega_i));

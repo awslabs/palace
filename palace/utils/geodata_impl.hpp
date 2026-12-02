@@ -11,6 +11,7 @@
 #include <Eigen/Dense>
 #include <mfem.hpp>
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -24,13 +25,17 @@ namespace mesh
 // Implementations Functions for mesh related functionality. Isolated to avoid Eigen
 // propagation.
 //
+using Vector3 = Eigen::Matrix<real_t, 3, 1>;
+using Matrix3 = Eigen::Matrix<real_t, 3, 3>;
+using Vector3Map = Eigen::Map<Vector3>;
+using CVector3Map = Eigen::Map<const Vector3>;
 
 // For the public interface, we can use a BoundingBox as a generalization of a BoundingBall.
 // Internally, however, it's nice to work with a specific ball data type.
 struct BoundingBall
 {
-  Eigen::Vector3d origin;
-  double radius;
+  Vector3 origin;
+  real_t radius;
   bool planar;
 };
 
@@ -39,30 +44,29 @@ struct BoundingBall
 // be filled, while all other ranks will have an empty vector. Vertices are de-duplicated to
 // a certain floating point precision.
 int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                            bool bdr, std::vector<Eigen::Vector3d> &vertices);
+                            bool bdr, std::vector<Vector3> &vertices);
 
 // Compute the distance from a point orthogonal to the list of normal axes, relative to
 // the given origin.
-auto PerpendicularDistance(const std::initializer_list<Eigen::Vector3d> &normals,
-                           const Eigen::Vector3d &origin, const Eigen::Vector3d &v);
+auto PerpendicularDistance(const std::initializer_list<Vector3> &normals,
+                           const Vector3 &origin, const Vector3 &v);
 
 // Use 4 points to define a sphere in 3D. If the points are coplanar, 3 of them are used to
 // define a circle which is interpreted as the equator of the sphere. We assume the points
 // are unique and not collinear.
 BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
-                              const std::vector<Eigen::Vector3d> &vertices);
+                              const std::vector<Vector3> &vertices);
 
 // Implementation of the recursive Welzl algorithm kernel.
 BoundingBall Welzl(std::vector<std::size_t> P, std::vector<std::size_t> R,
-                   const std::vector<Eigen::Vector3d> &vertices);
+                   const std::vector<Vector3> &vertices);
 
 // Calculates a bounding ball from a point cloud using Welzl's algorithm, result is
 // broadcast across all processes. We don't operate on the convex hull, since the number of
 // points should be small enough that operating on the full set should be OK. If only three
 // points are provided, the bounding circle is computed (likewise for if the points are
 // coplanar).
-BoundingBox BoundingBallFromPointCloud(MPI_Comm comm,
-                                       const std::vector<Eigen::Vector3d> &vertices,
+BoundingBox BoundingBallFromPointCloud(MPI_Comm comm, const std::vector<Vector3> &vertices,
                                        int dominant_rank);
 
 // Compute a normal vector from an element transformation, optionally ensure aligned
@@ -77,7 +81,7 @@ void Normal(mfem::ElementTransformation &T, mfem::Vector &normal,
 std::vector<int>
 DeterminePeriodicVertexMapping(std::unique_ptr<mfem::Mesh> &mesh,
                                const struct palace::config::PeriodicData &data,
-                               const double tol = 1e-8);
+                               const real_t tol = 1e-8);
 
 // Conformally bisect the selected mesh edges by splitting each incident tetrahedron and
 // boundary triangle. Used by periodic crack refinement.

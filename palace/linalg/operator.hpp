@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -59,13 +60,13 @@ public:
   virtual void MultHermitianTranspose(const ComplexVector &x, ComplexVector &y) const;
 
   virtual void AddMult(const ComplexVector &x, ComplexVector &y,
-                       const std::complex<double> a = 1.0) const;
+                       const std::complex<real_t> a = 1.0) const;
 
   virtual void AddMultTranspose(const ComplexVector &x, ComplexVector &y,
-                                const std::complex<double> a = 1.0) const;
+                                const std::complex<real_t> a = 1.0) const;
 
   virtual void AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                         const std::complex<double> a = 1.0) const;
+                                         const std::complex<real_t> a = 1.0) const;
 };
 
 // Palace's linear algebra templates are defined for real- and complex-valued operators.
@@ -108,13 +109,13 @@ public:
   void MultHermitianTranspose(const ComplexVector &x, ComplexVector &y) const override;
 
   void AddMult(const ComplexVector &x, ComplexVector &y,
-               const std::complex<double> a = 1.0) const override;
+               const std::complex<real_t> a = 1.0) const override;
 
   void AddMultTranspose(const ComplexVector &x, ComplexVector &y,
-                        const std::complex<double> a = 1.0) const override;
+                        const std::complex<real_t> a = 1.0) const override;
 
   void AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                 const std::complex<double> a = 1.0) const override;
+                                 const std::complex<real_t> a = 1.0) const override;
 };
 
 template <OperatorType OperType>
@@ -124,14 +125,14 @@ template <>
 struct SumOperatorTraits<Operator>
 {
   using VecType = Vector;
-  using ScalarType = double;
+  using ScalarType = real_t;
 };
 
 template <>
 struct SumOperatorTraits<ComplexOperator>
 {
   using VecType = ComplexVector;
-  using ScalarType = std::complex<double>;
+  using ScalarType = std::complex<real_t>;
 };
 
 // Wrap a sequence of operators of the same dimensions and optional coefficients. In
@@ -294,7 +295,7 @@ public:
   }
 
   void AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                 const std::complex<double> a = 1.0) const override
+                                 const std::complex<real_t> a = 1.0) const override
   {
     const ComplexOperator &A = static_cast<const ProductOperator *>(this)->A;
     const ComplexOperator &B = static_cast<const ProductOperator *>(this)->B;
@@ -313,7 +314,7 @@ class BaseProductOperator
   using VecType =
       std::conditional_t<std::is_same_v<OperType, ComplexOperator>, ComplexVector, Vector>;
   using ScalarType = std::conditional_t<std::is_same_v<OperType, ComplexOperator>,
-                                        std::complex<double>, double>;
+                                        std::complex<real_t>, real_t>;
 
 private:
   const OperType &A, &B;
@@ -378,7 +379,7 @@ public:
   void MultHermitianTranspose(const ComplexVector &x, ComplexVector &y) const override;
 
   void AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                 const std::complex<double> a = 1.0) const override;
+                                 const std::complex<real_t> a = 1.0) const override;
 };
 
 template <OperatorType OperType>
@@ -390,7 +391,7 @@ class BaseDiagonalOperator
   using VecType =
       std::conditional_t<std::is_same_v<OperType, ComplexOperator>, ComplexVector, Vector>;
   using ScalarType = std::conditional_t<std::is_same_v<OperType, ComplexOperator>,
-                                        std::complex<double>, double>;
+                                        std::complex<real_t>, real_t>;
 
 private:
   const VecType &d;
@@ -427,7 +428,7 @@ class BaseMultigridOperator : public OperType
   using VecType =
       std::conditional_t<std::is_same_v<OperType, ComplexOperator>, ComplexVector, Vector>;
   using ScalarType = std::conditional_t<std::is_same_v<OperType, ComplexOperator>,
-                                        std::complex<double>, double>;
+                                        std::complex<real_t>, real_t>;
 
 private:
   std::vector<std::unique_ptr<OperType>> ops, aux_ops;
@@ -532,13 +533,13 @@ namespace linalg
 
 // Calculate the vector norm with respect to an SPD matrix B.
 template <typename VecType>
-double Norml2(MPI_Comm comm, const VecType &x, const Operator &B, VecType &Bx);
+real_t Norml2(MPI_Comm comm, const VecType &x, const Operator &B, VecType &Bx);
 
 // Normalize the vector with respect to an SPD matrix B.
 template <typename VecType>
-inline double Normalize(MPI_Comm comm, VecType &x, const Operator &B, VecType &Bx)
+inline real_t Normalize(MPI_Comm comm, VecType &x, const Operator &B, VecType &Bx)
 {
-  double norm = Norml2(comm, x, B, Bx);
+  real_t norm = Norml2(comm, x, B, Bx);
   MFEM_ASSERT(norm > 0.0, "Zero vector norm in normalization!");
   x *= 1.0 / norm;
   return norm;
@@ -546,12 +547,12 @@ inline double Normalize(MPI_Comm comm, VecType &x, const Operator &B, VecType &B
 
 // Compute the bilinear form inner product yᴴ A x for a real operator A and complex
 // vectors. Allocates workspace internally.
-std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const Operator &A,
+std::complex<real_t> Dot(MPI_Comm comm, const ComplexVector &x, const Operator &A,
                          const ComplexVector &y);
 
 // Compute the bilinear form inner product yᴴ A x for a complex operator A and complex
 // vectors. Allocates workspace internally.
-std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const ComplexOperator &A,
+std::complex<real_t> Dot(MPI_Comm comm, const ComplexVector &x, const ComplexOperator &A,
                          const ComplexVector &y);
 
 // Estimate the operator 2-norm (spectral norm) with the Lanczos method, applied to A if it
@@ -562,10 +563,10 @@ std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const ComplexOpe
 // estimate (the dominant eigenvector or right singular vector, summed with the one at the
 // other end of the spectrum of an indefinite operator whose two ends are comparable in
 // magnitude), so that the estimate for a nearby operator can start from it.
-double SpectralNorm(MPI_Comm comm, const Operator &A, bool sym = false,
-                    Vector *x0 = nullptr, double tol = 1.0e-4, int max_it = 1000);
-double SpectralNorm(MPI_Comm comm, const ComplexOperator &A, bool herm = false,
-                    ComplexVector *x0 = nullptr, double tol = 1.0e-4, int max_it = 1000);
+real_t SpectralNorm(MPI_Comm comm, const Operator &A, bool sym = false,
+                    Vector *x0 = nullptr, real_t tol = 1.0e-4, int max_it = 1000);
+real_t SpectralNorm(MPI_Comm comm, const ComplexOperator &A, bool herm = false,
+                    ComplexVector *x0 = nullptr, real_t tol = 1.0e-4, int max_it = 1000);
 
 }  // namespace linalg
 

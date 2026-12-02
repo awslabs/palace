@@ -12,6 +12,7 @@
 #include "linalg/jacobi.hpp"
 #include "linalg/rap.hpp"
 #include "models/materialoperator.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -19,7 +20,7 @@ namespace palace
 template <typename VecType>
 FloquetCorrSolver<VecType>::FloquetCorrSolver(const MaterialOperator &mat_op,
                                               FiniteElementSpace &nd_fespace,
-                                              FiniteElementSpace &rt_fespace, double tol,
+                                              FiniteElementSpace &rt_fespace, real_t tol,
                                               int max_it, int print)
 {
   // Create the mass and cross product operators for Floquet correction.
@@ -60,7 +61,7 @@ FloquetCorrSolver<VecType>::FloquetCorrSolver(const MaterialOperator &mat_op,
   auto pcg = std::make_unique<CgSolver<OperType>>(rt_fespace.GetComm(), print);
   pcg->SetInitialGuess(0);
   pcg->SetRelTol(tol);
-  pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
+  pcg->SetAbsTol(std::numeric_limits<real_t>::epsilon());
   pcg->SetMaxIter(max_it);
   auto jac = std::make_unique<JacobiSmoother<OperType>>(rt_fespace.GetComm());
   ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(pcg), std::move(jac));

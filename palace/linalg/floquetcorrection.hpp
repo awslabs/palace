@@ -9,6 +9,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace mfem
 {
@@ -35,7 +36,7 @@ class FloquetCorrSolver
   using OperType =
       std::conditional_t<std::is_same_v<VecType, ComplexVector>, ComplexOperator, Operator>;
   using ScalarType = std::conditional_t<std::is_same_v<OperType, ComplexOperator>,
-                                        std::complex<double>, double>;
+                                        std::complex<real_t>, real_t>;
 
 private:
   // Operators for the floquet correction.
@@ -49,7 +50,7 @@ private:
 
 public:
   FloquetCorrSolver(const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
-                    FiniteElementSpace &rt_fespace, double tol, int max_it, int print);
+                    FiniteElementSpace &rt_fespace, real_t tol, int max_it, int print);
 
   // Given a vector of Nedelec dofs for an arbitrary vector field, compute
   // the Raviart-Thomas space field y = [kp x] x, where [kp x] is a matrix

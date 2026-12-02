@@ -22,8 +22,10 @@
 #include "linalg/rap.hpp"
 #include "linalg/vector.hpp"
 #include "models/surfaceterms.hpp"
+#include "utils/aaa.hpp"
 #include "utils/communication.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/precision.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -105,7 +107,7 @@ struct HybridBulkBoundaryOperator
     }
   }
 
-  double InnerProduct(const Vector &x, const Vector &y, Vector &v_workspace) const
+  real_t InnerProduct(const Vector &x, const Vector &y, Vector &v_workspace) const
   {
     // TODO(future): Optimize to not use mult if InnerProduct is wrapped using our ceed
     // operator machinery.
@@ -115,7 +117,7 @@ struct HybridBulkBoundaryOperator
     return linalg::LocalDot(y, v_workspace);
   }
 
-  double InnerProduct(MPI_Comm comm, const Vector &x, const Vector &y,
+  real_t InnerProduct(MPI_Comm comm, const Vector &x, const Vector &y,
                       Vector &v_workspace) const
   {
     auto dot = InnerProduct(x, y, v_workspace);
@@ -137,15 +139,15 @@ private:
   // of each sample, with rows interleaved so that a new basis vector only adds rows.
   // Minimal rational interpolant (MRI) defined by the vector q of interpolation weights and
   // support points z is used as an error indicator.
-  Eigen::MatrixXcd Q, R;
-  Eigen::VectorXcd q;
-  std::vector<double> z;
+  utils::CMatrix Q, R;
+  utils::CVector q;
+  std::vector<real_t> z;
 
 public:
-  void AddSolutionSample(double omega, const Eigen::VectorXcd &c);
+  void AddSolutionSample(real_t omega, const utils::CVector &c);
   // Location of the maximum error in the range of the samples. With a communicator, the
   // search is split over its processes (same result).
-  double FindMaxError(MPI_Comm comm = MPI_COMM_NULL) const;
+  real_t FindMaxError(MPI_Comm comm = MPI_COMM_NULL) const;
 
   const auto &GetSamplePoints() const { return z; }
 };
@@ -232,7 +234,7 @@ protected:
     int idx;  // Port, term, or material index
     std::unique_ptr<ComplexOperator> op;
     bool symmetric;
-    Eigen::MatrixXcd Ar;  // Vᵀ op V
+    utils::CMatrix Ar;  // Vᵀ op V
   };
   std::vector<BoundaryTerm> bdr_terms;
 
@@ -255,31 +257,31 @@ protected:
   // Vᵀs_full of every port at the frequency of the last SolvePROM.
   std::map<int, std::vector<Vector>> V_wp;
   std::size_t V_wp_dim = 0;
-  std::map<int, Eigen::VectorXcd> sV_wp_full;
+  std::map<int, utils::CVector> sV_wp_full;
 
   // Add the wave-port modal correction Wᵣ(ω) to Ar and cache the pairings of the basis
   // with the mode of every wave port at ω.
-  void AddWavePortModalCorrection(double omega);
+  void AddWavePortModalCorrection(real_t omega);
 
   // Compare Wᵣ(ω) and the pairings with the projections of the assembled n×H vectors of
   // the active ports, which the HDM uses, and warn if they disagree. Run once, at the first
   // frequency where they are not all zero, setting their relative difference.
-  void CheckWavePortModePairings(double omega, const Eigen::MatrixXcd &Wr);
+  void CheckWavePortModePairings(real_t omega, const utils::CMatrix &Wr);
   double wp_pairing_error = -1.0;  // Negative until checked
 
   // Sweep band [ω_min, ω_max] (nondimensional, rad) captured from iodata at construction
   // time. Used to (a) sample kₙ,p(ω) for the synthesis polynomial fit, and (b) define the
   // dense grid over which the fit residual is evaluated.
-  std::vector<double> sweep_omega_samples;
-  double sweep_omega_min = 0.0;
-  double sweep_omega_max = 0.0;
+  std::vector<real_t> sweep_omega_samples;
+  real_t sweep_omega_min = 0.0;
+  real_t sweep_omega_max = 0.0;
   // Synthesis-side fit configuration derived from AdaptiveTol. The AAA order and SVD rank
   // cutoff are internal guards so users only configure the adaptive sweep tolerance.
-  double waveport_synthesis_tol = 0.0;
+  real_t waveport_synthesis_tol = 0.0;
   // The tolerance of the mode solve of each wave port ("EigenTol"), by port index.
   std::map<int, double> waveport_mode_tol;
   std::size_t waveport_synthesis_order_max = 12;
-  double waveport_synthesis_rank_tol = 1.0e-6;
+  real_t waveport_synthesis_rank_tol = 1.0e-6;
 
   // HDM linear system solver and preconditioner.
   std::unique_ptr<ComplexKspSolver> ksp;
@@ -300,8 +302,8 @@ protected:
 
   // PROM matrices and vectors. Projected matrices are Mr = Vᴴ M V where V is the reduced
   // order basis defined below.
-  Eigen::MatrixXcd Kr, Mr, Cr;  // Extend during UpdatePROM as modes are added
-  Eigen::MatrixXcd RHS1r;       // Vᴴ RHS1, one column per excitation
+  utils::CMatrix Kr, Mr, Cr;  // Extend during UpdatePROM as modes are added
+  utils::CMatrix RHS1r;       // Vᴴ RHS1, one column per excitation
 
   // Projections onto the basis of the Floquet port modes, for the DtN correction
   // F(ω) = Σ_k g_k(ω) v_k v_kᴴ and the excitation of the (0,0) modes (see FloquetPortData).
@@ -309,10 +311,10 @@ protected:
   // polarization e, which rotates with frequency when k_F scales with it, so Vᵀv_d is
   // projected once as the basis grows: three columns per order.
   std::vector<std::pair<int, const FloquetOrder *>> floquet_orders;  // Port, order
-  Eigen::MatrixXcd floquet_comp_V;
+  utils::CMatrix floquet_comp_V;
 
   // Return Vᵀv of the TE or TM mode of order k at the current frequency.
-  Eigen::VectorXcd GetFloquetModeProjection(std::size_t k, bool is_te) const;
+  utils::CVector GetFloquetModeProjection(std::size_t k, bool is_te) const;
 
   // Incident plane waves (total-field/scattered-field): the excitation is
   // b(ω) = Σ_X c_X(ω) D_X g(ω) for X = K, C, M with c_X = 1, iω, -ω², where
@@ -339,7 +341,7 @@ protected:
 
   // PROM matrix Ar at the frequency of the last SolvePROM, and the reduced solutions of all
   // excitations, one column per excitation.
-  Eigen::MatrixXcd Ar, Y;
+  utils::CMatrix Ar, Y;
   bool warned_qr = false;
   std::set<int> warned_modal_reaction;  // Ports
 
@@ -366,7 +368,7 @@ protected:
 
   // Upper-triangular matrix R from orthogonalization procedure U = VR. Here U the HDM
   // fields added by `UpdatePROM`.
-  Eigen::MatrixXd orth_R;
+  utils::RMatrix orth_R;
 
   // With a weight operator, the Cholesky factor L of the Euclidean Gram matrix of the
   // basis, VᵀV = L Lᵀ, so that ||V c|| = ||Lᵀ c|| for the error estimates. Empty otherwise
@@ -416,14 +418,14 @@ protected:
     // Signed weights and matching real directions in the symmetric factorization
     // M_proj = Σ_j weights[j] u_j u_jᵀ. The weights are eigenvalues, not unsigned
     // singular values: modal-correction residue matrices are generally indefinite.
-    std::vector<double> weights;
-    std::vector<Eigen::VectorXd> u_dirs;
+    std::vector<real_t> weights;
+    std::vector<utils::RVector> u_dirs;
     // Complex directions used instead of u_dirs if nonempty, for the Takagi factorization
     // M_proj = Σ_j weights[j] u_j u_jᵀ of a complex symmetric residue matrix (frequency-
     // dependent PML).
-    std::vector<Eigen::VectorXcd> u_dirs_c;
-    std::vector<std::complex<double>> poles;
-    std::vector<std::complex<double>> residues;
+    std::vector<utils::CVector> u_dirs_c;
+    std::vector<std::complex<real_t>> poles;
+    std::vector<std::complex<real_t>> residues;
     // If true, poles and residues are p_k, r_k in s = iω of r_k s²/(s - p_k) M_proj,
     // realized with frequency-linear couplings (see BuildAugmentedPencil); otherwise they
     // are in ω, as for the fitted boundary terms.
@@ -441,16 +443,16 @@ protected:
     // Complex polynomial coefficients. For a wave port, k_n,p(ω) is complex for a lossy
     // port mode (its imaginary part is the attenuation of the mode), and real up to
     // roundoff for a lossless one.
-    std::complex<double> alpha0c = 0.0;
-    std::complex<double> alpha1c = 0.0;
-    std::complex<double> alpha2c = 0.0;
+    std::complex<real_t> alpha0c = 0.0;
+    std::complex<real_t> alpha1c = 0.0;
+    std::complex<real_t> alpha2c = 0.0;
     std::optional<WavePortAuxBlock> aux;
-    double rel_err_polynomial = 0.0;  // residual of α-only fit on dense grid
-    double rel_err_augmented = 0.0;   // residual after AAA augmentation (Augmented only)
+    real_t rel_err_polynomial = 0.0;  // residual of α-only fit on dense grid
+    real_t rel_err_augmented = 0.0;   // residual after AAA augmentation (Augmented only)
   };
   // Port-row scaling D of the synthesized matrices over the basis nodes (orth_R(j, j) on
   // the port rows, one elsewhere), as applied by CalculateNormalizedPROMMatrices.
-  Eigen::VectorXd GetSynthesisPortScaling() const;
+  utils::RVector GetSynthesisPortScaling() const;
 
   // Helper function that normalizes PROM matrices so that they correspond to proper
   // admittance matrices on the ports. Also does unit conversion to physical (input) units.
@@ -469,14 +471,14 @@ protected:
     struct PortLoad
     {
       std::string label;
-      std::unique_ptr<Eigen::MatrixXcd> L_inv;
-      std::unique_ptr<Eigen::MatrixXcd> R_inv;  // null if no dissipative contribution
-      std::unique_ptr<Eigen::MatrixXcd> C;
+      std::unique_ptr<utils::CMatrix> L_inv;
+      std::unique_ptr<utils::CMatrix> R_inv;  // null if no dissipative contribution
+      std::unique_ptr<utils::CMatrix> C;
     };
 
-    std::unique_ptr<Eigen::MatrixXcd> L_inv;
-    std::unique_ptr<Eigen::MatrixXcd> R_inv;  // null if no dissipative contribution
-    std::unique_ptr<Eigen::MatrixXcd> C;
+    std::unique_ptr<utils::CMatrix> L_inv;
+    std::unique_ptr<utils::CMatrix> R_inv;  // null if no dissipative contribution
+    std::unique_ptr<utils::CMatrix> C;
     std::vector<std::string> aux_labels;
     std::vector<PortLoad> port_loads;
     std::vector<WavePortDispersionFit> wave_port_fits;
@@ -494,15 +496,15 @@ protected:
   // augmenting, and pack the result. The dense-grid residual is captured for both
   // regimes for diagnostic logging.
   WavePortDispersionFit FitWavePortDispersion(int port_idx,
-                                              const Eigen::MatrixXcd &Mp_r) const;
+                                              const utils::CMatrix &Mp_r) const;
 
   // Evaluate the fitted wave-port dispersion model at frequency ω:
   //   kₙ(ω) ≈ α₀ + α₁ω + α₂ω² + Σₖ rₖ / (ω − pₖ)
   // (the AAA pole–residue residual term is present only in the Augmented regime), the same
   // expression the synthesized pencil realizes. This is the single source of truth for
   // evaluating a wave-port WavePortDispersionFit.
-  static std::complex<double> EvaluateWavePortKnFit(const WavePortDispersionFit &fit,
-                                                    std::complex<double> omega);
+  static std::complex<real_t> EvaluateWavePortKnFit(const WavePortDispersionFit &fit,
+                                                    std::complex<real_t> omega);
 
   // Generalized scalar-dispersion fit for the other frequency-dependent BCs (the
   // frequency-dependent boundary mass terms of SurfaceTerms). Like FitWavePortDispersion
@@ -512,8 +514,8 @@ protected:
   // i·f(ω)·M_proj·v. Produces complex α₀/α₁/α₂ and, when augmenting, an aux block with
   // complex residues. `label` is used in the diagnostic print and aux-state labels.
   WavePortDispersionFit
-  FitScalarDispersion(const std::string &label, const Eigen::MatrixXcd &Mp_r,
-                      const std::function<std::complex<double>(std::complex<double>)> &f,
+  FitScalarDispersion(const std::string &label, const utils::CMatrix &Mp_r,
+                      const std::function<std::complex<real_t>(std::complex<real_t>)> &f,
                       bool allow_augment) const;
 
   // Exact-split fit for a frequency-dependent boundary mass term with an exact split of
@@ -523,7 +525,7 @@ protected:
   // any passive input; the caller checks), so only the strictly proper remainder R/N is
   // AAA-fit — directly.
   WavePortDispersionFit
-  FitExactSplitDispersion(const std::string &label, const Eigen::MatrixXcd &Mp_r,
+  FitExactSplitDispersion(const std::string &label, const utils::CMatrix &Mp_r,
                           const SurfaceTerms::ExactSplit &split) const;
 
   // Synthesis of frequency-dependent permittivity material `material_idx`, with `Mp_r` its
@@ -531,8 +533,8 @@ protected:
   // and appends aux blocks. Pole terms are realized exactly, without sampling; a
   // Djordjevic-Sarkar term is fit by poly+AAA (see the definition).
   void AddFrequencyDependentPermittivitySynthesis(
-      const std::string &label, const Eigen::MatrixXcd &Mp_r, std::size_t material_idx,
-      Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr, Eigen::MatrixXcd &Mr_corr,
+      const std::string &label, const utils::CMatrix &Mp_r, std::size_t material_idx,
+      utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr, utils::CMatrix &Mr_corr,
       std::vector<WavePortAuxBlock> &aux) const;
 
   // Synthesis of a frequency-dependent term i·f(ω)·M fit by poly+AAA (FitScalarDispersion),
@@ -544,9 +546,9 @@ protected:
   // curl-curl term next to frequency-dependent material k (f = (0.5/ω)/r_k(ω)), whose
   // scalars involve √ε(iω).
   void AddScalarDispersionSynthesis(
-      const std::string &label, const Eigen::MatrixXcd &Mp_r,
-      const std::function<std::complex<double>(std::complex<double>)> &f,
-      Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr, Eigen::MatrixXcd &Mr_corr,
+      const std::string &label, const utils::CMatrix &Mp_r,
+      const std::function<std::complex<real_t>(std::complex<real_t>)> &f,
+      utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr, utils::CMatrix &Mr_corr,
       std::vector<WavePortAuxBlock> &aux) const;
 
   // Accumulate the polynomial-fit corrections of one frequency-dependent BC (a wave port,
@@ -555,9 +557,9 @@ protected:
   // reproduces i·(α₀+α₁ω+α₂ω²)·M_proj·v in K + iωC - ω²M. Real α (a lossless wave port)
   // fold into Im(Kr), Re(Cr), and Im(Mr).
   static void ApplyComplexPolynomialFitCorrections(
-      std::complex<double> alpha0, std::complex<double> alpha1, std::complex<double> alpha2,
-      const Eigen::MatrixXcd &Mp_r, Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr,
-      Eigen::MatrixXcd &Mr_corr);
+      std::complex<real_t> alpha0, std::complex<real_t> alpha1, std::complex<real_t> alpha2,
+      const utils::CMatrix &Mp_r, utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr,
+      utils::CMatrix &Mr_corr);
 
   // Build an aux block for one (matrix, pole-residue list) contribution, used by the ABC
   // (analytic single pole at ω=0, residue 0.5), surf-σ, and rational impedance (fitted
@@ -566,12 +568,12 @@ protected:
   // symmetric eigendecomposition of its imaginary part gives the coupling directions
   // exactly, including indefinite modal-correction residue matrices.
   static std::optional<WavePortAuxBlock>
-  MakeAuxBlock(std::string label, const Eigen::MatrixXcd &Mp_r,
-               const std::vector<std::complex<double>> &poles,
-               const std::vector<std::complex<double>> &residues, double rank_tol);
-  static Eigen::MatrixXcd KeptDirectionsMass(const WavePortAuxBlock &blk, long n);
-  static bool AddAuxBlockDirections(WavePortAuxBlock &blk, const Eigen::MatrixXcd &Mp_r,
-                                    double rank_tol);
+  MakeAuxBlock(std::string label, const utils::CMatrix &Mp_r,
+               const std::vector<std::complex<real_t>> &poles,
+               const std::vector<std::complex<real_t>> &residues, real_t rank_tol);
+  static utils::CMatrix KeptDirectionsMass(const WavePortAuxBlock &blk, long n);
+  static bool AddAuxBlockDirections(WavePortAuxBlock &blk, const utils::CMatrix &Mp_r,
+                                    real_t rank_tol);
 
   // Frequency-dependent PML terms of the PROM, A2ᵣ(ω) = Vᵀ A2_pml(ω) V. They are sampled on
   // the sweep band for the current basis and approximated by
@@ -601,8 +603,8 @@ protected:
 
   // Fold the frequency-dependent PML terms into the synthesized pencil: corrections to the
   // reduced K, C, M and auxiliary states for their rational part.
-  void AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &Cr_corr,
-                       Eigen::MatrixXcd &Mr_corr,
+  void AddPMLSynthesis(utils::CMatrix &Kr_corr, utils::CMatrix &Cr_corr,
+                       utils::CMatrix &Mr_corr,
                        std::vector<WavePortAuxBlock> &aux_blocks) const;
 
   // Append aux-state rows/columns for regime-2 wave ports onto an n×n base pencil
@@ -611,13 +613,13 @@ protected:
   // states are present (no copy).
   struct AugmentedPencil
   {
-    Eigen::MatrixXcd Kr;
-    Eigen::MatrixXcd Cr;
-    Eigen::MatrixXcd Mr;
+    utils::CMatrix Kr;
+    utils::CMatrix Cr;
+    utils::CMatrix Mr;
   };
   static AugmentedPencil
-  BuildAugmentedPencil(const Eigen::MatrixXcd &Kr_total, const Eigen::MatrixXcd &Cr_total,
-                       const Eigen::MatrixXcd &Mr_total,
+  BuildAugmentedPencil(const utils::CMatrix &Kr_total, const utils::CMatrix &Cr_total,
+                       const utils::CMatrix &Mr_total,
                        const std::vector<WavePortAuxBlock> &aux_blocks,
                        std::vector<std::string> &aux_labels);
 
@@ -632,7 +634,7 @@ public:
   // last SolvePROM.
   auto GetReducedDimension() const { return V.size(); }
   const auto &GetBasis() const { return V; }
-  Eigen::VectorXcd GetReducedSolution(int excitation_idx) const
+  utils::CVector GetReducedSolution(int excitation_idx) const
   {
     return Y.col(GetExcitationColumn(excitation_idx));
   }
@@ -640,7 +642,7 @@ public:
   // Return the pairing Vᵀs_full of the basis with the mode of a wave port (every port,
   // active or not) at the frequency of the last PROM assembly, or nullptr before the first
   // one.
-  const Eigen::VectorXcd *GetWavePortModePairing(int port_idx) const
+  const utils::CVector *GetWavePortModePairing(int port_idx) const
   {
     const auto it = sV_wp_full.find(port_idx);
     return (it != sV_wp_full.end()) ? &it->second : nullptr;
@@ -661,7 +663,7 @@ public:
   // reused by the next solve at the same frequency, and are kept, with the right-hand
   // side, for the refinement of the solution until it is added to the PROM with
   // AddSamplePROM.
-  bool SolveHDM(int excitation_idx, double omega, ComplexVector &u,
+  bool SolveHDM(int excitation_idx, real_t omega, ComplexVector &u,
                 bool initial_guess = false, double max_rel_correction = 0.0);
 
   // Release the HDM operators, preconditioner and right-hand side kept by SolveHDM.
@@ -678,7 +680,7 @@ public:
   // does not change correctness. Mode field is generally complex, so up to two basis
   // vectors are added per wave port (real + imaginary parts that survive the
   // orthogonalisation tolerance).
-  void AddWavePortModesForSynthesis(double omega_ref);
+  void AddWavePortModesForSynthesis(real_t omega_ref);
 
   // Solve the screened quasistatic system (K₀ + ν²M) x = b_p for each anchor-flagged
   // lumped port p, with the drive b_p = W v_p of the port node (the inner-product weight
@@ -729,8 +731,8 @@ public:
   // coefficients are then its projections onto the basis: the PROM is updated with the
   // other part only, or is unchanged if neither part is added (compare
   // GetReducedDimension() before and after).
-  Eigen::VectorXcd UpdatePROM(const ComplexVector &u, std::string_view node_label,
-                              bool abort_if_dependent = true);
+  utils::CVector UpdatePROM(const ComplexVector &u, std::string_view node_label,
+                            bool abort_if_dependent = true);
 
   // Add the solution u of the last HDM solve, at the frequency ω, to the reduced-order
   // basis, as UpdatePROM does, and return the relative error of the PROM solution of the
@@ -746,23 +748,23 @@ public:
     double error = 0.0;
 
     // Coefficients of u in the updated basis.
-    Eigen::VectorXcd c;
+    utils::CVector c;
 
     // Number of refinements of u, and whether the PROM with u reproduces it to tol.
     int num_refined = 0;
     bool reproduced = true;
   };
   static constexpr int max_refine = 4;
-  SampleUpdate AddSamplePROM(int excitation_idx, double omega, ComplexVector &u,
+  SampleUpdate AddSamplePROM(int excitation_idx, real_t omega, ComplexVector &u,
                              std::string_view node_label, double tol);
 
   // Add the solution with basis coefficients c to the minimal-rational interpolation for
   // error estimation. MRI are separated by excitation index.
-  void UpdateMRI(int excitation_idx, double omega, const Eigen::VectorXcd &c);
+  void UpdateMRI(int excitation_idx, real_t omega, const utils::CVector &c);
 
   // Return ||V c|| for the coefficients c of a vector in the basis (zero-padded to the
   // basis dimension).
-  double BasisNorm(const Eigen::VectorXcd &c) const;
+  real_t BasisNorm(const utils::CVector &c) const;
 
   // Prepare the online phase of the sweep, with the final basis: fit the
   // frequency-dependent PML terms of the PROM, which replaces their assembly and projection
@@ -773,14 +775,14 @@ public:
   // Assemble and solve the PROM at the specified frequency, for every excitation, or only
   // for the given one (the solutions of the others are then zero). The reduced solutions
   // are available from GetReducedSolution(excitation_idx).
-  void SolvePROM(double omega, std::optional<int> only_excitation = std::nullopt);
+  void SolvePROM(real_t omega, std::optional<int> only_excitation = std::nullopt);
 
   // Expand the reduced solution of an excitation into the high-dimensional space.
   void ExpandPROMSolution(int excitation_idx, ComplexVector &u) const;
 
   // Compute the location of the maximum error in the range of the previously sampled
   // parameter points.
-  double FindMaxError(int excitation_idx) const;
+  real_t FindMaxError(int excitation_idx) const;
 
   // Print PROM matrices to file include in input (SI) units, with the interface
   // capacitance matrices rom-interface-<index>-C.csv of the given interface dielectric
@@ -798,24 +800,24 @@ public:
   // convention as the eigenmode solver's eig.csv.
   struct EigenvalueEstimate
   {
-    double freq_re_GHz;  // Re(f): resonant frequency
-    double freq_im_GHz;  // Im(f): half-linewidth (positive = decaying)
-    double Q;            // quality factor = |Re(ω)| / (2|Im(ω)|)
+    real_t freq_re_GHz;  // Re(f): resonant frequency
+    real_t freq_im_GHz;  // Im(f): half-linewidth (positive = decaying)
+    real_t Q;            // quality factor = |Re(ω)| / (2|Im(ω)|)
     // Eigenvector of the synthesized pencil (basis + aux rows), used to evaluate the
     // eigenpair residual on the HDM below.
-    Eigen::VectorXcd eigvec;
+    utils::CVector eigvec;
     // HDM eigenpair errors, following the eigenmode solver conventions: prolongate the
     // eigenvector to the finite element space and evaluate the full frequency-dependent
     // operator at the complex eigenfrequency.
-    double error_abs = -1.0;   // ‖(K + iωC − ω²M + A2(ω)) u‖₂ / ‖u‖₂
-    double error_bkwd = -1.0;  // error_abs / (‖K‖₂ + |ω|‖C‖₂ + |ω|²‖M‖₂)
+    real_t error_abs = -1.0;   // ‖(K + iωC − ω²M + A2(ω)) u‖₂ / ‖u‖₂
+    real_t error_bkwd = -1.0;  // error_abs / (‖K‖₂ + |ω|‖C‖₂ + |ω|²‖M‖₂)
     // False when a wave port mode did not converge at ω: the errors are then NaN, not
     // evaluated.
     bool errors_available = true;
   };
   static std::vector<EigenvalueEstimate>
-  ComputeEigenvalueEstimates(const Eigen::MatrixXcd &L_inv, const Eigen::MatrixXcd *R_inv,
-                             const Eigen::MatrixXcd &C, double fmin_GHz, double fmax_GHz);
+  ComputeEigenvalueEstimates(const utils::CMatrix &L_inv, const utils::CMatrix *R_inv,
+                             const utils::CMatrix &C, real_t fmin_GHz, real_t fmax_GHz);
 
   // Fill error_abs / error_bkwd for each estimate by prolongating the eigenvector's
   // basis block to the HDM space.

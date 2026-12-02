@@ -5,6 +5,7 @@
 #define PALACE_LIBCEED_COEFFICIENT_HPP
 
 #include <vector>
+#include "utils/precision.hpp"
 
 union CeedIntScalar;
 
@@ -19,12 +20,12 @@ namespace ceed
 std::vector<CeedIntScalar> PopulateCoefficientContext(int dim,
                                                       const MaterialPropertyCoefficient *Q,
                                                       bool transpose = false,
-                                                      double a = 1.0);
+                                                      real_t a = 1.0);
 
 std::vector<CeedIntScalar>
 PopulateCoefficientContext(int dim_mass, const MaterialPropertyCoefficient *Q_mass, int dim,
                            const MaterialPropertyCoefficient *Q, bool tranpose_mass = false,
-                           bool transpose = false, double a_mass = 1.0, double a = 1.0);
+                           bool transpose = false, real_t a_mass = 1.0, real_t a = 1.0);
 
 }  // namespace ceed
 

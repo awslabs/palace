@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -29,7 +30,7 @@ class CurrentDipoleData
 public:
   // Current dipole properties (stored in nondimensional form).
   mfem::Vector direction;  // Normalized direction vector
-  double moment;           // Dipole moment magnitude
+  real_t moment;           // Dipole moment magnitude
   mfem::Vector center;     // Dipole center position
 
   // Coefficient stored with data given unique status of delta coefficient.

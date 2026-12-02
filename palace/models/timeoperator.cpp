@@ -13,6 +13,7 @@
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -32,10 +33,10 @@ public:
 
   // Time dependence of current pulse for excitation: -J'(t) = -g'(t) J. This function
   // returns g'(t).
-  std::function<double(double)> dJ_coef;
+  std::function<real_t(real_t)> dJ_coef;
 
   // Internal objects for solution of linear systems during time stepping.
-  double dt_, saved_gamma;
+  real_t dt_, saved_gamma;
   std::unique_ptr<KspSolver> kspM, kspA;
   std::unique_ptr<Operator> A, B;
   mutable Vector RHS;
@@ -45,12 +46,12 @@ public:
 
   // Bindings to SpaceOperator functions to get the system matrix and preconditioner, and
   // construct the linear solver.
-  std::function<void(double dt)> ConfigureLinearSolver;
+  std::function<void(real_t dt)> ConfigureLinearSolver;
 
 public:
   TimeDependentFirstOrderOperator(const config::LinearSolverData &linear, int verbose,
                                   SpaceOperator &space_op,
-                                  std::function<double(double)> dJ_coef, double t0,
+                                  std::function<real_t(real_t)> dJ_coef, real_t t0,
                                   mfem::TimeDependentOperator::Type type)
     : mfem::TimeDependentOperator(2 * space_op.GetNDSpace().GetTrueVSize() +
                                       space_op.GetCurlSpace().GetTrueVSize(),
@@ -81,7 +82,7 @@ public:
       auto pcg = std::make_unique<CgSolver<Operator>>(comm, 0);
       pcg->SetInitialGuess(0);
       pcg->SetRelTol(linear.tol);
-      pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
+      pcg->SetAbsTol(std::numeric_limits<real_t>::epsilon());
       pcg->SetMaxIter(linear.max_it);
       auto jac = std::make_unique<JacobiSmoother<Operator>>(comm);
       kspM = std::make_unique<KspSolver>(std::move(pcg), std::move(jac));
@@ -91,12 +92,12 @@ public:
       // For explicit schemes, recommended to just use cheaper preconditioners. Otherwise,
       // use AMS or a direct solver. The system matrix is formed as a sequence of matrix
       // vector products, and is only assembled for preconditioning.
-      ConfigureLinearSolver = [this, &linear, verbose, &space_op](double dt)
+      ConfigureLinearSolver = [this, &linear, verbose, &space_op](real_t dt)
       {
         // Configure the system matrix and also the matrix (matrices) from which the
         // preconditioner will be constructed.
-        A = space_op.GetSystemMatrix(dt * dt, dt, 1.0, K.get(), C.get(), M.get());
-        B = space_op.GetPreconditionerMatrix<Operator>(dt * dt, dt, 1.0, 0.0);
+        A = space_op.GetSystemMatrix(dt * dt, dt, real_t{1}, K.get(), C.get(), M.get());
+        B = space_op.GetPreconditionerMatrix<Operator>(dt * dt, dt, real_t{1}, real_t{0});
 
         // Configure the solver.
         if (!kspA)
@@ -138,7 +139,7 @@ public:
     {
       C->AddMult(u1, rhs1, 1.0);
     }
-    linalg::AXPBYPCZ(-1.0, rhs1, dJ_coef(t), NegJ, 0.0, rhs1);
+    linalg::AXPBYPCZ(real_t{-1}, rhs1, dJ_coef(t), NegJ, real_t{0}, rhs1);
 
     rhs2 = u1;
 
@@ -180,7 +181,7 @@ public:
     du3 = RHS3;
   }
 
-  void ImplicitSolve(double dt, const Vector &u, Vector &k) override
+  void ImplicitSolve(real_t dt, const Vector &u, Vector &k) override
   {
     // Solve: M k = f(u + dt k, t)
     // Use block elimination to avoid solving a 3n x 3n linear system.
@@ -216,7 +217,7 @@ public:
     kspA->Mult(RHS1, k1);
 
     // k2 = rhs2 + dt k1
-    linalg::AXPBYPCZ(1.0, RHS2, dt, k1, 0.0, k2);
+    linalg::AXPBYPCZ(real_t{1}, RHS2, dt, k1, real_t{0}, k2);
 
     // k3 = rhs3 - dt curl k2
     k3 = RHS3;
@@ -227,7 +228,7 @@ public:
 
   // Setup A = M - gamma J = M + gamma C + gamma^2 K
   int SUNImplicitSetup(const Vector &y, const Vector &fy, int jok, int *jcur,
-                       double gamma) override
+                       real_t gamma) override
   {
     // Update Jacobian matrix.
     if (!kspA || gamma != saved_gamma)
@@ -245,7 +246,7 @@ public:
   }
 
   // Solve (Mass - dt Jacobian) x = Mass b
-  int SUNImplicitSolve(const Vector &b, Vector &x, double tol) override
+  int SUNImplicitSolve(const Vector &b, Vector &x, real_t tol) override
   {
     Vector b1, b2, b3, x1, x2, x3, RHS1;
     b1.UseDevice(true);
@@ -272,7 +273,7 @@ public:
     kspA->Mult(RHS1, x1);
 
     // x2 = b2 + dt x1
-    linalg::AXPBYPCZ(1.0, b2, saved_gamma, x1, 0.0, x2);
+    linalg::AXPBYPCZ(real_t{1}, b2, saved_gamma, x1, real_t{0}, x2);
 
     // x3 = b3 - dt curl x2
     x3 = b3;
@@ -285,7 +286,7 @@ public:
 }  // namespace
 
 TimeOperator::TimeOperator(const config::SolverData &solver, int verbose,
-                           SpaceOperator &space_op, std::function<double(double)> dJ_coef)
+                           SpaceOperator &space_op, std::function<real_t(real_t)> dJ_coef)
   : rel_tol(solver.transient.rel_tol), abs_tol(solver.transient.abs_tol),
     order(solver.transient.order)
 {
@@ -317,7 +318,7 @@ TimeOperator::TimeOperator(const config::SolverData &solver, int verbose,
   {
     case TimeSteppingScheme::GEN_ALPHA:
       {
-        constexpr double rho_inf = 1.0;
+        constexpr real_t rho_inf = 1.0;
         use_mfem_integrator = true;
         ode = std::make_unique<mfem::GeneralizedAlphaSolver>(rho_inf);
       }
@@ -383,7 +384,7 @@ TimeOperator::TimeOperator(const config::SolverData &solver, int verbose,
 }
 
 TimeOperator::TimeOperator(const IoData &iodata, SpaceOperator &space_op,
-                           std::function<double(double)> dJ_coef)
+                           std::function<real_t(real_t)> dJ_coef)
   : TimeOperator(iodata.solver, iodata.problem.verbose, space_op, std::move(dJ_coef))
 {
 }
@@ -406,9 +407,9 @@ void TimeOperator::Init()
   }
 }
 
-void TimeOperator::Step(double &t, double &dt)
+void TimeOperator::Step(real_t &t, real_t &dt)
 {
-  double dt_input = dt;
+  real_t dt_input = dt;
   ode->Step(sol, t, dt);
   // Ensure user-specified dt does not change.
   dt = dt_input;
@@ -439,7 +440,7 @@ void TimeOperator::PrintStats()
   {
     long int nsteps, nfevals, nlinsetups, netfails;
     int qlast, qcur;
-    double hinused, hlast, hcur, tcur;
+    real_t hinused, hlast, hcur, tcur;
 
     // Get integrator stats.
     CVodeGetIntegratorStats(cvode->GetMem(), &nsteps, &nfevals, &nlinsetups, &netfails,

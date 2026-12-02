@@ -147,7 +147,7 @@ std::array<double, 6> MeasureElementSize(const mfem::ParMesh &mesh,
     std::array<double, 3> c{};
     for (const int v : verts)
     {
-      const double *x = mesh.GetVertex(v);
+      const real_t *x = mesh.GetVertex(v);
       const double xi = form.extruded ? EvaluateDepth(form, {x[0], x[1], x[2]}).xi : 0.0;
       for (int f = 0; f < 6; f++)
       {
@@ -457,22 +457,24 @@ std::array<std::complex<double>, 3> EvaluateStretch(const Stretch &stretch,
 {
   std::array<CeedIntScalar, PALACE_PML_HEADER_SIZE + PALACE_PML_STRETCH_SIZE> ctx{};
   PackStretch(stretch, omega, ctx.data());
+  const CeedScalar xc[3] = {static_cast<CeedScalar>(x[0]), static_cast<CeedScalar>(x[1]),
+                            static_cast<CeedScalar>(x[2])};
   if (stretch.extruded)
   {
     const CeedIntScalar *p = ctx.data() + PALACE_PML_HEADER_SIZE;
     CeedScalar grad_xi[3], d[3], dist, grad_d[9], s_re, s_im, D_re, D_im;
-    const CeedScalar xi = PMLDepth(ctx.data(), x.data(), grad_xi, d, &dist, grad_d);
+    const CeedScalar xi = PMLDepth(ctx.data(), xc, grad_xi, d, &dist, grad_d);
     PMLStretchFactor(ctx.data(), xi / p[32].second, p[33].second, p[34].second,
                      p[35].second, &s_re, &s_im);
     PMLStretchIntegral(ctx.data(), xi, &D_re, &D_im);
     const std::complex<double> q =
         (stretch.depth == config::PMLData::Extrusion::Depth::NORMAL)
             ? 1.0
-            : 1.0 + std::complex<double>(D_re, D_im) / dist;
+            : 1.0 + std::complex<double>(D_re, D_im) / static_cast<double>(dist);
     return {{{s_re, s_im}, q, q}};
   }
   CeedScalar s_re[3], s_im[3];
-  PMLStretch(ctx.data(), x.data(), s_re, s_im);
+  PMLStretch(ctx.data(), xc, s_re, s_im);
   return {{{s_re[0], s_im[0]}, {s_re[1], s_im[1]}, {s_re[2], s_im[2]}}};
 }
 
@@ -482,9 +484,13 @@ Depth EvaluateDepth(const Stretch &stretch, const std::array<double, 3> &x)
   std::array<CeedIntScalar, PALACE_PML_HEADER_SIZE + PALACE_PML_STRETCH_SIZE> ctx{};
   PackStretch(stretch, 0.0, ctx.data());
   Depth depth;
-  double dist;
-  depth.xi = PMLDepth(ctx.data(), x.data(), depth.grad_xi.data(), depth.d.data(), &dist,
-                      depth.grad_d.data());
+  const CeedScalar xc[3] = {static_cast<CeedScalar>(x[0]), static_cast<CeedScalar>(x[1]),
+                            static_cast<CeedScalar>(x[2])};
+  CeedScalar grad_xi[3], d[3], dist, grad_d[9];
+  depth.xi = PMLDepth(ctx.data(), xc, grad_xi, d, &dist, grad_d);
+  std::copy(grad_xi, grad_xi + 3, depth.grad_xi.begin());
+  std::copy(d, d + 3, depth.d.begin());
+  std::copy(grad_d, grad_d + 9, depth.grad_d.begin());
   return depth;
 }
 
@@ -496,8 +502,10 @@ std::array<std::complex<double>, 9> EvaluateJacobian(const Stretch &stretch,
   MFEM_VERIFY(stretch.extruded, "The Jacobian is only evaluated for an extruded stretch!");
   std::array<CeedIntScalar, PALACE_PML_HEADER_SIZE + PALACE_PML_STRETCH_SIZE> ctx{};
   PackStretch(stretch, omega, ctx.data());
+  const CeedScalar xc[3] = {static_cast<CeedScalar>(x[0]), static_cast<CeedScalar>(x[1]),
+                            static_cast<CeedScalar>(x[2])};
   CeedScalar J_re[9], J_im[9];
-  PMLExtrudedJacobian(ctx.data(), x.data(), magnitude, J_re, J_im);
+  PMLExtrudedJacobian(ctx.data(), xc, magnitude, J_re, J_im);
   std::array<std::complex<double>, 9> J;
   for (int k = 0; k < 9; k++)
   {

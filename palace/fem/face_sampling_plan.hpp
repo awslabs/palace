@@ -7,6 +7,7 @@
 #include <atomic>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -50,7 +51,7 @@ public:
     // Setup-only boundary Jacobians in original boundary-rule q order, with
     // [component + space_dimension * reference_dimension][q] layout. Consumers route
     // them with canonical_to_original_*.
-    std::vector<double> face_jacobians;
+    std::vector<real_t> face_jacobians;
   };
 
   FaceSamplingPlan(const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker, int lod);

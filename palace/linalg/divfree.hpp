@@ -9,6 +9,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace mfem
 {
@@ -57,7 +58,7 @@ private:
 public:
   DivFreeSolver(const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
                 FiniteElementSpaceHierarchy &h1_fespaces,
-                const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists, double tol,
+                const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists, real_t tol,
                 int max_it, int print);
 
   // Given a vector of Nedelec dofs for an arbitrary vector field, compute the Nedelec dofs
@@ -66,7 +67,7 @@ public:
   void Mult(VecType &y) const;
 
   // Same, with relative tolerance tol for the solve instead of the one set at construction.
-  void Mult(VecType &y, double tol) const;
+  void Mult(VecType &y, real_t tol) const;
 
   void Mult(const VecType &x, VecType &y) const
   {

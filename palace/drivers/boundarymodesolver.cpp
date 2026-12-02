@@ -19,6 +19,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -61,10 +62,10 @@ ExtractBoundary2DSubmesh(mfem::Mesh &parent, const mfem::Array<int> &surface_att
 // Area of an element or face, integrated exactly for the polynomial transformations of
 // elements in a plane, so that the faces of the 3D mesh and the elements of the 2D
 // cross-section (with the same geometry) give the same value.
-double GetArea(mfem::ElementTransformation &T)
+real_t GetArea(mfem::ElementTransformation &T)
 {
   const auto &ir = mfem::IntRules.Get(T.GetGeometryType(), 2 * T.OrderJ());
-  double area = 0.0;
+  real_t area = 0.0;
   for (int q = 0; q < ir.GetNPoints(); q++)
   {
     const auto &ip = ir.IntPoint(q);
@@ -78,7 +79,7 @@ double GetArea(mfem::ElementTransformation &T)
 struct CrossSectionFace
 {
   mfem::Vector x;
-  double area;
+  real_t area;
 };
 
 // The faces of the cross-section of a 3D mesh: its boundary elements with the given
@@ -153,8 +154,8 @@ bool RefineToFaces(mfem::Mesh &mesh, const std::vector<CrossSectionFace> &faces,
   // Look the faces up by the cell of their center in a grid with the size of the smallest
   // face. Faces match an element with the same center and area (a refined triangle has the
   // center of its middle child).
-  constexpr double tol = 1.0e-6;
-  double h = mfem::infinity();
+  constexpr real_t tol = RoundoffTol(1.0e-6);
+  real_t h = mfem::infinity();
   for (const auto &face : faces)
   {
     h = std::min(h, std::sqrt(face.area));
@@ -166,7 +167,7 @@ bool RefineToFaces(mfem::Mesh &mesh, const std::vector<CrossSectionFace> &faces,
   {
     grid[Cell(faces[i].x)].push_back(i);
   }
-  auto IsFace = [&](const mfem::Vector &x, double area)
+  auto IsFace = [&](const mfem::Vector &x, real_t area)
   {
     const auto cell = Cell(x);
     for (long long i = cell[0] - 1; i <= cell[0] + 1; i++)
@@ -231,9 +232,13 @@ void ProjectPathTo2D(std::vector<std::vector<double>> &path, const mfem::Vector 
     {
       continue;
     }
-    mfem::Vector p3d(p.data(), 3);
+    mfem::Vector p3d(3);
+    for (int i = 0; i < 3; i++)
+    {
+      p3d(i) = static_cast<real_t>(p[i]);
+    }
     mfem::Vector p2d = mesh::Project3Dto2D(p3d, centroid, e1, e2);
-    p.assign({p2d(0), p2d(1)});
+    p.assign({static_cast<double>(p2d(0)), static_cast<double>(p2d(1))});
   }
 }
 
@@ -394,8 +399,8 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 {
   const auto &bm = iodata.solver.boundary_mode;
   const int num_modes = bm.n;
-  const double freq_GHz = bm.freq;
-  const double omega =
+  const real_t freq_GHz = bm.freq;
+  const real_t omega =
       2.0 * std::numbers::pi *
       iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_GHz);
 
@@ -438,7 +443,7 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   ErrorIndicator indicator;
 
   // Determine kn_target.
-  double kn_target;
+  real_t kn_target;
   if (bm.target > 0.0)
   {
     kn_target = bm.target * omega;
@@ -448,9 +453,10 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   {
     // A frequency-dependent permittivity exceeds its high-frequency value below its
     // resonances, so the bound is taken at the solve frequency.
-    const double mu_eps_max =
+    const real_t mu_eps_max =
         std::max(mode_op.GetMaterialOp().GetMaxMuEpsilon(),
-                 mode_op.GetMaterialOp().GetFrequencyDependentMaxMuEpsilon(omega));
+                 static_cast<real_t>(
+                     mode_op.GetMaterialOp().GetFrequencyDependentMaxMuEpsilon(omega)));
     kn_target = omega * std::sqrt(1.1 * mu_eps_max);
     Mpi::Print(" Auto kn_target = {:.6e} (from max(mu_r) * max(epsilon_r) = {:.6e})\n",
                kn_target, mu_eps_max);
@@ -459,7 +465,7 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Solve the eigenvalue problem.
   BlockTimer bt1(Timer::EPS);
   Mpi::Print("\nSolving GEP for {:d} propagation mode(s)...\n", num_modes);
-  const double sigma = -kn_target * kn_target;
+  const real_t sigma = -kn_target * kn_target;
   auto result = eig.Solve(omega, sigma);
   int num_conv = result.num_converged;
   Mpi::Print(" Found {:d} converged eigenvalue{} (sigma = {:.6e})\n", num_conv,
@@ -491,19 +497,19 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     e0.UseDevice(true);
     eig.GetEigenvector(i, e0);
     ComplexVector et, en;
-    const std::complex<double> kn = eig.GetPropagationConstant(i);
+    const std::complex<real_t> kn = eig.GetPropagationConstant(i);
     mode_op.ApplyVDBackTransform(e0, kn, et, en);
 
     // Power-normalize the mode to |P| = 1. PostOperator re-evaluates P on the
     // normalized mode for its impedance postprocessing.
-    const std::complex<double> P_initial = mode_op.ComputePoyntingPower(omega, kn, et, en);
+    const std::complex<real_t> P_initial = mode_op.ComputePoyntingPower(omega, kn, et, en);
     if (std::abs(P_initial) > 0.0)
     {
       e0 *= 1.0 / std::sqrt(std::abs(P_initial));
     }
 
-    const double error_bkwd = eig.GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
-    const double error_abs = eig.GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
+    const real_t error_bkwd = eig.GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
+    const real_t error_abs = eig.GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
 
     auto total_domain_energy =
         post_op.MeasureAndPrintAll(i, et, en, kn, omega, error_abs, error_bkwd, n_print);

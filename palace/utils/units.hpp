@@ -6,12 +6,30 @@
 
 #include <algorithm>
 #include <array>
+#include <complex>
 #include <vector>
 #include "linalg/vector.hpp"
 #include "utils/constants.hpp"
 
 namespace palace
 {
+
+namespace internal
+{
+
+template <typename T>
+struct RealType
+{
+  using type = T;
+};
+
+template <typename T>
+struct RealType<std::complex<T>>
+{
+  using type = T;
+};
+
+}  // namespace internal
 
 class Units
 {
@@ -138,7 +156,8 @@ public:
   T Dimensionalize(T value) const
     requires(!std::is_same_v<T, Vector> && !std::is_same_v<T, ComplexVector>)
   {
-    return value * GetScaleFactor<unit>();
+    return value *
+           static_cast<typename internal::RealType<T>::type>(GetScaleFactor<unit>());
   }
 
   // Return a copy of array scaled by given unit.
@@ -180,7 +199,8 @@ public:
   template <ValueType unit, typename T>
   auto Nondimensionalize(T value) const
   {
-    return value / GetScaleFactor<unit>();
+    return value /
+           static_cast<typename internal::RealType<T>::type>(GetScaleFactor<unit>());
   }
 
   // Return a copy of array scaled by inverse of given unit.

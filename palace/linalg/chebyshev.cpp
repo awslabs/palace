@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <vector>
 #include <mfem/general/forall.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -36,7 +37,7 @@ bool HasFiniteNonzeroDiagonal(MPI_Comm comm, const Vector &real,
   return valid;
 }
 
-double LambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv, Vector &x0)
+real_t LambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv, Vector &x0)
 {
   // D⁻¹A is generally not Hermitian. With Σ = sgn(D), it is similar to ΣS for the
   // Hermitian S = |D|⁻¹ᐟ²A|D|⁻¹ᐟ², so ρ(D⁻¹A) ≤ ‖S‖₂, with equality when Σ commutes with S:
@@ -51,7 +52,7 @@ double LambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv, Vector &x
   return linalg::SpectralNorm(comm, S, true, &x0);
 }
 
-double GetLambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv, Vector &x0,
+real_t GetLambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv, Vector &x0,
                     bool check)
 {
   // With a mask, the diagonal is checked before the masking (see SetInverseDiagonal).
@@ -61,7 +62,7 @@ double GetLambdaMax(MPI_Comm comm, const Operator &A, const Vector &dinv, Vector
   return LambdaMax(comm, A, dinv, x0);
 }
 
-double GetLambdaMax(MPI_Comm comm, const ComplexOperator &A, const ComplexVector &dinv,
+real_t GetLambdaMax(MPI_Comm comm, const ComplexOperator &A, const ComplexVector &dinv,
                     ComplexVector &x0, bool check)
 {
   if (A.IsReal())
@@ -80,7 +81,7 @@ double GetLambdaMax(MPI_Comm comm, const ComplexOperator &A, const ComplexVector
       x0r.UseDevice(true);
       x0r = x0.Real();
     }
-    const double lambda_max = LambdaMax(comm, *A.Real(), dinv.Real(), x0r);
+    const real_t lambda_max = LambdaMax(comm, *A.Real(), dinv.Real(), x0r);
     if (x0r.Size() == n)
     {
       x0.SetSize(n);
@@ -144,14 +145,14 @@ inline void ApplyOp(const ComplexOperator &A, const ComplexVector &x, ComplexVec
 }
 
 template <bool Transpose = false>
-inline void ApplyOp(const Operator &A, const Vector &x, Vector &y, const double a)
+inline void ApplyOp(const Operator &A, const Vector &x, Vector &y, const real_t a)
 {
   A.AddMult(x, y, a);
 }
 
 template <bool Transpose = false>
 inline void ApplyOp(const ComplexOperator &A, const ComplexVector &x, ComplexVector &y,
-                    const double a)
+                    const real_t a)
 {
   if constexpr (!Transpose)
   {
@@ -164,7 +165,7 @@ inline void ApplyOp(const ComplexOperator &A, const ComplexVector &x, ComplexVec
 }
 
 template <bool Transpose = false>
-inline void ApplyOrder0(double sr, const Vector &dinv, const Vector &r, Vector &d)
+inline void ApplyOrder0(real_t sr, const Vector &dinv, const Vector &r, Vector &d)
 {
   const bool use_dev = dinv.UseDevice() || r.UseDevice() || d.UseDevice();
   const int N = d.Size();
@@ -176,7 +177,7 @@ inline void ApplyOrder0(double sr, const Vector &dinv, const Vector &r, Vector &
 }
 
 template <bool Transpose = false>
-inline void ApplyOrder0(const double sr, const ComplexVector &dinv, const ComplexVector &r,
+inline void ApplyOrder0(const real_t sr, const ComplexVector &dinv, const ComplexVector &r,
                         ComplexVector &d)
 {
   const bool use_dev = dinv.UseDevice() || r.UseDevice() || d.UseDevice();
@@ -208,7 +209,7 @@ inline void ApplyOrder0(const double sr, const ComplexVector &dinv, const Comple
 }
 
 template <bool Transpose = false>
-inline void ApplyOrderK(const double sd, const double sr, const Vector &dinv,
+inline void ApplyOrderK(const real_t sd, const real_t sr, const Vector &dinv,
                         const Vector &r, Vector &d)
 {
   const bool use_dev = dinv.UseDevice() || r.UseDevice() || d.UseDevice();
@@ -221,7 +222,7 @@ inline void ApplyOrderK(const double sd, const double sr, const Vector &dinv,
 }
 
 template <bool Transpose = false>
-inline void ApplyOrderK(const double sd, const double sr, const ComplexVector &dinv,
+inline void ApplyOrderK(const real_t sd, const real_t sr, const ComplexVector &dinv,
                         const ComplexVector &r, ComplexVector &d)
 {
   const bool use_dev = dinv.UseDevice() || r.UseDevice() || d.UseDevice();
@@ -256,7 +257,7 @@ inline void ApplyOrderK(const double sd, const double sr, const ComplexVector &d
 
 template <OperatorType OperType>
 ChebyshevSmoother<OperType>::ChebyshevSmoother(MPI_Comm comm, int smooth_it, int poly_order,
-                                               double sf_max)
+                                               real_t sf_max)
   : Solver<OperType>(), comm(comm), pc_it(smooth_it), order(poly_order), A(nullptr),
     lambda_max(0.0), sf_max(sf_max)
 {
@@ -294,7 +295,7 @@ void ChebyshevSmoother<OperType>::Mult2(const VecType &x, VecType &y, VecType &r
     if (this->initial_guess || it > 0)
     {
       ApplyOp(*A, y, r);
-      linalg::AXPBY(1.0, x, -1.0, r);
+      linalg::AXPBY(real_t{1}, x, real_t{-1}, r);
     }
     else
     {
@@ -309,8 +310,8 @@ void ChebyshevSmoother<OperType>::Mult2(const VecType &x, VecType &y, VecType &r
     {
       y += d;
       ApplyOp(*A, d, r, -1.0);
-      const double sd = (2.0 * k - 1.0) / (2.0 * k + 3.0);
-      const double sr = (8.0 * k + 4.0) / ((2.0 * k + 3.0) * lambda_max);
+      const real_t sd = (2.0 * k - 1.0) / (2.0 * k + 3.0);
+      const real_t sr = (8.0 * k + 4.0) / ((2.0 * k + 3.0) * lambda_max);
       ApplyOrderK(sd, sr, dinv, r, d);
     }
     y += d;
@@ -319,8 +320,8 @@ void ChebyshevSmoother<OperType>::Mult2(const VecType &x, VecType &y, VecType &r
 
 template <OperatorType OperType>
 ChebyshevSmoother1stKind<OperType>::ChebyshevSmoother1stKind(MPI_Comm comm, int smooth_it,
-                                                             int poly_order, double sf_max,
-                                                             double sf_min)
+                                                             int poly_order, real_t sf_max,
+                                                             real_t sf_min)
   : Solver<OperType>(), comm(comm), pc_it(smooth_it), order(poly_order), A(nullptr),
     theta(0.0), sf_max(sf_max), sf_min(sf_min)
 {
@@ -344,11 +345,11 @@ void ChebyshevSmoother1stKind<OperType>::SetOperator(const OperType &op)
   {
     sf_min = 1.69 / (std::pow(order, 1.68) + 2.11 * order + 1.98);
   }
-  const double lambda_max =
+  const real_t lambda_max =
       sf_max * GetLambdaMax(comm, *A, dinv, lambda_vec, mask_tdofs.empty());
   MFEM_VERIFY(std::isfinite(lambda_max) && lambda_max > 0.0,
               "Encountered invalid maximum eigenvalue in Chebyshev smoother!");
-  const double lambda_min = sf_min * lambda_max;
+  const real_t lambda_min = sf_min * lambda_max;
   theta = 0.5 * (lambda_max + lambda_min);
   delta = 0.5 * (lambda_max - lambda_min);
 
@@ -366,7 +367,7 @@ void ChebyshevSmoother1stKind<OperType>::Mult2(const VecType &x, VecType &y,
     if (this->initial_guess || it > 0)
     {
       ApplyOp(*A, y, r);
-      linalg::AXPBY(1.0, x, -1.0, r);
+      linalg::AXPBY(real_t{1}, x, real_t{-1}, r);
     }
     else
     {
@@ -376,14 +377,14 @@ void ChebyshevSmoother1stKind<OperType>::Mult2(const VecType &x, VecType &y,
 
     // 1th-kind Chebyshev smoother, from Phillips and Fischer or Adams.
     ApplyOrder0(1.0 / theta, dinv, r, d);
-    double rhop = delta / theta;
+    real_t rhop = delta / theta;
     for (int k = 1; k < order; k++)
     {
       y += d;
       ApplyOp(*A, d, r, -1.0);
-      const double rho = 1.0 / (2.0 * theta / delta - rhop);
-      const double sd = rho * rhop;
-      const double sr = 2.0 * rho / delta;
+      const real_t rho = 1.0 / (2.0 * theta / delta - rhop);
+      const real_t sd = rho * rhop;
+      const real_t sr = 2.0 * rho / delta;
       ApplyOrderK(sd, sr, dinv, r, d);
       rhop = rho;
     }

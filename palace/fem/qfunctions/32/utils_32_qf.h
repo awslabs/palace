@@ -36,7 +36,7 @@ CEED_QFUNCTION_HELPER CeedScalar AdjJt32(const CeedScalar J[6], CeedScalar adjJt
   adjJt[3] = (E * J[3] - F * J[0]) / d;
   adjJt[4] = (E * J[4] - F * J[1]) / d;
   adjJt[5] = (E * J[5] - F * J[2]) / d;
-  return ComputeDet ? d : 0.0;
+  return ComputeDet ? d : (CeedScalar)0.0;
 }
 
 CEED_QFUNCTION_HELPER void MatUnpack32(const CeedScalar *A, const CeedInt A_stride,

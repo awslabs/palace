@@ -27,6 +27,7 @@
 #include "utils/ncmeshio.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -39,7 +40,7 @@ namespace
 
 // Floating point precision for mesh IO. This precision is important, make sure nothing is
 // lost!
-constexpr auto MSH_FLT_PRECISION = std::numeric_limits<double>::max_digits10;
+constexpr auto MSH_FLT_PRECISION = std::numeric_limits<real_t>::max_digits10;
 
 // Load the serial mesh from disk.
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
@@ -582,9 +583,9 @@ std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm)
   return Partition(iodata, Load(iodata, comm), comm);
 }
 
-double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm)
+real_t ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm)
 {
-  double Lc_local = 0.0;
+  real_t Lc_local = 0.0;
   if (mesh)
   {
     mfem::Vector bbmin, bbmax;
@@ -673,7 +674,7 @@ void PrintMeshInfo(mfem::ParMesh &mesh, const IoData &iodata, bool full,
   {
     mfem::Vector bbmin, bbmax;
     GetAxisAlignedBoundingBox(mesh, bbmin, bbmax);
-    const double Lc = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
+    const real_t Lc = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
     Mpi::Print(mesh.GetComm(), "\nMesh curvature order: {}\nMesh bounding box:\n",
                mesh.GetNodes()
                    ? std::to_string(mesh.GetNodes()->FESpace()->GetMaxElementOrder())
@@ -734,7 +735,7 @@ mfem::Mesh MeshTetToHex(const mfem::Mesh &orig_mesh)
   // Add midpoints of edges, faces, and elements.
   auto AddCentroid = [&orig_mesh, &hex_mesh](const int *verts, int nv)
   {
-    double coord[3] = {0.0, 0.0, 0.0};
+    real_t coord[3] = {0.0, 0.0, 0.0};
     for (int i = 0; i < nv; i++)
     {
       for (int d = 0; d < orig_mesh.SpaceDimension(); d++)
@@ -843,26 +844,26 @@ mfem::Mesh MeshTetToHex(const mfem::Mesh &orig_mesh)
 
     auto [vert_loc, edge_loc, face_loc] = []()
     {
-      std::array<std::array<double, 3>, 4> vert_loc{};
+      std::array<std::array<real_t, 3>, 4> vert_loc{};
       vert_loc[0] = {0.0, 0.0, 0.0};
       vert_loc[1] = {1.0, 0.0, 0.0};
       vert_loc[2] = {0.0, 1.0, 0.0};
       vert_loc[3] = {0.0, 0.0, 1.0};
-      std::array<std::array<double, 3>, 6> edge_loc{};
+      std::array<std::array<real_t, 3>, 6> edge_loc{};
       edge_loc[0] = {0.5, 0.0, 0.0};
       edge_loc[1] = {0.0, 0.5, 0.0};
       edge_loc[2] = {0.0, 0.0, 0.5};
       edge_loc[3] = {0.5, 0.5, 0.0};
       edge_loc[4] = {0.5, 0.0, 0.5};
       edge_loc[5] = {0.0, 0.5, 0.5};
-      std::array<std::array<double, 3>, 6> face_loc{};
+      std::array<std::array<real_t, 3>, 6> face_loc{};
       face_loc[0] = {1.0 / 3, 1.0 / 3, 1.0 / 3};
       face_loc[1] = {0.0, 1.0 / 3, 1.0 / 3};
       face_loc[2] = {1.0 / 3, 0.0, 1.0 / 3};
       face_loc[3] = {1.0 / 3, 1.0 / 3, 0.0};
       return std::make_tuple(vert_loc, edge_loc, face_loc);
     }();
-    std::array<double, 3> centroid{{0.25, 0.25, 0.25}};
+    std::array<real_t, 3> centroid{{0.25, 0.25, 0.25}};
 
     // We assume the Nodes field is of a single order, and there is a single tet originally.
     // The nodes within the reference hex and parent tet are always the same, so we use the
@@ -876,7 +877,7 @@ mfem::Mesh MeshTetToHex(const mfem::Mesh &orig_mesh)
     for (int i = 0; i < 4; i++)
     {
       // Collect the vertices of the new hex within the tet.
-      std::array<std::array<double, 3>, 8> hex_verts;
+      std::array<std::array<real_t, 3>, 8> hex_verts;
       hex_verts[0] = vert_loc[i];
       hex_verts[1] = edge_loc[tet_vertex_edge_map[3 * i + 0]];
       hex_verts[2] = face_loc[tet_vertex_face_map[3 * i + 0]];
@@ -962,21 +963,21 @@ mfem::Mesh MeshTetToHex(const mfem::Mesh &orig_mesh)
 namespace
 {
 
-void ScaleMesh(mfem::Mesh &mesh, double L)
+void ScaleMesh(mfem::Mesh &mesh, real_t L)
 {
   PalacePragmaOmp(parallel for schedule(static))
   for (int i = 0; i < mesh.GetNV(); i++)
   {
-    double *v = mesh.GetVertex(i);
-    std::transform(v, v + mesh.SpaceDimension(), v, [L](double val) { return val * L; });
+    real_t *v = mesh.GetVertex(i);
+    std::transform(v, v + mesh.SpaceDimension(), v, [L](real_t val) { return val * L; });
   }
   if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
   {
     PalacePragmaOmp(parallel for schedule(static))
     for (int i = 0; i < pmesh->face_nbr_vertices.Size(); i++)
     {
-      double *v = pmesh->face_nbr_vertices[i]();
-      std::transform(v, v + mesh.SpaceDimension(), v, [L](double val) { return val * L; });
+      real_t *v = pmesh->face_nbr_vertices[i]();
+      std::transform(v, v + mesh.SpaceDimension(), v, [L](real_t val) { return val * L; });
     }
   }
   ScaleNCMeshCoordinates(mesh, L);
@@ -992,12 +993,12 @@ void ScaleMesh(mfem::Mesh &mesh, double L)
 
 }  // namespace
 
-void DimensionalizeMesh(mfem::Mesh &mesh, double L)
+void DimensionalizeMesh(mfem::Mesh &mesh, real_t L)
 {
   ScaleMesh(mesh, L);
 }
 
-void NondimensionalizeMesh(mfem::Mesh &mesh, double L)
+void NondimensionalizeMesh(mfem::Mesh &mesh, real_t L)
 {
   ScaleMesh(mesh, 1.0 / L);
 }
@@ -1197,7 +1198,7 @@ void GetAxisAlignedBoundingBox(const mfem::ParMesh &mesh, const mfem::Array<int>
     {
       for (int j = 0; j < nv; j++)
       {
-        const double *coord = mesh.GetVertex(v[j]);
+        const real_t *coord = mesh.GetVertex(v[j]);
         for (int d = 0; d < dim; d++)
         {
           if (coord[d] < min(d))
@@ -1338,8 +1339,8 @@ mfem::Vector BoundingBox::Lengths() const
   mfem::Vector lengths(dim);
   for (int i = 0; i < dim; i++)
   {
-    const double *col = axes.GetColumn(i);
-    double nrm = 0.0;
+    const real_t *col = axes.GetColumn(i);
+    real_t nrm = 0.0;
     for (int j = 0; j < h; j++)
     {
       nrm += col[j] * col[j];
@@ -1382,7 +1383,7 @@ void TrimBoundingBox(BoundingBox &box, int sdim)
 BoundingBox GetBoundingBall(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                             bool bdr)
 {
-  std::vector<Eigen::Vector3d> vertices;
+  std::vector<mesh::Vector3> vertices;
   int dominant_rank = CollectPointCloudOnRoot(mesh, marker, bdr, vertices);
   auto ball = BoundingBallFromPointCloud(mesh.GetComm(), vertices, dominant_rank);
   TrimBoundingBox(ball, mesh.SpaceDimension());
@@ -1471,7 +1472,7 @@ double GetCrossSection(const mfem::ParMesh &mesh, const mfem::Array<int> &marker
       [&](const mfem::DenseMatrix &pointmat, const mfem::RefinedGeometry &RefG,
           mfem::Geometry::Type geom)
       {
-        double scale = std::abs(offset);
+        real_t scale = std::abs(offset);
         s.resize(pointmat.Width());
         for (int j = 0; j < pointmat.Width(); j++)
         {
@@ -1622,25 +1623,26 @@ double GetSurfaceMoments(const mfem::ParMesh &mesh, const mfem::Array<int> &mark
   return area;
 }
 
-double GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
+real_t GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                             bool bdr, const mfem::Vector &origin, bool max)
 {
-  std::vector<Eigen::Vector3d> vertices;
+  std::vector<mesh::Vector3> vertices;
   int dominant_rank = CollectPointCloudOnRoot(mesh, marker, bdr, vertices);
-  double dist;
+  real_t dist;
   if (dominant_rank == Mpi::Rank(mesh.GetComm()))
   {
-    Eigen::Vector3d x0 = Eigen::Vector3d::Zero();
+    mesh::Vector3 x0 = mesh::Vector3::Zero();
     for (int i = 0; i < origin.Size(); i++)
     {
       x0(i) = origin(i);
     }
-    auto p = max ? std::ranges::max_element(
-                       vertices, [&x0](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
-                       { return (x - x0).norm() < (y - x0).norm(); })
-                 : std::ranges::min_element(
-                       vertices, [&x0](const Eigen::Vector3d &x, const Eigen::Vector3d &y)
-                       { return (x - x0).norm() < (y - x0).norm(); });
+    auto p =
+        max ? std::ranges::max_element(vertices,
+                                       [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
+                                       { return (x - x0).norm() < (y - x0).norm(); })
+            : std::ranges::min_element(vertices,
+                                       [&x0](const mesh::Vector3 &x, const mesh::Vector3 &y)
+                                       { return (x - x0).norm() < (y - x0).norm(); });
     dist = (*p - x0).norm();
   }
   Mpi::Broadcast(1, &dist, dominant_rank, mesh.GetComm());
@@ -1762,7 +1764,7 @@ mfem::Vector GetSurfaceNormal(const mfem::Mesh &mesh, const mfem::Array<int> &ma
       normal += loc_normal;
     }
   }
-  const double norm = normal.Norml2();
+  const real_t norm = normal.Norml2();
   if (norm > 0.0)
   {
     normal /= norm;
@@ -1854,7 +1856,7 @@ namespace
 // Tolerance of the containment test, relative to the edge lengths. The two sides of a
 // cracked internal boundary are only separated by CrackDisplacementFactor (by default
 // 1.0e-12) times the mesh size, so they match as one.
-constexpr double EDGE_REL_TOL = 1.0e-6;
+constexpr real_t EDGE_REL_TOL = RoundoffTol(1.0e-6);
 
 // The exact geometry of a mesh edge, for testing whether points lie on it.
 class EdgeCurve
@@ -1864,9 +1866,9 @@ private:
   mutable mfem::IsoparametricTransformation T;
   mutable mfem::IntegrationPoint ip;
   // Points at the parameters k / (2 order), k = 0, ..., 2 order.
-  std::vector<double> samples;
+  std::vector<real_t> samples;
 
-  void Eval(double t, double *x) const
+  void Eval(real_t t, real_t *x) const
   {
     ip.x = t;
     mfem::Vector xv(x, sdim);
@@ -1874,8 +1876,8 @@ private:
   }
 
 public:
-  std::array<double, 3> bb_min = {0.0, 0.0, 0.0}, bb_max = {0.0, 0.0, 0.0};
-  double length = 0.0;  // Distance between the endpoints
+  std::array<real_t, 3> bb_min = {0.0, 0.0, 0.0}, bb_max = {0.0, 0.0, 0.0};
+  real_t length = 0.0;  // Distance between the endpoints
 
   EdgeCurve(const mfem::Mesh &mesh, int edge) : sdim(mesh.SpaceDimension())
   {
@@ -1887,17 +1889,17 @@ public:
     samples.resize(static_cast<std::size_t>(n) * sdim);
     for (int k = 0; k < n; k++)
     {
-      Eval(static_cast<double>(k) / (n - 1), samples.data() + k * sdim);
+      Eval(static_cast<real_t>(k) / (n - 1), samples.data() + k * sdim);
     }
-    double l2 = 0.0;
+    real_t l2 = 0.0;
     for (int d = 0; d < sdim; d++)
     {
-      const double c = samples[(n - 1) * sdim + d] - samples[d];
+      const real_t c = samples[(n - 1) * sdim + d] - samples[d];
       l2 += c * c;
     }
     length = std::sqrt(l2);
     // The bounding box of the samples, enlarged to contain the curve between them.
-    const double margin = (order > 1 ? 0.25 : EDGE_REL_TOL) * length;
+    const real_t margin = (order > 1 ? 0.25 : EDGE_REL_TOL) * length;
     for (int d = 0; d < sdim; d++)
     {
       bb_min[d] = mfem::infinity();
@@ -1912,17 +1914,17 @@ public:
     }
   }
 
-  const double *Point(int k) const { return samples.data() + k * sdim; }
-  const double *Endpoint(int k) const { return Point(k == 0 ? 0 : 2 * order); }
+  const real_t *Point(int k) const { return samples.data() + k * sdim; }
+  const real_t *Endpoint(int k) const { return Point(k == 0 ? 0 : 2 * order); }
 
   // Distance from a point to the curve: closest sample, then Gauss-Newton on the edge
   // parameter, which converges in one step for straight edges.
-  double Distance(const double *p) const
+  real_t Distance(const real_t *p) const
   {
     const int n = 2 * order + 1;
-    auto Dist2 = [this, p](const double *x)
+    auto Dist2 = [this, p](const real_t *x)
     {
-      double d2 = 0.0;
+      real_t d2 = 0.0;
       for (int d = 0; d < sdim; d++)
       {
         d2 += (x[d] - p[d]) * (x[d] - p[d]);
@@ -1937,14 +1939,14 @@ public:
         k0 = k;
       }
     }
-    double t = static_cast<double>(k0) / (n - 1);
-    std::array<double, 3> x;
+    real_t t = static_cast<real_t>(k0) / (n - 1);
+    std::array<real_t, 3> x;
     for (int it = 0; it < 20; it++)
     {
       Eval(t, x.data());
       T.SetIntPoint(&ip);
       const auto &J = T.Jacobian();
-      double g = 0.0, h = 0.0;
+      real_t g = 0.0, h = 0.0;
       for (int d = 0; d < sdim; d++)
       {
         g += J(d, 0) * (x[d] - p[d]);
@@ -1954,8 +1956,8 @@ public:
       {
         break;
       }
-      const double t_new = std::clamp(t - g / h, 0.0, 1.0);
-      const bool converged = std::abs(t_new - t) < 1.0e-14;
+      const real_t t_new = std::clamp(t - g / h, real_t{0}, real_t{1});
+      const bool converged = std::abs(t_new - t) < MachineTol(1.0e-14);
       t = t_new;
       if (converged)
       {
@@ -1967,9 +1969,9 @@ public:
   }
 
   // Whether the edge with the given endpoints and length lies on this edge.
-  bool Contains(const double *p0, const double *p1, double other_length) const
+  bool Contains(const real_t *p0, const real_t *p1, real_t other_length) const
   {
-    const double tol = EDGE_REL_TOL * std::max(length, other_length);
+    const real_t tol = EDGE_REL_TOL * std::max(length, other_length);
     return Distance(p0) <= tol && Distance(p1) <= tol;
   }
 };
@@ -1981,17 +1983,17 @@ class EdgeSearch
 {
 private:
   int sdim, axis = 0;
-  std::vector<double> pts, bb_min, bb_max, length, sorted_min;
+  std::vector<real_t> pts, bb_min, bb_max, length, sorted_min;
   std::vector<int> order;
-  double max_extent = 0.0;
+  real_t max_extent = 0.0;
 
 public:
   // Global bounding box of the endpoints, and a tolerance for box tests relative to its
   // size.
-  std::vector<double> glob_min, glob_max;
-  double bb_tol = 0.0;
+  std::vector<real_t> glob_min, glob_max;
+  real_t bb_tol = 0.0;
 
-  EdgeSearch(std::vector<double> &&points, int sdim, const std::vector<double> &boxes = {})
+  EdgeSearch(std::vector<real_t> &&points, int sdim, const std::vector<real_t> &boxes = {})
     : sdim(sdim), pts(std::move(points)), glob_min(sdim, mfem::infinity()),
       glob_max(sdim, -mfem::infinity())
   {
@@ -2003,8 +2005,8 @@ public:
     length.resize(n);
     for (int i = 0; i < n; i++)
     {
-      const double *p = Endpoint(i, 0), *q = Endpoint(i, 1);
-      double l2 = 0.0;
+      const real_t *p = Endpoint(i, 0), *q = Endpoint(i, 1);
+      real_t l2 = 0.0;
       for (int d = 0; d < sdim; d++)
       {
         bb_min[i * sdim + d] =
@@ -2017,7 +2019,7 @@ public:
       }
       length[i] = std::sqrt(l2);
     }
-    double extent = 0.0;
+    real_t extent = 0.0;
     for (int d = 0; d < sdim && n > 0; d++)
     {
       if (glob_max[d] - glob_min[d] > extent)
@@ -2026,7 +2028,7 @@ public:
         axis = d;
       }
     }
-    bb_tol = 1.0e-8 * extent;
+    bb_tol = RoundoffTol(1.0e-8) * extent;
     order.resize(n);
     std::iota(order.begin(), order.end(), 0);
     std::sort(order.begin(), order.end(), [this](int a, int b)
@@ -2040,14 +2042,14 @@ public:
   }
 
   int Size() const { return static_cast<int>(pts.size()) / (2 * sdim); }
-  const double *Endpoint(int i, int k) const
+  const real_t *Endpoint(int i, int k) const
   {
     return pts.data() + (static_cast<std::size_t>(i) * 2 + k) * sdim;
   }
-  double Length(int i) const { return length[i]; }
+  real_t Length(int i) const { return length[i]; }
 
   // Whether a box overlaps the global bounding box.
-  bool Overlaps(const double *q_min, const double *q_max) const
+  bool Overlaps(const real_t *q_min, const real_t *q_max) const
   {
     for (int d = 0; d < sdim; d++)
     {
@@ -2061,7 +2063,7 @@ public:
 
   // Call f(i) for the edges whose endpoints' bounding box overlaps the given box.
   template <typename F>
-  void ForEachCandidate(const double *q_min, const double *q_max, F &&f) const
+  void ForEachCandidate(const real_t *q_min, const real_t *q_max, F &&f) const
   {
     auto it = std::lower_bound(sorted_min.begin(), sorted_min.end(),
                                q_min[axis] - max_extent - bb_tol);
@@ -2121,7 +2123,7 @@ EdgeCurve GetSubMeshEdgeCurve(const SubMeshT &submesh, int submesh_edge)
   return EdgeCurve(*submesh.GetParent(), parent_edge_map[submesh_edge]);
 }
 
-void AppendEndpoints(const EdgeCurve &curve, int sdim, std::vector<double> &pts)
+void AppendEndpoints(const EdgeCurve &curve, int sdim, std::vector<real_t> &pts)
 {
   for (int k = 0; k < 2; k++)
   {
@@ -2129,21 +2131,21 @@ void AppendEndpoints(const EdgeCurve &curve, int sdim, std::vector<double> &pts)
   }
 }
 
-void AppendBoundingBox(const EdgeCurve &curve, int sdim, std::vector<double> &boxes)
+void AppendBoundingBox(const EdgeCurve &curve, int sdim, std::vector<real_t> &boxes)
 {
   boxes.insert(boxes.end(), curve.bb_min.begin(), curve.bb_min.begin() + sdim);
   boxes.insert(boxes.end(), curve.bb_max.begin(), curve.bb_max.begin() + sdim);
 }
 
 // Whether both endpoints of an edge lie in a box, within a tolerance.
-bool EndpointsInside(const EdgeCurve &curve, int sdim, const std::vector<double> &q_min,
-                     const std::vector<double> &q_max, double tol)
+bool EndpointsInside(const EdgeCurve &curve, int sdim, const std::vector<real_t> &q_min,
+                     const std::vector<real_t> &q_max, real_t tol)
 {
   for (int k = 0; k < 2; k++)
   {
     for (int d = 0; d < sdim; d++)
     {
-      const double x = curve.Endpoint(k)[d];
+      const real_t x = curve.Endpoint(k)[d];
       if (x < q_min[d] - tol || x > q_max[d] + tol)
       {
         return false;
@@ -2197,7 +2199,7 @@ void RemapSubMeshBdrAttributes(SubMeshT &submesh, const mfem::Array<int> &surfac
 
   // Gather the endpoints and bounding boxes of the submesh boundary edges.
   const int nbe = submesh.GetNBE();
-  std::vector<double> local_sub_pts, local_sub_boxes;
+  std::vector<real_t> local_sub_pts, local_sub_boxes;
   local_sub_pts.reserve(static_cast<std::size_t>(nbe) * 2 * sdim);
   local_sub_boxes.reserve(static_cast<std::size_t>(nbe) * 2 * sdim);
   for (int sbe = 0; sbe < nbe; sbe++)
@@ -2219,7 +2221,7 @@ void RemapSubMeshBdrAttributes(SubMeshT &submesh, const mfem::Array<int> &surfac
 
   // Submesh edges lying on local parent boundary face edges, and gather the endpoints of
   // the parent boundary face edges lying on the surface for the converse.
-  std::vector<double> local_wall_pts;
+  std::vector<real_t> local_wall_pts;
   std::vector<int> local_wall_attrs;
   for (const auto &edge_attr :
        GetParentBoundaryEdges(parent, [&](int a) { return !surface_attr_set.contains(a); }))
@@ -2322,7 +2324,7 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
     bdr_edges.insert(submesh.GetBdrElementFaceIndex(sbe));
   }
   std::vector<int> cand_edges;
-  std::vector<double> glob_min(sdim, mfem::infinity()), glob_max(sdim, -mfem::infinity());
+  std::vector<real_t> glob_min(sdim, mfem::infinity()), glob_max(sdim, -mfem::infinity());
   for (int e = 0; e < submesh.GetNEdges(); e++)
   {
     const EdgeCurve curve = GetSubMeshEdgeCurve(submesh, e);
@@ -2340,17 +2342,17 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
   }
   Mpi::GlobalMin(sdim, glob_min.data(), comm);
   Mpi::GlobalMax(sdim, glob_max.data(), comm);
-  double extent = 0.0;
+  real_t extent = 0.0;
   for (int d = 0; d < sdim; d++)
   {
     extent = std::max(extent, glob_max[d] - glob_min[d]);
   }
-  const double bb_tol = 1.0e-8 * extent;
+  const real_t bb_tol = RoundoffTol(1.0e-8) * extent;
 
   // Gather the endpoints of the internal boundary face edges lying on the surface.
   const auto internal_edges =
       GetParentBoundaryEdges(parent, [&](int a) { return internal_attr_set.contains(a); });
-  std::vector<double> local_wall_pts, local_wall_boxes;
+  std::vector<real_t> local_wall_pts, local_wall_boxes;
   std::vector<int> local_wall_attrs;
   for (const auto &[edge, be_attr] : internal_edges)
   {
@@ -2374,9 +2376,9 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
   // candidate edges near internal boundary edges (whose bounding boxes overlap) for the
   // converse.
   std::vector<int> match_attr(cand_edges.size(), std::numeric_limits<int>::max());
-  std::vector<double> local_near_pts;
+  std::vector<real_t> local_near_pts;
   std::vector<int> local_near;
-  std::vector<double> q_min(sdim), q_max(sdim);
+  std::vector<real_t> q_min(sdim), q_max(sdim);
   for (std::size_t j = 0; j < cand_edges.size(); j++)
   {
     const EdgeCurve cand = GetSubMeshEdgeCurve(submesh, cand_edges[j]);
@@ -2433,7 +2435,7 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
   }
 
   // Each edge is added by the lowest process on which it matched.
-  std::vector<double> local_match_pts;
+  std::vector<real_t> local_match_pts;
   std::vector<int> local_matches;
   for (std::size_t j = 0; j < cand_edges.size(); j++)
   {
@@ -2461,8 +2463,8 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
   {
     const int j = local_matches[k];
     const int self = match_offset + static_cast<int>(k);
-    const double *p0 = all_matches.Endpoint(self, 0), *p1 = all_matches.Endpoint(self, 1);
-    const double tol = EDGE_REL_TOL * all_matches.Length(self);
+    const real_t *p0 = all_matches.Endpoint(self, 0), *p1 = all_matches.Endpoint(self, 1);
+    const real_t tol = EDGE_REL_TOL * all_matches.Length(self);
     for (int d = 0; d < sdim; d++)
     {
       q_min[d] = std::min(p0[d], p1[d]);
@@ -2478,16 +2480,16 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
             return;
           }
           // The same edge, with its endpoints in either order.
-          auto Close = [&](const double *a, const double *b)
+          auto Close = [&](const real_t *a, const real_t *b)
           {
-            double d2 = 0.0;
+            real_t d2 = 0.0;
             for (int d = 0; d < sdim; d++)
             {
               d2 += (a[d] - b[d]) * (a[d] - b[d]);
             }
             return std::sqrt(d2) <= tol;
           };
-          const double *q0 = all_matches.Endpoint(i, 0), *q1 = all_matches.Endpoint(i, 1);
+          const real_t *q0 = all_matches.Endpoint(i, 0), *q1 = all_matches.Endpoint(i, 1);
           owner = !((Close(p0, q0) && Close(p1, q1)) || (Close(p0, q1) && Close(p1, q0)));
         });
     if (!owner)
@@ -2524,7 +2526,7 @@ mfem::Vector ProjectSubmeshTo2D(mfem::Mesh &submesh, mfem::Vector &centroid,
   {
     // Pick the coordinate axis least aligned with the normal.
     int min_idx = 0;
-    double min_val = std::abs(normal(0));
+    real_t min_val = std::abs(normal(0));
     for (int d = 1; d < 3; d++)
     {
       if (std::abs(normal(d)) < min_val)
@@ -2556,7 +2558,7 @@ mfem::Vector ProjectSubmeshTo2D(mfem::Mesh &submesh, mfem::Vector &centroid,
   const int nv = submesh.GetNV();
   for (int i = 0; i < nv; i++)
   {
-    const double *v = submesh.GetVertex(i);
+    const real_t *v = submesh.GetVertex(i);
     for (int d = 0; d < 3; d++)
     {
       centroid(d) += v[d];
@@ -2581,7 +2583,7 @@ mfem::Vector ProjectSubmeshTo2D(mfem::Mesh &submesh, mfem::Vector &centroid,
     // for linear meshes with nodes, it's just vertices.
     mfem::GridFunction *nodes3d = submesh.GetNodes();
     const int sdim = submesh.SpaceDimension();
-    std::vector<std::array<double, 2>> projected;
+    std::vector<std::array<real_t, 2>> projected;
 
     if (nodes3d)
     {
@@ -2589,7 +2591,7 @@ mfem::Vector ProjectSubmeshTo2D(mfem::Mesh &submesh, mfem::Vector &centroid,
       projected.resize(npts);
       for (int i = 0; i < npts; i++)
       {
-        double coords[3] = {0.0, 0.0, 0.0};
+        real_t coords[3] = {0.0, 0.0, 0.0};
         for (int d = 0; d < sdim; d++)
         {
           // Handle both byNODES and byVDIM ordering.
@@ -2598,9 +2600,9 @@ mfem::Vector ProjectSubmeshTo2D(mfem::Mesh &submesh, mfem::Vector &centroid,
                         : i * sdim + d;
           coords[d] = (*nodes3d)(idx);
         }
-        double dx = coords[0] - centroid(0);
-        double dy = coords[1] - centroid(1);
-        double dz = coords[2] - centroid(2);
+        real_t dx = coords[0] - centroid(0);
+        real_t dy = coords[1] - centroid(1);
+        real_t dz = coords[2] - centroid(2);
         projected[i][0] = dx * e1(0) + dy * e1(1) + dz * e1(2);
         projected[i][1] = dx * e2(0) + dy * e2(1) + dz * e2(2);
       }
@@ -2610,10 +2612,10 @@ mfem::Vector ProjectSubmeshTo2D(mfem::Mesh &submesh, mfem::Vector &centroid,
       projected.resize(nv);
       for (int i = 0; i < nv; i++)
       {
-        const double *v = submesh.GetVertex(i);
-        double dx = v[0] - centroid(0);
-        double dy = v[1] - centroid(1);
-        double dz = v[2] - centroid(2);
+        const real_t *v = submesh.GetVertex(i);
+        real_t dx = v[0] - centroid(0);
+        real_t dy = v[1] - centroid(1);
+        real_t dz = v[2] - centroid(2);
         projected[i][0] = dx * e1(0) + dy * e1(1) + dz * e1(2);
         projected[i][1] = dx * e2(0) + dy * e2(1) + dz * e2(2);
       }
@@ -2656,7 +2658,7 @@ std::unique_ptr<mfem::Mesh> RebuildNonconformingMesh(const mfem::Mesh &orig)
   // do not follow its vertex numbering.
   for (int i = 0; i < orig.GetNV(); i++)
   {
-    double x[3] = {0.0, 0.0, 0.0};
+    real_t x[3] = {0.0, 0.0, 0.0};
     orig.GetNode(i, x);
     mesh->AddVertex(x);
   }
@@ -2728,14 +2730,14 @@ std::unique_ptr<mfem::Mesh> RebuildNonconformingMesh(const mfem::Mesh &orig)
   // orientation for which they are consistent. A vertex at k / 2^l (k odd) bisects the
   // edge between the vertices at (k - 1) / 2^l and (k + 1) / 2^l.
   constexpr int max_level = 30;
-  constexpr double tol = 1.0e-12;
+  constexpr real_t tol = RoundoffTol(1.0e-12);
   const auto &point_matrices = edge_list.point_matrices[mfem::Geometry::SEGMENT];
   std::vector<std::array<int, 4>> parents;  // Level, vertex, parent vertices
   for (const auto &master : edge_list.masters)
   {
     orig.GetEdgeVertices(master.index, v);
     const int a = v[0], b = v[1];
-    std::unordered_map<int, double> pos;
+    std::unordered_map<int, real_t> pos;
     bool consistent = false;
     for (int orientation = 0; orientation < 2 && !consistent; orientation++)
     {
@@ -2755,8 +2757,8 @@ std::unique_ptr<mfem::Mesh> RebuildNonconformingMesh(const mfem::Mesh &orig)
             continue;
           }
           const int known = (it0 != pos.end()) ? 0 : 1;
-          const double t = (known == 0) ? it0->second : it1->second;
-          const double t_other = (std::abs(t - pm(0, 0)) < tol)   ? pm(0, 1)
+          const real_t t = (known == 0) ? it0->second : it1->second;
+          const real_t t_other = (std::abs(t - pm(0, 0)) < tol)   ? pm(0, 1)
                                  : (std::abs(t - pm(0, 1)) < tol) ? pm(0, 0)
                                                                   : -1.0;
           if (t_other < 0.0)
@@ -2840,12 +2842,13 @@ std::unique_ptr<mfem::Mesh> RebuildNonconformingMesh(const mfem::Mesh &orig)
                 "Unexpected element after rebuilding a nonconforming mesh!");
     for (int j = 0; j < ov.Size(); j++)
     {
-      double xo[3] = {0.0, 0.0, 0.0}, xn[3] = {0.0, 0.0, 0.0};
+      real_t xo[3] = {0.0, 0.0, 0.0}, xn[3] = {0.0, 0.0, 0.0};
       orig.GetNode(ov[j], xo);
       mesh->GetNode(nv[j], xn);
       MFEM_VERIFY(std::abs(xo[0] - xn[0]) + std::abs(xo[1] - xn[1]) +
                           std::abs(xo[2] - xn[2]) <=
-                      1.0e-12 * (1.0 + std::abs(xo[0]) + std::abs(xo[1]) + std::abs(xo[2])),
+                      RoundoffTol(1.0e-12) *
+                          (1.0 + std::abs(xo[0]) + std::abs(xo[1]) + std::abs(xo[2])),
                   "Unexpected element vertices after rebuilding a nonconforming mesh!");
     }
   }
@@ -2871,9 +2874,9 @@ namespace
 {
 
 // Surface area (bdr == true) or volume of the mesh regions selected by marker.
-double GetMeasure(const mfem::ParMesh &mesh, const mfem::Array<int> &marker, bool bdr)
+real_t GetMeasure(const mfem::ParMesh &mesh, const mfem::Array<int> &marker, bool bdr)
 {
-  double measure = 0.0;
+  real_t measure = 0.0;
   PalacePragmaOmp(parallel reduction(+ : measure))
   {
     mfem::IsoparametricTransformation T;
@@ -2912,12 +2915,12 @@ double GetMeasure(const mfem::ParMesh &mesh, const mfem::Array<int> &marker, boo
 
 }  // namespace
 
-double GetSurfaceArea(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
+real_t GetSurfaceArea(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
 {
   return GetMeasure(mesh, marker, true);
 }
 
-double GetVolume(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
+real_t GetVolume(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
 {
   return GetMeasure(mesh, marker, false);
 }
@@ -3579,6 +3582,11 @@ std::array<double, 3> ClosestPointOnCore(const std::array<std::array<double, 3>,
 // by 0.013 dB and 0.5°.
 constexpr double PML_DISTANCE_TOL = 0.05;
 
+std::array<double, 3> Point(const mfem::Vector &x)
+{
+  return {x(0), x(1), x(2)};
+}
+
 // Distance of x from the core of an extruded PML, and the unit direction r of the ray of x
 // from its closest point on the core (if r is given).
 double GetRay(const std::array<std::array<double, 3>, 2> &core, const double *x, double *r)
@@ -3817,8 +3825,8 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
                       {
                         for (int c = 0; c < 3; c++)
                         {
-                          lo[c] = std::min(lo[c], x(c));
-                          hi[c] = std::max(hi[c], x(c));
+                          lo[c] = std::min(lo[c], static_cast<double>(x(c)));
+                          hi[c] = std::max(hi[c], static_cast<double>(x(c)));
                         }
                       });
       }
@@ -3855,7 +3863,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
         const bool normal =
             pml[entries[a.entry]].extrusion.type == Extrusion::Type::NORMAL ||
             pml[entries[b.entry]].extrusion.type == Extrusion::Type::NORMAL;
-        const double *x1 = mesh.GetVertex(e.first), *x2 = mesh.GetVertex(e.second);
+        const real_t *x1 = mesh.GetVertex(e.first), *x2 = mesh.GetVertex(e.second);
         MFEM_ABORT(
             "The PML is extruded from "
             << a.name << " and from " << b.name << ", which share the edge at "
@@ -3884,7 +3892,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
       for (const int v : verts)
       {
         const auto [it, inserted] = vertex_part.try_emplace(v, static_cast<int>(p));
-        const double *x0 = mesh.GetVertex(v);
+        const real_t *x0 = mesh.GetVertex(v);
         MFEM_VERIFY(inserted || it->second == static_cast<int>(p),
                     "The PML is extruded from "
                         << parts[it->second].name << " and from " << parts[p].name
@@ -4052,7 +4060,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
                     [&](const mfem::Vector &x, const mfem::Vector &normal)
                     {
                       double d[3];
-                      Direction(p, x.GetData(), d);
+                      Direction(p, Point(x).data(), d);
                       MFEM_VERIFY(
                           normal(0) * d[0] + normal(1) * d[1] + normal(2) * d[2] > 0.0,
                           "The face of "
@@ -4073,7 +4081,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
       ForEachSample(f,
                     [&](const mfem::Vector &x, const mfem::Vector &)
                     {
-                      const double dist = GetRay(ex.center, x.GetData(), nullptr);
+                      const double dist = GetRay(ex.center, Point(x).data(), nullptr);
                       sum += dist;
                       lo = std::min(lo, dist);
                       hi = std::max(hi, dist);
@@ -4282,7 +4290,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
           T.Transform(mfem::Geometries.GetVertices(T.GetGeometryType())->IntPoint(j), x);
           auto &c = column_base.emplace_back();
           std::copy_n(x.GetData(), 3, c.x);
-          Direction(parts[p], x.GetData(), c.d);
+          Direction(parts[p], Point(x).data(), c.d);
           c.layers = N;
           c.h = parts[p].block.extrusion.thickness / N;
         }
@@ -4391,7 +4399,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
           T.Transform(corners.IntPoint(k), x);
           mfem::CalcOrtho(T.Jacobian(), normal);
           double d[3];
-          Direction(parts[p], x.GetData(), d);
+          Direction(parts[p], Point(x).data(), d);
           MFEM_VERIFY(std::abs(d[0] * normal(0) + d[1] * normal(1) + d[2] * normal(2)) <=
                           1.0e-8 * normal.Norml2(),
                       "The layer extruded from "
@@ -4578,7 +4586,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
         for (int j = 0; j < corners.GetNPoints(); j++)
         {
           T.Transform(corners.IntPoint(j), x);
-          Direction(parts[p], x.GetData(), d_vertex[j]);
+          Direction(parts[p], Point(x).data(), d_vertex[j]);
         }
       }
       new_nodes.FESpace()->GetElementVDofs(e, vdofs);
@@ -4605,7 +4613,7 @@ void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &doma
         }
         else
         {
-          Direction(parts[p], x.GetData(), d);
+          Direction(parts[p], Point(x).data(), d);
         }
         for (int c = 0; c < 3; c++)
         {
@@ -4819,9 +4827,9 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
   // matches the id assignment above, so the vertex AddVertex returns equals the stored id.
   for (const auto &[edge, mid] : edge_midpoint)
   {
-    double coord[3] = {0.0, 0.0, 0.0};
-    const double *c0 = orig_mesh->GetVertex(edge.first);
-    const double *c1 = orig_mesh->GetVertex(edge.second);
+    real_t coord[3] = {0.0, 0.0, 0.0};
+    const real_t *c0 = orig_mesh->GetVertex(edge.first);
+    const real_t *c1 = orig_mesh->GetVertex(edge.second);
     for (int d = 0; d < orig_mesh->SpaceDimension(); d++)
     {
       coord[d] = 0.5 * (c0[d] + c1[d]);
@@ -4897,7 +4905,7 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
     const auto *child_FE = new_mesh->GetNodes()->FESpace()->GetTypicalFE();
 
     // Reference-space vertex locations of a tetrahedron.
-    static constexpr double ref_vert[4][3] = {
+    static constexpr real_t ref_vert[4][3] = {
         {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
 
     mfem::Array<int> orig_dofs, child_dofs;
@@ -4925,7 +4933,7 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
       }
       // Split tet: the child replaces one endpoint of the split edge with the edge midpoint
       // (reference midpoint of the two endpoint reference coordinates).
-      double ref_mid[3];
+      real_t ref_mid[3];
       for (int d = 0; d < 3; d++)
       {
         ref_mid[d] = 0.5 * (ref_vert[lv0][d] + ref_vert[lv1][d]);
@@ -4933,7 +4941,7 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
       orig_mesh->GetNodes()->GetElementDofValues(e, dof_vals);
       for (int child = 0; child < 2; child++)
       {
-        double child_ref[4][3];
+        real_t child_ref[4][3];
         for (int i = 0; i < 4; i++)
         {
           for (int d = 0; d < 3; d++)
@@ -4950,8 +4958,8 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
         {
           const auto &cn = child_FE->GetNodes()[j];
           mfem::IntegrationPoint ip;
-          double L0 = 1.0 - cn.x - cn.y - cn.z, L1 = cn.x, L2 = cn.y, L3 = cn.z;
-          double p[3];
+          real_t L0 = 1.0 - cn.x - cn.y - cn.z, L1 = cn.x, L2 = cn.y, L3 = cn.z;
+          real_t p[3];
           for (int d = 0; d < 3; d++)
           {
             p[d] = L0 * child_ref[0][d] + L1 * child_ref[1][d] + L2 * child_ref[2][d] +
@@ -4988,11 +4996,11 @@ void ReorderMeshElements(mfem::Mesh &mesh, bool print)
     // Gecko reordering.
     mfem::Array<int> tentative;
     int outer = 3, inner = 3, window = 4, period = 2;
-    double best_cost = mfem::infinity();
+    real_t best_cost = mfem::infinity();
     for (int i = 0; i < outer; i++)
     {
       int seed = i + 1;
-      double cost =
+      real_t cost =
           mesh.GetGeckoElementOrdering(tentative, inner, window, period, seed, true);
       if (cost < best_cost)
       {
@@ -5820,7 +5828,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
         }
       }
     }
-    std::vector<double> x(static_cast<std::size_t>(nv) * sdim);
+    std::vector<real_t> x(static_cast<std::size_t>(nv) * sdim);
     for (int v = 0; v < nv; v++)
     {
       std::copy(new_mesh->GetVertex(v), new_mesh->GetVertex(v) + sdim,
@@ -5880,7 +5888,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     // Compute the displacement as the average normal of the attached boundary elements.
     mfem::Vector displacements(nv * sdim);
     displacements = 0.0;
-    double h_min = mfem::infinity();
+    real_t h_min = mfem::infinity();
     const mfem::Table &elem_to_face =
         (orig_mesh->Dimension() == 2 ? orig_mesh->ElementToEdgeTable()
                                      : orig_mesh->ElementToFaceTable());
@@ -5919,7 +5927,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
               mfem::Geometries.GetCenter(T.GetGeometryType());
           T.SetIntPoint(&ip);
           mfem::CalcOrtho(T.Jacobian(), normal);
-          double s = normal.Norml2();
+          real_t s = normal.Norml2();
           h_min = std::min(h_min, std::sqrt(s));
           normal /= -s;  // We could also area-weight the average normal
         }
@@ -5960,7 +5968,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     }
     for (int v = 0; v < nv; v++)
     {
-      double s = 0.0;
+      real_t s = 0.0;
       for (int d = 0; d < sdim; d++)
       {
         const int idx = Index(v, d);
@@ -6212,7 +6220,7 @@ void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh)
         pointmat.SetSize(dim, nv);
         for (int j = 0; j < nv; j++)
         {
-          const double *coord = mesh.GetVertex(verts[j]);
+          const real_t *coord = mesh.GetVertex(verts[j]);
           for (int d = 0; d < dim; d++)
           {
             pointmat(d, j) = coord[d];
@@ -6256,10 +6264,10 @@ void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh)
           }
           for (int j = 0; j < pointmat.Width(); j++)
           {
-            double dist = 0.0;
+            real_t dist = 0.0;
             for (int d = 0; d < pointmat.Height(); d++)
             {
-              double s = pointmat(d, j) - sphere.center[d];
+              real_t s = pointmat(d, j) - sphere.center[d];
               dist += s * s;
             }
             if (dist <= sphere.r * sphere.r)

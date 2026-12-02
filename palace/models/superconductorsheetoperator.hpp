@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "utils/configfile.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -49,12 +50,12 @@ private:
   // −1/(λ·sinh(d/λ)).
   struct SuperconductorSheetData
   {
-    double Ls;
-    double lambda_L = 0.0;
-    double thickness = 0.0;
+    real_t Ls;
+    real_t lambda_L = 0.0;
+    real_t thickness = 0.0;
     bool two_sided = false;
     mfem::Array<int> attr_list;
-    std::unordered_map<int, double> attr_scaling;
+    std::unordered_map<int, real_t> attr_scaling;
   };
   std::vector<SuperconductorSheetData> boundaries;
 
@@ -76,7 +77,7 @@ public:
   // the penetration depth and film thickness (in consistent units; mu0 absorbed in the
   // nondimensional convention). Reduces to lambda^2/d for d << lambda, saturates at lambda
   // for d >> lambda.
-  static double KineticSheetInductance(double lambda_L, double thickness);
+  static real_t KineticSheetInductance(real_t lambda_L, real_t thickness);
 
   // Returns array of superconductor sheet attributes.
   mfem::Array<int> GetAttrList() const;
@@ -91,7 +92,7 @@ public:
   // Add the tangential surface mass contribution (1/L_ksq) A_t · v_t to the system matrix,
   // for all sheets but the two-sided ones (on a broken space, see
   // AssembleBrokenSheetMatrix instead).
-  void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
+  void AddStiffnessBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb) const;
 
   // Assemble all sheet terms as a matrix on the true DOFs of broken_nd_fespace. A two-sided
   // face form a(u⁺·v⁺ + u⁻·v⁻) − b(u⁺·v⁻ + u⁻·v⁺), a = coth(d/λ)/λ, b = 1/(λ sinh(d/λ)), is

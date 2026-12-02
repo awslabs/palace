@@ -5,18 +5,20 @@
 #include "models/surfacecurlsolver.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
 
 SurfaceFluxData::SurfaceFluxData(const config::FluxLoopData &data)
-  : hole_attributes(data.hole_attributes), flux_amounts(data.flux_amounts),
+  : hole_attributes(data.hole_attributes),
+    flux_amounts(data.flux_amounts.begin(), data.flux_amounts.end()),
     film_attributes(data.film_attributes),
     direction(data.direction.begin(), data.direction.end()), excitation(data.excitation)
 {
 }
 
-double SurfaceFluxData::GetExcitationFlux() const
+real_t SurfaceFluxData::GetExcitationFlux() const
 {
   return flux_amounts.empty() ? 0.0 : flux_amounts[0];
 }

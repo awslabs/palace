@@ -10,6 +10,7 @@
 #include <mfem/general/forall.hpp>
 #include <mfem/general/reducers.hpp>
 #include "utils/omp.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -30,7 +31,7 @@ ComplexVector::ComplexVector(const Vector &yr, const Vector &yi) : ComplexVector
   Set(yr, yi);
 }
 
-ComplexVector::ComplexVector(const std::complex<double> *py, int size, bool on_dev)
+ComplexVector::ComplexVector(const std::complex<real_t> *py, int size, bool on_dev)
   : ComplexVector(size)
 {
   Set(py, size, on_dev);
@@ -78,11 +79,11 @@ void ComplexVector::Set(const Vector &yr, const Vector &yi)
   Imag() = yi;
 }
 
-void ComplexVector::Set(const std::complex<double> *py, int size, bool on_dev)
+void ComplexVector::Set(const std::complex<real_t> *py, int size, bool on_dev)
 {
   MFEM_ASSERT(size == Size(),
               "Mismatch in dimension for array of std::complex<double> in ComplexVector!");
-  auto SetImpl = [this](const double *Y, const int N, bool use_dev)
+  auto SetImpl = [this](const real_t *Y, const int N, bool use_dev)
   {
     auto *XR = Real().Write(use_dev);
     auto *XI = Imag().Write(use_dev);
@@ -98,7 +99,7 @@ void ComplexVector::Set(const std::complex<double> *py, int size, bool on_dev)
       (use_dev && mfem::Device::Allows(mfem::Backend::DEVICE_MASK) && on_dev))
   {
     // No copy (host pointer and not using device, or device pointer and using device).
-    SetImpl(reinterpret_cast<const double *>(py), size, use_dev);
+    SetImpl(reinterpret_cast<const real_t *>(py), size, use_dev);
   }
   else if (!on_dev)
   {
@@ -125,11 +126,11 @@ void ComplexVector::Set(const std::complex<double> *py, int size, bool on_dev)
   }
 }
 
-void ComplexVector::Get(std::complex<double> *py, int size, bool on_dev) const
+void ComplexVector::Get(std::complex<real_t> *py, int size, bool on_dev) const
 {
   MFEM_ASSERT(size == Size(),
               "Mismatch in dimension for array of std::complex<double> in ComplexVector!");
-  auto GetImpl = [this](double *Y, const int N, bool use_dev)
+  auto GetImpl = [this](real_t *Y, const int N, bool use_dev)
   {
     const auto *XR = Real().Read(use_dev);
     const auto *XI = Imag().Read(use_dev);
@@ -145,7 +146,7 @@ void ComplexVector::Get(std::complex<double> *py, int size, bool on_dev) const
       (use_dev && mfem::Device::Allows(mfem::Backend::DEVICE_MASK) && on_dev))
   {
     // No copy (host pointer and not using device, or device pointer and using device).
-    GetImpl(reinterpret_cast<double *>(py), size, use_dev);
+    GetImpl(reinterpret_cast<real_t *>(py), size, use_dev);
   }
   else if (!on_dev)
   {
@@ -168,17 +169,50 @@ void ComplexVector::Get(std::complex<double> *py, int size, bool on_dev) const
   }
 }
 
-ComplexVector &ComplexVector::operator=(std::complex<double> s)
+#if defined(MFEM_USE_SINGLE)
+void ComplexVector::Set(const std::complex<double> *py, int size, bool on_dev)
+{
+  MFEM_VERIFY(!on_dev,
+              "ComplexVector::Set for double precision arrays only supports host data!");
+  MFEM_ASSERT(size == Size(),
+              "Mismatch in dimension for array of std::complex<double> in ComplexVector!");
+  auto *XR = Real().HostWrite();
+  auto *XI = Imag().HostWrite();
+  PalacePragmaOmp(parallel for schedule(static))
+  for (int i = 0; i < size; i++)
+  {
+    XR[i] = static_cast<real_t>(py[i].real());
+    XI[i] = static_cast<real_t>(py[i].imag());
+  }
+}
+
+void ComplexVector::Get(std::complex<double> *py, int size, bool on_dev) const
+{
+  MFEM_VERIFY(!on_dev,
+              "ComplexVector::Get for double precision arrays only supports host data!");
+  MFEM_ASSERT(size == Size(),
+              "Mismatch in dimension for array of std::complex<double> in ComplexVector!");
+  const auto *XR = Real().HostRead();
+  const auto *XI = Imag().HostRead();
+  PalacePragmaOmp(parallel for schedule(static))
+  for (int i = 0; i < size; i++)
+  {
+    py[i] = std::complex<double>(static_cast<double>(XR[i]), static_cast<double>(XI[i]));
+  }
+}
+#endif
+
+ComplexVector &ComplexVector::operator=(std::complex<real_t> s)
 {
   Real() = s.real();
   Imag() = s.imag();
   return *this;
 }
 
-ComplexVector &ComplexVector::operator*=(std::complex<double> s)
+ComplexVector &ComplexVector::operator*=(std::complex<real_t> s)
 {
-  const double sr = s.real();
-  const double si = s.imag();
+  const real_t sr = s.real();
+  const real_t si = s.imag();
   if (si == 0.0)
   {
     Real() *= sr;
@@ -229,24 +263,24 @@ void ComplexVector::Reciprocal()
   mfem::forall_switch(use_dev, N,
                       [=] MFEM_HOST_DEVICE(int i)
                       {
-                        const auto s = 1.0 / (XR[i] * XR[i] + XI[i] * XI[i]);
+                        const auto s = real_t{1} / (XR[i] * XR[i] + XI[i] * XI[i]);
                         XR[i] *= s;
                         XI[i] *= -s;
                       });
 }
 
-void ComplexVector::AXPY(std::complex<double> alpha, const ComplexVector &x)
+void ComplexVector::AXPY(std::complex<real_t> alpha, const ComplexVector &x)
 {
   AXPY(alpha, x.Real(), x.Imag(), Real(), Imag());
 }
 
-void ComplexVector::AXPY(std::complex<double> alpha, const Vector &xr, const Vector &xi,
+void ComplexVector::AXPY(std::complex<real_t> alpha, const Vector &xr, const Vector &xi,
                          Vector &yr, Vector &yi)
 {
   const bool use_dev = yr.UseDevice() || xr.UseDevice();
   const int N = yr.Size();
-  const double ar = alpha.real();
-  const double ai = alpha.imag();
+  const real_t ar = alpha.real();
+  const real_t ai = alpha.imag();
   const auto *XR = xr.Read(use_dev);
   const auto *XI = xi.Read(use_dev);
   auto *YR = yr.ReadWrite(use_dev);
@@ -272,22 +306,22 @@ void ComplexVector::AXPY(std::complex<double> alpha, const Vector &xr, const Vec
   }
 }
 
-void ComplexVector::AXPBY(std::complex<double> alpha, const ComplexVector &x,
-                          std::complex<double> beta)
+void ComplexVector::AXPBY(std::complex<real_t> alpha, const ComplexVector &x,
+                          std::complex<real_t> beta)
 {
   AXPBY(alpha, x.Real(), x.Imag(), beta, Real(), Imag());
 }
 
-void ComplexVector::AXPBY(std::complex<double> alpha, const Vector &xr, const Vector &xi,
-                          std::complex<double> beta, Vector &yr, Vector &yi)
+void ComplexVector::AXPBY(std::complex<real_t> alpha, const Vector &xr, const Vector &xi,
+                          std::complex<real_t> beta, Vector &yr, Vector &yi)
 {
   const bool use_dev = yr.UseDevice() || xr.UseDevice();
   const int N = yr.Size();
-  const double ar = alpha.real();
-  const double ai = alpha.imag();
+  const real_t ar = alpha.real();
+  const real_t ai = alpha.imag();
   const auto *XR = xr.Read(use_dev);
   const auto *XI = xi.Read(use_dev);
-  if (beta == 0.0)
+  if (beta == real_t{0})
   {
     auto *YR = yr.Write(use_dev);
     auto *YI = yi.Write(use_dev);
@@ -313,8 +347,8 @@ void ComplexVector::AXPBY(std::complex<double> alpha, const Vector &xr, const Ve
   }
   else
   {
-    const double br = beta.real();
-    const double bi = beta.imag();
+    const real_t br = beta.real();
+    const real_t bi = beta.imag();
     auto *YR = yr.ReadWrite(use_dev);
     auto *YI = yi.ReadWrite(use_dev);
     if (ai == 0.0 && bi == 0.0)
@@ -340,28 +374,28 @@ void ComplexVector::AXPBY(std::complex<double> alpha, const Vector &xr, const Ve
   }
 }
 
-void ComplexVector::AXPBYPCZ(std::complex<double> alpha, const ComplexVector &x,
-                             std::complex<double> beta, const ComplexVector &y,
-                             std::complex<double> gamma)
+void ComplexVector::AXPBYPCZ(std::complex<real_t> alpha, const ComplexVector &x,
+                             std::complex<real_t> beta, const ComplexVector &y,
+                             std::complex<real_t> gamma)
 {
   AXPBYPCZ(alpha, x.Real(), x.Imag(), beta, y.Real(), y.Imag(), gamma, Real(), Imag());
 }
 
-void ComplexVector::AXPBYPCZ(std::complex<double> alpha, const Vector &xr, const Vector &xi,
-                             std::complex<double> beta, const Vector &yr, const Vector &yi,
-                             std::complex<double> gamma, Vector &zr, Vector &zi)
+void ComplexVector::AXPBYPCZ(std::complex<real_t> alpha, const Vector &xr, const Vector &xi,
+                             std::complex<real_t> beta, const Vector &yr, const Vector &yi,
+                             std::complex<real_t> gamma, Vector &zr, Vector &zi)
 {
   const bool use_dev = zr.UseDevice() || xr.UseDevice() || yr.UseDevice();
   const int N = zr.Size();
-  const double ar = alpha.real();
-  const double ai = alpha.imag();
-  const double br = beta.real();
-  const double bi = beta.imag();
+  const real_t ar = alpha.real();
+  const real_t ai = alpha.imag();
+  const real_t br = beta.real();
+  const real_t bi = beta.imag();
   const auto *XR = xr.Read(use_dev);
   const auto *XI = xi.Read(use_dev);
   const auto *YR = yr.Read(use_dev);
   const auto *YI = yi.Read(use_dev);
-  if (gamma == 0.0)
+  if (gamma == real_t{0})
   {
     auto *ZR = zr.Write(use_dev);
     auto *ZI = zi.Write(use_dev);
@@ -388,8 +422,8 @@ void ComplexVector::AXPBYPCZ(std::complex<double> alpha, const Vector &xr, const
   }
   else
   {
-    const double gr = gamma.real();
-    const double gi = gamma.imag();
+    const real_t gr = gamma.real();
+    const real_t gi = gamma.imag();
     auto *ZR = zr.ReadWrite(use_dev);
     auto *ZI = zi.ReadWrite(use_dev);
     if (ai == 0.0 && bi == 0.0 && gi == 0.0)
@@ -420,11 +454,11 @@ namespace linalg
 {
 
 template <>
-void SetSubVector(Vector &x, const mfem::Array<int> &rows, double s)
+void SetSubVector(Vector &x, const mfem::Array<int> &rows, real_t s)
 {
   const bool use_dev = x.UseDevice();
   const int N = rows.Size();
-  const double sr = s;
+  const real_t sr = s;
   const auto *idx = rows.Read(use_dev);
   auto *X = x.ReadWrite(use_dev);
   mfem::forall_switch(use_dev, N,
@@ -436,11 +470,11 @@ void SetSubVector(Vector &x, const mfem::Array<int> &rows, double s)
 }
 
 template <>
-void SetSubVector(ComplexVector &x, const mfem::Array<int> &rows, double s)
+void SetSubVector(ComplexVector &x, const mfem::Array<int> &rows, real_t s)
 {
   const bool use_dev = x.UseDevice();
   const int N = rows.Size();
-  const double sr = s;
+  const real_t sr = s;
   const auto *idx = rows.Read(use_dev);
   auto *XR = x.Real().ReadWrite(use_dev);
   auto *XI = x.Imag().ReadWrite(use_dev);
@@ -524,25 +558,25 @@ void SetSubVector(ComplexVector &x, int start, const ComplexVector &y)
 }
 
 template <>
-void SetSubVector(Vector &x, int start, int end, double s)
+void SetSubVector(Vector &x, int start, int end, real_t s)
 {
   const bool use_dev = x.UseDevice();
   MFEM_ASSERT(start >= 0 && end <= x.Size() && start <= end,
               "Invalid range for SetSubVector!");
   const int N = end - start;
-  const double sr = s;
+  const real_t sr = s;
   auto *X = x.ReadWrite(use_dev) + start;
   mfem::forall_switch(use_dev, N, [=] MFEM_HOST_DEVICE(int i) { X[i] = sr; });
 }
 
 template <>
-void SetSubVector(ComplexVector &x, int start, int end, double s)
+void SetSubVector(ComplexVector &x, int start, int end, real_t s)
 {
   const bool use_dev = x.UseDevice();
   MFEM_ASSERT(start >= 0 && end <= x.Size() && start <= end,
               "Invalid range for SetSubVector!");
   const int N = end - start;
-  const double sr = s;
+  const real_t sr = s;
   auto *XR = x.Real().ReadWrite(use_dev) + start;
   auto *XI = x.Imag().ReadWrite(use_dev) + start;
   mfem::forall_switch(use_dev, N,
@@ -579,8 +613,9 @@ void SetRandomSign(MPI_Comm comm, Vector &x, int seed)
   const bool use_dev = x.UseDevice();
   const int N = x.Size();
   auto *X = x.ReadWrite(use_dev);
-  mfem::forall_switch(use_dev, N, [=] MFEM_HOST_DEVICE(int i)
-                      { X[i] = (X[i] > 0.0) ? 1.0 : ((X[i] < 0.0) ? -1.0 : 0.0); });
+  mfem::forall_switch(
+      use_dev, N, [=] MFEM_HOST_DEVICE(int i)
+      { X[i] = (X[i] > 0) ? real_t{1} : ((X[i] < 0) ? real_t{-1} : real_t{0}); });
 }
 
 template <>
@@ -616,12 +651,13 @@ void SetRandomSign(MPI_Comm comm, ComplexVector &x, int seed)
   const int N = x.Size();
   auto *XR = x.Real().ReadWrite(use_dev);
   auto *XI = x.Imag().ReadWrite(use_dev);
-  mfem::forall_switch(use_dev, N,
-                      [=] MFEM_HOST_DEVICE(int i)
-                      {
-                        XR[i] = (XR[i] > 0.0) ? 1.0 : ((XR[i] < 0.0) ? -1.0 : 0.0);
-                        XI[i] = (XI[i] > 0.0) ? 1.0 : ((XI[i] < 0.0) ? -1.0 : 0.0);
-                      });
+  mfem::forall_switch(
+      use_dev, N,
+      [=] MFEM_HOST_DEVICE(int i)
+      {
+        XR[i] = (XR[i] > 0) ? real_t{1} : ((XR[i] < 0) ? real_t{-1} : real_t{0});
+        XI[i] = (XI[i] > 0) ? real_t{1} : ((XI[i] < 0) ? real_t{-1} : real_t{0});
+      });
 }
 
 namespace
@@ -630,21 +666,21 @@ namespace
 // The sums of HostSums over [0, N). With several threads, each sums a contiguous block and
 // the blocks are added in order, so the result only depends on the number of threads.
 template <int M, typename Function>
-std::array<double, M> ThreadedHostSums(int N, Function &&f)
+std::array<real_t, M> ThreadedHostSums(int N, Function &&f)
 {
   const int nt = utils::GetMaxThreads();
   if (nt == 1)
   {
     return HostSums<M>(0, N, f);
   }
-  std::vector<std::array<double, M>> blocks(nt, std::array<double, M>{});
+  std::vector<std::array<real_t, M>> blocks(nt, std::array<real_t, M>{});
   PalacePragmaOmp(parallel)
   {
     const std::int64_t t = utils::GetThreadNum(), T = utils::GetNumActiveThreads();
     blocks[t] =
         HostSums<M>(static_cast<int>(N * t / T), static_cast<int>(N * (t + 1) / T), f);
   }
-  std::array<double, M> sum = {};
+  std::array<real_t, M> sum = {};
   for (const auto &block : blocks)
   {
     for (int m = 0; m < M; m++)
@@ -661,7 +697,7 @@ struct SumsReducer
 {
   struct value_type
   {
-    double v[K];
+    real_t v[K];
   };
   static MFEM_HOST_DEVICE void Join(value_type &a, const value_type &b)
   {
@@ -684,7 +720,7 @@ bool UseDeviceSums(bool use_dev)
 // reduction kernel and one copy to the host on the device (if dev), ThreadedHostSums on the
 // host.
 template <int K, typename Function>
-std::array<double, K> Sums(int N, bool dev, Function &&f)
+std::array<real_t, K> Sums(int N, bool dev, Function &&f)
 {
   if (dev)
   {
@@ -700,7 +736,7 @@ std::array<double, K> Sums(int N, bool dev, Function &&f)
                              [&](int i)
                              {
                                // -0.0 + x == x, so the additions to it fold away.
-                               std::array<double, K> t;
+                               std::array<real_t, K> t;
                                t.fill(-0.0);
                                f(i, t.data());
                                return t;
@@ -709,16 +745,16 @@ std::array<double, K> Sums(int N, bool dev, Function &&f)
 
 }  // namespace
 
-double LocalDot(const Vector &x, const Vector &y)
+real_t LocalDot(const Vector &x, const Vector &y)
 {
   MFEM_ASSERT(x.Size() == y.Size(), "Size mismatch for vector inner product!");
   const bool dev = UseDeviceSums(x.UseDevice() || y.UseDevice());
   const auto *X = x.Read(dev), *Y = y.Read(dev);
   return Sums<1>(x.Size(), dev,
-                 [=] MFEM_HOST_DEVICE(int i, double *s) { s[0] += Y[i] * X[i]; })[0];
+                 [=] MFEM_HOST_DEVICE(int i, real_t *s) { s[0] += Y[i] * X[i]; })[0];
 }
 
-std::complex<double> LocalDot(const ComplexVector &x, const ComplexVector &y)
+std::complex<real_t> LocalDot(const ComplexVector &x, const ComplexVector &y)
 {
   // A single pass over the data instead of one per real inner product.
   MFEM_ASSERT(x.Size() == y.Size(), "Size mismatch for vector inner product!");
@@ -726,12 +762,12 @@ std::complex<double> LocalDot(const ComplexVector &x, const ComplexVector &y)
   const auto *XR = x.Real().Read(dev), *XI = x.Imag().Read(dev);
   if (&x == &y)
   {
-    return Sums<1>(x.Size(), dev, [=] MFEM_HOST_DEVICE(int i, double *s)
+    return Sums<1>(x.Size(), dev, [=] MFEM_HOST_DEVICE(int i, real_t *s)
                    { s[0] += XR[i] * XR[i] + XI[i] * XI[i]; })[0];
   }
   const auto *YR = y.Real().Read(dev), *YI = y.Imag().Read(dev);
   const auto sum = Sums<2>(x.Size(), dev,
-                           [=] MFEM_HOST_DEVICE(int i, double *s)
+                           [=] MFEM_HOST_DEVICE(int i, real_t *s)
                            {
                              s[0] += YR[i] * XR[i] + YI[i] * XI[i];
                              s[1] += YR[i] * XI[i] - YI[i] * XR[i];
@@ -739,20 +775,20 @@ std::complex<double> LocalDot(const ComplexVector &x, const ComplexVector &y)
   return {sum[0], sum[1]};
 }
 
-double LocalSum(const Vector &x)
+real_t LocalSum(const Vector &x)
 {
   const bool dev = UseDeviceSums(x.UseDevice());
   const auto *X = x.Read(dev);
   return Sums<1>(x.Size(), dev,
-                 [=] MFEM_HOST_DEVICE(int i, double *s) { s[0] += X[i]; })[0];
+                 [=] MFEM_HOST_DEVICE(int i, real_t *s) { s[0] += X[i]; })[0];
 }
 
-std::complex<double> LocalSum(const ComplexVector &x)
+std::complex<real_t> LocalSum(const ComplexVector &x)
 {
   const bool dev = UseDeviceSums(x.UseDevice());
   const auto *XR = x.Real().Read(dev), *XI = x.Imag().Read(dev);
   const auto sum = Sums<2>(x.Size(), dev,
-                           [=] MFEM_HOST_DEVICE(int i, double *s)
+                           [=] MFEM_HOST_DEVICE(int i, real_t *s)
                            {
                              s[0] += XR[i];
                              s[1] += XI[i];
@@ -761,7 +797,7 @@ std::complex<double> LocalSum(const ComplexVector &x)
 }
 
 template <>
-void AXPY(double alpha, const Vector &x, Vector &y)
+void AXPY(real_t alpha, const Vector &x, Vector &y)
 {
   if (alpha == 1.0)
   {
@@ -774,41 +810,41 @@ void AXPY(double alpha, const Vector &x, Vector &y)
 }
 
 template <>
-void AXPY(double alpha, const ComplexVector &x, ComplexVector &y)
+void AXPY(real_t alpha, const ComplexVector &x, ComplexVector &y)
 {
   y.AXPY(alpha, x);
 }
 
 template <>
-void AXPY(std::complex<double> alpha, const ComplexVector &x, ComplexVector &y)
+void AXPY(std::complex<real_t> alpha, const ComplexVector &x, ComplexVector &y)
 {
   y.AXPY(alpha, x);
 }
 
 template <>
-void AXPBY(double alpha, const Vector &x, double beta, Vector &y)
+void AXPBY(real_t alpha, const Vector &x, real_t beta, Vector &y)
 {
   add(alpha, x, beta, y, y);
 }
 
 template <>
-void AXPBY(std::complex<double> alpha, const ComplexVector &x, std::complex<double> beta,
+void AXPBY(std::complex<real_t> alpha, const ComplexVector &x, std::complex<real_t> beta,
            ComplexVector &y)
 {
   y.AXPBY(alpha, x, beta);
 }
 
 template <>
-void AXPBY(double alpha, const ComplexVector &x, double beta, ComplexVector &y)
+void AXPBY(real_t alpha, const ComplexVector &x, real_t beta, ComplexVector &y)
 {
   y.AXPBY(alpha, x, beta);
 }
 
 template <>
-void AXPBYPCZ(double alpha, const Vector &x, double beta, const Vector &y, double gamma,
+void AXPBYPCZ(real_t alpha, const Vector &x, real_t beta, const Vector &y, real_t gamma,
               Vector &z)
 {
-  if (gamma == 0.0)
+  if (gamma == real_t{0})
   {
     add(alpha, x, beta, y, z);
   }
@@ -820,21 +856,21 @@ void AXPBYPCZ(double alpha, const Vector &x, double beta, const Vector &y, doubl
 }
 
 template <>
-void AXPBYPCZ(std::complex<double> alpha, const ComplexVector &x, std::complex<double> beta,
-              const ComplexVector &y, std::complex<double> gamma, ComplexVector &z)
+void AXPBYPCZ(std::complex<real_t> alpha, const ComplexVector &x, std::complex<real_t> beta,
+              const ComplexVector &y, std::complex<real_t> gamma, ComplexVector &z)
 {
   z.AXPBYPCZ(alpha, x, beta, y, gamma);
 }
 
 template <>
-void AXPBYPCZ(double alpha, const ComplexVector &x, double beta, const ComplexVector &y,
-              double gamma, ComplexVector &z)
+void AXPBYPCZ(real_t alpha, const ComplexVector &x, real_t beta, const ComplexVector &y,
+              real_t gamma, ComplexVector &z)
 {
   z.AXPBYPCZ(alpha, x, beta, y, gamma);
 }
 
 template <>
-void AXPYAndAYPX(double alpha, Vector &x, Vector &y, double beta, const Vector &z)
+void AXPYAndAYPX(real_t alpha, Vector &x, Vector &y, real_t beta, const Vector &z)
 {
   MFEM_ASSERT(y.Size() == x.Size() && z.Size() == x.Size(),
               "Size mismatch for vector updates!");
@@ -853,14 +889,14 @@ void AXPYAndAYPX(double alpha, Vector &x, Vector &y, double beta, const Vector &
 }
 
 template <>
-void AXPYAndAYPX(std::complex<double> alpha, ComplexVector &x, ComplexVector &y,
-                 std::complex<double> beta, const ComplexVector &z)
+void AXPYAndAYPX(std::complex<real_t> alpha, ComplexVector &x, ComplexVector &y,
+                 std::complex<real_t> beta, const ComplexVector &z)
 {
   MFEM_ASSERT(y.Size() == x.Size() && z.Size() == x.Size(),
               "Size mismatch for vector updates!");
   const bool use_dev = x.UseDevice() || y.UseDevice() || z.UseDevice();
   const int N = x.Size();
-  const double ar = alpha.real(), ai = alpha.imag(), br = beta.real(), bi = beta.imag();
+  const real_t ar = alpha.real(), ai = alpha.imag(), br = beta.real(), bi = beta.imag();
   const auto *ZR = z.Real().Read(use_dev);
   const auto *ZI = z.Imag().Read(use_dev);
   auto *XR = x.Real().ReadWrite(use_dev);
@@ -891,8 +927,8 @@ void LinearCombination(std::span<const Vector> X, const double *C,
   // output, Read() of the same memory would not copy its host data to the device. With add,
   // read the outputs first: on MFEM's debug device, reading an alias protects its host
   // memory, from which ReadWrite() of the output would then copy.
-  std::vector<const double *> XP(n);
-  double *YP[K], S[K];
+  std::vector<const real_t *> XP(n);
+  real_t *YP[K], S[K];
   auto outputs = [&]()
   {
     for (int k = 0; k < K; k++)
@@ -949,8 +985,8 @@ void LinearCombination(std::span<const Vector> X, const double *C,
                 "Too many terms of a linear combination alias an output!");
     for (int j0 = 0; j0 == 0 || j0 < nz; j0 += chunk)
     {
-      const double *XC[chunk] = {};
-      double CC[chunk][K] = {};
+      const real_t *XC[chunk] = {};
+      real_t CC[chunk][K] = {};
       const int nc = std::min(chunk, nz - j0);
       for (int j = 0; j < nc; j++)
       {
@@ -961,14 +997,14 @@ void LinearCombination(std::span<const Vector> X, const double *C,
       mfem::forall(N,
                    [=] MFEM_HOST_DEVICE(int i)
                    {
-                     double y[K];
+                     real_t y[K];
                      for (int k = 0; k < K; k++)
                      {
                        y[k] = acc ? YP[k][i] : 0.0;
                      }
                      for (int j = 0; j < nc; j++)
                      {
-                       const double x = XC[j][i];
+                       const real_t x = XC[j][i];
                        for (int k = 0; k < K; k++)
                        {
                          if (CC[j][k] != 0.0)
@@ -996,7 +1032,7 @@ void LinearCombination(std::span<const Vector> X, const double *C,
   for (int b = 0; b < N; b += B)
   {
     const int len = std::min(B, N - b);
-    double y[K][Bmax];
+    real_t y[K][Bmax];
     for (int k = 0; k < K; k++)
     {
       for (int i = 0; i < len; i++)
@@ -1006,7 +1042,7 @@ void LinearCombination(std::span<const Vector> X, const double *C,
     }
     for (int j : terms)
     {
-      const double *Xj = XP[j] + b;
+      const real_t *Xj = XP[j] + b;
       for (int k = 0; k < K; k++)
       {
         if (const double c = C[k + K * j]; c != 0.0)
@@ -1073,7 +1109,7 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
   }
   const int N = X[0].Size();
   const bool dev = mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
-  std::vector<const double *> P(m + k);
+  std::vector<const real_t *> P(m + k);
   for (int i = 0; i < m + k; i++)
   {
     const Vector &x = (i < m) ? X[i] : *Y[i - m];
@@ -1089,7 +1125,7 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
   // neighboring entries, with enough slices to fill the device, and a thread computes the
   // products of a slice of one X with all Y of a launch, so that each X is read once from
   // memory. The vectors of a launch are kernel arguments (under 4 KB), so that nothing is
-  // copied to the device. The partial sums take at most max_partial doubles.
+  // copied to the device. The partial sums take at most max_partial values.
   constexpr int B = 1024, max_partial = 1 << 22;
   const int nb = std::max(
       1, std::min({dev ? std::max(N, 1) : (N + B - 1) / B,
@@ -1107,17 +1143,17 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
       for (int j0 = 0; j0 < k; j0 += ny)
       {
         const int mc = std::min(nx, m - i0), kc = std::min(ny, k - j0);
-        const double *XC[nx] = {}, *YC[ny] = {};
+        const real_t *XC[nx] = {}, *YC[ny] = {};
         std::copy_n(P.begin() + i0, mc, XC);
         std::copy_n(P.begin() + m + j0, kc, YC);
         mfem::forall(nb * mc,
                      [=] MFEM_HOST_DEVICE(int t)
                      {
                        const int b = t % nb, i = t / nb;
-                       double s[ny] = {};
+                       real_t s[ny] = {};
                        for (int e = b; e < N; e += nb)
                        {
-                         const double x = XC[i][e];
+                         const real_t x = XC[i][e];
                          for (int j = 0; j < ny; j++)
                          {
                            if (j < kc)
@@ -1144,10 +1180,10 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
     mfem::forall_2D(mk, bs, 1,
                     [=] MFEM_HOST_DEVICE(int p)
                     {
-                      MFEM_SHARED double sm[bs];
+                      MFEM_SHARED real_t sm[bs];
                       MFEM_FOREACH_THREAD(t, x, bs)
                       {
-                        double sum = 0.0;
+                        real_t sum = 0.0;
                         for (int b = t; b < nb; b += bs)
                         {
                           sum += PS[p + b * mk];
@@ -1177,7 +1213,7 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
   {
     // The products of the entries of slice b.
     const int b = t / mk, q = t % mk, i = q / k, j = q % k;
-    const double *x = P[i], *y = P[m + j];
+    const real_t *x = P[i], *y = P[m + j];
     S[b * mk + i + j * m] = HostSums<1>(b * len, std::min(N, (b + 1) * len),
                                         [=](int e) { return std::array{x[e] * y[e]}; })[0];
   }
@@ -1191,7 +1227,7 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
   }
 }
 
-void Sqrt(Vector &x, double s)
+void Sqrt(Vector &x, real_t s)
 {
   const bool use_dev = x.UseDevice();
   const int N = x.Size();

@@ -18,6 +18,7 @@
 #include "utils/constants.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -63,15 +64,16 @@ LumpedPortData::LumpedPortData(const config::LumpedPortData &data,
   {
     mfem::Array<int> attr_list;
     attr_list.Append(elem.attributes.data(), elem.attributes.size());
+    const std::array<real_t, 3> dir{static_cast<real_t>(elem.direction[0]),
+                                    static_cast<real_t>(elem.direction[1]),
+                                    static_cast<real_t>(elem.direction[2])};
     switch (elem.coordinate_system)
     {
       case CoordinateSystem::CYLINDRICAL:
-        elems.push_back(
-            std::make_unique<CoaxialElementData>(elem.direction, attr_list, mesh));
+        elems.push_back(std::make_unique<CoaxialElementData>(dir, attr_list, mesh));
         break;
       case CoordinateSystem::CARTESIAN:
-        elems.push_back(
-            std::make_unique<UniformElementData>(elem.direction, attr_list, mesh));
+        elems.push_back(std::make_unique<UniformElementData>(dir, attr_list, mesh));
         break;
     }
   }
@@ -87,11 +89,11 @@ LumpedPortData::LumpedPortData(const config::LumpedPortData &data,
   {
     // If defined by surface properties, need to compute circuit properties for the
     // multielement port.
-    double ooR = 0.0, ooL = 0.0;
+    real_t ooR = 0.0, ooL = 0.0;
     R = L = C = 0.0;
     for (const auto &elem : elems)
     {
-      const double sq = elem->GetGeometryWidth() / elem->GetGeometryLength();
+      const real_t sq = elem->GetGeometryWidth() / elem->GetGeometryLength();
       if (std::abs(data.Rs) > 0.0)
       {
         ooR += sq / data.Rs;
@@ -116,32 +118,32 @@ LumpedPortData::LumpedPortData(const config::LumpedPortData &data,
   }
 }
 
-std::complex<double>
-LumpedPortData::GetCharacteristicImpedance(double omega,
+std::complex<real_t>
+LumpedPortData::GetCharacteristicImpedance(real_t omega,
                                            LumpedPortData::Branch branch) const
 {
   MFEM_VERIFY((L == 0.0 && C == 0.0) || branch == Branch::R || omega > 0.0,
               "Lumped port with nonzero reactance requires frequency in order to define "
               "characteristic impedance!");
-  std::complex<double> Y = 0.0;
+  std::complex<real_t> Y = 0.0;
   if (std::abs(R) > 0.0 && (branch == Branch::TOTAL || branch == Branch::R))
   {
     Y += 1.0 / R;
   }
   if (std::abs(L) > 0.0 && (branch == Branch::TOTAL || branch == Branch::L))
   {
-    Y += 1.0 / (1i * omega * L);
+    Y += real_t{1} / (std::complex<real_t>(0.0, 1.0) * omega * L);
   }
   if (std::abs(C) > 0.0 && (branch == Branch::TOTAL || branch == Branch::C))
   {
-    Y += 1i * omega * C;
+    Y += std::complex<real_t>(0.0, 1.0) * omega * C;
   }
   MFEM_VERIFY(std::abs(Y) > 0.0,
               "Characteristic impedance requested for lumped port with zero admittance!")
-  return 1.0 / Y;
+  return real_t{1} / Y;
 }
 
-double LumpedPortData::GetExcitationPower() const
+real_t LumpedPortData::GetExcitationPower() const
 {
   // The lumped port excitation is normalized to unit physical incident power over the full
   // port: 1/2 ∫ (E_inc x H_inc⋆) ⋅ n dS = 1 for a time-harmonic excitation (peak phasors),
@@ -161,11 +163,11 @@ double LumpedPortData::GetExcitationVoltage(bool time_harmonic) const
   // AddExcitationBdrCoefficients: sqrt(2) for a unit time-averaged incident power.
   if (HasExcitation())
   {
-    double V_inc = 0.0;
+    real_t V_inc = 0.0;
     for (const auto &elem : elems)
     {
-      const double Rs = GetExcitationRefResistance() * GetToSquare(*elem);
-      const double E_inc = std::sqrt(
+      const real_t Rs = GetExcitationRefResistance() * GetToSquare(*elem);
+      const real_t E_inc = std::sqrt(
           Rs / (elem->GetGeometryWidth() * elem->GetGeometryLength() * elems.size()));
       V_inc += E_inc * elem->GetGeometryLength() / elems.size();
     }
@@ -206,7 +208,7 @@ double LumpedPortData::GetReferenceVoltage() const
 }
 
 SurfaceModeCoefficient LumpedPortData::GetModeCoefficient(const LumpedElementData &elem,
-                                                          double coeff) const
+                                                          real_t coeff) const
 {
   SurfaceModeCoefficient mode;
   mode.attr_list = elem.GetAttrList();
@@ -276,7 +278,7 @@ void LumpedPortData::InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespa
   }
 }
 
-std::complex<double> LumpedPortData::GetPower(GridFunction &E, GridFunction &B) const
+std::complex<real_t> LumpedPortData::GetPower(GridFunction &E, GridFunction &B) const
 {
   // Compute port power, (E x H) ⋅ n = E ⋅ (-n x H), integrated over the port surface using
   // the computed E and H = μ⁻¹ B fields, where +n is the direction of propagation (into the
@@ -286,7 +288,7 @@ std::complex<double> LumpedPortData::GetPower(GridFunction &E, GridFunction &B) 
   MFEM_VERIFY((E.HasImag() && B.HasImag()) || (!E.HasImag() && !B.HasImag()),
               "Mismatch between real- and complex-valued E and B fields in port power "
               "calculation!");
-  const double weight = electromagnetics::TimeAverageWeight(E.HasImag());
+  const real_t weight = electromagnetics::TimeAverageWeight(E.HasImag());
   auto &nd_fespace = *E.ParFESpace();
   const auto &mesh = *nd_fespace.GetParMesh();
 
@@ -320,7 +322,7 @@ std::complex<double> LumpedPortData::GetPower(GridFunction &E, GridFunction &B) 
   return GetPowerLegacy(E, B);
 }
 
-std::complex<double> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunction &B) const
+std::complex<real_t> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunction &B) const
 {
   // MFEM coefficient/linear-form implementation used for unsupported dimensions and as
   // an independent numerical reference in tests. Same physical convention as GetPower.
@@ -328,7 +330,7 @@ std::complex<double> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
               "Mismatch between real- and complex-valued E and B fields in port power "
               "calculation!");
   const bool has_imag = E.HasImag();
-  const double weight = electromagnetics::TimeAverageWeight(has_imag);
+  const real_t weight = electromagnetics::TimeAverageWeight(has_imag);
   auto &nd_fespace = *E.ParFESpace();
   const auto &mesh = *nd_fespace.GetParMesh();
 
@@ -349,7 +351,7 @@ std::complex<double> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
   }
   int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
   mfem::Array<int> attr_marker = mesh::AttrToMarker(bdr_attr_max, attr_list);
-  std::complex<double> dot;
+  std::complex<real_t> dot;
   {
     mfem::LinearForm pr(&nd_fespace);
     pr.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), attr_marker);
@@ -357,7 +359,8 @@ std::complex<double> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
     pr.UseDevice(false);
     pr.Assemble();
     pr.UseDevice(true);
-    dot = -(pr * E.Real()) + (has_imag ? -1i * (pr * E.Imag()) : 0.0);
+    dot = -(pr * E.Real()) +
+          (has_imag ? -std::complex<real_t>(0.0, 1.0) * (pr * E.Imag()) : real_t{0});
   }
   if (has_imag)
   {
@@ -367,29 +370,29 @@ std::complex<double> LumpedPortData::GetPowerLegacy(GridFunction &E, GridFunctio
     pi.UseDevice(false);
     pi.Assemble();
     pi.UseDevice(true);
-    dot += -(pi * E.Imag()) + 1i * (pi * E.Real());
+    dot += -(pi * E.Imag()) + std::complex<real_t>(0.0, 1.0) * (pi * E.Real());
     Mpi::GlobalSum(1, &dot, E.ParFESpace()->GetComm());
     return weight * dot;
   }
   else
   {
-    double rdot = dot.real();
+    real_t rdot = dot.real();
     Mpi::GlobalSum(1, &rdot, E.ParFESpace()->GetComm());
     return weight * rdot;
   }
 }
 
-std::complex<double> LumpedPortData::GetSParameter(GridFunction &E) const
+std::complex<real_t> LumpedPortData::GetSParameter(GridFunction &E) const
 {
   // The S-parameter is the port voltage normalized by the peak incident voltage of a unit
   // time-averaged power wave referenced to R_ref, V_ref = sqrt(2 R_ref). Equivalently, it
   // is the projection onto the incident mode, ∫ E ⋅ H_inc dS with H_inc = sqrt(2) / (W n
   // sqrt(R_ref)), divided by the full power overlap V_inc I_inc = 2 of that mode. For
   // purely reactive ports, use the same unit reference resistance as the excitation source.
-  return GetVoltage(E) / GetReferenceVoltage();
+  return GetVoltage(E) / static_cast<real_t>(GetReferenceVoltage());
 }
 
-std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
+std::complex<real_t> LumpedPortData::GetVoltage(GridFunction &E) const
 {
   // Compute the average voltage across the port using the same mode-overlap machinery as
   // S-parameters, with the voltage normalization coefficient.
@@ -417,7 +420,7 @@ std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
   }
 
   InitializeLinearForms(*E.ParFESpace());
-  std::complex<double> dot((*v) * E.Real(), 0.0);
+  std::complex<real_t> dot((*v) * E.Real(), 0.0);
   if (E.HasImag())
   {
     dot.imag((*v) * E.Imag());
@@ -426,14 +429,14 @@ std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
   return dot;
 }
 
-void LumpedPortData::AddDampingBdrCoefficients(double coeff,
+void LumpedPortData::AddDampingBdrCoefficients(real_t coeff,
                                                MaterialPropertyCoefficient &fb) const
 {
   if (std::abs(R) > 0.0)
   {
     for (const auto &elem : elems)
     {
-      const double Rs = R * GetToSquare(*elem);
+      const real_t Rs = R * GetToSquare(*elem);
       fb.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()), coeff / Rs);
     }
   }
@@ -466,7 +469,7 @@ double LumpedPortData::GetResistorPower(const FiniteElementSpace &nd_fespace,
   Vector CE(resistor_op->Height());
   CE.UseDevice(true);
   resistor_op->Mult(E.Real(), CE);
-  double dot = linalg::LocalDot(E.Real(), CE);
+  real_t dot = linalg::LocalDot(E.Real(), CE);
   if (E.HasImag())
   {
     resistor_op->Mult(E.Imag(), CE);
@@ -552,19 +555,19 @@ void LumpedPortOperator::PrintBoundaryInfo(const Units &units, const mfem::ParMe
         fmt::format_to(out, " {:d}:", attr);
         if (std::abs(data.R) > 0.0)
         {
-          double Rs = data.R * data.GetToSquare(*elem);
+          real_t Rs = data.R * data.GetToSquare(*elem);
           fmt::format_to(out, " Rs = {:.3e} Ω/sq,",
                          units.Dimensionalize<VT::IMPEDANCE>(Rs));
         }
         if (std::abs(data.L) > 0.0)
         {
-          double Ls = data.L * data.GetToSquare(*elem);
+          real_t Ls = data.L * data.GetToSquare(*elem);
           fmt::format_to(out, " Ls = {:.3e} H/sq,",
                          units.Dimensionalize<VT::INDUCTANCE>(Ls));
         }
         if (std::abs(data.C) > 0.0)
         {
-          double Cs = data.C / data.GetToSquare(*elem);
+          real_t Cs = data.C / data.GetToSquare(*elem);
           fmt::format_to(out, " Cs = {:.3e} F/sq,",
                          units.Dimensionalize<VT::CAPACITANCE>(Cs));
         }
@@ -652,10 +655,10 @@ const LumpedPortData &LumpedPortOperator::GetPort(int idx) const
   return it->second;
 }
 
-std::map<int, std::complex<double>> LumpedPortOperator::GetPowers(GridFunction &E,
+std::map<int, std::complex<real_t>> LumpedPortOperator::GetPowers(GridFunction &E,
                                                                   GridFunction &B) const
 {
-  std::map<int, std::complex<double>> powers;
+  std::map<int, std::complex<real_t>> powers;
   if (ports.empty())
   {
     return powers;
@@ -732,7 +735,7 @@ std::map<int, std::complex<double>> LumpedPortOperator::GetPowers(GridFunction &
     {
       // Same physical convention as LumpedPortData::GetPower: the raw complex overlap is
       // weighted by 1/2 for complex peak phasors to give the time-averaged power.
-      const double weight = electromagnetics::TimeAverageWeight(E.HasImag());
+      const real_t weight = electromagnetics::TimeAverageWeight(E.HasImag());
       auto values = batched_power_func->EvalComplexPowerByAttribute(
           E, B, batched_power_bins.attr_to_port,
           static_cast<int>(batched_power_bins.port_indices.size()));
@@ -762,9 +765,9 @@ std::map<int, std::complex<double>> LumpedPortOperator::GetPowers(GridFunction &
   return powers;
 }
 
-std::map<int, std::complex<double>> LumpedPortOperator::GetVoltages(GridFunction &E) const
+std::map<int, std::complex<real_t>> LumpedPortOperator::GetVoltages(GridFunction &E) const
 {
-  std::map<int, std::complex<double>> voltages;
+  std::map<int, std::complex<real_t>> voltages;
   if (ports.empty())
   {
     return voltages;
@@ -941,7 +944,7 @@ mfem::Array<int> LumpedPortOperator::GetCsAttrList() const
   return attr_list;
 }
 
-void LumpedPortOperator::AddStiffnessBdrCoefficients(double coeff,
+void LumpedPortOperator::AddStiffnessBdrCoefficients(real_t coeff,
                                                      MaterialPropertyCoefficient &fb)
 {
   // Add lumped inductor boundaries to the bilinear form.
@@ -955,7 +958,7 @@ void LumpedPortOperator::AddStiffnessBdrCoefficients(double coeff,
     {
       for (const auto &elem : data.elems)
       {
-        const double Ls = data.L * data.GetToSquare(*elem);
+        const real_t Ls = data.L * data.GetToSquare(*elem);
         fb.AddMaterialProperty(data.mat_op.GetCeedBdrAttributes(elem->GetAttrList()),
                                coeff / Ls);
       }
@@ -963,7 +966,7 @@ void LumpedPortOperator::AddStiffnessBdrCoefficients(double coeff,
   }
 }
 
-void LumpedPortOperator::AddDampingBdrCoefficients(double coeff,
+void LumpedPortOperator::AddDampingBdrCoefficients(real_t coeff,
                                                    MaterialPropertyCoefficient &fb)
 {
   // Add lumped resistor boundaries to the bilinear form.
@@ -977,7 +980,7 @@ void LumpedPortOperator::AddDampingBdrCoefficients(double coeff,
   }
 }
 
-void LumpedPortOperator::AddMassBdrCoefficients(double coeff,
+void LumpedPortOperator::AddMassBdrCoefficients(real_t coeff,
                                                 MaterialPropertyCoefficient &fb)
 {
   // Add lumped capacitance boundaries to the bilinear form.
@@ -991,7 +994,7 @@ void LumpedPortOperator::AddMassBdrCoefficients(double coeff,
     {
       for (const auto &elem : data.elems)
       {
-        const double Cs = data.C / data.GetToSquare(*elem);
+        const real_t Cs = data.C / data.GetToSquare(*elem);
         fb.AddMaterialProperty(data.mat_op.GetCeedBdrAttributes(elem->GetAttrList()),
                                coeff * Cs);
       }
@@ -1022,7 +1025,7 @@ void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
   // part (fbr) works for time domain simulations requiring RHS -U_inc(t), while the
   // imaginary part (fbi) is only nonzero for a phase that is not a multiple of 180
   // degrees, and is for the frequency domain only.
-  const double amplitude = electromagnetics::UnitPowerAmplitude(time_harmonic);
+  const real_t amplitude = electromagnetics::UnitPowerAmplitude(time_harmonic);
   for (const auto &[idx, data] : ports)
   {
     if (data.excitation != excitation_idx)
@@ -1036,11 +1039,11 @@ void LumpedPortOperator::AddExcitationBdrCoefficients(int excitation_idx,
     // power to, so we use the unit reference |Z_R| = 1 in internal units purely to define a
     // finite drive amplitude; the reactance itself acts through the system-matrix
     // termination, not through this normalization.
-    const double R_ref = data.GetExcitationRefResistance();
+    const real_t R_ref = data.GetExcitationRefResistance();
     for (const auto &elem : data.elems)
     {
-      const double Rs = R_ref * data.GetToSquare(*elem);
-      const double Hinc =
+      const real_t Rs = R_ref * data.GetToSquare(*elem);
+      const real_t Hinc =
           amplitude / std::sqrt(Rs * elem->GetGeometryWidth() * elem->GetGeometryLength() *
                                 data.elems.size());
       if (weight.real() != 0.0)

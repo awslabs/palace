@@ -12,6 +12,7 @@
 #include <mfem.hpp>
 #include "fem/coefficient.hpp"
 #include "fem/output_functionals.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -62,7 +63,7 @@ private:
   struct InterfaceDielectricData : public SurfaceData
   {
     InterfaceDielectric type;
-    double t, epsilon, tandelta;
+    real_t t, epsilon, tandelta;
 
     // Marker of boundary attributes of interior boundaries separating the fields on their
     // two sides (thin metal sheets), for which the energies of both sides are summed.
@@ -78,7 +79,7 @@ private:
   };
   struct FarFieldData : public SurfaceData
   {
-    std::vector<std::pair<double, double>> thetaphis;
+    std::vector<std::pair<real_t, real_t>> thetaphis;
 
     // Interior surface (not only external boundaries), which requires the libCEED path.
     bool interior = false;
@@ -101,7 +102,7 @@ private:
   // owned).
   mfem::ParFiniteElementSpace &nd_fespace;
 
-  double GetLocalSurfaceIntegral(mfem::Coefficient &f,
+  real_t GetLocalSurfaceIntegral(mfem::Coefficient &f,
                                  const mfem::Array<int> &attr_marker) const;
 
   // Linear map from the dofs of one element attached to a boundary element of an
@@ -133,7 +134,7 @@ private:
   // Im{ε}-weighted electric flux functionals for complex fields in lossy dielectrics.
   mutable std::map<int, std::unique_ptr<SurfaceFunctional>> flux_funcs_imag;
   mutable std::unique_ptr<SurfaceFunctional> farfield_func;
-  mutable std::vector<std::array<double, 3>> farfield_func_dirs;
+  mutable std::vector<std::array<real_t, 3>> farfield_func_dirs;
   // Frequency-dependent materials next to the far-field boundaries on any process.
   std::vector<std::size_t> farfield_models;
 
@@ -161,23 +162,23 @@ public:
   // angular frequency of the fields, 0 for static fields: a frequency-dependent material
   // uses its complete permittivity ε(iω), and requires ω > 0. The frequency is required,
   // not defaulted, so that a caller cannot omit it for frequency-domain fields.
-  std::complex<double> GetSurfaceFlux(int idx, const GridFunction *E, const GridFunction *B,
+  std::complex<real_t> GetSurfaceFlux(int idx, const GridFunction *E, const GridFunction *B,
                                       double omega) const;
 
   // Batch version for multiple theta/phi pairs. A frequency-dependent exterior medium
   // (next to the far-field boundaries) uses its wave speed at Re ε(i Re{ω}), which must be
   // positive: the far field assumes a homogeneous, isotropic, lossless exterior.
-  std::vector<std::array<std::complex<double>, 3>>
-  GetFarFieldrE(const std::vector<std::pair<double, double>> &theta_phi_pairs,
+  std::vector<std::array<std::complex<real_t>, 3>>
+  GetFarFieldrE(const std::vector<std::pair<real_t, real_t>> &theta_phi_pairs,
                 const GridFunction &E, const GridFunction &B,
-                std::complex<double> omega) const;
+                std::complex<real_t> omega) const;
 
   // Get surface integrals computing interface dielectric energy (time-averaged for
   // complex-valued fields).
-  double GetInterfaceLossTangent(int idx) const;
+  real_t GetInterfaceLossTangent(int idx) const;
   // ω is the real angular frequency of the fields, 0 for static fields, required as for
   // GetSurfaceFlux: a frequency-dependent MS substrate uses |D_n| = |ε(iω)| |E_n|.
-  double GetInterfaceElectricFieldEnergy(int idx, const GridFunction &E,
+  real_t GetInterfaceElectricFieldEnergy(int idx, const GridFunction &E,
                                          double omega) const;
 
   // Interface dielectric energy forms over real fields e_0, ..., e_{n-1}: for each

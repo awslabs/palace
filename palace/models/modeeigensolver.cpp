@@ -32,6 +32,7 @@
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -60,7 +61,7 @@ bool AnyNonEmpty(MPI_Comm comm,
 // Block low-rank compression tolerance of MUMPS: as for the other problem types
 // (ConfigurePreconditionerSolver in ksp.cpp), MUMPS compresses its factorization only with
 // "STRUMPACKCompressionType": "BLR", and otherwise factors the matrix exactly.
-double GetMumpsBLRTol(const config::LinearSolverData &linear)
+real_t GetMumpsBLRTol(const config::LinearSolverData &linear)
 {
   return (linear.strumpack_compression_type == SparseCompression::BLR)
              ? linear.strumpack_lr_tol
@@ -73,7 +74,7 @@ double GetMumpsBLRTol(const config::LinearSolverData &linear)
 ModeEigenSolver::ModeEigenSolver(
     const MaterialOperator &mat_op, const mfem::Vector *normal, SurfaceTerms &surface_terms,
     const FiniteElementSpace &nd_fespace, const FiniteElementSpace &h1_fespace,
-    const mfem::Array<int> &dbc_tdof_list, int num_modes, int num_vec, double eig_tol,
+    const mfem::Array<int> &dbc_tdof_list, int num_modes, int num_vec, real_t eig_tol,
     EigenvalueSolver::WhichType which_eig, const config::LinearSolverData &linear,
     EigenSolverBackend eigen_backend, int verbose, MPI_Comm solver_comm)
   : num_modes(num_modes), num_vec(num_vec), eig_tol(eig_tol), which_eig(which_eig),
@@ -108,7 +109,7 @@ ModeEigenSolver::ModeEigenSolver(
 
 ModeEigenSolver::ModeEigenSolver(BoundaryModeOperator &bmo,
                                  const mfem::Array<int> &dbc_tdof_list, int num_modes,
-                                 int num_vec, double eig_tol,
+                                 int num_vec, real_t eig_tol,
                                  EigenvalueSolver::WhichType which_eig,
                                  const config::LinearSolverData &linear,
                                  EigenSolverBackend eigen_backend, int verbose)
@@ -151,7 +152,7 @@ void ModeEigenSolver::Init(MPI_Comm solver_comm)
   // Initial space which satisfies the Dirichlet BCs.
   v0.SetSize(nd_size + h1_size);
   v0.UseDevice(true);
-  v0 = std::complex<double>(1.0, 0.0);
+  v0 = std::complex<real_t>(1.0, 0.0);
   linalg::SetSubVector(v0, nd_size, nd_size + h1_size, 0.0);
   linalg::SetSubVector(v0, dbc_tdof_list, 0.0);
 
@@ -179,15 +180,15 @@ void ModeEigenSolver::Init(MPI_Comm solver_comm)
   }
 }
 
-void ModeEigenSolver::AssembleFrequencyDependent(std::complex<double> omega, double sigma)
+void ModeEigenSolver::AssembleFrequencyDependent(std::complex<real_t> omega, real_t sigma)
 {
   last_assembled_omega = omega;
   last_assembled_sigma = sigma;
   opA = mode_op_model->Assemble(omega, sigma);
 }
 
-ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
-                                                    double sigma)
+ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<real_t> omega,
+                                                    real_t sigma)
 {
   sigma_cached = sigma;
   omega_cached = omega;
@@ -268,7 +269,7 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
       //     [Ai, -Ar]
       // MfemWrapperSolver solves A [xr; -xi] = [br; bi].
       mfem::Array2D<const mfem::HypreParMatrix *> blocks(2, 2);
-      mfem::Array2D<double> block_coeffs(2, 2);
+      mfem::Array2D<real_t> block_coeffs(2, 2);
       blocks(0, 0) = Ar;
       blocks(0, 1) = Ai;
       blocks(1, 0) = Ai;
@@ -363,12 +364,13 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
   // |Re{kn} - kn_target| alone would let a strongly evanescent mode of a lossy
   // cross-section outrank the propagating mode. The stable sort keeps the backend order for
   // exact ties.
-  const double kn_target = std::sqrt(-sigma);
-  std::vector<double> distance(num_conv);
+  const real_t kn_target = std::sqrt(-sigma);
+  std::vector<real_t> distance(num_conv);
   for (int i = 0; i < num_conv; i++)
   {
     distance[i] = mode_assembly::TargetDistance(
-        mode_assembly::PropagationConstant(-sigma - 1.0 / eigen->GetEigenvalue(i), omega),
+        mode_assembly::PropagationConstant(-sigma - real_t{1} / eigen->GetEigenvalue(i),
+                                           omega),
         kn_target);
   }
   mode_perm.resize(num_conv);
@@ -383,7 +385,7 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
   return {num_conv, sigma};
 }
 
-void ModeEigenSolver::SetSynthesisTol(double eig_tol_new, double ksp_tol_new)
+void ModeEigenSolver::SetSynthesisTol(real_t eig_tol_new, real_t ksp_tol_new)
 {
   eig_tol = eig_tol_new;
   if (eigen)
@@ -401,7 +403,7 @@ void ModeEigenSolver::ConfigureReducedModelTraining(std::size_t max_basis_size)
   reduced_model->ConfigureTraining(max_basis_size);
 }
 
-void ModeEigenSolver::EnableReducedModel(double adaptive_tol, double basis_limit_factor)
+void ModeEigenSolver::EnableReducedModel(real_t adaptive_tol, real_t basis_limit_factor)
 {
   // The basis is only stored on the processes with port unknowns. A reduced solve costs
   // O(n³) for n basis vectors, in the dense eigenvalue problem, and an exact solve of the
@@ -413,7 +415,7 @@ void ModeEigenSolver::EnableReducedModel(double adaptive_tol, double basis_limit
   if (basis_limit_factor > 0.0)
   {
     const auto num_unknowns =
-        static_cast<double>(nd_fespace.GlobalTrueVSize() + h1_fespace.GlobalTrueVSize());
+        static_cast<real_t>(nd_fespace.GlobalTrueVSize() + h1_fespace.GlobalTrueVSize());
     basis_limit =
         std::max(static_cast<std::size_t>(basis_limit_factor * std::sqrt(num_unknowns)),
                  std::size_t{1});
@@ -422,13 +424,13 @@ void ModeEigenSolver::EnableReducedModel(double adaptive_tol, double basis_limit
                         last_assembled_omega, last_assembled_sigma);
 }
 
-std::complex<double> ModeEigenSolver::GetEigenvalue(int i) const
+std::complex<real_t> ModeEigenSolver::GetEigenvalue(int i) const
 {
   return reduced_model->HasSolution() ? reduced_model->GetEigenvalue(i)
                                       : eigen->GetEigenvalue(mode_perm[i]);
 }
 
-double ModeEigenSolver::GetError(int i, EigenvalueSolver::ErrorType type) const
+real_t ModeEigenSolver::GetError(int i, EigenvalueSolver::ErrorType type) const
 {
   if (reduced_model->HasSolution())
   {
@@ -451,12 +453,12 @@ void ModeEigenSolver::GetEigenvector(int i, ComplexVector &x) const
   }
 }
 
-std::complex<double> ModeEigenSolver::GetPropagationConstant(int i) const
+std::complex<real_t> ModeEigenSolver::GetPropagationConstant(int i) const
 {
-  return mode_assembly::PropagationConstant(-sigma_cached - 1.0 / GetEigenvalue(i),
+  return mode_assembly::PropagationConstant(-sigma_cached - real_t{1} / GetEigenvalue(i),
                                             omega_cached);
 }
-bool ModeEigenSolver::IsPropagating(std::complex<double> kn)
+bool ModeEigenSolver::IsPropagating(std::complex<real_t> kn)
 {
   return std::abs(kn.imag()) < 0.1 * std::abs(kn.real()) && std::abs(kn.real()) > 0.0;
 }
@@ -768,7 +770,7 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
 }
 
 std::unique_ptr<ComplexMultigridOperator>
-ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
+ModeEigenSolver::AssembleAttPreconditioner(real_t omega, real_t sigma) const
 {
   MFEM_VERIFY(bmo, "AssembleAttPreconditioner requires BMO ctor (2D domain path)!");
   const auto &nd_spaces = bmo->GetNDSpaceHierarchy();
@@ -795,8 +797,8 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
   // conductor meshed as a volume, where a preconditioner without it would be that of
   // vacuum.
   const bool shifted = linear.pc_mat_shifted, real_pc = linear.pc_mat_real;
-  const double mass_coeff = shifted ? std::abs(omega * omega) : (-omega * omega);
-  const double shift_coeff = shifted ? std::abs(sigma) : (-sigma);
+  const real_t mass_coeff = shifted ? std::abs(omega * omega) : (-omega * omega);
+  const real_t shift_coeff = shifted ? std::abs(sigma) : (-sigma);
   MaterialPropertyCoefficient fr(
       attr_to_mat, real_pc ? mat_op.GetPermittivityAbs() : mat_op.GetPermittivityReal(),
       mass_coeff);
@@ -827,10 +829,11 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
           i, std::complex<double>(0.0, omega));
       const auto attrs =
           mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i));
-      fr.AddMaterialProperty(attrs, shifted ? std::abs(g.real()) : g.real());
+      fr.AddMaterialProperty(attrs,
+                             static_cast<real_t>(shifted ? std::abs(g.real()) : g.real()));
       if (g.imag() != 0.0)
       {
-        (real_pc ? fr : fi).AddMaterialProperty(attrs, g.imag());
+        (real_pc ? fr : fi).AddMaterialProperty(attrs, static_cast<real_t>(g.imag()));
       }
     }
   }
@@ -843,7 +846,7 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
   const int max_bdr_attr = mat_op.MaxCeedBdrAttribute();
   MaterialPropertyCoefficient fbr(max_bdr_attr), fbi(max_bdr_attr);
   auto &fb_loss = real_pc ? fbr : fbi;
-  const double damp_coeff = real_pc ? std::abs(omega) : omega;
+  const real_t damp_coeff = real_pc ? std::abs(omega) : omega;
   surface_terms.AddStiffnessBdrCoefficients(1.0, fbr);
   surface_terms.AddMassBdrCoefficients(mass_coeff, fbr);
   surface_terms.AddDampingBdrCoefficients(damp_coeff, fb_loss);
@@ -920,7 +923,7 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
 }
 
 std::unique_ptr<ComplexMultigridOperator>
-ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
+ModeEigenSolver::AssembleAnnPreconditioner(real_t omega) const
 {
   MFEM_VERIFY(bmo, "AssembleAnnPreconditioner requires BMO ctor (2D domain path)!");
   const auto &h1_spaces = bmo->GetH1SpaceHierarchy();
@@ -966,10 +969,10 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
           i, std::complex<double>(0.0, omega));
       const auto attrs =
           mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i));
-      fr.AddMaterialProperty(attrs, -g.real());
+      fr.AddMaterialProperty(attrs, static_cast<real_t>(-g.real()));
       if (g.imag() != 0.0)
       {
-        (real_pc ? fr : fi).AddMaterialProperty(attrs, -g.imag());
+        (real_pc ? fr : fi).AddMaterialProperty(attrs, static_cast<real_t>(-g.imag()));
       }
     }
   }
@@ -978,7 +981,7 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
   const int max_bdr_attr = mat_op.MaxCeedBdrAttribute();
   MaterialPropertyCoefficient fbr(max_bdr_attr), fbi(max_bdr_attr);
   auto &fb_loss = real_pc ? fbr : fbi;
-  const double damp_coeff = real_pc ? std::abs(omega) : omega;
+  const real_t damp_coeff = real_pc ? std::abs(omega) : omega;
   surface_terms.AddStiffnessBdrCoefficients(-1.0, fbr);
   surface_terms.AddMassBdrCoefficients(omega * omega, fbr);
   surface_terms.AddScalarDampingBdrCoefficients(-damp_coeff, fb_loss);

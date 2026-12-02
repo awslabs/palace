@@ -24,7 +24,7 @@ namespace
 // Max-norm of x - y relative to the max-norm of y, over all processes.
 double RelMaxDiff(MPI_Comm comm, const mfem::Vector &x, const mfem::Vector &y)
 {
-  double d[2] = {0.0, 0.0};
+  real_t d[2] = {0.0, 0.0};
   for (int i = 0; i < x.Size(); i++)
   {
     d[0] = std::max(d[0], std::abs(x[i] - y[i]));

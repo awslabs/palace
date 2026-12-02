@@ -11,6 +11,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -21,10 +22,10 @@ namespace
 
 // Horner evaluation of a polynomial with real coefficients stored highest-degree-first,
 // i.e. coeffs = {c_n, ..., c_1, c_0} represents c_n s^n + ... + c_1 s + c_0.
-std::complex<double> EvalPoly(const std::vector<double> &coeffs, std::complex<double> s)
+std::complex<real_t> EvalPoly(const std::vector<real_t> &coeffs, std::complex<real_t> s)
 {
-  std::complex<double> val = 0.0;
-  for (double c : coeffs)
+  std::complex<real_t> val = 0.0;
+  for (real_t c : coeffs)
   {
     val = val * s + c;
   }
@@ -32,7 +33,7 @@ std::complex<double> EvalPoly(const std::vector<double> &coeffs, std::complex<do
 }
 
 // Effective polynomial degree (ignoring leading zero coefficients). Returns -1 if all zero.
-int EffectiveDegree(const std::vector<double> &coeffs)
+int EffectiveDegree(const std::vector<real_t> &coeffs)
 {
   const int n = static_cast<int>(coeffs.size());
   for (int i = 0; i < n; i++)
@@ -47,8 +48,8 @@ int EffectiveDegree(const std::vector<double> &coeffs)
 
 // Polynomial long division a = q·b + r with deg(r) < deg(b), real coefficients stored
 // highest-degree-first. An empty vector is the zero polynomial.
-void PolyDivMod(std::vector<double> a, std::vector<double> b, std::vector<double> &q,
-                std::vector<double> &r)
+void PolyDivMod(std::vector<real_t> a, std::vector<real_t> b, std::vector<real_t> &q,
+                std::vector<real_t> &r)
 {
   // Strip leading zero coefficients of the divisor.
   std::size_t lead = 0;
@@ -68,7 +69,7 @@ void PolyDivMod(std::vector<double> a, std::vector<double> b, std::vector<double
   q.assign(a.size() - db, 0.0);
   for (std::size_t i = 0; i + db < a.size(); i++)
   {
-    const double c = a[i] / b[0];
+    const real_t c = a[i] / b[0];
     q[i] = c;
     for (std::size_t j = 0; j <= db; j++)
     {
@@ -127,14 +128,14 @@ void SurfaceRationalImpedanceOperator::SetUpBoundaryProperties(
                 "Rational impedance boundary requires nonempty \"Numerator\" and "
                 "\"Denominator\" coefficient lists!");
     auto &bdr = boundaries.emplace_back();
-    bdr.num = data.num;
-    bdr.den = data.den;
+    bdr.num.assign(data.num.begin(), data.num.end());
+    bdr.den.assign(data.den.begin(), data.den.end());
     // Long division of the Robin coefficient g(s) = s·D(s)/N(s) = P(s) + R(s)/N(s): the
     // polynomial part P is exactly representable in a polynomial eigenvalue pencil, while
     // the strictly proper remainder R/N carries the poles of g (the zeros of Zs). This is
     // the exact split of the term of SurfaceTerms, for circuit synthesis and the seed of
     // the nonlinear eigensolver.
-    std::vector<double> sD = bdr.den;
+    std::vector<real_t> sD = bdr.den;
     sD.push_back(0.0);  // s·D(s)
     PolyDivMod(std::move(sD), bdr.num, bdr.robin_quotient, bdr.robin_remainder);
     // Passivity necessary condition at infinity: a positive-real (passive) impedance has
@@ -193,7 +194,7 @@ mfem::Array<int> SurfaceRationalImpedanceOperator::GetAttrList() const
 }
 
 void SurfaceRationalImpedanceOperator::AddUnitBdrCoefficients(
-    int idx, MaterialPropertyCoefficient &fb, double coeff) const
+    int idx, MaterialPropertyCoefficient &fb, real_t coeff) const
 {
   const auto &bdr = boundaries[idx];
   for (auto attr : bdr.attr_list)
@@ -203,12 +204,12 @@ void SurfaceRationalImpedanceOperator::AddUnitBdrCoefficients(
   }
 }
 
-std::complex<double>
+std::complex<real_t>
 SurfaceRationalImpedanceOperator::EvalRobinCoefficient(int idx,
-                                                       std::complex<double> s) const
+                                                       std::complex<real_t> s) const
 {
   const auto &bdr = boundaries[idx];
-  const std::complex<double> N = EvalPoly(bdr.num, s);
+  const std::complex<real_t> N = EvalPoly(bdr.num, s);
   MFEM_VERIFY(std::abs(N) > 0.0,
               "Rational impedance boundary has a transmission zero (Zs = 0) at the "
               "evaluation frequency; the admittance iω/Zs is singular!");
@@ -224,7 +225,7 @@ double SurfaceRationalImpedanceOperator::GetStaticRobinCoefficient(int idx) cons
   // Robin coefficient is g(s) = s·D/N ~ (d/n) s^(1 + zd - zn), also when N and D have a
   // common factor s.
   const auto &bdr = boundaries[idx];
-  auto LowestOrder = [](const std::vector<double> &p)
+  auto LowestOrder = [](const auto &p)
   {
     std::size_t z = 0;
     while (z < p.size() && p[p.size() - 1 - z] == 0.0)
@@ -252,25 +253,26 @@ bool SurfaceRationalImpedanceOperator::CheckPassivity(int idx, double omega)
   {
     return false;
   }
-  const std::complex<double> s(0.0, omega);  // s = iω (nondimensional)
-  const std::complex<double> Y = EvalPoly(bdr.den, s) / EvalPoly(bdr.num, s);
+  const std::complex<real_t> s(0.0, omega);  // s = iω (nondimensional)
+  const std::complex<real_t> Y = EvalPoly(bdr.den, s) / EvalPoly(bdr.num, s);
   if (Y.real() < -1.0e-9 * std::abs(Y))
   {
-    const double f_ghz = omega * freq_scale / (2.0 * std::numbers::pi);
+    const real_t f_ghz = omega * freq_scale / (2.0 * std::numbers::pi);
     Mpi::Warning("Rational impedance boundary (attribute {:d}) is not passive at "
                  "f = {:.4f} GHz: Re(Zs) = {:.3e} < 0!\n",
-                 bdr.attr_list.Size() ? bdr.attr_list[0] : -1, f_ghz, (1.0 / Y).real());
+                 bdr.attr_list.Size() ? bdr.attr_list[0] : -1, f_ghz,
+                 (real_t{1} / Y).real());
     bdr.warned_passivity = true;
     return true;
   }
   return false;
 }
 
-std::complex<double>
-SurfaceRationalImpedanceOperator::EvalRobinRemainder(int idx, std::complex<double> s) const
+std::complex<real_t>
+SurfaceRationalImpedanceOperator::EvalRobinRemainder(int idx, std::complex<real_t> s) const
 {
   const auto &bdr = boundaries[idx];
-  const std::complex<double> N = EvalPoly(bdr.num, s);
+  const std::complex<real_t> N = EvalPoly(bdr.num, s);
   MFEM_VERIFY(std::abs(N) > 0.0,
               "Rational impedance boundary has a transmission zero (Zs = 0) at the "
               "evaluation frequency; the admittance iω/Zs is singular!");

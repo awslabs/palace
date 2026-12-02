@@ -25,7 +25,7 @@ CEED_QFUNCTION_HELPER CeedScalar AdjJt22(const CeedScalar J[4], CeedScalar adjJt
   adjJt[1] = -J[2];
   adjJt[2] = -J[1];
   adjJt[3] = J[0];
-  return ComputeDet ? (J[0] * J[3] - J[1] * J[2]) : 0.0;
+  return ComputeDet ? (J[0] * J[3] - J[1] * J[2]) : (CeedScalar)0.0;
 }
 
 CEED_QFUNCTION_HELPER void MatUnpack22(const CeedScalar *A, const CeedInt A_stride,

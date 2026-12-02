@@ -37,7 +37,7 @@ private:
   {
     constexpr std::size_t p = std::is_same_v<VecType, ComplexVector> ? 2 : 1;
     std::vector<Vector> parts(p * V.size());
-    std::vector<ScalarType> d(p * V.size());
+    std::vector<std::conditional_t<p == 2, std::complex<double>, double>> d(p * V.size());
     for (std::size_t k = 0; k < V.size(); k++)
     {
       if constexpr (p == 2)
@@ -194,7 +194,7 @@ public:
     {
       // The residuals b - Σⱼ cⱼ A Xⱼ and b - alpha A X₀ = b - (Q₀ᴴ b) Q₀, in Q.
       Combine(images, c, Q[1]);
-      linalg::AXPBY(1.0, b, -1.0, Q[1]);
+      linalg::AXPBY(real_t{1}, b, real_t{-1}, Q[1]);
       linalg::AXPBY(ScalarType(1.0), b, -qb, Q[0]);
       double res[2] = {std::real(LocalDot(Q[1], Q[1])), std::real(LocalDot(Q[0], Q[0]))};
       Mpi::GlobalSum(2, res, comm);

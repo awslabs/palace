@@ -6,6 +6,7 @@
 #include <mfem.hpp>
 #include "linalg/chebyshev.hpp"
 #include "linalg/rap.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -13,7 +14,7 @@ namespace palace
 template <OperatorType OperType>
 DistRelaxationSmoother<OperType>::DistRelaxationSmoother(
     MPI_Comm comm, const Operator &G, int smooth_it, int cheby_smooth_it, int cheby_order,
-    double cheby_sf_max, double cheby_sf_min, bool cheby_4th_kind)
+    real_t cheby_sf_max, real_t cheby_sf_min, bool cheby_4th_kind)
   : Solver<OperType>(), pc_it(smooth_it), G(&G), A(nullptr), A_G(nullptr),
     dbc_tdof_list_G(nullptr)
 {
@@ -130,7 +131,7 @@ void DistRelaxationSmoother<OperType>::Mult2(const VecType &x, VecType &y, VecTy
 
     // y = y + G B_G Gᵀ (x - A y)
     A->Mult(y, r);
-    linalg::AXPBY(1.0, x, -1.0, r);
+    linalg::AXPBY(real_t{1}, x, real_t{-1}, r);
     RealMultTranspose(*G, r, x_G);
     if (dbc_tdof_list_G)
     {
@@ -153,7 +154,7 @@ void DistRelaxationSmoother<OperType>::MultTranspose2(const VecType &x, VecType 
     if (this->initial_guess || it > 0)
     {
       A->Mult(y, r);
-      linalg::AXPBY(1.0, x, -1.0, r);
+      linalg::AXPBY(real_t{1}, x, real_t{-1}, r);
       RealMultTranspose(*G, r, x_G);
     }
     else

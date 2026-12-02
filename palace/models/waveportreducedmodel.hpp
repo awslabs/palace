@@ -14,6 +14,8 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "models/modeoperatorassembly.hpp"
+#include "utils/aaa.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -30,14 +32,14 @@ public:
     std::size_t fallbacks = 0;
     std::size_t offline_basis_rank = 0;
     std::size_t online_basis_cap = 0;
-    double worst_residual = 0.0;
+    real_t worst_residual = 0.0;
     // Largest basis of a reduced model in use, or zero for no limit, and whether the
     // reduced model is not used because its offline basis is larger.
     std::size_t basis_limit = 0;
     bool over_basis_limit = false;
   };
 
-  WavePortReducedModel(int num_modes, double eig_tol, int nd_size, int h1_size,
+  WavePortReducedModel(int num_modes, real_t eig_tol, int nd_size, int h1_size,
                        MPI_Comm solver_comm, bool wave_port,
                        const mode_assembly::ModeOperatorModel &mode_op_model,
                        const ComplexOperator &opB);
@@ -48,8 +50,8 @@ public:
   // processes) is larger than a nonzero basis_limit, which then also caps its online
   // enrichment.
   void Enable(bool enable, std::size_t basis_size, std::size_t basis_limit,
-              double adaptive_tol, const ComplexOperator *truth_operator,
-              std::complex<double> truth_omega, double truth_sigma);
+              real_t adaptive_tol, const ComplexOperator *truth_operator,
+              std::complex<real_t> truth_omega, real_t truth_sigma);
   void ResetSolution() { has_solution = false; }
 
   bool IsEnabled() const { return enabled; }
@@ -58,7 +60,7 @@ public:
     return enabled && affine_model_ready && solver_comm != MPI_COMM_NULL &&
            basis.size() >= static_cast<std::size_t>(num_modes);
   }
-  bool TrySolve(double omega, double sigma);
+  bool TrySolve(real_t omega, real_t sigma);
 
   void ObserveExactEigenvectors(int num_converged, const EigenvalueSolver &eigen,
                                 const std::vector<int> &mode_perm);
@@ -68,23 +70,23 @@ public:
 
   const Stats &GetStats() const { return stats; }
   std::size_t GetBasisSize() const { return basis.size(); }
-  double GetTolerance() const { return tolerance; }
+  real_t GetTolerance() const { return tolerance; }
   bool HasBasis() const { return !basis.empty(); }
   bool HasSolution() const { return has_solution; }
-  std::complex<double> GetEigenvalue(int i) const { return eigenvalues.at(i); }
+  std::complex<real_t> GetEigenvalue(int i) const { return eigenvalues.at(i); }
   void GetEigenvector(int i, ComplexVector &x) const { x = eigenvectors.at(i); }
-  double GetBackwardError(int i) const { return errors.at(i); }
+  real_t GetBackwardError(int i) const { return errors.at(i); }
 
 private:
   struct ProjectedComponent
   {
     const mode_assembly::OperatorComponent *source;
     std::vector<ComplexVector> actions;
-    Eigen::MatrixXcd projection;
+    utils::CMatrix projection;
   };
 
   int num_modes;
-  double eig_tol;
+  real_t eig_tol;
   int nd_size, h1_size;
   MPI_Comm solver_comm;
   bool wave_port;
@@ -98,34 +100,34 @@ private:
   bool gram_direct_self_checked = false;
   bool gram_residual_trusted = true;
   std::size_t basis_cap = 0;
-  double tolerance = 0.0;
+  real_t tolerance = 0.0;
   Stats stats;
 
   std::vector<ComplexVector> basis;
-  std::vector<std::complex<double>> eigenvalues;
+  std::vector<std::complex<real_t>> eigenvalues;
   std::vector<ComplexVector> eigenvectors;
-  std::vector<double> errors;
+  std::vector<real_t> errors;
   std::vector<ProjectedComponent> components;
   std::vector<ComplexVector> B_actions;
-  Eigen::MatrixXcd B_projection;
-  Eigen::MatrixXcd action_gram;
-  double action_gram_max = 0.0;
+  utils::CMatrix B_projection;
+  utils::CMatrix action_gram;
+  real_t action_gram_max = 0.0;
 
   void BuildAffineModel(const ComplexOperator *truth_operator,
-                        std::complex<double> truth_omega, double truth_sigma);
+                        std::complex<real_t> truth_omega, real_t truth_sigma);
   void UpdateProjection(std::size_t old_basis_size);
   void BuildActionGram();
   const ComplexVector &Action(std::size_t col) const;
-  double ValidateAffineModel(const ComplexOperator &truth_operator, double omega,
-                             double sigma) const;
-  std::optional<double>
-  EvaluateGramResidual(const Eigen::VectorXcd &y, std::complex<double> lambda,
-                       const std::vector<std::complex<double>> &coefficients);
-  double
-  EvaluateDirectResidual(const Eigen::VectorXcd &y, std::complex<double> lambda,
-                         const std::vector<std::complex<double>> &coefficients) const;
-  bool SolveFromGram(double sigma, const Eigen::MatrixXcd &Ar,
-                     const std::vector<std::complex<double>> &coefficients);
+  real_t ValidateAffineModel(const ComplexOperator &truth_operator, real_t omega,
+                             real_t sigma) const;
+  std::optional<real_t>
+  EvaluateGramResidual(const utils::CVector &y, std::complex<real_t> lambda,
+                       const std::vector<std::complex<real_t>> &coefficients);
+  real_t
+  EvaluateDirectResidual(const utils::CVector &y, std::complex<real_t> lambda,
+                         const std::vector<std::complex<real_t>> &coefficients) const;
+  bool SolveFromGram(real_t sigma, const utils::CMatrix &Ar,
+                     const std::vector<std::complex<real_t>> &coefficients);
   bool AddBasisVector(const ComplexVector &x);
 };
 

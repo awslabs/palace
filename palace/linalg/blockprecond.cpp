@@ -118,7 +118,7 @@ void BlockDiagonalPreconditioner<OperType>::Mult(const VecType &x, VecType &y) c
   if (L10)
   {
     L10->Mult(y0, t1);
-    linalg::AXPBY(1.0, x1, -1.0, t1);
+    linalg::AXPBY(real_t{1}, x1, real_t{-1}, t1);
     pc1->Mult(t1, y1);
   }
   else

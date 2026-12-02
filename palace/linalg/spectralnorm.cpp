@@ -10,6 +10,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::linalg
 {
@@ -31,8 +32,8 @@ void MultAdjoint(const OperType &A, const VecType &x, VecType &y)
 }
 
 template <typename VecType, typename OperType>
-double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType *x0,
-                           double tol, int max_it)
+real_t LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType *x0,
+                           real_t tol, int max_it)
 {
   // Lanczos iteration for the eigenvalue of largest magnitude of B = A, or B = Aᴴ A when A
   // is not Hermitian. The extreme Ritz values converge from inside the spectrum, and much
@@ -46,7 +47,7 @@ double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
   // so that an eigenvector which becomes dominant while orthogonal to it is still found.
   // The component of the random vector along it is about start_random / √n, so the number
   // of estimates needed grows slowly with n (by about one per decade with these values).
-  constexpr double start_random = 1.0e-2;
+  constexpr real_t start_random = 1.0e-2;
   constexpr int min_warm_it = 4;
 
   const int n = A.Height();
@@ -74,11 +75,11 @@ double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
     SetRandom(comm, v);
     if (warm)
     {
-      const double norm_x0 = Norml2(comm, *x0);
+      const real_t norm_x0 = Norml2(comm, *x0);
       if (norm_x0 > 0.0 && std::isfinite(norm_x0))
       {
         v *= start_random / Norml2(comm, v);
-        AXPY(1.0 / norm_x0, *x0, v);
+        AXPY(real_t{1} / norm_x0, *x0, v);
       }
       else
       {
@@ -93,9 +94,9 @@ double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
   // while it could still become the largest in magnitude. After a restart, the first Ritz
   // value is the Rayleigh quotient of the restart vector, so convergence is only checked
   // from the second iteration.
-  std::vector<double> alpha, beta;
-  Eigen::VectorXd s;
-  double l = 0.0, r = 0.0, l_min0 = 0.0, l_max0 = 0.0;
+  std::vector<real_t> alpha, beta;
+  Eigen::Matrix<real_t, Eigen::Dynamic, 1> s;
+  real_t l = 0.0, r = 0.0, l_min0 = 0.0, l_max0 = 0.0;
   int it = 0, k = 0;
   bool converged = false;
   auto RitzVector = [&](VecType &y)
@@ -130,23 +131,25 @@ double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
     {
       AXPY(-beta.back(), V[k - 1], w);
     }
-    const double b = Norml2(comm, w);
+    const real_t b = Norml2(comm, w);
     it++;
     k++;
     if (!std::isfinite(alpha.back()) || !std::isfinite(b))
     {
-      l = std::numeric_limits<double>::quiet_NaN();
+      l = std::numeric_limits<real_t>::quiet_NaN();
       break;
     }
 
     // Extreme Ritz values, and the coefficients in the basis of the Ritz vector of the
     // largest in magnitude, plus the one at the other end when that end is tested (so that
     // a restart keeps both).
-    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig;
-    eig.computeFromTridiagonal(Eigen::Map<const Eigen::VectorXd>(alpha.data(), k),
-                               Eigen::Map<const Eigen::VectorXd>(beta.data(), k - 1),
-                               Eigen::ComputeEigenvectors);
-    const double l_min = eig.eigenvalues()(0), l_max = eig.eigenvalues()(k - 1);
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix<real_t, Eigen::Dynamic, Eigen::Dynamic>>
+        eig;
+    eig.computeFromTridiagonal(
+        Eigen::Map<const Eigen::Matrix<real_t, Eigen::Dynamic, 1>>(alpha.data(), k),
+        Eigen::Map<const Eigen::Matrix<real_t, Eigen::Dynamic, 1>>(beta.data(), k - 1),
+        Eigen::ComputeEigenvectors);
+    const real_t l_min = eig.eigenvalues()(0), l_max = eig.eigenvalues()(k - 1);
     l = std::max(std::abs(l_min), std::abs(l_max));
     const bool min_major = (-l_min > l_max);
     const bool test_min = min_major || (l_max > 0.0 && l_min < -0.5 * l);
@@ -187,7 +190,7 @@ double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
       k = 0;
     }
   }
-  const double norm = herm ? l + r : std::sqrt(l + r);
+  const real_t norm = herm ? l + r : std::sqrt(l + r);
   if (!converged)
   {
     Mpi::Warning(comm,
@@ -205,14 +208,14 @@ double LanczosSpectralNorm(MPI_Comm comm, const OperType &A, bool herm, VecType 
 
 }  // namespace
 
-double SpectralNorm(MPI_Comm comm, const Operator &A, bool sym, Vector *x0, double tol,
+real_t SpectralNorm(MPI_Comm comm, const Operator &A, bool sym, Vector *x0, real_t tol,
                     int max_it)
 {
   return LanczosSpectralNorm(comm, A, sym, x0, tol, max_it);
 }
 
-double SpectralNorm(MPI_Comm comm, const ComplexOperator &A, bool herm, ComplexVector *x0,
-                    double tol, int max_it)
+real_t SpectralNorm(MPI_Comm comm, const ComplexOperator &A, bool herm, ComplexVector *x0,
+                    real_t tol, int max_it)
 {
   return LanczosSpectralNorm(comm, A, herm, x0, tol, max_it);
 }

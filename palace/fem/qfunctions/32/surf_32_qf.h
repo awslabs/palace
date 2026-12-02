@@ -75,9 +75,9 @@ SurfHcurlField2Avg32(CeedInt i, CeedInt Q, const CeedScalar *J_v1, const CeedSca
   CeedScalar E_2[3];
   SurfHcurlField32(i, Q, J_v1, u_1, E);
   SurfHcurlField32(i, Q, J_v2, u_2, E_2);
-  E[0] = 0.5 * (E[0] + E_2[0]);
-  E[1] = 0.5 * (E[1] + E_2[1]);
-  E[2] = 0.5 * (E[2] + E_2[2]);
+  E[0] = (CeedScalar)0.5 * (E[0] + E_2[0]);
+  E[1] = (CeedScalar)0.5 * (E[1] + E_2[1]);
+  E[2] = (CeedScalar)0.5 * (E[2] + E_2[2]);
 }
 
 // Surface area: v = qw * detJ_f. Inputs: qw, grad_x_f.
@@ -289,7 +289,7 @@ CEED_QFUNCTION_HELPER CeedScalar SurfFluxFinalize(const CeedIntScalar *ctx, Ceed
     // Orient outward from the surface with the given center.
     const CeedScalar dx[3] = {x[i + Q * 0] - ctx[2].second, x[i + Q * 1] - ctx[3].second,
                               x[i + Q * 2] - ctx[4].second};
-    if (dx[0] * n[0] + dx[1] * n[1] + dx[2] * n[2] < 0.0)
+    if (dx[0] * n[0] + dx[1] * n[1] + dx[2] * n[2] < 0)
     {
       flux = -flux;
     }
@@ -310,9 +310,9 @@ CEED_QFUNCTION_HELPER void SurfFluxCombine(const CeedIntScalar *ctx,
   else
   {
     // Average the values from both sides.
-    V[0] = 0.5 * (V[0] + V_2[0]);
-    V[1] = 0.5 * (V[1] + V_2[1]);
-    V[2] = 0.5 * (V[2] + V_2[2]);
+    V[0] = (CeedScalar)0.5 * (V[0] + V_2[0]);
+    V[1] = (CeedScalar)0.5 * (V[1] + V_2[1]);
+    V[2] = (CeedScalar)0.5 * (V[2] + V_2[2]);
   }
 }
 
@@ -517,8 +517,8 @@ CEED_QFUNCTION(f_integ_surf_farfield_32)(void *__restrict__ ctx_, CeedInt Q,
     MultAx33(c0_mat, B_i, ZH_i);
     const CeedScalar c0 = c0_mat[0];  // Isotropic (verified at setup)
     const CeedScalar k_re = omega_re / c0, k_im = omega_im / c0;
-    const CeedScalar pre_re = -wdetJ * k_im / 12.566370614359172;
-    const CeedScalar pre_im = wdetJ * k_re / 12.566370614359172;
+    const CeedScalar pre_re = -wdetJ * k_im / (CeedScalar)12.566370614359172;
+    const CeedScalar pre_im = wdetJ * k_re / (CeedScalar)12.566370614359172;
 
     // n x E and n x ZH (real and imaginary parts).
     const CeedScalar nxEr[3] = {n[1] * E_r[2] - n[2] * E_r[1],
@@ -615,9 +615,9 @@ CEED_QFUNCTION(f_eval_bdr_field_2_32)(void *__restrict__ ctx_, CeedInt Q,
     CeedScalar V[3], V_2[3];
     SurfField32(ctx[0].first, i, Q, J_v1, u_1, V);
     SurfField32(ctx[0].first, i, Q, J_v2, u_2, V_2);
-    v[i + Q * 0] = ctx[1].second * 0.5 * (V[0] + V_2[0]);
-    v[i + Q * 1] = ctx[1].second * 0.5 * (V[1] + V_2[1]);
-    v[i + Q * 2] = ctx[1].second * 0.5 * (V[2] + V_2[2]);
+    v[i + Q * 0] = ctx[1].second * (CeedScalar)0.5 * (V[0] + V_2[0]);
+    v[i + Q * 1] = ctx[1].second * (CeedScalar)0.5 * (V[1] + V_2[1]);
+    v[i + Q * 2] = ctx[1].second * (CeedScalar)0.5 * (V[2] + V_2[2]);
   }
   return 0;
 }
@@ -650,7 +650,7 @@ CEED_QFUNCTION(f_eval_bdr_field_h1_2_32)(void *__restrict__ ctx_, CeedInt Q,
 
   CeedPragmaSIMD for (CeedInt i = 0; i < Q; i++)
   {
-    v[i] = ctx[1].second * 0.5 * (u_1[i] + u_2[i]);
+    v[i] = ctx[1].second * (CeedScalar)0.5 * (u_1[i] + u_2[i]);
   }
   return 0;
 }
@@ -816,7 +816,7 @@ CEED_QFUNCTION(f_eval_bdr_poynting_2_32)(void *__restrict__ ctx_, CeedInt Q,
     CeedScalar S[3], S_2[3];
     SurfPoynting32(ctx, i, Q, (CeedInt)attr_1[i], J_v1, u_e_1, u_b_1, S);
     SurfPoynting32(ctx, i, Q, (CeedInt)attr_2[i], J_v2, u_e_2, u_b_2, S_2);
-    const CeedScalar s = 0.5 * ctx[0].second;
+    const CeedScalar s = (CeedScalar)0.5 * ctx[0].second;
     v[i + Q * 0] = s * (S[0] + S_2[0]);
     v[i + Q * 1] = s * (S[1] + S_2[1]);
     v[i + Q * 2] = s * (S[2] + S_2[2]);
@@ -842,7 +842,7 @@ CEED_QFUNCTION(f_eval_bdr_energy_1_32)(void *__restrict__ ctx_, CeedInt Q,
     SurfField32(ctx[0].first, i, Q, J_v, u, F);
     CoeffUnpack3(ctx + 2, (CeedInt)attr[i], mat);
     MultAx33(mat, F, G);
-    v[i] = 0.5 * ctx[1].second * (G[0] * F[0] + G[1] * F[1] + G[2] * F[2]);
+    v[i] = (CeedScalar)0.5 * ctx[1].second * (G[0] * F[0] + G[1] * F[1] + G[2] * F[2]);
   }
   return 0;
 }
@@ -865,8 +865,8 @@ CEED_QFUNCTION(f_eval_bdr_energy_2_32)(void *__restrict__ ctx_, CeedInt Q,
     SurfField32(ctx[0].first, i, Q, J_v2, u_2, F);
     CoeffUnpack3(ctx + 2, (CeedInt)attr_2[i], mat);
     MultAx33(mat, F, G);
-    U = 0.5 * (U + G[0] * F[0] + G[1] * F[1] + G[2] * F[2]);
-    v[i] = 0.5 * ctx[1].second * U;
+    U = (CeedScalar)0.5 * (U + G[0] * F[0] + G[1] * F[1] + G[2] * F[2]);
+    v[i] = (CeedScalar)0.5 * ctx[1].second * U;
   }
   return 0;
 }
@@ -919,10 +919,10 @@ CEED_QFUNCTION(f_eval_bdr_derived_trace_32)(void *__restrict__ ctx_, CeedInt Q,
     v[i + Q * 7] = ctx[0].second * ctx[2].second * (n[1] * H[2] - n[2] * H[1]);
     v[i + Q * 8] = ctx[0].second * ctx[2].second * (n[2] * H[0] - n[0] * H[2]);
     v[i + Q * 9] = ctx[0].second * ctx[2].second * (n[0] * H[1] - n[1] * H[0]);
-    v[i + Q * 10] =
-        0.5 * ctx[6].second * ctx[3].second * (W[0] * e[0] + W[1] * e[1] + W[2] * e[2]);
-    v[i + Q * 11] =
-        0.5 * ctx[6].second * ctx[4].second * (H[0] * b[0] + H[1] * b[1] + H[2] * b[2]);
+    v[i + Q * 10] = (CeedScalar)0.5 * ctx[6].second * ctx[3].second *
+                    (W[0] * e[0] + W[1] * e[1] + W[2] * e[2]);
+    v[i + Q * 11] = (CeedScalar)0.5 * ctx[6].second * ctx[4].second *
+                    (H[0] * b[0] + H[1] * b[1] + H[2] * b[2]);
     v[i + Q * 12] = ctx[6].second * ctx[5].second * (e[1] * H[2] - e[2] * H[1]);
     v[i + Q * 13] = ctx[6].second * ctx[5].second * (e[2] * H[0] - e[0] * H[2]);
     v[i + Q * 14] = ctx[6].second * ctx[5].second * (e[0] * H[1] - e[1] * H[0]);
@@ -1008,8 +1008,8 @@ CEED_QFUNCTION(f_eval_bdr_derived_trace_complex_32)(void *__restrict__ ctx_, Cee
     const CeedScalar s_i0 = e_i[1] * H_i[2] - e_i[2] * H_i[1];
     const CeedScalar s_i1 = e_i[2] * H_i[0] - e_i[0] * H_i[2];
     const CeedScalar s_i2 = e_i[0] * H_i[1] - e_i[1] * H_i[0];
-    const CeedScalar ue_scale = 0.5 * ctx[6].second * ctx[3].second;
-    const CeedScalar um_scale = 0.5 * ctx[6].second * ctx[4].second;
+    const CeedScalar ue_scale = (CeedScalar)0.5 * ctx[6].second * ctx[3].second;
+    const CeedScalar um_scale = (CeedScalar)0.5 * ctx[6].second * ctx[4].second;
     const CeedScalar s_scale = ctx[6].second * ctx[5].second;
     v[i + Q * 20] = ue_scale * ue_r + ue_scale * ue_i;
     v[i + Q * 21] = um_scale * um_r + um_scale * um_i;

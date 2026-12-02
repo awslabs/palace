@@ -13,6 +13,7 @@
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/ams.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 
 namespace palace
@@ -24,7 +25,7 @@ namespace
 // Max-norm of x - y relative to the max-norm of y, over all processes.
 double RelMaxDiff(MPI_Comm comm, const mfem::Vector &x, const mfem::Vector &y)
 {
-  double d[2] = {0.0, 0.0};
+  real_t d[2] = {0.0, 0.0};
   for (int i = 0; i < x.Size(); i++)
   {
     d[0] = std::max(d[0], std::abs(x[i] - y[i]));
@@ -161,7 +162,7 @@ void TestAgglomeration(mfem::Mesh &smesh)
         x = 1.0;
         ams->Mult(b, x);
         CAPTURE(singular, smooth_it, target, rep);
-        CHECK(RelMaxDiff(comm, x, x_ref) <= 1.0e-10);
+        CHECK(RelMaxDiff(comm, x, x_ref) <= test::PrecisionTol(1.0e-10, 5.0e-3));
       }
 #if defined(HYPRE_AMS_AMG_REDIST)
       CheckAgglomeration(comm, *ams, target);

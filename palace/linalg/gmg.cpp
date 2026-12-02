@@ -11,6 +11,7 @@
 #include "linalg/distrelaxation.hpp"
 #include "linalg/rap.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -20,7 +21,7 @@ template <OperatorType OperType>
 GeometricMultigridSolver<OperType>::GeometricMultigridSolver(
     MPI_Comm comm, std::unique_ptr<Solver<OperType>> &&coarse_solver,
     const std::vector<const Operator *> &P, const std::vector<const Operator *> *G,
-    int cycle_it, int smooth_it, int cheby_order, double cheby_sf_max, double cheby_sf_min,
+    int cycle_it, int smooth_it, int cheby_order, real_t cheby_sf_max, real_t cheby_sf_min,
     bool cheby_4th_kind)
   : Solver<OperType>(), pc_it(cycle_it), P(P.begin(), P.end()), A(P.size() + 1),
     dbc_tdof_lists(P.size()), B(P.size() + 1), X(P.size() + 1), Y(P.size() + 1),
@@ -233,7 +234,7 @@ void GeometricMultigridSolver<OperType>::SetUpSubdomainCorrection(
 
     // Assemble Sᵀ (one unit entry per row) and transpose.
     std::vector<int> I(m_loc + 1);
-    std::vector<double> D(m_loc, 1.0);
+    std::vector<real_t> D(m_loc, 1.0);
     for (int k = 0; k <= m_loc; k++)
     {
       I[k] = k;
@@ -288,7 +289,7 @@ void GeometricMultigridSolver<OperType>::SubdomainCorrection(int l) const
     }
     BlockTimer bt(Timer::KSP_SUBDOMAIN_SOLVE, use_timer);
     A[l]->Mult(Y[l], R[l]);
-    linalg::AXPBY(1.0, X[l], -1.0, R[l]);
+    linalg::AXPBY(real_t{1}, X[l], real_t{-1}, R[l]);
     subdomain_S->MultTranspose(R[l].Real(), subdomain_r.Real());
     subdomain_S->MultTranspose(R[l].Imag(), subdomain_r.Imag());
     subdomain_solver->Mult(subdomain_r, subdomain_x);
@@ -360,7 +361,7 @@ void GeometricMultigridSolver<OperType>::VCycle(int l, bool initial_guess) const
 
   // Compute residual.
   A[l]->Mult(Y[l], R[l]);
-  linalg::AXPBY(1.0, X[l], -1.0, R[l]);
+  linalg::AXPBY(real_t{1}, X[l], real_t{-1}, R[l]);
 
   // Coarse grid correction.
   RealMultTranspose(*P[l - 1], R[l], X[l - 1]);

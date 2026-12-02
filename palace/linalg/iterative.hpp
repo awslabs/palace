@@ -11,6 +11,7 @@
 #include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -26,7 +27,7 @@ template <OperatorType OperType>
 class IterativeSolver : public Solver<OperType>
 {
 protected:
-  using RealType = double;
+  using RealType = real_t;
   using ScalarType = std::conditional_t<std::is_same_v<OperType, ComplexOperator>,
                                         std::complex<RealType>, RealType>;
 
@@ -38,7 +39,7 @@ protected:
   int int_width, tab_width;
 
   // Relative and absolute tolerances.
-  double rel_tol, abs_tol;
+  real_t rel_tol, abs_tol;
 
   // Limit for the number of solver iterations.
   int max_it;
@@ -50,7 +51,7 @@ protected:
 
   // Variables set during solve to capture solve statistics.
   mutable bool converged;
-  mutable double initial_res, final_res;
+  mutable real_t initial_res, final_res;
   mutable int final_it;
 
   // Enable timer contribution for Timer::PRECONDITIONER.
@@ -63,17 +64,17 @@ public:
   void SetTabWidth(int width) { tab_width = width; }
 
   // Set the relative convergence tolerance.
-  void SetTol(double tol) { SetRelTol(tol); }
-  void SetRelTol(double tol) { rel_tol = tol; }
+  void SetTol(real_t tol) { SetRelTol(tol); }
+  void SetRelTol(real_t tol) { rel_tol = tol; }
 
   // Get the relative convergence tolerance.
-  double GetRelTol() const { return rel_tol; }
+  real_t GetRelTol() const { return rel_tol; }
 
   // Get the absolute convergence tolerance.
-  double GetAbsTol() const { return abs_tol; }
+  real_t GetAbsTol() const { return abs_tol; }
 
   // Set the absolute convergence tolerance.
-  void SetAbsTol(double tol) { abs_tol = tol; }
+  void SetAbsTol(real_t tol) { abs_tol = tol; }
 
   // Set the maximum number of iterations.
   void SetMaxIter(int its)
@@ -97,11 +98,11 @@ public:
   bool GetConverged() const { return converged && (rel_tol > 0.0 || abs_tol > 0.0); }
 
   // Returns the initial (absolute) residual for the previous solve.
-  double GetInitialRes() const { return initial_res; }
+  real_t GetInitialRes() const { return initial_res; }
 
   // Returns the final (absolute) residual for the previous solve, which may be an estimate
   // to the true residual.
-  double GetFinalRes() const { return final_res; }
+  real_t GetFinalRes() const { return final_res; }
 
   // Returns the number of iterations for the previous solve.
   int GetNumIterations() const { return final_it; }

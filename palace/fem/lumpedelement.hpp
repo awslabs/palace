@@ -8,6 +8,7 @@
 #include <memory>
 #include <numbers>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -28,11 +29,11 @@ public:
 
   const auto &GetAttrList() const { return attr_list; }
 
-  virtual double GetGeometryLength() const = 0;
-  virtual double GetGeometryWidth() const = 0;
+  virtual real_t GetGeometryLength() const = 0;
+  virtual real_t GetGeometryWidth() const = 0;
 
   virtual std::unique_ptr<mfem::VectorCoefficient>
-  GetModeCoefficient(double coeff = 1.0) const = 0;
+  GetModeCoefficient(real_t coeff = 1.0) const = 0;
 };
 
 class UniformElementData : public LumpedElementData
@@ -42,43 +43,43 @@ private:
   mfem::Vector direction;
 
   // Lumped element length and width.
-  double l, w;
+  real_t l, w;
 
 public:
-  UniformElementData(const std::array<double, 3> &input_dir,
+  UniformElementData(const std::array<real_t, 3> &input_dir,
                      const mfem::Array<int> &attr_list, const mfem::ParMesh &mesh);
 
-  double GetGeometryLength() const override { return l; }
-  double GetGeometryWidth() const override { return w; }
+  real_t GetGeometryLength() const override { return l; }
+  real_t GetGeometryWidth() const override { return w; }
   const mfem::Vector &GetDirection() const { return direction; }
 
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeCoefficient(double coeff = 1.0) const override;
+  GetModeCoefficient(real_t coeff = 1.0) const override;
 };
 
 class CoaxialElementData : public LumpedElementData
 {
 private:
   // Sign of incident field, +1 for +r̂, -1 for -r̂.
-  double direction;
+  real_t direction;
 
   // Origin of the coaxial annulus.
   mfem::Vector origin;
 
   // Outer and inner radii of coaxial annulus.
-  double r_outer, r_inner;
+  real_t r_outer, r_inner;
 
 public:
-  CoaxialElementData(const std::array<double, 3> &input_dir,
+  CoaxialElementData(const std::array<real_t, 3> &input_dir,
                      const mfem::Array<int> &attr_list, const mfem::ParMesh &mesh);
 
-  double GetGeometryLength() const override { return std::log(r_outer / r_inner); }
-  double GetGeometryWidth() const override { return 2.0 * std::numbers::pi; }
-  double GetDirection() const { return direction; }
+  real_t GetGeometryLength() const override { return std::log(r_outer / r_inner); }
+  real_t GetGeometryWidth() const override { return 2.0 * std::numbers::pi; }
+  real_t GetDirection() const { return direction; }
   const mfem::Vector &GetOrigin() const { return origin; }
 
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeCoefficient(double coeff = 1.0) const override;
+  GetModeCoefficient(real_t coeff = 1.0) const override;
 };
 
 }  // namespace palace

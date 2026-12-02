@@ -46,8 +46,8 @@ SurfHcurlField2Avg21(CeedInt i, CeedInt Q, const CeedScalar *J_v1, const CeedSca
   CeedScalar E_2[2];
   SurfHcurlField21(i, Q, J_v1, u_1, E);
   SurfHcurlField21(i, Q, J_v2, u_2, E_2);
-  E[0] = 0.5 * (E[0] + E_2[0]);
-  E[1] = 0.5 * (E[1] + E_2[1]);
+  E[0] = (CeedScalar)0.5 * (E[0] + E_2[0]);
+  E[1] = (CeedScalar)0.5 * (E[1] + E_2[1]);
 }
 
 // Runtime-selected 2D field value for boundary visualization. H(curl) fields are full
@@ -101,8 +101,8 @@ CEED_QFUNCTION(f_eval_bdr_field_2_21)(void *__restrict__ ctx_, CeedInt Q,
     CeedScalar V[2], V_2[2];
     SurfField21(ctx[0].first, i, Q, J_v1, u_1, V);
     SurfField21(ctx[0].first, i, Q, J_v2, u_2, V_2);
-    v[i + Q * 0] = ctx[1].second * 0.5 * (V[0] + V_2[0]);
-    v[i + Q * 1] = ctx[1].second * 0.5 * (V[1] + V_2[1]);
+    v[i + Q * 0] = ctx[1].second * (CeedScalar)0.5 * (V[0] + V_2[0]);
+    v[i + Q * 1] = ctx[1].second * (CeedScalar)0.5 * (V[1] + V_2[1]);
   }
   return 0;
 }
@@ -135,7 +135,7 @@ CEED_QFUNCTION(f_eval_bdr_field_h1_2_21)(void *__restrict__ ctx_, CeedInt Q,
 
   CeedPragmaSIMD for (CeedInt i = 0; i < Q; i++)
   {
-    v[i] = ctx[1].second * 0.5 * (u_1[i] + u_2[i]);
+    v[i] = ctx[1].second * (CeedScalar)0.5 * (u_1[i] + u_2[i]);
   }
   return 0;
 }
@@ -408,7 +408,7 @@ CEED_QFUNCTION(f_eval_bdr_poynting_2_21)(void *__restrict__ ctx_, CeedInt Q,
     CeedScalar S[2], S_2[2];
     SurfPoynting21(ctx, i, Q, (CeedInt)attr_1[i], J_v1, u_e_1, u_b_1, S);
     SurfPoynting21(ctx, i, Q, (CeedInt)attr_2[i], J_v2, u_e_2, u_b_2, S_2);
-    const CeedScalar s = 0.5 * ctx[0].second;
+    const CeedScalar s = (CeedScalar)0.5 * ctx[0].second;
     v[i + Q * 0] = s * (S[0] + S_2[0]);
     v[i + Q * 1] = s * (S[1] + S_2[1]);
   }
@@ -440,7 +440,8 @@ CEED_QFUNCTION(f_eval_bdr_energy_1_21)(void *__restrict__ ctx_, CeedInt Q,
 
   CeedPragmaSIMD for (CeedInt i = 0; i < Q; i++)
   {
-    v[i] = 0.5 * ctx[1].second * SurfEnergy21(ctx, i, Q, (CeedInt)attr[i], J_v, u);
+    v[i] =
+        (CeedScalar)0.5 * ctx[1].second * SurfEnergy21(ctx, i, Q, (CeedInt)attr[i], J_v, u);
   }
   return 0;
 }
@@ -457,7 +458,7 @@ CEED_QFUNCTION(f_eval_bdr_energy_2_21)(void *__restrict__ ctx_, CeedInt Q,
   {
     const CeedScalar U_1 = SurfEnergy21(ctx, i, Q, (CeedInt)attr_1[i], J_v1, u_1);
     const CeedScalar U_2 = SurfEnergy21(ctx, i, Q, (CeedInt)attr_2[i], J_v2, u_2);
-    v[i] = 0.25 * ctx[1].second * (U_1 + U_2);
+    v[i] = (CeedScalar)0.25 * ctx[1].second * (U_1 + U_2);
   }
   return 0;
 }

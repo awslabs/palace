@@ -197,6 +197,12 @@ Additional build options are (with default values in brackets):
   - `PALACE_WITH_OPENMP [OFF]` :  Use OpenMP for shared-memory parallelism
   - `PALACE_WITH_CUDA [OFF]` :  Use CUDA for NVIDIA GPU support
   - `PALACE_WITH_HIP [OFF]` :  Use HIP for AMD or NVIDIA GPU support
+  - `PALACE_PRECISION [double]` :  Floating-point precision of *Palace*, MFEM, hypre and
+    libCEED, `double` or `single`. Single precision supports ARPACK and MAGMA as the only
+    optional packages, so SLEPc, SuperLU_DIST, STRUMPACK, MUMPS, cuDSS, SUNDIALS, GSLIB and
+    LIBXSMM must be disabled. Features that need a sparse direct solver, such as wave ports
+    and the PML preconditioner, are then not available. It pays off mostly on GPUs with low FP64 throughput and at higher orders, for
+    problems whose iterative solves converge to the tolerance they need in single precision.
   - `PALACE_WITH_SUPERLU [ON]` :  Build with SuperLU_DIST sparse direct solver
   - `PALACE_WITH_STRUMPACK [OFF]` :  Build with STRUMPACK sparse direct solver
   - `PALACE_WITH_MUMPS [OFF]` :  Build with MUMPS sparse direct solver

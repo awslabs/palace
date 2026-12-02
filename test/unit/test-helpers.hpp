@@ -9,11 +9,13 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include <mfem.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
 #include "utils/configfile.hpp"
+#include "utils/precision.hpp"
 
 mfem::Mesh SingleTetMesh();
 
@@ -59,6 +61,12 @@ public:
 
 namespace palace::test
 {
+
+// Tolerance of a check: tol_double in a double build, tol_single in a single build.
+constexpr double PrecisionTol(double tol_double, double tol_single)
+{
+  return std::is_same_v<real_t, double> ? tol_double : tol_single;
+}
 
 // The standard output of this process while f runs (on the root process, the output of
 // Mpi::Print and Mpi::Warning). The standard output is restored also when f throws.

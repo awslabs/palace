@@ -707,13 +707,13 @@ bool PrintParallelNCMesh(const mfem::ParMesh &orig, double length_scale,
   }
   for (std::size_t i = 0; !fes && i < own[0].size(); i++)
   {
-    const double *v = mesh.GetVertex(nodes[own[0][i]].vert_index);
+    const real_t *v = mesh.GetVertex(nodes[own[0][i]].vert_index);
     for (int c = 0; c < vdim; c++)
     {
       seg[GEOMETRY] << v[c] * length_scale << (c + 1 < vdim ? ' ' : '\n');
     }
   }
-  const double *X = fes ? x->HostRead() : nullptr;
+  const real_t *X = fes ? x->HostRead() : nullptr;
   for (int c = 0; fes && c < (byvdim ? 1 : vdim); c++)
   {
     for (int cat = 0; cat < 5; cat++)

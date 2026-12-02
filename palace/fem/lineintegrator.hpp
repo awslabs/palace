@@ -8,6 +8,7 @@
 #include <complex>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -47,7 +48,7 @@ private:
   {
     int element;                             // Local element index
     mfem::IntegrationPoint point;            // Reference coordinates in the element
-    std::array<double, 3> weighted_tangent;  // Quadrature weight times dl/dt
+    std::array<real_t, 3> weighted_tangent;  // Quadrature weight times dl/dt
   };
 
   MPI_Comm comm;
@@ -58,7 +59,7 @@ private:
   // Total number of sub-intervals (over all segments and ranks), and the length of the path
   // and the portion of it not covered by any mesh element.
   int num_subintervals = 0;
-  double path_length = 0.0, uncovered_length = 0.0;
+  real_t path_length = 0.0, uncovered_length = 0.0;
 
 public:
   // Build the quadrature for the path given by consecutive points (each of size equal to
@@ -71,15 +72,15 @@ public:
 
   // Integrate the given vector field on the mesh along the path. The result is summed over
   // all processes of the mesh communicator (collective).
-  double Integrate(const mfem::ParGridFunction &F) const;
-  std::complex<double> Integrate(const GridFunction &F) const;
+  real_t Integrate(const mfem::ParGridFunction &F) const;
+  std::complex<real_t> Integrate(const GridFunction &F) const;
 
   // Local contribution only (not summed over processes).
-  double LocalIntegrate(const mfem::ParGridFunction &F) const;
+  real_t LocalIntegrate(const mfem::ParGridFunction &F) const;
 
   int GetNumSubIntervals() const { return num_subintervals; }
-  double GetPathLength() const { return path_length; }
-  double GetUncoveredLength() const { return uncovered_length; }
+  real_t GetPathLength() const { return path_length; }
+  real_t GetUncoveredLength() const { return uncovered_length; }
 };
 
 }  // namespace fem

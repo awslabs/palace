@@ -129,14 +129,14 @@ public:
   void SetBMat(const Operator &B) override;
 
   // Get scaling factors used by the solver.
-  double GetScalingGamma() const override { return gamma; }
-  double GetScalingDelta() const override { return delta; }
+  real_t GetScalingGamma() const override { return static_cast<real_t>(gamma); }
+  real_t GetScalingDelta() const override { return static_cast<real_t>(delta); }
 
   // Set the number of required eigenmodes.
   void SetNumModes(int num_eig, int num_vec = 0) override;
 
   // Set solver tolerance.
-  void SetTol(double tol) override;
+  void SetTol(real_t tol) override;
 
   // Set maximum number of Arnoldi update iterations.
   void SetMaxIter(int max_it) override;
@@ -146,7 +146,7 @@ public:
   void SetWhichEigenpairs(WhichType type) override;
 
   // Set shift-and-invert spectral transformation.
-  void SetShiftInvert(std::complex<double> s, bool precond = false) override;
+  void SetShiftInvert(std::complex<real_t> s, bool precond = false) override;
 
   // Set an initial vector for the solution subspace.
   void SetInitialSpace(const ComplexVector &v) override;
@@ -155,14 +155,14 @@ public:
   int Solve() override = 0;
 
   // Get the corresponding eigenvalue.
-  std::complex<double> GetEigenvalue(int i) const override;
+  std::complex<real_t> GetEigenvalue(int i) const override;
 
   // Get the corresponding eigenvector. Eigenvectors are normalized such that ||x||₂ = 1,
   // unless the B-matrix is set for weighted inner products.
   void GetEigenvector(int i, ComplexVector &x) const override;
 
   // Get the corresponding eigenpair error.
-  double GetError(int i, ErrorType type) const override;
+  real_t GetError(int i, ErrorType type) const override;
 
   // Re-normalize the given number of eigenvectors, for example if the matrix B for weighted
   // inner products has changed. This does not perform re-orthogonalization with respect to

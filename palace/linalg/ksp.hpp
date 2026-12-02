@@ -10,6 +10,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/solver.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -73,10 +74,10 @@ public:
   bool GetConverged() const { return ksp->GetConverged(); }
 
   // Forward tolerance access to the underlying iterative solver.
-  double GetRelTol() const { return ksp->GetRelTol(); }
-  double GetAbsTol() const { return ksp->GetAbsTol(); }
-  void SetRelTol(double tol) { ksp->SetRelTol(tol); }
-  void SetAbsTol(double tol) { ksp->SetAbsTol(tol); }
+  real_t GetRelTol() const { return ksp->GetRelTol(); }
+  real_t GetAbsTol() const { return ksp->GetAbsTol(); }
+  void SetRelTol(real_t tol) { ksp->SetRelTol(tol); }
+  void SetAbsTol(real_t tol) { ksp->SetAbsTol(tol); }
 
   void SetOperators(const OperType &op, const OperType &pc_op);
 

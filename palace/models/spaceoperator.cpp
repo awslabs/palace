@@ -28,6 +28,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/units.hpp"
 
@@ -343,7 +344,7 @@ void SpaceOperator::SetUpFrequencyDependentPermittivityMassOperators()
     MaterialPropertyCoefficient f(mat_op.MaxCeedAttribute());
     f.AddMaterialProperty(
         mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i)),
-        1.0);
+        real_t{1});
 
     // Every rank builds the same cache entry. Ranks without this support assemble an empty,
     // dimensionally valid local operator, while the outer ParOperator supplies the common
@@ -366,7 +367,7 @@ void SpaceOperator::SetUpFrequencyDependentPermittivityMassOperators()
 }
 
 std::unique_ptr<Operator> SpaceOperator::BuildFrequencyDependentPermittivityA2Operator(
-    std::unique_ptr<Operator> &&base, const std::vector<double> &coeff) const
+    std::unique_ptr<Operator> &&base, const std::vector<real_t> &coeff) const
 {
   MFEM_VERIFY(coeff.size() == frequency_dependent_permittivity_mass.size(),
               "Invalid dispersive material coefficient array!");
@@ -404,7 +405,7 @@ std::unique_ptr<ComplexOperator> SpaceOperator::GetFrequencyDependentPermittivit
 }
 
 void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficient(
-    std::size_t material_idx, double coeff, MaterialPropertyCoefficient &f) const
+    std::size_t material_idx, real_t coeff, MaterialPropertyCoefficient &f) const
 {
   if (coeff != 0.0 && mat_op.HasFrequencyDependentPermittivitySupport(material_idx))
   {
@@ -416,12 +417,12 @@ void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficient(
 }
 
 void SpaceOperator::GetFrequencyDependentPermittivityA2Coefficients(
-    std::complex<double> omega, std::vector<double> &real, std::vector<double> &imag,
+    std::complex<real_t> omega, std::vector<real_t> &real, std::vector<real_t> &imag,
     bool include_poles) const
 {
   real.resize(mat_op.NumFrequencyDependentPermittivityMaterials());
   imag.resize(mat_op.NumFrequencyDependentPermittivityMaterials());
-  const std::complex<double> s = 1i * omega;
+  const std::complex<double> s = 1i * std::complex<double>(omega);
   for (std::size_t i = 0; i < real.size(); i++)
   {
     // A material without mesh support contributes nothing and is not evaluated, since it
@@ -437,10 +438,10 @@ void SpaceOperator::GetFrequencyDependentPermittivityA2Coefficients(
 }
 
 void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
-    std::complex<double> omega, MaterialPropertyCoefficient &fr,
+    std::complex<real_t> omega, MaterialPropertyCoefficient &fr,
     MaterialPropertyCoefficient &fi) const
 {
-  const std::complex<double> s = 1i * omega;
+  const std::complex<double> s = 1i * std::complex<double>(omega);
   for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
   {
     // The real part is mass-like (s²χ), so it follows the same shift as the ε∞ mass; a
@@ -458,9 +459,9 @@ void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
 }
 
 void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
-    std::complex<double> omega, MaterialPropertyCoefficient &f) const
+    std::complex<real_t> omega, MaterialPropertyCoefficient &f) const
 {
-  const std::complex<double> s = 1i * omega;
+  const std::complex<double> s = 1i * std::complex<double>(omega);
   for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
   {
     // Real preconditioners accumulate the real and imaginary slots into the same form, as
@@ -1182,7 +1183,7 @@ void CheckPMLOperatorType(const MaterialOperator &mat_op)
 }  // namespace
 
 void SpaceOperator::AssembleFrequencyDependentPermittivityA2Operators(
-    std::complex<double> omega, const MaterialPropertyCoefficient &dfbr,
+    std::complex<real_t> omega, const MaterialPropertyCoefficient &dfbr,
     const MaterialPropertyCoefficient &dfbi, const MaterialPropertyCoefficient &fbr,
     const MaterialPropertyCoefficient &fbi, const MaterialPropertyCoefficient &frbr,
     const MaterialPropertyCoefficient &frbi, const MaterialPropertyCoefficient &fpbr,
@@ -1213,7 +1214,7 @@ void SpaceOperator::AssembleFrequencyDependentPermittivityA2Operators(
   // Always build both slots, including a zero wrapper when the contribution cancels at
   // this frequency: nonlinear interpolation and PROM fallback selection require the same
   // operator structure at every frequency.
-  std::vector<double> model_A2_real, model_A2_imag;
+  std::vector<real_t> model_A2_real, model_A2_imag;
   GetFrequencyDependentPermittivityA2Coefficients(omega, model_A2_real, model_A2_imag,
                                                   include_poles);
   constexpr bool skip_zeros = false;
@@ -1417,14 +1418,14 @@ std::unique_ptr<OperType> SpaceOperator::GetMassMatrix(Operator::DiagonalPolicy 
 
 template <OperatorType OperType>
 std::unique_ptr<OperType>
-SpaceOperator::GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_policy)
+SpaceOperator::GetExtraSystemMatrix(real_t omega, Operator::DiagonalPolicy diag_policy)
 {
   return GetExtraSystemMatrix<OperType>(omega, diag_policy, /*include_wave_ports=*/true);
 }
 
 template <OperatorType OperType>
 std::unique_ptr<OperType>
-SpaceOperator::GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_policy,
+SpaceOperator::GetExtraSystemMatrix(real_t omega, Operator::DiagonalPolicy diag_policy,
                                     bool include_wave_ports, bool include_pml)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
@@ -1466,7 +1467,7 @@ SpaceOperator::GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_
 }
 
 std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemMatrix(std::complex<double> omega,
+SpaceOperator::GetExtraSystemMatrix(std::complex<real_t> omega,
                                     Operator::DiagonalPolicy diag_policy,
                                     bool include_permittivity_poles, bool include_pml)
 {
@@ -1482,8 +1483,8 @@ SpaceOperator::GetExtraSystemMatrix(std::complex<double> omega,
 }
 
 std::unique_ptr<ComplexOperator> SpaceOperator::BuildExtraSystemMatrix(
-    std::complex<double> omega,
-    const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+    std::complex<real_t> omega,
+    const std::vector<std::pair<int, std::complex<real_t>>> &port_kn,
     Operator::DiagonalPolicy diag_policy, bool include_permittivity_poles, bool include_pml)
 {
   // Complex-ω A2(λ) for the eigenmode nonlinear solve: nonzero-pole volume terms,
@@ -1517,7 +1518,7 @@ std::unique_ptr<ComplexOperator> SpaceOperator::BuildExtraSystemMatrix(
 }
 
 std::array<std::unique_ptr<ComplexOperator>, 3>
-SpaceOperator::GetFrozenPMLMatrices(double omega, Operator::DiagonalPolicy diag_policy)
+SpaceOperator::GetFrozenPMLMatrices(real_t omega, Operator::DiagonalPolicy diag_policy)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   std::array<std::unique_ptr<ComplexOperator>, 3> ops;
@@ -1535,7 +1536,7 @@ SpaceOperator::GetFrozenPMLMatrices(double omega, Operator::DiagonalPolicy diag_
 }
 
 std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemPMLMatrix(std::complex<double> omega,
+SpaceOperator::GetExtraSystemPMLMatrix(std::complex<real_t> omega,
                                        Operator::DiagonalPolicy diag_policy)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
@@ -1641,7 +1642,7 @@ SpaceOperator::GetFarfieldBoundaryCurlCurlMatrix(Operator::DiagonalPolicy diag_p
       fri(mat_op.MaxCeedBdrAttribute()), fpr(mat_op.MaxCeedBdrAttribute()),
       fpi(mat_op.MaxCeedBdrAttribute());
   surface_terms.GetFarfieldOp().AddCurlCurlBdrCoefficients(
-      imag_slot ? std::complex<double>(0.0, -1.0) : -1.0, dfr, dfi, frr, fri, &fpr, &fpi);
+      imag_slot ? std::complex<real_t>(0.0, -1.0) : -1.0, dfr, dfi, frr, fri, &fpr, &fpi);
   int empty[2] = {AreExactlyZero(dfr, frr, fpr), AreExactlyZero(dfi, fri, fpi)};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
@@ -1809,8 +1810,8 @@ SpaceOperator::GetFarfieldPoleTerms(Operator::DiagonalPolicy diag_policy)
   std::vector<FarfieldPoleTerm> terms;
   if (auto M_ff = GetFarfieldBoundaryCurlCurlMatrix<ComplexOperator>(diag_policy))
   {
-    terms.push_back(
-        {std::move(M_ff), [](std::complex<double> lambda) { return -0.5 / lambda; }});
+    terms.push_back({std::move(M_ff),
+                     [](std::complex<real_t> lambda) { return real_t{-0.5} / lambda; }});
   }
   // The scalars refer to the farfield operator of this SpaceOperator, which outlives them.
   const auto &farfield_op = surface_terms.GetFarfieldOp();
@@ -1818,11 +1819,12 @@ SpaceOperator::GetFarfieldPoleTerms(Operator::DiagonalPolicy diag_policy)
   {
     if (auto M_k = GetFarfieldDispersiveCurlCurlMatrix(k, diag_policy))
     {
-      terms.push_back({std::move(M_k), [&ff = farfield_op, k](std::complex<double> lambda)
+      terms.push_back({std::move(M_k), [&ff = farfield_op, k](std::complex<real_t> lambda)
                        {
                          const std::complex<double> omega =
-                             lambda / std::complex<double>(0.0, 1.0);
-                         return 0.5 / (omega * ff.GetDispersiveScale(k, omega));
+                             std::complex<double>(lambda) / std::complex<double>(0.0, 1.0);
+                         return std::complex<real_t>(
+                             0.5 / (omega * ff.GetDispersiveScale(k, omega)));
                        }});
     }
     // The frequency-scaled rotated trace and mixed curl also carry 1/r_k(ω).
@@ -1834,10 +1836,12 @@ SpaceOperator::GetFarfieldPoleTerms(Operator::DiagonalPolicy diag_policy)
       if (M)
       {
         terms.push_back({std::move(M),
-                         [&ff = farfield_op, k, rotated](std::complex<double> lambda)
+                         [&ff = farfield_op, k, rotated](std::complex<real_t> lambda)
                          {
-                           const auto omega = lambda / std::complex<double>(0.0, 1.0);
-                           return (rotated ? omega : 1.0) / ff.GetDispersiveScale(k, omega);
+                           const auto omega = std::complex<double>(lambda) /
+                                              std::complex<double>(0.0, 1.0);
+                           return std::complex<real_t>((rotated ? omega : 1.0) /
+                                                       ff.GetDispersiveScale(k, omega));
                          }});
       }
     }
@@ -1907,7 +1911,7 @@ SpaceOperator::GetSystemMatrix(ScalarType a0, ScalarType a1, ScalarType a2,
 }
 
 std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemOperator(double omega, Operator::DiagonalPolicy diag_policy)
+SpaceOperator::GetExtraSystemOperator(real_t omega, Operator::DiagonalPolicy diag_policy)
 {
   // Wave ports contribute to the applied operator as the sparse local boundary mass i·k_n·M
   // (scalar-admittance n×H) plus the matrix-free modal correction W = Σ (W_full −
@@ -1938,7 +1942,7 @@ SpaceOperator::GetExtraSystemOperator(double omega, Operator::DiagonalPolicy dia
 }
 
 std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemOperator(std::complex<double> omega,
+SpaceOperator::GetExtraSystemOperator(std::complex<real_t> omega,
                                       Operator::DiagonalPolicy diag_policy)
 {
   auto ports =
@@ -1952,7 +1956,7 @@ SpaceOperator::GetExtraSystemOperator(std::complex<double> omega,
 }
 
 SpaceOperator::ExtraSystemOperatorResult
-SpaceOperator::TryGetExtraSystemOperator(std::complex<double> omega,
+SpaceOperator::TryGetExtraSystemOperator(std::complex<real_t> omega,
                                          Operator::DiagonalPolicy diag_policy)
 {
   auto ports =
@@ -1965,7 +1969,7 @@ SpaceOperator::TryGetExtraSystemOperator(std::complex<double> omega,
 }
 
 std::unique_ptr<ComplexOperator>
-SpaceOperator::BuildExtraSystemOperator(std::complex<double> omega,
+SpaceOperator::BuildExtraSystemOperator(std::complex<real_t> omega,
                                         WavePortOperator::ComplexPortContribution &&ports,
                                         Operator::DiagonalPolicy diag_policy)
 {
@@ -1985,29 +1989,29 @@ SpaceOperator::BuildExtraSystemOperator(std::complex<double> omega,
 }
 
 std::unique_ptr<ComplexVector> SpaceOperator::GetWavePortModeVector(int port_idx,
-                                                                    double omega)
+                                                                    real_t omega)
 {
   return wave_port_op.GetModeExcitationVector(port_idx, omega, GetNDSpace(),
                                               nd_dbc_tdof_lists.back());
 }
 
-std::vector<int> SpaceOperator::GetModalCorrectionSynthesisPorts(double omega_ref)
+std::vector<int> SpaceOperator::GetModalCorrectionSynthesisPorts(real_t omega_ref)
 {
   return wave_port_op.GetModalCorrectionSynthesisPorts(omega_ref, GetNDSpace(),
                                                        nd_dbc_tdof_lists.back());
 }
 
 WavePortOperator::ModalCorrectionSample
-SpaceOperator::SampleModalCorrectionVectors(int port_idx, std::complex<double> omega)
+SpaceOperator::SampleModalCorrectionVectors(int port_idx, std::complex<real_t> omega)
 {
   return wave_port_op.SampleModalCorrectionVectors(port_idx, omega, GetNDSpace(),
                                                    nd_dbc_tdof_lists.back());
 }
 
-std::unique_ptr<Operator> SpaceOperator::GetInnerProductMatrix(double a0, double a2,
+std::unique_ptr<Operator> SpaceOperator::GetInnerProductMatrix(real_t a0, real_t a2,
                                                                const ComplexOperator *K,
                                                                const ComplexOperator *M,
-                                                               double omega)
+                                                               real_t omega)
 {
   if (mat_op.HasPML())
   {
@@ -2020,7 +2024,7 @@ std::unique_ptr<Operator> SpaceOperator::GetInnerProductMatrix(double a0, double
                 "Invalid coefficients for the inner product matrix with PML!");
     MaterialPropertyCoefficient df(mat_op.MaxCeedAttribute()), f(mat_op.MaxCeedAttribute()),
         fb(mat_op.MaxCeedBdrAttribute());
-    const double c0 = (K) ? a0 : 0.0, c2 = (M) ? a2 : 0.0;
+    const real_t c0 = (K) ? a0 : 0.0, c2 = (M) ? a2 : 0.0;
     if (c0 > 0.0)
     {
       AddStiffnessCoefficients(c0, df, f);
@@ -2110,7 +2114,8 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
   MaterialPropertyCoefficient fb_mass(mat_op.MaxCeedBdrAttribute());
   for (const auto &elem : data.elems)
   {
-    fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()), 1.0);
+    fb_mass.AddMaterialProperty(mat_op.GetCeedBdrAttributes(elem->GetAttrList()),
+                                real_t{1});
   }
   BilinearForm m_bdr(nd_fespace);
   if (!fb_mass.IsExactlyZero())
@@ -2155,8 +2160,8 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
   // TODO: Make solver parameters configurable from IoData, or inherit other settings.
   auto pcg = std::make_unique<CgSolver<Operator>>(comm, 0);
   pcg->SetInitialGuess(false);
-  pcg->SetRelTol(1.0e-14);
-  pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
+  pcg->SetRelTol(MachineTol(1.0e-14));
+  pcg->SetAbsTol(std::numeric_limits<real_t>::epsilon());
   pcg->SetMaxIter(200);
   auto jac = std::make_unique<JacobiSmoother<Operator>>(comm);
   auto ksp = std::make_unique<BaseKspSolver<Operator>>(std::move(pcg), std::move(jac));
@@ -2173,7 +2178,7 @@ void ProjectBdrCoefficientViaMassSolve(SumVectorCoefficient &fb, const LumpedPor
 
 template <typename A3Type>
 void SpaceOperator::AssemblePreconditioner(
-    std::complex<double> a0, std::complex<double> a1, std::complex<double> a2, A3Type a3,
+    std::complex<real_t> a0, std::complex<real_t> a1, std::complex<real_t> a2, A3Type a3,
     std::vector<std::unique_ptr<Operator>> &br_vec,
     std::vector<std::unique_ptr<Operator>> &br_aux_vec,
     std::vector<std::unique_ptr<Operator>> &bi_vec,
@@ -2352,7 +2357,7 @@ void SpaceOperator::AssemblePreconditioner(
 
 template <typename A3Type>
 void SpaceOperator::AssemblePreconditioner(
-    std::complex<double> a0, std::complex<double> a1, std::complex<double> a2, A3Type a3,
+    std::complex<real_t> a0, std::complex<real_t> a1, std::complex<real_t> a2, A3Type a3,
     std::vector<std::unique_ptr<Operator>> &br_vec,
     std::vector<std::unique_ptr<Operator>> &br_aux_vec)
 {
@@ -2365,7 +2370,7 @@ void SpaceOperator::AssemblePreconditioner(
   AddStiffnessBdrCoefficients(a0.real(), fbr);
   AddDampingCoefficients(a1.imag(), fr);
   AddDampingBdrCoefficients(a1.imag(), fbr);
-  const double a2_pc = pc_mat_shifted ? std::abs(a2.real()) : a2.real();
+  const real_t a2_pc = pc_mat_shifted ? std::abs(a2.real()) : a2.real();
   AddAbsMassCoefficients(a2_pc, fr);
   AddRealMassBdrCoefficients(a2_pc, fbr);
   AddFrequencyDependentPermittivityA2Coefficients(a3, fr);
@@ -2410,7 +2415,7 @@ void SpaceOperator::AssemblePreconditioner(
 }
 
 void SpaceOperator::AssemblePreconditioner(
-    double a0, double a1, double a2, double a3,
+    real_t a0, real_t a1, real_t a2, real_t a3,
     std::vector<std::unique_ptr<Operator>> &br_vec,
     std::vector<std::unique_ptr<Operator>> &br_aux_vec)
 {
@@ -2423,7 +2428,7 @@ void SpaceOperator::AssemblePreconditioner(
   AddStiffnessBdrCoefficients(a0, fbr);
   AddDampingCoefficients(a1, fr);
   AddDampingBdrCoefficients(a1, fbr);
-  const double a2_pc = pc_mat_shifted ? std::abs(a2) : a2;
+  const real_t a2_pc = pc_mat_shifted ? std::abs(a2) : a2;
   AddAbsMassCoefficients(a2_pc, fr);
   AddRealMassBdrCoefficients(a2_pc, fbr);
   AddFrequencyDependentPermittivityA2Coefficients(a3, fr);
@@ -2499,7 +2504,7 @@ std::vector<double> GetPMLStretchMagnitudes(const Mesh &mesh,
       pmesh.GetElementVertices(e, verts);
       for (const int v : verts)
       {
-        const double *x = pmesh.GetVertex(v);
+        const real_t *x = pmesh.GetVertex(v);
         for (const auto &s :
              pml::EvaluateStretch(layer.GetStretch(), {x[0], x[1], x[2]}, omega))
         {
@@ -2667,7 +2672,7 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
   return B;
 }
 
-std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemOperator(double omega,
+std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemOperator(real_t omega,
                                                                   const ComplexOperator &P)
 {
   if (pc_mat_real || pc_mat_shifted || GetNDSpaces().GetNumLevels() < 2)
@@ -2693,7 +2698,7 @@ std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemOperator(double omega,
   return A;
 }
 
-void SpaceOperator::SelectPMLTrueDofs(std::complex<double> omega)
+void SpaceOperator::SelectPMLTrueDofs(std::complex<real_t> omega)
 {
   // The multigrid smoothers do not converge on the PML equations of strongly stretched
   // elements: the Jacobi-scaled operator has eigenvalues near the imaginary axis and in the
@@ -2744,7 +2749,7 @@ void SpaceOperator::SelectPMLTrueDofs(std::complex<double> omega)
   }
 }
 
-void SpaceOperator::AddStiffnessCoefficients(double coeff, MaterialPropertyCoefficient &df,
+void SpaceOperator::AddStiffnessCoefficients(real_t coeff, MaterialPropertyCoefficient &df,
                                              MaterialPropertyCoefficient &f)
 {
   // Contribution from material permeability. In 2D, curl is scalar so the curl-curl
@@ -2761,7 +2766,7 @@ void SpaceOperator::AddStiffnessCoefficients(double coeff, MaterialPropertyCoeff
   }
 }
 
-void SpaceOperator::AddStiffnessBdrCoefficients(double coeff,
+void SpaceOperator::AddStiffnessBdrCoefficients(real_t coeff,
                                                 MaterialPropertyCoefficient &fb)
 {
   // Robin BC contributions due to surface impedance and lumped ports (inductance).
@@ -2769,7 +2774,7 @@ void SpaceOperator::AddStiffnessBdrCoefficients(double coeff,
   lumped_port_op.AddStiffnessBdrCoefficients(coeff, fb);
 }
 
-void SpaceOperator::AddDampingCoefficients(double coeff, MaterialPropertyCoefficient &f)
+void SpaceOperator::AddDampingCoefficients(real_t coeff, MaterialPropertyCoefficient &f)
 {
   // Contribution for domain conductivity.
   if (mat_op.HasConductivity())
@@ -2778,7 +2783,7 @@ void SpaceOperator::AddDampingCoefficients(double coeff, MaterialPropertyCoeffic
   }
 }
 
-void SpaceOperator::AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb)
+void SpaceOperator::AddDampingBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb)
 {
   // Robin BC contributions due to surface impedance, lumped ports, and absorbing
   // boundaries (resistance).
@@ -2786,14 +2791,14 @@ void SpaceOperator::AddDampingBdrCoefficients(double coeff, MaterialPropertyCoef
   lumped_port_op.AddDampingBdrCoefficients(coeff, fb);
 }
 
-void SpaceOperator::AddRealMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
+void SpaceOperator::AddRealMassCoefficients(real_t coeff, MaterialPropertyCoefficient &f)
 {
   // The bulk material coefficients exclude the PML attributes (see AppendPML).
   f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetPermittivityReal(),
                    coeff);
 }
 
-void SpaceOperator::AddRealMassBdrCoefficients(double coeff,
+void SpaceOperator::AddRealMassBdrCoefficients(real_t coeff,
                                                MaterialPropertyCoefficient &fb)
 {
   // Robin BC contributions due to surface impedance and lumped ports (capacitance).
@@ -2801,7 +2806,7 @@ void SpaceOperator::AddRealMassBdrCoefficients(double coeff,
   lumped_port_op.AddMassBdrCoefficients(coeff, fb);
 }
 
-void SpaceOperator::AddImagMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
+void SpaceOperator::AddImagMassCoefficients(real_t coeff, MaterialPropertyCoefficient &f)
 {
   // Contribution for loss tangent: ε -> ε * (1 - i tan(δ)).
   if (mat_op.HasLossTangent())
@@ -2811,13 +2816,13 @@ void SpaceOperator::AddImagMassCoefficients(double coeff, MaterialPropertyCoeffi
   }
 }
 
-void SpaceOperator::AddAbsMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
+void SpaceOperator::AddAbsMassCoefficients(real_t coeff, MaterialPropertyCoefficient &f)
 {
   f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetPermittivityAbs(), coeff);
 }
 
 void SpaceOperator::AddExtraSystemBdrCoefficients(
-    double omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
+    real_t omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
     MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi,
     MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
     MaterialPropertyCoefficient *fpbr, MaterialPropertyCoefficient *fpbi,
@@ -2841,7 +2846,7 @@ void SpaceOperator::AddExtraSystemBdrCoefficients(
 }
 
 void SpaceOperator::AddExtraSystemBdrCoefficients(
-    std::complex<double> omega, MaterialPropertyCoefficient &dfbr,
+    std::complex<real_t> omega, MaterialPropertyCoefficient &dfbr,
     MaterialPropertyCoefficient &dfbi, MaterialPropertyCoefficient &fbr,
     MaterialPropertyCoefficient &fbi, MaterialPropertyCoefficient &frbr,
     MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
@@ -2853,8 +2858,8 @@ void SpaceOperator::AddExtraSystemBdrCoefficients(
 }
 
 void SpaceOperator::AddExtraSystemBdrCoefficients(
-    std::complex<double> omega,
-    const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+    std::complex<real_t> omega,
+    const std::vector<std::pair<int, std::complex<real_t>>> &port_kn,
     MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
     MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi,
     MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
@@ -2871,7 +2876,7 @@ void SpaceOperator::AddExtraSystemBdrCoefficients(
 }
 
 void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
-    double omega, MaterialPropertyCoefficient &dfb, MaterialPropertyCoefficient &fb,
+    real_t omega, MaterialPropertyCoefficient &dfb, MaterialPropertyCoefficient &fb,
     MaterialPropertyCoefficient &frb)
 {
   surface_terms.AddRealPreconditionerExtraSystemBdrCoefficients(omega, dfb, fb, frb);
@@ -2880,7 +2885,7 @@ void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
 }
 
 void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
-    std::complex<double> omega, MaterialPropertyCoefficient &dfb,
+    std::complex<real_t> omega, MaterialPropertyCoefficient &dfb,
     MaterialPropertyCoefficient &fb, MaterialPropertyCoefficient &frb)
 {
   surface_terms.AddRealPreconditionerExtraSystemBdrCoefficients(omega, dfb, fb, frb);
@@ -2938,7 +2943,7 @@ void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
   surface_terms.AddStaticExtraSystemBdrMassCoefficients(fb, qs.nu2);
 }
 
-void SpaceOperator::AddRealPeriodicCoefficients(double coeff,
+void SpaceOperator::AddRealPeriodicCoefficients(real_t coeff,
                                                 MaterialPropertyCoefficient &f)
 {
   // Floquet periodicity contributions.
@@ -2948,7 +2953,7 @@ void SpaceOperator::AddRealPeriodicCoefficients(double coeff,
   }
 }
 
-void SpaceOperator::AddImagPeriodicCoefficients(double coeff,
+void SpaceOperator::AddImagPeriodicCoefficients(real_t coeff,
                                                 MaterialPropertyCoefficient &f)
 {
   // Floquet periodicity contributions.
@@ -2958,7 +2963,7 @@ void SpaceOperator::AddImagPeriodicCoefficients(double coeff,
   }
 }
 
-void SpaceOperator::AddDampingPeriodicBdrCoefficients(double coeff,
+void SpaceOperator::AddDampingPeriodicBdrCoefficients(real_t coeff,
                                                       MaterialPropertyCoefficient &frb)
 {
   // Floquet periodicity contributions for second-order farfield boundaries, with a
@@ -2966,7 +2971,7 @@ void SpaceOperator::AddDampingPeriodicBdrCoefficients(double coeff,
   surface_terms.GetFarfieldOp().AddDampingFloquetBdrCoefficients(coeff, frb);
 }
 
-void SpaceOperator::AddStiffnessPeriodicBdrCoefficients(double coeff,
+void SpaceOperator::AddStiffnessPeriodicBdrCoefficients(real_t coeff,
                                                         MaterialPropertyCoefficient &fpb)
 {
   // Floquet periodicity contributions for second-order farfield boundaries, with a
@@ -2986,7 +2991,7 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, Vector &RHS)
   return nnz;
 }
 
-bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
+bool SpaceOperator::GetExcitationVector(int excitation_idx, real_t omega,
                                         ComplexVector &RHS)
 {
   // Frequency domain excitation vector: RHS = iω RHS1 + RHS2(ω).
@@ -2995,7 +3000,7 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
   RHS = 0.0;
   bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
                                            /*time_harmonic*/ true);
-  RHS *= 1i * omega;
+  RHS *= std::complex<real_t>(0.0, 1.0) * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
   return nnz1 || nnz2;
@@ -3022,8 +3027,8 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
   for (const auto &elem : data.elems)
   {
-    const double Rs = 1.0 * data.GetToSquare(*elem);
-    const double Einc = std::sqrt(
+    const real_t Rs = 1.0 * data.GetToSquare(*elem);
+    const real_t Einc = std::sqrt(
         Rs / (elem->GetGeometryWidth() * elem->GetGeometryLength() * data.elems.size()));
     fb.AddCoefficient(elem->GetModeCoefficient(Einc));
   }
@@ -3048,8 +3053,8 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryHtcn(int port_idx,
   SumVectorCoefficient fb(GetMesh().SpaceDimension());
   for (const auto &elem : data.elems)
   {
-    const double Rs = 1.0 * data.GetToSquare(*elem);
-    const double Hinc = 1.0 / std::sqrt(Rs * elem->GetGeometryWidth() *
+    const real_t Rs = 1.0 * data.GetToSquare(*elem);
+    const real_t Hinc = 1.0 / std::sqrt(Rs * elem->GetGeometryWidth() *
                                         elem->GetGeometryLength() * data.elems.size());
     fb.AddCoefficient(elem->GetModeCoefficient(Hinc));
   }
@@ -3066,7 +3071,7 @@ void SpaceOperator::GetLumpedPortExcitationVectorPrimaryHtcn(int port_idx,
   linalg::SetSubVector(Htcn_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
 }
 
-void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_ref,
+void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, real_t omega_ref,
                                                     ComplexVector &Et_primary)
 {
   // Trigger (or refresh) the cross-section EVP at omega_ref. WavePortData::Initialize
@@ -3109,13 +3114,13 @@ void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_r
   // of a lossy line, with a small nonzero phase φ. Remove it, with eᵀe = |e|² e^{2iφ} for
   // e = |e| e^{iφ}, so that such a mode adds a single real vector to the synthesis basis
   // rather than two parallel ones (the basis only depends on the span of the mode field).
-  const double rr = linalg::Dot(GetComm(), Et_primary.Real(), Et_primary.Real());
-  const double ii = linalg::Dot(GetComm(), Et_primary.Imag(), Et_primary.Imag());
-  const double ri = linalg::Dot(GetComm(), Et_primary.Real(), Et_primary.Imag());
-  const std::complex<double> ee(rr - ii, 2.0 * ri);
+  const real_t rr = linalg::Dot(GetComm(), Et_primary.Real(), Et_primary.Real());
+  const real_t ii = linalg::Dot(GetComm(), Et_primary.Imag(), Et_primary.Imag());
+  const real_t ri = linalg::Dot(GetComm(), Et_primary.Real(), Et_primary.Imag());
+  const std::complex<real_t> ee(rr - ii, 2.0 * ri);
   if (std::abs(ee) > 0.0)
   {
-    const std::complex<double> rot = std::polar(1.0, -0.5 * std::arg(ee));
+    const std::complex<real_t> rot = std::polar(real_t{1}, real_t{-0.5} * std::arg(ee));
     ComplexVector::AXPBY(rot, Et_primary.Real(), Et_primary.Imag(), 0.0, Et_primary.Real(),
                          Et_primary.Imag());
   }
@@ -3135,7 +3140,7 @@ bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1
   return nnz1;
 }
 
-bool SpaceOperator::GetExcitationVector2(int excitation_idx, double omega,
+bool SpaceOperator::GetExcitationVector2(int excitation_idx, real_t omega,
                                          ComplexVector &RHS2)
 {
   RHS2.SetSize(GetNDSpace().GetTrueVSize());
@@ -3221,7 +3226,7 @@ bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS
   return true;
 }
 
-bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, double omega,
+bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, real_t omega,
                                                  ComplexVector &RHS2)
 {
   // Assemble the contribution of wave ports to the frequency domain excitation term at
@@ -3296,14 +3301,14 @@ template std::unique_ptr<ComplexOperator>
     SpaceOperator::GetMassMatrix(Operator::DiagonalPolicy);
 
 template std::unique_ptr<Operator>
-SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy);
+    SpaceOperator::GetExtraSystemMatrix(real_t, Operator::DiagonalPolicy);
 template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy);
+    SpaceOperator::GetExtraSystemMatrix(real_t, Operator::DiagonalPolicy);
 
 template std::unique_ptr<Operator>
-SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy, bool, bool);
+SpaceOperator::GetExtraSystemMatrix(real_t, Operator::DiagonalPolicy, bool, bool);
 template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy, bool, bool);
+SpaceOperator::GetExtraSystemMatrix(real_t, Operator::DiagonalPolicy, bool, bool);
 
 template std::unique_ptr<Operator>
 SpaceOperator::GetWavePortBoundaryMassMatrix(int, Operator::DiagonalPolicy);
@@ -3326,31 +3331,31 @@ template std::unique_ptr<ComplexOperator>
 SpaceOperator::GetFloquetRobinBoundaryMassMatrix(int, Operator::DiagonalPolicy);
 
 template std::unique_ptr<Operator>
-SpaceOperator::GetSystemMatrix<Operator, double>(double, double, double, const Operator *,
+SpaceOperator::GetSystemMatrix<Operator, real_t>(real_t, real_t, real_t, const Operator *,
                                                  const Operator *, const Operator *,
                                                  const Operator *);
 template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetSystemMatrix<ComplexOperator, std::complex<double>>(
-    std::complex<double>, std::complex<double>, std::complex<double>,
+SpaceOperator::GetSystemMatrix<ComplexOperator, std::complex<real_t>>(
+    std::complex<real_t>, std::complex<real_t>, std::complex<real_t>,
     const ComplexOperator *, const ComplexOperator *, const ComplexOperator *,
     const ComplexOperator *);
 
 template std::unique_ptr<Operator>
-SpaceOperator::GetPreconditionerMatrix<Operator, double, double>(double, double, double,
-                                                                 double);
+    SpaceOperator::GetPreconditionerMatrix<Operator, real_t, real_t>(real_t, real_t, real_t,
+                                                                     real_t);
 template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<double>, double>(
-    std::complex<double>, std::complex<double>, std::complex<double>, double);
+    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<real_t>, real_t>(
+        std::complex<real_t>, std::complex<real_t>, std::complex<real_t>, real_t);
 template std::unique_ptr<ComplexOperator>
-    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<double>,
-                                           std::complex<double>>(std::complex<double>,
-                                                                 std::complex<double>,
-                                                                 std::complex<double>,
-                                                                 std::complex<double>);
+    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<real_t>,
+                                           std::complex<real_t>>(std::complex<real_t>,
+                                                                 std::complex<real_t>,
+                                                                 std::complex<real_t>,
+                                                                 std::complex<real_t>);
 template std::unique_ptr<ComplexOperator>
-    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<double>,
+    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<real_t>,
                                            SpaceOperator::QuasistaticLimit>(
-        std::complex<double>, std::complex<double>, std::complex<double>,
+        std::complex<real_t>, std::complex<real_t>, std::complex<real_t>,
         SpaceOperator::QuasistaticLimit);
 
 }  // namespace palace

@@ -38,7 +38,8 @@ CEED_QFUNCTION(f_eval_energy_e_33)(void *__restrict__ ctx_, CeedInt Q,
     MultAx33(adjJt_loc, u_loc, E);
     CoeffUnpack3(ctx + 1, (CeedInt)attr[i], eps);
     MultAx33(eps, E, D);
-    v[i] = 0.5 * ctx[0].second * (D[0] * E[0] + D[1] * E[1] + D[2] * E[2]) / (detJ * detJ);
+    v[i] = (CeedScalar)0.5 * ctx[0].second * (D[0] * E[0] + D[1] * E[1] + D[2] * E[2]) /
+           (detJ * detJ);
   }
   return 0;
 }
@@ -60,7 +61,8 @@ CEED_QFUNCTION(f_eval_energy_m_33)(void *__restrict__ ctx_, CeedInt Q,
     MultAx33(J_loc, u_loc, B);
     CoeffUnpack3(ctx + 1, (CeedInt)attr[i], invmu);
     MultAx33(invmu, B, H);
-    v[i] = 0.5 * ctx[0].second * (H[0] * B[0] + H[1] * B[1] + H[2] * B[2]) / (detJ * detJ);
+    v[i] = (CeedScalar)0.5 * ctx[0].second * (H[0] * B[0] + H[1] * B[1] + H[2] * B[2]) /
+           (detJ * detJ);
   }
   return 0;
 }

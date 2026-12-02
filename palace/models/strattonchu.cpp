@@ -8,6 +8,7 @@
 #include "fem/coefficient.hpp"
 #include "linalg/densematrix.hpp"
 #include "utils/omp.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -48,10 +49,10 @@ namespace palace
 // the points in integrand_*.
 void AddStrattonChuIntegrandAtElement(
     const GridFunction &E, const GridFunction &B, const MaterialOperator &mat_op,
-    const mfem::DenseTensor &c0, double omega_re, double omega_im,
-    std::vector<std::array<double, 3>> &r_naughts, mfem::ElementTransformation &T,
-    const mfem::IntegrationRule &ir, std::vector<std::array<double, 3>> &integrand_r,
-    std::vector<std::array<double, 3>> &integrand_i)
+    const mfem::DenseTensor &c0, real_t omega_re, real_t omega_im,
+    std::vector<std::array<real_t, 3>> &r_naughts, mfem::ElementTransformation &T,
+    const mfem::IntegrationRule &ir, std::vector<std::array<real_t, 3>> &integrand_r,
+    std::vector<std::array<real_t, 3>> &integrand_i)
 {
   MFEM_VERIFY(E.VectorDim() == 3,
               "Stratton-Chu far-field computation is only available for 3D simulations!");
@@ -99,14 +100,14 @@ void AddStrattonChuIntegrandAtElement(
 
     // We assume that the material is isotropic, so the wave speed is a scalar.
     const auto c0_loc = mat_op.GetMaterialEntry(c0, FET.Elem1->Attribute);
-    double wave_speed = linalg::SingularValueMax(c0_loc);
-    double k_re = omega_re / wave_speed;
-    double k_im = omega_im / wave_speed;
-    double quadrature_weight = ip.weight * T.Weight();
+    real_t wave_speed = linalg::SingularValueMax(c0_loc);
+    real_t k_re = omega_re / wave_speed;
+    real_t k_im = omega_im / wave_speed;
+    real_t quadrature_weight = ip.weight * T.Weight();
 
     // Complex prefactor: (ik/4π) = (i(k_re + ik_im)/4π) = (ik_re - k_im)/4π.
-    double prefactor_re = -quadrature_weight * k_im / (4 * std::numbers::pi);
-    double prefactor_im = quadrature_weight * k_re / (4 * std::numbers::pi);
+    real_t prefactor_re = -quadrature_weight * k_im / (4 * std::numbers::pi);
+    real_t prefactor_im = quadrature_weight * k_re / (4 * std::numbers::pi);
 
     // Z * H = c0 * B.
     c0_loc.Mult(B_real, ZH_real);
@@ -128,34 +129,34 @@ void AddStrattonChuIntegrandAtElement(
     {
       const auto &r = r_naughts[i];
 
-      double r0 = r[0], r1 = r[1], r2 = r[2];
-      double dot_product = r0 * r_phys(0) + r1 * r_phys(1) + r2 * r_phys(2);
+      real_t r0 = r[0], r1 = r[1], r2 = r[2];
+      real_t dot_product = r0 * r_phys(0) + r1 * r_phys(1) + r2 * r_phys(2);
 
       // Complex phase: exp(i*k*r₀·r') = exp(i*(k_re + ik_im)*dot_product)
       //                               = exp(i*k_re*dot_product - k_im*dot_product)
       //                               = exp(-k_im*dot_product) * exp(i*k_re*dot_product).
-      double amplitude = std::exp(-k_im * dot_product);
-      double phase_re = k_re * dot_product;
-      double cos_phase = std::cos(phase_re);
-      double sin_phase = std::sin(phase_re);
+      real_t amplitude = std::exp(-k_im * dot_product);
+      real_t phase_re = k_re * dot_product;
+      real_t cos_phase = std::cos(phase_re);
+      real_t sin_phase = std::sin(phase_re);
 
       // Complex weight: prefactor * exp(i*k*r₀·r').
-      double w_real = amplitude * (prefactor_re * cos_phase - prefactor_im * sin_phase);
-      double w_imag = amplitude * (prefactor_re * sin_phase + prefactor_im * cos_phase);
+      real_t w_real = amplitude * (prefactor_re * cos_phase - prefactor_im * sin_phase);
+      real_t w_imag = amplitude * (prefactor_re * sin_phase + prefactor_im * cos_phase);
 
       // r₀ × (n̂ × ZH).
-      double cr0 = r1 * n_cross_ZHr(2) - r2 * n_cross_ZHr(1);
-      double cr1 = r2 * n_cross_ZHr(0) - r0 * n_cross_ZHr(2);
-      double cr2 = r0 * n_cross_ZHr(1) - r1 * n_cross_ZHr(0);
+      real_t cr0 = r1 * n_cross_ZHr(2) - r2 * n_cross_ZHr(1);
+      real_t cr1 = r2 * n_cross_ZHr(0) - r0 * n_cross_ZHr(2);
+      real_t cr2 = r0 * n_cross_ZHr(1) - r1 * n_cross_ZHr(0);
 
-      double ci0 = r1 * n_cross_ZHi(2) - r2 * n_cross_ZHi(1);
-      double ci1 = r2 * n_cross_ZHi(0) - r0 * n_cross_ZHi(2);
-      double ci2 = r0 * n_cross_ZHi(1) - r1 * n_cross_ZHi(0);
+      real_t ci0 = r1 * n_cross_ZHi(2) - r2 * n_cross_ZHi(1);
+      real_t ci1 = r2 * n_cross_ZHi(0) - r0 * n_cross_ZHi(2);
+      real_t ci2 = r0 * n_cross_ZHi(1) - r1 * n_cross_ZHi(0);
 
       // Complex multiplication: (A + iB) * (w_real + i*w_imag).
-      double A0 = n_cross_Er(0) - cr0, B0 = n_cross_Ei(0) - ci0;
-      double A1 = n_cross_Er(1) - cr1, B1 = n_cross_Ei(1) - ci1;
-      double A2 = n_cross_Er(2) - cr2, B2 = n_cross_Ei(2) - ci2;
+      real_t A0 = n_cross_Er(0) - cr0, B0 = n_cross_Ei(0) - ci0;
+      real_t A1 = n_cross_Er(1) - cr1, B1 = n_cross_Ei(1) - ci1;
+      real_t A2 = n_cross_Er(2) - cr2, B2 = n_cross_Ei(2) - ci2;
 
       integrand_r[i][0] += A0 * w_real - B0 * w_imag;
       integrand_r[i][1] += A1 * w_real - B1 * w_imag;

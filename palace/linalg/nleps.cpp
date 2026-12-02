@@ -9,11 +9,16 @@
 #include "linalg/divfree.hpp"
 #include "linalg/rap.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
 
 using namespace std::complex_literals;
+
+using EigVec = Eigen::Matrix<std::complex<real_t>, Eigen::Dynamic, 1>;
+using EigMat = Eigen::Matrix<std::complex<real_t>, Eigen::Dynamic, Eigen::Dynamic>;
+
 // Base class methods.
 
 NonLinearEigenvalueSolver::NonLinearEigenvalueSolver(MPI_Comm comm, int print)
@@ -59,7 +64,7 @@ void NonLinearEigenvalueSolver::SetNumModes(int num_eig, int num_vec)
   nev = num_eig;
 }
 
-void NonLinearEigenvalueSolver::SetTol(double tol)
+void NonLinearEigenvalueSolver::SetTol(real_t tol)
 {
   rtol = tol;
 }
@@ -74,7 +79,7 @@ void NonLinearEigenvalueSolver::SetWhichEigenpairs(EigenvalueSolver::WhichType t
   which_type = type;
 }
 
-void NonLinearEigenvalueSolver::SetShiftInvert(std::complex<double> s, bool precond)
+void NonLinearEigenvalueSolver::SetShiftInvert(std::complex<real_t> s, bool precond)
 {
   MFEM_VERIFY(!precond, "Nonlinear eigenvalue solver does not support preconditioned "
                         "spectral transformation option!");
@@ -87,7 +92,7 @@ void NonLinearEigenvalueSolver::SetInitialSpace(const ComplexVector &v)
   MFEM_ABORT("SetInitialSpace not defined for base class NonLinearEigenvalueSolver!");
 }
 
-std::complex<double> NonLinearEigenvalueSolver::GetEigenvalue(int i) const
+std::complex<real_t> NonLinearEigenvalueSolver::GetEigenvalue(int i) const
 {
   MFEM_VERIFY(i >= 0 && i < nev,
               "Out of range eigenpair requested (i = " << i << ", nev = " << nev << ")!");
@@ -108,7 +113,7 @@ void NonLinearEigenvalueSolver::GetEigenvector(int i, ComplexVector &x) const
   }
 }
 
-double NonLinearEigenvalueSolver::GetEigenvectorNorm(const ComplexVector &x,
+real_t NonLinearEigenvalueSolver::GetEigenvectorNorm(const ComplexVector &x,
                                                      ComplexVector &Bx) const
 {
   if (opB)
@@ -121,7 +126,7 @@ double NonLinearEigenvalueSolver::GetEigenvectorNorm(const ComplexVector &x,
   }
 }
 
-double NonLinearEigenvalueSolver::GetError(int i, EigenvalueSolver::ErrorType type) const
+real_t NonLinearEigenvalueSolver::GetError(int i, EigenvalueSolver::ErrorType type) const
 {
   MFEM_VERIFY(i >= 0 && i < nev,
               "Out of range eigenpair requested (i = " << i << ", nev = " << nev << ")!");
@@ -140,8 +145,8 @@ double NonLinearEigenvalueSolver::GetError(int i, EigenvalueSolver::ErrorType ty
 
 void NonLinearEigenvalueSolver::RescaleEigenvectors(int num_eig)
 {
-  res = std::make_unique<double[]>(num_eig);
-  xscale = std::make_unique<double[]>(num_eig);
+  res = std::make_unique<real_t[]>(num_eig);
+  xscale = std::make_unique<real_t[]>(num_eig);
   for (int i = 0; i < num_eig; i++)
   {
     x1 = eigenvectors[i];
@@ -164,7 +169,7 @@ QuasiNewtonSolver::QuasiNewtonSolver(MPI_Comm comm,
 
 // Set the update frequency of the preconditioner.
 void QuasiNewtonSolver::SetPreconditionerLag(int preconditioner_update_freq,
-                                             double preconditioner_update_tol)
+                                             real_t preconditioner_update_tol)
 {
   preconditioner_lag = preconditioner_update_freq;
   preconditioner_tol = preconditioner_update_tol;
@@ -177,15 +182,15 @@ void QuasiNewtonSolver::SetMaxRestart(int max_num_restart)
 }
 
 void QuasiNewtonSolver::SetExtraSystemMatrix(
-    std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)> A2)
+    std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)> A2)
 {
   funcA2 = A2;
 }
 
 void QuasiNewtonSolver::SetPreconditionerUpdate(
     std::function<
-        std::unique_ptr<ComplexOperator>(std::complex<double>, std::complex<double>,
-                                         std::complex<double>, std::complex<double>)>
+        std::unique_ptr<ComplexOperator>(std::complex<real_t>, std::complex<real_t>,
+                                         std::complex<real_t>, std::complex<real_t>)>
         P)
 {
   funcP = P;
@@ -295,8 +300,8 @@ void QuasiNewtonSolver::SetInitialGuess()
   std::iota(indices.begin(), indices.end(), 0);
   if (nev_linear > nev)
   {
-    const double min_error = *std::min_element(res.get(), res.get() + nev_linear);
-    const double threshold = 100.0 * min_error;
+    const real_t min_error = *std::min_element(res.get(), res.get() + nev_linear);
+    const real_t threshold = 100.0 * min_error;
     // One partition key keeps a strict weak ordering when residuals equal the threshold.
     std::ranges::sort(indices,
                       [&](const auto i, const auto j)
@@ -327,7 +332,7 @@ namespace
 {
 // Multiply an (n x k) matrix (vector of size k of ComplexVectors of size n) by a vector of
 // size k, returning a ComplexVector of size n.
-ComplexVector MatVecMult(const std::vector<ComplexVector> &X, const Eigen::VectorXcd &y)
+ComplexVector MatVecMult(const std::vector<ComplexVector> &X, const EigVec &y)
 {
   // Cast to avoid compiler warnings about types.
   MFEM_ASSERT(static_cast<Eigen::Index>(X.size()) == y.size(),
@@ -341,8 +346,10 @@ ComplexVector MatVecMult(const std::vector<ComplexVector> &X, const Eigen::Vecto
   z = 0.0;
   for (int j = 0; j < k; j++)
   {
-    linalg::AXPBYPCZ(y(j).real(), X[j].Real(), -y(j).imag(), X[j].Imag(), 1.0, z.Real());
-    linalg::AXPBYPCZ(y(j).imag(), X[j].Real(), y(j).real(), X[j].Imag(), 1.0, z.Imag());
+    linalg::AXPBYPCZ(y(j).real(), X[j].Real(), -y(j).imag(), X[j].Imag(), real_t{1.0},
+                     z.Real());
+    linalg::AXPBYPCZ(y(j).imag(), X[j].Real(), y(j).real(), X[j].Imag(), real_t{1.0},
+                     z.Imag());
   }
   return z;
 }
@@ -361,7 +368,7 @@ int QuasiNewtonSolver::Solve()
   // problem size and k is the number of converged eigenpairs. The extended operators are
   // never explicitly constructed and two separate vectors of length n and k are used to
   // store the extended solution: [v, v2] where v is a ComplexVector distributed across all
-  // processes and v2 is an Eigen::VectorXcd stored redundantly on all processes.
+  // processes and v2 is an EigVec stored redundantly on all processes.
 
   // Set initial guess from linear eigensolver.
   SetInitialGuess();
@@ -395,12 +402,12 @@ int QuasiNewtonSolver::Solve()
   v_trial.UseDevice(true);
 
   // Eigen Matrix/Vectors for extended operator of size k.
-  Eigen::MatrixXcd H;
-  Eigen::VectorXcd u2, z2, c2, w2, v2, du2, v2_trial;
+  EigMat H;
+  EigVec u2, z2, c2, w2, v2, du2, v2_trial;
 
   // Storage for eigenpairs.
   std::vector<ComplexVector> X;
-  std::vector<std::complex<double>> eigs;
+  std::vector<std::complex<real_t>> eigs;
   X.reserve(nev);
 
   // Set defaults.
@@ -410,7 +417,7 @@ int QuasiNewtonSolver::Solve()
   }
 
   // Delta used in to compute divided difference Jacobian.
-  const auto delta = std::sqrt(std::numeric_limits<double>::epsilon());
+  const auto delta = std::sqrt(std::numeric_limits<real_t>::epsilon());
 
   // Set a seed and distribution for random Eigen vectors to ensure the same values on all
   // ranks.
@@ -422,8 +429,8 @@ int QuasiNewtonSolver::Solve()
   std::uniform_int_distribution<int> dist_int(0, num_init_guess - 1);
 
   // Save the user-specified solver tolerances.
-  const double ksp_rel_tol = opInv->GetRelTol();
-  const double inexact_tol = std::sqrt(rtol);
+  const real_t ksp_rel_tol = opInv->GetRelTol();
+  const real_t inexact_tol = std::sqrt(rtol);
 
   int k = 0, restart = 0, guess_idx = 0;
   while (k < nev)
@@ -444,7 +451,7 @@ int QuasiNewtonSolver::Solve()
     }
 
     // Set the eigenpair estimate to the initial guess.
-    std::complex<double> eig, eig_opInv;
+    std::complex<real_t> eig, eig_opInv;
     if (guess_idx < num_init_guess)
     {
       eig = eigenvalues[guess_idx];
@@ -486,31 +493,32 @@ int QuasiNewtonSolver::Solve()
     v2.conservativeResize(k);
     for (int i = 0; i < k; i++)
     {
-      c2(i) = std::complex<double>(dist_real(gen), dist_real(gen));
-      v2(i) = std::complex<double>(dist_real(gen), dist_real(gen));
+      c2(i) = std::complex<real_t>(dist_real(gen), dist_real(gen));
+      v2(i) = std::complex<real_t>(dist_real(gen), dist_real(gen));
     }
 
     // Normalize random c vector.
-    double norm_c = std::sqrt(std::abs(linalg::Dot(GetComm(), c, c)) + c2.squaredNorm());
+    real_t norm_c = std::sqrt(std::abs(linalg::Dot(GetComm(), c, c)) + c2.squaredNorm());
     c *= 1.0 / norm_c;
     c2 *= 1.0 / norm_c;
 
     // Normalize eigenvector estimate.
-    double norm_v = std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
+    real_t norm_v = std::sqrt(std::abs(linalg::Dot(GetComm(), v, v)) + v2.squaredNorm());
     v *= 1.0 / norm_v;
     v2 *= 1.0 / norm_v;
 
     // Set the linear solver operators.
     opA2 = (*funcA2)(eig);
-    opA = BuildOperatorWithA2({1.0 + 0.0i, eig, eig * eig}, {opK, opC, opM}, opA2.get());
-    opP = (*funcP)(1.0 + 0.0i, eig, eig * eig,
-                   eig / std::complex<double>(0.0, 1.0));  // ω = λ/i
+    opA = BuildOperatorWithA2({std::complex<real_t>{1.0, 0.0}, eig, eig * eig},
+                              {opK, opC, opM}, opA2.get());
+    opP = (*funcP)(std::complex<real_t>{1.0, 0.0}, eig, eig * eig,
+                   eig / std::complex<real_t>(0.0, 1.0));  // ω = λ/i
     opInv->SetOperators(*opA, *opP);
     opInv->SetAbsTol(1.0e-12);
 
     // Linear solve with the extended operator of the deflated problem.
-    auto deflated_solve = [&](const ComplexVector &b1, const Eigen::VectorXcd &b2,
-                              ComplexVector &x1, Eigen::VectorXcd &x2)
+    auto deflated_solve =
+        [&](const ComplexVector &b1, const EigVec &b2, ComplexVector &x1, EigVec &x2)
     {
       // Solve the block linear system
       // |T(σ) U(σ)| |x1| = |b1|
@@ -528,7 +536,7 @@ int QuasiNewtonSolver::Solve()
       {
         x2(j) = b2(j) - linalg::Dot(GetComm(), x1, X[j]);
       }
-      Eigen::MatrixXcd SS(k, k);
+      EigMat SS(k, k);
       for (int i = 0; i < k; i++)
       {
         for (int j = 0; j < k; j++)
@@ -536,18 +544,18 @@ int QuasiNewtonSolver::Solve()
           SS(i, j) = linalg::Dot(GetComm(), X[i], X[j]);
         }
       }
-      const Eigen::MatrixXcd S = eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H;
+      const EigMat S = eig_opInv * EigMat::Identity(k, k) - H;
       SS = -S.fullPivLu().solve(SS);
       x2 = SS.fullPivLu().solve(x2);
       const ComplexVector XSx2 = MatVecMult(X, S.fullPivLu().solve(x2));
-      linalg::AXPY(-1.0, XSx2, x1);
+      linalg::AXPY(real_t{-1}, XSx2, x1);
     };
 
     // Compute w0 = T^-1 c and normalize it. The w0 vector is only used as a
     // projection direction for the eigenvalue correction, so moderate accuracy suffices.
     opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
     deflated_solve(c, c2, w0, w2);
-    double norm_w0 = std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
+    real_t norm_w0 = std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
     w0 *= 1.0 / norm_w0;
     w2 *= 1.0 / norm_w0;
 
@@ -555,18 +563,17 @@ int QuasiNewtonSolver::Solve()
     // rr2 = X^* vv. A2_out returns the built A2 operator so the caller can hold onto it
     // and skip re-assembling at the same lam.
     auto compute_residual = [this, &k, &H,
-                             &X](std::complex<double> lam, const ComplexVector &vv,
-                                 const Eigen::VectorXcd &vv2, ComplexVector &rr,
-                                 Eigen::VectorXcd &rr2,
-                                 std::unique_ptr<ComplexOperator> &A2_out) -> double
+                             &X](std::complex<real_t> lam, const ComplexVector &vv,
+                                 const EigVec &vv2, ComplexVector &rr, EigVec &rr2,
+                                 std::unique_ptr<ComplexOperator> &A2_out) -> real_t
     {
       A2_out = (*funcA2)(lam);
-      auto A =
-          BuildOperatorWithA2({1.0 + 0.0i, lam, lam * lam}, {opK, opC, opM}, A2_out.get());
+      auto A = BuildOperatorWithA2({std::complex<real_t>{1.0, 0.0}, lam, lam * lam},
+                                   {opK, opC, opM}, A2_out.get());
       A->Mult(vv, rr);
       if (k > 0)
       {
-        const Eigen::MatrixXcd S = lam * Eigen::MatrixXcd::Identity(k, k) - H;
+        const EigMat S = lam * EigMat::Identity(k, k) - H;
         const ComplexVector XSvv2 = MatVecMult(X, S.fullPivLu().solve(vv2));
         A->AddMult(XSvv2, rr, 1.0);
         rr2.conservativeResize(k);
@@ -584,14 +591,14 @@ int QuasiNewtonSolver::Solve()
 
     // Standard Armijo constants. At the last backtrack we commit the smallest alpha
     // anyway; the outer divergence check restarts the guess if the step was truly bad.
-    constexpr double armijo_c = 1.0e-4;
-    constexpr double backtrack_factor = 0.5;
+    constexpr real_t armijo_c = 1.0e-4;
+    constexpr real_t backtrack_factor = 0.5;
     constexpr int max_backtrack = 10;
 
     // A2 operator at the committed eig, carried across iterations so the Jacobian can
     // reuse the assembly from the accepted trial.
     std::unique_ptr<ComplexOperator> A2n;
-    double res = compute_residual(eig, v, v2, u, u2, A2n);
+    real_t res = compute_residual(eig, v, v2, u, u2, A2n);
     double res_check = res;  // Residual at the previous preconditioner update check
 
     int it = 0, diverged_it = 0;
@@ -621,7 +628,7 @@ int QuasiNewtonSolver::Solve()
         eigs[k] = eig;
         X.resize(k + 1);
         X[k] = v;
-        H.conservativeResizeLike(Eigen::MatrixXd::Zero(k + 1, k + 1));
+        H.conservativeResizeLike(EigMat::Zero(k + 1, k + 1));
         H.col(k).head(k) = v2 / scale;
         H(k, k) = eig;
         k++;
@@ -656,22 +663,23 @@ int QuasiNewtonSolver::Solve()
 
       // Compute w = J * v. The A2 finite difference is a matrix-free sum (each A2 may
       // itself be a matrix-free SumComplexOperator carrying the wave-port correction).
-      auto opA2p = (*funcA2)(eig * (1.0 + delta));
-      const std::complex<double> denom = delta * eig;
+      auto opA2p = (*funcA2)(eig * (real_t{1.0} + delta));
+      const std::complex<real_t> denom = delta * eig;
       auto opAJ = std::make_unique<SumComplexOperator>(opA2p->Height(), opA2p->Width());
-      opAJ->AddOperator(*opA2p, 1.0 / denom);
-      opAJ->AddOperator(*A2n, -1.0 / denom);
-      auto opJ = BuildOperatorWithA2({0.0 + 0.0i, 1.0 + 0.0i, 2.0 * eig}, {opK, opC, opM},
-                                     opAJ.get());
+      opAJ->AddOperator(*opA2p, real_t{1.0} / denom);
+      opAJ->AddOperator(*A2n, real_t{-1.0} / denom);
+      auto opJ = BuildOperatorWithA2({std::complex<real_t>{0.0, 0.0},
+                                      std::complex<real_t>{1.0, 0.0}, real_t{2.0} * eig},
+                                     {opK, opC, opM}, opAJ.get());
       opJ->Mult(v, w);
       if (k > 0)  // Deflation
       {
         // w1 = T'(l) v1 + U'(l) v2 = T'(l) v1 + T'(l)XS v2 - T(l)XS^2 v2. Scoping T(l)
         // here lets the line search overwrite A2n freely; with no deflation we skip it.
-        auto A =
-            BuildOperatorWithA2({1.0 + 0.0i, eig, eig * eig}, {opK, opC, opM}, A2n.get());
-        const Eigen::MatrixXcd S = eig * Eigen::MatrixXcd::Identity(k, k) - H;
-        const Eigen::VectorXcd Sv2 = S.fullPivLu().solve(v2);
+        auto A = BuildOperatorWithA2({std::complex<real_t>{1.0, 0.0}, eig, eig * eig},
+                                     {opK, opC, opM}, A2n.get());
+        const EigMat S = eig * EigMat::Identity(k, k) - H;
+        const EigVec Sv2 = S.fullPivLu().solve(v2);
         const ComplexVector XSv2 = MatVecMult(X, Sv2);
         const ComplexVector XSSv2 = MatVecMult(X, S.fullPivLu().solve(Sv2));
         opJ->AddMult(XSv2, w, 1.0);
@@ -679,8 +687,8 @@ int QuasiNewtonSolver::Solve()
       }
 
       // Undamped Newton step for the eigenvalue; the line search damps it.
-      const std::complex<double> u2_w0 = std::complex<double>(w2.adjoint() * u2);
-      const std::complex<double> delta_eig =
+      const std::complex<real_t> u2_w0 = std::complex<real_t>(w2.adjoint() * u2);
+      const std::complex<real_t> delta_eig =
           -(linalg::Dot(GetComm(), u, w0) + u2_w0) / linalg::Dot(GetComm(), w, w0);
       z.AXPBYPCZ(-delta_eig, w, -1.0, u, 0.0);
       z2 = -u2;
@@ -693,22 +701,22 @@ int QuasiNewtonSolver::Solve()
       // Armijo backtracking on the coupled (eig, v) step. Without damping, Newton
       // overshoots when the linear-eigensolver seed is outside the basin or <w0, w> is
       // near-singular — observed on adapter/hybrid mode 3 at NP >= 32.
-      double alpha = 1.0;
+      real_t alpha = 1.0;
       int bt = 0;
       for (; bt < max_backtrack; bt++)
       {
-        const std::complex<double> eig_trial = eig + alpha * delta_eig;
+        const std::complex<real_t> eig_trial = eig + alpha * delta_eig;
 
         v_trial.AXPBYPCZ(1.0, v, alpha, du, 0.0);
         v2_trial = v2 + alpha * du2;
-        const double norm_v_trial = std::sqrt(
+        const real_t norm_v_trial = std::sqrt(
             std::abs(linalg::Dot(GetComm(), v_trial, v_trial)) + v2_trial.squaredNorm());
         v_trial *= 1.0 / norm_v_trial;
         v2_trial *= 1.0 / norm_v_trial;
 
         // In-place writes into u, u2, A2n are safe: u/u2 were consumed into z above,
         // and no outer reference to A2n outlives this loop.
-        const double res_trial = compute_residual(eig_trial, v_trial, v2_trial, u, u2, A2n);
+        const real_t res_trial = compute_residual(eig_trial, v_trial, v2_trial, u, u2, A2n);
 
         if (res_trial <= (1.0 - armijo_c * alpha) * res || bt == max_backtrack - 1)
         {
@@ -744,15 +752,16 @@ int QuasiNewtonSolver::Solve()
       {
         eig_opInv = eig;
         opA2 = (*funcA2)(eig_opInv);
-        opA = BuildOperatorWithA2({1.0 + 0.0i, eig_opInv, eig_opInv * eig_opInv},
-                                  {opK, opC, opM}, opA2.get());
-        opP = (*funcP)(1.0 + 0.0i, eig_opInv, eig_opInv * eig_opInv,
-                       eig_opInv / std::complex<double>(0.0, 1.0));
+        opA = BuildOperatorWithA2(
+            {std::complex<real_t>{1.0, 0.0}, eig_opInv, eig_opInv * eig_opInv},
+            {opK, opC, opM}, opA2.get());
+        opP = (*funcP)(std::complex<real_t>{1.0, 0.0}, eig_opInv, eig_opInv * eig_opInv,
+                       eig_opInv / std::complex<real_t>(0.0, 1.0));
         opInv->SetOperators(*opA, *opP);
         // Recompute w0 and normalize.
         opInv->SetRelTol(std::max(ksp_rel_tol, inexact_tol));
         deflated_solve(c, c2, w0, w2);
-        double norm_w0 =
+        real_t norm_w0 =
             std::sqrt(std::abs(linalg::Dot(GetComm(), w0, w0)) + w2.squaredNorm());
         w0 *= 1.0 / norm_w0;
         w2 *= 1.0 / norm_w0;
@@ -785,7 +794,7 @@ int QuasiNewtonSolver::Solve()
   }
 
   // Eigenpair extraction from the invariant pair (X, H).
-  Eigen::ComplexEigenSolver<Eigen::MatrixXcd> eps;
+  Eigen::ComplexEigenSolver<EigMat> eps;
   eps.compute(H);
   // H eigenvectors are ordered arbitrarily, need to match them to order of X.
   std::vector<int> order(nev), order_eigen(nev), order2(nev);
@@ -798,7 +807,7 @@ int QuasiNewtonSolver::Solve()
   std::ranges::sort(order2, [&](auto l, auto r) { return order[l] < order[r]; });
 
   // Sort Eigen eigenvectors.
-  std::vector<Eigen::VectorXcd> Xeig;
+  std::vector<EigVec> Xeig;
   for (int i = 0; i < nev; i++)
   {
     Xeig.push_back(eps.eigenvectors().col(order_eigen[i]));
@@ -830,7 +839,7 @@ int QuasiNewtonSolver::Solve()
   return nev;
 }
 
-double QuasiNewtonSolver::GetResidualNorm(std::complex<double> l, const ComplexVector &x,
+real_t QuasiNewtonSolver::GetResidualNorm(std::complex<real_t> l, const ComplexVector &x,
                                           ComplexVector &r) const
 {
   // Compute the i-th eigenpair residual: || P(λ) x ||₂ = || (K + λ C + λ² M + A2(λ)) x ||₂
@@ -846,7 +855,7 @@ double QuasiNewtonSolver::GetResidualNorm(std::complex<double> l, const ComplexV
   return linalg::Norml2(comm, r);
 }
 
-double QuasiNewtonSolver::GetBackwardScaling(std::complex<double> l) const
+real_t QuasiNewtonSolver::GetBackwardScaling(std::complex<real_t> l) const
 {
   // Make sure not to use norms from scaling as this can be confusing if they are different.
   // Note that SLEPc uses ||.||∞, not the 2-norm.
@@ -862,12 +871,12 @@ double QuasiNewtonSolver::GetBackwardScaling(std::complex<double> l) const
   {
     normM = linalg::SpectralNorm(comm, *opM, opM->IsReal());
   }
-  double t = std::abs(l);
+  real_t t = std::abs(l);
   return normK + t * normC + t * t * normM;
 }
 
 NewtonInterpolationOperator::NewtonInterpolationOperator(
-    std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)> funcA2, int size)
+    std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)> funcA2, int size)
   : funcA2(funcA2)
 {
   rhs.SetSize(size);
@@ -891,8 +900,8 @@ ScalarType elementarySymmetric(const std::vector<ScalarType> &points, int k, int
          points[n - 1] * elementarySymmetric(points, k - 1, n - 1);
 }
 
-void NewtonInterpolationOperator::Interpolate(const std::complex<double> sigma_min,
-                                              const std::complex<double> sigma_max)
+void NewtonInterpolationOperator::Interpolate(const std::complex<real_t> sigma_min,
+                                              const std::complex<real_t> sigma_max)
 {
   // Reset operators and sample points each time Interpolate is called.
   ops.clear();
@@ -902,10 +911,10 @@ void NewtonInterpolationOperator::Interpolate(const std::complex<double> sigma_m
   frozen_ops.clear();
 
   // Linearly spaced sample points.
-  const auto n_intervals = static_cast<double>(num_points - 1);
+  const auto n_intervals = static_cast<real_t>(num_points - 1);
   for (int j = 0; j < num_points; j++)
   {
-    points[j] = sigma_min + static_cast<double>(j) * (sigma_max - sigma_min) / n_intervals;
+    points[j] = sigma_min + static_cast<real_t>(j) * (sigma_max - sigma_min) / n_intervals;
   }
 
   // Build divided difference matrices.
@@ -920,9 +929,9 @@ void NewtonInterpolationOperator::Interpolate(const std::complex<double> sigma_m
       }
       else
       {
-        std::complex<double> denom = points[j + k] - points[j];
+        std::complex<real_t> denom = points[j + k] - points[j];
         auto A2dd =
-            BuildParSumOperator({1.0 / denom, -1.0 / denom},
+            BuildParSumOperator({real_t{1.0} / denom, real_t{-1.0} / denom},
                                 {ops[k - 1][j + 1].get(), ops[k - 1][j].get()}, true);
         ops[k].push_back(std::move(A2dd));
       }
@@ -931,12 +940,12 @@ void NewtonInterpolationOperator::Interpolate(const std::complex<double> sigma_m
 
   // Compute monomial coefficients as a function of the Newton polynomial coefficients.
   coeffs.clear();
-  coeffs.assign(num_points, std::vector<std::complex<double>>(num_points, 0.0));
+  coeffs.assign(num_points, std::vector<std::complex<real_t>>(num_points, 0.0));
   for (int k = 0; k < num_points; k++)
   {
     for (int j = k; j < num_points; j++)
     {
-      double sign = ((j - k) % 2 == 0) ? 1 : -1;
+      real_t sign = ((j - k) % 2 == 0) ? 1 : -1;
       coeffs[k][j] = sign * elementarySymmetric(points, j - k, j);
     }
   }
@@ -958,15 +967,15 @@ void NewtonInterpolationOperator::Interpolate(const std::complex<double> sigma_m
   }
 }
 
-std::vector<std::complex<double>>
+std::vector<std::complex<real_t>>
 NewtonInterpolationOperator::ComputeLeadingDividedDifferences(
-    const std::function<std::complex<double>(std::complex<double>)> &f) const
+    const std::function<std::complex<real_t>(std::complex<real_t>)> &f) const
 {
   // In-place leading divided differences: after pass k, dd[j] = f[x_{j-k}, ..., x_j] for
   // j >= k, so on completion dd[j] = f[x_0, ..., x_j] — the scalar analogue of the
   // operator divided differences ops[j][0], with the same denominators
   // points[j] - points[j - k] as the operator DAG in Interpolate().
-  std::vector<std::complex<double>> dd(num_points);
+  std::vector<std::complex<real_t>> dd(num_points);
   for (int j = 0; j < num_points; j++)
   {
     dd[j] = f(points[j]);
@@ -981,13 +990,13 @@ NewtonInterpolationOperator::ComputeLeadingDividedDifferences(
   return dd;
 }
 
-std::vector<std::complex<double>> NewtonInterpolationOperator::ComputeMonomialCoefficients(
-    const std::vector<std::complex<double>> &dd) const
+std::vector<std::complex<real_t>> NewtonInterpolationOperator::ComputeMonomialCoefficients(
+    const std::vector<std::complex<real_t>> &dd) const
 {
   // q[order] = Σⱼ coeffs[order][j]·dd[j], the same Newton→monomial combination the
   // operator path applies to ops[j][0], so the scalar Newton interpolant through the
   // nodes is p(λ) = Σ q[order]·λ^order.
-  std::vector<std::complex<double>> q(num_points, 0.0);
+  std::vector<std::complex<real_t>> q(num_points, 0.0);
   for (int order = 0; order < num_points; order++)
   {
     for (int j = 0; j < num_points; j++)
@@ -1000,8 +1009,8 @@ std::vector<std::complex<double>> NewtonInterpolationOperator::ComputeMonomialCo
 
 void NewtonInterpolationOperator::AddFrozenPole(
     std::unique_ptr<ComplexOperator> M,
-    const std::function<std::complex<double>(std::complex<double>)> &f,
-    std::complex<double> lambda_target)
+    const std::function<std::complex<real_t>(std::complex<real_t>)> &f,
+    std::complex<real_t> lambda_target)
 {
   if (!M)
   {
@@ -1021,7 +1030,7 @@ void NewtonInterpolationOperator::AddFrozenPole(
   frozen_ops.push_back(std::move(M));
   for (int order = 0; order < num_points; order++)
   {
-    std::complex<double> corr = -q[order];
+    std::complex<real_t> corr = -q[order];
     if (order == 0)
     {
       corr += f(lambda_target);
@@ -1032,9 +1041,9 @@ void NewtonInterpolationOperator::AddFrozenPole(
 }
 
 bool NewtonInterpolationOperator::DetermineFrozen(
-    const std::function<std::complex<double>(std::complex<double>)> &f_full,
-    const std::function<std::complex<double>(std::complex<double>)> &f_frozen,
-    std::complex<double> lambda_target, double &fit_err, double &freeze_err) const
+    const std::function<std::complex<real_t>(std::complex<real_t>)> &f_full,
+    const std::function<std::complex<real_t>(std::complex<real_t>)> &f_frozen,
+    std::complex<real_t> lambda_target, real_t &fit_err, real_t &freeze_err) const
 {
   MFEM_VERIFY(!points.empty() && !coeffs.empty(),
               "DetermineFrozen requires a prior Interpolate() call!");
@@ -1045,11 +1054,11 @@ bool NewtonInterpolationOperator::DetermineFrozen(
   // part is a polynomial of degree < num_points).
   const auto q_full = ComputeMonomialCoefficients(ComputeLeadingDividedDifferences(f_full));
   const auto q_smooth = ComputeMonomialCoefficients(ComputeLeadingDividedDifferences(
-      [&](std::complex<double> lambda) { return f_full(lambda) - f_frozen(lambda); }));
-  auto eval = [&](const std::vector<std::complex<double>> &q, std::complex<double> lambda)
+      [&](std::complex<real_t> lambda) { return f_full(lambda) - f_frozen(lambda); }));
+  auto eval = [&](const std::vector<std::complex<real_t>> &q, std::complex<real_t> lambda)
   {
     // Horner evaluation of Σ q[order]·λ^order.
-    std::complex<double> val = 0.0;
+    std::complex<real_t> val = 0.0;
     for (int order = num_points - 1; order >= 0; order--)
     {
       val = val * lambda + q[order];
@@ -1060,17 +1069,17 @@ bool NewtonInterpolationOperator::DetermineFrozen(
   // Max relative error over a dense sample of the window. The freeze branch is what
   // AddFrozenPole(M, f_frozen, lambda_target) produces: the interpolant of the smooth part
   // plus the frozen value f_frozen(lambda_target).
-  const std::complex<double> frozen_target = f_frozen(lambda_target);
+  const std::complex<real_t> frozen_target = f_frozen(lambda_target);
   constexpr int n_samples = 101;
-  const auto n_intervals = static_cast<double>(n_samples - 1);
+  const auto n_intervals = static_cast<real_t>(n_samples - 1);
   fit_err = freeze_err = 0.0;
   for (int i = 0; i < n_samples; i++)
   {
-    const std::complex<double> lambda =
+    const std::complex<real_t> lambda =
         points.front() +
-        static_cast<double>(i) * (points.back() - points.front()) / n_intervals;
-    const std::complex<double> f_exact = f_full(lambda);
-    const double scale = std::max(std::abs(f_exact), 1.0e-300);
+        static_cast<real_t>(i) * (points.back() - points.front()) / n_intervals;
+    const std::complex<real_t> f_exact = f_full(lambda);
+    const real_t scale = std::max(std::abs(f_exact), ClampToReal(1.0e-300));
     fit_err = std::max(fit_err, std::abs(eval(q_full, lambda) - f_exact) / scale);
     freeze_err = std::max(
         freeze_err, std::abs(eval(q_smooth, lambda) + frozen_target - f_exact) / scale);
@@ -1097,7 +1106,7 @@ void NewtonInterpolationOperator::Mult(int order, const ComplexVector &x,
   y = 0.0;
   for (std::size_t t = 0; t < pencil_ops[order].size(); t++)
   {
-    if (pencil_coeffs[order][t] != 0.0)
+    if (pencil_coeffs[order][t] != real_t{0.0})
     {
       pencil_ops[order][t]->AddMult(x, y, pencil_coeffs[order][t]);
     }
@@ -1105,7 +1114,7 @@ void NewtonInterpolationOperator::Mult(int order, const ComplexVector &x,
 }
 
 void NewtonInterpolationOperator::AddMult(int order, const ComplexVector &x,
-                                          ComplexVector &y, std::complex<double> a) const
+                                          ComplexVector &y, std::complex<real_t> a) const
 {
   this->Mult(order, x, rhs);
   rhs *= a;

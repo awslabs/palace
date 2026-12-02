@@ -40,6 +40,7 @@ set(PALACE_WITH_CUDSS OFF CACHE BOOL "Build with cuDSS sparse direct solver")
 set(PALACE_WITH_PARMETIS OFF CACHE BOOL "Build with ParMETIS column ordering for sparse direct solvers")
 set(PALACE_WITH_SLEPC ON CACHE BOOL "Build with SLEPc eigenvalue solver")
 set(PALACE_WITH_ARPACK OFF CACHE BOOL "Build with ARPACK eigenvalue solver")
+set(PALACE_PRECISION "double" CACHE STRING "Floating-point precision (double or single), must match MFEM, hypre and libCEED")
 set(PALACE_WITH_SUNDIALS ON CACHE BOOL "Build with SUNDIALS time integrators")
 set(PALACE_WITH_GSLIB ON CACHE BOOL "Build with GSLIB for high-order field interpolation")
 
@@ -99,6 +100,17 @@ set(CUDSS_DIR "" CACHE STRING
 set(ENZYME_DIR "" CACHE STRING
   "Path to Enzyme build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
 )
+
+if(NOT PALACE_PRECISION MATCHES "^(double|single)$")
+  message(FATAL_ERROR "PALACE_PRECISION must be double or single (got ${PALACE_PRECISION})")
+endif()
+if(PALACE_PRECISION STREQUAL "single" AND (PALACE_WITH_SLEPC OR PALACE_WITH_SUPERLU OR
+   PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS OR PALACE_WITH_CUDSS OR PALACE_WITH_SUNDIALS OR
+   PALACE_WITH_GSLIB OR PALACE_WITH_LIBXSMM))
+  message(FATAL_ERROR "PALACE_PRECISION=single supports only ARPACK and MAGMA among the optional "
+                      "packages; disable SLEPc, SuperLU_DIST, STRUMPACK, MUMPS, cuDSS, SUNDIALS, "
+                      "GSLIB and LIBXSMM")
+endif()
 
 # Enable Fortran if required
 if(PALACE_WITH_ARPACK OR PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS)
@@ -488,6 +500,11 @@ endif()
 if(PALACE_WITH_OPENMP)
   target_link_libraries(${LIB_TARGET_NAME}
     PUBLIC OpenMP::OpenMP_CXX
+  )
+endif()
+if(PALACE_PRECISION STREQUAL "single")
+  target_compile_definitions(${LIB_TARGET_NAME}
+    PUBLIC PALACE_WITH_SINGLE
   )
 endif()
 target_link_libraries(${LIB_TARGET_NAME}

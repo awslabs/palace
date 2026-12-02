@@ -9,6 +9,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace mfem
 {
@@ -52,8 +53,8 @@ private:
 
 public:
   DistRelaxationSmoother(MPI_Comm comm, const Operator &G, int smooth_it,
-                         int cheby_smooth_it, int cheby_order, double cheby_sf_max,
-                         double cheby_sf_min, bool cheby_4th_kind);
+                         int cheby_smooth_it, int cheby_order, real_t cheby_sf_max,
+                         real_t cheby_sf_min, bool cheby_4th_kind);
 
   void SetOperator(const OperType &op) override
   {

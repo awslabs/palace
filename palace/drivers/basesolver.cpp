@@ -24,6 +24,7 @@
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -157,7 +158,7 @@ const char *GeometryKey(mfem::Geometry::Type geom)
 }
 
 // Returns an array of indices corresponding to marked elements.
-mfem::Array<int> MarkedElements(const Vector &e, double threshold)
+mfem::Array<int> MarkedElements(const Vector &e, real_t threshold)
 {
   mfem::Array<int> ind;
   ind.Reserve(e.Size());
@@ -311,7 +312,7 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     return std::pair{std::move(refinement_indicators), masked};
   };
   auto [refinement_indicators, masked_pml_elements] = BuildRefinementIndicators(indicators);
-  double err = linalg::Norml2(comm, refinement_indicators);
+  real_t err = linalg::Norml2(comm, refinement_indicators);
 
   // True topological entity counts of the final adapted mesh.
   mesh::MeshEntityCounts mesh_counts;
@@ -553,7 +554,7 @@ void BaseSolver::SaveMetadata(const Timer &timer) const
 {
   if (root)
   {
-    constexpr double to_mb = 1.0 / (1024.0 * 1024.0);
+    constexpr real_t to_mb = 1.0 / (1024.0 * 1024.0);
     auto red = BlockTimer::GetReductions();
 
     json meta = LoadMetadata(post_dir);
@@ -578,7 +579,7 @@ void BaseSolver::SaveMetadata(const memory_reporting::MemoryStats &peak_memory) 
 {
   if (root)
   {
-    constexpr double to_mb = 1.0 / (1024.0 * 1024.0);
+    constexpr real_t to_mb = 1.0 / (1024.0 * 1024.0);
     json meta = LoadMetadata(post_dir);
 
     // Determine key name based on whether this is per-node or per-rank stats

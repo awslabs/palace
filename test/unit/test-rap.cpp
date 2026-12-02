@@ -17,7 +17,6 @@
 namespace palace
 {
 using json = nlohmann::json;
-using namespace std::complex_literals;
 using namespace Catch;
 namespace fs = std::filesystem;
 
@@ -66,8 +65,8 @@ TEST_CASE("BuildParSumOperator", "[rap][Serial][Parallel]")
     REQUIRE(DA);
     REQUIRE(A);
 
-    constexpr double c1 = 1.1, c2 = 2.3;
-    auto sum = BuildParSumOperator({c1, 2.3, c2},
+    constexpr real_t c1 = 1.1, c2 = 2.3;
+    auto sum = BuildParSumOperator({c1, real_t{2.3}, c2},
                                    {DA.get(), std::unique_ptr<Operator>().get(), A.get()});
 
     // Check that the action of the sum operator is equivalent to the weighted sum of the
@@ -83,7 +82,7 @@ TEST_CASE("BuildParSumOperator", "[rap][Serial][Parallel]")
 
     x1 -= x2;
     x1.Abs();
-    double constexpr tol = 1e-12;
+    double constexpr tol = test::PrecisionTol(1e-12, 1e-4);
     CHECK(x1.Max() < tol);
     CHECK(x1.Max() < tol);
   }
@@ -109,9 +108,10 @@ TEST_CASE("BuildParSumOperator", "[rap][Serial][Parallel]")
     REQUIRE(DA);
     REQUIRE(A);
 
-    const std::complex<double> c1 = 1.1 + 3.4i, c2 = 2.3 + 0.3i;
-    auto sum = BuildParSumOperator(
-        {c1, 3.1 + 0i, c2}, {DA.get(), std::unique_ptr<ComplexOperator>().get(), A.get()});
+    const complex_t c1{1.1, 3.4}, c2{2.3, 0.3};
+    auto sum =
+        BuildParSumOperator({c1, complex_t{3.1, 0.0}, c2},
+                            {DA.get(), std::unique_ptr<ComplexOperator>().get(), A.get()});
 
     // Check that the action of the sum operator is equivalent to the weighted sum of the
     // actions of the components.
@@ -127,7 +127,7 @@ TEST_CASE("BuildParSumOperator", "[rap][Serial][Parallel]")
 
     x1 -= x2;
     x1.Abs();
-    double constexpr tol = 1e-12;
+    double constexpr tol = test::PrecisionTol(1e-12, 1e-4);
     CHECK(x1.Real().Max() < tol);
     CHECK(x1.Imag().Max() < tol);
   }

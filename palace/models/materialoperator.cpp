@@ -18,6 +18,7 @@
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/permittivitymodel.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -315,11 +316,11 @@ void MaterialOperator::SetUpMaterialProperties(
       const double eps = data.StaticPermittivity();
       data.epsilon_r.s = {eps, eps, eps};
     }
-    double mu_max = 0.0, eps_max = 0.0;
+    real_t mu_max = 0.0, eps_max = 0.0;
     for (std::size_t d = 0; d < data.mu_r.s.size(); d++)
     {
-      mu_max = std::max(mu_max, std::abs(data.mu_r.s[d]));
-      eps_max = std::max(eps_max, std::abs(data.epsilon_r.s[d]));
+      mu_max = std::max(mu_max, static_cast<real_t>(std::abs(data.mu_r.s[d])));
+      eps_max = std::max(eps_max, static_cast<real_t>(std::abs(data.epsilon_r.s[d])));
     }
     mat_mu_eps_max[count] = mu_max * eps_max;
 
@@ -405,7 +406,7 @@ void MaterialOperator::SetUpMaterialProperties(
       // correct for non-axis-aligned cross-sections once the driver has pre-rotated
       // the config materials into the local frame via RotateMaterialDefinitions.
       const mfem::Vector normal({0.0, 0.0, 1.0});
-      auto ProjectNormal = [&normal](const mfem::DenseMatrix &M3) -> double
+      auto ProjectNormal = [&normal](const mfem::DenseMatrix &M3) -> real_t
       { return M3.InnerProduct(normal, normal); };
 
       mfem::DenseMatrix mat_mu_3d = internal::mat::ToDenseMatrix(data.mu_r);
@@ -483,7 +484,7 @@ void MaterialOperator::SetUpMaterialProperties(
 
     // λ⁻² * μ⁻¹
     {
-      double invL2 = std::abs(data.lambda_L) > 0.0 ? std::pow(data.lambda_L, -2.0) : 0.0;
+      real_t invL2 = std::abs(data.lambda_L) > 0.0 ? std::pow(data.lambda_L, -2.0) : 0.0;
       mat_invLondon(count).Set(1.0, mat_muinv(count));
       mat_invLondon(count) *= invL2;
       if (sdim == 2)
@@ -688,9 +689,9 @@ bool MaterialOperator::HasFrequencyDependentPermittivityA2() const
                              });
 }
 
-double MaterialOperator::GetMaxMuEpsilon() const
+real_t MaterialOperator::GetMaxMuEpsilon() const
 {
-  double mu_eps_max = mat_mu_eps_max.Size() > 0 ? mat_mu_eps_max.Max() : 0.0;
+  real_t mu_eps_max = mat_mu_eps_max.Size() > 0 ? mat_mu_eps_max.Max() : 0.0;
   Mpi::GlobalMax(1, &mu_eps_max, mesh.GetComm());
   MFEM_VERIFY(mu_eps_max > 0.0 && mu_eps_max < mfem::infinity(),
               "Invalid material permeability or permittivity!");
@@ -1005,7 +1006,7 @@ void MaterialOperator::SetUpFloquetWaveVector(const config::PeriodicBoundaryData
                                               const mfem::ParMesh &mesh)
 {
   const int sdim = mesh.SpaceDimension();
-  const double tol = std::numeric_limits<double>::epsilon();
+  const real_t tol = std::numeric_limits<real_t>::epsilon();
 
   // Get Floquet wave vector (stored as member for access by FloquetPortData).
   wave_vector.SetSize(sdim);
@@ -1043,7 +1044,7 @@ void MaterialOperator::SetUpFloquetWaveVector(const config::PeriodicBoundaryData
   {
     for (int i = 0; i < sdim; i++)
     {
-      double half_bz = std::numbers::pi / bbmax[i];
+      real_t half_bz = std::numbers::pi / bbmax[i];
       if (wave_vector[i] > half_bz || wave_vector[i] < -half_bz)
       {
         wave_vector[i] = std::remainder(wave_vector[i], 2.0 * half_bz);
@@ -1119,17 +1120,17 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
     mfem::DenseMatrix temp(3, 2), A(2, 2);
     Mult(M3, R, temp);
     MultAtB(R, temp, A);
-    const double a = A(0, 0), b = 0.5 * (A(0, 1) + A(1, 0)), d = A(1, 1);
-    const double tr = a + d;
-    const double disc = std::sqrt(std::max(0.25 * (a - d) * (a - d) + b * b, 0.0));
-    double s1 = 0.5 * tr + disc, s2 = 0.5 * tr - disc;
-    std::array<double, 2> w1, w2;
-    const double scale = std::abs(a) + std::abs(d) + 1.0;
+    const real_t a = A(0, 0), b = 0.5 * (A(0, 1) + A(1, 0)), d = A(1, 1);
+    const real_t tr = a + d;
+    const real_t disc = std::sqrt(std::max(0.25 * (a - d) * (a - d) + b * b, 0.0));
+    real_t s1 = 0.5 * tr + disc, s2 = 0.5 * tr - disc;
+    std::array<real_t, 2> w1, w2;
+    const real_t scale = std::abs(a) + std::abs(d) + 1.0;
     if (std::abs(b) > 1.0e-14 * scale)
     {
       // Eigenvector for s1: proportional to (b, s1 - a) (or (s1 - d, b)).
-      double nx = s1 - d, ny = b;
-      const double nrm = std::sqrt(nx * nx + ny * ny);
+      real_t nx = s1 - d, ny = b;
+      const real_t nrm = std::sqrt(nx * nx + ny * ny);
       w1 = {nx / nrm, ny / nrm};
       w2 = {-w1[1], w1[0]};
     }
@@ -1141,7 +1142,7 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
       w1 = {1.0, 0.0};
       w2 = {0.0, 1.0};
     }
-    const double sn = M3.InnerProduct(normal, normal);
+    const real_t sn = M3.InnerProduct(normal, normal);
     config::SymmetricMatrixData<3> out(0.0);
     out.s = {s1, s2, sn};
     out.v = {{{w1[0], w1[1], 0.0}, {w2[0], w2[1], 0.0}, {0.0, 0.0, 1.0}}};
@@ -1173,7 +1174,7 @@ MaterialPropertyCoefficient::MaterialPropertyCoefficient(int attr_max)
 }
 
 MaterialPropertyCoefficient::MaterialPropertyCoefficient(
-    const mfem::Array<int> &attr_mat_, const mfem::DenseTensor &mat_coeff_, double a)
+    const mfem::Array<int> &attr_mat_, const mfem::DenseTensor &mat_coeff_, real_t a)
   : attr_mat(attr_mat_), mat_coeff(mat_coeff_)
 {
   *this *= a;
@@ -1201,7 +1202,7 @@ bool MaterialPropertyCoefficient::IsSymmetric() const
     {
       for (int j = 0; j < mat_coeff.SizeJ(); j++)
       {
-        max = std::max(max, std::abs(mat_coeff(i, j, k)));
+        max = std::max<double>(max, std::abs(mat_coeff(i, j, k)));
       }
     }
     for (int i = 0; i < mat_coeff.SizeI(); i++)
@@ -1247,7 +1248,7 @@ void MaterialPropertyCoefficient::AddNonzeroAttributes(std::vector<int> &attr_li
 namespace
 {
 
-void UpdateProperty(mfem::DenseTensor &mat_coeff, int k, double coeff, double a)
+void UpdateProperty(mfem::DenseTensor &mat_coeff, int k, real_t coeff, real_t a)
 {
   // Constant diagonal coefficient.
   if (mat_coeff.SizeI() == 0 && mat_coeff.SizeJ() == 0)
@@ -1270,7 +1271,7 @@ void UpdateProperty(mfem::DenseTensor &mat_coeff, int k, double coeff, double a)
 }
 
 void UpdateProperty(mfem::DenseTensor &mat_coeff, int k, const mfem::DenseMatrix &coeff,
-                    double a)
+                    real_t a)
 {
   if (mat_coeff.SizeI() == 0 && mat_coeff.SizeJ() == 0)
   {
@@ -1308,11 +1309,11 @@ void UpdateProperty(mfem::DenseTensor &mat_coeff, int k, const mfem::DenseMatrix
   }
 }
 
-bool Equals(const mfem::DenseMatrix &mat_coeff, double coeff, double a)
+bool Equals(const mfem::DenseMatrix &mat_coeff, real_t coeff, real_t a)
 {
   MFEM_VERIFY(mat_coeff.Height() == mat_coeff.Width(),
               "Invalid dimensions for MaterialPropertyCoefficient update!");
-  constexpr double tol = 1.0e-9;
+  constexpr real_t tol = RoundoffTol(1.0e-9);
   for (int i = 0; i < mat_coeff.Height(); i++)
   {
     if (std::abs(mat_coeff(i, i) - a * coeff) >= tol * std::abs(mat_coeff(i, i)))
@@ -1330,7 +1331,7 @@ bool Equals(const mfem::DenseMatrix &mat_coeff, double coeff, double a)
   return true;
 }
 
-bool Equals(const mfem::DenseMatrix &mat_coeff, const mfem::DenseMatrix &coeff, double a)
+bool Equals(const mfem::DenseMatrix &mat_coeff, const mfem::DenseMatrix &coeff, real_t a)
 {
   if (coeff.Height() == 1 && coeff.Width() == 1)
   {
@@ -1351,7 +1352,7 @@ bool Equals(const mfem::DenseMatrix &mat_coeff, const mfem::DenseMatrix &coeff, 
   {
     return false;
   }
-  constexpr double tol = 1.0e-9;
+  constexpr real_t tol = RoundoffTol(1.0e-9);
   const double norm = T.MaxMaxNorm();
   T.Add(-a, coeff);
   return (T.MaxMaxNorm() < tol * norm);
@@ -1361,7 +1362,7 @@ bool Equals(const mfem::DenseMatrix &mat_coeff, const mfem::DenseMatrix &coeff, 
 
 void MaterialPropertyCoefficient::AddCoefficient(const mfem::Array<int> &attr_mat_,
                                                  const mfem::DenseTensor &mat_coeff_,
-                                                 double a)
+                                                 real_t a)
 {
   if (empty())
   {
@@ -1404,7 +1405,7 @@ void MaterialPropertyCoefficient::AddCoefficient(const mfem::Array<int> &attr_ma
 
 template <typename T>
 void MaterialPropertyCoefficient::AddMaterialProperty(const mfem::Array<int> &attr_list,
-                                                      const T &coeff, double a)
+                                                      const T &coeff, real_t a)
 {
   // Preprocess the attribute list. If the given attributes already have material properties
   // assigned, then they all need to point to the same material, which is updated (after
@@ -1491,7 +1492,7 @@ void MaterialPropertyCoefficient::AddMaterialProperty(const mfem::Array<int> &at
   UpdateProperty(mat_coeff, mat_idx, coeff, a);
 }
 
-MaterialPropertyCoefficient &MaterialPropertyCoefficient::operator*=(double a)
+MaterialPropertyCoefficient &MaterialPropertyCoefficient::operator*=(real_t a)
 {
   for (int k = 0; k < mat_coeff.SizeK(); k++)
   {
@@ -1563,9 +1564,9 @@ void MaterialPropertyCoefficient::NormalProjectedCoefficient(const mfem::Vector 
 
 template void MaterialPropertyCoefficient::AddMaterialProperty(const mfem::Array<int> &,
                                                                const mfem::DenseMatrix &,
-                                                               double);
+                                                               real_t);
 template void MaterialPropertyCoefficient::AddMaterialProperty(const mfem::Array<int> &,
-                                                               const double &, double);
+                                                               const real_t &, real_t);
 
 // Explicit template instantiations for internal::mat functions.
 template bool internal::mat::IsOrthonormal(const config::SymmetricMatrixData<3> &);

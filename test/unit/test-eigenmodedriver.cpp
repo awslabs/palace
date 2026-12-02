@@ -199,7 +199,7 @@ Eigen::MatrixXcd DenseMatrix(const ComplexOperator &A, MPI_Comm comm)
   const int n = offsets.back() + counts.back(), offset = offsets[Mpi::Rank(comm)];
   Eigen::MatrixXcd D(n, n);
   ComplexVector x(n_local), y(n_local);
-  std::vector<double> re(n), im(n);
+  std::vector<real_t> re(n), im(n);
   for (int j = 0; j < n; j++)
   {
     x = 0.0;
@@ -208,10 +208,10 @@ Eigen::MatrixXcd DenseMatrix(const ComplexOperator &A, MPI_Comm comm)
       x.Real().HostReadWrite()[j - offset] = 1.0;
     }
     A.Mult(x, y);
-    MPI_Allgatherv(y.Real().HostRead(), n_local, MPI_DOUBLE, re.data(), counts.data(),
-                   offsets.data(), MPI_DOUBLE, comm);
-    MPI_Allgatherv(y.Imag().HostRead(), n_local, MPI_DOUBLE, im.data(), counts.data(),
-                   offsets.data(), MPI_DOUBLE, comm);
+    MPI_Allgatherv(y.Real().HostRead(), n_local, mpi::DataType<real_t>(), re.data(),
+                   counts.data(), offsets.data(), mpi::DataType<real_t>(), comm);
+    MPI_Allgatherv(y.Imag().HostRead(), n_local, mpi::DataType<real_t>(), im.data(),
+                   counts.data(), offsets.data(), mpi::DataType<real_t>(), comm);
     for (int i = 0; i < n; i++)
     {
       D(i, j) = {re[i], im[i]};

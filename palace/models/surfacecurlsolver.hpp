@@ -7,6 +7,7 @@
 #include <vector>
 #include "linalg/vector.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -35,7 +36,7 @@ void SolveSurfaceCurlProblem(const SurfaceFluxData &flux_data, const Mesh &mesh,
 
 // Integrate the magnetic flux density B ⋅ n over the given boundary attributes, with the
 // surface normal oriented according to flux_direction. Returns the global (summed) flux.
-double ComputeFluxThroughSurface(const mfem::ParGridFunction &B_gf,
+real_t ComputeFluxThroughSurface(const mfem::ParGridFunction &B_gf,
                                  const std::vector<int> &attributes, const Mesh &mesh,
                                  const MaterialOperator &mat_op,
                                  const mfem::Vector &flux_direction, MPI_Comm comm);

@@ -19,6 +19,7 @@
 #include "models/surfacecurlsolver.hpp"
 #include "models/surfacecurrentoperator.hpp"
 #include "models/surfacefluxoperator.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -127,7 +128,7 @@ private:
   std::set<int> london_flux_loops_;
 
   // Preconditioner-only gauge shift (config LondonPCShift); see GetPreconditionerMatrix.
-  double london_pc_shift_;
+  real_t london_pc_shift_;
 
   // Whether the shifted preconditioner carries auxiliary (gradient) operators for the
   // multigrid smoother, and their H1 essential DOFs.
@@ -322,7 +323,7 @@ public:
 
   // Measure the hole flux ∮A·dl = cᵀA of a candidate London field via the stored fluxoid
   // functional (exact by Stokes; cheaper than integrating B·n over the hole).
-  double MeasureLondonHoleFlux(int idx, const Vector &A) const
+  real_t MeasureLondonHoleFlux(int idx, const Vector &A) const
   {
     return linalg::Dot(GetComm(), london_flux_constraint_.at(idx), A);
   }

@@ -15,6 +15,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -35,14 +36,14 @@ private:
   mutable mfem::Vector nor;
 
 public:
-  FluxOrientationCoefficient(const std::vector<double> &d, int sdim)
-    : dir(const_cast<double *>(d.data()), sdim), nor(sdim)
+  FluxOrientationCoefficient(const std::vector<real_t> &d, int sdim)
+    : dir(const_cast<real_t *>(d.data()), sdim), nor(sdim)
   {
     MFEM_VERIFY(static_cast<int>(d.size()) >= sdim,
                 "London flux loop direction must have " << sdim << " components!");
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
     T.SetIntPoint(&ip);
     mfem::CalcOrtho(T.Jacobian(), nor);
@@ -787,7 +788,7 @@ void CurlCurlOperator::GetFluxExcitationVector(int idx, Vector &RHS,
   }
 
   // Early exit if the generator is zero.
-  double boundary_norm = linalg::Norml2(GetComm(), flux_solution);
+  real_t boundary_norm = linalg::Norml2(GetComm(), flux_solution);
   if (boundary_norm < 1e-12)
   {
     return;
@@ -802,8 +803,8 @@ void CurlCurlOperator::GetFluxExcitationVector(int idx, Vector &RHS,
   // Normalize the generator so its exact fluxoid cᵀa_h = ∮a_h·dl equals Φ; the solve A =
   // A_p is then the fluxoid-Φ state directly.
   {
-    double c_ah = MeasureLondonHoleFlux(idx, flux_solution);
-    double phi = surf_flux_op.GetSource(idx).GetExcitationFlux();
+    real_t c_ah = MeasureLondonHoleFlux(idx, flux_solution);
+    real_t phi = surf_flux_op.GetSource(idx).GetExcitationFlux();
     // A linking generator has cᵀa_h ≈ Φ; near-zero means a degenerate cut (e.g. Direction
     // not normal to the film), and normalizing by it would blow up — fail loud.
     MFEM_VERIFY(std::abs(c_ah) > 1.0e-6 * std::abs(phi),

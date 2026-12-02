@@ -149,7 +149,7 @@ public:
   {
   }
 
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  real_t Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
   {
     return C(0, 0, T.Attribute - 1);
   }
@@ -279,7 +279,8 @@ void TestCeedOperatorMult(const Operator &op_test, const Operator &op_ref,
     y_test -= y_ref;
 
     // REQUIRE(y_ref * y_ref > 0.0);
-    REQUIRE(y_test * y_test < 1.0e-12 * std::max(y_ref * y_ref, 1.0));
+    REQUIRE(y_test * y_test <
+            test::PrecisionTol(1.0e-12, 5.0e-11) * std::max(y_ref * y_ref, real_t{1.0}));
   }
   if (test_transpose)
   {
@@ -297,7 +298,8 @@ void TestCeedOperatorMult(const Operator &op_test, const Operator &op_ref,
     y_t_test -= y_t_ref;
 
     // REQUIRE(y_t_ref * y_t_ref > 0.0);
-    REQUIRE(y_t_test * y_t_test < 1.0e-12 * std::max(y_t_ref * y_t_ref, 1.0));
+    REQUIRE(y_t_test * y_t_test < test::PrecisionTol(1.0e-12, 5.0e-11) *
+                                      std::max(y_t_ref * y_t_ref, real_t{1.0}));
   }
 }
 
@@ -315,7 +317,8 @@ void TestCeedOperatorFullAssemble(mfem::SparseMatrix &mat_test, mfem::SparseMatr
   std::unique_ptr<mfem::SparseMatrix> mat_diff(mfem::Add(scaling, mat_test, -1.0, mat_ref));
 
   // REQUIRE(mat_ref.MaxNorm() > 0.0);
-  REQUIRE(mat_diff->MaxNorm() < 1.0e-12 * std::max(mat_ref.MaxNorm(), 1.0));
+  REQUIRE(mat_diff->MaxNorm() <
+          test::PrecisionTol(1.0e-12, 5.0e-5) * std::max(mat_ref.MaxNorm(), real_t{1.0}));
 }
 
 void TestCeedOperatorFullAssemble(hypre::HypreCSRMatrix &mat_test,
@@ -377,7 +380,7 @@ void TestCeedOperator(T1 &a_test, T2 &a_ref, bool test_transpose, bool skip_zero
 
     // Diagonal assembly for high-order Nedelec spaces is only approximate due to face
     // dofs in 3D.
-    double rtol = 1.0e-12;
+    double rtol = test::PrecisionTol(1.0e-12, 7.0e-10);
     const auto &trial_fespace = a_test.GetTrialSpace();
     const auto &test_fespace = a_test.GetTestSpace();
     const auto &trial_fec = trial_fespace.GetFEColl();
@@ -392,7 +395,7 @@ void TestCeedOperator(T1 &a_test, T2 &a_ref, bool test_transpose, bool skip_zero
     }
 
     // REQUIRE(d_ref * d_ref > 0.0);
-    REQUIRE(d_test * d_test < rtol * std::max(d_ref * d_ref, 1.0));
+    REQUIRE(d_test * d_test < rtol * std::max(d_ref * d_ref, real_t{1.0}));
   }
 }
 
@@ -2504,17 +2507,17 @@ bool IsOriginalComplexWrapper(const ComplexOperator &op)
 void CheckPackedResult(const ComplexVector &actual, const ComplexVector &expected)
 {
   REQUIRE(actual.Size() == expected.Size());
-  constexpr double tol = 5.0e-13;
+  constexpr double tol = test::PrecisionTol(5.0e-13, 1.0e-5);
   for (int part = 0; part < 2; part++)
   {
     const auto *a = (part == 0 ? actual.Real() : actual.Imag()).HostRead();
     const auto *b = (part == 0 ? expected.Real() : expected.Imag()).HostRead();
-    double error2 = 0.0, norm2 = 0.0, error_max = 0.0, ref_max = 0.0;
+    real_t error2 = 0.0, norm2 = 0.0, error_max = 0.0, ref_max = 0.0;
     bool finite = true;
     for (int j = 0; j < actual.Size(); j++)
     {
       finite = finite && std::isfinite(a[j]) && std::isfinite(b[j]);
-      const double delta = a[j] - b[j];
+      const real_t delta = a[j] - b[j];
       error2 += delta * delta;
       norm2 += b[j] * b[j];
       error_max = std::max(error_max, std::abs(delta));
@@ -2544,7 +2547,7 @@ void CheckPackedActions(const ComplexOperator &actual, const ComplexOperator &re
   }
   {
     INFO("scaled AddMult application");
-    const std::complex<double> a{-0.7, 0.23};
+    const complex_t a{-0.7, 0.23};
     y = initial;
     expected = initial;
     expected.AXPY(a, action);
@@ -2573,7 +2576,7 @@ void CheckPackedActions(const ComplexOperator &actual, const ComplexOperator &re
       actual.AssembleDiagonal(y);
       CheckPackedResult(y, expected);
     }
-    for (auto a : {std::complex<double>{1.0}, std::complex<double>{0.0}})
+    for (auto a : {complex_t{1.0}, complex_t{0.0}})
     {
       y = initial;
       expected = initial;
@@ -2681,10 +2684,9 @@ struct ComplexPreconditionerFixture
 
 auto AssembleComplexPreconditioner(SpaceOperator &space)
 {
-  constexpr double omega = 2.0;
+  constexpr real_t omega = 2.0;
   return space.GetPreconditionerMatrix<ComplexOperator>(
-      std::complex<double>{1.0}, std::complex<double>{0.0, omega},
-      std::complex<double>{-omega * omega}, omega);
+      complex_t{1.0}, complex_t{0.0, omega}, complex_t{-omega * omega}, omega);
 }
 
 }  // namespace
@@ -3067,9 +3069,9 @@ TEST_CASE("Ordinary driven fine preconditioner activates packed complex QData",
     auto K = space->GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
     auto C = space->GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
     auto M = space->GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
-    auto A = space->GetSystemMatrix<ComplexOperator>(
-        std::complex<double>{1.0}, std::complex<double>{0.0, 2.0},
-        std::complex<double>{-4.0}, K.get(), C.get(), M.get(), nullptr);
+    auto A = space->GetSystemMatrix<ComplexOperator>(complex_t{1.0}, complex_t{0.0, 2.0},
+                                                     complex_t{-4.0}, K.get(), C.get(),
+                                                     M.get(), nullptr);
     const auto *system = dynamic_cast<const ComplexParOperator *>(A.get());
     REQUIRE(system);
     REQUIRE(dynamic_cast<const SumOperator *>(system->LocalOperator().Real()));
@@ -3176,7 +3178,7 @@ TEST_CASE("libCEED packed complex empty local operators",
     auto actual = ceed::CreateComplexOperator(std::move(real), std::move(imag), fespace);
     REQUIRE(IsOriginalComplexWrapper(*actual));
     ComplexVector x(size), result(size), expected(size);
-    x = std::complex<double>{0.7, -0.2};
+    x = complex_t{0.7, -0.2};
     expected = 0.0;
     actual->Mult(x, result);
     CheckPackedResult(result, expected);
@@ -3259,7 +3261,7 @@ TEST_CASE("CPU complex preconditioner benchmark",
       // A complex scale selects the original wrapper's generic Mult/AXPY path.
       // Its real-only scale path requests negative real CEED AddMult coefficients,
       // which ceed::Operator does not support.
-      const std::complex<double> scale{-0.7, 0.23};
+      const complex_t scale{-0.7, 0.23};
       BENCHMARK("Local Mult (original borrowed wrapper)")
       {
         local_reference.Mult(x, y_ref);

@@ -19,6 +19,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - Added the `PALACE_PRECISION` build option to build *Palace*, MFEM, hypre and libCEED in
+    single precision. On consumer GPUs, where FP64 runs at a small fraction of the FP32
+    rate, single precision speeds up the high-order operator kernels and roughly halves the
+    GPU memory. It supports ARPACK and MAGMA as the only optional packages.
   - Added perfectly matched layer (PML) absorbing regions for 3D frequency domain driven and
     eigenmode simulations, meshed with the model (`config["Domains"]["PML"]`) or extruded by
     *Palace* from farfield boundaries of the mesh (`config["Boundaries"]["PML"]`), with a
