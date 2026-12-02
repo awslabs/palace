@@ -18,7 +18,8 @@ guard only: EQUAL; the largest raise g / g0 within 1e-9 relative) (the record's 
   python gate_wrappers.py recsites <record dir> <tally> --sources=<stage B's .cpp,...> [--json=out.json]
 the pinned file's own GUARD19H_RECORD of the gates' reading (suite_read and each chain's first at(); read_case's later
 reads off) and its per-site compare with the C++ tally of the same set: calls, values, values inside the guard and inside
-the raised guard only EQUAL, the largest raise within 1e-9 relative; the flips (plain against pinned) beside, not compared.
+the raised guard only EQUAL, the largest raise within 1e-9 relative; the flips (plain against pinned) EQUAL at every site
+but the two of FLIP_EXEMPT, whose counts are listed.
   python gate_wrappers.py pysum
 prints the unit case's table of Python's built-in sum() over its drawn cases (test-identificationv2members.cpp).
 Not run by CTest."""
@@ -34,6 +35,10 @@ import asset_layout as AL  # noqa: E402
 EXACT = ("code", "nsub", "band", "mask", "coarse", "poly", "tail", "tail_cls")
 KEYS = ("theta", "L", "kR")
 TAIL = {v: k for k, v in AL.TAIL.items() if k is not None}   # TailCode -> the golden's name
+# THE TWO SITES WHOSE FLIPS ARE NOT COMPARED (review MINOR-3, ruling P2-R19): their values sit at exact ties (a node at a
+# piece cut; a piece length a multiple of R / 8), where the plain answer (not the pinned one) follows the round-off of
+# the value: the plain answers differ there, the pinned answers do not; their counts are listed beside the compare.
+FLIP_EXEMPT = ("10a:444:39", "10a:446:24")
 # the sets' family lists, as dump_chain_reading.py names them
 FAMS = dict(main="families", map="families_r12", att="families_r13", r15="families_r15", scan="families_r15scan",
             r16="families_r16", r17="families_r17", bd="families_r17bd", r18="families_r18", r19="families_r19")
@@ -122,7 +127,7 @@ def record(L, SET, OUT_DIR):
 def recsites(REC_DIR, tally, sources, out_json):
     """one set: the C++ tally of stage B's call strings against the pinned file's record of the same reading (record
     above): calls, values, values inside the guard and inside the raised guard only EQUAL; the largest raise within 1e-9
-    relative; the flips beside (cpp / record [3])."""
+    relative; the flips EQUAL at every site but FLIP_EXEMPT's two (cpp / record [3]), listed with their counts."""
     import re
     want = set()
     for src in sources:
@@ -146,14 +151,16 @@ def recsites(REC_DIR, tally, sources, out_json):
         rec = [int(e.get("calls", 0)), int(e.get("n", 0)), int(e.get("n_in", 0)), int(e.get("n_flip", 0)),
                int(ra.get("n_raised", 0))]
         rmr = float(ra.get("max_raise", 1.0))
-        # the flips (values whose plain answer differs from the pinned one) depend on the plain answer's round-off by
-        # design: reported, not compared
-        ok = [rec[k] for k in (0, 1, 2, 4)] == [c[k] for k in (0, 1, 2, 4)] and \
+        # the flips (values whose plain answer differs from the pinned one) are compared at every site but FLIP_EXEMPT
+        keep = (0, 1, 2, 4) if s in FLIP_EXEMPT else (0, 1, 2, 3, 4)
+        ok = [rec[k] for k in keep] == [c[k] for k in keep] and \
             abs(mr - rmr) <= 1e-9 * max(abs(mr), abs(rmr))
         rows.append(dict(site=s, cpp=c, record=rec, max_raise=mr, max_raise_record=rmr, min_q=q,
                          min_q_record=float(e.get("min_q", float("inf"))), equal=ok))
     equal = sum(1 for r in rows if r["equal"])
-    head = dict(record=REC_DIR, tally=tally, sites=len(rows), equal=equal)
+    head = dict(record=REC_DIR, tally=tally, sites=len(rows), equal=equal,
+                flips_not_compared={r["site"]: dict(cpp=r["cpp"][3], record=r["record"][3]) for r in rows
+                                    if r["site"] in FLIP_EXEMPT})
     if out_json:
         with open(out_json, "w") as f:
             json.dump(dict(head, rows=rows), f, indent=1)
@@ -266,8 +273,10 @@ def sites(TSV, tallies, sources, out_json):
         want_c = [int(r[k] or 0) for k in cols] if r else None   # '' = none recorded (no 19g guard: argmin0, sort_by)
         mr = float(r["max_g19h_over_g19g"] or 1.0) if r else None
         same_raise = mr is not None and abs(c[6] - mr) <= 1e-9 * max(abs(c[6]), abs(mr))
+        keep = (0, 1, 2, 4) if s in FLIP_EXEMPT else (0, 1, 2, 3, 4)   # the flips as recsites compares them
         rows.append(dict(site=s, cpp=c[:5], record=want_c, max_raise=c[6], max_raise_record=mr,
-                         equal=want_c == c[:5] and same_raise, min_q=c[5],
+                         equal=want_c is not None and [want_c[k] for k in keep] == [c[k] for k in keep] and same_raise,
+                         min_q=c[5],
                          min_q_record=float(r["min_margin_19h_guards"] or "inf") if r else None))
     equal = sum(1 for r in rows if r["equal"])
     head = dict(record=TSV, sites=len(rows), equal=equal, sets=len(tallies))
