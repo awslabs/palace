@@ -5,8 +5,12 @@
 // the arrays of the class statement's readings on a mesh, per chain in ChainSet's order.
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <mfem.hpp>
+#include "models/identificationv2.hpp"
 #include "models/identificationv2statement.hpp"
+#include "utils/npyarray.hpp"
 
 namespace palace::identv2
 {
@@ -88,6 +92,63 @@ void AppendPoints(const StatementDumpPoints &p, StatementDump &dump)
   }
 }
 
+// One array as a .npy file: the values' bytes as they are (a little-endian host) under
+// NumPy's own header (palace::npy).
+template <typename T>
+std::string Npy(const char *descr, std::vector<std::size_t> shape, const std::vector<T> &v)
+{
+  npy::NpyArray array{descr, false, std::move(shape),
+                      std::string(v.size() * sizeof(T), '\0')};
+  if (!v.empty())
+  {
+    std::memcpy(array.data.data(), v.data(), array.data.size());
+  }
+  return npy::FormatNpy(array);
+}
+
+// One field of every fold reading, in the decision's order.
+template <typename T, typename F>
+std::vector<T> FoldColumn(const FoldDecision &folds, F &&field)
+{
+  std::vector<T> out;
+  for (const auto &e : folds.edges)
+  {
+    out.push_back(static_cast<T>(field(e)));
+  }
+  return out;
+}
+
+// The kept polyline's point (nondimensional) at reading arclength s (ks: the kept nodes'
+// arclengths, statement um): on the chord whose ends hold s (a loop's last chord closes it,
+// s modulo the loop's length), linearly; an open chain's s beyond an end reads that end.
+Point3 KeptPointAt(const EdgeClassification &c, const EdgeChain &ch,
+                   std::span<const double> ks, double scale, double s)
+{
+  const std::size_t n = ks.size();
+  auto at = [&](std::size_t i) -> const Point3 & { return c.node[ch.node[ch.kept[i]]]; };
+  if (n < 2)
+  {
+    return n ? at(0) : Point3{0.0, 0.0, 0.0};
+  }
+  double T = ks[n - 1];
+  if (ch.loop)
+  {
+    const Point3 &a = at(n - 1), &b = at(0);
+    T += ChordNorm(scale * (b[0] - a[0]), scale * (b[1] - a[1]));
+    s -= T * std::floor(s / T);
+  }
+  std::size_t j = std::upper_bound(ks.begin(), ks.end(), s) - ks.begin();
+  j = std::min(j == 0 ? std::size_t(0) : j - 1, ch.loop ? n - 1 : n - 2);
+  const double lo = ks[j], hi = (j + 1 < n) ? ks[j + 1] : T;
+  const double t = (hi > lo) ? std::clamp((s - lo) / (hi - lo), 0.0, 1.0) : 0.0;
+  const Point3 &a = at(j), &b = at((j + 1) % n);
+  if (t == 1.0)
+  {
+    return b;  // a kept node itself, exactly
+  }
+  return {a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])};
+}
+
 }  // namespace
 
 StatementDump StatementDumpArrays(const StatementStageResult &stage,
@@ -108,6 +169,94 @@ StatementDump StatementDumpArrays(const StatementStageResult &stage,
     dump.chain_members.push_back(std::int64_t(dump.member_a.size()));
   }
   return dump;
+}
+
+std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResult &stage,
+                                                       const EdgeClassification &c,
+                                                       const ChainSet &chains,
+                                                       double length_scale)
+{
+  const Guard guard(stage.X);
+  std::vector<StatementDumpPoints> points(stage.chains.size());
+  for (std::size_t k = 0; k < stage.chains.size(); k++)
+  {
+    const StatementChainResult &res = stage.chains[k];
+    if (!res.frame.planar)
+    {
+      continue;  // not read (ruling P2-R27 (2))
+    }
+    StatementDumpPoints &p = points[k];
+    p.s = res.kept_s;
+    for (const auto &m : res.reading.clusters)
+    {
+      p.s.insert(p.s.end(), {m.a, m.b});
+    }
+    for (const double s : p.s)
+    {
+      const Point3 x = KeptPointAt(c, chains.chains[res.chain], res.kept_s, stage.scale, s);
+      p.xyz.insert(p.xyz.end(),
+                   {x[0] * length_scale, x[1] * length_scale, x[2] * length_scale});
+    }
+    p.reading = Read(guard, res.reading, p.s);
+  }
+  return points;
+}
+
+std::map<std::string, std::string> StatementDumpFiles(const StatementDump &d,
+                                                      const FoldDecision &folds)
+{
+  const std::size_t N = d.s.size(), M = d.member_a.size(), E = folds.edges.size();
+  std::map<std::string, std::string> f;
+  f["statement_chain_points.npy"] = Npy("<i8", {d.chain_points.size()}, d.chain_points);
+  f["statement_chain_members.npy"] = Npy("<i8", {d.chain_members.size()}, d.chain_members);
+  f["statement_s.npy"] = Npy("<f8", {N}, d.s);
+  f["statement_xyz.npy"] = Npy("<f8", {N, 3}, d.xyz);
+  f["statement_code.npy"] = Npy("|i1", {N}, d.code);
+  f["statement_theta.npy"] = Npy("<f8", {N}, d.theta);
+  f["statement_L.npy"] = Npy("<f8", {N}, d.L);
+  f["statement_nsub.npy"] = Npy("<i4", {N}, d.nsub);
+  f["statement_kR.npy"] = Npy("<f8", {N}, d.kR);
+  f["statement_band.npy"] = Npy("|b1", {N}, d.band);
+  f["statement_mask.npy"] = Npy("<u4", {N}, d.mask);
+  f["statement_coarse.npy"] = Npy("|b1", {N}, d.coarse);
+  f["statement_poly.npy"] = Npy("|b1", {N}, d.poly);
+  f["statement_tail.npy"] = Npy("|b1", {N}, d.tail);
+  f["statement_tail_cls.npy"] = Npy("|i1", {N}, d.tail_cls);
+  f["statement_member_a.npy"] = Npy("<f8", {M}, d.member_a);
+  f["statement_member_b.npy"] = Npy("<f8", {M}, d.member_b);
+  f["statement_member_t.npy"] = Npy("<i8", {d.member_t.size()}, d.member_t);
+  f["statement_member_ts.npy"] = Npy("<f8", {d.member_ts.size()}, d.member_ts);
+  f["statement_member_tt.npy"] = Npy("<f8", {d.member_tt.size()}, d.member_tt);
+  f["statement_member_band.npy"] = Npy("|b1", {M}, d.member_band);
+  f["statement_member_kinds.npy"] = Npy("<i8", {d.member_kinds.size()}, d.member_kinds);
+  f["statement_member_kind.npy"] = Npy("|S1", {d.member_kind.size()}, d.member_kind);
+  f["statement_member_cls.npy"] = Npy("|u1", {M}, d.member_cls);
+  f["statement_member_reason.npy"] = Npy("|i1", {M}, d.member_reason);
+  const auto edge = FoldColumn<std::int64_t>(folds, [](const auto &e) { return e.edge; });
+  f["fold_edge.npy"] = Npy("<i8", {E}, edge);
+  f["fold_diel.npy"] = Npy(
+      "|b1", {E}, FoldColumn<std::uint8_t>(folds, [](const auto &e) { return e.diel; }));
+  f["fold_answer.npy"] = Npy(
+      "|i1", {E}, FoldColumn<std::int8_t>(folds, [](const auto &e) { return e.answer; }));
+  f["fold_code_at_M.npy"] =
+      Npy("|i1", {E},
+          FoldColumn<std::int8_t>(folds, [](const auto &e) { return e.code_at_M; }));
+  f["fold_kept_length.npy"] = Npy(
+      "<f8", {E}, FoldColumn<double>(folds, [](const auto &e) { return e.kept_length; }));
+  f["fold_branch_tie.npy"] =
+      Npy("|b1", {E},
+          FoldColumn<std::uint8_t>(folds, [](const auto &e) { return e.branch_tie; }));
+  f["fold_walks.npy"] = Npy(
+      "<i4", {E}, FoldColumn<std::int32_t>(folds, [](const auto &e) { return e.walks; }));
+  f["fold_tie_bound.npy"] =
+      Npy("|b1", {E},
+          FoldColumn<std::uint8_t>(folds, [](const auto &e) { return e.tie_bound; }));
+  MFEM_VERIFY(f.size() == kStatementDumpFileNames.size() &&
+                  std::all_of(kStatementDumpFileNames.begin(),
+                              kStatementDumpFileNames.end(), [&](std::string_view name)
+                              { return f.count(std::string(name)); }),
+              "IDENTIFICATION v2: the statement's dump files are not its list's");
+  return f;
 }
 
 }  // namespace palace::identv2

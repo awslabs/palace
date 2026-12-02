@@ -6,11 +6,13 @@
 
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "models/identificationv2.hpp"
 #include "models/identificationv2statement.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace;
 
@@ -251,4 +253,49 @@ TEST_CASE("IdentificationV2 seam stops by name on chains off the z planes (tempo
       identv2::StopOnChainsOffZPlanes(3),
       ContainsSubstring("IDENTIFICATION v2 STOP (ruling P2-R27, temporary): 3 "
                         "chains do not lie in a plane z = const"));
+}
+
+TEST_CASE("IdentificationV2 statement dump writes its named files at kept nodes and ends",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R5 (b), P2-R29 (1): per chain its kept nodes (their own positions, x the mesh
+  // length scale), then each member's ends on the kept polyline, read by Read; the files
+  // are exactly kStatementDumpFileNames; the fold's arrays hold the decision's edges.
+  HandChains hand;
+  hand.Add({{-100.0, 0.0, 0.5}, {0.0, 0.0, 0.5}, {0.0, 100.0, 0.5}});
+  const auto stage = identv2::ClassifyChains(hand.classification, hand.chains, 200.0, 1.9);
+  const auto points =
+      identv2::StatementDumpPointsOf(stage, hand.classification, hand.chains, 2.0);
+  REQUIRE(points.size() == 1);
+  const auto &p = points[0];
+  const auto &members = stage.chains[0].reading.clusters;
+  REQUIRE(members.size() == 1);
+  REQUIRE(p.s.size() == 5);
+  CHECK((p.s[3] == members[0].a && p.s[4] == members[0].b));
+  CHECK(p.xyz == std::vector<double>{-200.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 200.0, 1.0,
+                                     p.xyz[9], 0.0, 1.0, 0.0, p.xyz[13], 1.0});
+  CHECK(std::abs(p.xyz[9] + 2.0 * (100.0 - members[0].a)) < 1e-9);   // on the first arm
+  CHECK(std::abs(p.xyz[13] - 2.0 * (members[0].b - 100.0)) < 1e-9);  // on the second
+  CHECK(p.reading.code.size() == 5);
+  identv2::FoldDecision folds;
+  folds.edges.resize(1);
+  folds.edges[0].edge = 7;
+  folds.edges[0].walks = 2;
+  const auto files =
+      identv2::StatementDumpFiles(identv2::StatementDumpArrays(stage, points), folds);
+  CHECK(files.size() == identv2::kStatementDumpFileNames.size());
+  for (const auto name : identv2::kStatementDumpFileNames)
+  {
+    CAPTURE(name);
+    CHECK(files.count(std::string(name)) == 1);
+  }
+  const auto xyz = npy::ParseNpy(files.at("statement_xyz.npy"));
+  CHECK((xyz.descr == "<f8" && xyz.shape == std::vector<std::size_t>{5, 3}));
+  CHECK(npy::Float64Values(xyz) == p.xyz);
+  const auto kind = npy::ParseNpy(files.at("statement_member_kind.npy"));
+  CHECK((kind.descr == "|S1" && kind.shape.size() == 1));
+  const auto edge = npy::ParseNpy(files.at("fold_edge.npy"));
+  CHECK((edge.descr == "<i8" && edge.shape == std::vector<std::size_t>{1}));
+  const auto walks = npy::ParseNpy(files.at("fold_walks.npy"));
+  CHECK((walks.descr == "<i4" && walks.data == std::string("\x02\0\0\0", 4)));
 }

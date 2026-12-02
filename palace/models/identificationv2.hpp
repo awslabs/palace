@@ -4,8 +4,10 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_HPP
 
+#include <array>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 
@@ -65,6 +67,59 @@ void StopOnProfile(double R_um);
 // page's frame of a plane): version 1 reads no chain off the z planes; chains = the count
 // ClassifyChains lists on the root, broadcast.
 void StopOnChainsOffZPlanes(std::int64_t chains);
+
+struct EdgeClassification;
+struct ChainSet;
+struct StatementStageResult;
+struct StatementDumpPoints;
+
+// THE FILES OF PACKAGE P2's DUMP (design note 9.1; ruling P2-R29 (1)), by name, in the
+// pass's directory beside P1's: identificationv2statementdump.cpp writes exactly these (it
+// checks), and the seam's unit case reads the directory against them.
+inline constexpr std::array<std::string_view, 33> kStatementDumpFileNames = {
+    "statement_chain_points.npy",
+    "statement_chain_members.npy",
+    "statement_s.npy",
+    "statement_xyz.npy",
+    "statement_code.npy",
+    "statement_theta.npy",
+    "statement_L.npy",
+    "statement_nsub.npy",
+    "statement_kR.npy",
+    "statement_band.npy",
+    "statement_mask.npy",
+    "statement_coarse.npy",
+    "statement_poly.npy",
+    "statement_tail.npy",
+    "statement_tail_cls.npy",
+    "statement_member_a.npy",
+    "statement_member_b.npy",
+    "statement_member_t.npy",
+    "statement_member_ts.npy",
+    "statement_member_tt.npy",
+    "statement_member_band.npy",
+    "statement_member_kinds.npy",
+    "statement_member_kind.npy",
+    "statement_member_cls.npy",
+    "statement_member_reason.npy",
+    "fold_edge.npy",
+    "fold_diel.npy",
+    "fold_answer.npy",
+    "fold_code_at_M.npy",
+    "fold_kept_length.npy",
+    "fold_branch_tie.npy",
+    "fold_walks.npy",
+    "fold_tie_bound.npy"};
+
+// THE DUMP's POINTS of every chain read (ruling P2-R5 (b); design note 9.1;
+// identificationv2statementdump.cpp): per chain in P1's order its kept nodes in walk order,
+// then each member's ends a and b; per point its reading arclength s (statement um), the
+// kept polyline's point at s (mesh units: x length_scale; a loop modulo its length) and
+// Read's fields. A chain not read has none.
+std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResult &stage,
+                                                       const EdgeClassification &c,
+                                                       const ChainSet &chains,
+                                                       double length_scale);
 
 }  // namespace palace::identv2
 
