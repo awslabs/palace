@@ -22,6 +22,7 @@
 #include "models/surfacecurrentoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -43,10 +44,10 @@ bool InvertOrMarkSingular(mfem::DenseMatrix &mat)
   // The entries are scanned explicitly rather than via DenseMatrix::MaxMaxNorm, whose
   // running maximum never updates on a NaN comparison and so hides NaNs behind a finite
   // norm.
-  double norm = 0.0;
+  real_t norm = 0.0;
   for (int i = 0; i < n * n; i++)
   {
-    const double entry = std::abs(mat.GetData()[i]);
+    const real_t entry = std::abs(mat.GetData()[i]);
     if (!std::isfinite(entry))
     {
       return false;
@@ -62,7 +63,7 @@ bool InvertOrMarkSingular(mfem::DenseMatrix &mat)
   mfem::DenseMatrix lu(mat);
   mfem::Array<int> ipiv(n);
   mfem::LUFactors factors(lu.GetData(), ipiv.GetData());
-  if (!factors.Factor(n, std::numeric_limits<double>::epsilon() * norm))
+  if (!factors.Factor(n, std::numeric_limits<real_t>::epsilon() * norm))
   {
     return false;
   }
@@ -166,14 +167,14 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   Vector A_p_london(Curl.Width());
   A_p_london.UseDevice(true);
   std::vector<Vector> A(n_step);
-  std::vector<double> I_inc(n_step);
-  std::vector<double> Phi_inc(n_step);
+  std::vector<real_t> I_inc(n_step);
+  std::vector<real_t> Phi_inc(n_step);
 
   // Per London flux step: a_h and M_sheet·(A − a_h), used to add the shifted kinetic energy
   // to the volume-only AᵀM_mag·A in PostprocessTerminals. Empty for other steps. The
   // kinetic energy of each step (sheets and domains) is kept for the excitation energies.
   std::vector<Vector> london_ah(n_step), london_ms_shifted(n_step);
-  std::vector<double> london_kinetic_step(n_step, 0.0);
+  std::vector<real_t> london_kinetic_step(n_step, 0.0);
   Vector A_l;  // L-vector of a solution, for the kinetic energy of the London domains
 
   // Magnetic flux linked through each current port's element apertures during each flux
@@ -198,7 +199,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Total London kinetic penalty energy S(A_t − a_h) summed over flux loops this solve. A
   // stiff (λ→0) penalty that the linear solve cannot resolve on a refined mesh makes this
   // spike; comparing against the previous adaptation iteration flags the under-resolution.
-  double london_kinetic = 0.0;
+  real_t london_kinetic = 0.0;
 
   // Unified loop over all excitation sources (current and flux loops).
   if (n_current_steps > 0 && n_flux_steps > 0)
@@ -359,7 +360,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // loop fluxoids instead.
       Phi_inc[step] = (loops.size() == 1)
                           ? surf_flux_op.GetSource(loops.front()).GetExcitationFlux()
-                          : std::numeric_limits<double>::quiet_NaN();
+                          : std::numeric_limits<real_t>::quiet_NaN();
 
       // Solve 3D magnetostatic problem (flux loops use the base operator).
       set_operator(*K, K_pc);
@@ -413,7 +414,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // iteration and the extracted inductance collapses. Flag it (before postprocessing writes
   // an unreliable result) so SolveEstimateMarkRefine halts AMR and keeps the last converged
   // iteration. A converging solve grows this energy at most mildly between iterations.
-  constexpr double london_kinetic_growth = 20.0;
+  constexpr real_t london_kinetic_growth = 20.0;
   if (prev_london_kinetic_ > 0.0 &&
       london_kinetic > london_kinetic_growth * prev_london_kinetic_)
   {
@@ -431,7 +432,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // Pass 2: postprocess in canonical step order so output is independent of solve order.
-  std::vector<double> domain_energy(n_step);
+  std::vector<real_t> domain_energy(n_step);
   for (int step = 0; step < n_step; step++)
   {
     Curl.Mult(A[step], B);
@@ -452,14 +453,14 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       {
         const auto &data = surf_flux_op.GetSource(loop_idx);
         // Create flux direction vector from data
-        mfem::Vector flux_direction(const_cast<double *>(data.direction.data()),
+        mfem::Vector flux_direction(const_cast<real_t *>(data.direction.data()),
                                     static_cast<int>(data.direction.size()));
         // A London loop fixes the fluxoid (cᵀa_h = Φ exactly), not the flux; the hole's
         // magnetic flux is screened below Φ at finite λ. Report both, not a flux "error".
-        double fluxoid = curlcurl_op.MeasureLondonHoleFlux(loop_idx, london_ah[step]);
+        real_t fluxoid = curlcurl_op.MeasureLondonHoleFlux(loop_idx, london_ah[step]);
         for (std::size_t h = 0; h < data.hole_attributes.size(); h++)
         {
-          double mag_flux = ComputeFluxThroughSurface(
+          real_t mag_flux = ComputeFluxThroughSurface(
               B_gf, {data.hole_attributes[h]}, curlcurl_op.GetMesh(),
               curlcurl_op.GetMaterialOp(), flux_direction, curlcurl_op.GetComm());
           Mpi::Print("Hole {:d}: fluxoid = {:.6e} (target {:.6e}), magnetic flux = {:.6e} "
@@ -523,8 +524,8 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
 void MagnetostaticSolver::PostprocessExcitations(
     const CurlCurlOperator &curlcurl_op, const std::vector<Vector> &london_ah,
-    const std::vector<double> &domain_energy,
-    const std::vector<double> &london_kinetic) const
+    const std::vector<real_t> &domain_energy,
+    const std::vector<real_t> &london_kinetic) const
 {
   // Without an inductance matrix, terminal-Phi.csv reports each excitation's total stored
   // energy E = ½AᵀM_mag·A + ½(A − a_h)ᵀM_sheet(A − a_h) + ½AᵀM_london·A (so E = ½ΦᵀM⁻¹Φ for
@@ -559,8 +560,8 @@ void MagnetostaticSolver::PostprocessExcitations(
     return;
   }
 
-  const double energy_scale = iodata.units.GetScaleFactor<Units::ValueType::ENERGY>();
-  const double magnetic_flux_scale =
+  const real_t energy_scale = iodata.units.GetScaleFactor<Units::ValueType::ENERGY>();
+  const real_t magnetic_flux_scale =
       iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>() *
       iodata.units.GetScaleFactor<Units::ValueType::CURRENT>();
   TableWithCSVFile terminal_Phi(post_dir / "terminal-Phi.csv");
@@ -573,7 +574,7 @@ void MagnetostaticSolver::PostprocessExcitations(
   }
   for (int i = 0; i < n; i++)
   {
-    terminal_Phi.table["i"] << double(source_idx[i]);
+    terminal_Phi.table["i"] << real_t(source_idx[i]);
     terminal_Phi.table["E"] << (domain_energy[i] + 0.5 * london_kinetic[i]) * energy_scale;
     int j = 0;
     for (const auto &[loop_idx, data] : surf_flux_op)
@@ -587,8 +588,8 @@ void MagnetostaticSolver::PostprocessExcitations(
 
 void MagnetostaticSolver::PostprocessTerminals(
     PostOperator<ProblemType::MAGNETOSTATIC> &post_op, const CurlCurlOperator &curlcurl_op,
-    const std::vector<Vector> &A, const std::vector<double> &I_inc,
-    const std::vector<double> &Phi_inc, const mfem::DenseMatrix &linked_flux,
+    const std::vector<Vector> &A, const std::vector<real_t> &I_inc,
+    const std::vector<real_t> &Phi_inc, const mfem::DenseMatrix &linked_flux,
     const std::vector<Vector> &london_ah,
     const std::vector<Vector> &london_ms_shifted) const
 {
@@ -663,7 +664,7 @@ void MagnetostaticSolver::PostprocessTerminals(
     // Remaining columns are flux loops (reciprocal), already initialized to true.
   }
   auto reciprocal_pair = [&](int i, int j) { return reciprocal[i] && reciprocal[j]; };
-  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
 
   // Allocate final result matrices
   mfem::DenseMatrix M(n), Minv(n), Mm(n);
@@ -679,7 +680,7 @@ void MagnetostaticSolver::PostprocessTerminals(
   //   S(A_i − a_h_i, A_j − a_h_j) = Dot(A_i − a_h_i, M_sheet(A_j − a_h_j)),
   // which every step then carries.
   const bool sheets = !curlcurl_op.GetSuperconductorOp().empty();
-  auto london_correction = [&](int i, int j) -> double
+  auto london_correction = [&](int i, int j) -> real_t
   {
     if (!sheets)
     {
@@ -798,7 +799,7 @@ void MagnetostaticSolver::PostprocessTerminals(
     {
       for (int b = 0; b < n_flux; b++)
       {
-        double sum = 0.0;
+        real_t sum = 0.0;
         for (int a = 0; a < n_flux; a++)
         {
           sum += G(i, a) * Mff(a, b);
@@ -813,7 +814,7 @@ void MagnetostaticSolver::PostprocessTerminals(
       for (int j = i; j < n_current; j++)
       {
         // correction = (G*M_ff*G^T)_ij, reusing the already-computed M_cf = G*M_ff row.
-        double correction = 0.0;
+        real_t correction = 0.0;
         for (int b = 0; b < n_flux; b++)
         {
           correction += M(i, n_current + b) * G(j, b);
@@ -920,7 +921,7 @@ void MagnetostaticSolver::PostprocessTerminals(
   auto PrintMatrix = [&surf_j_op, &surf_flux_op, this, n_current,
                       n_flux](const std::string &file, const std::string &name,
                               const std::string &unit, const mfem::DenseMatrix &mat,
-                              double scale)
+                              real_t scale)
   {
     TableWithCSVFile output(post_dir / file);
     output.table.insert(Column("i", "i", 0, 0, 2, ""));
@@ -949,7 +950,7 @@ void MagnetostaticSolver::PostprocessTerminals(
     output.WriteFullTableTrunc();
   };
 
-  const double H = iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
+  const real_t H = iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
   PrintMatrix("terminal-M.csv", "M", "(H)", M, H);
   PrintMatrix("terminal-Minv.csv", "M⁻¹", "(1/H)", Minv, 1.0 / H);
   PrintMatrix("terminal-Mm.csv", "M_m", "(H)", Mm, H);
@@ -963,7 +964,7 @@ void MagnetostaticSolver::PostprocessTerminals(
     int i = 0;
     for (const auto &[idx, data] : surf_j_op)
     {
-      terminal_I.table["i"] << double(idx);
+      terminal_I.table["i"] << real_t(idx);
       terminal_I.table["Iinc"] << iodata.units.Dimensionalize<Units::ValueType::CURRENT>(
           I_inc[i]);
       i++;
@@ -977,13 +978,13 @@ void MagnetostaticSolver::PostprocessTerminals(
     TableWithCSVFile terminal_Phi(post_dir / "terminal-Phi.csv");
     terminal_Phi.table.insert(Column("i", "i", 0, 0, 2, ""));
     terminal_Phi.table.insert("Phiinc", "Phi_inc[i] (Wb)");
-    const double magnetic_flux_scale =
+    const real_t magnetic_flux_scale =
         iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>() *
         iodata.units.GetScaleFactor<Units::ValueType::CURRENT>();
     int i = n_current;
     for (const auto &[idx, loops] : surf_flux_op.GetExcitations())
     {
-      terminal_Phi.table["i"] << double(idx);
+      terminal_Phi.table["i"] << real_t(idx);
       terminal_Phi.table["Phiinc"] << Phi_inc[i] * magnetic_flux_scale;
       i++;
     }

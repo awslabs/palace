@@ -5,6 +5,7 @@
 
 #include <mfem/general/forall.hpp>
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -37,19 +38,19 @@ void ComplexOperator::MultHermitianTranspose(const ComplexVector &x, ComplexVect
 }
 
 void ComplexOperator::AddMult(const ComplexVector &x, ComplexVector &y,
-                              const std::complex<double> a) const
+                              const std::complex<real_t> a) const
 {
   MFEM_ABORT("Base class ComplexOperator does not implement AddMult!");
 }
 
 void ComplexOperator::AddMultTranspose(const ComplexVector &x, ComplexVector &y,
-                                       const std::complex<double> a) const
+                                       const std::complex<real_t> a) const
 {
   MFEM_ABORT("Base class ComplexOperator does not implement AddMultTranspose!");
 }
 
 void ComplexOperator::AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                                                const std::complex<double> a) const
+                                                const std::complex<real_t> a) const
 {
   MFEM_ABORT("Base class ComplexOperator does not implement AddMultHermitianTranspose!");
 }
@@ -210,7 +211,7 @@ void ComplexWrapperOperator::MultHermitianTranspose(const ComplexVector &x,
 }
 
 void ComplexWrapperOperator::AddMult(const ComplexVector &x, ComplexVector &y,
-                                     const std::complex<double> a) const
+                                     const std::complex<real_t> a) const
 {
   constexpr bool zero_real = false;
   constexpr bool zero_imag = false;
@@ -277,7 +278,7 @@ void ComplexWrapperOperator::AddMult(const ComplexVector &x, ComplexVector &y,
 }
 
 void ComplexWrapperOperator::AddMultTranspose(const ComplexVector &x, ComplexVector &y,
-                                              const std::complex<double> a) const
+                                              const std::complex<real_t> a) const
 {
   constexpr bool zero_real = false;
   constexpr bool zero_imag = false;
@@ -345,7 +346,7 @@ void ComplexWrapperOperator::AddMultTranspose(const ComplexVector &x, ComplexVec
 
 void ComplexWrapperOperator::AddMultHermitianTranspose(const ComplexVector &x,
                                                        ComplexVector &y,
-                                                       const std::complex<double> a) const
+                                                       const std::complex<real_t> a) const
 {
   constexpr bool zero_real = false;
   constexpr bool zero_imag = false;
@@ -444,7 +445,7 @@ void BaseDiagonalOperator<ComplexOperator>::Mult(const ComplexVector &x,
 
 template <>
 void BaseDiagonalOperator<Operator>::AddMult(const Vector &x, Vector &y,
-                                             const double a) const
+                                             const real_t a) const
 {
   const bool use_dev = x.UseDevice() || y.UseDevice();
   const int N = this->height;
@@ -457,12 +458,12 @@ void BaseDiagonalOperator<Operator>::AddMult(const Vector &x, Vector &y,
 template <>
 void BaseDiagonalOperator<ComplexOperator>::AddMult(const ComplexVector &x,
                                                     ComplexVector &y,
-                                                    const std::complex<double> a) const
+                                                    const std::complex<real_t> a) const
 {
   const bool use_dev = x.UseDevice() || y.UseDevice();
   const int N = this->height;
-  const double ar = a.real();
-  const double ai = a.imag();
+  const real_t ar = a.real();
+  const real_t ai = a.imag();
   const auto *DR = d.Real().Read(use_dev);
   const auto *DI = d.Imag().Read(use_dev);
   const auto *XR = x.Real().Read(use_dev);
@@ -505,14 +506,14 @@ void DiagonalOperatorHelper<BaseDiagonalOperator<ComplexOperator>,
 template <>
 void DiagonalOperatorHelper<BaseDiagonalOperator<ComplexOperator>, ComplexOperator>::
     AddMultHermitianTranspose(const ComplexVector &x, ComplexVector &y,
-                              const std::complex<double> a) const
+                              const std::complex<real_t> a) const
 {
   const ComplexVector &d =
       static_cast<const BaseDiagonalOperator<ComplexOperator> *>(this)->d;
   const bool use_dev = x.UseDevice() || y.UseDevice();
   const int N = this->height;
-  const double ar = a.real();
-  const double ai = a.imag();
+  const real_t ar = a.real();
+  const real_t ai = a.imag();
   const auto *DR = d.Real().Read(use_dev);
   const auto *DI = d.Imag().Read(use_dev);
   const auto *XR = x.Real().Read(use_dev);
@@ -533,28 +534,28 @@ namespace linalg
 {
 
 template <>
-double Norml2(MPI_Comm comm, const Vector &x, const Operator &B, Vector &Bx)
+real_t Norml2(MPI_Comm comm, const Vector &x, const Operator &B, Vector &Bx)
 {
   B.Mult(x, Bx);
-  double dot = Dot(comm, Bx, x);
+  real_t dot = Dot(comm, Bx, x);
   MFEM_ASSERT(dot > 0.0,
               "Non-positive vector norm in normalization (dot = " << dot << ")!");
   return std::sqrt(dot);
 }
 
 template <>
-double Norml2(MPI_Comm comm, const ComplexVector &x, const Operator &B, ComplexVector &Bx)
+real_t Norml2(MPI_Comm comm, const ComplexVector &x, const Operator &B, ComplexVector &Bx)
 {
   // For SPD B, xᴴ B x is real.
   B.Mult(x.Real(), Bx.Real());
   B.Mult(x.Imag(), Bx.Imag());
-  std::complex<double> dot = Dot(comm, Bx, x);
+  std::complex<real_t> dot = Dot(comm, Bx, x);
   MFEM_ASSERT(dot.real() > 0.0 && std::abs(dot.imag()) < 1.0e-9 * dot.real(),
               "Non-positive vector norm in normalization (dot = " << dot << ")!");
   return std::sqrt(dot.real());
 }
 
-std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const Operator &A,
+std::complex<real_t> Dot(MPI_Comm comm, const ComplexVector &x, const Operator &A,
                          const ComplexVector &y)
 {
   ComplexVector Ax(A.Height());
@@ -564,7 +565,7 @@ std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const Operator &
   return Dot(comm, Ax, y);
 }
 
-std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const ComplexOperator &A,
+std::complex<real_t> Dot(MPI_Comm comm, const ComplexVector &x, const ComplexOperator &A,
                          const ComplexVector &y)
 {
   ComplexVector Ax(A.Height());

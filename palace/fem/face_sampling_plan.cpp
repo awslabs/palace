@@ -12,6 +12,7 @@
 #include "fem/coefficient.hpp"
 #include "fem/mesh.hpp"
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -74,7 +75,7 @@ bool CanonicalPointLess(const mfem::IntegrationPoint &a, const mfem::Integration
 int ReferenceFacet(mfem::Geometry::Type geometry,
                    const std::vector<mfem::IntegrationPoint> &points)
 {
-  constexpr double tol = 1.0e-12;
+  constexpr real_t tol = 1.0e-12;
   auto OnFacet = [&](auto predicate)
   {
     return !points.empty() &&

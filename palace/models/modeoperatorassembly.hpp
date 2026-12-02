@@ -11,6 +11,7 @@
 #include <mfem.hpp>
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -73,9 +74,9 @@ public:
                     const mfem::Array<int> &dbc_tdof_list);
 
   const std::vector<OperatorComponent> &GetComponents() const { return components; }
-  std::complex<double> EvaluateCoefficient(const OperatorComponent &component,
-                                           std::complex<double> omega, double sigma) const;
-  std::unique_ptr<ComplexOperator> Assemble(std::complex<double> omega, double sigma) const;
+  std::complex<real_t> EvaluateCoefficient(const OperatorComponent &component,
+                                           std::complex<real_t> omega, real_t sigma) const;
+  std::unique_ptr<ComplexOperator> Assemble(std::complex<real_t> omega, real_t sigma) const;
 };
 
 ComplexHypreParMatrix AssembleAtn(const FiniteElementSpace &nd_fespace,
@@ -92,7 +93,7 @@ ComplexHypreParMatrix BuildSystemMatrixA(
     const mfem::HypreParMatrix *Anni, const mfem::HypreParMatrix *shifted_Btnr = nullptr,
     Operator::DiagonalPolicy diag_policy = Operator::DIAG_ONE);
 
-void ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn, int nd_size,
+void ApplyVDBackTransform(ComplexVector &e0, std::complex<real_t> kn, int nd_size,
                           int h1_size, ComplexVector &et, ComplexVector &en);
 
 // Propagation constant kₙ of a boundary mode from kₙ² = −σ − 1/λ at the frequency ω. At a
@@ -105,8 +106,8 @@ void ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn, int nd_siz
 // Re{ω} + it: for kₙ² = n²ω² − k_c² with real n² and k_c², the mode is below cutoff at
 // Re{ω} when Re{kₙ²} + Im{kₙ²} Im{ω} / (2 Re{ω}) < 0. For example, kₙ = nω for a TEM mode
 // at any complex ω with Re{ω} > 0, while Re{kₙ²} < 0 for |Im{ω}| > Re{ω}.
-std::complex<double> PropagationConstant(std::complex<double> kn2,
-                                         std::complex<double> omega = 0.0);
+std::complex<real_t> PropagationConstant(std::complex<real_t> kn2,
+                                         std::complex<real_t> omega = 0.0);
 
 // Ranking key of a boundary mode with propagation constant kₙ relative to the real shift
 // target kₙ,target = √(−σ): the complex distance |kₙ − kₙ,target|. The exact and reduced
@@ -118,7 +119,7 @@ std::complex<double> PropagationConstant(std::complex<double> kn2,
 // Re{kₙ}. The distance is invariant under kₙ → conj(kₙ), so it is the same for the two
 // roots ±iα of a lossless mode below cutoff. NaN maps to +∞ so the key always defines a
 // strict weak ordering.
-double TargetDistance(std::complex<double> kn, double kn_target);
+real_t TargetDistance(std::complex<real_t> kn, real_t kn_target);
 
 }  // namespace mode_assembly
 }  // namespace palace

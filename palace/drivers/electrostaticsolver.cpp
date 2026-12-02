@@ -13,6 +13,7 @@
 #include "models/postoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -150,7 +151,7 @@ void ElectrostaticSolver::PostprocessTerminals(
   auto PrintMatrix = [&terminal_sources, this](const std::string &file,
                                                const std::string &name,
                                                const std::string &unit,
-                                               const mfem::DenseMatrix &mat, double scale)
+                                               const mfem::DenseMatrix &mat, real_t scale)
   {
     TableWithCSVFile output(post_dir / file);
     output.table.insert(Column("i", "i", 0, 0, 2, ""));
@@ -171,7 +172,7 @@ void ElectrostaticSolver::PostprocessTerminals(
     }
     output.WriteFullTableTrunc();
   };
-  const double F = iodata.units.Dimensionalize<VT::CAPACITANCE>(1.0);
+  const real_t F = iodata.units.Dimensionalize<VT::CAPACITANCE>(1.0);
   PrintMatrix("terminal-C.csv", "C", "(F)", C, F);
   PrintMatrix("terminal-Cinv.csv", "C⁻¹", "(1/F)", Cinv, 1.0 / F);
   PrintMatrix("terminal-Cm.csv", "C_m", "(F)", Cm, F);
@@ -183,7 +184,7 @@ void ElectrostaticSolver::PostprocessTerminals(
     terminal_V.table.insert("Vinc", "V_inc[i] (V)");
     for (const auto &[idx, data] : terminal_sources)
     {
-      terminal_V.table["i"] << double(idx);
+      terminal_V.table["i"] << real_t(idx);
       terminal_V.table["Vinc"] << iodata.units.Dimensionalize<VT::VOLTAGE>(1.0);
     }
     terminal_V.WriteFullTableTrunc();

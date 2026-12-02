@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "fem/lumpedelement.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -42,7 +43,7 @@ struct SurfaceCurrentElement
 
   // Fraction of the total port current carried by this parallel element. This same weight
   // must be used when combining the element flux linkages into the generalized port flux.
-  double current_fraction = 0.0;
+  real_t current_fraction = 0.0;
 };
 
 class SurfaceCurrentData
@@ -55,7 +56,7 @@ public:
 
   SurfaceCurrentData(const config::SurfaceCurrentData &data, const mfem::ParMesh &mesh);
 
-  double GetExcitationCurrent() const;
+  real_t GetExcitationCurrent() const;
 };
 
 //

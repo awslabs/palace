@@ -82,7 +82,7 @@ mfem::Array<int> FarfieldBoundaryOperator::SetUpBoundaryProperties(
   return farfield_bcs;
 }
 
-void FarfieldBoundaryOperator::AddDampingBdrCoefficients(double coeff,
+void FarfieldBoundaryOperator::AddDampingBdrCoefficients(real_t coeff,
                                                          MaterialPropertyCoefficient &fb)
 {
   // First-order absorbing boundary condition.
@@ -193,7 +193,7 @@ void FarfieldBoundaryOperator::CheckFloquetPassivity(const config::SolverData &s
   }
 
   // Lowest angular frequency of the simulation, where the wavenumber k is smallest.
-  double omega_min = 0.0;
+  real_t omega_min = 0.0;
   if (problem_type == ProblemType::DRIVEN && !solver.driven.sample_f.empty())
   {
     omega_min = *std::ranges::min_element(solver.driven.sample_f);
@@ -215,7 +215,7 @@ void FarfieldBoundaryOperator::CheckFloquetPassivity(const config::SolverData &s
   const auto marker = mesh::AttrToMarker(mesh.bdr_attributes.Max(), farfield_attr);
   mfem::IsoparametricTransformation T;
   mfem::Vector normal(3);
-  double kt_c_max[2] = {0.0, 0.0};  // |k_t|, c
+  real_t kt_c_max[2] = {0.0, 0.0};  // |k_t|, c
   for (int i = 0; i < mesh.GetNBE(); i++)
   {
     if (!marker[mesh.GetBdrAttribute(i) - 1])
@@ -225,7 +225,7 @@ void FarfieldBoundaryOperator::CheckFloquetPassivity(const config::SolverData &s
     mesh.GetBdrElementTransformation(i, &T);
     T.SetIntPoint(&mfem::Geometries.GetCenter(T.GetGeometryType()));
     mfem::CalcOrtho(T.Jacobian(), normal);
-    const double k_n = (k * normal) / normal.Norml2();
+    const real_t k_n = (k * normal) / normal.Norml2();
     kt_c_max[0] = std::max(kt_c_max[0], std::sqrt(std::max(k * k - k_n * k_n, 0.0)));
   }
   const auto bdr_attr_mat = mat_op.GetBdrAttributeToMaterial();
@@ -239,7 +239,7 @@ void FarfieldBoundaryOperator::CheckFloquetPassivity(const config::SolverData &s
   Mpi::GlobalMax(2, kt_c_max, mesh.GetComm());
 
   // k_t / k, with k = ω / c.
-  const double ratio = kt_c_max[0] * kt_c_max[1] / (scaling ? 1.0 : omega_min);
+  const real_t ratio = kt_c_max[0] * kt_c_max[1] / (scaling ? 1.0 : omega_min);
   if (ratio > std::sqrt(2.0))
   {
     const std::string where =
@@ -259,7 +259,7 @@ void FarfieldBoundaryOperator::CheckFloquetPassivity(const config::SolverData &s
 }
 
 void FarfieldBoundaryOperator::AddCurlCurlBdrCoefficients(
-    std::complex<double> a, MaterialPropertyCoefficient &dfr,
+    std::complex<real_t> a, MaterialPropertyCoefficient &dfr,
     MaterialPropertyCoefficient &dfi, MaterialPropertyCoefficient &frr,
     MaterialPropertyCoefficient &fri, MaterialPropertyCoefficient *fpr,
     MaterialPropertyCoefficient *fpi) const
@@ -315,31 +315,33 @@ void FarfieldBoundaryOperator::AddCurlCurlBdrCoefficients(
 }
 
 void FarfieldBoundaryOperator::AddExtraSystemBdrCoefficients(
-    double omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
+    real_t omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
     MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
     MaterialPropertyCoefficient *fpbr, MaterialPropertyCoefficient *fpbi)
 {
-  AddExtraSystemBdrCoefficients(std::complex<double>(omega, 0.0), dfbr, dfbi, frbr, frbi,
+  AddExtraSystemBdrCoefficients(std::complex<real_t>(omega, 0.0), dfbr, dfbi, frbr, frbi,
                                 fpbr, fpbi);
 }
 
 void FarfieldBoundaryOperator::AddExtraSystemBdrCoefficients(
-    std::complex<double> omega, MaterialPropertyCoefficient &dfbr,
+    std::complex<real_t> omega, MaterialPropertyCoefficient &dfbr,
     MaterialPropertyCoefficient &dfbi, MaterialPropertyCoefficient &frbr,
     MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
     MaterialPropertyCoefficient *fpbi)
 {
+  AddCurlCurlBdrCoefficients(real_t{0.5} / (std::complex<real_t>(0.0, 1.0) * omega), dfbr,
+                             dfbi, frbr, frbi, fpbr, fpbi);
   constexpr std::complex<double> i(0.0, 1.0);
-  AddCurlCurlBdrCoefficients(0.5 / (i * omega), dfbr, dfbi, frbr, frbi, fpbr, fpbi);
+  const std::complex<double> w(omega);
   for (std::size_t k = 0; k < ceed_attr_dispersive.size(); k++)
   {
     // All three second-order terms carry 1/r. With k = ω k₀, none belongs to the
     // frequency-independent damping or stiffness matrix on these attributes. The
     // first-order term is a frequency-dependent boundary mass term of SurfaceTerms.
-    const auto r = GetDispersiveScale(k, omega);
-    AddCurlCurlBdrCoefficients(ceed_attr_dispersive[k].second, 0.5 / (i * omega * r),
-                               mat_op.HasFloquetFrequencyScaling() ? omega : 1.0, dfbr,
-                               dfbi, frbr, frbi, fpbr, fpbi);
+    const auto r = GetDispersiveScale(k, w);
+    AddCurlCurlBdrCoefficients(ceed_attr_dispersive[k].second, 0.5 / (i * w * r),
+                               mat_op.HasFloquetFrequencyScaling() ? w : 1.0, dfbr, dfbi,
+                               frbr, frbi, fpbr, fpbi);
   }
 }
 
@@ -453,7 +455,7 @@ void FarfieldBoundaryOperator::AddDispersiveCurlCurlBdrCoefficients(
 }
 
 void FarfieldBoundaryOperator::AddDispersiveScalarDampingBdrCoefficients(
-    std::size_t k, double coeff, MaterialPropertyCoefficient &fb) const
+    std::size_t k, real_t coeff, MaterialPropertyCoefficient &fb) const
 {
   const auto &inv_z = mat_op.GetInvImpedance();
   const auto bdr_attr_to_mat = mat_op.GetBdrAttributeToMaterial();
@@ -466,7 +468,7 @@ void FarfieldBoundaryOperator::AddDispersiveScalarDampingBdrCoefficients(
 }
 
 void FarfieldBoundaryOperator::AddDispersiveDampingFloquetBdrCoefficients(
-    std::size_t k, double coeff, MaterialPropertyCoefficient &fr) const
+    std::size_t k, real_t coeff, MaterialPropertyCoefficient &fr) const
 {
   if (order < 2 || !mat_op.HasWaveVector() || !mat_op.HasFloquetFrequencyScaling())
   {
@@ -478,7 +480,7 @@ void FarfieldBoundaryOperator::AddDispersiveDampingFloquetBdrCoefficients(
 }
 
 void FarfieldBoundaryOperator::AddDispersiveStiffnessFloquetBdrCoefficients(
-    std::size_t k, double coeff, MaterialPropertyCoefficient &fp) const
+    std::size_t k, real_t coeff, MaterialPropertyCoefficient &fp) const
 {
   if (order < 2 || !mat_op.HasWaveVector() || !mat_op.HasFloquetFrequencyScaling())
   {
@@ -490,7 +492,7 @@ void FarfieldBoundaryOperator::AddDispersiveStiffnessFloquetBdrCoefficients(
 }
 
 void FarfieldBoundaryOperator::AddDampingFloquetBdrCoefficients(
-    double coeff, MaterialPropertyCoefficient &frb)
+    real_t coeff, MaterialPropertyCoefficient &frb)
 {
   // The rotated trace scales as iω when k = ω k₀, on nondispersive attributes only.
   if (!farfield_attr.Size() || order < 2 || !mat_op.HasWaveVector() ||
@@ -504,7 +506,7 @@ void FarfieldBoundaryOperator::AddDampingFloquetBdrCoefficients(
 }
 
 void FarfieldBoundaryOperator::AddStiffnessFloquetBdrCoefficients(
-    double coeff, MaterialPropertyCoefficient &fpb)
+    real_t coeff, MaterialPropertyCoefficient &fpb)
 {
   // The mixed boundary curl scales as 1 when k = ω k₀, on nondispersive attributes only.
   if (!farfield_attr.Size() || order < 2 || !mat_op.HasWaveVector() ||

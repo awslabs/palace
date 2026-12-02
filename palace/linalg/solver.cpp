@@ -5,6 +5,7 @@
 
 #include "linalg/mumps.hpp"
 #include "linalg/rap.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -60,7 +61,7 @@ void MfemWrapperSolver<ComplexOperator>::SetOperator(const ComplexOperator &op)
       //     [Ai, -Ar]
       // We solve A [xr; -xi] = [br; bi]
       mfem::Array2D<const mfem::HypreParMatrix *> blocks(2, 2);
-      mfem::Array2D<double> block_coeffs(2, 2);
+      mfem::Array2D<real_t> block_coeffs(2, 2);
       blocks(0, 0) = hAr;
       blocks(0, 1) = hAi;
       blocks(1, 0) = hAi;
@@ -216,7 +217,7 @@ void MfemWrapperSolver<OperType>::DropSmallEntries()
   num_dropped_entries = nnz_before - nnz_after;
   Mpi::Print(" Dropping {} small entries in sparse matrix out of {} ({:.1f}%)\n",
              num_dropped_entries, nnz_before,
-             static_cast<double>(num_dropped_entries) / nnz_before * 100.0);
+             static_cast<real_t>(num_dropped_entries) / nnz_before * 100.0);
 }
 
 }  // namespace palace

@@ -12,6 +12,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "utils/constants.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -111,16 +112,16 @@ public:
   // domain (time-averaged for complex-valued fields). The STORED electric energy requires
   // HasStoredElectricFieldEnergy() (or HasStoredDomainElectricFieldEnergy(idx) for a
   // portion of the domain).
-  double GetElectricFieldEnergy(const GridFunction &E, double omega,
+  real_t GetElectricFieldEnergy(const GridFunction &E, double omega,
                                 ElectricEnergy type = ElectricEnergy::STORED) const;
-  double GetMagneticFieldEnergy(const GridFunction &B) const;
+  real_t GetMagneticFieldEnergy(const GridFunction &B) const;
 
   // The STORED (if HasStoredElectricFieldEnergy()) and MATERIAL electric energies in the
   // entire domain, from one set of field products.
   struct ElectricFieldEnergies
   {
-    std::optional<double> stored;
-    double material;
+    std::optional<real_t> stored;
+    real_t material;
   };
   ElectricFieldEnergies GetElectricFieldEnergies(const GridFunction &E, double omega) const;
 
@@ -128,29 +129,29 @@ public:
   // of each frequency-dependent material, and the permittivity of the constant materials,
   // without the energy of the polarization. Available for every material, and positive for
   // a nonzero field also at a zero of a permittivity.
-  double GetHighFrequencyElectricFieldEnergy(const GridFunction &E) const;
+  real_t GetHighFrequencyElectricFieldEnergy(const GridFunction &E) const;
 
   // Get volume integrals for the electric or magnetic field energy in a portion of the
   // domain (time-averaged for complex-valued fields).
-  double GetDomainElectricFieldEnergy(int idx, const GridFunction &E, double omega,
+  real_t GetDomainElectricFieldEnergy(int idx, const GridFunction &E, double omega,
                                       ElectricEnergy type = ElectricEnergy::STORED) const;
-  double GetDomainMagneticFieldEnergy(int idx, const GridFunction &B) const;
+  real_t GetDomainMagneticFieldEnergy(int idx, const GridFunction &B) const;
 
   // The magnetic field energies from a real L-vector of the space of construction, for
   // spaces without MFEM grid functions (broken spaces). Real-valued fields, so these are
   // instantaneous energies.
-  double GetMagneticFieldEnergy(const Vector &a_l, MPI_Comm comm) const;
-  double GetDomainMagneticFieldEnergy(int idx, const Vector &a_l, MPI_Comm comm) const;
+  real_t GetMagneticFieldEnergy(const Vector &a_l, MPI_Comm comm) const;
+  real_t GetDomainMagneticFieldEnergy(int idx, const Vector &a_l, MPI_Comm comm) const;
 
   // Get volume integrals for the electric or magnetic field energy in the PML regions (zero
   // without PML regions).
   bool HasPML() const { return M_elec_pml != nullptr; }
-  double GetPMLElectricFieldEnergy(const GridFunction &E) const;
-  double GetPMLMagneticFieldEnergy(const GridFunction &B) const;
+  real_t GetPMLElectricFieldEnergy(const GridFunction &E) const;
+  real_t GetPMLMagneticFieldEnergy(const GridFunction &B) const;
 
   // The kinetic energy of the London domains from a real L-vector of the space of
   // construction. A real-valued field, so an instantaneous energy.
-  double GetLondonKineticEnergy(const Vector &a_l, MPI_Comm comm) const;
+  real_t GetLondonKineticEnergy(const Vector &a_l, MPI_Comm comm) const;
 
   // The susceptibility weighting the unit mass form of material m: wₘ(ω) for STORED (which
   // requires MaterialOperator::HasStoredElectricEnergy(m)) and Re χₘ(iω) for MATERIAL.
@@ -165,13 +166,13 @@ private:
                                     const FiniteElementSpace &nd_fespace,
                                     const std::vector<const Operator *> &unit_mass = {});
   bool HasStoredEnergy(const FrequencyDependentForms &M_fd) const;
-  double ElectricFieldEnergy(const Operator &M, const FrequencyDependentForms &M_fd,
+  real_t ElectricFieldEnergy(const Operator &M, const FrequencyDependentForms &M_fd,
                              const GridFunction &E, double omega,
                              ElectricEnergy type) const;
 
   // Evaluate the energy quadratic form 1/2 uᴴ M u for a real or complex field u, with the
   // time-average weight applied for complex peak phasors.
-  static double GetFieldEnergy(const Operator &M, const GridFunction &u, Vector &Mu);
+  static real_t GetFieldEnergy(const Operator &M, const GridFunction &u, Vector &Mu);
 };
 
 }  // namespace palace

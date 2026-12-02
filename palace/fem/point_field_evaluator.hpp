@@ -9,6 +9,7 @@
 #include <mfem.hpp>
 #include "linalg/vector.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -52,7 +53,7 @@ public:
   PointFieldEvaluator(Kind kind, const Mesh &mesh, const MaterialOperator &mat_op,
                       const mfem::ParFiniteElementSpace *nd_fespace,
                       const mfem::ParFiniteElementSpace *rt_fespace,
-                      const mfem::ParFiniteElementSpace &target_fespace, double scaling,
+                      const mfem::ParFiniteElementSpace &target_fespace, real_t scaling,
                       bool build_gridfunction = true, bool build_buffer = true);
 
   // Boundary field evaluator for E or B at boundary VTU visualization points.
@@ -67,7 +68,7 @@ public:
   // fused bundle, which handles the complex permittivity itself).
   PointFieldEvaluator(Kind kind, const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
                       const mfem::ParFiniteElementSpace &fespace,
-                      const MaterialOperator &mat_op, int lod, double scaling,
+                      const MaterialOperator &mat_op, int lod, real_t scaling,
                       std::shared_ptr<const FaceSamplingPlan> sampling_plan = nullptr,
                       std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache = nullptr,
                       std::shared_ptr<BoundaryDerivedFieldBundle> derived_bundle = nullptr,
@@ -77,7 +78,7 @@ public:
   PointFieldEvaluator(Kind kind, const Mesh &mesh, const mfem::Array<int> &bdr_attr_marker,
                       const mfem::ParFiniteElementSpace &nd_fespace,
                       const mfem::ParFiniteElementSpace &rt_fespace,
-                      const MaterialOperator &mat_op, int lod, double scaling,
+                      const MaterialOperator &mat_op, int lod, real_t scaling,
                       std::shared_ptr<const FaceSamplingPlan> sampling_plan = nullptr,
                       std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache = nullptr,
                       std::shared_ptr<BoundaryDerivedFieldBundle> derived_bundle = nullptr);

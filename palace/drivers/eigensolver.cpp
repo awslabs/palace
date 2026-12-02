@@ -44,10 +44,10 @@ namespace
 // v_lambda = Σᵢ λᵢ xᵢ / ‖xᵢ‖, from which the next adaptation iteration starts. Returns
 // whether x was added.
 bool AddWarmStartEigenvector(MPI_Comm comm, const ComplexVector &x,
-                             std::complex<double> lambda, ComplexVector &v,
+                             std::complex<real_t> lambda, ComplexVector &v,
                              ComplexVector *v_lambda)
 {
-  const double norm = linalg::Norml2(comm, x);
+  const real_t norm = linalg::Norml2(comm, x);
   if (!(norm > 0.0))
   {
     return false;
@@ -65,7 +65,7 @@ bool AddWarmStartEigenvector(MPI_Comm comm, const ComplexVector &x,
 // prev_vectors, as real and imaginary parts), plus eta ‖v‖ / ‖r‖ times the default
 // starting vector r for modes not found before.
 void GetWarmStartVector(const VectorFieldTransfer &prev_vectors, SpaceOperator &space_op,
-                        const ComplexVector &r, double eta, ComplexVector &v,
+                        const ComplexVector &r, real_t eta, ComplexVector &v,
                         ComplexVector *v_lambda)
 {
   auto &nd_fespace = space_op.GetNDSpace().Get();
@@ -80,7 +80,7 @@ void GetWarmStartVector(const VectorFieldTransfer &prev_vectors, SpaceOperator &
     prev_vectors.GetField(2 * b + 1, nd_fespace, u.Imag());
     linalg::SetSubVector(u, dbc_tdof_list, 0.0);
   }
-  const double norm_r = linalg::Norml2(space_op.GetComm(), r);
+  const real_t norm_r = linalg::Norml2(space_op.GetComm(), r);
   if (eta > 0.0 && norm_r > 0.0)
   {
     v.AXPY(eta * linalg::Norml2(space_op.GetComm(), v) / norm_r, r);
@@ -126,25 +126,25 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
 
   // Check if there are nonlinear terms and, if so, setup interpolation operator.
-  auto funcA2 = [&space_op](std::complex<double> lambda) -> std::unique_ptr<ComplexOperator>
+  auto funcA2 = [&space_op](std::complex<real_t> lambda) -> std::unique_ptr<ComplexOperator>
   {
-    const std::complex<double> omega = lambda / std::complex<double>(0.0, 1.0);  // ω = λ/i
+    const std::complex<real_t> omega = lambda / std::complex<real_t>(0.0, 1.0);  // ω = λ/i
     return space_op.GetExtraSystemMatrix(omega, Operator::DIAG_ZERO);
   };
   // As funcA2, plus the matrix-free wave-port modal correction W. Used by the SLP and
   // Quasi-Newton solves (the polynomial seed keeps funcA2, since W cannot enter
   // BuildParSumOperator).
   auto funcA2_full =
-      [&space_op](std::complex<double> lambda) -> std::unique_ptr<ComplexOperator>
+      [&space_op](std::complex<real_t> lambda) -> std::unique_ptr<ComplexOperator>
   {
-    const std::complex<double> omega = lambda / std::complex<double>(0.0, 1.0);  // ω = λ/i
+    const std::complex<real_t> omega = lambda / std::complex<real_t>(0.0, 1.0);  // ω = λ/i
     return space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
   };
-  auto funcP = [&space_op](std::complex<double> a0, std::complex<double> a1,
-                           std::complex<double> a2,
-                           std::complex<double> a3) -> std::unique_ptr<ComplexOperator>
+  auto funcP = [&space_op](std::complex<real_t> a0, std::complex<real_t> a1,
+                           std::complex<real_t> a2,
+                           std::complex<real_t> a3) -> std::unique_ptr<ComplexOperator>
   { return space_op.GetPreconditionerMatrix<ComplexOperator>(a0, a1, a2, a3); };
-  const double target = iodata.solver.eigenmode.target;
+  const real_t target = iodata.solver.eigenmode.target;
   auto A2 = funcA2(1i * target);
   // Known poles of A2(λ), which the SLP nonlinear eigensolver clears from its local model.
   const auto a2_poles = space_op.GetMaterialOp().GetFrequencyDependentPermittivityPoles();
@@ -209,7 +209,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       s += pole_c[t][j] * lambda * lambda / (lambda - pole_p[t][j]);
     }
-    return s;
+    return std::complex<real_t>(s);
   };
   bool poles_only = false;
   if (has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID &&
@@ -260,7 +260,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       // The terms must be the complete A2(λ): any other contribution is an error here, not
       // an approximation. Checked at one complex λ, off the interpolation points.
-      const std::complex<double> l(-0.01 * target, 1.05 * target);
+      const std::complex<real_t> l(-0.01 * target, 1.05 * target);
       ComplexVector v, r, r_poles;
       space_op.GetRandomInitialVector(v, 2);
       r.SetSize(v.Size());
@@ -273,9 +273,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       {
         pole_ops[t]->AddMult(v, r_poles, PoleTermCoefficient(t, l));
       }
-      const double norm = linalg::Norml2(space_op.GetComm(), r);
+      const real_t norm = linalg::Norml2(space_op.GetComm(), r);
       r_poles.AXPY(-1.0, r);
-      const double err = linalg::Norml2(space_op.GetComm(), r_poles);
+      const real_t err = linalg::Norml2(space_op.GetComm(), r_poles);
       MFEM_VERIFY(err <= 1.0e-10 * norm,
                   "The permittivity pole terms do not reproduce the frequency-dependent "
                   "operator (relative difference "
@@ -292,7 +292,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // A2(λ) changes on the scale of its half-width (see the guide). The search window is
     // not changed: that would change the results.
     const auto &mat_op = space_op.GetMaterialOp();
-    const double target_max = iodata.solver.eigenmode.target_upper;
+    const real_t target_max = iodata.solver.eigenmode.target_upper;
     const double unit_GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
                             (2.0 * std::numbers::pi);
     // A wave port keeps the problem on this route whatever the materials. Its mode is
@@ -348,13 +348,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     const bool freeze_pml = space_op.GetMaterialOp().HasFrequencyDependentPML();
     // With the pole terms or the PML terms in the seed exactly, only the rest of A2 is
     // interpolated.
-    std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)> funcA2_seed =
+    std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)> funcA2_seed =
         funcA2;
     if (seed_poles || freeze_pml)
     {
-      funcA2_seed = [&space_op, seed_poles, freeze_pml](std::complex<double> lambda)
+      funcA2_seed = [&space_op, seed_poles, freeze_pml](std::complex<real_t> lambda)
       {
-        const std::complex<double> omega = lambda / std::complex<double>(0.0, 1.0);
+        const std::complex<real_t> omega = lambda / std::complex<real_t>(0.0, 1.0);
         return space_op.GetExtraSystemMatrix(omega, Operator::DIAG_ZERO,
                                              /*include_permittivity_poles=*/!seed_poles,
                                              /*include_pml=*/!freeze_pml);
@@ -363,9 +363,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     if (!freeze_pml || space_op.HasExtraSystemBdrTerms() ||
         space_op.GetMaterialOp().HasFrequencyDependentPermittivityA2())
     {
-      const double target_max = iodata.solver.eigenmode.target_upper;
+      const real_t target_max = iodata.solver.eigenmode.target_upper;
       auto interp = std::make_unique<NewtonInterpolationOperator>(funcA2_seed, A2->Width());
-      interp->Interpolate(1i * target, 1i * target_max);
+      interp->Interpolate(complex_t{0, target}, complex_t{0, target_max});
       // Frozen-ABC seed for the NLEPS HYBRID polynomial seed pencil. The 2nd-order farfield
       // ABC contributes pole terms g(λ)·M to A2(λ), with g(λ) = -0.5/λ next to constant
       // materials (M includes the negative sign of β) and 0.5i/(λ r_k(-iλ)) next to
@@ -382,7 +382,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // here.
       for (auto &[M_ff, g] : space_op.GetFarfieldPoleTerms(Operator::DIAG_ZERO))
       {
-        interp->AddFrozenPole(std::move(M_ff), g, 1i * target);
+        interp->AddFrozenPole(std::move(M_ff), g, complex_t{0, target});
       }
       // Fit-or-freeze seed for the frequency-dependent boundary mass terms with an exact
       // split of their scale (rational impedance boundaries). Each such term contributes
@@ -394,6 +394,12 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // better than the polynomial interpolant does; otherwise keep the fit. Terms without
       // a split (finite conductivity) are left to the interpolant.
       const auto &surface_terms = space_op.GetSurfaceTerms();
+      auto ToReal = [](const std::function<std::complex<double>(std::complex<double>)> &f)
+          -> std::function<std::complex<real_t>(std::complex<real_t>)>
+      {
+        return [f](std::complex<real_t> s)
+        { return std::complex<real_t>(f(std::complex<double>(s))); };
+      };
       for (int i = 0; i < surface_terms.GetNumExtraSystemBdrMassTerms(); i++)
       {
         const auto split = surface_terms.GetExtraSystemBdrMassTermSplit(i);
@@ -402,17 +408,18 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           continue;
         }
         const bool proper_split = (split->degree <= 2);
-        const auto &f_full = split->coefficient;
-        const auto &f_frozen = proper_split ? split->remainder : split->coefficient;
-        double fit_err, freeze_err;
-        if (interp->DetermineFrozen(f_full, f_frozen, 1i * target, fit_err, freeze_err))
+        const auto f_full = ToReal(split->coefficient);
+        const auto f_frozen = ToReal(proper_split ? split->remainder : split->coefficient);
+        real_t fit_err, freeze_err;
+        if (interp->DetermineFrozen(f_full, f_frozen, complex_t{0, target}, fit_err,
+                                    freeze_err))
         {
           Mpi::Print(" Freezing {} pole part in the NLEPS seed (fit error {:.2e} > freeze "
                      "error {:.2e})\n",
                      surface_terms.GetExtraSystemBdrMassTermName(i), fit_err, freeze_err);
           auto M_i = space_op.GetExtraSystemBdrMassTermMatrix<ComplexOperator>(
               i, Operator::DIAG_ZERO);
-          interp->AddFrozenPole(std::move(M_i), f_frozen, 1i * target);
+          interp->AddFrozenPole(std::move(M_i), f_frozen, complex_t{0, target});
         }
       }
       A2_0 = interp->GetInterpolationOperator(0);
@@ -426,14 +433,14 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                  "seed\n");
       A2_pml = space_op.GetFrozenPMLMatrices(target, Operator::DIAG_ZERO);
     }
-    Kp = BuildParSumOperator({1.0 + 0i, 1.0 + 0i, 1.0 + 0i},
+    Kp = BuildParSumOperator({complex_t{1, 0}, complex_t{1, 0}, complex_t{1, 0}},
                              {K.get(), A2_0.get(), A2_pml[0].get()});
     if (C || A2_1 || A2_pml[1])
     {
-      Cp = BuildParSumOperator({1.0 + 0i, 1.0 + 0i, 1.0 + 0i},
+      Cp = BuildParSumOperator({complex_t{1, 0}, complex_t{1, 0}, complex_t{1, 0}},
                                {C.get(), A2_1.get(), A2_pml[1].get()});
     }
-    Mp = BuildParSumOperator({1.0 + 0i, 1.0 + 0i, 1.0 + 0i},
+    Mp = BuildParSumOperator({complex_t{1, 0}, complex_t{1, 0}, complex_t{1, 0}},
                              {M.get(), A2_2.get(), A2_pml[2].get()});
   }
 
@@ -579,7 +586,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
   }
   eigen->SetNumModes(iodata.solver.eigenmode.n, iodata.solver.eigenmode.max_size);
-  const double tol =
+  const real_t tol =
       hybrid_seed ? iodata.solver.eigenmode.linear_tol : iodata.solver.eigenmode.tol;
   eigen->SetTol(tol);
   eigen->SetMaxIter(iodata.solver.eigenmode.max_it);
@@ -671,7 +678,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       Mpi::Print(" Using starting vector from {:d} eigenvectors of the previous adaptation "
                  "iteration\n",
                  num_warm);
-      constexpr double eta = 1.0e-3;
+      constexpr real_t eta = 1.0e-3;
       ComplexVector v, v_lambda;
       GetWarmStartVector(*prev_eigenvectors, space_op, v0, eta, v,
                          blocks ? &v_lambda : nullptr);
@@ -729,7 +736,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Configure the shift-and-invert strategy is employed to solve for the eigenvalues
   // closest to the specified target, σ.
   {
-    const double f_target =
+    const real_t f_target =
         iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(target) /
         (2 * std::numbers::pi);
     Mpi::Print(" Shift-and-invert σ = {:.3e} GHz ({:.3e})\n", f_target, target);
@@ -776,11 +783,11 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // at the target.
     if (seed_poles)
     {
-      std::vector<std::complex<double>> coeff;
+      std::vector<std::complex<real_t>> coeff;
       std::vector<const ComplexOperator *> ops;
       for (std::size_t t = 0; t < pole_ops.size(); t++)
       {
-        coeff.push_back(PoleTermCoefficient(t, 1i * target));
+        coeff.push_back(PoleTermCoefficient(t, complex_t{0, target}));
         ops.push_back(pole_ops[t].get());
       }
       A2_shift = BuildParSumOperator(coeff, ops);
@@ -817,7 +824,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     last_cold_its = eigen->GetNumIterations();
   }
   {
-    std::complex<double> lambda = (num_conv > 0) ? eigen->GetEigenvalue(0) : 0.0;
+    std::complex<real_t> lambda = (num_conv > 0) ? eigen->GetEigenvalue(0) : 0.0;
     Mpi::Print(" Found {:d} converged eigenvalue{}{}\n", num_conv,
                (num_conv > 1) ? "s" : "",
                (num_conv > 0)
@@ -886,8 +893,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     eigen->SetBMat(*KM);
     eigen->RescaleEigenvectors(num_report);
   }
-  std::vector<std::complex<double>> eigenvalues(num_report);
-  std::vector<double> errors_bkwd(num_report), errors_abs(num_report);
+  std::vector<std::complex<real_t>> eigenvalues(num_report);
+  std::vector<real_t> errors_bkwd(num_report), errors_abs(num_report);
 
   // Combine the converged eigenvectors to start the next adaptation iteration: only the
   // combinations follow the refinement and rebalancing of the mesh.
@@ -911,10 +918,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Field output can construct large libCEED visualization operators. Only in that case,
   // stage the converged eigenvectors in host memory so the eigensolver and matrices can
   // release their device allocations before postprocessing.
-  std::vector<std::vector<std::complex<double>>> eigenvectors;
+  std::vector<std::vector<std::complex<real_t>>> eigenvectors;
   if (stage_eigenvectors)
   {
-    eigenvectors.assign(num_report, std::vector<std::complex<double>>(Curl.Width()));
+    eigenvectors.assign(num_report, std::vector<std::complex<real_t>>(Curl.Width()));
   }
   ComplexVector E(Curl.Width());
   E.UseDevice(true);
@@ -997,9 +1004,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   for (int i = 0; i < num_report; i++)
   {
     // Get the eigenvalue and relative error.
-    std::complex<double> omega = eigenvalues[i];
-    double error_bkwd = errors_bkwd[i];
-    double error_abs = errors_abs[i];
+    std::complex<real_t> omega = eigenvalues[i];
+    real_t error_bkwd = errors_bkwd[i];
+    real_t error_abs = errors_abs[i];
     if (!has_C && !has_A2)
     {
       // Linear EVP has eigenvalue μ = -λ² = ω².

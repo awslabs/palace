@@ -23,6 +23,7 @@
 #include "models/modeeigensolver.hpp"
 #include "utils/configfile.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -61,12 +62,12 @@ public:
 
   // Wave port properties.
   int mode_idx;
-  double d_offset;
+  real_t d_offset;
   int excitation;
   bool active;
   bool include_in_synthesis;
-  std::complex<double> kn0;
-  double omega0;
+  std::complex<real_t> kn0;
+  real_t omega0;
   mfem::Vector port_normal;
 
   // Unconjugated modal reactions R = ∫_Γ (n×H_mode)·E_mode = sᵀe, recomputed each
@@ -74,8 +75,8 @@ public:
   // the local boundary mass: W = (−iω/R) s sᵀ. `modal_reaction` uses the full modal n×H
   // (incl. ∇ₜEₙ); `modal_reaction_scalar` uses the scalar-admittance n×H (i·k_n·E_t only),
   // matching the local mass. Both zero until the first Initialize().
-  std::complex<double> modal_reaction = 0.0;
-  std::complex<double> modal_reaction_scalar = 0.0;
+  std::complex<real_t> modal_reaction = 0.0;
+  std::complex<real_t> modal_reaction_scalar = 0.0;
 
   // Finite element spaces on the port submesh, and the Dirichlet true DoFs of the port mode
   // problem (those of the ND space, then those of the H1 space offset by the number of ND
@@ -91,7 +92,7 @@ public:
   {
     bool converged = false;
     int num_converged = 0;
-    std::complex<double> omega = 0.0, kn = 0.0;
+    std::complex<real_t> omega = 0.0, kn = 0.0;
     ComplexVector e;
   };
 
@@ -99,7 +100,7 @@ private:
   // Complex power overlap P = ∫_Γ (E_mode x H_mode⋆)·n of the normalized mode (|P| = 1),
   // twice its complex time-averaged power, recomputed each Initialize(): unity for a
   // lossless propagating mode, complex for a lossy one. Zero until the first Initialize().
-  std::complex<double> modal_power = 0.0;
+  std::complex<real_t> modal_power = 0.0;
 
   // List of all boundary attributes making up this port boundary, and the corresponding
   // marker array on the parent mesh boundary attributes (used to restrict linear form
@@ -117,12 +118,12 @@ private:
 
   // Squared effective index of the eigenvalue shift, σ = -(n ω)², given by the Target of
   // the port or else by the bulk materials of the port.
-  double n_target_sq;
+  real_t n_target_sq;
   bool has_target;
 
   // Shift-and-invert target of the mode solve at ω: the given Target, or below −k_n² of
   // every mode. Real also at a complex ω.
-  double ModeShift(std::complex<double> omega) const;
+  real_t ModeShift(std::complex<real_t> omega) const;
 
   // Submesh-specific material operator and boundary condition operators. Constructed on
   // the remapped submesh with rebuilt CEED data for correct attribute mapping.
@@ -140,7 +141,7 @@ private:
 
   // Warn once if the selected mode is evanescent (Re kₙ² < 0).
   bool warned_evanescent = false;
-  void WarnEvanescent(std::complex<double> kn, std::complex<double> omega);
+  void WarnEvanescent(std::complex<real_t> kn, std::complex<real_t> omega);
 
   // Warn once if the unconjugated reaction of the normalized mode is small.
   bool warned_reaction = false;
@@ -195,7 +196,7 @@ public:
   const auto &GetAttrList() const { return attr_list; }
   const auto &GetAttrMarker() const { return attr_marker; }
 
-  void Initialize(double omega);
+  void Initialize(real_t omega);
 
   // Restrict a real-valued field on the parent ND space (given as a grid function on the
   // local dofs) to the port submesh dofs. The result is stored on the host.
@@ -211,7 +212,7 @@ public:
   // any per-frequency assembly on the parent mesh.
   struct ModePairing
   {
-    std::complex<double> full, scalar;
+    std::complex<real_t> full, scalar;
   };
   ModePairing LocalModePairing(const mfem::Vector &e_port) const;
 
@@ -219,16 +220,16 @@ public:
   // M(ω) are not sampled below the port-mode accuracy floor (which would make the synthesis
   // fit—and the eigenvalues derived from it—depend on the MPI partition). Invalidates the
   // cached real-ω solve so the next Initialize re-solves at the new tolerance.
-  void SetSynthesisEigTol(double eig_tol, double ksp_tol);
+  void SetSynthesisEigTol(real_t eig_tol, real_t ksp_tol);
 
   // Configure exact offline snapshot collection before any adaptive HDM or synthesis
   // reference solve, then enable guarded reduced evaluation after offline training.
   void ConfigureReducedModelTraining(std::size_t max_samples, std::size_t num_excitations,
                                      bool synthesis_seed);
-  void EnableReducedModel(double adaptive_tol);
+  void EnableReducedModel(real_t adaptive_tol);
   ModeEigenSolver::ReducedModelStats GetReducedModelStats() const;
   std::size_t GetReducedBasisSize() const;
-  double GetReducedTolerance() const;
+  real_t GetReducedTolerance() const;
 
   // Compute the sign of the modal E-field projected on the (high → low) direction
   // implied by the given pair of parent-mesh boundary attributes (signal terminal
@@ -246,12 +247,12 @@ public:
   // (matrix assembly), with the eigenvalue broadcast from the port root. For real ω this
   // returns the same k_n as Initialize(ω) (full complex value, including any cross-section
   // loss). An error on every rank if the mode did not converge (SolveComplexMode).
-  std::complex<double> SolveKnComplex(std::complex<double> omega);
+  std::complex<real_t> SolveKnComplex(std::complex<real_t> omega);
 
   // The cross-section mode at complex ω, from one EVP solve, with the same shift and mode
   // selection as SolveKnComplex (ModeSolve). Collective. The last converged solve is kept
   // for reuse at the same ω; the result does not depend on it.
-  ModeSolve SolveComplexMode(std::complex<double> omega);
+  ModeSolve SolveComplexMode(std::complex<real_t> omega);
 
   // For a converged complex-ω mode: the raw unconjugated reactions R_full, R_scalar of its
   // field and, if both are nonzero, its full and scalar-admittance n×H vectors on the
@@ -259,7 +260,7 @@ public:
   // The field exists only within the call. Collective.
   struct ModalShape
   {
-    std::complex<double> R_full = 0.0, R_scalar = 0.0;
+    std::complex<real_t> R_full = 0.0, R_scalar = 0.0;
     std::unique_ptr<ComplexVector> s_full, s_scalar;
   };
   ModalShape AssembleModalShape(const ModeSolve &mode, FiniteElementSpace &nd_fespace,
@@ -278,32 +279,32 @@ public:
   GetModeExcitationCoefficientImag(bool include_gradient = true) const;
 
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeFieldCoefficientReal(double scaling = 1.0) const;
+  GetModeFieldCoefficientReal(real_t scaling = 1.0) const;
   std::unique_ptr<mfem::VectorCoefficient>
-  GetModeFieldCoefficientImag(double scaling = 1.0) const;
+  GetModeFieldCoefficientImag(real_t scaling = 1.0) const;
 
   // Characteristic impedance Z_PV = |V|² / (2 P_avg*) from the port mode voltage and the
   // mode's complex time-averaged power P_avg (1/2 for the unit-overlap mode of a lossless
   // propagating port). Requires voltage coordinates to be configured.
-  std::complex<double> GetCharacteristicImpedance() const;
+  std::complex<real_t> GetCharacteristicImpedance() const;
 
   // The port mode is normalized to unit power overlap, |∫ (E_mode x H_mode⋆) ⋅ n dS| = 1
   // (see Normalize). The physical incident wave is sqrt(2) times this mode and carries unit
   // time-averaged power, GetExcitationPower() = 1.
-  double GetExcitationPower() const;
+  real_t GetExcitationPower() const;
 
   // Voltage of the normalized (unit-overlap) port mode field.
-  std::complex<double> GetExcitationVoltage() const;
+  std::complex<real_t> GetExcitationVoltage() const;
 
   // Complex time-averaged port power 1/2 ∫ (E x H⋆) ⋅ n dS for the (complex) solution
   // fields, and the S-parameter (Kurokawa b-amplitude) from the unconjugated reaction with
   // the unit-overlap port mode, relative to that of the incident wave.
-  std::complex<double> GetPower(GridFunction &E, GridFunction &B) const;
-  std::complex<double> GetSParameter(GridFunction &E) const;
+  std::complex<real_t> GetPower(GridFunction &E, GridFunction &B) const;
+  std::complex<real_t> GetSParameter(GridFunction &E) const;
 
   // Voltage line integral V = integral of E . dl on the port, using the 3D E field.
   // Requires voltage coordinates to be configured.
-  std::complex<double> GetVoltage(GridFunction &E) const;
+  std::complex<real_t> GetVoltage(GridFunction &E) const;
 };
 
 //
@@ -317,7 +318,7 @@ private:
 
   // Flag which forces no printing during WavePortData::Print().
   bool suppress_output;
-  double fc, kc;
+  real_t fc, kc;
 
   void SetUpBoundaryProperties(const config::BoundaryData &boundaries,
                                const config::DomainData &domains,
@@ -330,7 +331,7 @@ private:
 protected:
   // Compute boundary modes for all wave port boundaries at the specified frequency.
   // Protected so test fixtures can drive this directly via a thin subclass.
-  void Initialize(double omega);
+  void Initialize(real_t omega);
 
 public:
   WavePortOperator(const config::BoundaryData &boundaries,
@@ -355,7 +356,7 @@ public:
 
   // Tighten every port's cross-section EVP tolerances for wave-port circuit synthesis. See
   // WavePortData::SetSynthesisEigTol. A no-op when there are no wave ports.
-  void SetSynthesisEigTol(double eig_tol, double ksp_tol)
+  void SetSynthesisEigTol(real_t eig_tol, real_t ksp_tol)
   {
     for (auto &[idx, data] : ports)
     {
@@ -365,7 +366,7 @@ public:
 
   // Compute the modes of all ports at a real frequency, cached: the modal state for the
   // excitations and postprocessing. A no-op when there are no wave ports.
-  void PrepareFrequency(double omega) { Initialize(omega); }
+  void PrepareFrequency(real_t omega) { Initialize(omega); }
 
   // Configure training before any adaptive HDM or synthesis-reference solve. The capacity
   // is a checked upper bound on possible exact mode snapshots and storage remains lazy.
@@ -374,14 +375,14 @@ public:
 
   // Switch all trained port models to guarded reduced evaluation. Called only after the
   // adaptive 3D offline phase so HDM snapshots always use exact port modes.
-  void EnableReducedModel(double adaptive_tol);
+  void EnableReducedModel(real_t adaptive_tol);
   void PrintReducedModelStats() const;
 
   // Returns array of wave port attributes.
   mfem::Array<int> GetAttrList() const;
 
   // Add contributions to system matrix from wave ports.
-  void AddExtraSystemBdrCoefficients(double omega, MaterialPropertyCoefficient &fbr,
+  void AddExtraSystemBdrCoefficients(real_t omega, MaterialPropertyCoefficient &fbr,
                                      MaterialPropertyCoefficient &fbi);
 
   // Add the ω-independent boundary mass contribution from a single wave port to a material
@@ -396,21 +397,21 @@ public:
   // AddExtraSystemBdrCoefficients after its Active check to share the per-port coefficient
   // setup without duplicating the mfem::MaterialPropertyCoefficient construction.
   void AddBoundaryMassBdrCoefficients(int port_idx, MaterialPropertyCoefficient &fb,
-                                      double scale) const;
+                                      real_t scale) const;
 
   // Complex-frequency wave-port BC overload for the eigenmode nonlinear solve. Stamps the
   // full complex wave-port term i·k_n(ω)·M_p with k_n(ω) from the exact cross-section EVP
   // solved at the genuinely complex frequency ω = -i·λ (WavePortData::SolveKnComplex): the
   // line-attenuation −Im(k_n)·M goes on fbr and the propagating Re(k_n)·M on fbi. Does not
   // disturb the cached real-ω modal state. For real ω this matches the double overload.
-  void AddExtraSystemBdrCoefficients(std::complex<double> omega,
+  void AddExtraSystemBdrCoefficients(std::complex<real_t> omega,
                                      MaterialPropertyCoefficient &fbr,
                                      MaterialPropertyCoefficient &fbi);
 
   // As above, with the given k_n(ω) of each port (WavePortOperator::EvaluateComplex), for
   // the full complex-ω operator.
   void AddExtraSystemBdrCoefficients(
-      const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+      const std::vector<std::pair<int, std::complex<real_t>>> &port_kn,
       MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi) const;
 
   // Compute and return the (complex) modal propagation constant k_n for the specified port
@@ -418,18 +419,18 @@ public:
   // WavePortData::Initialize; result is cached per port (per ω). Used by the reduced-order
   // model to assemble the wave-port contribution online without touching any HDM-size
   // object.
-  std::complex<double> GetWavePortKn(int port_idx, double omega);
+  std::complex<real_t> GetWavePortKn(int port_idx, real_t omega);
 
   // Complex-frequency propagation constant k_n(ω) for the eigenmode nonlinear solve's
   // complex-λ wave-port BC (λ = i·ω). Runs the cross-section modal EVP at a genuinely
   // complex ω and returns the recovered complex k_n without disturbing the cached real-ω
   // modal field. The complex-ω counterpart of GetWavePortKn (which solves at real ω). See
   // WavePortData::SolveKnComplex.
-  std::complex<double> GetWavePortKnComplex(int port_idx, std::complex<double> omega);
+  std::complex<real_t> GetWavePortKnComplex(int port_idx, std::complex<real_t> omega);
 
   // Add contributions to the right-hand side source term vector for an incident field at
   // excited port boundaries.
-  void AddExcitationBdrCoefficients(int excitation_idx, double omega,
+  void AddExcitationBdrCoefficients(int excitation_idx, real_t omega,
                                     SumVectorCoefficient &fbr, SumVectorCoefficient &fbi);
 
   // Marker array over the parent mesh boundary attributes for all wave ports excited by
@@ -445,7 +446,7 @@ public:
   struct ModalCorrectionTerm
   {
     std::unique_ptr<ComplexVector> s;
-    std::complex<double> g;
+    std::complex<real_t> g;
     int port;
   };
 
@@ -453,13 +454,13 @@ public:
   // the active wave ports (see GetModalCorrectionOperator for the physics). Triggers
   // Initialize(ω). Returns an empty vector if no active wave port contributes.
   std::vector<ModalCorrectionTerm>
-  GetModalCorrectionTerms(double omega, FiniteElementSpace &nd_fespace,
+  GetModalCorrectionTerms(real_t omega, FiniteElementSpace &nd_fespace,
                           const mfem::Array<int> &nd_dbc_tdof_list);
 
   // Assemble the normalized full n×H mode vector used by both driven excitation and
   // S-parameter observation for one active port at a real frequency.
   std::unique_ptr<ComplexVector>
-  GetModeExcitationVector(int port_idx, double omega, FiniteElementSpace &nd_fespace,
+  GetModeExcitationVector(int port_idx, real_t omega, FiniteElementSpace &nd_fespace,
                           const mfem::Array<int> &nd_dbc_tdof_list);
 
   // Build the modal-correction wave-port operator W = Σ_ports (W_full − W_scalar) added to
@@ -473,7 +474,7 @@ public:
   // with the essential dofs in nd_dbc_tdof_list eliminated; returns nullptr if no active
   // wave port contributes.
   std::unique_ptr<ComplexOperator>
-  GetModalCorrectionOperator(double omega, FiniteElementSpace &nd_fespace,
+  GetModalCorrectionOperator(real_t omega, FiniteElementSpace &nd_fespace,
                              const mfem::Array<int> &nd_dbc_tdof_list);
 
   // The complex-ω contribution of the active ports for the eigenmode / ROM path, from one
@@ -487,10 +488,10 @@ public:
   {
     bool available = true;
     int port_idx = -1, num_converged = 0, requested = 0;  // The port, if unavailable
-    std::vector<std::pair<int, std::complex<double>>> kn;
+    std::vector<std::pair<int, std::complex<real_t>>> kn;
     std::unique_ptr<ComplexOperator> W;
   };
-  ComplexPortContribution EvaluateComplex(std::complex<double> omega, bool modal,
+  ComplexPortContribution EvaluateComplex(std::complex<real_t> omega, bool modal,
                                           FiniteElementSpace &nd_fespace,
                                           const mfem::Array<int> &nd_dbc_tdof_list);
 
@@ -507,13 +508,13 @@ public:
   {
     bool active = false;
     std::unique_ptr<ComplexVector> s_full, s_scalar;
-    std::complex<double> g_full = 0.0, g_scalar = 0.0;
+    std::complex<real_t> g_full = 0.0, g_scalar = 0.0;
   };
   std::vector<int>
-  GetModalCorrectionSynthesisPorts(double omega_ref, FiniteElementSpace &nd_fespace,
+  GetModalCorrectionSynthesisPorts(real_t omega_ref, FiniteElementSpace &nd_fespace,
                                    const mfem::Array<int> &nd_dbc_tdof_list);
   ModalCorrectionSample
-  SampleModalCorrectionVectors(int port_idx, std::complex<double> omega,
+  SampleModalCorrectionVectors(int port_idx, std::complex<real_t> omega,
                                FiniteElementSpace &nd_fespace,
                                const mfem::Array<int> &nd_dbc_tdof_list);
 

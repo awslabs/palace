@@ -5,10 +5,15 @@
 #define PALACE_LIBCEED_CEED_HPP
 
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 #include <ceed.h>
 #include <mfem.hpp>
+
+// Palace passes MFEM vector data to libCEED without conversion.
+static_assert(std::is_same_v<CeedScalar, mfem::real_t>,
+              "libCEED CeedScalar does not match MFEM real_t (check PALACE_PRECISION)");
 
 #define PalaceCeedCall(ceed, ...)      \
   do                                   \

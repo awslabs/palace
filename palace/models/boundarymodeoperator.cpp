@@ -9,6 +9,7 @@
 #include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -48,14 +49,14 @@ BoundaryModeOperator::BoundaryModeOperator(const IoData &iodata_,
              GetNDSpace().GlobalTrueVSize() + GetH1Space().GlobalTrueVSize());
 }
 
-void BoundaryModeOperator::ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn,
+void BoundaryModeOperator::ApplyVDBackTransform(ComplexVector &e0, std::complex<real_t> kn,
                                                 ComplexVector &et, ComplexVector &en) const
 {
   mode_assembly::ApplyVDBackTransform(e0, kn, GetNDTrueVSize(), GetH1TrueVSize(), et, en);
 }
 
-std::complex<double>
-BoundaryModeOperator::ComputePoyntingPower(double omega, std::complex<double> kn,
+std::complex<real_t>
+BoundaryModeOperator::ComputePoyntingPower(real_t omega, std::complex<real_t> kn,
                                            const ComplexVector &et,
                                            const ComplexVector &en) const
 {
@@ -72,8 +73,8 @@ BoundaryModeOperator::ComputePoyntingPower(double omega, std::complex<double> kn
   // quadrature with Eₜ, as for a lossless mode: for a lossy mode, it adds a spurious
   // imaginary part to P, which inflates |P| and lowers Z_PV = Re{|V|² / 2P}.
   // The ½ is the time-average weight of the peak phasors.
-  constexpr double weight = electromagnetics::TimeAverageWeight(true);
-  std::complex<double> P =
+  constexpr real_t weight = electromagnetics::TimeAverageWeight(true);
+  std::complex<real_t> P =
       weight * std::conj(kn) / omega * linalg::Dot(comm, et, *Bttr, et);
   if (Atnr && en.Size() == GetH1TrueVSize())
   {

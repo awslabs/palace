@@ -7,6 +7,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -28,14 +29,14 @@ private:
   VecType dinv;
 
   // Damping factor and scaling factor for maximum eigenvalue.
-  double omega, sf_max;
+  real_t omega, sf_max;
 
   // Whether, on all processes, the scaling is real-valued and callers may apply it in their
   // own host loops.
   bool host_real;
 
 public:
-  JacobiSmoother(MPI_Comm comm, double omega = 1.0, double sf_max = 1.0)
+  JacobiSmoother(MPI_Comm comm, real_t omega = 1.0, real_t sf_max = 1.0)
     : Solver<OperType>(), comm(comm), omega(omega), sf_max(sf_max), host_real(false)
   {
   }

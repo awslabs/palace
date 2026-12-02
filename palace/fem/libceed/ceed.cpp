@@ -52,6 +52,14 @@ void Initialize(const char *resource, const char *jit_source_dir)
     // PalaceCeedCall).
     PalaceCeedCall(ceed, CeedSetErrorHandler(ceed, CeedErrorStore));
 
+    // The library and its JIT headers can disagree with the CeedScalar seen at compile
+    // time.
+    CeedScalarType scalar_type;
+    PalaceCeedCall(ceed, CeedGetScalarType(&scalar_type));
+    MFEM_VERIFY(
+        scalar_type == CEED_SCALAR_TYPE,
+        "libCEED library precision does not match the CeedScalar Palace was built with!");
+
     // Configure QFunction search path.
     if (jit_source_dir)
     {

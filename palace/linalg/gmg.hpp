@@ -10,6 +10,7 @@
 #include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace mfem
 {
@@ -72,8 +73,8 @@ public:
   GeometricMultigridSolver(MPI_Comm comm, std::unique_ptr<Solver<OperType>> &&coarse_solver,
                            const std::vector<const Operator *> &P,
                            const std::vector<const Operator *> *G, int cycle_it,
-                           int smooth_it, int cheby_order, double cheby_sf_max,
-                           double cheby_sf_min, bool cheby_4th_kind);
+                           int smooth_it, int cheby_order, real_t cheby_sf_max,
+                           real_t cheby_sf_min, bool cheby_4th_kind);
   GeometricMultigridSolver(const IoData &iodata, MPI_Comm comm,
                            std::unique_ptr<Solver<OperType>> &&coarse_solver,
                            const std::vector<const Operator *> &P,

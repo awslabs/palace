@@ -12,6 +12,7 @@
 #include <Eigen/Dense>
 #include "utils/communication.hpp"
 #include "utils/omp.hpp"
+#include "utils/precision.hpp"
 
 namespace palace::mesh
 {
@@ -168,7 +169,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
   }
 
   // Gather the data to the dominant rank.
-  static_assert(sizeof(Eigen::Vector3d) == 3 * sizeof(double));
+  static_assert(sizeof(Eigen::Vector3d) == 3 * sizeof(real_t));
   MPI_Gatherv(vertices.data(), 3 * num_vertices, MPI_DOUBLE, collected_vertices.data(),
               recv_counts.data(), displacements.data(), MPI_DOUBLE, dominant_rank, comm);
 
@@ -177,7 +178,7 @@ int CollectPointCloudOnRoot(const mfem::ParMesh &mesh, const mfem::Array<int> &m
   {
     auto vertex_equality = [](const auto &x, const auto &y)
     {
-      constexpr double tolerance = 10.0 * std::numeric_limits<double>::epsilon();
+      constexpr real_t tolerance = 10.0 * std::numeric_limits<real_t>::epsilon();
       return std::abs(x[0] - y[0]) < tolerance && std::abs(x[1] - y[1]) < tolerance &&
              std::abs(x[2] - y[2]) < tolerance;
     };
@@ -235,7 +236,7 @@ BoundingBall SphereFromPoints(const std::vector<std::size_t> &indices,
   }
 
   // Check for coplanarity.
-  constexpr double rel_tol = 1.0e-6;
+  constexpr real_t rel_tol = 1.0e-6;
   const Eigen::Vector3d AB = vertices[indices[1]] - vertices[indices[0]];
   const Eigen::Vector3d AC = vertices[indices[2]] - vertices[indices[0]];
   const Eigen::Vector3d ABAC = AB.cross(AC);
@@ -308,7 +309,7 @@ BoundingBall Welzl(std::vector<std::size_t> P, std::vector<std::size_t> R,
   BoundingBall D = Welzl(P, R, vertices);
 
   // If p is outside the sphere, recurse for (P \ {p}, R U {p}).
-  constexpr double rel_tol = 1.0e-6;
+  constexpr real_t rel_tol = 1.0e-6;
   if ((vertices[p] - D.origin).norm() >= (1.0 + rel_tol) * D.radius)
   {
     R.push_back(p);
@@ -493,7 +494,7 @@ struct Frame
 
 Frame Find3DFrame(std::unique_ptr<mfem::Mesh> &mesh,
                   const std::unordered_set<int> &vertidxs, const mfem::Vector &centroid,
-                  const mfem::Vector &normal, double mesh_dim)
+                  const mfem::Vector &normal, real_t mesh_dim)
 {
   Frame frame(centroid);
   frame.basis[0] = normal;
@@ -533,7 +534,7 @@ void ComputeRotation(const mfem::Vector &normal1, const mfem::Vector &normal2,
 
   mfem::Vector v(normal1.Size());
   normal1.cross3D(normal2, v);
-  double c = normal1 * normal2;
+  real_t c = normal1 * normal2;
 
   vx(0, 1) = -v[2];
   vx(0, 2) = v[1];
@@ -586,7 +587,7 @@ mfem::DenseMatrix ComputeAffineTransformationMatrix(const Frame &donor,
     R = svd.matrixV() * svd.matrixU().transpose();
 
     // Account for possible reflection in R (det(R) = -1).
-    Eigen::DiagonalMatrix<double, 3> Diag(1.0, 1.0, R.determinant());
+    Eigen::DiagonalMatrix<real_t, 3> Diag(1.0, 1.0, R.determinant());
     R = svd.matrixV() * Diag * svd.matrixU().transpose();
 
     // Compute translation and form transformation matrix.
@@ -622,7 +623,7 @@ std::vector<int> CreatePeriodicVertexMapping(std::unique_ptr<mfem::Mesh> &mesh,
                                              const std::unordered_set<int> &donor_v,
                                              const std::unordered_set<int> &receiver_v,
                                              const mfem::DenseMatrix &transform,
-                                             double tol = 1e-6)
+                                             real_t tol = 1e-6)
 {
   // Similar to MFEM's CreatePeriodicVertexMapping, maps from replica to primary vertex.
   std::unordered_map<int, int> replica2primary;
@@ -672,14 +673,14 @@ std::vector<int> CreatePeriodicVertexMapping(std::unique_ptr<mfem::Mesh> &mesh,
 std::vector<int>
 DeterminePeriodicVertexMapping(std::unique_ptr<mfem::Mesh> &mesh,
                                const struct palace::config::PeriodicData &data,
-                               const double tol)
+                               const real_t tol)
 {
   // Get mesh dimensions, will be used to define a reasonable tolerance in mesh units.
   mfem::Vector bbmin, bbmax;
   mesh->GetBoundingBox(bbmin, bbmax);
   bbmax -= bbmin;
-  const double mesh_dim = bbmax.Norml2();
-  const double mesh_tol = tol * mesh_dim;
+  const real_t mesh_dim = bbmax.Norml2();
+  const real_t mesh_tol = tol * mesh_dim;
 
   // Identify donor and receiver vertices and elements.
   const auto &da = data.donor_attributes, &ra = data.receiver_attributes;
@@ -773,7 +774,7 @@ DeterminePeriodicVertexMapping(std::unique_ptr<mfem::Mesh> &mesh,
     // Return empty mapping if centroids and normal vectors are the same (up to a sign).
     mfem::Vector diff = donor_centroid;
     diff -= receiver_centroid;
-    double dot = donor_normal * receiver_normal;
+    real_t dot = donor_normal * receiver_normal;
     if (diff.Norml2() < mesh_tol && std::abs(std::abs(dot) - 1.0) < mesh_tol)
     {
       return {};

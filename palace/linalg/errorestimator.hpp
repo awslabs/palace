@@ -16,6 +16,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -65,7 +66,7 @@ public:
   // relative to coeff. Not a default argument: the coefficient type is incomplete here.
   FluxProjector(const MaterialPropertyCoefficient &coeff,
                 const FiniteElementSpaceHierarchy &smooth_fespaces,
-                const FiniteElementSpace &rhs_fespace, double tol, int max_it, int print,
+                const FiniteElementSpace &rhs_fespace, real_t tol, int max_it, int print,
                 bool use_mg);
   FluxProjector(const MaterialPropertyCoefficient &coeff,
                 const FiniteElementSpaceHierarchy &smooth_fespaces,
@@ -171,7 +172,7 @@ public:
   // separating the two sides, e.g. thin conducting sheets), using a broken finite element
   // space as for a mesh cut along these interior boundaries.
   GradFluxErrorEstimator(const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
-                         FiniteElementSpaceHierarchy &rt_fespaces, double tol, int max_it,
+                         FiniteElementSpaceHierarchy &rt_fespaces, real_t tol, int max_it,
                          int print, bool use_mg,
                          const std::vector<int> &crack_attr_list = {});
 
@@ -179,7 +180,7 @@ public:
   // and fold into an existing indicator. The indicators are nondimensionalized using the
   // total field energy. For real (static or transient) fields only, which do not see a
   // frequency-dependent material.
-  void AddErrorIndicator(const VecType &E, double Et, ErrorIndicator &indicator) const
+  void AddErrorIndicator(const VecType &E, real_t Et, ErrorIndicator &indicator) const
     requires(!std::is_same_v<VecType, ComplexVector>);
 
   // The same for complex fields at their required real angular frequency ω. A constant
@@ -223,14 +224,14 @@ public:
   // The recovered H is allowed to be discontinuous across the interior boundaries formed
   // by the boundary attributes in crack_attr_list, see GradFluxErrorEstimator.
   CurlFluxErrorEstimator(const MaterialOperator &mat_op, FiniteElementSpace &rt_fespace,
-                         FiniteElementSpaceHierarchy &nd_fespaces, double tol, int max_it,
+                         FiniteElementSpaceHierarchy &nd_fespaces, real_t tol, int max_it,
                          int print, bool use_mg,
                          const std::vector<int> &crack_attr_list = {});
 
   // Compute elemental error indicators given the magnetic flux density as a vector of true
   // dofs, and fold into an existing indicator. The indicators are nondimensionalized using
   // the total field energy.
-  void AddErrorIndicator(const VecType &B, double Et, ErrorIndicator &indicator) const;
+  void AddErrorIndicator(const VecType &B, real_t Et, ErrorIndicator &indicator) const;
 };
 
 // Class used for computing sum of the gradient flux and curl flux error estimates for 3D,
@@ -247,12 +248,12 @@ private:
 public:
   TimeDependentFluxErrorEstimator(const MaterialOperator &mat_op,
                                   FiniteElementSpaceHierarchy &nd_fespaces,
-                                  FiniteElementSpaceHierarchy &rt_fespaces, double tol,
+                                  FiniteElementSpaceHierarchy &rt_fespaces, real_t tol,
                                   int max_it, int print, bool use_mg,
                                   const std::vector<int> &crack_attr_list = {});
 
   // Real fields only; complex fields require their frequency, below.
-  void AddErrorIndicator(const VecType &E, const VecType &B, double Et,
+  void AddErrorIndicator(const VecType &E, const VecType &B, real_t Et,
                          ErrorIndicator &indicator) const
     requires(!std::is_same_v<VecType, ComplexVector>);
 
@@ -288,12 +289,12 @@ public:
                                  FiniteElementSpaceHierarchy &nd_fespaces,
                                  FiniteElementSpaceHierarchy &rt_fespaces,
                                  FiniteElementSpace &curl_fespace,
-                                 FiniteElementSpaceHierarchy &h1_fespaces, double tol,
+                                 FiniteElementSpaceHierarchy &h1_fespaces, real_t tol,
                                  int max_it, int print, bool use_mg,
                                  const std::vector<int> &crack_attr_list = {});
 
   // Real (transient) fields only; complex fields require their frequency, below.
-  void AddErrorIndicator(const VecType &E, const VecType &B, double Et,
+  void AddErrorIndicator(const VecType &E, const VecType &B, real_t Et,
                          ErrorIndicator &indicator) const
     requires(!std::is_same_v<VecType, ComplexVector>);
 

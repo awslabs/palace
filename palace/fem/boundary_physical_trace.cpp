@@ -24,6 +24,7 @@ PalacePragmaDiagnosticDisableUnused
 
 #include "fem/qfunctions/22/eval_22_qf.h"
 #include "fem/qfunctions/33/eval_33_qf.h"
+#include "utils/precision.hpp"
 
 PalacePragmaDiagnosticPop
 
@@ -546,7 +547,7 @@ void BoundaryPhysicalTraceCache::ApplyUnionRoutes(Entry &entry, const Vector &u,
     // next source (real/imaginary or a new save generation) can attach directly.
     ceed::InitCeedVector(input, route.ceed, &route.in_vec, false, false);
     const CeedMemType mem = ceed::GetUsableMemType(route.ceed);
-    double *output_data = output.ReadWrite(mem == CEED_MEM_DEVICE);
+    real_t *output_data = output.ReadWrite(mem == CEED_MEM_DEVICE);
     PalaceCeedCall(route.ceed,
                    CeedVectorSetArray(route.out_vec, mem, CEED_USE_POINTER, output_data));
     PalaceCeedCall(route.ceed, CeedOperatorApplyAdd(route.op, route.in_vec, route.out_vec,
@@ -629,7 +630,7 @@ BoundaryPhysicalTraceCache::Get(const mfem::ParFiniteElementSpace &fespace, cons
       entry.union_values.local_evaluators.size() + entry.union_values.routes.size());
   const long long points = 2LL * sampling_plan->NumPoints();
   evaluated_points += points;
-  evaluated_bytes += points * entry.num_comp * static_cast<long long>(sizeof(double));
+  evaluated_bytes += points * entry.num_comp * static_cast<long long>(sizeof(real_t));
   return {&values.side_a, &values.side_b, entry.num_comp};
 }
 

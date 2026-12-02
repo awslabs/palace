@@ -6,6 +6,7 @@
 #include <limits>
 #include <mfem.hpp>
 #include <mfem/linalg/kernels.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -24,7 +25,7 @@ mfem::DenseMatrix MatrixFunction(const mfem::DenseMatrix &M, F &&functor)
   const auto N = M.Height();
   MFEM_VERIFY(1 <= N && N <= 3,
               "MatrixFunction only supports 1x1, 2x2, or 3x3 matrices, N: " << N << "!");
-  constexpr auto tol = 10.0 * std::numeric_limits<double>::epsilon();
+  constexpr auto tol = 10.0 * std::numeric_limits<real_t>::epsilon();
   for (int i = 0; i < N; i++)
   {
     for (int j = i + 1; j < N; j++)
@@ -46,7 +47,7 @@ mfem::DenseMatrix MatrixFunction(const mfem::DenseMatrix &M, F &&functor)
   // every nonzero pattern and returns an orthonormal eigenbasis even for degenerate spectra
   // (a rotated uniaxial material tensor is a common degenerate input). The eigenvectors are
   // stored consecutively, N doubles each; wrap each as a non-owning Vector (no allocation).
-  double lambda[3], vec[9];
+  real_t lambda[3], vec[9];
   M.CalcEigenvalues(lambda, vec);
   for (int i = 0; i < N; i++)
   {
@@ -77,12 +78,12 @@ mfem::DenseTensor MatrixSqrt(const mfem::DenseTensor &T)
   return S;
 }
 
-mfem::DenseMatrix MatrixPow(const mfem::DenseMatrix &M, double p)
+mfem::DenseMatrix MatrixPow(const mfem::DenseMatrix &M, real_t p)
 {
   return MatrixFunction(M, [p](auto s) { return std::pow(s, p); });
 }
 
-mfem::DenseTensor MatrixPow(const mfem::DenseTensor &T, double p)
+mfem::DenseTensor MatrixPow(const mfem::DenseTensor &T, real_t p)
 {
   mfem::DenseTensor S(T);
   mfem::DenseMatrix buffS, buffT;
@@ -93,7 +94,7 @@ mfem::DenseTensor MatrixPow(const mfem::DenseTensor &T, double p)
   return S;
 }
 
-double SingularValueMax(const mfem::DenseMatrix &M)
+real_t SingularValueMax(const mfem::DenseMatrix &M)
 {
   MFEM_ASSERT(
       M.Height() == M.Width() && M.Height() > 0 && M.Height() <= 3,
@@ -113,7 +114,7 @@ double SingularValueMax(const mfem::DenseMatrix &M)
   }
 }
 
-double SingularValueMin(const mfem::DenseMatrix &M)
+real_t SingularValueMin(const mfem::DenseMatrix &M)
 {
   MFEM_ASSERT(
       M.Height() == M.Width() && M.Height() > 0 && M.Height() <= 3,

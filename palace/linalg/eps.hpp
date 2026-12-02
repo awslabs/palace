@@ -9,6 +9,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -133,9 +134,9 @@ public:
       z = 0.0;
       for (; k < poles.size() && terms[k] == t; k++)
       {
-        z.AXPY(f(coeffs[k], poles[k]), a[k]);
+        z.AXPY(std::complex<real_t>(f(coeffs[k], poles[k])), a[k]);
       }
-      ops[t]->AddMult(z, y, std::complex<double>(1.0, 0.0));
+      ops[t]->AddMult(z, y, std::complex<real_t>(1.0, 0.0));
     }
   }
 
@@ -151,7 +152,7 @@ public:
       {
         s += f(coeffs[k], poles[k]);
       }
-      ops[t]->AddMult(x, y, s);
+      ops[t]->AddMult(x, y, std::complex<real_t>(s));
     }
   }
 
@@ -220,7 +221,7 @@ public:
   }
 
   virtual void SetOperators(const ComplexOperator &K, const ComplexOperator &M,
-                            std::function<const ComplexOperator &(std::complex<double>)> A2,
+                            std::function<const ComplexOperator &(std::complex<real_t>)> A2,
                             ScaleType type)
   {
     MFEM_ABORT("SetOperators not defined!");
@@ -239,7 +240,7 @@ public:
 
   // Set the frequency-dependent A2 matrix function A2(λ) for the nonlinear eigensolvers.
   virtual void SetExtraSystemMatrix(
-      std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)>)
+      std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)>)
   {
     MFEM_ABORT("SetExtraSystemMatrix not defined!");
   }
@@ -251,8 +252,8 @@ public:
   }
 
   virtual void SetPreconditionerUpdate(std::function<std::unique_ptr<ComplexOperator>(
-                                           std::complex<double>, std::complex<double>,
-                                           std::complex<double>, std::complex<double>)>)
+                                           std::complex<real_t>, std::complex<real_t>,
+                                           std::complex<real_t>, std::complex<real_t>)>)
   {
     MFEM_ABORT("SetPreconditionerUpdate not defined!");
   }
@@ -271,14 +272,14 @@ public:
   virtual void SetBMat(const Operator &B) = 0;
 
   // Get scaling factors used by the solver.
-  virtual double GetScalingGamma() const = 0;
-  virtual double GetScalingDelta() const = 0;
+  virtual real_t GetScalingGamma() const = 0;
+  virtual real_t GetScalingDelta() const = 0;
 
   // Set the number of required eigenmodes.
   virtual void SetNumModes(int num_eig, int num_vec = 0) = 0;
 
   // Set solver tolerance.
-  virtual void SetTol(double tol) = 0;
+  virtual void SetTol(real_t tol) = 0;
 
   // Set maximum number of Arnoldi update iterations.
   virtual void SetMaxIter(int max_it) = 0;
@@ -288,7 +289,7 @@ public:
   virtual void SetWhichEigenpairs(WhichType type) = 0;
 
   // Set shift-and-invert spectral transformation.
-  virtual void SetShiftInvert(std::complex<double> s, bool precond = false) = 0;
+  virtual void SetShiftInvert(std::complex<real_t> s, bool precond = false) = 0;
 
   // Set an initial vector for the solution subspace.
   virtual void SetInitialSpace(const ComplexVector &v) = 0;
@@ -312,14 +313,14 @@ public:
   virtual int Solve() = 0;
 
   // Get the corresponding eigenvalue.
-  virtual std::complex<double> GetEigenvalue(int i) const = 0;
+  virtual std::complex<real_t> GetEigenvalue(int i) const = 0;
 
   // Get the corresponding eigenvector. Eigenvectors are normalized such that ||x||₂ = 1,
   // unless the B-matrix is set for weighted inner products.
   virtual void GetEigenvector(int i, ComplexVector &x) const = 0;
 
   // Get the corresponding eigenpair error.
-  virtual double GetError(int i, ErrorType type) const = 0;
+  virtual real_t GetError(int i, ErrorType type) const = 0;
 
   // Re-normalize the given number of eigenvectors, for example if the matrix B for weighted
   // inner products has changed. This does not perform re-orthogonalization with respect to

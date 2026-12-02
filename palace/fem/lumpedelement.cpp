@@ -13,6 +13,7 @@
 #include "linalg/vector.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -86,7 +87,7 @@ double AngleDeg(const mfem::Vector &u, const mfem::Vector &v)
 
 }  // namespace
 
-UniformElementData::UniformElementData(const std::array<double, 3> &input_dir,
+UniformElementData::UniformElementData(const std::array<real_t, 3> &input_dir,
                                        const mfem::Array<int> &attr_list,
                                        const mfem::ParMesh &mesh)
   : LumpedElementData(attr_list)
@@ -120,7 +121,7 @@ UniformElementData::UniformElementData(const std::array<double, 3> &input_dir,
   mfem::DenseMatrix covariance;
   const double area = mesh::GetSurfaceMoments(mesh, attr_marker, center, covariance);
   MFEM_VERIFY(area > 0.0, name + " has zero area!");
-  constexpr double rel_tol = 1.0e-6;
+  constexpr real_t rel_tol = 1.0e-6;
   const double size = (sdim == 3) ? std::sqrt(area) : area;
   const auto [d_min, d_max] = mesh::GetProjectedInterval(mesh, attr_marker, direction);
   MFEM_VERIFY(d_max - d_min > rel_tol * size,
@@ -204,7 +205,7 @@ UniformElementData::UniformElementData(const std::array<double, 3> &input_dir,
 }
 
 std::unique_ptr<mfem::VectorCoefficient>
-UniformElementData::GetModeCoefficient(double coeff) const
+UniformElementData::GetModeCoefficient(real_t coeff) const
 {
   mfem::Vector source = direction;
   source *= coeff;
@@ -212,7 +213,7 @@ UniformElementData::GetModeCoefficient(double coeff) const
       attr_list, source);
 }
 
-CoaxialElementData::CoaxialElementData(const std::array<double, 3> &input_dir,
+CoaxialElementData::CoaxialElementData(const std::array<real_t, 3> &input_dir,
                                        const mfem::Array<int> &attr_list,
                                        const mfem::ParMesh &mesh)
   : LumpedElementData(attr_list)
@@ -239,7 +240,7 @@ CoaxialElementData::CoaxialElementData(const std::array<double, 3> &input_dir,
 }
 
 std::unique_ptr<mfem::VectorCoefficient>
-CoaxialElementData::GetModeCoefficient(double coeff) const
+CoaxialElementData::GetModeCoefficient(real_t coeff) const
 {
   coeff *= direction;
   mfem::Vector x0(origin);
@@ -247,7 +248,7 @@ CoaxialElementData::GetModeCoefficient(double coeff) const
   {
     f = x;
     f -= x0;
-    double oor = 1.0 / f.Norml2();
+    real_t oor = 1.0 / f.Norml2();
     f *= coeff * oor * oor;
   };
   return std::make_unique<RestrictedVectorCoefficient<mfem::VectorFunctionCoefficient>>(

@@ -18,6 +18,7 @@
 #include "utils/communication.hpp"
 #include "utils/excitations.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -28,12 +29,12 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 {
   // Set up the spatial discretization and time integrators for the E and B fields.
   BlockTimer bt0(Timer::CONSTRUCT);
-  std::function<double(double)> J_coef = GetTimeExcitation(false);
-  std::function<double(double)> dJdt_coef = GetTimeExcitation(true);
+  std::function<real_t(real_t)> J_coef = GetTimeExcitation(false);
+  std::function<real_t(real_t)> dJdt_coef = GetTimeExcitation(true);
   SpaceOperator space_op(iodata, mesh);
   TimeOperator time_op(iodata, space_op, dJdt_coef);
 
-  double delta_t = iodata.solver.transient.delta_t;
+  real_t delta_t = iodata.solver.transient.delta_t;
   int n_step = config::GetNumSteps(0.0, iodata.solver.transient.max_t, delta_t);
   SaveMetadata(space_op.GetNDSpaces());
 
@@ -50,11 +51,11 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   ErrorIndicator indicator;
 
   // Main time integration loop.
-  double t = -delta_t;
+  real_t t = -delta_t;
   auto t0 = Timer::Now();
   for (int step = 0; step < n_step; step++)
   {
-    const double ts = iodata.units.Dimensionalize<Units::ValueType::TIME>(t + delta_t);
+    const real_t ts = iodata.units.Dimensionalize<Units::ValueType::TIME>(t + delta_t);
     Mpi::Print("\nIt {:d}/{:d}: t = {:e} ns (elapsed time = {:.2e} s)\n", step, n_step - 1,
                ts, Timer::Duration(Timer::Now() - t0).count());
 
@@ -93,10 +94,10 @@ TransientSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   return {indicator, space_op.GlobalTrueVSize()};
 }
 
-std::function<double(double)> TransientSolver::GetTimeExcitation(bool dot) const
+std::function<real_t(real_t)> TransientSolver::GetTimeExcitation(bool dot) const
 {
   using namespace excitations;
-  using F = std::function<double(double)>;
+  using F = std::function<real_t(real_t)>;
   const config::TransientSolverData &data = iodata.solver.transient;
   const Excitation &type = data.excitation;
   if (type == Excitation::SINUSOIDAL || type == Excitation::MOD_GAUSSIAN)
@@ -110,7 +111,7 @@ std::function<double(double)> TransientSolver::GetTimeExcitation(bool dot) const
     MFEM_VERIFY(data.pulse_tau > 0.0,
                 "Excitation width is missing for transient simulation!");
   }
-  const double delay = (type == Excitation::GAUSSIAN || type == Excitation::DIFF_GAUSSIAN ||
+  const real_t delay = (type == Excitation::GAUSSIAN || type == Excitation::DIFF_GAUSSIAN ||
                         type == Excitation::MOD_GAUSSIAN)
                            ? 4.5 * data.pulse_tau
                            : 0.0;
@@ -119,63 +120,63 @@ std::function<double(double)> TransientSolver::GetTimeExcitation(bool dot) const
     case Excitation::SINUSOIDAL:
       if (dot)
       {
-        return F{[=](double t) { return dpulse_sinusoidal(t, data.pulse_f, delay); }};
+        return F{[=](real_t t) { return dpulse_sinusoidal(t, data.pulse_f, delay); }};
       }
       else
       {
-        return F{[=](double t) { return pulse_sinusoidal(t, data.pulse_f, delay); }};
+        return F{[=](real_t t) { return pulse_sinusoidal(t, data.pulse_f, delay); }};
       }
       break;
     case Excitation::GAUSSIAN:
       if (dot)
       {
-        return F{[=](double t) { return dpulse_gaussian(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return dpulse_gaussian(t, data.pulse_tau, delay); }};
       }
       else
       {
-        return F{[=](double t) { return pulse_gaussian(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return pulse_gaussian(t, data.pulse_tau, delay); }};
       }
       break;
     case Excitation::DIFF_GAUSSIAN:
       if (dot)
       {
-        return F{[=](double t) { return dpulse_gaussian_diff(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return dpulse_gaussian_diff(t, data.pulse_tau, delay); }};
       }
       else
       {
-        return F{[=](double t) { return pulse_gaussian_diff(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return pulse_gaussian_diff(t, data.pulse_tau, delay); }};
       }
       break;
     case Excitation::MOD_GAUSSIAN:
       if (dot)
       {
-        return F{[=](double t)
+        return F{[=](real_t t)
                  { return dpulse_gaussian_mod(t, data.pulse_f, data.pulse_tau, delay); }};
       }
       else
       {
-        return F{[=](double t)
+        return F{[=](real_t t)
                  { return pulse_gaussian_mod(t, data.pulse_f, data.pulse_tau, delay); }};
       }
       break;
     case Excitation::RAMP_STEP:
       if (dot)
       {
-        return F{[=](double t) { return dpulse_ramp(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return dpulse_ramp(t, data.pulse_tau, delay); }};
       }
       else
       {
-        return F{[=](double t) { return pulse_ramp(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return pulse_ramp(t, data.pulse_tau, delay); }};
       }
       break;
     case Excitation::SMOOTH_STEP:
       if (dot)
       {
-        return F{[=](double t) { return dpulse_smootherstep(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return dpulse_smootherstep(t, data.pulse_tau, delay); }};
       }
       else
       {
-        return F{[=](double t) { return pulse_smootherstep(t, data.pulse_tau, delay); }};
+        return F{[=](real_t t) { return pulse_smootherstep(t, data.pulse_tau, delay); }};
       }
       break;
   }

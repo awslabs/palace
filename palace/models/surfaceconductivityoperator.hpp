@@ -7,6 +7,7 @@
 #include <complex>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -44,7 +45,7 @@ private:
   // apply to the interior ones.
   struct ConductivityData
   {
-    double sigma, mu, h;
+    real_t sigma, mu, h;
     mfem::Array<int> attr_list, ext_attr_list, int_attr_list;
   };
   std::vector<ConductivityData> boundaries;
@@ -83,15 +84,15 @@ public:
   // is the skin-depth surface impedance with the optional finite-thickness HFSS
   // correction. The skin-depth √ and the cosh/cos/sinh/sin thickness terms accept complex
   // ω directly (analytic continuation ω = -i·λ).
-  std::complex<double> EvaluateScalar(std::size_t group_idx,
-                                      std::complex<double> omega) const;
+  std::complex<real_t> EvaluateScalar(std::size_t group_idx,
+                                      std::complex<real_t> omega) const;
 
   // Add the ω-independent unit-coefficient boundary mass for group `g`, times coeff, to a
   // material property coefficient. The full per-group contribution to the system matrix at
   // ω is `(i·ω/Z_g(ω))·(this)` for coeff = 1, mirroring
   // WavePortOperator::AddBoundaryMassBdrCoefficients.
   void AddBoundaryMassBdrCoefficients(std::size_t g, MaterialPropertyCoefficient &fb,
-                                      double coeff = 1.0) const;
+                                      real_t coeff = 1.0) const;
 };
 
 }  // namespace palace

@@ -25,6 +25,7 @@ PalacePragmaDiagnosticPush
 PalacePragmaDiagnosticDisableUnused
 
 #include "fem/qfunctions/32/surf_32_qf.h"
+#include "utils/precision.hpp"
 
 PalacePragmaDiagnosticPop
 
@@ -115,8 +116,8 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
     const mfem::ParFiniteElementSpace &rt_fespace_,
     std::shared_ptr<const FaceSamplingPlan> sampling_plan_,
     std::shared_ptr<BoundaryPhysicalTraceCache> trace_cache_, const GridFunction &E_,
-    const GridFunction &B_, double electric_scaling, double magnetic_scaling,
-    double quadratic_weight)
+    const GridFunction &B_, real_t electric_scaling, real_t magnetic_scaling,
+    real_t quadratic_weight)
   : mesh(&mesh_), mat_op(&mat_op_), nd_fespace(&nd_fespace_), rt_fespace(&rt_fespace_),
     E(&E_), B(&B_), sampling_plan(std::move(sampling_plan_)),
     trace_cache(std::move(trace_cache_)), impl(std::make_unique<Impl>())
@@ -141,8 +142,8 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
   struct Route
   {
     int side = 0;
-    double normal_sign = 1.0;
-    double average_scale = 1.0;
+    real_t normal_sign = 1.0;
+    real_t average_scale = 1.0;
     std::vector<const FaceSamplingPlan::Entry *> entries;
   };
   std::map<RouteKey, Route> routes;
@@ -155,11 +156,11 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
         continue;
       }
       const auto &points = side ? entry.points_b : entry.points_a;
-      const double normal_sign =
+      const real_t normal_sign =
           side ? (entry.flip ? 1.0 : -1.0) : (entry.flip ? -1.0 : 1.0);
       // Only interfaces average physical fields. Exterior faces retain their single
       // physical side, while charge/current are oriented in both cases.
-      const double average_scale = entry.elem_b >= 0 ? 0.5 : 1.0;
+      const real_t average_scale = entry.elem_b >= 0 ? 0.5 : 1.0;
       RouteKey key;
       // Keep a separate fused apply for every canonical plan group, physical side, and
       // ghost route. The fixed EVAL_NONE restrictions below carry only those routes.
@@ -651,7 +652,7 @@ BoundaryDerivedFieldBundle::Get(const Vector &E_source, const Vector &B_source,
     avoided_independent_applies += 6 * applies;
   }
   phase.generation = generation;
-  packed_bytes += static_cast<long long>(phase.packed.Size()) * sizeof(double);
+  packed_bytes += static_cast<long long>(phase.packed.Size()) * sizeof(real_t);
   return phase;
 }
 

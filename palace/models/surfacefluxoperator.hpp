@@ -10,6 +10,7 @@
 #include <mfem.hpp>
 #include "linalg/vector.hpp"
 #include "utils/labels.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -29,15 +30,15 @@ class SurfaceFluxData
 {
 public:
   std::vector<int> hole_attributes;
-  std::vector<double> flux_amounts;
+  std::vector<real_t> flux_amounts;
   std::vector<int> film_attributes;
-  std::vector<double> direction;
+  std::vector<real_t> direction;
   // Excitation this loop is driven in (0: held at zero fluxoid in every excitation).
   int excitation;
 
 public:
   SurfaceFluxData(const config::FluxLoopData &data);
-  double GetExcitationFlux() const;
+  real_t GetExcitationFlux() const;
 };
 
 class SurfaceFluxOperator

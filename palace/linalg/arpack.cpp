@@ -933,8 +933,9 @@ void ArpackPEPSolver::ApplyOp(const std::complex<double> *px,
     for (std::size_t k = 0; k < xa.size(); k++)
     {
       const std::complex<double> d = sigma - rational.Pole(k);
-      ya[k].AXPBYPCZ(sigma / d, y2, gamma / d, x2, 0.0);
-      ya[k].AXPY(-gamma / d, xa[k]);
+      ya[k].AXPBYPCZ(std::complex<real_t>(sigma / d), y2, std::complex<real_t>(gamma / d),
+                     x2, 0.0);
+      ya[k].AXPY(std::complex<real_t>(-gamma / d), xa[k]);
     }
     rational.Mask(ya);
   }

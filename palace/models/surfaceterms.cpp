@@ -176,7 +176,8 @@ void SurfaceTerms::AddExtraSystemBdrCoefficients(
     MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
     MaterialPropertyCoefficient *fpbi)
 {
-  farfield_op.AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, frbr, frbi, fpbr, fpbi);
+  farfield_op.AddExtraSystemBdrCoefficients(std::complex<real_t>(omega), dfbr, dfbi, frbr,
+                                            frbi, fpbr, fpbi);
   AddExtraSystemBdrMassImpl(omega, false, false, fbr, fbi);
 }
 
@@ -282,12 +283,12 @@ SurfaceTerms::GetExtraSystemBdrMassTermScale(int i, std::complex<double> omega) 
   const int num_rz = surf_rz_op.GetNumBoundaries();
   if (i < num_sigma)
   {
-    return surf_sigma_op.EvaluateScalar(sigma_terms[i], omega);
+    return surf_sigma_op.EvaluateScalar(sigma_terms[i], std::complex<real_t>(omega));
   }
   if (i < num_sigma + num_rz)
   {
-    return surf_rz_op.EvalRobinCoefficient(i - num_sigma,
-                                           std::complex<double>(0.0, 1.0) * omega);
+    return surf_rz_op.EvalRobinCoefficient(
+        i - num_sigma, std::complex<real_t>(std::complex<double>(0.0, 1.0) * omega));
   }
   return std::complex<double>(0.0, 1.0) * omega *
          farfield_op.GetDispersiveScale(static_cast<std::size_t>(i - num_sigma - num_rz),
@@ -338,10 +339,19 @@ SurfaceTerms::GetExtraSystemBdrMassTermSplit(int i) const
     return std::nullopt;
   }
   const int b = i - num_sigma;
-  return ExactSplit{
-      surf_rz_op.GetRobinQuotient(b), surf_rz_op.GetRobinQuotientDegree(b),
-      [this, b](std::complex<double> s) { return surf_rz_op.EvalRobinCoefficient(b, s); },
-      [this, b](std::complex<double> s) { return surf_rz_op.EvalRobinRemainder(b, s); }};
+  const auto &quotient = surf_rz_op.GetRobinQuotient(b);
+  return ExactSplit{std::vector<double>(quotient.begin(), quotient.end()),
+                    surf_rz_op.GetRobinQuotientDegree(b),
+                    [this, b](std::complex<double> s)
+                    {
+                      return std::complex<double>(
+                          surf_rz_op.EvalRobinCoefficient(b, std::complex<real_t>(s)));
+                    },
+                    [this, b](std::complex<double> s)
+                    {
+                      return std::complex<double>(
+                          surf_rz_op.EvalRobinRemainder(b, std::complex<real_t>(s)));
+                    }};
 }
 
 }  // namespace palace

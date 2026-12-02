@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -39,7 +40,7 @@ public:
 
   // Copy constructor from an array of complex values.
   // on_dev specifies if py is already on the device.
-  ComplexVector(const std::complex<double> *py, int size, bool on_dev);
+  ComplexVector(const std::complex<real_t> *py, int size, bool on_dev);
 
   // Create a vector referencing the memory of another vector, at the given base offset and
   // size.
@@ -79,22 +80,22 @@ public:
 
   // Set from an array of complex values, without resizing.
   // on_dev specifies if py is already on the device.
-  void Set(const std::complex<double> *py, int size, bool on_dev);
+  void Set(const std::complex<real_t> *py, int size, bool on_dev);
 
   // Copy the vector into an array of complex values.
   // on_dev specifies if py is already on the device.
-  void Get(std::complex<double> *py, int size, bool on_dev) const;
+  void Get(std::complex<real_t> *py, int size, bool on_dev) const;
 
   // Set all entries equal to s.
-  ComplexVector &operator=(std::complex<double> s);
-  ComplexVector &operator=(double s)
+  ComplexVector &operator=(std::complex<real_t> s);
+  ComplexVector &operator=(real_t s)
   {
-    *this = std::complex<double>(s, 0.0);
+    *this = std::complex<real_t>(s, 0.0);
     return *this;
   }
 
   // Scale all entries by s.
-  ComplexVector &operator*=(std::complex<double> s);
+  ComplexVector &operator*=(std::complex<real_t> s);
 
   // Replace entries with their complex conjugate.
   void Conj();
@@ -106,9 +107,9 @@ public:
   void Reciprocal();
 
   // In-place addition (*this) += alpha * x.
-  void AXPY(std::complex<double> alpha, const ComplexVector &x);
-  void Add(std::complex<double> alpha, const ComplexVector &x) { AXPY(alpha, x); }
-  void Subtract(std::complex<double> alpha, const ComplexVector &x) { AXPY(-alpha, x); }
+  void AXPY(std::complex<real_t> alpha, const ComplexVector &x);
+  void Add(std::complex<real_t> alpha, const ComplexVector &x) { AXPY(alpha, x); }
+  void Subtract(std::complex<real_t> alpha, const ComplexVector &x) { AXPY(-alpha, x); }
   ComplexVector &operator+=(const ComplexVector &x)
   {
     AXPY(1.0, x);
@@ -121,22 +122,22 @@ public:
   }
 
   // In-place addition (*this) = alpha * x + beta * (*this).
-  void AXPBY(std::complex<double> alpha, const ComplexVector &x, std::complex<double> beta);
+  void AXPBY(std::complex<real_t> alpha, const ComplexVector &x, std::complex<real_t> beta);
 
   // In-place addition (*this) = alpha * x + beta * y + gamma * (*this).
-  void AXPBYPCZ(std::complex<double> alpha, const ComplexVector &x,
-                std::complex<double> beta, const ComplexVector &y,
-                std::complex<double> gamma);
+  void AXPBYPCZ(std::complex<real_t> alpha, const ComplexVector &x,
+                std::complex<real_t> beta, const ComplexVector &y,
+                std::complex<real_t> gamma);
 
-  static void AXPY(std::complex<double> alpha, const Vector &xr, const Vector &xi,
+  static void AXPY(std::complex<real_t> alpha, const Vector &xr, const Vector &xi,
                    Vector &yr, Vector &yi);
 
-  static void AXPBY(std::complex<double> alpha, const Vector &xr, const Vector &xi,
-                    std::complex<double> beta, Vector &yr, Vector &yi);
+  static void AXPBY(std::complex<real_t> alpha, const Vector &xr, const Vector &xi,
+                    std::complex<real_t> beta, Vector &yr, Vector &yi);
 
-  static void AXPBYPCZ(std::complex<double> alpha, const Vector &xr, const Vector &xi,
-                       std::complex<double> beta, const Vector &yr, const Vector &yi,
-                       std::complex<double> gamma, Vector &zr, Vector &zi);
+  static void AXPBYPCZ(std::complex<real_t> alpha, const Vector &xr, const Vector &xi,
+                       std::complex<real_t> beta, const Vector &yr, const Vector &yi,
+                       std::complex<real_t> gamma, Vector &zr, Vector &zi);
 };
 
 // A stack-allocated vector with compile-time fixed size.
@@ -173,7 +174,7 @@ template <int N>
 class StaticVector : public Vector
 {
 private:
-  double buff[N];
+  real_t buff[N];
 
 public:
   StaticVector() : Vector() { SetDataAndSize(buff, N); }
@@ -226,7 +227,7 @@ inline std::pair<HYPRE_BigInt, HYPRE_BigInt> GlobalSize2(MPI_Comm comm, const Ve
 // Sets all entries of the vector corresponding to the given indices to the given (real)
 // value or vector of values.
 template <typename VecType>
-void SetSubVector(VecType &x, const mfem::Array<int> &rows, double s);
+void SetSubVector(VecType &x, const mfem::Array<int> &rows, real_t s);
 template <typename VecType>
 void SetSubVector(VecType &x, const mfem::Array<int> &rows, const VecType &y);
 
@@ -236,7 +237,7 @@ void SetSubVector(VecType &x, int start, const VecType &y);
 
 // Sets all entries in the range [start, end) to  the given value.
 template <typename VecType>
-void SetSubVector(VecType &x, int start, int end, double s);
+void SetSubVector(VecType &x, int start, int end, real_t s);
 
 // Sets all entries of the vector to random numbers sampled from the [-1, 1] or [-1 - 1i,
 // 1 + 1i] for complex-valued vectors.
@@ -248,20 +249,20 @@ template <typename VecType>
 void SetRandomSign(MPI_Comm comm, VecType &x, int seed = 0);
 
 // Calculate the local inner product yᴴ x or yᵀ x.
-double LocalDot(const Vector &x, const Vector &y);
-std::complex<double> LocalDot(const ComplexVector &x, const ComplexVector &y);
+real_t LocalDot(const Vector &x, const Vector &y);
+std::complex<real_t> LocalDot(const ComplexVector &x, const ComplexVector &y);
 
 // Return the sums over i in [begin, end) of the M terms f(i), on the host. Each sum is
 // split into several partial sums, which do not wait on each other's additions and are
 // added in a fixed order.
 template <int M, typename Function>
-inline std::array<double, M> HostSums(int begin, int end, Function &&f)
+inline std::array<real_t, M> HostSums(int begin, int end, Function &&f)
 {
   constexpr int K = 8;
-  double s[M][K] = {};
+  real_t s[M][K] = {};
   auto Add = [&](int i, int k)
   {
-    const std::array<double, M> t = f(i);
+    const std::array<real_t, M> t = f(i);
     for (int m = 0; m < M; m++)
     {
       s[m][k] += t[m];
@@ -279,7 +280,7 @@ inline std::array<double, M> HostSums(int begin, int end, Function &&f)
   {
     Add(i, k);
   }
-  std::array<double, M> sum = {};
+  std::array<real_t, M> sum = {};
   for (int m = 0; m < M; m++)
   {
     for (int k = 0; k < K; k++)
@@ -317,8 +318,8 @@ inline auto Normalize(MPI_Comm comm, VecType &x)
 }
 
 // Calculate the local sum of all elements in the vector.
-double LocalSum(const Vector &x);
-std::complex<double> LocalSum(const ComplexVector &x);
+real_t LocalSum(const Vector &x);
+std::complex<real_t> LocalSum(const ComplexVector &x);
 
 // Calculate the sum of all elements in the vector.
 template <typename VecType>
@@ -334,7 +335,7 @@ template <typename VecType>
 inline auto Mean(MPI_Comm comm, const VecType &x)
 {
   using ScalarType = std::conditional_t<std::is_same_v<VecType, ComplexVector>,
-                                        std::complex<double>, double>;
+                                        std::complex<real_t>, real_t>;
   ScalarType sum[2] = {LocalSum(x), ScalarType(x.Size())};
   Mpi::GlobalSum(2, sum, comm);
   return sum[0] / sum[1];
@@ -342,9 +343,9 @@ inline auto Mean(MPI_Comm comm, const VecType &x)
 
 // Normalize a complex vector so its mean is on the positive real axis.
 // Returns the original mean phase.
-inline double NormalizePhase(MPI_Comm comm, ComplexVector &x)
+inline real_t NormalizePhase(MPI_Comm comm, ComplexVector &x)
 {
-  std::complex<double> mean = Mean(comm, x);
+  std::complex<real_t> mean = Mean(comm, x);
   x *= std::conj(mean) / std::abs(mean);
   return std::atan2(mean.imag(), mean.real());
 }
@@ -388,7 +389,7 @@ void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, doub
 
 // Compute element-wise square root, optionally with scaling (multiplied before the square
 // root).
-void Sqrt(Vector &x, double s = 1.0);
+void Sqrt(Vector &x, real_t s = 1.0);
 
 // 2D "cross product": returns the scalar A[0]*B[1] - A[1]*B[0].
 template <typename VecTypeA, typename VecTypeB>

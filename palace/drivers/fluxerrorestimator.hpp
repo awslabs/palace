@@ -10,6 +10,7 @@
 #include "linalg/errorestimator.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/iodata.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -48,7 +49,7 @@ public:
   }
 
   // Real (transient) fields only; complex fields require their frequency, below.
-  void AddErrorIndicator(const VecType &E, const VecType &B, double Et,
+  void AddErrorIndicator(const VecType &E, const VecType &B, real_t Et,
                          ErrorIndicator &indicator) const
     requires(!std::is_same_v<VecType, ComplexVector>)
   {

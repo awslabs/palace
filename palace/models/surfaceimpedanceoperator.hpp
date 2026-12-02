@@ -9,6 +9,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "utils/configfile.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -31,9 +32,9 @@ private:
   // and inductance.
   struct ImpedanceData
   {
-    double Rs, Ls, Cs;
+    real_t Rs, Ls, Cs;
     mfem::Array<int> attr_list;
-    std::unordered_map<int, double> attr_scaling;
+    std::unordered_map<int, real_t> attr_scaling;
   };
   std::vector<ImpedanceData> boundaries;
 
@@ -59,9 +60,9 @@ public:
   // Add contributions to system matrices from impedance boundaries with nonzero inductance,
   // resistance, and/or capacitance. For boundaries with more than R/L/C, impedances add in
   // parallel.
-  void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddStiffnessBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddDampingBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddMassBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
 };
 
 }  // namespace palace

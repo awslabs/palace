@@ -12,6 +12,7 @@
 #include "fem/lumpedelement.hpp"
 #include "fem/output_functionals.hpp"
 #include "linalg/operator.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -47,7 +48,7 @@ public:
   std::vector<std::unique_ptr<LumpedElementData>> elems;
 
   // Lumped port properties.
-  double R, L, C;
+  real_t R, L, C;
   int excitation;
   bool active;
   bool include_in_synthesis;
@@ -76,13 +77,13 @@ protected:
 
   void InitializeLinearForms(mfem::ParFiniteElementSpace &nd_fespace) const;
   SurfaceModeCoefficient GetModeCoefficient(const LumpedElementData &elem,
-                                            double coeff) const;
+                                            real_t coeff) const;
 
 public:
   LumpedPortData(const config::LumpedPortData &data, const MaterialOperator &mat_op,
                  const mfem::ParMesh &mesh);
 
-  double GetToSquare(const LumpedElementData &elem) const
+  real_t GetToSquare(const LumpedElementData &elem) const
   {
     return elem.GetGeometryWidth() / elem.GetGeometryLength() * elems.size();
   }
@@ -91,9 +92,9 @@ public:
   // ∑(Wₑ/Lₑ). In this function we set the impedance magnitude|Z₀| = 1 in internal units (=
   // Z_freespace Ohm). The actual lumped impedance is frequency dependant for ports with L,C
   // so it is more convenient to add this factor later as needed.
-  double GetExcitationFieldEtNormSqWithUnityZR() const
+  real_t GetExcitationFieldEtNormSqWithUnityZR() const
   {
-    double norm_et = 0.0;
+    real_t norm_et = 0.0;
     for (const auto &el : elems)
     {
       norm_et += el->GetGeometryWidth() / el->GetGeometryLength();
@@ -103,9 +104,9 @@ public:
 
   // Normalization of tangential electric field of port corresponding ∫|H|²ds = 1 / (|Z₀|
   // nₑₗₑₘₛ²) * ∑(Lₑ/Wₑ). Same details as in GetExcitationFieldEtNormSqWithUnityZR above.
-  double GetExcitationFieldHtNormSqWithUnityZR() const
+  real_t GetExcitationFieldHtNormSqWithUnityZR() const
   {
-    double norm_ht = 0.0;
+    real_t norm_ht = 0.0;
     for (const auto &el : elems)
     {
       norm_ht += el->GetGeometryLength() / el->GetGeometryWidth();
@@ -123,7 +124,7 @@ public:
   // unit reference impedance |Z_R| = 1 in internal units (= Z_freespace) purely to define a
   // finite drive amplitude; the reactance acts physically through the system-matrix
   // termination, and that port's own S column is referenced to this unit impedance.
-  double GetExcitationRefResistance() const { return (std::abs(R) > 0.0) ? R : 1.0; }
+  real_t GetExcitationRefResistance() const { return (std::abs(R) > 0.0) ? R : 1.0; }
 
   enum class Branch
   {
@@ -132,7 +133,7 @@ public:
     L,
     C
   };
-  std::complex<double> GetCharacteristicImpedance(double omega = 0.0,
+  std::complex<real_t> GetCharacteristicImpedance(real_t omega = 0.0,
                                                   Branch branch = Branch::TOTAL) const;
 
   // UNIT-POWER incident wave of an excited port, which does not include the excitation
@@ -144,7 +145,7 @@ public:
   // excitation, V_inc = 10 V and I_inc = 0.2 A. Use these for normalization (for example
   // the S-parameters). For the incident voltage and current actually applied and reported,
   // which include the weight, use GetIncidentVoltage and GetIncidentCurrent below.
-  double GetExcitationPower() const;
+  real_t GetExcitationPower() const;
   double GetExcitationVoltage(bool time_harmonic) const;
   double GetExcitationCurrent(bool time_harmonic) const;
 
@@ -181,15 +182,15 @@ public:
 
   // Port power (E x H) ⋅ n integrated over the port surface: instantaneous for real-valued
   // fields, complex time-averaged power 1/2 ∫ (E x H⋆) ⋅ n dS for complex peak phasors.
-  std::complex<double> GetPower(GridFunction &E, GridFunction &B) const;
-  std::complex<double> GetPowerLegacy(GridFunction &E, GridFunction &B) const;
-  std::complex<double> GetSParameter(GridFunction &E) const;
-  std::complex<double> GetVoltage(GridFunction &E) const;
+  std::complex<real_t> GetPower(GridFunction &E, GridFunction &B) const;
+  std::complex<real_t> GetPowerLegacy(GridFunction &E, GridFunction &B) const;
+  std::complex<real_t> GetSParameter(GridFunction &E) const;
+  std::complex<real_t> GetVoltage(GridFunction &E) const;
 
   // Add the sheet admittance 1 / R_s of each port element, scaled by coeff, to the boundary
   // coefficient. This term is zero for a port without resistance. It does not depend on
   // whether the port is active.
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb) const;
+  void AddDampingBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb) const;
 
   // Power dissipated in the resistive sheet of the port for the field E on nd_fespace, the
   // time average
@@ -250,11 +251,11 @@ public:
 
   // Compute port powers, batching disjoint libCEED surface-functional evaluations when
   // possible while preserving per-port scalar outputs.
-  std::map<int, std::complex<double>> GetPowers(GridFunction &E, GridFunction &B) const;
+  std::map<int, std::complex<real_t>> GetPowers(GridFunction &E, GridFunction &B) const;
 
   // Compute port voltages, batching disjoint libCEED mode-overlap evaluations when
   // possible while preserving per-port scalar outputs.
-  std::map<int, std::complex<double>> GetVoltages(GridFunction &E) const;
+  std::map<int, std::complex<real_t>> GetVoltages(GridFunction &E) const;
 
   // Returns array of lumped port attributes.
   mfem::Array<int> GetAttrList() const;
@@ -264,9 +265,9 @@ public:
 
   // Add contributions to system matrices from lumped elements with nonzero inductance,
   // resistance, and/or capacitance.
-  void AddStiffnessBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddDampingBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
-  void AddMassBdrCoefficients(double coeff, MaterialPropertyCoefficient &fb);
+  void AddStiffnessBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddDampingBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
+  void AddMassBdrCoefficients(real_t coeff, MaterialPropertyCoefficient &fb);
 
   // Add contributions to the right-hand side source term vector for an incident field at
   // excited port boundaries, -U_inc/(iω) for the real version (versus the full -U_inc for

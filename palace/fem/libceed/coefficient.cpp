@@ -8,6 +8,7 @@
 #include "models/materialoperator.hpp"
 
 #include "fem/qfunctions/coeff/coeff_qf.h"
+#include "utils/precision.hpp"
 
 namespace palace::ceed
 {
@@ -50,7 +51,7 @@ inline auto *MatCoeff(CeedIntScalar *ctx)
 
 std::vector<CeedIntScalar> PopulateCoefficientContext(int dim,
                                                       const MaterialPropertyCoefficient *Q,
-                                                      bool transpose, double a)
+                                                      bool transpose, real_t a)
 {
   if (!Q)
   {
@@ -120,7 +121,7 @@ std::vector<CeedIntScalar> PopulateCoefficientContext(int dim,
 std::vector<CeedIntScalar>
 PopulateCoefficientContext(int dim_mass, const MaterialPropertyCoefficient *Q_mass, int dim,
                            const MaterialPropertyCoefficient *Q, bool transpose_mass,
-                           bool transpose, double a_mass, double a)
+                           bool transpose, real_t a_mass, real_t a)
 {
   // Mass coefficient comes first, then the other one for the QFunction.
   auto ctx_mass = PopulateCoefficientContext(dim_mass, Q_mass, transpose_mass, a_mass);

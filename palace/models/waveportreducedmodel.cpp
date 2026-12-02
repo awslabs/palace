@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include "utils/communication.hpp"
+#include "utils/precision.hpp"
 
 extern "C"
 {
@@ -37,11 +38,11 @@ void CopyColumns(std::size_t first, std::size_t count, int m, const GetVector &g
     const ComplexVector &x = get(first + j);
     MFEM_VERIFY(x.Size() == m,
                 "Invalid vector size for the dense wave-port PROM products!");
-    const double *xr = x.Real().HostRead();
-    const double *xi = x.Imag().HostRead();
+    const real_t *xr = x.Real().HostRead();
+    const real_t *xi = x.Imag().HostRead();
     for (int i = 0; i < m; i++)
     {
-      X(i, static_cast<Eigen::Index>(j)) = std::complex<double>(xr[i], xi[i]);
+      X(i, static_cast<Eigen::Index>(j)) = std::complex<real_t>(xr[i], xi[i]);
     }
   }
 }
@@ -87,7 +88,7 @@ Eigen::MatrixXcd LocalInnerProducts(std::size_t p, const GetA &a, std::size_t q,
 }  // namespace
 
 WavePortReducedModel::WavePortReducedModel(
-    int num_modes, double eig_tol, int nd_size, int h1_size, MPI_Comm solver_comm,
+    int num_modes, real_t eig_tol, int nd_size, int h1_size, MPI_Comm solver_comm,
     bool wave_port, const mode_assembly::ModeOperatorModel &mode_op_model,
     const ComplexOperator &opB)
   : num_modes(num_modes), eig_tol(eig_tol), nd_size(nd_size), h1_size(h1_size),
@@ -101,9 +102,9 @@ void WavePortReducedModel::ConfigureTraining(std::size_t max_basis_size)
 }
 
 void WavePortReducedModel::Enable(bool enable, std::size_t basis_size,
-                                  std::size_t basis_limit, double adaptive_tol,
+                                  std::size_t basis_limit, real_t adaptive_tol,
                                   const ComplexOperator *truth_operator,
-                                  std::complex<double> truth_omega, double truth_sigma)
+                                  std::complex<real_t> truth_omega, real_t truth_sigma)
 {
   stats.basis_limit = basis_limit;
   stats.over_basis_limit = enable && basis_limit > 0 && basis_size > basis_limit;
@@ -136,8 +137,8 @@ void WavePortReducedModel::RecordReducedSolve()
 }
 
 void WavePortReducedModel::BuildAffineModel(const ComplexOperator *truth_operator,
-                                            std::complex<double> truth_omega,
-                                            double truth_sigma)
+                                            std::complex<real_t> truth_omega,
+                                            real_t truth_sigma)
 {
   affine_model_ready = false;
   components.clear();
@@ -157,7 +158,7 @@ void WavePortReducedModel::BuildAffineModel(const ComplexOperator *truth_operato
   affine_model_ready = solver_comm == MPI_COMM_NULL || !components.empty();
   if (solver_comm != MPI_COMM_NULL && truth_operator && truth_omega.imag() == 0.0)
   {
-    const double discrepancy =
+    const real_t discrepancy =
         ValidateAffineModel(*truth_operator, truth_omega.real(), truth_sigma);
     if (!(discrepancy <= 1.0e-9))
     {
@@ -240,7 +241,7 @@ void WavePortReducedModel::BuildActionGram()
               "Invalid affine action data for Gram construction!");
   const std::size_t dim = n_families * n;
   MFEM_VERIFY(dim <= static_cast<std::size_t>(
-                         std::sqrt(static_cast<double>(std::numeric_limits<int>::max()))),
+                         std::sqrt(static_cast<real_t>(std::numeric_limits<int>::max()))),
               "Affine action Gram matrix exceeds MPI count range!");
 
   // Gram matrix W_rowᴴ W_col of the actions, as dense products.
@@ -253,8 +254,8 @@ void WavePortReducedModel::BuildActionGram()
   gram_residual_trusted = true;
 }
 
-double WavePortReducedModel::ValidateAffineModel(const ComplexOperator &truth_operator,
-                                                 double omega, double sigma) const
+real_t WavePortReducedModel::ValidateAffineModel(const ComplexOperator &truth_operator,
+                                                 real_t omega, real_t sigma) const
 {
   if (solver_comm == MPI_COMM_NULL || components.empty())
   {
@@ -266,7 +267,7 @@ double WavePortReducedModel::ValidateAffineModel(const ComplexOperator &truth_op
   exact.UseDevice(true);
   affine.UseDevice(true);
   component_action.UseDevice(true);
-  double discrepancy = 0.0;
+  real_t discrepancy = 0.0;
   // Deterministic random probes measure operator-level agreement without the misleading
   // relative amplification obtained from an eigenvector for which A*x is nearly null.
   for (int probe = 0; probe < 2; probe++)
@@ -282,7 +283,7 @@ double WavePortReducedModel::ValidateAffineModel(const ComplexOperator &truth_op
                  component_action);
     }
     affine.Add(-1.0, exact);
-    const double relative = linalg::Norml2(solver_comm, affine) /
+    const real_t relative = linalg::Norml2(solver_comm, affine) /
                             std::max(linalg::Norml2(solver_comm, exact), 1.0e-300);
     discrepancy = std::max(discrepancy, relative);
   }
@@ -309,7 +310,7 @@ bool WavePortReducedModel::AddBasisVector(const ComplexVector &x)
   }
 
   ComplexVector q(x);
-  const double norm0 = linalg::Norml2(solver_comm, q);
+  const real_t norm0 = linalg::Norml2(solver_comm, q);
   if (!(norm0 > 0.0))
   {
     return false;
@@ -320,11 +321,11 @@ bool WavePortReducedModel::AddBasisVector(const ComplexVector &x)
   {
     for (const auto &v : basis)
     {
-      const std::complex<double> alpha = linalg::Dot(solver_comm, q, v);
+      const std::complex<real_t> alpha = linalg::Dot(solver_comm, q, v);
       q.Add(-alpha, v);
     }
   }
-  const double norm = linalg::Norml2(solver_comm, q);
+  const real_t norm = linalg::Norml2(solver_comm, q);
   if (!(norm > 1.0e-10 * norm0))
   {
     return false;
@@ -357,7 +358,7 @@ void WavePortReducedModel::ObserveExactEigenvectors(int num_converged,
   }
 }
 
-bool WavePortReducedModel::TrySolve(double omega, double sigma)
+bool WavePortReducedModel::TrySolve(real_t omega, real_t sigma)
 {
   const int n = static_cast<int>(basis.size());
   if (!affine_model_ready || n < num_modes || solver_comm == MPI_COMM_NULL)
@@ -366,7 +367,7 @@ bool WavePortReducedModel::TrySolve(double omega, double sigma)
   }
 
   Eigen::MatrixXcd Ar = Eigen::MatrixXcd::Zero(n, n);
-  std::vector<std::complex<double>> coefficients;
+  std::vector<std::complex<real_t>> coefficients;
   coefficients.reserve(components.size());
   for (const auto &component : components)
   {
@@ -377,9 +378,9 @@ bool WavePortReducedModel::TrySolve(double omega, double sigma)
   return SolveFromGram(sigma, Ar, coefficients);
 }
 
-std::optional<double> WavePortReducedModel::EvaluateGramResidual(
-    const Eigen::VectorXcd &y, std::complex<double> lambda,
-    const std::vector<std::complex<double>> &coefficients)
+std::optional<real_t> WavePortReducedModel::EvaluateGramResidual(
+    const Eigen::VectorXcd &y, std::complex<real_t> lambda,
+    const std::vector<std::complex<real_t>> &coefficients)
 {
   const long n = static_cast<long>(basis.size());
   const long n_families = 1 + static_cast<long>(components.size());
@@ -397,11 +398,11 @@ std::optional<double> WavePortReducedModel::EvaluateGramResidual(
   }
   const Eigen::VectorXcd cr = cb - lambda * ca;
 
-  auto norm_from_gram = [&](const Eigen::VectorXcd &c) -> std::optional<double>
+  auto norm_from_gram = [&](const Eigen::VectorXcd &c) -> std::optional<real_t>
   {
-    const std::complex<double> value = c.dot(action_gram * c);
-    const double scale = std::max(1.0, c.squaredNorm() * action_gram_max * dim);
-    const double roundoff = 256.0 * std::numeric_limits<double>::epsilon() * scale;
+    const std::complex<real_t> value = c.dot(action_gram * c);
+    const real_t scale = std::max(1.0, c.squaredNorm() * action_gram_max * dim);
+    const real_t roundoff = 256.0 * std::numeric_limits<real_t>::epsilon() * scale;
     if (!std::isfinite(value.real()) || !std::isfinite(value.imag()) ||
         std::abs(value.imag()) > roundoff || value.real() < -roundoff)
     {
@@ -417,8 +418,8 @@ std::optional<double> WavePortReducedModel::EvaluateGramResidual(
   {
     return std::nullopt;
   }
-  const double denom = *norm_b + std::abs(lambda) * *norm_a;
-  const double eta = *norm_r / std::max(denom, std::numeric_limits<double>::min());
+  const real_t denom = *norm_b + std::abs(lambda) * *norm_a;
+  const real_t eta = *norm_r / std::max(denom, std::numeric_limits<real_t>::min());
   if (!std::isfinite(eta))
   {
     return std::nullopt;
@@ -426,9 +427,9 @@ std::optional<double> WavePortReducedModel::EvaluateGramResidual(
   return eta;
 }
 
-double WavePortReducedModel::EvaluateDirectResidual(
-    const Eigen::VectorXcd &y, std::complex<double> lambda,
-    const std::vector<std::complex<double>> &coefficients) const
+real_t WavePortReducedModel::EvaluateDirectResidual(
+    const Eigen::VectorXcd &y, std::complex<real_t> lambda,
+    const std::vector<std::complex<real_t>> &coefficients) const
 {
   const int n = static_cast<int>(basis.size());
   MFEM_VERIFY(y.size() == n && coefficients.size() == components.size(),
@@ -452,15 +453,15 @@ double WavePortReducedModel::EvaluateDirectResidual(
   }
   residual = bx;
   residual.Add(-lambda, ax);
-  const double denom =
+  const real_t denom =
       linalg::Norml2(solver_comm, bx) + std::abs(lambda) * linalg::Norml2(solver_comm, ax);
   return linalg::Norml2(solver_comm, residual) /
-         std::max(denom, std::numeric_limits<double>::min());
+         std::max(denom, std::numeric_limits<real_t>::min());
 }
 
 bool WavePortReducedModel::SolveFromGram(
-    double sigma, const Eigen::MatrixXcd &Ar,
-    const std::vector<std::complex<double>> &coefficients)
+    real_t sigma, const Eigen::MatrixXcd &Ar,
+    const std::vector<std::complex<real_t>> &coefficients)
 {
   int n = static_cast<int>(basis.size());
   MFEM_VERIFY(Ar.rows() == n && Ar.cols() == n && B_projection.rows() == n &&
@@ -488,23 +489,23 @@ bool WavePortReducedModel::SolveFromGram(
   struct RitzPair
   {
     int k;
-    std::complex<double> lambda;
-    std::complex<double> kn;
-    double distance;
+    std::complex<real_t> lambda;
+    std::complex<real_t> kn;
+    real_t distance;
   };
   std::vector<RitzPair> ritz_pairs;
   ritz_pairs.reserve(n);
-  const double kn_target = std::sqrt(-sigma);
+  const real_t kn_target = std::sqrt(-sigma);
   for (int k = 0; k < n; k++)
   {
-    const double scale = std::max(std::abs(alpha(k)), std::abs(beta(k)));
+    const real_t scale = std::max(std::abs(alpha(k)), std::abs(beta(k)));
     if (!(scale > 0.0) || std::abs(beta(k)) <= 1.0e-13 * scale ||
         std::abs(alpha(k)) <= 1.0e-13 * scale)
     {
       continue;
     }
-    const std::complex<double> lambda = alpha(k) / beta(k);
-    const std::complex<double> kn =
+    const std::complex<real_t> lambda = alpha(k) / beta(k);
+    const std::complex<real_t> kn =
         mode_assembly::PropagationConstant(-sigma - 1.0 / lambda);
     if (!std::isfinite(lambda.real()) || !std::isfinite(lambda.imag()) ||
         !std::isfinite(kn.real()) || !std::isfinite(kn.imag()) ||
@@ -523,14 +524,14 @@ bool WavePortReducedModel::SolveFromGram(
   // selected modes and the gap check are the same as when checking all pairs, while only
   // the pairs nearest to the target pay for a residual evaluation, also when the other
   // Ritz pairs, which a basis trained on the selected modes does not resolve, all fail.
-  const double gap_tol = 1.0e-10 * std::max(kn_target, 1.0);
+  const real_t gap_tol = 1.0e-10 * std::max(kn_target, 1.0);
   struct Candidate
   {
-    std::complex<double> lambda;
-    std::complex<double> kn;
+    std::complex<real_t> lambda;
+    std::complex<real_t> kn;
     Eigen::VectorXcd coefficients;
-    double residual;
-    double distance;
+    real_t residual;
+    real_t distance;
   };
   std::vector<Candidate> candidates;
   candidates.reserve(num_modes + 1);
@@ -542,9 +543,9 @@ bool WavePortReducedModel::SolveFromGram(
     {
       break;
     }
-    const std::complex<double> lambda = pair.lambda;
+    const std::complex<real_t> lambda = pair.lambda;
     Eigen::VectorXcd y = vr.col(pair.k);
-    const double ynorm = y.norm();
+    const real_t ynorm = y.norm();
     if (!(ynorm > 0.0))
     {
       continue;
@@ -552,7 +553,7 @@ bool WavePortReducedModel::SolveFromGram(
     y /= ynorm;
 
     const auto gram_eta = EvaluateGramResidual(y, lambda, coefficients);
-    double eta = gram_eta.value_or(std::numeric_limits<double>::infinity());
+    real_t eta = gram_eta.value_or(std::numeric_limits<real_t>::infinity());
     const bool near_acceptance_threshold =
         eta >= 0.25 * tolerance && eta <= 4.0 * tolerance;
     const bool unchecked_acceptance_candidate =
@@ -561,13 +562,13 @@ bool WavePortReducedModel::SolveFromGram(
                                unchecked_acceptance_candidate || near_acceptance_threshold;
     if (verify_direct)
     {
-      const double direct_eta = EvaluateDirectResidual(y, lambda, coefficients);
+      const real_t direct_eta = EvaluateDirectResidual(y, lambda, coefficients);
       if (gram_eta && std::isfinite(direct_eta))
       {
         // Normalize by the acceptance scale: relative error against a residual already at
         // roundoff is not meaningful, while disagreement comparable to tolerance can
         // change the accept/fallback decision.
-        const double discrepancy =
+        const real_t discrepancy =
             std::abs(*gram_eta - direct_eta) / std::max(direct_eta, tolerance);
         if (discrepancy > 5.0e-2 && gram_residual_trusted)
         {
@@ -602,7 +603,7 @@ bool WavePortReducedModel::SolveFromGram(
   }
   if (candidates.size() > static_cast<std::size_t>(num_modes))
   {
-    const double gap = candidates[num_modes].distance - candidates[num_modes - 1].distance;
+    const real_t gap = candidates[num_modes].distance - candidates[num_modes - 1].distance;
     if (gap <= gap_tol)
     {
       return false;
@@ -621,7 +622,7 @@ bool WavePortReducedModel::SolveFromGram(
     {
       x.Add(candidates[i].coefficients(j), basis[j]);
     }
-    const double xnorm = linalg::Norml2(solver_comm, x);
+    const real_t xnorm = linalg::Norml2(solver_comm, x);
     if (!(xnorm > 0.0))
     {
       eigenvalues.clear();

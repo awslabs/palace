@@ -13,6 +13,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "models/spaceoperator.hpp"
+#include "utils/precision.hpp"
 
 namespace palace
 {
@@ -34,7 +35,7 @@ protected:
   int nev, n;
 
   // Relative eigenvalue error convergence tolerance for the solver.
-  double rtol;
+  real_t rtol;
 
   // Maximum number of iterations.
   int nleps_it;
@@ -43,19 +44,19 @@ protected:
   EigenvalueSolver::WhichType which_type;
 
   // Variables for scaling, from Higham et al., IJNME 2008.
-  double gamma, delta;
+  real_t gamma, delta;
 
   // Parameters defining the spectral transformation.
-  std::complex<double> sigma;
+  std::complex<real_t> sigma;
   bool sinvert;
 
   // Storage for computed eigenvalues and eigenvectors.
-  std::vector<std::complex<double>> eigenvalues;
+  std::vector<std::complex<real_t>> eigenvalues;
   std::vector<ComplexVector> eigenvectors;
   std::unique_ptr<int[]> perm;
 
   // Storage for computed residual norms and eigenvector scalings.
-  std::unique_ptr<double[]> res, xscale;
+  std::unique_ptr<real_t[]> res, xscale;
 
   // Reference to linear solver used for operator action of P(σ)⁻¹ (not owned).
   ComplexKspSolver *opInv;
@@ -72,14 +73,14 @@ protected:
   mutable ComplexVector x1, y1;
 
   // Helper routine for computing the eigenvector normalization.
-  double GetEigenvectorNorm(const ComplexVector &x, ComplexVector &Bx) const;
+  real_t GetEigenvectorNorm(const ComplexVector &x, ComplexVector &Bx) const;
 
   // Helper routine for computing the eigenpair residual.
-  virtual double GetResidualNorm(std::complex<double> l, const ComplexVector &x,
+  virtual real_t GetResidualNorm(std::complex<real_t> l, const ComplexVector &x,
                                  ComplexVector &r) const = 0;
 
   // Helper routine for computing the backward error.
-  virtual double GetBackwardScaling(std::complex<double> l) const = 0;
+  virtual real_t GetBackwardScaling(std::complex<real_t> l) const = 0;
 
   // Get the associated MPI communicator.
   virtual MPI_Comm GetComm() const = 0;
@@ -102,14 +103,14 @@ public:
   void SetBMat(const Operator &B) override;
 
   // Get scaling factors used by the solver.
-  double GetScalingGamma() const override { return gamma; }
-  double GetScalingDelta() const override { return delta; }
+  real_t GetScalingGamma() const override { return gamma; }
+  real_t GetScalingDelta() const override { return delta; }
 
   // Set the number of required eigenmodes.
   void SetNumModes(int num_eig, int num_vec = 0) override;
 
   // Set solver tolerance.
-  void SetTol(double tol) override;
+  void SetTol(real_t tol) override;
 
   // Set maximum number of Arnoldi update iterations.
   void SetMaxIter(int max_it) override;
@@ -119,7 +120,7 @@ public:
   void SetWhichEigenpairs(WhichType type) override;
 
   // Set shift-and-invert spectral transformation.
-  void SetShiftInvert(std::complex<double> s, bool precond = false) override;
+  void SetShiftInvert(std::complex<real_t> s, bool precond = false) override;
 
   // Set an initial vector for the solution subspace.
   void SetInitialSpace(const ComplexVector &v) override;
@@ -128,14 +129,14 @@ public:
   int Solve() override = 0;
 
   // Get the corresponding eigenvalue.
-  std::complex<double> GetEigenvalue(int i) const override;
+  std::complex<real_t> GetEigenvalue(int i) const override;
 
   // Get the corresponding eigenvector. Eigenvectors are normalized such that ||x||₂ = 1,
   // unless the B-matrix is set for weighted inner products.
   void GetEigenvector(int i, ComplexVector &x) const override;
 
   // Get the corresponding eigenpair error.
-  double GetError(int i, ErrorType type) const override;
+  real_t GetError(int i, ErrorType type) const override;
 
   // Re-normalize the given number of eigenvectors, for example if the matrix B for weighted
   // inner products has changed. This does not perform re-orthogonalization with respect to
@@ -155,13 +156,13 @@ private:
   std::unique_ptr<ComplexOperator> opA2, opA, opP;
 
   // Function to compute the A2 operator.
-  std::optional<std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)>>
+  std::optional<std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)>>
       funcA2;
 
   // Function to compute the preconditioner matrix.
   std::optional<std::function<std::unique_ptr<ComplexOperator>(
-      std::complex<double>, std::complex<double>, std::complex<double>,
-      std::complex<double>)>>
+      std::complex<real_t>, std::complex<real_t>, std::complex<real_t>,
+      std::complex<real_t>)>>
       funcP;
 
   // Linear eigenvalue solver used to set initial guess.
@@ -171,13 +172,13 @@ private:
   int nev_linear;
 
   // Operator norms for scaling.
-  mutable double normK, normC, normM;
+  mutable real_t normK, normC, normM;
 
   // Update frequency of the preconditioner during Newton iterations.
   int preconditioner_lag;
 
   // Update tolerance of the preconditioner (no update below tol).
-  double preconditioner_tol;
+  real_t preconditioner_tol;
 
   // Maximum number of Newton attempts with the same initial guess.
   int max_restart;
@@ -192,10 +193,10 @@ private:
   void SetInitialGuess();
 
 protected:
-  double GetResidualNorm(std::complex<double> l, const ComplexVector &x,
+  real_t GetResidualNorm(std::complex<real_t> l, const ComplexVector &x,
                          ComplexVector &r) const override;
 
-  double GetBackwardScaling(std::complex<double> l) const override;
+  real_t GetBackwardScaling(std::complex<real_t> l) const override;
 
   const char *GetName() const override { return "QuasiNewton"; }
 
@@ -211,16 +212,16 @@ public:
 
   // Set the frequency-dependent A2 matrix function.
   void SetExtraSystemMatrix(
-      std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)>) override;
+      std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)>) override;
 
   // Set the preconditioner update function.
   void SetPreconditionerUpdate(std::function<std::unique_ptr<ComplexOperator>(
-                                   std::complex<double>, std::complex<double>,
-                                   std::complex<double>, std::complex<double>)>) override;
+                                   std::complex<real_t>, std::complex<real_t>,
+                                   std::complex<real_t>, std::complex<real_t>)>) override;
 
   // Set the update frequency of the preconditioner.
   void SetPreconditionerLag(int preconditioner_update_freq,
-                            double preconditioner_update_tol);
+                            real_t preconditioner_update_tol);
 
   // Set the maximum number of restarts with the same initial guess.
   void SetMaxRestart(int max_num_restart);
@@ -243,12 +244,12 @@ class Interpolation
 public:
   Interpolation() = default;
   virtual ~Interpolation() = default;
-  virtual void Interpolate(const std::complex<double> sigma_min,
-                           const std::complex<double> sigma_max) = 0;
+  virtual void Interpolate(const std::complex<real_t> sigma_min,
+                           const std::complex<real_t> sigma_max) = 0;
   virtual std::unique_ptr<ComplexOperator> GetInterpolationOperator(int order) const = 0;
   virtual void Mult(int order, const ComplexVector &x, ComplexVector &y) const = 0;
   virtual void AddMult(int order, const ComplexVector &x, ComplexVector &y,
-                       std::complex<double> a = 1.0) const = 0;
+                       std::complex<real_t> a = 1.0) const = 0;
 };
 
 // Newton polynomial interpolation to approximate the nonlinear A2 operator.
@@ -256,16 +257,16 @@ class NewtonInterpolationOperator : public Interpolation
 {
 private:
   // Function to compute the A2 operator.
-  std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)> funcA2;
+  std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)> funcA2;
 
   // Number of points used in the interpolation (currently always second order).
   int num_points = 3;
 
   // Interpolation points.
-  std::vector<std::complex<double>> points;
+  std::vector<std::complex<real_t>> points;
 
   // Monomial basis coefficients.
-  std::vector<std::vector<std::complex<double>>> coeffs;
+  std::vector<std::vector<std::complex<real_t>>> coeffs;
 
   // Divided difference operators.
   std::vector<std::vector<std::unique_ptr<ComplexOperator>>> ops;
@@ -273,15 +274,15 @@ private:
   // Leading scalar divided differences f[x₀, ..., xⱼ] of f at the interpolation nodes,
   // j = 0..num_points-1: the scalar analogue of the ops[j][0] operator divided
   // differences, sharing their node set and denominators.
-  std::vector<std::complex<double>> ComputeLeadingDividedDifferences(
-      const std::function<std::complex<double>(std::complex<double>)> &f) const;
+  std::vector<std::complex<real_t>> ComputeLeadingDividedDifferences(
+      const std::function<std::complex<real_t>(std::complex<real_t>)> &f) const;
 
   // Combine leading divided differences into monomial coefficients with the shared
   // Newton→monomial matrix (q[order] = Σⱼ coeffs[order][j]·dd[j]), so the scalar Newton
   // interpolant is p(λ) = Σ q[order]·λ^order — the scalar analogue of the per-order
   // operator combination in GetInterpolationOperator / Mult.
-  std::vector<std::complex<double>>
-  ComputeMonomialCoefficients(const std::vector<std::complex<double>> &dd) const;
+  std::vector<std::complex<real_t>>
+  ComputeMonomialCoefficients(const std::vector<std::complex<real_t>> &dd) const;
 
   // The seed pencil in monomial form: the order-th coefficient operator is
   // Σₜ pencil_coeffs[order][t]·pencil_ops[order][t]. Terms 0..num_points-1 are the
@@ -289,7 +290,7 @@ private:
   // Interpolate(); AddFrozenPole appends one correction term per frozen pole.
   // GetInterpolationOperator, Mult, and AddMult all read this single representation, so
   // they cannot disagree on the frozen corrections.
-  std::vector<std::vector<std::complex<double>>> pencil_coeffs;
+  std::vector<std::vector<std::complex<real_t>>> pencil_coeffs;
   std::vector<std::vector<const ComplexOperator *>> pencil_ops;
 
   // Ownership of the frozen-pole boundary matrices referenced by pencil_ops (the base
@@ -302,12 +303,12 @@ private:
 
 public:
   NewtonInterpolationOperator(
-      std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)> funcA2,
+      std::function<std::unique_ptr<ComplexOperator>(std::complex<real_t>)> funcA2,
       const int size);
 
   // Interpolate the A2 matrix between sigma_min and sigma_max with a Newton polynomial.
-  void Interpolate(const std::complex<double> sigma_min,
-                   const std::complex<double> sigma_max) override;
+  void Interpolate(const std::complex<real_t> sigma_min,
+                   const std::complex<real_t> sigma_max) override;
 
   // Get the interpolation operator of specified order.
   std::unique_ptr<ComplexOperator> GetInterpolationOperator(int order) const override;
@@ -320,8 +321,8 @@ public:
   // corrections are folded into the shared pencil representation, so subsequent
   // GetInterpolationOperator, Mult, and AddMult calls all include them.
   void AddFrozenPole(std::unique_ptr<ComplexOperator> M,
-                     const std::function<std::complex<double>(std::complex<double>)> &f,
-                     std::complex<double> lambda_target);
+                     const std::function<std::complex<real_t>(std::complex<real_t>)> &f,
+                     std::complex<real_t> lambda_target);
 
   // Decide between fitting and freezing a scalar coefficient f_full(λ) of a term
   // f_full(λ)·M of A2, where f_full = P + f_frozen with P a polynomial of degree ≤ 2
@@ -332,15 +333,15 @@ public:
   // more accurate, and reports both errors. Pass f_frozen = f_full to evaluate freezing the
   // whole coefficient. Must be called after Interpolate().
   bool
-  DetermineFrozen(const std::function<std::complex<double>(std::complex<double>)> &f_full,
-                  const std::function<std::complex<double>(std::complex<double>)> &f_frozen,
-                  std::complex<double> lambda_target, double &fit_err,
-                  double &freeze_err) const;
+  DetermineFrozen(const std::function<std::complex<real_t>(std::complex<real_t>)> &f_full,
+                  const std::function<std::complex<real_t>(std::complex<real_t>)> &f_frozen,
+                  std::complex<real_t> lambda_target, real_t &fit_err,
+                  real_t &freeze_err) const;
 
   // Perform multiplication with interpolation operator of specified order.
   void Mult(int order, const ComplexVector &x, ComplexVector &y) const override;
   void AddMult(int order, const ComplexVector &x, ComplexVector &y,
-               std::complex<double> a = 1.0) const override;
+               std::complex<real_t> a = 1.0) const override;
 };
 
 }  // namespace palace
