@@ -1303,7 +1303,7 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     {
       Refuse("JSON-SHA", row.name);
     }
-    if (archive)
+    if (archive && !options.json_only)
     {
       ReadBuildArrays(dir, e, index, options, build);  // R3 - R9
     }
@@ -1320,6 +1320,48 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     build = StoredBuild{row, StoreRefusal{"FIELD-TYPE", x.what()}};
   }
   return build;
+}
+
+SheetContacts ReadSheetContacts(const fs::path &store, const StoredBuild &build)
+{
+  SheetContacts contacts;
+  if (build.refusal)
+  {
+    contacts.refusal = build.refusal;
+    return contacts;
+  }
+  try
+  {
+    const auto &e = build.entry;
+    if (e.at("family") != "3D" || e.at("npz_sha256").is_null())
+    {
+      Refuse("FIELD-TYPE", build.row.name + ": no 3D archive to read contacts from");
+    }
+    const auto names = MemberNames(e);
+    const auto A = ReadArchive(store / build.row.name / "entry.npz", names);  // R3
+    CheckShapes(e, A, names);
+    const auto a = TypedArrays(e, A);
+    CheckZeroAndFrame(e, a);  // R4
+    CheckIndices(e, a);       // R5
+    for (std::size_t v = 0; v < a.n; v++)
+    {
+      if (a.sheet[v] == 1)
+      {
+        contacts.rows.push_back({static_cast<std::int32_t>(v),
+                                 {a.X[3 * v], a.X[3 * v + 1], a.X[3 * v + 2]},
+                                 a.group[v]});
+      }
+    }
+  }
+  catch (const RefusedError &r)
+  {
+    contacts = SheetContacts{r.refusal, {}};
+  }
+  catch (const json::exception &x)
+  {
+    contacts = SheetContacts{StoreRefusal{"FIELD-TYPE", x.what()}, {}};
+  }
+  return contacts;
 }
 
 StoreIndex ReadStoreIndex(const fs::path &store, const StoreReadOptions &options)

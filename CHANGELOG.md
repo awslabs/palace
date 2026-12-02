@@ -134,6 +134,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (rulings P7-R33, P7-R35), the entry CONDUCTORS above the 2 % spread; the owners' dump
     records gathered on the root (`identificationv2placement.cpp`, compiled as the operator's
     unit). Its tests (T-RANK (a), (c)) run at every rank count, partition and a renumbered mesh.
+  - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
+    reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
+    schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
+    (`ReadSheetContacts`: index, x y z in the build frame and group of each SHEET contact, after
+    the page's R3 to R5 on its archive).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

@@ -1588,3 +1588,175 @@ TEST_CASE("IdentificationV2 store: the scope of NO-SHARED-GROUP is one constant 
   CHECK(WallComponentRefusal(components, StoreRunKind::kElectrostatic) ==
         std::nullopt);  // the reader's default is the constant
 }
+
+namespace
+{
+
+// The page's checks by the stage that runs them (ruling P6-R24): the archive's R3 to R5
+// (what a candidate's contact rows pass) and R6 to R9 (the full read's alone); every other
+// name is a check of entry.json or the index (R1, R2, R10).
+const std::set<std::string> kArchiveChecksR3R5 = {
+    "ZIP",   "CRC",   "DEFLATED", "MEMBER-MISSING", "MEMBER-EXTRA", "NPY-FORMAT",
+    "DTYPE", "ORDER", "SHAPE",    "CHECK-IN-Q",     "NONFINITE",    "ZERO",
+    "FRAME", "INDEX", "SHEET",    "DEGENERATE",     "GROUPS"};
+const std::set<std::string> kArchiveChecksR6R9 = {
+    "NORMAL-INWARD", "NO-CONTACT",  "NO-SHEET-CONTACT", "NO-SHARED-GROUP",
+    "BASIS",         "ORTHONORMAL", "SYMMETRY",         "CHECK",
+    "SLOTS",         "STRUCTURE"};
+
+// The check of a word "REFUSED <check>" (READ: "READ").
+std::string CheckOf(const std::string &word)
+{
+  return word.starts_with("REFUSED ") ? word.substr(8, word.find(' ', 8) - 8) : word;
+}
+
+bool ArchiveStage(const std::string &check)
+{
+  return check == "NPZ-SHA" || kArchiveChecksR3R5.contains(check) ||
+         kArchiveChecksR6R9.contains(check);
+}
+
+// Every plant of the page's checks (the planted-fault case's list).
+std::vector<Plant> AllPlants()
+{
+  std::vector<Plant> plants;
+  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+                    ResponseAndStampPlants(), ListingAndIndexPlants()})
+  {
+    plants.insert(plants.end(), part.begin(), part.end());
+  }
+  return plants;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: the JSON-only read opens no archive (P6-R24 (a))",
+                 "[identificationv2][Serial]")
+{
+  // Ruling P6-R24 (a): R1, R2 and R10 alone. Every build of the test library reads with its
+  // entry.json and no arrays; each plant the full read refuses at R1, R2 or R10 is refused
+  // by the same name; no archive check ever refuses a JSON-only read; an archive that is
+  // not one at all: READ, against the full read's ZIP.
+  StoreReadOptions full, json_only;
+  full.developer = json_only.developer = true;
+  json_only.json_only = true;
+  const auto index = ReadStoreIndex(StoreDir(), full);
+  REQUIRE(!index.refusal);
+  for (const auto &row : index.rows)
+  {
+    CAPTURE(row.name);
+    const auto a = ReadStoredBuild(StoreDir(), index, row, false, json_only);
+    const auto b = ReadStoredBuild(StoreDir(), index, row, false, full);
+    CHECK((!a.refusal && !b.refusal && !a.has_arrays && a.stored.X.empty()));
+    CHECK((a.entry == b.entry && a.row.name == b.row.name));
+  }
+  full.check_npz_sha256 = true;  // as the planted-fault case reads
+  std::size_t same = 0, read = 0;
+  const auto plants = AllPlants();
+  for (std::size_t k = 0; k < plants.size(); k++)
+  {
+    CAPTURE(plants[k].what);
+    auto p = CopyBuild(temp_dir / ("case" + std::to_string(k)), plants[k].role);
+    plants[k].plant(p);
+    WritePlanted(p);
+    const auto word = Word(p.store, full), json_word = Word(p.store, json_only);
+    if (!ArchiveStage(CheckOf(word)))
+    {
+      CHECK(json_word == word);
+      same++;
+    }
+    else
+    {
+      CHECK(json_word == "READ");
+      read += json_word == "READ";
+    }
+    fs::remove_all(p.store.parent_path());
+  }
+  CHECK(plants.size() == 76);
+  CHECK(same == 38);  // the plants of R1, R2, R10 and the index
+  CHECK(read == 38);  // the archive's plants, which a JSON-only read does not see
+  auto p = CopyBuild(temp_dir / "not-an-archive", "window");
+  p.archive = "not an archive";
+  WritePlanted(p);
+  full.check_npz_sha256 = false;
+  CHECK(Word(p.store, full) == "REFUSED ZIP");
+  CHECK(Word(p.store, json_only) == "READ");
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: a candidate's sheet-contact rows (P6-R24 (c))",
+                 "[identificationv2][Serial]")
+{
+  // Ruling P6-R24 (c): per SHEET contact its index, x y z and group, bit for bit the full
+  // read's, from a JSON-only read; a section or a build without an archive: FIELD-TYPE.
+  StoreReadOptions full, json_only;
+  full.developer = json_only.developer = true;
+  json_only.json_only = true;
+  const auto index = ReadStoreIndex(StoreDir(), full);
+  std::vector<std::size_t> counts;
+  for (const auto &row : index.rows)
+  {
+    CAPTURE(row.name);
+    const auto contacts = ReadSheetContacts(
+        StoreDir(), ReadStoredBuild(StoreDir(), index, row, false, json_only));
+    if (row.family != "3D")
+    {
+      CHECK((contacts.refusal && contacts.refusal->check == "FIELD-TYPE"));
+      continue;
+    }
+    REQUIRE(!contacts.refusal);
+    const auto b = ReadStoredBuild(StoreDir(), index, row, false, full);
+    std::size_t k = 0;
+    for (std::size_t v = 0; v < b.sheet.size(); v++)
+    {
+      if (b.sheet[v] == 1 && k < contacts.rows.size())
+      {
+        const auto &r = contacts.rows[k++];
+        CHECK((r.vertex == static_cast<std::int32_t>(v) && r.group == b.stored.group[v]));
+        CHECK(std::memcmp(r.x.data(), b.stored.X.data() + 3 * v, 3 * sizeof(double)) == 0);
+      }
+    }
+    CHECK(k == contacts.rows.size());
+    counts.push_back(k);
+  }
+  std::sort(counts.begin(), counts.end());
+  CHECK(counts == std::vector<std::size_t>{32, 35, 47});  // O4 cut, O4 window, S7 window
+  // Every plant: refused by the full read's name at R1 to R5 (the same order of the same
+  // checks), read at R6 to R9 (the full read's: the lookup's next candidate in rank) and
+  // where only the archive's sha256 is planted; FIELD-TYPE for a section's.
+  full.check_npz_sha256 = true;
+  std::size_t refused = 0, read = 0, skipped = 0;
+  const auto plants = AllPlants();
+  for (std::size_t k = 0; k < plants.size(); k++)
+  {
+    CAPTURE(plants[k].what);
+    auto p = CopyBuild(temp_dir / ("case" + std::to_string(k)), plants[k].role);
+    plants[k].plant(p);
+    WritePlanted(p);
+    const auto word = Word(p.store, full), check = CheckOf(word);
+    const auto planted = ReadStoreIndex(p.store, json_only);
+    if (planted.refusal || word.find("SERVED") != std::string::npos || planted.rows.empty())
+    {
+      skipped++;  // the index's refusals: no build is read
+      fs::remove_all(p.store.parent_path());
+      continue;
+    }
+    const auto contacts =
+        ReadSheetContacts(p.store, ReadStoredBuild(p.store, planted, planted.rows.at(0),
+                                                   planted.rows.size() > 1, json_only));
+    const auto got = contacts.refusal ? contacts.refusal->check : std::string("READ");
+    const bool json_stage = !ArchiveStage(check) && check != "READ";
+    const std::string want = json_stage                           ? check
+                             : p.section                          ? "FIELD-TYPE"
+                             : kArchiveChecksR3R5.contains(check) ? check
+                                                                  : "READ";
+    CHECK((got == want || (check == "NPZ-SHA" && kArchiveChecksR3R5.contains(got))));
+    refused += got != "READ";
+    read += got == "READ";
+    fs::remove_all(p.store.parent_path());
+  }
+  CHECK(refused == 58);  // R1 to R5, and the sections' FIELD-TYPE
+  CHECK(read == 12);     // R6 to R9 and NPZ-SHA: placed, then refused by the full read
+  CHECK(skipped == 6);   // the index refused: no build read
+}

@@ -89,10 +89,14 @@ enum class StoreRunKind : std::uint8_t
 // developer: the run's "Developer": true, without which a TEST library is refused by name
 // (TEST-LIBRARY, SCH-R16). check_npz_sha256: entry.json's npz_sha256 checked against the
 // archive (NPZ-SHA, page F5 (1): the product checks it only under a developer option).
+// json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
+// load): the page's R1, R2 and R10 alone, no archive opened (has_arrays false; its
+// archive's checks R3 to R9 run at the build's full read, which may still refuse it).
 struct StoreReadOptions
 {
   bool developer = false;
   bool check_npz_sha256 = false;
+  bool json_only = false;
   StoreRunKind run = StoreRunKind::kElectrostatic;
 };
 
@@ -172,10 +176,32 @@ struct StoredBuild
 // to R10 (the stamps against the index, the Test flag, the listing), and between R7 and R8
 // WallComponentRefusal on a 3D wall's components (NO-SHEET-CONTACT for every run,
 // NO-SHARED-GROUP for a Maxwell run only); then the core's PrepareStoredEntry.
-// `listed_twice`: its name is listed more than once (LISTING).
+// `listed_twice`: its name is listed more than once (LISTING). With options.json_only: R1,
+// R2 and R10 alone (ruling P6-R24 (a)).
 StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options);
+
+// A CANDIDATE'S SHEET-CONTACT ROWS (ruling P6-R24 (c); P6 note 7.7, 14.2 (c)): what the
+// lookup places a candidate by. Per vertex of sheet flag 1, in vertex order, its index, x y
+// z in the build frame (um; the plane it lies on is its z against the frame's z0, read by
+// the caller) and its group, from `build`'s archive (its read, JSON-only or full, gives the
+// entry) by the page's R3 (ZIP to ORDER), the shapes, R4 (ZERO, FRAME) and R5 (INDEX,
+// SHEET, ...). R6 to R9 are the full read's: a candidate it refuses leaves its owner to the
+// next candidate in rank (P6-R24). A refused build keeps its refusal; a section or a build
+// without an archive: FIELD-TYPE.
+struct SheetContactRow
+{
+  std::int32_t vertex = 0;
+  std::array<double, 3> x = {0.0, 0.0, 0.0};
+  std::int32_t group = 0;
+};
+struct SheetContacts
+{
+  std::optional<StoreRefusal> refusal;
+  std::vector<SheetContactRow> rows;
+};
+SheetContacts ReadSheetContacts(const fs::path &store, const StoredBuild &build);
 
 // Every listed build and every refused key in words, as the reference reader writes them
 // (tools/schema2.py read_library, SCH-R30): name -> "READ" or "REFUSED <check>", "key

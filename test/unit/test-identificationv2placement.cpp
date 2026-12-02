@@ -633,3 +633,42 @@ TEST_CASE("IdentificationV2 mesh side: the vertex values in the binary64 dump",
     CHECK(std::memcmp(values.data() + at[r], v.data(), v.size() * sizeof(double)) == 0);
   }
 }
+
+TEST_CASE("IdentificationV2 mesh side: the gather orders the owners' records",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Records handed out of order on every rank (owners and fields descending, the higher
+  // ranks' owners first): the root holds them all by (owner, field), every value intact.
+  const int rank = Mpi::Rank(MPI_COMM_WORLD), np = Mpi::Size(MPI_COMM_WORLD);
+  std::vector<OwnerDumpRecord> mine;
+  for (int k = 2; k >= 0; k--)
+  {
+    for (int field = 1; field >= 0; field--)
+    {
+      const std::int64_t owner = 10 * (np - rank) + k;
+      mine.push_back({owner,
+                      field,
+                      "3d/e" + std::to_string(owner),
+                      std::vector<double>(k + 1, 0.5 * owner + field),
+                      {},
+                      {double(field)}});
+      mine.back().energies = {{"SA", 1.0 * owner}, {"MS", -0.0}};
+    }
+  }
+  const auto all = GatherOwnerDumpRecords(mine, MPI_COMM_WORLD);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(all.empty());
+    return;
+  }
+  REQUIRE(all.size() == 6 * static_cast<std::size_t>(np));
+  for (std::size_t i = 0; i < all.size(); i++)
+  {
+    const auto &r = all[i];
+    const std::int64_t owner = 10 * (1 + static_cast<std::int64_t>(i) / 6) + (i % 6) / 2;
+    CHECK((r.owner == owner && r.field == static_cast<int>(i % 2)));
+    CHECK((r.entry == "3d/e" + std::to_string(owner) && r.group_potentials.size() == 1));
+    CHECK(r.vertex_values == std::vector<double>(owner % 10 + 1, 0.5 * owner + r.field));
+    CHECK((r.energies.size() == 2 && std::signbit(r.energies[1].energy)));
+  }
+}
