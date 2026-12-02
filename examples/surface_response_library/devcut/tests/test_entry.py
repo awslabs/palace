@@ -119,6 +119,18 @@ class EntryWriter(unittest.TestCase):
         with open(os.path.join(self.tmp, "t", "check.csv")) as f:
             self.assertEqual(f.read().splitlines()[1].split(",")[3], "%.17g" % want)
 
+    def test_a_version_1_problem_names_its_kind_in_the_lanes_spellings(self):
+        p = os.path.join(self.tmp, "p.json")
+        got = []
+        for mk in ("single vertex", "PORT", "FACING-OTHER", "PLAIN", "compound", "window"):
+            se.dump(p, {"version": 1, "model_kind": mk, "kind": "x", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0})
+            try:
+                got.append(entry.read_problem(p)["kind"])
+            except entry.InputRefused:
+                got.append(None)
+        self.assertEqual(got, ["corner-single-vertex", "window-port", "window-facing-other", "window-plain", "corner-compound",
+                               None])
+
     def test_a_model_the_build_did_not_make_is_stored_not_built_with_its_cause(self):
         """X1, X2: the build's NUMBER (MESH-GATE, its chain), no wall made: no archive, npz_sha256 null."""
         se.write_model(self.tmp, built=False)

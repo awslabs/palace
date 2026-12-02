@@ -53,7 +53,7 @@ def read_problem(path):
         prof, key, kind, t_R = P["profile"], P["key_digest"], P["kind"], float(P["t_R"])
     elif v == 1:
         prof, key = dict(zip(PROFILE_NAMES, P["profile"])), hashlib.sha256(raw).hexdigest()
-        kind, t_R = KIND_OF_V1.get(P.get("model_kind") or P["kind"]), T_R_OF_RECORD
+        kind, t_R = KIND_OF_V1.get(str(P.get("model_kind") or P["kind"]).lower().replace(" ", "_")), T_R_OF_RECORD
     else:
         raise InputRefused("problem %s: version %r" % (path, v))
     if kind is None or sorted(prof) != sorted(PROFILE_NAMES):
