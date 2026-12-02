@@ -493,6 +493,14 @@ class Library:
     levels_um: tuple
     rule_version: str
     t_R: float = 0.02
+    test: bool = False  # a TEST library (its index Test true), as its caller states
+
+
+def held_profile(smp, library):
+    """Ruling P10AE-R21: until the rounded section's miss against today's 2D coupon is
+    located, a section with a rounding radius above 0 is stored in a TEST library only."""
+    p = smp["profile"]
+    return not library.test and (p["r_top"] > 0.0 or p["r_bot"] > 0.0)
 
 
 def recorded_field(rec, legs, work):
@@ -612,6 +620,8 @@ def write_build(store, work, library, rank):
     try:
         if S.sha(smp) != rec["sha"]:
             raise ValueError("REFUSED-INPUT the SMP's sha is not its record's")
+        if held_profile(smp, library):
+            raise ValueError("PROFILE rounded 2D sections wait for ruling P10AE-R21")
         state, nb = state_of(rec, smp)
         e = entry_json(work, rec, smp, library, rank, state, nb)
     except ValueError as err:
