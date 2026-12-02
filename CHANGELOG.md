@@ -132,6 +132,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the developer bridge it equals the file's per-chain readings and the statement's
     per-point goldens. `Read` refuses a guard of another domain than the classification's.
     Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P2, THE FOLD DECISION (worker A; on no path yet):
+    `DecideFolds` reads every UNDECIDED edge (on the metal triangles) and every
+    DIEL-UNDECIDED edge (on the interface surface) SMOOTH or a fold by the class statement on
+    its normal section, as version 2.1 of the fold-pin lane's page pins it (the flood and
+    the cut on P1's common subdivision, the fan at a node on the plane, the straightest
+    continuation at a branching point with ties walked, the frame and the sense by the
+    guard); the classes after (a facet edge, F, F_box, DIEL) and the perimeter;
+    `RebuildChainsAfterFolds`; the frame of a chain off the z planes
+    (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
+    file. Nothing calls them yet: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

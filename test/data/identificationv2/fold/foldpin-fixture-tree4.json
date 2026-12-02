@@ -1,0 +1,96 @@
+{
+"edges": [
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+1",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+],
+[
+"-0x1.6ccccccccccccp+0",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 16
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+0",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+],
+[
+"0x0.0p+0",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 16
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+],
+[
+"0x1.6ccccccccccccp+0",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 16
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"0x1.6ccccccccccccp+0",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+],
+[
+"0x1.6ccccccccccccp+1",
+"-0x1.0000000000000p-1",
+"0x1.1a62633145c07p-54"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 16
+}
+],
+"head": {
+"foldpin": "6ef7425b6c9fb2bf",
+"golden": "FOLD-PIN.md version 2 (foldpin.PIN = PIN1 + order 'turn' (FP-R6) + fan (FP-R2))",
+"implementation": "CPython",
+"numpy": "2.5.5",
+"python": "3.13.12",
+"set": "tree4"
+}
+}
