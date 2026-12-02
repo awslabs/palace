@@ -122,7 +122,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     members' templates and reasons, the loop window and `read()`, every decision through
     the guard with its first-order factor. Fed the pinned file's own stage-A arrays through
     the developer bridge it equals the file's per-chain readings and the statement's
-    per-point goldens. Nothing calls it yet: every output is unchanged.
+    per-point goldens. `Read` refuses a guard of another domain than the classification's.
+    Nothing calls it yet: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

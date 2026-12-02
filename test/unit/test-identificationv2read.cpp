@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <catch2/catch_message.hpp>
@@ -91,4 +92,20 @@ TEST_CASE("IdentificationV2 statement reads a null chain as a section with no ke
     CHECK((r.nsub[i] == 0 && r.mask[i] == 0 && !r.band[i] && !r.coarse[i] && !r.poly[i]));
     CHECK((!r.tail[i] && r.tail_cls[i] == identv2::TailCode::kNone));
   }
+}
+
+TEST_CASE("IdentificationV2 statement read refuses a guard of another domain",
+          "[identificationv2][Serial]")
+{
+  // [10ah:1251]: read() rebinds the guard to the classification's domain (_G.use(res));
+  // the C++ Read takes the caller's guard and refuses one of another domain X.
+  const identv2::Guard guard(10.0), other(11.0);
+  identv2::ReadingAtoms atoms;
+  atoms.null = true;
+  atoms.P = {1.0, 2.0, 1.0, 2.0};
+  const auto res = identv2::StageB(guard, atoms, {}, true);
+  const std::vector<double> q{0.0, 0.5};
+  CHECK(res.guard_X == 10.0);
+  CHECK_NOTHROW(identv2::Read(guard, res, q));
+  CHECK_THROWS_AS(identv2::Read(other, res, q), std::invalid_argument);
 }

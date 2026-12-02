@@ -13,6 +13,7 @@
 #include <limits>
 #include <numbers>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -534,9 +535,14 @@ void ReadTail(const Guard &guard, const ChainReading &res, std::span<const doubl
 }  // namespace
 
 // read(res, q) [10ah:1247-1350] (its S-VTX band reach site 10a:1158:21, S-FOLD's 1161:21,
-// the loop band's 1194:39, S-POLY's 1204:26).
+// the loop band's 1194:39, S-POLY's 1204:26). Python's read() first rebinds the guard to
+// the classification's (_G.use(res)): a guard of another domain is refused here.
 PointReading Read(const Guard &guard, const ChainReading &res, std::span<const double> q_in)
 {
+  if (guard.X() != res.guard_X)
+  {
+    throw std::invalid_argument("Read: the guard's domain X is not the classification's");
+  }
   const auto &at = res.atoms;
   const auto &p = res.p;
   const std::size_t n = q_in.size();
