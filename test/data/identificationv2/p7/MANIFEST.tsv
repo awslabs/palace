@@ -1,0 +1,9 @@
+# Identification v2, package P7 (commit p7-2): three stored entries of end-to-end round 6 (identv2-e2e runs/r6:
+# O4 win w0005, S7 win w0005, S7 win w0017: 1, 2 and 3 conductor groups; the wall, the groups, the rows, Palace's
+# responses with the CHECK / CHECK2 energies) and per served member the offline reference drive3.py's form (ii)
+# load, potentials, amplitudes and energies on round 6's bm field, beside route6's nodal values; written by lane
+# idv2-p7c1's bin/p7_2_testdata.py (numpy.savez, every array binary64).
+# file	bytes	sha256
+r6-O4-win-w0005.npz	1547302	40e4a162585bf2a8987df186d6e2da9e97773898e2082b7a6824857b4ac0e733
+r6-S7-win-w0005.npz	1575610	c0adfccc8fa5a7488b147bf9d7e5460f39562f303229e2243af692c6684c8443
+r6-S7-win-w0017.npz	3590640	8604037580235559319a0f92990ade13deb8f11aa11665b75b01992c13059f07

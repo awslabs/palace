@@ -93,6 +93,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the switch off nothing of it runs and every output is unchanged. The metal attribute set of
     the metal-edge extraction is now one function, `MetalBoundaryConditionsByAttribute`
     (unchanged). For a designer nothing changes.
+  - IDENTIFICATION v2, PACKAGE P7 (the application of stored responses; in progress; decision
+    2478): THE SURFACE-RESPONSE POINT LOCATOR MOVED, with no change of behaviour, out of
+    `surfaceresponseoperator.cpp` into `palace/models/surfaceresponselocator.hpp` /
+    `.cpp` (`ElementBox`, `ElementPointLocator`, `DistributedPointLocator`, their exchange
+    helpers and `ResolveMaxwellLineCoverage`; the class bodies stay inline in the header,
+    as the operator's unit compiled them before), so that the new identification's
+    application can locate its walls with them; a unit case checks the moved classes and
+    `LocateDistributedPoints` / `FindMaxwellSegmentIntersections` against answers recorded
+    before the move, bit for bit. Every output is unchanged. THE ARRAY CORE of the application
+    (`palace/models/identificationv2application.hpp` / `.cpp`, standard C++ only, compiled
+    with contraction off as P1's array units; reached by unit tests only): a stored entry as
+    arrays (a window's or corner cut's wall triangles, or a section's closed polyline; its
+    contact groups, drive rows and responses), the at-load checks (a refused entry is named,
+    reason STAMP), the gauge's mass products, the L2 projection of a wall load with the
+    contacts at their conductors' potentials in the reference conductor's gauge (the reference
+    and lift parts subtracted at the vertices; no mass inverse), the energies
+    per owned slot, and a corner member's sub-slots (their cover chained along the member's
+    stretch by geometry, no stored order read; reason SLOTS when more than 2 t of the stretch
+    is uncovered or a sub-slot reaches more than 2 t beyond an end); its test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
