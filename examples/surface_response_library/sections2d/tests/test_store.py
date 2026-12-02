@@ -35,7 +35,8 @@ LIBRARY = ST.Library("THEORY", LEVELS, "10a")
 def index_writer(store, rows):
     """THE STAND-IN of the job driver's one index writer (tests only): the reference's
     new_index as a PRODUCT library (Test false) with the first entry's stamps, the rows
-    added to Sections in rank order, written by the reference's write_index."""
+    added to Sections in rank order, written by the reference's write_index (which lists
+    again a stored build no row names and marks each key's served build: SCH-R22)."""
     path = os.path.join(store, "process-library.json")
     if os.path.exists(path):
         with open(path) as f:
@@ -66,6 +67,24 @@ def make_work(root, name, smp, env=None):
 def read_back(store):
     """The reference reader on the store as a product library: {name: word}."""
     return REF.read_library(store, developer=False)[1]
+
+
+def index_of(store):
+    with open(os.path.join(store, "process-library.json")) as f:
+        return json.load(f)
+
+
+def plant_not_built(root, built):
+    """PLANTED: a copy of the built work directory whose record says NOT BUILT by
+    CONVERGENCE (the same key: a re-make that failed)."""
+    work = os.path.join(root, "nb-planted")
+    if not os.path.exists(work):
+        shutil.copytree(built, work)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(work, "build-record.json"), "w") as f:
+            json.dump(dict(rec, status="NOT BUILT", causes=["CONVERGENCE"]), f)
+    return work
 
 
 def _records(d):
@@ -173,8 +192,41 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([first["name"][-5:], second["name"][-5:]], ["b0001", "b0002"])
         with open(os.path.join(store, second["name"], "entry.json")) as f:
             self.assertEqual(json.load(f)["supersedes"], first["name"])
-        self.assertEqual((first["served"], second["served"]), (True, False))
+        self.assertEqual((first["served"], second["served"]), (False, False))  # SCH-R22
         ST.publish_batch(store, [first, second], index_writer)
+        served = [r["name"][-5:] for r in index_of(store)["Sections"] if r["served"]]
+        self.assertEqual(served, ["b0002"])  # the newest BUILT
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_the_served_build_is_the_newest_built_and_each_change_is_one_row(self):
+        # SCH-R22, the reference's sequence (i): NOT-BUILT, BUILT, NOT-BUILT, BUILT of a key
+        nb, store = plant_not_built(self.tmp, self.built), self.store()
+        for work, want in (
+            (nb, "b0001"),
+            (self.built, "b0002"),
+            (nb, "b0002"),
+            (self.built, "b0004"),
+        ):
+            _, row = ST.write_build(store, work, LIBRARY, rank=0)
+            ST.publish_batch(store, [row], index_writer)
+            idx = index_of(store)
+            served = [r["name"][-5:] for r in idx["Sections"] if r["served"]]
+            self.assertEqual(served, [want])
+        moves = [(c["from"][-5:], c["to"][-5:], c["why"]) for c in idx["Changes"]]
+        want = [("b0001", "b0002", "newest BUILT"), ("b0002", "b0004", "newest BUILT")]
+        self.assertEqual(moves, want)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_a_stored_build_no_row_names_is_listed_again_from_its_entry_json(self):
+        # sequence (iii): a writer stopped between the store and the index
+        store = self.store()
+        _, lost = ST.write_build(store, self.built, LIBRARY, rank=0)
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        mine = ST.index_row(os.path.join(store, lost["name"]))
+        self.assertEqual(mine, REF.index_row(store, lost["name"]))
+        ST.publish_batch(store, [row], index_writer)
+        rows = sorted((r["name"][-5:], r["served"]) for r in index_of(store)["Sections"])
+        self.assertEqual(rows, [("b0001", False), ("b0002", True)])
         self.assertEqual(set(read_back(store).values()), {"READ"})
 
     def test_the_trace_tool_remakes_the_build_traces_byte_for_byte(self):

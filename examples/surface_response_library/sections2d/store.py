@@ -18,9 +18,12 @@ its basis and no Q (X1), a WALL section in the same form, as a state with not_bu
 <store>/.lock/<sha> (an atomic mkdir) lets one driver build a sha at a time. THE INDEX IS
 NOT WRITTEN HERE (I3, Z5 (b); ruling P10AE-R17): after each batch the store calls THE ONE
 INDEX WRITER, the job driver's, through publish_batch(store, rows, index_writer): rows are
-the batch's Sections rows {key, name, entry_json_sha256, state, served, rank} (I3); the
-writer takes <store>/.lock/index by an atomic mkdir, reports a stale lock and never breaks
-it, and rewrites process-library.json as .partial + rename. write_file writes entry.json and
+the batch's Sections rows {key, name, entry_json_sha256, state, served, rank} (I3;
+index_row, served false); the writer takes <store>/.lock/index by an atomic mkdir, reports
+a stale lock and never breaks it, lists again every stored build no row names, marks each
+key's served build (SCH-R22: the newest BUILT, else WALL, else NOT-BUILT; one Changes row
+a change) and rewrites process-library.json as .partial + rename. write_file writes
+entry.json and
 entry.npz; write_records writes the records and read_record reads one back (I2). THE PAGE'S
 LINES: C5 l.21 (atomic write), B l.47-73 (entry.json), F1-F2 l.75-116 (entry.npz), G2 l.121
 (groups), N5 l.154 (the knots counterclockwise), S1 l.157 (one slot), Q1-Q2 l.166-176
@@ -644,12 +647,20 @@ def publish(part, target, work, rec, smp, e, state):
         shutil.rmtree(part)
         return "ENTRY REFUSED-INPUT %s - (%s)" % (e["name"], problem), None
     os.rename(part, target)
-    with open(os.path.join(target, "entry.json"), "rb") as f:
-        js = sha256_of(f.read())
-    row = {"key": e["key"], "name": e["name"], "entry_json_sha256": js, "state": state}
-    row.update(served=e["supersedes"] is None, rank=e["rank"])
     word = "NOT-BUILT" if state == "NOT-BUILT" else "STORED"
-    return "ENTRY %s %s %s" % (word, e["name"], e["npz_sha256"] or "-"), row
+    return "ENTRY %s %s %s" % (word, e["name"], e["npz_sha256"] or "-"), index_row(target)
+
+
+def index_row(entry_dir):
+    """I3: a stored build's Sections row made from its entry.json, served false: the one
+    index writer marks each key's served build (SCH-R22) and lists again, from this row, a
+    stored build that no row names."""
+    with open(os.path.join(entry_dir, "entry.json"), "rb") as f:
+        raw = f.read()
+    e = json.loads(raw)
+    row = {"key": e["key"], "name": e["name"], "entry_json_sha256": sha256_of(raw)}
+    row.update(state=e["state"], served=False, rank=e["rank"])
+    return row
 
 
 def parent_of(smp, library):
@@ -706,7 +717,8 @@ def release(store, smp):
 def publish_batch(store, rows, index_writer):
     """I3, Z5 (b): the batch's index rows handed to THE ONE INDEX WRITER (the job driver's;
     ruling P10AE-R17): index_writer(store, rows) takes <store>/.lock/index, lists the rows
-    in process-library.json (.partial + rename) and returns its exit word; a held lock is
+    and every stored build no row names in process-library.json, marks each key's served
+    build (SCH-R22; .partial + rename) and returns its exit word; a held lock is
     reported, never broken. The store writes no index."""
     return index_writer(store, [dict(r) for r in rows]) if rows else "INDEX NOTHING"
 
