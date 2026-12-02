@@ -10,19 +10,29 @@
 //   palace-idv2-bridge filter <family .npz or directory of .npy> <out dir>
 // writes per chain <case>#<k>__kept ('<i8', the kept raw indices) and <case>#<k>__Pk
 // ('<f8', the kept rows x, y flattened) as .npy files, and one line per family to stdout.
+// The chips' modes (stage B5; design note G7 (i), G13): classify (StageA and StageB on a
+// set's or a chip's stage-A inputs, out/a and out/r as the assets' columns), chip
+// (ClassifyChains on a pass's dump as the seam runs it: out/dump the statement's files,
+// out/r and out/a) and select (chains of a column set by index, in order).
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
+#include <nlohmann/json.hpp>
 #include "identificationv2statementio.hpp"
+#include "models/identificationv2.hpp"
+#include "models/identificationv2mesh.hpp"
 #include "stageb-testing.hpp"
 
 using namespace palace;
@@ -87,6 +97,198 @@ identv2::io::Columns StageBOfAsset(const std::string &path, std::size_t &chains)
   return identv2::io::ReadingColumns(out);
 }
 
+// THE STAGE-A INPUTS of a set or a chip (<set>-in.npz: stagea_inputs.py's, or worker A's
+// chip gate inputs): per chain P (rows x, y as classify_chain read them), closed,
+// metal_left and the guard's X.
+struct InputChain
+{
+  identv2::StatementChain chain;
+  double X = 0.0;
+};
+template <class T>
+std::vector<T> Values(const identv2::io::Columns &cols, const std::string &name)
+{
+  const auto &a = cols.at(name);
+  std::vector<T> v(a.data.size() / sizeof(T));
+  std::memcpy(v.data(), a.data.data(), v.size() * sizeof(T));
+  return v;
+}
+std::vector<InputChain> InputChains(const std::string &path)
+{
+  const auto cols = identv2::io::ReadColumns(path);
+  const auto P = Values<double>(cols, "P"), X = Values<double>(cols, "guard_X");
+  const auto off = Values<std::int64_t>(cols, "P.off");
+  const auto closed = Values<std::uint8_t>(cols, "closed");
+  const auto left = Values<std::uint8_t>(cols, "metal_left");
+  std::vector<InputChain> in;
+  for (std::size_t k = 0; k + 1 < off.size(); k++)
+  {
+    in.push_back({{std::vector<double>(P.begin() + off[k], P.begin() + off[k + 1]),
+                   closed[k] != 0, left[k] != 0},
+                  X[k]});
+  }
+  return in;
+}
+
+// THE STATEMENT ON A SET'S OR A CHIP'S OWN INPUTS (design note G7 (i), G13): per chain a
+// Guard on its X, StageA on its input, StageB with the stage-A asset's context nodes; out/a
+// the stage-A columns (the asset's 'others'), out/r the per-chain asset's.
+void ClassifyOfInputs(const std::string &inputs, const std::string &asset,
+                      const fs::path &out, std::size_t &chains)
+{
+  const auto in = InputChains(inputs);
+  auto a = identv2::io::StageAFromColumns(identv2::io::ReadColumns(asset));
+  if (a.size() != in.size())
+  {
+    throw std::runtime_error("classify: the inputs and the stage-A asset differ in chains");
+  }
+  std::vector<identv2::ChainReading> r;
+  for (std::size_t k = 0; k < in.size(); k++)
+  {
+    const identv2::Guard guard(in[k].X);
+    a[k].atoms = identv2::StageA(guard, in[k].chain);
+    r.push_back(identv2::StageB(guard, a[k].atoms, a[k].others, in[k].chain.metal_left));
+  }
+  identv2::io::WriteColumns(out / "a", identv2::io::StageAColumns(a));
+  identv2::io::WriteColumns(out / "r", identv2::io::ReadingColumns(r));
+  chains = in.size();
+}
+
+// P1's dump of a pass read back into what ClassifyChains reads (P1's AppendChain: per chain
+// its raw nodes in walk order, its pieces, its kept raw indices, its loop flag): the node
+// positions (raw_xyz), the pieces' metal normals (piece_nmetal), X and R (perimeter.json's
+// nondimensional ones, binary64 round trips) and the mesh length scale.
+struct DumpedStage
+{
+  identv2::EdgeClassification classification;
+  identv2::ChainSet chains;
+  double X = 0.0, R = 0.0, length_scale = 1.0;
+};
+DumpedStage ReadDump(const fs::path &dir)
+{
+  auto file = [&](const char *name)
+  {
+    std::ifstream f(dir / name, std::ios::binary);
+    return npy::ParseNpy(std::string(std::istreambuf_iterator<char>(f), {}));
+  };
+  auto i64 = [&](const char *name)
+  {
+    const auto a = file(name);
+    std::vector<std::int64_t> v(a.data.size() / sizeof(std::int64_t));
+    std::memcpy(v.data(), a.data.data(), v.size() * sizeof(std::int64_t));
+    return v;
+  };
+  const auto raw = npy::Float64Values(file("raw_xyz.npy"));
+  const auto nm = npy::Float64Values(file("piece_nmetal.npy"));
+  const auto off = i64("chain_offsets.npy"), kept = i64("kept.npy"),
+             koff = i64("kept_offsets.npy");
+  const std::string loop = file("chain_loop.npy").data;
+  DumpedStage d;
+  for (std::size_t i = 0; 3 * i + 2 < raw.size(); i++)
+  {
+    d.classification.node.push_back({raw[3 * i], raw[3 * i + 1], raw[3 * i + 2]});
+  }
+  for (std::size_t i = 0; 3 * i + 2 < nm.size(); i++)
+  {
+    d.classification.n_metal.push_back({nm[3 * i], nm[3 * i + 1], nm[3 * i + 2]});
+  }
+  std::int64_t piece = 0;
+  for (std::size_t k = 0; k + 1 < off.size(); k++)
+  {
+    identv2::EdgeChain ch;
+    ch.loop = loop.at(k) != 0;
+    for (std::int64_t i = off[k]; i < off[k + 1]; i++)
+    {
+      ch.node.push_back(i);
+    }
+    for (std::int64_t j = 0; j < (off[k + 1] - off[k]) - (ch.loop ? 0 : 1); j++)
+    {
+      ch.piece.push_back(piece++);
+    }
+    for (std::int64_t j = koff[k]; j < koff[k + 1]; j++)
+    {
+      ch.kept.push_back(std::size_t(kept[j]));
+    }
+    d.chains.chains.push_back(std::move(ch));
+  }
+  if (std::size_t(piece) != d.classification.n_metal.size())
+  {
+    throw std::runtime_error("chip: the dump's pieces are not its chains'");
+  }
+  std::ifstream table(dir / "perimeter.json");
+  const auto perimeter = nlohmann::json::parse(table);
+  d.X = perimeter.at("Nondimensional").at("X").get<double>();
+  d.R = perimeter.at("Nondimensional").at("R").get<double>();
+  d.length_scale = perimeter.at("MeshLengthRelativeScale").get<double>();
+  return d;
+}
+
+// THE STATEMENT STAGE ON A PASS'S DUMP (design note G7, G13): ClassifyChains on P1's dumped
+// chains, as the seam runs it: out/dump the statement's files (StatementDumpFiles of the
+// dump's points: byte-equal to the run's own when the bridge computes what the seam did),
+// out/r every chain's reading as the per-chain asset's columns (P1's order), out/a the
+// atoms with no context nodes (ClassifyChains keeps them inside).
+void ChipOfDump(const fs::path &dump, const fs::path &out, std::size_t &chains)
+{
+  const auto d = ReadDump(dump);
+  const auto stage = identv2::ClassifyChains(d.classification, d.chains, d.X, d.R);
+  const auto points =
+      identv2::StatementDumpPointsOf(stage, d.classification, d.chains, d.length_scale);
+  fs::create_directories(out / "dump");
+  identv2::WriteEdgeStageDump(
+      out / "dump", identv2::StatementDumpFiles(identv2::StatementDumpArrays(stage, points),
+                                                identv2::FoldDecision{}));
+  std::vector<identv2::ChainReading> r;
+  std::vector<identv2::io::StageAChain> a;
+  for (const auto &c : stage.chains)
+  {
+    r.push_back(c.reading);
+    a.push_back({c.reading.atoms, {}, c.reading.metal_left, c.reading.guard_X});
+  }
+  identv2::io::WriteColumns(out / "r", identv2::io::ReadingColumns(r));
+  identv2::io::WriteColumns(out / "a", identv2::io::StageAColumns(a));
+  chains = stage.chains.size();
+}
+
+// Chains of a column set picked by index, in the given order (one index a line), written
+// back (kind r: readings; a: stage-A chains, with no_others their context nodes dropped).
+void SelectChains(char kind, const std::string &columns, const std::string &list,
+                  const fs::path &out, bool no_others, std::size_t &chains)
+{
+  std::vector<std::size_t> pick;
+  std::ifstream f(list);
+  for (std::size_t k; f >> k;)
+  {
+    pick.push_back(k);
+  }
+  const auto cols = identv2::io::ReadColumns(columns);
+  if (kind == 'a')
+  {
+    const auto all = identv2::io::StageAFromColumns(cols);
+    std::vector<identv2::io::StageAChain> sel;
+    for (const auto k : pick)
+    {
+      sel.push_back(all.at(k));
+      if (no_others)
+      {
+        sel.back().others.clear();
+      }
+    }
+    identv2::io::WriteColumns(out, identv2::io::StageAColumns(sel));
+  }
+  else
+  {
+    const auto all = identv2::io::ReadingsFromColumns(cols);
+    std::vector<identv2::ChainReading> sel;
+    for (const auto k : pick)
+    {
+      sel.push_back(all.at(k));
+    }
+    identv2::io::WriteColumns(out, identv2::io::ReadingColumns(sel));
+  }
+  chains = pick.size();
+}
+
 }  // namespace
 
 int main(int argc, char *argv[])
@@ -95,6 +297,9 @@ int main(int argc, char *argv[])
   if (!((argc == 4 && (mode == "filter" || mode == "stageb")) ||
         (argc == 5 && mode == "read") || (argc == 4 && mode == "record") ||
         (argc == 5 && mode == "asset" &&
+         (std::string(argv[2]) == "r" || std::string(argv[2]) == "a")) ||
+        (argc == 5 && mode == "classify") || (argc == 4 && mode == "chip") ||
+        ((argc == 6 || argc == 7) && mode == "select" &&
          (std::string(argv[2]) == "r" || std::string(argv[2]) == "a"))))
   {
     std::cerr
@@ -103,7 +308,12 @@ int main(int argc, char *argv[])
            "       palace-idv2-bridge stageb <stage-A asset .npz or directory> <out dir>\n"
            "       palace-idv2-bridge read <stage-A asset> <points .npz or directory> <out "
            "dir>\n"
-           "       palace-idv2-bridge record <stage-A asset> <points .npz or directory>\n";
+           "       palace-idv2-bridge record <stage-A asset> <points .npz or directory>\n"
+           "       palace-idv2-bridge classify <stage-A inputs .npz> <stage-A asset> <out "
+           "dir>\n"
+           "       palace-idv2-bridge chip <a pass's dump directory> <out dir>\n"
+           "       palace-idv2-bridge select r|a <columns> <index list> <out dir> "
+           "[--no-others]\n";
     return 2;
   }
   try
@@ -137,6 +347,25 @@ int main(int argc, char *argv[])
       identv2::io::WriteColumns(argv[3], StageBOfAsset(argv[2], chains));
       std::cout << "bridge stageb: " << argv[2] << ": " << chains << " chains -> "
                 << argv[3] << "\n";
+      return 0;
+    }
+    if (mode == "classify" || mode == "chip" || mode == "select")
+    {
+      std::size_t chains = 0;
+      if (mode == "classify")
+      {
+        ClassifyOfInputs(argv[2], argv[3], argv[4], chains);
+      }
+      else if (mode == "chip")
+      {
+        ChipOfDump(argv[2], argv[3], chains);
+      }
+      else
+      {
+        SelectChains(argv[2][0], argv[3], argv[4], argv[5],
+                     argc == 7 && std::string(argv[6]) == "--no-others", chains);
+      }
+      std::cout << "bridge " << mode << ": " << argv[2] << ": " << chains << " chains\n";
       return 0;
     }
     if (mode == "asset")
