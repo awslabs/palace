@@ -143,6 +143,19 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
     return rec
 
 
+def gapgrade_fires(d, tag, R):
+    """P10b-3 fix (iv): P10c's class-bounded gapgrade trigger (devcut.jgap) read on the gate record of TAG (a corner
+    level's own), with the cut's facts and thick set, as base_and_retry reads it on the base's record."""
+    with open(os.path.join(d, "facts.json")) as f:
+        facts = json.load(f)
+    with open(os.path.join(d, "pset-thick.json")) as f:
+        pset = json.load(f)
+    with open(os.path.join(d, "gates-%s.json" % tag)) as f:
+        g = json.load(f)
+    squares = facts.get("port_squares", [])
+    return jgap.gapgrade_trigger(g, facts, pset, squares, jgap.junction_gap_class(pset, squares, R), R)
+
+
 def base_and_retry(w, dev, d, R):
     """the base attempt and, by rule, THE ONE RETRY (4.4; P10c 5.3-5.4): the cut's junction-gap class (devcut.jgap), the
     gapgrade retry where the class-bounded trigger holds, else the half by 4.4; the record of the builders' batch

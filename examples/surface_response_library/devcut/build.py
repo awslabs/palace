@@ -177,6 +177,8 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
                 L = dict(level(*args, vertex_zones=True, **cw), first=L)
             elif not cw and L["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, tag):
                 L = dict(level(*args, vertex_zones=vz, capped_cell_width=True), first=L)
+            elif not args[-1] and L["gates"]["failed"] == ["G4"] and mesh.gapgrade_fires(d, tag, R):  # P10b-3 (iv):
+                L = dict(level(*args[:-1], True, vertex_zones=vz, **cw), first=L)  # P10c's gapgrade at the level
             rec["levels"].append(L)
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
