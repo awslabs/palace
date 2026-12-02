@@ -586,4 +586,31 @@ PointReading Read(const Guard &guard, const ChainReading &res, std::span<const d
   return out;
 }
 
+// classify(chains) [10ah:1352-1363]: the guard set once (begin(): the stated domain X, else
+// the largest absolute coordinate of every chain), then per chain StageA and StageB with
+// its context nodes and metal_left; StageB keeps the guard's X (res['guard_X']).
+std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink)
+{
+  double X = input.X;
+  for (std::size_t k = 0; !(input.X > 0.0) && k < input.chains.size(); k++)
+  {
+    for (const double v : input.chains[k].P)
+    {
+      X = std::max(X, std::abs(v));
+    }
+  }
+  const Guard guard(X, sink);
+  std::vector<ChainReading> out;
+  out.reserve(input.chains.size());
+  for (std::size_t k = 0; k < input.chains.size(); k++)
+  {
+    const StatementChain &chain = input.chains[k];
+    const std::span<const double> others = (k < input.others.size())
+                                               ? std::span<const double>(input.others[k])
+                                               : std::span<const double>();
+    out.push_back(StageB(guard, StageA(guard, chain), others, chain.metal_left));
+  }
+  return out;
+}
+
 }  // namespace palace::identv2
