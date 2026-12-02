@@ -19,6 +19,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
