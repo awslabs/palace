@@ -165,6 +165,10 @@ gmsh.finalize()
     not account for it.
   - The derivatives of an eigenvalue are defined only if it is simple: for a degenerate
     mode, *Palace* warns and writes `null`.
+  - In 2D, the capacitances and inductances depend on the characteristic length
+    [`config["Model"]["Lc"]`](../config/reference.md#config-model), which by default is
+    the largest extent of the mesh, and so moves with it. The derivatives hold it fixed:
+    set it for them to be those of simulations on morphed meshes.
   - A velocity must keep each lumped port and surface current source planar, and a source
     with its edges off conductors along its current, for its excitation to remain
     compatible.
