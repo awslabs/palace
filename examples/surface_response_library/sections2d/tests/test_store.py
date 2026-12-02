@@ -316,6 +316,45 @@ class StoreTest(unittest.TestCase):
                 plant(A)
                 self.assertEqual(ST.check_arrays(A, e), name)
 
+    def test_levels_and_the_not_built_pairing_are_checked_by_the_writer(self):
+        # SCH-R24, R25: planted on copies of the built work directory's record
+        for name, levels in (
+            ("up", [1e-3, 2e-3]),
+            ("equal", [2e-3] * 2),
+            ("zero", [2e-3, 0.0]),
+        ):
+            with self.subTest(levels=name):
+                work, store = os.path.join(self.tmp, "lv-" + name), self.store()
+                shutil.copytree(self.built, work)
+                with open(os.path.join(work, "build-record.json")) as f:
+                    rec = json.load(f)
+                with open(os.path.join(work, "build-record.json"), "w") as f:
+                    json.dump(dict(rec, levels_um=levels), f)
+                line, row = ST.write_build(store, work, LIBRARY, rank=0)
+                self.assertEqual(
+                    (line.split()[1], line.split()[-1], row),
+                    ("REFUSED-INPUT", "(LEVELS)", None),
+                )
+                target = os.path.join(store, line.split()[2])
+                self.assertFalse(
+                    os.path.exists(target) or os.path.exists(target + ".partial")
+                )
+                shutil.rmtree(work)
+        for state, nb in (("NOT-BUILT", None), ("BUILT", {"cause": "LEG"})):
+            with mock.patch.object(ST, "state_of", return_value=(state, nb)):
+                line, _ = ST.write_build(self.store(), self.built, LIBRARY, rank=0)
+            self.assertEqual(line.split()[-1], "(FIELD-TYPE)", line)
+        store = self.store()
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        e["limit"]["levels_um"].reverse()  # the trace tool reads LEVELS as well
+        with open(os.path.join(d, "entry.json"), "w") as f:
+            json.dump(e, f)
+        out = os.path.join(self.tmp, "traces-levels")
+        self.assertEqual(ST.make_traces(d, out), "REFUSED-INPUT LEVELS")
+
     def test_records_are_read_by_their_uncompressed_identity(self):
         with tempfile.TemporaryDirectory() as rdir:
             raw = b"interface,basis_i,basis_j,Q\n" * 500

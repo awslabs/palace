@@ -324,10 +324,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     slice), records/ (each record gzip'd with a manifest of its uncompressed and stored
     sha256; a non-finite number of a JSON record written null, the count stated in it),
     a build serial, NOT-BUILT and WALL builds (a WALL in the NOT-BUILT form: the basis
-    only, no response), the atomic `.partial` + rename (a writer that fails removes its
+    only, no response), the writer's checks of the levels (positive, strictly
+    decreasing: `LEVELS`) and of the not_built field (filled exactly when NOT-BUILT:
+    `FIELD-TYPE`), the atomic `.partial` + rename (a writer that fails removes its
     `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha, the trace tool; the
-    index is left to the job driver's one index writer (ruling P10AE-R17), which marks each
-    key's served build (SCH-R22) and lists again a stored build that no row names
+    index is left to the job driver's one index writer (ruling P10AE-R17), which marks
+    each key's served build (SCH-R22) and lists again a stored build that no row names
     (`store.index_row`).
     Palace's compiled code does not
     read these files: no output and no value changes.

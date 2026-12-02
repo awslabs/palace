@@ -520,6 +520,21 @@ def member_names(state):
     return names + (["Q_s0_%s" % t for t in TYPES] if state == "BUILT" else [])
 
 
+def check_entry(e):
+    """The writer's and the trace tool's checks of entry.json's fields (B, R1; SCH-R24,
+    R25): FIELD-TYPE (a level not a finite number; not_built filled unless the state is
+    NOT-BUILT, or null when it is) and LEVELS (a level of zero or less, or the levels not
+    strictly decreasing). Returns the first failure's name or None."""
+    lv = e["limit"]["levels_um"]
+    if not all(type(h) in (int, float) and math.isfinite(h) for h in lv):
+        return "FIELD-TYPE"
+    if any(h <= 0.0 for h in lv) or any(a <= b for a, b in zip(lv, lv[1:])):
+        return "LEVELS"
+    if (e["state"] == "NOT-BUILT") != (e["not_built"] is not None):
+        return "FIELD-TYPE"
+    return None
+
+
 def check_arrays(A, e):
     """The writer's checks of the section R lines on its own arrays before the rename (P2):
     ZERO (C3), INDEX and GROUPS (R5), NORMAL-INWARD (N5), BASIS and ORTHONORMAL (R8),
@@ -626,12 +641,12 @@ def write_build(store, work, library, rank):
 def publish(part, target, work, rec, smp, e, state):
     """Fill the .partial (entry.npz, records/, entry.json), check it, rename it (C5)."""
     path = os.path.join(work, "build.npz")
-    problem = None
+    problem = check_entry(e)
     if os.path.exists(path):
         arr = dict(np.load(path))
         A = entry_arrays(arr, smp, group_order(smp), rec["n_lift"], state == "BUILT")
         e["npz_sha256"] = write_npz(part, A, state)
-        problem = check_arrays(A, e)
+        problem = problem or check_arrays(A, e)
     elif state == "BUILT":
         problem = "MEMBER-MISSING"
     items = record_files(work, rec)
@@ -732,6 +747,8 @@ def make_traces(entry_dir, outdir):
         e = json.load(f)
     if e["npz_sha256"] is None or os.path.exists(outdir):
         return "REFUSED-INPUT"
+    if check_entry(e) is not None:
+        return "REFUSED-INPUT " + check_entry(e)
     A = np.load(os.path.join(entry_dir, "entry.npz"))
     kn = {"xy": A["xy"]}
     part = outdir + ".partial"
