@@ -86,6 +86,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of each process is selected, and its context created, before `MPI_Init`, so that MPI
     libraries which set up the communication between the GPUs of a node in `MPI_Init`,
     like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - When the real and imaginary parts of a complex-valued matrix have the same sparsity
+    pattern, the local rows for the sparse direct solvers in complex arithmetic add the two
+    parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
+    on one process, this step takes 1.6 s instead of 3.6 s.
+    [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
 
