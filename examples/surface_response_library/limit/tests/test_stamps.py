@@ -60,10 +60,17 @@ class FieldsTest(unittest.TestCase):
         self.assertEqual(stamps.process_from_fields(fab, layers), p)
 
     def test_the_sidewall_alias_is_read(self):
-        fab = stamps.fabrication_field(PROCESS_OF_RECORD)
+        # At 80 deg, so that a reader ignoring the alias' value (taking 90) fails.
+        p = Process(
+            Profile(0.1, 0.05, 80.0, 0.0, 0.0),
+            PROCESS_OF_RECORD.substrate_permittivity,
+            dict(PROCESS_OF_RECORD.layers),
+        )
+        fab = stamps.fabrication_field(p)
         fab[stamps.SIDEWALL_ALIAS] = fab.pop("SidewallAngle")
-        got = stamps.process_from_fields(fab, stamps.layers_field(PROCESS_OF_RECORD))
-        self.assertEqual(got, PROCESS_OF_RECORD)
+        got = stamps.process_from_fields(fab, stamps.layers_field(p))
+        self.assertEqual(got.profile.sidewall_angle_deg, 80.0)
+        self.assertEqual(got, p)
 
     def test_a_missing_or_unknown_field_is_refused(self):
         layers = stamps.layers_field(PROCESS_OF_RECORD)
