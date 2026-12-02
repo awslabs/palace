@@ -28,7 +28,9 @@ configuration. This directory holds the Python package `devcut/`:
     B4, the one retry (the half recipe, only when every failed gate is G4 or G7; `gapgrade`
     in its place where P10c's trigger holds), the levels, another profile refused by name.
   - `jgap.py` (P10c): the junction-gap class of a cut (two conductors of one plane less than
-    0.25 R apart, or a junction's lumped-port square inside the cut) and the trigger of the
+    0.25 R apart, or a lumped-port square inside the cut, whatever the port's R, L or C: a
+    port's kind belongs to the run's configuration, not to the model, ruling P10BC-R23) and
+    the trigger of the
     `gapgrade` retry (the base numbers + rule B11, the window mesher's `gap_stations`), bounded
     by the class: every failed gate is G4 and every ray of a failing plane lies in a gap of the
     class. A model of the class is flagged K 160 and, once built, carries the departure

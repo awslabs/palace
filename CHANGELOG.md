@@ -280,8 +280,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
   - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
     idv2-p10b1, commit 4 of P10b): `devcut/jgap.py` reads the junction-gap class on each cut
-    (two conductors of one plane less than 0.25 R apart, or a junction's lumped-port square
-    inside the cut) and the retry trigger bounded by it (every failed gate is G4 and every ray
+    (two conductors of one plane less than 0.25 R apart, or a lumped-port square inside the
+    cut, whatever the port's R, L or C: ruling P10BC-R23) and the retry trigger bounded by it
+    (every failed gate is G4 and every ray
     of a failing plane lies in a gap of the class); where it holds the one retry is `gapgrade`
     (the base numbers + rule B11, the window mesher's `gap_stations`) in place of the half.
     The build record carries the class with its inputs, the K-160 flag of the class and the

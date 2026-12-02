@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""P10c: the junction-gap class (5.1: S2.4's sentence on the cut OR a junction's port square in it; M14) and the
+"""P10c: the junction-gap class (5.1: S2.4's sentence on the cut OR a lumped port's square in it, of any R, L or C; M14) and the
 gapgrade retry's trigger bounded by the class (5.4; M15), on synthetic cuts: one plane, a ground strip and an island strip
 GAP um apart (R = 1.9 um), the facts' rays across that gap, a port square over it or not."""
 import os

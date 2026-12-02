@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """P10c: THE JUNCTION-GAP CLASS AND ITS RETRY TRIGGER (design note P10b+c 5.1, 5.4; rulings P10BC-R4, R5; SPEC S2.4).
 THE CLASS, for K and for the stamp: S2.4's sentence EVALUATED ON THE CUT (two conductors of one plane less than 0.25 R
-apart) OR A JUNCTION'S LUMPED PORT INSIDE THE CUT (the device's LumpedPort squares, records only under rule F2: the cut's
-facts 'port_squares'). THE TRIGGER of the gap-graded retry, BOUNDED BY THE CLASS: the model is of the class, every failed
-gate is G4, and every ray of every plane whose G4 fails lies in a gap of the class (across two conductors of its plane
-less than 0.25 R apart, or inside a junction's port square). B8's 1.0-um zone stays the mesher's sizing rule and is not
-the trigger. The builders' port_gap_only (bld-cut tools/bldcut/v3/batch.py l.37-51) is the port clause alone."""
+apart) OR A LUMPED PORT'S SQUARE INSIDE THE CUT, whatever the port's R, L or C (ruling P10BC-R23: the model draws no port,
+rule F2, and a port's electrical kind is the run's configuration, not the geometry; the device's LumpedPort squares,
+records only under F2: the cut's facts 'port_squares'). THE TRIGGER of the gap-graded retry, BOUNDED BY THE CLASS: the
+model is of the class, every failed gate is G4, and every ray of every plane whose G4 fails lies in a gap of the class
+(across two conductors of its plane less than 0.25 R apart, or inside a lumped port's square). B8's 1.0-um zone stays the
+mesher's sizing rule and is not the trigger. The builders' port_gap_only (bld-cut tools/bldcut/v3/batch.py l.37-51) is
+the port clause alone."""
 from shapely.geometry import LineString, Point, Polygon
 
 SENTENCE_R = 0.25  # S2.4: two conductors of one plane less than this x R apart
@@ -38,9 +40,9 @@ def narrowest_pair(metal):
 
 
 def junction_gap_class(pset, squares, R):
-    """THE CLASS (5.1) of a cut: S2.4's sentence on its metal OR a junction's port square inside it (SQUARES: the facts'
-    port_squares); the record with its inputs (per plane the narrowest two-conductor distance in um and in R, the pair;
-    the number of port squares)."""
+    """THE CLASS (5.1) of a cut: S2.4's sentence on its metal OR a lumped port's square inside it, of any R, L or C
+    (SQUARES: the facts' port_squares); the record with its inputs (per plane the narrowest two-conductor distance in um
+    and in R, the pair; the number of port squares)."""
     planes = {}
     for name, metal in sorted(plane_metal(pset).items()):
         d, pair = narrowest_pair(metal)
@@ -57,7 +59,7 @@ def conductors_at(metal, pt):
 
 
 def class_gap(ray, metal, ports, R):
-    """a ray lies in a gap of the class: inside a junction's port square (PORTS: the squares grown by PORT_GROW_UM), or
+    """a ray lies in a gap of the class: inside a lumped port's square (PORTS: the squares grown by PORT_GROW_UM), or
     across two conductors of its plane (METAL: plane_metal's entry) less than 0.25 R apart."""
     if any(P.contains(LineString(ray["ends"]).centroid) for P in ports):
         return True

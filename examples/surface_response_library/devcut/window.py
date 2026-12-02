@@ -446,7 +446,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
                     bumps.append({"Conductor": lab or "ground", "Footprint": ring(orient(q, 1.0).exterior.coords)})
     if bumps:
         pset["Bumps"] = bumps
-    # junction-port squares (the device's lumped ports) inside the box
+    # the lumped-port squares inside the box (every LumpedPort of the device, whatever its R, L or C: P10BC-R23)
     ports, thin_ports = [], []
     pt, pa = dev["ports_tri"], dev["ports_attr"]
     for a in sorted(set(pa.tolist())):
