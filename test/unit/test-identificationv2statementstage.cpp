@@ -95,12 +95,14 @@ namespace
 {
 
 // A hand-made edge stage: each chain its raw nodes (rows x, y, z, every one kept) and per
-// piece the metal's unit normal to the LEFT of the walk in its plane (u x n . z > 0).
+// piece the metal's unit normal to the LEFT of the walk in its plane (u x n . z > 0), or to
+// the right where side holds -1.
 struct HandChains
 {
   identv2::EdgeClassification classification;
   identv2::ChainSet chains;
-  void Add(const std::vector<identv2::Point3> &nodes, bool loop = false)
+  void Add(const std::vector<identv2::Point3> &nodes, bool loop = false,
+           const std::vector<double> &side = {})
   {
     identv2::EdgeChain ch;
     ch.loop = loop;
@@ -115,7 +117,8 @@ struct HandChains
       const auto &a = nodes[k], &b = nodes[(k + 1) % nodes.size()];
       const double ux = b[0] - a[0], uy = b[1] - a[1], l = std::hypot(ux, uy);
       ch.piece.push_back(std::int64_t(classification.n_metal.size()));
-      classification.n_metal.push_back({-uy / l, ux / l, 0.0});
+      const double t = (k < side.size()) ? side[k] : 1.0;  // -1: the metal on the right
+      classification.n_metal.push_back({-t * uy / l, t * ux / l, 0.0});
     }
     chains.chains.push_back(std::move(ch));
   }
@@ -128,12 +131,14 @@ TEST_CASE(
     "[identificationv2][Serial]")
 {
   // Design note 2.2 (c), 2.3: nondimensional kept nodes x (1.9 / R), read as x, y in their
-  // plane z = const; two planes 4 um apart are two layers (no context between them); the
-  // readings are classify()'s of the scaled chains (ClassifyChains = StageA + StageB).
+  // plane z = const; two planes 4 um apart are two layers (no context between them, though
+  // the corners are within D R in plan); the readings are classify()'s of the scaled chains
+  // (ClassifyChains = StageA + StageB).
   const double R = 1.9e-6, X = 2e-4;
   HandChains hand;
   hand.Add({{-1e-4, 0.0, 1e-6}, {0.0, 0.0, 1e-6}, {0.0, 1e-4, 1e-6}});
-  hand.Add({{-5e-5, -5e-5, 5e-6}, {5e-5, -5e-5, 5e-6}, {5e-5, 5e-5, 5e-6}});
+  // In plan B's corner lies 2.8 um from A's (within D R), but 4 um above it: no context.
+  hand.Add({{-9.8e-5, -2e-6, 5e-6}, {2e-6, -2e-6, 5e-6}, {2e-6, 9.8e-5, 5e-6}});
   const auto stage = identv2::ClassifyChains(hand.classification, hand.chains, X, R);
   const double scale = 1.9 / R;
   CHECK(stage.scale == scale);
@@ -225,6 +230,14 @@ TEST_CASE("IdentificationV2 statement stage lists chains off the z planes (tempo
   CHECK(stage.chains[1].reading.atoms.P.empty());
   CHECK(stage.chains[0].frame.planar);
   CHECK(!stage.chains[0].reading.atoms.P.empty());
+  // metal_left by P1's count of the raw pieces: a tie reads left, a majority right reads
+  // right (design note 2.2 (d)).
+  CHECK(stage.chains[0].reading.metal_left);
+  HandChains sides;
+  sides.Add({{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {10.0, 10.0, 0.0}}, false, {1.0, -1.0});
+  sides.Add({{0.0, 20.0, 0.0}, {10.0, 20.0, 0.0}, {10.0, 30.0, 0.0}}, false, {-1.0, -1.0});
+  const auto read = identv2::ClassifyChains(sides.classification, sides.chains, 100.0, 1.9);
+  CHECK((read.chains[0].reading.metal_left && !read.chains[1].reading.metal_left));
 }
 
 TEST_CASE("IdentificationV2 seam stops by name off the profile radius 1.9 um",
