@@ -20,6 +20,7 @@ from shapely.geometry.polygon import orient
 
 from . import split_planes
 from .jsonio import write_json
+from .localdev import SNAP_UM
 
 POCKET_SLICE_UM = 0.06  # B6 reads the pocket's footprint this far below the surface (under the 0.05-um overetch)
 B2_STEP, B2_STEPS = 0.1, 19  # B2r: 0.1-um outward wall moves, at most 19 a wall (microns: C2 as ruled)
@@ -36,6 +37,37 @@ SLIVER_WIDTH = 0.05      # B7 (fix round): same-conductor slits and metal sliver
 SLIVER_MIN_LENGTH = 0.5  # ... and at least this long (um) are below the stamp's resolution: filled / removed
 FILM, OVERETCH = 0.1, 0.05
 Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of its sides
+# BUILDER RULE B14 (P10b-3 fix (vi), P10BC-R28): a union is kept when its pieces tile it within UNION_REL_TOL of their
+# sum (round-off <= 6.5e-16 on 1,392 sound unions of 549 cuts) or union_holds reads it sound at F1's SNAP_UM; else it is
+# redone on UNION_GRID_UM (1/1000 of SNAP_UM; CTX m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
+UNION_REL_TOL, UNION_GRID_UM = 1e-10, 1e-9
+
+
+class UnionError(RuntimeError):
+    """NOT-BUILT, cause UNION (B14): a union that does not hold its pieces, plainly and on the UNION_GRID_UM grid."""
+
+
+def union_holds(u, pieces, total):
+    """B14's reading of a union u of pieces whose areas sum to total: every piece covered but for a band of F1's SNAP_UM
+    along its own boundary (a piece thinner than the coordinate quantum is below the cut's precision), and u no larger
+    than the pieces' sum + that band along u's outline (pieces that overlap are sound; a union adds no area)."""
+    lost = shapely.area(shapely.difference(pieces, u))
+    return bool(np.all(lost <= SNAP_UM * shapely.length(pieces))) and u.area <= total + SNAP_UM * u.boundary.length
+
+
+def tiling_union(pieces, what):
+    """BUILDER RULE B14: a union the builder makes must hold every one of its pieces and nothing else. GEOS 3.14.1's
+    union_all returned a valid set that dropped whole pieces (CTX m799, m949 pocket slices). The plain union is kept when
+    its pieces tile it (|sum of their areas - its area| <= UNION_REL_TOL x the sum) or when union_holds reads it sound;
+    else the union on the UNION_GRID_UM grid is read the same way; a union that fails both raises UnionError."""
+    u = shapely.union_all(pieces)
+    total = float(sum(p.area for p in pieces))
+    if abs(total - u.area) <= UNION_REL_TOL * total or union_holds(u, pieces, total):
+        return u
+    g = shapely.union_all(pieces, grid_size=UNION_GRID_UM)
+    if union_holds(g, pieces, total):
+        return g
+    raise UnionError("UNION: %s: %.9g um2 of its pieces' %.9g (plain union %.9g)" % (what, g.area, total, u.area))
 
 
 def polys_of(g):
@@ -46,8 +78,8 @@ def polys_of(g):
     return [p for p in getattr(g, "geoms", []) if p.geom_type == "Polygon" and p.area > 0]
 
 
-def union_tris(X, tris):
-    return shapely.union_all([Polygon(X[t][:, :2]) for t in tris]) if len(tris) else Polygon()
+def union_tris(X, tris, what="a sheet's triangles"):
+    return tiling_union([Polygon(X[t][:, :2]) for t in tris], what) if len(tris) else Polygon()
 
 
 def unstep(c, B):
@@ -309,7 +341,7 @@ def pockets(dev, X, B, planes, spec):
             continue
         # seal the seams between the cross-sections (1e-5 um) and drop holes under 1e-4 um^2 (slice artifacts, not
         # pillars of the device)
-        u = shapely.union_all(cuts).buffer(1e-5, join_style="mitre").buffer(-1e-5, join_style="mitre")
+        u = tiling_union(cuts, "POCKET slice z %.6g" % zs).buffer(1e-5, join_style="mitre").buffer(-1e-5, join_style="mitre")
         fp = shapely.simplify(u.intersection(B), 1e-9)
         polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area >= 1e-4])
                  for q in polys_of(fp) if q.area > 1e-6]
@@ -377,7 +409,7 @@ def main(dev_path, win_path, wid, outdir, pad, R):
         on = plane_tris(X, mt, p["z"])
         polys = []
         for c in sorted(set(mc[on].tolist())):
-            u = union_tris(X, mt[on & (mc == c)]).intersection(B)
+            u = union_tris(X, mt[on & (mc == c)], "METAL %s conductor %d" % (name, c)).intersection(B)
             u = shapely.simplify(u, 1e-9)
             u, b7 = clean_slivers(u, B)
             if b7["slits"] or b7["slivers"]:
@@ -431,7 +463,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
             zl = min(p["z"] for p in planes)
             for c in range(bc.max() + 1):
                 tri = bt[bc == c]
-                foot = union_tris(X, tri[plane_tris(X, tri, zl)])
+                foot = union_tris(X, tri[plane_tris(X, tri, zl)], "BUMP %d" % c)
                 fp = polys_of(shapely.simplify(foot.intersection(B), 1e-9))
                 if not fp:
                     continue
@@ -451,7 +483,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
     pt, pa = dev["ports_tri"], dev["ports_attr"]
     for a in sorted(set(pa.tolist())):
         tri = pt[pa == a]
-        sq = shapely.simplify(union_tris(X, tri), 1e-9)
+        sq = shapely.simplify(union_tris(X, tri, "PORT %d" % a), 1e-9)
         if not sq.intersects(B) or sq.intersection(B).area < 1e-9:
             continue
         z = float(X[tri[0][0], 2])
