@@ -370,12 +370,14 @@ std::string WallRefusal(const StoredEntry &entry, std::span<const std::uint8_t> 
   return {};
 }
 
-// The roots, the reference component and every group's SHEET contacts (design
-// note 2.5, 2.6; the lane's W1, W2): on_sheet / on_far per (component, group). Empty when
-// every component holds a SHEET contact and group 0 holds one, else the first failure.
-std::string BuildRoots(const StoredEntry &entry, std::span<const std::uint8_t> sheet,
-                       MaxwellWall &wall, std::vector<char> &on_sheet,
-                       std::vector<char> &on_far)
+// The roots, every group's SHEET contacts and the anchored set (design note 2.5, 2.6;
+// rulings P7M-R5, R14, R15, R21: MaxwellAnchor's sentence, one step, order-free): on_sheet
+// / on_far per (component, group); per component the group fixing its offset (0 on a
+// component of group 0, else its lowest anchoring group); the gauge component. Empty when
+// every component holds a SHEET contact and is anchored, else the first failure.
+std::string BuildAnchors(const StoredEntry &entry, std::span<const std::uint8_t> sheet,
+                         MaxwellWall &wall, std::vector<char> &on_sheet,
+                         std::vector<char> &on_far)
 {
   const int C = 1 + *std::max_element(wall.component.begin(), wall.component.end());
   const int G = entry.groups;
@@ -398,50 +400,48 @@ std::string BuildRoots(const StoredEntry &entry, std::span<const std::uint8_t> s
       on_far[c * G + g] = 1;
     }
   }
+  std::vector<char> anchoring(G, 0);
   for (int c = 0; c < C; c++)
   {
     if (wall.root[c] < 0)
     {
-      return "wall component " + std::to_string(c) + " holds no SHEET contact";
+      return "NO-SHEET-CONTACT: wall component " + std::to_string(c) +
+             " holds no SHEET contact";
     }
-    if (wall.reference_component < 0 && entry.group[wall.root[c]] == 0)
+    for (int g = 0; g < G && on_sheet[c * G]; g++)
     {
-      wall.reference_component = c;
+      anchoring[g] = anchoring[g] || on_sheet[c * G + g] ||
+                     (wall.anchor == MaxwellAnchor::kSheetOrFarFace && on_far[c * G + g]);
     }
   }
-  if (wall.reference_component < 0)
+  wall.offset_group.assign(C, -1);
+  for (int c = 0; c < C; c++)
   {
-    return "group 0 holds no SHEET contact";
+    for (int g = G - 1; g >= 0; g--)
+    {
+      wall.offset_group[c] =
+          (anchoring[g] && on_sheet[c * G + g]) ? g : wall.offset_group[c];
+    }
+    if (wall.offset_group[c] < 0)
+    {
+      return "NO-SHARED-GROUP: wall component " + std::to_string(c) +
+             " is not anchored (no SHEET contact of a group anchored by a component of "
+             "group 0)";
+    }
   }
+  wall.gauge_component = wall.component[wall.sheet_contacts[0].front()];
   return {};
 }
 
-// Every other component shares a group with the reference one (a group with a SHEET contact
-// in it whose potential the reference component gives: its SHEET or R2.3's feet; ruling
-// P7M-R5) and every group holds a contact; then R2.3's segments (the lane's W3): per
-// (component, group) with FAR-FACE but no SHEET contacts, its FAR-FACE vertices, each with
-// its foot on the nearer sheet plane. Empty when it holds, else the first failure.
+// Every group holds a contact (the lane's W3); then R2.3's segments: per (component, group)
+// with FAR-FACE but no SHEET contacts, its FAR-FACE vertices, each with its foot on the
+// nearer sheet plane. Empty when it holds, else the first failure.
 std::string BuildSegments(const StoredEntry &entry, std::span<const std::uint8_t> sheet,
                           std::span<const double> planes, MaxwellWall &wall,
                           const std::vector<char> &on_sheet,
                           const std::vector<char> &on_far)
 {
   const int C = static_cast<int>(wall.root.size()), G = entry.groups;
-  const int c0 = wall.reference_component;
-  for (int c = 0; c < C; c++)
-  {
-    bool shares = (c == c0);
-    for (int g = 0; g < G; g++)
-    {
-      shares =
-          shares || ((on_sheet[c0 * G + g] || on_far[c0 * G + g]) && on_sheet[c * G + g]);
-    }
-    if (!shares)
-    {
-      return "wall component " + std::to_string(c) +
-             " shares no group with the reference component";
-    }
-  }
   for (int g = 0; g < G; g++)
   {
     bool held = false;
@@ -505,17 +505,20 @@ double EdgeMassForm(const MaxwellWall &wall, std::span<const double> x,
   return s;
 }
 
-// THE CONDUCTOR POTENTIALS (design note 2.6; the offline wallrec.reading): group g's V =
-// the mean of phi over its SHEET contacts in the reference component, else over its R2.3
-// feet there (phi_v - s); every other component offset by its lowest such group's SHEET
-// mean; a group still open by its SHEET contacts anywhere, else by the feet of its lowest
-// component.
+// THE OFFSETS AND THE CONDUCTOR POTENTIALS, one part (design note 2.6; rulings P7M-R14,
+// R15, R21; MaxwellFieldRead's sentence): the components of group 0 aligned on group 0 to
+// the gauge component; V from their SHEET contacts (kSheetOrFarFace: else their R2.3 feet);
+// every other component offset by its lowest anchoring group; a group still open from the
+// SHEET contacts on those components, else from R2.3's feet anywhere. Pooled means.
 void ConductorPotentials(const StoredEntry &entry, const MaxwellWall &wall,
                          std::vector<double> &phi, std::span<const double> s,
                          std::vector<double> &V)
 {
-  const int G = entry.groups, c0 = wall.reference_component;
-  const auto mean = [&](int g, int c, bool feet) -> std::pair<double, int>
+  const int G = entry.groups, C = static_cast<int>(wall.root.size());
+  const auto ground = [&](int c) { return wall.offset_group[c] == 0; };
+  // The pooled mean of phi over group g's SHEET contacts (feet: of phi - s over its R2.3
+  // feet) on the components c where take(c) holds, and their count.
+  const auto mean = [&](int g, bool feet, auto take) -> std::pair<double, int>
   {
     double sum = 0.0;
     int count = 0;
@@ -523,7 +526,7 @@ void ConductorPotentials(const StoredEntry &entry, const MaxwellWall &wall,
     for (std::size_t j = 0; j < list.size(); j++)
     {
       const int v = list[j];
-      if (entry.group[v] == g && (c < 0 || wall.component[v] == c))
+      if (entry.group[v] == g && take(wall.component[v]))
       {
         sum += feet ? phi[v] - s[j] : phi[v];
         count++;
@@ -531,52 +534,49 @@ void ConductorPotentials(const StoredEntry &entry, const MaxwellWall &wall,
     }
     return {count ? sum / count : 0.0, count};
   };
+  const auto shift = [&](int c, double by)
+  {
+    for (std::size_t v = 0; v < phi.size(); v++)
+    {
+      phi[v] += (wall.component[v] == c) ? by : 0.0;
+    }
+  };
+  const int c0 = wall.gauge_component;
+  const double V_ref = mean(0, false, [&](int c) { return c == c0; }).first;
+  for (int c = 0; c < C; c++)
+  {
+    if (ground(c) && c != c0)
+    {
+      shift(c, V_ref - mean(0, false, [&](int d) { return d == c; }).first);
+    }
+  }
   V.assign(G, 0.0);
   std::vector<char> known(G, 0);
-  for (int g = 0; g < G; g++)
+  const auto settle = [&](bool feet, auto take)
   {
-    const auto [on_sheet, n_sheet] = mean(g, c0, false);
-    const auto [on_feet, n_feet] = mean(g, c0, true);
-    V[g] = n_sheet ? on_sheet : on_feet;
-    known[g] = (n_sheet || n_feet) ? 1 : 0;
-  }
-  for (int c = 0; c < static_cast<int>(wall.root.size()); c++)
-  {
-    for (int g = 0; g < G && c != c0; g++)
+    for (int g = 0; g < G; g++)
     {
-      const auto [here, n_here] = mean(g, c, false);
-      if (known[g] && n_here)
-      {
-        const double shift = V[g] - here;
-        for (std::size_t v = 0; v < phi.size(); v++)
-        {
-          if (wall.component[v] == c)
-          {
-            phi[v] += shift;
-          }
-        }
-        break;
-      }
+      const auto [value, count] =
+          known[g] ? std::pair<double, int>{0.0, 0} : mean(g, feet, take);
+      V[g] = count ? value : V[g];
+      known[g] = (known[g] || count) ? 1 : 0;
+    }
+  };
+  settle(false, ground);
+  if (wall.anchor == MaxwellAnchor::kSheetOrFarFace)
+  {
+    settle(true, ground);
+  }
+  for (int c = 0; c < C; c++)
+  {
+    const int g = wall.offset_group[c];
+    if (!ground(c))
+    {
+      shift(c, V[g] - mean(g, false, [&](int d) { return d == c; }).first);
     }
   }
-  for (int g = 0; g < G; g++)
-  {
-    if (known[g])
-    {
-      continue;
-    }
-    const auto [anywhere, n_anywhere] = mean(g, -1, false);
-    V[g] = anywhere;
-    for (int c = 0; c < static_cast<int>(wall.root.size()) && !n_anywhere; c++)
-    {
-      const auto [feet, n_feet] = mean(g, c, true);
-      if (n_feet)
-      {
-        V[g] = feet;
-        break;
-      }
-    }
-  }
+  settle(false, [&](int c) { return !ground(c); });
+  settle(true, [](int) { return true; });
 }
 
 // r, its parts, the closure per part, the Gram and the Im share (design note 2.9; P7M-R4).
@@ -682,9 +682,10 @@ void ContactRecords(const StoredEntry &entry, const MaxwellWall &wall,
 
 MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
                                std::span<const std::uint8_t> sheet,
-                               std::span<const double> sheet_planes)
+                               std::span<const double> sheet_planes, MaxwellAnchor anchor)
 {
   MaxwellWall wall;
+  wall.anchor = anchor;
   std::string refusal = WallRefusal(entry, sheet, sheet_planes);
   const std::size_t n = entry.group.size(), nt = entry.cells.size() / 3;
   if (refusal.empty())
@@ -720,7 +721,7 @@ MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
       std::sort(neighbours.begin(), neighbours.end());
     }
     BuildComponents(n, adjacency, wall.component);
-    refusal = BuildRoots(entry, sheet, wall, on_sheet, on_far);
+    refusal = BuildAnchors(entry, sheet, wall, on_sheet, on_far);
   }
   if (refusal.empty())
   {

@@ -41,29 +41,46 @@ struct WallFactor
   std::vector<double> values;
 };
 
+// WHICH CONTACTS ANCHOR A WALL COMPONENT (rulings P7M-R14, R15, R21; SCH-R29; the question
+// P7M-R13). A component of group 0 holds a SHEET contact of group 0; the ANCHORING groups
+// are those with a SHEET contact on a component of group 0 (kSheet), or with a SHEET or a
+// FAR-FACE contact on one (kSheetOrFarFace: the far-face clause, p7-8a's reading made
+// order-free); a component is ANCHORED when it holds a SHEET contact of an anchoring group
+// (one step, not transitive; no component singled out by its number). Today SHEET contacts
+// only: one constant, so that the ruling of P7M-R13 changes by it alone.
+enum class MaxwellAnchor
+{
+  kSheet,
+  kSheetOrFarFace
+};
+inline constexpr MaxwellAnchor kMaxwellAnchor = MaxwellAnchor::kSheet;
+
 // What the Maxwell load makes of a 3D entry (design note 2.2 (a), 2.5, 2.10's first row),
 // once per entry: its edges (a < b, in lexicographic order: the stored edge order), each
 // edge's owner triangle (the lowest stored triangle id holding it, C-M1), per triangle its
 // three edges (v0 v1, v1 v2, v2 v0), their signs (+1 where the local sense is a -> b) and
 // the local Whitney edge mass (9 values, signs applied), the components (numbered by their
-// lowest vertex id) with one root each, the reference component, every group's SHEET
-// contacts (vertex ids ascending), R2.3's normal segments in vertex order (a FAR-FACE
-// vertex of a (component, group) with no SHEET contact, and its foot on the nearer sheet
-// plane), the factor and the median form's weights (p7-8d). Refused (reason STAMP, ruling
-// P7M-R5): a component with no SHEET contact; a component sharing no group with the
-// reference one; no SHEET contact of group 0 (no V_ref); a group with no contact on the
-// wall.
+// lowest vertex id) with one root each (its lowest-id SHEET vertex of group 0, else of any
+// group), every group's SHEET contacts (vertex ids ascending), per component the group that
+// fixes its offset (0 on a component of group 0; else its lowest anchoring group), the
+// gauge component (the one holding the wall's lowest-id group-0 SHEET vertex), R2.3's
+// normal segments in vertex order (a FAR-FACE vertex of a (component, group) with no SHEET
+// contact, and its foot on the nearer sheet plane), the factor and the median form's
+// weights (p7-8d). Refused (reason STAMP, rulings P7M-R5, R14, R15): NO-SHEET-CONTACT, a
+// component with no SHEET contact; NO-SHARED-GROUP, a component not anchored (an entry with
+// no SHEET contact of group 0 anchors none); a group with no contact on the wall.
 struct MaxwellWall
 {
   bool accepted = false;
   std::string refusal;
+  MaxwellAnchor anchor = kMaxwellAnchor;
   std::vector<int> edges;
   std::vector<int> edge_owner;
   std::vector<int> triangle_edges;
   std::vector<double> triangle_signs;
   std::vector<double> whitney;
-  std::vector<int> component, root;
-  int reference_component = -1;
+  std::vector<int> component, root, offset_group;
+  int gauge_component = -1;
   std::vector<std::vector<int>> sheet_contacts;
   std::vector<int> segment_vertex;
   std::vector<double> segment_foot;
@@ -76,10 +93,11 @@ struct MaxwellWall
 // wall's sizes, indices and coordinates are checked here as far as this load reads them
 // (its rows and responses are the electrostatic load's, PrepareStoredEntry); a wall that
 // fails them, a degenerate triangle or a flag that disagrees with the groups is refused
-// too.
+// too. `anchor` = which contacts anchor (kMaxwellAnchor; the other setting for its tests).
 MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
                                std::span<const std::uint8_t> sheet,
-                               std::span<const double> sheet_planes);
+                               std::span<const double> sheet_planes,
+                               MaxwellAnchor anchor = kMaxwellAnchor);
 
 // K x = D^T (M1 (D x)), one value per vertex (every vertex, roots included).
 std::vector<double> WallStiffnessProduct(const MaxwellWall &wall,
@@ -104,9 +122,15 @@ void AssembleSegmentIntegrals(std::size_t segments,
                               std::vector<double> &re, std::vector<double> &im);
 
 // What one field (both parts) reads on a prepared wall (design note 2.5, 2.6, 2.9, 7.1).
-// phi: per part, every vertex; the reference component's root at 0, every other component
-// offset by a group it shares. V: per part and group, the mean of phi over the group's
-// SHEET contacts in the reference component (else R2.3's feet; group 0's = V_ref). spread:
+// phi: per part, every vertex; THE GAUGE: phi = 0 at the wall's lowest-id group-0 SHEET
+// vertex (the root of the gauge component); every other component of group 0 offset so
+// that its group-0 SHEET mean is the gauge component's (V_ref). V: per part and group, THE
+// POOLED MEAN of phi over the group's SHEET contacts on the components of group 0 (with
+// kSheetOrFarFace, else of phi - s over R2.3's feet on them); then every other (anchored)
+// component is offset by its lowest anchoring group, so that a group's potential comes from
+// a second anchored component only when no component of group 0 gives it: the pooled mean
+// over its SHEET contacts on those components, else over R2.3's feet anywhere; a group's
+// SHEET contacts on every component enter the spread and the reading. spread:
 // per group, hypot(ptp Re, ptp Im) of phi over its SHEET contacts over A_e (G > 1) or the
 // field's A_max (one group). r: ||D phi + e||_M1 / ||e||_M1 over the edges with both ends
 // free, the parts by their energy weights (W-M10), each part's beside. closure: per part

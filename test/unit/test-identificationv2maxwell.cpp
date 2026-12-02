@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -396,6 +397,75 @@ const std::vector<double> kNoSegments;
 // bottom vertices 0-3 SHEET contacts of group 0 and 7-10 FAR-FACE contacts of group 1
 // lifted to z = 0.1 (their foot on the sheet plane z0 = 0); component 1 = a 6 x 4 grid at y
 // = 3 whose bottom row is of group `second_group` with the flag `second_flag`.
+// THE SOLVE'S SCALES (ruling P7M-R18 (3)): the wall stiffness with its roots removed, K, by
+// the core's product and the factor's solves: ||K||_1 (= ||K||_inf) and cond1(K) = ||K||_1
+// ||K^-1||_1, exact (one product and one solve a free vertex).
+struct SolveScales
+{
+  double norm = 0.0, cond = 0.0;
+};
+
+SolveScales WallSolveScales(const MaxwellWall &wall)
+{
+  const std::size_t n = wall.component.size();
+  SolveScales scales;
+  double inverse = 0.0;
+  for (std::size_t j = 0; j < n; j++)
+  {
+    if (wall.factor.position[j] < 0)
+    {
+      continue;
+    }
+    std::vector<double> unit(n, 0.0);
+    unit[j] = 1.0;
+    const auto column = WallStiffnessProduct(wall, unit),
+               x = SolveWallFactor(wall.factor, unit);
+    double sum = 0.0, inverse_sum = 0.0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      sum += (wall.factor.position[i] < 0) ? 0.0 : std::abs(column[i]);
+      inverse_sum += std::abs(x[i]);
+    }
+    scales.norm = std::max(scales.norm, sum);
+    inverse = std::max(inverse, inverse_sum);
+  }
+  scales.cond = scales.norm * inverse;
+  return scales;
+}
+
+// The right-hand side b = -D^T M1 e of one part (the test's own assembly from the wall's
+// local masses) and the normwise backward error of the factor's solution x of K x = b over
+// the free rows: ||K x - b||_inf / (||K||_inf ||x||_inf + ||b||_inf) (ruling P7M-R18 (3)).
+double SolveBackwardError(const MaxwellWall &wall, std::span<const double> e, double norm)
+{
+  const std::size_t n = wall.component.size();
+  std::vector<double> z(wall.edge_owner.size(), 0.0), b(n, 0.0);
+  for (std::size_t t = 0; t < wall.triangle_edges.size() / 3; t++)
+  {
+    for (int k = 0; k < 9; k++)
+    {
+      z[wall.triangle_edges[3 * t + k / 3]] +=
+          wall.whitney[9 * t + k] * e[wall.triangle_edges[3 * t + k % 3]];
+    }
+  }
+  for (std::size_t i = 0; i < z.size(); i++)
+  {
+    b[wall.edges[2 * i]] += z[i];
+    b[wall.edges[2 * i + 1]] -= z[i];
+  }
+  const auto x = SolveWallFactor(wall.factor, b);
+  const auto Kx = WallStiffnessProduct(wall, x);
+  double residual = 0.0, size_x = 0.0, size_b = 0.0;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const bool free = wall.factor.position[i] >= 0;
+    residual = std::max(residual, free ? std::abs(Kx[i] - b[i]) : 0.0);
+    size_x = std::max(size_x, std::abs(x[i]));
+    size_b = std::max(size_b, free ? std::abs(b[i]) : 0.0);
+  }
+  return (norm * size_x + size_b > 0.0) ? residual / (norm * size_x + size_b) : 0.0;
+}
+
 PlantedWall TwoComponentWall(int groups, int second_group, std::uint8_t second_flag)
 {
   PlantedWall wall;
@@ -409,6 +479,53 @@ PlantedWall TwoComponentWall(int groups, int second_group, std::uint8_t second_f
   }
   const int second = AddGrid(wall, 6, 4, 6.0, 3.0, 0.0, 0.5, 0.5);
   MarkRow(wall, second, 6, 0, 0, 6, second_group, second_flag);
+  return wall;
+}
+
+// K8's wall under the order-free anchor rule (P7M-R14, R21): TwoComponentWall(3, 2, SHEET)
+// with group 2 also on the sheet of the first component (row 0, i = 4..6), so that the
+// second component is anchored by a SHEET group while group 1 touches the wall on the first
+// component's far face only.
+PlantedWall AnchoredTwoComponentWall()
+{
+  auto wall = TwoComponentWall(3, 2, kWallVertexSheet);
+  MarkRow(wall, 0, 10, 0, 4, 6, 2, kWallVertexSheet);
+  return wall;
+}
+
+// THE RENUMBERING TOYS (rulings P7M-R14, R15, R21; the supervisor's toys of SCH-R30): per
+// component (a 4 x 3 grid of its own place) the groups of its SHEET contacts (bottom row,
+// two vertices a group) and of its FAR-FACE contacts (top row); the word expected under
+// kSheet and kSheetOrFarFace ("" = read, else the refusal's name).
+struct AnchorToy
+{
+  const char *name;
+  int groups;
+  std::vector<std::vector<int>> sheet, far;
+  std::string word[2];
+};
+
+// The toy's wall with its components built in `order` (order[0] holds the lowest vertex
+// ids); first[k] = component k's first vertex id.
+PlantedWall ToyWall(const AnchorToy &toy, const std::vector<int> &order,
+                    std::vector<int> &first)
+{
+  PlantedWall wall;
+  wall.entry.groups = toy.groups;
+  first.assign(order.size(), 0);
+  for (const int k : order)
+  {
+    first[k] = AddGrid(wall, 4, 3, 3.0 * k, 0.5 * k, 0.0, 0.5, 0.4);
+    for (int row = 0; row < 2; row++)
+    {
+      const auto &groups = row ? toy.far[k] : toy.sheet[k];
+      for (int j = 0; j < static_cast<int>(groups.size()); j++)
+      {
+        MarkRow(wall, first[k], 4, 3 * row, 2 * j, 2 * j + 1, groups[j],
+                row ? kWallVertexFarFace : kWallVertexSheet);
+      }
+    }
+  }
   return wall;
 }
 
@@ -839,97 +956,114 @@ TEST_CASE("IdentificationV2 Maxwell: a pure curl (K3)", "[identificationv2][Seri
 TEST_CASE("IdentificationV2 Maxwell: R2.3's normal segments on a two-component wall (K8)",
           "[identificationv2][Serial]")
 {
-  // Design note 2.2 (b), 2.6, 9.2 K8 (ruling P7M-R5): group 1 touches the reference
+  // Design note 2.2 (b), 2.6, 9.2 K8 (rulings P7M-R5, R14, R21): group 1 touches the first
   // component on its far face only; a planted potential with the conductor at 0.9 V on the
   // sheet (the feet) and 0.1 V/V or more off it at the far-face vertices: V_1 from the
-  // normal segments = the planted lift to 1e-12; the second component, offset by group 1,
-  // reads the planted potential + its offset to 1e-12. Mutation: far-face phi used raw.
-  const auto planted = TwoComponentWall(2, 1, kWallVertexSheet);
-  const auto &entry = planted.entry;
-  const std::vector<double> planes = {0.0, 4.8};
-  const auto wall = PrepareMaxwellWall(entry, planted.sheet, planes);
-  REQUIRE(wall.accepted);
-  REQUIRE(wall.root.size() == 2);
-  CHECK(wall.reference_component == 0);
-  REQUIRE(wall.segment_vertex.size() == 4);
-  for (std::size_t j = 0; j < 4; j++)
+  // normal segments = the planted lift to 1e-12; the second component, offset by its
+  // anchoring group (2 by a SHEET group; 1 through the far face, kSheetOrFarFace only),
+  // reads the planted potential + its offset to 1e-12; the far-anchored wall is refused
+  // NO-SHARED-GROUP under kSheet. Mutation: far-face phi used raw.
+  for (const int anchored_by : {2, 1})
   {
-    const int v = wall.segment_vertex[j];
-    CHECK(planted.sheet[v] == kWallVertexFarFace);
-    CHECK(wall.segment_foot[3 * j] == entry.X[3 * v]);
-    CHECK(wall.segment_foot[3 * j + 1] == entry.X[3 * v + 1]);
-    CHECK(wall.segment_foot[3 * j + 2] == 0.0);
-  }
-  std::vector<double> psi = Cubic(entry, 0);
-  const auto psi1 = Cubic(entry, 1);
-  for (std::size_t v = 0; v < psi.size(); v++)
-  {
-    psi[v] = (wall.component[v] == 1) ? psi1[v] + 3.0 : psi[v];
-  }
-  const auto e_re = MinusGradient(wall, psi);
-  std::vector<double> e_im(e_re.size()), s_re(4), s_im(4);
-  for (std::size_t i = 0; i < e_re.size(); i++)
-  {
-    e_im[i] = -0.5 * e_re[i];
-  }
-  double departure = 1.0e300;
-  for (std::size_t j = 0; j < 4; j++)
-  {
-    s_re[j] = psi[wall.segment_vertex[j]] - 0.9;
-    s_im[j] = -0.5 * s_re[j];
-    departure = std::min(departure, std::abs(s_re[j]));
-  }
-  REQUIRE(departure >= 0.1);
-  double reference = 0.0, second = 0.0;
-  int count = 0, second_count = 0;
-  for (std::size_t v = 0; v < psi.size(); v++)
-  {
-    const bool sheet = planted.sheet[v] == kWallVertexSheet;
-    reference += (sheet && entry.group[v] == 0) ? psi[v] : 0.0;
-    count += (sheet && entry.group[v] == 0) ? 1 : 0;
-    second += (sheet && wall.component[v] == 1) ? psi[v] : 0.0;
-    second_count += (sheet && wall.component[v] == 1) ? 1 : 0;
-  }
-  const double alpha = 0.9 - reference / count;
-  const auto read = ReadMaxwellField(entry, wall, e_re, e_im, s_re, s_im, 1.0);
-  const double lift_re = read.V[0][1] - read.V[0][0], lift_im = read.V[1][1] - read.V[1][0];
-  CHECK(std::abs(lift_re - alpha) <= 1.0e-12);
-  CHECK(std::abs(lift_im + 0.5 * alpha) <= 1.0e-12);
-  double offset = 0.0;
-  for (std::size_t v = 0; v < psi.size(); v++)
-  {
-    if (wall.component[v] == 1)
+    CAPTURE(anchored_by);
+    const auto planted = (anchored_by == 2) ? AnchoredTwoComponentWall()
+                                            : TwoComponentWall(2, 1, kWallVertexSheet);
+    const auto &entry = planted.entry;
+    const std::vector<double> planes = {0.0, 4.8};
+    const auto sheet_only = PrepareMaxwellWall(entry, planted.sheet, planes);
+    const auto wall = (anchored_by == 2)
+                          ? sheet_only
+                          : PrepareMaxwellWall(entry, planted.sheet, planes,
+                                               MaxwellAnchor::kSheetOrFarFace);
+    CHECK(sheet_only.accepted == (anchored_by == 2));
+    CHECK(sheet_only.refusal.rfind((anchored_by == 2) ? "" : "NO-SHARED-GROUP", 0) == 0);
+    REQUIRE(wall.accepted);
+    REQUIRE(wall.root.size() == 2);
+    CHECK(wall.gauge_component == 0);
+    CHECK(wall.offset_group == std::vector<int>{0, anchored_by});
+    REQUIRE(wall.segment_vertex.size() == 4);
+    for (std::size_t j = 0; j < 4; j++)
     {
-      const double want = psi[v] - second / second_count + read.V[0][1];
-      offset = std::max(offset, std::abs(read.phi[0][v] - want));
+      const int v = wall.segment_vertex[j];
+      CHECK(planted.sheet[v] == kWallVertexFarFace);
+      CHECK(wall.segment_foot[3 * j] == entry.X[3 * v]);
+      CHECK(wall.segment_foot[3 * j + 1] == entry.X[3 * v + 1]);
+      CHECK(wall.segment_foot[3 * j + 2] == 0.0);
     }
+    std::vector<double> psi = Cubic(entry, 0);
+    const auto psi1 = Cubic(entry, 1);
+    for (std::size_t v = 0; v < psi.size(); v++)
+    {
+      psi[v] = (wall.component[v] == 1) ? psi1[v] + 3.0 : psi[v];
+    }
+    const auto e_re = MinusGradient(wall, psi);
+    std::vector<double> e_im(e_re.size()), s_re(4), s_im(4);
+    for (std::size_t i = 0; i < e_re.size(); i++)
+    {
+      e_im[i] = -0.5 * e_re[i];
+    }
+    double departure = 1.0e300;
+    for (std::size_t j = 0; j < 4; j++)
+    {
+      s_re[j] = psi[wall.segment_vertex[j]] - 0.9;
+      s_im[j] = -0.5 * s_re[j];
+      departure = std::min(departure, std::abs(s_re[j]));
+    }
+    REQUIRE(departure >= 0.1);
+    double reference = 0.0, second = 0.0;
+    int count = 0, second_count = 0;
+    for (std::size_t v = 0; v < psi.size(); v++)
+    {
+      const bool sheet = planted.sheet[v] == kWallVertexSheet;
+      reference += (sheet && entry.group[v] == 0) ? psi[v] : 0.0;
+      count += (sheet && entry.group[v] == 0) ? 1 : 0;
+      second += (sheet && wall.component[v] == 1) ? psi[v] : 0.0;
+      second_count += (sheet && wall.component[v] == 1) ? 1 : 0;
+    }
+    const double alpha = 0.9 - reference / count;
+    const auto read = ReadMaxwellField(entry, wall, e_re, e_im, s_re, s_im, 1.0);
+    const double lift_re = read.V[0][1] - read.V[0][0],
+                 lift_im = read.V[1][1] - read.V[1][0];
+    CHECK(std::abs(lift_re - alpha) <= 1.0e-12);
+    CHECK(std::abs(lift_im + 0.5 * alpha) <= 1.0e-12);
+    double offset = 0.0;
+    for (std::size_t v = 0; v < psi.size(); v++)
+    {
+      if (wall.component[v] == 1)
+      {
+        const double want = psi[v] - second / second_count + read.V[0][anchored_by];
+        offset = std::max(offset, std::abs(read.phi[0][v] - want));
+      }
+    }
+    CHECK(offset <= 1.0e-12);
+    std::printf(
+        "IDV2 P7M K8 (anchored by group %d%s): V_1 - V_ref from the normal segments "
+        "against "
+        "the planted lift: Re %.2e, Im %.2e (bar 1e-12; the far-face departure >= %.2f V); "
+        "the second component's offset %.2e (bar 1e-12)\n",
+        anchored_by, (anchored_by == 2) ? ", a SHEET group" : " through the far face",
+        std::abs(lift_re - alpha), std::abs(lift_im + 0.5 * alpha), departure, offset);
   }
-  CHECK(offset <= 1.0e-12);
-  std::printf(
-      "IDV2 P7M K8: V_1 - V_ref from the normal segments against the planted lift: Re "
-      "%.2e, Im %.2e (bar 1e-12; the far-face departure >= %.2f V); the second "
-      "component's offset %.2e (bar 1e-12)\n",
-      std::abs(lift_re - alpha), std::abs(lift_im + 0.5 * alpha), departure, offset);
 }
 
 TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
           "[identificationv2][Serial]")
 {
-  // Ruling P7M-R5 and the lane's W1, W3: planted entries refused at load (reason STAMP, the
-  // electrostatic core's), the failed condition named: (a) a component with no SHEET
-  // contact; (b) a component sharing no group with the reference one (its offset
-  // undetermined); (c) no SHEET contact of group 0 (no V_ref); (d) a group with no contact
-  // on the wall; (e) a flag that disagrees with the groups. Mutation: (b) accepted.
+  // Rulings P7M-R5, R14, R15 and the lane's W3: planted entries refused at load (reason
+  // STAMP, the electrostatic core's), the failed condition named: (a) NO-SHEET-CONTACT, a
+  // component with no SHEET contact; (b) NO-SHARED-GROUP, a component not anchored (its
+  // offset undetermined); (c) no SHEET contact of group 0: no component anchored (the
+  // reader's NO-SHEET-CONTACT refuses it first); (d) a group with no contact on the wall;
+  // (e) a flag that disagrees with the groups. Mutation: (b) accepted.
   struct Planted
   {
     PlantedWall wall;
     std::string reason;
   };
   std::vector<Planted> cases;
-  cases.push_back({TwoComponentWall(2, 1, kWallVertexFarFace), "holds no SHEET contact"});
-  cases.push_back({TwoComponentWall(3, 2, kWallVertexSheet),
-                   "shares no group with the reference component"});
-  cases.push_back({StandardWall(2), "group 0 holds no SHEET contact"});
+  cases.push_back({TwoComponentWall(2, 1, kWallVertexFarFace), "NO-SHEET-CONTACT"});
+  cases.push_back({TwoComponentWall(3, 2, kWallVertexSheet), "NO-SHARED-GROUP"});
+  cases.push_back({StandardWall(2), "NO-SHARED-GROUP"});
   for (int v = 0; v <= 3; v++)
   {
     cases.back().wall.sheet[v] = kWallVertexFarFace;
@@ -954,11 +1088,114 @@ TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
   }
   CHECK(refused == cases.size());
   CHECK(std::string(kStoredEntryRefusalReason) == "STAMP");
-  const auto kept = TwoComponentWall(2, 1, kWallVertexSheet);
+  const auto kept = AnchoredTwoComponentWall();
   CHECK(PrepareMaxwellWall(kept.entry, kept.sheet, kOnePlane).accepted);
+  const auto far = TwoComponentWall(2, 1, kWallVertexSheet);
+  CHECK(PrepareMaxwellWall(far.entry, far.sheet, kOnePlane, MaxwellAnchor::kSheetOrFarFace)
+            .accepted);
   std::printf("IDV2 P7M REFUSALS: %zu of %zu planted entries refused at load with their "
               "reason named\n",
               refused, cases.size());
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the anchor rule does not depend on the numbering",
+          "[identificationv2][Serial]")
+{
+  // Rulings P7M-R14, R15, R21 (SCH-R29, the supervisor's toys of SCH-R30): every
+  // permutation of each toy's components gives the same word under both settings of
+  // MaxwellAnchor and, where read, the same lifts, phi - V_ref, spreads, reading, A_e and r
+  // within 2 x 100 eps cond1(K) of the first numbering's (relative to their scales). The
+  // toys: '|' between components, 'f' a FAR-FACE contact. Mutation: the anchoring groups
+  // from the lowest-numbered component of group 0 only.
+  const std::string read = "", apart = "NO-SHARED-GROUP";
+  const std::vector<AnchorToy> toys = {
+      {"0 | 0+1 | 1", 2, {{0}, {0, 1}, {1}}, {{}, {}, {}}, {read, read}},
+      {"0 | 0 | 0+1 | 1", 2, {{0}, {0}, {0, 1}, {1}}, {{}, {}, {}, {}}, {read, read}},
+      {"0+1 | 1+2 | 2", 3, {{0, 1}, {1, 2}, {2}}, {{}, {}, {}}, {apart, apart}},
+      {"0 | 1", 2, {{0}, {1}}, {{}, {}}, {apart, apart}},
+      {"0+1 | 2", 3, {{0, 1}, {2}}, {{}, {}}, {apart, apart}},
+      {"0+1f | 1", 2, {{0}, {1}}, {{1}, {}}, {apart, read}},
+      {"0+1f | 1+2 | 2", 3, {{0}, {1, 2}, {2}}, {{1}, {}, {}}, {apart, apart}},
+      {"0+1f | 0+2 | 1", 3, {{0}, {0, 2}, {1}}, {{1}, {}, {}}, {apart, read}}};
+  const MaxwellAnchor settings[2] = {MaxwellAnchor::kSheet, MaxwellAnchor::kSheetOrFarFace};
+  const std::vector<double> planes = {0.0, 4.8};
+  const double eps = std::numeric_limits<double>::epsilon();
+  std::size_t numberings = 0, equal = 0;
+  double worst = 0.0, worst_bar = 0.0;
+  for (const auto &toy : toys)
+  {
+    for (int s = 0; s < 2; s++)
+    {
+      CAPTURE(toy.name, s);
+      std::vector<int> order(toy.sheet.size());
+      std::iota(order.begin(), order.end(), 0);
+      std::vector<double> first_numbers;
+      double bar = 0.0;
+      do
+      {
+        std::vector<int> first;
+        const auto planted = ToyWall(toy, order, first);
+        const auto &entry = planted.entry;
+        const auto wall = PrepareMaxwellWall(entry, planted.sheet, planes, settings[s]);
+        const std::string word =
+            wall.accepted ? read : wall.refusal.substr(0, wall.refusal.find(':'));
+        CHECK(word == toy.word[s]);
+        numberings++;
+        equal += (word == toy.word[s]) ? 1 : 0;
+        if (!wall.accepted || word != toy.word[s])
+        {
+          continue;
+        }
+        const auto psi = Cubic(entry, 0), chi = Cubic(entry, 1);
+        const auto e_re = MinusGradient(wall, psi);
+        auto e_im = MinusGradient(wall, chi);
+        std::vector<double> s_re, s_im;
+        for (const int v : wall.segment_vertex)
+        {
+          s_re.push_back(psi[v] - 0.9 - 0.1 * entry.group[v]);
+          s_im.push_back(chi[v] - 0.2);
+        }
+        const auto got = ReadMaxwellField(entry, wall, e_re, e_im, s_re, s_im, 1.0);
+        std::vector<double> numbers;
+        for (int p = 0; p < 2; p++)
+        {
+          for (int g = 1; g < toy.groups; g++)
+          {
+            numbers.push_back(got.V[p][g] - got.V[p][0]);
+          }
+          for (std::size_t k = 0; k < order.size(); k++)
+          {
+            for (int i = 0; i < 20; i++)
+            {
+              numbers.push_back(got.phi[p][first[k] + i] - got.V[p][0]);
+            }
+          }
+        }
+        numbers.insert(numbers.end(), got.spread.begin(), got.spread.end());
+        numbers.insert(numbers.end(), {got.reading, got.entry_amplitude, got.r});
+        if (first_numbers.empty())
+        {
+          first_numbers = numbers;
+          bar = 2.0 * 100.0 * eps * WallSolveScales(wall).cond;
+          worst_bar = std::max(worst_bar, bar);
+          continue;
+        }
+        double scale = 0.0, difference = 0.0;
+        for (std::size_t i = 0; i < numbers.size(); i++)
+        {
+          scale = std::max(scale, std::abs(first_numbers[i]));
+          difference = std::max(difference, std::abs(numbers[i] - first_numbers[i]));
+        }
+        CHECK(difference <= bar * scale);
+        worst = std::max(worst, difference / scale);
+      } while (std::next_permutation(order.begin(), order.end()));
+    }
+  }
+  CHECK(equal == numberings);
+  std::printf("IDV2 P7M RENUMBERING: %zu toys x 2 settings, %zu numberings: the word as "
+              "expected on %zu; read: the largest difference %.1e of the numbers' scale "
+              "(bar 2 x 100 eps cond1(K), at most %.1e)\n",
+              toys.size(), numberings, equal, worst, worst_bar);
 }
 
 TEST_CASE(
@@ -1226,7 +1463,16 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
     {
       sheet.push_back(static_cast<std::uint8_t>(x));
     }
-    const auto wall = PrepareMaxwellWall(entry, sheet, values(z, "planes"));
+    // Ruling P7M-R21: a wall the order-free rule refuses (B1P30-L1 w0006: its group-1
+    // conductor touches the first component on its far face only) is refused
+    // NO-SHARED-GROUP under kSheet; the offline numbers are its far-face reading, compared
+    // under kSheetOrFarFace.
+    const auto sheet_only = PrepareMaxwellWall(entry, sheet, values(z, "planes"));
+    CHECK(sheet_only.refusal.rfind(sheet_only.accepted ? "" : "NO-SHARED-GROUP", 0) == 0);
+    const auto wall = sheet_only.accepted
+                          ? sheet_only
+                          : PrepareMaxwellWall(entry, sheet, values(z, "planes"),
+                                               MaxwellAnchor::kSheetOrFarFace);
     CAPTURE(wall.refusal);
     REQUIRE(wall.accepted);
     std::vector<double> edges(wall.edges.begin(), wall.edges.end());
@@ -1304,11 +1550,13 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
       worst[k] = std::max(worst[k], d[k]);
     }
     std::printf(
-        "IDV2 P7M REFERENCE %s: phi %.1e, alpha %.1e, spread %.1e, r %.1e (parts "
+        "IDV2 P7M REFERENCE %s%s: phi %.1e, alpha %.1e, spread %.1e, r %.1e (parts "
         "%.1e), closure %.1e (relative %.1e), Im share %.1e, ratio %.1e, A_e %.1e; r %.3e, "
         "ratio %.3e\n",
-        path.filename().string().c_str(), d[0], d[1], d[2], d[3], d[8], d[4],
-        closure_relative, d[5], d[6], d[7], read.r, read.ratio);
+        path.filename().string().c_str(),
+        sheet_only.accepted ? "" : " (NO-SHARED-GROUP under kSheet; kSheetOrFarFace)", d[0],
+        d[1], d[2], d[3], d[8], d[4], closure_relative, d[5], d[6], d[7], read.r,
+        read.ratio);
     files++;
   }
   CHECK(files > 0);
@@ -1318,6 +1566,72 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
       "%.1e, A_e %.1e\n",
       files, worst[0], worst[1], worst[2], worst[3], worst[8], worst[4], worst[5], worst[6],
       worst[7]);
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the anchor rule on the stored walls (P7M-R15)",
+          "[identificationv2][Serial]")
+{
+  // The lane's export (idv2-p7m1 bin/p7m1_anchor_walls.py): the Maxwell lane's 176 stored
+  // walls and the schema lane's 133 round-6 entries, each with the reference tool's word
+  // (idv2-schema tools/schema2.py check_wall, 'maxwell': the order-free rule of SCH-R29 =
+  // kSheet) and the far-face clause's (kSheetOrFarFace, the lane's script): the load's word
+  // equals both on every wall.
+  const char *dir = std::getenv("PALACE_IDV2_P7M_WALLS");
+  if (!dir)
+  {
+    SKIP("Set PALACE_IDV2_P7M_WALLS to the lane's wall export directory to run it");
+  }
+  const char *words[3] = {"READ", "NO-SHEET-CONTACT", "NO-SHARED-GROUP"};
+  std::vector<fs::path> paths;
+  for (const auto &item : fs::directory_iterator(dir))
+  {
+    paths.push_back(item.path());
+  }
+  std::sort(paths.begin(), paths.end());
+  std::size_t equal[2] = {0, 0}, refused[2] = {0, 0};
+  for (const auto &path : paths)
+  {
+    CAPTURE(path.string());
+    const auto z = npy::ReadNpz(path);
+    const auto values = [&](const char *name) { return npy::Float64Values(z.at(name)); };
+    StoredEntry entry;
+    entry.X = values("X");
+    entry.groups = static_cast<int>(values("groups")[0]);
+    for (const double x : values("T"))
+    {
+      entry.cells.push_back(static_cast<int>(x));
+    }
+    for (const double x : values("group"))
+    {
+      entry.group.push_back(static_cast<int>(x));
+    }
+    std::vector<std::uint8_t> sheet;
+    for (const double x : values("sheet"))
+    {
+      sheet.push_back(static_cast<std::uint8_t>(x));
+    }
+    const MaxwellAnchor settings[2] = {MaxwellAnchor::kSheet,
+                                       MaxwellAnchor::kSheetOrFarFace};
+    const char *expected[2] = {"word", "word_far"};
+    for (int s = 0; s < 2; s++)
+    {
+      const auto wall = PrepareMaxwellWall(entry, sheet, values("planes"), settings[s]);
+      const std::string word =
+          wall.accepted ? "READ" : wall.refusal.substr(0, wall.refusal.find(':'));
+      const std::string want = words[static_cast<int>(values(expected[s])[0])];
+      CAPTURE(s, wall.refusal);
+      CHECK(word == want);
+      equal[s] += (word == want) ? 1 : 0;
+      refused[s] += wall.accepted ? 0 : 1;
+    }
+  }
+  CHECK(paths.size() > 0);
+  CHECK(equal[0] == paths.size());
+  CHECK(equal[1] == paths.size());
+  std::printf("IDV2 P7M ANCHOR WALLS: %zu stored walls; the load's word = the reference "
+              "tool's on %zu (kSheet; %zu refused), = the far-face clause's on %zu "
+              "(kSheetOrFarFace; %zu refused)\n",
+              paths.size(), equal[0], refused[0], equal[1], refused[1]);
 }
 
 TEST_CASE("IdentificationV2 Maxwell: the median form = the electrostatic 7-point form on a "

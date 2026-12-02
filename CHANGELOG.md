@@ -119,8 +119,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     closed-form Whitney edge mass, its components with one root each, the sheet contacts by
     the stored sheet flag, the normal segments of a far-face-only conductor, and the wall
     stiffness factored once (an envelope Cholesky in a reverse Cuthill-McKee order); an
-    entry whose component holds no sheet contact or shares no conductor with the reference
-    one is refused (reason STAMP); per field, both parts, the edge integrals summed from
+    entry with a component that holds no sheet contact, or one not anchored by the
+    order-free rule (a sheet contact of the reference conductor, or of a conductor that has
+    one on a component holding the reference conductor's; far-face contacts anchor nothing
+    until measured: one named constant), is refused (reason STAMP); per field, both parts,
+    the edge integrals summed from
     their partials in an order that does not depend on their arrival, the least-squares
     potential, the conductor potentials, the spread, the residual, the closure, the
     imaginary share and the consistency reading over the field's largest conductor
