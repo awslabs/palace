@@ -40,8 +40,8 @@ struct StoredResponse
 };
 
 // A sub-slot of a corner cut (design note 21): its slot id and its piece of the
-// representative's stretch, a polyline in the entry's frame (x, y, z per point, in the
-// stretch's order).
+// representative's stretch, a polyline in the entry's frame (x, y, z per point; neither its
+// sense nor the sub-slots' stored order is read, ruling P7-R24).
 struct StoredSubSlot
 {
   int slot = 0;
@@ -133,21 +133,22 @@ std::vector<TypeEnergy> OwnedSlotEnergies(const StoredEntry &entry,
                                           std::span<const double> a,
                                           std::span<const int> owned_slots);
 
-// G-R6 (design note 21; ruling P7-R10, Q18 (A)): which of the representative's stored
-// sub-slots serve a corner member. `member_stretch` = the member's owned stretch mapped
-// into the entry's frame (a polyline, x y z per point); t = the matching tolerance. A
-// sub-slot goes to the member when the midpoint of its polyline (by length) lies within t
-// of the stretch. At each end of the stretch, paired with the nearer end of the assigned
-// sub-slots' union: UNCOVERED = the stretch's length from its end to the union end's
-// nearest point on it, EXCESS = the union's length from its end to the stretch end's
-// nearest point on it. Above kSubSlotEndBound x t at either end, or with no sub-slot
-// assigned, the member goes to the fallback, reason SLOTS.
+// G-R6 (design note 21; rulings P7-R10, Q18 (A), P7-R24): which of the representative's
+// stored sub-slots serve a corner member. `member_stretch` = the member's owned stretch
+// mapped into the entry's frame (a polyline, x y z per point); t = the matching tolerance.
+// A sub-slot goes to the member when the midpoint of its polyline (by length) lies within
+// t of the stretch. THE COVER READS NO STORED ORDER: the assigned sub-slots are chained
+// along the stretch by their geometry (by their midpoints' positions on it, each run in
+// the stretch's sense). UNCOVERED = the stretch's length less the length of it that the
+// sub-slots' spans cover (an interior gap counts); EXCESS at each end = the chain's length
+// beyond the stretch's end. UNCOVERED or an EXCESS above kSubSlotEndBound x t, or no
+// sub-slot assigned: the member goes to the fallback, reason SLOTS.
 inline constexpr double kSubSlotEndBound = 2.0;
 inline constexpr const char *kSubSlotRefusalReason = "SLOTS";
 struct SubSlotAssignment
 {
-  std::vector<int> slots;  // the assigned sub-slots' ids, in the stored order
-  double uncovered[2] = {0.0, 0.0};
+  std::vector<int> slots;  // the assigned sub-slots' ids, in their order along the stretch
+  double uncovered = 0.0;
   double excess[2] = {0.0, 0.0};
   bool to_fallback = false;
 };

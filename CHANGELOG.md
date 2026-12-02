@@ -109,8 +109,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reason STAMP), the gauge's mass products, the L2 projection of a wall load with the
     contacts at their conductors' potentials in the reference conductor's gauge (the reference
     and lift parts subtracted at the vertices; no mass inverse), the energies
-    per owned slot, and a corner member's sub-slots (reason SLOTS beyond 2 t at an end); its
-    test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
+    per owned slot, and a corner member's sub-slots (their cover chained along the member's
+    stretch by geometry, no stored order read; reason SLOTS when more than 2 t of the stretch
+    is uncovered or a sub-slot reaches more than 2 t beyond an end); its test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

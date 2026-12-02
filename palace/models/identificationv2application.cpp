@@ -471,44 +471,77 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
         "AssignSubSlots: a stretch of two or more points and t > 0");
   }
   SubSlotAssignment assignment;
-  std::vector<double> chain;  // the assigned sub-slots' union, in the stored order
+  // Each assigned sub-slot's position along the stretch (its midpoint's), the span it
+  // covers there (the positions of its two ends' nearest points) and its sense against the
+  // stretch.
+  struct Piece
+  {
+    double middle, from, to;
+    bool reversed;
+    const StoredSubSlot *sub_slot;
+  };
+  std::vector<Piece> pieces;
   for (const auto &sub_slot : entry.sub_slots)
   {
     const std::span<const double> line(sub_slot.polyline);
     const auto middle = PointAtLength(line, 0.5 * PolylineLength(line));
-    if (NearestOnPolyline(member_stretch, middle.data()).distance <= t)
+    const auto nearest = NearestOnPolyline(member_stretch, middle.data());
+    if (nearest.distance <= t)
     {
-      assignment.slots.push_back(sub_slot.slot);
-      chain.insert(chain.end(), sub_slot.polyline.begin(), sub_slot.polyline.end());
+      const double first = NearestOnPolyline(member_stretch, &line[0]).along;
+      const double last = NearestOnPolyline(member_stretch, &line[line.size() - 3]).along;
+      pieces.push_back({nearest.along, std::min(first, last), std::max(first, last),
+                        first > last, &sub_slot});
     }
   }
   const double length = PolylineLength(member_stretch);
-  if (assignment.slots.empty())
+  if (pieces.empty())
   {
-    assignment.uncovered[0] = length;
+    assignment.uncovered = length;
     assignment.to_fallback = true;
     return assignment;
   }
-  // The stretch's first and last points paired with the union's ends by the nearer sum.
-  const std::span<const double> united(chain);
-  const double united_length = PolylineLength(united);
-  const double *stretch_end[2] = {&member_stretch[0],
-                                  &member_stretch[member_stretch.size() - 3]};
-  const double *united_end[2] = {&chain[0], &chain[chain.size() - 3]};
-  const bool crossed =
-      Distance(stretch_end[0], united_end[1]) + Distance(stretch_end[1], united_end[0]) <
-      Distance(stretch_end[0], united_end[0]) + Distance(stretch_end[1], united_end[1]);
-  for (int e = 0; e < 2; e++)
+  // UNCOVERED: the stretch less the union of the spans (merged in their order along it).
+  std::vector<std::pair<double, double>> spans;
+  for (const auto &piece : pieces)
   {
-    const int u = crossed ? 1 - e : e;
-    const double s = NearestOnPolyline(member_stretch, united_end[u]).along;
-    const double r = NearestOnPolyline(united, stretch_end[e]).along;
-    assignment.uncovered[e] = std::max(0.0, (e == 0) ? s : length - s);
-    assignment.excess[e] = std::max(0.0, (u == 0) ? r : united_length - r);
-    assignment.to_fallback = assignment.to_fallback ||
-                             assignment.uncovered[e] > kSubSlotEndBound * t ||
-                             assignment.excess[e] > kSubSlotEndBound * t;
+    spans.emplace_back(piece.from, piece.to);
   }
+  std::sort(spans.begin(), spans.end());
+  double covered = 0.0, from = spans[0].first, to = spans[0].second;
+  for (std::size_t k = 1; k < spans.size(); k++)
+  {
+    if (spans[k].first > to)
+    {
+      covered += to - from;
+      from = spans[k].first;
+    }
+    to = std::max(to, spans[k].second);
+  }
+  assignment.uncovered = std::max(0.0, length - (covered + (to - from)));
+  // The chain: the pieces in their order along the stretch, each run in its sense; EXCESS =
+  // the chain's length before the stretch's first point and after its last.
+  std::sort(pieces.begin(), pieces.end(), [](const Piece &p, const Piece &q)
+            { return (p.middle != q.middle) ? p.middle < q.middle : p.from < q.from; });
+  std::vector<double> chain;
+  for (const auto &piece : pieces)
+  {
+    assignment.slots.push_back(piece.sub_slot->slot);
+    const auto &line = piece.sub_slot->polyline;
+    for (std::size_t k = 0, points = line.size() / 3; k < points; k++)
+    {
+      const double *p = &line[3 * (piece.reversed ? points - 1 - k : k)];
+      chain.insert(chain.end(), p, p + 3);
+    }
+  }
+  const std::span<const double> united(chain);
+  assignment.excess[0] = NearestOnPolyline(united, &member_stretch[0]).along;
+  assignment.excess[1] = std::max(
+      0.0, PolylineLength(united) -
+               NearestOnPolyline(united, &member_stretch[member_stretch.size() - 3]).along);
+  assignment.to_fallback = assignment.uncovered > kSubSlotEndBound * t ||
+                           assignment.excess[0] > kSubSlotEndBound * t ||
+                           assignment.excess[1] > kSubSlotEndBound * t;
   return assignment;
 }
 

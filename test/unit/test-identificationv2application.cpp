@@ -655,8 +655,7 @@ TEST_CASE("IdentificationV2 application: a corner member's sub-slots (G-R6)",
   const auto near = AssignSubSlots(entry, Stretch(0.0, 0.0, 0.5 * t), t);
   CHECK(near.slots == std::vector<int>{1});
   CHECK_FALSE(near.to_fallback);
-  CHECK(std::max({near.uncovered[0], near.uncovered[1], near.excess[0], near.excess[1]}) <=
-        1.0e-12);
+  CHECK(std::max({near.uncovered, near.excess[0], near.excess[1]}) <= 1.0e-12);
   std::vector<double> a(entry.row_kind.size());
   for (std::size_t r = 0; r < a.size(); r++)
   {
@@ -674,21 +673,21 @@ TEST_CASE("IdentificationV2 application: a corner member's sub-slots (G-R6)",
   }
   // An end 1.5 t short of the sub-slots: kept, the excess read; 3 t beyond them: SLOTS,
   // from either sense of the stretch; 3 t off the representative: no sub-slot, SLOTS; a
-  // stretch over both sub-slots: both, in the stored order.
+  // stretch over both sub-slots: both, in their order along it.
   const auto short_end = AssignSubSlots(entry, Stretch(1.5 * t, 0.0, 0.0), t);
   CHECK(short_end.slots == std::vector<int>{1});
   CHECK_FALSE(short_end.to_fallback);
   CHECK(std::abs(short_end.excess[0] - 1.5 * t) <= 1.0e-12);
-  CHECK(short_end.uncovered[0] <= 1.0e-12);
+  CHECK(short_end.uncovered <= 1.0e-12);
   const auto long_end = AssignSubSlots(entry, Stretch(0.0, 3.0 * t, 0.0), t);
   CHECK(long_end.slots == std::vector<int>{1});
   CHECK(long_end.to_fallback);
-  CHECK(std::abs(long_end.uncovered[1] - 3.0 * t) <= 1.0e-12);
+  CHECK(std::abs(long_end.uncovered - 3.0 * t) <= 1.0e-12);
   const std::vector<double> reversed = {10.0, 3.0 + 3.0 * t, 0.0, 10.0, 0.0,
                                         0.0,  4.0,           0.0, 0.0};
   const auto long_reversed = AssignSubSlots(entry, reversed, t);
   CHECK(long_reversed.to_fallback);
-  CHECK(std::abs(long_reversed.uncovered[0] - 3.0 * t) <= 1.0e-12);
+  CHECK(std::abs(long_reversed.uncovered - 3.0 * t) <= 1.0e-12);
   const auto far = AssignSubSlots(entry, Stretch(0.0, 0.0, 3.0 * t), t);
   CHECK(far.slots.empty());
   CHECK(far.to_fallback);
@@ -697,6 +696,54 @@ TEST_CASE("IdentificationV2 application: a corner member's sub-slots (G-R6)",
   CHECK(both.slots == std::vector<int>{0, 1});
   CHECK_FALSE(both.to_fallback);
   CHECK(std::string(kSubSlotRefusalReason) == "SLOTS");
+}
+
+TEST_CASE("IdentificationV2 application: a member's cover chained by geometry (G-R6)",
+          "[identificationv2][Serial]")
+{
+  // Ruling P7-R24: the cover reads no stored order. A straight 9-um stretch, 3-um
+  // sub-slots, t = 0.02 R. Stored out of the stretch's order, one in the other sense: all
+  // three, in their order along the stretch, nothing uncovered, no excess.
+  auto test = LoadEntry(DataDir() / kEntryFiles[0]);
+  auto &entry = test.entry;
+  const double t = 0.02 * 1.9;
+  const std::vector<double> stretch = {0.0, 0.0, 0.0, 9.0, 0.0, 0.0};
+  const auto Piece = [](double from, double to)
+  { return std::vector<double>{from, 0.0, 0.0, to, 0.0, 0.0}; };
+  entry.sub_slots = {{7, Piece(6.0, 9.0)}, {3, Piece(3.0, 0.0)}, {5, Piece(3.0, 6.0)}};
+  REQUIRE(PrepareStoredEntry(entry).accepted);
+  const auto shuffled = AssignSubSlots(entry, stretch, t);
+  CHECK(shuffled.slots == std::vector<int>{3, 5, 7});
+  CHECK_FALSE(shuffled.to_fallback);
+  CHECK(std::max({shuffled.uncovered, shuffled.excess[0], shuffled.excess[1]}) <= 1.0e-12);
+  // An interior gap between two sub-slots: 1.5 t uncovered is printed and kept; 3 t SLOTS.
+  for (const double gap : {1.5, 3.0})
+  {
+    entry.sub_slots = {{3, Piece(0.0, 4.5 - 0.5 * gap * t)},
+                       {5, Piece(9.0, 4.5 + 0.5 * gap * t)}};
+    const auto gapped = AssignSubSlots(entry, stretch, t);
+    CAPTURE(gap, gapped.uncovered);
+    CHECK(gapped.slots == std::vector<int>{3, 5});
+    CHECK(std::abs(gapped.uncovered - gap * t) <= 1.0e-12);
+    CHECK(gapped.to_fallback == (gap > kSubSlotEndBound));
+  }
+  // A missing sub-slot, the middle one or the last: its 3 um uncovered, SLOTS.
+  for (const auto &kept : {std::vector<int>{3, 7}, std::vector<int>{3, 5}})
+  {
+    entry.sub_slots.clear();
+    for (const int slot : {7, 5, 3})
+    {
+      if (std::find(kept.begin(), kept.end(), slot) != kept.end())
+      {
+        entry.sub_slots.push_back({slot, Piece(1.5 * (slot - 3), 1.5 * (slot - 1))});
+      }
+    }
+    const auto missing = AssignSubSlots(entry, stretch, t);
+    CAPTURE(kept, missing.uncovered);
+    CHECK(missing.slots == kept);
+    CHECK(std::abs(missing.uncovered - 3.0) <= 1.0e-12);
+    CHECK(missing.to_fallback);
+  }
 }
 
 TEST_CASE("IdentificationV2 application battery on the end-to-end records (T17-b, T17-d)",
