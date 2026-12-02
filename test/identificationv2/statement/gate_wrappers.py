@@ -22,15 +22,24 @@ the raised guard only EQUAL, the largest raise within 1e-9 relative; the flips (
 but the two of FLIP_EXEMPT, whose counts are listed.
   python gate_wrappers.py pysum
 prints the unit case's table of Python's built-in sum() over its drawn cases (test-identificationv2members.cpp).
-Not run by CTest."""
+Not run by CTest. REFUSES an interpreter other than CPython 3.12 or later (review MINOR-4, ruling P2-R19: the built-in
+sum() of floats is compensated from CPython 3.12 and plain before it, and the design points sum segment lengths with it,
+until round 19i states the sums); every file it makes names the interpreter (python, numpy)."""
 import json
 import os
+import platform
 import sys
 
-import numpy as np
+if sys.implementation.name != "cpython" or sys.version_info < (3, 12):
+    raise SystemExit("gate_wrappers: %s %s refused: the pinned sums need CPython 3.12 or later (ruling P2-R19)"
+                     % (platform.python_implementation(), platform.python_version()))
+
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import asset_layout as AL  # noqa: E402
+
+INTERP = dict(python=platform.python_version(), numpy=np.__version__)   # written into every output
 
 EXACT = ("code", "nsub", "band", "mask", "coarse", "poly", "tail", "tail_cls")
 KEYS = ("theta", "L", "kR")
@@ -71,8 +80,8 @@ def points(L, SET, OUT, part):
                 index.append([name, H.tag(c), k])
     np.savez(OUT, **{"q": np.concatenate(q) if q else np.zeros(0), "q.off": np.asarray(off, "<i8")})
     with open(OUT[:-4] + ".index.json", "w") as f:
-        json.dump(dict(set=SET, part=part, chains=index), f)
-    print(json.dumps(dict(set=SET, part=part, chains=len(index), points=off[-1])))
+        json.dump(dict(set=SET, part=part, chains=index, **INTERP), f)
+    print(json.dumps(dict(set=SET, part=part, chains=len(index), points=off[-1], **INTERP)))
 
 
 def record(L, SET, OUT_DIR):
@@ -120,8 +129,11 @@ def record(L, SET, OUT_DIR):
             H.read_case(mod, fam, c, name, rm=False)
     GR.REC_DIR = on
     GR.flush()
+    os.makedirs(OUT_DIR, exist_ok=True)
+    with open(os.path.join(OUT_DIR, "interpreter.json"), "w") as f:   # not a rec-*.json: recsites skips it
+        json.dump(INTERP, f)
     guard_r19h = GR
-    print(json.dumps(dict(set=SET, record=OUT_DIR, sites=len(guard_r19h._REC))))
+    print(json.dumps(dict(set=SET, record=OUT_DIR, sites=len(guard_r19h._REC), **INTERP)))
 
 
 def recsites(REC_DIR, tally, sources, out_json):
@@ -158,7 +170,7 @@ def recsites(REC_DIR, tally, sources, out_json):
         rows.append(dict(site=s, cpp=c, record=rec, max_raise=mr, max_raise_record=rmr, min_q=q,
                          min_q_record=float(e.get("min_q", float("inf"))), equal=ok))
     equal = sum(1 for r in rows if r["equal"])
-    head = dict(record=REC_DIR, tally=tally, sites=len(rows), equal=equal,
+    head = dict(record=REC_DIR, tally=tally, sites=len(rows), equal=equal, **INTERP,
                 flips_not_compared={r["site"]: dict(cpp=r["cpp"][3], record=r["record"][3]) for r in rows
                                     if r["site"] in FLIP_EXEMPT})
     if out_json:
@@ -235,7 +247,8 @@ def golden(CPP, INDEX, GOLD, tau, out_json):
             g = {k: z[k] for k in z.files}
         rows.append(dict(family=fam, points=hi - lo, differ=family_differs(cpp, lo, hi, off[ch[0]:ch[-1] + 2], g, tau)))
     equal = sum(1 for r in rows if not r["differ"])
-    head = dict(golden=GOLD, families=len(rows), equal=equal, points=int(sum(r["points"] for r in rows)), tau=tau)
+    head = dict(golden=GOLD, families=len(rows), equal=equal, points=int(sum(r["points"] for r in rows)), tau=tau,
+                **INTERP)
     if out_json:
         with open(out_json, "w") as f:
             json.dump(dict(head, rows=rows), f, indent=1)
@@ -279,7 +292,7 @@ def sites(TSV, tallies, sources, out_json):
                          min_q=c[5],
                          min_q_record=float(r["min_margin_19h_guards"] or "inf") if r else None))
     equal = sum(1 for r in rows if r["equal"])
-    head = dict(record=TSV, sites=len(rows), equal=equal, sets=len(tallies))
+    head = dict(record=TSV, sites=len(rows), equal=equal, sets=len(tallies), **INTERP)
     if out_json:
         with open(out_json, "w") as f:
             json.dump(dict(head, rows=rows), f, indent=1)
