@@ -89,19 +89,18 @@ def label_partition(edges):
 
 
 def conductor_kinds(loc, ren, P, dev, O, M):
-    """CONDUCTORS KINDED (note 3.3, C4; rulings P10BC-R25, R32, R33): every conductor of the cut (its id after
-    rename_conductors) gets its kind, GROUND (the device's ground), OWN (label_partition's: the device's metal under the
-    problem's own pieces; the ground too when it is own) or OTHER, and the sheets it has metal on (0 = the claim's plane
-    z0, 1 = facing). Returns (the kinds, the refusal or None, the records label_map / label_split where not empty): a
-    problem whose ground is not the device's, or that label_partition refuses, is refused 'CONDUCTORS: ...', which the
-    build makes a NUMBER (devcut.build)."""
+    """CONDUCTORS KINDED (note 3.3, C4; rulings P10BC-R25, R32, R33, R36): every conductor of the cut (its id after
+    rename_conductors) gets its kind, GROUND (the cut's metal on the device's rule piece, ground_comp: the metal decides),
+    OWN (label_partition's: the device's metal under the problem's own pieces; the ground too when it is own) or OTHER,
+    and the sheets it has metal on (0 = the claim's plane z0, 1 = facing). Returns (the kinds, the refusal or None, the
+    records label_map / label_split / ground_mismatch where not empty): the problem's ground number is a name, never an
+    identity (R36): where it is not the rule piece's it is recorded; a problem that label_partition refuses is refused
+    'CONDUCTORS: ...', which the build makes a NUMBER (devcut.build)."""
     ground, back = int(dev["ground_comp"]), {r: c for c, r in ren.items()}
     own, lmap, split, why = label_partition([(lb, cb, [int(back[r]) for r in g]) for lb, cb, g in edge_conductors(loc, P, O, M)])
-    refused, extra = None, {}
+    refused, extra = ("CONDUCTORS: " + why) if why else None, {}
     if sorted(int(g) for g in P["ground"]) != [ground]:
-        refused = "CONDUCTORS: the problem's ground %s is not the device's (%d)" % (P["ground"], ground)
-    elif why:
-        refused = "CONDUCTORS: " + why
+        extra["ground_mismatch"] = {"problem": sorted(int(g) for g in P["ground"]), "device": ground}
     for key, v in (("label_map", lmap), ("label_split", split)):
         if v:
             extra[key] = {str(c): v[c] for c in sorted(v)}
