@@ -295,9 +295,15 @@ class StoreTest(unittest.TestCase):
         shutil.rmtree(work)
 
     def test_a_curved_section_is_stored_and_a_clipped_one_refused_by_name(self):
-        # commit A6, ruling P10AE-R23: an unclipped curved section is stored BUILT and read;
-        # a CLIPPED-BOX one is refused by name and nothing is stored (its basis is measured)
-        for kappa, stored in ((0.05, True), (-0.3, False)):
+        # commit A6, rulings P10AE-R23, R25: an unclipped curved section is stored BUILT and
+        # read; one whose box reaches its curvature axis (1 / |kappa| < a = 5.7 um) is
+        # refused by name and nothing is stored: the boundary |kappa| a 0.999997 | 1.000002
+        for kappa, stored in (
+            (0.05, True),
+            (0.175438, True),
+            (-0.175439, False),
+            (-0.3, False),
+        ):
             work = os.path.join(self.tmp, "a6-%g" % kappa)
             shutil.copytree(self.built, work)
             with open(os.path.join(work, "smp.json")) as f:
@@ -316,7 +322,9 @@ class StoreTest(unittest.TestCase):
                 self.assertEqual(set(read_back(store).values()), {"READ"})
             else:
                 self.assertIsNone(row)
-                self.assertIn("REFUSED-INPUT - - (CLIPPED-BOX", line)
+                self.assertIn(
+                    "REFUSED-INPUT - - (CLIPPED-BOX: the box (a 5.7 um) reaches", line
+                )
                 self.assertFalse(os.path.exists(os.path.join(store, "sections")))
             shutil.rmtree(work)
 

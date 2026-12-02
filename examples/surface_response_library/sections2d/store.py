@@ -613,9 +613,10 @@ def write_build(store, work, library, rank):
     try:
         if S.sha(smp) != rec["sha"]:
             raise ValueError("REFUSED-INPUT the SMP's sha is not its record's")
-        # ruling P10AE-R23: a clipped section's drive basis is measured before it is ruled
-        if S.CLIPPED_BOX in S.states(smp):
-            raise ValueError("CLIPPED-BOX: a clipped section's basis waits for P10AE-R23")
+        # rulings P10AE-R23, R25: a box that reaches its curvature axis is refused by name
+        if S.reaches_axis(smp):
+            why = "the box (a %g um) reaches the curvature axis (1 / |kappa| = %g um)"
+            raise ValueError("CLIPPED-BOX: " + why % (smp["a"], 1.0 / abs(smp["kappa"])))
         state, nb = state_of(rec, smp)
         e = entry_json(work, rec, smp, library, rank, state, nb)
     except ValueError as err:

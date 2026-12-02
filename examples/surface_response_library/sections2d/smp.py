@@ -258,12 +258,18 @@ def process(smp):
     return Process(profile, float(smp["eps_sub"]), layers)
 
 
+def reaches_axis(smp):
+    """The box |x| <= a reaches the own edge's curvature axis x = 1 / kappa: 1 / |kappa| < a
+    (the named state CLIPPED-BOX; no margin: an axis on the wall is not inside)."""
+    return abs(smp.get("kappa", 0.0)) * smp["a"] > 1.0
+
+
 def states(smp):
-    """The named states of an SMP: CLIPPED-BOX (a curved section whose axis lies inside the
-    box, |kappa| a > 1, i.e. |kappa R| > 1/3 at a = 3 R) and WALL (a dielectric step).
+    """The named states of an SMP: CLIPPED-BOX (a curved section whose box reaches its
+    curvature axis: reaches_axis) and WALL (a dielectric step).
     """
     out = []
-    if abs(smp.get("kappa", 0.0)) * smp["a"] > 1.0:
+    if reaches_axis(smp):
         out.append(CLIPPED_BOX)
     if smp.get("walls"):
         out.append(WALL)
@@ -274,7 +280,7 @@ def box_x(smp):
     """The box's x range (lo, hi): [-a, a], or for CLIPPED-BOX the part on the own edge's
     side of the axis x = 1 / kappa (r = 0 of the curved section: axisym.py)."""
     a, k = smp["a"], smp.get("kappa", 0.0)
-    if abs(k) * a <= 1.0:
+    if not reaches_axis(smp):
         return -a, a
     return (-a, 1.0 / k) if k > 0.0 else (1.0 / k, a)
 
