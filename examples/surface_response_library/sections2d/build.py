@@ -1,0 +1,558 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The build of one 2D section model: an SMP -> its thick legs at the corner levels (and the
+thin leg), the drive set, Palace's response matrices, the convergence record, the served Q
+under the library's one limit form, the stamps, with no hand step.
+
+A leg that fails is a NOT BUILT cause from the closed list CAUSES, never repaired: MESHER
+(the mesher raised), GATE-Gn (a gate failed), SOLVE (Palace failed), SIGNAL-TWICE (a run
+ended by a signal twice: one re-run, ruling P10AE-R11 (c)), LIMIT (a run past its time cap),
+CONVERGENCE (S2.12's record refused on SA or MS), PROFILE (a profile the builder does not
+draw), WALL (a dielectric step, until its comparison passes). A failed gate or a refused
+record takes THE ONE AUTOMATIC RETRY: every leg rebuilt with the corner levels and the near-
+edge growth halved. The build writes a WORK DIRECTORY (smp.json, build-record.json,
+build.npz, the traces), never a library entry. Units: Q in J of a 1-um slice (Lc = 1 um).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from limit import convergence as LC
+from limit import check as LK
+from limit import exponents as LE
+from limit import forms as LF
+from limit import stamps as LS
+from limit.profile import INTERFACE_TYPES, Drawn, ProfileRefused
+
+from . import config2d as CF
+from . import drive as DV
+from . import gates2d as GT
+from . import mesh2d as MH
+from . import palace_run as PR
+from . import smp as S
+
+CAUSES = (
+    "MESHER",
+    "GATE-Gn",
+    "SOLVE",
+    "SIGNAL-TWICE",
+    "LIMIT",
+    "CONVERGENCE",
+    "PROFILE",
+    "WALL",
+)
+
+
+def cause_of(cause):
+    """The closed list's name of a cause: GATE-G1 .. GATE-G8 are GATE-Gn."""
+    name = "GATE-Gn" if cause.startswith("GATE-G") else cause
+    if name not in CAUSES:
+        raise ValueError("not a NOT BUILT cause: %r" % cause)
+    return name
+
+
+DRAWN = Drawn("sections2d", sloped_wall=False, top_rounding=False, bottom_rounding=False)
+LEVELS_UM = (0.002, 0.001)  # the corner levels of record (h, h / 2)
+ORDER = 4
+DEVICE_SPACING_UM = 0.005
+
+
+@dataclass
+class Palace:
+    """How Palace runs: the binary, its launcher's argv up to the rank count, an optional
+    library directory, the ranks and the time cap of one run (s)."""
+
+    binary: str
+    launcher: tuple = PR.LAUNCHER
+    lib: str = None
+    nproc: int = 4
+    timeout_s: float = 3600.0
+
+
+@dataclass
+class Recipe:
+    """The library's choices stamped on the entry: the limit form and its levels (coarse to
+    fine, each the half of the one before), the thin-leg option, the convergence bar, the
+    family tail (FAMILY-TAIL only), the order, the mode count (None: S1.60's rule)."""
+
+    limit_form: str = "THEORY"
+    levels_um: tuple = LEVELS_UM
+    thin_leg: str = "meshed"
+    eps_conv: float = LC.EPS_CONV
+    family: object = None
+    order: int = ORDER
+    K: int = None
+    keep_mesh: bool = False
+    devices: list = field(default_factory=list)
+
+
+def mode_triggers(smp):
+    """S1.60's triggers read for sections: (a junction gap: two groups' own-sheet metal lie
+    < 0.25 R apart, metal of the other plane: the facing sheet carries a group other than
+    ground)."""
+    kinds = {g["id"]: g["kind"] for g in smp["groups"]}
+    far = smp["facing"]["intervals"] if smp["facing"] else []
+    other = any(kinds[gr] != "GROUND" for _, _, _, gr in far)
+    own = smp["own"]
+    jg = any(
+        b[0] - a_[1] < 0.25 * smp["R"] and a_[3] != b[3] for a_, b in zip(own[:-1], own[1:])
+    )
+    return jg, other
+
+
+def mode_count(smp):
+    """The wall modes K: 160 where either trigger holds, else 80."""
+    return 160 if any(mode_triggers(smp)) else 80
+
+
+def write_sources(smp, kn, lift, Z, tdir, devices=()):
+    """The DataFiles in drive order: lifts (group order), modes; then one source per device
+    drive (a comparison, not part of the model). Returns [(path, group(s) at 1 V or None)].
+    """
+    os.makedirs(tdir, exist_ok=True)
+    src = []
+    for gr in sorted(lift):
+        p = os.path.join(tdir, "lift%02d.csv" % gr)
+        DV.write_trace(p, kn, lift[gr])
+        src.append((p, gr))
+    for j in range(Z.shape[1]):
+        p = os.path.join(tdir, "mode%03d.csv" % j)
+        DV.write_trace(p, kn, Z[:, j])
+        src.append((p, None))
+    for k, device in enumerate(devices):
+        src.append(device_source(smp, device, os.path.join(tdir, "device%03d.csv" % k)))
+    return src
+
+
+def device_source(smp, device, path):
+    """A device drive in the reference gauge: the trace (g - V_ref) / s with the groups at
+    V_k - V_ref = s held at 1 V (every offset 0 or one common s: one terminal)."""
+    V, vref = device["V"], device["V"][smp["reference"]]
+    offs = {gr: V[gr] - vref for gr in V if abs(V[gr] - vref) > 1e-12}
+    sgn = sorted(set(round(v, 12) for v in offs.values()))
+    if len(sgn) > 1:
+        raise S.SMPError(
+            "the device drive holds groups at two offsets %s: not one source" % sgn
+        )
+    s = sgn[0] if sgn else 1.0
+    n = int(np.ceil(8 * smp["a"] / DEVICE_SPACING_UM))
+    xy = DV.perimeter_xy(smp["a"], np.arange(n) * 8 * smp["a"] / n)
+    DV.write_trace(path, {"xy": xy}, (np.asarray(device["fun"](xy), float) - vref) / s)
+    return path, (sorted(offs) or None)
+
+
+def leg_tag(kind, h, order=ORDER):
+    tag = "%s-%gnm" % (kind, round(h * 1000, 6))
+    return tag if order == ORDER else "%s-p%d" % (tag, order)
+
+
+def mesh_leg(smp, kn, kind, h, out, growth):
+    """Mesh and gate one leg: (its record, the mesher's record, the mesh path or None)."""
+    tag = leg_tag(kind, h)
+    msh = os.path.join(out, tag + ".msh")
+    r = {"tag": tag, "kind": kind, "h_um": h, "growth": growth}
+    t0 = time.time()
+    try:
+        mrec, data = MH.make_mesh(smp, kind, h, kn, msh, growth=growth)
+    except Exception as e:  # a mesher failure is a cause, never repaired
+        r.update(
+            status="NOT BUILT", cause="MESHER", detail=str(e)[:200], mesh_s=time.time() - t0
+        )
+        return r, None, None
+    r["mesh_s"] = time.time() - t0
+    r["gates"], r["mesh_class"], ok = GT.gates(smp, data, kind)
+    r["triangles"], r["attributes"] = int(len(data["tri"])), mrec["attributes"]
+    with open(msh, "rb") as f:
+        r["mesh_sha256"] = hashlib.sha256(f.read()).hexdigest()
+    if not ok:
+        failed = GT.causes(r["gates"])
+        r.update(status="NOT BUILT", cause=failed[0], detail=", ".join(failed))
+        os.remove(msh)
+        return r, mrec, None
+    r["status"] = "MESHED"
+    return r, mrec, msh
+
+
+def run_once(cfgp, palace, log):
+    rc, wall, gb = PR.run(
+        cfgp,
+        palace.binary,
+        palace.nproc,
+        palace.launcher,
+        palace.lib,
+        log,
+        palace.timeout_s,
+    )
+    return rc, wall, gb, wall >= palace.timeout_s
+
+
+def run_leg(cfgp, out, tag, palace):
+    """Palace on one configuration; a run ended by a signal is re-run once (P10AE-R11 (c)).
+    Returns (its record, the cause or None)."""
+    rc, wall, gb, capped = run_once(cfgp, palace, tag + ".log")
+    r = {}
+    if not capped and PR.ended_by_signal(rc):
+        os.replace(os.path.join(out, tag + ".log"), os.path.join(out, tag + ".signal.log"))
+        r["signal_end"] = {"rc": rc, "palace_s": wall}
+        shutil.rmtree(os.path.join(out, "post-" + tag), ignore_errors=True)
+        rc, wall2, gb, capped = run_once(cfgp, palace, tag + ".log")
+        wall += wall2
+    r.update(palace_rc=rc, palace_s=wall, palace_peak_gb=gb, nproc=palace.nproc)
+    if capped:
+        return r, "LIMIT"
+    if PR.ended_by_signal(rc):
+        return r, "SIGNAL-TWICE"  # a first signal was re-run above
+    return r, (None if rc == 0 else "SOLVE")
+
+
+def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order):
+    """One solve of a meshed leg at one order: (its record, its matrices or None)."""
+    tag = leg_tag(kind, h, order)
+    cfgp, post = os.path.join(out, tag + ".json"), os.path.join(out, "post-" + tag)
+    CF.write(cfgp, CF.config(smp, mrec, msh, src, post, order=order))
+    r, cause = run_leg(cfgp, out, tag, palace)
+    r.update(tag=tag, order=order, entries=[list(e) for e in CF.dielectric_entries(mrec)])
+    mats = None
+    if cause is None:
+        try:
+            mats = read_leg(post, len(src), r["entries"])
+        except Exception as e:  # an unreadable output is a failed solve
+            cause, r["detail"] = "SOLVE", str(e)[:200]
+    if cause is not None:
+        r.update(status="NOT BUILT", cause=cause)
+        return r, None
+    r["status"] = "BUILT"
+    r["records"] = keep_records(post) + [os.path.basename(cfgp), tag + ".log"]
+    return r, mats
+
+
+RECORD_FILES = ("surface-response-matrix.csv", "domain-response-matrix.csv", "palace.json")
+
+
+def keep_records(post):
+    """Keep the solve's record files (the schema page's I2: the response matrices and
+    Palace's own record), relative to the work directory; every other output is removed."""
+    kept = []
+    for name in sorted(os.listdir(post)):
+        path = os.path.join(post, name)
+        if name in RECORD_FILES:
+            kept.append(os.path.join(os.path.basename(post), name))
+        elif os.path.isdir(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+    return kept
+
+
+def read_leg(post, n, entries):
+    """{"D": the domain matrix, type: Q of the own owned cell, "<type>_<sheet>_<owned>": the
+    others} of one solve, each (n, n) over the sources."""
+    Q = PR.read_matrix(
+        os.path.join(post, "surface-response-matrix.csv"), "Q_total_ij (J)", n
+    )
+    D = PR.read_matrix(
+        os.path.join(post, "domain-response-matrix.csv"), "Q_ij (J)", n, key=()
+    )
+    mats = {"D": D[()]}
+    for idx, _, ty, sheet, owned in entries:
+        mats[ty if (sheet == "own" and owned) else "%s_%s_%d" % (ty, sheet, owned)] = Q[
+            (idx,)
+        ]
+    return mats
+
+
+def build_legs(smp, kn, src, levels, growth, out, recipe, palace):
+    """Every leg of one attempt, stopping at the first that fails: the thick legs at each
+    level (order p; orders p - 1 and p + 1 too at the finest, the convergence record's),
+    then the thin leg at the coarsest level (solved only under thin_leg "solved"). Returns
+    (the leg records, {(kind, h, order): matrices}, the first cause or None)."""
+    p = recipe.order
+    todo = [("thick", h, [p] + ([p - 1, p + 1] if h == levels[-1] else [])) for h in levels]
+    todo.append(("thin", levels[0], [p] if recipe.thin_leg == "solved" else []))
+    legs, mats = [], {}
+    for kind, h, orders in todo:
+        r, mrec, msh = mesh_leg(smp, kn, kind, h, out, growth)
+        legs.append(r)
+        if r["status"] == "NOT BUILT":
+            return legs, mats, r["cause"]
+        r["solves"] = []
+        for order in orders:
+            sr, m = solve_leg(smp, mrec, msh, src, out, palace, kind, h, order)
+            r["solves"].append(sr)
+            if m is None:
+                r.update(status="NOT BUILT", cause=sr["cause"])
+                if not recipe.keep_mesh:
+                    os.remove(msh)
+                return legs, mats, sr["cause"]
+            mats[(kind, h, order)] = m
+        r["status"] = "BUILT" if orders else "MESHED"
+        if not recipe.keep_mesh:
+            os.remove(msh)
+    return legs, mats, None
+
+
+def built_levels(recipe):
+    """The corner levels a section builds: the stamped ones (coarse to fine), and the level
+    2 h before a single stamped level h, since the record's h / 2 step needs a pair."""
+    levels = LF.check_levels(recipe.limit_form, recipe.levels_um)
+    return [2.0 * levels[0]] + levels if len(levels) == 1 else levels
+
+
+def diag(mats, key, nd):
+    """{type: the basis drives' energies at one solve (Q's diagonal over nd drives)}."""
+    return {t: np.diag(mats[key][t][:nd, :nd]).copy() for t in INTERFACE_TYPES}
+
+
+def convergence_record(mats, levels, order, nd, eps_conv):
+    """S2.12's record: orders p - 1, p, p + 1 at the finest level and p at the next one."""
+    fine, coarse = levels[-1], levels[-2]
+    keys = [("thick", fine, order - 1), ("thick", fine, order), ("thick", fine, order + 1)]
+    keys.append(("thick", coarse, order))
+    e = [diag(mats, k, nd) for k in keys]
+    energies = {t: [x[t] for x in e] for t in INTERFACE_TYPES}
+    return LC.model_record(energies, order, fine, coarse, eps_conv)
+
+
+def serve_and_stamp(proc, mats, stamped, recipe, conv, nd, builder):
+    """(the served Q per type under the library's form, the check or None, the stamps)."""
+    rates, p = LE.exponents(proc), recipe.order
+    q = {
+        h: {t: mats[("thick", h, p)][t][:nd, :nd] for t in INTERFACE_TYPES} for h in stamped
+    }
+    served = LF.serve(recipe.limit_form, stamped, q, rates, recipe.family)
+    chk = None
+    if recipe.limit_form == "THEORY+CHECK":
+        e = [diag(mats, ("thick", h, p), nd) for h in stamped]
+        chk = LK.check_model("2D", {t: [x[t] for x in e] for t in INTERFACE_TYPES}, rates)
+    stamps = LS.entry_stamps(
+        proc,
+        limit_form=recipe.limit_form,
+        levels_um=stamped,
+        rates=LE.type_rates(proc),
+        convergence=conv,
+        check=chk,
+        thin_leg=recipe.thin_leg,
+        builder=builder,
+    )
+    return served, chk, stamps
+
+
+def tool_versions():
+    """The tools the mesh bytes and values depend on (recorded, never compared)."""
+    import gmsh
+    import scipy
+
+    return {
+        "python": platform.python_version(),
+        "numpy": np.__version__,
+        "scipy": scipy.__version__,
+        "gmsh": gmsh.__version__,
+    }
+
+
+def drive_set(smp, out, recipe):
+    """The knots, lifts and modes of the SMP, written as DataFiles (kn, lift, Z, w, src)."""
+    kn = DV.knots(smp)
+    lift = DV.lifts(kn, smp)
+    Z, w = DV.modes(kn, mode_count(smp) if recipe.K is None else recipe.K)
+    src = write_sources(smp, kn, lift, Z, os.path.join(out, "traces"), recipe.devices)
+    return kn, lift, Z, w, src
+
+
+def refusal(smp):
+    """None if this builder builds the SMP, else (cause, reason): PROFILE, WALL; a curved
+    section is built by the axisymmetric builder, not this straight one (SMPError)."""
+    if smp.get("kappa", 0.0) != 0.0:
+        raise S.SMPError("kappa %r: a curved section is not built straight" % smp["kappa"])
+    try:
+        S.buildable(smp, DRAWN)
+    except (ProfileRefused, S.WallRefused) as e:
+        return e.cause, e.reason
+    return None
+
+
+def run_attempts(smp, out, kn, src, recipe, palace, nd):
+    """The build and its one automatic retry (a failed gate or a refused record): every leg
+    rebuilt with the corner levels and the near-edge growth halved. Returns (the attempts,
+    the cause or None, the last attempt's matrices, built levels, stamped levels)."""
+    levels, stamped, growth = built_levels(recipe), list(recipe.levels_um), MH.GROWTH
+    attempts = []
+    for attempt in (0, 1):
+        adir = out if attempt == 0 else os.path.join(out, "retry")
+        os.makedirs(adir, exist_ok=True)
+        legs, mats, cause = build_legs(smp, kn, src, levels, growth, adir, recipe, palace)
+        a = {"attempt": attempt, "levels_um": levels, "growth": growth, "legs": legs}
+        attempts.append(a)
+        if cause is None:
+            a["convergence"] = convergence_record(
+                mats, levels, recipe.order, nd, recipe.eps_conv
+            )
+            state, cause = LC.decide(a["convergence"], attempt)
+            if state == "BUILT":
+                return attempts, None, mats, levels, stamped
+        if attempt == 1 or not (cause is None or cause.startswith("GATE-")):
+            return attempts, cause, mats, levels, stamped
+        levels, stamped = LC.retry_levels(levels), LC.retry_levels(stamped)
+        growth = growth / 2.0
+
+
+def build(smp, out, recipe=None, palace=None):
+    """Build one section model into the work directory out; returns its build record."""
+    recipe = recipe or Recipe()
+    out = os.path.abspath(out)
+    os.makedirs(out, exist_ok=True)
+    t0 = time.time()
+    with open(os.path.join(out, "smp.json"), "w") as f:
+        json.dump(smp, f, indent=1, sort_keys=True)
+    rec = {"sha": S.sha(smp), "smp_version": smp["version"], "states": S.states(smp)}
+    rec.update(status="NOT BUILT", causes=[], tool_versions=tool_versions())
+    refused = refusal(smp)
+    if refused is not None:
+        rec.update(causes=[refused[0]], detail=refused[1])
+        return write_record(out, rec, t0)
+    kn, lift, Z, w, src = drive_set(smp, out, recipe)
+    nd = len(lift) + Z.shape[1]
+    rec.update(K=int(Z.shape[1]), n_lift=len(lift), lift_groups=sorted(lift))
+    rec.update(n_knots=len(kn["s"]), n_sources=len(src), n_devices=len(recipe.devices))
+    attempts, cause, mats, levels, stamped = run_attempts(
+        smp, out, kn, src, recipe, palace, nd
+    )
+    rec["attempts"] = attempts
+    arr = {"s": kn["s"], "xy": kn["xy"], "group": kn["group"], "Z": Z, "w": w}
+    arr["L"] = (
+        np.stack([lift[g] for g in sorted(lift)], 1)
+        if lift
+        else np.zeros((len(kn["s"]), 0))
+    )
+    if cause is not None:
+        cause_of(cause)  # a cause of the closed list, or a ValueError
+        rec["causes"] = [cause]
+        return write_record(out, rec, t0, arr)
+    builder = {"Sha": rec["sha"], "SmpVersion": smp["version"], "States": rec["states"]}
+    served, chk, rec["stamps"] = serve_and_stamp(
+        S.process(smp), mats, stamped, recipe, attempts[-1]["convergence"], nd, builder
+    )
+    rec.update(status="BUILT", levels_um=levels, stamped_levels_um=stamped)
+    fill_arrays(arr, mats, served, nd)
+    if recipe.devices:
+        rec["devices"] = device_values(kn, lift, Z, smp, recipe.devices, mats, levels, nd)
+    return write_record(out, rec, t0, arr)
+
+
+def array_name(name, kind, h, order):
+    lv = "%gnm" % round(h * 1000, 6)
+    lv = lv if kind == "thick" else "thin-" + lv
+    return "%s@%s" % (name, lv) if order == ORDER else "%s@%s-p%d" % (name, lv, order)
+
+
+def fill_arrays(arr, mats, served, nd):
+    """Every solve's matrices (named <matrix>@<level>[-p<order>]) and the served Q per type
+    (<type>@served, over the nd basis drives)."""
+    for (kind, h, order), m in mats.items():
+        for k, v in m.items():
+            arr[array_name(k, kind, h, order)] = v
+    for t, q in served.items():
+        arr["%s@served" % t] = q
+
+
+def write_record(out, rec, t0, arr=None):
+    """build-record.json (with the build's time and memory) and build.npz (uncompressed)."""
+    solves = [
+        sv
+        for a in rec.get("attempts", [])
+        for lg in a["legs"]
+        for sv in lg.get("solves", [])
+    ]
+    legs = [lg for a in rec.get("attempts", []) for lg in a["legs"]]
+    rec["wall_s"] = time.time() - t0
+    rec["palace_s"] = sum(sv.get("palace_s", 0.0) for sv in solves)
+    rec["core_s"] = sum(sv.get("palace_s", 0.0) * sv.get("nproc", 1) for sv in solves)
+    rec["core_s"] += sum(lg.get("mesh_s", 0.0) for lg in legs)
+    rec["peak_gb"] = max([sv.get("palace_peak_gb", 0.0) for sv in solves] + [0.0])
+    if arr is not None:
+        np.savez(os.path.join(out, "build.npz"), **arr)
+    with open(os.path.join(out, "build-record.json"), "w") as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+    return rec
+
+
+SLICE_M, EPS0 = 1e-6, 8.8541878128e-12
+
+
+def device_values(kn, lift, Z, smp, devices, mats, levels, nd, rates=None):
+    """Per device drive k (source nd + k), the owned energies per unit length in J / m /
+    eps0: DIRECT (its own solve) and LIBRARY (a^T Q a, a its drive coefficients), per level
+    and at the theory limit of the two finest (rates: the profile's exponents unless given),
+    the library value also with the modes truncated to the first K' (nested)."""
+    rates = rates or LE.exponents(S.process(smp))
+    u, (h1, h2), out = 1.0 / (SLICE_M * EPS0), levels[-2:], []
+    for k, dev in enumerate(devices):
+        c = DV.l2_project(kn, dev["fun"])
+        a = DV.drive_vector(kn, lift, Z, dev["V"], dev["V"][smp["reference"]], c)
+        rec, j = {"drive": [float(x) for x in a]}, nd + k
+        for ty, ex in rates.items():
+            m = {h: mats[("thick", h, ORDER)][ty] for h in levels}
+            d = {"direct": {}, "library": {}, "library_K": {}}
+            for h in sorted(levels, reverse=True):
+                d["direct"]["%gnm" % round(h * 1000, 6)] = float(m[h][j, j]) * u
+                d["library"]["%gnm" % round(h * 1000, 6)] = (
+                    float(a @ m[h][:nd, :nd] @ a) * u
+                )
+            d["direct"]["lim"] = float(LF.extrapolate(m[h1][j, j], m[h2][j, j], ex)) * u
+            Ql = LF.extrapolate(m[h1][:nd, :nd], m[h2][:nd, :nd], ex)
+            d["library"]["lim"] = float(a @ Ql @ a) * u
+            for Kp in (10, 20, 40, 80, 160):
+                if len(lift) + Kp <= nd:
+                    at = a.copy()
+                    at[len(lift) + Kp :] = 0.0
+                    d["library_K"][str(Kp)] = float(at @ Ql @ at) * u
+            rec[ty] = d
+        out.append(rec)
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Build one 2D section model (sections2d).")
+    ap.add_argument("smp_json", help="a canonical SMP (smp.json)")
+    ap.add_argument("out", help="the build's work directory")
+    ap.add_argument("--palace", required=True, help="the Palace executable")
+    ap.add_argument("--palace-lib", default=None, help="put first on LD_LIBRARY_PATH")
+    ap.add_argument(
+        "--launcher", default=" ".join(PR.LAUNCHER), help="argv to the rank count"
+    )
+    ap.add_argument("--np", type=int, default=4)
+    ap.add_argument(
+        "--timeout", type=float, default=3600.0, help="the time cap of one run, s"
+    )
+    ap.add_argument("--form", default="THEORY", choices=LF.FORMS)
+    ap.add_argument("--levels", default="0.002,0.001", help="um, coarse to fine")
+    ap.add_argument("--thin", default="meshed", choices=LS.THIN_LEG_OPTIONS)
+    ap.add_argument("--eps-conv", type=float, default=LC.EPS_CONV)
+    ap.add_argument(
+        "--K", type=int, default=None, help="wall modes (default: S1.60's rule)"
+    )
+    ap.add_argument("--keep-mesh", action="store_true")
+    ap.add_argument("--without-facing", action="store_true", help="drop the facing sheet")
+    a = ap.parse_args(argv)
+    with open(a.smp_json) as f:
+        smp = S.read(json.load(f))
+    smp = S.without_facing(smp) if a.without_facing else smp
+    levels = tuple(float(x) for x in a.levels.split(","))
+    recipe = Recipe(a.form, levels, a.thin, a.eps_conv, K=a.K, keep_mesh=a.keep_mesh)
+    palace = Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout)
+    rec = build(smp, a.out, recipe, palace)
+    print(json.dumps({k: rec.get(k) for k in ("sha", "status", "causes", "K", "core_s")}))
+    return 0 if rec["status"] == "BUILT" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

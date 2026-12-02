@@ -308,7 +308,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     thick and thin meshes with the facing plane (gmsh's built-in kernel on an explicit
     straight-line graph: one problem, one mesh, byte for byte) and the gates G1-G8 with the
     depth probes at +-t/8 and +-oe/8 about each plane (a failed gate: `GATE-Gn`); `drive.py`:
-    the wall and its trace knots. Palace's compiled code does not
+    the wall, its trace knots and the drive set (lifts, K wall modes by S1.60's rule, the
+    projection of a device drive); `config2d.py`, `palace_run.py`, `build.py`: the Palace
+    configuration, the run (a run ended by a signal re-run once, else `SIGNAL-TWICE`), the
+    legs at the corner levels with orders p - 1 and p + 1 at the finest (the convergence
+    record of limit/), the one automatic retry at half the levels and growth, the served Q
+    under the library's one limit form and the stamps, into a build's work directory.
+    Palace's compiled code does not
     read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.

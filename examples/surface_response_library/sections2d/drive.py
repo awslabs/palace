@@ -8,10 +8,14 @@ perimeter coordinate s in [0, 8a). Its P1 trace mesh (the knots) has spacing a /
 quarter of it within four spacings of each contact end, and a knot at every corner and
 contact end. A contact is where a metal film meets the wall (y in [0, t] on the own sheet,
 [g - t, g] on the facing one; one trace space for the thin and thick legs). The mesher
-splits the wall at the knots so that a drive's trace is carried exactly.
+splits the wall at the knots so that a drive's trace is carried exactly. THE DRIVE SET: per
+group but the reference a LIFT (1 on its contacts, 0 on the others, linear in s on the free
+wall between contacts: the 1D discrete harmonic extension; its metal held at 1 V) and K WALL
+MODES (the smoothest P1 modes, zero on every contact, M-orthonormal).
 """
 
 import numpy as np
+import scipy.linalg as sla
 
 SPACING_PER_A = 40.0
 GRADE_FACTOR, GRADE_SPANS = 4.0, 4.0
@@ -80,3 +84,100 @@ def knots(smp):
         "perimeter": 8 * a,
         "contacts": C,
     }
+
+
+def trace_fem(kn):
+    """P1 mass and stiffness of the closed trace (element i: knot i -> i + 1, the last to
+    the first)."""
+    s, P = kn["s"], kn["perimeter"]
+    n = len(s)
+    L = np.diff(np.r_[s, s[0] + P])
+    M, K = np.zeros((n, n)), np.zeros((n, n))
+    for i in range(n):
+        j = (i + 1) % n
+        M[np.ix_([i, j], [i, j])] += L[i] * np.array([[1 / 3, 1 / 6], [1 / 6, 1 / 3]])
+        K[np.ix_([i, j], [i, j])] += np.array([[1, -1], [-1, 1]]) / L[i]
+    return M, K
+
+
+def lifts(kn, smp):
+    """{group: trace values at the knots} for every group but the reference (the 1D harmonic
+    extension: linear in s between contacts)."""
+    s, gk, P = kn["s"], kn["group"], kn["perimeter"]
+    ci = np.flatnonzero(gk >= 0)
+    out = {}
+    for gr in [g_["id"] for g_ in smp["groups"] if g_["id"] != smp["reference"]]:
+        v = np.zeros(len(s))
+        if len(ci):
+            cv = (gk[ci] == gr).astype(float)
+            sc = np.r_[s[ci] - P, s[ci], s[ci] + P]  # cyclic: the contacts once each way
+            v = np.interp(s, sc, np.r_[cv, cv, cv])
+        out[gr] = v
+    return out
+
+
+def modes(kn, K):
+    """The K smoothest wall modes (columns): zero on every contact knot, M-orthonormal; the
+    sign makes the largest entry positive."""
+    M, Kst = trace_fem(kn)
+    free = np.flatnonzero(kn["group"] < 0)
+    K = min(K, len(free))
+    w, V = sla.eigh(
+        Kst[np.ix_(free, free)], M[np.ix_(free, free)], subset_by_index=[0, K - 1]
+    )
+    Z = np.zeros((len(kn["s"]), K))
+    Z[free] = V
+    for j in range(K):
+        k = int(np.argmax(np.abs(Z[:, j]) - 1e-12 * np.arange(len(Z))))
+        Z[:, j] *= np.sign(Z[k, j])
+    return Z, w
+
+
+def l2_project(kn, g_fun, nq=6):
+    """The P1 coefficients of the M-projection (S1.61) of the wall function g_fun(xy (m, 2))
+    -> (m,) onto the trace."""
+    s, P = kn["s"], kn["perimeter"]
+    n = len(s)
+    M, _ = trace_fem(kn)
+    xg, wg = np.polynomial.legendre.leggauss(nq)
+    s1 = np.r_[s[1:], s[0] + P]
+    L = s1 - s
+    sq = s[:, None] + 0.5 * (xg[None, :] + 1) * L[:, None]  # (n, nq)
+    gq = np.asarray(g_fun(perimeter_xy(kn["perimeter"] / 8, sq.ravel())), float).reshape(
+        n, nq
+    )
+    wq = 0.5 * L[:, None] * wg[None, :]
+    lam = 0.5 * (xg[None, :] + 1)  # the hat of knot i + 1 on element i
+    b = np.zeros(n)
+    np.add.at(b, np.arange(n), (gq * wq * (1 - lam)).sum(axis=1))
+    np.add.at(b, (np.arange(n) + 1) % n, (gq * wq * lam).sum(axis=1))
+    return np.linalg.solve(M, b)
+
+
+def drive_vector(kn, lift, Z, V, v_ref, c):
+    """The drive coefficients in the reference gauge (S1.62): lift amplitudes V_k - V_ref
+    (group order), then the modes' M-projection of the rest of (c - V_ref); c the P1 trace
+    of the device potential, V = {group: its potential}."""
+    M, _ = trace_fem(kn)
+    al = [V[gr] - v_ref for gr in sorted(lift)]
+    rest = c - v_ref - sum(a_ * lift[gr] for a_, gr in zip(al, sorted(lift)))
+    return np.r_[al, Z.T @ (M @ rest)]
+
+
+def write_trace(path, kn, values):
+    """A Palace PrescribedPotential DataFile: the closed curve 'x,y,z,V' through the knots
+    (Palace interpolates linearly on the closest segment), so a P1 trace is carried exactly.
+    """
+    with open(path, "w") as f:
+        f.write("x,y,z,V\n")
+        for (x, y), v in zip(kn["xy"], values):
+            f.write("%.16e,%.16e,0.0,%.16e\n" % (x, y, v))
+
+
+def trace_of(kn, lift, Z, a):
+    """The P1 wall trace (knot values) of the drive coefficients a (lifts, then modes)."""
+    nl = len(lift)
+    v = Z @ a[nl:]
+    for a_, gr in zip(a[:nl], sorted(lift)):
+        v = v + a_ * lift[gr]
+    return v
