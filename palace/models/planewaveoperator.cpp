@@ -235,7 +235,9 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
     // up to rounding, except across the periodic boundaries when the envelope is not
     // periodic, that is when the incident field is not quasi-periodic with k_F. Compare
     // the values of each element with the stored ones (the last element wins) on each
-    // process, and with those of the owning process on the shared dofs.
+    // process, and with those of the owning process on the shared dofs. The restriction and
+    // the prolongation run on the device: the host reads go through HostRead.
+    const auto *gd = gf.HostRead();
     for (int e = 0; e < mesh.GetNE(); e++)
     {
       fes.GetElementVDofs(e, vdofs, doftrans);
@@ -246,15 +248,16 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
       {
         const int d = (vdofs[i] >= 0) ? vdofs[i] : -1 - vdofs[i];
         const double v = (vdofs[i] >= 0) ? elvect(i) : -elvect(i);
-        jump = std::max(jump, std::abs(v - gf(d)));
+        jump = std::max(jump, std::abs(v - gd[d]));
         scale = std::max(scale, std::abs(v));
       }
     }
     mfem::ParGridFunction owner(&fes);
     owner.Distribute(gt);
+    const auto *od = owner.HostRead();
     for (int d = 0; d < gf.Size(); d++)
     {
-      jump = std::max(jump, std::abs(owner(d) - gf(d)));
+      jump = std::max(jump, std::abs(od[d] - gd[d]));
     }
   }
   if (!check_interpolated)
