@@ -3499,6 +3499,10 @@ SurfacePostOperator::GetInterfaceLocalEdgeElectricFieldEnergies(int idx,
   }
   else
   {
+    // Entries without ownership only: ownership entries take the owned-sample cache above,
+    // so the ownership_rule choice and the slot test of Includes below are unreachable here
+    // (their removal is P4's).
+    MFEM_ASSERT(!data.ownership, "Ownership entries take the owned-sample cache!");
     auto coefficient = polarized ? nullptr : data.GetCoefficient(E, D, mat_op);
     auto normal_coefficient =
         polarized ? data.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::NORMAL)
