@@ -9,7 +9,11 @@ run: harness.build alone (SUITE_INPUT_FILTER=exact-r19e, SUITE_INPUT_WRITE=full-
   python gate_wrappers.py golden <C++ read dir|npz> <points .index.json> <golden dir> [--tau=1e-7] [--json=out.json]
 compares palace-idv2-bridge read's per-point columns with a golden set (golden-r19h-<set> or golden-r19g-<set>), family by
 family: code nsub band mask coarse poly tail tail_cls EXACT, theta L kR within tau (NaN where NaN), and the golden's ctx /
-ctx_cls all NaN / 'nan' (the provider's, not the statement's). Exit 0 when every family read is equal. Not run by CTest."""
+ctx_cls all NaN / 'nan' (the provider's, not the statement's). Exit 0 when every family read is equal.
+  python gate_wrappers.py sites <DECISIONS-r19h.tsv> <tally>... --sources=<stage B's .cpp,...> [--json=out.json]
+compares the guard's per-site tally of stage B and read() (palace-idv2-bridge record, one file per set) summed over the
+sets with the record's DECISIONS rows (calls, values, values inside the guard, values flipped, values inside the raised
+guard only: EQUAL; the largest raise g / g0 within 1e-9 relative). Not run by CTest."""
 import json
 import os
 import sys
@@ -100,6 +104,48 @@ def golden(CPP, INDEX, GOLD, tau, out_json):
     return 0 if equal == len(rows) else 1
 
 
+def sites(TSV, tallies, sources, out_json):
+    """stage B's guarded call strings (every k<site> its sources call) against the record's DECISIONS rows: the counts
+    EQUAL and the largest raise within 1e-9 relative; the smallest margin / guard beside the record's."""
+    import re
+    want = set()
+    for src in sources:
+        for m in re.finditer(r"\bk(10a|r6)_(\d+)_(\d+)([a-z]?)\b", open(src).read()):
+            want.add("%s:%s:%s%s" % m.groups())
+    cpp = {}
+    for path in tallies:
+        for line in open(path):
+            if line.startswith("#") or not line.strip():
+                continue
+            s, c, v, i, f, q, mr, nr = line.split("\t")
+            r = cpp.setdefault(s, [0, 0, 0, 0, 0, float("inf"), 1.0])
+            r[:5] = [x + int(y) for x, y in zip(r[:5], (c, v, i, f, nr))]
+            r[5], r[6] = min(r[5], float(q)), max(r[6], float(mr))
+    rec = {}
+    with open(TSV) as f:
+        head = f.readline().rstrip("\n").split("\t")
+        for line in f:
+            row = dict(zip(head, line.rstrip("\n").split("\t")))
+            rec[row["id"]] = row
+    rows = []
+    for s in sorted(want | set(cpp)):
+        c, r = cpp.get(s, [0, 0, 0, 0, 0, float("inf"), 1.0]), rec.get(s)
+        cols = ("calls", "values", "values_inside_19h_guard", "values_flipped", "values_inside_g19h_not_g19g")
+        want_c = [int(r[k]) for k in cols] if r else None
+        mr = float(r["max_g19h_over_g19g"]) if r else None
+        same_raise = mr is not None and abs(c[6] - mr) <= 1e-9 * max(abs(c[6]), abs(mr))
+        rows.append(dict(site=s, cpp=c[:5], record=want_c, max_raise=c[6], max_raise_record=mr,
+                         equal=want_c == c[:5] and same_raise, min_q=c[5],
+                         min_q_record=float(r["min_margin_19h_guards"]) if r else None))
+    equal = sum(1 for r in rows if r["equal"])
+    head = dict(record=TSV, sites=len(rows), equal=equal, sets=len(tallies))
+    if out_json:
+        with open(out_json, "w") as f:
+            json.dump(dict(head, rows=rows), f, indent=1)
+    print(json.dumps(dict(head, differ=[r["site"] for r in rows if not r["equal"]][:12])))
+    return 0 if equal == len(rows) else 1
+
+
 if __name__ == "__main__":
     opt = {a.split("=")[0]: a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--")}
     arg = [a for a in sys.argv[2:] if not a.startswith("--")]
@@ -107,5 +153,8 @@ if __name__ == "__main__":
         points(*arg, opt.get("--part", "0/1"))
     elif len(sys.argv) > 1 and sys.argv[1] == "golden" and len(arg) == 3:
         sys.exit(golden(*arg, float(opt.get("--tau", "1e-7")), opt.get("--json")))
+    elif len(sys.argv) > 1 and sys.argv[1] == "sites" and len(arg) >= 2:
+        src = opt.get("--sources", "").split(",")
+        sys.exit(sites(arg[0], arg[1:], [s for s in src if s], opt.get("--json")))
     else:
         raise SystemExit(__doc__)
