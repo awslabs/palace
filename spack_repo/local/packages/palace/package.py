@@ -555,6 +555,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "b22f654ab36fe01f1f3176349c60626efed1a6a2/extern/patch/mfem/"
                 "mfem_pr5353.diff",
                 sha256="c35f584090f97c84c12fc80e6d5c068512911d192132e18f5aa4254f507c5e4f",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5711 (rebased onto the PR 5353
             # snapshot above, applied after it)
@@ -563,7 +564,20 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "3316062b3655bed6aba8e856e066c20ac213f98c/extern/patch/mfem/"
                 "mfem_pr5711.diff",
                 sha256="4613a04c1cad8953b640c415ad093f4206390bc9bc49ad5d7042ec3bb8f6b470",
-                when="@4.10:",
+                when="@4.10.0",
+            ),
+            # https://github.com/mfem/mfem/pull/5353 as it is today, only for MFEM after
+            # 4.10.0: the pull request from the commit of MFEM master that is merged into
+            # it. It stands for the two patches above, since MFEM master has
+            # mfem/mfem#5711 and the pull request applies the DofTransformation in its
+            # delta assembly the same way (remove once the pull request is merged
+            # upstream and Lookahead flags it)
+            patch(
+                "https://github.com/mfem/mfem/compare/"
+                "dfa8f4edb44553e1bbfab196b559d64292c1dac6..."
+                "bac7e2205bb7a3fb706a90d46ebcd36ff165c485.diff",
+                sha256="926fca4634d9bd78fdcc0967722d31c71764f9018d8c356e0413b35bc4b3722a",
+                when="@4.10.1:",
             ),
             # https://github.com/mfem/mfem/pull/5494 (from the PR range)
             patch(
@@ -603,6 +617,24 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="ea248283d410f4d0cb98fff988aa34cd9d75bd57998f8d01cbbd4377139f3ea3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5698, two later commits of the same pull
+            # request, only for MFEM after 4.10.0, where the point matrices of the
+            # refinement transformations are DenseMatrixStack: the second commit declares
+            # them so in NCMesh::GetRootTransforms. The first one renames the parameter of
+            # that function, and the second is written against the new name (remove both
+            # once the pull request is merged upstream and Lookahead flags them)
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "96e6cce0aa2fa8c9603251137b8fe3c5895e9a7e.diff?full_index=1",
+                sha256="e75a210ce208f288e042414c792dbb7a9fcda0309f538204885cbfc4fd95c9b5",
+                when="@4.10.1:",
+            ),
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "f452170f0782e90d24cfb655eabc10c28f639c05.diff?full_index=1",
+                sha256="ff02a291c5c099c3d55e4d0167338f9d76143291f5e0c842f8971f40550a6336",
+                when="@4.10.1:",
+            ),
             # https://github.com/mfem/mfem/pull/5610
             patch(
                 "https://github.com/mfem/mfem/commit/"
@@ -618,13 +650,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="6a0a99ae986bb725987f4e6da1d03477c829f47d93984eb8d2c00c3cccaefd43",
                 when="@4.10:",
             ),
-            # https://github.com/mfem/mfem/pull/5717 (narrow to @4.10.0 once
-            # merged upstream and Lookahead flags it)
+            # https://github.com/mfem/mfem/pull/5717
             patch(
                 "https://github.com/mfem/mfem/commit/"
                 "d7d1f7f944d81f6f30a62a59ad70bf10f6ca1810.diff?full_index=1",
                 sha256="343b7d3b1762dd1edcbeacf9c80088b9993ec2a5e19fe578ef2e47a76b8cec14",
-                when="@4.10:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5721 (narrow to @4.10.0 once
             # merged upstream and Lookahead flags it)
@@ -660,14 +691,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
             # https://github.com/mfem/mfem/pull/5780: without GPU support in hypre,
             # HypreParVector wraps the host data of hypre as MemoryType::HOST, so that the
-            # debug device does not protect its pages (narrow to @4.10.0 once merged
-            # upstream and Lookahead flags it)
+            # debug device does not protect its pages
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "48f86fa81ed110995e8bf6eda738650673077b2c/extern/patch/mfem/"
                 "mfem_pr5780.diff",
                 sha256="07c7214581cb5c11a4999e7bc473a67a16ae6a400c7220e1b2d743600fdee6f4",
-                when="@4.10:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5436: a process without elements reads
             # the nodes of its part of a mesh
