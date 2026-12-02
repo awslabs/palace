@@ -710,9 +710,11 @@ def _alive(owner):
 def claim(store, smp, library):
     """The dispatch lock <store>/.lock/<sha> (note 4.6 (vi)): an atomic mkdir with its owner
     (host, pid, start). Returns True when taken; False when a build of the sha is published
-    under the library's parent or a live owner holds the lock. A lock whose owner on this
-    host is gone is reclaimed once."""
-    if next_serial(store, parent_of(smp, library))[0] > 1:
+    under the library's parent (tested again once the lock is taken: a build published and
+    released meanwhile) or a live owner holds the lock. A lock whose owner on this host is
+    gone, or that has no readable owner after OWNERLESS_STALE_S, is reclaimed once."""
+    parent = parent_of(smp, library)
+    if next_serial(store, parent)[0] > 1:
         return False
     lock = os.path.join(store, ".lock", S.sha(smp))
     os.makedirs(os.path.dirname(lock), exist_ok=True)
@@ -724,15 +726,31 @@ def claim(store, smp, library):
                 with open(os.path.join(lock, "owner.json")) as f:
                     owner = json.load(f)
             except (OSError, ValueError):
-                return False  # an owner still writing its file
+                if not _ownerless_stale(lock):
+                    return False  # an owner still writing its file
+                shutil.rmtree(lock, ignore_errors=True)
+                continue
             if _alive(owner):
                 return False
             shutil.rmtree(lock)
             continue
         own = {"host": socket.gethostname(), "pid": os.getpid(), "start": time.time()}
         write_file(lock, "owner.json", dumps(own))
+        if next_serial(store, parent)[0] > 1:
+            release(store, smp)
+            return False
         return True
     return False
+
+
+OWNERLESS_STALE_S = 60.0  # as the slot tool: a lock with no owner file is stale after 60 s
+
+
+def _ownerless_stale(lock):
+    try:
+        return time.time() - os.stat(lock).st_mtime > OWNERLESS_STALE_S
+    except FileNotFoundError:
+        return True
 
 
 def release(store, smp):

@@ -329,9 +329,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     only, no response), the writer's checks of the levels (positive, strictly
     decreasing: `LEVELS`) and of the not_built field (filled exactly when NOT-BUILT:
     `FIELD-TYPE`), the atomic `.partial` + rename (a writer that fails removes its
-    `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha, the trace tool; the
-    index is left to the job driver's one index writer (ruling P10AE-R17), which marks
-    each key's served build (SCH-R22) and lists again a stored build that no row names
+    `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha (tested again once
+    taken; a lock with no owner is stale after 60 s), the trace tool; the index is left
+    to the job driver's one index writer (ruling P10AE-R17), which marks each key's
+    served build (SCH-R22) and lists again a stored build that no row names
     (`store.index_row`). Until ruling P10AE-R21, a section with a rounding radius above
     0 is refused (`PROFILE`) in a product library and stored in a test library only.
     Palace's compiled code does not

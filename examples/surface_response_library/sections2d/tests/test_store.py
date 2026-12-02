@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -510,6 +511,21 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(
             (left, ST.next_serial(store, ST.parent_of(chip(), LIBRARY))[0]), ([], 1)
         )
+
+    def test_a_claim_is_tested_again_once_locked_and_an_ownerless_lock_goes_stale(self):
+        # review MINOR-4 (a): a build published and released between the test and the mkdir
+        store, smp = self.store(), chip()
+        lock = os.path.join(store, ".lock", S.sha(smp))
+        with mock.patch.object(ST, "next_serial", side_effect=[(1, None), (2, "b0001")]):
+            self.assertFalse(ST.claim(store, smp, LIBRARY))
+        self.assertFalse(os.path.exists(lock))  # released
+        # (b) a lock with no owner file: held while young, reclaimed once 60 s old
+        os.makedirs(lock)
+        self.assertFalse(ST.claim(store, smp, LIBRARY))
+        old = time.time() - ST.OWNERLESS_STALE_S - 1.0
+        os.utime(lock, (old, old))
+        self.assertTrue(ST.claim(store, smp, LIBRARY))
+        ST.release(store, smp)
 
     def test_one_build_per_sha_and_a_stopped_build_leaves_the_index_unchanged(self):
         store, smp = self.store(), chip()
