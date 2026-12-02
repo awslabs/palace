@@ -1172,6 +1172,144 @@ TEST_CASE("IdentificationV2 Maxwell: R2.3's normal segments on a two-component w
   }
 }
 
+TEST_CASE("IdentificationV2 Maxwell: the root prefers group 0 (P7M-R17 (a))",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.5, ruling P7M-R17: the wall's lowest-id SHEET vertex is of group 1; the
+  // root (and the gauge vertex, phi = 0 there exactly) is the lowest-id SHEET vertex of
+  // group 0; the lift is the planted one to 1e-12. Mutation: the root without its group-0
+  // preference (the lowest-id SHEET vertex of any group).
+  PlantedWall planted;
+  planted.entry.groups = 2;
+  const int base = AddGrid(planted, 10, 5, 0.0, 0.0, 0.0, 0.5, 0.4);
+  MarkRow(planted, base, 10, 0, 0, 3, 1, kWallVertexSheet);
+  MarkRow(planted, base, 10, 0, 7, 10, 0, kWallVertexSheet);
+  const auto &entry = planted.entry;
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  REQUIRE(wall.root.size() == 1);
+  CHECK(wall.root[0] == base + 7);
+  const auto psi = Cubic(entry, 0);
+  const auto e_re = MinusGradient(wall, psi);
+  const std::vector<double> e_im(e_re.size(), 0.0);
+  const auto read = ReadMaxwellField(entry, wall, e_re, e_im, {}, {}, 1.0);
+  CHECK(read.phi[0][base + 7] == 0.0);
+  double mean[2] = {0.0, 0.0};
+  for (int i = 0; i < 4; i++)
+  {
+    mean[1] += psi[base + i] / 4.0;
+    mean[0] += psi[base + 7 + i] / 4.0;
+  }
+  const double lift = std::abs(read.V[0][1] - read.V[0][0] - (mean[1] - mean[0]));
+  CHECK(lift <= 1.0e-12);
+  std::printf(
+      "IDV2 P7M R17 (a): the root %d (the lowest-id SHEET vertex %d is of group 1), "
+      "phi there %.1e; the lift against the planted %.2e (bar 1e-12)\n",
+      wall.root[0], base, read.phi[0][base + 7], lift);
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the offset by the lowest shared group (P7M-R17 (b))",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.6, rulings P7M-R15, R17: a second component shares groups 1 and 2 with
+  // the component of group 0, its contacts departing unequally from V_1 and V_2 (by at
+  // least 0.1 V apart); it is offset by group 1, the lowest (a canonical number, not a
+  // component order), to 1e-12. Mutation: offset by its highest shared group.
+  PlantedWall planted;
+  planted.entry.groups = 3;
+  const int base = AddGrid(planted, 10, 5, 0.0, 0.0, 0.0, 0.5, 0.4);
+  MarkRow(planted, base, 10, 0, 0, 2, 0, kWallVertexSheet);
+  MarkRow(planted, base, 10, 0, 4, 6, 1, kWallVertexSheet);
+  MarkRow(planted, base, 10, 0, 8, 10, 2, kWallVertexSheet);
+  const int second = AddGrid(planted, 6, 4, 6.0, 3.0, 0.0, 0.5, 0.5);
+  MarkRow(planted, second, 6, 0, 0, 2, 1, kWallVertexSheet);
+  MarkRow(planted, second, 6, 0, 4, 6, 2, kWallVertexSheet);
+  const auto &entry = planted.entry;
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
+  REQUIRE(wall.accepted);
+  CHECK(wall.offset_group == std::vector<int>{0, 1});
+  auto psi = Cubic(entry, 0);
+  const auto chi = Cubic(entry, 1);
+  for (std::size_t v = second; v < psi.size(); v++)
+  {
+    psi[v] = 4.0 * chi[v] + 3.0;
+  }
+  const auto e_re = MinusGradient(wall, psi);
+  const std::vector<double> e_im(e_re.size(), 0.0);
+  const auto read = ReadMaxwellField(entry, wall, e_re, e_im, {}, {}, 1.0);
+  const auto mean = [&](int from, int g)
+  {
+    double sum = 0.0;
+    for (int i = 0; i < 3; i++)
+    {
+      sum += psi[from + i + ((g == 2) ? 4 : 0) + ((from == base) ? 4 : 0)];
+    }
+    return sum / 3.0;
+  };
+  // Each offset makes the second component's mean over that group's contacts the group's
+  // potential: phi_v = psi_v - mean_second(g) + V_g.
+  double off[3] = {0.0, 0.0, 0.0};
+  for (int g = 1; g <= 2; g++)
+  {
+    off[g] = read.V[0][g] - mean(second, g);
+  }
+  REQUIRE(std::abs(off[1] - off[2]) >= 0.1);
+  double worst = 0.0;
+  for (std::size_t v = second; v < psi.size(); v++)
+  {
+    worst = std::max(worst, std::abs(read.phi[0][v] - (psi[v] + off[1])));
+  }
+  CHECK(worst <= 1.0e-12);
+  std::printf(
+      "IDV2 P7M R17 (b): the second component offset by group 1 to %.2e (bar 1e-12); "
+      "the two groups' offsets %.3f V apart\n",
+      worst, std::abs(off[1] - off[2]));
+}
+
+TEST_CASE("IdentificationV2 Maxwell: the foot on the nearer sheet plane (P7M-R17 (c))",
+          "[identificationv2][Serial]")
+{
+  // Design note 2.2 (b), rulings P7M-R5, R17: group 1 touches the wall on a far face at
+  // z = 4.7, nearer the facing sheet zf = 4.8 than z0 = 0: each R2.3 segment runs to its
+  // foot on zf; V_1 from the segments = the planted lift to 1e-12. Mutation: the foot
+  // always on z0.
+  PlantedWall planted;
+  planted.entry.groups = 2;
+  const int base = AddGrid(planted, 10, 5, 0.0, 0.0, 0.0, 0.5, 0.94);
+  MarkRow(planted, base, 10, 0, 0, 10, 0, kWallVertexSheet);
+  MarkRow(planted, base, 10, 5, 3, 7, 1, kWallVertexFarFace);
+  const auto &entry = planted.entry;
+  const std::vector<double> planes = {0.0, 4.8};
+  const auto wall = PrepareMaxwellWall(entry, planted.sheet, planes);
+  REQUIRE(wall.accepted);
+  REQUIRE(wall.segment_vertex.size() == 5);
+  for (std::size_t j = 0; j < 5; j++)
+  {
+    CHECK(std::abs(entry.X[3 * wall.segment_vertex[j] + 2] - 4.7) <= 1.0e-12);
+    CHECK(wall.segment_foot[3 * j + 2] == 4.8);
+  }
+  const auto psi = Cubic(entry, 0);
+  const auto e_re = MinusGradient(wall, psi);
+  const std::vector<double> e_im(e_re.size(), 0.0), s_im(5, 0.0);
+  std::vector<double> s_re(5);
+  double reference = 0.0;
+  for (std::size_t j = 0; j < 5; j++)
+  {
+    s_re[j] = psi[wall.segment_vertex[j]] - 0.9;
+  }
+  for (int i = 0; i <= 10; i++)
+  {
+    reference += psi[base + i] / 11.0;
+  }
+  const auto read = ReadMaxwellField(entry, wall, e_re, e_im, s_re, s_im, 1.0);
+  const double lift = std::abs(read.V[0][1] - read.V[0][0] - (0.9 - reference));
+  CHECK(lift <= 1.0e-12);
+  std::printf(
+      "IDV2 P7M R17 (c): 5 feet on zf = 4.8 (the far face at 4.7); the lift against "
+      "the planted %.2e (bar 1e-12)\n",
+      lift);
+}
+
 TEST_CASE("IdentificationV2 Maxwell: the at-load refusals (P7M-R5)",
           "[identificationv2][Serial]")
 {
