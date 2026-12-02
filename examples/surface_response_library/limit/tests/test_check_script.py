@@ -18,6 +18,8 @@ PASSING = HEADER + (
     "    def test_a(self):\n        pass\n"
 )
 FAILING = PASSING.replace("pass", "self.fail('planted')")
+SKIPPED = PASSING.replace("pass", "self.skipTest('planted')")
+PARTLY_SKIPPED = PASSING + "\n    def test_b(self):\n        self.skipTest('planted')\n"
 
 
 def run(library, *args):
@@ -69,6 +71,20 @@ class CheckScriptTest(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn("the tests of beta failed", out.stdout)
         self.assertIn("1 of 2 builder subpackages failed: beta", out.stdout)
+
+    def test_a_subpackage_whose_every_test_is_skipped_fails_the_check(self):
+        subpackage(self.root, "alpha")
+        subpackage(self.root, "beta", tests=SKIPPED)
+        out = run(self.root)
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("every test of beta was skipped (1 of 1)", out.stdout)
+        self.assertIn("1 of 2 builder subpackages failed: beta", out.stdout)
+        partly = self.root / "partly"
+        partly.mkdir()
+        subpackage(partly, "gamma", tests=PARTLY_SKIPPED)
+        out = run(partly)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("gamma (2 tests)", out.stdout)
 
     def test_what_cannot_run_fails_the_check(self):
         cases = (

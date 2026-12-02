@@ -13,7 +13,8 @@ direct subdirectory of LIBRARY_DIR that holds an __init__.py; its tests are the 
 files of its tests/ directory, run by Python's unittest (discover -s SUBPACKAGE/tests -t
 LIBRARY_DIR), one subpackage after another. The check fails when no subpackage is found,
 when a subpackage has no tests/__init__.py or no test_*.py, when a directory holds tests/
-but no __init__.py, when the interpreter lacks numpy or scipy, or when a test fails.
+but no __init__.py, when the interpreter lacks numpy or scipy, when a test fails, or when
+every test of a subpackage is skipped.
 
 Options:
   -h, --help                       Show this help message and exit
@@ -109,9 +110,13 @@ for name in "${SUBPACKAGES[@]}"; do
         > "$LOG" 2>&1
     STATUS=$?
     RAN="$(grep -oE '^Ran [0-9]+ tests?' "$LOG" | tail -1 | grep -oE '[0-9]+')"
+    SKIPPED="$(grep -E '^OK \(' "$LOG" | tail -1 | grep -oE 'skipped=[0-9]+' | grep -oE '[0-9]+')"
     if [[ $STATUS -ne 0 || -z "$RAN" || "$RAN" -eq 0 ]]; then
         echo "Error: the tests of $name failed (exit $STATUS):"
         grep -E '^(FAIL|ERROR):|^Ran |^FAILED|^OK|Error' "$LOG" | head -40 | sed 's/^/  /'
+        FAILED+=("$name")
+    elif [[ "${SKIPPED:-0}" -eq "$RAN" ]]; then
+        echo "Error: every test of $name was skipped ($SKIPPED of $RAN): none ran"
         FAILED+=("$name")
     else
         SUMMARY+=("$name ($RAN tests)")
