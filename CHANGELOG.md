@@ -298,6 +298,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
+  - THE 2D SECTION BUILDER WITH A FACING PLANE (identification v2, package P10a; rulings
+    P10AE-R1..R16): a Python subpackage `examples/surface_response_library/sections2d/`.
+    `smp.py`: the section model problem (smp-1 read as stored; smp-2 adds the own edge's
+    curvature `kappa` and the dielectric steps `walls`, each written only when not default),
+    its canonical form and its name (the sha256, made by this tool only); a profile the
+    builder does not draw is refused `PROFILE`, a flip chip whose chips differ `PROFILE`, a
+    dielectric step `WALL`; the named state `CLIPPED-BOX`. Palace's compiled code does not
+    read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
