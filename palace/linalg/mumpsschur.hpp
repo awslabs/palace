@@ -127,6 +127,8 @@ private:
   std::vector<T> val, schur, redrhs, rhs_loc, sol_loc;
   int reduced = 0;  // right-hand sides of the last Reduce, pending Expand
   double blr_tol = 0.0, scale = 1.0;
+  // This rank's peak memory after the analysis, and its growth there (bytes).
+  long peak_analysis = 0, growth_analysis = 0;
   std::vector<std::size_t> diag_pos;  // the diagonal entries of the local values (BLR)
   Struc id{};
 };

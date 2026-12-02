@@ -10,6 +10,7 @@
 #include <memory>
 #include <utility>
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -164,9 +165,14 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   id.npcol = npcol;
   id.mblock = mb;
   id.nblock = mb;
+  // The analysis with Schur variables is sequential: the host (rank 0) gathers the
+  // structure of the whole matrix and orders it, which is the peak of its memory.
+  const long peak0 = memory_reporting::GetPeakMemory();
   id.job = 1;  // analysis
   Call();
   Check("analysis");
+  peak_analysis = memory_reporting::GetPeakMemory();
+  growth_analysis = peak_analysis - peak0;
   if (InGrid() && n_schur > 0)
   {
     id.schur_lld = std::max<MUMPS_INT>(1, id.schur_mloc);
@@ -283,6 +289,25 @@ void MumpsSchurSolverT<T>::Factor()
           id.infog[18] / 1024.0, id.infog[16] / 1024.0, nranks, (nranks > 1) ? "s" : "",
           id.infog[20] / 1024.0, id.infog[17] / 1024.0);
     }
+  }
+  if (!factored)
+  {
+    // The growth of the peak memory of the processes in the analysis, on the host, and in
+    // the first factorization, over the processes.
+    const long peak = memory_reporting::GetPeakMemory();
+    double grow[2] = {static_cast<double>(peak - peak_analysis), static_cast<double>(peak)},
+           grow_max[2], grow_sum[2];
+    MPI_Reduce(grow, grow_max, 2, MPI_DOUBLE, MPI_MAX, 0, comm);
+    MPI_Reduce(grow, grow_sum, 2, MPI_DOUBLE, MPI_SUM, 0, comm);
+    const double nranks = static_cast<double>(row_cnt.size());
+    using memory_reporting::FormatBytes;
+    Mpi::Print(comm,
+               " MUMPS peak memory per rank: analysis +{} on the host (to {}), "
+               "factorization +{} max, +{} avg (to {} max, {} avg)\n",
+               FormatBytes(static_cast<double>(growth_analysis)),
+               FormatBytes(static_cast<double>(peak_analysis)), FormatBytes(grow_max[0]),
+               FormatBytes(grow_sum[0] / nranks), FormatBytes(grow_max[1]),
+               FormatBytes(grow_sum[1] / nranks));
   }
   factored = true;
 }
