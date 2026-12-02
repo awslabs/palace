@@ -1416,6 +1416,19 @@ function material(spec::PolygonSet, class::PartitionClass, z::Float64)
     return Int8(2)
 end
 
+# P10b-3 fix (i-a): substrate|vacuum faces (substrate_air: the bare floor and the trench sides)
+# exist only beside a partition class on some plane's die with no metal of that plane. Without
+# a DieFootprint every off_die is 0 and a model always has one (a plane all metal has no edge).
+function has_bare_substrate(spec::PolygonSet, classes)
+    return any(
+        c -> any(
+            k -> c.off_die & (1 << (k - 1)) == 0 && isempty(c.conductors[k]),
+            eachindex(spec.planes)
+        ),
+        classes
+    )
+end
+
 # ---------------------------------------------------------------------------------------------
 
 # mesher-v3: is the plan point p on an edge of one of the polygons (outer loops and holes)?
@@ -2799,11 +2812,13 @@ function mesh_polygon_window(
             get(volumes, key, 0.0) +
             signed_volume(nodes[t[1]], nodes[t[2]], nodes[t[3]], nodes[t[4]])
     end
+    bare_substrate = has_bare_substrate(spec, plan.classes) # P10b-3 fix (i-a)
     for (d, a, name) in names
         # mesher-v5 (E6 fix round): a pocket that covers the whole window has no wall inside it (an empty wall group)
         d == 2 &&
             a != 9 &&
             a != CAVITY_WALL_ATTRIBUTE &&
+            (a != 6 || bare_substrate) &&
             !haskey(surface_counts, string(a)) &&
             error("Physical surface $name (attribute $a) is empty")
     end

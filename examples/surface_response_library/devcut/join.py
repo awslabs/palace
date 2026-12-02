@@ -48,6 +48,10 @@ def window_table(pset):
         t[lab + "_air"], t[lab + "_substrate"] = (2, a), (2, s)
     for c in pset.get("Cavities", []):
         t["pocket_floor_" + c["Plane"]], t["pocket_wall_" + c["Plane"]] = (2, 11458), (2, 11459)
+    zs = sorted(q["SurfaceZ"] for q in pset["Planes"])
+    for d in pset.get("DieFootprint", []):  # P10b-3 fix (i): the mesher's DIE_WALL_ATTRIBUTES, by the plane's rank in z
+        q = next(q for q in pset["Planes"] if q["Name"] == d["Plane"])
+        t["die_wall_" + d["Plane"]] = (2, (11461, 11462)[zs.index(q["SurfaceZ"])])
     return t
 
 

@@ -149,10 +149,11 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         rec.update(cause="GMSH", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
-    except window.UnionError as e:  # B14 (P10b-3 fix (vi), P10BC-R28): a union short of its pieces, plain and on the grid
+    except (window.UnionError, window.DieError) as e:  # B14 (P10b-3 fix (vi)): UNION; B13 (fix (i)): DIE-* (the first word)
         w.stop()
-        n = {"reason": "NOT-BUILT", "word": "UNION", "kind": kind, "cause": "UNION", "cause_chain": str(e), "sizes": []}
-        rec.update(cause="UNION", built=False, meshes={}, number=n)
+        word = str(e).split(":")[0]
+        n = {"reason": "NOT-BUILT", "word": word, "kind": kind, "cause": word, "cause_chain": str(e), "sizes": []}
+        rec.update(cause=word, built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
     except Exception:  # noqa: BLE001  (recorded, never repaired)

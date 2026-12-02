@@ -351,6 +351,87 @@ def pockets(dev, X, B, planes, spec):
     return out
 
 
+class DieError(RuntimeError):
+    """NOT-BUILT with the word of B13 (P10b-3 fix (i)): DIE-SLOPE, DIE-METAL, DIE-THIN or DIE-ABSENT."""
+
+
+def die_slice(V, zs, B, deeper):
+    """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
+    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: SCT m0's die in two parts, SCT
+    m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
+    slices). A zs within SNAP_UM of a node level moves to the midpoint between it and the next distinct level DEEPER in
+    the substrate (deeper = -1 or +1 in z; the shallower one only at the last level): a plane through nodes cuts the
+    tetrahedra touching it in fewer than 3 points, and deeper stays off the trench and every pocket. Returns
+    (the footprint, the move in um)."""
+    lv, z0 = np.unique(V[:, :, 2]), zs
+    j = int(np.argmin(np.abs(lv - zs))) if len(lv) else 0
+    if len(lv) > 1 and abs(lv[j] - zs) <= SNAP_UM:
+        k = j + (1 if deeper > 0 else -1)
+        zs = 0.5 * (lv[j] + lv[k if 0 <= k < len(lv) else 2 * j - k])
+    cuts = []
+    for v in V[(V[:, :, 2].min(1) < zs) & (V[:, :, 2].max(1) > zs)]:
+        pts = [v[a, :2] + (zs - v[a, 2]) / (v[b, 2] - v[a, 2]) * (v[b, :2] - v[a, :2])
+               for a, b in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)) if (v[a, 2] - zs) * (v[b, 2] - zs) < 0]
+        g = shapely.convex_hull(shapely.MultiPoint(pts)).intersection(B) if len(pts) >= 3 else None
+        if g is not None and g.area > 0:
+            cuts.append(g)
+    total = float(sum(c.area for c in cuts))
+    u = shapely.union_all(cuts, grid_size=UNION_GRID_UM) if cuts else Polygon()
+    if cuts and not (abs(total - u.area) <= UNION_REL_TOL * total or union_holds(u, cuts, total)):
+        raise UnionError("UNION: die slice z %.6g: %.9g um2 of its pieces' %.9g" % (zs, u.area, total))
+    return shapely.simplify(u, 1e-9), float(zs - z0)
+
+
+DIE_SLICE_UM = 0.5   # B13 reads the die this far inside the kept substrate's end (and its side this far under the plane)
+DIE_AREA_TOL = 1e-6  # relative: a die within this of the box area covers the box (B13 writes nothing)
+DIE_SLOPE_UM = 1e-3  # a vertical die side: the near slice beyond the far one, per um of its outline, at most this
+DIE_SNAP_UM = 2.0 * SNAP_UM  # two F1-rounded readings of one edge lie within sqrt 2 SNAP_UM (measured 1.0e-6 um)
+
+
+def die_footprints(dev, X, B, out_planes, spec, metal_union):
+    """BUILDER RULE B13 (P10b-3 fix (i)): inside the box every material is the device's, so a plane's substrate exists
+    only where the device has that plane's die. At DIE_SLICE_UM inside the END of the plane's kept substrate
+    (SubstrateThickness: below every pocket, which B6 keeps 3 R above the end) the die ends where the device has ANOTHER
+    material: F = the box less (the device's die_slice there less its SUBSTRATE's). Where the substrate is wherever the
+    device is (within DIE_AREA_TOL of the box; also where the device itself ends inside the box: the cut that leaves the
+    device is not this rule's), nothing is written (today's model). Else NOT-BUILT (DieError) when the kept substrate is at
+    most 2 DIE_SLICE_UM (DIE-THIN), F is empty (DIE-ABSENT), the substrate DIE_SLICE_UM under the plane passes F by more
+    than DIE_SLOPE_UM per um of F's outline (DIE-SLOPE) or the plane's metal leaves F (DIE-METAL); F's outline is first
+    simplified within DIE_SNAP_UM and snapped onto the plane's metal outline within it (P10b-3 fix (i-b): the film often
+    runs to the die's edge, one edge read twice; the mesher's exact partition made slivers of the two). Returns the
+    DieFootprint entries {Plane, Polygons, Source}."""
+    x0, y0, x1, y1 = B.bounds
+    W = X[dev["tet"]]
+    inb = (W[:, :, 0].max(1) >= x0) & (W[:, :, 0].min(1) <= x1) & (W[:, :, 1].max(1) >= y0) & (W[:, :, 1].min(1) <= y1)
+    W, V = W[inb], W[inb & np.isin(dev["tett"], spec.get("substrate", []))]
+    out = []
+    for q, m in zip(out_planes, metal_union):
+        f, keep, name = (1.0 if q["Facing"] == "up" else -1.0), float(q["SubstrateThickness"]), q["Name"]
+        device, moved = die_slice(W, q["SurfaceZ"] - f * (keep - DIE_SLICE_UM), B, -f)  # every material at that depth
+        die, _ = die_slice(V, q["SurfaceZ"] - f * (keep - DIE_SLICE_UM) + moved, B, -f)
+        if device.difference(die).area <= DIE_AREA_TOL * B.area:  # the die is wherever the device is (where the device
+            continue  # itself ends inside the box, the cut leaves the device: not this rule's)
+        far = shapely.simplify(B.difference(device.difference(die)), 1e-9)  # off the die = where the device has another
+        if keep <= 2.0 * DIE_SLICE_UM or far.is_empty:
+            raise DieError("%s: plane %s: kept substrate %.6g um, die %.6g um2 of the box's %.6g" % (
+                "DIE-THIN" if keep <= 2.0 * DIE_SLICE_UM else "DIE-ABSENT", name, keep, far.area, B.area))
+        near, _ = die_slice(V, q["SurfaceZ"] - f * DIE_SLICE_UM, B, -f)
+        if not m.is_empty:  # (i-b): one edge written once: the die outline on the metal's where they are two readings of it
+            far = shapely.snap(shapely.simplify(far, DIE_SNAP_UM), m.boundary, DIE_SNAP_UM)
+        edge = far.boundary.difference(B.exterior.buffer(SNAP_UM)).length  # the outline off the box wall
+        slope = near.difference(far).area / max(edge, 1e-12)
+        off = m.difference(far).area
+        if slope > DIE_SLOPE_UM or off > DIE_AREA_TOL * B.area:
+            raise DieError("%s: plane %s: substrate %.3g um beyond the die's outline, metal %.6g um2 off the die" % (
+                "DIE-SLOPE" if slope > DIE_SLOPE_UM else "DIE-METAL", name, slope, off))
+        polys = [{"Outer": canonical_ring(ring(g.exterior.coords)), "Holes": sorted(canonical_ring(ring(h.coords))
+                  for h in g.interiors)} for g in (orient(p, 1.0) for p in polys_of(far))]
+        out.append({"Plane": name, "Polygons": sorted(polys, key=lambda p: p["Outer"][0]), "Source": {  # F1's 1e-6
+            "rule": "B13", **{k: round(float(v), 6) for k, v in (("box_um2", B.area), ("die_um2", far.area), ("edge_um", edge),
+                                ("slope_um", slope), ("far_depth_um", keep - DIE_SLICE_UM), ("moved_um", moved))}}})
+    return out
+
+
 def plane_tris(X, tris, z, tol=1e-6):
     tz = X[tris][:, :, 2]
     return np.all(np.abs(tz - z) < tol, axis=1)
@@ -445,6 +526,9 @@ def main(dev_path, win_path, wid, outdir, pad, R):
         pset["Vacuum"] = {"Below": 0.0, "Above": round(float(zhi - p["z"]), 6)} if p["facing"] == "up" else \
             {"Below": round(float(p["z"] - zlo), 6), "Above": 0.0}
     pset["_pockets"] = pk
+    die = die_footprints(dev, X, B, out_planes, spec, metal_union)  # B13 (P10b-3 fix (i)): only where a die ends in the box
+    if die:
+        pset["DieFootprint"] = die
     return finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi)
 
 

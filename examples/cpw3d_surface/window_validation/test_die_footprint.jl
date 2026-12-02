@@ -139,3 +139,20 @@ end
     bump["Footprint"] = [[p[1], p[2] + 47.0] for p in bump["Footprint"]]
     @test_throws r"DIE-METAL" run_thick(data, "bump-off")
 end
+
+# P10b-3 fix (i-a): the ground film runs to the die's edge (SCT corner single vertex m0's
+# shape: L1 all ground, L2's metal = its die): no plane has bare substrate on its die, so
+# substrate_air is empty.
+metal(y1) = [Dict("Conductor" => "ground", "Outer" => rect(0, 80.0, 0, y1), "Holes" => [])]
+@testset "(5) a plane all metal on its die: no substrate_air; the rule's predicate" begin
+    data = cut_die(base; ground_top=50.0)
+    data["Planes"][1]["Polygons"], data["Planes"][2]["Polygons"] = metal(60.0), metal(50.0)
+    data["Terminals"] = String[]
+    full = run_thick(data, "full-metal")
+    @test area(full, 6) == 0.0
+    @test isapprox(area(full, 11462), 80.0 * 20.0; rtol=1e-9) # substrate + the film step
+    spec, class = read_polygon_set(base), PWM.PartitionClass
+    @test PWM.has_bare_substrate(spec, [class(["ground", ""], 0, 0, 0, 0)])
+    @test !PWM.has_bare_substrate(spec, [class(["ground", "ground"], 0, 0, 0, 0)])
+    @test !PWM.has_bare_substrate(spec, [class(["ground", ""], 0, 0, 0, 2)]) # L2 off die
+end
