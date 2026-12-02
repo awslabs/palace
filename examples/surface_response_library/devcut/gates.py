@@ -173,6 +173,11 @@ def gap_elements(m, tags, z, ends):
     return float(g / max(chords)), g, len(chords)
 
 
+def g4_pass(n_thick, n_thin):
+    """G4's verdict on a plane: at least N_GAP elements across its worst ray on both legs (None: no element read)."""
+    return n_thick is not None and n_thin is not None and n_thick >= N_GAP and n_thin >= N_GAP
+
+
 class DeviceIndex(dict):
     """the device npz read ONCE per process, with the bounding boxes of its tetrahedra (fix round, minor 8)."""
     def __init__(self, path):
@@ -428,7 +433,7 @@ def main(d, tag, dev_path, R):
         rec4 = {"plane": pl["Name"], "gap_um": gap["width"], "rays": len(rays), "rays_within": gap.get("rays_within"),
                 "n_thick": n_thick, "n_thin": n_thin,
                 "worst_ray_um": rays[int(np.argmin([x if x is not None else -1 for x in nt]))]["width"],
-                "pass": n_thick is not None and n_thin is not None and n_thick >= N_GAP and n_thin >= N_GAP}
+                "pass": g4_pass(n_thick, n_thin)}
         met = facts["planes"][k]["narrowest"]["metal"]
         if met is not None:  # printed, not gated
             ms_all = [v for k_, v in th.items() if k_.endswith("_substrate") and not k_.startswith("substrate")]

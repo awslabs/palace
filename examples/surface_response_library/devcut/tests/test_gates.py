@@ -6,6 +6,7 @@ size at R against the 1.12-R bar, a coarse plane fails it, and the bar set to 0.
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -66,6 +67,29 @@ class TestG7(unittest.TestCase):
     def test_m3_the_bar_set_to_half_R_fails_the_fine_plane(self):
         with mock.patch.object(gates, "G7_BAR_R", 0.5):
             self.assertFalse(g7(0.5)["pass"])
+
+
+def gap_floor(width, n):
+    """a trench floor at z = 0 across a gap of WIDTH um on the ray y = 0: cells of WIDTH / N along it (the last one
+    shorter), each two triangles, one with its edge on the ray (the chord the gate reads)."""
+    xs = list(np.arange(0.0, width, width / n)) + [width]
+    X, T = [], []
+    for a, b in zip(xs[:-1], xs[1:]):
+        k = len(X)
+        X += [(a, 0.0, 0.0), (b, 0.0, 0.0), (a, 1.0, 0.0), (b, 1.0, 0.0)]
+        T += [(k, k + 1, k + 2), (k + 1, k + 3, k + 2)]
+    return SimpleNamespace(xyz=np.array(X), tri=np.array(T), trit=np.full(len(T), 6))
+
+
+class TestG4(unittest.TestCase):
+    def test_2_4_elements_across_fail_and_2_5_pass(self):  # MINOR-3: the bar is 2.5 (a review survivor: 2.0)
+        for n, want in ((2.4, False), (2.5, True), (3.0, True)):
+            got, width, k = gates.gap_elements(gap_floor(1.0, n), [6], 0.0, [[0.0, 0.0], [1.0, 0.0]])
+            self.assertAlmostEqual(got, n, places=9)
+            self.assertEqual(gates.g4_pass(got, got), want, n)
+        self.assertFalse(gates.g4_pass(3.0, 2.4))
+        self.assertFalse(gates.g4_pass(None, 3.0))
+        self.assertEqual(gates.bars()["G4_gap_elements"], 2.5)
 
 
 if __name__ == "__main__":

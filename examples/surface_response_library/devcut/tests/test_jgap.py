@@ -70,6 +70,26 @@ class TestTrigger(unittest.TestCase):
         self.assertEqual(retry(0.1 * R, wide=0.4 * R), "half")  # 0.4 R to a third conductor, no port over it
         self.assertEqual(retry(0.1 * R, port=False, wide=0.3 * R), "half")
 
+    def test_a_same_conductor_slit_gives_no_gapgrade_in_a_model_of_the_class(self):  # MINOR-3 (a review survivor)
+        pset, facts, _ = cut(0.1 * R, port=False)
+        for q in pset["Planes"][0]["Polygons"]:
+            q["Conductor"] = "ground"  # the 0.1-R gap is a slit of ONE conductor
+        far = [[[20.0, 20.0], [21.0, 20.0], [21.0, 21.0], [20.0, 21.0]]]  # of the class by a port square elsewhere
+        c = jgap.junction_gap_class(pset, far, R)
+        self.assertEqual((c["class"], c["by_sentence"]), (True, False))
+        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, far, c, R))
+
+    def test_a_ray_half_a_micron_outside_a_port_square_gives_no_gapgrade(self):  # MINOR-3 (a review survivor)
+        gap = 0.4 * R  # not of the class by the sentence
+        pset, facts, _ = cut(gap, port=False)
+        y = 4.0 + gap / 2 + 0.5  # the rays' midpoints lie 0.5 um below the square
+        near = [[[3.5, y], [6.5, y], [6.5, y + 1.0], [3.5, y + 1.0]]]
+        c = jgap.junction_gap_class(pset, near, R)
+        self.assertEqual((c["class"], c["by_port"]), (True, True))
+        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, near, c, R))
+        inside = [[[3.5, y - 1.0], [6.5, y - 1.0], [6.5, y + 1.0], [3.5, y + 1.0]]]  # the control: the midpoints inside
+        self.assertTrue(jgap.gapgrade_trigger(G4_ONLY, facts, pset, inside, jgap.junction_gap_class(pset, inside, R), R))
+
     def test_no_gapgrade_outside_the_class_or_for_another_failure(self):
         self.assertEqual(retry(0.4 * R, port=False), "half")  # G4 fails, the model is not of the class
         for failed, want in ((["G7"], "half"), (["G4", "G7"], "half"), (["G4", "G6"], None), (["NO-MESH"], None)):
