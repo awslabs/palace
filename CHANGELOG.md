@@ -109,7 +109,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2statementdump.cpp`), a developer bridge for the suite
     (`test/identificationv2/statement/bridge.cpp`, not installed), the test-only exchange of
     the statement's structs with NumPy arrays and the tools that dump the pinned file's
-    per-chain readings are in place. Nothing calls them yet: every output is unchanged.
+    per-chain readings are in place. The shared sums start from numpy's identity 0.0 and
+    their numpy order is numpy's sum over all values; the maximum and minimum of two values
+    follow numpy's signed zeros; each is checked against numpy's own results over sizes.
+    Nothing calls them yet: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

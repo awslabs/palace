@@ -161,7 +161,7 @@ double FAtMax(std::span<const double> v, std::span<const double> F)
 
 // _f_run [10ah:187-198], on node indices.
 double FRun(std::span<const std::size_t> sel, std::span<const double> Fi,
-            std::span<const double> Fo, bool closed)
+            std::span<const double> Fo, bool closed, SumOrder order)
 {
   std::vector<std::size_t> k(sel.begin(), sel.end());
   std::sort(k.begin(), k.end());
@@ -190,12 +190,12 @@ double FRun(std::span<const std::size_t> sel, std::span<const double> Fi,
   {
     terms.push_back(Fi[i] + Fo[i]);
   }
-  return Sum(terms, SumOrder::kSequential);
+  return Sum(terms, order);
 }
 
 // _f_run of a boolean mask: np.where(sel)[0].
 double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
-                std::span<const double> Fo, bool closed)
+                std::span<const double> Fo, bool closed, SumOrder order)
 {
   std::vector<std::size_t> k;
   for (std::size_t i = 0; i < mask.size(); i++)
@@ -205,7 +205,7 @@ double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
       k.push_back(i);
     }
   }
-  return FRun(k, Fi, Fo, closed);
+  return FRun(k, Fi, Fo, closed, order);
 }
 
 }  // namespace palace::identv2

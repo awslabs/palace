@@ -4,7 +4,9 @@
 // Identification v2, package P2, stage A's concentration sum (ConcSum) against the
 // pinned file's own (kernel-cases.json, dump_constants.py).
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -55,7 +57,9 @@ TEST_CASE("IdentificationV2 statement concentration sum is conc_sum's",
     for (std::size_t k = 0; k < q.size(); k++)
     {
       CHECK(std::abs(got[k] - want[k]) <= 1e-14 * (1.0 + std::abs(want[k])));
-      CHECK(std::abs(pairwise[k] - want[k]) <= 1e-14 * (1.0 + std::abs(want[k])));
+      // numpy's order (shared commit S4): conc_sum's own value bit for bit at h = 2 R.
+      CHECK(std::bit_cast<std::uint64_t>(pairwise[k]) ==
+            std::bit_cast<std::uint64_t>(want[k]));
     }
   }
 }
