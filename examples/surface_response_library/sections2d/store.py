@@ -2,30 +2,33 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The store of a 2D section build: one BUILD of the library written as the shared schema
-page rules it (v1/lanes/idv2-schema/SCHEMA.md draft 3, ruled by decision 2484, sha256
-af5818b104d668f0de6a3e0519c8eeb3b35c7fa49e8c2b563675ffc5260a0f30; page sections cited).
+page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record by decision 2486, sha256
+016186152455333092ed52fbe54f786f9f12bc54c5a28eae428361a275609067; page sections cited).
 
-A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
-form>/b<NNNN> (I1) holding entry.json (B), entry.npz (F: numpy.savez, every member stored,
-functions as rows: xy, s, group, L, Z, w and the served Q_s0_<T> in J per 1-um slice) and
-records/ (I2), written as <target>.partial and renamed (C5): nothing stored is ever
-replaced; a re-make is a new serial with supersedes. A NOT-BUILT build is stored with its
-basis and no Q (X1), a WALL section as a state (B, OD5). The dispatch lock
+A build is the directory
+sections/<sha>/<recipe version>/<profile stamp>/<limit form>/b<NNNN> (I1) holding entry.json
+(B), entry.npz (F: numpy.savez, every member stored, functions as rows: xy, s, group, L, Z,
+w and the served Q_s0_<T> in J per 1-um slice) and records/ (I2: one stored file a record,
+<name>.gz by gzip level 6 with header time 0 and no name, the small build.json and
+convergence.json as they are, and records/manifest.json; a record's identity is the sha256
+of its uncompressed bytes), written as <target>.partial and renamed (C5): nothing stored is
+ever replaced; a re-make is a new serial with supersedes. A NOT-BUILT build is stored with
+its basis and no Q (X1), a WALL section as a state (B, OD5). The dispatch lock
 <store>/.lock/<sha> (an atomic mkdir) lets one driver build a sha at a time. THE INDEX IS
 NOT WRITTEN HERE (I3, Z5 (b); ruling P10AE-R17): after each batch the store calls THE ONE
-INDEX WRITER, the job driver's, through INDEX_WRITER(store, rows): rows are the batch's
-Sections rows {key, name, entry_json_sha256, state, served, rank} (I3); the writer takes
-<store>/.lock/index by an atomic mkdir, reports a stale lock and never breaks it, and
-rewrites process-library.json as .partial + rename. Every record file is written through
-write_file (name, bytes, sha256), one place. THE PAGE'S LINES: C5 l.21 (atomic write), B
-l.47-73 (entry.json), F1-F2 l.75-116 (entry.npz), G2 l.121 (groups), N5 l.154 (the knots
-counterclockwise), S1 l.157 (one slot), Q1-Q2 l.166-176 (limit, convergence), I1-I3
-l.178-204 (names, records, THE INDEX AND ITS ONE WRITER: l.190-204), X1-X2 l.206-214 (NOT-
-BUILT), T1-T2 l.220-236 (stamps), P2-P3 l.247-259 (the entry writer and the trace tool:
-their calls and exit words), R l.273-291 (the checks), Z5 (b) l.318 (the one index-writer
-function).
-"""
+INDEX WRITER, the job driver's, through publish_batch(store, rows, index_writer): rows are
+the batch's Sections rows {key, name, entry_json_sha256, state, served, rank} (I3); the
+writer takes <store>/.lock/index by an atomic mkdir, reports a stale lock and never breaks
+it, and rewrites process-library.json as .partial + rename. write_file writes entry.json and
+entry.npz; write_records writes the records and read_record reads one back (I2). THE PAGE'S
+LINES: C5 l.21 (atomic write), B l.47-73 (entry.json), F1-F2 l.75-116 (entry.npz), G2 l.121
+(groups), N5 l.154 (the knots counterclockwise), S1 l.157 (one slot), Q1-Q2 l.166-176
+(limit, convergence), I1-I3 l.178-211 (names, THE RECORDS l.186-196, THE INDEX AND ITS ONE
+WRITER l.197-211), X l.212-225 (NOT-BUILT), T1-T2 l.227-243 (stamps), P2-P3 l.254-266 (the
+entry writer and the trace tool: their calls and exit words), R l.280-298 (the checks), Z5
+(b) l.325 (the one index-writer function)."""
 
+import gzip
 import hashlib
 import io
 import json
@@ -34,6 +37,7 @@ import re
 import shutil
 import socket
 import time
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -48,7 +52,7 @@ from . import gates2d as GT
 from . import mesh2d as MH
 from . import smp as S
 
-PAGE_SHA256 = "af5818b104d668f0de6a3e0519c8eeb3b35c7fa49e8c2b563675ffc5260a0f30"
+PAGE_SHA256 = "016186152455333092ed52fbe54f786f9f12bc54c5a28eae428361a275609067"
 ENTRY_VERSION = 1
 RECIPE_VERSION = "p10a-1.0.0"
 TYPES = ("SA", "MS", "MA")
@@ -95,6 +99,79 @@ def write_file(root, name, data):
 def dumps(obj):
     """C2: sorted keys, indent 1, no NaN or Infinity."""
     return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False).encode()
+
+
+# I2: the small JSON records kept as they are below this size; every other record <name>.gz.
+RECORDS_KEPT, RECORDS_KEPT_BELOW, MANIFEST = (
+    ("build.json", "convergence.json", "problem.json"),
+    4096,
+    "manifest.json",
+)
+
+
+class RecordRefused(ValueError):
+    """A record that does not read back as listed: RECORD-SHA or RECORD-FORM (I2)."""
+
+    def __init__(self, check, reason):
+        super().__init__("%s: %s" % (check, reason))
+        self.name = check
+
+
+def stored_name(name, nbytes):
+    """I2: the stored file of the record name (its path under records/) of nbytes bytes."""
+    return name if name in RECORDS_KEPT and nbytes < RECORDS_KEPT_BELOW else name + ".gz"
+
+
+def write_records(rdir, items):
+    """THE ONE WRITER OF A BUILD'S RECORDS (I2): items [(name, bytes)], one stored file each
+    (gzip level 6, header time 0 and no name, unless kept), then manifest.json with each
+    record's uncompressed and stored bytes and sha256, rows by name. Returns the manifest.
+    """
+    rows = []
+    for name, raw in sorted(items):
+        sname = stored_name(name, len(raw))
+        data = raw if sname == name else gzip.compress(raw, compresslevel=6, mtime=0)
+        write_file(rdir, sname, data)
+        rows.append({"name": name, "bytes": len(raw), "sha256": sha256_of(raw)})
+        rows[-1].update(stored_bytes=len(data), stored_sha256=sha256_of(data))
+    man = {"records_version": 1, "records": rows}
+    write_file(rdir, MANIFEST, dumps(man))
+    return man
+
+
+def read_record(rdir, name, man):
+    """THE ONE READER OF A RECORD (I2): its uncompressed bytes, or RecordRefused: RECORD-SHA
+    (listed not once, missing, the stored or the uncompressed byte count or sha256 not as
+    listed) or RECORD-FORM (a .gz whose 10-byte header is not 1f 8b, method 8, time 0, no
+    extra, name or comment and no reserved flag, or that does not decompress). A record's
+    identity is its uncompressed sha256: a re-compression is never compared."""
+    rows = [r for r in man["records"] if r["name"] == name]
+    if len(rows) != 1:
+        raise RecordRefused("RECORD-SHA", "%s listed %d times" % (name, len(rows)))
+    row, path = rows[0], os.path.join(rdir, stored_name(name, rows[0]["bytes"]))
+    if not os.path.isfile(path):
+        raise RecordRefused("RECORD-SHA", "%s missing" % path)
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) != row["stored_bytes"] or sha256_of(data) != row["stored_sha256"]:
+        raise RecordRefused("RECORD-SHA", "%s: the stored file" % name)
+    kept = stored_name(name, row["bytes"]) == name
+    if not kept and (
+        len(data) < 10
+        or data[:3] != b"\x1f\x8b\x08"
+        or data[3] & 0xFC
+        or data[4:8] != bytes(4)
+    ):
+        raise RecordRefused(
+            "RECORD-FORM", "%s: the gzip header %s" % (name, data[:10].hex())
+        )
+    try:
+        raw = data if kept else gzip.decompress(data)
+    except (OSError, EOFError, zlib.error) as err:
+        raise RecordRefused("RECORD-FORM", "%s: not gzip (%s)" % (name, str(err)[:60]))
+    if len(raw) != row["bytes"] or sha256_of(raw) != row["sha256"]:
+        raise RecordRefused("RECORD-SHA", "%s: the uncompressed file" % name)
+    return raw
 
 
 def profile_stamp(smp):
@@ -524,8 +601,14 @@ def publish(part, target, work, rec, smp, e, state):
         problem = check_arrays(A, e)
     elif state != "NOT-BUILT":
         problem = "MEMBER-MISSING"
-    for name, data in record_files(work, rec):
-        write_file(os.path.join(part, "records"), name, data)
+    items = record_files(work, rec)
+    man = write_records(os.path.join(part, "records"), items)
+    for name, raw in items:  # every record read back by the one reader before the rename
+        try:
+            if read_record(os.path.join(part, "records"), name, man) != raw:
+                problem = problem or "RECORD-SHA"
+        except RecordRefused as err:
+            problem = problem or err.name
     write_file(part, "entry.json", dumps(e))
     if problem is not None:
         shutil.rmtree(part)

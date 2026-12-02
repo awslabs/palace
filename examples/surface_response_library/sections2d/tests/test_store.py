@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import gzip
 import importlib.util
 import json
 import os
@@ -21,7 +22,7 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader (a byte copy, sha256 f5a2a0fe589b2442...
+# The schema page's REFERENCE writer and reader (a byte copy, sha256 92e08693749c0424...
 # ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
@@ -67,12 +68,12 @@ def read_back(store):
     return REF.read_library(store, developer=False)[1]
 
 
-def _files(d):
-    """Every file under d/records, relative to it."""
-    root = os.path.join(d, "records")
-    return {
-        os.path.relpath(os.path.join(p, f), root) for p, _, fs in os.walk(root) for f in fs
-    }
+def _records(d):
+    """{record name: its uncompressed bytes} of the build d, each read by the reference's
+    read_record through records/manifest.json (the page's I2)."""
+    with open(os.path.join(d, "records", "manifest.json")) as f:
+        man = json.load(f)
+    return {r["name"]: REF.read_record(d, r["name"], man) for r in man["records"]}
 
 
 @needs_gmsh
@@ -127,7 +128,22 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(e["convergence"]["types"]["MA"]["graded"], False)
         self.assertEqual(e["name"].split("/")[-1], "b0001")
         self.assertEqual(e["name"].split("/")[3], REF.profile_stamp(e["stamps"]["profile"]))
-        self.assertIn("legs/0.004/thick-4nm-p5/surface-response-matrix.csv", _files(d))
+        records = _records(d)
+        self.assertIn("legs/0.004/thick-4nm-p5/surface-response-matrix.csv", records)
+        with open(
+            os.path.join(self.built, "post-thick-4nm-p5", "surface-response-matrix.csv"),
+            "rb",
+        ) as f:
+            self.assertEqual(
+                records["legs/0.004/thick-4nm-p5/surface-response-matrix.csv"], f.read()
+            )
+        stored = os.path.join(
+            d, "records", "legs/0.004/thick-4nm-p5/surface-response-matrix.csv.gz"
+        )
+        with open(stored, "rb") as f:
+            self.assertEqual(
+                f.read(10)[:8], bytes.fromhex("1f8b080000000000")
+            )  # time 0, no name
 
     def test_not_built_builds_are_stored_with_their_basis_only(self):
         # one profile a library (S2.8): the 80-degree problem goes to a library of its own
@@ -236,6 +252,57 @@ class StoreTest(unittest.TestCase):
                 A = {k: v.copy() for k, v in good.items()}
                 plant(A)
                 self.assertEqual(ST.check_arrays(A, e), name)
+
+    def test_records_are_read_by_their_uncompressed_identity(self):
+        with tempfile.TemporaryDirectory() as rdir:
+            raw = b"interface,basis_i,basis_j,Q\n" * 500
+            man = ST.write_records(rdir, [("legs/x/s.csv", raw), ("build.json", b"{}")])
+            self.assertEqual(
+                sorted(os.listdir(rdir)), ["build.json", "legs", "manifest.json"]
+            )
+            self.assertEqual(ST.read_record(rdir, "legs/x/s.csv", man), raw)
+            path = os.path.join(rdir, "legs/x/s.csv.gz")
+            with open(path, "rb") as f:
+                good = f.read()
+            level9 = gzip.compress(
+                raw, compresslevel=9, mtime=0
+            )  # another deflate's bytes: READ
+            row = [r for r in man["records"] if r["name"] == "legs/x/s.csv"][0]
+            for data, want in (
+                (good[:20] + bytes([good[20] ^ 1]) + good[21:], "RECORD-SHA"),
+                (good[:4] + b"\x01\x00\x00\x00" + good[8:], "RECORD-FORM"),
+                (level9, None),
+            ):
+                with open(path, "wb") as f:
+                    f.write(data)
+                row.update(stored_bytes=len(data), stored_sha256=ST.sha256_of(data))
+                if want is None:
+                    self.assertEqual(ST.read_record(rdir, "legs/x/s.csv", man), raw)
+                    continue
+                if want == "RECORD-SHA":
+                    row.update(
+                        stored_sha256=ST.sha256_of(good)
+                    )  # the listed copy is the good one
+                with self.assertRaises(ST.RecordRefused) as cm:
+                    ST.read_record(rdir, "legs/x/s.csv", man)
+                self.assertEqual(cm.exception.name, want)
+
+    def test_a_record_that_does_not_read_back_refuses_the_build(self):
+        store = self.store()
+        bad = (
+            lambda raw, compresslevel, mtime: b"\x1f\x8b\x08\x00"
+            + bytes(6)
+            + b"not deflate"
+        )
+        with mock.patch.object(ST.gzip, "compress", bad):
+            line, row = ST.write_build(store, self.built, LIBRARY, rank=0)
+        self.assertTrue(
+            line.startswith("ENTRY REFUSED-INPUT") and "RECORD-FORM" in line, line
+        )
+        self.assertIsNone(row)
+        self.assertEqual(
+            ST.next_serial(store, ST.parent_of(chip(), LIBRARY))[0], 1
+        )  # nothing stored
 
     def test_one_build_per_sha_and_a_stopped_build_leaves_the_index_unchanged(self):
         store, smp = self.store(), chip()

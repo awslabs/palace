@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""idv2-schema round 3: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 3), written from the page
+"""idv2-schema round 4: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 4 = draft 3 + SCH-R19), written from the page
 alone; numpy and the standard library only; NOT product code. 'convert' writes five offline entries in the page's form (the
 converter of section O: test-only, stamped CONVERTED, a TEST library) into a store of this lane (a re-make is a new serial:
 nothing stored is replaced); 'read' runs every check of section R in the page's order and refuses by the first failing check's
@@ -10,6 +10,7 @@ sets SCHEMA2_DEVELOPER=1.
     usage: schema2.py STORE SCRATCH OUT.json      (the proof: STORE and SCRATCH inside this lane; SCRATCH emptied at the end)
            schema2.py --base STORE                (the five written afresh into an empty STORE: the review battery's base)"""
 import csv
+import gzip
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import re
 import shutil
 import sys
 import zipfile
+import zlib
 from datetime import datetime, timezone
 
 import numpy as np
@@ -98,6 +100,90 @@ def strict(d, spec, where, version_key=None, version=None):
         ts = tuple(type(None) if x is None else x for x in (t if isinstance(t, tuple) else (t,)))
         if not isinstance(d[k], ts) or (ts == (int,) and isinstance(d[k], bool)):
             raise Refused("FIELD-TYPE", "%s %s" % (where, k))
+
+
+# ---------------------------------------------------------------- THE RECORDS (I2, SCH-R19): ONE WRITER, ONE READER
+RECORDS_KEPT, RECORDS_KEPT_BELOW, MANIFEST = ("build.json", "convergence.json", "problem.json"), 4096, "manifest.json"
+MANIFEST_SPEC = {"records_version": int, "records": list}
+RECORD_ROW = {"name": str, "bytes": int, "sha256": str, "stored_bytes": int, "stored_sha256": str}
+
+
+def stored_name(name, nbytes):
+    """I2: the stored file of the record NAME (its path under records/) of NBYTES uncompressed bytes: the three small JSON
+    under 4,096 bytes as they are, every other record <name>.gz."""
+    return name if name in RECORDS_KEPT and nbytes < RECORDS_KEPT_BELOW else name + ".gz"
+
+
+def record_stored(name, raw):
+    """I2: (stored file name, stored bytes); <name>.gz = gzip.compress(raw, compresslevel=6, mtime=0): no time, no name."""
+    sname = stored_name(name, len(raw))
+    return sname, raw if sname == name else gzip.compress(raw, compresslevel=6, mtime=0)
+
+
+def write_records(rdir, items):
+    """THE ONE WRITER OF A BUILD'S RECORDS (I2): items [(name, bytes)], one stored file each, then records/manifest.json
+    (rows sorted by name); an existing file is refused (C5). Returns the manifest."""
+    rows = []
+    os.makedirs(rdir, exist_ok=True)
+    for name, raw in sorted(items):
+        sname, data = record_stored(name, raw)
+        path = os.path.join(rdir, sname)
+        if name == MANIFEST or os.path.exists(path):
+            raise SystemExit("REFUSED-EXISTS " + path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        rows.append({"name": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                     "stored_bytes": len(data), "stored_sha256": hashlib.sha256(data).hexdigest()})
+    man = {"records_version": 1, "records": rows}
+    with open(os.path.join(rdir, MANIFEST), "w") as f:
+        f.write(dumps(man))
+    return man
+
+
+def read_record(bdir, name, man):
+    """THE ONE READER OF A RECORD (I2): the uncompressed bytes of the record NAME of the build BDIR (MAN its manifest), or
+    Refused RECORD-SHA (listed not once, missing, a byte count or sha256 of the stored or the uncompressed file not as
+    listed: the copy's integrity and the record's identity) or RECORD-FORM (SCH-R20: a .gz that does not decompress or whose
+    10-byte gzip header is not 1f 8b, method 8, time 0, flags free of extra, name, comment and the reserved bits 5-7).
+    The identity is the uncompressed sha256: no re-compression is ever compared (another deflate's valid record is read)."""
+    rows = [r for r in man["records"] if r["name"] == name]
+    if len(rows) != 1:
+        raise Refused("RECORD-SHA", "%s listed %d times" % (name, len(rows)))
+    row = rows[0]
+    kept = stored_name(name, row["bytes"]) == name
+    path = os.path.join(bdir, "records", name if kept else name + ".gz")
+    if not os.path.isfile(path):
+        raise Refused("RECORD-SHA", "%s missing" % path)
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) != row["stored_bytes"] or hashlib.sha256(data).hexdigest() != row["stored_sha256"]:
+        raise Refused("RECORD-SHA", "%s: the stored file" % name)
+    if not kept and (len(data) < 10 or data[:3] != b"\x1f\x8b\x08" or data[3] & 0xFC or data[4:8] != bytes(4)):
+        raise Refused("RECORD-FORM", "%s: the gzip header %s" % (name, data[:10].hex()))
+    try:
+        raw = data if kept else gzip.decompress(data)
+    except (OSError, EOFError, zlib.error) as x:
+        raise Refused("RECORD-FORM", "%s: not gzip (%s)" % (name, str(x)[:60]))
+    if len(raw) != row["bytes"] or hashlib.sha256(raw).hexdigest() != row["sha256"]:
+        raise Refused("RECORD-SHA", "%s: the uncompressed file" % name)
+    return raw
+
+
+def check_records(bdir):
+    """I2 on the records/ of the build BDIR: the manifest strict (C4); every other file listed once, in name order
+    (RECORD-SHA); every record read by read_record. Returns {name: sha256 of its uncompressed bytes}."""
+    rd = os.path.join(bdir, "records")
+    man = load_json(os.path.join(rd, MANIFEST))
+    strict(man, MANIFEST_SPEC, "records/manifest.json", "records_version", 1)
+    for r in man["records"]:
+        strict(r, RECORD_ROW, "records/manifest.json row")
+    names = [r["name"] for r in man["records"]]
+    want = sorted([MANIFEST] + [stored_name(r["name"], r["bytes"]) for r in man["records"]])
+    have = sorted(os.path.relpath(os.path.join(p, f), rd) for p, _, fs in os.walk(rd) for f in fs)
+    if have != want or names != sorted(set(names)):
+        raise Refused("RECORD-SHA", "records/ holds %s; the manifest lists %s" % (sorted(set(have) ^ set(want))[:3], names[:3]))
+    return {n: hashlib.sha256(read_record(bdir, n, man)).hexdigest() for n in names}
 
 
 def zero_ok(x):
@@ -557,15 +643,16 @@ def publish(store, idx, e, A, records):
     e["npz_sha256"] = sha256(os.path.join(part, "entry.npz"))
     with open(os.path.join(part, "entry.json"), "w") as f:
         f.write(dumps(e))
-    for fn, obj in records.items():
-        with open(os.path.join(part, "records", fn), "w") as f:
-            f.write(dumps(obj))
+    items = [(fn, dumps(obj).encode("utf-8")) for fn, obj in records.items()]
+    write_records(os.path.join(part, "records"), items)                # I2: one file each, the manifest
     item = {"key": e["key"], "name": e["name"], "entry_json_sha256": sha256(os.path.join(part, "entry.json")),
             "state": e["state"], "served": False}
     item.update({"kind": e["kind"]} if e["family"] == "3D" else {"rank": e["rank"]})
     fam = "3D" if e["family"] == "3D" else "SECTION"
     try:
         read_build(store, item, idx, fam, path=part)                   # refuses by name before anything is published
+        if check_records(part) != {n: hashlib.sha256(b).hexdigest() for n, b in items}:   # I2: the bytes back, sha256 equal
+            raise Refused("RECORD-SHA", "the records read back are not the bytes written")
     except Refused as r:
         shutil.rmtree(part)
         raise SystemExit("ENTRY REFUSED-INPUT %s (%s) -" % (e["name"], r))
@@ -827,6 +914,10 @@ def convert(store):
         d = os.path.join(store, item["name"])
         out[tag] = {"name": item["name"], "triangles_turned": turned, "supersedes": load_json(os.path.join(d, "entry.json"))["supersedes"],
                     "bytes": {f: os.path.getsize(os.path.join(d, f)) for f in ("entry.json", "entry.npz")}}
+        man = load_json(os.path.join(d, "records", MANIFEST))
+        out[tag]["records"] = {r["name"]: {"stored": stored_name(r["name"], r["bytes"]), "bytes": r["bytes"],
+                                          "stored_bytes": r["stored_bytes"]} for r in man["records"]}
+        out[tag]["records_read_back"] = check_records(d) == {r["name"]: r["sha256"] for r in man["records"]}
     idx["Entries3D"].sort(key=lambda it: (it["key"], it["name"]))
     idx["Sections"].sort(key=lambda it: it["rank"])
     write_index(store, idx)
@@ -932,6 +1023,90 @@ def faults(store, scratch, name):
     return res + [seg_case(scratch)]
 
 
+# ---------------------------------------------------------------- I2's TESTS (SCH-R19): round trip, two processes, two faults
+def records_items():
+    """records made from fixed inputs: the 4,096-byte edge (problem.json 4,095 B kept, convergence.json 4,096 B compressed), a
+    small JSON not of the three, an empty log, a 60-column table of 2,000 rows, 64 kB of noise (it grows when compressed)."""
+    rng = np.random.default_rng(20261202)
+    tab = "\n".join(",".join("%.17g" % v for v in row) for row in rng.standard_normal((2000, 60))).encode()
+    return [("build.json", b"{}"), ("problem.json", b"[" + b"0," * 2046 + b"0]"), ("convergence.json", b" " * 4096),
+            ("sources.json", b"{}"), ("legs/0.02/r/log", b""), ("legs/0.02/r/surface-response-matrix.csv", tab),
+            ("legs/0.02/r/noise.bin", rng.bytes(1 << 16))]
+
+
+def tree_files(d):
+    return sorted(os.path.relpath(os.path.join(p, f), d) for p, _, fs in os.walk(d) for f in fs)
+
+
+def records_test(store, scratch, name):
+    """(1) the round trip of records_items; (2) the same records written by a second process: every file byte for byte equal;
+    (3) on copies of the build NAME: an unplanted copy (READ) and the two planted faults, each refused by its name."""
+    import subprocess
+    st, items = os.path.join(scratch, "records-test"), records_items()
+    a, b = os.path.join(st, "a"), os.path.join(st, "b")
+    write_records(os.path.join(a, "records"), items)
+    man = load_json(os.path.join(a, "records", MANIFEST))
+    trip = check_records(a) == {n: hashlib.sha256(r).hexdigest() for n, r in items} and \
+        all(read_record(a, n, man) == r for n, r in items)
+    code = "import sys; sys.path.insert(0, %r); import schema2 as S; S.write_records(%r, S.records_items())" % (
+        os.path.dirname(os.path.abspath(__file__)), os.path.join(b, "records"))
+    subprocess.run([sys.executable, "-B", "-c", code], check=True)
+    same = tree_files(a) == tree_files(b) and all(
+        open(os.path.join(a, f), "rb").read() == open(os.path.join(b, f), "rb").read() for f in tree_files(a))
+    res = {"round_trip": trip, "records": len(items), "two_processes_equal": same, "files": len(tree_files(a)),
+           "stored": {r["name"]: [stored_name(r["name"], r["bytes"]), r["bytes"], r["stored_bytes"]] for r in man["records"]}}
+    return res, record_faults(store, st, name)
+
+
+def record_faults(store, st, name):
+    """on copies of the build NAME, its first compressed record: unplanted (READ); one stored byte flipped (RECORD-SHA);
+    re-compressed with a time in its header (RECORD-FORM); SCH-R20: level 9, time 0 (READ: another deflate's valid record);
+    a name in its header (RECORD-FORM); one uncompressed byte flipped (RECORD-SHA); in the last four the manifest's
+    stored_bytes and stored_sha256 made to match."""
+    import io
+    man0 = load_json(os.path.join(store, name, "records", MANIFEST))
+    gz = [r for r in man0["records"] if stored_name(r["name"], r["bytes"]) != r["name"]][0]
+    res = []
+    for c, (what, want) in enumerate((("unplanted copy", "READ"), ("a stored byte flipped", "REFUSED RECORD-SHA"),
+                                      ("a time in the gzip header (mtime 1764633600)", "REFUSED RECORD-FORM"),
+                                      ("level 9, time 0 (another deflate)", "READ"),
+                                      ("a name in the gzip header", "REFUSED RECORD-FORM"),
+                                      ("one uncompressed byte flipped", "REFUSED RECORD-SHA"))):
+        d = os.path.join(st, "fault%d" % c)
+        shutil.copytree(os.path.join(store, name), d)
+        p, man = os.path.join(d, "records", gz["name"] + ".gz"), man0
+        data = data0 = open(p, "rb").read()
+        raw = gzip.decompress(data)
+        if c == 1:
+            data = data[:20] + bytes([data[20] ^ 1]) + data[21:]
+        if c == 2:
+            data = gzip.compress(raw, compresslevel=6, mtime=1764633600)
+        if c == 3:
+            data = gzip.compress(raw, compresslevel=9, mtime=0)
+        if c == 4:
+            b = io.BytesIO()
+            with gzip.GzipFile(filename=os.path.basename(gz["name"]), mode="wb", compresslevel=6, fileobj=b, mtime=0) as g:
+                g.write(raw)
+            data = b.getvalue()
+        if c == 5:
+            data = gzip.compress(raw[:5] + bytes([raw[5] ^ 1]) + raw[6:], compresslevel=6, mtime=0)
+        if c >= 2:
+            man = dict(man0, records=[dict(r, stored_bytes=len(data), stored_sha256=hashlib.sha256(data).hexdigest())
+                                      if r is gz else r for r in man0["records"]])
+        with open(p, "wb") as f:
+            f.write(data)
+        with open(os.path.join(d, "records", MANIFEST), "w") as f:
+            f.write(dumps(man))
+        try:
+            check_records(d)
+            got = "READ"
+        except Refused as r:
+            got = "REFUSED " + r.name
+        res.append({"fault": "%s: %s" % (gz["name"], what), "want": want, "got": got, "ok": got == want,
+                    "header": data[:10].hex(), "stored_differs": data != data0, "stored_bytes": len(data)})
+    return res
+
+
 def main(argv):
     lane = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     base, check = argv[0] == "--base", argv[0] == "--check"     # --check STORE SCRATCH OUT: read + cases, no conversion
@@ -949,14 +1124,20 @@ def main(argv):
     res["read"] = read_library(store, developer=True)[1]
     name = max(n for n in res["read"] if n.startswith("3d/%s/converted-e2e-r6/" % sha256(w3)))   # the newest w0003 build
     res["faults"] = faults(store, scratch, name)
+    cut = max(n for n in res["read"] if "/converted-bld-cut/" in n)          # the newest bld-cut build: problem.json.gz
+    res["records_test"], res["record_faults"] = records_test(store, scratch, cut)
     shutil.rmtree(scratch)
     res["summary"] = {"read_back": sum(v == "READ" for v in res["read"].values()), "listed": len(res["read"]),
                       "five_read_back": sum(res["read"].get(v["name"]) == "READ" for v in res["convert"].values()),
-                      "cases_as_wanted": sum(f["ok"] for f in res["faults"]), "cases": len(res["faults"])}
+                      "cases_as_wanted": sum(f["ok"] for f in res["faults"]), "cases": len(res["faults"]),
+                      "five_records_read_back": sum(v.get("records_read_back") is True for v in res["convert"].values()),
+                      "records_round_trip": res["records_test"]["round_trip"],
+                      "records_two_processes_equal": res["records_test"]["two_processes_equal"],
+                      "record_faults_as_wanted": sum(f["ok"] for f in res["record_faults"]), "record_faults": len(res["record_faults"])}
     with open(out, "w") as f:
         f.write(dumps(res))
     print(json.dumps(res["summary"]))
-    for f in res["faults"]:
+    for f in res["faults"] + res["record_faults"]:
         print("%-58s want %-20s got %s" % (f["fault"][:58], f["want"], f["got"]))
 
 
