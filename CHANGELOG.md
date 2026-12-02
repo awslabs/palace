@@ -112,6 +112,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     per owned slot, and a corner member's sub-slots (their cover chained along the member's
     stretch by geometry, no stored order read; reason SLOTS when more than 2 t of the stretch
     is uncovered or a sub-slot reaches more than 2 t beyond an end); its test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
+  - IDENTIFICATION v2, PACKAGE P7, THE MAXWELL PART (in progress; decision 2487, rulings
+    P7M-R1..R12): THE ARRAY CORE OF THE MAXWELL FEED (`palace/models/identificationv2maxwell.hpp`
+    / `.cpp`, standard C++ only, compiled with contraction off; reached by unit tests only:
+    every output is unchanged): at load, a stored wall's edges and edge owners, the
+    closed-form Whitney edge mass (its gradients by cross products: accurate on thin
+    triangles), its components with one root each, the sheet contacts by
+    the stored sheet flag, the normal segments of a far-face-only conductor, and the wall
+    stiffness factored once (an envelope Cholesky in a reverse Cuthill-McKee order); an
+    entry with a component that holds no sheet contact, or one not anchored by the
+    order-free rule (a sheet contact of the reference conductor, or of a conductor that has
+    one on a component holding the reference conductor's; far-face contacts anchor nothing
+    until measured: one named constant), or a wall that is not a surface (a duplicated
+    triangle, an edge held by three triangles, a vertex in no triangle), is refused (reason
+    STAMP); per field, both parts,
+    the edge integrals summed from
+    their partials in an order that does not depend on their arrival, the least-squares
+    potential, the conductor potentials, the spread, the residual, the closure, the
+    imaginary share and the consistency reading and spreads over the field's largest
+    conductor potential difference (information: nothing acts on it here; none when that
+    difference is 0). THE MEDIAN FORM's array
+    part (ruling P7M-R1): the 7-point rule's points on each stored triangle's medians, their
+    two stations, the weights made at load, a triangle's three complex loads from the field's
+    integrals along its medians, the owner's load for the electrostatic core's projection
+    (with the contacts at the conductor potentials) and the energies of both parts; on a
+    gradient it equals the electrostatic 7-point form.
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER (commit p7-3; ruling P7-R3; the shared
     schema page of record, draft 6b, decision 2488; reached by unit tests only): the index
     `process-library.json` (Version 4, the Test flag) and per build `entry.json` and
