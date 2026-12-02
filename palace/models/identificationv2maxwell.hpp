@@ -171,10 +171,14 @@ MaxwellFieldRead ReadMaxwellField(const StoredEntry &entry, const MaxwellWall &w
 // held intervals of I W_i.
 //
 
-// The rule: the a- and b-orbit points' barycentric weight at their own vertex, the weights.
-inline constexpr double kRuleOrbitA = 0.059715871789770, kRuleOrbitB = 0.797426985353087;
-inline constexpr double kRuleWeightA = 0.132394152788506, kRuleWeightB = 0.125939180544827,
-                        kRuleWeightCentroid = 0.225;
+// The rule: the a- and b-orbit points' barycentric weight at their own vertex, A, B = (9
+// -/+ 2 sqrt 15) / 21, and the weights wA, wB = (155 +/- sqrt 15) / 1200, w0 = 9 / 40: the
+// closed forms rounded to binary64 (17 digits; ruling P7M-R18 (2)).
+inline constexpr double kRuleOrbitA = 0.059715871789769823,
+                        kRuleOrbitB = 0.79742698535308731;
+inline constexpr double kRuleWeightA = 0.13239415278850619,
+                        kRuleWeightB = 0.12593918054482714,
+                        kRuleWeightCentroid = 9.0 / 40.0;
 
 // The stations in the segment parameter s: b_k at (1 - B) / (1 - A), the centroid at
 // (2 / 3) / (1 - A).

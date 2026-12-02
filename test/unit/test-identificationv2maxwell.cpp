@@ -393,6 +393,17 @@ double OffConstant(const std::vector<double> &phi, const std::vector<double> &ps
 
 const std::vector<double> kNoSegments;
 
+// The largest |x| (a potential's scale for the forward bars).
+double MaxAbs(const std::vector<double> &x)
+{
+  double size = 0.0;
+  for (const double v : x)
+  {
+    size = std::max(size, std::abs(v));
+  }
+  return size;
+}
+
 // THE TWO-COMPONENT WALL of K8 (as B1P30-L1 w0006): component 0 = the standard grid, its
 // bottom vertices 0-3 SHEET contacts of group 0 and 7-10 FAR-FACE contacts of group 1
 // lifted to z = 0.1 (their foot on the sheet plane z0 = 0); component 1 = a 6 x 4 grid at y
@@ -538,6 +549,30 @@ double SolveBackwardError(const MaxwellWall &wall, std::span<const double> e, do
     size_b = std::max(size_b, free ? std::abs(b[i]) : 0.0);
   }
   return (norm * size_x + size_b > 0.0) ? residual / (norm * size_x + size_b) : 0.0;
+}
+
+// THE SOLVE'S BARS of a field read on a wall (ruling P7M-R18 (3)): the backward error of
+// both parts' solves (CHECKed against 1e-14) and the forward bar 100 eps cond1(K) for phi
+// relative to its largest value, both printed with cond1(K).
+struct SolveBars
+{
+  double backward = 0.0, forward = 0.0, cond = 0.0;
+};
+
+SolveBars WallSolveBars(const MaxwellWall &wall, std::span<const double> e_re,
+                        std::span<const double> e_im, const char *name)
+{
+  const auto scales = WallSolveScales(wall);
+  SolveBars bars;
+  bars.cond = scales.cond;
+  bars.backward = std::max(SolveBackwardError(wall, e_re, scales.norm),
+                           SolveBackwardError(wall, e_im, scales.norm));
+  bars.forward = 100.0 * std::numeric_limits<double>::epsilon() * scales.cond;
+  CHECK(bars.backward <= 1.0e-14);
+  std::printf("IDV2 P7M SOLVE %s: backward error %.1e (bar 1e-14); cond1(K) %.2e, the "
+              "forward bar 100 eps cond1(K) = %.1e\n",
+              name, bars.backward, bars.cond, bars.forward);
+  return bars;
 }
 
 PlantedWall TwoComponentWall(int groups, int second_group, std::uint8_t second_flag)
@@ -927,8 +962,9 @@ TEST_CASE("IdentificationV2 Maxwell: a gradient with a global phase (K2, array p
           "[identificationv2][Serial]")
 {
   // Design note 9.2 K2: e = -D psi exp(0.7 i), psi cubic, on a two-group wall: r <= 1e-13
-  // and phi = psi cos 0.7 (Re) and psi sin 0.7 (Im) + a constant to 1e-12 (of the largest
-  // |psi| part); the field has one phase: Im share <= 1e-13. Mutation: the Im part dropped.
+  // and phi = psi cos 0.7 (Re) and psi sin 0.7 (Im) + a constant to 100 eps cond1(K) (of
+  // the largest |psi| part; the solve's backward error <= 1e-14, P7M-R18); the field has
+  // one phase: Im share <= 1e-13. Mutation: the Im part dropped.
   const auto planted = StandardWall(2);
   const auto wall = PrepareMaxwellWall(planted.entry, planted.sheet, kOnePlane);
   REQUIRE(wall.accepted);
@@ -951,12 +987,13 @@ TEST_CASE("IdentificationV2 Maxwell: a gradient with a global phase (K2, array p
   const double off_re = OffConstant(read.phi[0], psi_re),
                off_im = OffConstant(read.phi[1], psi_im);
   CHECK(read.r <= 1.0e-13);
-  CHECK(off_re <= 1.0e-12);
-  CHECK(off_im <= 1.0e-12);
+  const auto bars = WallSolveBars(wall, e_re, e_im, "K2");
+  CHECK(off_re <= bars.forward);
+  CHECK(off_im <= bars.forward);
   CHECK(read.imaginary_share <= 1.0e-13);
   std::printf(
       "IDV2 P7M K2: r %.2e (bar 1e-13), phi - psi off a constant Re %.2e Im %.2e (bar "
-      "1e-12), Im share %.2e\n",
+      "100 eps cond1(K)), Im share %.2e\n",
       read.r, off_re, off_im, read.imaginary_share);
 }
 
@@ -964,9 +1001,10 @@ TEST_CASE("IdentificationV2 Maxwell: two independent gradients (K2b, phi and the
           "[identificationv2][Serial]")
 {
   // Design note 9.2 K2b (ruling P7M-R4, MINOR-6): e_r = -D psi_1, e_i = -D psi_2: phi_r and
-  // phi_i each = their psi + a constant to 1e-12; the Im share = the test's own (the Gram
-  // on its quadrature mass) to 1e-12 and invariant under (Re, Im) -> exp(i theta) (Re, Im)
-  // to 1e-13. Mutation: the share read before the best phase (|e_i|^2 / |e|^2).
+  // phi_i each = their psi + a constant to 100 eps cond1(K) (backward <= 1e-14); the Im
+  // share = the test's own (the Gram on its quadrature mass) to 1e-12 and invariant under
+  // (Re, Im) -> exp(i theta) (Re, Im) to 1e-13. Mutation: the share read before the best
+  // phase (|e_i|^2 / |e|^2).
   const auto planted = StandardWall(2);
   const auto &entry = planted.entry;
   const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
@@ -977,8 +1015,9 @@ TEST_CASE("IdentificationV2 Maxwell: two independent gradients (K2b, phi and the
       ReadMaxwellField(entry, wall, e_re, e_im, kNoSegments, kNoSegments, 1.0);
   const double off_re = OffConstant(read.phi[0], psi1),
                off_im = OffConstant(read.phi[1], psi2);
-  CHECK(off_re <= 1.0e-12);
-  CHECK(off_im <= 1.0e-12);
+  const auto bars = WallSolveBars(wall, e_re, e_im, "K2b");
+  CHECK(off_re <= bars.forward);
+  CHECK(off_im <= bars.forward);
   const auto M = DenseWhitney(entry, wall);
   const std::size_t ne = e_re.size();
   double G[3] = {0.0, 0.0, 0.0};
@@ -1015,19 +1054,19 @@ TEST_CASE("IdentificationV2 Maxwell: two independent gradients (K2b, phi and the
   }
   CHECK(worst_rotation <= 1.0e-13);
   CHECK(read.imaginary_share > 0.05);
-  std::printf(
-      "IDV2 P7M K2b: phi off a constant Re %.2e Im %.2e (bar 1e-12); Im share %.4f, "
-      "against the test's %.2e (bar 1e-12), under rotation %.2e (bar 1e-13)\n",
-      off_re, off_im, read.imaginary_share, std::abs(read.imaginary_share - share),
-      worst_rotation);
+  std::printf("IDV2 P7M K2b: phi off a constant Re %.2e Im %.2e (bar 100 eps cond1(K)); Im "
+              "share %.4f, "
+              "against the test's %.2e (bar 1e-12), under rotation %.2e (bar 1e-13)\n",
+              off_re, off_im, read.imaginary_share, std::abs(read.imaginary_share - share),
+              worst_rotation);
 }
 
 TEST_CASE("IdentificationV2 Maxwell: a pure curl (K3)", "[identificationv2][Serial]")
 {
   // Design note 9.2 K3: e = c + D phi_c, c random and phi_c its fit in the test's own
   // quadrature mass (the M1 complement of the gradients), one c per part: r = 1 to 1e-12
-  // and phi constant to 1e-12 of the largest |phi_c|. Mutations: weights 1 / length (the
-  // rule's candidate C); the root left free (a singular K).
+  // and phi constant to 100 eps cond1(K) of the largest |phi_c|. Mutations: weights 1 /
+  // length (the rule's candidate C); the root left free (a singular K).
   const auto planted = StandardWall(2);
   const auto &entry = planted.entry;
   const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
@@ -1072,9 +1111,11 @@ TEST_CASE("IdentificationV2 Maxwell: a pure curl (K3)", "[identificationv2][Seri
   CHECK(std::abs(read.r - 1.0) <= 1.0e-12);
   CHECK(std::abs(read.r_part[0] - 1.0) <= 1.0e-12);
   CHECK(std::abs(read.r_part[1] - 1.0) <= 1.0e-12);
-  CHECK(drift <= 1.0e-12 * scale);
+  // Ruling P7M-R18 (3): the forward bar in the scale of phi_c (the exact phi is constant).
+  const auto bars = WallSolveBars(wall, e[0], e[1], "K3");
+  CHECK(drift <= bars.forward * scale);
   std::printf("IDV2 P7M K3: |r - 1| %.2e (parts %.2e, %.2e; bar 1e-12), phi off a constant "
-              "%.2e of max |phi_c| (bar 1e-12)\n",
+              "%.2e of max |phi_c| (bar 100 eps cond1(K))\n",
               std::abs(read.r - 1.0), std::abs(read.r_part[0] - 1.0),
               std::abs(read.r_part[1] - 1.0), drift / scale);
 }
@@ -1085,10 +1126,10 @@ TEST_CASE("IdentificationV2 Maxwell: R2.3's normal segments on a two-component w
   // Design note 2.2 (b), 2.6, 9.2 K8 (rulings P7M-R5, R14, R21): group 1 touches the first
   // component on its far face only; a planted potential with the conductor at 0.9 V on the
   // sheet (the feet) and 0.1 V/V or more off it at the far-face vertices: V_1 from the
-  // normal segments = the planted lift to 1e-12; the second component, offset by its
-  // anchoring group (2 by a SHEET group; 1 through the far face, kSheetOrFarFace only),
-  // reads the planted potential + its offset to 1e-12; the far-anchored wall is refused
-  // NO-SHARED-GROUP under kSheet. Mutation: far-face phi used raw.
+  // normal segments = the planted lift to 100 eps cond1(K); the second component, offset by
+  // its anchoring group (2 by a SHEET group; 1 through the far face, kSheetOrFarFace only),
+  // reads the planted potential + its offset to 100 eps cond1(K); the far-anchored wall is
+  // refused NO-SHARED-GROUP under kSheet. Mutation: far-face phi used raw.
   for (const int anchored_by : {2, 1})
   {
     CAPTURE(anchored_by);
@@ -1150,8 +1191,15 @@ TEST_CASE("IdentificationV2 Maxwell: R2.3's normal segments on a two-component w
     const auto read = ReadMaxwellField(entry, wall, e_re, e_im, s_re, s_im, 1.0);
     const double lift_re = read.V[0][1] - read.V[0][0],
                  lift_im = read.V[1][1] - read.V[1][0];
-    CHECK(std::abs(lift_re - alpha) <= 1.0e-12);
-    CHECK(std::abs(lift_im + 0.5 * alpha) <= 1.0e-12);
+    // Ruling P7M-R18 (3): the forward bar in the scale of the planted potential.
+    const auto bars = WallSolveBars(wall, e_re, e_im, "K8");
+    double size = 0.0;
+    for (const double x : psi)
+    {
+      size = std::max(size, std::abs(x));
+    }
+    CHECK(std::abs(lift_re - alpha) <= bars.forward * size);
+    CHECK(std::abs(lift_im + 0.5 * alpha) <= bars.forward * size);
     double offset = 0.0;
     for (std::size_t v = 0; v < psi.size(); v++)
     {
@@ -1161,12 +1209,13 @@ TEST_CASE("IdentificationV2 Maxwell: R2.3's normal segments on a two-component w
         offset = std::max(offset, std::abs(read.phi[0][v] - want));
       }
     }
-    CHECK(offset <= 1.0e-12);
+    CHECK(offset <= bars.forward * size);
     std::printf(
         "IDV2 P7M K8 (anchored by group %d%s): V_1 - V_ref from the normal segments "
         "against "
-        "the planted lift: Re %.2e, Im %.2e (bar 1e-12; the far-face departure >= %.2f V); "
-        "the second component's offset %.2e (bar 1e-12)\n",
+        "the planted lift: Re %.2e, Im %.2e (bar 100 eps cond1(K) of max |psi|; the "
+        "far-face departure >= %.2f V); "
+        "the second component's offset %.2e (the same bar)\n",
         anchored_by, (anchored_by == 2) ? ", a SHEET group" : " through the far face",
         std::abs(lift_re - alpha), std::abs(lift_im + 0.5 * alpha), departure, offset);
   }
@@ -1177,8 +1226,8 @@ TEST_CASE("IdentificationV2 Maxwell: the root prefers group 0 (P7M-R17 (a))",
 {
   // Design note 2.5, ruling P7M-R17: the wall's lowest-id SHEET vertex is of group 1; the
   // root (and the gauge vertex, phi = 0 there exactly) is the lowest-id SHEET vertex of
-  // group 0; the lift is the planted one to 1e-12. Mutation: the root without its group-0
-  // preference (the lowest-id SHEET vertex of any group).
+  // group 0; the lift is the planted one to 100 eps cond1(K). Mutation: the root without
+  // its group-0 preference (the lowest-id SHEET vertex of any group).
   PlantedWall planted;
   planted.entry.groups = 2;
   const int base = AddGrid(planted, 10, 5, 0.0, 0.0, 0.0, 0.5, 0.4);
@@ -1201,10 +1250,12 @@ TEST_CASE("IdentificationV2 Maxwell: the root prefers group 0 (P7M-R17 (a))",
     mean[0] += psi[base + 7 + i] / 4.0;
   }
   const double lift = std::abs(read.V[0][1] - read.V[0][0] - (mean[1] - mean[0]));
-  CHECK(lift <= 1.0e-12);
+  const auto bars = WallSolveBars(wall, e_re, e_im, "R17 (a)");
+  CHECK(lift <= bars.forward * MaxAbs(psi));
   std::printf(
       "IDV2 P7M R17 (a): the root %d (the lowest-id SHEET vertex %d is of group 1), "
-      "phi there %.1e; the lift against the planted %.2e (bar 1e-12)\n",
+      "phi there %.1e; the lift against the planted %.2e (bar 100 eps cond1(K) of max "
+      "|psi|)\n",
       wall.root[0], base, read.phi[0][base + 7], lift);
 }
 
@@ -1214,7 +1265,7 @@ TEST_CASE("IdentificationV2 Maxwell: the offset by the lowest shared group (P7M-
   // Design note 2.6, rulings P7M-R15, R17: a second component shares groups 1 and 2 with
   // the component of group 0, its contacts departing unequally from V_1 and V_2 (by at
   // least 0.1 V apart); it is offset by group 1, the lowest (a canonical number, not a
-  // component order), to 1e-12. Mutation: offset by its highest shared group.
+  // component order), to 100 eps cond1(K). Mutation: offset by its highest shared group.
   PlantedWall planted;
   planted.entry.groups = 3;
   const int base = AddGrid(planted, 10, 5, 0.0, 0.0, 0.0, 0.5, 0.4);
@@ -1259,11 +1310,12 @@ TEST_CASE("IdentificationV2 Maxwell: the offset by the lowest shared group (P7M-
   {
     worst = std::max(worst, std::abs(read.phi[0][v] - (psi[v] + off[1])));
   }
-  CHECK(worst <= 1.0e-12);
-  std::printf(
-      "IDV2 P7M R17 (b): the second component offset by group 1 to %.2e (bar 1e-12); "
-      "the two groups' offsets %.3f V apart\n",
-      worst, std::abs(off[1] - off[2]));
+  const auto bars = WallSolveBars(wall, e_re, e_im, "R17 (b)");
+  CHECK(worst <= bars.forward * MaxAbs(psi));
+  std::printf("IDV2 P7M R17 (b): the second component offset by group 1 to %.2e (bar 100 "
+              "eps cond1(K) of max |psi|); "
+              "the two groups' offsets %.3f V apart\n",
+              worst, std::abs(off[1] - off[2]));
 }
 
 TEST_CASE("IdentificationV2 Maxwell: the foot on the nearer sheet plane (P7M-R17 (c))",
@@ -1271,8 +1323,8 @@ TEST_CASE("IdentificationV2 Maxwell: the foot on the nearer sheet plane (P7M-R17
 {
   // Design note 2.2 (b), rulings P7M-R5, R17: group 1 touches the wall on a far face at
   // z = 4.7, nearer the facing sheet zf = 4.8 than z0 = 0: each R2.3 segment runs to its
-  // foot on zf; V_1 from the segments = the planted lift to 1e-12. Mutation: the foot
-  // always on z0.
+  // foot on zf; V_1 from the segments = the planted lift to 100 eps cond1(K). Mutation: the
+  // foot always on z0.
   PlantedWall planted;
   planted.entry.groups = 2;
   const int base = AddGrid(planted, 10, 5, 0.0, 0.0, 0.0, 0.5, 0.94);
@@ -1303,10 +1355,11 @@ TEST_CASE("IdentificationV2 Maxwell: the foot on the nearer sheet plane (P7M-R17
   }
   const auto read = ReadMaxwellField(entry, wall, e_re, e_im, s_re, s_im, 1.0);
   const double lift = std::abs(read.V[0][1] - read.V[0][0] - (0.9 - reference));
-  CHECK(lift <= 1.0e-12);
+  const auto bars = WallSolveBars(wall, e_re, e_im, "R17 (c)");
+  CHECK(lift <= bars.forward * MaxAbs(psi));
   std::printf(
       "IDV2 P7M R17 (c): 5 feet on zf = 4.8 (the far face at 4.7); the lift against "
-      "the planted %.2e (bar 1e-12)\n",
+      "the planted %.2e (bar 100 eps cond1(K) of max |psi|)\n",
       lift);
 }
 
@@ -1587,10 +1640,10 @@ TEST_CASE("IdentificationV2 Maxwell: the wall factor (FACTOR)",
           "[identificationv2][Serial]")
 {
   // Design note 2.5, C-M3, 16 FACTOR: on a 20 x 8 cell wall with shuffled vertex ids, phi =
-  // K^-1 b by the envelope Cholesky = a dense solve of the test's own P1 stiffness to 1e-13
-  // of its largest |phi|, 0 at the root; the factor's bandwidth within the level-structure
-  // bound of its Cuthill-McKee start (2 W - 1, W the widest level), which the stored order
-  // exceeds (the test's power). Mutation: natural order.
+  // K^-1 b by the envelope Cholesky = a dense solve of the test's own P1 stiffness to 100
+  // eps cond1(K) of its largest |phi|, 0 at the root; the factor's bandwidth within the
+  // level-structure bound of its Cuthill-McKee start (2 W - 1, W the widest level), which
+  // the stored order exceeds (the test's power). Mutation: natural order.
   PlantedWall planted;
   planted.entry.groups = 1;
   const int base = AddGrid(planted, 20, 8, 0.0, 0.0, 0.0, 0.3, 0.25);
@@ -1634,7 +1687,25 @@ TEST_CASE("IdentificationV2 Maxwell: the wall factor (FACTOR)",
     scale = std::max(scale, std::abs(want));
   }
   CHECK(phi[root] == 0.0);
-  CHECK(worst <= 1.0e-13 * scale);
+  // Ruling P7M-R18 (3): the backward error ||K phi - b|| / (||K|| ||phi|| + ||b||) over the
+  // free rows <= 1e-14; the forward error against the dense solve <= 100 eps cond1(K).
+  const auto scales = WallSolveScales(wall);
+  const auto Kphi = WallStiffnessProduct(wall, phi);
+  double residual = 0.0, size_b = 0.0, size_phi = 0.0;
+  for (std::size_t v = 0; v < n; v++)
+  {
+    const bool free = static_cast<int>(v) != root;
+    residual = std::max(residual, free ? std::abs(Kphi[v] - b[v]) : 0.0);
+    size_b = std::max(size_b, free ? std::abs(b[v]) : 0.0);
+    size_phi = std::max(size_phi, std::abs(phi[v]));
+  }
+  const double backward = residual / (scales.norm * size_phi + size_b);
+  const double forward = 100.0 * std::numeric_limits<double>::epsilon() * scales.cond;
+  CHECK(backward <= 1.0e-14);
+  CHECK(worst <= forward * scale);
+  std::printf("IDV2 P7M SOLVE FACTOR: backward error %.1e (bar 1e-14); cond1(K) %.2e, the "
+              "forward bar 100 eps cond1(K) = %.1e\n",
+              backward, scales.cond, forward);
   std::vector<std::vector<int>> adjacency(n);
   int natural = 0;
   for (std::size_t i = 0; i < wall.edge_owner.size(); i++)
@@ -1676,11 +1747,11 @@ TEST_CASE("IdentificationV2 Maxwell: the wall factor (FACTOR)",
   CHECK(wall.factor.order.size() == n - 1);
   CHECK(bandwidth <= 2 * W - 1);
   CHECK(natural > 2 * W - 1);
-  std::printf(
-      "IDV2 P7M FACTOR: |phi - dense| / max %.2e (bar 1e-13); bandwidth %d within the "
-      "RCM bound 2 W - 1 = %d (natural order %d); envelope %zu entries for %zu "
-      "unknowns\n",
-      worst / scale, bandwidth, 2 * W - 1, natural, envelope, n - 1);
+  std::printf("IDV2 P7M FACTOR: |phi - dense| / max %.2e (bar 100 eps cond1(K)); bandwidth "
+              "%d within the "
+              "RCM bound 2 W - 1 = %d (natural order %d); envelope %zu entries for %zu "
+              "unknowns\n",
+              worst / scale, bandwidth, 2 * W - 1, natural, envelope, n - 1);
 }
 
 TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored walls (MX-M)",
@@ -1691,7 +1762,8 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
   // eigenmode lane's marcher on its Float32 crop, x the record's scale: binary64 inputs)
   // and the offline numbers on them: phi (the record's, less V_ref), the lifts, the parts'
   // r and closure (the record), MX-M's reading and A_e, and the spread, r and Im share by
-  // the lane's NumPy. The bars were set before the numbers were read (the lane's NOTES N3).
+  // the lane's NumPy. The bars were set before the numbers were read (the lane's NOTES N3);
+  // the closure's and the solve's are as ruled in P7M-R18.
   const char *dir = std::getenv("PALACE_IDV2_P7M_REFERENCE");
   if (!dir)
   {
@@ -1795,9 +1867,8 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
     }
     const auto r_part = values(z, "r_part"), closure = values(z, "closure");
     d[3] = std::abs(read.r - values(z, "r")[0]);
-    // The closure is a cancelling sum (c_T ~ 1e-5 of |e| here): its bar is absolute, as
-    // r's; the lane's first bar (relative 1e-12, NOTES N3) read 1.6e-12 on one of six
-    // (REPORT).
+    // Ruling P7M-R18 (1): the closure is the ratio ||c|| / S against the cancelling sums'
+    // absolute terms S, the same S on both sides: |d closure| <= ||dc|| / S, bar 1e-14.
     double closure_relative = 0.0;
     for (int p = 0; p < 2; p++)
     {
@@ -1812,7 +1883,12 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
     d[6] = std::abs(read.ratio - values(z, "reading")[0] / A_max);
     const double A_e = values(z, "A_e")[0];
     d[7] = (A_e > 0.0) ? std::abs(read.entry_amplitude / A_e - 1.0) : read.entry_amplitude;
-    const double bar[9] = {1e-9, 1e-9, 1e-9, 1e-9, 1e-12, 1e-12, 1e-9, 1e-9, 1e-9};
+    // Ruling P7M-R18 (3): the solve's backward error <= 1e-14 and its forward error (phi;
+    // the lifts, over A_e) <= 100 eps cond1(K), against the record's SuperLU solution.
+    const auto bars = WallSolveBars(wall, values(z, "e_re"), values(z, "e_im"),
+                                    path.filename().string().c_str());
+    const double bar[9] = {bars.forward, bars.forward, 1e-9, 1e-9, 1e-14,
+                           1e-12,        1e-9,         1e-9, 1e-9};
     for (int k = 0; k < 9; k++)
     {
       CAPTURE(k, d[k]);
@@ -2177,8 +2253,14 @@ TEST_CASE("IdentificationV2 Maxwell: the median form's station split and weights
   // Design note 2.2 (c), 3.3 (c) (p7-8d): on every triangle and median the stations lie at
   // b_k = v_k + s_b (a_k - v_k) and the centroid at s_c (s_b 0.2155, s_c 0.7090) to 1e-15
   // of the wall; each stretch's midpoint falls in its stretch; the weights at load sum to
-  // |T| (the rule's weights sum to 1) and M~ 1 = the P1 mass row sums, to 1e-14 relative
-  // (the rule's 15-digit constants).
+  // |T| (the rule's weights sum to 1) and M~ 1 = the P1 mass row sums, to 1e-15 relative;
+  // the rule's constants are their closed forms rounded to binary64 (ruling P7M-R18 (2)).
+  const long double root15 = std::sqrt(15.0L);
+  CHECK(kRuleOrbitA == static_cast<double>((9.0L - 2.0L * root15) / 21.0L));
+  CHECK(kRuleOrbitB == static_cast<double>((9.0L + 2.0L * root15) / 21.0L));
+  CHECK(kRuleWeightA == static_cast<double>((155.0L + root15) / 1200.0L));
+  CHECK(kRuleWeightB == static_cast<double>((155.0L - root15) / 1200.0L));
+  CHECK(kRuleWeightCentroid == static_cast<double>(9.0L / 40.0L));
   const auto planted = StandardWall(2);
   const auto &entry = planted.entry;
   const auto wall = PrepareMaxwellWall(entry, planted.sheet, kOnePlane);
@@ -2218,9 +2300,8 @@ TEST_CASE("IdentificationV2 Maxwell: the median form's station split and weights
     row_error = std::max(row_error, std::abs(row[v] / mass[v] - 1.0));
   }
   CHECK(worst <= 1.0e-15 * 5.0);
-  // The rule's constants carry 15 digits: its weights sum to 1 within ~1e-15.
-  CHECK(sum_error <= 1.0e-14);
-  CHECK(row_error <= 1.0e-14);
+  CHECK(sum_error <= 1.0e-15);
+  CHECK(row_error <= 1.0e-15);
   const double s_b = kMedianStationB, s_c = kMedianStationCentroid;
   CHECK(MedianStretch(0.5 * s_b) == 0);
   CHECK(MedianStretch(0.5 * (s_b + s_c)) == 1);
