@@ -119,10 +119,11 @@ TEST_CASE("IdentificationV2 statement read equals the pinned read at the fixture
           "[identificationv2][Serial]")
 {
   // Ruling P2-R18 (review MAJOR-1), ALWAYS ON: stage B's fixture (stageb_fixture.py: the 10
-  // map chains of the small asset at the harness's design points and 26 attack chains at
-  // their ends, nodes, seams and members' edges +- 1e-12 and a grid) through StageB, read
-  // at its points: every per-point field equals the pinned read() there (code nsub band
-  // mask coarse poly tail tail_cls exact; theta L kR within 1e-7, NaN where NaN).
+  // map chains of the small asset and 2 more map cases at the harness's design points and
+  // 36 attack chains at their ends, nodes, seams and members' edges +- 1e-12 and a grid)
+  // through StageB, read at its points: every per-point field equals the pinned read()
+  // there (code nsub band mask coarse poly tail tail_cls exact; theta L kR within 1e-7, NaN
+  // where NaN).
   const auto dir =
       std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
   std::size_t chains = 0;
@@ -135,7 +136,7 @@ TEST_CASE("IdentificationV2 statement read equals the pinned read at the fixture
   const auto bad = ColumnsDiffer(ref, got, 1e-7);
   INFO(chains << " chains, " << points << " points; " << bad.size() << " fields differ"
               << (bad.empty() ? std::string() : ", the first " + bad.front()));
-  CHECK(chains == 36);
+  CHECK(chains == 48);
   CHECK(ref.size() == 11);
   CHECK(bad.empty());
 }
@@ -187,6 +188,6 @@ TEST_CASE("IdentificationV2 statement guard tally equals the pinned record on th
                               << "; flips not compared (C++ / record): " << flips[0] << ", "
                               << flips[1]);
   CHECK(rec.at("sites").size() == 108);
-  CHECK(called == 99);
+  CHECK(called == 100);
   CHECK(bad.empty());
 }

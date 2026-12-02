@@ -15,11 +15,12 @@ writes in <out dir> (the in-tree copy: test/data/identificationv2/statement/; a 
   stageb-fixture-MANIFEST.json  the chains (name, kind, classification, points), each file's sha256, the rule lane's
                            files' sha256, the interpreter (python, numpy)
 THE CHAINS: the 10 map chains of asset-small (map12_arm_end_d3, map12_loop_p10, map12_pair_v90_d9, map12_taper_in_arm;
-cases hNone and h0.5) at the harness's design points [harness.py:221-227], as the gates read them; and ATTACK chains of
-the review's kinds (hairpins exact and within round-off, 2- and 3-node chains, loops of perimeter 8 R, two tails of one
-class and of two classes meeting, three and four corners in one group, a fillet, a vertex beside an arc, a cusp, a flat
-run within the guard, a 96-gon, a 200-deg fillet, a facing pair, vertices beside the tail classes' angles), each read
-at its ends, every node +- 1e-12, the seam +- 1e-12, its members' edges +- 1e-12 and a grid of R / 8 past its ends.
+cases hNone and h0.5) and two more map cases (MAP_EXTRA) at the harness's design points [harness.py:221-227], as the
+gates read them; and 36 ATTACK chains of the review's kinds (hairpins exact and within round-off, 2- and 3-node chains,
+loops of perimeter 8 R, two tails of one class and of two classes meeting, three and four corners in one group, convex
+and concave fillets, coarse fillets, a vertex beside an arc, two arcs a short gap apart, cells far below R, a cusp, a
+flat run within the guard, a 96-gon, a 200-deg fillet, a facing pair, vertices beside the tail classes' angles), each
+read at its ends, every node +- 1e-12, the seam +- 1e-12, its members' edges +- 1e-12 and a grid of R / 8 past its ends.
 Refuses an interpreter but CPython 3.12 or later (review MINOR-4, ruling P2-R19: the design points sum segment lengths
 with the built-in sum()). Not run by CTest: the unit cases of test-identificationv2windows.cpp and -read.cpp read its
 files."""
@@ -42,6 +43,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = [os.path.join(HERE, "..", "..", "..", "palace", "models", "identificationv2%s.cpp" % u)
            for u in ("members", "cells", "windows", "read")]
 MAP = ("map12_arm_end_d3", "map12_loop_p10", "map12_pair_v90_d9", "map12_taper_in_arm")
+# two more map cases: a loop of 32 nodes a quarter with a 1-nm jog (the members' template's raised factor, PQ19) and a
+# loop of perimeter 20 R (the join band of the members' keys, S-JOIN)
+MAP_EXTRA = (("map12_loop_p10", "nq32-even-n0-free-hNone-jog1"), ("map12_loop_p20", "nq1-even-n0-free-hNone"))
 RULE_FILES = ("proofs/classify_r10a_h.py", "proofs/guard_r19h.py", "proofs/classify_r6_h.py", "curve-suite/harness.py")
 FLIP_EXEMPT = ("10a:444:39", "10a:446:24")   # gate_wrappers.py's: flips at exact ties, not compared
 EDGE = 1e-12   # the offset of a point beside a node, a seam or a member's edge
@@ -118,6 +122,24 @@ def attack_chains(R, EPS):
         ("vertex-85", t(v(85)), False, True),
         ("vertex-95-concave", t(v(95)), False, False),
         ("vertex-50", t(v(50)), False, True),
+        # cells far below R beside a vertex: the raise of the factors of the
+        # members' template (PQ19); coarse fillets whose middle node reads a vertex inside the fillet (the keys at a tie
+        # of read()'s nearest sub-cluster, 10a:1179); two arcs a short gap apart (the fidelity join of cores, S-JOIN)
+        ("vertex-fine-cells", t(_path(R, ("L", 8, 4), ("L", 0.1, 10), ("T", 90), ("L", 0.1, 10), ("L", 8, 4))),
+         False, True),
+        ("fillet-2chord-90", t(_path(R, ("L", 8, 4), ("A", 2, 90, 2), ("L", 8, 4))), False, True),
+        ("fillet-3chord-120", t(_path(R, ("L", 8, 4), ("A", 2, 120, 3), ("L", 8, 4))), False, True),
+        ("arcs-gap-0.5R", t(_path(R, ("L", 8, 4), ("A", 3, 45, 6), ("L", 0.5, 1), ("A", 3, 45, 6), ("L", 8, 4))),
+         False, True),
+        ("arcs-gap-1R", t(_path(R, ("L", 8, 4), ("A", 3, 45, 6), ("L", 1, 1), ("A", 3, 45, 6), ("L", 8, 4))),
+         False, True),
+        ("arcs-gap-2R", t(_path(R, ("L", 8, 4), ("A", 3, 45, 6), ("L", 2, 2), ("A", 3, 45, 6), ("L", 8, 4))),
+         False, True),
+        # concave fillets of 100 to 150 deg at 1 to 2 R (the metal on the right of a left turn)
+        ("cfillet-100-r2-4", t(_path(R, ("L", 8, 4), ("A", 2, 100, 4), ("L", 8, 4))), False, False),
+        ("cfillet-120-r1.2-4", t(_path(R, ("L", 8, 4), ("A", 1.2, 120, 4), ("L", 8, 4))), False, False),
+        ("cfillet-135-r1-6", t(_path(R, ("L", 8, 4), ("A", 1, 135, 6), ("L", 8, 4))), False, False),
+        ("cfillet-150-r1.2-6", t(_path(R, ("L", 8, 4), ("A", 1.2, 150, 6), ("L", 8, 4))), False, False),
     ]
     facing = [("facing-a", t(_path(R, ("L", 12, 6), ("T", 90), ("L", 6, 3))), False, True),
               ("facing-b", t(_path(R, ("L", 12, 6), ("T", 90), ("L", 6, 3)) + [0, 1.5 * R]), False, False)]
@@ -198,25 +220,31 @@ def main(L, OUT):
         parts_a.append(cols_a.arrays())
         parts_r.append(cols_r.arrays())
     fams = H.FAM.families()
-    for name in sorted(MAP):
+
+    def family_case(name, c, kind):
+        """one case of a map family as the harness builds it, read at its design points [harness.py:221-227]."""
         fam = fams[name]
         for ch in fam["chains"]:
             ch["_len"] = sum(sg.length for sg in ch["segs"])
-        for c in H.cases(False)[:2]:
-            chains = H.build(fam, c, name, 23.7)
+        chains = H.build(fam, c, name, 23.7)
 
-            def design(k, res, chains=chains, fam=fam):   # read_case's design points [harness.py:221-227]
-                ch = chains[k]
-                s, U = H.node_s(ch["P"], ch["closed"]), ch["U"]
-                U2 = np.r_[U, U[0] + ch["T"]] if ch["closed"] else U
-                return np.interp(np.arange(0.0, fam["chains"][k]["_len"], H.BARS["du_R"] * H.R), U2, s)
-            classification([dict(P=ch["P"], closed=ch["closed"]) for ch in chains], design,
-                           lambda k, name=name, c=c: [name, "map", H.tag(c), k])
+        def design(k, res):
+            ch = chains[k]
+            s, U = H.node_s(ch["P"], ch["closed"]), ch["U"]
+            U2 = np.r_[U, U[0] + ch["T"]] if ch["closed"] else U
+            return np.interp(np.arange(0.0, fam["chains"][k]["_len"], H.BARS["du_R"] * H.R), U2, s)
+        classification([dict(P=ch["P"], closed=ch["closed"]) for ch in chains], design,
+                       lambda k: [name, kind, H.tag(c), k])
+    for name in sorted(MAP):
+        for c in H.cases(False)[:2]:
+            family_case(name, c, "map")
     small = AL.load(os.path.join(HERE, "..", "..", "data", "identificationv2", "statement", "asset-small-a.npz"))
     mine = AL.merge(parts_a)
     if sorted(small) != sorted(mine) or any(small[f].dtype != mine[f].dtype or small[f].shape != mine[f].shape or
                                             small[f].tobytes() != mine[f].tobytes() for f in small):
         raise SystemExit("stageb_fixture: the map chains' stage A differs from asset-small-a.npz")
+    for name, want in MAP_EXTRA:
+        family_case(name, next(c for c in H.cases(False) if H.tag(c) == want), "map-extra")
     for j, group in enumerate(attack_chains(H.R, GR.EPS)):
         ins = [dict(P=P, closed=cl, metal_left=ml) for _, P, cl, ml in group]
         classification(ins, lambda k, res, ins=ins: attack_points(H.R, ins[k]["P"], ins[k]["closed"], res),

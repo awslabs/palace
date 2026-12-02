@@ -71,6 +71,20 @@
 266
 ],
 [
+"map12_loop_p10",
+"map-extra",
+"nq32-even-n0-free-hNone-jog1",
+0,
+100
+],
+[
+"map12_loop_p20",
+"map-extra",
+"nq1-even-n0-free-hNone",
+0,
+200
+],
+[
 "hairpin3-exact",
 "attack",
 "classification-0",
@@ -239,30 +253,100 @@
 177
 ],
 [
-"facing-a",
+"vertex-fine-cells",
 "attack",
 "classification-24",
+0,
+239
+],
+[
+"fillet-2chord-90",
+"attack",
+"classification-25",
+0,
+208
+],
+[
+"fillet-3chord-120",
+"attack",
+"classification-26",
+0,
+219
+],
+[
+"arcs-gap-0.5R",
+"attack",
+"classification-27",
+0,
+258
+],
+[
+"arcs-gap-1R",
+"attack",
+"classification-28",
+0,
+259
+],
+[
+"arcs-gap-2R",
+"attack",
+"classification-29",
+0,
+273
+],
+[
+"cfillet-100-r2-4",
+"attack",
+"classification-30",
+0,
+217
+],
+[
+"cfillet-120-r1.2-4",
+"attack",
+"classification-31",
+0,
+209
+],
+[
+"cfillet-135-r1-6",
+"attack",
+"classification-32",
+0,
+214
+],
+[
+"cfillet-150-r1.2-6",
+"attack",
+"classification-33",
+0,
+220
+],
+[
+"facing-a",
+"attack",
+"classification-34",
 0,
 196
 ],
 [
 "facing-b",
 "attack",
-"classification-24",
+"classification-34",
 1,
 193
 ]
 ],
 "head": {
-"chains": 36,
+"chains": 48,
 "files": {
-"stageb-fixture-a.npz": "0891051e25c833169d435c1daf2659dce438213278c6502e3d110bac38dce60a",
-"stageb-fixture-q.npz": "4a2eeccbeafd3ce3988deaae2c882b9bda25f9e63c9b7245f1b468067b2e5868",
-"stageb-fixture-r.npz": "e07d43802dfaae51fe24eb72bc90b7f352d99b00ef37511d363c5eb4e3d30ffd",
-"stageb-fixture-rec.json": "5900e565572e4e0c1818f505f36b3b601e5bd23181f6113b6929ff218ca852ab"
+"stageb-fixture-a.npz": "c384f23baabb44f109326fd1850c0b3c072747e7fa7c7c85cee43eaebb13612d",
+"stageb-fixture-q.npz": "4a4c1652d8295829f38d73ab2d93a761c7d76cd10c238bfcec997ea198ff4506",
+"stageb-fixture-r.npz": "6bae8ddec8a1e82817c283497e2998808a755c4ba08ef8c94c2fc15e69440180",
+"stageb-fixture-rec.json": "e4ebcf6ac52d2ab1fb9284e73d879c121881efc2d3d2fb22d81067775654440f"
 },
 "numpy": "2.5.5",
-"points": 8293,
+"points": 10909,
 "python": "3.13.12",
 "rule_lane_sha256": {
 "curve-suite/harness.py": "7ebc94bb46c310415ed04d18ccb4bc01ad350205ccfa635f5c0dff7e2b610728",
@@ -271,8 +355,8 @@
 "proofs/guard_r19h.py": "0e7762b10271e4d5d393f171a5e4caf00525ce45753422ff6576759110b4b513"
 },
 "sites": 108,
-"sites_called": 99,
-"sites_inside": 48,
+"sites_called": 100,
+"sites_inside": 54,
 "tool": "test/identificationv2/statement/stageb_fixture.py"
 }
 }
