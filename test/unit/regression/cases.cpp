@@ -686,6 +686,81 @@ palace::test::CustomCheck TestPMLReflection(double max_db, double atol)
   };
 }
 
+// Compare Y_ref and Z_ref of every port in rom-port-reference.csv with the reference as
+// complex numbers, |X - X_ref| <= rtol |X_ref| at every frequency. A column-wise diff would
+// compare the imaginary part of the reference admittance of a lossless port, which is
+// roundoff of its real part.
+palace::test::CustomCheck ComparePortReferences(double rtol)
+{
+  return
+      [rtol](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
+  {
+    auto column = [](palace::Table &table,
+                     const std::string &header) -> const palace::Column &
+    {
+      const auto it = std::ranges::find_if(table, [&header](const palace::Column &c)
+                                           { return c.header_text == header; });
+      REQUIRE(it != table.end());
+      return *it;
+    };
+    CHECK(actual.n_rows() == reference.n_rows());
+    const std::size_t n_rows = std::min(actual.n_rows(), reference.n_rows());
+    std::size_t num_values = 0;
+    for (const auto &re_r : reference)
+    {
+      if (!re_r.header_text.starts_with("Re{"))
+      {
+        continue;
+      }
+      const std::string im_header = "Im" + re_r.header_text.substr(2);
+      const auto &im_r = column(reference, im_header);
+      const auto &re_a = column(actual, re_r.header_text);
+      const auto &im_a = column(actual, im_header);
+      num_values++;
+      for (std::size_t row = 0; row < n_rows; row++)
+      {
+        const std::complex<double> x_a(re_a.data[row], im_a.data[row]);
+        const std::complex<double> x_r(re_r.data[row], im_r.data[row]);
+        INFO("row " << row + 1 << " " << re_r.header_text << ": " << x_a << ", reference "
+                    << x_r);
+        CHECK(std::abs(x_a - x_r) <= rtol * std::abs(x_r));
+      }
+    }
+    CHECK(num_values > 0);
+  };
+}
+
+// Check that two ports have the same Y_ref in rom-port-reference.csv, to a relative
+// tolerance at every frequency, for ports which are the same by symmetry. It compares the
+// output with itself, not with the reference.
+palace::test::CustomCheck CompareWavePortReferences(std::string port_1, std::string port_2,
+                                                    double rtol)
+{
+  return [port_1, port_2, rtol](palace::Table &actual, palace::Table &,
+                                const std::filesystem::path &)
+  {
+    auto column = [&actual](const std::string &needle) -> const palace::Column &
+    {
+      const auto it = std::ranges::find_if(actual, [&needle](const palace::Column &c)
+                                           { return c.header_text.starts_with(needle); });
+      REQUIRE(it != actual.end());
+      return *it;
+    };
+    const auto &re_1 = column("Re{Y_ref[" + port_1 + "]}");
+    const auto &im_1 = column("Im{Y_ref[" + port_1 + "]}");
+    const auto &re_2 = column("Re{Y_ref[" + port_2 + "]}");
+    const auto &im_2 = column("Im{Y_ref[" + port_2 + "]}");
+    REQUIRE(actual.n_rows() > 0);
+    for (std::size_t row = 0; row < actual.n_rows(); row++)
+    {
+      const std::complex<double> y_1(re_1.data[row], im_1.data[row]);
+      const std::complex<double> y_2(re_2.data[row], im_2.data[row]);
+      INFO("row " << row + 1 << ": Y_ref " << y_1 << " and " << y_2);
+      CHECK(std::abs(y_1 - y_2) <= rtol * std::abs(y_1));
+    }
+  };
+}
+
 // Standard "drop per-element extrema + eigenmode error columns" list.
 const std::vector<std::string> eigen_excluded = {"Maximum", "Minimum", "Mean",
                                                  "Error (Bkwd.)", "Error (Abs.)"};
@@ -1688,15 +1763,15 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
 // loop: it reduces the total pencil Y(iω) = L⁻¹/(iω) + R⁻¹ + iω·C to the physical port
 // terminals by a Schur complement onto the internal (basis + aux) states, de-embeds each
 // port's own reference load y_ref (baked into the port's diagonal load block), renormalizes
-// to the real modal reference y_ref via a Kurokawa power-wave transform, and checks the
-// resulting |S| against Palace's field-derived port-S. Agreement validates that the
-// exported circuit reproduces the solver's own S-parameters. Frequencies and per-port
-// y_ref are read from the sibling rom-port-reference.csv (same sweep grid). It assumes
-// that each terminal coordinate is the port's modal amplitude and that the load on its
-// diagonal is y_ref. That does not hold for a lumped port: in the exported matrices its
-// terminal coordinate carries a voltage of α² and a load of α²/R, α = orth_R(row, row),
-// not 1 and 1/R. Use it for wave-port networks only; TestWavePortCoupledRoundTrip covers
-// lumped ports.
+// to y_ref, complex for a lossy port mode (pseudo-waves, without conjugates, like the modal
+// S-parameters), and checks the resulting |S| against Palace's field-derived port-S.
+// Agreement validates that the exported circuit reproduces the solver's own S-parameters.
+// Frequencies and per-port y_ref are read from the sibling rom-port-reference.csv (same
+// sweep grid). It assumes that each terminal coordinate is the port's modal amplitude and
+// that the load on its diagonal is y_ref. That does not hold for a lumped port: in the
+// exported matrices its terminal coordinate carries a voltage of α² and a load of α²/R, α =
+// orth_R(row, row), not 1 and 1/R. Use it for wave-port networks only;
+// TestWavePortCoupledRoundTrip covers lumped ports.
 palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
 {
   return [atol_lin](palace::Table &actual, palace::Table &,
@@ -1757,14 +1832,15 @@ palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
     const Eigen::MatrixXcd rinv = term("rom-Rinv");
     const Eigen::MatrixXcd cap = term("rom-C");
 
-    // Port terminals and their real modal reference y_ref(ω), read from the sibling
-    // rom-port-reference.csv. Its "Re{Y_ref[<label>]} (S)" columns give the port order and
-    // the de-embed/renormalization reference; its "f (GHz)" column gives the sweep grid.
+    // Port terminals and their modal reference y_ref(ω), read from the sibling
+    // rom-port-reference.csv. Its "Re{Y_ref[<label>]} (S)" and "Im{Y_ref[<label>]} (S)"
+    // columns give the port order and the de-embed/renormalization reference; its "f (GHz)"
+    // column gives the sweep grid.
     palace::TableWithCSVFile ref_w((dir / "rom-port-reference.csv").string(),
                                    /*load_existing_file=*/true);
     palace::Table &ref_t = ref_w.table;
     std::vector<std::string> port_labels;
-    std::vector<int> re_yref_col;
+    std::vector<int> re_yref_col, im_yref_col;
     int f_col = -1;
     for (std::size_t c = 0; c < ref_t.n_cols(); ++c)
     {
@@ -1780,6 +1856,14 @@ palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
         port_labels.push_back(h.substr(lb + 1, rb - lb - 1));
         re_yref_col.push_back(static_cast<int>(c));
       }
+    }
+    for (const auto &pl : port_labels)
+    {
+      const auto im_header = "Im{Y_ref[" + pl + "]} (S)";
+      const auto it = std::ranges::find_if(ref_t, [&im_header](const palace::Column &c)
+                                           { return c.header_text == im_header; });
+      REQUIRE(it != ref_t.end());
+      im_yref_col.push_back(static_cast<int>(std::distance(ref_t.begin(), it)));
     }
     REQUIRE(f_col >= 0);
     const long n_ports = static_cast<long>(port_labels.size());
@@ -1841,12 +1925,11 @@ palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
       }
 
       // De-embed each port's own reference load (baked into the diagonal), then renormalize
-      // to y_ref via the Kurokawa power-wave transform S = √Y0 (I − Z0·Yd)(I + Z0·Yd)⁻¹ √Z0
-      // with Z0 = diag(1/y_ref) (real reference).
-      Eigen::VectorXd yref(n_ports);
+      // to y_ref, S = √Y0 (I − Z0·Yd)(I + Z0·Yd)⁻¹ √Z0 with Z0 = diag(1/y_ref).
+      Eigen::VectorXcd yref(n_ports);
       for (long a = 0; a < n_ports; ++a)
       {
-        yref(a) = ref_t[re_yref_col[a]].data[rr];
+        yref(a) = {ref_t[re_yref_col[a]].data[rr], ref_t[im_yref_col[a]].data[rr]};
         yports(a, a) -= yref(a);
       }
       Eigen::MatrixXcd z0 = Eigen::MatrixXcd::Zero(n_ports, n_ports);
@@ -2971,9 +3054,10 @@ TEST_CASE("waveguide_absorbing_order2", "[Serial][Parallel][GPU][Regression]")
 // fill. The TM01 port mode (E_n != 0, so the modal correction W is folded into the
 // synthesized circuit) is lossy, and the synthesized port load must carry its attenuation
 // Im{k_n}: the coupled round-trip reconstructs S11 from the synthesized pencil to ~1e-8 of
-// the live field-derived port-S, which a fit of Re{k_n} only misses by up to 8e-3. The
-// synthesized eigenvalue estimates are not converged HDM eigenpairs here, so they are
-// presence-checked only, without a stored reference.
+// the live field-derived port-S, which a fit of Re{k_n} only misses by up to 8e-3. Reduced
+// to the port, with its complex Y_ref removed, the pencil reproduces S11 to 2.3e-9, and to
+// 1.8e-2 with Re{Y_ref} only. The synthesized eigenvalue estimates are not converged HDM
+// eigenpairs here, so they are presence-checked only, without a stored reference.
 TEST_CASE("cylinder_driven_wave_tm_lossy_synth", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -2994,13 +3078,16 @@ TEST_CASE("cylinder_driven_wave_tm_lossy_synth", "[Serial][Parallel][Regression]
                          "rom-eigenvectors"};
   opts.required_unstored_files = {"rom-eigenvalues.csv", "rom-eigenvectors-re.csv",
                                   "rom-eigenvectors-im.csv"};
-  opts.excluded_files = {"rom-port-reference", "error-indicators.csv", "domain-E.csv"};
+  opts.excluded_files = {"error-indicators.csv", "domain-E.csv"};
+  opts.custom_checks["rom-port-reference.csv"] = ComparePortReferences(1.0e-5);
   opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(1.0e-6),
+                                      deembed = TestWavePortSRoundTrip(1.0e-7),
                                       compare_s = ComparePortSParameters(1.0e-4, 1.0e-7)](
                                          palace::Table &actual, palace::Table &reference,
                                          const std::filesystem::path &actual_path)
   {
     round_trip(actual, reference, actual_path);
+    deembed(actual, reference, actual_path);
     compare_s(actual, reference, actual_path);
   };
   opts.paraview_fields = false;
@@ -3102,9 +3189,12 @@ TEST_CASE("iris_filter_driven_wave_synth", "[Serial][Parallel][Regression]")
                          "rom-coupled-S",
                          "rom-coupled-G",
                          "rom-coupled-H"};
-  // The error-estimator extrema and synthesized Y_ref drift with the partition/BLAS near
-  // the pole, so these are presence-only here.
-  opts.excluded_files = {"rom-eigenvectors", "error-indicators.csv", "rom-port-reference"};
+  // The error-estimator extrema drift with the partition/BLAS near the pole, so they are
+  // presence-only here.
+  opts.excluded_files = {"rom-eigenvectors", "error-indicators.csv"};
+  // Y_ref agrees to 6e-7 between 1 and 16 processes; 1e-4 leaves room for its
+  // modal-correction fit (residual ~2e-6) on other backends.
+  opts.custom_checks["rom-port-reference.csv"] = ComparePortReferences(1.0e-4);
   // Near the iris resonance both S paths wobble with partition/backend by up to ~1.3e-4;
   // 1e-3 clears that while still catching the dB-scale shift a regressed W would produce.
   opts.custom_checks["port-S.csv"] = TestWavePortCoupledRoundTrip(1.0e-3);
@@ -3884,9 +3974,11 @@ TEST_CASE("coaxial_wave_losstan", "[Serial][Parallel][GPU][Regression]")
 // port-S, which a fit of Re{k_n} only (a lossless port line) misses by up to 5e-2, and the
 // polynomial part of the fits of the conductivity terms realized on their full projected
 // mass instead of the directions of their poles by 8.4e-5. The synthesized eigenvalues are
-// the far, nonphysical poles of the matched line (Q < 1), and the reference admittance
-// exported for port 1 changes with the partition and the build by up to 10%, so these
-// outputs and the eigenvectors are presence-checked only, without a stored reference.
+// the far, nonphysical poles of the matched line (Q < 1), so they and the eigenvectors are
+// presence-checked only, without a stored reference. The two ports are the same port of the
+// symmetric line, so they must have the same Y_ref, which differed by more than 100% when
+// it was set by roundoff. Reduced to the ports, with their complex Y_ref removed, the
+// pencil reproduces port-S to 1.1e-5, and to 6.4e-2 with Re{Y_ref} only.
 TEST_CASE("coaxial_wave_conductivity_synth", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3904,17 +3996,27 @@ TEST_CASE("coaxial_wave_conductivity_synth", "[Serial][Parallel][Regression]")
                          "rom-coupled-G",
                          "rom-coupled-H",
                          "rom-eigenvalues",
-                         "rom-eigenvectors",
-                         "rom-port-reference"};
+                         "rom-eigenvectors"};
   opts.required_unstored_files = {"rom-eigenvalues.csv", "rom-eigenvectors-re.csv",
-                                  "rom-eigenvectors-im.csv", "rom-port-reference.csv"};
+                                  "rom-eigenvectors-im.csv"};
   opts.excluded_files = {"error-indicators.csv"};
+  opts.custom_checks["rom-port-reference.csv"] =
+      [compare = ComparePortReferences(1.0e-5),
+       symmetric = CompareWavePortReferences("waveport_1_re", "waveport_2_re", 1.0e-7)](
+          palace::Table &actual, palace::Table &reference,
+          const std::filesystem::path &actual_path)
+  {
+    compare(actual, reference, actual_path);
+    symmetric(actual, reference, actual_path);
+  };
   opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(2.0e-5),
+                                      deembed = TestWavePortSRoundTrip(1.0e-4),
                                       compare_s = ComparePortSParameters(1.0e-4, 1.0e-5)](
                                          palace::Table &actual, palace::Table &reference,
                                          const std::filesystem::path &actual_path)
   {
     round_trip(actual, reference, actual_path);
+    deembed(actual, reference, actual_path);
     compare_s(actual, reference, actual_path);
   };
   opts.paraview_fields = false;
