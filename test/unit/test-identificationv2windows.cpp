@@ -21,6 +21,7 @@
 
 using namespace palace;
 using identv2::stagebtest::ColumnsDiffer;
+using identv2::stagebtest::ReadOfAsset;
 
 namespace
 {
@@ -153,7 +154,8 @@ TEST_CASE("IdentificationV2 statement stage B reads no sign of a zero concentrat
   // form only in the sign of an exact zero. Stage B reads neither sum: it reads C =
   // degrees( ell max(0, |k1| - |k2|)) [10ah:673], made in stage A, by comparisons and
   // extrema only. With every exact zero of C negated, every column of the reading but C
-  // itself is byte-equal (and C carries the negated zeros).
+  // itself is byte-equal (and C carries the negated zeros), and so is read() at the
+  // fixture's points.
   for (const std::string stem : {"asset-small", "stageb-fixture"})
   {
     std::size_t chains = 0, flipped = 0;
@@ -175,4 +177,30 @@ TEST_CASE("IdentificationV2 statement stage B reads no sign of a zero concentrat
     CHECK(a.at("C").data != b.at("C").data);
     CHECK(bad.empty());
   }
+  // read() at the fixture's points, the same zeros negated: every per-point field
+  // byte-equal.
+  std::size_t chains = 0, flipped = 0;
+  const auto flip = [&flipped](identv2::ReadingAtoms &at)
+  {
+    for (double &x : at.C)
+    {
+      flipped += (x == 0.0) ? 1 : 0;
+      x = (x == 0.0) ? -x : x;
+    }
+  };
+  const auto a = StatementData() / "stageb-fixture-a.npz",
+             q = StatementData() / "stageb-fixture-q.npz";
+  const auto plain = ReadOfAsset(a, q, chains),
+             negated = ReadOfAsset(a, q, chains, nullptr, flip);
+  std::vector<std::string> bad;
+  for (const auto &[name, col] : plain)
+  {
+    if (!negated.contains(name) || negated.at(name).data != col.data)
+    {
+      bad.push_back(name);
+    }
+  }
+  INFO("read(): " << flipped << " zeros of C negated; " << bad.size() << " fields differ");
+  CHECK(flipped > 0);
+  CHECK(bad.empty());
 }

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <span>
@@ -181,9 +182,11 @@ inline io::Columns PointColumns(const PointReading &all,
 // THE PER-POINT READING (design note 9.2, G1): a stage-A asset's chains through stage B,
 // each read at its points ('q' with its CSR 'q.off': the harness's design points on the
 // reading arclength, gate_wrappers.py points, or stage B's fixture, stageb_fixture.py);
-// per point read()'s fields, chains in order; the guard's calls go to sink.
+// per point read()'s fields, chains in order; the guard's calls go to sink; prepare (if
+// given) edits each chain's atoms before StageB.
 inline io::Columns ReadOfAsset(const fs::path &path, const fs::path &points,
-                               std::size_t &chains, GuardSink *sink = nullptr)
+                               std::size_t &chains, GuardSink *sink = nullptr,
+                               const std::function<void(ReadingAtoms &)> &prepare = nullptr)
 {
   auto in = io::StageAFromColumns(io::ReadColumns(path));
   const auto pc = io::ReadColumns(points);
@@ -197,6 +200,10 @@ inline io::Columns ReadOfAsset(const fs::path &path, const fs::path &points,
   PointReading all;
   for (std::size_t k = 0; k < in.size(); k++)
   {
+    if (prepare)
+    {
+      prepare(in[k].atoms);
+    }
     const Guard guard(in[k].X, sink);
     const auto res = StageB(guard, std::move(in[k].atoms), in[k].others, in[k].metal_left);
     const std::span<const double> qk(q.data() + off[k], q.data() + off[k + 1]);
