@@ -5,13 +5,14 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <string_view>
 #include <fmt/format.h>
+#include <scn/scan.h>
 #include "utils/communication.hpp"
 
 namespace palace::mesh
@@ -306,17 +307,15 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
   };
   for (int k = 0; k < n; k++)
   {
-    Skip();
-    if (s < e && *s == '+')
-    {
-      s++;
-    }
-    const auto [end, ec] = std::from_chars(s, e, row[k]);
-    if (ec != std::errc())
+    // Not std::from_chars, which libc++ only has for floating point from LLVM 20. scn skips
+    // the whitespace before the number and accepts a leading +.
+    const auto result = scn::scan_value<double>(std::string_view(s, e - s));
+    if (!result)
     {
       return false;
     }
-    s = end;
+    row[k] = result->value();
+    s = result->range().data();
     Skip();
     if (k + 1 < n)
     {
