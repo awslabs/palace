@@ -136,8 +136,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     stage on the root (`identificationv2statementstage.cpp`: the chains read at 1.9 / R in
     their planes, their context within D R + gL) and writes its dump beside P1's
     (`identificationv2statementdump.cpp`), with two named stops: a library radius other
-    than 1.9 um, and (until the fold page's frame is wired) a chain off the z planes. With
-    the switch off every output is unchanged.
+    than 1.9 um, and (until the fold page's frame is wired) a chain off the z planes. The
+    chains read with the metal on their right are counted in the stage's console block and
+    in `stage.json` (`StatementChainsMetalOnRight`). With the switch off every output is
+    unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

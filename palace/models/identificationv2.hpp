@@ -121,6 +121,12 @@ std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResul
                                                        const ChainSet &chains,
                                                        double length_scale);
 
+// THE CHAINS READ WITH THE METAL ON THEIR RIGHT (ruling P2-R31 (2)): the chains read in
+// their planes whose metal_left is false (where P1's exact z test gives C4's direction and
+// P2's plane rule holds the chain planar); the statement reads them so (never reversed in
+// P2). Printed in the stage's console block and recorded in stage.json.
+std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_HPP

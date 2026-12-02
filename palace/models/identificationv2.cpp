@@ -113,12 +113,12 @@ struct StatementStageCost
 void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
                          const StatementDump &dump, const StatementStageCost &cost)
 {
-  std::int64_t read = 0, metal_right = 0, turn = 0;
+  std::int64_t read = 0, turn = 0;
   for (const auto &c : st.chains)
   {
     read += c.frame.planar ? 1 : 0;
-    metal_right += (c.frame.planar && !c.reading.metal_left) ? 1 : 0;
   }
+  const std::int64_t metal_right = StatementChainsMetalOnRight(st);
   for (const auto cls : dump.member_cls)
   {
     turn += (cls == std::uint8_t(MemberClass::kTurn)) ? 1 : 0;
@@ -143,11 +143,12 @@ void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
 
 // P2's keys in the pass's stage.json (P1's file of what depends on the rank count, the
 // partition and the host): the statement's seconds, its dump's reading's, the root's
-// memory.
+// memory; and the chains read with the metal on their right (ruling P2-R31 (2)).
 void AddStatementStageKeys(std::string &stage_json, const StatementStageResult &st,
                            const StatementStageCost &cost)
 {
   auto run = nlohmann::json::parse(stage_json);
+  run["StatementChainsMetalOnRight"] = StatementChainsMetalOnRight(st);
   run["StatementSeconds"] = st.seconds;
   run["StatementDumpSeconds"] = cost.dump_seconds;
   run["StatementRootMemoryBefore"] = cost.memory_before;
@@ -157,6 +158,16 @@ void AddStatementStageKeys(std::string &stage_json, const StatementStageResult &
 }
 
 }  // namespace
+
+std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage)
+{
+  std::int64_t n = 0;
+  for (const auto &c : stage.chains)
+  {
+    n += (c.frame.planar && !c.reading.metal_left) ? 1 : 0;
+  }
+  return n;
+}
 
 bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &request)
 {

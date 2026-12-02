@@ -238,6 +238,10 @@ TEST_CASE("IdentificationV2 statement stage lists chains off the z planes (tempo
   sides.Add({{0.0, 20.0, 0.0}, {10.0, 20.0, 0.0}, {10.0, 30.0, 0.0}}, false, {-1.0, -1.0});
   const auto read = identv2::ClassifyChains(sides.classification, sides.chains, 100.0, 1.9);
   CHECK((read.chains[0].reading.metal_left && !read.chains[1].reading.metal_left));
+  // Ruling P2-R31 (2): the chains read with the metal on their right are counted (printed
+  // and recorded in stage.json), never reversed; a chain off the z planes is not read.
+  CHECK(identv2::StatementChainsMetalOnRight(stage) == 0);
+  CHECK(identv2::StatementChainsMetalOnRight(read) == 1);
 }
 
 TEST_CASE("IdentificationV2 seam stops by name off the profile radius 1.9 um",
