@@ -127,6 +127,12 @@ if(PALACE_WITH_CUDA)
     "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}"
     "-DCMAKE_CUDA_FLAGS=${CMAKE_CUDA_FLAGS}"
   )
+  # Umpire's camp config (BLT) requires the host compiler set before CUDA is enabled.
+  if(CMAKE_CUDA_HOST_COMPILER)
+    list(APPEND PALACE_OPTIONS "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CUDA_HOST_COMPILER}")
+  elseif(NOT CMAKE_CUDA_FLAGS MATCHES "-ccbin")
+    list(APPEND PALACE_OPTIONS "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}")
+  endif()
   palace_append_cuda_architectures(PALACE_OPTIONS)
 else()
   list(APPEND PALACE_OPTIONS
