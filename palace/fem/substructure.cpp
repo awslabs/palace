@@ -1186,7 +1186,11 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
                   << ") differ!");
   MFEM_VERIFY(order <= 2, "The collar is added to meshes of geometric order 2 at most!");
 
-  // The mesh's boundary faces by their sorted vertices, and their vertices by position.
+  // The mesh's boundary faces by their sorted vertices, and their vertices by position. A
+  // vertex's position is its coordinates in 3D: the storage of a vertex of a mesh in 2D has
+  // a third coordinate, which is not set.
+  auto position = [sdim](const double *x)
+  { return std::array<double, 3>{x[0], (sdim > 1) ? x[1] : 0.0, (sdim > 2) ? x[2] : 0.0}; };
   std::vector<FaceKey> bdr_faces;
   mfem::KDTree3D bdr_vertices;
   std::vector<char> on_bdr(mesh.GetNV(), 0);
@@ -1207,10 +1211,11 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
       if (!on_bdr[v])
       {
         on_bdr[v] = 1;
-        bdr_vertices.AddPoint(mesh.GetVertex(v), v);
-        for (int d = 0; d < 3; d++)
+        const auto x = position(mesh.GetVertex(v));
+        bdr_vertices.AddPoint(x.data(), v);
+        for (double xd : x)
         {
-          extent = std::max(extent, std::abs(mesh.GetVertex(v)[d]));
+          extent = std::max(extent, std::abs(xd));
         }
       }
     }
@@ -1218,10 +1223,11 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
   bdr_vertices.Sort();
   std::ranges::sort(bdr_faces);
   const double tol = 1.0e-9 * extent;
-  auto find_vertex = [&](const double *x)
+  auto find_vertex = [&](const double *coords)
   {
-    const int v = bdr_vertices.FindClosestPoint(x);
-    const double *y = mesh.GetVertex(v);
+    const auto x = position(coords);
+    const int v = bdr_vertices.FindClosestPoint(x.data());
+    const auto y = position(mesh.GetVertex(v));
     return (std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) <= tol) ? v : -1;
   };
 

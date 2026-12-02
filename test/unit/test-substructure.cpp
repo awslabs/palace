@@ -1023,9 +1023,9 @@ std::map<std::vector<long long>, std::pair<int, std::vector<long long>>>
 ElementsByVertices(const mfem::Mesh &m)
 {
   std::map<std::vector<long long>, std::pair<int, std::vector<long long>>> els;
-  auto key = [](const double *x, std::vector<long long> &k)
+  auto key = [sdim = m.SpaceDimension()](const double *x, std::vector<long long> &k)
   {
-    for (int d = 0; d < 3; d++)
+    for (int d = 0; d < sdim; d++)
     {
       k.push_back(std::llround(1.0e9 * x[d]));
     }
@@ -1157,6 +1157,12 @@ TEST_CASE("A 2D mesh of the region takes its collar back", "[substructure][Seria
   mfem::Mesh model(text, 1, 0, false);
   mfem::Array<int> region_attrs({1});
   mfem::Mesh region(mfem::SubMesh::CreateFromDomain(model, region_attrs));
+  // The storage of a vertex in 2D has a third coordinate, which is not set: set it, so that
+  // a use of it shows on any platform.
+  for (int v = 0; v < region.GetNV(); v++)
+  {
+    region.GetVertex(v)[2] = 1.0e3 + v;
+  }
   const auto merged = AddRegionCollar(region, RegionCollar(model, {1}));
   REQUIRE(merged);
   CHECK(merged->GetNE() == model.GetNE());
