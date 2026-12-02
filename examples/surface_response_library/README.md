@@ -45,6 +45,15 @@ configuration. This directory holds the Python package `devcut/`:
     not build as a NUMBER (reason, kind, cause chain, sizes), the build record with its stamps
     (threads, platform, versions against `python-lock.txt`), the mesh manifest and the recheck.
     A mesh worker whose Gmsh is not the lock file's `gmsh==` is refused by name (cause GMSH).
+  - `drive.py` (P10b-2): THE DRIVE SET of a built cut on its r leg's thick mesh: the wall trace
+    mesh (the mesh's own wall, wound out of the domain), the conductor groups numbered by the
+    schema page's rule G2 from the cut's metal (never from a label or a number), a lift for every
+    group but the reference, K wall modes (a fixed start vector and sign: a rebuild repeats them),
+    CHECK and CHECK2, the K sentence with its inputs (ruling P10BC-R7; never a default), and the
+    page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
+  - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
+    sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
+    and its ownership file; the paths the run reads are inputs.
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
 mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll, JSON; its

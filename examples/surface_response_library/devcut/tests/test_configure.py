@@ -1,0 +1,81 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE CONFIGURATION OF A MODEL'S LEGS (devcut.configure; design note 7.1, the schema page S): the ownership file's rows and
+slots, the last slot's pieces in the box grown by R, R from the problem with the micron constants unchanged (M11), one
+leg's Palace configuration (sources in Palace's Index order, terminals, the reference's Ground, the owned-cell entries)."""
+import inspect
+import os
+import tempfile
+import unittest
+
+from devcut import configure, drive
+
+CLAIM = [[0.0, 0.0, 0.0, 5.0, 0.0, 0.0], [5.0, 0.0, 0.0, 5.0, 1e-12, 0.0]]   # the second piece is shorter than a row
+PSET = {"Planes": [{"SurfaceZ": 0.0, "Polygons": [{"Outer": [[0.0, 0.0], [10.0, 0.0], [10.0, -3.0], [0.0, -3.0]],
+                                                     "Holes": []}]},
+                   {"SurfaceZ": 4.8, "Polygons": [{"Outer": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], "Holes": []}]}]}
+
+
+class TestOwnership(unittest.TestCase):
+    def rows(self, owned, other, R):
+        with tempfile.TemporaryDirectory() as d:
+            n = configure.write_ownership(os.path.join(d, "o.csv"), owned, other, R)
+            with open(os.path.join(d, "o.csv")) as f:
+                return n, f.read().splitlines()
+
+    def test_rows_slots_and_radius(self):
+        n, rows = self.rows([CLAIM[:1], [[5.0, 0.0, 0.0, 5.0, -0.0, 0.0]]], [[1.0, 2.0, 0.0, 3.0, 4.0, 0.0]], 1.9)
+        self.assertEqual(n, [1, 0, 1])                         # two owned sub-slots (the second empty) + the last slot
+        self.assertEqual(rows[0], "Group,Conductor,Slot,Role,Radius,X0,Y0,Z0,X1,Y1,Z1")
+        self.assertEqual(rows[1], "1,1,0,Signature,1.900000,0.000000000,0.000000000,0.000000000,5.000000000,0.000000000,"
+                                  "0.000000000")
+        self.assertEqual(len(rows), 1 + 3 * 2)                # the same rows in OwnershipGroup 1, 2, 3
+        self.assertEqual([r.split(",")[2] for r in rows[1:3]], ["0", "2"])
+        self.assertEqual(self.rows([CLAIM[:1]], [], 2.09)[1][1].split(",")[4], "2.090000")   # M11: Radius = R
+
+    def test_the_last_slot_is_the_claim_planes_other_pieces_in_the_box_grown_by_r(self):
+        box = [0.0, 1.5, 10.0, 10.0]                            # the polygon's far edge y = -3 lies 4.5 um below the box
+        got = lambda R: configure.other_pieces(PSET, 0.0, CLAIM[:1], box, R)  # noqa: E731
+        self.assertEqual(len(got(1.9)), 3)                      # the claim's part of y = 0 removed; two sides and y = 0 rest
+        self.assertEqual(len(got(1.9 * 2.5)), 4)                # M11: the growth is R: at 4.75 um the far edge enters
+        self.assertTrue(all(p[2] == 0.0 and p[5] == 0.0 for p in got(1.9)))   # the facing plane's pieces never
+
+    def test_r_parts_scale_and_the_micron_constants_stay(self):
+        for R in (1.9, 1.9 * 1.1):
+            e = configure.dielectric_entries({"SA": [6], "MS": [5], "MA": [4]}, [3], [0.0, 0.0, 1.0, 1.0], 0.0, R, 2, "o.csv")
+            self.assertEqual([x["EdgeDistances"] for x in e], [[R]] * 6)
+            self.assertEqual(e[0]["Region"], {"BoxMin": [0.0, 0.0, -1.7], "BoxMax": [1.0, 1.0, 1.7]})
+            self.assertEqual([(x["Type"], x["OwnershipGroup"], x["OwnershipSlot"]) for x in e[:3]],
+                             [("SA", 1, 0), ("SA", 1, 1), ("MS", 2, 0)])
+        for mod in (configure, drive):                          # M11: no micron R survives in the drive set or the legs
+            self.assertNotIn("1.9", inspect.getsource(mod))
+
+
+MANIFEST = {n: {"attribute": a, "dimension": d} for n, a, d in (
+    ("substrate", 1, 3), ("vacuum", 2, 3), ("exterior_boundary", 3, 2), ("ground_air", 4, 2), ("ground_substrate", 5, 2),
+    ("substrate_air", 6, 2), ("c1_l1_x_air", 7, 2), ("c1_l1_x_substrate", 8, 2), ("substrate_backside", 9, 2))}
+DRIVE = {"rows": ["lift-001"] + ["mode-%03d" % j for j in range(80)],
+         "groups": [{"group": 0, "attributes": [4, 5]}, {"group": 1, "attributes": [7, 8]}]}
+
+
+class TestLegConfig(unittest.TestCase):
+    def test_one_leg(self):
+        have = set(range(3, 10))
+        c = configure.leg_config(DRIVE, MANIFEST, have, "/m/thick-base.msh2", "/t", "/o.csv", [0.0, 0.0, 1.0, 1.0], 0.0, 1.9, 2)
+        pp, b = c["Boundaries"]["PrescribedPotential"], c["Boundaries"]
+        self.assertEqual([p["Index"] for p in pp], list(range(1, 84)))
+        self.assertEqual([os.path.basename(p["DataFile"]) for p in pp[:4]], ["check.csv", "check2.csv", "lift-001.csv",
+                                                                             "mode-000.csv"])
+        self.assertEqual([p.get("TerminalAttributes") for p in pp[:4]], [[7, 8], [7, 8], [7, 8], None])
+        self.assertEqual({tuple(p["Attributes"]) for p in pp}, {(3, 9)})
+        self.assertEqual(b["Ground"], {"Attributes": [4, 5]})   # the reference group, never lifted
+        self.assertEqual([(e["Type"], e["Attributes"]) for e in b["Postprocessing"]["Dielectric"][::2]],
+                         [("SA", [6]), ("MS", [5, 8]), ("MA", [4, 7])])
+        self.assertEqual(c["Domains"]["Materials"], [{"Attributes": [1], "Permittivity": 11.45},
+                                                     {"Attributes": [2], "Permittivity": 1.0}])
+        self.assertEqual((c["Solver"]["Order"], c["Solver"]["Linear"]["Type"], c["Solver"]["Linear"]["MGMaxLevels"]),
+                         (4, "MUMPS", 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

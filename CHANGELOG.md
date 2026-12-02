@@ -297,6 +297,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S DRIVE SET AND LEG CONFIGURATIONS (design note P10b+c 7.1-7.3;
+    rulings P10BC-R7, R33, R34; lane idv2-p10b2, commit 5 of P10b): `devcut/drive.py` makes a
+    built cut's drive set on its r leg's wall (groups by the schema page's rule G2 from the
+    metal, a lift for every group but the reference, K wall modes repeatable to the bit, CHECK
+    and CHECK2, the K sentence with its inputs, never a default; an island or a wall component
+    with no sheet contact is NOT-BUILT CONDUCTORS); `devcut/configure.py` writes each leg's
+    Palace configuration and the ownership file. On the device-cut lane's models: 66 of 72 leg
+    configurations byte-equal, the other 6 differ only by K 80 -> 160 under the sentence (two
+    of them TWICE members the lane defaulted to 80). No Palace code, output or schema changes.
+
   - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
     idv2-p10b1, commit 4 of P10b): `devcut/jgap.py` reads the junction-gap class on each cut
     (two conductors of one plane less than 0.25 R apart, or a lumped-port square inside the
