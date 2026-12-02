@@ -1243,40 +1243,35 @@ TEST_CASE("IdentificationV2 store: the lane's battery against the reference read
     }
     const auto reference = json::parse(Bytes(item.path() / "reference.json"));
     options.developer = reference.at("developer").get<bool>();
-    const auto words = ReadStoreWords(item.path() / "store", options);
-    const json mine(words);
-    // The one difference the rulings make (P7-R30, R31): a wall component without a SHEET
-    // contact is refused here and read by the reference (its next amendment, SCH-R26).
-    json named = json::object();
-    for (const auto &[name, word] : words)
+    bool same = true;
+    for (const auto &[run, field] : {std::pair{StoreRunKind::kElectrostatic, "words"},
+                                     {StoreRunKind::kMaxwell, "words_maxwell"}})
     {
-      if (reference.at("words").contains(name) &&
-          reference.at("words").at(name) == "READ" && word == "REFUSED NO-SHEET-CONTACT")
-      {
-        named[name] = word;
-      }
+      options.run = run;
+      const json mine(ReadStoreWords(item.path() / "store", options));
+      std::printf("BATTERY %s %s | %s | reference %s | this reader %s\n",
+                  item.path().filename().string().c_str(), field,
+                  reference.at("fault").get<std::string>().c_str(),
+                  reference.at(field).dump().substr(0, 400).c_str(),
+                  mine.dump().substr(0, 400).c_str());
+      CAPTURE(item.path().string(), field);
+      CHECK(mine == reference.at(field));
+      same = same && (mine == reference.at(field));
     }
-    json want = reference.at("words");
-    want.update(named);
+    options.run = StoreRunKind::kElectrostatic;
     cases++;
-    equal += (mine == want);
-    std::printf("BATTERY %s | %s | reference %s | this reader %s | named %zu\n",
-                item.path().filename().string().c_str(),
-                reference.at("fault").get<std::string>().c_str(),
-                reference.at("words").dump().c_str(), mine.dump().c_str(), named.size());
-    CAPTURE(item.path().string());
-    CHECK(mine == want);
+    equal += same;
     if (fs::exists(item.path() / "arrays.json"))
     {  // every array of every build both read, bit for bit (sha256 of its bytes)
       const auto digests = json::parse(Bytes(item.path() / "arrays.json"));
       const auto index = ReadStoreIndex(item.path() / "store", options);
-      std::size_t arrays = 0, same = 0;
+      std::size_t arrays = 0, arrays_equal = 0;
       for (const auto &row : index.rows)
       {
         const auto build =
             ReadStoredBuild(item.path() / "store", index, row, false, options);
         if (build.refusal)
-        {  // refused by a check the reference has not (P7-R30): no array is held
+        {  // no array held (a refusal is already a difference of the words above)
           continue;
         }
         const auto held = HeldArrays(build);
@@ -1284,15 +1279,15 @@ TEST_CASE("IdentificationV2 store: the lane's battery against the reference read
         {
           const bool skip = row.family == "SECTION" && (name == "s" || name == "w");
           arrays += skip ? 0 : 1;
-          same += (!skip && held.count(name) &&
-                   Sha256Hex(held.at(name)) == digest.get<std::string>())
-                      ? 1
-                      : 0;
+          arrays_equal += (!skip && held.count(name) &&
+                           Sha256Hex(held.at(name)) == digest.get<std::string>())
+                              ? 1
+                              : 0;
         }
       }
       std::printf("BATTERY-ARRAYS %s %zu of %zu arrays equal\n",
-                  item.path().filename().string().c_str(), same, arrays);
-      CHECK(same == arrays);
+                  item.path().filename().string().c_str(), arrays_equal, arrays);
+      CHECK(arrays_equal == arrays);
     }
   }
   std::printf("BATTERY-SUMMARY %zu of %zu cases equal\n", equal, cases);
@@ -1446,10 +1441,22 @@ TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",
        "READ",
        "NO-SHARED-GROUP",
        {{sheet(0), sheet(1), free}, {sheet(1), sheet(2), free}, {sheet(2), free, free}}},
+      {"0 | 1",
+       "READ",
+       "NO-SHARED-GROUP",
+       {{sheet(0), free, free}, {sheet(1), free, free}}},
       {"0 | 1 with a far-face contact of group 0",
        "READ",
        "NO-SHARED-GROUP",
        {{sheet(0), free, free}, {sheet(1), Vertex{0, 2}, free}}},
+      {"0 | f1",
+       "NO-SHEET-CONTACT",
+       "NO-SHEET-CONTACT",
+       {{sheet(0), free, free}, {Vertex{1, 2}, free, free}}},
+      {"1 | 1",
+       "NO-SHEET-CONTACT",
+       "NO-SHEET-CONTACT",
+       {{sheet(1), free, free}, {sheet(1), free, free}}},
       {"0+1 | 1", "READ", "READ", {{sheet(0), sheet(1), free}, {sheet(1), free, free}}},
       {"0 | free",
        "NO-SHEET-CONTACT",
@@ -1512,6 +1519,11 @@ TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",
           const auto refusal = WallComponentRefusal(components, run);
           CHECK((refusal ? refusal->check : "READ") ==
                 (run == StoreRunKind::kMaxwell ? toy.maxwell : toy.es));
+          if (toy.es != "NO-SHEET-CONTACT")
+          {  // unanchored: listed (served, a fact) where a Maxwell field refuses the wall
+            CHECK(UnanchoredComponents(components).empty() ==
+                  (toy.maxwell != "NO-SHARED-GROUP"));
+          }
         }
       }
     } while (std::next_permutation(order.begin(), order.end()));

@@ -120,6 +120,10 @@ std::vector<WallComponent> FindWallComponents(std::span<const std::int32_t> tria
 std::optional<StoreRefusal>
 WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind run);
 
+// The components no SHEET contact anchors (SCH-R29), by their index: refused for a Maxwell
+// field, served and listed (a fact) for an electrostatic one.
+std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &components);
+
 // One build as the reader makes it (page B, F): `entry` = its entry.json; with an archive
 // (npz_sha256 not null) its arrays as the array core's StoredEntry (a BUILT build with
 // every slot's responses, a NOT-BUILT or WALL one with its basis alone: X1, X4), what the
@@ -155,8 +159,10 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreReadOptions &options);
 
 // Every listed build and every refused key in words, as the reference reader writes them
-// (tools/schema2.py read_library): name -> "READ" or "REFUSED <check>", "key <key>" ->
-// "REFUSED SERVED"; a refused index: one word "index" -> "REFUSED <check>". Each build is
+// (tools/schema2.py read_library, SCH-R30): name -> "READ" or "REFUSED <check>", "key
+// <key>"
+// -> "REFUSED SERVED", "fact <name>" -> its unanchored components served in an
+// electrostatic run; a refused index: one word "index" -> "REFUSED <check>". Each build is
 // read and dropped in turn (a developer and test path: nothing is kept).
 std::map<std::string, std::string> ReadStoreWords(const fs::path &store,
                                                   const StoreReadOptions &options);

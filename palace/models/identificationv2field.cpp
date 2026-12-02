@@ -868,33 +868,44 @@ WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind 
                                                   " vertices holds no sheet contact"};
     }
   }
+  if (std::none_of(components.begin(), components.end(),
+                   [&](const WallComponent &c) { return has(c.sheet_groups, 0); }))
+  {
+    return StoreRefusal{"NO-SHEET-CONTACT", "the reference group holds no sheet contact"};
+  }
+  const auto apart = UnanchoredComponents(components);
+  if (run == StoreRunKind::kMaxwell && !apart.empty())
+  {
+    return StoreRefusal{"NO-SHARED-GROUP",
+                        "a wall component of " +
+                            std::to_string(components[apart[0]].vertices) +
+                            " vertices is not anchored (no sheet contact of a group with a "
+                            "sheet contact on a component holding one of group 0)"};
+  }
+  return std::nullopt;
+}
+
+std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &components)
+{
   std::set<int>
       anchors;  // the groups with a SHEET contact on a component with one of group 0
   for (const auto &c : components)
   {
-    if (has(c.sheet_groups, 0))
+    if (std::find(c.sheet_groups.begin(), c.sheet_groups.end(), 0) != c.sheet_groups.end())
     {
       anchors.insert(c.sheet_groups.begin(), c.sheet_groups.end());
     }
   }
-  if (anchors.empty())
+  std::vector<std::size_t> apart;
+  for (std::size_t k = 0; k < components.size(); k++)
   {
-    return StoreRefusal{"NO-SHEET-CONTACT", "the reference group holds no sheet contact"};
-  }
-  for (const auto &c : components)
-  {
-    if (run == StoreRunKind::kMaxwell &&
-        std::none_of(c.sheet_groups.begin(), c.sheet_groups.end(),
-                     [&](int g) { return anchors.count(g) > 0; }))
+    const auto &g = components[k].sheet_groups;
+    if (std::none_of(g.begin(), g.end(), [&](int x) { return anchors.count(x) > 0; }))
     {
-      return StoreRefusal{
-          "NO-SHARED-GROUP",
-          "a wall component of " + std::to_string(c.vertices) +
-              " vertices is not anchored (no sheet contact of a group with a "
-              "sheet contact on a component holding one of group 0)"};
+      apart.push_back(k);
     }
   }
-  return std::nullopt;
+  return apart;
 }
 
 std::vector<WallComponent> FindWallComponents(std::span<const std::int32_t> triangles,
@@ -1377,6 +1388,17 @@ std::map<std::string, std::string> ReadStoreWords(const fs::path &store,
   {
     const auto build = ReadStoredBuild(store, index, row, listed[row.name] > 1, options);
     words[row.name] = build.refusal ? "REFUSED " + build.refusal->check : "READ";
+    if (const auto apart = UnanchoredComponents(build.components);
+        !build.refusal && !apart.empty())
+    {
+      std::string list;
+      for (const auto k : apart)
+      {
+        list += (list.empty() ? "" : ", ") + std::to_string(k);
+      }
+      words["fact " + row.name] = "NO-SHARED-GROUP served (electrostatic): components [" +
+                                  list + "] of " + std::to_string(build.components.size());
+    }
   }
   for (const auto &[key, refusal] : index.key_refusals)
   {
