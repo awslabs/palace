@@ -306,8 +306,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     builder does not draw is refused `PROFILE`, a flip chip whose chips differ `PROFILE`, a
     dielectric step `WALL`; the named state `CLIPPED-BOX`. `mesh2d.py`, `gates2d.py`: the
     thick and thin meshes with the facing plane (gmsh's built-in kernel on an explicit
-    straight-line graph: one problem, one mesh, byte for byte) and the gates G1-G8 with the
-    depth probes at +-t/8 and +-oe/8 about each plane (a failed gate: `GATE-Gn`); `drive.py`:
+    graph of lines and circle arcs: one problem, one mesh, byte for byte; the profile drawn:
+    the film's face and the etched wall at the sidewall angle, the top and trench corners
+    rounded by arcs meshed at min(h, radius / 8); a profile its films and gaps cannot hold
+    refused `PROFILE`) and the gates G1-G8 with the depth probes at +-t/8 and +-oe/8 about
+    each plane and the profile's probes beside its sloped faces and fillets (a failed gate:
+    `GATE-Gn`); `drive.py`:
     the wall, its trace knots and the drive set (lifts, K wall modes by S1.60's rule, the
     projection of a device drive); `config2d.py`, `palace_run.py`, `build.py`: the Palace
     configuration, the run (a run ended by a signal re-run once, else `SIGNAL-TWICE`), the

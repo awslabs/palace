@@ -4,14 +4,18 @@
 """The mesh gates G1-G8 of a 2D section leg (thresholds of identv2-expmesh gates.py).
 
 G1 no inverted or degenerate triangle, min SICN >= 1e-4; G2 (thick) >= 2 elements through t
-on every metal sidewall; G3 (thick) >= 2 elements through oe on every pedestal wall; G4 >=
-2.5 elements across the narrowest gap's floor; G5 the connected metal pieces = the SMP's
-intervals; G6 material probes (21 x 21, plus rows at each sheet's depths and at +-t/8 and
-+-oe/8 about each of its planes) = the SMP's geometry; G7 the longest edge of the triangles
-met by the circle of radius R about the edge point <= R (a guard: in 2D the size rule keeps
-it below 0.1 R; ruling P10AE-R11 (b)); G8 triangles <= 5.2 M. Also the mesh class: the
-longest edge at the edge point (0, 0) over R. A failing gate is a NOT BUILT cause GATE-Gn.
+on every metal sidewall (vertical or sloped, with its fillet); G3 (thick) >= 2 elements
+through oe on every pedestal wall (alike); G4 >= 2.5 elements across the narrowest gap's
+floor; G5 the connected metal pieces = the SMP's intervals; G6 material probes (21 x 21,
+plus rows at each sheet's depths and at +-t/8 and +-oe/8 about each of its planes, plus the
+profile's probes beside its sloped faces and fillets) = the SMP's drawn geometry; G7 the
+longest edge of the triangles met by the circle of radius R about the edge point <= R (a
+guard: in 2D the size rule keeps it below 0.1 R; ruling P10AE-R11 (b)); G8 triangles <=
+5.2 M. Also the mesh class: the longest edge at the edge point (0, 0) over R. A failing
+gate is a NOT BUILT cause GATE-Gn.
 """
+
+import math
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -25,13 +29,21 @@ def _lines(data, types):
     return {lt: (c, data["seg"][lt]) for lt, c in data["lcls"].items() if c[0] in types}
 
 
-def _walls(data, types, X):
-    """Per vertical wall of the given types ((facing, x) of its lines): its elements."""
+def _walls(data, types, X, smp):
+    """Per wall of the given types ((facing, the x of its end) of its vertical, sloped or
+    arc lines): its elements."""
+    a = smp["a"]
+    ends = {
+        P: np.array([x for l, r, _, _ in ivs for x in (l, r) if -a < x < a])
+        for P, ivs, _, _ in _sheets(smp)
+    }
     out = {}
     for lt, (c, e) in _lines(data, types).items():
         P = X[e]
-        if np.all(np.abs(P[:, :, 0] - P[0, 0, 0]) < 1e-9):
-            key = (c[0].startswith("F"), round(float(P[0, 0, 0]), 6))
+        if np.ptp(P[:, :, 1]) > 1e-9:
+            E = ends["F" if c[0].startswith("F") else ""]
+            x = float(E[np.argmin(np.abs(E - P[0, 0, 0]))])
+            key = (c[0].startswith("F"), round(x, 6))
             out[key] = out.get(key, 0) + len(e)
     return out
 
@@ -100,22 +112,56 @@ def _metal_pieces(data, kind, smp):
     return len({find(v) for v in parent})
 
 
+def _drawn(smp, ivs, y0, sgn, x, y):
+    """(in a film, in the substrate) of one sheet at (x, y) of the thick leg: the drawn
+    profile (W-P10a-14), written apart from the mesher's: v from the plane into the film, u
+    from an end into its gap, w from a fillet's centre."""
+    p, a = smp["profile"], smp["a"]
+    t, oe, rt, rb, th = (
+        p["t"],
+        p["oe"],
+        p["r_top"],
+        p["r_bot"],
+        math.radians(p["angle_deg"]),
+    )
+    c, sn, cs = (0.0, 1.0, 0.0)
+    if p["angle_deg"] != 90.0:
+        c, sn, cs = 1 / math.tan(th), math.sin(th), math.cos(th)
+    v, d = sgn * (y - y0), max(-sgn * (y - y0), 0.0)
+    film = 0 < v < t and any(
+        l + v * c * (l > -a) < x < r - v * c * (r < a) for l, r, *_ in ivs
+    )
+    sub = v < -oe or (
+        v < 0 and any(l - d * c * (l > -a) < x < r + d * c * (r < a) for l, r, *_ in ivs)
+    )
+    for e, s in [
+        (e, s) for l, r, *_ in ivs for e, s in ((l, -1.0), (r, 1.0)) if -a < e < a
+    ]:
+        u = s * (x - e)
+        if film and rt > 0.0 and u < -v * c:  # the top corner's fillet removes metal
+            wu, wv = u + t * c + rt * math.tan(th / 2), v - t + rt
+            film = not (wu > 0 and sn * wv - cs * wu > 0 and math.hypot(wu, wv) > rt)
+        if not sub and rb > 0.0 and -oe < v < 0 and u > -v * c:  # the trench's fillet fills
+            wu, wv = u - oe * c - rb * math.tan(th / 2), v + oe - rb
+            sub = wu < 0 and sn * wv - cs * wu < 0 and math.hypot(wu, wv) > rb
+    return film, sub
+
+
 def expected_region(smp, kind, x, y):
     """The SMP's material at (x, y): 1 own substrate, 2 air, 3 facing substrate, 0 metal."""
-    t, oe = smp["profile"]["t"], smp["profile"]["oe"]
-    inm = lambda ivs: any(l < x < r for l, r, _, _ in ivs)
-    own = inm(smp["own"])
-    if kind == "thick" and own and 0 < y < t:
-        return 0
-    if y < (0.0 if (own or kind == "thin") else -oe):
+    if kind == "thick":
+        film, sub = _drawn(smp, smp["own"], 0.0, 1.0, x, y)
+        if film or sub:
+            return 0 if film else 1
+        if smp["facing"]:
+            fac = smp["facing"]
+            film, sub = _drawn(smp, fac["intervals"], fac["g"], -1.0, x, y)
+            if film or sub:
+                return 0 if film else 3
+        return 2
+    if y < 0.0:  # the thin leg: the planes alone
         return 1
-    if smp["facing"]:
-        g, far = smp["facing"]["g"], inm(smp["facing"]["intervals"])
-        if kind == "thick" and far and g - t < y < g:
-            return 0
-        if y > (g if (far or kind == "thin") else g + oe):
-            return 3
-    return 2
+    return 3 if smp["facing"] and y > smp["facing"]["g"] else 2
 
 
 def locate(data, P, k=24):
@@ -167,13 +213,45 @@ def depth_probes(smp, cols):
     ]
 
 
+def profile_probes(smp):
+    """For a sloped or rounded profile, at every end inside the box: a probe each side of
+    the film's face and of the etched wall at their mid-heights (a quarter of the face's run
+    off it), and one between each fillet and the sharp corner it replaces (half-way from the
+    arc's midpoint to the corner): a vertical or sharp drawing crosses them."""
+    p, a = smp["profile"], smp["a"]
+    t, oe, rt, rb, th = (
+        p["t"],
+        p["oe"],
+        p["r_top"],
+        p["r_bot"],
+        math.radians(p["angle_deg"]),
+    )
+    c = 0.0 if p["angle_deg"] == 90.0 else 1 / math.tan(th)
+    local = [(-f * t * c, t / 2) for f in (0.25, 0.75)] + [
+        (f * oe * c, -oe / 2) for f in (0.25, 0.75)
+    ]
+    local = local if c else []
+    for r, corner, ctr in (
+        (rt, (-t * c, t), (-t * c - rt * math.tan(th / 2), t - rt)),
+        (rb, (oe * c, -oe), (oe * c + rb * math.tan(th / 2), -oe + rb)),
+    ):
+        if r > 0.0:
+            f = 0.5 + 0.5 * r / math.dist(corner, ctr)  # the arc's midpoint at f = r / |.|
+            local.append(tuple(ctr[i] + f * (corner[i] - ctr[i]) for i in (0, 1)))
+    out = []
+    for _, ivs, y0, sgn in _sheets(smp):
+        ends = [(e, s) for l, r, *_ in ivs for e, s in ((l, -1.0), (r, 1.0)) if -a < e < a]
+        out += [(e + s * u, y0 - sgn * v) for e, s in ends for u, v in local]
+    return out
+
+
 def probes(smp, n=21, depths=True):
-    """The probe grid (+ the depth rows), nudged off every interface line."""
+    """The probe grid (+ the depth rows and the profile's probes), nudged off every
+    interface line."""
     a = smp["a"]
     v = np.linspace(-a, a, n + 2)[1:-1] + NUDGE_UM
-    return np.array(
-        [(x, y) for x in v for y in v] + (depth_probes(smp, v) if depths else [])
-    )
+    rows = depth_probes(smp, v) + profile_probes(smp) if depths else []
+    return np.array([(x, y) for x in v for y in v] + rows)
 
 
 def gates(smp, data, kind):
@@ -189,7 +267,7 @@ def gates(smp, data, kind):
     g["G1"]["pass"] = bool(g["G1"]["min_sicn"] >= SICN_FLOOR)
     if kind == "thick":
         for G, types, n in (("G2", ("MA", "FMA"), N_FILM), ("G3", ("SA", "FSA"), N_OE)):
-            w = _walls(data, types, X)
+            w = _walls(data, types, X, smp)
             g[G] = {"min_elements": min(w.values()) if w else None}
             g[G]["pass"] = (min(w.values()) >= n) if w else True
     gap = _narrowest_gap(smp, data, kind, X)
@@ -216,13 +294,17 @@ def probe_gate(smp, data, kind):
     want = np.array([expected_region(smp, kind, x, y) for x, y in P])
     bad = np.flatnonzero(got != want)
     first = [[float(P[i, 0]), float(P[i, 1]), int(want[i]), int(got[i])] for i in bad[:5]]
-    return {
+    n_prof = len(profile_probes(smp))
+    rec = {
         "probes": len(P),
-        "depth_probes": len(P) - 21 * 21,
+        "depth_probes": len(P) - 21 * 21 - n_prof,
         "mismatch": int(len(bad)),
         "pass": bool(len(bad) == 0),
         "first_mismatches": first,
     }
+    if n_prof:  # a sloped or rounded profile only: a vertical sharp one keeps A2's record
+        rec["profile_probes"] = n_prof
+    return rec
 
 
 def causes(g):

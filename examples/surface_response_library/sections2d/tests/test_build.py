@@ -152,7 +152,7 @@ class PlantedBuildTest(unittest.TestCase):
 class RuleTest(unittest.TestCase):
     def test_refusals_are_recorded_before_any_leg(self):
         for smp, cause in (
-            (chip(profile={"angle_deg": 80.0}), "PROFILE"),
+            (chip(profile={"angle_deg": 2.0}), "PROFILE"),  # its 2-um gap: 2 x 1.43 um
             (chip(walls=[["own", 5.0, 1, 20.0]]), "WALL"),
         ):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as out:
@@ -160,6 +160,13 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual((rec["status"], rec["causes"]), ("NOT BUILT", [cause]))
                 self.assertNotIn("attempts", rec)
                 self.assertEqual(sorted(os.listdir(out)), ["build-record.json", "smp.json"])
+
+    def test_a_sloped_and_rounded_profile_is_drawn_and_one_that_does_not_fit_refused(self):
+        self.assertIsNone(B.refusal(chip(profile={"angle_deg": 80.0, "r_top": 0.01})))
+        cause, why = B.refusal(chip(profile={"angle_deg": 2.0}))  # 2 x 0.05 cot 2 deg
+        self.assertEqual((cause, why[:21]), ("PROFILE", "the gap [-2, 0] (2 um"))
+        cause, why = B.refusal(chip(profile={"r_bot": 5e-5}))
+        self.assertEqual((cause, why), ("PROFILE", "r_bot 5e-05 um is below 0.0001 um"))
 
     def test_a_curved_section_is_not_built_straight(self):
         with tempfile.TemporaryDirectory() as out, self.assertRaises(S.SMPError):

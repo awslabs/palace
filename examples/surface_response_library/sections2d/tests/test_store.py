@@ -87,7 +87,9 @@ class StoreTest(unittest.TestCase):
         cls.conv = make_work(
             cls.tmp, "conv", chip(own=[[0.0, 2.6, "sig"]]), {"FAKE_PALACE_Q": "0.9"}
         )
-        cls.prof = make_work(cls.tmp, "prof", chip(profile={"angle_deg": 80.0}))
+        cls.prof = make_work(
+            cls.tmp, "prof", chip(profile={"angle_deg": 2.0})
+        )  # does not fit
 
     @classmethod
     def tearDownClass(cls):

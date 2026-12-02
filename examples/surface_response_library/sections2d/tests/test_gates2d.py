@@ -39,14 +39,17 @@ def planted_mesh(smp, fault, path):
     facing film plane moved t/4 into its substrate, its bare floor kept at g + oe."""
     orig = MH.sheet_paths
 
-    def faulty(ivs, a, y0, t, oe, sheet, kind):
+    def faulty(ivs, a, y0, prof, sheet, kind):
+        t, oe = prof["t"], prof["oe"]
         if sheet == "facing" and fault == "F1b":
-            return orig(ivs, a, y0 + t / 4, t, oe - t / 4, sheet, kind)
+            return orig(ivs, a, y0 + t / 4, dict(prof, oe=oe - t / 4), sheet, kind)
         if sheet == "facing" and fault in ("P1", "P2"):
-            return orig(ivs, a, y0, t * (0.6 if fault == "P1" else 1.5), oe, sheet, kind)
+            p = dict(prof, t=t * (0.6 if fault == "P1" else 1.5))
+            return orig(ivs, a, y0, p, sheet, kind)
         if sheet == "own" and fault in ("P4", "P5"):
-            return orig(ivs, a, y0, t, oe * (0.6 if fault == "P4" else 1.5), sheet, kind)
-        sub, air = orig(ivs, a, y0, t, oe, sheet, kind)
+            p = dict(prof, oe=oe * (0.6 if fault == "P4" else 1.5))
+            return orig(ivs, a, y0, p, sheet, kind)
+        sub, air = orig(ivs, a, y0, prof, sheet, kind)
         if sheet == "own" and fault == "P3":
             sub, air = _raise_left(sub, y0 - oe, y0), _raise_left(air, y0 - oe, y0)
         return sub, air
@@ -102,6 +105,48 @@ class MetalPieceTest(unittest.TestCase):
             )[1]
         g = GT.gates(smp, data, "thick")[0]
         self.assertEqual((g["G5"]["pieces"], g["G5"]["intervals"]), (3, 3))
+
+
+@needs_gmsh
+class ProfileGateTest(unittest.TestCase):
+    """G2, G3 and G6 read the drawn profile (note 7.8): a sloped and rounded flip chip
+    passes; its mesh drawn sharp (the radii dropped: the offline builder's behaviour, note
+    2.3) or vertical fails G6 at its profile probes."""
+
+    def test_the_drawn_profile_passes_and_a_sharp_or_vertical_drawing_fails_g6(self):
+        smp = S.canonical(
+            dict(RAW, profile={"angle_deg": 80.0, "r_top": 0.01, "r_bot": 0.01})
+        )
+        orig, got = MH.sheet_paths, {}
+        for name, drop in (
+            ("true", {}),
+            ("sharp", {"r_top": 0.0, "r_bot": 0.0}),
+            ("vertical", {"angle_deg": 90.0}),
+        ):
+            MH.sheet_paths = lambda ivs, a, y0, p, *rest: orig(
+                ivs, a, y0, dict(p, **drop), *rest
+            )
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, "m.msh")
+                    got[name] = GT.gates(
+                        smp,
+                        MH.make_mesh(smp, "thick", 0.004, DV.knots(smp), path)[1],
+                        "thick",
+                    )[0]
+            finally:
+                MH.sheet_paths = orig
+        g = got["true"]
+        self.assertEqual([k for k, v in g.items() if not v["pass"]], [])
+        self.assertEqual(
+            g["G6"]["profile_probes"], 30
+        )  # 5 ends inside x (4 faces + 2 fillets)
+        self.assertGreaterEqual(min(g["G2"]["min_elements"], g["G3"]["min_elements"]), 2)
+        mism = {
+            n: (got[n]["G6"]["pass"], got[n]["G6"]["mismatch"])
+            for n in ("sharp", "vertical")
+        }
+        self.assertEqual(mism, {"sharp": (False, 10), "vertical": (False, 26)})
 
 
 class CauseTest(unittest.TestCase):

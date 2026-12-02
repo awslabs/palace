@@ -9,10 +9,11 @@ A leg that fails is a NOT BUILT cause from the closed list CAUSES, never repaire
 (the mesher raised), GATE-Gn (a gate failed), SOLVE (Palace failed), SIGNAL-TWICE (a run
 ended by a signal twice: one re-run, ruling P10AE-R11 (c)), LIMIT (a run past its time cap),
 CONVERGENCE (S2.12's record refused on SA or MS), PROFILE (a profile the builder does not
-draw), WALL (a dielectric step, until its comparison passes). A failed gate or a refused
-record takes THE ONE AUTOMATIC RETRY: every leg rebuilt with the corner levels and the near-
-edge growth halved. The build writes a WORK DIRECTORY (smp.json, build-record.json,
-build.npz, the traces), never a library entry. Units: Q in J of a 1-um slice (Lc = 1 um).
+draw, or one its SMP's films and gaps cannot hold: W-P10a-15), WALL (a dielectric step,
+until its comparison passes). A failed gate or a refused record takes THE ONE AUTOMATIC
+RETRY: every leg rebuilt with the corner levels and the near-edge growth halved. The build
+writes a WORK DIRECTORY (smp.json, build-record.json, build.npz, the traces), never a
+library entry. Units: Q in J of a 1-um slice (Lc = 1 um).
 """
 
 import argparse
@@ -60,7 +61,7 @@ def cause_of(cause):
     return name
 
 
-DRAWN = Drawn("sections2d", sloped_wall=False, top_rounding=False, bottom_rounding=False)
+DRAWN = Drawn("sections2d", sloped_wall=True, top_rounding=True, bottom_rounding=True)
 LEVELS_UM = (0.002, 0.001)  # the corner levels of record (h, h / 2)
 ORDER = 4
 DEVICE_SPACING_UM = 0.005
@@ -377,7 +378,8 @@ def refusal(smp):
         S.buildable(smp, DRAWN)
     except (ProfileRefused, S.WallRefused) as e:
         return e.cause, e.reason
-    return None
+    why = MH.profile_misfit(smp)
+    return None if why is None else ("PROFILE", why)
 
 
 def run_attempts(smp, out, kn, src, recipe, palace, nd):
