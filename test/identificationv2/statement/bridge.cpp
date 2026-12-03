@@ -22,7 +22,17 @@
 // set's or a chip's stage-A inputs, out/a and out/r as the assets' columns), chip
 // (ClassifyChains on a pass's dump as the seam runs it: out/dump the statement's files,
 // out/r and out/a) and select (chains of a column set by index, in order).
+// The shim's process (stage B6, design note 9.2, N2): palace-idv2-bridge serve answers
+// cpp_statement.py (the harness's classifier module) on stdin / stdout, one message per
+// request (framing at ReadMessage):
+//   classify  P ('<f8' rows x, y), P.off ('<i8'), closed, metal_left ('|u1'), X ('<f8')
+//             -> readings: id ('<i8') and the per-chain asset's columns of the chains,
+//             read by Classify with every other chain's nodes as context; kept under id;
+//   read      id, k ('<i8'), q ('<f8') -> points: Read of kept chain k at q (the read
+//             mode's columns, the guard on the chain's guard_X);
+//   drop      id -> dropped (the readings of id forgotten).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -368,6 +378,164 @@ void SelectChains(char kind, const std::string &columns, const std::string &list
   chains = pick.size();
 }
 
+// THE SHIM'S PROCESS (design note 9.2, N2; stage B6): serve answers the requests of the
+// harness's classifier module cpp_statement.py on stdin, one message each on stdout, until
+// stdin ends. A message: its op (u32 length, bytes), its entries' count (u32), per entry a
+// name (u32 length, bytes) and one .npy file (u64 length, bytes); integers little-endian.
+std::string ReadBytes(std::istream &in, std::uint64_t n)
+{
+  std::string s(n, '\0');
+  if (!in.read(s.data(), static_cast<std::streamsize>(n)))
+  {
+    throw std::runtime_error("serve: a request ends early");
+  }
+  return s;
+}
+std::uint64_t ReadWord(std::istream &in, int bytes)
+{
+  const auto s = ReadBytes(in, bytes);
+  std::uint64_t v = 0;
+  for (int i = bytes - 1; i >= 0; i--)
+  {
+    v = (v << 8) | static_cast<unsigned char>(s[i]);
+  }
+  return v;
+}
+
+// One message; false at the end of stdin before its first byte.
+bool ReadMessage(std::istream &in, std::string &op, identv2::io::Columns &cols)
+{
+  if (in.peek() == std::char_traits<char>::eof())
+  {
+    return false;
+  }
+  op = ReadBytes(in, ReadWord(in, 4));
+  cols.clear();
+  for (auto n = ReadWord(in, 4); n > 0; n--)
+  {
+    const auto name = ReadBytes(in, ReadWord(in, 4));
+    cols[name] = npy::ParseNpy(ReadBytes(in, ReadWord(in, 8)));
+  }
+  return true;
+}
+void WriteWord(std::ostream &out, std::uint64_t v, int bytes)
+{
+  for (int i = 0; i < bytes; i++, v >>= 8)
+  {
+    out.put(static_cast<char>(v & 0xff));
+  }
+}
+void WriteMessage(std::ostream &out, const std::string &op,
+                  const identv2::io::Columns &cols)
+{
+  WriteWord(out, op.size(), 4);
+  out << op;
+  WriteWord(out, cols.size(), 4);
+  for (const auto &[name, a] : cols)
+  {
+    const auto file = npy::FormatNpy(a);
+    WriteWord(out, name.size(), 4);
+    out << name;
+    WriteWord(out, file.size(), 8);
+    out << file;
+  }
+  if (!out.flush())
+  {
+    throw std::runtime_error("serve: an answer could not be written");
+  }
+}
+
+// The classify request's chains (P as the caller gives it, closed, metal_left) and X; each
+// chain's context is every other chain's nodes, in order [10ah:1355].
+identv2::StatementInput ServedInput(const identv2::io::Columns &cols)
+{
+  identv2::StatementInput input;
+  input.X = npy::Float64Values(cols.at("X")).at(0);
+  const auto P = npy::Float64Values(cols.at("P"));
+  const auto off = Values<std::int64_t>(cols, "P.off");
+  const auto closed = Values<std::uint8_t>(cols, "closed");
+  const auto left = Values<std::uint8_t>(cols, "metal_left");
+  if (off.empty() || off.front() != 0 ||
+      off.back() != static_cast<std::int64_t>(P.size()) ||
+      !std::is_sorted(off.begin(), off.end()))
+  {
+    throw std::runtime_error("serve: P.off is not the CSR of P");
+  }
+  for (std::size_t k = 0; k + 1 < off.size(); k++)
+  {
+    input.chains.push_back({std::vector<double>(P.begin() + off[k], P.begin() + off[k + 1]),
+                            closed.at(k) != 0, left.at(k) != 0});
+  }
+  for (std::size_t k = 0; k < input.chains.size(); k++)
+  {
+    auto &others = input.others.emplace_back();
+    for (std::size_t j = 0; j < input.chains.size(); j++)
+    {
+      if (j != k)
+      {
+        const auto &Pj = input.chains[j].P;
+        others.insert(others.end(), Pj.begin(), Pj.end());
+      }
+    }
+  }
+  return input;
+}
+
+// One request answered (the ops in the header); the readings of a classify kept under its
+// id (next, never reused).
+void ServeOne(const std::string &op, const identv2::io::Columns &cols, std::ostream &out,
+              std::map<std::int64_t, std::vector<identv2::ChainReading>> &kept,
+              std::int64_t &next)
+{
+  if (op == "classify")
+  {
+    auto readings = identv2::Classify(ServedInput(cols));
+    auto answer = identv2::io::ReadingColumns(readings);
+    const std::int64_t id = next++;
+    answer["id"] = identv2::stagebtest::Typed("<i8", std::vector<std::int64_t>{id});
+    kept.emplace(id, std::move(readings));
+    return WriteMessage(out, "readings", answer);
+  }
+  const auto id = Values<std::int64_t>(cols, "id").at(0);
+  if (op == "drop")
+  {
+    kept.erase(id);
+    return WriteMessage(out, "dropped", {});
+  }
+  if (op != "read")
+  {
+    throw std::runtime_error("serve: no op '" + op + "'");
+  }
+  const auto &reading = kept.at(id).at(Values<std::int64_t>(cols, "k").at(0));
+  const auto q = npy::Float64Values(cols.at("q"));
+  const identv2::Guard guard(reading.guard_X);
+  WriteMessage(out, "points",
+               identv2::stagebtest::PointColumns(identv2::Read(guard, reading, q),
+                                                 {0, static_cast<std::int64_t>(q.size())}));
+}
+
+// The requests until stdin ends; a failed request answers 'error: <what>' and the process
+// goes on (a message cut short ends it with the error on stderr).
+int Serve(std::istream &in, std::ostream &out)
+{
+  std::map<std::int64_t, std::vector<identv2::ChainReading>> kept;
+  std::int64_t next = 0;
+  std::string op;
+  identv2::io::Columns cols;
+  while (ReadMessage(in, op, cols))
+  {
+    try
+    {
+      ServeOne(op, cols, out, kept, next);
+    }
+    catch (const std::exception &e)
+    {
+      WriteMessage(out, std::string("error: ") + e.what(), {});
+    }
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char *argv[])
@@ -379,6 +547,7 @@ int main(int argc, char *argv[])
         (argc == 5 && mode == "asset" &&
          (std::string(argv[2]) == "r" || std::string(argv[2]) == "a")) ||
         (argc == 5 && mode == "classify") || (argc == 4 && mode == "chip") ||
+        (argc == 2 && mode == "serve") ||
         ((argc == 6 || argc == 7) && mode == "select" &&
          (std::string(argv[2]) == "r" || std::string(argv[2]) == "a"))))
   {
@@ -395,11 +564,17 @@ int main(int argc, char *argv[])
            "dir>\n"
            "       palace-idv2-bridge chip <a pass's dump directory> <out dir>\n"
            "       palace-idv2-bridge select r|a <columns> <index list> <out dir> "
-           "[--no-others]\n";
+           "[--no-others]\n"
+           "       palace-idv2-bridge serve (cpp_statement.py's process: stdin / stdout)\n";
     return 2;
   }
   try
   {
+    if (mode == "serve")
+    {
+      std::ios::sync_with_stdio(false);
+      return Serve(std::cin, std::cout);
+    }
     if (mode == "record")
     {
       // the guard's tally of stage B and read() per call string, to stdout

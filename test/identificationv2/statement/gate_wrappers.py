@@ -16,6 +16,18 @@ writes the C++ columns (palace-idv2-bridge fullread or read) in THE GOLDEN LAYOU
   python gate_wrappers.py g1 <identv2 lane> <layout dir> <golden dir> --json=out.json [--tau=1e-7]
 G1 BOTH WAYS (MINOR-2): the rule lane's rules19g/cmp19g.py <layout> <golden> and <golden> <layout>; exit 0 only when
 both list every golden family, none missing, all discrete-equal with keys within tau, and the field sets are equal.
+  python gate_wrappers.py g5 <identv2 lane> <layout dir> <base 13's goldens of the set> <g19h-vs-19f record> --json=out.json
+G5 THE ORACLE: cmp19g.py of the C++ against base 13's re-read, per family and case the same differences as the rule
+lane's record of golden-r19h against golden-r19f. Exit 0 when every family agrees.
+  python gate_wrappers.py checks <harness json of the C++> <the pinned pass's harness json> --json=out.json [--tol=1e-7]
+THE HARNESS'S CHECKS WITH THE C++ AS CANDIDATE (N2; harness.py --classifier cpp_statement.py): per family every report
+field but 'seconds' equal to the pinned pass's (floats within tol absolute), the bars equal. Exit 0 when all are.
+  python gate_wrappers.py battery <identv2 lane> <out dir> <nproc> --json=out.json [--record=g19g]
+G3 THE BATTERY (MINOR-3): the battery's reader over cpp_statement.py (PALACE_IDV2_BRIDGE), its rows EQUAL field by field to
+battery/record-r10a-<record>.json, check F's P-1 readings as cmp_record names them. Exit 0 when all are.
+  python gate_wrappers.py uturns <identv2 lane> <nproc> --json=out.json
+G10 THE 180-DEGREE TURN: main's two U-turn families through cpp_statement.py by rules19h/tools/r1cases19h.py's reader
+(drawn, reversed, mirrored, both), per case EQUAL to that reader's rows of the pinned file. Exit 0 when all are.
   python gate_wrappers.py sites <DECISIONS-r19h.tsv> <tally>... --sources=<stage B's .cpp,...> [--json=out.json]
 compares the guard's per-site tally of stage B and read() (palace-idv2-bridge record, one file per set) summed over the
 sets with the record's DECISIONS rows (calls, values, values inside the guard, values flipped, values inside the raised
@@ -34,6 +46,7 @@ until round 19i states the sums); every file it makes names the interpreter (pyt
 import json
 import os
 import platform
+import re
 import sys
 
 if sys.implementation.name != "cpython" or sys.version_info < (3, 12):
@@ -46,6 +59,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import asset_layout as AL  # noqa: E402
 
 INTERP = dict(python=platform.python_version(), numpy=np.__version__)   # written into every output
+_NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")   # a number inside a harness report's text
 
 EXACT = ("code", "nsub", "band", "mask", "coarse", "poly", "tail", "tail_cls")
 KEYS = ("theta", "L", "kR")
@@ -328,6 +342,29 @@ def g1(LANE, PROD, GOLD, tol, out_json):
     return 0 if head["equal"] else 1
 
 
+def g5(LANE, PROD, REF, RECORD, tol, out_json):
+    """G5 THE ORACLE ON THE FILTERED INPUT (design note 10.2): the C++ in the golden layout (PROD) against base 13's re-read
+    of the set (REF: identv2-ref/base13/runs/oracle/gold-canon13/<set>: the reference's own filter and seam) by cmp19g.py,
+    family by family and case by case, against the rule lane's record of golden-r19h against golden-r19f (RECORD:
+    rules19h/scratch/g19h-vs-19f/<set>.json; base 13 equals golden-r19f where its record compares): the same families
+    missing, discrete-equal, keys-equal, and the same cases with the same fields. Exit 0 when every family agrees."""
+    import subprocess
+    j = out_json + ".cmp.json"
+    subprocess.run([sys.executable, os.path.join(LANE, CMP19G), PROD, REF, j, repr(tol)], check=True,
+                   stdout=subprocess.DEVNULL)
+    got, rec = json.load(open(j))["families"], json.load(open(RECORD))["families"]
+    form = lambda v: (bool(v.get("missing")), v.get("disc"), v.get("keys"),  # noqa: E731
+                      {c: sorted(f) for c, f in v.get("cases", {}).items()})
+    differ = sorted(f for f in set(got) | set(rec) if f not in got or f not in rec or form(got[f]) != form(rec[f]))
+    head = dict(product=PROD, reference=REF, record=RECORD, key_tol=tol, families=len(set(got) | set(rec)),
+                agree=len(set(got) | set(rec)) - len(differ), differing_from_reference=sum(1 for v in got.values()
+                if not (v.get("disc") and v.get("keys"))), differ=differ, **INTERP)
+    with open(out_json, "w") as f:
+        json.dump(head, f, indent=1)
+    print(json.dumps(dict(head, differ=differ[:12])))
+    return 0 if not differ else 1
+
+
 def sites(TSV, tallies, sources, out_json):
     """stage B's guarded call strings (every k<site> its sources call) against the record's DECISIONS rows: the counts
     EQUAL and the largest raise within 1e-9 relative; the smallest margin / guard beside the record's."""
@@ -372,6 +409,118 @@ def sites(TSV, tallies, sources, out_json):
     return 0 if equal == len(rows) else 1
 
 
+def _same(x, y, tol):
+    """two values of a harness report: floats within tol absolute (NaN = NaN), lists element by element, a text's numbers
+    within tol and the rest of it equal (a fail message prints a round-off figure), else equal."""
+    if isinstance(x, list) and isinstance(y, list):
+        return len(x) == len(y) and all(_same(u, v, tol) for u, v in zip(x, y))
+    if isinstance(x, str) and isinstance(y, str):
+        nx, ny = _NUMBER.findall(x), _NUMBER.findall(y)
+        return _NUMBER.sub("#", x) == _NUMBER.sub("#", y) and all(abs(float(u) - float(v)) <= tol for u, v in zip(nx, ny))
+    if isinstance(x, float) or isinstance(y, float):
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            return False
+        return x == y or abs(x - y) <= tol or (np.isnan(x) and np.isnan(y))
+    return x == y
+
+
+def checks(OURS, PINNED, tol, out_json):
+    """the harness's report of the C++ candidate (harness.py --classifier cpp_statement.py --json) against the pinned
+    pass's of the same set (rules19h/scratch/gold/suite-<set>.json): per family every field but 'seconds' (_same), the
+    bars equal; the differing fields listed per family. Exit 0 when every family of both is equal."""
+    a, b = (json.load(open(p)) for p in (OURS, PINNED))
+    fa, fb = ({r["family"]: r for r in x["families"]} for x in (a, b))
+    fams, diff = sorted(set(fa) | set(fb)), {}
+    for fam in fams:
+        ra, rb = fa.get(fam, {"missing": 1}), fb.get(fam, {"missing": 1})
+        d = [k for k in sorted(set(ra) | set(rb)) if k != "seconds" and not _same(ra.get(k), rb.get(k), tol)]
+        diff.update({fam: d} if d else {})
+    out = dict(ours=OURS, pinned=PINNED, tol=tol, families=len(fams), equal=len(fams) - len(diff),
+               bars_equal=a["bars"] == b["bars"], differ=diff, **INTERP)
+    with open(out_json, "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(dict(out, differ=sorted(diff)[:12])))
+    return 0 if not diff and out["bars_equal"] else 1
+
+
+def battery(LANE, OUT, nproc, record_name, out_json):
+    """G3 THE BATTERY (design note 10.2; MINOR-3): every stored polyline read through cpp_statement.py by the battery's
+    own reader (read_battery.read_shape, the exact filter; its reads written under OUT, the polylines and c2 flags linked),
+    its rows made by table_battery.rows_of and asserted EQUAL, field by field, to record-r10a-<record_name>.json; check F's
+    P-1 readings counted against cmp_record's named readings. Exit 0 when every row is equal and every P-1 as named."""
+    from multiprocessing import Pool
+    if os.environ.setdefault("SUITE_INPUT_FILTER", "exact-r19e") != "exact-r19e":
+        raise SystemExit("battery: the record was read through exact-r19e")
+    B = os.path.join(LANE, "curve-suite", "battery")
+    sys.path.insert(1, B)
+    import cmp_record as CR, read_battery as RB, table_battery as TB  # noqa: E401
+    os.makedirs(OUT, exist_ok=True)
+    for f in ("polylines", "c2-flags.json"):
+        os.path.lexists(os.path.join(OUT, f)) or os.symlink(os.path.join(B, f), os.path.join(OUT, f))
+    RB.HERE = TB.HERE = OUT
+    tag, names = "cpp-" + record_name, sorted(f[:-4] for f in os.listdir(os.path.join(B, "polylines")) if f.endswith(".npz"))
+    with Pool(nproc) as pool:
+        read = sum(k for _, k in pool.imap_unordered(RB.read_shape, [("cpp_statement", tag, n) for n in names]))
+    key = lambda c: (c["shape"], c["ch"])  # noqa: E731
+    rows = {key(r): r for r in TB.rows_of(tag)}
+    rec = {key(r): r for r in json.load(open(os.path.join(B, "record-r10a-%s.json" % record_name)))["cases"]}
+    differ = sorted("%s/%s" % k for k in set(rows) | set(rec) if rows.get(k) != rec.get(k))
+    p1 = [CR.p1(r) for r in rows.values() if CR.p1(r)]
+    named = sum(1 for s, got in p1 if CR.P1["t10a-" + record_name][s] == got)
+    out = dict(record="record-r10a-%s.json" % record_name, shapes=len(names), cases_read=read, rows=len(rows),
+               record_rows=len(rec), equal=len(set(rows) | set(rec)) - len(differ), fails=sum(r["fail"] for r in rows.values()),
+               p1=len(p1), p1_as_named=named, differ=differ, **INTERP)
+    with open(out_json, "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(dict(out, differ=differ[:12])))
+    return 0 if not differ and named == len(p1) else 1
+
+
+_U = {}   # per process (G10): the rule lane's U-turn reader and main's families, loaded once
+
+
+def _uturn_job(arg):
+    import cpp_statement as CPP
+    RC, (name, i) = _U["RC"], arg
+    if "fams" not in _U:
+        _U["fams"] = RC.H.FAM.families()
+        for f in RC.FAMS:
+            for ch in _U["fams"][f]["chains"]:
+                ch["_len"] = sum(sg.length for sg in ch["segs"])
+    c = RC.H.cases(False)[i]
+    return name, RC.H.tag(c), RC.one_case(CPP, _U["fams"][name], c, name)
+
+
+def uturns(LANE, nproc, out_json):
+    """G10 THE 180-DEGREE TURN (design note 10.2; R19H.A-1 (i)): main's two U-turn families, every case, through
+    cpp_statement.py by the rule lane's own reader (rules19h/tools/r1cases19h.py one_case: AS DRAWN, REVERSED, MIRRORED,
+    MIRRORED + REVERSED; the chains are open: no renumbered reading) against that reader's rows of classify_r10a_h
+    (rules19h/scratch/r1cases.json.rows.jsonl): per case the folds, S-FOLD points and class / member differences outside
+    the bands EQUAL; counted beside: the cases whose four readings agree (folds, S-FOLD points, no difference)."""
+    import multiprocessing as mp
+    argv, sys.argv = sys.argv, sys.argv[:1]   # r1cases19h takes its families from sys.argv at import
+    sys.path.insert(1, os.path.join(LANE, "rules19h", "tools"))
+    import r1cases19h as RC
+    sys.argv, _U["RC"] = argv, RC
+    jobs = [(f, i) for f in RC.FAMS for i in range(len(RC.H.cases(False)))]
+    with mp.get_context("fork").Pool(nproc) as pool:
+        got = {(n, t): o for n, t, o in pool.imap_unordered(_uturn_job, jobs, chunksize=4)}
+    rec = {}
+    for line in open(os.path.join(LANE, "rules19h", "scratch", "r1cases.json.rows.jsonl")):
+        m, n, t, o = json.loads(line)
+        rec.update({(n, t): o} if m == "classify_r10a_h" else {})
+    agree = lambda rows: sum(1 for o in rows.values() if len(set(o["folds"].values())) == 1  # noqa: E731
+                             and len(set(o["sfold"].values())) == 1 and not any(o["diff"].values()))
+    differ = sorted("%s/%s" % k for k in set(got) | set(rec) if got.get(k) != rec.get(k))
+    out = dict(record="rules19h/scratch/r1cases.json.rows.jsonl (classify_r10a_h)", families=RC.FAMS, cases=len(got),
+               record_cases=len(rec), equal=len(set(got) | set(rec)) - len(differ), four_agree=agree(got),
+               four_agree_record=agree(rec), with_folds=sum(1 for o in got.values() if o["folds"]["drawn"]), differ=differ, **INTERP)
+    with open(out_json, "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(dict(out, differ=differ[:12])))
+    return 0 if not differ else 1
+
+
 if __name__ == "__main__":
     opt = {a.split("=")[0]: a.split("=", 1)[1] for a in sys.argv[2:] if a.startswith("--")}
     arg = [a for a in sys.argv[2:] if not a.startswith("--")]
@@ -393,5 +542,13 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1 and sys.argv[1] == "sites" and len(arg) >= 2:
         src = opt.get("--sources", "").split(",")
         sys.exit(sites(arg[0], arg[1:], [s for s in src if s], opt.get("--json")))
+    elif len(sys.argv) > 1 and sys.argv[1] == "g5" and len(arg) == 4 and opt.get("--json"):
+        sys.exit(g5(*arg, float(opt.get("--tau", "1e-7")), opt["--json"]))
+    elif len(sys.argv) > 1 and sys.argv[1] == "uturns" and len(arg) == 2 and opt.get("--json"):
+        sys.exit(uturns(arg[0], int(arg[1]), opt["--json"]))
+    elif len(sys.argv) > 1 and sys.argv[1] == "battery" and len(arg) == 3 and opt.get("--json"):
+        sys.exit(battery(arg[0], arg[1], int(arg[2]), opt.get("--record", "g19g"), opt["--json"]))
+    elif len(sys.argv) > 1 and sys.argv[1] == "checks" and len(arg) == 2 and opt.get("--json"):
+        sys.exit(checks(*arg, float(opt.get("--tol", "1e-7")), opt["--json"]))
     else:
         raise SystemExit(__doc__)
