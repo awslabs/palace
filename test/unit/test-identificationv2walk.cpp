@@ -12,11 +12,14 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
+#include <map>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
+#include <sys/resource.h>
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -25,6 +28,7 @@
 #include "models/identificationv2walk.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace;
 using namespace palace::identv2;
@@ -890,8 +894,20 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
   HeldEntries all;
   all.builds["3d/in-master"] = PlaneWall("3d/in-master", 21, 40, 0.0, false, 0);
   all.builds["3d/crossing"] = PlaneWall("3d/crossing", 22, 40, 0.0, true, 0);
-  const std::vector<Placement> placements = {PlaceAt(0, "3d/in-master", all),
-                                             PlaceAt(1, "3d/crossing", all)};
+  // Three triangles reaching the fine side from the coarse one: a vertex 0.5 um beyond the
+  // domain's wall x = -30 (no start), two at x = 5 (coarse cells): the fine side's points
+  // are reached through the master faces alone.
+  std::vector<double> X;
+  for (const auto &[y, z] :
+       std::vector<std::pair<double, double>>{{1, 2}, {-7, 4}, {9, -6}})
+  {
+    X.insert(X.end(), {-30.5, y, z, 5.0, y + 4.0, z - 3.0, 5.0, y - 2.0, z + 5.0});
+  }
+  all.builds["3d/nc-reach"] = WallBuild("3d/nc-reach", X, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+  std::vector<Placement> placements = {PlaceAt(0, "3d/in-master", all),
+                                       PlaceAt(1, "3d/crossing", all),
+                                       PlaceAt(2, "3d/nc-reach", all)};
+  placements[2].origin = {0.0, 0.0};
   std::vector<std::vector<double>> expected;
   for (const auto &p : placements)
   {
@@ -1304,4 +1320,155 @@ TEST_CASE("IdentificationV2 walk: the mirror at a Natural truncation plane (T-RA
   ForEachPartition(
       [](bool renumbered) { return Box(6, 60.0, renumbered); }, [&](mfem::ParMesh &mesh)
       { CompareWalk(RunWalk(mesh, placements, all, settings, Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// A CROP'S FIELD (G3): per cell V = sum c_m l0^a l1^b l2^c over a + b + c <= p (drive3.py's
+// fields.monomials order), l the barycentrics of the cell's corners in their order (MFEM's
+// reference coordinates: l0 = 1 - x - y - z); the cell's crop index is its attribute - 1.
+class CropCoefficient : public mfem::Coefficient
+{
+public:
+  CropCoefficient(std::vector<double> c, int p_) : coefficients(std::move(c)), p(p_)
+  {
+    m = (p + 1) * (p + 2) * (p + 3) / 6;
+  }
+  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  {
+    const double l[3] = {1.0 - ip.x - ip.y - ip.z, ip.x, ip.y};
+    const double *c = coefficients.data() + static_cast<std::size_t>(m) * (T.Attribute - 1);
+    double v = 0.0;
+    int i = 0;
+    for (int a = 0; a <= p; a++)
+    {
+      for (int b = 0; a + b <= p; b++)
+      {
+        for (int k = 0; a + b + k <= p; k++)
+        {
+          v += c[i++] * std::pow(l[0], a) * std::pow(l[1], b) * std::pow(l[2], k);
+        }
+      }
+    }
+    return v;
+  }
+
+private:
+  std::vector<double> coefficients;
+  int p, m;
+};
+
+// The crop's cells as a mesh: the corners merged by their exact coordinates, each cell's
+// corners in the crop's order, its attribute its index + 1.
+mfem::Mesh CropMesh(const std::vector<double> &corners)
+{
+  const std::size_t nc = corners.size() / 12;
+  std::map<std::array<double, 3>, int> index;
+  std::vector<int> cell(4 * nc);
+  for (std::size_t i = 0; i < 4 * nc; i++)
+  {
+    const std::array<double, 3> x = {corners[3 * i], corners[3 * i + 1],
+                                     corners[3 * i + 2]};
+    cell[i] = index.try_emplace(x, static_cast<int>(index.size())).first->second;
+  }
+  mfem::Mesh mesh(3, static_cast<int>(index.size()), static_cast<int>(nc));
+  std::vector<std::array<double, 3>> vertex(index.size());
+  for (const auto &[x, v] : index)
+  {
+    vertex[v] = x;
+  }
+  for (const auto &x : vertex)
+  {
+    mesh.AddVertex(x[0], x[1], x[2]);
+  }
+  for (std::size_t e = 0; e < nc; e++)
+  {
+    mesh.AddTet(cell.data() + 4 * e, static_cast<int>(e) + 1);
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, false);
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: the battery on round 6's crops (G3, G9)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Lane idv2-p7w's G3 and G9, skipped without PALACE_IDV2_P7W_BATTERY (a directory of
+  // p7w_g3_export.py): a crop of round 6 (ParaView's Float32 field, ruling P7-R13) as the
+  // device mesh, V written into H1 of the crop's order from each cell's fitted polynomial,
+  // each member's placed wall walked and projected alone (METIS at the stream's ranks).
+  // The root writes per member b<k>.npy (binary64) and stats.npy: per member its index,
+  // drive count, triangles, seconds to locate, walk and project (the largest over the
+  // ranks) and the largest peak resident size over the ranks (MB).
+  const char *dir = std::getenv("PALACE_IDV2_P7W_BATTERY");
+  if (!dir)
+  {
+    SKIP("PALACE_IDV2_P7W_BATTERY is not set");
+  }
+  const fs::path in(dir);
+  const auto crop = npy::ReadNpz(in / "crop.npz");
+  const auto walls = npy::ReadNpz(in / "walls.npz");
+  const int p = npy::Int32Values(crop.at("p"))[0];
+  auto serial = CropMesh(npy::Float64Values(crop.at("corners")));
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  CropCoefficient coefficient(npy::Float64Values(crop.at("cV")), p);
+  mfem::H1_FECollection fec(p, 3);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  mfem::ParGridFunction u(&fes);
+  u.ProjectCoefficient(coefficient);
+  const mfem::ParGridFunction *fields[] = {&u};
+  const fs::path out = in / ("product-np" + std::to_string(Mpi::Size(MPI_COMM_WORLD)));
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    fs::create_directories(out);
+  }
+  std::vector<double> stats;
+  for (std::size_t k = 0; walls.contains("X" + std::to_string(k)); k++)
+  {
+    const auto X = npy::Float64Values(walls.at("X" + std::to_string(k)));
+    const auto T = npy::Int32Values(walls.at("T" + std::to_string(k)));
+    HeldEntries held;
+    held.builds["3d/member"] =
+        WallBuild("3d/member", X, std::vector<int>(T.begin(), T.end()));
+    std::vector<Placement> block;
+    if (Mpi::Root(MPI_COMM_WORLD))
+    {
+      block.push_back(PlaceAt(static_cast<std::int64_t>(k), "3d/member", held));
+      block[0].origin = {0.0, 0.0};
+    }
+    double seconds[3];
+    double t0 = MPI_Wtime();
+    const auto located = LocatePlacedWalls(mesh, block, held, 1.0, Settings().delta_out);
+    seconds[0] = MPI_Wtime() - t0;
+    t0 = MPI_Wtime();
+    const auto walked = WalkPlacedWalls(mesh, block, held, located, Settings());
+    seconds[1] = MPI_Wtime() - t0;
+    t0 = MPI_Wtime();
+    const auto b = ProjectPlacedWalls(walked, block, held, fields, MPI_COMM_WORLD);
+    seconds[2] = MPI_Wtime() - t0;
+    Mpi::GlobalMax(3, seconds, MPI_COMM_WORLD);
+    rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    double rss = usage.ru_maxrss / 1024.0;
+    Mpi::GlobalMax(1, &rss, MPI_COMM_WORLD);
+    if (Mpi::Root(MPI_COMM_WORLD))
+    {
+      CHECK(walked.triangles.size() == T.size() / 3);
+      for (const auto &w : walked.triangles)
+      {
+        CHECK(w.doubled == 0);
+      }
+      npy::WriteNpy(out / ("b" + std::to_string(k) + ".npy"),
+                    npy::Float64Array({b[0][0].size()}, b[0][0]));
+      stats.insert(stats.end(), {double(k), double(walked.drive[0]), double(T.size() / 3),
+                                 seconds[0], seconds[1], seconds[2], rss});
+    }
+  }
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    npy::WriteNpy(out / "stats.npy", npy::Float64Array({stats.size() / 7, 7}, stats));
+  }
 }
