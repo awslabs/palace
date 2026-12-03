@@ -11,9 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <string_view>
 #include <fmt/format.h>
-#include <scn/scan.h>
 #include "utils/communication.hpp"
 
 namespace palace::mesh
@@ -296,7 +294,8 @@ std::vector<std::string> ParseNames(const std::vector<std::string> &header,
   return names;
 }
 
-// Parse a row [s, e) of n comma-separated numbers.
+// Parse a row [s, e) of n comma-separated numbers, which ends at an end of line or a null
+// character.
 bool ParseRow(const char *s, const char *e, int n, double *row)
 {
   auto Skip = [&s, e]()
@@ -308,14 +307,18 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
   };
   for (int k = 0; k < n; k++)
   {
-#if defined(__cpp_lib_to_chars)
-    // std::from_chars where the standard library has it for floating point: scn is about 5
-    // times slower, with its overhead for each number.
     Skip();
     if (s < e && *s == '+')
     {
       s++;
+      if (s < e && (*s == '+' || *s == '-'))
+      {
+        return false;
+      }
     }
+#if defined(__cpp_lib_to_chars)
+    // std::from_chars where the standard library has it for floating point, about 3 times
+    // faster than strtod with libstdc++.
     const auto [end, ec] = std::from_chars(s, e, row[k]);
     if (ec != std::errc())
     {
@@ -323,15 +326,19 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
     }
     s = end;
 #else
-    // libc++ has std::from_chars for floating point only from LLVM 20. scn skips the
-    // whitespace before the number and accepts a leading +.
-    const auto result = scn::scan_value<double>(std::string_view(s, e - s));
-    if (!result)
+    // libc++ has std::from_chars for floating point only from LLVM 20. strtod skips the
+    // whitespace before a number, so it starts before the end of the row, at which it ends.
+    if (s == e)
     {
       return false;
     }
-    row[k] = result->value();
-    s = result->range().data();
+    char *end;
+    row[k] = std::strtod(s, &end);
+    if (end == s || end > e)
+    {
+      return false;
+    }
+    s = end;
 #endif
     Skip();
     if (k + 1 < n)
@@ -485,6 +492,12 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
     {
       if (have > 0)
       {
+        // The last row, without an end of line, ends at a null character.
+        if (have == buf.size())
+        {
+          buf.push_back('\0');
+        }
+        buf[have] = '\0';
         Row(buf.data(), buf.data() + have);
       }
       break;
