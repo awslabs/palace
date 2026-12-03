@@ -104,6 +104,14 @@ def fields(e):
         raise EntryRefused("FIELD-TYPE", "limit.levels_um %r" % (lv,))
     if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):
         raise EntryRefused("LEVELS", "limit.levels_um %r" % (lv,))
+    # THE EXEMPTION (P10BC-R59, named for the page's next amendment): B gives box as float[3], and levels_um [] only for
+    # a CONVERTED entry; a NOT-BUILT entry of a model refused before any mesh has neither (box {lo: [], hi: []} when no
+    # domain was made, levels_um [] when nothing was meshed): accepted on a NOT-BUILT entry only.
+    lo, hi, nb = e["box"]["lo"], e["box"]["hi"], e["state"] == "NOT-BUILT"
+    if not (all(len(v) == 3 and all(type(x) is float for x in v) for v in (lo, hi)) or (nb and lo == [] and hi == [])):
+        raise EntryRefused("FIELD-TYPE", "box %r" % (e["box"],))
+    if not lv and e["converted_from"] is None and not nb:
+        raise EntryRefused("LEVELS", "limit.levels_um [] on a %s entry" % e["state"])
     nested7(e)
 
 

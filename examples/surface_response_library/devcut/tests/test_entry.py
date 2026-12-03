@@ -166,15 +166,27 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual(sorted(A), ["T", "V", "X", "group", "sheet"])
 
     def test_a_model_the_build_did_not_make_is_stored_not_built_with_its_cause(self):
-        """X1, X2: the build's NUMBER (MESH-GATE, its chain), no wall made: no archive, npz_sha256 null."""
+        """X1, X2: the build's NUMBER (MESH-GATE, its chain), no wall made: no archive, npz_sha256 null; P10BC-R59: the box
+        three numbers from the window's domain (facts.json), the levels every attempt meshed; a model refused before any
+        mesh (no window, no attempt): the empty forms, named (entrycheck's exemption on a NOT-BUILT entry only)."""
         se.write_model(self.tmp, built=False)
         shutil.rmtree(os.path.join(self.tmp, "m", "drive"))
-        word, _, sha = self.write(words={})
+        os.makedirs(os.path.join(self.tmp, "m", "mesh", "w0000"))
+        se.dump(os.path.join(self.tmp, "m", "mesh", "w0000", "facts.json"), {"box": [-2.5, -1, 3.0, 4.0], "z": [-21.68, 26.48]})
+        word, _, sha = self.write(levels=())                    # no leg: the levels are build.json's
         e, _ = self.stored()
         self.assertEqual((word, sha, e["npz_sha256"], e["not_built"]["cause"], e["not_built"]["chain"]),
                          ("NOT-BUILT", "-", None, "MESH-GATE", ["r:G7", "half:G7"]))
         self.assertFalse(os.path.exists(os.path.join(self.target, "entry.npz")))
-        self.assertEqual((e["K"], e["K_cause"], e["box"]), (80, "NONE", {"lo": [], "hi": []}))   # the record's K; no wall
+        self.assertEqual((e["K"], e["K_cause"], e["box"], e["limit"]["levels_um"]),
+                         (80, "NONE", {"lo": [-2.5, -1.0, -21.68], "hi": [3.0, 4.0, 26.48]}, [0.01]))   # the record's K
+        b = entry.load(os.path.join(self.mdir, "build.json"))
+        se.dump(os.path.join(self.mdir, "build.json"), dict({k: v for k, v in b.items() if k != "base"}, number={
+            "reason": "NOT-BUILT", "word": "CONDUCTORS", "cause": "CONDUCTORS", "cause_chain": "refused"}))   # the cut's
+        shutil.rmtree(os.path.join(self.mdir, "mesh"))
+        self.assertEqual(self.write(levels=(), serial=2)[0], "NOT-BUILT")
+        e, _ = self.stored()
+        self.assertEqual((e["not_built"]["cause"], e["box"], e["limit"]["levels_um"]), ("CONDUCTORS", {"lo": [], "hi": []}, []))
 
     def test_a_drive_set_refused_stores_the_k_and_box_it_computed_never_a_default(self):
         """P10BC-R54 (MINOR-3): refused.json's K, K_cause (re-read from its inputs) and box are stored; with none computed
@@ -187,8 +199,8 @@ class EntryWriter(unittest.TestCase):
                                                              "K_cause": "BOTH", "k_inputs": kin, "box": box})
         word, _, _ = self.write(levels=())
         e, _ = self.stored()
-        self.assertEqual((word, e["not_built"]["chain"], e["K"], e["K_cause"], e["box"]),
-                         ("NOT-BUILT", ["drive:NO-SHEET-CONTACT"], 160, "BOTH", box))
+        self.assertEqual((word, e["not_built"]["chain"], e["K"], e["K_cause"], e["box"], e["limit"]["levels_um"]),
+                         ("NOT-BUILT", ["drive:NO-SHEET-CONTACT"], 160, "BOTH", box, [0.01]))   # R59: build.json's level
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
         mdir, _, _ = se.write_model(self.tmp, built=False, problem_version=1)
         shutil.rmtree(os.path.join(mdir, "drive"))
@@ -234,7 +246,7 @@ class EntryWriter(unittest.TestCase):
             pp = c["Boundaries"]["PrescribedPotential"]
             pp[2]["DataFile"], pp[3]["DataFile"] = pp[3]["DataFile"], pp[2]["DataFile"]
             json.dump(c, open(p, "w"))
-        self.assertIn("groups differ", self.refused(groups_differ))
+        self.assertTrue(self.refused(groups_differ).startswith("SEGMENTS: the ownership file's groups differ"))   # R59
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
         self.assertIn("ZERO", self.refused(neg_zero))
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
@@ -376,14 +388,15 @@ class EntryWriter(unittest.TestCase):
                          ["FIELD-MISSING", "VERSION"])
 
     def test_the_plan_rows_rank_problem_and_box_are_checked(self):
-        """W16 (P10BC-R53): the plan's readings with another digest KEY; its K record not the problem file's K-RECORD; a
-        rank missing, null or a boolean RANK; a frame M = 2 I FIELD-TYPE; a box entry asked BOX (a named gap)."""
+        """W16 (P10BC-R53, R59): the plan's readings with another digest KEY; its K record not the problem file's K-RECORD; a
+        rank missing or null RANK, a boolean or a non-integer FIELD-TYPE; a frame M = 2 I FIELD-TYPE; a box entry asked BOX."""
         edits = [lambda p: p["problem"]["readings"][0].update(S=[[0.0, 0.0], [3.0, 0.0]]),
                  lambda p: p["problem"].update(K_grow=0.5), lambda p: p.pop("rank"), lambda p: p.update(rank=None),
-                 lambda p: p.update(rank=True), lambda p: p["problem"]["frames"][0].update(M=[[2.0, 0.0], [0.0, 2.0]]),
+                 lambda p: p.update(rank=True), lambda p: p.update(rank=7.0),
+                 lambda p: p["problem"]["frames"][0].update(M=[[2.0, 0.0], [0.0, 2.0]]),
                  lambda p: p.update(box_of={"declared": {"Box": [0, 1]}})]
         self.assertEqual([self.plan_refusal(edit_plan=f) for f in edits],
-                         ["KEY", "K-RECORD", "RANK", "RANK", "RANK", "FIELD-TYPE", "BOX"])
+                         ["KEY", "K-RECORD", "RANK", "RANK", "FIELD-TYPE", "FIELD-TYPE", "FIELD-TYPE", "BOX"])
 
     def build_record(self):
         import gzip
@@ -392,7 +405,7 @@ class EntryWriter(unittest.TestCase):
 
     def test_the_k_record_and_its_check_and_a_drive_set_not_built_with_the_larger_k(self):
         """the page's B, K row: records/build.json K_check {product, builder, word}, 'K-CHECK AGREE <name>' said; a record
-        above the drive set's K (the drive set not built with the larger): K-SENTENCE."""
+        above the drive set's K (the drive set not built with the larger): K-RECORD (P10BC-R59: the page's R10 name)."""
         said = []
         se.write_model(self.tmp)
         self.write()
@@ -402,7 +415,7 @@ class EntryWriter(unittest.TestCase):
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
         up = {"K": 160, "K_cause": "UNDECIDED"}
         self.assertEqual(self.plan_refusal(edit_plan=lambda p: p["problem"].update(up), edit_problem=lambda P: P.update(up)),
-                         "K-SENTENCE")
+                         "K-RECORD")
 
     def test_a_wall_failing_the_wall_checks_is_stored_not_built_without_its_basis(self):
         """SCH-R34 (draft 7b's G6): a group with FAR-FACE contacts only: NOT-BUILT CONDUCTORS, no entry.npz, the refusal in
@@ -513,9 +526,13 @@ class EntryWriter(unittest.TestCase):
                     z.writestr(k + ".npy", b.getvalue(), zipfile.ZIP_DEFLATED if k in deflate else zipfile.ZIP_STORED)
             e["npz_sha256"] = entrycheck.sha256(os.path.join(d, "entry.npz"))
             open(os.path.join(d, "entry.json"), "w").write(json.dumps(e))
-            with self.assertRaises(entrycheck.EntryRefused) as x:
+            try:                                                # any other exception: a failure of the list below
                 entrycheck.check(d)
-            return x.exception.name
+            except entrycheck.EntryRefused as x:
+                return x.name
+            except Exception as x:  # noqa: BLE001
+                return type(x).__name__
+            return "READ"
 
         def first_wall_z0(e, A):
             A["X"][np.flatnonzero(A["X"][:, 2] == 0.0)[0], 2] = -0.0
@@ -546,6 +563,9 @@ class EntryWriter(unittest.TestCase):
                  ("FIELD-TYPE", dict(edit_e=lambda e, A: e.update(rank=True))),            # a boolean is never an int
                  ("FIELD-TYPE", dict(edit_e=lambda e, A: e["problem"]["frames"][0].update(M=[[2.0, 0.0], [0.0, 2.0]]))),
                  ("FIELD-EXTRA", dict(edit_e=lambda e, A: e.update(junction_ports=[]))),   # no port field (D2493)
+                 ("FIELD-TYPE", dict(edit_e=lambda e, A: e.update(box={"lo": [], "hi": []}))),   # R59: the exemption is
+                 ("FIELD-TYPE", dict(edit_e=lambda e, A: e["box"].update(lo=e["box"]["lo"][:2]))),  # a NOT-BUILT's only
+                 ("LEVELS", dict(edit_e=lambda e, A: e["limit"].update(levels_um=[]))),
                  ("STAMP", dict(edit_e=lambda e, A: e.update(K_cause="UNDECIDED")))]
         self.assertEqual([plant(**kw) for _, kw in cases], [n for n, _ in cases])
 

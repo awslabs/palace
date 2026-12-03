@@ -61,7 +61,8 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     att = [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5]}]
     lv = [{"tag": "cr2", "recipe": [0.005, 0.25, 0.25, 0.5]}]
     dump(os.path.join(mdir, "build.json"), {"built": built, "R_um": R, "cause": None if built else "r:G7", "levels": lv,
-                                            "base": {"attempts": att, "final": "PASS" if built else "FAIL"},
+                                            "base": {"attempts": att, "final": "PASS" if built else "FAIL",
+                                                     "final_tag": "base" if built else None},
                                             "number": None if built else {"reason": "MESH-GATE", "word": "G7", "cause": "r:G7",
                                                                           "cause_chain": "r:G7 -> half:G7"},
                                             "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},

@@ -322,6 +322,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S ENTRY WRITER USES THE SCHEMA PAGE'S NAMES AND NOT-BUILT FORMS (ruling
+    P10BC-R59; lane idv2-p10b2): a boolean or non-integer rank is FIELD-TYPE, a K record above the
+    drive set's K is K-RECORD, an ownership file whose groups differ is SEGMENTS; a NOT-BUILT entry
+    stores its box as three numbers (the window's domain when no wall was made) and its levels from
+    build.json's meshed levels; a model refused before any mesh keeps the empty forms, accepted by
+    the writer's check on a NOT-BUILT entry only. No Palace code, output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S MODEL FOLDER IS BOUND TO ITS PROBLEM (ruling P10BC-R58; lane
     idv2-p10b2): the mesh step records the problem file's sha256 and key digest in build.json; the
     entry writer refuses REFUSED-INPUT PROBLEM-MODEL when the problem given is not the one the

@@ -65,7 +65,9 @@ configuration. This directory holds the Python package `devcut/`:
     --problem P --plan-row ROW --legs LEGS --basis B --target T`): a solved leg's tables read, the
     stored entry of the schema page (entry.json, entry.npz, records/), its served Q through
     limit/, NOT-BUILT with one cause, read back by the page's checks before its rename; never
-    replaces a stored entry; the index is the job driver's.
+    replaces a stored entry; the index is the job driver's. A NOT-BUILT entry's box is the wall's,
+    else the drive set refusal's, else the window's domain; its levels the legs', else build.json's
+    meshed levels; a model refused before any mesh keeps the empty forms (named for the page).
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate).
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
@@ -124,7 +126,8 @@ hand from `build-list.tsv` and the harness's run directories: the path with no j
 
 One ROW leg a build-list row (coarse level first); `rank` and `problem` are the plan's (P6's plan
 record: its exact bytes; the readings' digest must be the problem file's `key_digest`, its K record
-the problem file's); a `box_of` is refused (BOX: this builder builds no entry for a box). One LEGS
+the problem file's); a `box_of` is refused (BOX: this builder builds no entry for a box); a rank
+missing or null is RANK, a boolean or a non-integer FIELD-TYPE. One LEGS
 row a solved leg: its fetched directory (the harness's `inputs.json` beside it binds the leg to
 the model's mesh, traces and ownership file), its end word (DONE, else NOT-BUILT LEG) and its node-h.
 The model folder is bound to its problem (P10BC-R58): the mesh step records the problem file's

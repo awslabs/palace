@@ -75,15 +75,18 @@ def read_problem(path, test=False):
 
 def plan_record(plan_row, P):
     """THE PLAN'S PART OF THE ENTRY (W16): (rank, problem). An entry built for a box (the plan row's box_of) REFUSED-INPUT
-    BOX (this builder builds none: a named gap, P10BC-R53); the rank an integer (RANK); the problem = the plan's exact bytes
+    BOX (this builder builds none: a named gap, P10BC-R53); the rank an integer (missing or null RANK, a boolean or another
+    type FIELD-TYPE: P10BC-R59); the problem = the plan's exact bytes
     {readings, frames, K, K_cause, K_grow} (B; FIELD-* by C4), its K record the problem file's (K-RECORD); its readings'
     digest = the problem file's key_digest = the entry's key is asserted by the writer's own read (KEY, SCH-R31); a
     version-1 problem (TEST) has none."""
     if plan_row.get("box_of") is not None:
         raise InputRefused("BOX: the plan row asks an entry built for a box: the device-cut builder builds none (a named gap)")
     rank = plan_row.get("rank")
-    if type(rank) is not int:
-        raise InputRefused("RANK: the plan row's rank %r is not an integer (null only for a box entry)" % (rank,))
+    if rank is None:
+        raise InputRefused("RANK: the plan row has no rank (null only for a box entry)")
+    if type(rank) is not int:                         # P10BC-R59: a boolean or a non-integer: the page's FIELD-TYPE (C4)
+        raise InputRefused("FIELD-TYPE: the plan row's rank %r is not an integer" % (rank,))
     if P["v1"]:
         return rank, None
     p = plan_row.get("problem")
@@ -157,6 +160,29 @@ def level_of(build, tag):
         if a["tag"] == tag:
             return float(a["recipe"][0])
     raise InputRefused("no attempt or level %r in build.json" % tag)
+
+
+def meshed_levels(build):
+    """P10BC-R59: the levels (um, finest last) of a NOT-BUILT entry with no leg, from build.json: a passing base, its legs'
+    (the final r mesh and every passing level, as the configure step builds them); a failing one, every attempt meshed; []
+    for a model refused before any mesh (CUT CONDUCTORS, STAMP PROFILE or GMSH: the empty form, named for the page)."""
+    base = build.get("base") or {}
+    if base.get("final") == "PASS":
+        tags = [base["final_tag"]] + [L["tag"] for L in build.get("levels") or [] if (L.get("gates") or {}).get("pass")]
+    else:
+        tags = [a["tag"] for a in base.get("attempts") or []]
+    return sorted({level_of(build, t) for t in tags}, reverse=True)
+
+
+def domain_box(mdir):
+    """P10BC-R59: the model's domain in the build frame from the window builder's facts (mesh/w0000/facts.json: the plan
+    box and z), for a NOT-BUILT entry with no wall; None when no domain was made (a model refused before the window)."""
+    p = os.path.join(mdir, "mesh", "w0000", "facts.json")
+    if not os.path.isfile(p):
+        return None
+    f = load(p)
+    (x0, y0, x1, y1), (z0, z1) = f["box"], f["z"]
+    return {"lo": [float(x0) + 0.0, float(y0) + 0.0, float(z0) + 0.0], "hi": [float(x1) + 0.0, float(y1) + 0.0, float(z1) + 0.0]}
 
 
 def leg_rows(mdir, plan_row, legs):
@@ -271,15 +297,15 @@ def segments(path, owned):
     by = {}
     for r in rows:
         by.setdefault(r["Group"], []).append(tuple(v for k, v in r.items() if k != "Group"))
-    if "1" not in by or any(v != by["1"] for v in by.values()):
-        raise InputRefused("the ownership file's groups differ (or no group 1): %s" % sorted(by))
+    if "1" not in by or any(v != by["1"] for v in by.values()):   # P10BC-R59: S2's refusal named SEGMENTS
+        raise InputRefused("SEGMENTS: the ownership file's groups differ (or no group 1): %s" % sorted(by))
     out = {i: [] for i in range(owned)}
     for r in rows:
         if r["Group"] == "1" and int(r["Slot"]) in out:
             out[int(r["Slot"])].append([[float(r[k]) + 0.0 for k in ("X0", "Y0", "Z0")],
                                         [float(r[k]) + 0.0 for k in ("X1", "Y1", "Z1")]])
     if not all(out.values()):
-        raise InputRefused("an owned slot without segments")
+        raise InputRefused("SEGMENTS: an owned slot without segments")
     return {i: np.array(v, float) for i, v in out.items()}
 
 
@@ -485,7 +511,8 @@ def k_of(drive, refused, P):
     """P10BC-R53, R54: the (K, K_cause, K_check) stored. The builder's (K, K_cause) = the K sentence of the drive set's (or its
     refusal's) recorded inputs (devcut.drive.k_of_inputs), as it recorded them (else K-SENTENCE); with the problem's record
     (the product's): the larger K, the cause of the side that gave it (the product's on a tie), K_check {product, builder,
-    word AGREE|DISAGREE}, the drive set built with it (else K-SENTENCE); no builder evaluation: the record's; none: NO-K."""
+    word AGREE|DISAGREE}, the drive set built with it (a record above the drive set's K: K-RECORD, P10BC-R59; else
+    K-SENTENCE); no builder evaluation: the record's; none: NO-K."""
     src = drive if drive is not None else refused if refused and "K" in refused else None
     prod = None if P.get("K") is None else (P["K"], P["K_cause"])
     if src is None:
@@ -499,6 +526,9 @@ def k_of(drive, refused, P):
     want = b if prod is None else prod if prod[0] >= b[0] else b
     check = None if prod is None else {"product": {"K": prod[0], "K_cause": prod[1]}, "builder": {"K": b[0], "K_cause": b[1]},
                                         "word": "AGREE" if prod == b else "DISAGREE"}
+    if drive is not None and prod is not None and prod[0] > drive["K"]:   # P10BC-R59: the page's K-RECORD (R10, B)
+        raise InputRefused("K-RECORD: the problem's K record %r %r is above the drive set's K %r" % (
+            prod[0], prod[1], drive["K"]))
     if drive is not None and ((drive["K"], drive["K_cause"]) != want or chk != check):
         raise InputRefused("K-SENTENCE: the drive set's K %r %r is not the larger of its record and its sentence %r" % (
             drive["K"], drive["K_cause"], want))
@@ -590,7 +620,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
         with np.load(basis, allow_pickle=False) as z:
             X = z["X"]
     box = {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else (refused or {}).get(
-        "box") or {"lo": [], "hi": []}               # P10BC-R54: the refusal's box; no wall at all: the empty form (named)
+        "box") or domain_box(mdir) or {"lo": [], "hi": []}   # R54: the refusal's box; R59: the window's; none: named
     e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
          "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
          "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in rows)),
@@ -603,7 +633,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
          "rep_conductors": [[g["device_conductor"]] for g in drive["groups"]] if drive else [],
          "K": K, "K_cause": K_cause,
          "slots": libd["slots_n"], "owned_slots": libd["owned"],
-         "limit": {"form": form, "levels_um": [r["level_um"] for r in rows], "exponents": expo}, "convergence": conv,
+         "limit": {"form": form, "levels_um": [r["level_um"] for r in rows] or meshed_levels(build),
+                   "exponents": expo}, "convergence": conv,
          "stamps": st, "recorded": dict(recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
              mdir, "device.npz")}), metal_definition=None if P["v1"] else METAL_DEFINITION),
          "proof": {"builder_source_sha256": tree_sha(os.path.dirname(HERE)), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
