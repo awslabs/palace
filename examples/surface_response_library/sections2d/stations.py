@@ -1,14 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The stations of the plan (package P10a; rulings P10AE-R26, R27, R28).
+"""The stations of the plan (package P10a; rulings P10AE-R26, R27, R28, R41).
 
 The builder places no station: the identification's preflight writes them (package P3b's
-typed station list, schema 'p3b-stations-1'); this module reads them, refuses an incomplete
+station file, schema 'p3b-stations-1': LIST StationList and LIST SubStretches of the P3b
+note 12.9 with its errata E2, E5, E6, E7, as the producer writes them: header.json listing
+every array, one <list>.<name>.npy a field); this module reads them, refuses an incomplete
 or inconsistent record by name (never repairs one), makes each station's SMP and folds
-byte-equal problems by sha before any distance. Until P3b's code lands, from_base13() reads
-base 13's SR1 records into the same typed form under the schema 'base13-sr1', with the
-fields base 13 holds only; the plan's record names the schema and the fields it read.
+byte-equal problems by sha before any distance. The station RECORD (the own sheet's
+substrate side, K, K_cause, K_grow) is the lookup stage's and is read beside the station
+file (read_record). Until P3b's code lands, from_base13() reads base 13's SR1 records
+under the schema 'base13-sr1', with the fields base 13 holds only; the plan's record names
+the schema and the fields it read.
 """
 
 import hashlib
@@ -22,80 +26,89 @@ from . import smp as SM
 SCHEMA_P3B = "p3b-stations-1"
 SCHEMA_B13 = "base13-sr1"
 QUANTUM_UM = SM.QUANTUM_UM  # a weight's unit (1 pm): integer sums are exact and order-free
-SHEETS = ("own", "fac")
-PER_STATION = {  # P3b 11.7: name -> (dtype, trailing shape); the one table of the file form
-    "owner_stretch": ("int32", ()),
-    "owner_claim": ("int32", ()),
-    "owner_kind": ("uint8", ()),
-    "chain": ("int32", ()),
-    "s": ("float64", ()),
-    "s_lo": ("float64", ()),
-    "s_hi": ("float64", ()),
-    "x": ("float64", (3,)),
-    "u": ("float64", (3,)),
-    "n_m": ("float64", (3,)),
-    "n_z": ("float64", (3,)),
-    "kap": ("float64", ()),
-    "kR": ("float64", ()),
-    "flags": ("uint8", ()),
-    "s_ev0": ("float64", ()),
-    "s_ev1": ("float64", ()),
-    "ev0_kind": ("uint8", ()),
-    "ev1_kind": ("uint8", ()),
-    "v": ("float64", ()),
-    "n_cells": ("int32", ()),
-    "fac_h": (
-        "float64",
-        (),
-    ),  # the facing sheet's height; NaN: none (its sign: the frame's)
-}
-RAGGED = {  # per row of a ragged field: name -> (dtype, trailing shape); offsets <part>_off
-    "x": ("float64", (2,)),
-    "cond": ("int32", ()),
-    "rel": ("uint8", ()),  # 0 SAME (the own conductor), 1 OTHER
-    "law": ("uint8", ()),  # 0 PEC, 1 LS sheet
-    "rate": ("float64", (2,)),  # the signed rates dx/ds of the interval's two ends
-}
-DIEL = {
-    "seg": ("float64", (4,)),
-    "flag": ("uint8", ()),
-    "side": ("int8", ()),  # the pocket's side of the segment, a sign along n_m (P3B-R20)
-}  # (x0, h0, x1, h1); inside / outline
-# diel_rate: the signed rates dx / ds of a dielectric row's two ends, as the metal rows'
-# 'rate' (P10AE-R36): read where the file lists it, finite as every float of the file (a
-# value not finite is refused by name); not listed: no rate, every step held WALL-NO-RATE
-DIEL_RATE = ("float64", (2,))
-DIEL_FIELDS = tuple(DIEL) + ("rate",)  # every field of a dielectric row
-# THE STATION'S RECORD, written once by the product in its station file (P6's StationSMP;
-# P6-R25, R28 (4), R31; P10AE-R32), never a field of P3b's list: all of it or none.
-RECORD = {
-    "substrate_side": (
-        "int8",
-        (),
-    ),  # -1 | +1: the side (along n_z) of the own sheet's substrate
-    "K": ("uint8", ()),  # the product's mode count for the station: 80 | 160
-    "K_cause": ("uint8", ()),  # an index of K_CAUSES: NONE iff K = 80
-    "K_grow": (
-        "float64",
-        (),
-    ),  # um: the builder's largest wall move the sentence was grown by
-}
-K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")
-FLAG_WALL_INSIDE, FLAG_WALL_OUTLINE, FLAG_S_TAPER, FLAG_S_TAPER_NEAR, FLAG_ANCHOR = (
-    1,
-    2,
-    4,
-    8,
-    16,
+STATION_LIST = (
+    {  # LIST StationList (P3b note 12.9, errata E2, E6, E7): name -> (dtype, tail)
+        "claim_kind": ("|u1", ()),  # 0 T1 (a section home's stretch), 1 3D
+        "stretch": ("<i4", ()),  # claim_kind 0: its SectionHomes id; 1: its ClaimSet id
+        "claim": ("<i4", ()),
+        "chain": ("<i4", ()),
+        "s": ("<f8", ()),
+        "s_lo": ("<f8", ()),
+        "s_hi": ("<f8", ()),
+        "sub_stretch": ("<i4", ()),  # its row of LIST SubStretches
+        "x": ("<f8", (3,)),
+        "u": ("<f8", (3,)),
+        "n_m": ("<f8", (3,)),
+        "n_z": ("<f8", (3,)),
+        "kap": ("<f8", ()),  # du/ds = kap n_m: kap > 0 where the metal side is convex
+        "kR": ("<f8", ()),
+        "m_off": (
+            "<i8",
+            (),
+        ),  # CSR of the metal intervals on the normal line, own sheet first
+        "m_sheet": ("|u1", ()),  # 0 own, 1 facing
+        "m_x_lo": ("<f8", ()),  # the interval's ends along n_m from the own edge
+        "m_x_hi": ("<f8", ()),
+        "m_conductor": ("<i4", ()),
+        "m_relation": ("|u1", ()),  # 1 SAME (the own conductor), 2 OTHER
+        "m_law": ("|u1", ()),  # 0 PEC, 1 Ls sheet
+        "h_facing": ("<f8", ()),  # the facing sheet's height along n_z; NaN: none
+        "w_off": (
+            "<i8",
+            (),
+        ),  # CSR of the dielectric traces in the box (E6: walls AND floors)
+        "w_seg": ("<f8", (4,)),  # (x0, h0, x1, h1)
+        "w_flags": ("|u1", ()),  # bit 0 inside, bit 1 on the outline
+        "w_side": ("|i1", ()),  # E2: the vacuum's side along n_m: +1 / -1, 0 undecided
+        "i_off": ("<i8", ()),  # CSR of the image entries on the normal line
+        "i_x": ("<f8", ()),
+        "i_h": ("<f8", ()),
+        "i_parity": ("|i1", ()),  # -1 odd (a CONDUCTOR plane), +1 even (an OPEN one)
+        "flags": ("|u1", ()),  # FLAG_* below; bit 5 WALL_CURVED (E7)
+    }
 )
-OWNER_T1, OWNER_3D = 0, 1
+SUB_STRETCHES = {  # LIST SubStretches (12.9, erratum E5): the content between two events
+    "chain": ("<i4", ()),
+    "claim_kind": ("|u1", ()),
+    "stretch": ("<i4", ()),
+    "s_ev0": ("<f8", ()),
+    "s_ev1": ("<f8", ()),
+    "ev_kind0": ("|u1", ()),  # 0 STRETCH-END, 1 KEPT-NODE, 2 METAL-NODE, 3 METAL-BOX, ...
+    "ev_kind1": ("|u1", ()),
+    "ev_node0": ("<i4", ()),  # E5: the kept node of a KEPT-NODE event, else -1
+    "ev_node1": ("<i4", ()),
+    "n_m": ("<f8", (3,)),
+    "r_off": ("<i8", ()),  # CSR of the signed rates d(end)/ds of every content end:
+    "rate": ("<f8", ()),  # m_x_lo, m_x_hi a metal interval, then x0, h0, x1, h1 a wall
+    "v": ("<f8", ()),  # the largest rate magnitude
+    "n_cells": ("<i4", ()),
+    "wall": ("|u1", ()),
+    "station0": ("<i8", ()),  # its stations: station0 .. station0 + n_cells - 1
+}
+LISTS = {"StationList": STATION_LIST, "SubStretches": SUB_STRETCHES}
+ROW_FIELDS = {  # the ragged fields of each CSR
+    "m_off": ("m_sheet", "m_x_lo", "m_x_hi", "m_conductor", "m_relation", "m_law"),
+    "w_off": ("w_seg", "w_flags", "w_side"),
+    "i_off": ("i_x", "i_h", "i_parity"),
+}
+UNITS_P3B = (
+    "mesh units (um); kap 1 / mesh unit"  # the header's units as the producer writes
+)
+# THE STATION RECORD (the lookup stage's, P6 note 11.1; P6-R25, R28 (4), R31; P10AE-R41):
+# LIST StationSMP's K, K_cause and the page's K_grow (SCHEMA B), a station a row, and the
+# preflight's sheets (each sheet's z and SUBSTRATE SIDE), read by read_record beside it
+STATION_SMP = {"K": ("|u1", ()), "K_cause": ("|u1", ()), "K_grow": ("<f8", ())}
+RECORD_SCHEMA = "p6-station-record-1"
+K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")
+FLAG_WALL_INSIDE, FLAG_WALL_OUTLINE, FLAG_S_TAPER, FLAG_TAPER_NB = 1, 2, 4, 8
+FLAG_TRUNC_COND, FLAG_WALL_CURVED = 16, 32  # never served by a section (7.4); E7: raw
+CLAIM_T1, CLAIM_3D = 0, 1
 WALL_FLAGS = FLAG_WALL_INSIDE | FLAG_WALL_OUTLINE
-# P3b 11.7 (e): du/ds = kap n_m, kap > 0 where the metal side is convex
-KAP_SIGN = "metal-convex-positive"
+RELATION_SAME, RELATION_OTHER = 1, 2
 B13_HELD = ("chain", "s", "s_lo", "s_hi", "flags", "status", "problem")
 B13_NOT_HELD = tuple(
-    k for k in PER_STATION if k not in ("chain", "s", "s_lo", "s_hi", "flags")
-) + ("content", "rates", "diel")
+    k for k in STATION_LIST if k not in ("chain", "s", "s_lo", "s_hi", "flags")
+) + ("content", "rates", "walls")
 
 
 class StationRefused(ValueError):
@@ -107,12 +120,12 @@ class StationRefused(ValueError):
 
 
 class Stations:
-    """The typed station list in memory: schema, header, arrays (by the names of PER_STATION
-    and of the ragged parts <part>_off, <part>_<name>) and, under 'base13-sr1', the folded
-    problems the content indexes."""
+    """The station list in memory: schema, header, arrays a (LIST StationList's fields by
+    their names, and the station record's once read_record has read it), sub (LIST
+    SubStretches's) and, under 'base13-sr1', the folded problems the content indexes."""
 
-    def __init__(self, schema, header, arrays, problems=None, shas=None):
-        self.schema, self.header, self.a = schema, header, arrays
+    def __init__(self, schema, header, arrays, problems=None, shas=None, sub=None):
+        self.schema, self.header, self.a, self.sub = schema, header, arrays, sub
         self.problems, self.shas = problems, shas
         self.n = len(arrays["s"])
         self.bad, self.refused, self.refused_at = np.zeros(self.n, bool), {}, {}
@@ -127,51 +140,95 @@ def array_sha(x):
     return hashlib.sha256(np.ascontiguousarray(x).tobytes()).hexdigest()
 
 
-def full_set():
-    """every array name of 'p3b-stations-1' with its dtype and trailing shape."""
-    out = {k: v for k, v in PER_STATION.items()}
-    for part in SHEETS:
-        out[part + "_off"] = ("int64", ())
-        out.update({"%s_%s" % (part, k): v for k, v in RAGGED.items()})
-    out["diel_off"] = ("int64", ())
-    out.update({"diel_" + k: v for k, v in DIEL.items()})
+def _load_lists(path, head, lists):
+    """every field of lists ({list: {name: (dtype, tail)}}) as the header lists it ({list,
+    name, file, dtype, shape, sha256}, the file <list>.<name>.npy): each listed once, its
+    dtype, trailing shape and sha256 exact. Returns {list: {name: array}}."""
+    listed = {}
+    for r in head.get("arrays", []):
+        key = (r.get("list"), r.get("name"))
+        if key in listed:
+            raise StationRefused("%s.%s" % key, "-", "listed twice")
+        listed[key] = r
+    out = {lst: {} for lst in lists}
+    for lst, table in lists.items():
+        for name, (dtype, tail) in table.items():
+            r, field = listed.get((lst, name)), "%s.%s" % (lst, name)
+            if r is None or r.get("file") != field + ".npy":
+                raise StationRefused(field, "-", "not listed, or not in its file")
+            x = np.load(os.path.join(path, r["file"]), allow_pickle=False)
+            got = dict(dtype=x.dtype.str, shape=list(x.shape), sha256=array_sha(x))
+            want = {k: r.get(k) for k in got}
+            if x.dtype.str != dtype or tuple(x.shape[1:]) != tail or got != want:
+                raise StationRefused(field, "-", "file %s, header %s" % (got, want))
+            out[lst][name] = x
     return out
 
 
 def read(path, R, t_R):
-    """The preflight's station file (P3b 11.8): <path>/header.json and one .npy a field.
-    Every field of the full set is required, with the header's dtype, shape and sha256; the
-    schema, the units, R and t equal the builder's. Then check()."""
+    """The preflight's station file (P3b note 11.8, 12.9): <path>/header.json and one
+    <list>.<name>.npy a field of LIST StationList and LIST SubStretches (_load_lists); the
+    schema and the units as the producer writes them, R, t and the box a = 3 R the
+    builder's (R and t equal to the rounding of their making, TAU), the counts the lists'.
+    Then check(). The station record is read beside it (read_record)."""
     with open(os.path.join(path, "header.json")) as f:
         head = json.load(f)
-    if head.get("schema") != SCHEMA_P3B:
-        raise StationRefused(
-            "schema", "-", "%r is not %s" % (head.get("schema"), SCHEMA_P3B)
-        )
-    for key, want in (("units", "um"), ("R", R), ("t_R", t_R), ("kap_sign", KAP_SIGN)):
+    for key, want in (("schema", SCHEMA_P3B), ("units", UNITS_P3B)):
         if head.get(key) != want:
             raise StationRefused(
-                key, "-", "header says %r, the builder %r" % (head.get(key), want)
+                key, "-", "header %r, the builder %r" % (head.get(key), want)
             )
-    arrays, listed = {}, head.get("arrays", {})
-    held = [k for k in RECORD if k in listed]  # the station record: all its fields or none
-    if held and len(held) < len(RECORD):
-        miss = sorted(set(RECORD) - set(held))
-        raise StationRefused(miss[0], "-", "a field of the station record is missing")
-    if held and not isinstance(head.get("metal_definition"), str):
-        raise StationRefused("metal_definition", "-", "the record's conductors not named")
-    rate = [("diel_rate", DIEL_RATE)] if "diel_rate" in listed else []
-    extra = [(k, RECORD[k]) for k in held] + rate
-    for name, (dtype, tail) in list(full_set().items()) + extra:
-        if name not in listed:
-            raise StationRefused(name, "-", "a field of the full set is missing")
-        x = np.load(os.path.join(path, name + ".npy"), allow_pickle=False)
-        got = dict(dtype=str(x.dtype), shape=list(x.shape), sha256=array_sha(x))
-        if str(x.dtype) != dtype or tuple(x.shape[1:]) != tail or got != listed[name]:
-            raise StationRefused(name, "-", "file %s, header %s" % (got, listed[name]))
-        arrays[name] = x
-    st = Stations(SCHEMA_P3B, head, arrays)
+    for key, want in (("R", R), ("t_R", t_R), ("a_R", SM.A_R)):
+        got = head.get(key)
+        if not isinstance(got, (int, float)) or abs(got - want) > TAU * abs(want):
+            raise StationRefused(key, "-", "header %r, the builder %r" % (got, want))
+    for r in head.get("arrays", []):
+        if r.get("list") in LISTS and r.get("name") not in LISTS[r["list"]]:
+            raise StationRefused("%s.%s" % (r["list"], r.get("name")), "-", "not of 12.9")
+    got = _load_lists(path, head, LISTS)
+    st = Stations(SCHEMA_P3B, head, got["StationList"], sub=got["SubStretches"])
+    st.header_sha256 = file_sha(os.path.join(path, "header.json"))
+    for key, n in (("n_stations", st.n), ("n_sub", len(st.sub["v"]))):
+        if head.get(key) != n:
+            raise StationRefused(key, "-", "header %r, the lists %d" % (head.get(key), n))
     check(st, R, t_R)
+    return st
+
+
+def read_record(st, path):
+    """THE STATION RECORD beside the station file (P10AE-R41 (c), in the lookup note's form,
+    P6 11.1): <path>/header.json {schema RECORD_SCHEMA, stations_header_sha256 (the sha256
+    of the station file's header.json: the file it belongs to), n_stations,
+    metal_definition, sheets [{z, substrate_side -1 | +1 | null}]} and LIST StationSMP's
+    fields (STATION_SMP) listed as the station file lists its own. A station's substrate
+    side is its own sheet's, the sheet on whose z its point x lies (within a quantum); on
+    no sheet, or on a sheet whose side is null, it is 0 and the station is refused
+    SHEET-SIDE (_check_record)."""
+    with open(os.path.join(path, "header.json")) as f:
+        head = json.load(f)
+    for key, want in (("schema", RECORD_SCHEMA), ("n_stations", st.n)):
+        if head.get(key) != want:
+            raise StationRefused(
+                key, "-", "record %r, the stations %r" % (head.get(key), want)
+            )
+    if head.get("stations_header_sha256") != getattr(st, "header_sha256", None):
+        raise StationRefused(
+            "stations_header_sha256", "-", "a record of another station file"
+        )
+    if not isinstance(head.get("metal_definition"), str):
+        raise StationRefused("metal_definition", "-", "the record's conductors not named")
+    got = _load_lists(path, head, {"StationSMP": STATION_SMP})["StationSMP"]
+    zs = np.sort([float(s["z"]) for s in head.get("sheets", [])])
+    if any(len(x) != st.n for x in got.values()) or (np.diff(zs) <= QUANTUM_UM).any():
+        raise StationRefused("StationSMP", "-", "not a row a station, or a sheet twice")
+    st.a.update(got)
+    side, z = np.zeros(st.n, np.int8), st.a["x"][:, 2]
+    for sheet in head.get("sheets", []):
+        on = np.abs(z - float(sheet["z"])) <= QUANTUM_UM
+        if sheet.get("substrate_side") in (-1, 1):
+            side[on] = sheet["substrate_side"]
+    st.a["substrate_side"], st.record_header = side, head
+    _check_record(st)
     return st
 
 
@@ -179,10 +236,10 @@ TAU = 1e-9  # relative: a unit vector, an orthogonality, the rule's bound
 
 
 def _row_station(st, name, rows):
-    """the stations of a ragged field's rows (by its part's offsets), else the rows."""
-    part, _, field = name.partition("_")
-    if (part in SHEETS and field in RAGGED) or (part == "diel" and field in DIEL_FIELDS):
-        return np.searchsorted(st.a[part + "_off"], rows, side="right") - 1
+    """the stations of a ragged field's rows (by its CSR's offsets), else the rows."""
+    for off, fields in ROW_FIELDS.items():
+        if name in fields:
+            return np.searchsorted(st.a[off], rows, side="right") - 1
     return rows
 
 
@@ -209,24 +266,23 @@ def refuse(st, name, k, why):
 
 
 def _check_cells(st):
-    """finite values; s within its cell; a positive weight unless an anchor; the cells of a
-    stretch share their ends bit for bit (one gap: a loop's wrap), else under 'base13-sr1'
-    (no stretch id) the cells of a chain do not overlap."""
-    for (
-        name,
-        x,
-    ) in st.a.items():  # NaN means none in wall_rate (the adapter) and fac_h (R40)
-        if x.dtype.kind == "f" and name not in ("wall_rate", "fac_h"):
+    """finite values (h_facing NaN: no facing sheet); s within its cell; a positive weight
+    (12.9; under 'base13-sr1' a cell of no length is refused alike); the cells of a stretch
+    (claim_kind, stretch) share their ends bit for bit (one gap: a loop's wrap), else under
+    'base13-sr1' (no stretch id) the cells of a chain do not overlap."""
+    for name, x in st.a.items():  # NaN means none in wall_rate (the adapter) and h_facing
+        if x.dtype.kind == "f" and name not in ("wall_rate", "h_facing"):
             _require(st, name, ~np.isfinite(x), "a value not finite")
-    if "fac_h" in st.a:
-        _require(st, "fac_h", np.isinf(st.a["fac_h"]), "a value infinite")
+    if "h_facing" in st.a:
+        _require(st, "h_facing", np.isinf(st.a["h_facing"]), "a value infinite")
     a = st.a
-    anchor = (a["flags"] & FLAG_ANCHOR) > 0
     _require(st, "s", (a["s"] < a["s_lo"]) | (a["s"] > a["s_hi"]), "s outside its cell")
-    _require(st, "s_hi", (a["s_hi"] <= a["s_lo"]) & ~anchor, "a cell of no length")
-    key = a["owner_stretch"] if st.schema == SCHEMA_P3B else a["chain"]
-    k = np.flatnonzero(~anchor)
-    k = k[np.lexsort((a["s_lo"][k], key[k]))]
+    _require(st, "s_hi", a["s_hi"] <= a["s_lo"], "a cell of no length")
+    if st.schema == SCHEMA_P3B:
+        key = a["claim_kind"].astype(np.int64) << 32 | a["stretch"].astype(np.int64)
+    else:
+        key = a["chain"]
+    k = np.lexsort((a["s_lo"], key))
     if len(k) < 2:
         return
     same = key[k][1:] == key[k][:-1]
@@ -259,29 +315,26 @@ def _check_content(st):
             st, "flags", (a["status"] == 1) & ~wall, "a WALL station with no wall flag"
         )
         return
-    for part in SHEETS + ("diel",):
-        off = a[part + "_off"]
-        rows = len(a[part + ("_seg" if part == "diel" else "_x")])
-        bad = (
-            len(off) != st.n + 1
-            or off[0] != 0
-            or off[-1] != rows
-            or (np.diff(off) < 0).any()
-        )
-        if bad:
-            raise StationRefused(part + "_off", "-", "offsets do not index %d rows" % rows)
-    if "diel_rate" in a and len(a["diel_rate"]) != len(a["diel_seg"]):
-        raise StationRefused("diel_rate", "-", "not one rate pair a dielectric row")
-    nc = int(st.header.get("n_conductors", -1))
-    for part in SHEETS:
-        c = a[part + "_cond"]
-        _require(st, part + "_cond", (c < 0) | (c >= nc), "a conductor id beyond %d" % nc)
-        _require(st, part + "_rel", a[part + "_rel"] > 1, "a relation not SAME / OTHER")
-        _require(st, part + "_law", a[part + "_law"] > 1, "a metal law not PEC / LS")
-    _require(
-        st, "flags", (np.diff(a["diel_off"]) > 0) & ~wall, "a dielectric with no wall flag"
+    for off, fields in ROW_FIELDS.items():
+        o, rows = a[off], len(a[fields[0]])
+        torn = len(o) != st.n + 1 or o[0] != 0 or o[-1] != rows or (np.diff(o) < 0).any()
+        if torn or any(len(a[f]) != rows for f in fields):
+            raise StationRefused(off, "-", "offsets do not index %d rows" % rows)
+    nc, row_st = int(st.header.get("n_conductors", -1)), np.repeat(
+        np.arange(st.n), np.diff(a["m_off"])
     )
-    _require(st, "diel_side", np.abs(a["diel_side"]) != 1, "a pocket side not -1 / +1")
+    c, sheet = a["m_conductor"], a["m_sheet"]
+    _require(st, "m_conductor", (c < 0) | (c >= nc), "a conductor id beyond %d" % nc)
+    _require(st, "m_sheet", sheet > 1, "a sheet not 0 own / 1 facing")
+    back = np.r_[False, (sheet[1:] < sheet[:-1]) & (row_st[1:] == row_st[:-1])]
+    _require(st, "m_sheet", back, "not the own sheet first")
+    rel = a["m_relation"]
+    _require(st, "m_relation", (rel < 1) | (rel > 2), "a relation not 1 SAME / 2 OTHER")
+    _require(st, "m_law", a["m_law"] > 1, "a metal law not 0 PEC / 1 Ls")
+    nw = np.diff(a["w_off"])
+    _require(st, "flags", (nw > 0) & ~wall, "a dielectric with no wall flag")
+    _require(st, "w_side", np.abs(a["w_side"]) > 1, "a vacuum side not -1 / 0 / +1")
+    _require(st, "i_parity", np.abs(a["i_parity"]) != 1, "a parity not -1 / +1")
     R = float(st.header["R"])
     _require(
         st,
@@ -292,8 +345,10 @@ def _check_content(st):
 
 
 def _check_frame_and_rule(st, t_R):
-    """the full set only: the frame unit and orthogonal; the cell inside its events; the
-    rule v (s_hi - s_lo) / 2 <= t / 8 (P3b 11.2) and every end's rate within v."""
+    """the P3b file only: the frame unit and orthogonal; each station a cell of its sub-
+    stretch (station0 .. station0 + n_cells - 1) on the same chain, kind and stretch, inside
+    its events; the rule v (s_hi - s_lo) / 2 <= t / 8 (P3b 11.2); one rate an end of the
+    content (2 a metal interval, 4 a wall trace: 12.9's order), each within v."""
     a, t8 = st.a, t_R * float(st.header["R"]) / 8
     for name in ("u", "n_m", "n_z"):
         _require(
@@ -306,23 +361,63 @@ def _check_frame_and_rule(st, t_R):
         st, "n_m", np.abs((a["u"] * a["n_m"]).sum(axis=1)) > TAU, "not orthogonal to u"
     )
     _require(st, "n_z", np.abs(np.cross(a["u"], a["n_m"]) - a["n_z"]) > TAU, "not u x n_m")
-    out = (a["s_ev0"] > a["s_lo"]) | (a["s_hi"] > a["s_ev1"])
-    _require(st, "s_ev0", out, "the cell is not between its events")
+    _require(st, "claim_kind", a["claim_kind"] > CLAIM_3D, "a claim kind not 0 T1 / 1 3D")
+    b, j = st.sub, a["sub_stretch"].astype(np.int64)
+    ro = b["r_off"]
+    if (
+        len(ro) != len(b["v"]) + 1
+        or ro[0] != 0
+        or ro[-1] != len(b["rate"])
+        or (np.diff(ro) < 0).any()
+    ):
+        raise StationRefused("SubStretches.r_off", "-", "offsets do not index the rates")
+    if (j < 0).any() or (j >= len(b["v"])).any():
+        raise StationRefused(
+            "sub_stretch",
+            int(np.flatnonzero((j < 0) | (j >= len(b["v"])))[0]),
+            "no such sub-stretch",
+        )
+    k = np.arange(st.n) - b["station0"][j]
     _require(
-        st, "v", a["v"] * (a["s_hi"] - a["s_lo"]) / 2 > t8 * (1 + TAU), "beyond the rule"
+        st,
+        "sub_stretch",
+        (k < 0) | (k >= b["n_cells"][j]),
+        "not one of its sub-stretch's cells",
     )
-    _require(st, "owner_kind", a["owner_kind"] > OWNER_3D, "an owner kind not T1 / 3D")
-    _require(st, "n_cells", a["n_cells"] < 1, "no cell")
-    for part in SHEETS:
-        off, r = a[part + "_off"], np.abs(a[part + "_rate"]).max(axis=1, initial=0)
-        vmax = np.zeros(st.n)
-        np.maximum.at(vmax, np.repeat(np.arange(st.n), np.diff(off)), r)
-        _require(st, part + "_rate", vmax > a["v"] * (1 + TAU), "a rate above v")
+    for name in ("chain", "claim_kind", "stretch"):
+        _require(st, "SubStretches." + name, b[name][j] != a[name], "not the station's")
+    for name in ("s_ev0", "s_ev1", "n_m", "v"):
+        bad = ~np.isfinite(b[name]).reshape(len(b[name]), -1).all(axis=1)
+        _require(st, "SubStretches." + name, bad[j], "a value not finite")
+    out = (b["s_ev0"][j] > a["s_lo"]) | (a["s_hi"] > b["s_ev1"][j])
+    _require(st, "SubStretches.s_ev0", out, "the cell is not between its events")
+    # the rule on the cell as stored: its two ends each carry the rounding of a float64 at
+    # |s| (the producer's own check, 11.9: 4 ulp), so a cell of a few pm is not over-read
+    v, ulp4 = b["v"][j], 4.0 * np.finfo(float).eps * np.maximum(1.0, np.abs(a["s"]))
+    over = v * (a["s_hi"] - a["s_lo"] - ulp4) / 2 > t8 * (1 + TAU)
+    _require(st, "SubStretches.v", over, "beyond the rule")
+    _require(st, "SubStretches.n_cells", b["n_cells"][j] < 1, "no cell")
+    want = 2 * np.diff(a["m_off"]) + 4 * np.diff(a["w_off"])
+    _require(
+        st,
+        "SubStretches.r_off",
+        ro[j + 1] - ro[j] != want,
+        "not one rate an end of its content",
+    )
+    r = np.abs(b["rate"])
+    vmax = np.maximum.reduceat(np.r_[r, 0.0], ro[:-1]) if len(r) else np.zeros(len(b["v"]))
+    vmax = np.where(np.diff(ro) > 0, vmax, 0.0)
+    _require(
+        st,
+        "SubStretches.rate",
+        ~np.isfinite(vmax[j]) | (vmax[j] > v * (1 + TAU)),
+        "a rate above v",
+    )
 
 
 def check(st, R, t_R):
     """every held field as P3b 11.9 words it; the frame and the rule for the full set."""
-    if float(st.header["R"]) != R:
+    if abs(float(st.header["R"]) - R) > TAU * R:
         raise StationRefused("R", "-", "header %r, the builder %r" % (st.header["R"], R))
     _check_cells(st)
     _check_content(st)
@@ -333,10 +428,12 @@ def check(st, R, t_R):
 
 
 def _check_record(st):
-    """the station record's domain (the page's B and A rows): a side -1 or +1; K 80 or 160,
-    160 exactly when its cause is not NONE; K_grow a finite length >= 0."""
+    """the station record's domain (the page's B and A rows): a side -1 or +1 (none: SHEET-
+    SIDE); K 80 or 160, 160 exactly when its cause is not NONE; K_grow a finite length >= 0.
+    """
     a = st.a
-    _require(st, "substrate_side", np.abs(a["substrate_side"]) != 1, "a side not -1 / +1")
+    no_side = np.abs(a["substrate_side"]) != 1
+    _require(st, "substrate_side", no_side, "SHEET-SIDE: its sheet has no substrate side")
     k, c = a["K"].astype(np.int64), a["K_cause"].astype(np.int64)
     bad = ((k != 80) & (k != 160)) | (c >= len(K_CAUSES)) | ((k == 160) != (c != 0))
     _require(st, "K", bad, "K not 80 / 160, or 160 not exactly with a cause")
@@ -345,8 +442,9 @@ def _check_record(st):
 
 
 def record(st, k):
-    """station k's record (P10AE-R32) as the store takes it, its source the file's schema;
-    None where the file holds none (base 13's records hold none: P10AE-R28)."""
+    """station k's record (P10AE-R32) as the store takes it, its source the station file's
+    schema; None where none was read (read_record; base 13's records hold none: P10AE-R28).
+    """
     if "K" not in st.a:
         return None
     a = st.a
@@ -356,7 +454,7 @@ def record(st, k):
         K=int(a["K"][k]),
         K_cause=K_CAUSES[int(a["K_cause"][k])],
         K_grow=float(a["K_grow"][k]),
-        metal_definition=st.header["metal_definition"],  # T2: the one definition of metal
+        metal_definition=st.record_header["metal_definition"],  # T2: the one definition
     )
 
 
@@ -420,16 +518,20 @@ def from_base13(json_path, npz_path, wall_rates=None):
     return st
 
 
-def _sheet(st, part, k):
+def _sheet(st, sheet, k):
+    """station k's metal intervals on one sheet (0 own, 1 facing): [[x_lo, x_hi, cond]],
+    their conductors and whether each is SAME (m_relation 1)."""
     a = st.a
-    lo, hi = int(a[part + "_off"][k]), int(a[part + "_off"][k + 1])
-    x, c, rel = a[part + "_x"][lo:hi], a[part + "_cond"][lo:hi], a[part + "_rel"][lo:hi]
-    return [[float(x0), float(x1), int(ci)] for (x0, x1), ci in zip(x, c)], c, rel
+    lo, hi = int(a["m_off"][k]), int(a["m_off"][k + 1])
+    on = a["m_sheet"][lo:hi] == sheet
+    x0, x1, c = a["m_x_lo"][lo:hi][on], a["m_x_hi"][lo:hi][on], a["m_conductor"][lo:hi][on]
+    same = a["m_relation"][lo:hi][on] == RELATION_SAME
+    return [[float(p), float(q), int(ci)] for p, q, ci in zip(x0, x1, c)], c, same
 
 
 def canonical_heights(st, k):
     """THE ONE MIRROR (P10AE-R40, R41): station k's facing height (None: no facing sheet,
-    fac_h NaN) and dielectric segments (x0, h0, x1, h1) in the canonical frame of a section
+    h_facing NaN) and dielectric traces (x0, h0, x1, h1) in the canonical frame of a section
     problem, the own sheet's substrate at h < 0: a station whose record's substrate_side is
     +1 is read mirrored (h -> -h), -1 as it is. Refused by name: no record of the side
     (SHEET-SIDE: the lookup stage's field, never inferred here); a facing sheet that then
@@ -438,49 +540,80 @@ def canonical_heights(st, k):
     side = int(a["substrate_side"][k]) if "substrate_side" in a else None
     if side not in (-1, 1):
         raise StationRefused("substrate_side", k, "SHEET-SIDE: no own substrate side")
-    sgn, h = float(-side), float(a["fac_h"][k])
+    sgn, h = float(-side), float(a["h_facing"][k])
     h_f = None if np.isnan(h) else sgn * h
     if h_f is not None and not h_f > 0.0:
         why = "FACING-IN-SUBSTRATE: the facing sheet at h = %g in the canonical frame" % h_f
-        raise StationRefused("fac_h", k, why)
-    lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
-    segs = [(x0, sgn * h0, x1, sgn * h1) for x0, h0, x1, h1 in a["diel_seg"][lo:hi]]
+        raise StationRefused("h_facing", k, why)
+    lo, hi = int(a["w_off"][k]), int(a["w_off"][k + 1])
+    segs = [(x0, sgn * h0, x1, sgn * h1) for x0, h0, x1, h1 in a["w_seg"][lo:hi].tolist()]
     return h_f, segs
 
 
-def walls_of(st, k):
-    """station k's dielectric steps [[sheet, x_w, side, depth]] in the canonical frame
-    (canonical_heights; W-P10a-28): each wall segment vertical to one quantum, one end on a
-    sheet's plane, the other in that sheet's substrate, its side the field diel_side
-    (P3B-R20, never inferred); None if a segment is no such step or there is none."""
+def _steps(st, k):
+    """station k's dielectric steps ([sheet, x_w, side, depth], their traces' rows) in the
+    canonical frame (canonical_heights; E6: the traces of walls AND floors). A RIM: a trace
+    vertical to one quantum from a sheet's plane into that sheet's substrate, its side
+    w_side (the vacuum's, E2, never inferred), its foot inside the box only with its FLOOR:
+    a trace level to one quantum from the foot to the box's side on the rim's side. None if
+    a trace is neither (a bent or sloped trace is its pieces), a foot inside the box has no
+    floor, or a floor no rim; None too where there is no trace. walls_of and rates_of read
+    it."""
     a, q = st.a, SM.QUANTUM_UM
-    lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
-    (h_f, segs), out = canonical_heights(st, k), []
+    box, lo, hi = SM.A_R * float(st.header["R"]), int(a["w_off"][k]), int(a["w_off"][k + 1])
+    (h_f, segs), rims, floors = canonical_heights(st, k), [], []
     planes = [("own", 0.0, -1.0)] + ([("facing", h_f, 1.0)] if h_f is not None else [])
-    for (x0, h0, x1, h1), side in zip(segs, a["diel_side"][lo:hi]):
-        if abs(x1 - x0) > q:
+    for i, ((x0, h0, x1, h1), side) in enumerate(zip(segs, a["w_side"][lo:hi].tolist())):
+        if abs(h1 - h0) <= q:
+            floors.append(((h0 + h1) / 2, min(x0, x1), max(x0, x1), i))
+            continue
+        rim = [
+            p
+            for p in planes
+            if abs(x1 - x0) <= q and min(abs(h0 - p[1]), abs(h1 - p[1])) <= q
+        ]
+        far = [h for h in (h0, h1) if rim and rim[0][2] * (h - rim[0][1]) > q]
+        if len(rim) != 1 or len(far) != 1:
             return None
-        for sheet, y0, sgn in planes:
-            near, far = sorted((float(h0), float(h1)), key=lambda h: abs(h - y0))
-            if abs(near - y0) <= q and sgn * (far - y0) > q:
-                out.append([sheet, float(x0 + x1) / 2, int(side), sgn * (far - y0)])
-                break
-        else:
+        sheet, y0, sgn = rim[0]
+        rims.append(([sheet, (x0 + x1) / 2, side, sgn * (far[0] - y0)], far[0], [i]))
+    for r in rims:  # a foot inside the box (not on its bottom or top side) has one floor
+        (_, x_w, side, _), foot, rows = r
+        ends = (x_w, box) if side > 0 else (-box, x_w)
+        fl = [
+            f
+            for f in floors
+            if max(abs(f[0] - foot), abs(f[1] - ends[0]), abs(f[2] - ends[1])) <= q
+        ]
+        if len(fl) != (abs(foot) < box - q):
             return None
-    return out or None
+        rows += [f[3] for f in fl]
+        floors = [f for f in floors if f not in fl]
+    return None if floors or not rims else [(w, rows) for w, _, rows in rims]
+
+
+def walls_of(st, k):
+    """station k's dielectric steps [[sheet, x_w, side, depth]] (_steps), None if a trace is
+    no step or there is none."""
+    steps = _steps(st, k)
+    return None if steps is None else [w for w, _ in steps]
 
 
 def rates_of(st, k):
-    """station k's rate pairs, one a step of walls_of (its dielectric rows in order;
-    P10AE-R36): diel_rate's rows, a None each where the file lists none; under 'base13-sr1'
-    (no row) one pair, the adapter's wall_rate, else None."""
+    """station k's rates, one list a step of walls_of: the signed rates d(end)/ds of every
+    end of its traces, x0, h0, x1, h1 of the rim and of its floor (SubStretches.rate in
+    12.9's order; P10AE-R36: nothing in the box moves faster than the bound); under
+    'base13-sr1' (no trace) one pair, the adapter's wall_rate, else None."""
     a = st.a
     if st.schema == SCHEMA_B13:
         return [a["wall_rate"][k].tolist() if "wall_rate" in a else None]
-    lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
-    if "diel_rate" not in a:
-        return [None] * (hi - lo)
-    return [r.tolist() for r in a["diel_rate"][lo:hi]]
+    j, rate = int(a["sub_stretch"][k]), st.sub["rate"]
+    base = int(st.sub["r_off"][j]) + 2 * int(a["m_off"][k + 1] - a["m_off"][k])
+    steps = _steps(st, k) or []
+    return [
+        [float(r) for i in rows for r in rate[base + 4 * i : base + 4 * i + 4]]
+        for _, rows in steps
+    ]
 
 
 def raw_reading(st, k, process):
@@ -489,21 +622,21 @@ def raw_reading(st, k, process):
     its height in the canonical frame (canonical_heights: the own substrate at h < 0;
     P10AE-R40), kappa = kap; no ground (P5-R2: every conductor but the own one is OTHER).
     The metal law is not a field of the SMP. process = {R, profile, layers, eps_sub}."""
-    own, c, rel = _sheet(st, "own", k)
-    at_edge = [ci for (x0, _, ci), r in zip(own, rel) if x0 == 0.0 and r == 0]
+    own, c, same = _sheet(st, 0, k)
+    at_edge = [ci for (x0, _, ci), s in zip(own, same) if x0 == 0.0 and s]
     if len(at_edge) != 1:
-        raise StationRefused("own_x", k, "not one own-conductor interval at the own edge")
-    for part in SHEETS:
-        _, cp, rp = (own, c, rel) if part == "own" else _sheet(st, part, k)
-        if ((cp == at_edge[0]) != (rp == 0)).any():
-            raise StationRefused(part + "_rel", k, "SAME is not the own conductor")
+        raise StationRefused("m_x_lo", k, "not one own-conductor interval at the own edge")
+    for sheet in (0, 1):
+        _, cp, sp = (own, c, same) if sheet == 0 else _sheet(st, 1, k)
+        if ((cp == at_edge[0]) != sp).any():
+            raise StationRefused("m_relation", k, "SAME is not the own conductor")
     h_f, _ = canonical_heights(st, k)
-    facing = None if h_f is None else dict(g=h_f, intervals=_sheet(st, "fac", k)[0])
+    facing = None if h_f is None else dict(g=h_f, intervals=_sheet(st, 1, k)[0])
     info = dict(station=int(k), chain=int(st.a["chain"][k]), s=float(st.a["s"][k]))
     info["substrate_side"] = int(st.a["substrate_side"][k])  # +1: read mirrored (R40)
     walls = walls_of(st, k) if st.a["flags"][k] & WALL_FLAGS else []
     if walls is None:
-        raise StationRefused("diel_seg", k, "a dielectric that is no step (WALL-NOT-STEP)")
+        raise StationRefused("w_seg", k, "a dielectric that is no step (WALL-NOT-STEP)")
     return dict(
         process,
         own=own,
@@ -522,13 +655,23 @@ def _skip(st, k, wq):
     switch off; WALL-FACING, WALL-FLOOR (P10AE-R37); else the rate's: WALL-NO-RATE,
     WALL-RATE above GAMMA_MAX (P10AE-R36); under
     'base13-sr1', which holds no problem of a wall station (W-P10a-29), the rate's or WALL;
-    WALL-NOT-STEP: a dielectric that is no step), not a section or an error of the reading
-    (base 13's status)."""
+    WALL-NOT-STEP: a dielectric that is no step; WALL-SIDE: a trace whose vacuum side is
+    undecided, E2), not a section or an error of the reading (base 13's status); under
+    'p3b-stations-1' first TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED
+    (bit 5, E7: raw)."""
+    a = st.a
     if st.bad[k]:
         return "REFUSED"
     if wq[k] == 0:
-        return "ANCHOR" if st.a["flags"][k] & FLAG_ANCHOR else "WEIGHT-0"
-    if st.a["flags"][k] & WALL_FLAGS:
+        return "WEIGHT-0"
+    if st.schema == SCHEMA_P3B and a["flags"][k] & (FLAG_TRUNC_COND | FLAG_WALL_CURVED):
+        return "TRUNC-COND" if a["flags"][k] & FLAG_TRUNC_COND else "WALL-CURVED"
+    if (
+        st.schema == SCHEMA_P3B
+        and (a["w_side"][a["w_off"][k] : a["w_off"][k + 1]] == 0).any()
+    ):
+        return "WALL-SIDE"
+    if a["flags"][k] & WALL_FLAGS:
         if st.schema == SCHEMA_B13:
             rated = "wall_rate" in st.a
             return (SM.rate_cause(rates_of(st, k)) if rated else None) or "WALL"
@@ -545,18 +688,29 @@ def _skip(st, k, wq):
 
 FIELDS_READ = {
     SCHEMA_B13: ("chain", "s_lo", "s_hi", "flags", "status", "problem"),
-    SCHEMA_P3B: (
-        "owner_stretch",
-        "owner_kind",
+    SCHEMA_P3B: (  # LIST StationList's, then LIST SubStretches's (named so)
+        "claim_kind",
+        "stretch",
         "chain",
         "s",
         "s_lo",
         "s_hi",
+        "sub_stretch",
         "kap",
         "flags",
-    )
-    + tuple("%s_%s" % (p, f) for p in SHEETS for f in ("off", "x", "cond", "rel"))
-    + ("fac_h", "diel_off", "diel_seg", "diel_side"),
+        "m_off",
+        "m_sheet",
+        "m_x_lo",
+        "m_x_hi",
+        "m_conductor",
+        "m_relation",
+        "h_facing",
+        "w_off",
+        "w_seg",
+        "w_side",
+        "SubStretches.r_off",
+        "SubStretches.rate",
+    ),
 }
 
 
@@ -632,7 +786,7 @@ def fold(st, process=None):
     return dict(
         schema=st.schema,
         fields_read=list(FIELDS_READ[st.schema])
-        + [f for f in ("diel_rate", "wall_rate", "substrate_side") if f in st.a],
+        + [f for f in ("wall_rate",) + RECORD_COMPARED if f in st.a],
         not_held=list(st.header.get("not_held", [])),
         shas=shas,
         smps=smps,

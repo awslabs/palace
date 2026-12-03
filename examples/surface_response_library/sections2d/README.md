@@ -24,7 +24,7 @@ these files.
 | `axisym.py` | the curved section (`Model.Axisymmetric`; the response per unit length) |
 | `build.py` | one build: every leg at the corner levels, the record's orders, the one retry, the served Q under the library's limit form, a work directory |
 | `store.py` | the build written to the store as the ruled page makes it (entry.json, entry.npz, records/), the lock, the trace tool; the index is the job driver's |
-| `stations.py` | the identification's stations read (`p3b-stations-1`; base 13's records by the adapter `base13-sr1`), folded by sha |
+| `stations.py` | the identification's stations read as P3b writes them (`p3b-stations-1`: LIST StationList and SubStretches) with the station record beside them (`read_record`); base 13's records by the adapter `base13-sr1`; folded by sha |
 | `cover_ref.py` | the section cover of record, ported (K4 in 2D, round 13's greedy) |
 | `plan.py` | the library's build plan: a bounded cover of built representatives; the run-time choice |
 
@@ -66,8 +66,11 @@ has indexed them.
 
 ## The plan of a library's sections
 
-`stations.read` (or `stations.from_base13` until the identification writes its list) ->
-`stations.fold` (the member stations' SMPs by sha, weights in 1-pm quanta; a station of
+`stations.read(path, R, t_R)` (the producer's station file: header.json listing every
+array, one `<list>.<name>.npy` a field) -> `stations.read_record(st, record_path)` (the
+lookup stage's record beside it: each sheet's z and substrate side, StationSMP's K, K_cause,
+K_grow; until the product writes it, a lane tool's stand-in) (or `stations.from_base13`)
+-> `stations.fold` (the member stations' SMPs by sha, weights in 1-pm quanta; a station of
 weight zero, a wall, a refused one: counted, no member) -> `plan.plan(smps, shas, weight,
 radius_R)` (a product plan at t - t / 8) -> the representatives in rank order; at run time
 `plan.serve` picks the first within t. The distance is K4 in 2D with the curvature clause
@@ -79,7 +82,11 @@ section problem has the own sheet's substrate at h < 0: a station whose record's
 every wall, by the one function `stations.canonical_heights`, so one entry serves both
 sides; no record of the side is refused `SHEET-SIDE` (the side is the lookup stage's,
 never inferred here), a facing sheet then in the own substrate's half is refused by name
-(P10AE-R40, R41); `fac_h` NaN: no facing sheet.
+(P10AE-R40, R41); `h_facing` NaN: no facing sheet. A dielectric step is read from the
+producer's traces (erratum E6: walls and floors): a rim vertical to 1 pm from a sheet's
+plane into its substrate, its foot inside the box only with its floor; a bent or sloped
+trace is `WALL-NOT-STEP`; a trace of undecided side `WALL-SIDE`; a station on a TRUNC-COND
+claim `TRUNC-COND`, one with a curved trace `WALL-CURVED`: counted, no member.
 
 ## Named states and switches
 

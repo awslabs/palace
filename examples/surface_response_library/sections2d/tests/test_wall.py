@@ -242,31 +242,30 @@ class WallKeyTest(unittest.TestCase):
 
 
 class WallStationTest(unittest.TestCase):
-    def fold(self, side=1, xw=5.0, rate=0.0, seg=None, fac_h=np.nan):
-        """three wall stations after three plain ones: a step (x_w 5, the pocket's side the
-        field diel_side, both ends' dx_w / ds the rate: None, the field not in the file;
-        seg: another segment; fac_h a number: a facing sheet of OTHER metal), a sloped
-        segment, a segment off the sheet's plane."""
+    def fold(self, side=1, xw=5.0, rate=0.0, segs=None, fac_h=np.nan):
+        """three wall stations after three plain ones (one sub-stretch, cells of 5 nm): a
+        step (x_w 5, its vacuum side the field w_side, the rate at every end of its trace;
+        segs: other traces; fac_h a number: a facing sheet of OTHER metal), a sloped trace,
+        a trace off the sheet's plane."""
         from sections2d import stations as ST
         from sections2d.tests import test_stations as TS
 
-        own, A = [(0.0, 2.6, 0, 0)], TS.A
-        fac = [] if np.isnan(fac_h) else [(-A, A, 1, 1)]
+        own, A = [(0.0, 2.6, 0, TS.SAME)], TS.A
+        fac = [] if np.isnan(fac_h) else [(-A, A, 1, TS.OTHER)]
         rows = TS.ROWS[:3] + [
-            (1, 1, s, s + 0.2, ST.FLAG_WALL_INSIDE, own, fac_h, fac)
-            for s in (0.0, 0.2, 0.4)
+            (1, 1, s, s + 0.005, ST.FLAG_WALL_INSIDE, own, fac_h, fac)
+            for s in (0.0, 0.005, 0.01)
         ]
-        diel = {
-            3: [seg or (xw, 0.0, xw, -A)],
-            4: [(5.0, 0.0, 5.3, -A)],
-            5: [(5.0, -1.0, 5.0, -A)],
-        }
-        a = TS.synth(rows, diel)
-        a["diel_side"][0] = side
-        if rate is not None:
-            a["diel_rate"] = np.full((len(a["diel_seg"]), 2), float(rate))
+        walls = {3: segs or [(xw, 0.0, xw, -A)], 4: [(5.0, 0.0, 5.3, -A)]}
+        walls[5] = [(5.0, -1.0, 5.0, -A)]
+        lists = TS.synth(rows, walls)
+        S, B = lists["StationList"], lists["SubStretches"]
+        S["w_side"][0] = side
+        lo = B["r_off"][1] + 2 * (S["m_off"][4] - S["m_off"][3])
+        B["rate"][lo : lo + 4 * len(walls[3])] = rate
+        B["v"][1] = abs(rate) if np.isfinite(rate) else 0.0
         with tempfile.TemporaryDirectory() as tmp:
-            return ST.fold(ST.read(TS.write(tmp, a), S.R_UM, 0.02), TS.PROCESS)
+            return ST.fold(TS.stations(tmp, lists), TS.PROCESS)
 
     def test_the_side_is_the_field_and_the_step_is_held(self):
         """W-P10a-28, P3B-R20, P10AE-R34: switch off: the step WALL, the others
@@ -282,7 +281,7 @@ class WallStationTest(unittest.TestCase):
             self.assertEqual(
                 out["smps"][out["problem_of"][3]]["walls"], [["own", 5.0, side, 5.7]]
             )
-        self.assertEqual(self.fold(0)["refused"]["diel_side"]["stations"], 1)
+        self.assertEqual(self.fold(0)["skipped"]["WALL-SIDE"][0], 1)  # E2: undecided
 
     def test_a_far_ring_step_stays_WALL(self):
         """P10AE-R34: a step at |x_w| >= 2.7 R (5.3 um) is no member with the switch on."""
@@ -292,19 +291,16 @@ class WallStationTest(unittest.TestCase):
 
     def test_a_step_is_served_only_within_the_rate_bound(self):
         """P10AE-R36: a rim whose |dx_w / ds| is above GAMMA_MAX is held WALL-RATE, no plan
-        member; one at half the bound (either sign) is served; with no rate (the field not
-        in the file) held WALL-NO-RATE; a rate not finite refused by name at its station."""
+        member; one at half the bound (either sign) is served; a rate not finite refused by
+        name at the stations of its sub-stretch (the producer's lists always hold a rate an
+        end: WALL-NO-RATE is the base-13 adapter's alone)."""
         g = S.GAMMA_MAX
-        for rate, cause in (
-            (2 * g, "WALL-RATE"),
-            (-1.0, "WALL-RATE"),
-            (None, "WALL-NO-RATE"),
-        ):
+        for rate, cause in ((2 * g, "WALL-RATE"), (-1.0, "WALL-RATE")):
             out = self.fold(rate=rate)
             self.assertEqual(out["skipped"][cause][0], 1, rate)
             self.assertFalse(any(m.get("walls") for m in out["smps"]), rate)
         for rate in (np.nan, -np.inf):
-            got = self.fold(rate=rate)["refused"]["diel_rate"]
+            got = self.fold(rate=rate)["refused"]["SubStretches.rate"]
             self.assertEqual((got["stations"], got["first"]), (3, 3), rate)
         for rate in (0.5 * g, -0.5 * g, g):
             out = self.fold(rate=rate)
@@ -315,8 +311,8 @@ class WallStationTest(unittest.TestCase):
         """P10AE-R37: in the station list a step on the facing sheet is held WALL-FACING,
         an own step whose floor lies inside the box WALL-FLOOR: counted, no plan member."""
         for kw, cause in (
-            (dict(seg=(5.0, 0.0, 5.0, -2.0)), "WALL-FLOOR"),
-            (dict(seg=(5.0, 3.0, 5.0, A), fac_h=3.0), "WALL-FACING"),
+            (dict(segs=[(5.0, 0.0, 5.0, -2.0), (5.0, -2.0, A, -2.0)]), "WALL-FLOOR"),
+            (dict(segs=[(5.0, 3.0, 5.0, A)], fac_h=3.0), "WALL-FACING"),
         ):
             out = self.fold(**kw)
             self.assertEqual(out["skipped"][cause][0], 1, cause)

@@ -615,6 +615,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     See `examples/surface_response_library/sections2d/README.md`.
     Palace's compiled code does not
     read these files: no output and no value changes.
+  - THE 2D SECTION BUILDER READS THE PRODUCER'S STATION FILES (identification v2, package
+    P10a, the sections follow-up; rulings P10AE-R41 (c), R42): `sections2d/stations.py` reads
+    LIST StationList and LIST SubStretches as package P3b writes them (its note 12.9 with the
+    errata E2, E5, E6, E7: the header listing every array with its dtype, shape and sha256,
+    one `<list>.<name>.npy` a field; the metal intervals of both sheets in one list, the rates
+    of every content end per sub-stretch, the dielectric traces of walls and floors with the
+    vacuum's side); a station on a TRUNC-COND claim or with a curved wall trace, or whose
+    trace side is undecided, is skipped by name (`TRUNC-COND`, `WALL-CURVED`, `WALL-SIDE`).
+    THE STATION RECORD (the own sheet's substrate side, K, K_cause, K_grow) is read beside the
+    station file by `stations.read_record` (the lookup stage's form; a station on a sheet of
+    no side refused `SHEET-SIDE`). Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
