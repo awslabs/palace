@@ -174,6 +174,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
     from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the domain energies of boundary mode simulations, which omitted the out-of-plane
+    electric field and the in-plane magnetic flux density: the magnetic energy of a
+    quasi-TEM mode was nearly zero, and the electric energy of a mode with a longitudinal
+    field was incomplete (a TM mode of a hollow guide lost 36% to 41% of it).
+    [PR 1308](https://github.com/awslabs/palace/pull/1308).
 
 #### Documentation
 
