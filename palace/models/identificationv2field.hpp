@@ -36,9 +36,11 @@ namespace identv2
 // THE MESH SIDE OF THE APPLICATION OF STORED RESPONSES (package P7; design note 12). This
 // unit reads the stored library (commit p7-3; ruling P7-R3): the index and, per build, its
 // entry.json and entry.npz in the form of the shared schema page of record
-// (v1/lanes/idv2-schema/SCHEMA.md, draft 6b, decision 2488), every check of the page's
-// section R run in its order, each refusal by the page's name. records/ is never opened.
-// The mesh side (commit p7-4a; below the dump) places and locates the stored walls.
+// (v1/lanes/idv2-schema/SCHEMA.md, draft 7c2, decision 2509), every check of the page's
+// section R the reader owns run in its order, each refusal by the page's name (the key
+// digest, F4's sequences, the cross terms and the 256-row bound are the Python tools'
+// alone: SCH-R31, R9). records/ is never opened. The mesh side (commit p7-4a; below the
+// dump) places and locates the stored walls.
 //
 
 // A refusal by a check of the schema page: the check's name (its section R: VERSION,
@@ -52,19 +54,21 @@ struct StoreRefusal
 inline constexpr const char *kStoreRefusalReason = "STAMP";
 
 // One listed build, as its index row names it (page I3): family "3D" (Entries3D, with its
-// kind) or "SECTION" (Sections, with its rank).
+// kind) or "SECTION" (Sections); its rank (a key's, both lists), none for an entry built
+// for a box (I4).
 struct StoreIndexRow
 {
   std::string family, key, kind, name, entry_json_sha256, state;
   bool served = false;
-  int rank = -1;
+  std::optional<std::int64_t> rank;  // FIELD-TYPE beyond 64 bits (review MINOR-5)
 };
 
 // THE INDEX <store>/process-library.json (page I3, Version 4), read once a run. `fields`:
 // the file as read (an entry's compared stamps equal its fields as JSON values, T1); the
-// rows of Entries3D then Sections as listed; per key whose served marks break SCH-R16 (a
-// product library: not exactly one served build of the key) the refusal SERVED. A refused
-// index
+// rows of Entries3D then Sections as listed; per key the refusal of the index's half of
+// R11 and I3: SERVED where its served marks break SCH-R16 (a product library: not exactly
+// one served build of the key and family), else RANK (a key of two ranks, or a rank of two
+// keys, in one list). A refused index
 // (`refusal` set) holds nothing else.
 struct StoreIndex
 {
@@ -90,7 +94,7 @@ enum class StoreRunKind : std::uint8_t
 // (TEST-LIBRARY, SCH-R16). check_npz_sha256: entry.json's npz_sha256 checked against the
 // archive (NPZ-SHA, page F5 (1): the product checks it only under a developer option).
 // json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
-// load): the page's R1, R2 and R10 alone, no archive opened (has_arrays false; its
+// load): the page's R1, R2, R10 and R11 alone, no archive opened (has_arrays false; its
 // archive's checks R3 to R9 run at the build's full read, which may still refuse it).
 struct StoreReadOptions
 {
@@ -126,8 +130,9 @@ std::vector<WallComponent> FindWallComponents(std::span<const std::int32_t> tria
                                               std::span<const std::uint8_t> sheet);
 
 // Rulings P7-R30, R31 and SCH-R29 (= P7M-R14; the anchor rule is order-free) on the
-// components: NO-SHEET-CONTACT (a component without a SHEET contact, or no SHEET contact of
-// group 0) for every run; for a run in refused_runs, NO-SHARED-GROUP when a component is
+// components: NO-SHEET-CONTACT (a component without a SHEET contact, no SHEET contact of
+// group 0, or a group with FAR-FACE contacts only: page G6) for every run; for a run in
+// refused_runs, NO-SHARED-GROUP when a component is
 // not ANCHORED: it holds no SHEET contact of group 0 nor of a group that has a SHEET
 // contact on a component holding one of group 0 (SHEET contacts only on both sides: a
 // far-face contact anchors nothing until measured, P7M-R13). std::nullopt: none.
@@ -152,11 +157,11 @@ std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &
 // every slot's responses, a NOT-BUILT or WALL one with its basis alone: X1, X4), what the
 // core's at-load checks make of it (design note 2.4), and the page's arrays the core does
 // not hold: per vertex the sheet flag (3D: 0 free, 1 SHEET, 2 FAR-FACE), CHECK2's
-// combination (C's row 1) and per response both check energies (QC), and per owned sub-slot
-// its distinct segments (seg_s<i>, two ends x y z each). A sub-slot's segments enter
-// StoredEntry as one polyline per chain of segments joined end to end at equal points (a
-// sub-slot can hold separate pieces); a 3D wall's components (information, P7-R31). A
-// refused build holds its refusal and nothing to serve.
+// combination (C's row 1) and per response both check energies (QC; both families, F4), and
+// per owned sub-slot its distinct segments (seg_s<i>, two ends x y z each). A sub-slot's
+// segments enter StoredEntry as one polyline per chain of segments joined end to end at
+// equal points (a sub-slot can hold separate pieces); a 3D wall's components (information,
+// P7-R31). A refused build holds its refusal and nothing to serve.
 struct StoredBuild
 {
   StoreIndexRow row;
@@ -173,11 +178,12 @@ struct StoredBuild
 };
 
 // Read one listed build: every check of the page's section R in its order, R1 (entry.json)
-// to R10 (the stamps against the index, the Test flag, the listing), and between R7 and R8
-// WallComponentRefusal on a 3D wall's components (NO-SHEET-CONTACT for every run,
-// NO-SHARED-GROUP for a Maxwell run only); then the core's PrepareStoredEntry.
+// to R10 (the stamps against the index, the Test flag, the listing) and R11 (BOX, RANK),
+// and between R7 and R8 WallComponentRefusal on a 3D wall's components (NO-SHEET-CONTACT
+// for every run, NO-SHARED-GROUP for a Maxwell run only); then the core's
+// PrepareStoredEntry. A NOT-BUILT build without entry.npz: R9's SLOTS from entry.json.
 // `listed_twice`: its name is listed more than once (LISTING). With options.json_only: R1,
-// R2 and R10 alone (ruling P6-R24 (a)).
+// R2, R10 and R11 alone (ruling P6-R24 (a)).
 StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options);
@@ -246,25 +252,43 @@ void WriteOwnerDump(const fs::path &dir, const std::map<std::string, std::string
 // ruled 7-point walk is commit p7-4b's) and no product path calls it yet.
 //
 
-// One placement of a stored 3D build at an owner (design note 3; schema page H2), from a
-// developer list (P6's lookup hands the same later): the owner's canonical index (P4's
-// order), the build's name in the index, the member's F1 frame (O_m in um, M_m row-major
-// with rows e1 and e2, z_m in um) and its owned slots. No conductor map (ruling P7-R33):
-// each group's potential is read by position at its placed SHEET contacts.
+// One candidate of an owner, in the rank of page I3's scan (P6's lookup hands them): the
+// build's name in the index and THE READING PAIR the run takes (page H2: i_r the
+// representative's reading in its problem record, i_m the member's matched one).
+struct PlacementCandidate
+{
+  std::string build;
+  std::array<std::int64_t, 2> reading = {0, 0};
+};
+
+// One placement of a stored 3D build at an owner (design note 3; schema page H2, I3), from
+// a developer list (P6's lookup hands the same later): the owner's canonical index (P4's
+// order), its candidates in rank, the member's reading frame (O_m in um, M_m row-major with
+// rows e1 and e2: the frame of its reading i_m, in the device frame), its sheet's z (z_m,
+// um) and substrate side (-1 or +1: the side of the sheet its substrate lies on, page B),
+// and its owned slots. `build`, `reading`: the candidate that serves it (ServeCandidates);
+// none: `build` empty and `fallback` the reason. No conductor map (ruling P7-R33): each
+// group's potential is read by position at its placed SHEET contacts.
 struct Placement
 {
   std::int64_t owner = -1;
-  std::string build;
+  std::vector<PlacementCandidate> candidates;
   std::array<double, 2> origin = {0.0, 0.0};
   std::array<double, 4> frame = {1.0, 0.0, 0.0, 1.0};
   double z = 0.0;
+  int substrate_side = 1;
   std::vector<int> owned_slots;
+  std::string build;
+  std::array<std::int64_t, 2> reading = {0, 0};
+  std::string fallback;
+  std::vector<std::string> passed_over;  // per candidate passed over, in rank: its word
 };
 
-// The developer list {"Placements": [{"Owner", "Build", "O", "M", "z", "OwnedSlots"}]}:
-// every field required, typed and finite, no other field, owners strictly increasing, M
-// orthonormal entrywise to 1e-12 (page H4's bar). Throws std::runtime_error naming what
-// fails.
+// The developer list {"Placements": [{"Owner", "Candidates": [{"Build", "Reading": [i_r,
+// i_m]}], "O", "M", "z", "SubstrateSide", "OwnedSlots"}]}: every field required, typed and
+// finite, no other field, owners strictly increasing, at least one candidate, i_r and i_m
+// not negative, SubstrateSide -1 or +1, M orthonormal entrywise to 1e-12 (page H4's bar).
+// Throws std::runtime_error naming what fails. No candidate is served yet.
 std::vector<Placement> ParsePlacementList(const nlohmann::json &list);
 
 // THE OWNER BLOCKS (design note 19.2): owner o of `work` (canonical order) goes to the rank
@@ -273,10 +297,11 @@ std::vector<Placement> ParsePlacementList(const nlohmann::json &list);
 // owner to rank 0). The blocks depend on the work and P alone.
 std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks);
 
-// Each placement's work, its build's stored triangle count (the rows of T), read on the
-// root from T's NPY header and broadcast; 0 for a build not listed or whose archive gives
-// no T (it goes to the fallback when read). The index holds no count (a gap of the page):
-// the root reads each used archive once. Collective.
+// Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
+// rows of T) of its first candidate whose index row is BUILT, read on the root from T's NPY
+// header and broadcast; 0 where none is, or its archive gives no T (it goes to the fallback
+// when read). The index holds no count (a gap of the page): the root reads each such
+// archive once. A property of the list and the store, never of a rank's reads. Collective.
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
                                         const std::vector<Placement> &placements,
                                         MPI_Comm comm);
@@ -294,6 +319,39 @@ struct HeldEntries
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
                  const std::vector<std::string> &names, const StoreReadOptions &options);
 
+// THE PLACEMENT'S MAP of a stored 3D build at a member (page H2; N4): with (O_r, M_r) the
+// representative's reading i_r's frame (problem.frames[i_r]; a converted entry, whose
+// problem is null: O_r = 0, M_r = I and i_r 0 only) and (O_m, M_m) the member's,
+// M_p = M_r^T M_m and O_p = O_m - O_r M_p: x_u = O_p + x M_p in plan (a reflection when
+// det M_p < 0); z_u = z_m + s_z (z - z0) with s_z = +1 where the member's sheet's substrate
+// side is the entry's (B), else -1; a normal as a vector, n_u = (n_xy M_p, s_z n_z).
+struct PlacedFrame
+{
+  std::array<double, 2> origin{};                      // O_p, um
+  std::array<double, 4> frame = {1.0, 0.0, 0.0, 1.0};  // M_p, row-major
+  double z_member = 0.0, z0 = 0.0;                     // z_m and the entry frame's z0, um
+  int s_z = 1;
+};
+// std::nullopt where i_r is not a reading of the entry or i_m is negative (READING).
+std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
+                                              const std::array<std::int64_t, 2> &reading,
+                                              const StoredBuild &build);
+std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x);   // um
+std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n);  // unit
+
+// THE PASS-OVER (page I3 and R's footer; ruling P7-R36): each placement of `block` is
+// served by its first candidate in rank whose index row is BUILT (a 3D build; in a product
+// library the key's SERVED build, SCH-R22), read whole (R1 to R11) and not refused, not
+// built for a box (I4: never offered; ruling P7-R45), a 3D wall, whose reading pair
+// composes a frame; a candidate passed over adds its word to `passed_over`: LISTING (not
+// listed), its row's state (NOT-BUILT, WALL), FAMILY, SERVED, its refusal's check, BOX,
+// READING. Every candidate read is held (read once, kept). None serves: `build` empty,
+// `fallback` NOT-BUILT where no candidate's row is BUILT and one is NOT-BUILT, else STAMP
+// (the page's 'none passes'). Not collective.
+void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
+                     const fs::path &store, const StoreIndex &index,
+                     const StoreReadOptions &options);
+
 // DELTA_OUT (design note 19.9; a named setting, S0.6): a wall point outside every cell by
 // at most this many R is evaluated by the nearest boundary cell's polynomial extended.
 inline constexpr double kDeltaOutOverR = 0.01;
@@ -308,9 +366,11 @@ inline constexpr double kDeltaOutOverR = 0.01;
 // cell, whose polynomial is extended there when that distance is at most `delta_out`;
 // beyond, the vertex is held by none and its placement goes to the fallback, reason DRIVE
 // (`drive`, its count of such vertices). Only a build of state BUILT, read with its arrays
-// and not refused, a 3D wall, is placed; any other placement has no vertex and is counted
-// to the fallback (`unplaced`; the load's reason is its build's: NOT-BUILT, WALL, the
-// refusal). No decision reads a rank, an element number or the locator's own tolerances.
+// and not refused, a 3D wall, is placed, by the frame its served reading pair composes
+// (`build` and `reading` of ServeCandidates; ComposePlacedFrame, PlacedPoint); any other
+// placement has no vertex and is counted to the fallback (`unplaced`; the reason is its
+// build's: NOT-BUILT, WALL, the refusal, READING; or its `fallback`). No decision reads a
+// rank, an element number or the locator's own tolerances.
 // Collective. (LocatePlacedWalls and EvaluatePlacedVertices are
 // defined in identificationv2placement.cpp, the one unit of this header that calls the
 // locator.)

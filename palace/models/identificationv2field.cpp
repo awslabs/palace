@@ -111,6 +111,17 @@ bool HasKind(const json &value, unsigned kinds)
          ((kinds & kNull) && value.is_null());
 }
 
+// An integer beyond a signed 64-bit one (nlohmann::json holds a positive integer as
+// unsigned): the rank, the substrate side and the reading indices are read as std::int64_t
+// and compared as written; beyond it FIELD-TYPE (review MINOR-5; ruling P7-R45). Their type
+// is R1's alone.
+bool BeyondInt64(const json &value)
+{
+  return value.is_number_unsigned() &&
+         value.get<std::uint64_t>() >
+             static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+}
+
 // C4 on one object: VERSION first (where the spec names one), then FIELD-MISSING,
 // FIELD-EXTRA, FIELD-TYPE; nothing is defaulted.
 void Strict(const json &d, const FieldSpec &spec, const std::string &where,
@@ -181,12 +192,12 @@ const FieldSpec kLayerSpec = {{"Thickness", kFloat}, {"Permittivity", kFloat}};
 const FieldSpec kLimitFormSpec = {{"form", kStr}, {"exponents", kDict | kNull}};
 const FieldSpec kChangeSpec = {
     {"utc", kStr}, {"key", kStr}, {"from", kStr}, {"to", kStr}, {"why", kStr}};
-const FieldSpec kRow3DSpec = {{"key", kStr},   {"kind", kStr},
-                              {"name", kStr},  {"entry_json_sha256", kStr},
-                              {"state", kStr}, {"served", kBool}};
+const FieldSpec kRow3DSpec = {
+    {"key", kStr},   {"kind", kStr},    {"name", kStr},        {"entry_json_sha256", kStr},
+    {"state", kStr}, {"served", kBool}, {"rank", kInt | kNull}};
 const FieldSpec kRowSectionSpec = {
     {"key", kStr},   {"name", kStr},    {"entry_json_sha256", kStr},
-    {"state", kStr}, {"served", kBool}, {"rank", kInt}};
+    {"state", kStr}, {"served", kBool}, {"rank", kInt | kNull}};
 const FieldSpec kEntrySpec = {{"entry_version", kInt},
                               {"family", kStr},
                               {"kind", kStr},
@@ -211,25 +222,38 @@ const FieldSpec kEntrySpec = {{"entry_version", kInt},
                               {"stamps", kDict},
                               {"recorded", kDict},
                               {"proof", kDict},
-                              {"created_utc", kStr}};
+                              {"created_utc", kStr},
+                              {"rank", kInt | kNull},
+                              {"box_of", kDict | kNull},
+                              {"substrate_side", kInt}};
 
 FieldSpec EntrySpec(const std::string &family)
 {
   auto spec = kEntrySpec;
   if (family == "SECTION")
   {
-    spec.insert(spec.end(), {{"smp", kDict}, {"rank", kInt}});
+    spec.push_back({"smp", kDict});
   }
   else
   {
-    spec.push_back({"frame", kDict});
+    spec.insert(spec.end(), {{"frame", kDict}, {"problem", kDict | kNull}});
   }
   return spec;
 }
 
 // The not_built causes of the page (X2).
-const std::set<std::string> kNotBuiltCauses = {
-    "MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG"};
+const std::set<std::string> kNotBuiltCauses = {"MESH-GATE",   "CONTENT",  "CONDUCTORS",
+                                               "CONVERGENCE", "CAP",      "PROFILE",
+                                               "LEG",         "OWNERSHIP"};
+
+// B's K domain, the stored K's and its record's alike (SCH-R36): K 80 or 160, K_cause NONE
+// or one of the four causes, 160 exactly when the cause is not NONE.
+bool KDomainOk(std::int64_t K, const std::string &cause)
+{
+  static const std::set<std::string> causes = {"NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL",
+                                               "BOTH", "UNDECIDED"};
+  return (K == 80 || K == 160) && causes.count(cause) && (K == 160) == (cause != "NONE");
+}
 
 // R1 on every nested object of B (C4) and the enumerations inside them; then the not_built
 // pairing (SCH-R25) and the levels (SCH-R24: FIELD-TYPE for a level that is not a number,
@@ -263,6 +287,23 @@ void CheckNested(const json &e)
   {
     Strict(e.at("convergence"), {{"eps_conv", kFloat}, {"r_bar", kFloat}, {"types", kDict}},
            "convergence");
+  }
+  if (!e.at("box_of").is_null())
+  {
+    Strict(
+        e.at("box_of"),
+        {{"parent", kStr}, {"region", kDict}, {"region_sha256", kStr}, {"declared", kDict}},
+        "box_of");
+  }
+  if (!section && !e.at("problem").is_null())
+  {
+    Strict(e.at("problem"),
+           {{"readings", kList},
+            {"frames", kList},
+            {"K", kInt},
+            {"K_cause", kStr},
+            {"K_grow", kFloat}},
+           "problem");
   }
 }
 
@@ -305,12 +346,28 @@ void CheckEnumerations(const json &e)
   }
 }
 
-// The levels (SCH-R24, R25: FIELD-TYPE for a level that is not a number; LEVELS for one
-// that is not positive and finite, levels not strictly decreasing, or none in an entry
-// that is not converted: page draft 6b, '[] only for a CONVERTED entry') and the box's
-// corners (numbers: 3 a 3D entry's, 2 a section's).
+// The box and the levels (B, X1; SCH-R24, R25, R45), in the reference reader's order: the
+// box three numbers a side (a section's two), or {lo [], hi []} only in a NOT-BUILT build
+// with npz_sha256 null (FIELD-TYPE); a level that is not a number FIELD-TYPE; LEVELS for
+// none in a BUILT or WALL entry not converted (a NOT-BUILT's = the levels meshed, possibly
+// none), a level not positive and finite, or levels not strictly decreasing.
 void CheckLevelsAndBox(const json &e)
 {
+  const std::size_t dim = (e.at("family") == "SECTION") ? 2 : 3;
+  const auto &lo = e.at("box").at("lo"), &hi = e.at("box").at("hi");
+  const bool empty_form = lo.empty() && hi.empty() && e.at("state") == "NOT-BUILT" &&
+                          e.at("npz_sha256").is_null();
+  const auto numbers = [dim](const json &c)
+  {
+    return c.size() == dim &&
+           std::all_of(c.begin(), c.end(), [](const json &x)
+                       { return x.is_number_integer() || x.is_number_float(); });
+  };
+  if (!empty_form && !(numbers(lo) && numbers(hi)))
+  {
+    Refuse("FIELD-TYPE", "box " + e.at("box").dump() + " in a " +
+                             e.at("state").get<std::string>() + " build");
+  }
   const auto &levels = e.at("limit").at("levels_um");
   for (const auto &h : levels)
   {
@@ -319,9 +376,10 @@ void CheckLevelsAndBox(const json &e)
       Refuse("FIELD-TYPE", "limit.levels_um " + levels.dump());
     }
   }
-  if (levels.empty() && e.at("converted_from").is_null())
+  if (levels.empty() && e.at("converted_from").is_null() && e.at("state") != "NOT-BUILT")
   {
-    Refuse("LEVELS", "limit.levels_um [] in an entry that is not converted");
+    Refuse("LEVELS", "limit.levels_um [] in a " + e.at("state").get<std::string>() +
+                         " entry not converted");
   }
   for (std::size_t i = 0; i < levels.size(); i++)
   {
@@ -330,17 +388,6 @@ void CheckLevelsAndBox(const json &e)
         (i > 0 && !(levels[i - 1].get<double>() > h)))
     {
       Refuse("LEVELS", "limit.levels_um " + levels.dump());
-    }
-  }
-  const std::size_t dim = (e.at("family") == "SECTION") ? 2 : 3;
-  for (const char *corner : {"lo", "hi"})
-  {
-    const auto &c = e.at("box").at(corner);
-    if (c.size() != dim ||
-        !std::all_of(c.begin(), c.end(), [](const json &x)
-                     { return x.is_number_integer() || x.is_number_float(); }))
-    {
-      Refuse("FIELD-TYPE", std::string("box.") + corner + " " + c.dump());
     }
   }
 }
@@ -508,20 +555,30 @@ std::vector<std::string> MemberNames(const json &e)
       names.push_back("Q_s" + std::to_string(i) + "_" + type);
     }
   }
-  for (std::int64_t i = 0; !section && i < slots; i++)
+  for (const char *array : {"QC_s", "QX_s"})
   {
-    for (const char *type : kTypes)
+    for (std::int64_t i = 0; i < slots; i++)
     {
-      names.push_back("QC_s" + std::to_string(i) + "_" + type);
+      for (const char *type : kTypes)
+      {
+        names.push_back(array + std::to_string(i) + "_" + type);
+      }
     }
   }
-  if (!section)
-  {
-    names.push_back("C");
-  }
+  names.push_back("C");
   for (std::int64_t i = 0; !section && i < owned; i++)
   {
     names.push_back("seg_s" + std::to_string(i));
+  }
+  const auto &box_of = e.at("box_of");
+  for (int j = 0;
+       section && !box_of.is_null() && box_of.at("region").at("cut") == "OBLIQUE" && j < 2;
+       j++)
+  {
+    for (const char *type : kTypes)
+    {
+      names.push_back("M" + std::to_string(j) + "_s0_" + type);  // I4: the moments
+    }
   }
   return names;
 }
@@ -555,9 +612,12 @@ void CheckShapes(const json &e, const std::map<std::string, npy::NpyArray> &A,
   {
     const auto &a = A.at(name);
     const std::vector<std::int64_t> shape(a.shape.begin(), a.shape.end());
-    const auto w = name.starts_with("Q_s")    ? std::vector<std::int64_t>{rows, rows}
+    const bool square =
+        name.starts_with("Q_s") || name.starts_with("M0_s") || name.starts_with("M1_s");
+    const auto w = square                     ? std::vector<std::int64_t>{rows, rows}
                    : name.starts_with("QC_s") ? std::vector<std::int64_t>{2}
-                   : (name == "C")            ? std::vector<std::int64_t>{2, rows}
+                   : (name == "C" || name.starts_with("QX_s"))
+                       ? std::vector<std::int64_t>{2, rows}
                    : name.starts_with("seg_s")
                        ? std::vector<std::int64_t>{std::max<std::int64_t>(lead(a), 1), 2, 3}
                        : want.at(name);
@@ -617,7 +677,8 @@ BuildArrays TypedArrays(const json &e, const std::map<std::string, npy::NpyArray
   }
   for (const auto &[name, array] : A)
   {
-    if (name.starts_with("Q") || name == "C" || name.starts_with("seg_s"))
+    if (name.starts_with("Q") || name == "C" || name.starts_with("seg_s") ||
+        name.starts_with("M0_s") || name.starts_with("M1_s"))
     {
       a.named[name] = npy::Float64Values(array);
     }
@@ -680,6 +741,110 @@ void CheckFrameMatrix(const json &e, const std::array<double, 4> &M)
   if (departure > 1e-12 || e.at("frame").at("mirror").get<bool>() != mirror)
   {
     Refuse("FRAME", e.at("frame").dump());
+  }
+}
+
+// B's form of a reading frame (problem.frames; SCH-R36): O two floats without -0.0, M two
+// rows of two floats, each entry canonical (C3) and |M M^T - I| <= 1e-12 entrywise (H4).
+bool FrameFormOk(const json &O, const json &M)
+{
+  const auto floats = [](const json &list)
+  {
+    return list.is_array() && list.size() == 2 &&
+           std::all_of(list.begin(), list.end(),
+                       [](const json &v) { return v.is_number_float(); });
+  };
+  if (!floats(O) || !M.is_array() || M.size() != 2 || !floats(M[0]) || !floats(M[1]))
+  {
+    return false;
+  }
+  const std::array<double, 4> m = {M[0][0].get<double>(), M[0][1].get<double>(),
+                                   M[1][0].get<double>(), M[1][1].get<double>()};
+  const double departure = std::max(
+      {std::abs(m[0] * m[0] + m[1] * m[1] - 1.0), std::abs(m[0] * m[2] + m[1] * m[3]),
+       std::abs(m[2] * m[0] + m[3] * m[1]), std::abs(m[2] * m[2] + m[3] * m[3] - 1.0)});
+  return std::all_of(m.begin(), m.end(), CanonicalFrameEntry) &&
+         !NegativeZero(O[0].get<double>()) && !NegativeZero(O[1].get<double>()) &&
+         departure <= 1e-12;
+}
+
+// R1 on a 3D entry's problem record (B; P6-R8): its readings objects, its frames rows {O,
+// M} of B's form, as many as the readings; then the K record's domain (the problem's, a
+// section's smp's where it holds an integer K and a string K_cause): FIELD-TYPE.
+void CheckProblemRecord(const json &e)
+{
+  const bool section = e.at("family") == "SECTION";
+  const json &record = section ? e.at("smp") : e.at("problem");
+  if (!section && !record.is_null())
+  {
+    const auto &readings = record.at("readings"), &frames = record.at("frames");
+    if (!std::all_of(readings.begin(), readings.end(),
+                     [](const json &r) { return r.is_object(); }))
+    {
+      Refuse("FIELD-TYPE", "problem.readings: an object each");
+    }
+    for (std::size_t i = 0; i < frames.size(); i++)
+    {
+      const std::string where = "problem.frames[" + std::to_string(i) + "]";
+      Strict(frames[i], {{"O", kList}, {"M", kList}}, where);
+      if (!FrameFormOk(frames[i].at("O"), frames[i].at("M")))
+      {
+        Refuse("FIELD-TYPE", where + " " + frames[i].dump());
+      }
+    }
+    if (frames.size() != readings.size())
+    {
+      Refuse("FIELD-TYPE", "problem: " + std::to_string(frames.size()) + " frames, " +
+                               std::to_string(readings.size()) + " readings");
+    }
+  }
+  if (record.is_object() && record.contains("K") && record.at("K").is_number_integer() &&
+      record.contains("K_cause") && record.at("K_cause").is_string() &&
+      !KDomainOk(record.at("K").get<std::int64_t>(), record.at("K_cause")))
+  {
+    Refuse("FIELD-TYPE", "the K record: K " + record.at("K").dump() + ", K_cause " +
+                             record.at("K_cause").dump());
+  }
+}
+
+// R1 on draft 7's records (B, I4; tools/schema2.py nested7), after the nested objects:
+// substrate_side -1 or +1; the problem record (CheckProblemRecord); box_of's region by
+// family (a section's inside -1 or +1, its cut ALONG or OBLIQUE); a BUILT section that is
+// not converted carries its convergence record (P10BC-R38). Each failure: FIELD-TYPE.
+void CheckRecords(const json &e)
+{
+  const bool section = e.at("family") == "SECTION";
+  if (BeyondInt64(e.at("substrate_side")) || BeyondInt64(e.at("rank")))
+  {
+    Refuse("FIELD-TYPE", "substrate_side " + e.at("substrate_side").dump() + " or rank " +
+                             e.at("rank").dump() + " beyond 64 bits");
+  }
+  const auto side = e.at("substrate_side").get<std::int64_t>();
+  if (side != -1 && side != 1)
+  {
+    Refuse("FIELD-TYPE", "substrate_side " + e.at("substrate_side").dump());
+  }
+  CheckProblemRecord(e);
+  if (!e.at("box_of").is_null())
+  {
+    const auto &region = e.at("box_of").at("region");
+    Strict(region,
+           section ? FieldSpec{{"cut", kStr},
+                               {"interval", kList},
+                               {"inside", kInt},
+                               {"z", kList | kNull}}
+                   : FieldSpec{{"lo", kList}, {"hi", kList}, {"M", kList}},
+           "box_of.region");
+    if (section && ((region.at("inside") != -1 && region.at("inside") != 1) ||
+                    (region.at("cut") != "ALONG" && region.at("cut") != "OBLIQUE")))
+    {
+      Refuse("FIELD-TYPE", "box_of.region " + region.dump());
+    }
+  }
+  if (section && e.at("state") == "BUILT" && e.at("converted_from").is_null() &&
+      e.at("convergence").is_null())
+  {
+    Refuse("FIELD-TYPE", "a BUILT section without its convergence record (B; P10BC-R38)");
   }
 }
 
@@ -776,9 +941,38 @@ double Median(std::vector<double> x)
   return (x.size() % 2) ? x[m] : (x[m - 1] + x[m]) / 2.0;
 }
 
+// N6 (3D; P7M-R19): THE WALL IS A SURFACE: no two triangles hold the same three vertices,
+// no edge is held by more than two triangles, every vertex lies in a triangle (exact).
+bool WallIsSurface(const BuildArrays &a)
+{
+  std::set<std::array<std::int32_t, 3>> triangles;
+  std::map<std::pair<std::int32_t, std::int32_t>, int> edges;
+  std::vector<bool> used(a.n, false);
+  for (std::size_t c = 0; c + 2 < a.cells.size(); c += 3)
+  {
+    std::array<std::int32_t, 3> t = {a.cells[c], a.cells[c + 1], a.cells[c + 2]};
+    for (int k = 0; k < 3; k++)
+    {
+      used[t[k]] = true;
+      const auto p = t[k], q = t[(k + 1) % 3];
+      if (++edges[{std::min(p, q), std::max(p, q)}] > 2)
+      {
+        return false;
+      }
+    }
+    std::sort(t.begin(), t.end());
+    if (!triangles.insert(t).second)
+    {
+      return false;
+    }
+  }
+  return std::all_of(used.begin(), used.end(), [](bool u) { return u; });
+}
+
 // R5: INDEX (a cell's vertex in [0, n), a group in [-1, G - 1]), SHEET (3D: sheet > 0
 // exactly on contacts, at most 2), DEGENERATE (a cell below 1e-14 of the median measure; no
-// cell at all), GROUPS (groups[k].group = k; group 0 GROUND where any group is).
+// cell at all), TOPOLOGY (3D: WallIsSurface), GROUPS (groups[k].group = k; group 0 GROUND
+// where any group is).
 void CheckIndices(const json &e, const BuildArrays &a)
 {
   const auto &groups = e.at("groups");
@@ -808,6 +1002,10 @@ void CheckIndices(const json &e, const BuildArrays &a)
       *std::min_element(measure.begin(), measure.end()) < 1e-14 * Median(measure))
   {
     Refuse("DEGENERATE", "a cell below 1e-14 of the median measure, or no cell");
+  }
+  if (a.dim == 3 && !WallIsSurface(a))
+  {
+    Refuse("TOPOLOGY", "a repeated triangle, an edge on more than two or a vertex in none");
   }
   bool ground = false, numbered = true;
   for (std::int64_t k = 0; k < G; k++)
@@ -888,6 +1086,22 @@ WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind 
                    [&](const WallComponent &c) { return has(c.sheet_groups, 0); }))
   {
     return StoreRefusal{"NO-SHEET-CONTACT", "the reference group holds no sheet contact"};
+  }
+  std::set<int> sheet_groups;
+  for (const auto &c : components)
+  {
+    sheet_groups.insert(c.sheet_groups.begin(), c.sheet_groups.end());
+  }
+  for (const auto &c : components)
+  {
+    for (const int g : c.contact_groups)
+    {
+      if (!sheet_groups.count(g))
+      {
+        return StoreRefusal{"NO-SHEET-CONTACT", "group " + std::to_string(g) +
+                                                    " has FAR-FACE contacts only (G6)"};
+      }
+    }
   }
   const auto apart = UnanchoredComponents(components);
   if (!apart.empty() &&
@@ -1050,19 +1264,19 @@ void FillStoredBuild(const json &e, BuildArrays &a, StoredBuild &build)
     {
       const std::string cell = "s" + std::to_string(i) + "_" + type;
       s.responses.push_back({i, type, a.named.at("Q_" + cell), std::nullopt});
-      if (!section)
-      {
-        const auto &qc = a.named.at("QC_" + cell);
-        s.responses.back().check_energy = qc[0];
-        build.check_energies.push_back({qc[0], qc[1]});
-      }
+      const auto &qc = a.named.at("QC_" + cell);  // F4: both families
+      s.responses.back().check_energy = qc[0];
+      build.check_energies.push_back({qc[0], qc[1]});
     }
   }
-  if (built && !section)
+  if (built)
   {
     const auto &C = a.named.at("C");
     s.check_combination.assign(C.begin(), C.begin() + R);
     build.check2_combination.assign(C.begin() + R, C.end());
+  }
+  if (built && !section)
+  {
     for (int i = 0; i < e.at("owned_slots").get<int>(); i++)
     {
       build.segments.push_back(a.named.at("seg_s" + std::to_string(i)));
@@ -1074,12 +1288,52 @@ void FillStoredBuild(const json &e, BuildArrays &a, StoredBuild &build)
   }
 }
 
+// R9's SLOTS from entry.json alone (S1, X1; SCH-R45: a build without entry.npz is checked
+// too): S1's counts (3D slots = owned_slots + 1, owned_slots >= 1; a section 1 and 1); a
+// NOT-BUILT build 0 / 0 or S1's; one of cause OWNERSHIP or with no box 0 / 0 only.
+void CheckSlots(const json &e)
+{
+  const bool section = e.at("family") == "SECTION",
+             not_built = e.at("state") == "NOT-BUILT";
+  const auto slots = e.at("slots").get<std::int64_t>(),
+             owned = e.at("owned_slots").get<std::int64_t>();
+  const bool s1 =
+      owned >= 1 && slots == (section ? 1 : owned + 1) && (!section || owned == 1);
+  const bool none = slots == 0 && owned == 0;
+  const bool zero_only = not_built && (e.at("not_built").at("cause") == "OWNERSHIP" ||
+                                       e.at("box").at("lo").empty());
+  if (!(zero_only ? none : (s1 || (not_built && none))))
+  {
+    Refuse("SLOTS", "slots " + std::to_string(slots) + " owned " + std::to_string(owned) +
+                        " (" + e.at("state").get<std::string>() +
+                        (zero_only ? ", 0 / 0 only)" : ")"));
+  }
+}
+
 // R8 and R9 after the core's at-load checks (BASIS, ORTHONORMAL, SYMMETRY and CHECK on C's
-// row 0): CHECK on CHECK2 (C's row 1) in every (slot, type), then SLOTS (S1: slots =
-// owned_slots + 1 on a 3D entry, 1 and 1 on a section; S2: no segment twice).
-void CheckSecondSourceAndSlots(const json &e, const StoredBuild &build)
+// row 0): SYMMETRY of the moments of an entry built for a box (I4), CHECK on CHECK2 (C's
+// row 1) in every (slot, type), then SLOTS (CheckSlots; S2: no segment twice).
+void CheckSecondSourceAndSlots(const json &e, const BuildArrays &a,
+                               const StoredBuild &build)
 {
   const auto &s = build.stored;
+  const std::size_t R = s.row_kind.size();
+  for (const auto &[name, M] : a.named)
+  {
+    if (name.starts_with("M0_s") || name.starts_with("M1_s"))
+    {
+      double largest = 0.0, asymmetry = 0.0;
+      for (std::size_t k = 0; k < R * R; k++)
+      {
+        largest = std::max(largest, std::abs(M[k]));
+        asymmetry = std::max(asymmetry, std::abs(M[k] - M[(k % R) * R + k / R]));
+      }
+      if (asymmetry > kStoredResponseSymmetryBar * largest)
+      {
+        Refuse("SYMMETRY", name);
+      }
+    }
+  }
   for (std::size_t i = 0; i < build.check_energies.size(); i++)
   {
     const double stored = build.check_energies[i][1];
@@ -1091,13 +1345,7 @@ void CheckSecondSourceAndSlots(const json &e, const StoredBuild &build)
                          s.responses[i].slot, s.responses[i].type, energy, stored));
     }
   }
-  const bool section = e.at("family") == "SECTION";
-  const auto slots = e.at("slots").get<std::int64_t>(),
-             owned = e.at("owned_slots").get<std::int64_t>();
-  if (slots != (section ? 1 : owned + 1) || owned < 1 || (section && owned != 1))
-  {
-    Refuse("SLOTS", "slots " + std::to_string(slots) + " owned " + std::to_string(owned));
-  }
+  CheckSlots(e);
   std::set<std::array<double, 6>> seen;
   for (const auto &seg : build.segments)
   {
@@ -1120,23 +1368,34 @@ const std::set<std::string> kComparedStamps = {
     "R_um",      "length_unit",      "t_R",
     "metal_law", "crack_form",       "rule_version"};
 const std::set<std::string> kRecordedStamps = {
-    "image", "tools",       "threads",       "platform",
-    "ranks", "mesh_sha256", "inputs_sha256", "recipe_constants"};
+    "image",       "tools",         "threads",          "platform",        "ranks",
+    "mesh_sha256", "inputs_sha256", "metal_definition", "recipe_constants"};
 const std::array<const char *, 5> kProfile = {"MetalThickness", "OveretchDepth",
                                               "SidewallAngle", "TopRoundingRadius",
                                               "BottomRoundingRadius"};
 
-// R10's last STAMP row (T1: K 80 or 160, 160 exactly when K_cause is not NONE), then
-// STAMP-CLASS (the compared and recorded stamps' key sets exact).
+// R10's last STAMP row (T1, B: the stored K's domain, KDomainOk), then K-RECORD (B; P6-R28:
+// the stored K at least its record's, the problem's or a section's smp's, holding an
+// integer K, a string K_cause and a float K_grow; a product entry without one; a converted
+// entry has none to hold), then STAMP-CLASS (the compared and recorded stamps' key sets
+// exact).
 void CheckModeCount(const json &e)
 {
   const auto K = e.at("K").get<std::int64_t>();
   const std::string cause = e.at("K_cause");
-  const bool known = cause == "JUNCTION-GAP" || cause == "OTHER-PLANE-METAL" ||
-                     cause == "BOTH" || cause == "NONE";
-  if ((K != 80 && K != 160) || !known || (K == 160) != (cause != "NONE"))
+  if (!KDomainOk(K, cause))
   {
     Refuse("STAMP", "K " + std::to_string(K) + " with K_cause " + cause);
+  }
+  const json &record = (e.at("family") == "SECTION") ? e.at("smp") : e.at("problem");
+  const bool recorded = record.is_object() && record.contains("K") &&
+                        record.at("K").is_number_integer() && record.contains("K_cause") &&
+                        record.at("K_cause").is_string() && record.contains("K_grow") &&
+                        record.at("K_grow").is_number_float();
+  if (e.at("converted_from").is_null() &&
+      !(recorded && K >= record.at("K").get<std::int64_t>()))
+  {
+    Refuse("K-RECORD", "the stored K " + std::to_string(K) + " against its record");
   }
   const auto keys = [](const json &object)
   {
@@ -1191,6 +1450,110 @@ void CheckStamps(const json &e, const json &index)
   CheckModeCount(e);
 }
 
+// I4's section condition (BOX): the interval two numbers inside the 2D box's x range, x0 <
+// x1 exactly for an OBLIQUE cut, the z range null or two numbers meeting the y range.
+// Exact.
+bool IntervalCutsBox2D(const json &region, const json &box)
+{
+  const auto lo = Numbers(box.at("lo"), 2), hi = Numbers(box.at("hi"), 2),
+             x = Numbers(region.at("interval"), 2);
+  const auto &zj = region.at("z");
+  const auto z = zj.is_null() ? std::nullopt : Numbers(zj, 2);
+  return lo && hi && x && (*lo)[0] <= (*x)[0] && (*x)[0] <= (*x)[1] &&
+         (*x)[1] <= (*hi)[0] && (((*x)[0] < (*x)[1]) == (region.at("cut") == "OBLIQUE")) &&
+         (zj.is_null() || (z && std::max((*z)[0], (*lo)[1]) < std::min((*z)[1], (*hi)[1])));
+}
+
+// I4's 3D condition (BOX): the region {lo, hi three numbers, M passing H4's 1e-12} meets
+// the model box (the separating-axis test on the plan axes of both, the box's and M's rows,
+// and the z ranges overlapping) and not all of the box's corners lie in its closure. Exact.
+bool RegionCutsBox3D(const json &region, const json &box)
+{
+  const auto box_lo = Numbers(box.at("lo"), 3), box_hi = Numbers(box.at("hi"), 3);
+  const auto rl = Numbers(region.at("lo"), 3), rh = Numbers(region.at("hi"), 3);
+  const auto &m = region.at("M");
+  const auto e1 = (m.is_array() && m.size() == 2) ? Numbers(m[0], 2) : std::nullopt,
+             e2 = (m.is_array() && m.size() == 2) ? Numbers(m[1], 2) : std::nullopt;
+  if (!box_lo || !box_hi || !rl || !rh || !e1 || !e2)
+  {
+    return false;
+  }
+  const auto &lo = *box_lo, &hi = *box_hi;
+  const double M[4] = {(*e1)[0], (*e1)[1], (*e2)[0], (*e2)[1]};
+  if (std::max({std::abs(M[0] * M[0] + M[1] * M[1] - 1.0),
+                std::abs(M[0] * M[2] + M[1] * M[3]), std::abs(M[2] * M[0] + M[3] * M[1]),
+                std::abs(M[2] * M[2] + M[3] * M[3] - 1.0)}) > 1e-12)
+  {
+    return false;
+  }
+  const std::array<std::array<double, 2>, 4> axes = {
+      {{1.0, 0.0}, {0.0, 1.0}, {(*e1)[0], (*e1)[1]}, {(*e2)[0], (*e2)[1]}}};
+  std::array<std::array<double, 2>, 4> bc, rc;  // the plan corners in the build frame
+  for (int k = 0; k < 4; k++)
+  {
+    bc[k] = {k < 2 ? lo[0] : hi[0], (k % 2) ? hi[1] : lo[1]};
+    const double u = k < 2 ? (*rl)[0] : (*rh)[0], v = (k % 2) ? (*rh)[1] : (*rl)[1];
+    rc[k] = {u * (*e1)[0] + v * (*e2)[0], u * (*e1)[1] + v * (*e2)[1]};
+  }
+  bool meets = std::max((*rl)[2], lo[2]) < std::min((*rh)[2], hi[2]), all_inside = true;
+  for (const auto &a : axes)
+  {
+    double b0 = INFINITY, b1 = -INFINITY, r0 = INFINITY, r1 = -INFINITY;
+    for (int k = 0; k < 4; k++)
+    {
+      b0 = std::min(b0, bc[k][0] * a[0] + bc[k][1] * a[1]);
+      b1 = std::max(b1, bc[k][0] * a[0] + bc[k][1] * a[1]);
+      r0 = std::min(r0, rc[k][0] * a[0] + rc[k][1] * a[1]);
+      r1 = std::max(r1, rc[k][0] * a[0] + rc[k][1] * a[1]);
+    }
+    meets = meets && std::max(b0, r0) < std::min(b1, r1);
+  }
+  for (const auto &c : bc)  // the box's corners in the region's frame: c M^T
+  {
+    const double q[2] = {c[0] * (*e1)[0] + c[1] * (*e1)[1],
+                         c[0] * (*e2)[0] + c[1] * (*e2)[1]};
+    all_inside = all_inside && q[0] >= (*rl)[0] && q[0] <= (*rh)[0] && q[1] >= (*rl)[1] &&
+                 q[1] <= (*rh)[1];
+  }
+  all_inside = all_inside && (*rl)[2] <= lo[2] && hi[2] <= (*rh)[2];
+  return meets && !all_inside;
+}
+
+// R11 after R10 (JSON-level; KEY is the Python tools' alone, SCH-R31): BOX (I4) on an entry
+// built for a box: its parent listed once in its own list, BUILT, ranked, SERVED in a
+// product library, a 3D box entry holding its owner's problem; its region cuts the model
+// box (RegionCutsBox3D; a section's interval inside the 2D box's x range, x0 < x1 exactly
+// for OBLIQUE, its z null or meeting the y range). Then RANK: null exactly for such an
+// entry.
+void CheckBoxAndRank(const json &e, const StoreIndex &index)
+{
+  const auto &b = e.at("box_of");
+  const bool section = e.at("family") == "SECTION";
+  if (!b.is_null())
+  {
+    const std::string family = e.at("family"), name = b.at("parent");
+    const auto is_parent = [&](const StoreIndexRow &r)
+    { return r.family == family && r.name == name; };
+    const auto parent = std::find_if(index.rows.begin(), index.rows.end(), is_parent);
+    const auto listed = std::count_if(index.rows.begin(), index.rows.end(), is_parent);
+    if (listed != 1 || parent->state != "BUILT" || !parent->rank ||
+        (!section && e.at("problem").is_null()) || (!index.test && !parent->served))
+    {
+      Refuse("BOX", "parent " + b.at("parent").get<std::string>());
+    }
+    if (!(section ? IntervalCutsBox2D(b.at("region"), e.at("box"))
+                  : RegionCutsBox3D(b.at("region"), e.at("box"))))
+    {
+      Refuse("BOX", "region " + b.at("region").dump() + " does not cut the model box");
+    }
+  }
+  if (e.at("rank").is_null() != !b.is_null())
+  {
+    Refuse("RANK", "rank " + e.at("rank").dump() + " with box_of " +
+                       (b.is_null() ? "null" : "set"));
+  }
+}
+
 // R10's CONVERTED (a converted build in a product library, one not converted in a test
 // library: SCH-R16), SERVED (a served build in a test library), LISTING (the name listed
 // more than once; the entry's name, family, key, state and kind or rank not its row's; the
@@ -1211,9 +1574,9 @@ void CheckListing(const json &e, bool test, const StoreIndexRow &row, bool liste
   std::smatch m;
   const std::string name = e.at("name");
   const bool named = std::regex_match(name, m, serial);
-  const bool same_row = row.family == "3D"
-                            ? (e.at("kind") == row.kind)
-                            : (e.contains("rank") && e.at("rank") == json(row.rank));
+  const json rank = row.rank ? json(*row.rank) : json(nullptr);
+  const bool same_row =
+      (row.family != "3D" || e.at("kind") == row.kind) && e.at("rank") == rank;
   if (listed_twice || name != row.name || e.at("family") != row.family ||
       e.at("key") != row.key || e.at("state") != row.state || !same_row || !named ||
       std::stoi(m[1].str()) != e.at("build_serial").get<std::int64_t>())
@@ -1257,7 +1620,7 @@ void ReadBuildArrays(const fs::path &dir, const json &e, const StoreIndex &index
   {
     Refuse(build.prepared.check, build.prepared.refusal);
   }
-  CheckSecondSourceAndSlots(e, build);
+  CheckSecondSourceAndSlots(e, a, build);
   build.has_arrays = true;
 }
 
@@ -1305,6 +1668,7 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
       Refuse("FIELD-TYPE", "family " + e.at("family").dump());
     }
     CheckNested(e);
+    CheckRecords(e);
     CheckEnumerations(e);
     CheckLevelsAndBox(e);
     const bool archive = !e.at("npz_sha256").is_null();
@@ -1320,8 +1684,13 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     {
       ReadBuildArrays(dir, e, index, options, build);  // R3 - R9
     }
+    else if (!archive && !options.json_only && e.at("state") == "NOT-BUILT")
+    {
+      CheckSlots(e);  // R9's SLOTS without entry.npz (SCH-R45)
+    }
     CheckStamps(e, index.fields);  // R10
     CheckListing(e, index.test, row, listed_twice);
+    CheckBoxAndRank(e, index);  // R11 (JSON-level)
     build.entry = std::move(e);
   }
   catch (const RefusedError &r)
@@ -1377,6 +1746,45 @@ SheetContacts ReadSheetContacts(const fs::path &store, const StoredBuild &build)
   return contacts;
 }
 
+namespace
+{
+
+// R11's RANK, the index's half (I3, T15-R26), per list: a key whose builds carry two ranks,
+// or a rank two keys carry: 'key <k>' refused RANK, unless it is refused SERVED already.
+void RankRefusals(StoreIndex &index)
+{
+  for (const char *family : {"3D", "SECTION"})
+  {
+    std::map<std::string, std::set<std::optional<std::int64_t>>> ranks;  // by key
+    for (const auto &row : index.rows)
+    {
+      if (row.family == family)
+      {
+        ranks[row.key].insert(row.rank);
+      }
+    }
+    std::map<std::int64_t, int> keys;  // by rank: the keys that carry it
+    for (const auto &[key, held] : ranks)
+    {
+      for (const auto &rank : held)
+      {
+        keys[rank.value_or(0)] += rank.has_value();
+      }
+    }
+    for (const auto &[key, held] : ranks)
+    {
+      const bool shared = std::any_of(held.begin(), held.end(), [&](const auto &rank)
+                                      { return rank && keys[*rank] > 1; });
+      if ((held.size() > 1 || shared) && !index.key_refusals.count(key))
+      {
+        index.key_refusals[key] = {"RANK", "a key with two ranks, or a rank of two keys"};
+      }
+    }
+  }
+}
+
+}  // namespace
+
 StoreIndex ReadStoreIndex(const fs::path &store, const StoreReadOptions &options)
 {
   StoreIndex index;
@@ -1395,29 +1803,38 @@ StoreIndex ReadStoreIndex(const fs::path &store, const StoreReadOptions &options
              "a test library is read only with \"Developer\": true (SCH-R16)");
     }
     CheckIndexObjects(idx);
-    std::map<std::string, int> served;
+    std::map<std::pair<std::string, std::string>, int> served;  // by family and key
     for (const char *list : {"Entries3D", "Sections"})
     {
       const bool section = std::string(list) == "Sections";
       for (const auto &item : idx.at(list))
       {
         Strict(item, section ? kRowSectionSpec : kRow3DSpec, std::string("index ") + list);
-        index.rows.push_back({section ? "SECTION" : "3D", item.at("key"),
-                              section ? "" : item.at("kind").get<std::string>(),
-                              item.at("name"), item.at("entry_json_sha256"),
-                              item.at("state"), item.at("served"),
-                              section ? item.at("rank").get<int>() : -1});
-        served[item.at("key")] += item.at("served").get<bool>() ? 1 : 0;
+        const auto &rank = item.at("rank");
+        if (BeyondInt64(rank))
+        {
+          Refuse("FIELD-TYPE",
+                 std::string("index ") + list + " rank " + rank.dump() + " beyond 64 bits");
+        }
+        index.rows.push_back(
+            {section ? "SECTION" : "3D", item.at("key"),
+             section ? "" : item.at("kind").get<std::string>(), item.at("name"),
+             item.at("entry_json_sha256"), item.at("state"), item.at("served"),
+             rank.is_null() ? std::nullopt : std::optional(rank.get<std::int64_t>())});
+        served[{index.rows.back().family, index.rows.back().key}] +=
+            item.at("served").get<bool>() ? 1 : 0;
       }
     }
     index.test = idx.at("Test");
-    for (const auto &[key, count] : served)
+    for (const auto &[family_key, count] : served)
     {
       if (!index.test && count != 1)
       {
-        index.key_refusals[key] = {"SERVED", std::to_string(count) + " served builds"};
+        index.key_refusals[family_key.second] = {"SERVED",
+                                                 std::to_string(count) + " served builds"};
       }
     }
+    RankRefusals(index);
     index.matching_radius = idx.at("MatchingRadius");
     index.fields = std::move(idx);
   }
@@ -1595,6 +2012,38 @@ std::vector<double> PlacementNumbers(const json &value, std::size_t count,
   return numbers;
 }
 
+// The candidates of a placement in rank: a non-empty array of {"Build": a name,
+// "Reading": [i_r, i_m] two integers not negative}, no other field.
+std::vector<PlacementCandidate> PlacementCandidates(const json &value,
+                                                    const std::string &where)
+{
+  if (!value.is_array() || value.empty())
+  {
+    PlacementError(where + ": Candidates is not a non-empty array");
+  }
+  std::vector<PlacementCandidate> candidates;
+  for (const auto &c : value)
+  {
+    const auto &reading = c.is_object() ? c.value("Reading", json()) : json();
+    const bool pair = reading.is_array() && reading.size() == 2 &&
+                      std::all_of(reading.begin(), reading.end(),
+                                  [](const json &i)
+                                  {
+                                    return i.is_number_integer() && !BeyondInt64(i) &&
+                                           i.get<std::int64_t>() >= 0;
+                                  });
+    if (!c.is_object() || c.size() != 2 || !c.contains("Build") ||
+        !c.at("Build").is_string() || c.at("Build").get<std::string>().empty() || !pair)
+    {
+      PlacementError(where + ": a candidate is not {Build: a name, Reading: [i_r, i_m]}");
+    }
+    candidates.push_back(
+        {c.at("Build").get<std::string>(),
+         {reading[0].get<std::int64_t>(), reading[1].get<std::int64_t>()}});
+  }
+  return candidates;
+}
+
 }  // namespace
 
 std::vector<Placement> ParsePlacementList(const json &list)
@@ -1604,7 +2053,8 @@ std::vector<Placement> ParsePlacementList(const json &list)
   {
     PlacementError("not an object with the one field Placements (an array)");
   }
-  const std::set<std::string> fields = {"Owner", "Build", "O", "M", "z", "OwnedSlots"};
+  const std::set<std::string> fields = {"Owner", "Candidates",    "O",         "M",
+                                        "z",     "SubstrateSide", "OwnedSlots"};
   std::vector<Placement> placements;
   for (const auto &p : list.at("Placements"))
   {
@@ -1613,8 +2063,8 @@ std::vector<Placement> ParsePlacementList(const json &list)
         !std::all_of(fields.begin(), fields.end(),
                      [&](const auto &f) { return p.contains(f); }))
     {
-      PlacementError(where +
-                     ": not an object of the fields Owner, Build, O, M, z, OwnedSlots");
+      PlacementError(where + ": not an object of the fields Owner, Candidates, O, M, z, "
+                             "SubstrateSide, OwnedSlots");
     }
     Placement placement;
     if (!p.at("Owner").is_number_integer() || p.at("Owner").get<std::int64_t>() < 0 ||
@@ -1624,11 +2074,13 @@ std::vector<Placement> ParsePlacementList(const json &list)
       PlacementError(where + ": Owner is not an integer above the previous owner's");
     }
     placement.owner = p.at("Owner").get<std::int64_t>();
-    if (!p.at("Build").is_string() || p.at("Build").get<std::string>().empty())
+    placement.candidates = PlacementCandidates(p.at("Candidates"), where);
+    const auto &side = p.at("SubstrateSide");
+    if (!side.is_number_integer() || (side != -1 && side != 1))
     {
-      PlacementError(where + ": Build is not a name");
+      PlacementError(where + ": SubstrateSide is not -1 or +1");
     }
-    placement.build = p.at("Build").get<std::string>();
+    placement.substrate_side = side.get<int>();
     const auto O = PlacementNumbers(p.at("O"), 2, where + ": O");
     placement.origin = {O[0], O[1]};
     if (!p.at("M").is_array() || p.at("M").size() != 2)
@@ -1690,6 +2142,27 @@ std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
   return rank;
 }
 
+namespace
+{
+
+// The rows of T of a stored archive from T's NPY header alone (npy::ReadNpzMemberHeader:
+// the end record, the central directory, T's local and NPY headers; review MINOR-7), 0
+// where it gives none (the build is refused when its rank reads it).
+std::int64_t StoredTriangles(const fs::path &npz)
+{
+  try
+  {
+    const auto header = npy::ReadNpzMemberHeader(npz, "T.npy");
+    return (header.shape.size() == 2) ? static_cast<std::int64_t>(header.shape[0]) : 0;
+  }
+  catch (const std::exception &)
+  {
+  }
+  return 0;
+}
+
+}  // namespace
+
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
                                         const std::vector<Placement> &placements,
                                         MPI_Comm comm)
@@ -1697,40 +2170,55 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
   std::vector<std::int64_t> work(placements.size(), 0);
   if (Mpi::Root(comm))
   {
-    std::map<std::string, std::int64_t> triangles;
-    for (const auto &row : index.rows)
+    std::map<std::string, std::int64_t> triangles;  // by build, each archive read once
+    const auto built = [&](const PlacementCandidate &c)
     {
-      triangles.emplace(row.name, 0);
-    }
-    for (auto &[name, count] : triangles)
-    {
-      const bool used = std::any_of(placements.begin(), placements.end(),
-                                    [&](const Placement &p) { return p.build == name; });
-      try
-      {
-        for (const auto &member : used ? npy::ReadNpzMembers(store / name / "entry.npz")
-                                       : std::vector<npy::NpzMember>{})
-        {
-          const auto header = (member.name == "T.npy")
-                                  ? std::optional(npy::ParseNpyHeader(member.file))
-                                  : std::nullopt;
-          count = (header && header->shape.size() == 2) ? header->shape[0] : count;
-        }
-      }
-      catch (const std::exception &)
-      {
-        count = 0;  // no readable T: the build is refused when its rank reads it
-      }
-    }
+      return std::any_of(index.rows.begin(), index.rows.end(), [&](const StoreIndexRow &r)
+                         { return r.name == c.build && r.state == "BUILT"; });
+    };
     for (std::size_t p = 0; p < placements.size(); p++)
     {
-      const auto it = triangles.find(placements[p].build);
-      work[p] = (it != triangles.end()) ? it->second : 0;
+      const auto &cs = placements[p].candidates;
+      const auto c = std::find_if(cs.begin(), cs.end(), built);
+      if (c != cs.end() && !triangles.contains(c->build))
+      {
+        triangles[c->build] = StoredTriangles(store / c->build / "entry.npz");
+      }
+      work[p] = (c != cs.end()) ? triangles.at(c->build) : 0;
     }
   }
   Mpi::Broadcast(static_cast<int>(work.size()), work.data(), 0, comm);
   return work;
 }
+
+namespace
+{
+
+// Hold one build: read once (a name the index does not list held refused, LISTING).
+void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
+             const std::string &name, const StoreReadOptions &options)
+{
+  if (held.builds.contains(name))
+  {
+    return;
+  }
+  const auto listed = std::count_if(index.rows.begin(), index.rows.end(),
+                                    [&](const StoreIndexRow &r) { return r.name == name; });
+  if (listed == 0)
+  {
+    StoredBuild build;
+    build.row.name = name;
+    build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
+    held.builds.emplace(name, std::move(build));
+    return;
+  }
+  const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
+                                  [&](const StoreIndexRow &r) { return r.name == name; });
+  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options));
+  held.reads++;
+}
+
+}  // namespace
 
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
                  const std::vector<std::string> &names, const StoreReadOptions &options)
@@ -1739,25 +2227,107 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
   std::erase_if(held.builds, [&](const auto &b) { return !wanted.contains(b.first); });
   for (const auto &name : wanted)
   {
-    if (held.builds.contains(name))
+    HoldOne(held, store, index, name, options);
+  }
+}
+
+std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
+                                              const std::array<std::int64_t, 2> &reading,
+                                              const StoredBuild &build)
+{
+  const auto &e = build.entry, &problem = e.at("problem");
+  const std::size_t readings = problem.is_null() ? 1 : problem.at("frames").size();
+  if (reading[0] < 0 || reading[1] < 0 || static_cast<std::size_t>(reading[0]) >= readings)
+  {
+    return std::nullopt;  // READING
+  }
+  std::array<double, 2> Or = {0.0, 0.0};
+  std::array<double, 4> Mr = {1.0, 0.0, 0.0, 1.0};
+  if (!problem.is_null())
+  {
+    const auto &f = problem.at("frames")[static_cast<std::size_t>(reading[0])];
+    Or = {f.at("O")[0].get<double>(), f.at("O")[1].get<double>()};
+    Mr = {f.at("M")[0][0].get<double>(), f.at("M")[0][1].get<double>(),
+          f.at("M")[1][0].get<double>(), f.at("M")[1][1].get<double>()};
+  }
+  const auto &Mm = placement.frame;
+  PlacedFrame placed;
+  auto &Mp = placed.frame;  // (M_r^T M_m)_ik = M_r[0][i] M_m[0][k] + M_r[1][i] M_m[1][k]
+  for (int i = 0; i < 2; i++)
+  {
+    for (int k = 0; k < 2; k++)
     {
-      continue;
+      Mp[2 * i + k] = Mr[i] * Mm[k] + Mr[2 + i] * Mm[2 + k];
     }
-    const auto listed =
-        std::count_if(index.rows.begin(), index.rows.end(),
-                      [&](const StoreIndexRow &r) { return r.name == name; });
-    if (listed == 0)
+  }
+  for (int k = 0; k < 2; k++)
+  {
+    placed.origin[k] = placement.origin[k] - (Or[0] * Mp[k] + Or[1] * Mp[2 + k]);
+  }
+  placed.z_member = placement.z;
+  placed.z0 = e.at("frame").at("z0").get<double>();
+  placed.s_z = (placement.substrate_side == e.at("substrate_side").get<int>()) ? 1 : -1;
+  return placed;
+}
+
+std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x)
+{
+  const auto &M = f.frame;
+  return {f.origin[0] + (x[0] * M[0] + x[1] * M[2]),
+          f.origin[1] + (x[0] * M[1] + x[1] * M[3]), f.z_member + f.s_z * (x[2] - f.z0)};
+}
+
+std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n)
+{
+  const auto &M = f.frame;
+  return {n[0] * M[0] + n[1] * M[2], n[0] * M[1] + n[1] * M[3], f.s_z * n[2]};
+}
+
+void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
+                     const fs::path &store, const StoreIndex &index,
+                     const StoreReadOptions &options)
+{
+  for (auto &p : block)
+  {
+    p.build.clear();
+    p.fallback.clear();
+    p.passed_over.clear();
+    bool built = false, not_built = false;  // among the candidates' index rows
+    for (const auto &c : p.candidates)
     {
-      StoredBuild build;
-      build.row.name = name;
-      build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
-      held.builds.emplace(name, std::move(build));
-      continue;
+      const auto row =
+          std::find_if(index.rows.begin(), index.rows.end(),
+                       [&](const StoreIndexRow &r) { return r.name == c.build; });
+      built = built || (row != index.rows.end() && row->state == "BUILT");
+      not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
+      std::string word;  // why this candidate is passed over (none: it serves)
+      if (row == index.rows.end() || row->state != "BUILT" || row->family != "3D" ||
+          (!index.test && !row->served))
+      {  // never read for it: only a key's served (SCH-R22) BUILT (R10) 3D build serves
+        word = (row == index.rows.end()) ? "LISTING"
+               : (row->state != "BUILT") ? row->state
+               : (row->family != "3D")   ? "FAMILY"
+                                         : "SERVED";
+      }
+      else
+      {
+        HoldOne(held, store, index, c.build, options);
+        const auto &b = held.builds.at(c.build);  // BOX: built for a box, in no scan (I4)
+        word = b.refusal                                             ? b.refusal->check
+               : !b.entry.at("box_of").is_null()                     ? "BOX"
+               : (!b.has_arrays || b.stored.wall_dimension != 2)     ? "FAMILY"
+               : ComposePlacedFrame(p, c.reading, b) == std::nullopt ? "READING"
+                                                                     : "";
+      }
+      if (word.empty())
+      {
+        p.build = c.build;
+        p.reading = c.reading;
+        break;
+      }
+      p.passed_over.push_back(word);
     }
-    const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
-                                    [&](const StoreIndexRow &r) { return r.name == name; });
-    held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options));
-    held.reads++;
+    p.fallback = !p.build.empty() ? "" : (!built && not_built) ? "NOT-BUILT" : "STAMP";
   }
 }
 

@@ -4,13 +4,16 @@
 // THE MESH SIDE OF THE APPLICATION OF STORED RESPONSES (package P7, commit p7-4a; design
 // note 19.2-19.5, 19.7, 19.8 (6), 19.9; rulings P7-R33, P7-R35): the developer placement
 // list, the owner blocks, the entries a rank holds, the placed walls located in a device
-// mesh and the device field at their vertices (T-RANK (a), (c): the same values and keys at
-// every rank count, partition and numbering), the group potentials by position.
+// mesh and the device field at their vertices (T-RANK (a), (c), (d): the same values and
+// keys at every rank count, partition and numbering), the group potentials by position.
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -25,6 +28,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "models/identificationv2field.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
@@ -59,7 +63,18 @@ const std::string kS7 =
 // um, z = 0 among them); `renumbered`: the same cells with vertices, cells and boundary
 // faces in reversed order, each cell's corners in their order (its reference coordinates
 // and dofs the same).
-mfem::Mesh DeviceBox(bool renumbered = false)
+// The device box's form (rulings P7-R48, P7-R50): `generic` moves every vertex along the
+// box's faces by a smooth map (0.3 um) and the faces out by up to 1e-4 um (their edges stay
+// at +-30 um): a vertex's coordinates are then not sums a rank's average over its local
+// elements reproduces, nor is a distance to a face; `nodes` gives the mesh Nodes before it
+// is partitioned (EnsureNodes, as Palace's LoadMesh): each rank's vertex array is then the
+// average of the nodes over its local elements.
+struct BoxForm
+{
+  bool generic = false, nodes = false;
+};
+
+mfem::Mesh DeviceBox(bool renumbered = false, BoxForm form = {})
 {
   auto box =
       mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
@@ -77,7 +92,20 @@ mfem::Mesh DeviceBox(bool renumbered = false)
   for (int i = 0; i < box.GetNV(); i++)
   {
     const double *x = box.GetVertex(Old(i, box.GetNV()));
-    mesh.AddVertex(x[0] - 30.0, x[1] - 30.0, x[2] - 30.0);
+    double u[3] = {x[0] - 30.0, x[1] - 30.0, x[2] - 30.0};
+    if (form.generic)
+    {
+      const double a = 0.3, b = 1.0e-4, v[3] = {u[0], u[1], u[2]};
+      u[0] += a * (1.0 - v[0] * v[0] / 900.0) * std::sin(0.071 * v[1] + 0.113 * v[2] + 0.3);
+      u[1] += a * (1.0 - v[1] * v[1] / 900.0) * std::sin(0.097 * v[2] + 0.059 * v[0] + 1.1);
+      u[2] += a * (1.0 - v[2] * v[2] / 900.0) * std::sin(0.083 * v[0] + 0.127 * v[1] + 2.0);
+      for (int i = 0; i < 3; i++)  // the faces bulge out by up to b, their edges stay
+      {
+        const double s = v[(i + 1) % 3] / 30.0, t = v[(i + 2) % 3] / 30.0;
+        u[i] += b * (v[i] / 30.0) * (1.0 - s * s) * (1.0 - t * t);
+      }
+    }
+    mesh.AddVertex(u[0], u[1], u[2]);
   }
   for (int i = 0; i < box.GetNE(); i++)
   {
@@ -89,6 +117,10 @@ mfem::Mesh DeviceBox(bool renumbered = false)
   }
   mesh.FinalizeTopology();
   mesh.Finalize(false, false);
+  if (form.nodes)
+  {
+    mesh.EnsureNodes();
+  }
   return mesh;
 }
 
@@ -122,12 +154,49 @@ Placement Place(std::int64_t owner, const std::string &build, const HeldEntries 
   const std::array<double, 2> c = {0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])};
   Placement p;
   p.owner = owner;
+  p.candidates = {{build, {0, 0}}};  // a converted entry: its one reading (gap W1)
   p.build = build;
   p.frame = M;
   p.origin = {d[0] - (c[0] * M[0] + c[1] * M[2]), d[1] - (c[0] * M[1] + c[1] * M[3])};
   p.z = z;
+  p.substrate_side = held.builds.at(build).entry.at("substrate_side").get<int>();  // s_z 1
   p.owned_slots.assign(1, 0);
   return p;
+}
+
+// Page H2's placed point evaluated WITHOUT CONTRACTION (review MINOR-1): each product
+// rounded alone (volatile: this unit contracts), then the sums in PlacedPoint's order,
+// x_u = O_p + (x0 M_p00 + x1 M_p10), y_u = O_p1 + (x0 M_p01 + x1 M_p11),
+// z_u = z_m + s_z (z - z0).
+std::array<double, 3> UnfusedPlacedPoint(const std::array<double, 2> &O,
+                                         const std::array<double, 4> &M, double z_m,
+                                         int s_z, double z0, const double *x)
+{
+  volatile double a = x[0] * M[0], b = x[1] * M[2], c = x[0] * M[1], d = x[1] * M[3];
+  volatile double s = a + b, t = c + d, w = s_z * (x[2] - z0);
+  return {O[0] + s, O[1] + t, z_m + w};
+}
+
+// Page H2's composed frame without contraction: M_p = M_r^T M_m, then O_p = O_m - O_r M_p
+// (ComposePlacedFrame's order).
+std::pair<std::array<double, 2>, std::array<double, 4>>
+UnfusedComposedFrame(const std::array<double, 2> &Or, const std::array<double, 4> &Mr,
+                     const std::array<double, 2> &Om, const std::array<double, 4> &Mm)
+{
+  std::array<double, 4> Mp;
+  std::array<double, 2> Op;
+  for (int i = 0; i < 4; i++)
+  {
+    volatile double a = Mr[i / 2] * Mm[i % 2], b = Mr[2 + i / 2] * Mm[2 + i % 2];
+    Mp[i] = a + b;
+  }
+  for (int k = 0; k < 2; k++)
+  {
+    volatile double a = Or[0] * Mp[k], b = Or[1] * Mp[2 + k];
+    volatile double s = a + b;
+    Op[k] = Om[k] - s;
+  }
+  return {Op, Mp};
 }
 
 // One run of the mesh side on `mesh` at its communicator: the work and the owner blocks,
@@ -141,6 +210,7 @@ struct MeshSideRun
   std::vector<OwnerDumpRecord> records;
   std::vector<std::int64_t> drive;
   std::vector<double> reference;  // the root's own located reference coordinates (1 rank)
+  std::vector<double> points;     // this rank's placed points, its block's order (um x 1)
 };
 MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
                         HeldEntries &held)
@@ -158,10 +228,11 @@ MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &place
     if (blocks[p] == Mpi::Rank(comm))
     {
       block.push_back(placements[p]);
-      names.push_back(placements[p].build);
+      names.push_back(placements[p].candidates.at(0).build);
     }
   }
   HoldEntries(held, StoreDir(), index, names, options);
+  ServeCandidates(block, held, StoreDir(), index, options);
   const double delta_out = kDeltaOutOverR * index.matching_radius;
   // A batch of two fields: the quadratic in H1 of order 2 (exact) and a piecewise-linear
   // interpolant of a non-polynomial field (two cells' extensions differ: which cell serves
@@ -200,6 +271,7 @@ MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &place
   Mpi::GlobalSum(static_cast<int>(run.drive.size()), run.drive.data(), comm);
   run.records = GatherOwnerDumpRecords(records, comm);
   run.reference = walls.reference;
+  run.points = walls.points;
   return run;
 }
 
@@ -213,7 +285,7 @@ StoredBuild TwoPlaneBuild()
   b.row.name = "3d/two-plane";
   b.row.state = "BUILT";
   b.has_arrays = true;
-  b.entry = {{"frame", {{"z0", 0.0}}}};
+  b.entry = {{"frame", {{"z0", 0.0}}}, {"problem", nullptr}, {"substrate_side", 1}};
   b.stored.wall_dimension = 2;
   b.stored.groups = 2;
   b.stored.X = {1, 1, 4.8, 2, 1, 4.8, 1, 2, 4.8, 1.5, 1.5, 4.7,
@@ -230,10 +302,19 @@ StoredBuild TwoPlaneBuild()
 // (`interior`, per placement) or served it by the second pass (a decision of the mesh, not
 // of the partition), else (a vertex on a face: the locator's lowest rank, then element)
 // within 1e-13 of the record's largest; the group potentials the same way. Returns the
-// count of bit-equal values.
+// count of bit-equal values; `tally` (when given) counts the values, those bit-equal, those
+// needed bit-equal and not, the potentials not bit-equal, the largest difference. Without
+// `values_exact` (a mesh with Nodes: ruling P7-R50) only the keys (field 2) are needed
+// bit-equal, every value within 1e-13 of its record's largest.
+struct RunTally
+{
+  std::size_t values = 0, bit_equal = 0, exact_missed = 0, potentials_differ = 0;
+  double largest = 0.0;
+};
 std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
                         const std::vector<OwnerDumpRecord> &want,
-                        const std::vector<std::vector<bool>> &interior)
+                        const std::vector<std::vector<bool>> &interior,
+                        RunTally *tally = nullptr, bool values_exact = true)
 {
   // CHECK, never REQUIRE: this runs on the root alone, between collective runs.
   CHECK(got.size() == want.size());
@@ -263,14 +344,28 @@ std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
     for (std::size_t v = 0; v < a.vertex_values.size(); v++)
     {
       const double x = a.vertex_values[v], y = b.vertex_values[v];
-      const bool exact = b.field == 2 || interior[i / 3][v] || keys.vertex_values[v] > 0.0;
+      const bool exact =
+          b.field == 2 ||
+          (values_exact && (interior[i / 3][v] || keys.vertex_values[v] > 0.0));
       bit_equal += same(x, y);
       CHECK((same(x, y) || (!exact && std::abs(x - y) <= 1.0e-13 * largest)));
+      if (tally)
+      {
+        tally->values++;
+        tally->bit_equal += same(x, y);
+        tally->exact_missed += exact && !same(x, y);
+        tally->largest = std::isfinite(x - y) ? std::max(tally->largest, std::abs(x - y))
+                                              : tally->largest;
+      }
     }
     for (std::size_t k = 0; k < a.group_potentials.size(); k++)
     {
       const double x = a.group_potentials[k], y = b.group_potentials[k];
       CHECK((same(x, y) || std::abs(x - y) <= 1.0e-13 * largest));
+      if (tally)
+      {
+        tally->potentials_differ += !same(x, y);
+      }
     }
   }
   return bit_equal;
@@ -279,13 +374,15 @@ std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
 // T-RANK's runs at this rank count against the one-rank `reference`: METIS's partition; a
 // rank wall at z = 0; every cell on its own stride; an empty root; then the mesh
 // renumbered, in METIS's partition of that numbering. At least 2 `inside` + `keys` values
-// bit-equal (both fields' interior values and every outside distance).
+// bit-equal (both fields' interior values and every outside distance); with Nodes `keys`.
+// The device box of `form` (rulings P7-R48, P7-R50). PALACE_IDV2_P7D_TRANK_PRINT set: one
+// line a run on the root (the form, the partition, the tally).
 void CompareAtThisRankCount(const std::vector<Placement> &placements,
                             const MeshSideRun &reference,
                             const std::vector<std::vector<bool>> &interior,
-                            std::size_t inside, std::size_t keys)
+                            std::size_t inside, std::size_t keys, BoxForm form = {})
 {
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   const int np = Mpi::Size(MPI_COMM_WORLD);
   std::vector<int> wall, strided, empty_root;
   mfem::Array<int> v;
@@ -308,8 +405,8 @@ void CompareAtThisRankCount(const std::vector<Placement> &placements,
                                                              {"empty root", empty_root},
                                                              {"renumbered", {}}})
   {
-    CAPTURE(name, np);
-    auto serial = DeviceBox(name == "renumbered");
+    CAPTURE(name, np, form.generic, form.nodes);
+    auto serial = DeviceBox(name == "renumbered", form);
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial,
                        partition.empty() ? nullptr : partition.data());
     HeldEntries held;
@@ -317,8 +414,18 @@ void CompareAtThisRankCount(const std::vector<Placement> &placements,
     CHECK(run.drive == reference.drive);
     if (Mpi::Root(MPI_COMM_WORLD))
     {
-      const auto bit_equal = CompareRuns(run.records, reference.records, interior);
-      CHECK(bit_equal >= 2 * inside + keys);
+      RunTally tally;
+      const auto bit_equal =
+          CompareRuns(run.records, reference.records, interior, &tally, !form.nodes);
+      CHECK(bit_equal >= (form.nodes ? 0 : 2 * inside) + keys);
+      if (std::getenv("PALACE_IDV2_P7D_TRANK_PRINT"))
+      {
+        std::printf("T-RANK-TALLY np %d generic %d nodes %d %s: values %zu bit-equal %zu "
+                    "exact-missed %zu potentials-differ %zu largest %.3e drive %s\n",
+                    np, form.generic, form.nodes, name.c_str(), tally.values,
+                    tally.bit_equal, tally.exact_missed, tally.potentials_differ,
+                    tally.largest, run.drive == reference.drive ? "equal" : "DIFFERS");
+      }
     }
     else
     {
@@ -334,15 +441,23 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
 {
   const auto row = [](json owner)
   {
-    return json{{"Owner", owner},   {"Build", "3d/b"},
-                {"O", {1.5, -2.0}}, {"M", {{0.0, 1.0}, {-1.0, 0.0}}},
-                {"z", 0.25},        {"OwnedSlots", {0, 2}}};
+    const json candidates = {{{"Build", "3d/a"}, {"Reading", {1, 0}}},
+                             {{"Build", "3d/b"}, {"Reading", {0, 2}}}};
+    return json{{"Owner", owner},      {"Candidates", candidates},
+                {"O", {1.5, -2.0}},    {"M", {{0.0, 1.0}, {-1.0, 0.0}}},
+                {"z", 0.25},           {"SubstrateSide", -1},
+                {"OwnedSlots", {0, 2}}};
   };
   const auto list = ParsePlacementList({{"Placements", {row(3), row(7)}}});
   REQUIRE(list.size() == 2);
-  CHECK((list[0].owner == 3 && list[1].owner == 7 && list[0].build == "3d/b"));
+  CHECK((list[0].owner == 3 && list[1].owner == 7 && list[0].build.empty()));
+  REQUIRE(list[0].candidates.size() == 2);
+  CHECK((list[0].candidates[0].build == "3d/a" && list[0].candidates[1].build == "3d/b"));
+  CHECK((list[0].candidates[0].reading == std::array<std::int64_t, 2>{1, 0} &&
+         list[0].candidates[1].reading == std::array<std::int64_t, 2>{0, 2}));
   CHECK((list[0].origin == std::array<double, 2>{1.5, -2.0} && list[0].z == 0.25));
-  CHECK(list[0].frame == std::array<double, 4>{0.0, 1.0, -1.0, 0.0});
+  CHECK((list[0].frame == std::array<double, 4>{0.0, 1.0, -1.0, 0.0} &&
+         list[0].substrate_side == -1));
   CHECK(list[0].owned_slots == std::vector<int>{0, 2});
   const std::vector<std::pair<std::string, std::function<void(json &)>>> faults = {
       {"owners not increasing", [](json &l) { l["Placements"][1]["Owner"] = 3; }},
@@ -352,6 +467,16 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
       {"O not finite", [](json &l) { l["Placements"][0]["O"][0] = "inf"; }},
       {"slots not increasing", [](json &l) { l["Placements"][0]["OwnedSlots"] = {2, 2}; }},
       {"a negative owner", [](json &l) { l["Placements"][0]["Owner"] = -1; }},
+      {"no candidate", [](json &l) { l["Placements"][0]["Candidates"] = json::array(); }},
+      {"a candidate without its reading",
+       [](json &l) { l["Placements"][0]["Candidates"][0].erase("Reading"); }},
+      {"a negative i_r",
+       [](json &l) { l["Placements"][0]["Candidates"][0]["Reading"][0] = -1; }},
+      {"a reading of one index",
+       [](json &l) { l["Placements"][0]["Candidates"][1]["Reading"] = {0}; }},
+      {"SubstrateSide 0", [](json &l) { l["Placements"][0]["SubstrateSide"] = 0; }},
+      {"an i_m beyond 64 bits (2^63; review MINOR-5)", [](json &l)
+       { l["Placements"][0]["Candidates"][0]["Reading"][1] = std::uint64_t(1) << 63; }},
       {"another top field", [](json &l) { l["Version"] = 1; }}};
   for (const auto &[what, plant] : faults)
   {
@@ -360,6 +485,10 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
     plant(l);
     CHECK_THROWS_AS(ParsePlacementList(l), std::runtime_error);
   }
+  json wide = {{"Placements", {row(3)}}};  // 2^32 + 1: held as written, not narrowed
+  wide["Placements"][0]["Candidates"][0]["Reading"] = json::parse("[4294967297, 0]");
+  CHECK(ParsePlacementList(wide)[0].candidates[0].reading ==
+        std::array<std::int64_t, 2>{4294967297, 0});
 }
 
 // Design note 19.2's interval, read against `blocks`: owner o at the rank r with r W <= P
@@ -464,10 +593,19 @@ TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
            {0, kWindow}, {1, kCut}, {2, kS7}, {3, "3d/none"}})
   {
     placements[p].owner = p;
-    placements[p].build = name;
+    placements[p].candidates = {{name, {0, 0}}};
   }
   const auto work = PlacementWork(StoreDir(), index, placements, MPI_COMM_WORLD);
   CHECK(work == std::vector<std::int64_t>{4266, 7712, 8528, 0});
+  // The work is the first BUILT candidate's (gap W4): the window's row NOT-BUILT, the
+  // cut's.
+  auto unbuilt = index;
+  for (auto &r : unbuilt.rows)
+  {
+    r.state = (r.name == kWindow) ? "NOT-BUILT" : r.state;
+  }
+  placements[0].candidates = {{kWindow, {0, 0}}, {kCut, {0, 0}}};
+  CHECK(PlacementWork(StoreDir(), unbuilt, placements, MPI_COMM_WORLD)[0] == 7712);
 }
 
 TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
@@ -565,6 +703,9 @@ TEST_CASE(
     "IdentificationV2 mesh side: T-RANK (a), the same vertex values at every rank count",
     "[identificationv2][Serial][Parallel]")
 {
+  const int variant = GENERATE(0, 1, 2);  // P7-R48: the box; generic; generic with Nodes
+  const BoxForm form{variant > 0, variant > 1};
+  CAPTURE(variant);
   StoreReadOptions options;
   options.developer = true;
   HeldEntries all;
@@ -579,7 +720,7 @@ TEST_CASE(
                                              Place(9, kS7, all, I, {1.0, 2.0}),
                                              Place(12, kCut, all, turn, {-1.0, 0.5})};
   // The reference: the whole mesh on one process.
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   HeldEntries held_whole;
   const auto reference = RunMeshSide(whole, placements, held_whole);
@@ -613,12 +754,15 @@ TEST_CASE(
   CHECK(reference.records[0].group_potentials.size() == 1);
   CHECK(reference.records[12].group_potentials.size() == 3);  // S7's three groups
 
-  CompareAtThisRankCount(placements, reference, interior, inside, at);
+  CompareAtThisRankCount(placements, reference, interior, inside, at, form);
 }
 
 TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
           "[identificationv2][Serial][Parallel]")
 {
+  const int variant = GENERATE(0, 1, 2);  // P7-R48: the box; generic; generic with Nodes
+  const BoxForm form{variant > 0, variant > 1};
+  CAPTURE(variant);
   // Design note 19.9, 19.8 (6): the window's x-max face (331 vertices) placed on the
   // domain's wall x = 30 um, beyond it by DELTA_OUT / 2 (served by the nearest boundary
   // cell's polynomial extended) and by 2 DELTA_OUT (held by none: DRIVE); DELTA_OUT = 0.019
@@ -646,7 +790,7 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
       Place(0, kWindow, all, I, {30.0 - half, 0.0}),
       Place(1, kWindow, all, I, {30.0 - half + 0.5 * delta_out, 1.0}),
       Place(2, kWindow, all, I, {30.0 - half + 2.0 * delta_out, -1.0})};
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   HeldEntries held_whole;
   const auto reference = RunMeshSide(whole, placements, held_whole);
@@ -677,7 +821,90 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
     }
   }
   CHECK((second_pass[1] == 331 && second_pass[2] == 331));
-  CompareAtThisRankCount(placements, reference, interior, 0, at);
+  CompareAtThisRankCount(placements, reference, interior, 0, at, form);
+}
+
+TEST_CASE("IdentificationV2 mesh side: T-RANK (d), a generic frame placed by H2 unfused",
+          "[identificationv2][Serial][Parallel]")
+{
+  const int variant = GENERATE(0, 1, 2);  // P7-R48: the box; generic; generic with Nodes
+  const BoxForm form{variant > 0, variant > 1};
+  CAPTURE(variant);
+  // Review MINOR-1: frames that are not axis-aligned (37 and 71 degrees, one a mirror), z
+  // offsets, s_z = -1 once: every placed point is page H2 evaluated without contraction,
+  // bit for bit (PlacedPoint's unit is built with -ffp-contract=off; main's contracted form
+  // moved the last digit); the values and keys at every rank count as T-RANK (a).
+  StoreReadOptions options;
+  options.developer = true;
+  HeldEntries all;
+  HoldEntries(all, StoreDir(), ReadStoreIndex(StoreDir(), options), {kWindow, kCut, kS7},
+              options);
+  const auto frame = [](double degrees, bool mirror) -> std::array<double, 4>
+  {
+    const double a = degrees * std::acos(-1.0) / 180.0, c = std::cos(a), s = std::sin(a);
+    return {c, s, mirror ? s : -s, mirror ? -c : c};
+  };
+  std::vector<Placement> placements = {
+      Place(1, kWindow, all, frame(37.0, false), {2.5, -1.25}, 1.75),
+      Place(4, kCut, all, frame(37.0, true), {0.5, -0.5}, -0.6),
+      Place(7, kS7, all, frame(71.0, false), {0.5, 1.5}, 2.25)};
+  placements[1].substrate_side = -placements[1].substrate_side;  // s_z = -1
+  auto whole_serial = DeviceBox(false, form);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  HeldEntries held_whole;
+  const auto reference = RunMeshSide(whole, placements, held_whole);
+  REQUIRE(reference.records.size() == 3 * placements.size());
+  std::size_t total = 0;
+  for (const auto &q : placements)
+  {
+    total += all.builds.at(q.build).stored.X.size();
+  }
+  REQUIRE((reference.points.size() == total && reference.reference.size() == total));
+  std::vector<std::vector<bool>> interior;
+  std::size_t at = 0, inside = 0, unfused = 0, contracted_differs = 0;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    const auto &q = placements[p];
+    const auto &b = all.builds.at(q.build);
+    const double z0 = b.entry.at("frame").at("z0").get<double>();
+    const int s_z = (q.substrate_side == b.entry.at("substrate_side").get<int>()) ? 1 : -1;
+    interior.emplace_back(b.stored.X.size() / 3);
+    for (std::size_t v = 0; v < b.stored.X.size() / 3; v++, at++)
+    {
+      const double *x = &b.stored.X[3 * v], *r = reference.reference.data() + 3 * at;
+      const auto want = UnfusedPlacedPoint(q.origin, q.frame, q.z, s_z, z0, x);
+      unfused += std::memcmp(reference.points.data() + 3 * at, want.data(), 24) == 0;
+      contracted_differs +=
+          q.origin[0] + std::fma(x[0], q.frame[0], x[1] * q.frame[2]) != want[0];
+      interior[p][v] = std::min({1.0 - r[0] - r[1] - r[2], r[0], r[1], r[2]}) > 1.0e-6;
+      inside += interior[p][v];
+    }
+  }
+  CHECK(unfused == at);           // every placed point bit for bit
+  CHECK(contracted_differs > 0);  // a contracted form moves some: the case sees it
+  CHECK(inside > at / 2);
+  CompareAtThisRankCount(placements, reference, interior, inside, at, form);
+  // The composed frame at a generic angle (O_r off the origin, M_r a rotation; z0 0.37):
+  // ComposePlacedFrame and PlacedPoint equal H2 unfused on S7's every vertex.
+  StoredBuild toy;
+  toy.entry = json::parse(R"({"frame": {"z0": 0.37}, "substrate_side": 1,
+      "problem": {"frames": [{"O": [1.3, -0.7], "M": [[0.0, 1.0], [-1.0, 0.0]]}]}})");
+  const auto Mr = frame(23.0, false);
+  toy.entry["problem"]["frames"][0]["M"] = {{Mr[0], Mr[1]}, {Mr[2], Mr[3]}};
+  auto q = placements[2];
+  q.substrate_side = -1;  // s_z = -1
+  const auto h = ComposePlacedFrame(q, {0, 0}, toy);
+  REQUIRE(h);
+  const auto [Op, Mp] = UnfusedComposedFrame({1.3, -0.7}, Mr, q.origin, q.frame);
+  CHECK((h->origin == Op && h->frame == Mp && h->s_z == -1));
+  const auto &X = all.builds.at(kS7).stored.X;
+  std::size_t composed = 0;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    composed +=
+        PlacedPoint(*h, &X[3 * v]) == UnfusedPlacedPoint(Op, Mp, q.z, -1, 0.37, &X[3 * v]);
+  }
+  CHECK(composed == X.size() / 3);
 }
 
 TEST_CASE("IdentificationV2 mesh side: the vertex values in the binary64 dump",
@@ -753,4 +980,230 @@ TEST_CASE("IdentificationV2 mesh side: the gather orders the owners' records",
     CHECK(r.vertex_values == std::vector<double>(owner % 10 + 1, 0.5 * owner + r.field));
     CHECK((r.energies.size() == 2 && std::signbit(r.energies[1].energy)));
   }
+}
+
+TEST_CASE("IdentificationV2 mesh side: the placement's frame from the reading pair (H2)",
+          "[identificationv2][Serial]")
+{
+  // Page H2 on the product library's REP (a stand-in problem record of two readings, the
+  // second a reflection): M_p = M_r^T M_m, O_p = O_m - O_r M_p, z_u = z_m + s_z (z - z0),
+  // a normal by M_p and s_z; a pair outside the readings composes none (READING); a
+  // converted entry is placed by O_r = 0, M_r = I and its one reading (gap W1).
+  StoreReadOptions options;
+  const fs::path product = StoreDir().parent_path() / "store-product";
+  const auto index = ReadStoreIndex(product, options);
+  REQUIRE(!index.refusal);
+  const auto rep = *std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                 { return r.family == "3D" && r.rank.has_value(); });
+  HeldEntries held;
+  HoldEntries(held, product, index, {rep.name}, options);
+  const auto &b = held.builds.at(rep.name);
+  REQUIRE((!b.refusal && b.has_arrays));
+  const auto &f1 = b.entry.at("problem").at("frames")[1];
+  const std::array<double, 2> Or = {f1.at("O")[0].get<double>(),
+                                    f1.at("O")[1].get<double>()};
+  REQUIRE(f1.at("M") == json({{0.0, 1.0}, {1.0, 0.0}}));
+  Placement p;
+  p.origin = {3.0, -2.0};
+  p.frame = {0.0, 1.0, -1.0, 0.0};  // M_m: a rotation by 90 degrees
+  p.z = 7.5;
+  p.substrate_side = -b.entry.at("substrate_side").get<int>();  // the other side: s_z = -1
+  const auto f = ComposePlacedFrame(p, {1, 0}, b);
+  REQUIRE(f);
+  CHECK(f->frame == std::array<double, 4>{-1.0, 0.0, 0.0, 1.0});  // M_r^T M_m: a mirror
+  CHECK(f->s_z == -1);
+  const double z0 = b.entry.at("frame").at("z0").get<double>();
+  for (std::size_t v = 0; v < b.stored.X.size() / 3; v += 997)
+  {
+    const double *x = &b.stored.X[3 * v];
+    const double y[2] = {x[1] - Or[1],
+                         x[0] - Or[0]};  // (x - O_r) M_r^T, M_r = [[0,1],[1,0]]
+    const auto u = PlacedPoint(*f, x);
+    CHECK(std::abs(u[0] - (3.0 - y[1])) <= 1e-12 * (1.0 + std::abs(u[0])));
+    CHECK(std::abs(u[1] - (-2.0 + y[0])) <= 1e-12 * (1.0 + std::abs(u[1])));
+    CHECK(u[2] == 7.5 - (x[2] - z0));
+  }
+  const double e1[3] = {1.0, 0.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  CHECK(PlacedNormal(*f, e1) == std::array<double, 3>{-1.0, 0.0, 0.0});
+  CHECK(PlacedNormal(*f, ez) == std::array<double, 3>{0.0, 0.0, -1.0});
+  CHECK(!ComposePlacedFrame(p, {2, 0}, b));   // REP holds two readings
+  CHECK(!ComposePlacedFrame(p, {0, -1}, b));  // i_m below 0
+  HeldEntries test_held;
+  StoreReadOptions developer;
+  developer.developer = true;
+  const auto test_index = ReadStoreIndex(StoreDir(), developer);
+  HoldEntries(test_held, StoreDir(), test_index, {kWindow}, developer);
+  const auto &w = test_held.builds.at(kWindow);
+  p.substrate_side = w.entry.at("substrate_side").get<int>();
+  const auto g = ComposePlacedFrame(p, {0, 3}, w);
+  REQUIRE(g);
+  CHECK((g->frame == p.frame && g->origin == p.origin && g->s_z == 1));
+  CHECK(!ComposePlacedFrame(p, {1, 0}, w));
+  // A reading frame not symmetric (M_r a rotation, O_r off the origin): M_p = M_r^T M_m,
+  // O_p = O_m - O_r M_p, by hand.
+  StoredBuild toy;
+  toy.entry = json::parse(R"({"frame": {"z0": 0.5}, "substrate_side": 1,
+      "problem": {"frames": [{"O": [1.0, 2.0], "M": [[0.0, 1.0], [-1.0, 0.0]]}]}})");
+  Placement q;
+  q.origin = {10.0, 20.0};  // M_m = I, z_m = 0, the same substrate side
+  const auto h = ComposePlacedFrame(q, {0, 0}, toy);
+  REQUIRE(h);
+  CHECK(h->frame == std::array<double, 4>{0.0, -1.0, 1.0, 0.0});  // M_r^T
+  CHECK(h->origin == std::array<double, 2>{10.0 - 2.0, 20.0 + 1.0});
+  const double x[3] = {1.0, 2.0, 0.75};  // O_r itself lands on O_m
+  CHECK(PlacedPoint(*h, x) == std::array<double, 3>{10.0, 20.0, 0.25});
+}
+
+TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P7-R36)",
+          "[identificationv2][Serial]")
+{
+  // The first candidate in rank that is BUILT, read whole and not refused serves, its pair
+  // composing a frame; one refused (here JSON-SHA, READING) is passed over, its word kept;
+  // a NOT-BUILT row, a section, a row not served in a product library are never read; a box
+  // entry (I4: never offered) is passed over (review MINOR-4); none serving: NOT-BUILT
+  // where no candidate's row is BUILT, else STAMP.
+  StoreReadOptions options;
+  const fs::path product = StoreDir().parent_path() / "store-product";
+  auto index = ReadStoreIndex(product, options);
+  REQUIRE(!index.refusal);
+  std::string rep, box, sec;
+  for (const auto &r : index.rows)
+  {
+    if (r.family == "3D")
+    {
+      (r.rank ? rep : box) = r.name;  // BOX, built for a box, has no rank
+    }
+    sec = (r.family == "SECTION" && r.rank) ? r.name : sec;
+  }
+  REQUIRE((!rep.empty() && !box.empty() && !sec.empty()));
+  const auto served = [&](const StoreIndex &idx, std::vector<PlacementCandidate> candidates)
+  {
+    std::vector<Placement> block(1);
+    block[0].candidates = std::move(candidates);
+    HeldEntries held;
+    ServeCandidates(block, held, product, idx, options);
+    return std::tuple{block[0].build, block[0].reading, block[0].fallback, held.reads};
+  };
+  using Words = std::vector<std::string>;
+  const auto passed = [&](const StoreIndex &idx, const fs::path &store,
+                          std::vector<PlacementCandidate> candidates,
+                          bool developer = false)
+  {
+    std::vector<Placement> block(1);
+    block[0].candidates = std::move(candidates);
+    HeldEntries held;
+    StoreReadOptions read;
+    read.developer = developer;
+    ServeCandidates(block, held, store, idx, read);
+    return std::pair{block[0].build, block[0].passed_over};
+  };
+  CHECK(served(index, {{rep, {1, 0}}, {box, {0, 0}}}) ==
+        std::tuple{rep, std::array<std::int64_t, 2>{1, 0}, std::string(), std::size_t(1)});
+  CHECK(served(index, {{"3d/none", {0, 0}}, {rep, {2, 0}}, {box, {1, 4}}}) ==
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0}, std::string("STAMP"),
+                   std::size_t(2)});
+  CHECK(passed(index, product, {{"3d/none", {0, 0}}, {rep, {2, 0}}, {box, {1, 4}}}) ==
+        std::pair{std::string(), Words{"LISTING", "READING", "BOX"}});
+  auto damaged = index;  // REP's entry.json against another sha256: JSON-SHA at its read
+  for (auto &r : damaged.rows)
+  {
+    r.entry_json_sha256 = (r.name == rep) ? std::string(64, '0') : r.entry_json_sha256;
+  }
+  CHECK(passed(damaged, product, {{rep, {0, 0}}, {box, {0, 0}}}) ==
+        std::pair{std::string(), Words{"JSON-SHA", "BOX"}});
+  CHECK(std::get<2>(served(damaged, {{rep, {0, 0}}})) == "STAMP");
+  auto unbuilt = index;  // BOX's row NOT-BUILT: never read, the answer NOT-BUILT
+  for (auto &r : unbuilt.rows)
+  {
+    r.state = (r.name == box) ? "NOT-BUILT" : r.state;
+  }
+  CHECK(served(unbuilt, {{box, {0, 0}}}) ==
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0},
+                   std::string("NOT-BUILT"), std::size_t(0)});
+  CHECK(served(unbuilt, {{box, {0, 0}}, {rep, {0, 0}}}) ==
+        std::tuple{rep, std::array<std::int64_t, 2>{0, 0}, std::string(), std::size_t(1)});
+  // [a NOT-BUILT, a refused BUILT]: STAMP (W3), not NOT-BUILT
+  auto refused_after = unbuilt;
+  for (auto &r : refused_after.rows)
+  {
+    r.entry_json_sha256 = (r.name == rep) ? std::string(64, '0') : r.entry_json_sha256;
+  }
+  CHECK(served(refused_after, {{box, {0, 0}}, {rep, {0, 0}}}) ==
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0}, std::string("STAMP"),
+                   std::size_t(1)});
+  CHECK(passed(refused_after, product, {{box, {0, 0}}, {rep, {0, 0}}}).second ==
+        Words{"NOT-BUILT", "JSON-SHA"});
+  auto unserved = index;  // REP's row not served (a product library): never read
+  for (auto &r : unserved.rows)
+  {
+    r.served = (r.name == rep) ? false : r.served;
+  }
+  CHECK(served(unserved, {{rep, {0, 0}}}) ==
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0}, std::string("STAMP"),
+                   std::size_t(0)});
+  CHECK(passed(unserved, product, {{rep, {0, 0}}}).second == Words{"SERVED"});
+  CHECK(passed(index, product, {{sec, {0, 0}}, {rep, {0, 0}}}) ==
+        std::pair{rep, Words{"FAMILY"}});
+  CHECK(served(index, {{sec, {0, 0}}, {rep, {0, 0}}}) ==  // the section never read
+        std::tuple{rep, std::array<std::int64_t, 2>{0, 0}, std::string(), std::size_t(1)});
+  // A test library (no row served): its first candidate composing no frame is passed over
+  // to the next, which serves.
+  StoreReadOptions developer;
+  developer.developer = true;
+  const auto test_index = ReadStoreIndex(StoreDir(), developer);
+  CHECK(passed(test_index, StoreDir(), {{kWindow, {1, 0}}, {kCut, {0, 0}}}, true) ==
+        std::pair{kCut, Words{"READING"}});
+}
+
+TEST_CASE("IdentificationV2 mesh side: the work read from T's headers alone (MINOR-7)",
+          "[identificationv2][Serial]")
+{
+  // PALACE_IDV2_P7D_WORKSTORE: a store of many listed builds (lane idv2-p7d's
+  // bin/p7d_work_store.py); PALACE_IDV2_P7D_WORKMODE "header" (PlacementWork: T's local
+  // and NPY headers alone) or "whole" (the read before commit p7-4d (3): every used archive
+  // whole by ReadNpzMembers). One placement a build; the seconds printed, the peak memory
+  // the process's; both modes give the same work. Skipped without the store.
+  const char *dir = std::getenv("PALACE_IDV2_P7D_WORKSTORE");
+  const char *mode = std::getenv("PALACE_IDV2_P7D_WORKMODE");
+  if (!dir || !mode)
+  {
+    SKIP("PALACE_IDV2_P7D_WORKSTORE or PALACE_IDV2_P7D_WORKMODE is not set");
+  }
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(dir, options);
+  REQUIRE(!index.refusal);
+  std::vector<Placement> placements(index.rows.size());
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    placements[p].owner = static_cast<std::int64_t>(p);
+    placements[p].candidates = {{index.rows[p].name, {0, 0}}};
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  std::vector<std::int64_t> work(placements.size(), 0);
+  if (std::string(mode) == "header")
+  {
+    work = PlacementWork(dir, index, placements, MPI_COMM_SELF);
+  }
+  else
+  {
+    for (std::size_t p = 0; p < placements.size(); p++)
+    {
+      for (const auto &m :
+           npy::ReadNpzMembers(fs::path(dir) / index.rows[p].name / "entry.npz"))
+      {
+        work[p] = (m.name == "T.npy") ? npy::ParseNpyHeader(m.file).shape[0] : work[p];
+      }
+    }
+  }
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  std::int64_t total = 0;
+  for (const auto w : work)
+  {
+    CHECK(w > 0);
+    total += w;
+  }
+  std::printf("IDV2 P7D WORK %s: %zu builds, %lld triangles, %.3f s\n", mode, work.size(),
+              static_cast<long long>(total), seconds);
 }

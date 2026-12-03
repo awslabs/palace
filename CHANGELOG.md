@@ -164,6 +164,28 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
     (`ReadSheetContacts`: index, x y z in the build frame and group of each SHEET contact, after
     the page's R3 to R5 on its archive).
+  - IDENTIFICATION v2, PACKAGE P7, THE READER ON THE SCHEMA PAGE OF RECORD (commit p7-4d;
+    draft 7c2, decision 2509; rulings P7-R38, SCH-R40, SCH-R48; reached by unit tests only):
+    the entry's rank (both families, null for an entry built for a box), substrate side,
+    problem record and its frames, the K record's domain, K-RECORD, a BUILT section's
+    convergence record, the NOT-BUILT forms of SCH-R45 (no box, no level, the slots from
+    `entry.json` alone) and OWNERSHIP; the cross terms `QX` (read, not used), a section's `C`
+    and `QC` (its CHECK), the moments of an OBLIQUE section entry built for a box (SYMMETRY);
+    TOPOLOGY; a group with far-face contacts only; BOX and RANK (R11, also in the JSON-only
+    read); the index's ranks by key. The product computes no key digest (SCH-R31). The test
+    stores are written by the page's reference tool (`test/identificationv2/p7store/`). The
+    placement (page H2): each owner's candidates in rank, the first BUILT one read whole and
+    not refused serving (a refused candidate passed over: P7-R36; none: NOT-BUILT or STAMP);
+    the frame composed from the reading pair (M_p = M_r^T M_m, O_p = O_m - O_r M_p), the
+    mirror in z by the two substrate sides, a normal carried as a vector. `palace::npy` gains
+    `ReadNpzMemberHeader` (one stored member's NPY header from the ZIP end record, the central
+    directory and its local header alone): an owner block's work reads T's headers only, not
+    every used archive whole (on 200 archives of 3.4 MB: 4.3 s to 0.005 s).
+    Its fix round (rulings P7-R45, P7-R46, P7-R50): both archive reads compare a member's local
+    header (its signature and name) with its central-directory entry (a disagreement: CRC, as
+    the reference tool); a candidate built for a box, or a row that is not its key's served
+    build, is passed over by name; ranks and reading indices are 64-bit integers (beyond:
+    FIELD-TYPE); the second pass reads a boundary face's vertices from the mesh nodes.
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried

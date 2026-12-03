@@ -13,13 +13,14 @@
    -21.68
   ]
  },
+ "box_of": null,
  "build_serial": 1,
  "convergence": null,
  "converted_from": {
   "lane_path": "lanes/identv2-e2e/runs/r6/O4/lib/cut/w0001",
   "sha256": "d097c3b466284a7ce08193338b56a3a3500968e097b3966b357962bb68da1921"
  },
- "created_utc": "2026-12-02T12:51:56Z",
+ "created_utc": "2026-12-03T07:48:44Z",
  "entry_version": 1,
  "family": "3D",
  "flags": [],
@@ -60,8 +61,9 @@
  },
  "name": "3d/c08d856368274104b509184ff86c126d2df56012d6aa14a65dc12913bb8cb979/converted-e2e-r6/7cddf6691501a692/NONE/b0001",
  "not_built": null,
- "npz_sha256": "90d0ed4f0dcfd4c738ab086fa9a02fea5291f4fb9983d7dac73876dfbf1767a3",
+ "npz_sha256": "b9f4cba895c6e2b43d477d2f9a0a01857c35a857e7370255293bdca911a63f8e",
  "owned_slots": 2,
+ "problem": null,
  "proof": {
   "builder_source_sha256": "b2f03e712442c5219b2cee765eaaa05e9932424355bebab666d7e8333f24b1d1",
   "trace_manifest": {
@@ -151,6 +153,7 @@
   },
   "trace_tool": "identv2-e2e-tools offline"
  },
+ "rank": 201906262,
  "recorded": {
   "image": "not recorded offline",
   "inputs_sha256": {
@@ -159,6 +162,7 @@
    "surface-response-matrix.csv": "bb9729873c19616576cfb321b36dd947c865a5d1ea98a0816adb5acc1930e666"
   },
   "mesh_sha256": {},
+  "metal_definition": null,
   "platform": "aarch64 AL2023",
   "ranks": null,
   "recipe_constants": {},
@@ -207,5 +211,6 @@
   "t_R": 0.02
  },
  "state": "BUILT",
+ "substrate_side": -1,
  "supersedes": null
 }
