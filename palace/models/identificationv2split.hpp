@@ -185,6 +185,9 @@ struct SplitChain
   std::vector<double> q;
   std::int32_t layer = -1;
   double a10 = std::numeric_limits<double>::quiet_NaN();
+  // The metal-side unit normal of the chain's first kept segment (P1's n_metal of its
+  // sub-edge; base 13's ch.nmetal[0]): X2's sheet normal is (x_1 - x_0) x n_metal0.
+  Point3 n_metal0{0.0, 0.0, 0.0};
 };
 
 // THE PROBLEM OF A WINDOW OR A CORNER CUT (note 6.1), one per T3 window and one per corner
@@ -359,6 +362,75 @@ std::vector<std::vector<SplitPiece>> Merge(const std::vector<SplitPiece> &units,
                                            const std::vector<SplitChain> &chains,
                                            const SplitParams &p, double l_cap,
                                            double lambda_cap);
+
+// X2 THE REGION TEMPLATE TEST (note 4.2; [B13 tiers.py:62-73; turn.py:17-52;
+// templates.py:13-95; curve.py:626-657]).
+//
+// P2's members of one chain as X2 reads them (note 3.2: ChainReading.clusters' a, b and
+// cls, and loop_window): the owned extents [a, b] in the reading arclength of SplitChain.q
+// (a loop's a in [0, L), its b may pass L); turn 1 a TURN member, 0 a WINDOW. A member's
+// index is P2's cluster index, which is P3's member id (P3n 12.1).
+struct ChainMembers
+{
+  std::vector<double> a, b;
+  std::vector<std::uint8_t> turn;
+  bool loop_window = false;
+};
+
+// One run of a chain's curve in path order (base 13's CurveShape.runs with its tol =
+// tau_id): a LINE between members (member -1) or a member's extent (its index; -2 a loop
+// read whole as one window). The members by their start (a stable sort); a member starting
+// within tol of the previous run's end starts there, and a last end within tol of the
+// chain's end reaches it; on a loop the member passing L comes first, one turn back (a <
+// 0), and the runs are sorted by start.
+struct ReadingRun
+{
+  std::int32_t member = -1;
+  double a = 0.0, b = 0.0;
+};
+std::vector<ReadingRun> ReadingRuns(const ChainMembers &members, const SplitChain &chain,
+                                    double tol);
+
+// The TURN member a region IS (turn.py:17-41): the region is ONE open stretch, the FIRST
+// run of its chain whose two ends equal the stretch's within tau_id (on a loop shifted by
+// -L, 0 or L) is a member's, and that member is TURN; else -1.
+std::int32_t TurnMemberOf(const std::vector<Stretch> &region,
+                          const std::vector<SplitChain> &chains,
+                          const std::vector<ChainMembers> &members, const SplitParams &p);
+
+// The distance of a closed segment [P0, P1] and a triangle t (its vertices x0 y0 z0 x1
+// ...), exact as base 13's [B13 spatial.py:148-179]: the least of the triangle's edges
+// against the segment, an end's height where its foot lies in the triangle, 0 where the
+// segment crosses.
+double SegmentTriangleDistance(const Point3 &P0, const Point3 &P1,
+                               const std::array<double, 9> &t);
+
+// X2's DOMAIN TEST at a_drive = K13 x R (templates.py:40-95, X2_PARTS_BLOCK False; LIST
+// ItemSet holds no image, C12): the region's stretches are CLEAR when no edge item but a
+// LINE or BENT part (END, C, F, W, DIEL) comes closer than a_drive to their polylines, no
+// TRUNC triangle does, and every face triangle that does is a METAL face parallel to the
+// sheet within tau (its vertices' heights over the first stretch's chain's sheet differ by
+// at most tau). A zero sheet normal is refused by name.
+bool DomainClear(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
+                 const ItemSet &items, const SplitParams &p);
+
+// THE FACING PLANE'S GAP of a region (templates.py:13-38): the least height |h| over the
+// sheet of a metal face triangle within a_drive (<=) of its stretches that is parallel to
+// the sheet within tau and lies farther than tau from it; NaN when none.
+double FacingGap(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
+                 const ItemSet &items, const SplitParams &p);
+
+// THE TEST (turn.py:27-52): member = TurnMemberOf when DomainClear holds (else -1: the
+// region goes to X3), facing_gap = FacingGap of a region that passes (NaN else).
+struct RegionTemplate
+{
+  std::int32_t member = -1;
+  double facing_gap = std::numeric_limits<double>::quiet_NaN();
+};
+RegionTemplate TemplateTest(const std::vector<Stretch> &region,
+                            const std::vector<SplitChain> &chains,
+                            const std::vector<ChainMembers> &members, const ItemSet &items,
+                            const SplitParams &p);
 
 }  // namespace palace::identv2::split
 

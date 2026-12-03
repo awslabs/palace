@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include "models/identificationv2geometry.hpp"
 
@@ -869,6 +871,299 @@ std::vector<std::vector<SplitPiece>> Merge(const std::vector<SplitPiece> &units,
     groups.push_back({units[i]});
   }
   return groups;
+}
+
+std::vector<ReadingRun> ReadingRuns(const ChainMembers &members, const SplitChain &chain,
+                                    double tol)
+{
+  const double L = chain.q.back();
+  const auto by_start = [](const ReadingRun &x, const ReadingRun &y) { return x.a < y.a; };
+  std::vector<ReadingRun> cl;
+  for (std::size_t j = 0; j < members.a.size(); j++)
+  {
+    cl.push_back({static_cast<std::int32_t>(j), members.a[j], members.b[j]});
+  }
+  std::stable_sort(cl.begin(), cl.end(), by_start);
+  if (members.loop_window)
+  {
+    cl.assign(1, {-2, 0.0, L});
+  }
+  double start = 0.0, end = L;
+  if (chain.loop && !cl.empty())
+  {
+    if (cl.back().b > L)
+    {
+      const ReadingRun c = cl.back();
+      cl.pop_back();
+      cl.insert(cl.begin(), {c.member, c.a - L, c.b - L});
+    }
+    start = cl.front().a;
+    end = start + L;
+  }
+  std::vector<ReadingRun> runs;
+  double cur = start;
+  for (const ReadingRun &c : cl)
+  {
+    if (c.a > cur + tol)
+    {
+      runs.push_back({-1, cur, c.a});
+    }
+    runs.push_back({c.member, c.a <= cur + tol ? cur : c.a, c.b});
+    cur = c.b;
+  }
+  if (cur < end - tol)
+  {
+    runs.push_back({-1, cur, end});
+  }
+  else if (!runs.empty() && cur != end)
+  {
+    runs.back().b = end;
+  }
+  if (chain.loop)
+  {
+    for (ReadingRun &r : runs)
+    {
+      if (r.b > L)
+      {
+        r.a -= L;
+        r.b -= L;
+      }
+    }
+    std::stable_sort(runs.begin(), runs.end(), by_start);
+  }
+  return runs;
+}
+
+std::int32_t TurnMemberOf(const std::vector<Stretch> &region,
+                          const std::vector<SplitChain> &chains,
+                          const std::vector<ChainMembers> &members, const SplitParams &p)
+{
+  if (region.size() != 1 || region[0].closed)
+  {
+    return -1;
+  }
+  const Stretch &s = region[0];
+  const SplitChain &chain = chains[s.chain];
+  const ChainMembers &m = members[s.chain];
+  const double L = chain.q.back();
+  const std::vector<double> shifts =
+      chain.loop ? std::vector<double>{-L, 0.0, L} : std::vector<double>{0.0};
+  for (const ReadingRun &r : ReadingRuns(m, chain, p.tau_id))
+  {
+    for (const double sft : shifts)
+    {
+      if (std::abs(s.t0 - (r.a + sft)) <= p.tau_id &&
+          std::abs(s.t1 - (r.b + sft)) <= p.tau_id)
+      {
+        return (r.member >= 0 && m.turn[r.member]) ? r.member : -1;
+      }
+    }
+  }
+  return -1;
+}
+
+namespace
+{
+
+Point3 Cross(const Point3 &u, const Point3 &v)
+{
+  return {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+}
+
+Point3 Vertex(const std::array<double, 9> &t, int i)
+{
+  return {t[3 * i], t[3 * i + 1], t[3 * i + 2]};
+}
+
+// X2's sheet normal of a chain (templates.py:33-34, 85-86): (x_1 - x_0) x n_metal0, unit;
+// zero is refused by name (the reference's 1e-300 guard would read every face parallel).
+Point3 SheetNormal(const SplitChain &chain)
+{
+  const Point3 nz = chain.x.size() < 2 ? Point3{0.0, 0.0, 0.0}
+                                       : Cross(Sub(chain.x[1], chain.x[0]), chain.n_metal0);
+  const double n = std::sqrt(Dot(nz, nz));
+  if (!(n > 0.0))
+  {
+    throw std::invalid_argument("X2: a chain whose sheet normal is zero");
+  }
+  return {nz[0] / n, nz[1] / n, nz[2] / n};
+}
+
+// A triangle's spread of heights over the sheet through x0 (normal nz) and its least |h|.
+std::array<double, 2> SpreadAndLeast(const std::array<double, 9> &t, const Point3 &x0,
+                                     const Point3 &nz)
+{
+  std::array<double, 3> h;
+  for (int v = 0; v < 3; v++)
+  {
+    h[v] = Dot(Sub(Vertex(t, v), x0), nz);
+  }
+  const double lo = std::min({h[0], h[1], h[2]}), hi = std::max({h[0], h[1], h[2]});
+  return {hi - lo, std::min({std::abs(h[0]), std::abs(h[1]), std::abs(h[2])})};
+}
+
+// The segments of a region's stretch polylines (split.py's chain_points).
+std::vector<std::array<Point3, 2>> RegionSegments(const std::vector<Stretch> &region,
+                                                  const std::vector<SplitChain> &chains)
+{
+  std::vector<std::array<Point3, 2>> segs;
+  for (const Stretch &s : region)
+  {
+    const std::vector<Point3> P = ChainPoints(chains[s.chain], s.t0, s.t1);
+    for (std::size_t i = 0; i + 1 < P.size(); i++)
+    {
+      segs.push_back({P[i], P[i + 1]});
+    }
+  }
+  return segs;
+}
+
+}  // namespace
+
+double SegmentTriangleDistance(const Point3 &P0, const Point3 &P1,
+                               const std::array<double, 9> &t)
+{
+  const std::array<Point3, 3> T = {Vertex(t, 0), Vertex(t, 1), Vertex(t, 2)};
+  double d = std::numeric_limits<double>::infinity();
+  for (int i = 0; i < 3; i++)
+  {
+    d = std::min(d, SegmentSegmentDistance(P0, P1, T[i], T[(i + 1) % 3]));
+  }
+  const Point3 e1 = Sub(T[1], T[0]), e2 = Sub(T[2], T[0]);
+  const Point3 c = Cross(e1, e2);
+  const double nn = std::sqrt(Dot(c, c));
+  const double d00 = Dot(e1, e1), d01 = Dot(e1, e2), d11 = Dot(e2, e2);
+  const double den = d00 * d11 - d01 * d01;
+  if (!(nn > 0.0) || !(den > 0.0))
+  {
+    return d;
+  }
+  const Point3 n = {c[0] / nn, c[1] / nn, c[2] / nn};
+  const auto inside = [&](const Point3 &Q)
+  {
+    const Point3 w = Sub(Q, T[0]);
+    const double d20 = Dot(w, e1), d21 = Dot(w, e2);
+    const double v = (d11 * d20 - d01 * d21) / den, u = (d00 * d21 - d01 * d20) / den;
+    return v >= 0.0 && u >= 0.0 && u + v <= 1.0;
+  };
+  for (const Point3 &Q : {P0, P1})
+  {
+    const double h = Dot(Sub(Q, T[0]), n);
+    if (inside({Q[0] - h * n[0], Q[1] - h * n[1], Q[2] - h * n[2]}))
+    {
+      d = std::min(d, std::abs(h));
+    }
+  }
+  const double h0 = Dot(Sub(P0, T[0]), n), h1 = Dot(Sub(P1, T[0]), n);
+  if (h0 * h1 < 0.0)
+  {
+    const double f = h0 / (h0 - h1);
+    if (inside({P0[0] + f * (P1[0] - P0[0]), P0[1] + f * (P1[1] - P0[1]),
+                P0[2] + f * (P1[2] - P0[2])}))
+    {
+      d = 0.0;
+    }
+  }
+  return d;
+}
+
+bool DomainClear(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
+                 const ItemSet &items, const SplitParams &p)
+{
+  const double r = kTemplateRadiusR * p.R;
+  const std::vector<std::array<Point3, 2>> segs = RegionSegments(region, chains);
+  for (std::size_t q = 0; q < items.seg_item.size(); q++)
+  {
+    const std::uint8_t kind = items.kind[items.seg_item[q]];
+    if (kind == kItemLine || kind == kItemBent)
+    {
+      continue;  // a part: the member's context (X2_PARTS_BLOCK False; no image, C12)
+    }
+    for (const auto &s : segs)
+    {
+      if (SegmentSegmentDistance(s[0], s[1], items.seg_a[q], items.seg_b[q]) < r)
+      {
+        return false;
+      }
+    }
+  }
+  const SplitChain &ch = chains[region.front().chain];
+  std::optional<Point3> nz;
+  for (std::size_t t = 0; t < items.tri_item.size(); t++)
+  {
+    bool meets = false;
+    for (const auto &s : segs)
+    {
+      const Point3 u = Sub(s[1], s[0]);
+      if (Dot(u, u) > 0.0 && SegmentTriangleDistance(s[0], s[1], items.tri[t]) < r)
+      {
+        meets = true;
+        break;
+      }
+    }
+    if (!meets)
+    {
+      continue;
+    }
+    if (items.kind[items.tri_item[t]] != kItemMFace)
+    {
+      return false;  // a TRUNC item, or a dielectric face (never a facing metal plane)
+    }
+    if (!nz)
+    {
+      nz = SheetNormal(ch);
+    }
+    if (!(SpreadAndLeast(items.tri[t], ch.x[0], *nz)[0] <= p.tau))
+    {
+      return false;  // a metal face not parallel to the sheet
+    }
+  }
+  return true;
+}
+
+double FacingGap(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
+                 const ItemSet &items, const SplitParams &p)
+{
+  const double r = kTemplateRadiusR * p.R;
+  const std::vector<std::array<Point3, 2>> segs = RegionSegments(region, chains);
+  const SplitChain &ch = chains[region.front().chain];
+  std::optional<Point3> nz;
+  double g = std::numeric_limits<double>::quiet_NaN();
+  for (std::size_t t = 0; t < items.tri_item.size(); t++)
+  {
+    if (items.kind[items.tri_item[t]] != kItemMFace ||
+        std::none_of(segs.begin(), segs.end(), [&](const std::array<Point3, 2> &s)
+                     { return SegmentTriangleDistance(s[0], s[1], items.tri[t]) <= r; }))
+    {
+      continue;
+    }
+    if (!nz)
+    {
+      nz = SheetNormal(ch);
+    }
+    const std::array<double, 2> sl = SpreadAndLeast(items.tri[t], ch.x[0], *nz);
+    if (sl[0] <= p.tau && sl[1] > p.tau && !(g <= sl[1]))
+    {
+      g = sl[1];
+    }
+  }
+  return g;
+}
+
+RegionTemplate TemplateTest(const std::vector<Stretch> &region,
+                            const std::vector<SplitChain> &chains,
+                            const std::vector<ChainMembers> &members, const ItemSet &items,
+                            const SplitParams &p)
+{
+  RegionTemplate out;
+  const std::int32_t m = TurnMemberOf(region, chains, members, p);
+  if (m < 0 || !DomainClear(region, chains, items, p))
+  {
+    return out;
+  }
+  out.member = m;
+  out.facing_gap = FacingGap(region, chains, items, p);
+  return out;
 }
 
 }  // namespace palace::identv2::split

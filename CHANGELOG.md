@@ -239,7 +239,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cut of a stretch at its claim bounds and P2's A10 start, slivers never dropped; the joins
     of short pieces under the caps with the order-free rule for short - long - short (the
     shorter joins, within tau neither) and the one-round merge of a region's units by unique
-    mutual nearness. No output, key, schema or value changes with the switch on or off.
+    mutual nearness; the region template test (a region that is one TURN member of P2's
+    reading with nothing but its context within 3 R: no END, C, F, W or dielectric edge, no
+    truncation patch, no face but a parallel metal plane, whose gap it reads). No output,
+    key, schema or value changes with the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

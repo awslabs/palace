@@ -3,7 +3,7 @@
 
 // Identification v2, package P5 (the window split and the caps): the unit cases of design
 // note 13.1 on small layouts written here (U1-U4: X1's stretches and regions, X3's cut; U5,
-// U6: X4's joins and merge).
+// U6: X4's joins and merge; X2: the region template test).
 
 #include <algorithm>
 #include <cmath>
@@ -589,5 +589,270 @@ TEST_CASE("IdentificationV2 split joins read reversed: the same units (U3, X4)",
       CHECK(std::abs(f[i][1] - r[i][1]) <= 1e-9);
     }
     CHECK(f.size() == (e == 14.0 ? 3 : 2));
+  }
+}
+
+namespace
+{
+
+// X2's layouts: a chain along +x on z = 0, metal on its left (+y): sheet normal +z.
+SplitChain SheetChain(const std::vector<Point3> &x, bool loop)
+{
+  SplitChain c = MakeChain(x, loop);
+  const double dx = x[1][0] - x[0][0], dy = x[1][1] - x[0][1];
+  const double n = std::sqrt(dx * dx + dy * dy);
+  c.n_metal0 = {-dy / n, dx / n, 0.0};
+  return c;
+}
+
+ChainMembers Members(const std::vector<std::array<double, 2>> &ab,
+                     const std::vector<int> &turn)
+{
+  ChainMembers m;
+  for (std::size_t j = 0; j < ab.size(); j++)
+  {
+    m.a.push_back(ab[j][0]);
+    m.b.push_back(ab[j][1]);
+    m.turn.push_back(static_cast<std::uint8_t>(turn[j]));
+  }
+  return m;
+}
+
+// One edge item of a kind with its segments, or one face item with its triangles.
+void AddEdgeItem(ItemSet &it, std::uint8_t kind,
+                 const std::vector<std::array<Point3, 2>> &s)
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const auto &e : s)
+  {
+    it.seg_a.push_back(e[0]);
+    it.seg_b.push_back(e[1]);
+    it.seg_item.push_back(static_cast<std::int32_t>(it.kind.size()));
+  }
+  it.kind.push_back(kind);
+  it.plane_p0.push_back({nan, nan, nan});
+  it.plane_n.push_back({nan, nan, nan});
+  it.outer_class.push_back(0);
+  it.flags.push_back(0);
+}
+void AddFaceItem(ItemSet &it, std::uint8_t kind,
+                 const std::vector<std::array<double, 9>> &t)
+{
+  for (const auto &tri : t)
+  {
+    it.tri.push_back(tri);
+    it.tri_item.push_back(static_cast<std::int32_t>(it.kind.size()));
+  }
+  it.kind.push_back(kind);
+  it.plane_p0.push_back({t[0][0], t[0][1], t[0][2]});
+  it.plane_n.push_back({0.0, 0.0, 1.0});
+  it.outer_class.push_back(kind == kItemTrunc ? kOuterOther : 0);
+  it.flags.push_back(0);
+}
+
+// A horizontal triangle over x in [x0, x1] at height z (and its tilt: z + dz at the apex).
+std::array<double, 9> Flat(double x0, double x1, double z, double dz = 0.0)
+{
+  return {x0, -1.0, z, x1, -1.0, z, 0.5 * (x0 + x1), 1.0, z + dz};
+}
+
+std::vector<Stretch> OneStretch(std::int32_t chain, double t0, double t1,
+                                bool closed = false)
+{
+  Stretch s;
+  s.chain = chain;
+  s.t0 = t0;
+  s.t1 = t1;
+  s.closed = closed;
+  return {s};
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 split ReadingRuns as base 13's CurveShape runs (X2)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const double tol = p.tau_id;
+  const auto check =
+      [](const std::vector<ReadingRun> &r, const std::vector<std::array<double, 3>> &want)
+  {
+    REQUIRE(r.size() == want.size());
+    for (std::size_t i = 0; i < r.size(); i++)
+    {
+      INFO("run " << i);
+      CHECK(r[i].member == static_cast<std::int32_t>(want[i][0]));
+      CHECK(r[i].a == want[i][1]);
+      CHECK(r[i].b == want[i][2]);
+    }
+  };
+  const SplitChain open = SheetChain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false);
+  check(ReadingRuns(Members({{6, 8}, {2, 4}}, {1, 0}), open, tol),
+        {{-1, 0, 2}, {1, 2, 4}, {-1, 4, 6}, {0, 6, 8}, {-1, 8, 20}});
+  // a start within tol of the previous end starts there; an end within tol of L reaches L
+  check(ReadingRuns(Members({{2, 4}, {4 + 0.5 * tol, 20 - 0.5 * tol}}, {1, 1}), open, tol),
+        {{-1, 0, 2}, {0, 2, 4}, {1, 4, 20}});
+  check(ReadingRuns(Members({}, {}), open, tol), {{-1, 0, 20}});
+  // a loop: the member passing L first, one turn back; a loop window: one run
+  const SplitChain loop = SheetChain({{0, 0, 0}, {5, 0, 0}, {5, 5, 0}, {0, 5, 0}}, true);
+  check(ReadingRuns(Members({{18, 22}, {5, 7}}, {1, 0}), loop, tol),
+        {{0, -2, 2}, {-1, 2, 5}, {1, 5, 7}, {-1, 7, 18}});
+  ChainMembers whole = Members({{5, 7}}, {1});
+  whole.loop_window = true;
+  check(ReadingRuns(whole, loop, tol), {{-2, 0, 20}});
+}
+
+TEST_CASE("IdentificationV2 split the region template test: ONE TURN run (X2)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const double tau_id = p.tau_id;
+  const std::vector<SplitChain> open = {
+      SheetChain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false)};
+  const std::vector<ChainMembers> m = {Members({{6, 8}, {12, 14}}, {1, 0})};
+  CHECK(TurnMemberOf(OneStretch(0, 6, 8), open, m, p) == 0);
+  CHECK(TurnMemberOf(OneStretch(0, 6 + 0.9 * tau_id, 8 - 0.9 * tau_id), open, m, p) == 0);
+  CHECK(TurnMemberOf(OneStretch(0, 6 + 1.1 * tau_id, 8), open, m, p) == -1);
+  CHECK(TurnMemberOf(OneStretch(0, 6, 8 + 1.1 * tau_id), open, m, p) == -1);
+  CHECK(TurnMemberOf(OneStretch(0, 12, 14), open, m, p) == -1);  // a WINDOW member
+  CHECK(TurnMemberOf(OneStretch(0, 0, 6), open, m, p) == -1);    // a LINE run
+  std::vector<Stretch> two = OneStretch(0, 6, 8);
+  two.push_back(OneStretch(0, 12, 14)[0]);
+  CHECK(TurnMemberOf(two, open, m, p) == -1);
+  // a loop: the member across the start matches as X1 hands it (t0 < 0) and one turn on
+  const std::vector<SplitChain> loop = {
+      SheetChain({{0, 0, 0}, {5, 0, 0}, {5, 5, 0}, {0, 5, 0}}, true)};
+  const std::vector<ChainMembers> ml = {Members({{18, 22}, {5, 7}}, {1, 1})};
+  CHECK(TurnMemberOf(OneStretch(0, -2, 2), loop, ml, p) == 0);
+  CHECK(TurnMemberOf(OneStretch(0, 18, 22), loop, ml, p) == 0);
+  CHECK(TurnMemberOf(OneStretch(0, 5, 7), loop, ml, p) == 1);
+  CHECK(TurnMemberOf(OneStretch(0, 0, 20, true), loop, ml, p) == -1);  // closed
+  std::vector<ChainMembers> mw = ml;
+  mw[0].loop_window = true;
+  CHECK(TurnMemberOf(OneStretch(0, 5, 7), loop, mw, p) == -1);
+}
+
+TEST_CASE("IdentificationV2 split SegmentTriangleDistance exact (X2)",
+          "[identificationv2][Serial]")
+{
+  const std::array<double, 9> t = {0, 0, 0, 4, 0, 0, 0, 4, 0};
+  CHECK(SegmentTriangleDistance({1, 1, -1}, {1, 1, 1}, t) == 0.0);   // crosses
+  CHECK(SegmentTriangleDistance({1, 1, 2}, {2, 1, 2}, t) == 2.0);    // above: height
+  CHECK(SegmentTriangleDistance({1, -3, 0}, {2, -3, 0}, t) == 3.0);  // beside an edge
+  CHECK(std::abs(SegmentTriangleDistance({5, 5, 0}, {5, 5, 0}, t) - std::sqrt(18.0)) <=
+        1e-15);  // a point beside the hypotenuse
+  CHECK(SegmentTriangleDistance({1, 1, 2}, {1, 1, 2}, t) == 2.0);  // a point above
+  const std::array<double, 9> flat = {0, 0, 0, 1, 0, 0, 2, 0, 0};  // no area
+  CHECK(SegmentTriangleDistance({1, 1, 0}, {1, 2, 0}, flat) == 1.0);
+}
+
+TEST_CASE("IdentificationV2 split the region template test: the domain at a_drive (X2)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const double a = kTemplateRadiusR * kR;  // a_drive = 3 R
+  const std::vector<SplitChain> ch = {
+      SheetChain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false)};
+  const std::vector<ChainMembers> m = {Members({{8, 12}, {14, 16}}, {1, 0})};
+  const std::vector<Stretch> reg = OneStretch(0, 8, 12);
+  const auto test = [&](const ItemSet &it) { return TemplateTest(reg, ch, m, it, p); };
+  {
+    const RegionTemplate r = test(ItemSet{});
+    CHECK(r.member == 0);
+    CHECK(std::isnan(r.facing_gap));
+    CHECK(test(ItemSet{}).member == TurnMemberOf(reg, ch, m, p));
+  }
+  // a part (LINE, BENT) is context; END, C, F, W, DIEL within a_drive block (strictly)
+  for (const std::uint8_t kind :
+       {kItemLine, kItemBent, kItemEnd, kItemC, kItemF, kItemW, kItemDiel})
+  {
+    INFO("edge kind " << int(kind));
+    const bool part = kind == kItemLine || kind == kItemBent;
+    ItemSet in, at;
+    AddEdgeItem(in, kind, {{Point3{9, a - 1e-9, 0}, Point3{11, a - 1e-9, 0}}});
+    AddEdgeItem(at, kind, {{Point3{10, a, 0}, Point3{10, a, 0}}});
+    CHECK(DomainClear(reg, ch, in, p) == part);
+    CHECK(test(in).member == (part ? 0 : -1));
+    CHECK(DomainClear(reg, ch, at, p));
+  }
+  // a TRUNC triangle within a_drive blocks, at a_drive it does not; a face beyond the
+  // stretch's end is measured from it
+  for (const double x : {12 + a - 1e-9, 12 + a})
+  {
+    ItemSet it;
+    AddFaceItem(it, kItemTrunc, {{x, -1, -1, x, 1, -1, x, 0, 1}});
+    CHECK(DomainClear(reg, ch, it, p) == (x == 12 + a));
+  }
+  {
+    ItemSet it;  // an END beyond the stretch's end, within a_drive of it, blocks
+    AddEdgeItem(it, kItemEnd, {{Point3{12 + a - 1e-9, 0, 0}, Point3{12 + a - 1e-9, 0, 0}}});
+    CHECK(!DomainClear(reg, ch, it, p));
+  }
+}
+
+TEST_CASE("IdentificationV2 split the region template test: faces and the facing gap (X2)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const double a = kTemplateRadiusR * kR, tau = p.tau;
+  const std::vector<SplitChain> ch = {
+      SheetChain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false)};
+  const std::vector<ChainMembers> m = {Members({{8, 12}, {14, 16}}, {1, 0})};
+  const std::vector<Stretch> reg = OneStretch(0, 8, 12);
+  const auto faces = [](std::uint8_t kind, const std::vector<std::array<double, 9>> &t)
+  {
+    ItemSet it;
+    AddFaceItem(it, kind, t);
+    return it;
+  };
+  // a parallel metal plane is the facing plane: clear, its gap the least height
+  {
+    const ItemSet it = faces(kItemMFace, {Flat(9, 11, 1.5), Flat(9, 11, -0.8)});
+    const RegionTemplate r = TemplateTest(reg, ch, m, it, p);
+    CHECK(r.member == 0);
+    CHECK(r.facing_gap == 0.8);
+  }
+  CHECK(std::isnan(FacingGap(reg, ch, faces(kItemMFace, {Flat(9, 11, a + 0.2)}), p)));
+  CHECK(FacingGap(reg, ch, faces(kItemMFace, {Flat(9, 11, a)}), p) == a);  // <= a_drive
+  CHECK(
+      DomainClear(reg, ch, faces(kItemMFace, {Flat(9, 11, a, 1.0)}), p));  // tilted, beyond
+  // the sheet's own plane (|h| <= tau): clear, no gap
+  {
+    const ItemSet it = faces(kItemMFace, {Flat(9, 11, 0.5 * tau)});
+    CHECK(DomainClear(reg, ch, it, p));
+    CHECK(std::isnan(FacingGap(reg, ch, it, p)));
+  }
+  // a tilt within tau is parallel; beyond it the metal face blocks (and gives no gap)
+  CHECK(DomainClear(reg, ch, faces(kItemMFace, {Flat(9, 11, 1.5, 0.5 * tau)}), p));
+  {
+    const ItemSet it = faces(kItemMFace, {Flat(9, 11, 1.5, 2.0 * tau)});
+    CHECK(!DomainClear(reg, ch, it, p));
+    CHECK(TemplateTest(reg, ch, m, it, p).member == -1);
+    CHECK(std::isnan(TemplateTest(reg, ch, m, it, p).facing_gap));
+    CHECK(std::isnan(FacingGap(reg, ch, it, p)));
+  }
+  // a dielectric face blocks even when parallel; a TRUNC patch blocks; neither is a gap
+  for (const std::uint8_t kind : {kItemDFace, kItemTrunc})
+  {
+    const ItemSet it = faces(kind, {Flat(9, 11, 1.5)});
+    CHECK(!DomainClear(reg, ch, it, p));
+    CHECK(std::isnan(FacingGap(reg, ch, it, p)));
+  }
+  // a WINDOW member with a clear domain is no template; the sheet read from the chain's
+  // first segment, a zero normal refused by name when a face must be read
+  CHECK(TemplateTest(OneStretch(0, 14, 16), ch, m, ItemSet{}, p).member == -1);
+  std::vector<SplitChain> bare = ch;
+  bare[0].n_metal0 = {0.0, 0.0, 0.0};
+  CHECK(DomainClear(reg, bare, ItemSet{}, p));
+  CHECK_THROWS(DomainClear(reg, bare, faces(kItemMFace, {Flat(9, 11, 1.5)}), p));
+  // a chain in the plane y = 0 (metal on +z): its sheet normal is y, the face x = 10.5
+  // parallel to it is no facing plane of a z sheet: it blocks there and reads here
+  {
+    SplitChain v = MakeChain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false);
+    v.n_metal0 = {0.0, 0.0, 1.0};
+    const std::vector<SplitChain> vc = {v};
+    const ItemSet it = faces(kItemMFace, {{9, 1.2, -1, 11, 1.2, -1, 10, 1.2, 1}});
+    CHECK(TemplateTest(reg, vc, m, it, p).facing_gap == 1.2);
+    CHECK(!DomainClear(reg, ch, it, p));
   }
 }
