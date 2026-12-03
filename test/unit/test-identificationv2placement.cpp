@@ -28,6 +28,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "models/identificationv2field.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
@@ -62,7 +63,18 @@ const std::string kS7 =
 // um, z = 0 among them); `renumbered`: the same cells with vertices, cells and boundary
 // faces in reversed order, each cell's corners in their order (its reference coordinates
 // and dofs the same).
-mfem::Mesh DeviceBox(bool renumbered = false)
+// The device box's form (rulings P7-R48, P7-R50): `generic` moves every vertex along the
+// box's faces by a smooth map (0.3 um) and the faces out by up to 1e-4 um (their edges stay
+// at +-30 um): a vertex's coordinates are then not sums a rank's average over its local
+// elements reproduces, nor is a distance to a face; `nodes` gives the mesh Nodes before it
+// is partitioned (EnsureNodes, as Palace's LoadMesh): each rank's vertex array is then the
+// average of the nodes over its local elements.
+struct BoxForm
+{
+  bool generic = false, nodes = false;
+};
+
+mfem::Mesh DeviceBox(bool renumbered = false, BoxForm form = {})
 {
   auto box =
       mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
@@ -80,7 +92,20 @@ mfem::Mesh DeviceBox(bool renumbered = false)
   for (int i = 0; i < box.GetNV(); i++)
   {
     const double *x = box.GetVertex(Old(i, box.GetNV()));
-    mesh.AddVertex(x[0] - 30.0, x[1] - 30.0, x[2] - 30.0);
+    double u[3] = {x[0] - 30.0, x[1] - 30.0, x[2] - 30.0};
+    if (form.generic)
+    {
+      const double a = 0.3, b = 1.0e-4, v[3] = {u[0], u[1], u[2]};
+      u[0] += a * (1.0 - v[0] * v[0] / 900.0) * std::sin(0.071 * v[1] + 0.113 * v[2] + 0.3);
+      u[1] += a * (1.0 - v[1] * v[1] / 900.0) * std::sin(0.097 * v[2] + 0.059 * v[0] + 1.1);
+      u[2] += a * (1.0 - v[2] * v[2] / 900.0) * std::sin(0.083 * v[0] + 0.127 * v[1] + 2.0);
+      for (int i = 0; i < 3; i++)  // the faces bulge out by up to b, their edges stay
+      {
+        const double s = v[(i + 1) % 3] / 30.0, t = v[(i + 2) % 3] / 30.0;
+        u[i] += b * (v[i] / 30.0) * (1.0 - s * s) * (1.0 - t * t);
+      }
+    }
+    mesh.AddVertex(u[0], u[1], u[2]);
   }
   for (int i = 0; i < box.GetNE(); i++)
   {
@@ -92,6 +117,10 @@ mfem::Mesh DeviceBox(bool renumbered = false)
   }
   mesh.FinalizeTopology();
   mesh.Finalize(false, false);
+  if (form.nodes)
+  {
+    mesh.EnsureNodes();
+  }
   return mesh;
 }
 
@@ -273,10 +302,19 @@ StoredBuild TwoPlaneBuild()
 // (`interior`, per placement) or served it by the second pass (a decision of the mesh, not
 // of the partition), else (a vertex on a face: the locator's lowest rank, then element)
 // within 1e-13 of the record's largest; the group potentials the same way. Returns the
-// count of bit-equal values.
+// count of bit-equal values; `tally` (when given) counts the values, those bit-equal, those
+// needed bit-equal and not, the potentials not bit-equal, the largest difference. Without
+// `values_exact` (a mesh with Nodes: ruling P7-R50) only the keys (field 2) are needed
+// bit-equal, every value within 1e-13 of its record's largest.
+struct RunTally
+{
+  std::size_t values = 0, bit_equal = 0, exact_missed = 0, potentials_differ = 0;
+  double largest = 0.0;
+};
 std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
                         const std::vector<OwnerDumpRecord> &want,
-                        const std::vector<std::vector<bool>> &interior)
+                        const std::vector<std::vector<bool>> &interior,
+                        RunTally *tally = nullptr, bool values_exact = true)
 {
   // CHECK, never REQUIRE: this runs on the root alone, between collective runs.
   CHECK(got.size() == want.size());
@@ -306,14 +344,28 @@ std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
     for (std::size_t v = 0; v < a.vertex_values.size(); v++)
     {
       const double x = a.vertex_values[v], y = b.vertex_values[v];
-      const bool exact = b.field == 2 || interior[i / 3][v] || keys.vertex_values[v] > 0.0;
+      const bool exact =
+          b.field == 2 ||
+          (values_exact && (interior[i / 3][v] || keys.vertex_values[v] > 0.0));
       bit_equal += same(x, y);
       CHECK((same(x, y) || (!exact && std::abs(x - y) <= 1.0e-13 * largest)));
+      if (tally)
+      {
+        tally->values++;
+        tally->bit_equal += same(x, y);
+        tally->exact_missed += exact && !same(x, y);
+        tally->largest = std::isfinite(x - y) ? std::max(tally->largest, std::abs(x - y))
+                                              : tally->largest;
+      }
     }
     for (std::size_t k = 0; k < a.group_potentials.size(); k++)
     {
       const double x = a.group_potentials[k], y = b.group_potentials[k];
       CHECK((same(x, y) || std::abs(x - y) <= 1.0e-13 * largest));
+      if (tally)
+      {
+        tally->potentials_differ += !same(x, y);
+      }
     }
   }
   return bit_equal;
@@ -322,13 +374,15 @@ std::size_t CompareRuns(const std::vector<OwnerDumpRecord> &got,
 // T-RANK's runs at this rank count against the one-rank `reference`: METIS's partition; a
 // rank wall at z = 0; every cell on its own stride; an empty root; then the mesh
 // renumbered, in METIS's partition of that numbering. At least 2 `inside` + `keys` values
-// bit-equal (both fields' interior values and every outside distance).
+// bit-equal (both fields' interior values and every outside distance); with Nodes `keys`.
+// The device box of `form` (rulings P7-R48, P7-R50). PALACE_IDV2_P7D_TRANK_PRINT set: one
+// line a run on the root (the form, the partition, the tally).
 void CompareAtThisRankCount(const std::vector<Placement> &placements,
                             const MeshSideRun &reference,
                             const std::vector<std::vector<bool>> &interior,
-                            std::size_t inside, std::size_t keys)
+                            std::size_t inside, std::size_t keys, BoxForm form = {})
 {
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   const int np = Mpi::Size(MPI_COMM_WORLD);
   std::vector<int> wall, strided, empty_root;
   mfem::Array<int> v;
@@ -351,8 +405,8 @@ void CompareAtThisRankCount(const std::vector<Placement> &placements,
                                                              {"empty root", empty_root},
                                                              {"renumbered", {}}})
   {
-    CAPTURE(name, np);
-    auto serial = DeviceBox(name == "renumbered");
+    CAPTURE(name, np, form.generic, form.nodes);
+    auto serial = DeviceBox(name == "renumbered", form);
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial,
                        partition.empty() ? nullptr : partition.data());
     HeldEntries held;
@@ -360,8 +414,18 @@ void CompareAtThisRankCount(const std::vector<Placement> &placements,
     CHECK(run.drive == reference.drive);
     if (Mpi::Root(MPI_COMM_WORLD))
     {
-      const auto bit_equal = CompareRuns(run.records, reference.records, interior);
-      CHECK(bit_equal >= 2 * inside + keys);
+      RunTally tally;
+      const auto bit_equal =
+          CompareRuns(run.records, reference.records, interior, &tally, !form.nodes);
+      CHECK(bit_equal >= (form.nodes ? 0 : 2 * inside) + keys);
+      if (std::getenv("PALACE_IDV2_P7D_TRANK_PRINT"))
+      {
+        std::printf("T-RANK-TALLY np %d generic %d nodes %d %s: values %zu bit-equal %zu "
+                    "exact-missed %zu potentials-differ %zu largest %.3e drive %s\n",
+                    np, form.generic, form.nodes, name.c_str(), tally.values,
+                    tally.bit_equal, tally.exact_missed, tally.potentials_differ,
+                    tally.largest, run.drive == reference.drive ? "equal" : "DIFFERS");
+      }
     }
     else
     {
@@ -639,6 +703,9 @@ TEST_CASE(
     "IdentificationV2 mesh side: T-RANK (a), the same vertex values at every rank count",
     "[identificationv2][Serial][Parallel]")
 {
+  const int variant = GENERATE(0, 1, 2);  // P7-R48: the box; generic; generic with Nodes
+  const BoxForm form{variant > 0, variant > 1};
+  CAPTURE(variant);
   StoreReadOptions options;
   options.developer = true;
   HeldEntries all;
@@ -653,7 +720,7 @@ TEST_CASE(
                                              Place(9, kS7, all, I, {1.0, 2.0}),
                                              Place(12, kCut, all, turn, {-1.0, 0.5})};
   // The reference: the whole mesh on one process.
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   HeldEntries held_whole;
   const auto reference = RunMeshSide(whole, placements, held_whole);
@@ -687,12 +754,15 @@ TEST_CASE(
   CHECK(reference.records[0].group_potentials.size() == 1);
   CHECK(reference.records[12].group_potentials.size() == 3);  // S7's three groups
 
-  CompareAtThisRankCount(placements, reference, interior, inside, at);
+  CompareAtThisRankCount(placements, reference, interior, inside, at, form);
 }
 
 TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
           "[identificationv2][Serial][Parallel]")
 {
+  const int variant = GENERATE(0, 1, 2);  // P7-R48: the box; generic; generic with Nodes
+  const BoxForm form{variant > 0, variant > 1};
+  CAPTURE(variant);
   // Design note 19.9, 19.8 (6): the window's x-max face (331 vertices) placed on the
   // domain's wall x = 30 um, beyond it by DELTA_OUT / 2 (served by the nearest boundary
   // cell's polynomial extended) and by 2 DELTA_OUT (held by none: DRIVE); DELTA_OUT = 0.019
@@ -720,7 +790,7 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
       Place(0, kWindow, all, I, {30.0 - half, 0.0}),
       Place(1, kWindow, all, I, {30.0 - half + 0.5 * delta_out, 1.0}),
       Place(2, kWindow, all, I, {30.0 - half + 2.0 * delta_out, -1.0})};
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   HeldEntries held_whole;
   const auto reference = RunMeshSide(whole, placements, held_whole);
@@ -751,12 +821,15 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
     }
   }
   CHECK((second_pass[1] == 331 && second_pass[2] == 331));
-  CompareAtThisRankCount(placements, reference, interior, 0, at);
+  CompareAtThisRankCount(placements, reference, interior, 0, at, form);
 }
 
 TEST_CASE("IdentificationV2 mesh side: T-RANK (d), a generic frame placed by H2 unfused",
           "[identificationv2][Serial][Parallel]")
 {
+  const int variant = GENERATE(0, 1, 2);  // P7-R48: the box; generic; generic with Nodes
+  const BoxForm form{variant > 0, variant > 1};
+  CAPTURE(variant);
   // Review MINOR-1: frames that are not axis-aligned (37 and 71 degrees, one a mirror), z
   // offsets, s_z = -1 once: every placed point is page H2 evaluated without contraction,
   // bit for bit (PlacedPoint's unit is built with -ffp-contract=off; main's contracted form
@@ -776,7 +849,7 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (d), a generic frame placed by H2 
       Place(4, kCut, all, frame(37.0, true), {0.5, -0.5}, -0.6),
       Place(7, kS7, all, frame(71.0, false), {0.5, 1.5}, 2.25)};
   placements[1].substrate_side = -placements[1].substrate_side;  // s_z = -1
-  auto whole_serial = DeviceBox();
+  auto whole_serial = DeviceBox(false, form);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   HeldEntries held_whole;
   const auto reference = RunMeshSide(whole, placements, held_whole);
@@ -810,7 +883,7 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (d), a generic frame placed by H2 
   CHECK(unfused == at);           // every placed point bit for bit
   CHECK(contracted_differs > 0);  // a contracted form moves some: the case sees it
   CHECK(inside > at / 2);
-  CompareAtThisRankCount(placements, reference, interior, inside, at);
+  CompareAtThisRankCount(placements, reference, interior, inside, at, form);
   // The composed frame at a generic angle (O_r off the origin, M_r a rotation; z0 0.37):
   // ComposePlacedFrame and PlacedPoint equal H2 unfused on S7's every vertex.
   StoredBuild toy;

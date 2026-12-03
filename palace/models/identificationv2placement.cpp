@@ -20,6 +20,7 @@
 #include "models/identificationv2field.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
 
 namespace palace::identv2
 {
@@ -118,10 +119,13 @@ void LocalNearest(mfem::ParMesh &mesh, ElementPointLocator &cells,
       {
         continue;
       }
+      // The face's vertices from the nodes: one vertex, one value on every rank (the vertex
+      // array holds a rank's average over its local cells where the mesh has Nodes:
+      // P7-R48).
       std::array<std::array<double, 3>, 3> t;
       for (int k = 0; k < 3; k++)
       {
-        std::copy_n(mesh.GetVertex(vertices[k]), 3, t[k].begin());
+        t[k] = mesh::GetVertexCoordinates(mesh, vertices[k]);
       }
       std::sort(t.begin(), t.end());
       const auto q = ClosestPointOnTriangle(point, t[0], t[1], t[2]);
