@@ -289,7 +289,8 @@ class TestChecksGapWinding(unittest.TestCase):
         g = np.zeros(len(X), np.int32)
         g[:100] = -1
         sub, computed = self.made_with({"K": 160, "K_cause": "JUNCTION-GAP"}, group=g)
-        self.assertEqual((sub, computed["K"], computed["K_cause"]), ("K-RECORD", 80, "NONE"))
+        self.assertEqual(sub, "K-RECORD")                  # first: a basis reached is a failure of this test, not an error
+        self.assertEqual((computed["K"], computed["K_cause"]), (80, "NONE"))
         self.assertEqual(self.made_with({"K": 80, "K_cause": "NONE"}, group=g), ("BASIS-REACHED", 80))
 
     def test_truncation_reads_the_eigen_gap_at_80(self):

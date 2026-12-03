@@ -113,6 +113,22 @@ class PageF4(unittest.TestCase):
             entrycheck.basis(e, A)
         self.assertEqual(x.exception.name, "CHECK")
 
+    def test_a_cross_term_beyond_the_bar_is_refused_check(self):   # F4's bar: 1e-9 sqrt(|QC[k]| |Q_jj|) a cross term
+        self.write()
+        bump = lambda rel: lambda A: A["QX_s0_SA"].__setitem__((0, 1), A["QX_s0_SA"][0, 1] * (1.0 + rel))  # noqa: E731
+        self.assertEqual([self.planted(bump(1e-6)), self.planted(bump(1e-13))], ["CHECK", "READ"])
+
+    def test_slots_are_s1s_counts_or_the_not_built_zero(self):     # R9 SLOTS from entry.json alone (SCH-R45, R46)
+        e = lambda st, n, o, cause=None, lo=(0.0,): {"state": st, "slots": n, "owned_slots": o,  # noqa: E731
+                                                     "not_built": {"cause": cause}, "box": {"lo": list(lo)}}
+        for ok in (e("BUILT", 2, 1), e("BUILT", 4, 3), e("NOT-BUILT", 0, 0, "LEG"), e("NOT-BUILT", 0, 0, "OWNERSHIP")):
+            entrycheck.slots(ok)
+        for bad in (e("BUILT", 3, 1), e("BUILT", 0, 0), e("BUILT", 1, 1), e("NOT-BUILT", 2, 1, "OWNERSHIP"),
+                    e("NOT-BUILT", 2, 1, "CONDUCTORS", ())):
+            with self.assertRaises(entrycheck.EntryRefused) as x:
+                entrycheck.slots(bad)
+            self.assertEqual(x.exception.name, "SLOTS", bad)
+
 
 if __name__ == "__main__":
     unittest.main()

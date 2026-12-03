@@ -219,8 +219,11 @@ class BuildLibrary(unittest.TestCase):
         P = entry.read_problem(prob)
         target = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]),
                               "NONE", "b0001")
-        word, name, sha = entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [],
-                                            os.path.join(mdir, "drive", "basis.npz"), target)
+        try:
+            word, name, sha = entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [],
+                                                os.path.join(mdir, "drive", "basis.npz"), target)
+        except entry.InputRefused as x:      # the writer's own check refusing its own record: a failure, not an error
+            self.fail("the OWNERSHIP record refused by the writer's own check: %s" % x)
         e = entry.load(os.path.join(target, "entry.json"))
         self.assertEqual((word, sha, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["slots"], e["owned_slots"],
                           e["npz_sha256"]), ("NOT-BUILT", "-", "NOT-BUILT", "OWNERSHIP", ["configure:OWNERSHIP"], 0, 0, None))
