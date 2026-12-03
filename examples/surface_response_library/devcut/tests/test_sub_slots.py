@@ -57,6 +57,14 @@ class SubSlots(unittest.TestCase):
         self.assertEqual((len(slots), owner["m2"], owner["m3"]), (3, [1, 2], [1]))   # m3 ends 0.5 t from m2's end: one break
         self.assertEqual(slots[1][0][1], 4.0)
 
+    def test_two_abutting_members_whose_ends_are_half_t_apart_give_two_sub_slots_and_no_sliver(self):
+        """P10BC-R73 (the review's MINOR-1): A ends at 4.0, B starts at 4.0 + 0.5 t on a 10-um piece: one break, no sliver."""
+        mem = {"A": np.array([[0.0, 0.0], [4.0, 0.0]]), "B": np.array([[4.0 + 0.5 * T_UM, 0.0], [10.0, 0.0]])}
+        slots, owner = configure.sub_slots([[0.0, 0.0, 0.0, 10.0, 0.0, 0.0]], mem, T_UM)
+        self.assertEqual((len(slots), owner), (2, {"A": [0], "B": [1]}))
+        self.assertEqual(slots, [[[0.0, 0.0, 0.0, 4.0, 0.0, 0.0]], [[4.0, 0.0, 0.0, 10.0, 0.0, 0.0]]])
+        self.assertEqual((length(slots, [0]), length(slots, [1])), (4.0, 6.0))
+
     def test_no_member_and_no_owned_rows(self):
         pieces, (slots, owner) = self.split({})
         self.assertEqual((slots, owner), ([pieces], {}))
