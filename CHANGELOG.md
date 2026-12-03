@@ -137,6 +137,33 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     integrals along its medians, the owner's load for the electrostatic core's projection
     (with the contacts at the conductor potentials) and the energies of both parts; on a
     gradient it equals the electrostatic 7-point form.
+  - IDENTIFICATION v2, PACKAGE P7, THE STORE READER (commit p7-3; ruling P7-R3; the shared
+    schema page of record, draft 6b, decision 2488; reached by unit tests only): the index
+    `process-library.json` (Version 4, the Test flag) and per build `entry.json` and
+    `entry.npz` in `palace/models/identificationv2field.hpp` / `.cpp`, every check of the
+    page's section R in its order, each refusal by the page's name, then the array core's
+    at-load checks (which now name their failed check); records are never opened. A wall
+    component with no sheet contact is refused at load for every kind of run, one that no sheet
+    contact anchors (of group 0, or of a group with a sheet contact beside one of group 0) for a
+    Maxwell field only (rulings P7-R30, P7-R31, SCH-R29). `palace::npy` gains
+    `ReadNpzMembers`, `ParseNpyHeader`, `Int32Values` and `UInt8Values`, and its reading
+    throws `std::runtime_error` in every build. THE BINARY64 DEVELOPER DUMP per owner and
+    field. Its test reads a test library of six builds (`test/data/identificationv2/p7/store/`).
+  - IDENTIFICATION v2, PACKAGE P7, THE MESH SIDE (commit p7-4a; design note 19.2-19.9; reached
+    by unit tests only): placements from a developer list; the owner blocks cut by the stored
+    triangle count alone; the entries a rank holds, read once; the placed walls' vertices
+    located in the device mesh, a vertex in no cell served within DELTA_OUT = 0.01 R by the
+    nearest boundary face's cell (a property of the mesh, not of the partition), else the
+    placement to the fallback (DRIVE); the device fields at the vertices returned to the owner
+    rank by key; each stored group's potential read by position at its placed sheet contacts
+    (rulings P7-R33, P7-R35), the entry CONDUCTORS above the 2 % spread; the owners' dump
+    records gathered on the root (`identificationv2placement.cpp`, compiled as the operator's
+    unit). Its tests (T-RANK (a), (c)) run at every rank count, partition and a renumbered mesh.
+  - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
+    reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
+    schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
+    (`ReadSheetContacts`: index, x y z in the build frame and group of each SHEET contact, after
+    the page's R3 to R5 on its archive).
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried

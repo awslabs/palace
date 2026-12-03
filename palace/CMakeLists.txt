@@ -413,11 +413,14 @@ endif()
 # so contraction is off for these units alone. Unit cases (the filter's and the statement's
 # bit canaries) fail if the option does not take effect.
 # The application core of package P7 is one of them: its sums are compared with the offline
-# reference's unfused arithmetic.
+# reference's unfused arithmetic; so is its mesh side (the store reader's at-load tests).
+# The mesh side's location unit (identificationv2placement.cpp) is NOT listed: it calls the
+# surface-response locator, whose inline bodies are compiled as in the operator's unit.
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2firstorder.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2guard.cpp
