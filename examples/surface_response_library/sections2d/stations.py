@@ -44,7 +44,10 @@ PER_STATION = {  # P3b 11.7: name -> (dtype, trailing shape); the one table of t
     "ev1_kind": ("uint8", ()),
     "v": ("float64", ()),
     "n_cells": ("int32", ()),
-    "fac_h": ("float64", ()),  # the facing sheet's height; negative: no facing sheet
+    "fac_h": (
+        "float64",
+        (),
+    ),  # the facing sheet's height; NaN: none (its sign: the frame's)
 }
 RAGGED = {  # per row of a ragged field: name -> (dtype, trailing shape); offsets <part>_off
     "x": ("float64", (2,)),
@@ -209,9 +212,14 @@ def _check_cells(st):
     """finite values; s within its cell; a positive weight unless an anchor; the cells of a
     stretch share their ends bit for bit (one gap: a loop's wrap), else under 'base13-sr1'
     (no stretch id) the cells of a chain do not overlap."""
-    for name, x in st.a.items():
-        if x.dtype.kind == "f" and name != "wall_rate":  # the adapter's: NaN = no rim read
+    for (
+        name,
+        x,
+    ) in st.a.items():  # NaN means none in wall_rate (the adapter) and fac_h (R40)
+        if x.dtype.kind == "f" and name not in ("wall_rate", "fac_h"):
             _require(st, name, ~np.isfinite(x), "a value not finite")
+    if "fac_h" in st.a:
+        _require(st, "fac_h", np.isinf(st.a["fac_h"]), "a value infinite")
     a = st.a
     anchor = (a["flags"] & FLAG_ANCHOR) > 0
     _require(st, "s", (a["s"] < a["s_lo"]) | (a["s"] > a["s_hi"]), "s outside its cell")
@@ -419,16 +427,37 @@ def _sheet(st, part, k):
     return [[float(x0), float(x1), int(ci)] for (x0, x1), ci in zip(x, c)], c, rel
 
 
+def canonical_heights(st, k):
+    """THE ONE MIRROR (P10AE-R40, R41): station k's facing height (None: no facing sheet,
+    fac_h NaN) and dielectric segments (x0, h0, x1, h1) in the canonical frame of a section
+    problem, the own sheet's substrate at h < 0: a station whose record's substrate_side is
+    +1 is read mirrored (h -> -h), -1 as it is. Refused by name: no record of the side
+    (SHEET-SIDE: the lookup stage's field, never inferred here); a facing sheet that then
+    lies in the own substrate's half or on the own sheet (FACING-IN-SUBSTRATE)."""
+    a = st.a
+    side = int(a["substrate_side"][k]) if "substrate_side" in a else None
+    if side not in (-1, 1):
+        raise StationRefused("substrate_side", k, "SHEET-SIDE: no own substrate side")
+    sgn, h = float(-side), float(a["fac_h"][k])
+    h_f = None if np.isnan(h) else sgn * h
+    if h_f is not None and not h_f > 0.0:
+        why = "FACING-IN-SUBSTRATE: the facing sheet at h = %g in the canonical frame" % h_f
+        raise StationRefused("fac_h", k, why)
+    lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
+    segs = [(x0, sgn * h0, x1, sgn * h1) for x0, h0, x1, h1 in a["diel_seg"][lo:hi]]
+    return h_f, segs
+
+
 def walls_of(st, k):
-    """station k's dielectric steps [[sheet, x_w, side, depth]] in the raw frame
-    (W-P10a-28): each wall segment vertical to one quantum, one end on a sheet's plane, the
-    other in that sheet's substrate, its side the field diel_side (P3B-R20, never inferred);
-    None if a segment is no such step or there is none."""
+    """station k's dielectric steps [[sheet, x_w, side, depth]] in the canonical frame
+    (canonical_heights; W-P10a-28): each wall segment vertical to one quantum, one end on a
+    sheet's plane, the other in that sheet's substrate, its side the field diel_side
+    (P3B-R20, never inferred); None if a segment is no such step or there is none."""
     a, q = st.a, SM.QUANTUM_UM
     lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
-    h_f, out = float(a["fac_h"][k]), []
-    planes = [("own", 0.0, -1.0)] + ([("facing", h_f, 1.0)] if h_f >= 0 else [])
-    for (x0, h0, x1, h1), side in zip(a["diel_seg"][lo:hi], a["diel_side"][lo:hi]):
+    (h_f, segs), out = canonical_heights(st, k), []
+    planes = [("own", 0.0, -1.0)] + ([("facing", h_f, 1.0)] if h_f is not None else [])
+    for (x0, h0, x1, h1), side in zip(segs, a["diel_side"][lo:hi]):
         if abs(x1 - x0) > q:
             return None
         for sheet, y0, sgn in planes:
@@ -457,8 +486,9 @@ def rates_of(st, k):
 def raw_reading(st, k, process):
     """the raw reading smp.canonical takes, from station k's content under 'p3b-stations-1':
     x along n_m from the own edge (metal of the own conductor on x > 0), the facing sheet at
-    fac_h, kappa = kap; no ground (P5-R2: every conductor but the own one is OTHER). The
-    metal law is not a field of the SMP. process = {R, profile, layers, eps_sub}."""
+    its height in the canonical frame (canonical_heights: the own substrate at h < 0;
+    P10AE-R40), kappa = kap; no ground (P5-R2: every conductor but the own one is OTHER).
+    The metal law is not a field of the SMP. process = {R, profile, layers, eps_sub}."""
     own, c, rel = _sheet(st, "own", k)
     at_edge = [ci for (x0, _, ci), r in zip(own, rel) if x0 == 0.0 and r == 0]
     if len(at_edge) != 1:
@@ -467,9 +497,10 @@ def raw_reading(st, k, process):
         _, cp, rp = (own, c, rel) if part == "own" else _sheet(st, part, k)
         if ((cp == at_edge[0]) != (rp == 0)).any():
             raise StationRefused(part + "_rel", k, "SAME is not the own conductor")
-    h = float(st.a["fac_h"][k])
-    facing = None if h < 0 else dict(g=h, intervals=_sheet(st, "fac", k)[0])
+    h_f, _ = canonical_heights(st, k)
+    facing = None if h_f is None else dict(g=h_f, intervals=_sheet(st, "fac", k)[0])
     info = dict(station=int(k), chain=int(st.a["chain"][k]), s=float(st.a["s"][k]))
+    info["substrate_side"] = int(st.a["substrate_side"][k])  # +1: read mirrored (R40)
     walls = walls_of(st, k) if st.a["flags"][k] & WALL_FLAGS else []
     if walls is None:
         raise StationRefused("diel_seg", k, "a dielectric that is no step (WALL-NOT-STEP)")
@@ -576,13 +607,13 @@ def fold(st, process=None):
     tally = dict(first=[], sides=[], differ={f: 0 for f in RECORD_COMPARED})
     problem_of, skipped, held = np.full(st.n, -1, np.int64), {}, {}
     for k in range(st.n):
-        why = _skip(st, k, wq)
-        if why is None:
-            try:
+        try:  # a wall's frame (canonical_heights) is read by _skip, a member's by _member
+            why = _skip(st, k, wq)
+            if why is None:
                 m, h = _member(st, k, process, held)
-            except (StationRefused, SM.SMPError) as e:
-                refuse(st, getattr(e, "field", "content"), np.array([k]), str(e))
-                why = "REFUSED"
+        except (StationRefused, SM.SMPError) as e:
+            refuse(st, getattr(e, "field", "content"), np.array([k]), str(e))
+            why = "REFUSED"
         if why is not None:
             got = skipped.setdefault(why, [0, 0])
             got[0], got[1] = got[0] + 1, got[1] + int(wq[k])
@@ -601,7 +632,7 @@ def fold(st, process=None):
     return dict(
         schema=st.schema,
         fields_read=list(FIELDS_READ[st.schema])
-        + [f for f in ("diel_rate", "wall_rate") if f in st.a],  # read where listed
+        + [f for f in ("diel_rate", "wall_rate", "substrate_side") if f in st.a],
         not_held=list(st.header.get("not_held", [])),
         shas=shas,
         smps=smps,

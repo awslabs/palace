@@ -15,10 +15,10 @@ PROCESS = {"R": SM.R_UM, "profile": SM.PROFILE, "layers": SM.LAYERS, "eps_sub": 
 A = 3 * SM.R_UM
 # stretch, chain, s_lo, s_hi, flags, own [(x0, x1, cond, rel)], facing h, facing intervals
 ROWS = [
-    (0, 0, 0.0, 0.2, 0, [(0.0, A, 0, 0)], -1.0, []),
-    (0, 0, 0.2, 0.4, 0, [(0.0, A, 0, 0)], -1.0, []),
-    (0, 0, 0.4, 0.6, 0, [(0.0, A, 0, 0)], -1.0, []),
-    (0, 0, 0.1, 0.1, ST.FLAG_ANCHOR, [(0.0, A, 0, 0)], -1.0, []),
+    (0, 0, 0.0, 0.2, 0, [(0.0, A, 0, 0)], np.nan, []),
+    (0, 0, 0.2, 0.4, 0, [(0.0, A, 0, 0)], np.nan, []),
+    (0, 0, 0.4, 0.6, 0, [(0.0, A, 0, 0)], np.nan, []),
+    (0, 0, 0.1, 0.1, ST.FLAG_ANCHOR, [(0.0, A, 0, 0)], np.nan, []),
     (
         1,
         1,
@@ -39,7 +39,7 @@ ROWS = [
         4.8,
         [(-A, A, 1, 1)],
     ),
-    (2, 2, 2.0, 2.1, ST.FLAG_WALL_INSIDE, [(0.0, A, 0, 0)], -1.0, []),
+    (2, 2, 2.0, 2.1, ST.FLAG_WALL_INSIDE, [(0.0, A, 0, 0)], np.nan, []),
 ]
 DIEL_ROWS = {6: [(1.0, -0.5, 1.0, 0.0)]}  # station 6: a pocket rim in its box
 
@@ -50,9 +50,10 @@ def ragged(rows, n_cols):
     return off, np.array(flat, float).reshape(-1, n_cols)
 
 
-def synth(rows=ROWS, diel=DIEL_ROWS):
+def synth(rows=ROWS, diel=DIEL_ROWS, record=True):
     """the full set of 'p3b-stations-1' for rows: a straight own edge along x, its stretches
-    between two events, no rate (v = 0)."""
+    between two events, no rate (v = 0); with the station's record (the own substrate at
+    -n_z: substrate_side -1, K 80, no cause, K_grow 0) unless record is False."""
     n = len(rows)
     col = lambda i, dt: np.array([r[i] for r in rows], dt)  # noqa: E731
     s_lo, s_hi = col(2, float), col(3, float)
@@ -95,6 +96,9 @@ def synth(rows=ROWS, diel=DIEL_ROWS):
     a["diel_off"], a["diel_seg"] = ragged([diel.get(k, []) for k in range(n)], 4)
     a["diel_flag"] = np.ones(len(a["diel_seg"]), np.uint8)
     a["diel_side"] = np.ones(len(a["diel_seg"]), np.int8)  # the pocket at x > x_w (P3B-R20)
+    if record:
+        a.update(substrate_side=np.full(n, -1, np.int8), K=np.full(n, 80, np.uint8))
+        a.update(K_cause=np.zeros(n, np.uint8), K_grow=np.zeros(n))
     return a
 
 
@@ -114,6 +118,10 @@ def write(path, arrays, **head):
         n_conductors=2,
         arrays=listed,
     )
+    if (
+        "K" in arrays
+    ):  # the record's one definition of metal (T2), unless the test names one
+        h["metal_definition"] = "p3b-conductors planted"
     h.update(head)
     with open(os.path.join(path, "header.json"), "w") as f:
         json.dump(h, f)
@@ -290,6 +298,9 @@ class TestStations(unittest.TestCase):
         self.plant("own_rel", at("own_rel", 0, 2))
         self.plant("flags", at("flags", 6, 0))  # a dielectric in the box, no wall flag
         self.plant("kR", at("kR", 0, 0.1))
+        self.plant(
+            "fac_h", at("fac_h", 4, np.inf)
+        )  # NaN is none, an infinite height refused
         self.plant("v", at("v", 0, 1.0))  # v (s_hi - s_lo) / 2 = 0.1 > t / 8
         self.plant("own_rate", at("own_rate", 0, [0.0, 1e-3]))  # above v = 0
         self.plant("s_ev0", at("s_ev0", 5, 1.4))
@@ -331,17 +342,20 @@ class TestStations(unittest.TestCase):
         rd = lambda p, a, **h: ST.read(write(p, a, **h), SM.R_UM, 0.02)  # noqa: E731
         with tempfile.TemporaryDirectory() as tmp:
             f = ST.fold(rd(tmp, dict(synth(), **recs()), **MD), PROCESS)
-            g = ST.fold(rd(tmp + "/b", synth()), PROCESS)
+            g = ST.fold(rd(tmp + "/b", synth(record=False)), PROCESS)
             r = recs()
             del r["K_grow"]
             with self.assertRaises(ST.StationRefused) as cm:
-                rd(tmp + "/c", dict(synth(), **r), **MD)
+                rd(tmp + "/c", dict(synth(record=False), **r), **MD)
             with self.assertRaises(ST.StationRefused) as cm2:
-                rd(tmp + "/d", dict(synth(), **recs()))  # its metal's definition unnamed
+                rd(tmp + "/d", dict(synth(), **recs()), metal_definition=None)
         want = dict(source=ST.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE")
         want.update(K_grow=0.25, metal_definition=MD["metal_definition"])
         self.assertEqual((f["record_of"], f["refused"]), ([want, want], {}))
-        self.assertEqual(g["record_of"], [None, None])
+        # P10AE-R41: no record of the side: every station whose frame is read is refused
+        self.assertEqual(
+            (g["record_of"], g["refused"]["substrate_side"]["stations"]), ([], 6)
+        )
         self.assertEqual(
             (cm.exception.field, cm2.exception.field), ("K_grow", "metal_definition")
         )
@@ -368,13 +382,44 @@ class TestStations(unittest.TestCase):
             K_grow=np.full(len(ROWS), 0.25),
         )
         with tempfile.TemporaryDirectory() as tmp:
-            path = write(tmp, dict(synth(), **r), **MD)
-            f = ST.fold(ST.read(path, SM.R_UM, 0.02), PROCESS)
+            a = dict(synth(), **r)
+            a["fac_h"][5] = -4.8  # the top chip's form of station 4 (P10AE-R40: mirrored)
+            f = ST.fold(ST.read(write(tmp, a, **MD), SM.R_UM, 0.02), PROCESS)
         got = [(p["K"], p["K_cause"], p["substrate_side"]) for p in f["record_of"]]
         self.assertEqual(got, [(160, "JUNCTION-GAP", -1), (80, "NONE", [-1, 1])])
         want = dict(substrate_side=1, K=1, K_cause=1, K_grow=0)
         self.assertEqual(f["record_differs"], want)
         self.assertEqual((f["k_rose"], f["both_sides"], f["refused"]), (1, 1, {}))
+
+    def test_a_top_chip_station_is_read_mirrored(self):
+        """P10AE-R40, R41: the canonical frame has the own substrate at h < 0: a top-chip
+        station (substrate_side +1: facing sheet at h = -4.8, its step going up) and its
+        bottom-chip mirror image give ONE problem key (one build serves both), the record
+        holding both sides; a facing sheet in the own substrate's half, and a station with
+        no record of the side (SHEET-SIDE), are refused by name."""
+        fl, own, fac = ST.FLAG_WALL_INSIDE, [(0.0, 2.6, 0, 0)], [(-A, A, 1, 1)]
+        rows = [(0, 0, 0.0, 0.2, fl, own, 4.8, fac), (1, 1, 0.0, 0.2, fl, own, -4.8, fac)]
+        diel = {0: [(5.0, 0.0, 5.0, -A)], 1: [(5.0, 0.0, 5.0, A)]}
+        out = {}
+        for name, sides in (("pair", [-1, 1]), ("in", [1, -1]), ("none", None)):
+            a = dict(synth(rows, diel), diel_rate=np.zeros((2, 2)))
+            if sides is None:
+                a = {k: v for k, v in a.items() if k not in ST.RECORD}
+            else:
+                a["substrate_side"] = np.array(sides, np.int8)
+            with tempfile.TemporaryDirectory() as tmp:
+                out[name] = ST.fold(ST.read(write(tmp, a), SM.R_UM, 0.02), PROCESS)
+        f = out["pair"]
+        self.assertEqual((len(f["shas"]), f["problem_of"].tolist()), (1, [0, 0]))
+        self.assertEqual(f["smps"][0]["facing"]["g"], 4.8)
+        self.assertEqual(f["smps"][0]["walls"], [["own", 5.0, 1, 5.7]])
+        self.assertEqual(
+            (f["record_of"][0]["substrate_side"], f["both_sides"]), ([-1, 1], 1)
+        )
+        got = {n: {k: v["stations"] for k, v in out[n]["refused"].items()} for n in out}
+        self.assertEqual(
+            got, {"pair": {}, "in": {"fac_h": 2}, "none": {"substrate_side": 2}}
+        )
 
     def test_adapter_refused_by_name(self):
         """base 13's records: a weight that is not its cell's length, a WALL with no flag, a

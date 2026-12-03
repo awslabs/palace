@@ -242,16 +242,16 @@ class WallKeyTest(unittest.TestCase):
 
 
 class WallStationTest(unittest.TestCase):
-    def fold(self, side=1, xw=5.0, rate=0.0, seg=None, fac_h=-1.0):
+    def fold(self, side=1, xw=5.0, rate=0.0, seg=None, fac_h=np.nan):
         """three wall stations after three plain ones: a step (x_w 5, the pocket's side the
         field diel_side, both ends' dx_w / ds the rate: None, the field not in the file;
-        seg: another segment; fac_h >= 0: a facing sheet of OTHER metal), a sloped
+        seg: another segment; fac_h a number: a facing sheet of OTHER metal), a sloped
         segment, a segment off the sheet's plane."""
         from sections2d import stations as ST
         from sections2d.tests import test_stations as TS
 
         own, A = [(0.0, 2.6, 0, 0)], TS.A
-        fac = [(-A, A, 1, 1)] if fac_h >= 0 else []
+        fac = [] if np.isnan(fac_h) else [(-A, A, 1, 1)]
         rows = TS.ROWS[:3] + [
             (1, 1, s, s + 0.2, ST.FLAG_WALL_INSIDE, own, fac_h, fac)
             for s in (0.0, 0.2, 0.4)

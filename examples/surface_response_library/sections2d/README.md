@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # sections2d: the 2D section builder with a facing plane
 
-Identification v2, package P10a (design note P10a+P10e, rulings P10AE-R1..R39). A *section*
+Identification v2, package P10a (design note P10a+P10e, rulings P10AE-R1..R41). A *section*
 is the normal cross-section of a straight (or gently curved) metal edge whose content is the
 same along the edge over its box: the builder solves it in 2D and stores its response in the
 shared library layout (`v1/lanes/idv2-schema/SCHEMA.md`). Palace's compiled code does not read
@@ -73,7 +73,13 @@ radius_R)` (a product plan at t - t / 8) -> the representatives in rank order; a
 `plan.serve` picks the first within t. The distance is K4 in 2D with the curvature clause
 and the wall clause. A problem's record is its first station's with the largest K; both
 substrate sides are recorded as a set; the stations whose record differs are counted by
-field (`record_differs`, `k_rose`, `both_sides`; P10AE-R38).
+field (`record_differs`, `k_rose`, `both_sides`; P10AE-R38). THE CANONICAL FRAME of a
+section problem has the own sheet's substrate at h < 0: a station whose record's
+`substrate_side` is +1 (a top chip) is read mirrored, h -> -h for the facing sheet and
+every wall, by the one function `stations.canonical_heights`, so one entry serves both
+sides; no record of the side is refused `SHEET-SIDE` (the side is the lookup stage's,
+never inferred here), a facing sheet then in the own substrate's half is refused by name
+(P10AE-R40, R41); `fac_h` NaN: no facing sheet.
 
 ## Named states and switches
 

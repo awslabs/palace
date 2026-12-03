@@ -448,7 +448,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     only, the others listed); an inconsistent station is refused by its field and counted;
     a station of weight zero is no member; byte-equal problems folded by sha (P10AE-R38: a
     problem takes its largest K with that K's cause, both substrate sides as a set, and the
-    stations whose record differs are counted by field).
+    stations whose record differs are counted by field; P10AE-R40, R41: the canonical frame
+    has the own substrate at h < 0, a station whose record's substrate side is +1 read
+    mirrored by one function, no record of the side refused `SHEET-SIDE`, a facing sheet
+    in the own substrate refused by name).
     `cover_ref.py`: the section cover of record, ported (the model key K4 read in 2D and
     round 13's greedy: a representative serves only what lies within t of it).
     `plan.py`: the library's build plan, a bounded cover of built representatives (one
