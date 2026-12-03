@@ -11,15 +11,22 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
+#include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2field.hpp"
 #include "models/identificationv2maxwell.hpp"
 #include "models/identificationv2walk.hpp"
+#include "utils/communication.hpp"
 
 using namespace palace;
 using namespace palace::identv2;
+namespace fs = std::filesystem;
 
 namespace
 {
@@ -30,6 +37,13 @@ double MonomialMean(int a, int b, int c)
 {
   const auto F = [](int n) { return std::tgamma(n + 1.0); };
   return 2.0 * F(a) * F(b) * F(c) / F(a + b + c + 2);
+}
+
+// A uniform double in [lo, hi) from the engine's top 53 bits (no std:: distribution: this
+// unit is compiled with contraction off, its inline bodies must not be another unit's).
+double Uniform(std::mt19937_64 &rng, double lo, double hi)
+{
+  return lo + (hi - lo) * std::ldexp(static_cast<double>(rng() >> 11), -53);
 }
 
 double RuleMean(int a, int b, int c)
@@ -207,8 +221,8 @@ TEST_CASE("IdentificationV2 walk: exactly one cell a point, ties on a lattice (P
       frames.push_back({Q(n), Q(e1), Q(e2)});
     }
   }
-  std::mt19937 rng(20261203);
-  std::normal_distribution<double> g;
+  std::mt19937_64 rng(20261203);
+  const auto g = [&](std::mt19937_64 &r) { return Uniform(r, -1.0, 1.0); };
   for (int r = 0; r < 24; r++)
   {
     PlacedTriangle t;
@@ -264,7 +278,7 @@ TEST_CASE("IdentificationV2 walk: the contraction canary of the rule's arithmeti
   // compiled with contraction off): for inputs where a fused multiply-add rounds otherwise,
   // the unit's bits are the unfused ones. A contracted build of the unit fails here.
   std::mt19937_64 rng(1128);
-  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  const auto u = [](std::mt19937_64 &r) { return Uniform(r, -1.0, 1.0); };
   int found = 0;
   for (int i = 0; i < 1000 && found < 8; i++)
   {
@@ -318,4 +332,646 @@ TEST_CASE("IdentificationV2 walk: the point loads and the wall load",
   {
     CHECK(std::abs(b[i] - expected[i]) <= 1.0e-15);
   }
+}
+
+//
+// THE WALK THROUGH A DEVICE MESH (design note 19.4, 19.8, 19.9; T-QUAD (q1)-(q5), T-RANK
+// (c)). Each case runs on the whole mesh on one process (the reference) and at the stream's
+// rank count in five partitions (METIS, a rank wall at z = 0, a stride, an empty root, the
+// mesh renumbered); every triangle's held weight is its area to 1e-14, the masks and every
+// rule point's cell are bit-equal to the reference's, b within 1e-13 of its largest.
+//
+
+namespace
+{
+
+// A wall of triangles in memory, placed as stored (O = 0, M = I, z0 = 0): only what the
+// mesh side and the walk read is set.
+StoredBuild WallBuild(const std::string &name, const std::vector<double> &X,
+                      const std::vector<int> &cells)
+{
+  StoredBuild b;
+  b.row.name = name;
+  b.row.state = "BUILT";
+  b.has_arrays = true;
+  b.entry = {{"frame", {{"z0", 0.0}}}};
+  b.stored.wall_dimension = 2;
+  b.stored.X = X;
+  b.stored.cells = cells;
+  b.stored.group.assign(X.size() / 3, -1);
+  b.sheet.assign(X.size() / 3, 0);
+  return b;
+}
+
+// A placement of `build` with frame M whose stored plan centre lands at d (O = d - c M,
+// page H2).
+Placement PlaceAt(std::int64_t owner, const std::string &build, const HeldEntries &held,
+                  std::array<double, 4> M = {1.0, 0.0, 0.0, 1.0},
+                  std::array<double, 2> d = {0.0, 0.0}, double z = 0.0)
+{
+  const auto &X = held.builds.at(build).stored.X;
+  std::array<double, 2> lo = {X[0], X[1]}, hi = lo;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      lo[k] = std::min(lo[k], X[3 * v + k]);
+      hi[k] = std::max(hi[k], X[3 * v + k]);
+    }
+  }
+  const std::array<double, 2> c = {0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])};
+  const std::array<double, 2> origin = {d[0] - (c[0] * M[0] + c[1] * M[2]),
+                                        d[1] - (c[0] * M[1] + c[1] * M[3])};
+  Placement p;
+  p.owner = owner;
+  p.build = build;
+  p.frame = M;
+  p.origin = origin;
+  p.z = z;
+  p.owned_slots.assign(1, 0);
+  return p;
+}
+
+// One run of the walk on `mesh` at its communicator: the owner blocks by triangle count;
+// this rank's block located, walked and projected for the field g (H1 of `order`, g
+// interpolated); on the root per placement two records: field 0 its b (load), field 1 its
+// walk's keys (vertex_values: per triangle its held, doubled, extended and mirrored masks,
+// its held weight over its area less 1, its 7 cells' keys); the drive counts and the
+// centroid starts over the ranks.
+struct WalkRun
+{
+  std::vector<OwnerDumpRecord> records;
+  std::vector<std::int64_t> drive;
+  double centroid_starts = 0.0;
+};
+constexpr int kTriangleKeys = 5 + 3 * kRulePoints;
+
+WalkRun RunWalk(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
+                const HeldEntries &all, WalkSettings settings,
+                const std::function<double(const mfem::Vector &)> &g, int order)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<std::int64_t> work;
+  for (const auto &p : placements)
+  {
+    work.push_back(
+        static_cast<std::int64_t>(all.builds.at(p.build).stored.cells.size() / 3));
+  }
+  const auto rank_of = OwnerBlocks(work, Mpi::Size(comm));
+  std::vector<Placement> block;
+  std::vector<std::size_t> index;
+  HeldEntries held;
+  for (std::size_t i = 0; i < placements.size(); i++)
+  {
+    if (rank_of[i] == Mpi::Rank(comm))
+    {
+      block.push_back(placements[i]);
+      index.push_back(i);
+      held.builds.insert(*all.builds.find(placements[i].build));
+    }
+  }
+  settings.record_holders = true;
+  const auto walls = LocatePlacedWalls(mesh, block, held, 1.0, settings.delta_out);
+  const auto walked = WalkPlacedWalls(mesh, block, held, walls, settings);
+  mfem::H1_FECollection fec(order, 3);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  mfem::ParGridFunction u(&fes);
+  mfem::FunctionCoefficient coefficient(g);
+  u.ProjectCoefficient(coefficient);
+  const mfem::ParGridFunction *fields[] = {&u};
+  const auto b = ProjectPlacedWalls(walked, block, held, fields, comm);
+  WalkRun run;
+  run.drive.assign(placements.size(), 0);
+  std::vector<OwnerDumpRecord> records;
+  for (std::size_t p = 0; p < block.size(); p++)
+  {
+    run.drive[index[p]] = static_cast<std::int64_t>(walked.drive[p]);
+    OwnerDumpRecord load, keys;
+    load.owner = keys.owner = block[p].owner;
+    load.entry = keys.entry = block[p].build;
+    load.load = b[p][0];
+    keys.field = 1;
+    for (std::size_t t = walked.offsets[p]; t < walked.offsets[p + 1]; t++)
+    {
+      const auto &w = walked.triangles[t];
+      keys.vertex_values.insert(keys.vertex_values.end(),
+                                {double(w.held), double(w.doubled), double(w.extended),
+                                 double(w.mirrored), HeldWeight(w) / w.area - 1.0});
+      for (int q = 0; q < kRulePoints; q++)
+      {
+        const auto &h = walked.holders[kRulePoints * t + q];
+        keys.vertex_values.insert(keys.vertex_values.end(),
+                                  {double(h[0]), double(h[1]), double(h[2])});
+      }
+    }
+    records.push_back(load);
+    records.push_back(keys);
+  }
+  run.records = GatherOwnerDumpRecords(records, comm);
+  Mpi::GlobalSum(static_cast<int>(run.drive.size()), run.drive.data(), comm);
+  run.centroid_starts = static_cast<double>(walked.centroid_starts);
+  Mpi::GlobalSum(1, &run.centroid_starts, comm);
+  return run;
+}
+
+// A run at this rank count against the reference (one process): the drive counts and the
+// centroid starts equal; per record the walk's keys bit-equal, b within 1e-13 of its
+// largest.
+void CompareWalk(const WalkRun &run, const WalkRun &reference)
+{
+  CHECK(run.drive == reference.drive);
+  CHECK(run.centroid_starts == reference.centroid_starts);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(run.records.empty());
+    return;
+  }
+  REQUIRE(run.records.size() == reference.records.size());
+  for (std::size_t i = 0; i < run.records.size(); i++)
+  {
+    const auto &a = run.records[i], &r = reference.records[i];
+    REQUIRE(a.owner == r.owner);
+    REQUIRE(a.field == r.field);
+    CHECK(a.vertex_values == r.vertex_values);
+    REQUIRE(a.load.size() == r.load.size());
+    double scale = 0.0, worst = 0.0;
+    for (std::size_t v = 0; v < r.load.size(); v++)
+    {
+      scale = std::max(scale, std::abs(r.load[v]));
+      worst = std::max(worst, std::abs(a.load[v] - r.load[v]));
+    }
+    CHECK(worst <= 1.0e-13 * scale);
+  }
+}
+
+// The five partitions at this rank count (the mesh side's T-RANK (a) set): METIS, a rank
+// wall at z = 0, every cell on its own stride, an empty root, the mesh renumbered (METIS).
+void ForEachPartition(const std::function<mfem::Mesh(bool)> &make,
+                      const std::function<void(mfem::ParMesh &)> &body)
+{
+  auto serial = make(false);
+  const int np = Mpi::Size(MPI_COMM_WORLD);
+  std::vector<int> wall, strided, empty_root;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    wall.push_back((c(2) < 0.0) ? 0 : 1 % np);
+    strided.push_back(e % np);
+    empty_root.push_back((np > 1) ? 1 + e % (np - 1) : 0);
+  }
+  for (const auto &[name, partition] :
+       std::vector<std::pair<std::string, std::vector<int>>>{{"metis", {}},
+                                                             {"wall", wall},
+                                                             {"strided", strided},
+                                                             {"empty root", empty_root},
+                                                             {"renumbered", {}}})
+  {
+    CAPTURE(name, np);
+    auto m = make(name == "renumbered");
+    mfem::ParMesh mesh(MPI_COMM_WORLD, m, partition.empty() ? nullptr : partition.data());
+    body(mesh);
+  }
+}
+
+// A copy of `box` with each vertex moved by `move` (x y z in place); `renumbered`:
+// vertices, cells and boundary faces in reversed order, each cell's corners in their order
+// (its reference coordinates and dofs the same).
+mfem::Mesh Rebuilt(const mfem::Mesh &box, bool renumbered,
+                   const std::function<void(double *)> &move)
+{
+  mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE());
+  const auto Old = [&](int i, int n) { return renumbered ? n - 1 - i : i; };
+  const auto Remap = [&](mfem::Element *element)
+  {
+    int *w = element->GetVertices();
+    for (int k = 0; k < element->GetNVertices(); k++)
+    {
+      w[k] = Old(w[k], box.GetNV());
+    }
+    return element;
+  };
+  for (int i = 0; i < box.GetNV(); i++)
+  {
+    double x[3];
+    std::copy_n(box.GetVertex(Old(i, box.GetNV())), 3, x);
+    move(x);
+    mesh.AddVertex(x[0], x[1], x[2]);
+  }
+  for (int i = 0; i < box.GetNE(); i++)
+  {
+    mesh.AddElement(Remap(box.GetElement(Old(i, box.GetNE()))->Duplicate(&mesh)));
+  }
+  for (int i = 0; i < box.GetNBE(); i++)
+  {
+    mesh.AddBdrElement(Remap(box.GetBdrElement(Old(i, box.GetNBE()))->Duplicate(&mesh)));
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, false);
+  return mesh;
+}
+
+// The device box [-L/2, L/2]^3 in n^3 cubes of six tetrahedra.
+mfem::Mesh Box(int n, double L, bool renumbered)
+{
+  const auto box =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::TETRAHEDRON, L, L, L);
+  return Rebuilt(box, renumbered,
+                 [&](double *x)
+                 {
+                   for (int d = 0; d < 3; d++)
+                   {
+                     x[d] -= 0.5 * L;
+                   }
+                 });
+}
+
+}  // namespace
+
+namespace
+{
+
+// The test library's 3D builds (the mesh side's test store): round 6's O4 window w0003, O4
+// cut w0001 and S7 window w0017, converted in the device frame.
+fs::path WalkStoreDir()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+const std::string kWalkWindow =
+    "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+const std::string kWalkS7 =
+    "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+
+// A global polynomial of degree 4 (u = x / 30 and alike).
+double Quartic(const mfem::Vector &x)
+{
+  const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0;
+  return 1.0 + u - 2.0 * v * v + u * v * w + 0.5 * u * u * w * w - v * v * v * v / 3.0 + w;
+}
+
+// THE CLOSED FORM of b for g: per placed triangle the integral of phi_k g by MFEM's
+// degree-10 triangle rule (independent of the 7-point rule; exact for phi_k g of degree 5).
+std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
+                                   const std::function<double(const mfem::Vector &)> &g)
+{
+  const auto &X = build.stored.X;
+  const auto &T = build.stored.cells;
+  const auto &M = p.frame;
+  std::vector<double> b(X.size() / 3, 0.0);
+  const auto &rule = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 10);
+  for (std::size_t t = 0; t < T.size() / 3; t++)
+  {
+    std::array<Point3, 3> v;
+    for (int k = 0; k < 3; k++)
+    {
+      const double *x = X.data() + 3 * T[3 * t + k];
+      v[k] = {p.origin[0] + (x[0] * M[0] + x[1] * M[2]),
+              p.origin[1] + (x[0] * M[1] + x[1] * M[3]), x[2] + p.z};
+    }
+    PlacedTriangle placed;
+    placed.vertex = v;
+    const double area = FrameOf(placed).area;
+    for (int i = 0; i < rule.GetNPoints(); i++)
+    {
+      const auto &ip = rule.IntPoint(i);
+      const double l[3] = {1.0 - ip.x - ip.y, ip.x, ip.y};
+      mfem::Vector x(3);
+      for (int d = 0; d < 3; d++)
+      {
+        x(d) = l[0] * v[0][d] + l[1] * v[1][d] + l[2] * v[2][d];
+      }
+      const double wg = 2.0 * ip.weight * area * g(x);
+      for (int k = 0; k < 3; k++)
+      {
+        b[T[3 * t + k]] += wg * l[k];
+      }
+    }
+  }
+  return b;
+}
+
+// The settings of the cases: R = 1.9 um (tau 19 pm, DELTA_OUT 19 nm), no crack, no plane.
+WalkSettings Settings()
+{
+  WalkSettings settings;
+  settings.tau = kInFaceToleranceOverR * 1.9;
+  settings.delta_out = kDeltaOutOverR * 1.9;
+  return settings;
+}
+
+// The reference's own checks: every triangle's held weight its area to 1e-14 (every point
+// held once), no point doubled, b = `expected` per placement within 1e-13 of its largest.
+void CheckReference(const WalkRun &run, const std::vector<std::vector<double>> &expected)
+{
+  REQUIRE(run.records.size() == 2 * expected.size());
+  for (std::size_t p = 0; p < expected.size(); p++)
+  {
+    const auto &keys = run.records[2 * p + 1].vertex_values;
+    for (std::size_t t = 0; t < keys.size(); t += kTriangleKeys)
+    {
+      CHECK(keys[t + 1] == 0.0);
+      CHECK(std::abs(keys[t + 4]) <= 1.0e-14);
+    }
+    const auto &b = run.records[2 * p].load;
+    REQUIRE(b.size() == expected[p].size());
+    double scale = 0.0, worst = 0.0;
+    for (std::size_t v = 0; v < b.size(); v++)
+    {
+      scale = std::max(scale, std::abs(expected[p][v]));
+      worst = std::max(worst, std::abs(b[v] - expected[p][v]));
+    }
+    CAPTURE(p, worst, scale);
+    CHECK(worst <= 1.0e-13 * scale);
+  }
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: T-QUAD, a quartic's projection against its closed form",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 14.2 T-QUAD: a global degree-4 polynomial written exactly into H1 of order
+  // 4 on the device box [-30, 30]^3 um; three stored walls (a turn, a mirror with z_m =
+  // 1.5 um); (ii) = the closed form (MFEM's degree-10 rule) to 1e-13 of the largest load;
+  // every triangle's held weight its area to 1e-14; the same at every rank count, partition
+  // and numbering.
+  StoreReadOptions options;
+  options.developer = true;
+  HeldEntries all;
+  HoldEntries(all, WalkStoreDir(), ReadStoreIndex(WalkStoreDir(), options),
+              {kWalkWindow, kWalkS7}, options);
+  const std::array<double, 4> I = {1, 0, 0, 1}, turn = {0, 1, -1, 0},
+                              mirror = {1, 0, 0, -1};
+  const std::vector<Placement> placements = {
+      PlaceAt(0, kWalkWindow, all, I, {0.0, 0.0}),
+      PlaceAt(4, kWalkS7, all, turn, {5.0, -3.0}),
+      PlaceAt(7, kWalkWindow, all, mirror, {-4.0, 6.0}, 1.5)};
+  std::vector<std::vector<double>> expected;
+  for (const auto &p : placements)
+  {
+    expected.push_back(ClosedFormLoad(all.builds.at(p.build), p, Quartic));
+  }
+  auto whole_serial = Box(6, 60.0, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Quartic, 4);
+  CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
+  CheckReference(reference, expected);
+  ForEachPartition(
+      [](bool renumbered) { return Box(6, 60.0, renumbered); }, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Quartic, 4), reference); });
+}
+
+namespace
+{
+
+// A wall of `count` separate triangles of a fixed seed: in the plane x_axis = `plane` (the
+// stored normal along +axis for even triangles, -axis for odd ones) or, with `crossing`,
+// spanning it (within 5 um); the other coordinates within [-25, 25] um.
+StoredBuild PlaneWall(const std::string &name, unsigned seed, int count, double plane,
+                      bool crossing, int axis = 2)
+{
+  const int a = (axis + 1) % 3, c = (axis + 2) % 3;
+  std::mt19937_64 rng(seed);
+  const auto u = [](std::mt19937_64 &r) { return Uniform(r, -25.0, 25.0); };
+  const auto dz = [](std::mt19937_64 &r) { return Uniform(r, -5.0, 5.0); };
+  std::vector<double> X;
+  std::vector<int> cells;
+  for (int t = 0; t < count; t++)
+  {
+    std::array<Point3, 3> v;
+    for (auto &x : v)
+    {
+      x[a] = u(rng);
+      x[c] = u(rng);
+      x[axis] = plane + (crossing ? dz(rng) : 0.0);
+    }
+    const double up = (v[1][a] - v[0][a]) * (v[2][c] - v[0][c]) -
+                      (v[1][c] - v[0][c]) * (v[2][a] - v[0][a]);
+    if ((up > 0.0) != (t % 2 == 0))
+    {
+      std::swap(v[1], v[2]);
+    }
+    for (const auto &x : v)
+    {
+      cells.push_back(static_cast<int>(X.size() / 3));
+      X.insert(X.end(), x.begin(), x.end());
+    }
+  }
+  return WallBuild(name, X, cells);
+}
+
+// A cubic, not symmetric in any plane of the box.
+double Cubic(const mfem::Vector &x)
+{
+  const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0;
+  return 0.7 - u + 0.4 * v * w + u * u * v - 0.3 * w * w * w + 0.2 * w;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 walk: T-QUAD (q1), a wall in an interior face split across ranks",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.8 (1), T-QUAD (q1): 40 triangles lying in the device's interior plane z
+  // = 0 (its faces split between two ranks by the rank wall) and 40 crossing it; a cubic in
+  // H1 of order 3. Every point held once; a point in the plane by the cell on the + side of
+  // its stored normal (above for an even triangle, below for an odd one).
+  HeldEntries all;
+  all.builds["3d/in-plane"] = PlaneWall("3d/in-plane", 11, 40, 0.0, false);
+  all.builds["3d/crossing"] = PlaneWall("3d/crossing", 12, 40, 0.0, true);
+  const std::vector<Placement> placements = {PlaceAt(0, "3d/in-plane", all),
+                                             PlaceAt(1, "3d/crossing", all)};
+  std::vector<std::vector<double>> expected;
+  for (const auto &p : placements)
+  {
+    expected.push_back(ClosedFormLoad(all.builds.at(p.build), p, Cubic));
+  }
+  auto whole_serial = Box(6, 60.0, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
+  CheckReference(reference, expected);
+  const auto &keys = reference.records[1].vertex_values;
+  const double plane = 4.0 * std::ldexp(1.0, 39);  // z = 0 on the lattice, four corners
+  for (std::size_t t = 0; t < 40; t++)
+  {
+    for (int q = 0; q < kRulePoints; q++)
+    {
+      CHECK((keys[kTriangleKeys * t + 5 + 3 * q + 2] > plane) == (t % 2 == 0));
+    }
+  }
+  ForEachPartition(
+      [](bool renumbered) { return Box(6, 60.0, renumbered); }, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// The device box made nonconforming (EnsureNCMesh) with its half x < 0 refined once: the
+// plane x = 0 holds master faces (x > 0) and their slaves (x < 0).
+mfem::Mesh NonconformingBox()
+{
+  auto mesh = Box(6, 60.0, false);
+  mesh.EnsureNCMesh(true);
+  mfem::Array<int> refine;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    mesh.GetElementCenter(e, c);
+    if (c(0) < 0.0)
+    {
+      refine.Append(e);
+    }
+  }
+  mesh.GeneralRefinement(refine, 1);
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.8 (2), (7), T-QUAD (q2): walls lying in the master faces' plane x = 0
+  // and crossing it; the walk crosses master -> slaves and slave -> master, a slave face
+  // reads its master's plane. (The renumbered partition is METIS's again: no renumbering of
+  // a nonconforming mesh.)
+  HeldEntries all;
+  all.builds["3d/in-master"] = PlaneWall("3d/in-master", 21, 40, 0.0, false, 0);
+  all.builds["3d/crossing"] = PlaneWall("3d/crossing", 22, 40, 0.0, true, 0);
+  const std::vector<Placement> placements = {PlaceAt(0, "3d/in-master", all),
+                                             PlaceAt(1, "3d/crossing", all)};
+  std::vector<std::vector<double>> expected;
+  for (const auto &p : placements)
+  {
+    expected.push_back(ClosedFormLoad(all.builds.at(p.build), p, Cubic));
+  }
+  auto whole_serial = NonconformingBox();
+  REQUIRE(whole_serial.Nonconforming());
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
+  CheckReference(reference, expected);
+  const auto &keys = reference.records[1].vertex_values;
+  const double plane = 4.0 * std::ldexp(1.0, 39);  // x = 0 on the lattice, four corners
+  for (std::size_t t = 0; t < 40; t++)
+  {
+    for (int q = 0; q < kRulePoints; q++)
+    {
+      CHECK((keys[kTriangleKeys * t + 5 + 3 * q] > plane) == (t % 2 == 0));
+    }
+  }
+  ForEachPartition(
+      [](bool) { return NonconformingBox(); }, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// TIES ON THE DEVICE'S EDGES AND VERTICES (T-QUAD (q4)): a triangle in the plane x_a = c
+// whose centroid lies exactly on the line x_b = x_c = 0 (vertices (c, -1.5, 1), (c, 1.5,
+// 1), (c, 0, -2) in (a, b, c) order: the centroid's b and c sum to 0 exactly), its stored
+// normal +/- e_a (`flip`): the centroid's decision point lies exactly on the box's edge
+// along e_a through the origin.
+void AddTieTriangle(std::vector<double> &X, std::vector<int> &cells, int a, double c,
+                    bool flip)
+{
+  const int b = (a + 1) % 3, d = (a + 2) % 3;
+  std::array<Point3, 3> v;
+  const double along[3][2] = {{-1.5, 1.0}, {1.5, 1.0}, {0.0, -2.0}};
+  for (int k = 0; k < 3; k++)
+  {
+    v[k][a] = c;
+    v[k][b] = along[k][0];
+    v[k][d] = along[k][1];
+  }
+  if (flip)
+  {
+    std::swap(v[1], v[2]);
+  }
+  for (const auto &x : v)
+  {
+    cells.push_back(static_cast<int>(X.size() / 3));
+    X.insert(X.end(), x.begin(), x.end());
+  }
+}
+
+// The centroid's decision point of a triangle of the tie wall (the walk's own arithmetic).
+Point3 TieDecisionPoint(const std::vector<double> &X, int t)
+{
+  PlacedTriangle triangle;
+  for (int k = 0; k < 3; k++)
+  {
+    std::copy_n(X.begin() + 9 * t + 3 * k, 3, triangle.vertex[k].begin());
+  }
+  return DecisionPoint(RulePointsOf(triangle)[0], FrameOf(triangle).normal, Settings().tau);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: T-QUAD (q4), ties on the device's edges and vertices",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.8 (3), T-QUAD (q4): 12 triangles whose centroids' decision points lie
+  // exactly on the box's edges along x, y and z through the origin (both normals), and two
+  // whose decision points ARE mesh vertices (the vertices (0, 0, 0) and (0, 0, -10) moved
+  // onto them): each such point is decided by the perturbation alone, held once, by the
+  // same cell at every rank count and partition.
+  std::vector<double> X;
+  std::vector<int> cells;
+  for (int a = 0; a < 3; a++)
+  {
+    for (const double c : {2.5, 6.25})
+    {
+      AddTieTriangle(X, cells, a, c, false);
+      AddTieTriangle(X, cells, a, c, true);
+    }
+  }
+  AddTieTriangle(X, cells, 2, 0.25, false);
+  AddTieTriangle(X, cells, 2, -9.75, true);
+  const auto up = TieDecisionPoint(X, 12), down = TieDecisionPoint(X, 13);
+  const auto lattice = LatticeOfBox({-30.0, -30.0, -30.0}, {30.0, 30.0, 30.0});
+  for (int t = 0; t < 12; t++)
+  {
+    const auto y = lattice.Quantise(TieDecisionPoint(X, t));
+    CHECK(y[(t / 4 + 1) % 3] == std::int64_t(1) << 39);  // on the edge through the origin
+    CHECK(y[(t / 4 + 2) % 3] == std::int64_t(1) << 39);
+  }
+  const auto TieBox = [&](bool renumbered)
+  {
+    const auto box =
+        mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+    return Rebuilt(box, renumbered,
+                   [&](double *x)
+                   {
+                     for (int d = 0; d < 3; d++)
+                     {
+                       x[d] -= 30.0;
+                     }
+                     if (x[0] == 0.0 && x[1] == 0.0 && (x[2] == 0.0 || x[2] == -10.0))
+                     {
+                       x[2] = (x[2] == 0.0) ? up[2] : down[2];
+                     }
+                   });
+  };
+  CHECK((up[0] == 0.0 && up[1] == 0.0 && down[0] == 0.0 && down[1] == 0.0));
+  HeldEntries all;
+  all.builds["3d/ties"] = WallBuild("3d/ties", X, cells);
+  std::vector<Placement> placements = {PlaceAt(0, "3d/ties", all)};
+  placements[0].origin = {0.0, 0.0};  // placed as stored: the ties exact
+  const std::vector<std::vector<double>> expected = {
+      ClosedFormLoad(all.builds.at("3d/ties"), placements[0], Cubic)};
+  auto whole_serial = TieBox(false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>{0});
+  CheckReference(reference, expected);
+  ForEachPartition(
+      TieBox, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
 }

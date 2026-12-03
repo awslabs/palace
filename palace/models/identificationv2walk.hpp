@@ -6,8 +6,25 @@
 
 #include <array>
 #include <cstdint>
+#include <set>
 #include <span>
 #include <vector>
+#include <mpi.h>
+#include "models/identificationv2field.hpp"
+
+namespace mfem
+{
+
+class IntegrationPoint;
+
+}  // namespace mfem
+
+namespace palace
+{
+
+struct MirrorPlane;
+
+}  // namespace palace
 
 namespace palace::identv2
 {
@@ -19,7 +36,8 @@ namespace palace::identv2
 // This part is the arithmetic on data (identificationv2walk.cpp, compiled with
 // floating-point contraction off): the rule, a placed triangle's frame and decision points,
 // the lattice of the exact test, the orientation in 128-bit integers with its symbolic
-// perturbation, the held test of a cell.
+// perturbation, the held test of a cell. The walk through the device mesh is in
+// identificationv2walkmesh.cpp (declared below).
 //
 
 // THE RULE (design note 4.3; P7-R11): the 7-point degree-5 rule on a triangle, from the
@@ -134,6 +152,105 @@ void AddPointLoad(int q, double area, double value, std::span<double, 3> load);
 // assembled in triangle order: b[triangles[i]] += loads[i].
 std::vector<double> AssembleWallLoad(std::span<const int> triangles,
                                      std::span<const double> loads, std::size_t vertices);
+
+//
+// THE WALK THROUGH THE DEVICE MESH (identificationv2walkmesh.cpp, compiled as the
+// operator's unit: it calls MFEM's face tables and the surface-response locator; design
+// note 19.4 (2), (3), 19.8 (4)-(7), 19.9). Tetrahedral cells; a curved cell is walked and
+// tested by its straight-sided hull and evaluated by its own map.
+//
+
+// THE WALK'S SETTINGS (design note 12, 19.8, 19.9; named settings of identv2, S0.6; lengths
+// in the mesh's unit, set by the caller from R): tau = kInFaceToleranceOverR R, delta_out =
+// kDeltaOutOverR R; the cracked boundary attributes (iodata's cracked_attributes); the
+// device's truncation planes (FitTruncationPlanes; a point beyond a Natural one is mirrored
+// by ReflectIntoDomain with `mirror_band` and `mirror_tolerance`; nullptr: none);
+// `record_holders`: the developer record of every rule point's cell (WalkedWalls::holders).
+struct WalkSettings
+{
+  double tau = 0.0, delta_out = 0.0;
+  std::set<int> crack_attributes;
+  const std::vector<MirrorPlane> *planes = nullptr;
+  double mirror_band = 0.0, mirror_tolerance = 0.0;
+  bool record_holders = false;
+};
+
+// A PLACED TRIANGLE AFTER THE WALK, on its owner rank (design note 19.8 (5), (6), 19.9): a
+// bit (1 << q) per rule point: held by exactly one cell; held by more than one (printed:
+// its placement goes to the fallback, reason DRIVE); outside every cell within DELTA_OUT of
+// the nearest boundary face (that cell's polynomial extended); beyond a Natural truncation
+// plane (evaluated at its mirror image). The held weight (HeldWeight) is |T| when every
+// point is one of held, extended or mirrored.
+struct WalkedTriangle
+{
+  std::uint8_t held = 0, doubled = 0, extended = 0, mirrored = 0;
+  double area = 0.0;
+};
+double HeldWeight(const WalkedTriangle &triangle);
+
+// A rule point a cell of this rank holds (design note 19.4 (3), 19.8 (4)): its triangle
+// (the owner rank and the triangle's index there), q, the cell and the reference
+// coordinates of the point it evaluates there (x_q; its mirror image for a mirrored point),
+// |T|.
+struct HeldPoint
+{
+  int owner = 0;
+  std::int64_t triangle = 0;
+  int q = 0, element = -1;
+  Point3 reference = {0.0, 0.0, 0.0};
+  double area = 0.0;
+};
+
+// THE WALKED WALLS OF A RANK'S BLOCK (per mesh; design note 19.4, 19.8, 19.9). The owner's:
+// per placement of its block (the block's order) its stored triangles ([offsets[p],
+// offsets[p + 1]) in `triangles`, an unplaced placement none), `drive` (its rule points
+// held by none and neither extended nor mirrored, plus those held twice: > 0 sends the
+// placement to the fallback, reason DRIVE) and, with record_holders, each rule point's cell
+// (7 a triangle: the sum of its four quantised corners, a property of the mesh; {-1, -1,
+// -1} none). `centroid_starts`: triangles with no vertex start (each on a crack or in no
+// cell) started from their centroid's decision point. The cell rank's: the points its cells
+// hold, ordered by (owner, triangle, q).
+struct WalkedWalls
+{
+  std::vector<std::size_t> offsets;
+  std::vector<WalkedTriangle> triangles;
+  std::vector<std::size_t> drive;
+  std::vector<Lattice3> holders;
+  std::size_t centroid_starts = 0;
+  std::vector<HeldPoint> held_points;
+};
+
+// THE WALK (design note 19.4 (2), 19.8, 19.9): every placed triangle of the rank's block
+// (its stored triangles, the block's LocatedWalls) started from the cell of each of its
+// vertices OFF A CRACK (a vertex within tau of a cracked boundary face, by every rank's
+// faces: a property of the mesh), or with none from its centroid's decision point located;
+// walked through face neighbours (conforming, shared with another rank, nonconforming
+// master -> slaves and slave -> master; never across a crack or the domain's wall) whose
+// box expanded by delta_out meets it, a neighbour on another rank receiving it in the next
+// exchange round; each visited cell of the rank holding the rule points whose decision
+// points it holds (FacesBeyond). A point held by none: the nearest boundary face of the
+// visited cells within delta_out gives its cell (19.8 (6)); else beyond a Natural
+// truncation plane, its mirror image held by the same rule (19.9); else DRIVE. Collective.
+WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &block,
+                            const HeldEntries &held, const LocatedWalls &walls,
+                            const WalkSettings &settings);
+
+// THE LOADS OF A FIELD BATCH (design note 19.5, 19.7; the vertex form's b, ruling P7-R23):
+// each cell rank evaluates its held points from its local dofs and sends ONE PARTIAL (the
+// triangle, the mask of its points, 3 loads a field, summed in rule order) per (triangle,
+// rank) to the owner; the owner sums a triangle's partials in the order of their lowest
+// held point and assembles b over the wall in triangle order. Per placement of the owner's
+// block and field: b, one value per stored vertex (the load of ProjectWallLoad); an
+// unplaced placement's is empty. Scalar fields. Collective.
+std::vector<std::vector<std::vector<double>>>
+ProjectPlacedWalls(const WalkedWalls &walked, const std::vector<Placement> &block,
+                   const HeldEntries &held,
+                   std::span<const mfem::ParGridFunction *const> fields, MPI_Comm comm);
+
+// The reference coordinates of `point` in `element`, the cell's map extended beyond it
+// (defined in identificationv2placement.cpp, the second pass's).
+mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
+                                         const std::array<double, 3> &point);
 
 }  // namespace palace::identv2
 

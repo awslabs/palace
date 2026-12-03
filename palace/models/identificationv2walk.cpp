@@ -275,4 +275,18 @@ std::vector<double> AssembleWallLoad(std::span<const int> triangles,
   return b;
 }
 
+double HeldWeight(const WalkedTriangle &triangle)
+{
+  const int counted = triangle.held | triangle.extended | triangle.mirrored;
+  double weight = 0.0;
+  for (int q = 0; q < kRulePoints; q++)
+  {
+    if (counted & (1 << q))
+    {
+      weight += TriangleRule()[q].weight * triangle.area;
+    }
+  }
+  return weight;
+}
+
 }  // namespace palace::identv2

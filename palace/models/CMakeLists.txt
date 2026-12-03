@@ -24,6 +24,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2walk.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2walkmesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/materialoperator.cpp

@@ -415,8 +415,8 @@ endif()
 # reference's unfused arithmetic; so is its mesh side (the store reader's at-load tests).
 # The mesh side's location unit (identificationv2placement.cpp) is NOT listed: it calls the
 # surface-response locator, whose inline bodies are compiled as in the operator's unit.
-# The ruled projection form's arithmetic on data (identificationv2walk.cpp: the rule points,
-# the exact test) is listed.
+# So is the ruled projection form's walk (identificationv2walkmesh.cpp); its arithmetic on
+# data (identificationv2walk.cpp: the rule points, the exact test) is listed.
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp

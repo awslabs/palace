@@ -17,6 +17,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2walk.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 
@@ -58,9 +59,12 @@ void NearestMin(void *in, void *inout, int *len, MPI_Datatype *)
   }
 }
 
+}  // namespace
+
 // The reference coordinates of `point` in `element`, the cell's map extended beyond it: a
 // straight-sided tetrahedron by its affine map (its vertices in the element's order), else
-// MFEM's Newton iteration without the projection onto the reference cell.
+// MFEM's Newton iteration without the projection onto the reference cell. (Declared in
+// identificationv2walk.hpp: the ruled form's walk evaluates its rule points by it.)
 mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
                                          const std::array<double, 3> &point)
 {
@@ -101,6 +105,9 @@ mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
   inverse.Transform(x, ip);
   return ip;
 }
+
+namespace
+{
 
 // This rank's answer for one second-pass point: over the cells whose boxes expanded by
 // delta_out hold it, their faces on the mesh's boundary (the domain's wall or a crack side;
