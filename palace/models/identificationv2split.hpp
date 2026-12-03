@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <vector>
+#include "models/identificationv2geometry.hpp"
 
 namespace palace::identv2::split
 {
@@ -431,6 +432,81 @@ RegionTemplate TemplateTest(const std::vector<Stretch> &region,
                             const std::vector<SplitChain> &chains,
                             const std::vector<ChainMembers> &members, const ItemSet &items,
                             const SplitParams &p);
+
+// X6 THE CONTENT (note 4.5; [B13 split.py:402-433; intervals.py:10-56]). E_in of a set of
+// spans = per metal sub-edge of P1's classes S, P (read as S), C, F, W the length of the
+// union of its intervals inside the 3D capsules of radius r_E = K10 x R about the spans'
+// polylines (sorted by start, then end), summed over sub-edges in P1's order; the
+// sub-edges from ONE call of the metal query on the spans' plan box dilated by r_E, asking
+// every layer whose z (layer_z, by P3-R1's id) lies within r_E of the spans' z and the
+// tilted walls (-1). terms: the sub-edges summed (C14's band n_e).
+struct WindowContent
+{
+  double e_in = 0.0;
+  std::int64_t terms = 0;
+};
+WindowContent Content(const std::vector<SplitPiece> &spans,
+                      const std::vector<SplitChain> &chains,
+                      const EdgeClassification &metal_edges,
+                      const std::vector<double> &layer_z, const MetalInBoxFunction &metal,
+                      const SplitParams &p);
+
+// {s in [0, L] : dist(p0 + s u, [A, B]) < r} for a unit u (base 13's capsule_interval, its
+// parallel case read exactly: |u - (u.v) v|^2 == 0): {lo, hi}, empty when hi <= lo.
+std::array<double, 2> CapsuleInterval(const Point3 &p0, const Point3 &u, double L,
+                                      const Point3 &A, const Point3 &B, double r);
+
+// A capped group of X4 (b) and X6 (note 4.5; [B13 split.py:436-503]): its spans, the
+// L_cap,win it was merged under, E_in, tier 3 (T3_WINDOW) or 4 (T4_CONTENT), its region,
+// halved (made at the halved cap), zero_claim (T4 by its zero claim alone), and its
+// arclength (span lengths summed in (chain, t0) order) and diameter.
+struct CappedGroup
+{
+  std::vector<SplitPiece> spans;
+  double l_cap = 0.0, e_in = 0.0, arclength = 0.0, diameter = 0.0;
+  std::uint8_t tier = kTierWindow;
+  std::int64_t region = -1;
+  bool halved = false, zero_claim = false;
+};
+
+// A region's pieces after X3 and X4 (a), each unit one span when it is contiguous.
+struct RegionPieces
+{
+  std::int64_t region = -1;
+  std::vector<SplitPiece> pieces;
+};
+
+// X4 (b) + X6: each region's units merged once under (L_cap,win, Lambda_cap); a group over
+// the cap (E_in > E_cap + n_e tau_id, E_cap = K11 x R: C14) has each span's ZERO CLAIM [m,
+// m + tau_id] at its midpoint measured: over the cap, the span is T4 alone; the other spans
+// are cut ONCE into max(ceil((len - tau_id) / (L_cap,win / 2)), 1) equal parts (their ends
+// shared, the span's own ends kept) and re-merged under the halved caps; a group still
+// over is T4. Groups: those within the cap, then the zero-claim T4s, then the halved, in
+// the order of their region and merge.
+std::vector<CappedGroup> CappedGroups(const std::vector<RegionPieces> &regions,
+                                      const std::vector<SplitChain> &chains,
+                                      const EdgeClassification &metal_edges,
+                                      const std::vector<double> &layer_z,
+                                      const MetalInBoxFunction &metal,
+                                      const SplitParams &p);
+
+// THE SPLIT OF THE NON-SECTION CLAIMS (note 1.2, X1-X6 in the reference's call order [B13
+// tiers.py:54-93]): the stretches and TRUNC_COND runs (X1), the regions, per region in
+// label order the template test (X2: a TURN member, tier 2) or each stretch's capped cut
+// (X3) and joins (X4 (a)), then the capped groups of all the other regions (X4 (b), X6).
+struct SplitOutcome
+{
+  StretchSet stretches;
+  std::vector<std::int64_t> region;  // per stretch
+  std::vector<std::int64_t> t2_region;
+  std::vector<RegionTemplate> t2;
+  std::vector<CappedGroup> groups;
+};
+SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains,
+                   const std::vector<ChainMembers> &members, const ItemSet &items,
+                   const EdgeClassification &metal_edges,
+                   const std::vector<double> &layer_z, const MetalInBoxFunction &metal,
+                   const SplitParams &p);
 
 }  // namespace palace::identv2::split
 

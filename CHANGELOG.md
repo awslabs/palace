@@ -241,8 +241,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     shorter joins, within tau neither) and the one-round merge of a region's units by unique
     mutual nearness; the region template test (a region that is one TURN member of P2's
     reading with nothing but its context within 3 R: no END, C, F, W or dielectric edge, no
-    truncation patch, no face but a parallel metal plane, whose gap it reads). No output,
-    key, schema or value changes with the switch on or off.
+    truncation patch, no face but a parallel metal plane, whose gap it reads); the content
+    cap (the metal edge length within 3 R of a group in 3D, each sub-edge counted once; a
+    group over 60 R has each piece's zero claim measured, then ONE halving and re-merge, and
+    what stays over is served raw by its content) and the split of the non-section claims
+    from the stretches to the capped groups. No output, key, schema or value changes with
+    the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

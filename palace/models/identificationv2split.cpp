@@ -1166,4 +1166,328 @@ RegionTemplate TemplateTest(const std::vector<Stretch> &region,
   return out;
 }
 
+std::array<double, 2> CapsuleInterval(const Point3 &p0, const Point3 &u, double L,
+                                      const Point3 &A, const Point3 &B, double r)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  double lo = inf, hi = -inf;
+  for (const Point3 &Q : {A, B})
+  {
+    const Point3 w = Sub(p0, Q);
+    const double b = Dot(w, u), c = Dot(w, w) - r * r, disc = b * b - c;
+    if (disc > 0.0)
+    {
+      const double sq = std::sqrt(disc);
+      lo = std::min(lo, -b - sq);
+      hi = std::max(hi, -b + sq);
+    }
+  }
+  const Point3 d = Sub(B, A);
+  const double M = std::sqrt(Dot(d, d));
+  if (M > 0.0)
+  {
+    const Point3 v = {d[0] / M, d[1] / M, d[2] / M}, w = Sub(p0, A);
+    const double a_ = Dot(w, v), b_ = Dot(u, v);
+    const Point3 wp = {w[0] - a_ * v[0], w[1] - a_ * v[1], w[2] - a_ * v[2]};
+    const Point3 up = {u[0] - b_ * v[0], u[1] - b_ * v[1], u[2] - b_ * v[2]};
+    const double qa = Dot(up, up), qb = 2.0 * Dot(wp, up), qc = Dot(wp, wp) - r * r;
+    double c_lo = inf, c_hi = -inf;
+    if (qa > 0.0)
+    {
+      const double disc = qb * qb - 4.0 * qa * qc;
+      if (disc > 0.0)
+      {
+        const double sq = std::sqrt(disc);
+        c_lo = (-qb - sq) / (2.0 * qa);
+        c_hi = (-qb + sq) / (2.0 * qa);
+      }
+    }
+    else if (qc < 0.0)
+    {
+      c_lo = -inf;
+      c_hi = inf;
+    }
+    const bool in_slab = a_ >= 0.0 && a_ <= M;
+    double sl_lo = in_slab ? -inf : inf, sl_hi = in_slab ? inf : -inf;
+    if (std::abs(b_) > 0.0)
+    {
+      const double s1 = (0.0 - a_) / b_, s2 = (M - a_) / b_;
+      sl_lo = std::min(s1, s2);
+      sl_hi = std::max(s1, s2);
+    }
+    const double cl = std::max(c_lo, sl_lo), ch = std::min(c_hi, sl_hi);
+    if (ch > cl)
+    {
+      lo = std::min(lo, cl);
+      hi = std::max(hi, ch);
+    }
+  }
+  return {std::max(lo, 0.0), std::min(hi, L)};
+}
+
+namespace
+{
+
+// E_in from the query's sub-edges (P1's order: by id): per sub-edge of a counted class the
+// union of its capsule intervals, sorted by (start, end), its pieces summed in that order.
+WindowContent ContentOf(std::vector<std::int64_t> subedges,
+                        const std::vector<std::array<Point3, 2>> &segs,
+                        const EdgeClassification &ec, double r)
+{
+  std::sort(subedges.begin(), subedges.end());
+  subedges.erase(std::unique(subedges.begin(), subedges.end()), subedges.end());
+  WindowContent out;
+  std::vector<std::array<double, 2>> iv;
+  for (const std::int64_t e : subedges)
+  {
+    const std::int8_t cls = ec.edge_class[e];
+    if (cls != kClassS && cls != kClassP && cls != kClassC && cls != kClassF &&
+        cls != kClassW)
+    {
+      continue;
+    }
+    const Point3 &a = ec.node[ec.edge[e][0]], &b = ec.node[ec.edge[e][1]];
+    const Point3 d = Sub(b, a);
+    const double L = std::sqrt(Dot(d, d));
+    if (!(L > 0.0))
+    {
+      continue;
+    }
+    const Point3 u = {d[0] / L, d[1] / L, d[2] / L};
+    iv.clear();
+    for (const auto &s : segs)
+    {
+      const std::array<double, 2> c = CapsuleInterval(a, u, L, s[0], s[1], r);
+      if (c[1] > c[0])
+      {
+        iv.push_back(c);
+      }
+    }
+    if (iv.empty())
+    {
+      continue;
+    }
+    std::sort(iv.begin(), iv.end());
+    double cur = -std::numeric_limits<double>::infinity(), len = 0.0;
+    for (const auto &c : iv)
+    {
+      if (c[1] > cur)
+      {
+        len += c[1] - std::max(c[0], cur);
+        cur = c[1];
+      }
+    }
+    out.e_in += len;
+    out.terms++;
+  }
+  return out;
+}
+
+}  // namespace
+
+WindowContent Content(const std::vector<SplitPiece> &spans,
+                      const std::vector<SplitChain> &chains,
+                      const EdgeClassification &metal_edges,
+                      const std::vector<double> &layer_z, const MetalInBoxFunction &metal,
+                      const SplitParams &p)
+{
+  const double r = kContentRadiusR * p.R;
+  std::vector<std::array<Point3, 2>> segs;
+  std::vector<Point3> P;
+  for (const SplitPiece &s : spans)
+  {
+    const std::vector<Point3> Q = ChainPoints(chains[s.chain], s.lo.t, s.hi.t);
+    for (std::size_t i = 0; i + 1 < Q.size(); i++)
+    {
+      segs.push_back({Q[i], Q[i + 1]});
+    }
+    P.insert(P.end(), Q.begin(), Q.end());
+  }
+  WindowContent out;
+  if (P.empty())
+  {
+    return out;
+  }
+  MetalInBoxQuery box = DilatedBox(P, r, -1);
+  double z0 = P[0][2], z1 = P[0][2];
+  for (const Point3 &x : P)
+  {
+    z0 = std::min(z0, x[2]);
+    z1 = std::max(z1, x[2]);
+  }
+  for (std::size_t l = 0; l < layer_z.size(); l++)
+  {
+    if (layer_z[l] >= z0 - r && layer_z[l] <= z1 + r)
+    {
+      box.layers.push_back(static_cast<std::int32_t>(l));
+    }
+  }
+  return ContentOf(metal(box).subedge, segs, metal_edges, r);
+}
+
+namespace
+{
+
+bool OverCap(const WindowContent &c, const SplitParams &p)
+{
+  return c.e_in > kContentCapR * p.R + static_cast<double>(c.terms) * p.tau_id;
+}
+
+// A group's arclength (its spans' lengths summed in (chain, t0) order) and diameter.
+void Measure(CappedGroup &g, const std::vector<SplitChain> &chains)
+{
+  std::vector<std::size_t> o(g.spans.size());
+  std::iota(o.begin(), o.end(), std::size_t{0});
+  std::stable_sort(o.begin(), o.end(),
+                   [&g](std::size_t i, std::size_t j)
+                   {
+                     const SplitPiece &x = g.spans[i], &y = g.spans[j];
+                     return x.chain != y.chain ? x.chain < y.chain : x.lo.t < y.lo.t;
+                   });
+  g.arclength = 0.0;
+  for (const std::size_t i : o)
+  {
+    g.arclength += g.spans[i].hi.t - g.spans[i].lo.t;
+  }
+  g.diameter = SpansDiameter(g.spans, chains);
+}
+
+// One span cut into m equal parts [B13 split.py:489-492]: its own ends kept, the inner ends
+// lo + (hi - lo) j / m each formed once and shared by its two parts.
+std::vector<SplitPiece> Halve(const SplitPiece &sp, double half, double tau_id)
+{
+  const double a = sp.lo.t, b = sp.hi.t;
+  const long m = std::max(static_cast<long>(std::ceil((b - a - tau_id) / half)), 1L);
+  std::vector<SplitPiece> out;
+  SplitEnd lo = sp.lo;
+  for (long j = 1; j <= m; j++)
+  {
+    const SplitEnd hi =
+        j == m ? sp.hi
+               : SplitEnd{a + (b - a) * static_cast<double>(j) / static_cast<double>(m), -1,
+                          0, 0};
+    out.push_back({sp.chain, lo, hi});
+    lo = hi;
+  }
+  return out;
+}
+
+}  // namespace
+
+std::vector<CappedGroup> CappedGroups(const std::vector<RegionPieces> &regions,
+                                      const std::vector<SplitChain> &chains,
+                                      const EdgeClassification &metal_edges,
+                                      const std::vector<double> &layer_z,
+                                      const MetalInBoxFunction &metal, const SplitParams &p)
+{
+  const auto content = [&](const std::vector<SplitPiece> &spans)
+  { return Content(spans, chains, metal_edges, layer_z, metal, p); };
+  std::vector<CappedGroup> out, over, halved;
+  for (const RegionPieces &rp : regions)
+  {
+    for (std::vector<SplitPiece> &spans :
+         Merge(rp.pieces, chains, p, p.l_cap, p.lambda_cap))
+    {
+      CappedGroup g;
+      g.spans = std::move(spans);
+      g.l_cap = p.l_cap;
+      g.region = rp.region;
+      const WindowContent c = content(g.spans);
+      g.e_in = c.e_in;
+      (OverCap(c, p) ? over : out).push_back(std::move(g));
+    }
+  }
+  for (const CappedGroup &g : over)
+  {
+    std::vector<SplitPiece> sub;
+    for (const SplitPiece &sp : g.spans)
+    {
+      const double m = (sp.lo.t + sp.hi.t) / 2.0;
+      const WindowContent c0 =
+          content({SplitPiece{sp.chain, {m, -1, 0, 0}, {m + p.tau_id, -1, 0, 0}}});
+      if (OverCap(c0, p))
+      {
+        CappedGroup t4;
+        t4.spans = {sp};
+        t4.l_cap = g.l_cap;
+        t4.region = g.region;
+        t4.e_in = c0.e_in;
+        t4.tier = kTierContent;
+        t4.zero_claim = true;
+        out.push_back(std::move(t4));
+        continue;
+      }
+      const std::vector<SplitPiece> h = Halve(sp, g.l_cap / 2.0, p.tau_id);
+      sub.insert(sub.end(), h.begin(), h.end());
+    }
+    const double half = g.l_cap / 2.0;
+    for (std::vector<SplitPiece> &spans : Merge(sub, chains, p, half, 2.0 * half))
+    {
+      CappedGroup h;
+      h.spans = std::move(spans);
+      h.l_cap = half;
+      h.region = g.region;
+      h.halved = true;
+      const WindowContent c = content(h.spans);
+      h.e_in = c.e_in;
+      h.tier = OverCap(c, p) ? kTierContent : kTierWindow;
+      halved.push_back(std::move(h));
+    }
+  }
+  out.insert(out.end(), std::make_move_iterator(halved.begin()),
+             std::make_move_iterator(halved.end()));
+  for (CappedGroup &g : out)
+  {
+    Measure(g, chains);
+  }
+  return out;
+}
+
+SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains,
+                   const std::vector<ChainMembers> &members, const ItemSet &items,
+                   const EdgeClassification &metal_edges,
+                   const std::vector<double> &layer_z, const MetalInBoxFunction &metal,
+                   const SplitParams &p)
+{
+  SplitOutcome out;
+  out.stretches = Stretches(claims, chains);
+  const std::vector<Stretch> &strs = out.stretches.stretches;
+  out.region = Regions(strs, chains, p, metal);
+  std::int64_t n_regions = 0;
+  for (const std::int64_t r : out.region)
+  {
+    n_regions = std::max(n_regions, r + 1);
+  }
+  std::vector<std::vector<Stretch>> by_region(static_cast<std::size_t>(n_regions));
+  for (std::size_t i = 0; i < strs.size(); i++)
+  {
+    by_region[out.region[i]].push_back(strs[i]);
+  }
+  std::vector<RegionPieces> pieces;
+  for (std::int64_t rid = 0; rid < n_regions; rid++)
+  {
+    const std::vector<Stretch> &ss = by_region[rid];
+    const RegionTemplate tpl = TemplateTest(ss, chains, members, items, p);
+    if (tpl.member >= 0)
+    {
+      out.t2_region.push_back(rid);
+      out.t2.push_back(tpl);
+      continue;
+    }
+    RegionPieces rp;
+    rp.region = rid;
+    for (const Stretch &s : ss)
+    {
+      const std::vector<SplitPiece> ordered = SplitStretch(s, chains[s.chain], claims, p);
+      for (const std::vector<SplitPiece> &unit : JoinShort(ordered, chains, p, s.closed))
+      {
+        AppendUnitSpans(unit, p, rp.pieces);
+      }
+    }
+    pieces.push_back(std::move(rp));
+  }
+  out.groups = CappedGroups(pieces, chains, metal_edges, layer_z, metal, p);
+  return out;
+}
+
 }  // namespace palace::identv2::split

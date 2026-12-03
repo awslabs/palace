@@ -3,7 +3,7 @@
 
 // Identification v2, package P5 (the window split and the caps): the unit cases of design
 // note 13.1 on small layouts written here (U1-U4: X1's stretches and regions, X3's cut; U5,
-// U6: X4's joins and merge; X2: the region template test).
+// U6: X4's joins and merge; X2: the region template test; U7 and X6: the content).
 
 #include <algorithm>
 #include <cmath>
@@ -855,4 +855,213 @@ TEST_CASE("IdentificationV2 split the region template test: faces and the facing
     CHECK(TemplateTest(reg, vc, m, it, p).facing_gap == 1.2);
     CHECK(!DomainClear(reg, ch, it, p));
   }
+}
+
+namespace
+{
+
+// X6's recorded metal: straight sub-edges (one each) of a class on a layer, P1's form.
+struct Metal
+{
+  palace::identv2::EdgeClassification ec;
+  std::vector<std::int32_t> layer;
+  void Add(const Point3 &a, const Point3 &b, std::int8_t cls, std::int32_t l = 0)
+  {
+    const auto n = static_cast<std::int64_t>(ec.node.size());
+    ec.node.push_back(a);
+    ec.node.push_back(b);
+    ec.edge.push_back({n, n + 1});
+    ec.edge_class.push_back(cls);
+    layer.push_back(l);
+  }
+  // A line parallel to x at (y, z) from x = -10 to 14, of class S.
+  void Line(double y, double z = 0.0, std::int8_t cls = palace::identv2::kClassS,
+            std::int32_t l = 0)
+  {
+    Add({-10.0, y, z}, {14.0, y, z}, cls, l);
+  }
+};
+
+// THE TEST-ONLY SCAN with MetalInBox's signature: the kept segments as ScanOf, and every
+// sub-edge on a queried layer whose plan box meets the query's box.
+MetalInBoxFunction ScanWith(const std::vector<SplitChain> &chains, const Metal &m)
+{
+  const MetalInBoxFunction kept = ScanOf(chains);
+  return [kept, &m](const MetalInBoxQuery &box)
+  {
+    MetalInBox out = kept(box);
+    for (std::size_t e = 0; e < m.ec.edge.size(); e++)
+    {
+      const Point3 &a = m.ec.node[m.ec.edge[e][0]], &b = m.ec.node[m.ec.edge[e][1]];
+      const bool on =
+          std::find(box.layers.begin(), box.layers.end(), m.layer[e]) != box.layers.end();
+      if (on && std::max(a[0], b[0]) >= box.x0 && std::min(a[0], b[0]) <= box.x1 &&
+          std::max(a[1], b[1]) >= box.y0 && std::min(a[1], b[1]) <= box.y1)
+      {
+        out.subedge.push_back(static_cast<std::int64_t>(e));
+        out.subedge_conductor.push_back(0);
+      }
+    }
+    return out;
+  };
+}
+
+SplitPiece Span(std::int32_t chain, double t0, double t1)
+{
+  return {chain, {t0, -1, 0, 0}, {t1, -1, 0, 0}};
+}
+
+// A line at distance d from a straight span of length l covers l + 2 sqrt(r^2 - d^2).
+double Covered(double l, double d, double r = 3.0)
+{
+  return l + 2.0 * std::sqrt(r * r - d * d);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 split Content: E_in in the 3D capsule, once per sub-edge (X6)",
+          "[identificationv2][Serial]")
+{
+  using palace::identv2::kClassC, palace::identv2::kClassDiel, palace::identv2::kClassF,
+      palace::identv2::kClassInterior, palace::identv2::kClassP, palace::identv2::kClassS,
+      palace::identv2::kClassW;
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const std::vector<SplitChain> ch = {SheetChain({{0, 0, 0}, {2, 0, 0}, {4, 0, 0}}, false)};
+  const std::vector<double> layer_z = {0.0, 2.53, 3.5};
+  Metal m;
+  m.Line(0.3);
+  m.Line(-2.1);
+  m.Add({-10, 1.0, 0}, {1, 1.0, 0}, kClassS);  // one line in two sub-edges
+  m.Add({1, 1.0, 0}, {14, 1.0, 0}, kClassC);
+  m.Line(0.5, 0.0, kClassF);
+  m.Line(-0.5, 0.0, kClassW);
+  m.Line(0.7, 0.0, kClassP);         // P read as S
+  m.Line(0.0, 2.53, kClassS, 1);     // the facing sheet within r_E counts
+  m.Line(0.0, 3.5, kClassS, 2);      // beyond r_E
+  m.Line(0.1, 0.0, kClassInterior);  // never an interior edge
+  m.Line(-0.1, 0.0, kClassDiel);     // nor a dielectric one
+  const WindowContent c = Content({Span(0, 0, 4)}, ch, m.ec, layer_z, ScanWith(ch, m), p);
+  const double want = Covered(4, 0.3) + Covered(4, 2.1) + Covered(4, 1.0) +
+                      Covered(4, 0.5) + Covered(4, 0.5) + Covered(4, 0.7) +
+                      Covered(4, 2.53);
+  CHECK(std::abs(c.e_in - want) <= 1e-12 * want);
+  CHECK(c.terms == 8);
+  // two spans over one sub-edge: its union counted once
+  const WindowContent two =
+      Content({Span(0, 0, 2), Span(0, 1, 4)}, ch, m.ec, layer_z, ScanWith(ch, m), p);
+  CHECK(std::abs(two.e_in - want) <= 1e-12 * want);
+  // CapsuleInterval: a parallel edge inside the cylinder, one that misses, a crossing one
+  const auto ci = CapsuleInterval({-10, 1, 0}, {1, 0, 0}, 24.0, {0, 0, 0}, {4, 0, 0}, 3.0);
+  CHECK(std::abs(ci[0] - (10 - std::sqrt(8.0))) <= 1e-12);
+  CHECK(std::abs(ci[1] - (14 + std::sqrt(8.0))) <= 1e-12);
+  const auto miss =
+      CapsuleInterval({-10, 3, 0}, {1, 0, 0}, 24.0, {0, 0, 0}, {4, 0, 0}, 3.0);
+  CHECK(!(miss[1] > miss[0]));
+  const auto x = CapsuleInterval({2, -5, 0}, {0, 1, 0}, 10.0, {0, 0, 0}, {4, 0, 0}, 3.0);
+  CHECK(std::abs(x[0] - 2.0) <= 1e-12);
+  CHECK(std::abs(x[1] - 8.0) <= 1e-12);
+}
+
+TEST_CASE("IdentificationV2 split the zero claim and ONE halving (U7)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const std::vector<SplitChain> ch = {SheetChain({{0, 0, 0}, {2, 0, 0}, {4, 0, 0}}, false)};
+  const std::vector<double> layer_z = {0.0};
+  // E_cap = 60 R; a line at y covers 4 + 2 c(y) of the span, 2 + 2 c(y) of a half and about
+  // 2 c(y) of the zero claim (c = sqrt(9 - y^2)).
+  const std::vector<double> base = {0.3, -0.3, 0.9, -0.9, 1.5, -1.5, 2.1, -2.1};
+  const auto run = [&](const std::vector<double> &ys)
+  {
+    Metal m;
+    for (const double y : ys)
+    {
+      m.Line(y);
+    }
+    const SplitPiece sp = {0, {0.0, 0, 0, 0}, {4.0, 0, 1, 0}};
+    return CappedGroups({{7, {sp}}}, ch, m.ec, layer_z, ScanWith(ch, m), p);
+  };
+  {  // 4 lines (39.4 R): one T3 window at the full cap
+    const auto g = run({0.3, -0.3, 0.9, -0.9});
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].tier == kTierWindow);
+    CHECK(!g[0].halved);
+    CHECK(g[0].l_cap == p.l_cap);
+    CHECK(g[0].region == 7);
+    CHECK(g[0].arclength == 4.0);
+    CHECK(g[0].diameter == 4.0);
+  }
+  {  // 8 lines: 74.3 R over; zero claim 42.3 R; halves of 58.3 R: two T3 at 2 R, unmerged
+    const auto g = run(base);
+    REQUIRE(g.size() == 2);
+    for (const CappedGroup &x : g)
+    {
+      CHECK(x.tier == kTierWindow);
+      CHECK(x.halved);
+      CHECK(x.l_cap == 0.5 * p.l_cap);
+      CHECK(x.e_in < kContentCapR * kR);
+      REQUIRE(x.spans.size() == 1);
+    }
+    // the halving's ends: the span's own ends kept (claim 0), the inner end shared
+    CHECK(g[0].spans[0].lo.t == 0.0);
+    CHECK(g[0].spans[0].lo.claim == 0);
+    CHECK(g[0].spans[0].hi.t == g[1].spans[0].lo.t);
+    CHECK(g[0].spans[0].hi.claim == -1);
+    CHECK(g[1].spans[0].hi.t == 4.0);
+    CHECK(g[1].spans[0].hi.claim == 0);
+    CHECK(g[1].spans[0].hi.side == 1);
+  }
+  {  // 10 lines: zero claim 49.6 R, halves 69.6 R: ONE halving only, both T4
+    std::vector<double> ys = base;
+    ys.insert(ys.end(), {2.4, -2.4});
+    const auto g = run(ys);
+    REQUIRE(g.size() == 2);
+    for (const CappedGroup &x : g)
+    {
+      CHECK(x.tier == kTierContent);
+      CHECK(x.halved);
+      CHECK(!x.zero_claim);
+      CHECK(x.arclength == 2.0);
+    }
+  }
+  {  // 16 lines: the zero claim alone is over (81.9 R): T4 at once, not halved
+    std::vector<double> ys = base;
+    ys.insert(ys.end(), {0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4});
+    const auto g = run(ys);
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].tier == kTierContent);
+    CHECK(g[0].zero_claim);
+    CHECK(!g[0].halved);
+    CHECK(g[0].spans[0].lo.t == 0.0);
+    CHECK(g[0].spans[0].hi.t == 4.0);
+    CHECK(g[0].e_in > kContentCapR * kR);
+    CHECK(g[0].e_in < 82.0);
+  }
+}
+
+TEST_CASE("IdentificationV2 split Split: X1 to X6 on one chain (X2, X3, X6)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const std::vector<SplitChain> ch = {
+      SheetChain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false)};
+  ClaimSet cl;
+  AddClaims(cl, 0, {0, 6, 8, 12, 16, 20}, {1, 0, 1, 0, 1});
+  const std::vector<ChainMembers> m = {Members({{6, 8}, {12, 16}}, {1, 0})};
+  Metal metal;
+  metal.Add({0, 0, 0}, {20, 0, 0}, palace::identv2::kClassS);
+  const SplitOutcome out =
+      Split(cl, ch, m, ItemSet{}, metal.ec, {0.0}, ScanWith(ch, metal), p);
+  REQUIRE(out.stretches.stretches.size() == 2);
+  CHECK(out.region == std::vector<std::int64_t>{0, 1});
+  REQUIRE(out.t2.size() == 1);
+  CHECK(out.t2_region[0] == 0);
+  CHECK(out.t2[0].member == 0);
+  REQUIRE(out.groups.size() == 1);
+  CHECK(out.groups[0].region == 1);
+  CHECK(out.groups[0].tier == kTierWindow);
+  CHECK(std::abs(out.groups[0].e_in - 10.0) <= 1e-12);  // its own edge from x = 9 to 19
+  REQUIRE(out.groups[0].spans.size() == 1);
+  CHECK(out.groups[0].spans[0].lo.t == 12.0);
+  CHECK(out.groups[0].spans[0].hi.t == 16.0);
 }
