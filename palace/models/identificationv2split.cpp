@@ -579,4 +579,296 @@ std::vector<SplitPiece> SplitStretch(const Stretch &s, const SplitChain &chain,
   return pieces;
 }
 
+double SpansDiameter(const std::vector<SplitPiece> &spans,
+                     const std::vector<SplitChain> &chains)
+{
+  std::vector<Point3> P;
+  for (const SplitPiece &s : spans)
+  {
+    const std::vector<Point3> Q = ChainPoints(chains[s.chain], s.lo.t, s.hi.t);
+    P.insert(P.end(), Q.begin(), Q.end());
+  }
+  double d = 0.0;
+  for (std::size_t i = 0; i < P.size(); i++)
+  {
+    for (std::size_t j = i + 1; j < P.size(); j++)
+    {
+      const Point3 w = Sub(P[i], P[j]);
+      d = std::max(d, std::sqrt(Dot(w, w)));
+    }
+  }
+  return d;
+}
+
+namespace
+{
+
+// The caps of a union (note 4.4): arclength (span order) <= lambda_cap + tau_id, then the
+// diameter <= l_cap + tau_id [B13 split.py:338, 393].
+bool HoldsCaps(const std::vector<SplitPiece> &spans, const std::vector<SplitChain> &chains,
+               const SplitParams &p, double l_cap, double lambda_cap)
+{
+  double arc = 0.0;
+  for (const SplitPiece &s : spans)
+  {
+    arc += s.hi.t - s.lo.t;
+  }
+  return arc <= lambda_cap + p.tau_id && SpansDiameter(spans, chains) <= l_cap + p.tau_id;
+}
+
+// X4 (a)'s choices: a short piece's shorter along-chain neighbour; none when its two
+// neighbours' lengths are within tau (orientation-free) [B13 split.py:291-306].
+std::vector<std::int64_t> ShortChoices(const std::vector<double> &len,
+                                       const std::vector<bool> &is_short, double tau,
+                                       bool closed)
+{
+  const std::size_t n = len.size();
+  std::vector<std::int64_t> choice(n, -1);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    std::vector<std::size_t> nb;
+    if (is_short[i] && (i > 0 || closed))
+    {
+      nb.push_back((i + n - 1) % n);
+    }
+    if (is_short[i] && (i + 1 < n || closed))
+    {
+      nb.push_back((i + 1) % n);
+    }
+    nb.erase(std::remove(nb.begin(), nb.end(), i), nb.end());
+    if (nb.empty() || (nb.size() == 2 && std::abs(len[nb[0]] - len[nb[1]]) <= tau))
+    {
+      continue;  // (on a closed stretch of two pieces both neighbours are one: no choice)
+    }
+    choice[i] = static_cast<std::int64_t>(
+        nb.size() == 2 && len[nb[1]] < len[nb[0]] ? nb[1] : nb[0]);
+  }
+  return choice;
+}
+
+// One turn of the loop added to an end (a claim's end keeps its claim, one more turn).
+SplitEnd NextTurn(SplitEnd e, double L)
+{
+  e.t += L;
+  e.turn = static_cast<std::int8_t>(e.claim >= 0 ? e.turn + 1 : 0);
+  return e;
+}
+
+}  // namespace
+
+namespace
+{
+
+// The units of the join: one per root (its smallest piece), in index order; a unit across a
+// closed stretch's start is read in loop order [B13 split.py:344-355].
+std::vector<std::vector<SplitPiece>> UnitsOf(const std::vector<SplitPiece> &pieces,
+                                             const std::vector<std::size_t> &parent,
+                                             const std::vector<SplitChain> &chains,
+                                             bool closed)
+{
+  const std::size_t n = pieces.size();
+  std::vector<std::vector<std::size_t>> groups;
+  std::vector<std::int64_t> group_of(n, -1);
+  for (std::size_t k = 0; k < n; k++)
+  {
+    std::int64_t &g = group_of[parent[k]];
+    if (g < 0)
+    {
+      g = static_cast<std::int64_t>(groups.size());
+      groups.emplace_back();
+    }
+    groups[g].push_back(k);
+  }
+  std::vector<std::vector<SplitPiece>> units;
+  for (const std::vector<std::size_t> &g : groups)
+  {
+    std::size_t cut = 0;
+    if (closed && g.front() == 0 && g.back() == n - 1 && g.size() < n)
+    {
+      for (cut = 1; g[cut] == g[cut - 1] + 1; cut++)
+      {
+      }
+    }
+    const double L = chains[pieces[g.front()].chain].q.back();
+    std::vector<SplitPiece> unit;
+    for (std::size_t q = cut; q < g.size(); q++)
+    {
+      unit.push_back(pieces[g[q]]);
+    }
+    for (std::size_t q = 0; q < cut; q++)  // after the wrap: one turn on
+    {
+      const SplitPiece &pc = pieces[g[q]];
+      unit.push_back({pc.chain, NextTurn(pc.lo, L), NextTurn(pc.hi, L)});
+    }
+    units.push_back(std::move(unit));
+  }
+  return units;
+}
+
+}  // namespace
+
+void AppendUnitSpans(const std::vector<SplitPiece> &unit, const SplitParams &p,
+                     std::vector<SplitPiece> &out)
+{
+  bool contiguous = true;
+  for (std::size_t k = 0; k + 1 < unit.size(); k++)
+  {
+    contiguous = contiguous && std::abs(unit[k].hi.t - unit[k + 1].lo.t) <= p.tau_id;
+  }
+  if (contiguous)
+  {
+    out.push_back({unit.front().chain, unit.front().lo, unit.back().hi});
+  }
+  else
+  {
+    out.insert(out.end(), unit.begin(), unit.end());
+  }
+}
+
+std::vector<std::vector<SplitPiece>> JoinShort(const std::vector<SplitPiece> &pieces,
+                                               const std::vector<SplitChain> &chains,
+                                               const SplitParams &p, bool closed)
+{
+  const std::size_t n = pieces.size();
+  std::vector<double> len(n);
+  std::vector<bool> is_short(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    len[i] = pieces[i].hi.t - pieces[i].lo.t;
+    is_short[i] = len[i] < p.l_cap / 2.0 - p.tau_id;  // K5 with C14's band
+  }
+  const std::vector<std::int64_t> choice =
+      n < 2 ? std::vector<std::int64_t>(n, -1) : ShortChoices(len, is_short, p.tau, closed);
+  // into[j]: the shorts that join j (a long piece, or the short that chose j back: once)
+  std::vector<std::vector<std::size_t>> into(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::int64_t j = choice[i];
+    if (j >= 0 && (!is_short[j] || (choice[j] == static_cast<std::int64_t>(i) &&
+                                    static_cast<std::size_t>(j) > i)))
+    {
+      into[j].push_back(i);
+    }
+  }
+  std::vector<std::size_t> parent(n);
+  std::iota(parent.begin(), parent.end(), std::size_t{0});
+  const auto caps = [&](std::vector<std::size_t> g)
+  {
+    std::sort(g.begin(), g.end());
+    std::vector<SplitPiece> spans;
+    for (const std::size_t k : g)
+    {
+      spans.push_back(pieces[k]);
+    }
+    return HoldsCaps(spans, chains, p, p.l_cap, p.lambda_cap);
+  };
+  const auto unite = [&parent](const std::vector<std::size_t> &g)
+  {
+    const std::size_t root = *std::min_element(g.begin(), g.end());
+    for (const std::size_t k : g)
+    {
+      parent[k] = root;
+    }
+  };
+  for (std::size_t j = 0; j < n; j++)
+  {
+    if (into[j].size() == 1 && caps({j, into[j][0]}))
+    {
+      unite({j, into[j][0]});
+    }
+    else if (into[j].size() == 2)
+    {
+      const std::size_t a = into[j][0], b = into[j][1];
+      if (caps({a, j, b}))
+      {
+        unite({a, j, b});
+        continue;
+      }
+      const bool ca = caps({a, j}), cb = caps({b, j});
+      if (ca && cb &&
+          std::abs(len[a] - len[b]) > p.tau)  // C4: the shorter; within tau none
+      {
+        unite({len[a] < len[b] ? a : b, j});
+      }
+      else if (ca != cb)
+      {
+        unite({ca ? a : b, j});
+      }
+    }
+  }
+  return UnitsOf(pieces, parent, chains, closed);
+}
+
+std::vector<std::vector<SplitPiece>> Merge(const std::vector<SplitPiece> &units,
+                                           const std::vector<SplitChain> &chains,
+                                           const SplitParams &p, double l_cap,
+                                           double lambda_cap)
+{
+  const std::size_t n = units.size();
+  std::vector<Point3> mid(n);
+  std::vector<std::size_t> order(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    mid[i] = ChainPosition(chains[units[i].chain], (units[i].lo.t + units[i].hi.t) / 2.0);
+    order[i] = i;
+  }
+  std::sort(order.begin(), order.end(), [&mid](std::size_t a, std::size_t b)
+            { return mid[a][0] < mid[b][0] || (mid[a][0] == mid[b][0] && a < b); });
+  const double r = p.d_merge - p.tau_id;  // C14's band
+  std::vector<std::array<std::size_t, 2>> pair;
+  std::vector<double> pair_d, best(n, std::numeric_limits<double>::infinity());
+  for (std::size_t a = 0; a < n; a++)  // a sweep along x finds every pair closer than r
+  {
+    for (std::size_t b = a + 1; b < n && mid[order[b]][0] - mid[order[a]][0] < r; b++)
+    {
+      const std::size_t i = std::min(order[a], order[b]), j = std::max(order[a], order[b]);
+      const Point3 w = Sub(mid[i], mid[j]);
+      const double d = std::sqrt(Dot(w, w));
+      if (d < r)
+      {
+        pair.push_back({i, j});
+        pair_d.push_back(d);
+        best[i] = std::min(best[i], d);
+        best[j] = std::min(best[j], d);
+      }
+    }
+  }
+  std::vector<std::vector<std::size_t>> nearest(n);
+  for (std::size_t k = 0; k < pair.size(); k++)  // C5: within tau of the best
+  {
+    const auto [i, j] = pair[k];
+    if (pair_d[k] <= best[i] + p.tau)
+    {
+      nearest[i].push_back(j);
+    }
+    if (pair_d[k] <= best[j] + p.tau)
+    {
+      nearest[j].push_back(i);
+    }
+  }
+  std::vector<bool> used(n, false);
+  std::vector<std::vector<SplitPiece>> groups;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    if (used[i])
+    {
+      continue;
+    }
+    used[i] = true;
+    if (nearest[i].size() == 1)
+    {
+      const std::size_t j = nearest[i][0];
+      if (!used[j] && nearest[j].size() == 1 && nearest[j][0] == i &&
+          HoldsCaps({units[i], units[j]}, chains, p, l_cap, lambda_cap))
+      {
+        used[j] = true;
+        groups.push_back({units[i], units[j]});
+        continue;
+      }
+    }
+    groups.push_back({units[i]});
+  }
+  return groups;
+}
+
 }  // namespace palace::identv2::split

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Identification v2, package P5 (the window split and the caps): the unit cases of design
-// note 13.1 on small layouts written here (U1-U4: X1's stretches and regions, X3's cut).
+// note 13.1 on small layouts written here (U1-U4: X1's stretches and regions, X3's cut; U5,
+// U6: X4's joins and merge).
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <random>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -396,4 +398,196 @@ TEST_CASE("IdentificationV2 split Regions link within D - tau_id on one layer (X
   REQUIRE(st.stretches.size() == chains.size());
   const auto lab = Regions(st.stretches, chains, p, ScanOf(chains));
   CHECK(lab == std::vector<std::int64_t>{0, 0, 1, 2, 3, 4, 5, 5});
+}
+
+namespace
+{
+
+// A meander along x (segments of width 0.5 R and height h), rotated by angle: its arclength
+// folds by about 1.7, so a 6-R union stays within the 4-R diameter and an 8-R one does not.
+SplitChain Meander(double angle, int nseg = 40, double h = 0.6875)
+{
+  std::vector<Point3> x;
+  for (int i = 0; i <= nseg; i++)
+  {
+    const double px = 0.5 * i, py = (i % 2) ? h : 0.0;
+    x.push_back({std::cos(angle) * px - std::sin(angle) * py,
+                 std::sin(angle) * px + std::cos(angle) * py, 0.0});
+  }
+  return MakeChain(x, false);
+}
+
+// Pieces of chain 0 from consecutive ends (P5's own ends).
+std::vector<SplitPiece> PiecesAt(const std::vector<double> &ends)
+{
+  std::vector<SplitPiece> out;
+  for (std::size_t i = 0; i + 1 < ends.size(); i++)
+  {
+    out.push_back({0, SplitEnd{ends[i]}, SplitEnd{ends[i + 1]}});
+  }
+  return out;
+}
+
+// The units as lists of their pieces' starts.
+std::vector<std::vector<double>> Starts(const std::vector<std::vector<SplitPiece>> &units)
+{
+  std::vector<std::vector<double>> out;
+  for (const auto &u : units)
+  {
+    out.emplace_back();
+    for (const SplitPiece &pc : u)
+    {
+      out.back().push_back(pc.lo.t);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 split short - long - short over the caps, order-free (U5)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  using V = std::vector<std::vector<double>>;
+  for (int r = 0; r < 8; r++)
+  {
+    INFO("rotation " << r);
+    const std::vector<SplitChain> ch = {Meander(r * std::atan(1.0))};
+    const auto units = [&](const std::vector<double> &ends)
+    { return Starts(JoinShort(PiecesAt(ends), ch, p, false)); };
+    // the conflict: each pair holds the caps, the triple breaks the diameter cap
+    const auto pcs = PiecesAt({5.0, 6.8, 10.8, 12.7});
+    REQUIRE(SpansDiameter({pcs[0], pcs[1]}, ch) <= p.l_cap);
+    REQUIRE(SpansDiameter({pcs[1], pcs[2]}, ch) <= p.l_cap);
+    REQUIRE(SpansDiameter(pcs, ch) > p.l_cap + p.tau_id);
+    CHECK(units({5.0, 6.8, 10.8, 12.7}) == V{{5.0, 6.8}, {10.8}});  // the shorter joins
+    CHECK(units({5.0, 6.9, 10.9, 12.7}) == V{{5.0}, {6.9, 10.9}});  // in either order
+    CHECK(units({5.0, 6.9, 10.9, 12.8 + 0.5 * p.tau}) ==
+          V{{5.0}, {6.9}, {10.9}});  // tie: none
+    CHECK(units({5.0, 6.9, 10.9, 12.8 + 2.0 * p.tau}) == V{{5.0, 6.9}, {10.9}});
+    // C14's band at 2 R: a piece within tau_id below 2 R is not short; beyond the band it
+    // is
+    CHECK(units({5.0, 7.0 - 0.5 * p.tau_id, 11.0}) == V{{5.0}, {7.0 - 0.5 * p.tau_id}});
+    CHECK(units({5.0, 7.0 + p.tau_id, 11.0}) == V{{5.0}, {7.0 + p.tau_id}});
+    CHECK(units({5.0, 7.0 - 2.0 * p.tau_id, 11.0}) == V{{5.0, 7.0 - 2.0 * p.tau_id}});
+    // two shorts that chose each other join (the second chose its shorter neighbour back)
+    CHECK(units({5.0, 6.0, 7.5, 11.5}) == V{{5.0, 6.0}, {7.5}});
+    // a short whose shorter neighbour chose another does not join it (no choice back)
+    CHECK(units({5.0, 6.5, 7.5, 8.0, 12.0}) == V{{5.0}, {6.5, 7.5}, {8.0}});
+    CHECK(units({5.0, 6.5, 7.5, 9.0, 13.0}) == V{{5.0}, {6.5}, {7.5}, {9.0}});
+    // the arclength cap: a triple of 7.97 R on a tighter fold (diameter within 4 R) joins
+    // whole
+    const std::vector<SplitChain> tight = {Meander(r * std::atan(1.0), 40, 0.98)};
+    const auto tpcs = PiecesAt({5.0, 6.98, 10.98, 12.97});
+    REQUIRE(SpansDiameter(tpcs, tight) <= p.l_cap);
+    CHECK(Starts(JoinShort(tpcs, tight, p, false)) == V{{5.0, 6.98, 10.98}});
+  }
+}
+
+TEST_CASE("IdentificationV2 split no merge across regions; equidistant units (U6)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  std::mt19937 gen(20261203);
+  std::uniform_real_distribution<double> pos(0.0, 15.0), ang(0.0, 6.283185307179586),
+      len(0.5, 3.0);
+  std::vector<SplitChain> chains;
+  ClaimSet cl;
+  for (std::int32_t c = 0; c < 60; c++)
+  {
+    const double x = pos(gen), y = pos(gen), a = ang(gen), l = len(gen);
+    chains.push_back(
+        MakeChain({{x, y, 0}, {x + l * std::cos(a), y + l * std::sin(a), 0}}, false));
+    AddClaims(cl, c, {0.0, chains.back().q.back()}, {0});
+  }
+  const StretchSet st = Stretches(cl, chains);
+  const auto lab = Regions(st.stretches, chains, p, ScanOf(chains));
+  std::vector<SplitPiece> units;
+  std::vector<std::int64_t> unit_region;
+  for (std::size_t s = 0; s < st.stretches.size(); s++)
+  {
+    const auto pcs = SplitStretch(st.stretches[s], chains[st.stretches[s].chain], cl, p);
+    for (const auto &u : JoinShort(pcs, chains, p, st.stretches[s].closed))
+    {
+      AppendUnitSpans(u, p, units);
+    }
+    unit_region.resize(units.size(), lab[s]);
+  }
+  int close = 0;
+  for (std::size_t i = 0; i < units.size(); i++)
+  {
+    for (std::size_t j = i + 1; j < units.size(); j++)
+    {
+      const Point3 a =
+          ChainPosition(chains[units[i].chain], (units[i].lo.t + units[i].hi.t) / 2);
+      const Point3 b =
+          ChainPosition(chains[units[j].chain], (units[j].lo.t + units[j].hi.t) / 2);
+      if (std::hypot(a[0] - b[0], a[1] - b[1]) < p.d_merge - p.tau_id)
+      {
+        close++;
+        CHECK(unit_region[i] == unit_region[j]);  // regions never block a merge (8.3)
+      }
+    }
+  }
+  CHECK(close > 10);
+  // three units with equidistant midpoints (2 R): no unique nearest, no merge (C5)
+  const auto unit_at = [](double x, double y, double a)
+  {
+    return MakeChain({{x - 0.5 * std::cos(a), y - 0.5 * std::sin(a), 0},
+                      {x + 0.5 * std::cos(a), y + 0.5 * std::sin(a), 0}},
+                     false);
+  };
+  const double h = std::sqrt(3.0);
+  const std::vector<SplitChain> tri = {unit_at(0, 0, 0.3), unit_at(2, 0, 1.1),
+                                       unit_at(1, h, 2.0)};
+  const std::vector<SplitPiece> tu = {
+      {0, {0.0}, {1.0}}, {1, {0.0}, {1.0}}, {2, {0.0}, {1.0}}};
+  CHECK(Merge(tu, tri, p, p.l_cap, p.lambda_cap).size() == 3);
+  // three in a row 2 R apart: the middle one has two nearest, so neither pair merges
+  const std::vector<SplitChain> row = {unit_at(0, 0, 0.3), unit_at(2, 0, 1.1),
+                                       unit_at(4, 0, 2.0)};
+  CHECK(Merge(tu, row, p, p.l_cap, p.lambda_cap).size() == 3);
+  const std::vector<SplitChain> row2 = {unit_at(4, 0, 0.3), unit_at(2, 0, 1.1),
+                                        unit_at(0, 0, 2.0)};
+  CHECK(Merge(tu, row2, p, p.l_cap, p.lambda_cap).size() == 3);
+  // two units 2 R apart merge; 2.5 R apart (beyond D, within 1.1 D) do not
+  CHECK(Merge({tu[0], tu[1]}, tri, p, p.l_cap, p.lambda_cap).size() == 1);
+  const std::vector<SplitChain> far = {unit_at(0, 0, 0.3), unit_at(2.5, 0, 1.1)};
+  CHECK(Merge({tu[0], tu[1]}, far, p, p.l_cap, p.lambda_cap).size() == 2);
+}
+
+TEST_CASE("IdentificationV2 split joins read reversed: the same units (U3, X4)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const SplitChain fwd = Meander(0.0);
+  const SplitChain rev = MakeChain({fwd.x.rbegin(), fwd.x.rend()}, false);
+  const double L = fwd.q.back();
+  const auto spans = [&](const SplitChain &c, const std::vector<double> &ends, bool back)
+  {
+    std::vector<std::array<double, 2>> out;
+    for (const auto &u : JoinShort(PiecesAt(ends), {c}, p, false))
+    {
+      const double lo = u.front().lo.t, hi = u.back().hi.t;
+      out.push_back(back ? std::array<double, 2>{L - hi, L - lo}
+                         : std::array<double, 2>{lo, hi});
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  for (const double e :
+       {14.0, 13.5})  // a short between two equal neighbours (tau: no choice)
+  {
+    INFO("last end " << e);
+    const auto f = spans(fwd, {5.0, 9.0, 10.0, e}, false);
+    const auto r = spans(rev, {L - e, L - 10.0, L - 9.0, L - 5.0}, true);
+    REQUIRE(f.size() == r.size());
+    for (std::size_t i = 0; i < f.size(); i++)
+    {
+      CHECK(std::abs(f[i][0] - r[i][0]) <= 1e-9);
+      CHECK(std::abs(f[i][1] - r[i][1]) <= 1e-9);
+    }
+    CHECK(f.size() == (e == 14.0 ? 3 : 2));
+  }
 }

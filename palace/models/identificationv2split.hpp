@@ -325,6 +325,41 @@ std::vector<SplitEnd> JoinSliverIntervals(std::vector<SplitEnd> anchors,
 std::vector<SplitPiece> SplitStretch(const Stretch &stretch, const SplitChain &chain,
                                      const ClaimSet &claims, const SplitParams &p);
 
+// The diameter of a union of spans (chain, lo, hi): the largest distance of two of their
+// points, the kept nodes inside included [B13 split.py:258-266].
+double SpansDiameter(const std::vector<SplitPiece> &spans,
+                     const std::vector<SplitChain> &chains);
+
+// X4 (a) THE JOINS OF ONE STRETCH (note 4.4 (a); [B13 split.py:282-358]): a piece shorter
+// than L_cap,win / 2 - tau_id (K5, C14's band) chooses its shorter along-chain neighbour
+// (lengths within tau: no choice); it joins when the target is not short or chose it back,
+// and only if the union holds the caps (arclength <= Lambda_cap + tau_id, diameter <=
+// L_cap,win + tau_id). THE ONE CONFLICT, short - long - short whose triple breaks a cap
+// while each pair holds them, is order-free (C4, P5-R9): the shorter short joins; within
+// tau, neither. pieces: the stretch's pieces in walk order; units in the order of their
+// first piece; a unit across a closed stretch's start is read in loop order (its pieces
+// after the wrap moved by one turn).
+std::vector<std::vector<SplitPiece>> JoinShort(const std::vector<SplitPiece> &pieces,
+                                               const std::vector<SplitChain> &chains,
+                                               const SplitParams &p, bool closed);
+
+// A unit as ONE span (chain, first lo, last hi) when its pieces meet within tau_id, else
+// its pieces as they are [B13 tiers.py:84-86, 133-134]; appended to out.
+void AppendUnitSpans(const std::vector<SplitPiece> &unit, const SplitParams &p,
+                     std::vector<SplitPiece> &out);
+
+// X4 (b) THE MERGE OF THE UNITS OF ONE REGION, ONE ROUND (note 4.4 (b); [B13
+// split.py:367-399]): the distance of two units is the distance of their arclength
+// midpoints; j is a nearest of i when d(i, j) < d_merge - tau_id (C14) and d(i, j) <=
+// best(i) + tau (C5); i and j merge when each is the other's UNIQUE nearest and the pair
+// holds the caps (l_cap, lambda_cap). Mutual unique pairs are disjoint: the result is free
+// of the iteration order. Groups in the order of their first unit; a merged group's spans
+// are (i, j), i < j.
+std::vector<std::vector<SplitPiece>> Merge(const std::vector<SplitPiece> &units,
+                                           const std::vector<SplitChain> &chains,
+                                           const SplitParams &p, double l_cap,
+                                           double lambda_cap);
+
 }  // namespace palace::identv2::split
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_SPLIT_HPP
