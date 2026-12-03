@@ -1195,6 +1195,9 @@ void Precedence(const std::vector<SectionRead> &reads, FoldReading &out)
 void ReadSections(FoldGuard &g, const Flood &f, const std::array<std::int64_t, 2> &side,
                   double X, double R, FoldReading &out)
 {
+  // D_section = R + r_o, r_o = sqrt 2 R, in the reference's own arithmetic
+  // (params.py:89-90: r_o = math.sqrt(2.0) * R, D = R + r_o): sqrt(2.0) inline, as the
+  // pinned page reads it.
   const double D = R + std::sqrt(2.0) * R;
   const SNode M{f.M, g.gL, {'s', std::min(side[0], side[1]), std::max(side[0], side[1])}};
   std::vector<SectionWalks> secs;
@@ -1242,6 +1245,7 @@ void ReadSections(FoldGuard &g, const Flood &f, const std::array<std::int64_t, 2
 FoldReading ReadEdge(Surface &s, std::size_t sub, double X, double R)
 {
   FoldGuard g(X, R);
+  // D_section as in ReadSections (sqrt(2.0) inline, as the pinned page reads it).
   const double D = R + std::sqrt(2.0) * R;
   FoldReading out;
   out.kind = FoldKind::kFoldShort;

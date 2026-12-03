@@ -7,7 +7,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <string_view>
 
 namespace palace::identv2
@@ -34,7 +33,10 @@ struct TailRow
 
 // P_DEFAULT of the pinned files: classify_r6_h.py:30-33 (r6h), then
 // classify_r10a_h.py:86-97 (10ah); the json key in brackets where the member's name
-// differs.
+// differs. FIVE FIELDS ARE CODED AT THEIR DEFAULTS ONLY (ruling P2-R42 (3)): no line of the
+// stage reads g_join, joint_on_arc, cell, st_uniform or sec_density; its code is the pinned
+// statement's at g_join 0, joint_on_arc false, cell true, st_uniform true and sec_density
+// 'cut' (the constants' unit case holds them at those values).
 struct StatementDefaults
 {
   // r6h:30-33.
@@ -102,10 +104,6 @@ inline constexpr double kProfileUnitTolerance = 1e-12;
 // The layer rule's single-linkage reach of plane heights (ruling P3-R1 (b): the page's 0.5
 // um, in statement units).
 inline constexpr double kLayerLinkUm = 0.5;
-// The fold section's clip D_section = R + r_o, r_o = sqrt 2 R (S1.2; base 12
-// params.py:153-154): the factor of r_o; the fold's unit forms R + kFoldSectionRootFactor x
-// R itself.
-inline constexpr double kFoldSectionRootFactor = std::numbers::sqrt2;
 
 // The mask bits of a point's reading: r6's twelve seams [r6h:427-428] and 10a's three
 // [10ah:105], in the order of their values.
