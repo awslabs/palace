@@ -214,14 +214,35 @@ class TestKSentence(unittest.TestCase):
 
 
 class TestChecksGapWinding(unittest.TestCase):
-    def test_check_rows_are_exact_combinations(self):
+    def test_check_rows_are_the_pages_two_dense_sequences(self):
+        """F4 (P10BC-R62): the page's known answers x 1024; every row weighted, |c| in [256, 1021] / 1024, one row's
+        magnitudes distinct up to 256 rows, the two never equal in magnitude; exact in binary64 (integers over 1024)."""
         C = drive.check_rows(3, 80)
-        want = np.zeros((2, 82))
-        want[0, [0, 2 + 5, 2 + 17]] = [1.0, 0.3, -0.2]
-        want[1, [1, 2 + 1, 2 + 79]] = [1.0, 0.7, 0.25]
-        self.assertTrue(np.array_equal(C, want))
-        C1 = drive.check_rows(1, 80)                                # one group: no lift, the modes only
-        self.assertEqual([C1[0, 5], C1[0, 17], C1[1, 1], C1[1, 79], np.count_nonzero(C1)], [0.3, -0.2, 0.7, 0.25, 4])
+        self.assertEqual(C.shape, (2, 82))
+        self.assertEqual((C[0, :8] * 1024).tolist(), [265, -496, 727, -958, 421, -652, 883, -346])
+        self.assertEqual((C[1, :8] * 1024).tolist(), [559, 982, -637, -292, 715, 370, -793, -448])
+        C = drive.check_rows(97, 160)                                  # 256 rows: the precondition's largest
+        self.assertTrue(np.array_equal(C * 1024, np.round(C * 1024)))
+        self.assertTrue(np.all(np.abs(C) >= 256 / 1024) and np.all(np.abs(C) <= 1021 / 1024))
+        self.assertEqual([len(set(np.abs(c).tolist())) for c in C], [256, 256])
+        self.assertFalse(np.any(np.abs(C[0]) == np.abs(C[1])))
+        self.assertTrue(np.array_equal(drive.check_rows(1, 80), drive.check_rows(3, 78)))   # a function of the row index alone
+
+    def test_more_rows_than_256_are_refused_check_rows_before_the_basis(self):  # SCH-R47
+        X, T, cond = two_conductor_wall()
+        g = np.array([0 if v == 0 else 1 if v == 7 else -1 for v in cond.tolist()], np.int32)
+        for K, want in ((256, "CHECK-ROWS"), (255, "BASIS-REACHED")):
+            c = {"gmap": {0: 0, 7: 1}, "K": K, "K_cause": "BOTH", "k_inputs": {"planted": 1}, "X": X, "T": T, "group": g,
+                 "sheets_z": [0.0], "box": (X.min(axis=0), X.max(axis=0))}
+            with mock.patch.object(drive, "cut_wall", return_value=c), \
+                    mock.patch.object(drive, "wall_basis", side_effect=drive.Refused("BASIS-REACHED", "")), \
+                    self.assertRaises(drive.Refused) as e:
+                drive.make("/nonexistent", "base", {"z0": 0.0, "R": 1.9})
+            self.assertEqual(e.exception.sub, want)
+        self.assertEqual(e.exception.computed, {})
+        with mock.patch.object(drive, "cut_wall", return_value=dict(c, K=256)), self.assertRaises(drive.Refused) as e:
+            drive.make("/nonexistent", "base", {"z0": 0.0, "R": 1.9})
+        self.assertEqual(e.exception.computed["K"], 256)               # the refusal keeps what it computed (P10BC-R54)
 
     def test_truncation_reads_the_eigen_gap_at_80(self):
         lam = np.linspace(1.0, 2.0, 160)

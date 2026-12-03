@@ -8,7 +8,7 @@ another profile's recipe is P10e's. The gates' bars are devcut.gates' constants 
 junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds, is
 flagged K 160 and carries the named departure D-jgap-1."""
 
-RECIPE_VERSION = "p10b-recipe-1"
+RECIPE_VERSION = "p10b-recipe-2"  # 2 (P10BC-R62, the page of record 7c2's F6): F4's dense CHECK drives
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
