@@ -428,22 +428,27 @@ class TestStations(unittest.TestCase):
 
     def test_the_station_record_is_read_beside_the_file(self):
         """P10AE-R41 (c): the record file (the lookup note's form) gives each station its
-        sheet's side, K, K_cause and K_grow; a station on a sheet with no side, or with no
-        record at all, is refused SHEET-SIDE; a record of another file, of another length,
+        sheet's side, K, K_cause and K_grow; a station on a sheet with no side, with no
+        record at all, or 0.5 um off every recorded sheet (a sheet is matched within one
+        quantum), is refused SHEET-SIDE; a record of another file, of another length,
         with no definition of metal or out of its domain is refused by name."""
         with tempfile.TemporaryDirectory() as tmp:
             st = stations(tmp, K_grow=np.full(6, 0.25))
             rec = ST.record(st, 0)
             none = ST.fold(stations(tmp + "/n", sides=((0.0, None),)), PROCESS)
             bare = ST.fold(stations(tmp + "/b", record=False), PROCESS)
+            lists = synth()
+            lists["StationList"]["x"][2, 2] = 0.5  # 0.5 um off both recorded sheets
+            off = ST.fold(stations(tmp + "/o", lists, ((0.0, -1), (4.8, 1))), PROCESS)
             no_record = ST.record(ST.read(write(tmp + "/r", synth()), SM.R_UM, 0.02), 0)
         want = dict(
             source=ST.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.25
         )
         self.assertEqual(rec, dict(want, **MD))
-        for f in (none, bare):
-            self.assertEqual(f["refused"]["substrate_side"]["stations"], 6)
+        for f, n in ((none, 6), (bare, 6), (off, 1)):
+            self.assertEqual(f["refused"]["substrate_side"]["stations"], n)
             self.assertIn("SHEET-SIDE", f["refused"]["substrate_side"]["why"])
+        self.assertEqual(off["refused"]["substrate_side"]["first"], 2)
         self.assertIsNone(no_record)
         for field, kw in (
             ("schema", dict(head=dict(MD, schema="p6-station-record-0"))),
@@ -527,7 +532,9 @@ class TestStations(unittest.TestCase):
         """E6: the producer's traces of walls AND floors: a rim vertical to a quantum from
         the own plane to the box's bottom is a step (served in the near ring); a foot inside
         the box needs its floor (then WALL-FLOOR, held: P10AE-R37); a foot with no floor, a
-        floor with no rim and a bent rim are WALL-NOT-STEP; a rim on the facing sheet
+        floor with no rim and a bent rim are WALL-NOT-STEP; so is a rim with its floor that
+        rises from the own plane into the vacuum, or hangs from the facing plane toward the
+        own sheet (a rim goes INTO its sheet's substrate); a rim on the facing sheet
         WALL-FACING; an undecided vacuum side WALL-SIDE (E2); a rate above GAMMA_MAX at ANY
         end, x or h, WALL-RATE (P10AE-R36); flags bit 4 TRUNC-COND, bit 5 WALL-CURVED."""
         fl, own, fac = ST.FLAG_WALL_INSIDE, [(0.0, 2.6, 0, SAME)], [(-A, A, 1, OTHER)]
@@ -543,6 +550,8 @@ class TestStations(unittest.TestCase):
             ("member", [(5.0, 0.0, 5.0, -A)], 0),
             ("TRUNC-COND", [], ST.FLAG_TRUNC_COND),
             ("WALL-CURVED", [(5.0, 0.0, 5.0, -A)], ST.FLAG_WALL_CURVED),
+            ("WALL-NOT-STEP", [(5.0, 0.0, 5.0, 2.0), (5.0, 2.0, A, 2.0)], 0),
+            ("WALL-NOT-STEP", [(5.0, 4.8, 5.0, 2.0), (5.0, 2.0, A, 2.0)], 0),
         ]
         rows = [
             (k, k, 0.0, 0.02, (fl if w else 0) | b, own, 4.8, fac)
