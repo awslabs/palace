@@ -918,6 +918,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - The per-source ownership pass of an interface entry with `OwnershipDataFile`, every
+    output unchanged to the bit (package P10d part B; rulings P10D-R1, R8, R9): the
+    quadrature points the entry keeps (its slot and its `Region`), their physical weights,
+    edge-distance windows and nearest edges are found ONCE per entry and mesh (keyed per
+    entry: two slots of one group may carry different regions and edge distances), and the
+    measurement evaluates the field once per kept point for the entry's energy and all its
+    edge energies, where each of the 1 + 2n integrals walked every point of the attributes
+    through the slot, region and edge-tree filters (the field evaluations were about 90 % of
+    that pass on a window and a corner model of DS-CTX-002 at Order 4). The same terms in
+    the same order with the same global sums; the cached path rounds the edge-distance
+    weights and the local-edge products where the filtered loops round them. Shown on this
+    host's compiler by a dual-path comparison (both routes on the same fields, memcmp per
+    source, entry and rank) at 1, 2 and 4 ranks and by a check of the object code.
+
   - The surface-response geometry passes at chip scale, every output unchanged (lane
     v1prefast; decision 2403 (3)): the corner-arm trim and extension read the patches near
     each corner arm (an AABB tree over the own-edge cells) instead of every patch; the
