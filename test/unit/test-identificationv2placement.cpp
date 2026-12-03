@@ -907,6 +907,15 @@ TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P
                    std::size_t(0)});
   CHECK(served(unbuilt, {{box, {0, 0}}, {rep, {0, 0}}}) ==
         std::tuple{rep, std::array<int, 2>{0, 0}, std::string(), std::size_t(1)});
+  auto refused_after =
+      unbuilt;  // [a NOT-BUILT, a refused BUILT]: STAMP (W3), not NOT-BUILT
+  for (auto &r : refused_after.rows)
+  {
+    r.entry_json_sha256 = (r.name == rep) ? std::string(64, '0') : r.entry_json_sha256;
+  }
+  CHECK(served(refused_after, {{box, {0, 0}}, {rep, {0, 0}}}) ==
+        std::tuple{std::string(), std::array<int, 2>{0, 0}, std::string("STAMP"),
+                   std::size_t(1)});
 }
 
 TEST_CASE("IdentificationV2 mesh side: the work read from T's headers alone (MINOR-7)",

@@ -621,6 +621,15 @@ std::vector<Plant> NotBuiltPlants()
     p.entry["slots"] = n;
     p.entry["owned_slots"] = o;
   };
+  const auto nb3d = [bare](Planted &p)
+  {  // the window as a 3D NOT-BUILT (cause LEG), no archive
+    bare(p);
+    p.entry["state"] = p.index["Entries3D"][0]["state"] = "NOT-BUILT";
+    p.entry["not_built"] = {{"cause", "LEG"},
+                            {"chain", {"r:LIMIT"}},
+                            {"end_words", {{"r", "LIMIT"}}},
+                            {"node_h", 0.0}};
+  };
   return {{"an empty box on a BUILT build", "window", "FIELD-TYPE", [](Planted &p)
            { p.entry["box"] = {{"lo", json::array()}, {"hi", json::array()}}; }},
           {"an empty box on a NOT-BUILT holding its basis", "not-built", "FIELD-TYPE",
@@ -662,7 +671,10 @@ std::vector<Plant> NotBuiltPlants()
           {"a BUILT product section with no level", "sec", "LEVELS",
            [](Planted &p) { p.entry["limit"]["levels_um"] = json::array(); }},
           {"not_built.cause GAP-BAND (a chain word)", "not-built", "FIELD-TYPE",
-           [](Planted &p) { p.entry["not_built"]["cause"] = "GAP-BAND"; }}};
+           [](Planted &p) { p.entry["not_built"]["cause"] = "GAP-BAND"; }},
+          {"control: a 3D NOT-BUILT at S1's 2 / 1, no archive", "window", "READ", nb3d},
+          {"a 3D NOT-BUILT at 1 / 0, no archive (S1: an owned slot)", "window", "SLOTS",
+           [nb3d, slots](Planted &p) { nb3d(p), slots(p, 1, 0); }}};
 }
 
 // F2, R3, N6, G6, R9 (drafts 7 to 7c2): QX (R3 only), a section's C and QC, the moments of
@@ -767,6 +779,12 @@ std::vector<Plant> BoxPlants()
              region(p)["lo"][2] = box(p, "hi", 2) + 1.0;
              region(p)["hi"][2] = box(p, "hi", 2) + 2.0;
            }},
+          {"a 3D region touching the model box in z (half-open)", "box", "BOX",
+           [region, box](Planted &p)
+           {
+             region(p)["lo"][2] = box(p, "hi", 2);
+             region(p)["hi"][2] = box(p, "hi", 2) + 1.0;
+           }},
           {"a 3D region holding the whole model box", "box", "BOX",
            [region, box](Planted &p)
            {
@@ -782,6 +800,8 @@ std::vector<Plant> BoxPlants()
            [region, box](Planted &p) { region(p)["interval"][1] = box(p, "hi", 0) + 1.0; }},
           {"an OBLIQUE interval of one point", "sbox", "BOX",
            [region](Planted &p) { region(p)["interval"][1] = region(p)["interval"][0]; }},
+          {"control: an OBLIQUE interval from the 2D box's lo x (closed)", "sbox", "READ",
+           [region, box](Planted &p) { region(p)["interval"][0] = box(p, "lo", 0); }},
           {"a z range beside the 2D box's y range", "sbox", "BOX", [region, box](Planted &p)
            { region(p)["z"] = {box(p, "hi", 1) + 1.0, box(p, "hi", 1) + 2.0}; }},
           {"control: a z range meeting the y range", "sbox", "READ",
@@ -1268,7 +1288,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 152);
+  CHECK(plants.size() == 156);
   CHECK(names.size() == 46);
 }
 
@@ -2152,9 +2172,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 152);
-  CHECK(same == 94);  // the plants of R1, R2, R10, R11 and the index
-  CHECK(read == 58);  // the archive's plants, which a JSON-only read does not see
+  CHECK(plants.size() == 156);
+  CHECK(same == 97);  // the plants of R1, R2, R10, R11 and the index
+  CHECK(read == 59);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
   WritePlanted(p);
@@ -2203,7 +2223,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(counts == std::vector<std::size_t>{32, 35, 47});  // O4 cut, O4 window, S7 window
   // Every plant: refused by the full read's name at R1 to R5 (the same order of the same
   // checks), read at R6 to R9 (the full read's: the lookup's next candidate in rank) and
-  // where only the archive's sha256 is planted; FIELD-TYPE for a section's.
+  // where only the archive's sha256 is planted; FIELD-TYPE for a section's, or a build's
+  // without its archive.
   full.check_npz_sha256 = true;
   std::size_t refused = 0, read = 0, skipped = 0;
   const auto plants = AllPlants();
@@ -2228,8 +2249,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
         p.store, ReadStoredBuild(p.store, planted, planted.rows.at(0), twice, json_only));
     const auto got = contacts.refusal ? contacts.refusal->check : std::string("READ");
     const bool json_stage = !ArchiveStage(check) && check != "READ";
+    const bool no_archive = p.section || p.entry.at("npz_sha256").is_null();
     const std::string want = json_stage                           ? check
-                             : p.section                          ? "FIELD-TYPE"
+                             : no_archive                         ? "FIELD-TYPE"
                              : kArchiveChecksR3R5.contains(check) ? check
                                                                   : "READ";
     CHECK((got == want || (check == "NPZ-SHA" && kArchiveChecksR3R5.contains(got))));
@@ -2237,7 +2259,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 130);  // R1 to R5, R10, R11 and the sections' FIELD-TYPE
+  CHECK(refused == 134);  // R1 to R5, R10, R11 and the FIELD-TYPE of no 3D archive
   CHECK(read == 15);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
   CHECK(skipped == 7);    // the index refused: no build read
 }
