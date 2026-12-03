@@ -1051,11 +1051,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   P.reset();
   A.reset();
 
-  // The sensitivities of the frequencies of the modes, as reported: their imaginary parts
-  // are those of the energy balance, as accurate for a mode of high quality factor.
+  // The sensitivities at the frequencies of the modes, as reported: their imaginary parts
+  // are those of the energy balance, which keeps the quality factor of a weakly damped mode
+  // accurate (see PostprocessSensitivities for the divergence-free projection).
   if (!iodata.sensitivity.empty())
   {
-    PostprocessSensitivities(space_op, *eigen, C.get(), *M, has_A2, divfree.get(), omegas);
+    PostprocessSensitivities(space_op, *eigen, *K, C.get(), *M, has_A2, divfree.get(),
+                             omegas);
   }
 
   // The target window is checked with the configuration; a mode may converge outside it.
@@ -1251,8 +1253,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 }
 
 void EigenSolver::PostprocessSensitivities(
-    SpaceOperator &space_op, const EigenvalueSolver &eigen, const ComplexOperator *C,
-    const ComplexOperator &M, bool has_A2, const DivFreeSolver<ComplexVector> *divfree,
+    SpaceOperator &space_op, const EigenvalueSolver &eigen, const ComplexOperator &K,
+    const ComplexOperator *C, const ComplexOperator &M, bool has_A2,
+    const DivFreeSolver<ComplexVector> *divfree,
     const std::vector<std::complex<double>> &omega) const
 {
   // T(λ) = K + λ C + λ² M + A2(λ), with λ = iω, is complex symmetric, so its left
@@ -1379,6 +1382,17 @@ void EigenSolver::PostprocessSensitivities(
   std::vector<std::vector<std::complex<double>>> domega(
       names.size(), std::vector<std::complex<double>>(n_modes, 0.0));
   std::vector<bool> degenerate(n_modes, false);
+  auto omega_eb = omega;
+  const ExtraSystemMatrixFunction funcA2 =
+      [&space_op](std::complex<double> l) -> std::optional<std::unique_ptr<ComplexOperator>>
+  {
+    auto extra = space_op.TryGetExtraSystemOperator(l / 1i, Operator::DIAG_ZERO);
+    if (!extra.available)
+    {
+      return std::nullopt;
+    }
+    return std::move(extra.A2);
+  };
   for (int m = 0; m < n_modes; m++)
   {
     for (int k = 0; k < n_modes; k++)
@@ -1420,6 +1434,15 @@ void EigenSolver::PostprocessSensitivities(
         }
       }
       divfree->Mult(*BuildParSumOperator(a, ops), x);
+
+      // The reported frequency is from the energy balance of the projected eigenvector,
+      // which lacks this irrotational part: take that of x instead.
+      const auto eb = GetEnergyBalanceFrequency(comm, x, omega[m], K, C, M,
+                                                has_A2 ? &funcA2 : nullptr, y);
+      if (eb.status == EnergyBalanceStatus::CONVERGED)
+      {
+        omega_eb[m] = eb.omega;
+      }
     }
     std::complex<double> d = 2.0 * lambda * TransposeProduct(comm, M, x, y);
     if (C)
@@ -1489,7 +1512,7 @@ void EigenSolver::PostprocessSensitivities(
   std::vector<std::array<double, 2>> aQ(n_modes, {0.0, 0.0});
   for (int m = 0; m < n_modes; m++)
   {
-    const auto w = omega[m];
+    const auto w = omega_eb[m];
     modes[m] = m + 1;
     f.push_back(w.real() * GHz);
     if (w.imag() == 0.0)

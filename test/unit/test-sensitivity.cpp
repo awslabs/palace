@@ -961,6 +961,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Eigenmode sensitivities of a loss
     {
       config["Sensitivity"] = {{"Velocities", (temp_dir / "velocities.csv").string()}};
     }
+    else
+    {
+      // The reported Q is from the energy balance of the eigenvectors, which the
+      // divergence-free projection leaves without the irrotational part of the losses (a
+      // relative 6e-8 in ω here). The sensitivities restore it.
+      config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;
+    }
     return config;
   };
   const auto output = RunPalace(Config(0.0, true));
