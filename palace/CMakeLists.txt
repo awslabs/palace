@@ -412,7 +412,10 @@ endif()
 # kernels and stages) are pinned to binary64 with no fused multiply-add (decision 2436 (b)),
 # so contraction is off for these units alone. Unit cases (the filter's and the statement's
 # bit canaries) fail if the option does not take effect.
+# The application core of package P7 is one of them: its sums are compared with the offline
+# reference's unfused arithmetic.
 set(IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
@@ -427,6 +430,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2reading.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2statementstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2windows.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   set_property(

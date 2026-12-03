@@ -1,0 +1,242 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE COMMAND OF THE DEVICE-CUT BUILDER (design note P10b+c 1 and 9.3; P10BC-R14): one model problem through the builder's
+steps, one step a call, every step's record in the model directory (the guide: this directory's README.md).
+
+    python -m devcut.build_library device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz
+    python -m devcut.build_library mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2] [--label L]
+    python -m devcut.build_library configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
+    python -m devcut.build_library traces    --model DIR
+    python -m devcut.build_library plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--supersedes NAME]
+    python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
+    python -m devcut.build_library recheck   --model DIR
+    python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
+
+Each step prints one line '<STEP> <word> <model> <detail>': word OK, NUMBER (the model ends there, its cause recorded: a
+result, exit 0) or REFUSED (an input the step refuses, exit 2; a step never overwrites its own output: a re-make is a new
+model directory). 'entry' is the entry writer's own interface (devcut.entry). Submit, store, proof and release are the
+job driver's: nothing here calls the cluster."""
+import argparse
+import glob
+import json
+import os
+import sys
+
+import numpy as np
+
+from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
+
+R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
+LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
+
+
+class StepRefused(Exception):
+    """an input a step refuses (printed REFUSED, exit 2)."""
+
+
+def read_problem(path, test=False):
+    """the model problem at PATH as the cut reads it, with 'page_kind' (the schema page's kind) and 'profile_list' (the
+    recipe's order): version 2 (the page's A, strict) or, under TEST only, version 1 (the device-cut lane's problem_io: the
+    lanes' assets; P10BC-R53). The version, the kind and the profile are checked by the entry writer's rule (one rule)."""
+    head = entry.read_problem(path, test)
+    with open(path) as f:
+        P = json.load(f)
+    for k in ("O", "chord", "A", "B"):
+        P[k] = np.asarray(P[k], float)
+    for k in ("lab", "cond"):
+        P[k] = np.asarray(P[k], np.int64)
+    P["S"] = [np.asarray(s, float) for s in P["S"]]
+    if P.get("problem_version") != 2 and abs(float(P["R"]) - R_UM_OF_RECORD) <= 1e-12 * R_UM_OF_RECORD:
+        P["R"] = R_UM_OF_RECORD
+    P["page_kind"], P["profile_list"] = head["kind"], [head["profile"][k] for k in recipe.PROFILE_NAMES]
+    return P
+
+
+def refuse_existing(path, what):
+    if os.path.exists(path):
+        raise StepRefused("%s exists (%s): a re-make is a new model directory" % (path, what))
+
+
+def step_device(a):
+    """READ (step 1): the device of the chip's thin mesh and its Palace configuration, read once for every cut of the chip."""
+    if not a.out.endswith(".npz"):
+        raise StepRefused("--out %s: the device is saved as .npz" % a.out)
+    refuse_existing(a.out, "a device")
+    with open(a.config) as f:
+        dev = device.read_device(a.mesh, json.load(f))
+    np.savez(a.out, **dev)
+    return "DEVICE", "OK", a.out, "pieces=%d reference_piece=%d" % (len(dev["comp_area"]), int(dev["ground_comp"]))
+
+
+def step_mesh(a):
+    """FRAME, CUT, KIND, MESH, GATE, LEVELS (steps 2-7): the cut of the problem on the device, its build by the recipe (the
+    one retry, the levels asked); the thick meshes kept for the drive set and the run, every other mesh kept as its sha256
+    in build.json (the recheck re-makes it byte for byte), with the problem file's sha256 and key digest (P10BC-R58)."""
+    refuse_existing(os.path.join(a.model, "build.json"), "a build")
+    P = read_problem(a.problem, a.test)
+    cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
+    levels = tuple(x for x in (a.levels or "").split(",") if x)
+    b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True)
+    b["problem_file"] = entry.problem_file_record(entry.read_problem(a.problem, a.test))   # P10BC-R58: the folder's problem
+    records.write_json(os.path.join(a.model, "build.json"), b)
+    for f in glob.glob(os.path.join(a.model, "mesh", "w0000", "*.msh2")):
+        if os.path.basename(f).startswith("thin-") or "-plane-" in os.path.basename(f):
+            os.remove(f)
+    if b["built"]:
+        return "MESH", "OK", a.model, "final=%s levels=%s" % (b["base"]["final_tag"], ",".join(levels) or "-")
+    return "MESH", "NUMBER", a.model, "%s %s" % (b["cause"], (b.get("number") or {}).get("word") or "")
+
+
+def step_configure(a):
+    """DRIVE (step 8, its first half): the drive set on the passing r mesh (devcut.drive) and the Palace configuration of
+    every leg built (the r leg and each passing level), with the paths the run reads: the meshes in RUN_MESH_DIR, the
+    traces and the ownership file under RUN_DIR (default: this model directory's own)."""
+    mdir = a.model
+    b = entry.load(os.path.join(mdir, "build.json"))
+    if not b["built"]:
+        return "CONFIGURE", "NUMBER", mdir, "the build's %s" % b["cause"]
+    refuse_existing(os.path.join(mdir, "drive"), "a drive set")
+    P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
+    try:
+        dr = drive.make(mdir, tag, P)
+    except drive.Refused as r:
+        os.makedirs(os.path.join(mdir, "drive"), exist_ok=True)
+        records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
+        return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
+    legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
+    md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
+    rd = os.path.abspath(a.run_dir or mdir)
+    run = {"mesh": {t: os.path.join(md, "thick-%s.msh2" % t) for _, t in legs}, "traces": os.path.join(rd, "traces"),
+           "ownership": os.path.join(rd, "lib", "ownership.csv")}
+    try:
+        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"])
+    except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57): NOT-BUILT by name, never a stored entry
+        return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
+    return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(n for n, _ in legs))
+
+
+def step_traces(a):
+    """the wall traces the run reads (the trace tool, devcut.traces) from the drive set's basis, into MODEL_DIR/traces."""
+    man = traces.make_traces(os.path.join(a.model, "drive", "basis.npz"), os.path.join(a.model, "traces"))
+    return "TRACES", "OK", a.model, "files=%d" % len(man)
+
+
+def step_plan(a):
+    """the build list of the model's legs for the job driver (devcut.buildlist: its 17 columns, one row a leg, coarse level
+    first) with the entry's parent name (I1: 3d/<key>/<recipe>/<profile stamp>/<limit form>; the serial is the driver's)."""
+    out = os.path.join(a.model, "build-list.tsv")
+    refuse_existing(out, "a build list")
+    pe = entry.read_problem(a.problem, a.test)
+    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
+    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes)
+    from limit import forms
+    if a.form not in forms.FORMS or len(rows) not in forms.LEVEL_COUNTS[a.form] or (len(rows) == 1 and a.form != "NONE"):
+        raise StepRefused("form %s with %d legs: one level is NONE, two or three a form limit/ offers" % (a.form, len(rows)))
+    buildlist.write(out, rows)
+    return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
+
+
+def step_recheck(a):
+    """THE RECHECK (devcut.records): every mesh of the build re-made at its recorded numbers, against its sha256; the
+    meshes are then kept as their sha256 only (run it once the legs' runs have read their meshes)."""
+    rec = records.recheck(a.model)
+    return "RECHECK", "OK" if rec["byte_equal"] else "DIFFER", a.model, "equal=%d differ=%d missing=%d" % (
+        len(rec["equal"]), len(rec["differ"]), len(rec["missing"]))
+
+
+def page_kind(kind):
+    """the schema page's kind of a build record's kind (the lanes' spellings folded, as the entry writer reads them)."""
+    k = str(kind)
+    return k if k.startswith(("corner-", "window-")) else entry.KIND_OF_V1.get(k.lower().replace(" ", "_"), k)
+
+
+def model_state(mdir):
+    """(kind, stage, cause, retry) of one model directory: the first step that ended it (CUT, STAMP, MESH, DRIVE,
+    CONFIGURE) with its cause, else BUILT (meshed) or CONFIGURED (its legs ready for the run); the retry's tag or '-'."""
+    b = entry.load(os.path.join(mdir, "build.json"))
+    base = b.get("base") or {}
+    retry = base.get("final_tag") if base.get("final_tag") not in (None, "base") else "-"
+    kind = page_kind(b.get("kind"))
+    if not b["built"]:
+        n = b.get("number") or {}
+        stage = "CUT" if b["cause"] == "CONDUCTORS" else "STAMP" if n.get("reason") == "STAMP" else "MESH"
+        return kind, stage, "%s %s" % (n.get("reason"), n.get("word") or b["cause"]), retry
+    rp, lp = os.path.join(mdir, "drive", "refused.json"), os.path.join(mdir, "lib", "legs.json")
+    if os.path.isfile(rp):
+        return kind, "DRIVE", "NOT-BUILT CONDUCTORS:%s" % entry.load(rp)["sub"], retry
+    ref = entry.load(lp).get("refused") if os.path.isfile(lp) else None
+    if ref:
+        return kind, "CONFIGURE", "NOT-BUILT %s" % ("OWNERSHIP" if ref["sub"] == "OWNERSHIP" else
+                                                   "MESH-GATE:configure:%s" % ref["sub"]), retry
+    return kind, "CONFIGURED" if os.path.isfile(lp) else "BUILT", "-", retry
+
+
+def no_hand_table(mdirs, out=None):
+    """THE NO-HAND TABLE (note 11): the models by kind, how many built with no hand step (of them on the one retry), and
+    every other model by the first step that ended it and its cause; OUT (optional) one TSV row a model. Returns the lines."""
+    st = [(m,) + model_state(m) for m in mdirs]
+    if out:
+        with open(out, "w") as f:
+            f.write("model\tkind\tstage\tcause\tretry\n" + "".join("%s\t%s\t%s\t%s\t%s\n" % r for r in st))
+    lines = ["%-22s %6s %6s %8s  %s" % ("kind", "models", "built", "on-retry", "ended (stage cause: models)")]
+    for kind in sorted({r[1] for r in st}) + ["all"]:
+        rs = [r for r in st if kind in ("all", r[1])]
+        ok = [r for r in rs if r[2] in ("BUILT", "CONFIGURED")]
+        ended = {}
+        for r in rs:
+            if r not in ok:
+                ended["%s %s" % (r[2], r[3])] = ended.get("%s %s" % (r[2], r[3]), 0) + 1
+        lines.append("%-22s %6d %6d %8d  %s" % (kind, len(rs), len(ok), sum(r[4] != "-" for r in ok),
+                                                 "; ".join("%s: %d" % kv for kv in sorted(ended.items())) or "-"))
+    return lines
+
+
+def step_table(a):
+    for line in no_hand_table(a.models, a.out):
+        print(line)
+    return "TABLE", "OK", "-", "models=%d" % len(a.models)
+
+
+def parser():
+    ap = argparse.ArgumentParser(prog="python -m devcut.build_library", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="step", required=True)
+    steps = {"device": ("--mesh", "--config", "--out"), "mesh": ("--device", "--problem", "--model"),
+             "configure": ("--model", "--problem"), "traces": ("--model",), "plan": ("--model", "--problem", "--prefix"),
+             "recheck": ("--model",)}
+    for name, required in steps.items():
+        s = sub.add_parser(name)
+        for k in required:   # every path made absolute here: devcut.mesh.join runs in the package's directory
+            s.add_argument(k, required=True, type=str if k == "--prefix" else os.path.abspath)
+        if "--problem" in required:     # P10BC-R53: a version-1 problem is read only under this option
+            s.add_argument("--test", action="store_true", help="read a version-1 problem (the lanes'; a test library's)")
+    sub.choices["mesh"].add_argument("--levels", default="", help="the corner levels asked, e.g. cr2 (default: r only)")
+    sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
+    sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
+    sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
+    sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
+    sub.choices["plan"].add_argument("--supersedes", default=None)
+    t = sub.add_parser("table")
+    t.add_argument("models", nargs="+")
+    t.add_argument("--out", default=None)
+    return ap
+
+
+STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, "traces": step_traces, "plan": step_plan,
+         "recheck": step_recheck, "table": step_table}
+
+
+def main(argv):
+    if argv[:1] == ["entry"]:
+        return entry.main(argv[1:])
+    a = parser().parse_args(argv)
+    try:
+        step, word, model, detail = STEPS[a.step](a)
+    except (StepRefused, entry.InputRefused, traces.RefusedInput, OSError, KeyError, ValueError) as x:
+        print("%s REFUSED %s %s" % (a.step.upper(), getattr(a, "model", "-"), str(x)[:600].replace("\n", " ")))
+        return 2
+    print("%s %s %s %s" % (step, word, model, detail))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

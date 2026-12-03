@@ -1,0 +1,166 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE MESH ATTEMPTS OF ONE CUT (design note P10b+c 4.1, 4.4, 4.7; ported from the builders' tools/v3/batch.py): one
+persistent Julia worker (devcut/mesher.jl) meshes the thick and thin legs of each attempt, a two-plane cut's per-plane
+thick meshes are JOINED (devcut.join, its own process), and the gates (devcut.gates) read them. THE BASE RECIPE, THEN THE
+ONE AUTOMATIC RETRY BY RULE (devcut.recipe.retry_tag: only when every failed gate is G4 or G7, at the half recipe, or at
+'gapgrade' (the base numbers + rule B11) where P10c's class-bounded trigger holds (devcut.jgap); never for NO-MESH, JOIN, a
+thin-only G6 or any other failure; the round-1 lesson: a retry that rescues few and breaks many is not added). A Julia
+job longer than its timeout is stopped (class TIMEOUT) and a fresh worker continues. Every recipe number goes to the
+worker in full precision (repr): the value recorded is the value used. The worker and the join run single-threaded."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+from . import gates, jgap, recipe, records
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
+SINGLE_THREAD = {"OMP_NUM_THREADS": "1", "JULIA_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+JOB_TIMEOUT_S = 1100.0  # a mesh job longer than this is stopped: class TIMEOUT
+
+
+class Worker:
+    def __init__(self, log):
+        self.log, self.p, self.gmsh = log, None, {}
+
+    def start(self):
+        env = dict(os.environ, **SINGLE_THREAD)
+        env.pop("LD_LIBRARY_PATH", None)  # the pinned Gmsh's library path is the join's only
+        self.done, self.want, self.gmsh = threading.Event(), "READY", {}
+        self.p = subprocess.Popen(["julia", "--project=" + WINDOW_MESHER, os.path.join(HERE, "mesher.jl")],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  bufsize=1, env=env)
+        threading.Thread(target=self._read, daemon=True).start()
+        if not (self.done.wait(900) and self.p.poll() is None):
+            raise RuntimeError("the mesh worker did not start (log: %s)" % getattr(self.log, "name", "?"))
+        try:
+            records.check_gmsh(self.gmsh.get("GMSH_VERSION"))  # P10BC-R24: another Gmsh is refused by name
+        except records.GmshRefused:
+            self.stop()
+            raise
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.log.write(line)
+            k, _, v = line.rstrip("\n").partition(" ")
+            if k in ("GMSH_LIB", "GMSH_LIBPATH", "GMSH_VERSION", "GMSH_JLL"):
+                self.gmsh[k] = v
+            if self.want and line.strip() == self.want:
+                self.done.set()
+        self.done.set()
+
+    def job(self, d, tag, numbers, timeout, gap_stations=False):
+        if self.p is None or self.p.poll() is not None:
+            self.start()
+        self.want = "DONE %s %s" % (d, tag)
+        self.done.clear()
+        self.p.stdin.write("%s %s %r %r %r %r %r %d\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
+                                                                               int(bool(gap_stations)))))
+        self.p.stdin.flush()
+        ok = self.done.wait(timeout)
+        died = self.p.poll() is not None
+        if ok and not died:
+            return "DONE"
+        self.stop()
+        return "WORKER-DIED" if died else "TIMEOUT"
+
+    def stop(self):
+        if self.p is not None:
+            self.p.kill()
+            self.p.wait()
+        self.p = None
+
+
+def sha16(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()[:16]
+
+
+def join(d, tag, gmsh):
+    """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
+    pinned Gmsh the worker reported; returns the record (or the JOIN error)."""
+    env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
+    pkg = os.path.dirname(HERE)
+    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag], cwd=pkg, env=env,
+                       capture_output=True, text=True)
+    path = os.path.join(d, "join-%s.json" % tag)
+    if r.returncode != 0 or not os.path.exists(path):
+        return {"ok": False, "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:], "record": {}}
+    with open(path) as f:
+        return json.load(f)
+
+
+def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S):
+    """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
+    recipe.GAP_STATIONS_TAGS), a two-plane thick leg joined, the gates."""
+    t0 = time.time()
+    b11 = tag in recipe.GAP_STATIONS_TAGS
+    st = w.job(d, tag, numbers, timeout, gap_stations=b11)
+    rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
+           "mesh_wall_s": round(time.time() - t0, 2)}
+    mp = os.path.join(d, "mesh-%s.json" % tag)
+    if st == "DONE" and os.path.exists(mp):
+        with open(mp) as f:
+            rec["mesh"] = json.load(f)
+        if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
+            rec["join"] = join(d, tag, w.gmsh)
+            rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
+        for side in ("thick", "thin"):
+            f = os.path.join(d, "%s-%s.msh2" % (side, tag))
+            if os.path.exists(f):
+                rec["mesh"][side]["sha16"] = sha16(f)
+    t1 = time.time()
+    if st != "DONE":  # MINOR-1: a job stopped by its timeout or a dead worker keeps its word (as build.level)
+        rec["gates"] = {"pass": False, "failed": [st]}
+    elif rec.get("join") and not rec["join"]["ok"]:
+        rec["gates"] = {"pass": False, "failed": ["JOIN"]}
+    else:
+        try:
+            g = gates.main(d, tag, dev, R)
+            rec["gates"] = {"pass": g["pass"], "failed": g["failed"]}
+        except Exception:  # noqa: BLE001  (recorded, never repaired)
+            rec["gates"] = {"pass": False, "failed": ["GATE-ERROR"], "error": traceback.format_exc()[-600:]}
+    rec["gate_wall_s"] = round(time.time() - t1, 2)
+    return rec
+
+
+def base_and_retry(w, dev, d, R):
+    """the base attempt and, by rule, THE ONE RETRY (4.4; P10c 5.3-5.4): the cut's junction-gap class (devcut.jgap), the
+    gapgrade retry where the class-bounded trigger holds, else the half by 4.4; the record of the builders' batch
+    (attempts, final, the passing tag) with the class and the trigger."""
+    t0 = time.time()
+    with open(os.path.join(d, "facts.json")) as f:
+        facts = json.load(f)
+    with open(os.path.join(d, "pset-thick.json")) as f:
+        pset = json.load(f)
+    squares = facts.get("port_squares", [])
+    cls = jgap.junction_gap_class(pset, squares, R)
+    rec = {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "facts": {k: v for k, v in facts.items() if k != "claim_pts"}, "junction_gap": cls}
+    r0 = attempt(w, dev, d, "base", recipe.numbers(facts, "base"), R)
+    rec["attempts"] = [r0]
+    trig = False
+    if r0["gates"]["failed"] == ["G4"]:
+        with open(os.path.join(d, "gates-base.json")) as f:
+            trig = jgap.gapgrade_trigger(json.load(f), facts, pset, squares, cls, R)
+    rec["junction_gap_trigger"] = trig
+    retry = recipe.retry_tag(r0["gates"]["failed"], trig)
+    if r0["gates"]["pass"]:
+        rec.update({"final": "PASS", "final_tag": "base"})
+    elif retry is not None:
+        r1 = attempt(w, dev, d, retry, recipe.numbers(facts, retry), R)
+        rec["attempts"].append(r1)
+        rec.update({"final": "PASS" if r1["gates"]["pass"] else "FAIL", "final_tag": retry if r1["gates"]["pass"] else None})
+    else:
+        rec.update({"final": "FAIL", "final_tag": None})
+    rec["window_wall_s"] = round(time.time() - t0, 2)
+    return rec

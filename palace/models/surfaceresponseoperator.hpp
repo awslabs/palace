@@ -3422,14 +3422,6 @@ struct DomainBoundaryExclusions
 // (`unmerged_portions`) is DomainBoundary whatever its points' containment (decision 481:
 // the configuration is read as a Missing feature); the coupon supports' reach into the
 // configurations (real or image portions) is recorded as information.
-// Lane fix-response-memory round 3 M1 (decision 1501): the local points (lines) a rank
-// sends per round of the point locator's candidate / fallback exchanges and of the Maxwell
-// line exchange: PALACE_RESPONSE_EXCHANGE_BLOCK_QUERIES (a test-only override), default
-// 4,096. Results-neutral: every query of a point travels in one round and the per-point
-// answers and selection rules are unchanged. Collective (C10): the ROOT's value on every
-// rank, so that every rank walks the same rounds. No job of record sets it.
-int LocatorExchangeBlockQueries(MPI_Comm comm);
-
 // The distributed point location of the surface-response point communication
 // (DistributedPointLocator::Locate: the lowest candidate rank, then its lowest element; the
 // rank-local gslib fallback for the unresolved points) with at most `block_queries` local
@@ -3860,30 +3852,6 @@ MaxwellSegmentIntersections
 FindMaxwellSegmentIntersections(mfem::ParMesh &mesh, int dimension,
                                 const std::array<double, 3> &begin,
                                 const std::array<double, 3> &end, double coordinate_scale);
-
-struct MaxwellLineCoverage
-{
-  std::vector<std::pair<double, double>> intervals;
-  int closed_crack_count = 0;
-  double max_closed_crack = 0.0;  // Mesh units.
-  // Pieces integrated from the in-face intervals (no exact interval covers them).
-  int in_face_count = 0;
-  double in_face_length = 0.0;  // Mesh units.
-};
-// `element_diameters` / `in_face_diameters` parallel the intervals (empty = no local
-// element scale: the floating-point tolerance alone). H14a (hardening-2 DESIGN; idfix
-// DESIGN section 7; decision 1074): with `uncovered` given, a piece no intersection covers
-// beyond the crack tolerance is REPORTED there (MaxwellLineUncovered above: the former
-// abort's text, the gap and the tolerance; the line's resolution stops at that piece)
-// instead of aborting, so that the operator can exclude the patch (MaxwellPatchExcluded);
-// without it the abort stands.
-MaxwellLineCoverage ResolveMaxwellLineCoverage(
-    std::vector<std::pair<double, double>> element_intervals,
-    std::vector<std::pair<double, double>> in_face_intervals, double line_length,
-    double coordinate_scale, int line_index, const std::array<double, 3> &begin,
-    const std::array<double, 3> &end, const std::vector<double> &element_diameters = {},
-    const std::vector<double> &in_face_diameters = {},
-    MaxwellLineUncovered *uncovered = nullptr);
 
 // OI-PATCH-ENERGY-CSV-QUADRATIC-ROOT-WRITER (decision 1544): the per-patch maximum of a
 // Maxwell response's kind-0 path loop residuals (the patch-energy CSV's

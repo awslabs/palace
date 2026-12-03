@@ -1,0 +1,184 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+# THE MESH WORKER of the device-cut builder (design note P10b+c 4.1, 4.6-4.7; ported from
+# the builders' tools/v3/worker.jl): ONE Julia process meshes many attempts. Jobs on stdin,
+# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO B11" (devcut.mesh writes every
+# number in full precision; the values PARSED here are the ones recorded; B11 = 0 | 1: P10c's
+# rule B11, the window mesher's keyword gap_stations, off | on). For each job:
+#   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
+#          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
+#          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
+#          TWO-PLANE cut (DIR/pset-plane-L1.json exists) is meshed ONCE PER PLANE ->
+#          DIR/thick-TAG-plane-<P>.msh2, cross-plane snap 1e-6 um (devcut.join joins them);
+#          a one-plane cut -> DIR/thick-TAG.msh2 (+ its manifest .json).
+#   thin:  the repository's thin window mesher (surface_response_identification/
+#          mesh_thin_window.jl) -> DIR/thin-TAG.msh2
+# and writes DIR/mesh-TAG.json {thick|thin: {ok, error, wall_s, hwm_mb}, thick_planes};
+# prints "DONE DIR TAG". At start it prints "GMSH_LIB <dir>", "GMSH_LIBPATH <paths>", "GMSH_VERSION <api>" and
+# "GMSH_JLL <version>": the ONE pinned Gmsh (window_validation's Project.toml), whose Python module devcut.join uses.
+#     julia --project=<examples/cpw3d_surface/window_validation> mesher.jl
+const M = joinpath(@__DIR__, "..", "..", "cpw3d_surface", "window_validation")
+include(joinpath(M, "PolygonWindowMesh.jl"))
+using .PolygonWindowMesh
+include(
+    joinpath(
+        @__DIR__,
+        "..",
+        "..",
+        "surface_response_identification",
+        "mesh_thin_window.jl"
+    )
+)
+import Gmsh
+import JSON
+
+const SNAP_PER_PLANE_UM = 1.0e-6
+
+function reset_hwm()
+    try
+        open(io -> write(io, "5"), "/proc/self/clear_refs", "w")
+    catch
+    end
+end
+
+function hwm_mb()
+    for line in eachline("/proc/self/status")
+        startswith(line, "VmHWM:") && return parse(Float64, split(line)[2]) / 1024.0
+    end
+    return NaN
+end
+
+function run_one(f)
+    reset_hwm()
+    t0 = time()
+    err = nothing
+    try
+        f()
+    catch e
+        err = first(sprint(showerror, e), 800)
+        try
+            gmsh.isInitialized() == 1 && gmsh.finalize()
+        catch
+        end
+    end
+    return Dict(
+        "ok" => err === nothing,
+        "error" => err,
+        "wall_s" => round(time() - t0, digits=3),
+        "hwm_mb" => round(hwm_mb(), digits=1)
+    )
+end
+
+# The thick options of record (the builders' worker.jl l.57-62, to the keyword): rule B8's
+# LocalSizes boxes of the polygon set, no h-twin size at R and no vertex ladder (NaN: off),
+# rule F3's vertex-column z ratio from the job line, rule B11 (gap_stations) from the job line.
+function thick(pth, r, t, out, vcz; snap=NaN, b11=false)
+    return mesh_polygon_window(
+        read_polygon_set(pth),
+        r,
+        t,
+        out;
+        band_mode=:own,
+        sweep=:graded,
+        alpha=1.0,
+        beta=3.0,
+        region_grading=true,
+        step_face_z_grading=:mirrored,
+        vertex_column_grading=true,
+        port_faces=read_port_faces(pth),
+        cross_plane_snap_um=snap,
+        verbose=false,
+        local_boxes=read_local_boxes(pth),
+        size_at_R_um=NaN,
+        vertex_ladder_um=NaN,
+        vertex_column_z_ratio=vcz,
+        gap_stations=b11
+    )
+end
+
+function gmsh_library()
+    jll = only(m for m in values(Base.loaded_modules) if nameof(m) == :gmsh_jll)
+    lib = dirname(Gmsh.gmsh.lib)
+    return lib, jll.LIBPATH[], Gmsh.gmsh.GMSH_API_VERSION, pkgversion(jll)
+end
+
+println("MESHER ", M)
+let (lib, path, version, jll_version) = gmsh_library()
+    println("GMSH_LIB ", lib)
+    println("GMSH_LIBPATH ", path)
+    println("GMSH_VERSION ", version)
+    println("GMSH_JLL ", jll_version)
+end
+println("READY")
+flush(stdout)
+for line in eachline(stdin)
+    parts = split(strip(line))
+    length(parts) == 8 || continue
+    d, tag = parts[1], parts[2]
+    r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
+    b11 = parse(Int, parts[8]) == 1
+    rec = Dict{String, Any}(
+        "radial_um" => r,
+        "tangential_um" => t,
+        "lc_fine_um" => lcf,
+        "lc_far_um" => lcfar,
+        "mesher" => "window_validation",
+        "vertex_column_z_ratio" => vcz,
+        "gap_stations" => b11
+    )
+    planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
+    if length(planes) == 2
+        rec["thick_planes"] = Dict(
+            p => run_one(
+                () -> thick(
+                    joinpath(d, "pset-plane-$(p).json"),
+                    r,
+                    t,
+                    joinpath(d, "thick-$(tag)-plane-$(p).msh2"),
+                    vcz;
+                    snap=SNAP_PER_PLANE_UM,
+                    b11=b11
+                )
+            ) for p in planes
+        )
+        ok = all(v["ok"] for v in values(rec["thick_planes"]))
+        rec["thick"] = Dict(
+            "ok" => ok,
+            "error" =>
+                ok ? nothing :
+                join(
+                    [
+                        string(p, ": ", v["error"]) for
+                        (p, v) in rec["thick_planes"] if !v["ok"]
+                    ],
+                    "; "
+                ),
+            "wall_s" => sum(v["wall_s"] for v in values(rec["thick_planes"])),
+            "hwm_mb" => maximum(v["hwm_mb"] for v in values(rec["thick_planes"])),
+            "per_plane" => true
+        )
+    else
+        rec["thick"] = run_one(
+            () -> thick(
+                joinpath(d, "pset-thick.json"),
+                r,
+                t,
+                joinpath(d, "thick-$(tag).msh2"),
+                vcz;
+                b11=b11
+            )
+        )
+    end
+    rec["thin"] = run_one(
+        () -> mesh_thin_window(
+            joinpath(d, "pset-thin.json"),
+            joinpath(d, "chip.json"),
+            joinpath(d, "thin-$(tag).msh2"),
+            lcf,
+            lcfar
+        )
+    )
+    open(io -> JSON.print(io, rec, 1), joinpath(d, "mesh-$(tag).json"), "w")
+    println("DONE $(d) $(tag)")
+    flush(stdout)
+end
