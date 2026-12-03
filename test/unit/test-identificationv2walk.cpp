@@ -410,7 +410,7 @@ StoredBuild WallBuild(const std::string &name, const std::vector<double> &X,
   b.row.name = name;
   b.row.state = "BUILT";
   b.has_arrays = true;
-  b.entry = {{"frame", {{"z0", 0.0}}}};
+  b.entry = {{"frame", {{"z0", 0.0}}}, {"problem", nullptr}, {"substrate_side", 1}};
   b.stored.wall_dimension = 2;
   b.stored.X = X;
   b.stored.cells = cells;
@@ -727,7 +727,8 @@ std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
 {
   const auto &X = build.stored.X;
   const auto &T = build.stored.cells;
-  const auto &M = p.frame;
+  const auto placed = ComposePlacedFrame(p, p.reading, build);  // as the mesh side places
+  REQUIRE(placed);
   std::vector<double> b(X.size() / 3, 0.0);
   const auto &rule = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 10);
   for (std::size_t t = 0; t < T.size() / 3; t++)
@@ -735,9 +736,7 @@ std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
     std::array<Point3, 3> v;
     for (int k = 0; k < 3; k++)
     {
-      const double *x = X.data() + 3 * T[3 * t + k];
-      v[k] = {p.origin[0] + (x[0] * M[0] + x[1] * M[2]),
-              p.origin[1] + (x[0] * M[1] + x[1] * M[3]), x[2] + p.z};
+      v[k] = PlacedPoint(*placed, X.data() + 3 * T[3 * t + k]);
     }
     PlacedTriangle placed;
     placed.vertex = v;
@@ -891,8 +890,12 @@ TEST_CASE(
   HeldEntries all;
   all.builds["3d/in-plane"] = PlaneWall("3d/in-plane", 11, 40, 0.0, false);
   all.builds["3d/crossing"] = PlaneWall("3d/crossing", 12, 40, 0.0, true);
-  const std::vector<Placement> placements = {PlaceAt(0, "3d/in-plane", all),
-                                             PlaceAt(1, "3d/crossing", all)};
+  std::vector<Placement> placements = {PlaceAt(0, "3d/in-plane", all),
+                                       PlaceAt(1, "3d/crossing", all),
+                                       PlaceAt(2, "3d/in-plane", all)};
+  // The third placed with the other substrate side (page H2: s_z = -1, z mirrored about the
+  // entry's z0 = 0): its triangles' normals turn over, so do the in-face holders.
+  placements[2].substrate_side = -1;
   std::vector<std::vector<double>> expected;
   for (const auto &p : placements)
   {
@@ -904,12 +907,14 @@ TEST_CASE(
   CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
   CheckReference(reference, expected);
   const auto &keys = reference.records[1].vertex_values;
+  const auto &turned = reference.records[5].vertex_values;
   const double plane = 4.0 * std::ldexp(1.0, 39);  // z = 0 on the lattice, four corners
   for (std::size_t t = 0; t < 40; t++)
   {
     for (int q = 0; q < kRulePoints; q++)
     {
       CHECK((keys[kTriangleKeys * t + 5 + 3 * q + 2] > plane) == (t % 2 == 0));
+      CHECK((turned[kTriangleKeys * t + 5 + 3 * q + 2] > plane) == (t % 2 == 1));
     }
   }
   ForEachPartition(

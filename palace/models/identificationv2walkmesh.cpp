@@ -895,6 +895,17 @@ std::map<std::int64_t, Nearest> MergeResults(const std::vector<std::vector<doubl
   return nearest;
 }
 // The record of a placed triangle (kItemValues), its start cell unset.
+// The orientation of a placed placement's triangles: the sign of its placing map's
+// determinant, the composed frame's (page H2: M_p = M_r^T M_m in plan, s_z in z) by which
+// LocatePlacedWalls places them (the placed normal is det(map) times the placed vertices').
+int PlacedOrientation(const Placement &p, const HeldEntries &held)
+{
+  const auto f = ComposePlacedFrame(p, p.reading, held.builds.at(p.build));
+  MFEM_VERIFY(f, "A located placement composes no frame!");
+  const auto &M = f->frame;
+  return ((M[0] * M[3] - M[1] * M[2] < 0.0) ? -1 : 1) * f->s_z;
+}
+
 std::array<double, kItemValues> TriangleRecord(int owner, std::size_t index,
                                                int orientation, int mask, int mirror,
                                                const std::array<Point3, 3> &vertex)
@@ -936,17 +947,17 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
   walked.offsets.push_back(0);
   for (std::size_t p = 0; p < block.size(); p++)
   {
-    const auto &M = block[p].frame;
-    const int orientation = (M[0] * M[3] - M[1] * M[2] < 0.0) ? -1 : 1;
-    const auto &T = held.builds.at(block[p].build).stored.cells;
-    for (std::size_t t = 0; !walls.unplaced[p] && t < T.size() / 3; t++)
+    const int orientation = walls.unplaced[p] ? 1 : PlacedOrientation(block[p], held);
+    const auto *T =
+        walls.unplaced[p] ? nullptr : &held.builds.at(block[p].build).stored.cells;
+    for (std::size_t t = 0; T && t < T->size() / 3; t++)
     {
       PlacedTriangle triangle;
       triangle.orientation = orientation;
       std::set<std::pair<int, int>> starts;
       for (int k = 0; k < 3; k++)
       {
-        const std::size_t v = walls.offsets[p] + T[3 * t + k];
+        const std::size_t v = walls.offsets[p] + (*T)[3 * t + k];
         triangle.vertex[k] = points[v];
         if (walls.rank[v] >= 0 && !on_crack[v])
         {
@@ -981,15 +992,13 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
     const std::size_t p =
         std::upper_bound(walked.offsets.begin(), walked.offsets.end(), t) -
         walked.offsets.begin() - 1;
-    const auto &M = block[p].frame;
     const auto &T = held.builds.at(block[p].build).stored.cells;
     std::array<Point3, 3> vertex;
     for (int k = 0; k < 3; k++)
     {
       vertex[k] = points[walls.offsets[p] + T[3 * (t - walked.offsets[p]) + k]];
     }
-    return TriangleRecord(me, t, (M[0] * M[3] - M[1] * M[2] < 0.0) ? -1 : 1, 0x7F, 0,
-                          vertex);
+    return TriangleRecord(me, t, PlacedOrientation(block[p], held), 0x7F, 0, vertex);
   };
   walked.centroid_starts = centroids.size() / 3;
   LocateStarts(mesh, centroids, centroid_records, to);
