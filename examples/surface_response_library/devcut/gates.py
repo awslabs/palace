@@ -41,6 +41,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 from . import conductors as conductor_count
 from . import msh2
+from . import shells
 
 FILM, OE = 0.1, 0.05  # the film and the overetch of the profile of record (um; recipe.PROFILE_OF_RECORD)
 SICN_FLOOR, N_FILM, N_OE, N_GAP, N_EL_MAX = 1e-4, 2.0, 2.0, 2.5, 5.2e6
@@ -186,6 +187,8 @@ class DeviceIndex(dict):
         self.path = path
         V = self["X"][self["tet"]]
         self.vmin, self.vmax = V.min(1), V.max(1)
+        sp = os.path.join(os.path.dirname(path), shells.SHELLS_FILE)  # P10BC-R22: the cut's closed shells, if any
+        self.shells = {k: v for k, v in np.load(sp).items()} if os.path.exists(sp) else None
 
 
 def device(dev):
@@ -307,6 +310,7 @@ def probes(d, facts, pset, dev, mt, mn, Ls):
     near = ((vmax[:, 0] >= x0 - 1) & (vmin[:, 0] <= x1 + 1) & (vmax[:, 1] >= y0 - 1) & (vmin[:, 1] <= y1 + 1) &
             (vmax[:, 2] >= zlo - 1) & (vmin[:, 2] <= zhi + 1))
     mdev.tet, mdev.tett = mdev.tet[near], mdev.tett[near]
+    near_idx, sh, n_exempt = np.flatnonzero(near), getattr(dev, "shells", None), 0  # P10BC-R22 (FIX-NOTE s.12a)
     locs = {"device": Locator(mdev), "thick": Ls["thick"], "thin": Ls["thin"]}
     nsub_thin = len(pset["Planes"])
     cls = {"device": lambda t: "substrate" if t in sub_dev else "vacuum",
@@ -334,6 +338,9 @@ def probes(d, facts, pset, dev, mt, mn, Ls):
             for side, L in locs.items():
                 idx = L.find(pts)
                 got[side] = ["metal" if i < 0 else cls[side](int((L.tag)[i])) for i in idx]
+                if side == "device" and sh is not None:  # the device element of each probe, as device.npz's index
+                    idx = np.asarray(idx, np.int64)
+                    ex = shells.exempt(sh, np.where(idx >= 0, near_idx[np.maximum(idx, 0)], -1), facts["box"], facts["z"])[0]
             for i, p in enumerate(pts):
                 if pl["Name"] in cav and -cav[pl["Name"]][1] - POCKET_WALL_TOL < s * (z - zp) < 0 and \
                         cav[pl["Name"]][0].boundary.distance(Point(p[:2])) < POCKET_WALL_TOL:
@@ -351,15 +358,21 @@ def probes(d, facts, pset, dev, mt, mn, Ls):
                 if pl["Name"] in cav and cav[pl["Name"]][0].contains(Point(p[:2])) and -cav[pl["Name"]][1] < s * (z - zp) < 0:
                     exp_thick = "vacuum"
                 # the device's own sheet: metal only as a void column (bumps); the set is the device read from the mesh
-                if got["thin"][i] != got["device"][i]:
+                # P10BC-R22: inside a closed conductor shell a model with no volume there or the device's material passes
+                shell = sh is not None and bool(ex[i])
+                thin_ok = got["thin"][i] == got["device"][i] or (shell and got["thin"][i] == "metal")
+                thick_ok = got["thick"][i] == exp_thick or (shell and got["thick"][i] in ("metal", got["device"][i]))
+                n_exempt += int((got["thin"][i] != got["device"][i] and thin_ok) or (got["thick"][i] != exp_thick and thick_ok))
+                if not thin_ok:
                     mism["thin"] += 1
-                if got["thick"][i] != exp_thick:
+                if not thick_ok:
                     mism["thick"] += 1
                     if len(rows) < 12:
                         rows.append({"p": p.round(4).tolist(), "thick": got["thick"][i], "expected": exp_thick})
             n_pts += len(pts)
     return {"points": n_pts, "mismatch": mism, "examples": rows, "device_void_points": void,
             "pocket_wall_points_skipped": wall_skip,
+            **({"shell_exempt": {"probes": n_exempt, "components": int(len(sh["lo"]))}} if n_exempt else {}),
             "pass": mism["thin"] == 0 and mism["thick"] == 0}
 
 

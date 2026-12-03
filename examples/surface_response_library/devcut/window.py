@@ -20,6 +20,7 @@ from shapely.geometry.polygon import orient
 
 from . import split_planes
 from .jsonio import write_json
+from .localdev import SNAP_UM
 
 POCKET_SLICE_UM = 0.06  # B6 reads the pocket's footprint this far below the surface (under the 0.05-um overetch)
 B2_STEP, B2_STEPS = 0.1, 19  # B2r: 0.1-um outward wall moves, at most 19 a wall (microns: C2 as ruled)
@@ -36,6 +37,38 @@ SLIVER_WIDTH = 0.05      # B7 (fix round): same-conductor slits and metal sliver
 SLIVER_MIN_LENGTH = 0.5  # ... and at least this long (um) are below the stamp's resolution: filled / removed
 FILM, OVERETCH = 0.1, 0.05
 Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of its sides
+POCKET_SEARCH_UM = 100.0  # pockets(): a pocket's floor is searched this far below its plane (B1's deepest keep)
+# BUILDER RULE B14 (P10b-3 fix (vi), P10BC-R28): a union is kept when its pieces tile it within UNION_REL_TOL of their
+# sum (round-off <= 6.5e-16 on 1,392 sound unions of 549 cuts) or union_holds reads it sound at F1's SNAP_UM; else it is
+# redone on UNION_GRID_UM (1/1000 of SNAP_UM; CTX m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
+UNION_REL_TOL, UNION_GRID_UM = 1e-10, 1e-9
+
+
+class UnionError(RuntimeError):
+    """NOT-BUILT, cause UNION (B14): a union that does not hold its pieces, plainly and on the UNION_GRID_UM grid."""
+
+
+def union_holds(u, pieces, total):
+    """B14's reading of a union u of pieces whose areas sum to total: every piece covered but for a band of F1's SNAP_UM
+    along its own boundary (a piece thinner than the coordinate quantum is below the cut's precision), and u no larger
+    than the pieces' sum + that band along u's outline (pieces that overlap are sound; a union adds no area)."""
+    lost = shapely.area(shapely.difference(pieces, u))
+    return bool(np.all(lost <= SNAP_UM * shapely.length(pieces))) and u.area <= total + SNAP_UM * u.boundary.length
+
+
+def tiling_union(pieces, what):
+    """BUILDER RULE B14: a union the builder makes must hold every one of its pieces and nothing else. GEOS 3.14.1's
+    union_all returned a valid set that dropped whole pieces (CTX m799, m949 pocket slices). The plain union is kept when
+    its pieces tile it (|sum of their areas - its area| <= UNION_REL_TOL x the sum) or when union_holds reads it sound;
+    else the union on the UNION_GRID_UM grid is read the same way; a union that fails both raises UnionError."""
+    u = shapely.union_all(pieces)
+    total = float(sum(p.area for p in pieces))
+    if abs(total - u.area) <= UNION_REL_TOL * total or union_holds(u, pieces, total):
+        return u
+    g = shapely.union_all(pieces, grid_size=UNION_GRID_UM)
+    if union_holds(g, pieces, total):
+        return g
+    raise UnionError("UNION: %s: %.9g um2 of its pieces' %.9g (plain union %.9g)" % (what, g.area, total, u.area))
 
 
 def polys_of(g):
@@ -46,8 +79,8 @@ def polys_of(g):
     return [p for p in getattr(g, "geoms", []) if p.geom_type == "Polygon" and p.area > 0]
 
 
-def union_tris(X, tris):
-    return shapely.union_all([Polygon(X[t][:, :2]) for t in tris]) if len(tris) else Polygon()
+def union_tris(X, tris, what="a sheet's triangles"):
+    return tiling_union([Polygon(X[t][:, :2]) for t in tris], what) if len(tris) else Polygon()
 
 
 def unstep(c, B):
@@ -309,13 +342,94 @@ def pockets(dev, X, B, planes, spec):
             continue
         # seal the seams between the cross-sections (1e-5 um) and drop holes under 1e-4 um^2 (slice artifacts, not
         # pillars of the device)
-        u = shapely.union_all(cuts).buffer(1e-5, join_style="mitre").buffer(-1e-5, join_style="mitre")
+        u = tiling_union(cuts, "POCKET slice z %.6g" % zs).buffer(1e-5, join_style="mitre").buffer(-1e-5, join_style="mitre")
         fp = shapely.simplify(u.intersection(B), 1e-9)
         polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area >= 1e-4])
                  for q in polys_of(fp) if q.area > 1e-6]
-        deep = np.isin(tt, vac) & inb & (zmin < p["z"] - 1e-6) & (zmin > p["z"] - 100.0)
+        deep = np.isin(tt, vac) & inb & (zmin < p["z"] - 1e-6) & (zmin > p["z"] - POCKET_SEARCH_UM)
         if polys:
             out[p["z"]] = (float(p["z"] - zmin[deep].min()), polys)
+    return out
+
+
+class DieError(RuntimeError):
+    """NOT-BUILT with the word of B13 (P10b-3 fix (i)): DIE-SLOPE, DIE-METAL, DIE-THIN or DIE-ABSENT."""
+
+
+def die_slice(V, zs, B, deeper):
+    """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
+    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: SCT m0's die in two parts, SCT
+    m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
+    slices). A zs within SNAP_UM of a node level moves to the midpoint between it and the next distinct level DEEPER in
+    the substrate (deeper = -1 or +1 in z; the shallower one only at the last level): a plane through nodes cuts the
+    tetrahedra touching it in fewer than 3 points, and deeper stays off the trench and every pocket. Returns
+    (the footprint, the move in um)."""
+    lv, z0 = np.unique(V[:, :, 2]), zs
+    j = int(np.argmin(np.abs(lv - zs))) if len(lv) else 0
+    if len(lv) > 1 and abs(lv[j] - zs) <= SNAP_UM:
+        k = j + (1 if deeper > 0 else -1)
+        zs = 0.5 * (lv[j] + lv[k if 0 <= k < len(lv) else 2 * j - k])
+    cuts = []
+    for v in V[(V[:, :, 2].min(1) < zs) & (V[:, :, 2].max(1) > zs)]:
+        pts = [v[a, :2] + (zs - v[a, 2]) / (v[b, 2] - v[a, 2]) * (v[b, :2] - v[a, :2])
+               for a, b in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)) if (v[a, 2] - zs) * (v[b, 2] - zs) < 0]
+        g = shapely.convex_hull(shapely.MultiPoint(pts)).intersection(B) if len(pts) >= 3 else None
+        if g is not None and g.area > 0:
+            cuts.append(g)
+    total = float(sum(c.area for c in cuts))
+    u = shapely.union_all(cuts, grid_size=UNION_GRID_UM) if cuts else Polygon()
+    if cuts and not (abs(total - u.area) <= UNION_REL_TOL * total or union_holds(u, cuts, total)):
+        raise UnionError("UNION: die slice z %.6g: %.9g um2 of its pieces' %.9g" % (zs, u.area, total))
+    return shapely.simplify(u, 1e-9), float(zs - z0)
+
+
+DIE_SLICE_UM = 0.5   # B13 reads the die this far inside the kept substrate's end (and its side this far under the plane)
+DIE_AREA_TOL = 1e-6  # relative: a die within this of the box area covers the box (B13 writes nothing)
+DIE_SLOPE_UM = 1e-3  # a vertical die side: the near slice beyond the far one, per um of its outline, at most this
+DIE_SNAP_UM = 2.0 * SNAP_UM  # two F1-rounded readings of one edge lie within sqrt 2 SNAP_UM (measured 1.0e-6 um)
+
+
+def die_footprints(dev, X, B, out_planes, spec, metal_union):
+    """BUILDER RULE B13 (P10b-3 fix (i)): inside the box every material is the device's, so a plane's substrate exists
+    only where the device has that plane's die. At DIE_SLICE_UM inside the END of the plane's kept substrate
+    (SubstrateThickness: below every pocket, which B6 keeps 3 R above the end) the die ends where the device has ANOTHER
+    material: F = the box less (the device's die_slice there less its SUBSTRATE's). Where the substrate is wherever the
+    device is (within DIE_AREA_TOL of the box; also where the device itself ends inside the box: the cut that leaves the
+    device is not this rule's), nothing is written (today's model). Else NOT-BUILT (DieError) when the kept substrate is at
+    most 2 DIE_SLICE_UM (DIE-THIN), F is empty (DIE-ABSENT), the substrate DIE_SLICE_UM under the plane passes F by more
+    than DIE_SLOPE_UM per um of F's outline (DIE-SLOPE) or the plane's metal leaves F (DIE-METAL); F's outline is first
+    simplified within DIE_SNAP_UM and snapped onto the plane's metal outline within it (P10b-3 fix (i-b): the film often
+    runs to the die's edge, one edge read twice; the mesher's exact partition made slivers of the two). Returns the
+    DieFootprint entries {Plane, Polygons, Source}."""
+    x0, y0, x1, y1 = B.bounds
+    W = X[dev["tet"]]
+    inb = (W[:, :, 0].max(1) >= x0) & (W[:, :, 0].min(1) <= x1) & (W[:, :, 1].max(1) >= y0) & (W[:, :, 1].min(1) <= y1)
+    W, V = W[inb], W[inb & np.isin(dev["tett"], spec.get("substrate", []))]
+    out = []
+    for q, m in zip(out_planes, metal_union):
+        f, keep, name = (1.0 if q["Facing"] == "up" else -1.0), float(q["SubstrateThickness"]), q["Name"]
+        device, moved = die_slice(W, q["SurfaceZ"] - f * (keep - DIE_SLICE_UM), B, -f)  # every material at that depth
+        die, _ = die_slice(V, q["SurfaceZ"] - f * (keep - DIE_SLICE_UM) + moved, B, -f)
+        if device.difference(die).area <= DIE_AREA_TOL * B.area:  # the die is wherever the device is (where the device
+            continue  # itself ends inside the box, the cut leaves the device: not this rule's)
+        far = shapely.simplify(B.difference(device.difference(die)), 1e-9)  # off the die = where the device has another
+        if keep <= 2.0 * DIE_SLICE_UM or far.is_empty:
+            raise DieError("%s: plane %s: kept substrate %.6g um, die %.6g um2 of the box's %.6g" % (
+                "DIE-THIN" if keep <= 2.0 * DIE_SLICE_UM else "DIE-ABSENT", name, keep, far.area, B.area))
+        near, _ = die_slice(V, q["SurfaceZ"] - f * DIE_SLICE_UM, B, -f)
+        if not m.is_empty:  # (i-b): one edge written once: the die outline on the metal's where they are two readings of it
+            far = shapely.snap(shapely.simplify(far, DIE_SNAP_UM), m.boundary, DIE_SNAP_UM)
+        edge = far.boundary.difference(B.exterior.buffer(SNAP_UM)).length  # the outline off the box wall
+        slope = near.difference(far).area / max(edge, 1e-12)
+        off = m.difference(far).area
+        if slope > DIE_SLOPE_UM or off > DIE_AREA_TOL * B.area:
+            raise DieError("%s: plane %s: substrate %.3g um beyond the die's outline, metal %.6g um2 off the die" % (
+                "DIE-SLOPE" if slope > DIE_SLOPE_UM else "DIE-METAL", name, slope, off))
+        polys = [{"Outer": canonical_ring(ring(g.exterior.coords)), "Holes": sorted(canonical_ring(ring(h.coords))
+                  for h in g.interiors)} for g in (orient(p, 1.0) for p in polys_of(far))]
+        out.append({"Plane": name, "Polygons": sorted(polys, key=lambda p: p["Outer"][0]), "Source": {  # F1's 1e-6
+            "rule": "B13", **{k: round(float(v), 6) for k, v in (("box_um2", B.area), ("die_um2", far.area), ("edge_um", edge),
+                                ("slope_um", slope), ("far_depth_um", keep - DIE_SLICE_UM), ("moved_um", moved))}}})
     return out
 
 
@@ -329,6 +443,19 @@ def in_box(X, tris, B, margin=0.0):
     P = X[tris][:, :, :2]
     lo, hi = P.min(1), P.max(1)
     return (hi[:, 0] >= x0 - margin) & (lo[:, 0] <= x1 + margin) & (hi[:, 1] >= y0 - margin) & (lo[:, 1] <= y1 + margin)
+
+
+def window_planes(planes_dev, zc, R, pad):
+    """B1 / B1': the planes within D + S = 3 R of the claim's plane zc, and the depth each keeps on its two sides."""
+    return [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad], max(3.0 * R, Z_KEEP_R * R) + pad
+
+
+def widest_z(planes_dev, zc, R, pad, zlo_dev, zhi_dev):
+    """the widest z range that main's B1 / B1' can keep for a claim on the plane zc, whatever its box: below, the deepest
+    pocket that pockets() can find (POCKET_SEARCH_UM); devcut.shells' crop rests on it (P10BC-R22, the final box)."""
+    planes, zkeep = window_planes(planes_dev, zc, R, pad)
+    zlo = max(zlo_dev, min(p["z"] for p in planes) - max(zkeep, POCKET_SEARCH_UM + 3.0 * R))
+    return zlo, min(zhi_dev, max(p["z"] for p in planes) + zkeep)
 
 
 def main(dev_path, win_path, wid, outdir, pad, R):
@@ -360,8 +487,7 @@ def main(dev_path, win_path, wid, outdir, pad, R):
     # a 0.9-um slab of the other substrate is refused by the graded sweep, which needs beta h_(K-1) ~ 1.9 um beyond a step)
     # B1': the depth kept is max(3 R, Z_KEEP = 10 R): the graded sweep rounds every band row's z range outward to its
     # coarser z levels (0.1 ... 5, 10, 20 um) and refuses a range that reaches the box face (5.7 um is too shallow for 8 rows)
-    planes = [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad]
-    zkeep = max(3.0 * R, Z_KEEP_R * R) + pad
+    planes, zkeep = window_planes(planes_dev, zc, R, pad)
     pk = pockets(dev, X, B, planes, spec)
     zlo = max(lo[2], min(p["z"] - max(zkeep, pk[p["z"]][0] + 3.0 * R if p["z"] in pk else 0.0) for p in planes))
     zhi = min(hi[2], max(p["z"] for p in planes) + zkeep)
@@ -377,7 +503,7 @@ def main(dev_path, win_path, wid, outdir, pad, R):
         on = plane_tris(X, mt, p["z"])
         polys = []
         for c in sorted(set(mc[on].tolist())):
-            u = union_tris(X, mt[on & (mc == c)]).intersection(B)
+            u = union_tris(X, mt[on & (mc == c)], "METAL %s conductor %d" % (name, c)).intersection(B)
             u = shapely.simplify(u, 1e-9)
             u, b7 = clean_slivers(u, B)
             if b7["slits"] or b7["slivers"]:
@@ -413,7 +539,22 @@ def main(dev_path, win_path, wid, outdir, pad, R):
         pset["Vacuum"] = {"Below": 0.0, "Above": round(float(zhi - p["z"]), 6)} if p["facing"] == "up" else \
             {"Below": round(float(p["z"] - zlo), 6), "Above": 0.0}
     pset["_pockets"] = pk
+    die = die_footprints(dev, X, B, out_planes, spec, metal_union)  # B13 (P10b-3 fix (i)): only where a die ends in the box
+    if die:
+        pset["DieFootprint"] = die
     return finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi)
+
+
+def port_gap_axis(sides):
+    """P10b-3 (v), ruling P10BC-R40: THE GEOMETRIC AXIS of the gap between the two leads that touch a lumped-port square's
+    opposite sides, from the metal alone (SIDES: per model-frame axis 'x' | 'y', the conductors touching its low and its
+    high side): the one axis with exactly one lead on each of its sides and those leads from the low side to the high
+    side, else ('UNDETERMINED', []). Information only (facts.json port_gap_axes): no gate, stamp, key or mesh rule reads
+    it, and no port field of a run's configuration (R, L, C, Direction) enters it."""
+    axes = [ax for ax in ("x", "y") if all(len(s) == 1 for s in sides[ax])]
+    if len(axes) != 1:
+        return "UNDETERMINED", []
+    return axes[0], [sides[axes[0]][0][0], sides[axes[0]][1][0]]
 
 
 def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi):
@@ -431,7 +572,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
             zl = min(p["z"] for p in planes)
             for c in range(bc.max() + 1):
                 tri = bt[bc == c]
-                foot = union_tris(X, tri[plane_tris(X, tri, zl)])
+                foot = union_tris(X, tri[plane_tris(X, tri, zl)], "BUMP %d" % c)
                 fp = polys_of(shapely.simplify(foot.intersection(B), 1e-9))
                 if not fp:
                     continue
@@ -451,7 +592,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
     pt, pa = dev["ports_tri"], dev["ports_attr"]
     for a in sorted(set(pa.tolist())):
         tri = pt[pa == a]
-        sq = shapely.simplify(union_tris(X, tri), 1e-9)
+        sq = shapely.simplify(union_tris(X, tri, "PORT %d" % a), 1e-9)
         if not sq.intersects(B) or sq.intersection(B).area < 1e-9:
             continue
         z = float(X[tri[0][0], 2])
@@ -461,15 +602,18 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
         corners = ring(orient(sq, 1.0).exterior.coords)
         x = [c[0] for c in corners]; y = [c[1] for c in corners]
         k = [i for i, p in enumerate(planes) if abs(p["z"] - z) < 1e-6][0]
-        lo_edge = LineString([(min(x), min(y)), (max(x), min(y))]); hi_edge = LineString([(min(x), max(y)), (max(x), max(y))])
         def touching(e):
             return [q["Conductor"] for q in out_planes[k]["Polygons"] if Polygon(q["Outer"], q["Holes"]).distance(e) < 1e-6]
-        bot, top = touching(lo_edge), touching(hi_edge)
+        sides = {ax: [touching(LineString(e)) for e in edges] for ax, edges in (
+            ("y", ([(min(x), min(y)), (max(x), min(y))], [(min(x), max(y)), (max(x), max(y))])),
+            ("x", ([(min(x), min(y)), (min(x), max(y))], [(max(x), min(y)), (max(x), max(y))])))}
+        # P10b-3 (v), ruling P10BC-R40: the square's gap axis and leads (port_gap_axis), information only
+        gap_axis, leads = port_gap_axis(sides)
         ports.append({"Index": int(a), "Attribute": int(a), "Plane": out_planes[k]["Name"], "Outer": corners,
-                      "Direction": "+Y", "Across": {"Bottom": bot[:1], "Top": top[:1]}})
+                      "GapAxis": gap_axis, "Leads": leads})  # the record's unused 'Direction: +Y' removed (R40)
         thin_ports.append((k, a, corners))
-        if len(bot) != 1 or len(top) != 1:
-            notes.append("PORT-LEADS: port %d touches %s below and %s above" % (a, bot, top))
+        if len(sides["y"][0]) != 1 or len(sides["y"][1]) != 1:  # the note as before (P10b-1's facts unchanged)
+            notes.append("PORT-LEADS: port %d touches %s below and %s above" % (a, sides["y"][0], sides["y"][1]))
     # bld-cut RULE F2: a lumped port is not part of the model problem and the electrostatic operator has no port term:
     # no port is drawn (no thick Ports, no thin port sheet); the squares stay as records for batch.port_gap_only
     pset["_port_records"], thin_ports = ports, []
@@ -502,9 +646,8 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
                     q["Conductor"] = "ground"
         for b in pset.get("Bumps", []):
             b["Conductor"] = "ground" if b["Conductor"] == alias else b["Conductor"]
-        for p_ in pset.get("Ports", []):
-            for side in ("Bottom", "Top"):
-                p_["Across"][side] = ["ground" if c == alias else c for c in p_["Across"][side]]
+        for p_ in pset.get("_port_records", []):  # the gap's leads (R40) take the alias as the polygons do
+            p_["Leads"] = ["ground" if c == alias else c for c in p_["Leads"]]
         notes.append("GROUND-ALIAS: no device ground in the window; %s is named ground" % alias)
         pset["GroundAlias"] = alias
     terms = sorted({q["Conductor"] for pl in out_planes for q in pl["Polygons"]} - {"ground"})
@@ -557,6 +700,9 @@ def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, 
         "notes": notes, "ground_alias": pset.get("GroundAlias"), "claim_len": w["claim_len"], "claim_diam": w["claim_diam"], "content": w["content"],
         "side_x": B.bounds[2] - B.bounds[0], "side_y": B.bounds[3] - B.bounds[1],
         "claim_pts": claim[:, :3].tolist(), "class": w.get("class"), "wall_shifts": w.get("wall_shifts")}
+    if port_records:  # P10b-3 (v), P10BC-R40: each square's gap axis and leads (geometry; information only)
+        facts["port_gap_axes"] = [{"attribute": p["Attribute"], "gap_axis": p["GapAxis"], "leads": p["Leads"]}
+                                   for p in port_records]
     if w.get("B10"):  # B10 (round 3): the ring steps removed
         facts["B10"] = w["B10"]
     if w.get("wall_conflicts_left"):  # B2r (round 3): the conflicts a wall keeps after its moves, with their angles

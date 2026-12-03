@@ -3,9 +3,12 @@
 """P10c: the junction-gap class (5.1: S2.4's sentence on the cut OR a lumped port's square in it, of any R, L or C; M14) and the
 gapgrade retry's trigger bounded by the class (5.4; M15), on synthetic cuts: one plane, a ground strip and an island strip
 GAP um apart (R = 1.9 um), the facts' rays across that gap, a port square over it or not."""
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from devcut import build, jgap, mesh, recipe  # noqa: E402
@@ -133,6 +136,48 @@ class TestWorkerFlag(unittest.TestCase):
         build.level(w, None, "/nonexistent", "cr2", recipe.RECIPES["base"], "gapgrade", R, True)
         build.level(w, None, "/nonexistent", "cr4", recipe.RECIPES["base"], "base", R)
         self.assertEqual(w.flags, [("base", False), ("half", False), ("gapgrade", True), ("cr2", True), ("cr4", False)])
+
+
+def levels_of(level_failed, gap, a0_b11=False, helps=True):
+    """P10b-3 fix (iv): the corner level cr2 that build_model makes after a passing base attempt (A0_B11: one with rule
+    B11), the worker mocked: the level fails LEVEL_FAILED (with B11 it passes if HELPS) and writes its gate record; the
+    cut's facts and thick set (a ground and an island GAP um apart) and the base's passing record planted."""
+    calls = []
+
+    def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False, capped_cell_width=False):
+        calls.append(gap_stations)
+        failed = [] if gap_stations and helps else list(level_failed)
+        with open(os.path.join(d, "gates-%s.json" % tag), "w") as f:
+            json.dump(dict(G4_ONLY, failed=failed, G4=[{"plane": "L1", "pass": "G4" not in failed}]), f)
+        return {"tag": tag, "gates": {"pass": not failed, "failed": failed}}
+    a0 = {"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5], "gap_stations": a0_b11, "gates": {"pass": True, "failed": []}}
+    pset, facts, _ = cut(gap, port=False)
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(build.gates, "DeviceIndex"), \
+            mock.patch.object(build.mesh, "Worker") as worker, mock.patch.object(build.window, "main"), \
+            mock.patch.object(build.mesh, "base_and_retry", return_value={"final": "PASS", "final_tag": "base",
+                                                                          "attempts": [a0]}), \
+            mock.patch.object(build, "level", side_effect=level), \
+            mock.patch.object(build.records, "lock_check", return_value={}):
+        worker.return_value.gmsh = {}
+        w0 = os.path.join(d, "mesh", "w0000")
+        os.makedirs(w0)
+        for name, obj in (("facts", facts), ("pset-thick", pset), ("gates-base", dict(G4_ONLY, failed=[], G4=[]))):
+            with open(os.path.join(w0, name + ".json"), "w") as f:
+                json.dump(obj, f)
+        rec = build.build_model(d, R, "PORT", list(recipe.PROFILE_OF_RECORD))
+    return calls, rec["levels"], rec["built"]
+
+
+class TestLevelGapgrade(unittest.TestCase):
+    def test_a_level_failing_g4_alone_in_a_gap_of_the_class_takes_b11_once(self):
+        calls, levels, built = levels_of(["G4"], 0.18 * R)  # m3033's 0.344-um gap between two conductors
+        self.assertEqual((calls, built, levels[0]["first"]["gates"]["failed"]), ([False, True], True, ["G4"]))
+
+    def test_no_level_retry_outside_the_trigger_or_a_second_time(self):
+        for failed, gap, a0_b11 in ((["G4"], 0.4 * R, False), (["G4", "G7"], 0.18 * R, False), (["G8"], 0.18 * R, False),
+                                    (["G4"], 0.18 * R, True)):
+            calls, levels, built = levels_of(failed, gap, a0_b11, helps=False)
+            self.assertEqual((calls, built, "first" in levels[0]), ([a0_b11], False, False), (failed, gap, a0_b11))
 
 
 if __name__ == "__main__":

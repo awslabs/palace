@@ -958,10 +958,26 @@ function push_band_elements!(
 end
 
 # Exact segment intersection incl. touching (an end point on the other segment's interior).
-function segments_touch(a::Point2, b::Point2, c::Point2, d::Point2)
-    segments_cross(a, b, c, d) && return true
+# `collinear_roundoff` (P10b-3 rule BAND-ROUNDOFF; default false = the signs alone, as
+# recorded): two edges cross only if each one's end points lie off the other's line by more
+# than the on-segment bound below (the round-off of `orient`); a pair collinear to that
+# bound is judged by the on-segment test alone (a disjoint collinear pair is no collision).
+function segments_touch(
+    a::Point2,
+    b::Point2,
+    c::Point2,
+    d::Point2;
+    collinear_roundoff::Bool=false
+)
     scale = max(point_distance(a, b), point_distance(c, d))
     tolerance = 1.0e-9 * scale
+    off(p, u, v) = abs(orient(u, v, p)) > tolerance * point_distance(u, v)
+    segments_cross(a, b, c, d) &&
+        (
+            !collinear_roundoff ||
+            (off(a, c, d) && off(b, c, d) && off(c, a, b) && off(d, a, b))
+        ) &&
+        return true
     on(p, u, v) = begin
         abs(orient(u, v, p)) <= tolerance * point_distance(u, v) || return false
         t =
@@ -976,7 +992,8 @@ end
 function check_band_collisions(
     triangles::Vector{NTuple{3, Point2}},
     cell::Float64,
-    where::String
+    where::String;
+    collinear_roundoff::Bool=false
 )
     index_of = Dict{NTuple{2, Int64}, Int}()
     xy = Point2[]
@@ -1006,7 +1023,13 @@ function check_band_collisions(
             i, j = edge_list[e]
             k, l = edge_list[f]
             (i == k || i == l || j == k || j == l) && continue
-            segments_touch(xy[i], xy[j], xy[k], xy[l]) && error(
+            segments_touch(
+                xy[i],
+                xy[j],
+                xy[k],
+                xy[l];
+                collinear_roundoff=collinear_roundoff
+            ) && error(
                 "Band collision in $where: edge $(xy[i]) - $(xy[j]) meets edge " *
                 "$(xy[k]) - $(xy[l])"
             )
@@ -1294,7 +1317,8 @@ function mesh_partition_band(
     plan_model::String,
     collision_cell_um::Float64,
     chains_out::Vector{Tuple{Bool, Int, Vector{BandColumn}}},
-    sizing::RegionSizing
+    sizing::RegionSizing;
+    collinear_roundoff::Bool=false
 )
     where = "partition $(partition.surface)"
     band = NTuple{3, Point2}[]
@@ -1331,7 +1355,12 @@ function mesh_partition_band(
             box[3] - 1.0e-9 <= p[2] <= box[4] + 1.0e-9
         ) || error("Band node $p of $where lies outside the box")
     end
-    isempty(band) || check_band_collisions(band, collision_cell_um, where)
+    isempty(band) || check_band_collisions(
+        band,
+        collision_cell_um,
+        where;
+        collinear_roundoff=collinear_roundoff
+    )
     band_area = sum(triangle_area(t...) for t in band; init=0.0)
     for triangle in band
         push!(raw_triangles, (triangle, class))

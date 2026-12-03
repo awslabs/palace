@@ -39,7 +39,8 @@ def plane_sets(pset):
         d["Ports"] = [p for p in pset.get("Ports", []) if p.get("Plane") == keep["Name"]]
         d["Cavities"] = [c for c in pset.get("Cavities", []) if c.get("Plane") == keep["Name"]]
         d["LocalSizes"] = [z for z in pset.get("LocalSizes", []) if z.get("Plane") == keep["Name"]]  # B8 (round 3)
-        for key in ("Ports", "Cavities", "LocalSizes"):
+        d["DieFootprint"] = [e for e in pset.get("DieFootprint", []) if e["Plane"] == keep["Name"]]  # B13: its own die
+        for key in ("Ports", "Cavities", "LocalSizes", "DieFootprint"):
             if not d[key]:
                 del d[key]
         labels = {q["Conductor"] for pl in d["Planes"] for q in pl["Polygons"]}
