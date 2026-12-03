@@ -16,6 +16,8 @@
 #include "fem/mesh.hpp"
 #include "linalg/complexcoarse.hpp"
 #include "linalg/complexcsr.hpp"
+#include "linalg/cudss.hpp"
+#include "linalg/cudsscomplex.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/mumps.hpp"
@@ -35,7 +37,8 @@
 #include "utils/iodata.hpp"
 #include "utils/units.hpp"
 
-#if defined(MFEM_USE_STRUMPACK) || defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_MUMPS)
+#if defined(MFEM_USE_STRUMPACK) || defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_MUMPS) || \
+    defined(MFEM_USE_CUDSS)
 
 namespace palace
 {
@@ -452,6 +455,45 @@ TEST_CASE("MUMPS complex arithmetic solver", "[mumps][Serial][Parallel]")
 }
 #endif
 
+#if defined(MFEM_USE_CUDSS)
+TEST_CASE("cuDSS complex arithmetic solver", "[cudss][Serial][Parallel][GPU]")
+{
+  // Complex symmetric and unsymmetric matrices, against the equivalent real-valued system,
+  // with and without the reuse of the analysis. The reference CuDSSSolver needs the device.
+  if (!mfem::Device::Allows(mfem::Backend::CUDA_MASK))
+  {
+    SKIP("cuDSS requires the CUDA device");
+  }
+  MPI_Comm comm = Mpi::World();
+  const auto sym = GENERATE(MatrixSymmetry::SYMMETRIC, MatrixSymmetry::UNSYMMETRIC);
+  const bool reorder_reuse = GENERATE(false, true);
+  CuDSSComplexSolver solver(comm, sym, false, reorder_reuse, 0);
+  MfemWrapperSolver<ComplexOperator> ref(
+      std::make_unique<CuDSSSolver>(comm, sym, SymbolicFactorization::DEFAULT, true, 0),
+      true, true, false, true);
+  TestComplexDirectSolver(solver, ref, 1.0e-10, sym == MatrixSymmetry::UNSYMMETRIC);
+
+  // Vectors on the device, when it is enabled.
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(comm, serial_mesh);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  auto A = AssembleTestMatrix(fespace, 1.0, sym == MatrixSymmetry::UNSYMMETRIC);
+  ComplexVector b(A->Height()), x(A->Height()), r(A->Height());
+  b.UseDevice(true);
+  x.UseDevice(true);
+  r.UseDevice(true);
+  b.Real().Randomize(1);
+  b.Imag().Randomize(2);
+  solver.SetOperator(*A);
+  solver.Mult(b, x);
+  A->Mult(x, r);
+  r -= b;
+  CHECK(linalg::Norml2(comm, r) / linalg::Norml2(comm, b) < 1.0e-10);
+}
+#endif
+
 namespace
 {
 
@@ -469,6 +511,12 @@ std::vector<std::string> SparseDirectSolverTypes()
 #endif
 #if defined(MFEM_USE_MUMPS)
   types.push_back("MUMPS");
+#endif
+#if defined(MFEM_USE_CUDSS)
+  if (mfem::Device::Allows(mfem::Backend::CUDA_MASK))
+  {
+    types.push_back("cuDSS");
+  }
 #endif
   return types;
 }
@@ -492,6 +540,12 @@ bool IsComplexArithmeticSolver(const std::string &type, Solver<ComplexOperator> 
   if (type == "MUMPS")
   {
     return dynamic_cast<MumpsComplexSolver *>(pc) != nullptr;
+  }
+#endif
+#if defined(MFEM_USE_CUDSS)
+  if (type == "cuDSS")
+  {
+    return dynamic_cast<CuDSSComplexSolver *>(pc) != nullptr;
   }
 #endif
   return false;
@@ -594,7 +648,7 @@ json LinearOptions(const std::string &type, json options)
 }  // namespace
 
 TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
 {
   // ConfigurePreconditionerSolver uses the complex arithmetic solvers where they apply,
   // and they solve the ComplexParOperator of a simulation (assembled again for a new
@@ -713,7 +767,7 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
 }
 
 TEST_CASE("ComplexCoarseSolver zero imaginary part",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
 {
   // The solver which ConfigurePreconditionerSolver builds for ComplexCoarseSolve factors
   // the real part alone, in real arithmetic, when the imaginary part is exactly zero, the
@@ -848,7 +902,7 @@ mfem::Array<int> BoundaryTrueDofs(mfem::ParFiniteElementSpace &fespace)
 }  // namespace
 
 TEST_CASE("ComplexLocalCSR drops small entries",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
 {
   // The complex-valued matrix which the solvers in complex arithmetic factor with
   // DropSmallEntries. For a real-valued matrix, it has the entries which
@@ -921,7 +975,7 @@ TEST_CASE("ComplexLocalCSR drops small entries",
 }
 
 TEST_CASE("Complex arithmetic solvers drop small entries",
-          "[strumpack][superlu][mumps][Serial][Parallel]")
+          "[strumpack][superlu][mumps][cudss][Serial][Parallel]")
 {
   // With DropSmallEntries, each solver in complex arithmetic factors the matrix without
   // its small entries, for the same solution as without it: the solution is exactly zero
@@ -955,6 +1009,13 @@ TEST_CASE("Complex arithmetic solvers drop small entries",
     {
       return std::make_unique<MumpsComplexSolver>(comm, MatrixSymmetry::SYMMETRIC,
                                                   SymbolicFactorization::DEFAULT, 0.0,
+                                                  drop_small_entries, true, 0);
+    }
+#endif
+#if defined(MFEM_USE_CUDSS)
+    if (type == "cuDSS")
+    {
+      return std::make_unique<CuDSSComplexSolver>(comm, MatrixSymmetry::SYMMETRIC,
                                                   drop_small_entries, true, 0);
     }
 #endif

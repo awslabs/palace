@@ -10,6 +10,7 @@
 #include "linalg/ams.hpp"
 #include "linalg/complexcoarse.hpp"
 #include "linalg/cudss.hpp"
+#include "linalg/cudsscomplex.hpp"
 #include "linalg/gmg.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/mumps.hpp"
@@ -146,13 +147,12 @@ auto MakeWrapperSolver(const config::LinearSolverData &linear, U &&...args)
 // preconditioner: the solver specified by the "Type" option if it is a sparse direct
 // solver, otherwise the default sparse direct solver. The PML subdomain matrix is always
 // complex-valued, and is symmetric (but indefinite) unless the system matrix is not.
-// SuperLU_DIST, STRUMPACK, and MUMPS factor it in complex arithmetic (cuDSS as the
-// equivalent real-valued system of twice the size). The factorization is exact (never
-// compressed, in mixed precision, or with small entries dropped), and the accuracy of
-// SuperLU_DIST factorizations is checked (its static pivoting can be unstable for this
-// indefinite matrix, in which case tiny pivot replacement and iterative refinement are
-// used): approximate solves can lead the (left-preconditioned) Krylov solver to converge to
-// an inaccurate solution.
+// SuperLU_DIST, STRUMPACK, MUMPS, and cuDSS factor it in complex arithmetic. The
+// factorization is exact (never compressed, in mixed precision, or with small entries
+// dropped), and the accuracy of SuperLU_DIST factorizations is checked (its static
+// pivoting can be unstable for this indefinite matrix, in which case tiny pivot
+// replacement and iterative refinement are used): approximate solves can lead the
+// (left-preconditioned) Krylov solver to converge to an inaccurate solution.
 std::unique_ptr<Solver<ComplexOperator>>
 ConfigurePMLSubdomainSolver(const config::LinearSolverData &linear,
                             MatrixSymmetry pc_mat_sym, int verbose, MPI_Comm comm)
@@ -207,13 +207,8 @@ ConfigurePMLSubdomainSolver(const config::LinearSolverData &linear,
       break;
     case LinearSolver::CUDSS:
 #if defined(MFEM_USE_CUDSS)
-      {
-        auto linear_pml = linear;
-        linear_pml.complex_coarse_solve = true;
-        linear_pml.drop_small_entries = drop_small_entries;
-        pc = MakeWrapperSolver<ComplexOperator, CuDSSSolver>(
-            linear_pml, comm, sym, linear.sym_factorization, linear.reorder_reuse, print);
-      }
+      pc = std::make_unique<CuDSSComplexSolver>(comm, sym, drop_small_entries,
+                                                linear.reorder_reuse, print);
 #endif
       break;
     default:
@@ -384,6 +379,28 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
       break;
     case LinearSolver::CUDSS:
 #if defined(MFEM_USE_CUDSS)
+      if constexpr (std::is_same_v<OperType, ComplexOperator>)
+      {
+        if (UseComplexArithmetic(linear))
+        {
+          pc = std::make_unique<ComplexCoarseSolver>(
+              comm,
+              [linear, comm, pc_mat_sym, print]()
+              {
+                return MakeWrapperSolver<OperType, CuDSSSolver>(
+                    linear, comm, pc_mat_sym, linear.sym_factorization,
+                    linear.reorder_reuse, print);
+              },
+              [linear, comm, pc_mat_sym, print]()
+              {
+                return std::make_unique<CuDSSComplexSolver>(comm, pc_mat_sym,
+                                                            linear.drop_small_entries,
+                                                            linear.reorder_reuse, print);
+              },
+              verbose > 0);
+          break;
+        }
+      }
       pc = MakeWrapperSolver<OperType, CuDSSSolver>(
           linear, comm, pc_mat_sym, linear.sym_factorization, linear.reorder_reuse, print);
 #endif
