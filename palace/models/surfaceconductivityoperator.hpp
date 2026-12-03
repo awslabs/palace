@@ -5,6 +5,7 @@
 #define PALACE_MODELS_SURFACE_CONDUCTIVITY_OPERATOR_HPP
 
 #include <complex>
+#include <optional>
 #include <vector>
 #include <mfem.hpp>
 #include "utils/configfile.hpp"
@@ -35,12 +36,11 @@ private:
   // with two surfaces), where the surface admittance of both surfaces is applied. A
   // boundary with "External" and a finite thickness is split into two groups when it has
   // both kinds of attributes, since the thickness correction for exterior surfaces does not
-  // apply to the interior ones. The optional permittivity of the conductor is ε∞ = eps with
-  // the frequency-dependent terms.
+  // apply to the interior ones. The conductor has an optional permittivity.
   struct ConductivityData
   {
-    double sigma, eps, mu, h;
-    std::vector<config::PermittivityTermData> terms;
+    double sigma, mu, h;
+    std::optional<config::PermittivityModelData> permittivity;
     mfem::Array<int> attr_list, ext_attr_list, int_attr_list;
   };
   std::vector<ConductivityData> boundaries;
@@ -72,11 +72,9 @@ public:
   // Whether group `g` is active (nonzero conductivity or permittivity).
   bool IsActive(std::size_t g) const
   {
-    return g < boundaries.size() && (boundaries[g].sigma > 0.0 || boundaries[g].eps > 0.0);
+    return g < boundaries.size() &&
+           (boundaries[g].sigma > 0.0 || boundaries[g].permittivity);
   }
-
-  // Whether a group has a conductor permittivity term, defined at real frequencies only.
-  bool HasRealFrequencyTerms() const;
 
   // Per-group surface-admittance scalar i·ω/Z_g(ω), evaluated at (possibly complex) ω. Z
   // is the surface impedance of the conductor with the optional finite-thickness

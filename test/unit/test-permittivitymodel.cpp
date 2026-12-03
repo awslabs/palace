@@ -14,6 +14,7 @@
 #include "utils/permittivitymodel.hpp"
 
 using namespace palace;
+using namespace std::complex_literals;
 using Catch::Matchers::WithinRel;
 
 namespace
@@ -177,7 +178,7 @@ TEST_CASE("Permittivity model pole form and susceptibility agree",
 TEST_CASE("Permittivity model conductor terms", "[permittivitymodel][Serial]")
 {
   // A conductor term is the current of its carriers, χ(iω) = σ(ω)/(iω): it dissipates σ₁/ω
-  // and stores the kinetic energy -dσ₂/dω of its carriers.
+  // and stores the kinetic energy σ₂/ω = -Re χ of its carriers, as a Drude term.
   const config::MattisBardeenData mb{5.0, 2.0, 0.05};
   const config::TabulatedConductivityData table{
       {0.5, 1.0, 2.0, 4.0}, {0.0, 0.1, 0.4, 0.4}, {8.0, 4.0, 2.0, 1.0}};
@@ -187,14 +188,33 @@ TEST_CASE("Permittivity model conductor terms", "[permittivitymodel][Serial]")
     const std::complex<double> s(0.0, omega);
     const auto sigma =
         conductivity::Conductivity(mb, omega) + conductivity::Conductivity(table, omega);
-    const auto dsigma = conductivity::ConductivityDerivative(mb, omega) +
-                        conductivity::ConductivityDerivative(table, omega);
     CHECK(std::abs(permittivity::Susceptibility(terms, s) - sigma / s) <=
           1.0e-14 * std::abs(sigma / s));
     CHECK_THAT(permittivity::DissipationSusceptibility(terms, omega),
                WithinRel(sigma.real() / omega, 1.0e-12));
     CHECK_THAT(permittivity::StoredEnergySusceptibility(terms, omega),
-               WithinRel(dsigma.imag(), 1.0e-12));
+               WithinRel(-sigma.imag() / omega, 1.0e-12));
+  }
+
+  // The conductivity σ₀/(1 + iωτ) of a Drude conductor as a table stores, at its nodes, the
+  // kinetic energy σ₀τ/(1 + ω²τ²) of the Drude term with ω_p² = σ₀/τ and γ = 1/τ.
+  {
+    constexpr double sigma0 = 3.0, tau = 2.0;
+    config::TabulatedConductivityData drude_table;
+    for (double omega : {0.1, 0.3, 1.0, 3.0})
+    {
+      const auto sigma = sigma0 / std::complex<double>(1.0, omega * tau);
+      drude_table.omega.push_back(omega);
+      drude_table.sigma1.push_back(sigma.real());
+      drude_table.sigma2.push_back(-sigma.imag());
+    }
+    const config::DrudeData drude{std::sqrt(sigma0 / tau), 1.0 / tau};
+    for (double omega : drude_table.omega)
+    {
+      CHECK_THAT(
+          permittivity::StoredEnergySusceptibility({drude_table}, omega),
+          WithinRel(permittivity::StoredEnergySusceptibility({drude}, omega), 1.0e-12));
+    }
   }
 
   // ωσ₂ = 4 in the table is a London superconductor, which stores the kinetic energy of a
@@ -203,14 +223,33 @@ TEST_CASE("Permittivity model conductor terms", "[permittivitymodel][Serial]")
   CHECK_THAT(permittivity::StoredEnergySusceptibility({table}, 1.5),
              WithinRel(permittivity::StoredEnergySusceptibility(drude, 1.5), 1.0e-12));
 
-  // Free carriers, without a pole-residue form, at real frequencies only.
+  // At a complex frequency, the first-order continuation from Re ω of the two-fluid
+  // conductivity σ₁ - 4i/ω, constant σ₁ and ωσ₂ in a table, approaches the exact
+  // χ(s) = σ₁/s + 4/s² to second order in Im ω / Re ω, and χ(s*) = χ(s)*.
+  {
+    const std::vector<config::PermittivityTermData> two_fluid = {
+        config::TabulatedConductivityData{{0.5, 4.0}, {0.3, 0.3}, {8.0, 1.0}}};
+    auto Error = [&](double q)
+    {
+      const std::complex<double> s = std::complex<double>(0.0, 1.5) * (1.0 + 0.5i / q);
+      const auto chi = 0.3 / s + 4.0 / (s * s);
+      return std::abs(permittivity::Susceptibility(two_fluid, s) - chi) / std::abs(chi);
+    };
+    CHECK(Error(100.0) < 1.0 / (100.0 * 100.0));
+    CHECK_THAT(Error(100.0) / Error(1000.0), WithinRel(100.0, 1.0e-2));
+    const std::complex<double> s(-0.02, 1.5);
+    CHECK(std::abs(permittivity::Susceptibility(two_fluid, std::conj(s)) -
+                   std::conj(permittivity::Susceptibility(two_fluid, s))) <=
+          1.0e-14 * std::abs(permittivity::Susceptibility(two_fluid, s)));
+  }
+
+  // Free carriers, without a pole-residue form.
   CHECK(std::isinf(permittivity::StaticSusceptibility(terms)));
   CHECK(permittivity::PoleTerms(terms).empty());
   CHECK(permittivity::NonRationalTerms(terms).size() == 2);
-  CHECK(permittivity::IsRealFrequencyTerm(terms[0]));
-  CHECK(permittivity::IsRealFrequencyTerm(terms[1]));
-  CHECK_FALSE(permittivity::IsRealFrequencyTerm(drude[0]));
-  CHECK_THROWS(permittivity::Susceptibility(terms, {0.1, 1.0}));
+  CHECK(permittivity::IsConductorTerm(terms[0]));
+  CHECK(permittivity::IsConductorTerm(terms[1]));
+  CHECK_FALSE(permittivity::IsConductorTerm(drude[0]));
   CHECK(permittivity::IsPassiveByConstruction(terms));
 
   // Parameter checks.

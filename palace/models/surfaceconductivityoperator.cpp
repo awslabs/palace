@@ -66,7 +66,7 @@ void SurfaceConductivityOperator::SetUpBoundaryProperties(
   boundaries.reserve(conductivity.size());
   for (const auto &data : conductivity)
   {
-    MFEM_VERIFY((data.sigma > 0.0 || data.epsilon_r > 0.0) && data.mu_r > 0.0,
+    MFEM_VERIFY((data.sigma > 0.0 || data.permittivity) && data.mu_r > 0.0,
                 "Conductivity boundary has no conductivity or permittivity, or no "
                 "permeability defined!");
     MFEM_VERIFY(data.h >= 0.0, "Conductivity boundary should have non-negative thickness!");
@@ -105,8 +105,7 @@ void SurfaceConductivityOperator::SetUpBoundaryProperties(
     {
       auto &bdr = boundaries.emplace_back();
       bdr.sigma = data.sigma;
-      bdr.eps = data.epsilon_r;
-      bdr.terms = data.permittivity_terms;
+      bdr.permittivity = data.permittivity;
       bdr.mu = data.mu_r;
       bdr.h = h;
       bdr.attr_list = attrs;
@@ -166,10 +165,10 @@ void SurfaceConductivityOperator::PrintBoundaryInfo(const Units &units,
     {
       Mpi::Print(" {:d}: σ = {:.3e} S/m", attr,
                  units.Dimensionalize<Units::ValueType::CONDUCTIVITY>(bdr.sigma));
-      if (bdr.eps > 0.0)
+      if (bdr.permittivity)
       {
-        Mpi::Print(", ε = {:.3e}{}", bdr.eps,
-                   bdr.terms.empty() ? "" : " (frequency-dependent)");
+        Mpi::Print(", ε = {:.3e}{}", bdr.permittivity->eps_inf,
+                   bdr.permittivity->terms.empty() ? "" : " (frequency-dependent)");
       }
       if (bdr.h > 0.0)
       {
@@ -193,13 +192,6 @@ mfem::Array<int> SurfaceConductivityOperator::GetAttrList() const
   return attr_list;
 }
 
-bool SurfaceConductivityOperator::HasRealFrequencyTerms() const
-{
-  return std::ranges::any_of(
-      boundaries, [](const auto &bdr)
-      { return std::ranges::any_of(bdr.terms, permittivity::IsRealFrequencyTerm); });
-}
-
 std::complex<double>
 SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
                                             std::complex<double> omega) const
@@ -215,9 +207,10 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
   const auto &bdr = boundaries[group_idx];
   const std::complex<double> s = 1i * omega;
   std::complex<double> sigma = bdr.sigma;
-  if (bdr.eps > 0.0)
+  if (bdr.permittivity)
   {
-    sigma += s * (bdr.eps + permittivity::Susceptibility(bdr.terms, s));
+    sigma += s * (bdr.permittivity->eps_inf +
+                  permittivity::Susceptibility(bdr.permittivity->terms, s));
   }
   const std::complex<double> k = std::sqrt(s * bdr.mu * sigma);
   return (bdr.h > 0.0) ? k / bdr.mu * std::tanh(0.5 * k * bdr.h) : k / bdr.mu;

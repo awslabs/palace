@@ -2046,19 +2046,23 @@ TEST_CASE("Config conductivity boundary permittivity", "[config][Serial]")
        {"Permittivity", {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({mb})}}},
        {"Thickness", 0.2}});
   CHECK(film.sigma == 0.0);
-  CHECK(film.epsilon_r == 1.0);
-  REQUIRE(film.permittivity_terms.size() == 1);
-  CHECK(std::holds_alternative<config::MattisBardeenData>(film.permittivity_terms[0]));
+  REQUIRE(film.permittivity);
+  CHECK(film.permittivity->eps_inf == 1.0);
+  REQUIRE(film.permittivity->terms.size() == 1);
+  CHECK(std::holds_alternative<config::MattisBardeenData>(film.permittivity->terms[0]));
   const config::ConductivityData metal(
       {{"Attributes", {1}}, {"Conductivity", 5.8e7}, {"Permittivity", 2.0}});
   CHECK(metal.sigma == 5.8e7);
-  CHECK(metal.epsilon_r == 2.0);
-  CHECK(metal.permittivity_terms.empty());
+  REQUIRE(metal.permittivity);
+  CHECK(metal.permittivity->eps_inf == 2.0);
+  CHECK(metal.permittivity->terms.empty());
+  CHECK_FALSE(config::ConductivityData({{"Attributes", {1}}, {"Conductivity", 5.8e7}})
+                  .permittivity);
   CHECK_THROWS_WITH(
       config::ConductivityData({{"Attributes", {1}}, {"Thickness", 0.2}}),
       Catch::Matchers::ContainsSubstring("requires \"Conductivity\" or \"Permittivity\""));
 
-  // A superconducting film is rejected for eigenmode simulations.
+  // A superconducting film in an eigenmode simulation.
   json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
                  {"Model", {{"Mesh", "test.msh"}}},
                  {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
@@ -2068,9 +2072,7 @@ TEST_CASE("Config conductivity boundary permittivity", "[config][Serial]")
                       {"Permittivity",
                        {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({mb})}}}}}}}},
                  {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
-  CHECK_THROWS_WITH(IoData(config, false),
-                    Catch::Matchers::ContainsSubstring(
-                        "TabulatedConductivity permittivity terms are only supported"));
+  CHECK_NOTHROW(IoData(config, false));
 }
 
 TEST_CASE("Config frequency-dependent permittivity support gates", "[config][Serial]")
@@ -2132,7 +2134,7 @@ TEST_CASE("Config frequency-dependent permittivity support gates", "[config][Ser
       CHECK_NOTHROW(IoData(config, false));
     }
   }
-  SECTION("Conductor terms are defined at real frequencies within their table")
+  SECTION("Conductor term tables contain the frequencies of the simulation")
   {
     auto config = MakeConfig();
     config["Domains"]["Materials"][0]["Permittivity"] = {
@@ -2149,10 +2151,11 @@ TEST_CASE("Config frequency-dependent permittivity support gates", "[config][Ser
     CHECK_NOTHROW(IoData(mode, false));
     auto eigen = config;
     eigen["Problem"]["Type"] = "Eigenmode";
-    eigen["Solver"]["Eigenmode"] = {{"Target", 1.0}};
-    CHECK_THROWS_WITH(IoData(eigen, false),
-                      Catch::Matchers::ContainsSubstring(
-                          "TabulatedConductivity permittivity terms are only supported"));
+    eigen["Solver"]["Eigenmode"] = {{"Target", 1.0}, {"TargetUpper", 2.0}};
+    CHECK_NOTHROW(IoData(eigen, false));
+    eigen["Solver"]["Eigenmode"].erase("TargetUpper");  // 3 Target
+    CHECK_THROWS_WITH(IoData(eigen, false), Catch::Matchers::ContainsSubstring(
+                                                "outside a TabulatedConductivity"));
     auto outside = config;
     outside["Solver"]["Driven"]["Samples"] = {
         {{"MinFreq", 1.0}, {"MaxFreq", 3.0}, {"FreqStep", 1.0}}};

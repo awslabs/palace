@@ -504,8 +504,7 @@ object form of a [frequency-dependent permittivity](model.md#Frequency-dependent
 which adds its displacement and polarization currents to the conductivity in the surface
 impedance. With a `"MattisBardeen"` or `"TabulatedConductivity"` term, this models
 superconducting films without resolving the penetration depth in the mesh, when the film is
-wide compared to its thickness; these terms are supported for driven and boundary mode
-simulations.
+wide compared to its thickness.
 
 ## Interior boundaries
 

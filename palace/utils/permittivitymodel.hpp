@@ -29,10 +29,12 @@ namespace palace::permittivity
 // physical model, and positive parameters make W and D nonnegative.
 //
 // A conductor term (MattisBardeen, TabulatedConductivity) is the current J = σ(ω)E of its
-// carriers, χ(s) = σ(ω)/(ε₀s), defined at real frequencies only. Its stored energy is the
-// kinetic energy of the carriers in Brillouin's form, d(ω Re χ)/dω = −(dσ₂/dω)/ε₀, exact
-// for a London superconductor and approximate where the loss is large (above the gap of a
-// Mattis-Bardeen superconductor).
+// carriers, χ(s) = σ(ω)/(ε₀s), with σ(ω) given at real frequencies. Its stored energy is
+// the kinetic energy of the carriers, −Re χ(iω) = σ₂/(ωε₀), as for a Drude term: that of
+// Drude and London carriers, nonnegative for an inductive σ₂. At a complex frequency, σ is
+// continued from Re ω to first order, σ(Re ω) + i Im ω σ'(Re ω), which is accurate to
+// second order in Im ω / Re ω, so to O(1/Q²) for a mode of quality factor Q, and less near
+// the gap of a Mattis-Bardeen superconductor, where σ changes on a scale of Re ω.
 //
 // A PoleResidue term specifies a susceptibility, not a model of the polarization: the same
 // χ(s) has many realizations with different stored energies, and termwise energies depend
@@ -56,9 +58,8 @@ PoleTerms(const std::vector<config::PermittivityTermData> &terms);
 std::vector<config::PermittivityTermData>
 NonRationalTerms(const std::vector<config::PermittivityTermData> &terms);
 
-// Whether a term is defined at real frequencies only (a conductor term), so that it cannot
-// be evaluated at a complex frequency.
-bool IsRealFrequencyTerm(const config::PermittivityTermData &term);
+// Whether a term is a conductor term (MattisBardeen, TabulatedConductivity).
+bool IsConductorTerm(const config::PermittivityTermData &term);
 
 // Susceptibility χ(s) = Σₖ χₖ(s) at complex s.
 std::complex<double> Susceptibility(const std::vector<config::PermittivityTermData> &terms,

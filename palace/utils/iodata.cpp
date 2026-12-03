@@ -517,8 +517,9 @@ void IoData::CheckConfiguration()
     WarnPermittivityModelDefects();
   }
 
-  // The conductor terms of the materials and of the conductivity boundaries are defined at
-  // real frequencies, within their table.
+  // The tables of the conductor terms of the materials and of the conductivity boundaries
+  // contain the frequencies of the simulation: the samples, the frequency of a boundary
+  // mode, or the target range of an eigenmode simulation.
   std::vector<double> freqs;  // GHz
   if (problem.type == ProblemType::DRIVEN)
   {
@@ -528,40 +529,41 @@ void IoData::CheckConfiguration()
   {
     freqs = {solver.boundary_mode.freq};
   }
-  auto CheckConductorTerms = [&](const std::vector<config::PermittivityTermData> &terms)
+  else if (problem.type == ProblemType::EIGENMODE)
+  {
+    freqs = {solver.eigenmode.target, solver.eigenmode.target_upper};
+  }
+  auto CheckTables = [&freqs](const std::vector<config::PermittivityTermData> &terms)
   {
     for (const auto &term : terms)
     {
-      if (!permittivity::IsRealFrequencyTerm(term))
+      const auto *table = std::get_if<config::TabulatedConductivityData>(&term);
+      if (!table)
       {
         continue;
       }
-      MFEM_VERIFY(problem.type == ProblemType::DRIVEN ||
-                      problem.type == ProblemType::BOUNDARYMODE ||
-                      problem.type == ProblemType::ELECTROSTATIC ||
-                      problem.type == ProblemType::MAGNETOSTATIC,
-                  "MattisBardeen and TabulatedConductivity permittivity terms are only "
-                  "supported for Driven and BoundaryMode simulations!");
-      const auto *table = std::get_if<config::TabulatedConductivityData>(&term);
       for (double f : freqs)
       {
         const double omega = 2.0 * std::numbers::pi * 1.0e9 * f;
-        MFEM_VERIFY(omega > 0.0 &&
-                        (!table || (omega >= table->omega.front() * (1.0 - 1.0e-9) &&
-                                    omega <= table->omega.back() * (1.0 + 1.0e-9))),
-                    "Frequency " << f
-                                 << " GHz is not positive or lies outside a "
-                                    "TabulatedConductivity permittivity term!");
+        MFEM_VERIFY(omega >= table->omega.front() * (1.0 - 1.0e-9) &&
+                        omega <= table->omega.back() * (1.0 + 1.0e-9),
+                    "Frequency "
+                        << f
+                        << " GHz lies outside a TabulatedConductivity permittivity "
+                           "term!");
       }
     }
   };
   for (const auto &material : domains.materials)
   {
-    CheckConductorTerms(material.permittivity_terms);
+    CheckTables(material.permittivity_terms);
   }
   for (const auto &data : boundaries.conductivity)
   {
-    CheckConductorTerms(data.permittivity_terms);
+    if (data.permittivity)
+    {
+      CheckTables(data.permittivity->terms);
+    }
   }
 
   // Check that the provided domain and boundary objects are all supported by the requested

@@ -176,13 +176,18 @@ the field solve.
 The conductor terms, `MattisBardeen` and `TabulatedConductivity`, describe a
 superconductor or another conductor by its complex conductivity
 ``\sigma(\omega) = \sigma_1 - i\sigma_2``, ``\chi(s) = \sigma(\omega)/(\epsilon_0 s)``,
-usually with a `HighFrequencyLimit` of 1. They are defined at real frequencies only: they are supported
-for driven simulations, including wave ports, adaptive frequency sweeps, and circuit
-synthesis, and for boundary-mode simulations, but not for eigenmode simulations, and the
-simulated frequencies must lie within a table. Their stored energy is the kinetic energy of
-the carriers, ``-\epsilon_0^{-1}\,d\sigma_2/d\omega`` as a susceptibility, which is exact
-for a London superconductor and approximate above the gap of a Mattis-Bardeen
-superconductor, where the loss is large.
+usually with a `HighFrequencyLimit` of 1. They are supported for driven simulations,
+including wave ports, adaptive frequency sweeps, and circuit synthesis, and for
+boundary-mode and eigenmode simulations. The conductivity is given at real frequencies,
+which must lie within a table: the simulated frequencies, or the range from `Target` to
+`TargetUpper` of an eigenmode simulation. At the complex frequencies of the eigenvalue
+problem, ``\sigma`` is continued from the real part of the frequency to first order,
+``\sigma(\mathrm{Re}\,\omega) + i\,\mathrm{Im}\,\omega\,\sigma'(\mathrm{Re}\,\omega)``,
+which is accurate to second order in ``\mathrm{Im}\,\omega/\mathrm{Re}\,\omega``, so to
+``O(1/Q^2)`` for a mode of quality factor ``Q``, and less near the gap of a Mattis-Bardeen
+superconductor, where the conductivity changes on the scale of the frequency. Their stored
+energy is the kinetic energy of the carriers, ``\sigma_2/(\omega\epsilon_0)`` as a
+susceptibility, ``-\mathrm{Re}\,\chi``, as for a `Drude` term.
 
 The object form requires scalar permittivity and cannot be combined with `LossTan`;
 ordinary `Conductivity` remains additive. The high-frequency value uses the ordinary
@@ -213,7 +218,11 @@ meet `AdaptiveTol`. *Palace* prints each fit residual and warns when it exceeds 
 effective synthesis fit tolerance. Only the rational volume terms are realized exactly;
 the material-dependent port and absorbing-boundary responses and the native
 `DjordjevicSarkar` and conductor responses are fits. Their real-band fit control does not
-certify complex-plane or resonance accuracy.
+certify complex-plane or resonance accuracy. A Mattis-Bardeen conductivity changes abruptly
+at the gap frequency ``2\Delta/h``, which *Palace* warns of when it lies inside the band:
+split the band there. The interpolant of a `TabulatedConductivity` is only once
+continuously differentiable, which the fits represent less well than a smooth conductivity:
+sample it densely, or use a `MattisBardeen` or `Drude` term where possible.
 
 ### Energy and postprocessing
 

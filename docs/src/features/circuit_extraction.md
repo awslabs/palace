@@ -124,8 +124,6 @@ of the driven solver as well as the following additional files:
     and imaginary parts of the corresponding eigenvectors in the synthesized node space. An
     HDM error is NaN when a wave port mode does not converge at the complex frequency of the
     estimate, so that the error is not evaluated; *Palace* warns which estimates these are.
-    The errors are also NaN with `MattisBardeen` or `TabulatedConductivity` permittivity
-    terms, which are defined at real frequencies only.
     A root with ``\mathrm{Im}~f < 0`` grows in time, which its quality factor, from
     ``|\mathrm{Im}~f|``, does not show: the poles of the AAA fits of frequency-dependent
     boundaries, for example of wave ports in lossy or frequency-dependent media, are not

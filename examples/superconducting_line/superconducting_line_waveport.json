@@ -95,7 +95,7 @@
       "KSPType": "GMRES",
       "Tol": 1.0e-8,
       "MaxIts": 500,
-      "MGMaxLevels": 1  // Sparse direct preconditioner: the thin SiO₂ layer stretches the elements
+      "MGMaxLevels": 1  // Sparse direct preconditioner, faster for this small model
     }
   }
 }

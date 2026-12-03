@@ -26,14 +26,23 @@ struct Overloaded : Ts...
   using Ts::operator()...;
 };
 
-// χ(s) = σ(ω)/s of a conductor term, defined at s = iω with ω > 0 only.
+// χ(s) = σ(ω)/s of a conductor term at s = iω, with σ continued to a complex ω from Re ω
+// to first order, σ(Re ω) + i Im ω σ'(Re ω) (see the header), and σ(-ω*) = σ(ω)* of a real
+// response for Re ω < 0.
 template <typename T>
 std::complex<double> ConductorSusceptibility(const T &t, std::complex<double> s)
 {
-  MFEM_VERIFY(s.real() == 0.0 && s.imag() > 0.0,
-              "MattisBardeen and TabulatedConductivity permittivity terms are only defined "
-              "at real, positive frequencies!");
-  return conductivity::Conductivity(t, s.imag()) / s;
+  const std::complex<double> omega(s.imag(), -s.real());
+  MFEM_VERIFY(omega.real() != 0.0, "MattisBardeen and TabulatedConductivity permittivity "
+                                   "terms are not defined at zero frequency!");
+  const double w = std::abs(omega.real());
+  std::complex<double> sigma = conductivity::Conductivity(t, w);
+  if (omega.imag() != 0.0)
+  {
+    sigma += std::complex<double>(0.0, omega.imag()) *
+             conductivity::ConductivityDerivative(t, w);
+  }
+  return ((omega.real() > 0.0) ? sigma : std::conj(sigma)) / s;
 }
 
 std::complex<double> TermSusceptibility(const config::PermittivityTermData &term,
@@ -72,7 +81,7 @@ std::complex<double> TermSusceptibility(const config::PermittivityTermData &term
 // (see the header): a relaxation b₀/(s + a₀) stores a₀b₀/(ω² + a₀²) = Re χ, and an
 // oscillator b₀/(s² + a₁s + a₀) stores (b₀ω² + a₀b₀)/((a₀ − ω²)² + a₁²ω²), the averages
 // of W with ⟨x ẋ⟩ = 0. A conductor term stores the kinetic energy of its carriers,
-// d(ω Re χ)/dω = −dσ₂/dω. A PoleResidue term specifies no stored energy
+// −Re χ = σ₂/ω, as a Drude term. A PoleResidue term specifies no stored energy
 // (HasStoredEnergy), except an exact zero pole, which has zero additional stored energy by
 // convention (see the header).
 double TermStoredEnergy(const config::PermittivityTermData &term, double omega)
@@ -103,9 +112,9 @@ double TermStoredEnergy(const config::PermittivityTermData &term, double omega)
                                    (w2 + t.omega_lower * t.omega_lower));
                  },
                  [omega](const config::MattisBardeenData &t)
-                 { return conductivity::ConductivityDerivative(t, omega).imag(); },
+                 { return -conductivity::Conductivity(t, omega).imag() / omega; },
                  [omega](const config::TabulatedConductivityData &t)
-                 { return conductivity::ConductivityDerivative(t, omega).imag(); }},
+                 { return -conductivity::Conductivity(t, omega).imag() / omega; }},
       term);
 }
 
@@ -256,7 +265,10 @@ PoleTerms(const std::vector<config::PermittivityTermData> &terms)
                             }
                           },
                           [&](const config::PermittivityPoleData &t)
-                          { AppendPole(t.pole, t.residue, poles); }, [](const auto &) {}},
+                          { AppendPole(t.pole, t.residue, poles); },
+                          [](const config::DjordjevicSarkarData &) {},
+                          [](const config::MattisBardeenData &) {},
+                          [](const config::TabulatedConductivityData &) {}},
                term);
   }
   return poles;
@@ -271,12 +283,12 @@ NonRationalTerms(const std::vector<config::PermittivityTermData> &terms)
                        {
                          return std::holds_alternative<config::DjordjevicSarkarData>(
                                     term) ||
-                                IsRealFrequencyTerm(term);
+                                IsConductorTerm(term);
                        });
   return nonrational;
 }
 
-bool IsRealFrequencyTerm(const config::PermittivityTermData &term)
+bool IsConductorTerm(const config::PermittivityTermData &term)
 {
   return std::holds_alternative<config::MattisBardeenData>(term) ||
          std::holds_alternative<config::TabulatedConductivityData>(term);

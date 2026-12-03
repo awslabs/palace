@@ -823,6 +823,45 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     WarnResonances(fmt::format("The absorbing boundary (attributes {})",
                                fmt::join(farfield_attrs, ", ")),
                    farfield_attrs);
+
+    // The conductivity of a Mattis-Bardeen term changes abruptly at the gap frequency 2Δ/h,
+    // the onset of pair breaking, which the fits of the conductor terms do not represent.
+    std::vector<std::string> gaps;
+    auto AddGaps = [&](const std::vector<config::PermittivityTermData> &terms,
+                       const std::string &name, const std::vector<int> &attrs)
+    {
+      for (const auto &term : terms)
+      {
+        const auto *mb = std::get_if<config::MattisBardeenData>(&term);
+        if (mb && 2.0 * mb->omega_gap >= sweep_omega_min &&
+            2.0 * mb->omega_gap <= sweep_omega_max)
+        {
+          gaps.push_back(fmt::format("{:.6g} GHz ({} with attributes {})",
+                                     2.0 * mb->omega_gap * unit_GHz, name,
+                                     fmt::join(attrs, ", ")));
+        }
+      }
+    };
+    for (const auto &material : iodata.domains.materials)
+    {
+      AddGaps(material.permittivity_terms, "material", material.attributes);
+    }
+    for (const auto &data : iodata.boundaries.conductivity)
+    {
+      if (data.permittivity)
+      {
+        AddGaps(data.permittivity->terms, "conductivity boundary", data.attributes);
+      }
+    }
+    if (!gaps.empty())
+    {
+      Mpi::Warning(
+          "The gap frequency 2Δ/h of a MattisBardeen permittivity term lies inside "
+          "the band of the sweep, at {}!\nCircuit synthesis fits the conductor "
+          "terms, which change abruptly at the gap, and can miss AdaptiveTol "
+          "there: split the band at the gap frequency.\n",
+          fmt::join(gaps, ", "));
+    }
   }
   // Floor the fit/rank tolerances at the synthesis EVP accuracy floor: resolving finer than
   // the port modes are solved just chases eigensolver noise (see
@@ -4143,20 +4182,6 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
     return;
   }
   MPI_Comm comm = space_op.GetComm();
-  if (space_op.GetMaterialOp().HasRealFrequencyPermittivity() ||
-      space_op.GetSurfaceTerms().GetSurfaceConductivityOp().HasRealFrequencyTerms())
-  {
-    // The operator of a conductor permittivity term has no value at a complex frequency.
-    for (auto &est : estimates)
-    {
-      est.errors_available = false;
-      est.error_abs = est.error_bkwd = std::numeric_limits<double>::quiet_NaN();
-    }
-    Mpi::Warning(comm, "Errors of synthesized-system eigenvalue estimates not evaluated "
-                       "(NaN), as MattisBardeen and TabulatedConductivity permittivity "
-                       "terms are defined at real frequencies only!\n");
-    return;
-  }
   const std::size_t n_basis = V.size();
 
   // The synthesized matrices are the reduced pencil conjugated by the diagonal port

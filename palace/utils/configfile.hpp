@@ -448,6 +448,14 @@ using PermittivityTermData =
     std::variant<DrudeData, DebyeData, LorentzData, PermittivityPoleData,
                  DjordjevicSarkarData, MattisBardeenData, TabulatedConductivityData>;
 
+// The object form of a frequency-dependent relative permittivity, ε(s) = ε∞ + Σₖ χₖ(s).
+struct PermittivityModelData
+{
+public:
+  double eps_inf = 1.0;
+  std::vector<PermittivityTermData> terms = {};
+};
+
 struct MaterialData
 {
 public:
@@ -611,10 +619,8 @@ public:
   double sigma = 0.0;
 
   // Optional relative permittivity of the conductor, for the displacement and polarization
-  // currents in its surface impedance: the high-frequency limit ε∞ (zero if not given) and
-  // additive frequency-dependent terms, as for MaterialData.
-  double epsilon_r = 0.0;
-  std::vector<PermittivityTermData> permittivity_terms = {};
+  // currents in its surface impedance (a number is ε∞ without terms).
+  std::optional<PermittivityModelData> permittivity;
 
   // Conductor relative permeability.
   double mu_r = 1.0;

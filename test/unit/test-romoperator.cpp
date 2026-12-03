@@ -1386,70 +1386,178 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
 }
 
+namespace
+{
+
+// A synthesis over 1 to 100 GHz of the lumped port mode of a 1 cm cube in a conductor, with
+// the permittivity term term.
+json ConductorCubeConfig(const fs::path &dir, const json &term, double adaptive_tol)
+{
+  json config;
+  config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", dir}};
+  config["Model"] = {
+      {"Mesh", fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_1_1_1_tet.msh"},
+      {"L0", 1.0e-2},
+      {"Refinement", json::object({})},
+      {"CrackInternalBoundaryElements", false}};
+  config["Domains"] = {
+      {"Materials",
+       {{{"Attributes", {1}},
+         {"Permittivity",
+          {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({term})}}}}}}};
+  config["Boundaries"] = {{"LumpedPort",
+                           {{{"Index", 1},
+                             {"R", 2000.0},
+                             {"Excitation", 1},
+                             {"Attributes", {100}},
+                             {"Direction", "+X"}}}}};
+  config["Solver"] = {{"Order", 1},
+                      {"Device", "CPU"},
+                      {"Driven",
+                       {{"AdaptiveTol", adaptive_tol},
+                        {"AdaptiveCircuitSynthesis", true},
+                        {"MinFreq", 1.0},
+                        {"MaxFreq", 100.0},
+                        {"FreqStep", 1.0}}}};
+  return config;
+}
+
+}  // namespace
+
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
-                 "RomOperator synthesizes a conductor permittivity term",
+                 "RomOperator synthesizes conductor permittivity terms",
                  "[romoperator][Serial][Parallel]")
 {
-  // The lumped port mode of a 1 cm cube in a medium of conductivity 0.22 S/m, as a zero
-  // pole of the permittivity (r = σ/ε₀) and as a tabulated conductivity, which is fit over
-  // the band. The circuits have the same root, whose error on the full model is not
-  // evaluated for the conductor term, defined at real frequencies only.
-  const double r = 2.5e10, sigma = r * electromagnetics::epsilon0_;
-  auto Synthesize = [&](const json &term)
+  // The lumped port mode of a 1 cm cube in a conductor of σₙ = 0.22 S/m, as a
+  // Mattis-Bardeen term (2Δ/h = 650 GHz) and as a table of the conductivity σₙ/(1 + iωτ) of
+  // a Drude metal (1/2πτ = 10 GHz) at 20 points per decade, fit over 1 to 100 GHz.
+  // Eliminating the auxiliary states of the synthesized circuit gives the reduced model, to
+  // the fit tolerance relative to the projected frequency-dependent operator: AdaptiveTol =
+  // 1e-6 for the Mattis-Bardeen term, and 1e-3 for the table, whose interpolant, only once
+  // continuously differentiable, the rational fits represent less well.
+  constexpr double sigma_n = 0.22, tau = 1.0 / (2.0 * std::numbers::pi * 10.0e9);
+  json table = {{"Type", "TabulatedConductivity"},
+                {"Frequency", json::array()},
+                {"Sigma1", json::array()},
+                {"Sigma2", json::array()}};
+  for (int k = 0; k <= 52; k++)
   {
-    json config;
-    config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
-    config["Model"] = {{"Mesh", fs::path(PALACE_TEST_DATA_DIR) /
-                                    "lumpedport_mesh/cube_mesh_1_1_1_tet.msh"},
-                       {"L0", 1.0e-2},
-                       {"Refinement", json::object({})},
-                       {"CrackInternalBoundaryElements", false}};
-    config["Domains"] = {
-        {"Materials",
-         {{{"Attributes", {1}},
-           {"Permittivity", {{"HighFrequencyLimit", 1.0}, {"Terms", {term}}}}}}}};
-    config["Boundaries"] = {{"LumpedPort",
-                             {{{"Index", 1},
-                               {"R", 2000.0},
-                               {"Excitation", 1},
-                               {"Attributes", {100}},
-                               {"Direction", "+X"}}}}};
-    config["Solver"] = {{"Order", 1},
-                        {"Device", "CPU"},
-                        {"Driven",
-                         {{"AdaptiveTol", 1.0e-3},
-                          {"AdaptiveCircuitSynthesis", true},
-                          {"MinFreq", 1.0},
-                          {"MaxFreq", 1000.0},
-                          {"FreqStep", 10.0}}}};
-    IoData iodata(config, false);
+    const double f = 0.5 * std::pow(10.0, k / 20.0);
+    const auto sigma =
+        sigma_n / std::complex<double>(1.0, 2.0 * std::numbers::pi * 1.0e9 * f * tau);
+    table["Frequency"].push_back(f);
+    table["Sigma1"].push_back(sigma.real());
+    table["Sigma2"].push_back(-sigma.imag());
+  }
+  const json mb = {{"Type", "MattisBardeen"},
+                   {"NormalConductivity", sigma_n},
+                   {"Temperature", 4.2},
+                   {"Gap", 1.343e-3}};
+  const auto [term, tol] =
+      GENERATE_COPY(std::make_pair(mb, 1.0e-6), std::make_pair(table, 1.0e-3));
+  CAPTURE(term["Type"], tol);
+  const auto config = ConductorCubeConfig(temp_dir, term, tol);
+  IoData iodata(config, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh_io);
+  RomOperatorTest prom_op(iodata, space_op, 10);
+  prom_op.AddLumpedPortModesForSynthesis();
+  const auto matrices = prom_op.CalculateNormalizedPROMMatrices(iodata.units);
+
+  // The augmented pencil of the circuit without the units and the scaling of the port row,
+  // and the reduced model with the projection of the frequency-dependent operator.
+  MPI_Comm comm = Mpi::World();
+  const long n = static_cast<long>(prom_op.GetReducedDimension());
+  const long n_aug = matrices.L_inv->rows();
+  REQUIRE(n_aug > n);
+  Eigen::VectorXcd v_inv = Eigen::VectorXcd::Ones(n_aug);
+  v_inv(0) = 1.0 / prom_op.GetOrthR()(0, 0);
+  const auto &units = iodata.units;
+  auto unscale = [&](const std::unique_ptr<Eigen::MatrixXcd> &A, double scale)
+  {
+    return A ? Eigen::MatrixXcd(scale * v_inv.asDiagonal() * (*A) * v_inv.asDiagonal())
+             : Eigen::MatrixXcd(Eigen::MatrixXcd::Zero(n_aug, n_aug));
+  };
+  const auto Ka =
+      unscale(matrices.L_inv, units.GetScaleFactor<Units::ValueType::INDUCTANCE>());
+  const auto Ca =
+      unscale(matrices.R_inv, units.GetScaleFactor<Units::ValueType::IMPEDANCE>());
+  const auto Ma =
+      unscale(matrices.C, 1.0 / units.GetScaleFactor<Units::ValueType::CAPACITANCE>());
+  const auto &V = prom_op.GetBasis();
+  REQUIRE(static_cast<long>(V.size()) == n);
+  auto ProjectedA2 = [&](double omega)
+  {
+    Eigen::MatrixXcd A2r = Eigen::MatrixXcd::Zero(n, n);
+    auto A2 = space_op.GetExtraSystemMatrix<ComplexOperator>(omega, Operator::DIAG_ZERO);
+    REQUIRE(A2);
+    ComplexVector x(V[0].Size()), y(V[0].Size());
+    x.UseDevice(true);
+    y.UseDevice(true);
+    for (long j = 0; j < n; j++)
+    {
+      x.Real() = V[j];
+      x.Imag() = 0.0;
+      A2->Mult(x, y);
+      for (long i = 0; i < n; i++)
+      {
+        A2r(i, j) = {linalg::Dot(comm, V[i], y.Real()), linalg::Dot(comm, V[i], y.Imag())};
+      }
+    }
+    return A2r;
+  };
+  const auto &Kr = prom_op.GetKr(), &Cr = prom_op.GetCr(), &Mr = prom_op.GetMr();
+  const double omega_min = iodata.solver.driven.sample_f.front();
+  const double omega_max = iodata.solver.driven.sample_f.back();
+  double err = 0.0, scale = 0.0;
+  for (int k = 0; k <= 32; k++)
+  {
+    const double omega = omega_min * std::pow(omega_max / omega_min, k / 32.0);
+    const std::complex<double> iw(0.0, omega);
+    const Eigen::MatrixXcd A = Ka + iw * Ca - omega * omega * Ma;
+    const Eigen::MatrixXcd schur =
+        A.topLeftCorner(n, n) -
+        A.topRightCorner(n, n_aug - n) * A.bottomRightCorner(n_aug - n, n_aug - n)
+                                             .fullPivLu()
+                                             .solve(A.bottomLeftCorner(n_aug - n, n));
+    const Eigen::MatrixXcd A2r = ProjectedA2(omega);
+    const Eigen::MatrixXcd diff = schur - (Kr + iw * Cr - omega * omega * Mr) - A2r;
+    REQUIRE(diff.allFinite());
+    err = std::max(err, diff.cwiseAbs().maxCoeff());
+    scale = std::max(scale, A2r.cwiseAbs().maxCoeff());
+  }
+  CAPTURE(err, scale);
+  REQUIRE(scale > 0.0);
+  CHECK(err <= iodata.solver.driven.adaptive_tol * scale);
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator warns of a Mattis-Bardeen gap inside the synthesis band",
+                 "[romoperator][Serial][Parallel]")
+{
+  // The cube of the previous test in a Mattis-Bardeen conductor: a gap of 0.1 meV puts
+  // 2Δ/h = 48.4 GHz inside the band, which is warned of, and that of Nb, 650 GHz, does not.
+  const std::string warning = "The gap frequency 2Δ/h of a MattisBardeen permittivity term "
+                              "lies inside the band of the sweep, at 48.";
+  for (const auto &[gap, warned] :
+       std::vector<std::pair<double, bool>>{{0.1e-3, true}, {1.343e-3, false}})
+  {
+    CAPTURE(gap);
+    const json mb = {{"Type", "MattisBardeen"},
+                     {"NormalConductivity", 0.22},
+                     {"Temperature", 0.1},
+                     {"Gap", gap}};
+    IoData iodata(ConductorCubeConfig(temp_dir, mb, 1.0e-3), false);
     auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
     SpaceOperator space_op(iodata, mesh_io);
-    RomOperatorTest prom_op(iodata, space_op, 10);
-    prom_op.AddLumpedPortModesForSynthesis();
-    const auto matrices = prom_op.CalculateNormalizedPROMMatrices(iodata.units);
-    const auto eigs = RomOperatorTest::ComputeEigenvalueEstimates(
-        *matrices.L_inv, matrices.R_inv.get(), *matrices.C, 1.0, 1000.0);
-    REQUIRE(eigs.size() == 1);
     const auto out =
-        test::CaptureStdout([&] { prom_op.PrintPROMMatrices(iodata.units, temp_dir); });
-    return std::make_pair(eigs[0], out);
-  };
-  const auto [pole, pole_out] =
-      Synthesize({{"Type", "PoleResidue"}, {"Pole", 0.0}, {"Residue", r}});
-  const auto [table, table_out] = Synthesize({{"Type", "TabulatedConductivity"},
-                                              {"Frequency", {1.0, 1000.0}},
-                                              {"Sigma1", {sigma, sigma}},
-                                              {"Sigma2", {0.0, 0.0}}});
-  CHECK_THAT(table.freq_re_GHz, WithinRel(pole.freq_re_GHz, 1.0e-6));
-  CHECK_THAT(table.freq_im_GHz, WithinRel(pole.freq_im_GHz, 1.0e-6));
-  if (Mpi::Root(Mpi::World()))
-  {
-    const std::string warning =
-        "eigenvalue estimates not evaluated (NaN), as MattisBardeen "
-        "and TabulatedConductivity permittivity terms";
-    CHECK(table_out.find(warning) != std::string::npos);
-    CHECK(pole_out.find(warning) == std::string::npos);
+        test::CaptureStdout([&] { RomOperatorTest prom_op(iodata, space_op, 10); });
+    if (Mpi::Root(Mpi::World()))
+    {
+      CAPTURE(out);
+      CHECK((out.find(warning) != std::string::npos) == warned);
+      CHECK((out.find("(material with attributes 1)") != std::string::npos) == warned);
+    }
   }
 }
 
@@ -3863,14 +3971,15 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   const auto mesh_path = fs::path(PALACE_TEST_DATA_DIR) /
                          "regression/input/rational_impedance/mesh/parallel_plate.msh";
   const auto types = GENERATE(as<std::string>{}, "Conductivity", "RationalImpedance",
-                              "Conductivity+RationalImpedance");
+                              "Conductivity+RationalImpedance", "Film");
   CAPTURE(types);
-  const bool conductivity = types.find("Conductivity") != std::string::npos;
+  const bool film = (types == "Film");
+  const bool conductivity = film || types.find("Conductivity") != std::string::npos;
   const bool rational = types.find("RationalImpedance") != std::string::npos;
 
   // Parallel plates (attribute 2) between PMC side walls (3), a lumped port (4) and a
-  // termination (5): finite conductivity plates or PEC, and a series RLC sheet termination
-  // (notch at 10 GHz, inside the band) or PEC.
+  // termination (5): finite conductivity plates, Mattis-Bardeen Nb films of 0.2 μm, or PEC,
+  // and a series RLC sheet termination (notch at 10 GHz, inside the band) or PEC.
   json pec = json::array();
   json boundaries = {
       {"PMC", {{"Attributes", json::array({3})}}},
@@ -3879,7 +3988,19 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                                                 {"R", 50.0},
                                                 {"Direction", "+Y"},
                                                 {"Excitation", uint(1)}})})}};
-  if (conductivity)
+  if (film)
+  {
+    const json mb = {{"Type", "MattisBardeen"},
+                     {"NormalConductivity", 1.605e7},
+                     {"Temperature", 4.2},
+                     {"Gap", 1.343e-3}};
+    boundaries["Conductivity"] = json::array({json::object(
+        {{"Attributes", json::array({2})},
+         {"Permittivity", {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({mb})}}},
+         {"Thickness", 2.0e-4},
+         {"External", true}})});
+  }
+  else if (conductivity)
   {
     boundaries["Conductivity"] = json::array(
         {json::object({{"Attributes", json::array({2})}, {"Conductivity", 1.0e5}})});
@@ -3952,7 +4073,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     }
     return poles.size();
   };
-  CHECK((num_poles("surfsigma_0") > 0) == conductivity);
+  if (!film)
+  {
+    CHECK((num_poles("surfsigma_0") > 0) == conductivity);
+  }
   CHECK(num_poles("rationalz_0") == (rational ? 2 : 0));
 
   // The augmented pencil Kₐ + iωCₐ − ω²Mₐ of the circuit: the synthesized L⁻¹, R⁻¹ and C

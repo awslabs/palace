@@ -18,7 +18,6 @@
 #include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
-#include "utils/permittivitymodel.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -218,9 +217,9 @@ TEST_CASE("SurfaceConductivityOperator interior sheets",
 TEST_CASE("SurfaceConductivityOperator conductor permittivity",
           "[surfaceimpedanceoperator][Serial][Parallel]")
 {
-  // The surface admittance iω/Z = (k/μ) tanh(kh/2), k² = iωμ(σ + iω(ε∞ + χ(iω))), of the
-  // exterior attribute 1: the finite-thickness formula of a constant conductivity, and the
-  // films of a Drude metal and of a Mattis-Bardeen superconductor.
+  // The surface admittance iω/Z = (k/μ) tanh(kh/2), k² = iωμ(σ + iωε(ω)), of the exterior
+  // attribute 1, against closed forms: the finite-thickness formula of a constant
+  // conductivity, the half-space limit of a thick conductor, and a dielectric.
   auto serial_mesh = MakeInteriorBoundaryMesh();
   if (Mpi::Size(Mpi::World()) > serial_mesh.GetNE())
   {
@@ -239,52 +238,57 @@ TEST_CASE("SurfaceConductivityOperator conductor permittivity",
                                          palace_mesh.Get());
     return op.EvaluateScalar(0, omega);
   };
-  const double h = GENERATE(0.0, 0.3);
-  CAPTURE(h);
   config::ConductivityData data;
   data.attributes = {1};
   data.mu_r = mu;
-  data.h = h;
 
-  // HFSS finite-thickness formula, with skin depth δ and ν = h/δ.
-  data.sigma = sigma;
-  for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {1.5, 0.2}})
+  SECTION("HFSS finite-thickness formula")
   {
-    const auto delta = std::sqrt(2.0 / (mu * sigma * omega)), nu = h / delta;
-    const auto Z =
-        (h > 0.0) ? ((std::sinh(nu) + std::sin(nu)) + 1i * (std::sinh(nu) - std::sin(nu))) /
-                        ((std::cosh(nu) - std::cos(nu)) * sigma * delta)
-                  : (1.0 + 1i) / (sigma * delta);
-    CHECK(std::abs(Admittance(data, omega) - 1i * omega / Z) <
-          1.0e-12 * std::abs(1i * omega / Z));
+    // With skin depth δ and ν = h/δ, at a real and a complex frequency.
+    const double h = GENERATE(0.0, 0.3);
+    CAPTURE(h);
+    data.sigma = sigma;
+    data.h = h;
+    for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {1.5, 0.2}})
+    {
+      const auto delta = std::sqrt(2.0 / (mu * sigma * omega)), nu = h / delta;
+      const auto Z =
+          (h > 0.0)
+              ? ((std::sinh(nu) + std::sin(nu)) + 1i * (std::sinh(nu) - std::sin(nu))) /
+                    ((std::cosh(nu) - std::cos(nu)) * sigma * delta)
+              : (1.0 + 1i) / (sigma * delta);
+      CHECK(std::abs(Admittance(data, omega) - 1i * omega / Z) <
+            1.0e-12 * std::abs(1i * omega / Z));
+    }
   }
 
-  // Films with a frequency-dependent permittivity, also at a complex frequency for the
-  // Drude metal, and at a real one for the superconductor.
-  auto Film = [&](const config::PermittivityTermData &term, std::complex<double> omega)
+  SECTION("Thick conductor")
   {
-    const std::complex<double> s = 1i * omega;
-    const auto chi = permittivity::Susceptibility({term}, s);
-    const auto k = std::sqrt(s * mu * (s * (1.0 + chi)));
-    return (h > 0.0) ? k / mu * std::tanh(0.5 * k * h) : k / mu;
-  };
-  data.sigma = 0.0;
-  data.epsilon_r = 1.0;
-  const config::DrudeData drude{30.0, 0.5};
-  data.permittivity_terms = {drude};
-  for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {1.5, 0.2}})
-  {
-    const auto ref = Film(drude, omega);
+    // At h/δ = 10³, beyond the overflow of the cosh and sinh of the HFSS form (h/δ ≈ 710),
+    // the admittance is that of the half-space, (1 + i)/(σδ).
+    constexpr double omega = 1.5;
+    const double delta = std::sqrt(2.0 / (mu * sigma * omega));
+    data.sigma = sigma;
+    data.h = 1.0e3 * delta;
+    const auto ref = 1i * omega * sigma * delta / (1.0 + 1i);
     CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
   }
-  const config::MattisBardeenData mb{50.0, 2.0, 0.5};
-  data.permittivity_terms = {mb};
-  for (double omega : {0.5, 3.0, 6.0})
+
+  SECTION("Dielectric")
   {
-    const auto ref = Film(mb, omega);
+    // A lossless dielectric layer, σ = 0 and ε = 4: k = iω√(με), and iω/Z = iω√(ε/μ) for
+    // the half-space, times i tan(ω√(με) h/2) for a thickness h.
+    const double h = GENERATE(0.0, 0.3);
+    CAPTURE(h);
+    constexpr double eps = 4.0, omega = 1.5;
+    data.permittivity = config::PermittivityModelData{eps};
+    data.h = h;
+    const std::complex<double> half_space = 1i * omega * std::sqrt(eps / mu);
+    const auto ref = (h > 0.0)
+                         ? half_space * 1i * std::tan(0.5 * omega * std::sqrt(mu * eps) * h)
+                         : half_space;
     CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
   }
-  CHECK_THROWS(Admittance(data, {3.0, 0.2}));
 }
 
 TEST_CASE("SurfaceImpedanceOperator", "[surfaceimpedanceoperator][Serial][Parallel]")

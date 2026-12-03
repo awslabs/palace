@@ -1578,8 +1578,7 @@ TEST_CASE("ModeEigenSolver Mattis-Bardeen slab and film",
   config::MaterialData slab;
   slab.permittivity_terms = {mb};
   config::ConductivityData film;
-  film.epsilon_r = 1.0;
-  film.permittivity_terms = {mb};
+  film.permittivity = config::PermittivityModelData{1.0, {mb}};
   film.h = d;
   film.external = true;
   for (double freq_ghz : {100.0, 600.0, 1000.0})

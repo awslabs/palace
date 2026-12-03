@@ -329,7 +329,8 @@ void MaterialOperator::SetUpMaterialProperties(
       MFEM_VERIFY(
           std::ranges::all_of(data.epsilon_r.s, [](double x) { return std::isfinite(x); }),
           "Electrostatic problem type requires a finite static material "
-          "permittivity, which a pole at zero frequency (Drude) does not have!");
+          "permittivity, which a pole at zero frequency (Drude) or a conductor term "
+          "(MattisBardeen, TabulatedConductivity) does not have!");
       if (!internal::mat::IsIdentity(data.mu_r) || internal::mat::IsValid(data.sigma) ||
           std::abs(data.lambda_L) > 0.0)
       {
@@ -680,17 +681,6 @@ bool MaterialOperator::HasFrequencyDependentPermittivityA2() const
   return std::ranges::any_of(
       frequency_dependent_materials, [](const auto &fd)
       { return fd.support && (!fd.pole_terms.empty() || !fd.nonrational_terms.empty()); });
-}
-
-bool MaterialOperator::HasRealFrequencyPermittivity() const
-{
-  return std::ranges::any_of(
-      frequency_dependent_materials,
-      [](const auto &fd)
-      {
-        return fd.support &&
-               std::ranges::any_of(fd.nonrational_terms, permittivity::IsRealFrequencyTerm);
-      });
 }
 
 double MaterialOperator::GetMaxMuEpsilon() const

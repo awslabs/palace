@@ -111,6 +111,7 @@ function generate_superconducting_line_mesh(;
     gmsh.model.mesh.generate(dim)
     gmsh.model.mesh.setOrder(order)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
+    gmsh.option.setNumber("Mesh.Binary", 1)
     gmsh.write(joinpath(@__DIR__, filename))
     if verbose > 0
         println("Wrote $(joinpath(@__DIR__, filename))")

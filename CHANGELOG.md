@@ -31,11 +31,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     complex conductivity `σ(ω) = σ₁ - iσ₂`: the Mattis-Bardeen theory in the local limit,
     with the weak-coupling BCS gap at the temperature, or tabulated `σ₁` and `σ₂`. They are
     supported for driven simulations, with wave ports, adaptive frequency sweeps, and
-    circuit synthesis, and for boundary mode simulations; their stored energy is the
-    kinetic energy of the carriers. Finite conductivity boundaries take an optional
-    `"Permittivity"` of the conductor, a number or a frequency-dependent permittivity, so
-    that superconducting films can be modeled by their surface impedance. SchemaVer 6-2-0
-    [PR 1309](https://github.com/awslabs/palace/pull/1309).
+    circuit synthesis, and for boundary mode and eigenmode simulations, with the
+    conductivity continued to the complex eigenfrequencies to first order; their stored
+    energy is the kinetic energy of the carriers. Finite conductivity boundaries take an
+    optional `"Permittivity"` of the conductor, a number or a frequency-dependent
+    permittivity, so that superconducting films can be modeled by their surface impedance.
+    SchemaVer 6-2-0 [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Interface Changes
 
@@ -83,6 +84,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     quasi-TEM mode was nearly zero, and the electric energy of a mode with a longitudinal
     field was incomplete (a TM mode of a hollow guide lost 36% to 41% of it).
     [PR 1308](https://github.com/awslabs/palace/pull/1308).
+  - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
+    than about 700 skin depths, which was NaN and aborted the solve.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Documentation
 

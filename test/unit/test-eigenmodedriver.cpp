@@ -31,6 +31,7 @@
 #include "models/spaceoperator.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/constants.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/omp.hpp"
@@ -993,6 +994,56 @@ TEST_CASE_METHOD(
     CAPTURE(found_all.f[k], found_all.backward_error[k]);
     CHECK(found_all.backward_error[k] <= 1.0e-8);
     CHECK(found_all.f[k].imag() > 0.0);  // Lossy
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Eigenmode driver: a conductor term against the exact two-fluid model",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // The slab of the partially filled cavity as a two-fluid conductor, with a London depth
+  // of 0.6 cm and a normal-fluid conductivity of 1e-3 S/m: exactly, with "LondonDepth" and
+  // "Conductivity", and as a TabulatedConductivity term of the same σ(ω) = σ_c - i/(μ₀λ²ω),
+  // which the nonlinear eigensolver continues to the complex eigenfrequencies from their
+  // real part to first order. The eigenfrequencies agree to second order in Im f / Re f.
+  constexpr double lambda = 0.6, sigma_c = 1.0e-3, L0 = 1.0e-2;
+  const auto mesh = WriteSlabMesh(temp_dir);
+  auto exact = SlabConfig(mesh, 2, 8.0, "Default");
+  auto table = exact;
+  exact["Domains"]["Materials"][1] = {{"Attributes", {2}},
+                                      {"Permittivity", slab_eps_inf},
+                                      {"Conductivity", sigma_c},
+                                      {"LondonDepth", lambda}};
+  const double omega_sigma2 =
+      1.0 / (electromagnetics::mu0_ * (lambda * L0) * (lambda * L0));
+  const std::vector<double> frequency = {1.0, 100.0};  // GHz
+  json sigma1 = json::array(), sigma2 = json::array();
+  for (double f : frequency)
+  {
+    sigma1.push_back(sigma_c);
+    sigma2.push_back(omega_sigma2 / (2.0 * std::numbers::pi * 1.0e9 * f));
+  }
+  table["Domains"]["Materials"][1] = {
+      {"Attributes", {2}},
+      {"Permittivity",
+       {{"HighFrequencyLimit", slab_eps_inf},
+        {"Terms", json::array({{{"Type", "TabulatedConductivity"},
+                                {"Frequency", frequency},
+                                {"Sigma1", sigma1},
+                                {"Sigma2", sigma2}}})}}}};
+  auto by_frequency = [](auto a, auto b) { return a.real() < b.real(); };
+  auto f_exact = RunEigenmode(exact, temp_dir, "exact").f;
+  auto f_table = RunEigenmode(table, temp_dir, "table").f;
+  std::ranges::sort(f_exact, by_frequency);
+  std::ranges::sort(f_table, by_frequency);
+  REQUIRE(f_exact.size() >= 2);
+  REQUIRE(f_table.size() == f_exact.size());
+  for (std::size_t k = 0; k < f_exact.size(); k++)
+  {
+    CAPTURE(k, f_exact[k], f_table[k]);
+    CHECK(f_exact[k].imag() > 0.0);
+    CHECK(std::abs(f_table[k] - f_exact[k]) <= 1.0e-8 * std::abs(f_exact[k]));
+    CHECK(std::abs(f_table[k].imag() - f_exact[k].imag()) <= 1.0e-6 * f_exact[k].imag());
   }
 }
 
