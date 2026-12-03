@@ -152,5 +152,42 @@ class TestPartition(unittest.TestCase):
                 self.assertEqual(json.load(f)["refused"]["sub"], "OWNERSHIP")
 
 
+class TestOwnedTwice(unittest.TestCase):
+    """P10BC-R73 (the review's MINOR-2): owned rows that overlap without being identical are refused OWNERSHIP; a repeated or
+    reversed row is kept once; rows that only touch at an end are built."""
+    PSET15 = {"Planes": [{"SurfaceZ": 0.0, "Polygons": [{"Outer": [[0.0, 0.0], [15.0, 0.0], [15.0, -3.0], [0.0, -3.0]],
+                                                         "Holes": []}]}]}
+    BOX = [0.0, 1.5, 15.0, 10.0]
+
+    def check(self, owned):
+        claim = [s for slot in owned for s in slot]
+        configure.check_partition(self.PSET15, 0.0, owned, configure.other_pieces(self.PSET15, 0.0, claim, self.BOX, 1.9))
+
+    def test_rows_0_to_10_and_6_to_15_on_a_15_um_edge_are_refused_in_one_slot_or_two(self):
+        a, b = [0.0, 0.0, 0.0, 10.0, 0.0, 0.0], [6.0, 0.0, 0.0, 15.0, 0.0, 0.0]
+        for owned in ([[a, b]], [[a], [b]], [[b[3:] + b[:3]], [a]]):
+            with self.assertRaises(configure.ConfigRefused) as x:
+                self.check(owned)
+            self.assertEqual(x.exception.sub, "OWNERSHIP")
+            self.assertIn("0 um of the owned slots off them, 0 um of the last slot on an owned piece, 4 um owned twice",
+                          str(x.exception))
+
+    def test_a_reversed_duplicate_row_is_kept_once_and_built(self):
+        row = lambda g, p, q: [g, 1, 0, "Signature", 1.9] + p + [0.0] + q + [0.0]  # noqa: E731
+        rows = [row(g, p, q) for g in (1, 2, 3) for p, q in (([0.0, 0.0], [10.0, 0.0]), ([10.0, 0.0], [0.0, 0.0]),
+                                                              ([0.0, 0.0], [10.0, 0.0]))]
+        pieces, _ = configure.problem_owned({"owned": rows}, [0.0, 0.0], [[1.0, 0.0], [0.0, 1.0]], 0.0)
+        self.assertEqual(pieces, [[0.0, 0.0, 0.0, 10.0, 0.0, 0.0]])
+        self.check([pieces])
+        with self.assertRaises(configure.ConfigRefused) as x:              # not deduplicated: 10 um owned twice
+            self.check([pieces + [pieces[0][3:] + pieces[0][:3]]])
+        self.assertIn("10 um owned twice", str(x.exception))
+
+    def test_rows_that_only_touch_at_an_end_are_built(self):
+        self.check([[[0.0, 0.0, 0.0, 6.0, 0.0, 0.0], [6.0, 0.0, 0.0, 15.0, 0.0, 0.0]]])
+        self.check([[[0.0, 0.0, 0.0, 6.0, 0.0, 0.0]], [[15.0, 0.0, 0.0, 6.0, 0.0, 0.0]]])
+        self.check([[[0.0, 0.0, 0.0, 6.0 + 0.9e-3, 0.0, 0.0]], [[6.0, 0.0, 0.0, 15.0, 0.0, 0.0]]])   # within the bar: one
+
+
 if __name__ == "__main__":
     unittest.main()

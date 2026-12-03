@@ -80,13 +80,15 @@ def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL):
 
 def problem_owned(P, O, M, zc):
     """P10BC-R60 (the page's A owned, members; S1): the problem's owned slot-0 rows and its members' stretches mapped into
-    the build frame (x_local = (x_dev - O) M^T, snapped as the cut is): (pieces [[x0, y0, zc, x1, y1, zc]], {member: plan
-    polyline}); (None, {}) where the problem gives no owned rows (a version-1 or test problem: the claim is slot 0)."""
+    the build frame (x_local = (x_dev - O) M^T, snapped as the cut is): (pieces [[x0, y0, zc, x1, y1, zc]], one a row, a
+    repeated or reversed row kept once; {member: plan polyline}); (None, {}) where the problem gives no owned rows (a
+    version-1 or test problem: the claim is slot 0)."""
     from .localdev import snap
     to = lambda p: snap((np.asarray(p, float)[..., :2] - np.asarray(O, float)) @ np.asarray(M, float).T)  # noqa: E731
     rows = [r for r in P.get("owned") or [] if int(r[2]) == 0 and int(r[0]) == 1]      # OwnershipGroup 1, in order
+    same = lambda r, q: r[5:11] in (q[5:11], q[8:11] + q[5:8])  # noqa: E731  (P10BC-R73: identical or reversed)
     pieces = [[float(v) for v in to(r[5:7])] + [zc] + [float(v) for v in to(r[8:10])] + [zc] for k, r in enumerate(rows)
-              if r[5:11] not in [q[5:11] for q in rows[:k]]]
+              if not any(same(r, q) for q in rows[:k])]
     members = {str(m["member"]): to(m["stretch"]) for m in P.get("members") or [] if len(m["stretch"]) >= 2}
     return (pieces or None), members
 
@@ -123,29 +125,35 @@ def sub_slots(pieces, members, tol):
     return [[row(*parts[k]) for k in grp[g]] for g in keys], {u: [i for i, g in enumerate(keys) if u in g] for u in sorted(own)}
 
 
+def along(a, b, p0, p1):
+    """the length of the part of the segment p0-p1 over the extent of a-b that lies within G6b's bar of a-b's line at both
+    its ends; 0 when that part is not longer than the bar (a-b longer than the bar)."""
+    L = float(np.hypot(*(b - a)))
+    u, n = (b - a) / L, np.array([a[1] - b[1], b[0] - a[0]]) / L
+    t0, t1 = (p0 - a) @ u, (p1 - a) @ u
+    lo, hi = max(min(t0, t1), 0.0), min(max(t0, t1), L)
+    if hi - lo > MOVE_TOL and max(abs((p0 + (t - t0) / (t1 - t0) * (p1 - p0) - a) @ n) for t in (lo, hi)) <= MOVE_TOL:
+        return hi - lo
+    return 0.0
+
+
 def check_partition(pset, zc, owned, other):
     """P10BC-R57: the slots PARTITION the claim plane's edges, else ConfigRefused OWNERSHIP: no owned length off every edge
     of the plane (remainder within G6b's bar), no last-slot piece ON an owned piece (its part over the owned piece's extent,
-    longer than the bar, within the bar of that piece's line at both ends: its exact length along it)."""
+    longer than the bar, within the bar of that piece's line at both ends: its exact length along it: devcut.configure.along)
+    and (P10BC-R73) no owned length owned twice (two owned pieces of any slots overlapping so, measured alike)."""
     E = [(a, b) for pl in pset["Planes"] if abs(float(pl["SurfaceZ"]) - zc) <= 1e-6 for q in pl["Polygons"]
          for P in [np.asarray(r, float) for r in [q["Outer"]] + q["Holes"]] for a, b in zip(P, np.roll(P, -1, axis=0))]
-    off, on = 0.0, 0.0
-    for s in (s for segs in owned for s in segs):
-        a, b = np.array(s[:2], float), np.array(s[3:5], float)
-        L = float(np.hypot(*(b - a)))
-        if L <= MOVE_TOL:
-            continue
-        off += L * sum(t1 - t0 for t0, t1 in remainder(a, b, E, MOVE_TOL))
-        u, n = (b - a) / L, np.array([a[1] - b[1], b[0] - a[0]]) / L
-        for p in other:
-            p0, p1 = np.array(p[:2], float), np.array(p[3:5], float)
-            t0, t1 = (p0 - a) @ u, (p1 - a) @ u
-            lo, hi = max(min(t0, t1), 0.0), min(max(t0, t1), L)
-            if hi - lo > MOVE_TOL and max(abs((p0 + (t - t0) / (t1 - t0) * (p1 - p0) - a) @ n) for t in (lo, hi)) <= MOVE_TOL:
-                on += hi - lo
-    if off > 0.0 or on > 0.0:
+    S = [(np.array(s[:2], float), np.array(s[3:5], float)) for segs in owned for s in segs]
+    S = [(a, b) for a, b in S if float(np.hypot(*(b - a))) > MOVE_TOL]
+    off, on, twice = 0.0, 0.0, 0.0
+    for i, (a, b) in enumerate(S):
+        off += float(np.hypot(*(b - a))) * sum(t1 - t0 for t0, t1 in remainder(a, b, E, MOVE_TOL))
+        on += sum(along(a, b, np.array(p[:2], float), np.array(p[3:5], float)) for p in other)
+        twice += sum(along(a, b, p0, p1) for p0, p1 in S[i + 1:])
+    if off > 0.0 or on > 0.0 or twice > 0.0:
         raise ConfigRefused("OWNERSHIP", "the slots do not partition the plane's edges: %.6g um of the owned slots off "
-                            "them, %.6g um of the last slot on an owned piece" % (off, on))
+                            "them, %.6g um of the last slot on an owned piece, %.6g um owned twice" % (off, on, twice))
 
 
 def write_ownership(path, owned, other, R):
