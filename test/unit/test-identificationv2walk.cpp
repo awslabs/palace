@@ -1281,13 +1281,25 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q3), a cracked sheet",
   // 0, one crossing it through a vertex on it, two lying in it (normals down and up: no
   // vertex starts, each started from its centroid's decision point). The walk never crosses
   // the crack; every point held once, an in-crack point on the + side of its stored normal.
+  const double offset = 1.5 * Settings().tau;
   const std::vector<std::array<Point3, 3>> t = {
       {Point3{-12.3, 4.1, 3.2}, Point3{-8.7, 6.6, 1.1}, Point3{-10.2, 9.9, 4.4}},
       {Point3{1.3, -4.4, 0.0}, Point3{4.2, -2.1, -2.5}, Point3{2.2, -7.7, -1.9}},
       {Point3{7.7, 3.3, 0.0}, Point3{11.1, 5.5, 0.0}, Point3{9.4, 1.2, 3.6}},
       {Point3{-3.3, -9.1, 2.4}, Point3{-1.1, -6.2, -3.1}, Point3{-5.5, -4.4, 0.0}},
       {Point3{-6.6, 12.2, 0.0}, Point3{-2.2, 14.1, 0.0}, Point3{-4.4, 9.8, 0.0}},
-      {Point3{-6.6, 12.2, 0.0}, Point3{-4.4, 9.8, 0.0}, Point3{-2.2, 14.1, 0.0}}};
+      {Point3{-6.6, 12.2, 0.0}, Point3{-4.4, 9.8, 0.0}, Point3{-2.2, 14.1, 0.0}},
+      // The review's MINOR-1 (19.8 (8)): parallel to the crack at +-1.5 tau, both normals:
+      // a point whose decision point lies across the crack is extended from the walked
+      // side.
+      {Point3{12.1, -12.3, offset}, Point3{13.3, -8.1, offset},
+       Point3{15.2, -10.4, offset}},
+      {Point3{12.1, -12.3, offset}, Point3{15.2, -10.4, offset},
+       Point3{13.3, -8.1, offset}},
+      {Point3{12.1, -12.3, -offset}, Point3{15.2, -10.4, -offset},
+       Point3{13.3, -8.1, -offset}},
+      {Point3{12.1, -12.3, -offset}, Point3{13.3, -8.1, -offset},
+       Point3{15.2, -10.4, -offset}}};
   HeldEntries all;
   all.builds["3d/crack"] = TriangleWall("3d/crack", t);
   std::vector<Placement> placements = {PlaceAt(0, "3d/crack", all)};
@@ -1308,6 +1320,14 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q3), a cracked sheet",
   {
     CHECK(keys[kTriangleKeys * 4 + 5 + 3 * q + 2] < plane);  // the stored normal down
     CHECK(keys[kTriangleKeys * 5 + 5 + 3 * q + 2] > plane);  // up
+  }
+  for (int i = 6; i < 10; i++)  // extended (n toward the crack) or held; the walked side
+  {
+    CHECK(keys[kTriangleKeys * i + ((i % 2 == 0) ? 2 : 0)] == 127.0);
+    for (int q = 0; q < kRulePoints; q++)
+    {
+      CHECK((keys[kTriangleKeys * i + 5 + 3 * q + 2] > plane) == (i < 8));
+    }
   }
   ForEachPartition(
       CrackedBox, [&](mfem::ParMesh &mesh)

@@ -176,8 +176,14 @@ std::vector<std::array<Point3, 4>> FaceNeighbourCorners(mfem::ParMesh &mesh);
 // in the mesh's unit, set by the caller from R): tau = kInFaceToleranceOverR R, delta_out =
 // kDeltaOutOverR R; the cracked boundary attributes (iodata's cracked_attributes); the
 // device's truncation planes (FitTruncationPlanes; a point beyond a Natural one is mirrored
-// by ReflectIntoDomain with `mirror_band` and `mirror_tolerance`; nullptr: none);
-// `record_holders`: the developer record of every rule point's cell (WalkedWalls::holders).
+// by ReflectIntoDomain with `mirror_band` and `mirror_tolerance`, THE IDENTIFICATION'S OWN:
+// mirror_band_over_radius R (the identification result's, surfaceresponseoperator.cpp:
+// 16183: the request's domain_boundary_band_over_radius, kMirrorBandOverRadius = 3 by
+// default; 0 in a Maxwell run or with the mirror off) and
+// kSignatureParameterToleranceOverRadius R = 1e-3 R, as the stored-model application sets
+// them (surfaceresponseoperator.cpp:32927-32928; design note 19.9); 0: the mirror never
+// acts; nullptr: no plane); `record_holders`: the developer record of every rule point's
+// cell (WalkedWalls::holders).
 struct WalkSettings
 {
   double tau = 0.0, delta_out = 0.0;
