@@ -87,7 +87,10 @@ section problem has the own sheet's substrate at h < 0: a station whose record's
 every wall, by the one function `stations.canonical_heights`, so one entry serves both
 sides; no record of the side is refused `SHEET-SIDE` (the side is the lookup stage's,
 never inferred here), a facing sheet then in the own substrate's half is refused by name
-(P10AE-R40, R41); `h_facing` NaN: no facing sheet. A dielectric step is read from the
+(P10AE-R40, R41); `h_facing` NaN: no facing sheet. Heights are measured along the frame's
+`n_z`: a station whose `n_z` is not +e_z is refused `FRAME-NZ` (erratum E1 allows -e_z; the
+general form, the mirror by the record's side times the sign of `n_z`, is named for when a
+producer writes such a frame, and is not served). A dielectric step is read from the
 producer's traces (erratum E6: walls and floors): a rim vertical to 1 pm from a sheet's
 plane into its substrate, its foot inside the box only with its floor; a bent or sloped
 trace is `WALL-NOT-STEP`; a trace of undecided side `WALL-SIDE`; a station on a TRUNC-COND

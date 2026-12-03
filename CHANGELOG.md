@@ -648,7 +648,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - THE 2D SECTION BUILDER'S READER AFTER ITS REVIEW (ruling P10AE-R46): a station whose
     `kap` and `kR` are NaN (the producer's mark of a station not read SECTION, erratum E12
     (b)) is skipped by name, `NOT-SECTION`, counted with its length, instead of refused; any
-    other value not finite stays refused. No station of the two chips read so far changes.
+    other value not finite stays refused. A station whose frame's `n_z` is not +e_z is
+    refused by name, `FRAME-NZ` (heights are measured along `n_z`; the mirror by the sign of
+    `n_z` is not served). No station of the two chips read so far changes.
     Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.

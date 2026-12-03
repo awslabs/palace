@@ -360,10 +360,11 @@ def _check_content(st):
 
 
 def _check_frame_and_rule(st, t_R):
-    """the P3b file only: the frame unit and orthogonal; each station a cell of its sub-
-    stretch (station0 .. station0 + n_cells - 1) on the same chain, kind and stretch, inside
-    its events; the rule v (s_hi - s_lo) / 2 <= t / 8 (P3b 11.2); one rate an end of the
-    content (2 a metal interval, 4 a wall trace: 12.9's order), each within v."""
+    """the P3b file only: the frame unit and orthogonal, its n_z +e_z (else FRAME-NZ); each
+    station a cell of its sub-stretch (station0 .. station0 + n_cells - 1) on the same
+    chain, kind and stretch, inside its events; the rule v (s_hi - s_lo) / 2 <= t / 8 (P3b
+    11.2); one rate an end of the content (2 a metal interval, 4 a wall trace: 12.9's
+    order), each within v."""
     a, t8 = st.a, t_R * float(st.header["R"]) / 8
     for name in ("u", "n_m", "n_z"):
         _require(
@@ -376,6 +377,11 @@ def _check_frame_and_rule(st, t_R):
         st, "n_m", np.abs((a["u"] * a["n_m"]).sum(axis=1)) > TAU, "not orthogonal to u"
     )
     _require(st, "n_z", np.abs(np.cross(a["u"], a["n_m"]) - a["n_z"]) > TAU, "not u x n_m")
+    # h is measured along n_z and the one mirror reads the record's side alone: a frame
+    # whose n_z is not +e_z (E1 allows -e_z; the mirror by the side times the sign of n_z is
+    # the general form, not served until a producer writes such a frame) is refused by name
+    up = np.abs(a["n_z"] - np.array([0.0, 0.0, 1.0])) > TAU
+    _require(st, "n_z", up, "FRAME-NZ: n_z is not +e_z")
     _require(st, "claim_kind", a["claim_kind"] > CLAIM_3D, "a claim kind not 0 T1 / 1 3D")
     b, j = st.sub, a["sub_stretch"].astype(np.int64)
     ro = b["r_off"]
@@ -548,7 +554,8 @@ def canonical_heights(st, k):
     """THE ONE MIRROR (P10AE-R40, R41): station k's facing height (None: no facing sheet,
     h_facing NaN) and dielectric traces (x0, h0, x1, h1) in the canonical frame of a section
     problem, the own sheet's substrate at h < 0: a station whose record's substrate_side is
-    +1 is read mirrored (h -> -h), -1 as it is. Refused by name: no record of the side
+    +1 is read mirrored (h -> -h), -1 as it is (h along n_z = +e_z: another n_z is refused
+    FRAME-NZ by check). Refused by name: no record of the side
     (SHEET-SIDE: the lookup stage's field, never inferred here); a facing sheet that then
     lies in the own substrate's half or on the own sheet (FACING-IN-SUBSTRATE)."""
     a = st.a

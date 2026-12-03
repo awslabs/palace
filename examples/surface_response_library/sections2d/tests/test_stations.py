@@ -392,6 +392,21 @@ class TestStations(unittest.TestCase):
             self.assertEqual(f["refused"][field]["why"], "a value not finite")
             self.assertNotIn("NOT-SECTION", f["skipped"])
 
+    def test_a_frame_whose_n_z_is_not_up_is_refused_frame_nz(self):
+        """12.9 measures h along n_z = u x n_m, which erratum E1 allows to be -e_z; the one
+        mirror reads the record's side alone, so a consistent frame with n_z = -e_z is
+        refused by name (FRAME-NZ, counted) until a producer writes one (the general form,
+        the mirror by the side times the sign of n_z, is named, not served)."""
+
+        def down(S, B):
+            S["n_m"][1], S["n_z"][1] = [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]
+
+        f = self.plant("n_z", down)
+        self.assertEqual(f["refused"]["n_z"]["stations"], 1)
+        self.assertTrue(f["refused"]["n_z"]["why"].startswith("FRAME-NZ"))
+        self.assertEqual(f["skipped"]["REFUSED"], [1, 200000])
+        self.assertEqual(f["problem_of"].tolist(), [0, -1, 0, 1, 1, -1])
+
     def test_the_rule_check_takes_off_the_stored_ends_rounding(self):
         """G4 (the producer's own check, 11.9): a cell of 8 ulp at s = 2 um is read at a v
         whose v (s_hi - s_lo) / 2 is 1.5 t / 8 (4 ulp of |s| off: 0.75 t / 8); 3 t / 8:
