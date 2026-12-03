@@ -122,6 +122,7 @@ PieceRules MfemRules(int D)
   }
   r.radial = Gauss(RadialPoints(D));
   r.arc = Gauss(ArcPoints(D));
+  r.parabola = Gauss(ParabolaPoints(D));
   return r;
 }
 
@@ -482,7 +483,7 @@ TEST_CASE("IdentificationV2 P4 2a: arcs' sectors to 6.2e-15 of the integral (C7)
     const Point2 E{cs.c[0] + cb * cs.u_mid[0] - sb * t[0],
                    cs.c[1] + cb * cs.u_mid[1] - sb * t[1]},
         A{cs.c[0] + cb * cs.u_mid[0] + sb * t[0], cs.c[1] + cb * cs.u_mid[1] + sb * t[1]};
-    const ConvexRegion r{{cs.c, E, A}, {cs}};
+    const ConvexRegion r{{cs.c, E, A}, {cs}, {}};
     auto rules = MfemRules(D);
     const double o = SectorOracle(cs.c, cs.w, cs.u_mid, cs.beta, f),
                  e = RegionIntegral(r, rules, f);
@@ -506,7 +507,7 @@ namespace
 void CheckClosure(const Tally &t, std::span<const Point2> leaf, const PieceRules &rules,
                   const Density &f)
 {
-  const ConvexRegion whole{std::vector<Point2>(leaf.begin(), leaf.end()), {}};
+  const ConvexRegion whole{std::vector<Point2>(leaf.begin(), leaf.end()), {}, {}};
   std::vector<Sample> q;
   AppendRegionSamples(whole, 1.0, rules, q);
   double a = 0.0;
@@ -604,7 +605,8 @@ TEST_CASE(
           {{InFace(F, c),
             {m[0] * F.e1[0] + m[1] * F.e1[1], m[0] * F.e2[0] + m[1] * F.e2[1]},
             w,
-            kPi / 8.0}}};
+            kPi / 8.0}},
+          {}};
       return RegionOracle(r, f);
     };
     CHECK(std::fabs(t.energy[A + 1] - sector(-kPi / 4.0)) <= 1e-13 * t.energy[A + 1]);
@@ -760,4 +762,451 @@ TEST_CASE(
       CutLeafOneSite(F, Leaf(F, face), PieceSite(W.g, AllSegments(W.g), 0, 0), W.g);
   CHECK(!cut.exact);
   CHECK(cut.parts.empty());
+}
+
+namespace
+{
+
+// The cap of the disk of radius w beyond a line at distance d from its centre.
+double Cap(double d, double w)
+{
+  return w * w * std::acos(d / w) - d * std::sqrt(w * w - d * d);
+}
+
+// THE ORACLE of a parabolic segment (independent of the core's map): in the frame o + x t +
+// e m, the parabola e = (x^2 + p^2) / (2 p) (focus (0, p), directrix e = 0), the region
+// between the arc and the chord over [x1, x2], by Gauss-Legendre in x and in e.
+double ParabolaOracle(double p, double x1, double x2, const Point2 &o, const Point2 &t,
+                      const Point2 &m, const Density &f, int n)
+{
+  const auto g = Gauss(n);
+  auto eta = [p](double x) { return (x * x + p * p) / (2.0 * p); };
+  double s = 0.0;
+  for (const auto &[u, wu] : g)
+  {
+    const double x = x1 + u * (x2 - x1);
+    // The chord's height over the arc, (x - x1) (x2 - x) / (2 p), without a difference of
+    // nearly equal heights.
+    const double e0 = eta(x), de = (x - x1) * (x2 - x) / (2.0 * p);
+    for (const auto &[v, wv] : g)
+    {
+      const double e = e0 + v * de;
+      const Point2 y{o[0] + x * t[0] + e * m[0], o[1] + x * t[1] + e * m[1]};
+      s += wu * wv * std::fabs((x2 - x1) * de) * f(y);
+    }
+  }
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 P4 2b: the parabolic map integrates a degree-D density exactly",
+          "[identificationv2][Serial]")
+{
+  // 4.4: x(s, l) = P + s (Q - P) + l s (1 - s) b, b = -((x_Q - x_P)^2 / (2 p)) m, Jacobian
+  // s (1 - s) |(Q - P) x b|: ParabolaPoints(D) = D + 2 points in s and RadialPoints(D) in l
+  // are exact; the area is Archimedes' |(Q - P) x b| / 6. Random parabolas (p of either
+  // sign), chords, frames and densities of degree 2..10 against the oracle.
+  CHECK(ParabolaPoints(4) == 6);
+  std::mt19937_64 rng(2025);
+  std::uniform_real_distribution<double> U(-1.0, 1.0);
+  const Density one{{0.0, 0.0}, 1.0, {}};
+  double worst = 0.0, worst_area = 0.0;
+  for (int k = 0; k < 400; k++)
+  {
+    const int D = 2 + k % 9;
+    const auto rules = MfemRules(D);
+    const double p = ((U(rng) < 0.0) ? -1.0 : 1.0) * (0.2 + 0.8 * std::fabs(U(rng)));
+    const double x1 = 0.5 * U(rng), x2 = x1 + 0.02 + 0.48 * std::fabs(U(rng));
+    const double th = kPi * U(rng);
+    const Point2 t{std::cos(th), std::sin(th)}, m{-t[1], t[0]}, o{U(rng), U(rng)};
+    auto at = [&](double x, double e)
+    { return Point2{o[0] + x * t[0] + e * m[0], o[1] + x * t[1] + e * m[1]}; };
+    const double e1 = (x1 * x1 + p * p) / (2.0 * p), e2 = (x2 * x2 + p * p) / (2.0 * p);
+    const Point2 P = at(x1, e1), Q = at(x2, e2);
+    const double k2 = -(x2 - x1) * (x2 - x1) / (2.0 * p);
+    const ConvexRegion r{{}, {}, {ParabolicSegment{P, Q, {k2 * m[0], k2 * m[1]}}}};
+    const auto f = RandomDensity(rng, D, at(0.5 * (x1 + x2), 0.5 * (e1 + e2)), 1.5);
+    const double exact = ParabolaOracle(p, x1, x2, o, t, m, f, D + 8);
+    worst = std::max(worst, std::fabs(RegionIntegral(r, rules, f) - exact) / exact);
+    const double arch =
+        std::fabs((Q[0] - P[0]) * k2 * m[1] - (Q[1] - P[1]) * k2 * m[0]) / 6.0;
+    worst_area =
+        std::max(worst_area, std::fabs(RegionIntegral(r, rules, one) - arch) / arch);
+  }
+  CHECK(worst <= 1e-13);
+  CHECK(worst_area <= 1e-13);
+}
+
+TEST_CASE("IdentificationV2 P4 2b: a polygon cap a parabola against its closed form",
+          "[identificationv2][Serial]")
+{
+  // 4.3 (iii): the square [-1.5, 1.5] x [-1.5, w] cap {|x - (0, g)| < |y|} is the parabolic
+  // segment over the chord y = w, |x| < X = sqrt(2 g w - g^2): 2 X^3 / (3 g); a density of
+  // degree 6 against the x-y oracle; moved rigidly (turned by 0.7 rad, shifted) the same; a
+  // polygon inside the parabola is itself, one outside it is empty.
+  const auto rules = MfemRules(6);
+  std::mt19937_64 rng(7);
+  for (const double g : {0.5, 0.05, 0.9})
+  {
+    const double w = 1.0, X = std::sqrt(2.0 * g * w - g * g), th = 0.7;
+    const Point2 t{std::cos(th), std::sin(th)}, m{-t[1], t[0]}, o{3.25, -1.5};
+    auto at = [&](double x, double y)
+    { return Point2{o[0] + x * t[0] + y * m[0], o[1] + x * t[1] + y * m[1]}; };
+    const std::vector<Point2> sq{at(-1.5, -1.5), at(1.5, -1.5), at(1.5, w), at(-1.5, w)};
+    const FaceLine axis{m, -(m[0] * o[0] + m[1] * o[1])};
+    const auto r = CapParabola(sq, at(0.0, g), axis);
+    REQUIRE(r.parabolic.size() == 1);
+    CHECK(r.circular.empty());
+    const Density one{{0.0, 0.0}, 1.0, {}};
+    const double area = 2.0 * X * X * X / (3.0 * g);
+    CHECK(std::fabs(RegionIntegral(r, rules, one) - area) <= 1e-13 * area);
+    const auto f = RandomDensity(rng, 6, at(0.0, w), 1.5);
+    const double exact = ParabolaOracle(g, -X, X, o, t, m, f, 16);
+    CHECK(std::fabs(RegionIntegral(r, rules, f) - exact) <= 1e-13 * exact);
+    const std::vector<Point2> in{at(-0.01, w), at(0.01, w), at(0.0, w + 0.01)};
+    CHECK(CapParabola(in, at(0.0, g), axis).chord == in);
+    const std::vector<Point2> out{at(-0.5, -0.5), at(0.5, -0.5), at(0.0, -0.2)};
+    const auto none = CapParabola(out, at(0.0, g), axis);
+    CHECK((none.chord.empty() && none.parabolic.empty()));
+  }
+}
+
+namespace
+{
+
+// The rectangle [x0, x1] x [y0, y1] at height z.
+std::vector<Point3> Rect(double x0, double x1, double y0, double y1, double z)
+{
+  return {{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}};
+}
+
+// MONTE CARLO against the point API (3.5 (d)): n uniform points of the leaf, each owner's
+// share (bucket [0] OUTSIDE) times the leaf's area against the cut's area: the largest
+// |difference| in binomial standard deviations.
+double MonteCarloZ(const FaceFrame &F, std::span<const Point2> leaf, const Tally &t,
+                   const OwnerGeometry &g, int n, std::uint64_t seed)
+{
+  const SegmentGrid grid(g.segments, g.R);
+  double lo[2] = {leaf[0][0], leaf[0][1]}, hi[2] = {lo[0], lo[1]}, area = 0.0;
+  for (std::size_t i = 0; i < leaf.size(); i++)
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      lo[k] = std::min(lo[k], leaf[i][k]);
+      hi[k] = std::max(hi[k], leaf[i][k]);
+    }
+    area += 0.5 * Cross2({0.0, 0.0}, leaf[i], leaf[(i + 1) % leaf.size()]);
+  }
+  std::mt19937_64 rng(seed);
+  std::uniform_real_distribution<double> ux(lo[0], hi[0]), uy(lo[1], hi[1]);
+  std::vector<double> count(t.area.size(), 0.0);
+  for (int k = 0; k < n;)
+  {
+    const Point2 p{ux(rng), uy(rng)};
+    bool in = true;
+    for (std::size_t i = 0; i < leaf.size() && in; i++)
+    {
+      in = Cross2(leaf[i], leaf[(i + 1) % leaf.size()], p) >= 0.0;
+    }
+    if (in)
+    {
+      count[OwnerOfPoint(g, grid, FromFace(F, p)).owner + 1] += 1.0;
+      k++;
+    }
+  }
+  double z = 0.0;
+  for (std::size_t b = 0; b < count.size(); b++)
+  {
+    const double q = count[b] / n,
+                 sigma = area * std::sqrt(std::max(q * (1.0 - q), 1.0 / n) / n);
+    z = std::max(z, std::fabs(q * area - t.area[b]) / sigma);
+  }
+  return z;
+}
+
+// The parts of two cuts bit for bit (the site order, C26).
+bool SameParts(const LeafCut &a, const LeafCut &b)
+{
+  bool same = a.exact == b.exact && a.parts.size() == b.parts.size();
+  for (std::size_t i = 0; same && i < a.parts.size(); i++)
+  {
+    const auto &p = a.parts[i], &q = b.parts[i];
+    same = p.owner == q.owner && p.sign == q.sign && p.tie == q.tie &&
+           p.tie_other == q.tie_other && p.region.chord == q.region.chord &&
+           p.region.circular.size() == q.region.circular.size() &&
+           p.region.parabolic.size() == q.region.parabolic.size();
+    for (std::size_t k = 0; same && k < p.region.parabolic.size(); k++)
+    {
+      const auto &u = p.region.parabolic[k], &v = q.region.parabolic[k];
+      same = u.P == v.P && u.Q == v.Q && u.b == v.b;
+    }
+    for (std::size_t k = 0; same && k < p.region.circular.size(); k++)
+    {
+      const auto &u = p.region.circular[k], &v = q.region.circular[k];
+      same = u.c == v.c && u.u_mid == v.u_mid && u.w == v.w && u.beta == v.beta;
+    }
+  }
+  return same;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 P4 2b: the parabola cut exactly, a node over another owner's "
+          "edge at h 0 and 0.6 R",
+          "[identificationv2][Serial]")
+{
+  // 4.3 (iii), P4-R1 (vii): the chain end v = (0, g) (its chain going up, owner A) and the
+  // edge y = 0 (owner B), both at height z0 over the face z = 0; w = sqrt(R^2 - z0^2). v
+  // owns the parabola's convex side inside the strip |y| < w and its disk beyond it: 2 X (w
+  // - g / 2) - X^3 / (3 g) + cap(w - g, w), X = sqrt(2 g w - g^2); the edge the strip minus
+  // the parabola's part (M12: the wall as its chord fails these); closure; the swapped site
+  // order bit-equal (C26); below the node (y < g, where v is the chain's nearest point) the
+  // owners against the point API by Monte Carlo (4 sigma).
+  const double g = 0.5, R = 1.0;
+  const auto rules = MfemRules(4);
+  std::mt19937_64 rng(11);
+  for (const double z0 : {0.0, 0.6})
+  {
+    const std::vector<KeptChain> chains{Chain({{0.0, g, z0}, {0.0, g + 10.0, z0}}, false),
+                                        Chain({{-10.0, 0.0, z0}, {10.0, 0.0, z0}}, false)};
+    const auto W =
+        Build(chains, {Owner(1, {{0, 0.0, 10.0}}), Owner(2, {{1, 0.0, 20.0}})}, R, 10.0);
+    const auto all = AllSegments(W.g);
+    const auto v = NodeSite(W.g, all, {0.0, g, z0});
+    const auto s = PieceSite(W.g, all, 1, 0);
+    const std::int32_t A = W.Index(0), B = W.Index(1);
+    const double w = std::sqrt(R * R - z0 * z0), X = std::sqrt(2.0 * g * w - g * g);
+    const double inner = 2.0 * X * (w - 0.5 * g) - X * X * X / (3.0 * g);
+    const auto face = Rect(-1.5, 1.5, -1.5, 2.0, 0.0);
+    const auto F = FrameOf(face);
+    const auto leaf = Leaf(F, face);
+    const auto cut = CutLeafTwoSites(F, leaf, v, s, W.g, all);
+    REQUIRE(cut.exact);
+    const auto f = RandomDensity(rng, 4, {0.0, 0.0}, 4.0);
+    const auto t = TallyCut(cut, 2, rules, f);
+    const double node = inner + Cap(w - g, w), edge = 3.0 * 2.0 * w - inner;
+    CHECK(std::fabs(t.area[A + 1] - node) <= 1e-12 * node);
+    CHECK(std::fabs(t.area[B + 1] - edge) <= 1e-12 * edge);
+    CHECK(std::fabs(t.area[0] - (10.5 - node - edge)) <= 1e-12);
+    CHECK(t.tie == 0.0);
+    CheckClosure(t, leaf, rules, f);
+    CHECK(SameParts(cut, CutLeafTwoSites(F, leaf, s, v, W.g, all)));
+    const auto below = Rect(-1.5, 1.5, -1.5, g, 0.0);
+    const auto Fb = FrameOf(below);
+    const auto lb = Leaf(Fb, below);
+    const auto cb = CutLeafTwoSites(Fb, lb, v, s, W.g, all);
+    REQUIRE(cb.exact);
+    CHECK(MonteCarloZ(Fb, lb, TallyCut(cb, 2, rules, f), W.g, 200000, 3) <= 4.0);
+  }
+}
+
+TEST_CASE("IdentificationV2 P4 2b: node-node walls and a face in their bisector plane",
+          "[identificationv2][Serial]")
+{
+  // 4.3 (iii), 3.5 (c2): the chain ends (-g, 0) and (g, 0) (chains going down, owners A, B)
+  // and the leaf above them: each owns (pi R^2 - cap(g, R)) / 2 on its side of x = 0; the
+  // vertical face x = 0 lies in their bisector plane: its part inside N, pi (R^2 - g^2) /
+  // 2, goes WHOLE to the smaller canonical index as TIE-AREA; the swapped order bit-equal.
+  const double g = 0.4, R = 1.0;
+  const auto rules = MfemRules(4);
+  const Density one{{0.0, 0.0}, 1.0, {}};
+  const std::vector<KeptChain> chains{Chain({{-g, 0.0, 0.0}, {-g, -10.0, 0.0}}, false),
+                                      Chain({{g, 0.0, 0.0}, {g, -10.0, 0.0}}, false)};
+  const auto W =
+      Build(chains, {Owner(1, {{0, 0.0, 10.0}}), Owner(2, {{1, 0.0, 10.0}})}, R, 10.0);
+  const auto all = AllSegments(W.g);
+  const auto a = NodeSite(W.g, all, {-g, 0.0, 0.0}), b = NodeSite(W.g, all, {g, 0.0, 0.0});
+  const std::int32_t A = W.Index(0), B = W.Index(1);
+  const auto face = Rect(-3.0, 3.0, 0.0, 3.0, 0.0);
+  const auto F = FrameOf(face);
+  const auto leaf = Leaf(F, face);
+  const auto cut = CutLeafTwoSites(F, leaf, a, b, W.g, all);
+  REQUIRE(cut.exact);
+  const auto t = TallyCut(cut, 2, rules, one);
+  const double each = 0.5 * (kPi * R * R - Cap(g, R));
+  CHECK(std::fabs(t.area[A + 1] - each) <= 1e-12 * each);
+  CHECK(std::fabs(t.area[B + 1] - each) <= 1e-12 * each);
+  CHECK(t.tie == 0.0);
+  CHECK(SameParts(cut, CutLeafTwoSites(F, leaf, b, a, W.g, all)));
+  CHECK(MonteCarloZ(F, leaf, t, W.g, 200000, 5) <= 4.0);
+  const std::vector<Point3> wall{
+      {0.0, 0.0, -2.0}, {0.0, 3.0, -2.0}, {0.0, 3.0, 2.0}, {0.0, 0.0, 2.0}};
+  const auto Fw = FrameOf(wall);
+  const auto lw = Leaf(Fw, wall);
+  const auto cw = CutLeafTwoSites(Fw, lw, a, b, W.g, all);
+  REQUIRE(cw.exact);
+  const auto tw = TallyCut(cw, 2, rules, one);
+  const double half = 0.5 * kPi * (R * R - g * g);
+  CHECK(std::fabs(tw.tie - half) <= 1e-12 * half);
+  CHECK(tw.tie_owner == std::min(A, B));
+  CHECK(tw.tie_other == std::max(A, B));
+  CHECK(std::fabs(tw.area[std::max(A, B) + 1]) == 0.0);
+  CHECK(SameParts(cw, CutLeafTwoSites(Fw, lw, b, a, W.g, all)));
+}
+
+TEST_CASE("IdentificationV2 P4 2b: parallel pieces' midplane and a face lying in it",
+          "[identificationv2][Serial]")
+{
+  // 4.3 (iii), C25, 3.5 (c2): the pieces y = g / 2 (owner A) and y = -g / 2 (owner B) along
+  // x, the leaf [-1, 1] x [-3, 3] between and beyond them: each owns (g / 2 + R) x 2; the
+  // vertical face y = 0 in their midplane: 4 sqrt(R^2 - g^2 / 4) WHOLE to the smaller index
+  // as TIE; the point API agrees (Monte Carlo); the swapped order bit-equal.
+  const double g = 0.6, R = 1.0;
+  const auto rules = MfemRules(4);
+  const Density one{{0.0, 0.0}, 1.0, {}};
+  const std::vector<KeptChain> chains{
+      Chain({{-10.0, 0.5 * g, 0.0}, {10.0, 0.5 * g, 0.0}}, false),
+      Chain({{10.0, -0.5 * g, 0.0}, {-10.0, -0.5 * g, 0.0}}, false)};
+  const auto W =
+      Build(chains, {Owner(1, {{0, 0.0, 20.0}}), Owner(2, {{1, 0.0, 20.0}})}, R, 10.0);
+  const auto all = AllSegments(W.g);
+  const auto a = PieceSite(W.g, all, 0, 0), b = PieceSite(W.g, all, 1, 0);
+  const std::int32_t A = W.Index(0), B = W.Index(1);
+  const auto face = Rect(-1.0, 1.0, -3.0, 3.0, 0.0);
+  const auto F = FrameOf(face);
+  const auto leaf = Leaf(F, face);
+  const auto cut = CutLeafTwoSites(F, leaf, a, b, W.g, all);
+  REQUIRE(cut.exact);
+  const auto t = TallyCut(cut, 2, rules, one);
+  const double each = (0.5 * g + R) * 2.0;
+  CHECK(std::fabs(t.area[A + 1] - each) <= 1e-12 * each);
+  CHECK(std::fabs(t.area[B + 1] - each) <= 1e-12 * each);
+  CHECK(std::fabs(t.area[0] - (12.0 - 2.0 * each)) <= 1e-12);
+  CHECK(SameParts(cut, CutLeafTwoSites(F, leaf, b, a, W.g, all)));
+  CHECK(MonteCarloZ(F, leaf, t, W.g, 200000, 9) <= 4.0);
+  const std::vector<Point3> mid{
+      {-1.0, 0.0, -2.0}, {1.0, 0.0, -2.0}, {1.0, 0.0, 2.0}, {-1.0, 0.0, 2.0}};
+  const auto Fm = FrameOf(mid);
+  const auto lm = Leaf(Fm, mid);
+  const auto cm = CutLeafTwoSites(Fm, lm, a, b, W.g, all);
+  REQUIRE(cm.exact);
+  const auto tm = TallyCut(cm, 2, rules, one);
+  const double band = 4.0 * std::sqrt(R * R - 0.25 * g * g);
+  CHECK(std::fabs(tm.tie - band) <= 1e-12 * band);
+  CHECK(tm.tie_owner == std::min(A, B));
+  CHECK(std::fabs(tm.area[0] - (8.0 - band)) <= 1e-12);
+}
+
+TEST_CASE(
+    "IdentificationV2 P4 2b: a node and its own piece meet at the piece's normal line",
+    "[identificationv2][Serial]")
+{
+  // 4.3 (iii): the chain end v = (0, 0) and its piece to (10, 0) (owner A on t < 0.5, B
+  // beyond): the piece's strip on x > 0 (its owner wall at x = 0.5), v's disk behind the
+  // normal x = 0: A owns 1 + pi / 2, B owns 3 of the leaf [-2, 2]^2.
+  const auto rules = MfemRules(4);
+  const Density one{{0.0, 0.0}, 1.0, {}};
+  const auto W = Build({Chain({{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}}, false)},
+                       {Owner(1, {{0, 0.0, 0.5}}), Owner(2, {{0, 0.5, 10.0}})}, 1.0, 10.0);
+  const auto all = AllSegments(W.g);
+  const auto v = NodeSite(W.g, all, {0.0, 0.0, 0.0}), s = PieceSite(W.g, all, 0, 0);
+  const std::int32_t A = W.Index(0), B = W.Index(1);
+  const auto face = Rect(-2.0, 2.0, -2.0, 2.0, 0.0);
+  const auto F = FrameOf(face);
+  const auto leaf = Leaf(F, face);
+  const auto cut = CutLeafTwoSites(F, leaf, s, v, W.g, all);
+  REQUIRE(cut.exact);
+  const auto t = TallyCut(cut, 2, rules, one);
+  CHECK(std::fabs(t.area[A + 1] - (1.0 + 0.5 * kPi)) <= 1e-12);
+  CHECK(std::fabs(t.area[B + 1] - 3.0) <= 1e-12);
+  CHECK(MonteCarloZ(F, leaf, t, W.g, 200000, 13) <= 4.0);
+  CHECK(SameParts(cut, CutLeafTwoSites(F, leaf, v, s, W.g, all)));
+}
+
+TEST_CASE("IdentificationV2 P4 2b: two sites at two heights are not cut (conics: split)",
+          "[identificationv2][Serial]")
+{
+  // 4.3: two sites at different distances from the face have conic walls: exact = false.
+  const auto W = Build({Chain({{-10.0, 0.5, 0.0}, {10.0, 0.5, 0.0}}, false),
+                        Chain({{10.0, -0.5, 0.3}, {-10.0, -0.5, 0.3}}, false)},
+                       {Owner(1, {{0, 0.0, 20.0}}), Owner(2, {{1, 0.0, 20.0}})}, 1.0, 10.0);
+  const auto all = AllSegments(W.g);
+  const auto face = Rect(-1.0, 1.0, -1.0, 1.0, 0.0);
+  const auto F = FrameOf(face);
+  const auto cut = CutLeafTwoSites(F, Leaf(F, face), PieceSite(W.g, all, 0, 0),
+                                   PieceSite(W.g, all, 1, 0), W.g, all);
+  CHECK(!cut.exact);
+  CHECK(cut.parts.empty());
+}
+
+TEST_CASE("IdentificationV2 P4 2b: the degenerate parabola, collinear pieces across a gap "
+          "(C24)",
+          "[identificationv2][Serial]")
+{
+  // C24 (P4-R27): the piece s from (-10, 0) to its near end e = (-0.5, 0) (owner B) and the
+  // node v = (0.5, o) of another chain (owner A), o = 0 and delta / 2: within delta of s's
+  // line. On s's side of its near-end normal x = -0.5 s takes the point (the strip, 2);
+  // beyond it the wall is the bisector of v and e: A = pi - cap(0.5, 1), B = pi / 2 -
+  // cap(0.5, 1) + 2 on the leaf [-1.5, 1.5]^2 (M34: the bisector inside the slab too fails
+  // it); on [-1.5, 0.5] x [-1.5, 1.5] the point API agrees (Monte Carlo).
+  const auto rules = MfemRules(4);
+  const Density one{{0.0, 0.0}, 1.0, {}};
+  const double delta = FilterTolerance(10.0, 1.0);
+  for (const double o : {0.0, 0.5 * delta})
+  {
+    const auto W = Build({Chain({{-10.0, 0.0, 0.0}, {-0.5, 0.0, 0.0}}, false),
+                          Chain({{0.5, o, 0.0}, {10.0, o, 0.0}}, false)},
+                         {Owner(1, {{0, 0.0, 9.5}}), Owner(2, {{1, 0.0, 9.5}})}, 1.0, 10.0);
+    const auto all = AllSegments(W.g);
+    const auto v = NodeSite(W.g, all, {0.5, o, 0.0}), s = PieceSite(W.g, all, 0, 0);
+    const std::int32_t B = W.Index(0), A = W.Index(1);
+    const auto face = Rect(-1.5, 1.5, -1.5, 1.5, 0.0);
+    const auto F = FrameOf(face);
+    const auto leaf = Leaf(F, face);
+    const auto cut = CutLeafTwoSites(F, leaf, v, s, W.g, all);
+    REQUIRE(cut.exact);
+    const auto t = TallyCut(cut, 2, rules, one);
+    const double c = Cap(0.5, 1.0);
+    CHECK(std::fabs(t.area[A + 1] - (kPi - c)) <= 1e-12);
+    CHECK(std::fabs(t.area[B + 1] - (0.5 * kPi - c + 2.0)) <= 1e-12);
+    CHECK(SameParts(cut, CutLeafTwoSites(F, leaf, s, v, W.g, all)));
+    const auto part = Rect(-1.5, 0.5, -1.5, 1.5, 0.0);
+    const auto Fp = FrameOf(part);
+    const auto lp = Leaf(Fp, part);
+    const auto cp = CutLeafTwoSites(Fp, lp, v, s, W.g, all);
+    REQUIRE(cp.exact);
+    const auto tp = TallyCut(cp, 2, rules, one);
+    CHECK(std::fabs(tp.area[A + 1] - (0.5 * kPi - c)) <= 1e-12);
+    CHECK(MonteCarloZ(Fp, lp, tp, W.g, 200000, 17) <= 4.0);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 P4 2b: intersecting traces, a face at h 0.35 R across both lines "
+    "(C25)",
+    "[identificationv2][Serial]")
+{
+  // C25 (P4-R22): pieces a (along x at z = 0.35, owner A) and b (at 50 deg, z = -0.35,
+  // owner B), a pair symmetric about the face z = 0 (m2) whose traces cross inside the
+  // leaf: the leaf is clipped by each site's line first, then in each part the wall is the
+  // bisector on which the unsigned distances agree; no normal is oriented by the leaf's
+  // centroid (M33 fails this). The owners against the point API by Monte Carlo (4 sigma).
+  const auto rules = MfemRules(4);
+  const double th = 50.0 * kPi / 180.0;
+  const Point3 c{0.2, 0.1, -0.35}, d{std::cos(th), std::sin(th), 0.0};
+  const auto W = Build({Chain({{-10.0, 0.0, 0.35}, {10.0, 0.0, 0.35}}, false),
+                        Chain({{c[0] - 10.0 * d[0], c[1] - 10.0 * d[1], c[2]},
+                               {c[0] + 10.0 * d[0], c[1] + 10.0 * d[1], c[2]}},
+                              false)},
+                       {Owner(1, {{0, 0.0, 20.0}}), Owner(2, {{1, 0.0, 20.0}})}, 1.0, 10.0);
+  const auto all = AllSegments(W.g);
+  const auto a = PieceSite(W.g, all, 0, 0), b = PieceSite(W.g, all, 1, 0);
+  std::mt19937_64 rng(1);
+  for (const auto &tri :
+       {std::vector<Point3>{{-0.9, -0.7, 0.0}, {1.0, -0.6, 0.0}, {0.1, 0.9, 0.0}},
+        std::vector<Point3>{{-0.3, -0.2, 0.0}, {0.9, 0.5, 0.0}, {-0.6, 0.8, 0.0}}})
+  {
+    const auto F = FrameOf(tri);
+    const auto leaf = Leaf(F, tri);
+    const auto cut = CutLeafTwoSites(F, leaf, a, b, W.g, all);
+    REQUIRE(cut.exact);
+    const auto f = RandomDensity(rng, 4, {0.0, 0.0}, 3.0);
+    const auto t = TallyCut(cut, 2, rules, f);
+    CHECK(t.area[W.Index(0) + 1] > 0.1);
+    CHECK(t.area[W.Index(1) + 1] > 0.1);
+    CHECK(MonteCarloZ(F, leaf, t, W.g, 200000, 19) <= 4.0);
+    CHECK(SameParts(cut, CutLeafTwoSites(F, leaf, b, a, W.g, all)));
+    CheckClosure(t, leaf, rules, f);
+  }
 }

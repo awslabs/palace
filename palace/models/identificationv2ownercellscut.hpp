@@ -67,12 +67,21 @@ struct CircularSegment
   double w = 0.0, beta = 0.0;
 };
 
+// A parabolic segment (design note 4.4): the region between the chord P-Q and the arc of a
+// parabola through P and Q, the polynomial map x(s, l) = P + s (Q - P) + l s (1 - s) b on
+// [0, 1]^2 (b = 2 C - P - Q, C the arc's quadratic Bezier control point).
+struct ParabolicSegment
+{
+  Point2 P{}, Q{}, b{};
+};
+
 // A convex region as its chord polygon (counter-clockwise; empty when degenerate) plus its
-// curved segments, each added (design note 4.3 (ii)).
+// curved segments, each added (design note 4.3 (ii), (iii)).
 struct ConvexRegion
 {
   std::vector<Point2> chord;
   std::vector<CircularSegment> circular;
+  std::vector<ParabolicSegment> parabolic;
 };
 
 // A convex counter-clockwise polygon cap the OPEN disk of centre c and radius w (design
@@ -84,18 +93,31 @@ struct ConvexRegion
 // which joins the chord polygon (NOTES W11).
 ConvexRegion CapDisk(std::span<const Point2> polygon, const Point2 &c, double w);
 
+// A convex counter-clockwise polygon cap the convex side of a parabola, {x : |x - focus| <
+// |line(x)|} (design note 4.3 (iii); C27): the same walk as CapDisk with g(x) = |x -
+// focus|^2
+// - line(x)^2 (each vertex's value once; an edge's crossings by the stable roots of its
+// quadratic A = (t . d)^2, t the line's direction, read from its lexicographically smaller
+// end); each exit E to the next entry Q one parabolic segment, b = -(((Q - E) . t)^2 / (2
+// p)) m, p = line(focus), m the line's unit normal. No polygon holds the unbounded side.
+ConvexRegion CapParabola(std::span<const Point2> polygon, const Point2 &focus,
+                         const FaceLine &line);
+
 // THE PIECE RULES (design note 4.4; C6, C7), handed in by the caller (the mesh unit fills
 // them from MFEM's IntRules; no table here): a triangle rule exact to degree D on the
 // reference triangle (points (x, y), weights summing to 1 / 2) and Gauss-Legendre rules on
-// [0, 1] (weights summing to 1) of RadialPoints(D) points for a radius and ArcPoints(D) for
-// an angle.
+// [0, 1] (weights summing to 1) of RadialPoints(D) points for a radius, ArcPoints(D) for
+// an angle and ParabolaPoints(D) = D + 2 along a parabolic segment's chord (4.4: with its
+// Jacobian the integrand has degree <= 2 D + 3 there and <= D + 1 across, so D + 2 and
+// RadialPoints(D) points are exact).
 struct PieceRules
 {
   std::vector<std::array<double, 3>> triangle;
-  std::vector<std::array<double, 2>> radial, arc;
+  std::vector<std::array<double, 2>> radial, arc, parabola;
 };
 int RadialPoints(int degree);
 int ArcPoints(int degree);
+int ParabolaPoints(int degree);
 
 // A quadrature point of a part: its place in the face frame and its physical weight (the
 // rule's weight times the Jacobian, times the part's sign).
@@ -109,7 +131,8 @@ struct Sample
 // first vertex (the clip's deterministic order), each triangle by the triangle rule; each
 // circular segment as its sector in polar coordinates about its centre (ArcPoints in the
 // angle, RadialPoints in r from 0 to w: exact in r for the degree-D density) minus the
-// triangle of the centre and the arc's ends (NOTES W11).
+// triangle of the centre and the arc's ends (NOTES W11); each parabolic segment by its map
+// (ParabolaPoints in s, RadialPoints in l, the Jacobian s (1 - s) |(Q - P) x b|).
 void AppendRegionSamples(const ConvexRegion &region, double sign, const PieceRules &rules,
                          std::vector<Sample> &samples);
 
@@ -169,6 +192,24 @@ struct LeafCut
 };
 LeafCut CutLeafOneSite(const FaceFrame &f, std::span<const Point2> leaf,
                        const LeafSite &site, const OwnerGeometry &g);
+
+// THE EXACT LEAF CUT AT TWO SITES (design note 4.3 (iii), 3.5 (c2); C24, C25, C26): both
+// sites' owner walls first (polygons of two owners), then their medial wall and each side
+// cut by N's boundary of its own site. A point site (a node; a piece normal to the face at
+// its piercing point) or a line site (a piece parallel to the face); exact only for two
+// sites at one distance |h| (within delta). The walls: two points, their perpendicular
+// bisector; a node and its own piece, the piece's normal line at the node; two lines, the
+// polygon clipped by each line first, then in each part sigma_a line_a = sigma_b line_b
+// (C25); a point and another line, the parabola (CapParabola), or where the point lies
+// within delta of the line (C24) the line's side of its near end's normal to the line and
+// beyond it the bisector of the point and that end (its node site from candidates). (c2): a
+// leaf with |d_a - d_b| <= delta at every vertex of a planar pair goes whole, polygon by
+// polygon, to the smaller owner index as TIE. The sites enter in C26's order (node first,
+// else the lexicographically smaller end point), so the parts do not depend on the call's
+// order.
+LeafCut CutLeafTwoSites(const FaceFrame &f, std::span<const Point2> leaf, const LeafSite &a,
+                        const LeafSite &b, const OwnerGeometry &g,
+                        std::span<const std::int32_t> candidates);
 
 }  // namespace palace::identv2::owners
 

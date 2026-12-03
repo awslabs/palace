@@ -246,7 +246,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     points; a leaf lying in a wall whole to its + side as a tie area) and by the edge
     region's boundary (a strip, or a disk as its chord polygon plus circular segments),
     and the piece rules handed in by the caller (a triangle rule of the density's degree;
-    a circular segment as its sector in polar coordinates minus a triangle).
+    a circular segment as its sector in polar coordinates minus a triangle). THE EXACT LEAF
+    CUT AT TWO SITES: both sites' walls first, then their medial wall (two points' bisector;
+    a node and its own piece at the piece's normal; two lines clipped by each line first,
+    then the bisector of their unsigned distances; a point and another line THE PARABOLA,
+    cut exactly as a chord polygon plus parabolic segments, or within the tolerance of the
+    line its degenerate form beyond the line's near end), a leaf in a medial plane whole to
+    the smaller owner as a tie area, the two sites in a fixed order.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
