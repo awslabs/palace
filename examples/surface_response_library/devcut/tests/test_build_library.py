@@ -14,7 +14,7 @@ from unittest import mock
 
 import numpy as np
 
-from devcut import build_library as bl, device, entry, localdev, traces
+from devcut import build_library as bl, device, entry, entrycheck, localdev, traces
 from devcut.tests import synth_entry as se, synth_mesh
 
 PROFILE = [0.1, 0.05, 90.0, 0.0, 0.0]
@@ -144,6 +144,23 @@ class BuildLibrary(unittest.TestCase):
         rc, out = run(["configure", "--model", mdir, "--problem", p2])
         self.assertEqual((rc, out[-1].split()[:2]), (0, ["CONFIGURE", "NUMBER"]))
         self.assertIn("r:G7", out[-1])
+
+    def test_the_mesh_step_records_the_problem_file_the_folder_is_meshed_from(self):
+        """P10BC-R58: build.json's problem_file = the problem file's sha256 and key digest (the cut and the build stubbed:
+        the record is the mesh step's, whatever the build ended in)."""
+        _, p2 = twins(self.tmp)
+        mdir = os.path.join(self.tmp, "m")
+
+        def build_model(m, *a, **kw):
+            rec = {"built": False, "cause": "PROFILE", "number": {"word": "PROFILE"}}
+            se.dump(os.path.join(m, "build.json"), rec)
+            return rec
+        with mock.patch.object(bl.cut, "cut_problem", lambda *a: os.makedirs(mdir)), \
+                mock.patch.object(bl.localdev, "Device", lambda p: None), mock.patch.object(bl.build, "build_model", build_model):
+            rc, out = run(["mesh", "--device", os.path.join(self.tmp, "d.npz"), "--problem", p2, "--model", mdir])
+        self.assertEqual((rc, out[-1].split()[:2]), (0, ["MESH", "NUMBER"]))
+        self.assertEqual(entry.load(os.path.join(mdir, "build.json")).get("problem_file"),
+                         {"sha256": entrycheck.sha256(p2), "key_digest": "k" * 64})
 
     def test_every_path_is_made_absolute_before_a_step_runs(self):
         """devcut.mesh.join runs in the package's directory: a relative --model failed the join (P10b-2's JGAP13)."""

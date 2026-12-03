@@ -88,7 +88,19 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
             "R": R} if problem_version == 1 else page_problem()
     dump(p, prob)
     np.savez(os.path.join(mdir, "device.npz"), planes_json=np.array(json.dumps([{"z": 0.0, "facing": "up"}])))
+    bind(mdir, p)
     return mdir, p, q
+
+
+def bind(mdir, problem):
+    """what the mesh step writes into build.json (P10BC-R58): the problem file's sha256 and key digest."""
+    from devcut import entry
+    bp = os.path.join(mdir, "build.json")
+    with open(bp) as f:
+        b = json.load(f)
+    with open(problem) as f:
+        v1 = json.load(f).get("problem_version") is None
+    dump(bp, dict(b, problem_file=entry.problem_file_record(entry.read_problem(problem, test=v1))))
 
 
 PLAN_PROBLEM = {"readings": [{"tag": "synthetic", "S": [[0.0, 0.0], [1.0, 0.0]]}],     # a stand-in of the plan's bytes

@@ -271,6 +271,29 @@ class EntryWriter(unittest.TestCase):
             got.append(self.refused(lambda m: self.edit_basis(m, edit)).split(":")[0])
         self.assertEqual(got, ["BASIS-WALL", "BASIS-WALL"])
 
+    def test_a_problem_given_with_another_models_folder_is_refused_problem_model(self):
+        """P10BC-R58 (the narrow check's X2: one model's problem and plan row with another model's whole folder; the plan
+        row's legs of another folder, W24; a folder meshed before R58, W25): REFUSED-INPUT PROBLEM-MODEL, nothing stored."""
+        mo, po, _ = se.write_model(os.path.join(self.tmp, "other"))
+        se.dump(po, dict(json.load(open(po)), O=[1.0, 0.0]))      # another model's problem (its folder meshed from it)
+        se.bind(mo, po)
+        self.assertEqual(self.write()[0], "STORED")               # the control: this model's problem and folder
+        prob, plan, legs, basis, target = self.args
+        theirs = json.loads(json.dumps(plan).replace(self.mdir, mo))
+        cases = {"X2": (theirs, json.loads(json.dumps(legs).replace(self.tmp + "/runs", os.path.dirname(mo) + "/runs")),
+                       os.path.join(mo, "drive", "basis.npz")), "plan-legs": (theirs, legs, basis), "no-record": (plan, legs, basis)}
+        got = {}
+        for name, (pl, lg, ba) in cases.items():
+            if name == "no-record":                               # meshed before R58: build.json without problem_file
+                b = json.load(open(os.path.join(self.mdir, "build.json")))
+                se.dump(os.path.join(self.mdir, "build.json"), {k: v for k, v in b.items() if k != "problem_file"})
+            t = target.replace("/b0001", "/b0002")
+            with self.assertRaises(entry.InputRefused) as x:
+                entry.write_entry(prob, pl, lg, ba, t)
+            got[name] = str(x.exception).split(":")[0]
+            self.assertFalse(os.path.exists(t) or os.path.exists(t + ".partial"))
+        self.assertEqual(got, {"X2": "PROBLEM-MODEL", "plan-legs": "PROBLEM-MODEL", "no-record": "PROBLEM-MODEL"})
+
     def test_k_is_re_read_from_its_recorded_inputs_and_a_leg_needs_its_node_h(self):
         """P10BC-R54: the review's P09 (K 80 NONE while its recorded inputs hold 50 um2 of other-plane ground): K-SENTENCE;
         MINOR-5: a leg without node_h: LEG-NODE-H."""
@@ -325,6 +348,10 @@ class EntryWriter(unittest.TestCase):
             P = json.load(open(os.path.join(self.tmp, "problem.json")))
             edit_problem(P)
             se.dump(os.path.join(self.tmp, "problem.json"), P)
+            try:                                      # the folder meshed from the edited problem (P10BC-R58)
+                se.bind(os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"))
+            except entry.InputRefused:                # a problem the read refuses is never meshed
+                pass
         prob, plan = os.path.join(self.tmp, "problem.json"), dict(se.PLAN, legs=[], limit_form="NONE")
         plan = json.loads(json.dumps(plan))
         (edit_plan or (lambda p: None))(plan)
@@ -410,6 +437,8 @@ class EntryWriter(unittest.TestCase):
         got = [self.plan_refusal(edit_problem=lambda P: (P.clear(), P.update(v1)), test=True), self.plan_refusal(test=True)]
         self.assertEqual(got, ["TEST-LIBRARY", "TEST"])
         se.write_model(self.tmp, problem_version=1)
+        bp = os.path.join(self.tmp, "m", "build.json")         # a folder meshed before P10BC-R58: read under TEST (W25)
+        se.dump(bp, {k: v for k, v in json.load(open(bp)).items() if k != "problem_file"})
         os.makedirs(os.path.join(self.tmp, "store"))
         se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True})
         prob = os.path.join(self.tmp, "problem.json")
@@ -433,6 +462,7 @@ class EntryWriter(unittest.TestCase):
         se.write_model(self.tmp)
         P = json.load(open(os.path.join(self.tmp, "problem.json")))
         se.dump(os.path.join(self.tmp, "problem.json"), dict(P, substrate_side=1))
+        se.bind(os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"))   # meshed from it (P10BC-R58)
         self.write()
         e, _ = self.stored()
         self.assertEqual((e["substrate_side"], e["recorded"]["metal_definition"], e["rank"], e["problem"], e["box_of"]),

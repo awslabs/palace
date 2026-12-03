@@ -322,6 +322,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S MODEL FOLDER IS BOUND TO ITS PROBLEM (ruling P10BC-R58; lane
+    idv2-p10b2): the mesh step records the problem file's sha256 and key digest in build.json; the
+    entry writer refuses REFUSED-INPUT PROBLEM-MODEL when the problem given is not the one the
+    folder was meshed from or a plan row leg is of another folder (a problem given with another
+    model's whole folder was stored under the wrong key). A folder meshed before the record is
+    read only under the TEST option. No Palace code, output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S OWNERSHIP FILE PARTITIONS THE CLAIM PLANE'S EDGES (ruling P10BC-R57,
     decision 2502; lane idv2-p10b2): the last slot drops an edge the claim covers within gate G6b's
     1 nm (it took 1e-6 um, so a claim 1.5e-6 um off its edge's line left the edge in the last

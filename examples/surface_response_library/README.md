@@ -127,11 +127,16 @@ record: its exact bytes; the readings' digest must be the problem file's `key_di
 the problem file's); a `box_of` is refused (BOX: this builder builds no entry for a box). One LEGS
 row a solved leg: its fetched directory (the harness's `inputs.json` beside it binds the leg to
 the model's mesh, traces and ownership file), its end word (DONE, else NOT-BUILT LEG) and its node-h.
+The model folder is bound to its problem (P10BC-R58): the mesh step records the problem file's
+sha256 and key digest in `build.json` (`problem_file`), and the writer refuses PROBLEM-MODEL when
+the problem given is not that one or a ROW leg's configuration is not of the folder; a folder
+meshed before that record is read only under `--test`.
 A problem file of version 1 (the lanes') is refused (VERSION) unless `--test`, whose entry is
 stamped converted and goes only into a test library (an index with `Test: true`).
 
 RECORDS (in DIR): `device.npz`, `row.json`, `frame.json`, `kinds.json` (the cut); `build.json`
-(stamps, recipe, gates, attempts, levels, sizes, every mesh's sha256, a NUMBER's cause);
+(stamps, recipe, gates, attempts, levels, sizes, every mesh's sha256, a NUMBER's cause, the problem
+file's sha256 and key digest);
 `mesh/w0000/` (the thick meshes the run reads; the others kept as sha256); `drive/drive.json` and
 `drive/basis.npz` (or `drive/refused.json`); `lib/ownership.csv`, `lib/<leg>/config.json`,
 `lib/legs.json`; `traces/` with `trace-manifest.tsv`; `build-list.tsv`; `recheck.json`. The stored

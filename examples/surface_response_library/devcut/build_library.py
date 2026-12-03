@@ -71,12 +71,14 @@ def step_device(a):
 def step_mesh(a):
     """FRAME, CUT, KIND, MESH, GATE, LEVELS (steps 2-7): the cut of the problem on the device, its build by the recipe (the
     one retry, the levels asked); the thick meshes kept for the drive set and the run, every other mesh kept as its sha256
-    in build.json (the recheck re-makes it byte for byte)."""
+    in build.json (the recheck re-makes it byte for byte), with the problem file's sha256 and key digest (P10BC-R58)."""
     refuse_existing(os.path.join(a.model, "build.json"), "a build")
     P = read_problem(a.problem, a.test)
     cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
     levels = tuple(x for x in (a.levels or "").split(",") if x)
     b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True)
+    b["problem_file"] = entry.problem_file_record(entry.read_problem(a.problem, a.test))   # P10BC-R58: the folder's problem
+    records.write_json(os.path.join(a.model, "build.json"), b)
     for f in glob.glob(os.path.join(a.model, "mesh", "w0000", "*.msh2")):
         if os.path.basename(f).startswith("thin-") or "-plane-" in os.path.basename(f):
             os.remove(f)

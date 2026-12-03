@@ -97,6 +97,29 @@ def plan_record(plan_row, P):
     return rank, p
 
 
+def problem_file_record(P):
+    """P10BC-R58: the problem a model folder was meshed from, as the mesh step writes it into build.json ('problem_file') and
+    the writer asserts it: the file's sha256 and its key digest (a version-1 file's key is its sha256)."""
+    return {"sha256": hashlib.sha256(P["raw"]).hexdigest(), "key_digest": P["key"]}
+
+
+def bind_problem(build, P, plan_row, mdir):
+    """P10BC-R58: THE MODEL FOLDER BOUND TO ITS PROBLEM, else PROBLEM-MODEL: build.json's problem_file is the given problem's,
+    and every leg of the plan row is of this folder (its configuration <folder>/lib/<leg>/config.json: the plan row's model,
+    W24). A folder meshed before R58 holds no record: refused, read only under TEST (a version-1 problem, W25)."""
+    rec, want = build.get("problem_file"), problem_file_record(P)
+    if rec is None and not P["v1"]:
+        raise InputRefused("PROBLEM-MODEL: %s/build.json holds no problem record (meshed before P10BC-R58)" % mdir)
+    if rec is not None and rec != want:
+        got = rec if isinstance(rec, dict) else {}
+        raise InputRefused("PROBLEM-MODEL: the problem (sha256 %s, key %s) is not the one %s was meshed from (%s, %s)" % (
+            want["sha256"][:16], want["key_digest"][:16], mdir, str(got.get("sha256"))[:16], str(got.get("key_digest"))[:16]))
+    for m in plan_row.get("legs") or []:
+        folder = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(m["config"]))))
+        if os.path.realpath(folder) != os.path.realpath(mdir):
+            raise InputRefused("PROBLEM-MODEL: the plan row's leg %s is of the folder %s, not %s" % (m["name"], folder, mdir))
+
+
 def test_library(target):
     """W17 (P10BC-R53): what the TEST option stores goes to a TEST library: the target's store holds its index
     process-library.json with Test true (I3, SCH-R16), else REFUSED-INPUT TEST-LIBRARY."""
@@ -521,6 +544,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     if os.path.exists(part):
         raise InputRefused("%s exists" % part)
     build, dj = load(os.path.join(mdir, "build.json")), os.path.join(os.path.dirname(basis), "drive.json")
+    bind_problem(build, P, plan_row, mdir)            # P10BC-R58: the folder is the problem's, the plan row's legs the folder's
     drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
     rows = leg_rows(mdir, plan_row, legs) if legs else []
     manifest = trace_manifest(plan_row.get("trace_manifest") or os.path.join(mdir, "traces", "trace-manifest.tsv"))
