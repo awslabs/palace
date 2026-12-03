@@ -60,7 +60,7 @@ struct StoreIndexRow
 {
   std::string family, key, kind, name, entry_json_sha256, state;
   bool served = false;
-  std::optional<int> rank;
+  std::optional<std::int64_t> rank;  // FIELD-TYPE beyond 64 bits (review MINOR-5)
 };
 
 // THE INDEX <store>/process-library.json (page I3, Version 4), read once a run. `fields`:
@@ -258,7 +258,7 @@ void WriteOwnerDump(const fs::path &dir, const std::map<std::string, std::string
 struct PlacementCandidate
 {
   std::string build;
-  std::array<int, 2> reading = {0, 0};
+  std::array<std::int64_t, 2> reading = {0, 0};
 };
 
 // One placement of a stored 3D build at an owner (design note 3; schema page H2, I3), from
@@ -279,7 +279,7 @@ struct Placement
   int substrate_side = 1;
   std::vector<int> owned_slots;
   std::string build;
-  std::array<int, 2> reading = {0, 0};
+  std::array<std::int64_t, 2> reading = {0, 0};
   std::string fallback;
   std::vector<std::string> passed_over;  // per candidate passed over, in rank: its word
 };
@@ -334,7 +334,7 @@ struct PlacedFrame
 };
 // std::nullopt where i_r is not a reading of the entry or i_m is negative (READING).
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
-                                              const std::array<int, 2> &reading,
+                                              const std::array<std::int64_t, 2> &reading,
                                               const StoredBuild &build);
 std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x);   // um
 std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n);  // unit

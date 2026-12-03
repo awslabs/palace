@@ -111,6 +111,17 @@ bool HasKind(const json &value, unsigned kinds)
          ((kinds & kNull) && value.is_null());
 }
 
+// An integer beyond a signed 64-bit one (nlohmann::json holds a positive integer as
+// unsigned): the rank, the substrate side and the reading indices are read as std::int64_t
+// and compared as written; beyond it FIELD-TYPE (review MINOR-5; ruling P7-R45). Their type
+// is R1's alone.
+bool BeyondInt64(const json &value)
+{
+  return value.is_number_unsigned() &&
+         value.get<std::uint64_t>() >
+             static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+}
+
 // C4 on one object: VERSION first (where the spec names one), then FIELD-MISSING,
 // FIELD-EXTRA, FIELD-TYPE; nothing is defaulted.
 void Strict(const json &d, const FieldSpec &spec, const std::string &where,
@@ -803,6 +814,11 @@ void CheckProblemRecord(const json &e)
 void CheckRecords(const json &e)
 {
   const bool section = e.at("family") == "SECTION";
+  if (BeyondInt64(e.at("substrate_side")) || BeyondInt64(e.at("rank")))
+  {
+    Refuse("FIELD-TYPE", "substrate_side " + e.at("substrate_side").dump() + " or rank " +
+                             e.at("rank").dump() + " beyond 64 bits");
+  }
   const auto side = e.at("substrate_side").get<std::int64_t>();
   if (side != -1 && side != 1)
   {
@@ -1739,7 +1755,7 @@ void RankRefusals(StoreIndex &index)
 {
   for (const char *family : {"3D", "SECTION"})
   {
-    std::map<std::string, std::set<std::optional<int>>> ranks;  // by key
+    std::map<std::string, std::set<std::optional<std::int64_t>>> ranks;  // by key
     for (const auto &row : index.rows)
     {
       if (row.family == family)
@@ -1747,7 +1763,7 @@ void RankRefusals(StoreIndex &index)
         ranks[row.key].insert(row.rank);
       }
     }
-    std::map<int, int> keys;  // by rank: the keys that carry it
+    std::map<std::int64_t, int> keys;  // by rank: the keys that carry it
     for (const auto &[key, held] : ranks)
     {
       for (const auto &rank : held)
@@ -1795,11 +1811,16 @@ StoreIndex ReadStoreIndex(const fs::path &store, const StoreReadOptions &options
       {
         Strict(item, section ? kRowSectionSpec : kRow3DSpec, std::string("index ") + list);
         const auto &rank = item.at("rank");
+        if (BeyondInt64(rank))
+        {
+          Refuse("FIELD-TYPE",
+                 std::string("index ") + list + " rank " + rank.dump() + " beyond 64 bits");
+        }
         index.rows.push_back(
             {section ? "SECTION" : "3D", item.at("key"),
              section ? "" : item.at("kind").get<std::string>(), item.at("name"),
              item.at("entry_json_sha256"), item.at("state"), item.at("served"),
-             rank.is_null() ? std::nullopt : std::optional(rank.get<int>())});
+             rank.is_null() ? std::nullopt : std::optional(rank.get<std::int64_t>())});
         served[{index.rows.back().family, index.rows.back().key}] +=
             item.at("served").get<bool>() ? 1 : 0;
       }
@@ -2004,17 +2025,21 @@ std::vector<PlacementCandidate> PlacementCandidates(const json &value,
   for (const auto &c : value)
   {
     const auto &reading = c.is_object() ? c.value("Reading", json()) : json();
-    const bool pair =
-        reading.is_array() && reading.size() == 2 &&
-        std::all_of(reading.begin(), reading.end(), [](const json &i)
-                    { return i.is_number_integer() && i.get<std::int64_t>() >= 0; });
+    const bool pair = reading.is_array() && reading.size() == 2 &&
+                      std::all_of(reading.begin(), reading.end(),
+                                  [](const json &i)
+                                  {
+                                    return i.is_number_integer() && !BeyondInt64(i) &&
+                                           i.get<std::int64_t>() >= 0;
+                                  });
     if (!c.is_object() || c.size() != 2 || !c.contains("Build") ||
         !c.at("Build").is_string() || c.at("Build").get<std::string>().empty() || !pair)
     {
       PlacementError(where + ": a candidate is not {Build: a name, Reading: [i_r, i_m]}");
     }
     candidates.push_back(
-        {c.at("Build").get<std::string>(), {reading[0].get<int>(), reading[1].get<int>()}});
+        {c.at("Build").get<std::string>(),
+         {reading[0].get<std::int64_t>(), reading[1].get<std::int64_t>()}});
   }
   return candidates;
 }
@@ -2207,7 +2232,7 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
 }
 
 std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
-                                              const std::array<int, 2> &reading,
+                                              const std::array<std::int64_t, 2> &reading,
                                               const StoredBuild &build)
 {
   const auto &e = build.entry, &problem = e.at("problem");
@@ -2220,7 +2245,7 @@ std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
   std::array<double, 4> Mr = {1.0, 0.0, 0.0, 1.0};
   if (!problem.is_null())
   {
-    const auto &f = problem.at("frames")[reading[0]];
+    const auto &f = problem.at("frames")[static_cast<std::size_t>(reading[0])];
     Or = {f.at("O")[0].get<double>(), f.at("O")[1].get<double>()};
     Mr = {f.at("M")[0][0].get<double>(), f.at("M")[0][1].get<double>(),
           f.at("M")[1][0].get<double>(), f.at("M")[1][1].get<double>()};

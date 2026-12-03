@@ -389,8 +389,8 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
   CHECK((list[0].owner == 3 && list[1].owner == 7 && list[0].build.empty()));
   REQUIRE(list[0].candidates.size() == 2);
   CHECK((list[0].candidates[0].build == "3d/a" && list[0].candidates[1].build == "3d/b"));
-  CHECK((list[0].candidates[0].reading == std::array<int, 2>{1, 0} &&
-         list[0].candidates[1].reading == std::array<int, 2>{0, 2}));
+  CHECK((list[0].candidates[0].reading == std::array<std::int64_t, 2>{1, 0} &&
+         list[0].candidates[1].reading == std::array<std::int64_t, 2>{0, 2}));
   CHECK((list[0].origin == std::array<double, 2>{1.5, -2.0} && list[0].z == 0.25));
   CHECK((list[0].frame == std::array<double, 4>{0.0, 1.0, -1.0, 0.0} &&
          list[0].substrate_side == -1));
@@ -411,6 +411,8 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
       {"a reading of one index",
        [](json &l) { l["Placements"][0]["Candidates"][1]["Reading"] = {0}; }},
       {"SubstrateSide 0", [](json &l) { l["Placements"][0]["SubstrateSide"] = 0; }},
+      {"an i_m beyond 64 bits (2^63; review MINOR-5)", [](json &l)
+       { l["Placements"][0]["Candidates"][0]["Reading"][1] = std::uint64_t(1) << 63; }},
       {"another top field", [](json &l) { l["Version"] = 1; }}};
   for (const auto &[what, plant] : faults)
   {
@@ -419,6 +421,10 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
     plant(l);
     CHECK_THROWS_AS(ParsePlacementList(l), std::runtime_error);
   }
+  json wide = {{"Placements", {row(3)}}};  // 2^32 + 1: held as written, not narrowed
+  wide["Placements"][0]["Candidates"][0]["Reading"] = json::parse("[4294967297, 0]");
+  CHECK(ParsePlacementList(wide)[0].candidates[0].reading ==
+        std::array<std::int64_t, 2>{4294967297, 0});
 }
 
 // Design note 19.2's interval, read against `blocks`: owner o at the rank r with r W <= P
@@ -1019,9 +1025,9 @@ TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P
     return std::pair{block[0].build, block[0].passed_over};
   };
   CHECK(served(index, {{rep, {1, 0}}, {box, {0, 0}}}) ==
-        std::tuple{rep, std::array<int, 2>{1, 0}, std::string(), std::size_t(1)});
+        std::tuple{rep, std::array<std::int64_t, 2>{1, 0}, std::string(), std::size_t(1)});
   CHECK(served(index, {{"3d/none", {0, 0}}, {rep, {2, 0}}, {box, {1, 4}}}) ==
-        std::tuple{std::string(), std::array<int, 2>{0, 0}, std::string("STAMP"),
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0}, std::string("STAMP"),
                    std::size_t(2)});
   CHECK(passed(index, product, {{"3d/none", {0, 0}}, {rep, {2, 0}}, {box, {1, 4}}}) ==
         std::pair{std::string(), Words{"LISTING", "READING", "BOX"}});
@@ -1039,10 +1045,10 @@ TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P
     r.state = (r.name == box) ? "NOT-BUILT" : r.state;
   }
   CHECK(served(unbuilt, {{box, {0, 0}}}) ==
-        std::tuple{std::string(), std::array<int, 2>{0, 0}, std::string("NOT-BUILT"),
-                   std::size_t(0)});
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0},
+                   std::string("NOT-BUILT"), std::size_t(0)});
   CHECK(served(unbuilt, {{box, {0, 0}}, {rep, {0, 0}}}) ==
-        std::tuple{rep, std::array<int, 2>{0, 0}, std::string(), std::size_t(1)});
+        std::tuple{rep, std::array<std::int64_t, 2>{0, 0}, std::string(), std::size_t(1)});
   // [a NOT-BUILT, a refused BUILT]: STAMP (W3), not NOT-BUILT
   auto refused_after = unbuilt;
   for (auto &r : refused_after.rows)
@@ -1050,7 +1056,7 @@ TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P
     r.entry_json_sha256 = (r.name == rep) ? std::string(64, '0') : r.entry_json_sha256;
   }
   CHECK(served(refused_after, {{box, {0, 0}}, {rep, {0, 0}}}) ==
-        std::tuple{std::string(), std::array<int, 2>{0, 0}, std::string("STAMP"),
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0}, std::string("STAMP"),
                    std::size_t(1)});
   CHECK(passed(refused_after, product, {{box, {0, 0}}, {rep, {0, 0}}}).second ==
         Words{"NOT-BUILT", "JSON-SHA"});
@@ -1060,13 +1066,13 @@ TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P
     r.served = (r.name == rep) ? false : r.served;
   }
   CHECK(served(unserved, {{rep, {0, 0}}}) ==
-        std::tuple{std::string(), std::array<int, 2>{0, 0}, std::string("STAMP"),
+        std::tuple{std::string(), std::array<std::int64_t, 2>{0, 0}, std::string("STAMP"),
                    std::size_t(0)});
   CHECK(passed(unserved, product, {{rep, {0, 0}}}).second == Words{"SERVED"});
   CHECK(passed(index, product, {{sec, {0, 0}}, {rep, {0, 0}}}) ==
         std::pair{rep, Words{"FAMILY"}});
   CHECK(served(index, {{sec, {0, 0}}, {rep, {0, 0}}}) ==  // the section never read
-        std::tuple{rep, std::array<int, 2>{0, 0}, std::string(), std::size_t(1)});
+        std::tuple{rep, std::array<std::int64_t, 2>{0, 0}, std::string(), std::size_t(1)});
   // A test library (no row served): its first candidate composing no frame is passed over
   // to the next, which serves.
   StoreReadOptions developer;

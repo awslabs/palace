@@ -816,6 +816,26 @@ std::vector<Plant> BoxPlants()
            { p.entry["key"] = p.index["Entries3D"][0]["key"] = std::string(64, '0'); }}};
 }
 
+// Review MINOR-5 (ruling P7-R45): the rank (entry and index row) and the substrate side are
+// held as 64-bit integers, compared as written; an integer beyond FIELD-TYPE.
+std::vector<Plant> WideIntegerPlants()
+{
+  const auto ranked = [](Planted &p, const char *entry, const char *row)
+  {
+    p.entry["rank"] = json::parse(entry);
+    p.index["Entries3D"][0]["rank"] = json::parse(row);
+  };
+  return {{"control: a rank 2^32 + 1 in the entry and its row", "rep", "READ",
+           [ranked](Planted &p) { ranked(p, "4294967297", "4294967297"); }},
+          {"a rank 2^63 in the entry and its row", "rep", "REFUSED FIELD-TYPE (index)",
+           [ranked](Planted &p)
+           { ranked(p, "9223372036854775808", "9223372036854775808"); }},
+          {"an entry's rank 2^63, its row 11", "rep", "FIELD-TYPE",
+           [ranked](Planted &p) { ranked(p, "9223372036854775808", "11"); }},
+          {"substrate_side 2^64 - 1 (no wrap to -1)", "window", "FIELD-TYPE", [](Planted &p)
+           { p.entry["substrate_side"] = json::parse("18446744073709551615"); }}};
+}
+
 // R1: entry.json's fields, their nested objects and enumerations, the levels, the pairing.
 std::vector<Plant> EntryJsonPlants()
 {
@@ -1313,10 +1333,10 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   options.developer = true;
   options.check_npz_sha256 = true;
   std::vector<Plant> plants;
-  for (auto part :
-       {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
-        ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(), KRecordPlants(),
-        NotBuiltPlants(), MemberPlants(), BoxPlants(), LocalHeaderPlants()})
+  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
+                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants(),
+                    LocalHeaderPlants(), WideIntegerPlants()})
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
@@ -1342,7 +1362,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 161);
+  CHECK(plants.size() == 165);
   CHECK(names.size() == 46);
 }
 
@@ -1576,6 +1596,41 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   REQUIRE(energies.size() == 6);
   CHECK(owners[1].at("energy_types") == json({"SA", "MS", "MA"}));
   CHECK(std::memcmp(&energies[3], &records[1].energies[0].energy, 8) == 0);
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 store: the index's ranks are 64-bit, compared as written",
+    "[identificationv2][Serial]")
+{
+  // Review MINOR-5 (ruling P7-R45): a rank of 2^32 + 1 beside a key of rank 1 in one list
+  // is two ranks (no RANK; it was narrowed to 1); a second key at 2^32 + 1 is RANK.
+  auto idx = json::parse(Bytes(ProductStoreDir() / "process-library.json"));
+  auto &rows = idx.at("Entries3D");
+  const auto rep = std::find_if(rows.begin(), rows.end(),
+                                [](const json &r) { return !r.at("rank").is_null(); });
+  REQUIRE(rep != rows.end());
+  json other = *rep;
+  other["key"] = std::string(64, '1');
+  other["name"] = "3d/" + std::string(64, '1') + "/b0001";
+  other["rank"] = 1;
+  (*rep)["rank"] = json::parse("4294967297");
+  rows.push_back(other);
+  StoreReadOptions options;
+  const auto read = [&](const json &index)
+  {
+    fs::create_directories(temp_dir / "store");
+    WriteBytes(temp_dir / "store" / "process-library.json", index.dump(1));
+    return ReadStoreIndex(temp_dir / "store", options);
+  };
+  const auto two = read(idx);
+  REQUIRE(!two.refusal);
+  CHECK(two.key_refusals.empty());
+  CHECK(std::any_of(two.rows.begin(), two.rows.end(), [](const StoreIndexRow &r)
+                    { return r.rank == std::int64_t(4294967297); }));
+  rows.back()["rank"] = json::parse("4294967297");
+  const auto one = read(idx);
+  CHECK((one.key_refusals.size() == 2 && one.key_refusals.begin()->second.check == "RANK"));
 }
 
 TEST_CASE("IdentificationV2 store: the index is judged by the load check on main",
@@ -2215,10 +2270,10 @@ bool ArchiveStage(const std::string &check)
 std::vector<Plant> AllPlants()
 {
   std::vector<Plant> plants;
-  for (auto part :
-       {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
-        ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(), KRecordPlants(),
-        NotBuiltPlants(), MemberPlants(), BoxPlants(), LocalHeaderPlants()})
+  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
+                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants(),
+                    LocalHeaderPlants(), WideIntegerPlants()})
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
@@ -2270,9 +2325,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 161);
-  CHECK(same == 98);  // the plants of R1, R2, R10, R11 and the index
-  CHECK(read == 63);  // the archive's plants, which a JSON-only read does not see
+  CHECK(plants.size() == 165);
+  CHECK(same == 102);  // the plants of R1, R2, R10, R11 and the index
+  CHECK(read == 63);   // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
   WritePlanted(p);
@@ -2357,7 +2412,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 138);  // R1 to R5, R10, R11 and the FIELD-TYPE of no 3D archive
-  CHECK(read == 16);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
-  CHECK(skipped == 7);    // the index refused: no build read
+  CHECK(refused == 140);  // R1 to R5, R10, R11 and the FIELD-TYPE of no 3D archive
+  CHECK(read == 17);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
+  CHECK(skipped == 8);    // the index refused: no build read
 }
