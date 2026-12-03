@@ -31,7 +31,7 @@ import prepare_surface_response_coupons as PLANNER  # noqa: E402
 V3J = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/stretchfix/local/library/"
        "s2-r1p9-v3-j-local/process-library-local.json")
 S6_CONFIG = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/readiness-20261029/idfix/lane-B/local/"
-             "dryrun-f8007abf2a/sct002-S6-thin-preflight-wi/lane/config.json")
+             "dryrun-f8007abf2a/designb-S6-thin-preflight-wi/lane/config.json")
 PALACE = os.environ.get("PALACE_EXECUTABLE")
 LOCK = Path("/tmp/idfix-heavy.lock")
 

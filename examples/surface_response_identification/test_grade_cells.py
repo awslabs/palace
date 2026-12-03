@@ -45,8 +45,8 @@ MX_REFERENCES = {"W06": {5.2: "W06-mx-r10-p4-a2", 5.7: "W06-mx-r10-p4-a2", 6.2: 
 # The 995 card: the 7 RE-SCORED windows (junction-driven followers; the E_cap renormalisation of the card tools) and the 4 CARRIED
 # pembed-form windows (read from the card JSON, decision 1233 (1)).
 CARD_995 = os.path.join(V3H, "mx-stretchfix-rescore", "results", "scorecard-11windows-mx-v3j-stretchfix.json")
-RESCORED_995 = ("sct002-S1", "ctx003-C1", "ctx003-C2", "ctx003-C2p", "ctx003-C3", "sct002-S3p", "sct002-S4")
-CARRIED_995 = ("ctx003-C4", "osc003-O2", "sct002-S5", "sct002-S6")
+RESCORED_995 = ("designb-S1", "designd-C1", "designd-C2", "designd-C2p", "designd-C3", "designb-S3p", "designb-S4")
+CARRIED_995 = ("designd-C4", "designe-O2", "designb-S5", "designb-S6")
 LIBRARY_V3J = os.path.join(V3H, "boxgrow", "campaign", "records", "library", "s2-r1p9-v3-j", "process-library.json")
 REFRESH = os.path.join(RECORDS, "stage2-20261004", "reference-refresh-17", "results", "refresh.json")
 # Ruling 1948 / decision 1966 item (3): the stage-E --band reports RE-CREATED by the allowed writer (coverage_report of this branch, with its

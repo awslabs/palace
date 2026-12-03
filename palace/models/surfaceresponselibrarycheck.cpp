@@ -78,8 +78,8 @@ bool IsVacuumMaterial(const config::MaterialData &material)
 // mismatch; independent of a design). The substrate's permittivity changes the field
 // itself, so its factor is measured: on two windows of two designs (lane v1loadcheck,
 // cluster runs on the container of main fe67940f30): the merge tier's electrostatic
-// member on the CTX-002 flat window FC1v2cg3 (Order 3; reads/eps-cl-moves.tsv) and its
-// electrostatic member on the CTX-003 window C2 (Order 4, one fixed mesh;
+// member on the DESIGN-C flat window FC1v2cg3 (Order 3; reads/eps-cl-moves.tsv) and its
+// electrostatic member on the DESIGN-D window C2 (Order 4, one fixed mesh;
 // reads/fix-sub-c2-moves.tsv), the substrate moved by +0.175 % and +1 %, the library's
 // models unchanged; effect = |the move of the corrected value - the move of the raw value|,
 // its largest over the rows of the Type, over the mismatch (linear in it); per Type the
@@ -100,7 +100,7 @@ double LibraryMismatchFactor(LibraryMismatchQuantity quantity, InterfaceDielectr
     case LibraryMismatchQuantity::LAYER_THICKNESS:
       return layer == affected ? Of(1.0, 1.0, 1.0) : 0.0;
     case LibraryMismatchQuantity::SUBSTRATE_PERMITTIVITY:
-      // CTX-002 / CTX-003: MA 0.157 / 0.230, MS 1.858 / 1.795, SA 0.102 / 0.019.
+      // DESIGN-C / DESIGN-D: MA 0.157 / 0.230, MS 1.858 / 1.795, SA 0.102 / 0.019.
       return Of(0.3, 1.9, 0.2);
   }
   return 0.0;

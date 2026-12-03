@@ -1021,282 +1021,282 @@
   "Provenance": {
     "Runs": [
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C1/fab-spatial-18-edge-836268084cff/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C1/fab-spatial-18-edge-836268084cff/library-qualification.json",
         "SHA256": "61f63b1d81d0d01126a23999b0f2ed73ca605c36cb13a0c3823b019c3e65116d",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C1/fab-spatial-18-edge-836268084cff",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C1/fab-spatial-18-edge-836268084cff",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C1/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C1/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C1/fab-spatial-36-edge-c90e419ed62e/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C1/fab-spatial-36-edge-c90e419ed62e/library-qualification.json",
         "SHA256": "eb450dc23ab6087866482517502673287aea9ec1c51b975a16aafa8f02dd114c",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C1/fab-spatial-36-edge-c90e419ed62e",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C1/fab-spatial-36-edge-c90e419ed62e",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C1/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C1/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C1/thin-spatial-18-edge-836268084cff/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C1/thin-spatial-18-edge-836268084cff/library-qualification.json",
         "SHA256": "4a7807139c7b973192f449fe03febb7ec3c4e481feea651238b5b39faf7a5434",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C1/thin-spatial-18-edge-836268084cff",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C1/thin-spatial-18-edge-836268084cff",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C1/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C1/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C1/thin-spatial-36-edge-c90e419ed62e/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C1/thin-spatial-36-edge-c90e419ed62e/library-qualification.json",
         "SHA256": "fc7695d90bc1849b1f613e18b89e8fae89dd2f52a3583d9447a4948d15baf771",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C1/thin-spatial-36-edge-c90e419ed62e",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C1/thin-spatial-36-edge-c90e419ed62e",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C1/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C1/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C2/fab-spatial-19-edge-d67abe58c1cf/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C2/fab-spatial-19-edge-d67abe58c1cf/library-qualification.json",
         "SHA256": "76cf0d5dace9428abaddd80b97719cbc4a731f734387e1df2a2b0760a25d6b4c",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C2/fab-spatial-19-edge-d67abe58c1cf",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C2/fab-spatial-19-edge-d67abe58c1cf",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C2/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C2/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C2/fab-spatial-20-edge-9ef3555507eb/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C2/fab-spatial-20-edge-9ef3555507eb/library-qualification.json",
         "SHA256": "207c19a106414cfa4970824afffdafb66c05ff2ae94d78965bef0d6a6a30a0ec",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C2/fab-spatial-20-edge-9ef3555507eb",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C2/fab-spatial-20-edge-9ef3555507eb",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C2/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C2/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C2/thin-spatial-19-edge-d67abe58c1cf/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C2/thin-spatial-19-edge-d67abe58c1cf/library-qualification.json",
         "SHA256": "6a70ffbf1fd881cf7169aecc0be4def5a130aff86dd3ebdfa0ce0402bbe32ff0",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C2/thin-spatial-19-edge-d67abe58c1cf",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C2/thin-spatial-19-edge-d67abe58c1cf",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C2/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C2/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/ctx003-C2/thin-spatial-20-edge-9ef3555507eb/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designd-C2/thin-spatial-20-edge-9ef3555507eb/library-qualification.json",
         "SHA256": "10e0cfee22e1c040fb967e06fa44950d12fef217a2c952d3ae143af2d440f264",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/ctx003-C2/thin-spatial-20-edge-9ef3555507eb",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designd-C2/thin-spatial-20-edge-9ef3555507eb",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/ctx003-C2/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designd-C2/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S1b/fab-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S1b/fab-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
         "SHA256": "b215e7f5fced2430ca590f57052e96776aae11b9a26e425c6efa305eb37ff8bd",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S1b/fab-spatial-19-edge-2fb07e6f93a5",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S1b/fab-spatial-19-edge-2fb07e6f93a5",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S1b/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S1b/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S1b/fab-spatial-19-edge-fa8b8709e234/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S1b/fab-spatial-19-edge-fa8b8709e234/library-qualification.json",
         "SHA256": "9c0272bb0558f317bdf5f2c468558b605d085985d89ee42e49ebe3a656ca918f",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S1b/fab-spatial-19-edge-fa8b8709e234",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S1b/fab-spatial-19-edge-fa8b8709e234",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S1b/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S1b/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S1b/fab-spatial-35-edge-da5ddc0466ba/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S1b/fab-spatial-35-edge-da5ddc0466ba/library-qualification.json",
         "SHA256": "037effbaf01a4bb54e5725a929662387b5270be743932ebe38d43d5d0efef1b2",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S1b/fab-spatial-35-edge-da5ddc0466ba",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S1b/fab-spatial-35-edge-da5ddc0466ba",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S1b/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S1b/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S1b/thin-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S1b/thin-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
         "SHA256": "73ed8ee8126e318bad4e22d8bab06d9284d50aa257a180ca976db37e7438dc0c",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S1b/thin-spatial-19-edge-2fb07e6f93a5",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S1b/thin-spatial-19-edge-2fb07e6f93a5",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S1b/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S1b/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S1b/thin-spatial-19-edge-fa8b8709e234/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S1b/thin-spatial-19-edge-fa8b8709e234/library-qualification.json",
         "SHA256": "2a1cc1351979f0453b2d018934f250b191506c6fe43f56c073e6cbbefb8ac914",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S1b/thin-spatial-19-edge-fa8b8709e234",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S1b/thin-spatial-19-edge-fa8b8709e234",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S1b/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S1b/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S1b/thin-spatial-35-edge-da5ddc0466ba/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S1b/thin-spatial-35-edge-da5ddc0466ba/library-qualification.json",
         "SHA256": "2b73197ba8f99ab9ee6c078f29091e4002cd7f25104a92aa5baaf119e06c2a31",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S1b/thin-spatial-35-edge-da5ddc0466ba",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S1b/thin-spatial-35-edge-da5ddc0466ba",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S1b/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S1b/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S2p/fab-spatial-3-edge-2c54db92028f/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S2p/fab-spatial-3-edge-2c54db92028f/library-qualification.json",
         "SHA256": "de76a72a2eb9df4f8c718e8fc236ab816fa9005f44d4f1967f500412f9584178",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S2p/fab-spatial-3-edge-2c54db92028f",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S2p/fab-spatial-3-edge-2c54db92028f",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S2p/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S2p/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-a/sct002-S2p/thin-spatial-3-edge-2c54db92028f/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-a/designb-S2p/thin-spatial-3-edge-2c54db92028f/library-qualification.json",
         "SHA256": "606623b65b31645c0331c3e2bbf7ee93e56a296067a7d112fa4e69d2bf13ca0d",
         "ToolCommit": "9f1a335",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/sct002-S2p/thin-spatial-3-edge-2c54db92028f",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/qualify/designb-S2p/thin-spatial-3-edge-2c54db92028f",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/sct002-S2p/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-a/registration/designb-S2p/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/ctx003-C3/fab-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designd-C3/fab-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
         "SHA256": "e4d3bfa297fe6500c3d2c119737a243abaf82c8b6ef7d40b4480d87fdbfbeaec",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/ctx003-C3/fab-spatial-19-edge-12b9d5c5c1bf",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designd-C3/fab-spatial-19-edge-12b9d5c5c1bf",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/ctx003-C3/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designd-C3/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/ctx003-C3/fab-spatial-20-edge-682df7b670ac/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designd-C3/fab-spatial-20-edge-682df7b670ac/library-qualification.json",
         "SHA256": "25c4b1ed85749ab41c2a95440f78a53efb7cdab5f5d579fcb0308a3804cfa2f8",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/ctx003-C3/fab-spatial-20-edge-682df7b670ac",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designd-C3/fab-spatial-20-edge-682df7b670ac",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/ctx003-C3/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designd-C3/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/ctx003-C3/thin-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designd-C3/thin-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
         "SHA256": "30938218bb8547b1785486e37f0223aea541a661c46fa3a1b9291ec5fbdbe8ea",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/ctx003-C3/thin-spatial-19-edge-12b9d5c5c1bf",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designd-C3/thin-spatial-19-edge-12b9d5c5c1bf",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/ctx003-C3/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designd-C3/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/ctx003-C3/thin-spatial-20-edge-682df7b670ac/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designd-C3/thin-spatial-20-edge-682df7b670ac/library-qualification.json",
         "SHA256": "33b7472e9b15752605890cc66b1e35d6b399b62a7ce7ce056ff5722b55b6cea8",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/ctx003-C3/thin-spatial-20-edge-682df7b670ac",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designd-C3/thin-spatial-20-edge-682df7b670ac",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/ctx003-C3/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designd-C3/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S3p/fab-spatial-19-edge-5163ddf143c2/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S3p/fab-spatial-19-edge-5163ddf143c2/library-qualification.json",
         "SHA256": "642aa0f85ca7f52e76f3ddc57e1866f950882aa403f88b9b117fce161e696cc4",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S3p/fab-spatial-19-edge-5163ddf143c2",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S3p/fab-spatial-19-edge-5163ddf143c2",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S3p/build-override/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S3p/build-override/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S3p/fab-spatial-19-edge-9104beba8448/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S3p/fab-spatial-19-edge-9104beba8448/library-qualification.json",
         "SHA256": "e381bcb4405d1c75137ad0233d08c93441fdb926ebb58f97f46c9701bf3b7fa8",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S3p/fab-spatial-19-edge-9104beba8448",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S3p/fab-spatial-19-edge-9104beba8448",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S3p/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S3p/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S3p/thin-spatial-19-edge-5163ddf143c2/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S3p/thin-spatial-19-edge-5163ddf143c2/library-qualification.json",
         "SHA256": "68e592811b44df561b38184704617be287b301c8e7c7deb7bc95c404996169bf",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S3p/thin-spatial-19-edge-5163ddf143c2",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S3p/thin-spatial-19-edge-5163ddf143c2",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S3p/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S3p/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S3p/thin-spatial-19-edge-9104beba8448/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S3p/thin-spatial-19-edge-9104beba8448/library-qualification.json",
         "SHA256": "c1b09e117c6b742ad2427e961fbe106f5623d0482b982308f544a652a4a0f152",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S3p/thin-spatial-19-edge-9104beba8448",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S3p/thin-spatial-19-edge-9104beba8448",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S3p/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S3p/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S4/fab-spatial-19-edge-533e843f9931/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S4/fab-spatial-19-edge-533e843f9931/library-qualification.json",
         "SHA256": "7bf60013b8ba5410ed1c967455065b632b2b9325cb96a3958f77d001e2c6acf8",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S4/fab-spatial-19-edge-533e843f9931",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S4/fab-spatial-19-edge-533e843f9931",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S4/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S4/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S4/fab-spatial-19-edge-74b842a93a96/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S4/fab-spatial-19-edge-74b842a93a96/library-qualification.json",
         "SHA256": "332ac1a3cb09f147ce14fc2a4a4a1f48da1b3105e3c3b8506694cb52051750f2",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S4/fab-spatial-19-edge-74b842a93a96",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S4/fab-spatial-19-edge-74b842a93a96",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S4/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S4/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S4/thin-spatial-19-edge-533e843f9931/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S4/thin-spatial-19-edge-533e843f9931/library-qualification.json",
         "SHA256": "cbfe30dad0d92f6d6b87cdd09ab9473462d4670675a3aac09c87b978710620df",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S4/thin-spatial-19-edge-533e843f9931",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S4/thin-spatial-19-edge-533e843f9931",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S4/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S4/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
       {
-        "Path": "qualify/stage2-20261006/coupons-bc/sct002-S4/thin-spatial-19-edge-74b842a93a96/library-qualification.json",
+        "Path": "qualify/stage2-20261006/coupons-bc/designb-S4/thin-spatial-19-edge-74b842a93a96/library-qualification.json",
         "SHA256": "9c813acc09326be6ff696c0a87ce423d010740153dada9da4861f7626bcb10f3",
         "ToolCommit": "5c672dd",
-        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/sct002-S4/thin-spatial-19-edge-74b842a93a96",
+        "Root": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/qualify/designb-S4/thin-spatial-19-edge-74b842a93a96",
         "BuildRecord": {
-          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S4/build/library-build.json",
+          "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S4/build/library-build.json",
           "Absent": "entity counts read from each case's recorded stage estimate"
         }
       },
@@ -1450,7 +1450,7 @@
     "ReferenceCase": "spatial-35-edge-da5ddc0466ba",
     "Coupons": {
       "spatial-18-edge-836268084cff": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C1/fab-spatial-18-edge-836268084cff/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C1/fab-spatial-18-edge-836268084cff/library-qualification.json",
         "EntityCounts": {
           "Vertices": 892660,
           "Edges": 5279021,
@@ -1680,7 +1680,7 @@
         }
       },
       "spatial-36-edge-c90e419ed62e": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C1/fab-spatial-36-edge-c90e419ed62e/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C1/fab-spatial-36-edge-c90e419ed62e/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1513910,
           "Edges": 8918089,
@@ -1956,7 +1956,7 @@
         }
       },
       "spatial-18-edge-836268084cff-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C1/thin-spatial-18-edge-836268084cff/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C1/thin-spatial-18-edge-836268084cff/library-qualification.json",
         "EntityCounts": {
           "Vertices": 701869,
           "Edges": 4526783,
@@ -2062,7 +2062,7 @@
         }
       },
       "spatial-36-edge-c90e419ed62e-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C1/thin-spatial-36-edge-c90e419ed62e/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C1/thin-spatial-36-edge-c90e419ed62e/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1182248,
           "Edges": 7643497,
@@ -2244,7 +2244,7 @@
         }
       },
       "spatial-19-edge-d67abe58c1cf": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C2/fab-spatial-19-edge-d67abe58c1cf/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C2/fab-spatial-19-edge-d67abe58c1cf/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1130827,
           "Edges": 6652982,
@@ -2474,7 +2474,7 @@
         }
       },
       "spatial-20-edge-9ef3555507eb": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C2/fab-spatial-20-edge-9ef3555507eb/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C2/fab-spatial-20-edge-9ef3555507eb/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1140021,
           "Edges": 6844822,
@@ -2704,7 +2704,7 @@
         }
       },
       "spatial-19-edge-d67abe58c1cf-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C2/thin-spatial-19-edge-d67abe58c1cf/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C2/thin-spatial-19-edge-d67abe58c1cf/library-qualification.json",
         "EntityCounts": {
           "Vertices": 896026,
           "Edges": 5767738,
@@ -2840,7 +2840,7 @@
         }
       },
       "spatial-20-edge-9ef3555507eb-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/ctx003-C2/thin-spatial-20-edge-9ef3555507eb/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designd-C2/thin-spatial-20-edge-9ef3555507eb/library-qualification.json",
         "EntityCounts": {
           "Vertices": 915948,
           "Edges": 5976160,
@@ -2976,7 +2976,7 @@
         }
       },
       "spatial-19-edge-2fb07e6f93a5": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S1b/fab-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S1b/fab-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
         "EntityCounts": {
           "Vertices": 941799,
           "Edges": 5542191,
@@ -3206,7 +3206,7 @@
         }
       },
       "spatial-19-edge-fa8b8709e234": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S1b/fab-spatial-19-edge-fa8b8709e234/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S1b/fab-spatial-19-edge-fa8b8709e234/library-qualification.json",
         "EntityCounts": {
           "Vertices": 955111,
           "Edges": 5571306,
@@ -3436,7 +3436,7 @@
         }
       },
       "spatial-35-edge-da5ddc0466ba": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S1b/fab-spatial-35-edge-da5ddc0466ba/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S1b/fab-spatial-35-edge-da5ddc0466ba/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1538534,
           "Edges": 9031551,
@@ -3712,7 +3712,7 @@
         }
       },
       "spatial-19-edge-2fb07e6f93a5-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S1b/thin-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S1b/thin-spatial-19-edge-2fb07e6f93a5/library-qualification.json",
         "EntityCounts": {
           "Vertices": 734918,
           "Edges": 4737752,
@@ -3818,7 +3818,7 @@
         }
       },
       "spatial-19-edge-fa8b8709e234-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S1b/thin-spatial-19-edge-fa8b8709e234/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S1b/thin-spatial-19-edge-fa8b8709e234/library-qualification.json",
         "EntityCounts": {
           "Vertices": 740589,
           "Edges": 4756074,
@@ -3924,7 +3924,7 @@
         }
       },
       "spatial-35-edge-da5ddc0466ba-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S1b/thin-spatial-35-edge-da5ddc0466ba/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S1b/thin-spatial-35-edge-da5ddc0466ba/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1191297,
           "Edges": 7678533,
@@ -4106,7 +4106,7 @@
         }
       },
       "spatial-3-edge-2c54db92028f": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S2p/fab-spatial-3-edge-2c54db92028f/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S2p/fab-spatial-3-edge-2c54db92028f/library-qualification.json",
         "EntityCounts": {
           "Vertices": 318192,
           "Edges": 1916599,
@@ -4306,7 +4306,7 @@
         }
       },
       "spatial-3-edge-2c54db92028f-thin": {
-        "Run": "qualify/stage2-20261006/coupons-a/sct002-S2p/thin-spatial-3-edge-2c54db92028f/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-a/designb-S2p/thin-spatial-3-edge-2c54db92028f/library-qualification.json",
         "EntityCounts": {
           "Vertices": 270442,
           "Edges": 1746296,
@@ -4412,7 +4412,7 @@
         }
       },
       "spatial-19-edge-12b9d5c5c1bf": {
-        "Run": "qualify/stage2-20261006/coupons-bc/ctx003-C3/fab-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designd-C3/fab-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1131288,
           "Edges": 6653501,
@@ -4642,7 +4642,7 @@
         }
       },
       "spatial-20-edge-682df7b670ac": {
-        "Run": "qualify/stage2-20261006/coupons-bc/ctx003-C3/fab-spatial-20-edge-682df7b670ac/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designd-C3/fab-spatial-20-edge-682df7b670ac/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1140994,
           "Edges": 6851256,
@@ -4872,7 +4872,7 @@
         }
       },
       "spatial-19-edge-12b9d5c5c1bf-thin": {
-        "Run": "qualify/stage2-20261006/coupons-bc/ctx003-C3/thin-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designd-C3/thin-spatial-19-edge-12b9d5c5c1bf/library-qualification.json",
         "EntityCounts": {
           "Vertices": 895835,
           "Edges": 5765659,
@@ -5008,7 +5008,7 @@
         }
       },
       "spatial-20-edge-682df7b670ac-thin": {
-        "Run": "qualify/stage2-20261006/coupons-bc/ctx003-C3/thin-spatial-20-edge-682df7b670ac/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designd-C3/thin-spatial-20-edge-682df7b670ac/library-qualification.json",
         "EntityCounts": {
           "Vertices": 916808,
           "Edges": 5980315,
@@ -5144,7 +5144,7 @@
         }
       },
       "spatial-19-edge-5163ddf143c2": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S3p/fab-spatial-19-edge-5163ddf143c2/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S3p/fab-spatial-19-edge-5163ddf143c2/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1060676,
           "Edges": 6264257,
@@ -5374,7 +5374,7 @@
         }
       },
       "spatial-19-edge-9104beba8448": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S3p/fab-spatial-19-edge-9104beba8448/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S3p/fab-spatial-19-edge-9104beba8448/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1049319,
           "Edges": 6222360,
@@ -5604,7 +5604,7 @@
         }
       },
       "spatial-19-edge-5163ddf143c2-thin": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S3p/thin-spatial-19-edge-5163ddf143c2/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S3p/thin-spatial-19-edge-5163ddf143c2/library-qualification.json",
         "EntityCounts": {
           "Vertices": 837516,
           "Edges": 5418941,
@@ -5740,7 +5740,7 @@
         }
       },
       "spatial-19-edge-9104beba8448-thin": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S3p/thin-spatial-19-edge-9104beba8448/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S3p/thin-spatial-19-edge-9104beba8448/library-qualification.json",
         "EntityCounts": {
           "Vertices": 830511,
           "Edges": 5383133,
@@ -5876,7 +5876,7 @@
         }
       },
       "spatial-19-edge-533e843f9931": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S4/fab-spatial-19-edge-533e843f9931/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S4/fab-spatial-19-edge-533e843f9931/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1049590,
           "Edges": 6223647,
@@ -6106,7 +6106,7 @@
         }
       },
       "spatial-19-edge-74b842a93a96": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S4/fab-spatial-19-edge-74b842a93a96/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S4/fab-spatial-19-edge-74b842a93a96/library-qualification.json",
         "EntityCounts": {
           "Vertices": 1060710,
           "Edges": 6263229,
@@ -6336,7 +6336,7 @@
         }
       },
       "spatial-19-edge-533e843f9931-thin": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S4/thin-spatial-19-edge-533e843f9931/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S4/thin-spatial-19-edge-533e843f9931/library-qualification.json",
         "EntityCounts": {
           "Vertices": 830302,
           "Edges": 5381907,
@@ -6472,7 +6472,7 @@
         }
       },
       "spatial-19-edge-74b842a93a96-thin": {
-        "Run": "qualify/stage2-20261006/coupons-bc/sct002-S4/thin-spatial-19-edge-74b842a93a96/library-qualification.json",
+        "Run": "qualify/stage2-20261006/coupons-bc/designb-S4/thin-spatial-19-edge-74b842a93a96/library-qualification.json",
         "EntityCounts": {
           "Vertices": 837161,
           "Edges": 5415062,

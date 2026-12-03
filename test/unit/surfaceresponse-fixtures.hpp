@@ -416,7 +416,7 @@ void RunElectrostatic(json config);
 // the ground plane itself continuing at x = 0.5 (the SHORT): ONE metal component, so every
 // edge of the 4-edge cross-section (offsets 0 / 0.125 / 0.375 / 0.5, gaps 0.125, strip
 // 0.25, all below 2R = 0.4) carries conductor 1 - the one-label ParallelEdgeCluster of the
-// CHR-012 key a670c49a86d8 (gaps and strip 3 um = 1.58 R). AddShortedCpwMetalPlane adds the
+// DESIGN-G key a670c49a86d8 (gaps and strip 3 um = 1.58 R). AddShortedCpwMetalPlane adds the
 // metal plane (attribute 9 on the interior faces of y = 0.5 outside the two slots) to a
 // finalized-topology box mesh and finalizes it; MakeSerialShortedCpwMesh = the Cartesian
 // box + the plane. Shared by the R0-a tests and the magnetic probe-form tests.

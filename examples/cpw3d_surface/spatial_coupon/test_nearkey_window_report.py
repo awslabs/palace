@@ -18,7 +18,7 @@ S2 = Path("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage
 DEMO_LIBRARY = S2 / "nearkey-reuse-impl" / "work" / "demo" / "s2-r1p9-v3-b1-nearkey-demo.json"
 DERIVED = S2 / "nearkey-sensitivity" / "derived-sens.json"
 RUNS = S2 / "nearkey-sensitivity" / "runs"
-DESIGN_BUDGETS = {"sct002-S3p": (0.057, 0.034, 0.113), "sct002-S4": (0.257, 0.170, 0.346), "ctx003-C3": (0.794, 0.539, 0.717)}
+DESIGN_BUDGETS = {"designb-S3p": (0.057, 0.034, 0.113), "designb-S4": (0.257, 0.170, 0.346), "designd-C3": (0.794, 0.539, 0.717)}
 
 
 def write_run(postpro, energies, classes):

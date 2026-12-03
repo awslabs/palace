@@ -471,8 +471,8 @@ class RunnerMultiNodeTest(unittest.TestCase):
 
 LOOP_END_RECORDS = ASSESSMENT / "curved-clusters-20261005" / "loopend-first-case" / "records"
 LOOP_END_F = ASSESSMENT / "curved-clusters-20261005" / "loopend-first-case" / "f-qualification" / "spatial-38-edge-f0461584cccf"
-STORED_RUNS = [ASSESSMENT / "stage2-20261004" / "coupons-a" / "qualify" / "sct002-S2p" / "fab-spatial-3-edge-2c54db92028f" / "library-qualification.json",
-               ASSESSMENT / "stage2-20261004" / "coupons-bc" / "qualify" / "ctx003-C3" / "fab-spatial-19-edge-12b9d5c5c1bf" / "library-qualification.json"]
+STORED_RUNS = [ASSESSMENT / "stage2-20261004" / "coupons-a" / "qualify" / "designb-S2p" / "fab-spatial-3-edge-2c54db92028f" / "library-qualification.json",
+               ASSESSMENT / "stage2-20261004" / "coupons-bc" / "qualify" / "designd-C3" / "fab-spatial-19-edge-12b9d5c5c1bf" / "library-qualification.json"]
 
 
 class ReplayStoredPlansTest(unittest.TestCase):

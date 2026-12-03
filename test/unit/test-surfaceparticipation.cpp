@@ -340,7 +340,7 @@ int JoinedPoint(const std::map<int, ParticipationModeJoin> &joins, int point)
   return join.joined ? join.nearest : -1;
 }
 
-// The five modes of the CTX-002 window at Order 2 (lane v1table, run KA-X1-EIG-O2, level 1:
+// The five modes of the DESIGN-C window at Order 2 (lane v1table, run KA-X1-EIG-O2, level 1:
 // Re{f} in GHz, p raw of the six whole interfaces of surface-participation.csv, |p| of the
 // six lumped ports of port-EPR.csv). The participation vectors of the same field are nearly
 // parallel: modes 1 / 3 / 5 overlap by 0.9976 to 0.9993, modes 2 / 4 by 0.9986 (the others
@@ -695,7 +695,7 @@ TEST_CASE("Surface participation eigenmode match across levels",
   }
 }
 
-TEST_CASE("Surface participation eigenmode join on the real CTX-002 vectors",
+TEST_CASE("Surface participation eigenmode join on the real DESIGN-C vectors",
           "[surfaceparticipation][Serial]")
 {
   auto Shifted = [](std::vector<ParticipationModeSignature> modes, double shift)

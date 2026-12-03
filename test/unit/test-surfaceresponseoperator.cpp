@@ -7575,7 +7575,7 @@ std::unique_ptr<mfem::ParMesh> MakePairedApertureMesh()
   return std::make_unique<mfem::ParMesh>(Mpi::World(), serial);
 }
 
-// The UnpatchedPair reproducer (OI-PAIR-SEPARATION-MISMATCH; CTX-002 t6_2 feature 18): the
+// The UnpatchedPair reproducer (OI-PAIR-SEPARATION-MISMATCH; DESIGN-C t6_2 feature 18): the
 // paired-aperture sheet on a 48 x 4 x 48 grid (cells 0.0625) with the apertures over z in
 // [0.25, 2.75], the left one x in [0.75, 1.25], the right one x in [1.5, 1.9375], and the
 // strip's right edge (the x = 1.5 vertex column) sheared by `taper` x (z - 0.25) / 2.5: the
@@ -8250,7 +8250,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles, "SurfaceResponseOperator unpatched 
   // signature's separation (the placement's PairPatchSeparationTolerance test) is recorded
   // (Features[].Match.Status Unpatched + Reason; Diagnostics.UnpatchedPairs;
   // Summary.UnpatchedPairs), never patched, never dropped silently. The reproducer of the
-  // mechanism (OI-PAIR-SEPARATION-MISMATCH; CTX-002 t6_2 feature 18): MakeTaperStripMesh —
+  // mechanism (OI-PAIR-SEPARATION-MISMATCH; DESIGN-C t6_2 feature 18): MakeTaperStripMesh —
   // the pair link's single mean separation keys the narrow 2-edge part of the taper, whose
   // sides lie > 10 % below it. Pass 1 (the 0.25 strip library): the taper pair is Missing
   // and its key is read; pass 2 (a Signature-keyed model at that key): matched, then
@@ -11767,7 +11767,7 @@ TEST_CASE("SurfaceResponseOperatorSignatureBoxSupport",
   // point by coordinate_scale = Lc / L0 (its basis-points contract: the file is in mesh
   // units), and `config.matching_radius` is already nondimensional, so the box corners must
   // be built in mesh units too — otherwise the placeholder's support is 1 / Lc too small
-  // (1 / 1055 on the ctx003-C3 window) and a claimed cell through the frame origin reads as
+  // (1 / 1055 on the designd-C3 window) and a claimed cell through the frame origin reads as
   // strictly containing the box (the pass-02 abort of record). The fixture is the C3
   // record in patch units: R = 1.9, Lc = 1055 um, the 02db9a314b1b Signature Box, a cell of
   // 0.256 R on a claimed segment whose line passes 0.0018 R from the frame origin.
@@ -14011,7 +14011,7 @@ constexpr double covered_factor_relative_tolerance = 1.0e-10;
 
 }  // namespace
 
-// Decision 899 (OI-CTX-ARC-ADAPT): a run whose INPUT mesh is the saved adapted mesh of an
+// Decision 899 (OI-DESIGN-L-ARC-ADAPT): a run whose INPUT mesh is the saved adapted mesh of an
 // AMR run (SaveAdaptMesh, the MFEM nonconforming format) identifies on the ROOT level of
 // that mesh — the producing run's initial mesh — so it reproduces the producing run's
 // identification (the features, keys, matched lengths and patches the producer carried
@@ -15557,7 +15557,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
 #endif
 }
 
-// Decision 899 B1 mechanism (B) / 900 MINOR-5 (OI-CTX-ARC-ADAPT), test U5: the Box +
+// Decision 899 B1 mechanism (B) / 900 MINOR-5 (OI-DESIGN-L-ARC-ADAPT), test U5: the Box +
 // Context key of a cluster whose box holds EXCLUDED perimeter segments is the root's on a
 // locally refined nonconforming mesh. The U4 claw (bar + finger) under a ceiling the finger
 // reaches: the finger's top edge is the edge where the sheet meets the PEC ceiling (an

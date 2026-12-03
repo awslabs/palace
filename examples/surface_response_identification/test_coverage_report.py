@@ -4,7 +4,7 @@
 """Unit tests for coverage_report.py (readiness STAGE D; DESIGN.md section 6): a synthetic ES postpro fixture
 with KNOWN numbers (the ENERGY partition, the shared-label split, the RAW rows, the Unclaimed remainder, the
 ladder / DEPTH rule, the label rules, the PROXY path, the preflight form, the missing-input exit code), plus a
-record test on the sct002-S1 stretchfix-regrade run (skipped when the records are not present)."""
+record test on the designb-S1 stretchfix-regrade run (skipped when the records are not present)."""
 
 import contextlib
 import io
@@ -20,9 +20,9 @@ import coverage_report as cr  # noqa: E402
 import coverage_marks as cm  # noqa: E402
 
 RECORD_S1 = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/"
-             "stretchfix-regrade/runs/j2/sct002-S1-thin-P4-sfr/postpro")
+             "stretchfix-regrade/runs/j2/designb-S1-thin-P4-sfr/postpro")
 RECORD_S1_MANIFEST = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/"
-                      "stretchfix-regrade/runs/j2/sct002-S1-thin-preflight-sfr-j2/postpro/surface-response-requirements.json")
+                      "stretchfix-regrade/runs/j2/designb-S1-thin-preflight-sfr-j2/postpro/surface-response-requirements.json")
 
 # The fixture: 3 interfaces (1 SA, 2 MS, 3 MA), 3 models (m1 Exact isolated edge, m2 Exact SEC-3 grown, m3
 # Interpolated concave corner), the shared label m1+m2 split by weight length 3 : 1.
@@ -1009,7 +1009,7 @@ class MaxwellFixtureTest(unittest.TestCase):
 
 @unittest.skipUnless(os.path.isdir(RECORD_S1) and os.path.isfile(RECORD_S1_MANIFEST), "the records of record are not present")
 class RecordS1Test(unittest.TestCase):
-    def test_sct002_s1_partition(self):
+    def test_designb_s1_partition(self):
         report = cr.build_report(RECORD_S1, RECORD_S1_MANIFEST, None, ma_reading="sharp")
         self.assertEqual(report["energy_mode"], "ENERGY")
         e = report["block_A"]["energy"]["SA"]
@@ -1249,7 +1249,7 @@ class TestCovfixRound(unittest.TestCase):
 
     def test_total_row_of_the_loop_remainder_csv_is_not_a_class(self):
         # review d1126 MAJOR-1: the Maxwell loop-remainder CSV's `model` column carries the m-rows and then the binary's `Total`
-        # sum row (postoperator.cpp:2769); the LoopRemainder RAW row = the m-rows once (ctx003-C1 Maxwell read 2 x the Total)
+        # sum row (postoperator.cpp:2769); the LoopRemainder RAW row = the m-rows once (designd-C1 Maxwell read 2 x the Total)
         post, manifest = write_maxwell_fixture(os.path.join(self.tmp, "follower"))
         with open(os.path.join(post, "surface-response-loop-remainder-energy.csv"), "w") as f:
             f.write("source,evaluation,model,patches,weighted claim length (m),remainder energy[1] (J),remainder energy[2] (J),f (GHz),exc\n")

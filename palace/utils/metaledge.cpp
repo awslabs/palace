@@ -1146,7 +1146,7 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
       // vertex numbering of the perimeter (and hence of the manifest) is a function of the
       // set of distinct points only, not of the partition or of the order in which the
       // crack copies of a face were gathered (the first-encounter numbering permuted 2,647
-      // segment-table entries between np8 and np192 on DS-SCT-002). Ties on the quantized
+      // segment-table entries between np8 and np192 on DESIGN-B). Ties on the quantized
       // key (distinct points closer than sqrt(3) tolerance in one cell) are broken by the
       // raw coordinates.
       std::vector<std::vector<std::size_t>> gathered_loops(gathered.size());
@@ -1804,7 +1804,7 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
               std::to_string(result.vertices.size()) + " vertices, " +
               std::to_string(result.metal_components) + " metal components");
 
-    // (6b) Root-level perimeter (decision 899, OI-CTX-ARC-ADAPT): a refinement-generated
+    // (6b) Root-level perimeter (decision 899, OI-DESIGN-L-ARC-ADAPT): a refinement-generated
     // vertex of the perimeter lies inside a root perimeter edge, so it has exactly two
     // perimeter segments, collinear, with the attributes of that root edge (the children
     // inherit them); the two are merged into the root edge and the vertex is dropped (and

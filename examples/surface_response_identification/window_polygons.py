@@ -5,9 +5,9 @@
 
 """Plan-view metal polygons of a validation window FROM THE CHIP MESH (lane W of decision 184, task 3).
 
-    python3 -m surface_response_identification.window_polygons --triangles sct002-tris.npz --chip sct002.json \\
-        --extract extracts/sct002-S1p.json --e0 e0/sct002-S1p.json --window S1p 290 765 -200 80 \\
-        --output polygons/sct002-S1p.json [--verification polygons/sct002-S1p-verification.json]
+    python3 -m surface_response_identification.window_polygons --triangles designb-tris.npz --chip designb.json \\
+        --extract extracts/designb-S1p.json --e0 e0/designb-S1p.json --window S1p 290 765 -200 80 \\
+        --output polygons/designb-S1p.json [--verification polygons/designb-S1p-verification.json]
 
 Input: the window's mesh triangles (``mesh_census.py --extract ... --nodes``: node tags, float64 xyz, attribute, for
 every surface attribute meeting the window grown by the halo), the chip description (``--chip``: planes with their

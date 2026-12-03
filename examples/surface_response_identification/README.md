@@ -150,7 +150,7 @@ embedded sheets, mesh preparation):
     the joint turn is below 3.6 deg). The
     constant portions are the pair (mean separation), the non-constant portions (tees, port ends,
     fast tapers, acute arms) keep the event rule; the cross-chord interactions of a constant
-    portion are never event cores whether or not it interacts. Found on DS-SCT-001: its 4 um CPW
+    portion are never event cores whether or not it interacts. Found on DESIGN-A: its 4 um CPW
     gaps (= 2R) dipped to 3.9999 mid-chord along the 250 um bends and formed three clusters of
     874-1,184 edges (1.5-3.2 mm) claiming every strip; a global constancy test then failed on the
     tee / port ends (3.999-4.200 over the facing region). Synthetic (26 layouts):
@@ -175,31 +175,31 @@ embedded sheets, mesh preparation):
     taper: formerly two IsolatedEdges or, finely chorded, one exact strip at the lead's width).
   - **Legacy pair construction** (`surfaceresponseoperator.cpp` `VerifyParallelOverlap`): the
     parallel-overlap verification tolerance follows the parallel class (cosine deficit 1e-8 =
-    sqrt(2e-8) rad times the projected lengths) instead of 1e-10 relative; DS-SCT-001 aborted on
+    sqrt(2e-8) rad times the projected lengths) instead of 1e-10 relative; DESIGN-A aborted on
     190 CPW chord pairs 3e-5 to 1e-4 rad apart.
-  - **Mesh preparation, DS-SCT-001**: `tag_metal_components.py --drop-metal-duplicates` (16 port
+  - **Mesh preparation, DESIGN-A**: `tag_metal_components.py --drop-metal-duplicates` (16 port
     triangles duplicating metal faces; ground attr 4 + island attr 9), then `preflight_matrix --frame-normal 0 0 1` because the L1 metal has the substrate volume (attr 1, z in [-525, 5] um)
     on both sides (without it every sheet segment is an `UndeterminedProcessSide` record).
   - **Slivers between claim boundaries**: a claimed or unclaimed piece of a run shorter than
     `SignatureLengthQuantumOverR` x R joins the adjacent portion on its run (a cluster ball cutting
-    a pair piece next to a run end leaves roundoff pieces of ~1e-8 um); DS-SCT-001 carried three
+    a pair piece next to a run end leaves roundoff pieces of ~1e-8 um); DESIGN-A carried three
     `CurvedSameConductorStrip` features of 1.6e-7 um in total (six portions of 2.66e-8 um).
   - **Audit `rounded_runs` follows the classifier's fillet rule**: runs are maximal collinear chord
     sequences (a collinear spline / refinement vertex does not split an arc), a run shorter than R
     with turns at both ends is an arc chord, longer runs are arms, and the tangent test applies to a
     maximal arc sequence between two arms. The former reading split arcs at collinear vertices and
-    accepted one-chord arms: DS-SCT-001 read 29 rounded runs against the classifier's 18 fillets
+    accepted one-chord arms: DESIGN-A read 29 rounded runs against the classifier's 18 fillets
     (six 90 deg, 1 um = R / 2 fillets on 32 chords per CPW termination, one split 79.84 + 10.16 deg
     by a collinear spline vertex; the other 11 were sub-arcs of 5 um = 2.5 R bends with 0.05-0.2 um
-    "arms"); it now reads 18 / 18 (`A1-vertex-census` PASS on every DS-SCT-001 cell).
+    "arms"); it now reads 18 / 18 (`A1-vertex-census` PASS on every DESIGN-A cell).
   - **Survey findings recorded (PENDING)**: `CanonicalClusterSignature` serialises a cluster once
-    per distinct portion direction (~290 s on the 1,184-edge DS-SCT-001 cluster before the local
-    constancy rule; 49 s per DS-SCT-001 cell with 606 / 564 / 564-edge clusters; chip-scale
+    per distinct portion direction (~290 s on the 1,184-edge DESIGN-A cluster before the local
+    constancy rule; 49 s per DESIGN-A cell with 606 / 564 / 564-edge clusters; chip-scale
     clusters need a bounded frame rule).
     Phase-3 final gate matrix (executable of the final phase-3 commit): 5,742 / 5,742 PASS — transmon 96 + 23
     cross (digest 625b52700400), externally refined r1 64 + 7, two-transmon chain 64 + 7 (50034198aff5; both
     cells identical hashes), 86 synthetic layouts 4,128 gates + 344 cross-cell comparisons (A3 / A4 / A5 /
-    crack) + 930 oracle checks, DS-SCT-001 64 + 7 (+ 8 without a frame normal: 27,081 um
+    crack) + 930 oracle checks, DESIGN-A 64 + 7 (+ 8 without a frame normal: 27,081 um
     `UndeterminedProcessSide`, nothing silent). Unit tests: the serial suite `[Serial]~[Regression]~[Long]`
     and `mpirun -n 2 "[Parallel]~[Regression]~[Long]"` (the `[Long]` regression solves are not part of the
     identification gate).
@@ -244,7 +244,7 @@ Phase 4 (the Features-driven patch construction; design doc section (e)):
   - **Identification refinements found by the patch construction** (the A1 partition cannot see a
     pair described on one side only): the bent-pair "beyond either end" exclusion is local (past the
     partner's end plane AND within the reach of that end — the global half-plane of a bent route had
-    removed the whole facing region of DS-SCT-001's ground edges); the constant interacting pieces of
+    removed the whole facing region of DESIGN-A's ground edges); the constant interacting pieces of
     a chain pair are grouped by separation (5 % pair tolerance; a closed trace loop faces one ground
     chain at the gap and across the strip), one feature per group with its own frame and class; a
     pair that lost a whole side in claim resolution is demoted to the isolated / curved edge; the two
@@ -252,7 +252,7 @@ Phase 4 (the Features-driven patch construction; design doc section (e)):
     returns to the run). `Features[].Sides` (parallel to `Portions`) labels the side of every pair /
     parallel-cluster portion in the signature's edge order (reversed for chirality -1). The patch
     construction refuses a pair whose sides do not face each other at its separation (10 %) with a
-    warning; DS-SCT-001 now has none (digest 058b18dae5e5, 23 s per cell). PENDING: a bent CPW
+    warning; DESIGN-A now has none (digest 058b18dae5e5, 23 s per cell). PENDING: a bent CPW
     narrower than 2R (ground - gap - trace - gap - ground within 2R) is a multi-chain neighbourhood the
     pairwise bent rule cannot express (knife-edge pieces at exactly 2R across the trace with unequal
     chords on the two sides).
@@ -263,7 +263,7 @@ Phase 4 (the Features-driven patch construction; design doc section (e)):
     Phase-4 final gate matrix (executable 088f94573): 11,914 / 11,914 PASS — transmon 144 + 23 cross (digest
     26760e1a72eb; signature dry run 6,175 patches = 100 % of 35,296.81 um, full library 5,828 patches = 97.909 %),
     externally refined r1 144 + 11, two-transmon chain 144 + 11 (b838d5e02c10; 23,958 patches = 100 %),
-    DS-SCT-001 144 + 11 (058b18dae5e5; 13,390 patches = 100 %, two-sided gaps 562 / 560, 314 / 311, 801 / 799 um,
+    DESIGN-A 144 + 11 (058b18dae5e5; 13,390 patches = 100 %, two-sided gaps 562 / 560, 314 / 311, 801 / 799 um,
     23 s per cell), 86 synthetic layouts 9,288 gates + 344 cross-cell comparisons + 1,395 oracle checks + 255
     signature cells at 100 % coverage (seed 0 patches; the `isolated` library 0 - 90.6 %). Unit tests: serial suite
     173 passed / 1 skipped, MPI-2 59 passed; Python identification 48 OK; `spatial_coupon` 370 / 371 (the
@@ -273,7 +273,7 @@ Phase 4 (the Features-driven patch construction; design doc section (e)):
 ## Geometry identification: baseline audit (2026-09-24, executable 9ef5256b / v0.17.0-572-g5876402f7)
 
 Evidence: `coupon-accuracy-assessment-20260913/geometry-identification-baseline-20260924/`
-(`transmon/matrix`, `synthetic/`, `synthetic-nosa/`, `survey/chain2`, `survey/sct001`,
+(`transmon/matrix`, `synthetic/`, `synthetic-nosa/`, `survey/chain2`, `survey/designa`,
 `REPORT.md`). Libraries: `seed` = `transmon/benchmark/transmon_surface_process_seed.json`
 (Models []), `isolated` = `transmon/benchmark/corrected-p1/library/process-library.json`
 (isolated-edge + 2 um strip), `full` = the 11-model device library JSON of the
@@ -292,7 +292,7 @@ classification-fix block (preflight-only: no matrices are read by the preflight)
 | A1 vertex census                                                                                                         | NOT-EVALUABLE: 48 audit corners, 34 manifest corners; 14 absorbed by 5-6 spatial clusters or dropped (the manifest does not enumerate them)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | A1 exclusions recorded                                                                                                   | FAIL: 160 um non-planar + 256 um cross-layer (plane z = 10 um, 1,280 um^2) + 80 um non-manifold metal in attribute 5 are silently absent (classifier: 0 incompatible-process-normal / 0 process-normal-offset omissions)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | A2 cluster balls                                                                                                         | PASS (audit-side vertex clusters; minimum centre distance 6.0 >= 2R)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| CrackInternalBoundaryElements false                                                                                      | ABORT (exit 134) in all 16 transmon cells, all 4 chain2 cells and all 4 DS-SCT-001 cells: `Verification failed: (norm_squared > 1.0e-20) is false: --> Unable to infer the metal-to-gap direction for an automatic edge segment! ... in function: BuildMetalEdgeGapDirections ... palace/utils/metaledge.cpp:1208` — the uncracked mesh has both materials' faces on one boundary element, so the metal-side face sum cancels; the classifier only works on cracked meshes                                                                                                                                                                                                                                                                                                                    |
+| CrackInternalBoundaryElements false                                                                                      | ABORT (exit 134) in all 16 transmon cells, all 4 chain2 cells and all 4 DESIGN-A cells: `Verification failed: (norm_squared > 1.0e-20) is false: --> Unable to infer the metal-to-gap direction for an automatic edge segment! ... in function: BuildMetalEdgeGapDirections ... palace/utils/metaledge.cpp:1208` — the uncracked mesh has both materials' faces on one boundary element, so the metal-side face sum cancels; the classifier only works on cracked meshes                                                                                                                                                                                                                                                                                                                    |
 | Knife edges in the layout                                                                                                | 180 parallel pairs at exactly R = 2 um, 4 at exactly 2R (mesh census); the 64 same-conductor-strip segments at exactly R (250 um) have no model in the full library                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ### Synthetic stress layouts (62 layouts, ranks 1 / 2 / 4, UniformLevels 0 / 1, seed and isolated libraries)
@@ -353,7 +353,7 @@ oracle's expected classes on 60 (exceptions below). Observed classifier rules:
     library (340 / 1,337 um seed vs 308 / 613 um isolated); 44 omitted segments (80 nonparallel
       + missing models); 88 audit vertices vs 52 manifest corners; DifferentConductorGap at 1.0 um
         (2 segments) appears with the two Terminal islands. No substrate_air group: MS / MA only.
-  - DS-SCT-001 bump-Q subgraph (`mre_port_bug_fixed.msh2`): Palace rejects the mesh (16 port
+  - DESIGN-A bump-Q subgraph (`mre_port_bug_fixed.msh2`): Palace rejects the mesh (16 port
     triangles duplicate metal faces: `geodata.cpp:3707 A non-periodic face cannot have multiple boundary elements`); after `--drop-metal-duplicates` the metal splits into ground + 1 island
     (313 triangles). The classifier then finds 207 segments (the island) of the audit's 7,679:
     the whole ground perimeter (27.1 mm, 48 corners, 939 parallel pairs at exactly 2.0 um and

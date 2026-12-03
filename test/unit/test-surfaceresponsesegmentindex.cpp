@@ -30,7 +30,7 @@ struct Chord
 // A CPW-like meander in the plane z = 0.5: `turns` periods of a straight run of `run` along
 // x (`run_chords` chords) followed by a half-turn of radius `radius` (`turn_chords`
 // chords), (run_chords + turn_chords) x turns chords in all (the chain of a long chorded
-// resonator edge: QUO-023's class). Coordinates in mm-scale units offset from the origin so
+// resonator edge: DESIGN-H's class). Coordinates in mm-scale units offset from the origin so
 // that rounding is of the record's magnitude.
 std::vector<Chord> Meander(int turns, int turn_chords, double run, double radius,
                            int run_chords)
@@ -188,7 +188,7 @@ TEST_CASE("NearestSubSegmentIndex keeps the patch build's foot queries linear in
   // The scaling assertion of OI-PLACEMENT-PASS-SCALING (decision 1112): the placement
   // queries ~3 feet per placed patch on the feature's own chain, one patch per quadrature
   // point per chord, so the chain of N chords is queried ~3 Q N times; a scan costs N
-  // evaluations per query (3 Q N^2 in all, the 677-s QUO-023 build), the index O(1).
+  // evaluations per query (3 Q N^2 in all, the 677-s DESIGN-H build), the index O(1).
   // Between N and 4 N chords the total evaluations must stay within a factor 6 of linear (4
   // x) - the scan would read 16 x.
   auto Work = [](int turns)

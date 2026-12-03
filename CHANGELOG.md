@@ -736,7 +736,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every x_w within t); the station list's wall segments become steps with the pocket's
     side as their own field. THE NEAR RING IS SERVED (P10AE-R34): the comparison N1' (the
     2D wall section against the device's own cross-section at a near parallel rim, like
-    for like) passed on DS-CTX-002 and DS-SCT-002-D2 (SA and MS within 0.08 %, a rim moved
+    for like) passed on DESIGN-C and DESIGN-B2 (SA and MS within 0.08 %, a rim moved
     by 0.05 um missed by 4.4-9.7 %): a section whose every step lies at |x_w| < 2.7 R is
     built and served; a step in the far ring is refused `WALL` at build, stored as the
     state `WALL`, skipped by the plan (`smp.walls_served`). A station's step is served
@@ -916,7 +916,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     identification FEATURE into `surface-response-uncovered-feature-energy.csv` (the label's
     portions, length and bounding box, the energy per target interface; overlapping features
     of one type share a `+`-joined label), one quadrature pass per interface; per mode, type
-    and interface the rows sum to the uncovered table (lane ctx002-miss, decision 1567 (b)).
+    and interface the rows sum to the uncovered table (lane designc-miss, decision 1567 (b)).
 
   - Added `Solver.Electrostatic.ResponseArchive` (`Mode` `"None"` / `"Archive"` /
     `"Reduce"` / `"Estimate"`, `Directory`, `BlockSize`, `SourceTiming`,
@@ -1292,7 +1292,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     measurement evaluates the field once per kept point for the entry's energy and all its
     edge energies, where each of the 1 + 2n integrals walked every point of the attributes
     through the slot, region and edge-tree filters (the field evaluations were about 90 % of
-    that pass on a window and a corner model of DS-CTX-002 at Order 4). The same terms in
+    that pass on a window and a corner model of DESIGN-C at Order 4). The same terms in
     the same order with the same global sums; the cached path rounds the edge-distance
     weights and the local-edge products where the filtered loops round them. Shown on this
     host's compiler by a dual-path comparison (both routes on the same fields, memcmp per
@@ -1308,7 +1308,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on ranks 1 and 2 beside the root's own (on one rank as before). On the designers' flip
     chip (1.6 M patches, 192 ranks) the census comes after 36.5 minutes in `PreflightOnly`
     (114.0 before) and 32.8 minutes in the solve form (74.4), the identification of
-    `PreflightOnly` taking 2.3 minutes (54 before); on the CTX-002 chip the `PreflightOnly`
+    `PreflightOnly` taking 2.3 minutes (54 before); on the DESIGN-C chip the `PreflightOnly`
     census comes after 20.4 minutes (61.7). Of what remains on the flip chip, the mesh load
     is 15 minutes.
 

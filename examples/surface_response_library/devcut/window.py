@@ -40,7 +40,7 @@ Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of
 POCKET_SEARCH_UM = 100.0  # pockets(): a pocket's floor is searched this far below its plane (B1's deepest keep)
 # BUILDER RULE B14 (P10b-3 fix (vi), P10BC-R28): a union is kept when its pieces tile it within UNION_REL_TOL of their
 # sum (round-off <= 6.5e-16 on 1,392 sound unions of 549 cuts) or union_holds reads it sound at F1's SNAP_UM; else it is
-# redone on UNION_GRID_UM (1/1000 of SNAP_UM; CTX m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
+# redone on UNION_GRID_UM (1/1000 of SNAP_UM; DESIGN-L m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
 UNION_REL_TOL, UNION_GRID_UM = 1e-10, 1e-9
 
 
@@ -58,7 +58,7 @@ def union_holds(u, pieces, total):
 
 def tiling_union(pieces, what):
     """BUILDER RULE B14: a union the builder makes must hold every one of its pieces and nothing else. GEOS 3.14.1's
-    union_all returned a valid set that dropped whole pieces (CTX m799, m949 pocket slices). The plain union is kept when
+    union_all returned a valid set that dropped whole pieces (DESIGN-L m799, m949 pocket slices). The plain union is kept when
     its pieces tile it (|sum of their areas - its area| <= UNION_REL_TOL x the sum) or when union_holds reads it sound;
     else the union on the UNION_GRID_UM grid is read the same way; a union that fails both raises UnionError."""
     u = shapely.union_all(pieces)
@@ -310,8 +310,8 @@ def pockets(dev, X, B, planes, spec):
     the union of the cross-sections of the device's vacuum tetrahedra with the plane POCKET_SLICE_UM below an up-facing
     plane's surface (inside the window); the depth is the plane's z minus the lowest z of the vacuum tetrahedra that reach
     below the plane in the window (within 100 um). Round 1 took the vacuum tetrahedra lying wholly below the plane: where
-    the pocket's vacuum runs on above the plane (no surface there: the CTX-002 pocket cut), it missed the pocket. A
-    designers' pocket need not carry a tagged face (SCT-002-D2's walls and floor are untagged). The thick and the thin
+    the pocket's vacuum runs on above the plane (no surface there: the DESIGN-C pocket cut), it missed the pocket. A
+    designers' pocket need not carry a tagged face (DESIGN-B2's walls and floor are untagged). The thick and the thin
     meshes model the pocket as this footprint's VERTICAL prism: a sloped device wall differs from it by its slope's run."""
     out = {}
     vac = spec.get("vacuum", [])
@@ -358,7 +358,7 @@ class DieError(RuntimeError):
 
 def die_slice(V, zs, B, deeper):
     """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
-    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: SCT m0's die in two parts, SCT
+    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: DESIGN-K m0's die in two parts, DESIGN-K
     m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
     slices). A zs within SNAP_UM of a node level moves to the midpoint between it and the next distinct level DEEPER in
     the substrate (deeper = -1 or +1 in z; the shallower one only at the last level): a plane through nodes cuts the

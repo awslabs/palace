@@ -1693,10 +1693,10 @@ BATCH1 = Path(os.environ.get("COUPON_BATCH1_REPLAY_ROOT", "/tmp/tools-followups2
 BATCH1_CLUSTER_LANE = "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/curved-clusters-20261005/b-batch1"
 BATCH1_BINARY_SHA256 = "cc7c4091fa47bde8739fe57678d1b72a22a4aee51b0de8da18ccb9912a5aec88"
 BATCH1_WINDOWS = {
-    "sct002-S4": {"Case": "spatial-3-edge-7391dde39d93", "Sources": 148, "Controls": [1, 2, 3, 4, 5, 25, 26, 75]},
-    "sct002-S3p": {"Case": "spatial-8-edge-05c322f6cda8", "Sources": 258, "Controls": [1, 2, 3, 8, 10, 31, 32, 108],
+    "designb-S4": {"Case": "spatial-3-edge-7391dde39d93", "Sources": 148, "Controls": [1, 2, 3, 4, 5, 25, 26, 75]},
+    "designb-S3p": {"Case": "spatial-8-edge-05c322f6cda8", "Sources": 258, "Controls": [1, 2, 3, 8, 10, 31, 32, 108],
                    "RequalifiedControls": [1, 2, 3, 15, 18, 32, 48, 108], "Model": "spatialedgecluster_edgecount-8_e7f44561bbf0"},
-    "sct002-S2p": {"Case": "spatial-8-edge-818f8956d075", "Sources": 252, "Controls": [1, 2, 3, 7, 20, 31, 32, 93],
+    "designb-S2p": {"Case": "spatial-8-edge-818f8956d075", "Sources": 252, "Controls": [1, 2, 3, 7, 20, 31, 32, 93],
                    "RequalifiedControls": [1, 2, 3, 7, 20, 32, 33, 93], "Model": "spatialedgecluster_edgecount-8_d19e77e8fe71"},
 }
 # The decision-479 control sets of record of the two 8-edge re-qualifications.
@@ -1726,7 +1726,7 @@ def batch1_available():
                        BATCH1 / "f-qualification" / case / "dense" / "dense-traces.json",
                        BATCH1 / "preflight" / window / "c0-p4" / "postpro" / "palace.json",
                        BATCH1 / "library" / f"b1-requal-interim-{window.split('-')[1]}" / "process-library.json"]
-    needed.append(BATCH1 / "registration" / "sct002-S4" / "build" / f"{BATCH1_WINDOWS['sct002-S4']['Case']}-thin" / "identity.msh")
+    needed.append(BATCH1 / "registration" / "designb-S4" / "build" / f"{BATCH1_WINDOWS['designb-S4']['Case']}-thin" / "identity.msh")
     return all(path.is_file() for path in needed)
 
 
@@ -1926,7 +1926,7 @@ class Batch1ReplayTest(unittest.TestCase):
         configs, the shell map), and analyze_case on the stored results reproduces the stored record:
         the verdict (PendingQualification: controls passed, no reference), every p-sequence step of every
         control, the MA_sharp tail summary and the main-stage cost, the stored root untouched."""
-        window, spec = "sct002-S4", BATCH1_WINDOWS["sct002-S4"]
+        window, spec = "designb-S4", BATCH1_WINDOWS["designb-S4"]
         case_id = spec["Case"]
         stored_root = batch1_stored_root(window)
         stored_case = json.loads((stored_root / "library-qualification.json").read_text())["Cases"][0]
@@ -2003,7 +2003,7 @@ class Batch1ReplayTest(unittest.TestCase):
         rule, the reference cost is None and the verdict can only be PendingQualification or Failed - the
         stored S4 fab run (controls passed) reads PendingQualification, the stored S4 thin run (--controls "",
         no p-sequence control) Failed; both reproduced from the stored results."""
-        window, spec = "sct002-S4", BATCH1_WINDOWS["sct002-S4"]
+        window, spec = "designb-S4", BATCH1_WINDOWS["designb-S4"]
         for kind, expected in (("fab", gates.VERDICT_PENDING), ("thin", gates.VERDICT_FAILED)):
             case_id = spec["Case"] if kind == "fab" else f"{spec['Case']}-thin"
             stored_root = batch1_stored_root(window, kind)
@@ -2027,7 +2027,7 @@ class Batch1ReplayTest(unittest.TestCase):
         fetched / verified / analyzed when its job leaves the queue, the fab reads PendingQualification and
         the thin Failed as recorded, the thin response is attached to the fab model, and --resume re-derives
         the plans byte-identical and adopts the recorded submissions (no upload, no qsub)."""
-        window, spec = "sct002-S4", BATCH1_WINDOWS["sct002-S4"]
+        window, spec = "designb-S4", BATCH1_WINDOWS["designb-S4"]
         fab, thin = spec["Case"], f"{spec['Case']}-thin"
         events = []
         self.run_root = self.tmp / "s4-concurrent"
@@ -2096,7 +2096,7 @@ class Batch1ReplayTest(unittest.TestCase):
         pins are reproduced; the gate reads the stored matrices under the gate table of record (the decision-474
         amplitude floor: a Type with no judged control is Unjudged, the lift of the first pass's Failed verdict is
         the decision-479 re-qualification's business)."""
-        window, spec = "sct002-S3p", BATCH1_WINDOWS["sct002-S3p"]
+        window, spec = "designb-S3p", BATCH1_WINDOWS["designb-S3p"]
         case_id = spec["Case"]
         stored_root = batch1_stored_root(window)
         stored_case = json.loads((stored_root / "library-qualification.json").read_text())["Cases"][0]
@@ -2187,7 +2187,7 @@ class Batch1ReplayTest(unittest.TestCase):
         """Decision 495 (1): the S3p and S2p first-pass runs in ONE stored root, ONE controls-only run of both
         (one build record holding both cases): each coupon's PriorMainStage is its OWN stored reducer, the
         control sets are the decision-479 sets of record, and the shared args Namespace is never written."""
-        windows = ("sct002-S3p", "sct002-S2p")
+        windows = ("designb-S3p", "designb-S2p")
         stored = self.merged_stored_root(windows)
         # One build record of both cases (the two windows' records, the same manifest recipe).
         builds = [json.loads(self.build_records[window].read_text()) for window in windows]
@@ -2237,7 +2237,7 @@ class Batch1ReplayTest(unittest.TestCase):
         control passed) with every p-sequence step to the stored digit; and the (F) evaluate on this run's main
         reducer with the stored dense traces reproduces the -requal (F) record to the printed digit."""
         controls_of_record = json.loads(BATCH1_REQUALIFICATION_CONTROLS.read_text())
-        for window in ("sct002-S3p", "sct002-S2p"):
+        for window in ("designb-S3p", "designb-S2p"):
             with self.subTest(window=window):
                 self.replay_requalification(window, controls_of_record[f"fab-{BATCH1_WINDOWS[window]['Case']}"])
 
