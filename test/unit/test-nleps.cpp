@@ -777,13 +777,14 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
   {
     ComplexVector x0(p.LocalSize());
     x0 = 0.0;
+    auto *x0r = x0.Real().HostReadWrite();
     for (int i = 0; i < p.LocalSize(); i++)
     {
       for (const auto &[j, val] : entries)
       {
         if (p.gid[i] == j)
         {
-          x0.Real()(i) = val;
+          x0r[i] = val;
         }
       }
     }
@@ -827,13 +828,16 @@ RunQuasiNewtonV(const DiagonalLorentzProblem &p,
   {
     r.eig.push_back(qn.GetEigenvalue(m));
     r.residual.push_back(qn.GetError(m, EigenvalueSolver::ErrorType::ABSOLUTE));
-    // The dof of the eigenvector: its largest entry, and the fraction of ‖x‖² there.
+    // The dof of the eigenvector: its largest entry, and the fraction of ‖x‖² there. Its
+    // entries are read on the host, where its valid copy need not be.
     qn.GetEigenvector(m, x);
+    const auto *xr = x.Real().HostRead();
+    const auto *xi = x.Imag().HostRead();
     double norm2 = 0.0, max2 = 0.0;
     int dof = -1;
     for (int i = 0; i < p.LocalSize(); i++)
     {
-      const double a2 = std::norm(std::complex<double>(x.Real()(i), x.Imag()(i)));
+      const double a2 = std::norm(std::complex<double>(xr[i], xi[i]));
       norm2 += a2;
       if (a2 > max2)
       {
