@@ -349,6 +349,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDERS' FOLLOW-UP (ruling P10BC-R70; lane idv2-p10f): THE PROBE OF A
+    PIECE IS TAKEN WHERE THE MODEL IS (P10BC-R69): the metal of a problem's edge piece is
+    probed at the midpoint of its part inside the cut's local device (and, for a served piece,
+    inside the problem's owned span), never at the midpoint of a whole kept segment that leaves
+    the cut; a piece with no part in the cut is not probed and is counted in the cut's record.
+    All 64 junction-gap owner windows of both chips now pass the cut (9 before). No Palace code,
+    output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the
     band collision reads no crossing from round-off; a plane's substrate and bump only where
