@@ -57,9 +57,9 @@ public:
   std::unique_ptr<Operator> M_elec, M_mag, M_elec_pml, M_mag_pml;
   std::map<int, std::pair<std::unique_ptr<Operator>, std::unique_ptr<Operator>>> M_i;
 
-  // Mode analysis: forms of the out-of-plane E (H1) and in-plane B (ND), which complete
-  // those of the in-plane E and out-of-plane B, over the entire domain and each
-  // postprocessing domain.
+  // Mode analysis: forms of the out-of-plane E (H1) and of z_hat x Bt (ND), with the
+  // in-plane inverse permeability rotated by 90 degrees, which complete those of the
+  // in-plane E and out-of-plane B, over the entire domain and each postprocessing domain.
   std::unique_ptr<Operator> M_elec_n, M_mag_t;
   std::map<int, std::pair<std::unique_ptr<Operator>, std::unique_ptr<Operator>>> M_n_i;
 
