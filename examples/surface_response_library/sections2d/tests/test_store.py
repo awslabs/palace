@@ -200,16 +200,22 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(check, {"product": want, "builder": want, "word": "AGREE"})
 
     def test_a_write_without_its_station_record_is_refused_by_the_page_names(self):
-        """P10AE-R31, R32: no record, a side not -1 / +1 (SHEET-SIDE); a record short of
-        K_grow, a K 160 with no cause, a record of base 13's adapter in a product library, a
-        stored K below the record's (K-RECORD); a box entry (BOX); a boolean rank (RANK):
-        nothing stored. The adapter's record in a TEST library: refused alike (P10AE-R33).
+        """P10AE-R31, R32: no record, a side not -1 / +1 (SHEET-SIDE; the fold's set of both
+        sides too, P10AE-R38); a record short of K_grow, a K_grow not finite or below 0
+        (P10AE-R39), a K 160 with no cause, a record of base 13's adapter in a product
+        library, a stored K below the record's (K-RECORD); a box entry (BOX); a boolean rank
+        (RANK): nothing stored. The adapter's record in a TEST library: refused alike
+        (P10AE-R33).
         """
         short = {k: v for k, v in REC.items() if k != "K_grow"}
         for station, rank, box, word in (
             (None, 0, None, "SHEET-SIDE"),
             (dict(REC, substrate_side=0), 0, None, "SHEET-SIDE"),
+            (dict(REC, substrate_side=[-1, 1]), 0, None, "SHEET-SIDE"),
             (short, 0, None, "K-RECORD"),
+            (dict(REC, K_grow=-0.25), 0, None, "K-RECORD"),
+            (dict(REC, K_grow=float("inf")), 0, None, "K-RECORD"),
+            (dict(REC, K_grow=float("nan")), 0, None, "K-RECORD"),
             (dict(REC, K=160), 0, None, "K-RECORD"),
             (dict(REC, source="base13-sr1"), 0, None, "K-RECORD"),
             (dict(REC, K=160, K_cause="UNDECIDED"), 0, None, "K-RECORD"),

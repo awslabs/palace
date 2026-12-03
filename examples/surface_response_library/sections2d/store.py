@@ -277,6 +277,7 @@ def station_record(station, rec, smp):
             % station.get("source")
         )
     ok = type(station.get("K")) is int and type(station.get("K_grow")) is float
+    ok = ok and math.isfinite(station["K_grow"]) and station["K_grow"] >= 0.0  # P10AE-R39
     if not (
         ok and station.get("K_cause") in STN.K_CAUSES and station.get("metal_definition")
     ):

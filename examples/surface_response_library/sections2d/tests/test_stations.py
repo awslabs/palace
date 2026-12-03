@@ -345,7 +345,12 @@ class TestStations(unittest.TestCase):
         self.assertEqual(
             (cm.exception.field, cm2.exception.field), ("K_grow", "metal_definition")
         )
-        for name, k, v in (("substrate_side", 0, 0), ("K", 1, 160), ("K_grow", 2, np.nan)):
+        for name, k, v in (
+            ("substrate_side", 0, 0),
+            ("K", 1, 160),
+            ("K_grow", 2, np.nan),
+            ("K_grow", 2, -0.25),  # P10AE-R39: a negative wall move
+        ):
             r = recs()
             r[name][k] = v
             with tempfile.TemporaryDirectory() as tmp:

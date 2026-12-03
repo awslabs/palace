@@ -210,6 +210,10 @@ class TestCoverRef(unittest.TestCase):
             (section(nb=(-3 + 2 * T, -1)), "own-sheet ends"),
             (section(own="s"), "own role"),
             (section(fac=()), "occupancy"),
+            # P10AE-R39: the facing metal differs only at x = +R, then only at x = -R (no
+            # end within t of the probe): refused by the occupancy clause at +-R
+            (section(fac=((-9, 0.3, "g2"), (3.0, 9, "g2"))), "occupancy"),
+            (section(fac=((-9, -3.0, "g2"), (-0.3, 9, "g2"))), "occupancy"),
             (section(fac=None), "profile/facing presence"),
             (section(g=4.8 + 2 * T), "gap"),
             (section(fac=((-9, 9, "o"),)), "groups"),

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # sections2d: the 2D section builder with a facing plane
 
-Identification v2, package P10a (design note P10a+P10e, rulings P10AE-R1..R30). A *section*
+Identification v2, package P10a (design note P10a+P10e, rulings P10AE-R1..R39). A *section*
 is the normal cross-section of a straight (or gently curved) metal edge whose content is the
 same along the edge over its box: the builder solves it in 2D and stores its response in the
 shared library layout (`v1/lanes/idv2-schema/SCHEMA.md`). Palace's compiled code does not read
@@ -45,6 +45,25 @@ state WALL), given the representative station's record from the product's statio
 without it nothing is stored (`SHEET-SIDE`, `K-RECORD`): base 13's adapter holds none, so its
 plans are counted, never stored. A build given that record takes the larger K.
 
+From a raw reading to a build (`--launcher`: the MPI launcher's argv up to the rank count,
+default `mpirun -n`; `--palace-lib`: put first on `LD_LIBRARY_PATH`):
+
+```
+python -B - <<'EOF'
+from sections2d import smp
+raw = {"own": [[0, 9, "sig"], [-3, -1, "gnd"]], "facing": None, "own_label": "sig",
+       "ground": ["gnd"], "R": 1.9, "profile": smp.PROFILE, "layers": smp.LAYERS,
+       "eps_sub": smp.EPS_SUB}
+open("SMP.json", "w").write(smp.dumps(smp.canonical(raw)))
+EOF
+python -m sections2d.build SMP.json OUT --palace PALACE --palace-lib LIB \
+  --launcher "mpirun -n" --np 4
+```
+
+THE INDEX IS NOT WRITTEN HERE: the library's one index writer is the job driver's (P10AE-R17;
+the run harness's rebuild driver, tools round 15): stored entries are servable only once it
+has indexed them.
+
 ## The plan of a library's sections
 
 `stations.read` (or `stations.from_base13` until the identification writes its list) ->
@@ -52,7 +71,9 @@ plans are counted, never stored. A build given that record takes the larger K.
 weight zero, a wall, a refused one: counted, no member) -> `plan.plan(smps, shas, weight,
 radius_R)` (a product plan at t - t / 8) -> the representatives in rank order; at run time
 `plan.serve` picks the first within t. The distance is K4 in 2D with the curvature clause
-and the wall clause.
+and the wall clause. A problem's record is its first station's with the largest K; both
+substrate sides are recorded as a set; the stations whose record differs are counted by
+field (`record_differs`, `k_rose`, `both_sides`; P10AE-R38).
 
 ## Named states and switches
 
@@ -64,7 +85,12 @@ and the wall clause.
   for like, on two chips) passed (P10AE-R4, R30, R34): a step in the near ring
   (`|x_w| < smp.NEAR_RING_R R` = 2.7 R) is built and served; a step in the far ring is refused
   at build, stored as the state WALL and skipped by the plan; its stations go to the
-  fallback, counted.
+  fallback, counted. A station's step is served only where every end's |dx_w / ds| (the
+  dielectric row's `rate`) is at most `smp.GAMMA_MAX` = 0.071, the statement's taper cut
+  (P10AE-R36; above it `WALL-RATE`, with none `WALL-NO-RATE`); a step on the facing sheet
+  (`WALL-FACING`) or whose floor lies inside the box (`WALL-FLOOR`) is held until a
+  comparison of that form passes (P10AE-R37). `smp.wall_cause` is the geometry's test (the
+  build and the entry), `smp.walls_served` the station's (the plan).
 
 ## Tests
 
