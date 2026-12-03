@@ -490,6 +490,15 @@ TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
   }
   const auto work = PlacementWork(StoreDir(), index, placements, MPI_COMM_WORLD);
   CHECK(work == std::vector<std::int64_t>{4266, 7712, 8528, 0});
+  // The work is the first BUILT candidate's (gap W4): the window's row NOT-BUILT, the
+  // cut's.
+  auto unbuilt = index;
+  for (auto &r : unbuilt.rows)
+  {
+    r.state = (r.name == kWindow) ? "NOT-BUILT" : r.state;
+  }
+  placements[0].candidates = {{kWindow, {0, 0}}, {kCut, {0, 0}}};
+  CHECK(PlacementWork(StoreDir(), unbuilt, placements, MPI_COMM_WORLD)[0] == 7712);
 }
 
 TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
@@ -834,6 +843,19 @@ TEST_CASE("IdentificationV2 mesh side: the placement's frame from the reading pa
   REQUIRE(g);
   CHECK((g->frame == p.frame && g->origin == p.origin && g->s_z == 1));
   CHECK(!ComposePlacedFrame(p, {1, 0}, w));
+  // A reading frame not symmetric (M_r a rotation, O_r off the origin): M_p = M_r^T M_m,
+  // O_p = O_m - O_r M_p, by hand.
+  StoredBuild toy;
+  toy.entry = json::parse(R"({"frame": {"z0": 0.5}, "substrate_side": 1,
+      "problem": {"frames": [{"O": [1.0, 2.0], "M": [[0.0, 1.0], [-1.0, 0.0]]}]}})");
+  Placement q;
+  q.origin = {10.0, 20.0};  // M_m = I, z_m = 0, the same substrate side
+  const auto h = ComposePlacedFrame(q, {0, 0}, toy);
+  REQUIRE(h);
+  CHECK(h->frame == std::array<double, 4>{0.0, -1.0, 1.0, 0.0});  // M_r^T
+  CHECK(h->origin == std::array<double, 2>{10.0 - 2.0, 20.0 + 1.0});
+  const double x[3] = {1.0, 2.0, 0.75};  // O_r itself lands on O_m
+  CHECK(PlacedPoint(*h, x) == std::array<double, 3>{10.0, 20.0, 0.25});
 }
 
 TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P7-R36)",

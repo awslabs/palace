@@ -741,6 +741,14 @@ std::vector<Plant> BoxPlants()
            [region](Planted &p) { region(p)["cut"] = "ACROSS"; }},
           {"a parent not listed", "box", "BOX",
            [](Planted &p) { p.entry["box_of"]["parent"] = "3d/none/b0001"; }},
+          {"a parent not served (a product library)", "box", "REFUSED BOX; REFUSED SERVED",
+           [](Planted &p) { p.index["Entries3D"][1]["served"] = false; }},
+          {"a 3D region beside the model box in x", "box", "BOX",
+           [region, box](Planted &p)
+           {
+             region(p)["lo"][0] = box(p, "hi", 0) + 1.0;
+             region(p)["hi"][0] = box(p, "hi", 0) + 2.0;
+           }},
           {"a 3D region above the model box", "box", "BOX",
            [region, box](Planted &p)
            {
@@ -1239,10 +1247,17 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
                                  : "REFUSED " + plant.want;
     CHECK(Word(p.store, options) == want);
     names.insert(want);
+    if (const char *keep = std::getenv("PALACE_IDV2_P7D_PLANTS"))
+    {  // each plant kept for the reference tool's own reading (lane idv2-p7d's G2 table)
+      const fs::path to = fs::path(keep) / ("plant" + std::to_string(1000 + k));
+      fs::create_directories(to / "store");
+      fs::copy(p.store, to / "store", fs::copy_options::recursive);
+      WriteBytes(to / "plant.json", json({{"what", plant.what}, {"want", want}}).dump(1));
+    }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 149);
-  CHECK(names.size() == 45);
+  CHECK(plants.size() == 151);
+  CHECK(names.size() == 46);
 }
 
 TEST_CASE_METHOD(palace::test::PerRankTempDir,
@@ -1593,14 +1608,66 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CHECK(Word(p.store, options) == "REFUSED NPZ-SHA");
 }
 
+namespace
+{
+
+// The battery's differences BY RULING between the reference tool's words `want` (its
+// refusals' messages `why`) and this reader's `mine`: a build the tool refuses KEY or by
+// R9's checks of the Python tools alone (C = F4's sequences, a cross term beyond F4's bar,
+// a BUILT entry above 256 rows: SCH-R31, Z5 (ccc), (hhh)) that this reader reads (its fact
+// beside it); for a Maxwell field, a wall the tool anchors through a far face (its fact
+// 'FAR-FACE ANCHOR (Maxwell)') that this reader refuses NO-SHARED-GROUP (P7M-R22: lane
+// p7-8b's).
+bool DiffersByRuling(const json &want, const json &mine, const json &why, bool maxwell)
+{
+  const auto python_only = [&](const std::string &name)
+  {
+    const std::string message = why.value(name, "");
+    return mine.value(name, json()) == "READ" &&
+           (want.value(name, json()) == "REFUSED KEY" ||
+            (want.value(name, json()) == "REFUSED CHECK" &&
+             (message.find("C is not F4") != std::string::npos ||
+              message.find("cross term") != std::string::npos ||
+              message.find("above F4") != std::string::npos)));
+  };
+  const auto far_face = [&](const std::string &name)
+  {
+    return maxwell && want.contains("fact " + name) &&
+           want.at("fact " + name).get<std::string>().starts_with("FAR-FACE ANCHOR") &&
+           want.value(name, json()) == "READ" &&
+           mine.value(name, json()) == "REFUSED NO-SHARED-GROUP";
+  };
+  const auto ruled = [&](const std::string &key)
+  {
+    const std::string name = key.starts_with("fact ") ? key.substr(5) : key;
+    return want.value(key, json()) == mine.value(key, json()) || python_only(name) ||
+           far_face(name);
+  };
+  bool all = want != mine;
+  for (const auto *words : {&want, &mine})
+  {
+    for (const auto &[key, word] : words->items())
+    {
+      all = all && ruled(key);
+    }
+  }
+  return all;
+}
+
+}  // namespace
+
 TEST_CASE("IdentificationV2 store: the lane's battery against the reference reader's words",
           "[identificationv2][Serial]")
 {
-  // PALACE_IDV2_P7C2_BATTERY = a directory of cases made by the lane (bin/p7c2_faults.py):
-  // per case a store and reference.json, the reference reader's words on it (tools/
-  // schema2.py read_library, with the case's Developer flag); this reader's must be the
-  // same. base/ holds the five entries the review battery plants on and base-arrays.json
-  // the reference's sha256 of every array it reads. Skipped without the variable.
+  // PALACE_IDV2_P7C2_BATTERY = a directory of cases made by a lane (idv2-p7c2's
+  // bin/p7c2_faults.py; re-pointed to the tool of record of page 7c2 by idv2-p7d's
+  // bin/p7d_faults.py, with every store the page's own cases_r7c2.py reads): per case a
+  // store and reference.json, the reference reader's words on it (tools/schema2.py
+  // read_library, with the case's Developer flag); this reader's must be the same (a
+  // Maxwell reading of a wall anchored through a far face alone excepted, by ruling
+  // P7M-R22: lane p7-8b's). base/ holds the five entries the review battery plants on and
+  // its arrays.json the reference's sha256 of every array it reads. Skipped without the
+  // variable.
   const char *dir = std::getenv("PALACE_IDV2_P7C2_BATTERY");
   if (!dir)
   {
@@ -1609,7 +1676,7 @@ TEST_CASE("IdentificationV2 store: the lane's battery against the reference read
   StoreReadOptions options;
   options.developer = true;
   options.check_npz_sha256 = true;
-  std::size_t cases = 0, equal = 0;
+  std::size_t cases = 0, equal = 0, by_ruling = 0;
   for (const auto &item : fs::directory_iterator(dir))
   {
     if (!fs::exists(item.path() / "reference.json"))
@@ -1630,8 +1697,20 @@ TEST_CASE("IdentificationV2 store: the lane's battery against the reference read
                   reference.at(field).dump().substr(0, 400).c_str(),
                   mine.dump().substr(0, 400).c_str());
       CAPTURE(item.path().string(), field);
-      CHECK(mine == reference.at(field));
-      same = same && (mine == reference.at(field));
+      const auto &want = reference.at(field);
+      const bool ruled = DiffersByRuling(
+          want, mine,
+          reference.value(run == StoreRunKind::kMaxwell ? "why_maxwell" : "why",
+                          json::object()),
+          run == StoreRunKind::kMaxwell);
+      by_ruling += ruled;
+      if (ruled)
+      {
+        std::printf("BATTERY-RULED %s %s\n", item.path().filename().string().c_str(),
+                    field);
+      }
+      CHECK((mine == want || ruled));
+      same = same && (mine == want || ruled);
     }
     options.run = StoreRunKind::kElectrostatic;
     cases++;
@@ -1652,7 +1731,9 @@ TEST_CASE("IdentificationV2 store: the lane's battery against the reference read
         const auto held = HeldArrays(build);
         for (const auto &[name, digest] : digests.at(row.name).items())
         {
-          const bool skip = row.family == "SECTION" && (name == "s" || name == "w");
+          const bool skip = (row.family == "SECTION" && (name == "s" || name == "w")) ||
+                            name.starts_with("QX_s") || name.starts_with("M0_s") ||
+                            name.starts_with("M1_s");  // read, not held (F2)
           arrays += skip ? 0 : 1;
           arrays_equal += (!skip && held.count(name) &&
                            Sha256Hex(held.at(name)) == digest.get<std::string>())
@@ -1665,7 +1746,8 @@ TEST_CASE("IdentificationV2 store: the lane's battery against the reference read
       CHECK(arrays_equal == arrays);
     }
   }
-  std::printf("BATTERY-SUMMARY %zu of %zu cases equal\n", equal, cases);
+  std::printf("BATTERY-SUMMARY %zu of %zu cases equal (%zu readings differ by ruling)\n",
+              equal, cases, by_ruling);
   CHECK(cases > 0);
 }
 
@@ -2058,8 +2140,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 149);
-  CHECK(same == 91);  // the plants of R1, R2, R10, R11 and the index
+  CHECK(plants.size() == 151);
+  CHECK(same == 93);  // the plants of R1, R2, R10, R11 and the index
   CHECK(read == 58);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
@@ -2143,7 +2225,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 128);  // R1 to R5, R10, R11 and the sections' FIELD-TYPE
+  CHECK(refused == 129);  // R1 to R5, R10, R11 and the sections' FIELD-TYPE
   CHECK(read == 15);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
-  CHECK(skipped == 6);    // the index refused: no build read
+  CHECK(skipped == 7);    // the index refused: no build read
 }
