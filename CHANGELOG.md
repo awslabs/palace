@@ -207,7 +207,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     stage on the root (`identificationv2statementstage.cpp`: the chains read at 1.9 / R in
     their planes, their context within D R + gL) and writes its dump beside P1's
     (`identificationv2statementdump.cpp`), with one named stop, a library radius other than
-    1.9 um; a chain off the z planes is read in its own plane's frame (the fold page's
+    1.9 um (P1's files of the pass are written before it); a chain off the z planes is read
+    in its own plane's frame (the fold page's
     `FrameOffZPlane`), its context the kept nodes of the layers it meets. The chains read
     with the metal on their right are counted in the stage's console block and
     in `stage.json` (`StatementChainsMetalOnRight`). The fold decision runs first (the next

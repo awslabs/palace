@@ -28,6 +28,14 @@ namespace
 // P0-R5: an adaptive run passes once, so a run dumps iteration1).
 int seam_passes = 0;
 
+// The next pass's dump directory (design note 7): <output>/diagnostics/identification-v2/
+// iteration<k>, k counting this process's passes.
+fs::path NextDumpDirectory(const IoData &iodata)
+{
+  return fs::path(iodata.problem.output) / "diagnostics" / "identification-v2" /
+         fmt::format("iteration{:d}", ++seam_passes);
+}
+
 // The edge stage's lines (root only): what was gathered and what it cost, the tolerance,
 // and the sub-edges by class with the information rows of the array core.
 void PrintEdgeStage(MPI_Comm comm, const EdgeStageResult &stage, double seconds)
@@ -260,7 +268,22 @@ void RouteIdentification(
   // the profile line: P1's files made from P1's stage, then the fold decision on its
   // classification (in place) and the chains rebuilt after it (ruling P2-R33 (i)), then the
   // class statement on those chains.
-  StopOnProfile(iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6);
+  // A REFUSED PROFILE (ruling P2-R41): P1's stage has completed, so its files are written
+  // as without package P2 (the pass's directory, the same bytes), then the named stop ends
+  // the run on every process alike: a later stage's stop does not erase an earlier stage's
+  // files.
+  const double R_um = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6;
+  if (!ProfileAccepted(R_um))
+  {
+    const fs::path dir = NextDumpDirectory(iodata);
+    EnsureDirectory(dir, comm);
+    if (Mpi::Root(comm))
+    {
+      WriteEdgeStageDump(dir,
+                         EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
+    }
+  }
+  StopOnProfile(R_um);
   std::map<std::string, std::string> files;  // the pass's dump: P1's files, then P2's
   FoldDecision folds;
   std::string fold_perimeter;
@@ -293,8 +316,7 @@ void RouteIdentification(
   PrintFoldStage(comm, folds, length_scale, cost.fold_seconds);
   PrintStatementStage(comm, statement, statement_dump, cost);
   // The dump for the bridge (design note 7): one directory per pass of the seam.
-  const fs::path dir = fs::path(iodata.problem.output) / "diagnostics" /
-                       "identification-v2" / fmt::format("iteration{:d}", ++seam_passes);
+  const fs::path dir = NextDumpDirectory(iodata);
   EnsureDirectory(dir, comm);
   if (Mpi::Root(comm))
   {
