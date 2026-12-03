@@ -637,7 +637,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       !space_op.GetMaterialOp().HasWaveVector() &&
       !space_op.GetMaterialOp().HasLondonDepth() &&
       !space_op.GetMaterialOp().HasFrequencyDependentPermittivity() &&
-      !space_op.GetMaterialOp().HasPML())
+      !space_op.GetMaterialOp().HasPML() && !space_op.GetMaterialOp().HasConductivity())
   {
     Mpi::Print(" Configuring divergence-free projection\n");
     constexpr int divfree_verbose = 0;
@@ -653,6 +653,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Skipping divergence-free projection for frequency-dependent permittivity: "
                "the fixed ε∞ projector does not enforce ∇·(ε(ω)E) = 0 at material "
                "interfaces.\n");
+  }
+  else if (iodata.solver.linear.divfree_max_it > 0 &&
+           space_op.GetMaterialOp().HasConductivity() &&
+           !space_op.GetMaterialOp().HasWaveVector() &&
+           !space_op.GetMaterialOp().HasLondonDepth() && !space_op.GetMaterialOp().HasPML())
+  {
+    // With the conductivity, the eigenvectors satisfy ∇·((iωε + σ)E) = 0, and projecting
+    // the vectors of the eigenvalue solve with ∇·(εE) = 0 at the interfaces of conductive
+    // regions changes its eigenvalues: a relative 4e-3 in Q and 8e-4 in the frequency for a
+    // cavity half filled with σ = 0.2 ωε.
+    Mpi::Print(" Skipping divergence-free projection for conductivity: the projector with "
+               "the permittivity does not enforce ∇·((iωε + σ)E) = 0 at the interfaces of "
+               "conductive regions.\n");
   }
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
