@@ -150,6 +150,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
     target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
     [PR 1299](https://github.com/awslabs/palace/pull/1299).
+  - Fixed the reference admittance `Y_ref` of wave ports in `rom-port-reference.csv`, which
+    depended on round-off and on the basis: the ports of a symmetric line differed by up to
+    about 130%. It is now the admittance of the port's load at its terminal with the other
+    basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
+    hybrid modes, it can be several times its value in version 0.19.0.
+    [PR 1217](https://github.com/awslabs/palace/pull/1217).
 
 #### Documentation
 

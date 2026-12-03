@@ -490,6 +490,20 @@ protected:
   void PrintPortReferenceData(const Units &units, const fs::path &post_dir,
                               const NormalizedMatrices &matrices) const;
 
+  // Rows of the reference admittance of wave port `port_idx` in its load, on the total
+  // labels of which the first `num_basis` are those of the basis vectors: its terminal
+  // waveport_<index>_re, then its auxiliary states, whose labels start with
+  // waveport_<index>_.
+  static std::vector<long> WavePortLoadRows(const std::vector<std::string> &labels,
+                                            std::size_t num_basis, int port_idx);
+
+  // Reference admittance of a wave port from its load Y(s) = L⁻¹/s + R⁻¹ + s·C: the
+  // admittance at the terminal rows[0] with the other basis vectors held at zero, after the
+  // elimination of the auxiliary states rows[1:].
+  static std::complex<double>
+  WavePortReferenceAdmittance(const NormalizedMatrices::PortLoad &load,
+                              const std::vector<long> &rows, std::complex<double> s);
+
   // Sample kₙ,ₚ(ω) on the sweep band, fit a quadratic, run AAA on the residual when
   // augmenting, and pack the result. The dense-grid residual is captured for both
   // regimes for diagnostic logging.

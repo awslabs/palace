@@ -3661,6 +3661,56 @@ void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &C
   }
 }
 
+std::vector<long> RomOperator::WavePortLoadRows(const std::vector<std::string> &labels,
+                                                std::size_t num_basis, int port_idx)
+{
+  // The terminal, then the auxiliary states of the port, which follow the basis vectors.
+  // The other basis vectors, the imaginary part of the port's mode among them, are held at
+  // zero: a basis vector constrains the Schur complement whatever its size in the field,
+  // and the load of a port whose fit has poles, realized on the directions of its boundary
+  // mass above the rank tolerance (KeptDirectionsMass), is singular on the rows of the
+  // samples.
+  const long terminal = LabelIndex(labels, fmt::format("waveport_{:d}_re", port_idx));
+  MFEM_VERIFY(terminal >= 0 && static_cast<std::size_t>(terminal) < num_basis,
+              "Missing wave-port terminal row for port reference output!");
+  const auto prefix = fmt::format("waveport_{:d}_", port_idx);
+  std::vector<long> rows{terminal};
+  for (std::size_t i = num_basis; i < labels.size(); i++)
+  {
+    if (labels[i].starts_with(prefix))
+    {
+      rows.push_back(static_cast<long>(i));
+    }
+  }
+  return rows;
+}
+
+std::complex<double>
+RomOperator::WavePortReferenceAdmittance(const NormalizedMatrices::PortLoad &load,
+                                         const std::vector<long> &rows,
+                                         std::complex<double> s)
+{
+  // The auxiliary states are coupled only to the basis vectors (BuildAugmentedPencil), so
+  // their block is diagonal and the Schur complement is Y_tt - Σₐ Y_ta Y_at / Y_aa.
+  auto Y = [&load, s](long i, long j)
+  {
+    std::complex<double> y = (*load.L_inv)(i, j) / s + s * (*load.C)(i, j);
+    if (load.R_inv)
+    {
+      y += (*load.R_inv)(i, j);
+    }
+    return y;
+  };
+  const long t = rows[0];
+  std::complex<double> y_ref = Y(t, t);
+  for (std::size_t k = 1; k < rows.size(); k++)
+  {
+    const long a = rows[k];
+    y_ref -= Y(t, a) * Y(a, t) / Y(a, a);
+  }
+  return y_ref;
+}
+
 void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &post_dir,
                                          const NormalizedMatrices &matrices) const
 {
@@ -3679,7 +3729,10 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     RefType type;
     int port_idx;
     std::string label;
-    const WavePortDispersionFit *wave_fit = nullptr;
+    // For a wave port, its load and the rows of its reference admittance
+    // (WavePortLoadRows).
+    const NormalizedMatrices::PortLoad *load = nullptr;
+    std::vector<long> rows = {};
   };
 
   std::vector<RefPort> refs;
@@ -3694,7 +3747,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     const auto label = fmt::format("port_{:d}_re", port_idx);
     if (LabelIndex(v_node_label, label) >= 0)
     {
-      refs.push_back({RefType::Lumped, port_idx, label, nullptr});
+      refs.push_back({RefType::Lumped, port_idx, label});
     }
   }
   for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
@@ -3710,7 +3763,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     const auto label = fmt::format("waveport_{:d}_re", port_idx);
     if (fit_it != matrices.wave_port_fits.end() && LabelIndex(v_node_label, label) >= 0)
     {
-      refs.push_back({RefType::Wave, port_idx, label, &(*fit_it)});
+      refs.push_back({RefType::Wave, port_idx, label});
     }
   }
   if (refs.empty())
@@ -3734,66 +3787,18 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     total_labels.push_back(lab);
   }
 
-  auto wave_y_ref = [&](const RefPort &ref, double omega) -> std::complex<double>
+  for (auto &ref : refs)
   {
-    if (!(omega > 0.0))
+    if (ref.type == RefType::Wave)
     {
-      return {0.0, 0.0};
+      const auto load_it = std::ranges::find_if(matrices.port_loads, [&ref](const auto &pl)
+                                                { return pl.label == ref.label; });
+      MFEM_VERIFY(load_it != matrices.port_loads.end(),
+                  "Missing wave-port load pencil for port reference output!");
+      ref.load = &(*load_it);
+      ref.rows = WavePortLoadRows(total_labels, v_node_label.size(), ref.port_idx);
     }
-    const auto load_it = std::ranges::find_if(matrices.port_loads, [&ref](const auto &pl)
-                                              { return pl.label == ref.label; });
-    MFEM_VERIFY(load_it != matrices.port_loads.end(),
-                "Missing wave-port load pencil for port reference output!");
-    const long phys = LabelIndex(total_labels, ref.label);
-    MFEM_VERIFY(phys >= 0, "Missing wave-port physical row for port reference output!");
-
-    // Full-size port admittance from the load pencil (already in physical units).
-    const std::complex<double> s_phys = 1i * omega * omega0;
-    Eigen::MatrixXcd Y = (*load_it->L_inv) / s_phys + s_phys * (*load_it->C);
-    if (load_it->R_inv)
-    {
-      Y += *load_it->R_inv;
-    }
-
-    // Order the physical port row first, then any internal (imag/aux) rows carrying load,
-    // and Schur-complement the internal rows onto the physical row for the terminal
-    // admittance.
-    std::vector<long> rows{phys};
-    for (long i = 0; i < Y.rows(); i++)
-    {
-      if (i != phys &&
-          (Y.row(i).cwiseAbs().maxCoeff() > 0.0 || Y.col(i).cwiseAbs().maxCoeff() > 0.0))
-      {
-        rows.push_back(i);
-      }
-    }
-    const long n = static_cast<long>(rows.size());
-    Eigen::MatrixXcd Ys(n, n);
-    for (long i = 0; i < n; i++)
-    {
-      for (long j = 0; j < n; j++)
-      {
-        Ys(i, j) = Y(rows[i], rows[j]);
-      }
-    }
-    std::complex<double> y_eff = Ys(0, 0);
-    if (n > 1)
-    {
-      // The internal block spans a huge dynamic range (L⁻¹ ~ 1e14, C ~ 1e-14), so the
-      // default rank threshold spuriously flags it as deficient; keep all pivots and guard
-      // only against a genuinely singular solve producing non-finite entries.
-      const long ni = n - 1;
-      Eigen::FullPivLU<Eigen::MatrixXcd> lu(Ys.bottomRightCorner(ni, ni));
-      lu.setThreshold(1.0e-300);
-      const std::complex<double> corr =
-          (Ys.block(0, 1, 1, ni) * lu.solve(Ys.block(1, 0, ni, 1)))(0, 0);
-      if (std::isfinite(corr.real()) && std::isfinite(corr.imag()))
-      {
-        y_eff -= corr;
-      }
-    }
-    return y_eff;
-  };
+  }
 
   Mpi::Print(" Printing PROM port reference admittance to disk.\n");
   auto out = TableWithCSVFile(post_dir / "rom-port-reference.csv");
@@ -3831,9 +3836,10 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
         const auto &port_data = space_op.GetLumpedPortOp().GetPort(ref.port_idx);
         y_ref = unit_ohm_inv / port_data.GetExcitationRefResistance();
       }
-      else
+      else if (omega > 0.0)
       {
-        y_ref = wave_y_ref(ref, omega);
+        // The load pencil is in physical units.
+        y_ref = WavePortReferenceAdmittance(*ref.load, ref.rows, 1i * omega * omega0);
       }
       const std::complex<double> z_ref =
           (std::abs(y_ref) > 0.0) ? (1.0 / y_ref) : std::complex<double>{0.0, 0.0};
