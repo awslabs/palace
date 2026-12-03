@@ -86,6 +86,24 @@ std::size_t BroadcastSize(std::initializer_list<const Operand *> operands)
   return n;
 }
 
+// An operand per value for the record's sink (ruling P3-R20): n values, broadcast as the
+// helper reads them; none (an empty span) when the helper hands none or no sink listens.
+std::vector<double> PerValue(const GuardSink *sink, const Operand *v, std::size_t n)
+{
+  std::vector<double> out;
+  for (std::size_t i = 0; sink && v && i < n; i++)
+  {
+    out.push_back((*v)[i]);
+  }
+  return out;
+}
+
+// A one-value factor for the record's sink: its value, or none (an empty span).
+std::span<const double> OneOrNone(const std::optional<double> &v)
+{
+  return v ? std::span<const double>(&*v, 1) : std::span<const double>();
+}
+
 }  // namespace
 
 double Degrees(double x)
@@ -156,11 +174,11 @@ double Guard::Raised(GuardKind kind, double g0, std::optional<double> F) const
 
 void Guard::Record(SiteRef site, std::span<const double> d, std::span<const double> g,
                    std::span<const double> g0, std::span<const double> ref, long flips,
-                   bool scalar) const
+                   bool scalar, std::span<const double> F, std::span<const double> b) const
 {
   if (sink_)
   {
-    sink_->OnCall(GuardCall{site, site.Kind(), d, g, g0, ref, flips, scalar});
+    sink_->OnCall(GuardCall{site, site.Kind(), d, g, g0, ref, flips, scalar, F, b});
   }
 }
 
@@ -183,7 +201,8 @@ bool Guard::Cmp(SiteRef site, double a, CmpOp op, double b, std::optional<double
   const bool near = d <= g;
   const bool out = !near ? r : (tie ? Plain(0.0, op, eps) : Inclusive(op));
   const double ref = PyMax(std::abs(a), std::abs(b));
-  Record(site, {&d, 1}, {&g, 1}, {&g0, 1}, {&ref, 1}, out != r, true);
+  Record(site, {&d, 1}, {&g, 1}, {&g0, 1}, {&ref, 1}, out != r, true, OneOrNone(F),
+         {&b, 1});
   return out;
 }
 
@@ -213,7 +232,8 @@ std::vector<std::uint8_t> Guard::Cmp(SiteRef site, const Operand &a, CmpOp op,
     out[i] = (d[i] <= g[i]) ? (tie ? Plain(0.0, op, x.eps[i]) : Inclusive(op)) : r;
     flips += (out[i] != static_cast<std::uint8_t>(r));
   }
-  Record(site, d, g, g0, ref, flips, scalar);
+  Record(site, d, g, g0, ref, flips, scalar, PerValue(sink_, x.F ? &*x.F : nullptr, n),
+         PerValue(sink_, &b, n));
   return out;
 }
 
@@ -331,7 +351,7 @@ double Guard::Round(SiteRef site, double x, std::optional<int> nd,
   const double r = (std::fmod(k, 2.0) == 0.0) ? k : k + 1.0;
   const double pin = (d > g) ? plain : (nd ? r / p10 : r);
   const double ay = std::abs(y);
-  Record(site, {&d, 1}, {&g, 1}, {&g0, 1}, {&ay, 1}, pin != plain, true);
+  Record(site, {&d, 1}, {&g, 1}, {&g0, 1}, {&ay, 1}, pin != plain, true, OneOrNone(F));
   return pin;
 }
 
@@ -354,7 +374,7 @@ double Guard::Sign(SiteRef site, double x, std::optional<double> F) const
   const double plain = NumpySign(x), fx = std::abs(x), g0 = Of(kind);
   const double g = Raised(kind, g0, F);
   const double pin = (fx <= g) ? 0.0 * plain : plain;
-  Record(site, {&fx, 1}, {&g, 1}, {&g0, 1}, {&fx, 1}, pin != plain, true);
+  Record(site, {&fx, 1}, {&g, 1}, {&g0, 1}, {&fx, 1}, pin != plain, true, OneOrNone(F));
   return pin;
 }
 
@@ -375,7 +395,8 @@ std::vector<double> Guard::Sign(SiteRef site, const Operand &x,
     out[i] = (fx[i] <= g[i]) ? 0.0 * plain : plain;
     flips += (out[i] != plain);
   }
-  Record(site, fx, g, g0, fx, flips, x.IsScalar() && (!F || F->IsScalar()));
+  Record(site, fx, g, g0, fx, flips, x.IsScalar() && (!F || F->IsScalar()),
+         PerValue(sink_, F ? &*F : nullptr, n));
   return out;
 }
 
@@ -460,7 +481,7 @@ double Guard::HalfTurn(SiteRef site, SiteRef sign_site, double wrapped, double r
     sink_->OnHalfTurn(HalfTurnCall{site, wrapped, raw, F, g, g0, d / g, out, sg == 0, tip,
                                    out != wrapped});
     const double aw = std::abs(wrapped);
-    Record(site, {&d, 1}, {&g, 1}, {&g0, 1}, {&aw, 1}, out != wrapped, true);
+    Record(site, {&d, 1}, {&g, 1}, {&g0, 1}, {&aw, 1}, out != wrapped, true, {&F, 1});
   }
   return out;
 }
@@ -510,7 +531,8 @@ std::vector<std::size_t> Guard::SearchSorted(SiteRef site, std::span<const doubl
   }
   if (m)
   {
-    Record(site, d, g, g0, av, flips, v.IsScalar() && (!F || F->IsScalar()));
+    Record(site, d, g, g0, av, flips, v.IsScalar() && (!F || F->IsScalar()),
+           PerValue(sink_, F ? &*F : nullptr, n));
   }
   return out;
 }
@@ -665,7 +687,12 @@ std::vector<std::size_t> Guard::ArgMin0(SiteRef site, std::span<const double> dd
   {
     flips += (out[j] != plain[j]);
   }
-  Record(site, gap, g, {}, alo, flips, false);
+  std::vector<double> F;  // the record's F: the keys' factors in key order, as handed in
+  for (std::size_t k = 0; sink_ && k < keys.size(); k++)
+  {
+    F.insert(F.end(), keys[k].factors.begin(), keys[k].factors.end());
+  }
+  Record(site, gap, g, {}, alo, flips, false, F);
   return out;
 }
 

@@ -153,7 +153,9 @@ private:
 // flip, g0)]: per value the margin d, the guard of record g, the 19g guard g0 (empty: the
 // helper hands none, argmin0 and sort_by) and the scale ref; flips = the values whose
 // pinned answer differs from the plain one; scalar = Python's one-value path (_cmp1,
-// round_, half_turn).
+// round_, half_turn). Beside them (ruling P3-R20, shared commit S6) the first-order factor
+// F per value as the helper reads it (argmin0: its keys' factors in key order) and cmp's
+// right-hand operand b per value; each empty where the helper hands none.
 struct GuardCall
 {
   SiteRef site;
@@ -161,6 +163,7 @@ struct GuardCall
   std::span<const double> d, g, g0, ref;
   long flips;
   bool scalar;
+  std::span<const double> F, b;
 };
 
 // One collapsed run within its guard of 180 degrees [Gh:225-229 _HALF].
@@ -288,7 +291,8 @@ public:
 private:
   void Record(SiteRef site, std::span<const double> d, std::span<const double> g,
               std::span<const double> g0, std::span<const double> ref, long flips,
-              bool scalar) const;
+              bool scalar, std::span<const double> F = {},
+              std::span<const double> b = {}) const;
 
   double X_, gL_;
   GuardSink *sink_;

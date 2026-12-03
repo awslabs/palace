@@ -9,6 +9,7 @@
 #include <bit>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -313,6 +315,41 @@ TEST_CASE("IdentificationV2 guard rounds, signs and wraps as round 19h rules",
                        identv2::SearchSide::kLeft)[0] == 1);
   CHECK(g.SearchSorted(kTestSearch, sorted, 1.0 - g.gL() / 2,
                        identv2::SearchSide::kRight)[0] == 2);
+}
+
+TEST_CASE("IdentificationV2 guard hands its record the factor and the right-hand operand",
+          "[identificationv2][Serial]")
+{
+  // Ruling P3-R20 (shared commit S6): per value the factor F as the helper reads it and
+  // cmp's right-hand operand b, each empty where the helper hands none.
+  using V = std::vector<double>;
+  struct FbSink : identv2::GuardSink
+  {
+    std::vector<std::pair<V, V>> calls;
+    void OnCall(const identv2::GuardCall &c) override
+    {
+      calls.emplace_back(V(c.F.begin(), c.F.end()), V(c.b.begin(), c.b.end()));
+    }
+    void OnHalfTurn(const identv2::HalfTurnCall &) override {}
+  } sink;
+  const identv2::Guard g(10000.0, &sink), quiet(10000.0);
+  for (const identv2::Guard *x : {&g, &quiet})  // a sink changes no answer
+  {
+    CHECK(x->Cmp(st::k10a_105_7, 0.25, identv2::CmpOp::kLe, 1.0, std::nullopt, 0.0, 3.0));
+    CHECK(x->Cmp(st::k10a_105_7, 0.25, identv2::CmpOp::kLe, 1.0));
+    CHECK(x->Cmp(st::k10a_105_7, V{0.25, 2.0}, identv2::CmpOp::kLe, 1.5, {.F = 4.0}) ==
+          std::vector<std::uint8_t>{1, 0});
+    CHECK(x->Sign(st::k10a_479_48, -2.0, 5.0) == -1.0);
+    CHECK(x->Sign(st::k10a_479_48, V{1.0, -1.0}) == V{1.0, -1.0});
+    CHECK(x->Round(kTestRound, 0.125, 2, 6.0) == 0.12);
+  }
+  REQUIRE(sink.calls.size() == 6);
+  CHECK(sink.calls[0] == std::pair{V{3.0}, V{1.0}});            // _cmp1 with F
+  CHECK(sink.calls[1] == std::pair{V{}, V{1.0}});               // _cmp1, no F: empty
+  CHECK(sink.calls[2] == std::pair{V{4.0, 4.0}, V{1.5, 1.5}});  // broadcast to the values
+  CHECK(sink.calls[3] == std::pair{V{5.0}, V{}});               // sign: no b
+  CHECK(sink.calls[4] == std::pair{V{}, V{}});
+  CHECK(sink.calls[5] == std::pair{V{6.0}, V{}});  // round_
 }
 
 TEST_CASE("IdentificationV2 guard breaks ties by the stated keys",
