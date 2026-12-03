@@ -397,6 +397,13 @@ class EntryWriter(unittest.TestCase):
                  lambda p: p.update(box_of={"declared": {"Box": [0, 1]}})]
         self.assertEqual([self.plan_refusal(edit_plan=f) for f in edits],
                          ["KEY", "K-RECORD", "RANK", "RANK", "FIELD-TYPE", "FIELD-TYPE", "FIELD-TYPE", "BOX"])
+        se.write_model(self.tmp)
+        P, got = entry.read_problem(os.path.join(self.tmp, "problem.json")), []   # refused at the plan row's read, not
+        for rank in (True, 7.0, None):                                               # by the read-back of a written entry
+            with self.assertRaises(entry.InputRefused) as x:
+                entry.plan_record(dict(se.PLAN, rank=rank), P)
+            got.append(str(x.exception).split(":")[0])
+        self.assertEqual(got, ["FIELD-TYPE", "FIELD-TYPE", "RANK"])
 
     def build_record(self):
         import gzip
