@@ -24,7 +24,9 @@ JGAP_RETRY_TAG = "gapgrade"  # in place of the half where the class-bounded trig
 # P10b-3 rule VERTEX-ZONE (devcut.vzone; lane idv2-p10b3 FIX-NOTE s.4): in place of the half where G7 alone failed, on the
 # thick mesh alone, and the cut has a vertex the rule zones: 'vzone' = the base numbers + the zones in the thick sets; the
 # same retry at a corner level. Size 0.85 R (the bar 1.12 R over the mesher's measured 12 % overshoot of a zone's size,
-# 15 % under it), half-width 2 R (the farthest high target, 1.08 R from the vertex, + one realised edge, 0.95 R), turn
+# 15 % under it), half-width 2 R SET BY MEASUREMENT (the geometric estimate, the farthest high target 1.08 R from the
+# vertex + one realised edge 0.95 R, is 2.03 R): at r on CTX m609 and SCT m309 a half-width of 1 R fails G7 (1.196 R) and
+# 4 R passes (0.783 R, +2.5 % tets); 2 R passes on the 11 models of the rule's AFTER and the review's 3 fresh failures), turn
 # 10 deg (below it the wedge's arc at R, R x turn < 0.17 R, is under the region's own triangles there)
 VZONE_RETRY_TAG = "vzone"
 VZONE_SIZE_R, VZONE_HALF_R, VZONE_MIN_TURN_DEG = 0.85, 2.0, 10.0
