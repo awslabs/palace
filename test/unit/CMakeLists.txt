@@ -172,6 +172,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-waveportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/regression_helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/regression/cases.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrule.cpp
 )
 
 if(PALACE_WITH_ENZYME)

@@ -1,0 +1,656 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "cutcellrule.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <utility>
+#include "utils/communication.hpp"
+
+namespace palace::cutcell
+{
+
+CellIndicator::CellIndicator(std::vector<Segment> segments_, double radius_,
+                             double tie_tolerance_, int slot_, int dimension_)
+  : segments(std::move(segments_)), radius(radius_), tie_tolerance(tie_tolerance_),
+    slot(slot_), dimension(dimension_)
+{
+  MFEM_VERIFY(dimension == 2 || dimension == 3, "A cut cell needs a 2D or 3D mesh!");
+  MFEM_VERIFY(std::isfinite(radius) && radius > 0.0 && std::isfinite(tie_tolerance) &&
+                  tie_tolerance >= 0.0,
+              "A cut cell needs a positive radius and a finite tie tolerance!");
+  length_squared.reserve(segments.size());
+  for (const auto &segment : segments)
+  {
+    double l2 = 0.0;
+    for (int d = 0; d < dimension; d++)
+    {
+      MFEM_VERIFY(std::isfinite(segment.first[d]) && std::isfinite(segment.direction[d]),
+                  "A cut cell's segment must be finite!");
+      l2 += segment.direction[d] * segment.direction[d];
+    }
+    length_squared.push_back(l2);
+  }
+}
+
+double CellIndicator::Distance(const double *x, std::size_t k) const
+{
+  // The formula of InterfaceOwnershipPartition::Distance (a point site: the projection 0).
+  const auto &segment = segments[k];
+  double projection = 0.0;
+  if (length_squared[k] > 0.0)
+  {
+    for (int d = 0; d < dimension; d++)
+    {
+      projection += (x[d] - segment.first[d]) * segment.direction[d];
+    }
+    projection = std::clamp(projection / length_squared[k], 0.0, 1.0);
+  }
+  double squared = 0.0;
+  for (int d = 0; d < dimension; d++)
+  {
+    const double delta = x[d] - segment.first[d] - projection * segment.direction[d];
+    squared += delta * delta;
+  }
+  return std::sqrt(squared);
+}
+
+bool CellIndicator::Contains(const double *x) const
+{
+  double best = std::numeric_limits<double>::infinity();
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    best = std::min(best, Distance(x, k));
+  }
+  if (!(best <= radius))
+  {
+    return false;
+  }
+  int foot = std::numeric_limits<int>::max();
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    if (Distance(x, k) <= best + tie_tolerance)
+    {
+      foot = std::min(foot, segments[k].slot);
+    }
+  }
+  return foot == slot;
+}
+
+int CellIndicator::Classify(const double *c, double r) const
+{
+  // d is 1-Lipschitz: inside the ball every distance lies within d(c) -/+ r.
+  double owned = std::numeric_limits<double>::infinity(), other = owned;
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    const double d = Distance(c, k);
+    double &nearest = (segments[k].slot == slot) ? owned : other;
+    nearest = std::min(nearest, d);
+  }
+  if (owned + r <= radius && owned + r + tie_tolerance < other - r)
+  {
+    return 1;
+  }
+  if (owned - r > radius + tie_tolerance || other + r + tie_tolerance < owned - r)
+  {
+    return -1;
+  }
+  return 0;
+}
+
+CellIndicator CellIndicator::Near(const double *c, double r) const
+{
+  std::vector<Segment> near;
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    if (Distance(c, k) <= radius + 2.0 * r + tie_tolerance)
+    {
+      near.push_back(segments[k]);
+    }
+  }
+  return {std::move(near), radius, tie_tolerance, slot, dimension};
+}
+
+namespace
+{
+
+using Point = std::array<double, 3>;
+
+// A sub-element: its vertices in the parent's reference coordinates (3 in 2D, 4 in 3D).
+using SubElement = std::array<Point, 4>;
+
+// The parent element's map from reference to physical coordinates: on an affine element
+// x0 + J xi from its mapped vertices, on a curved one the element transformation (both read
+// the mesh's Nodes when it has them, never its vertex array), with a bound of |J| over the
+// whole element for the radius of a curved sub-element (ERRATA E6 (4)).
+class ElementMap
+{
+  mfem::ElementTransformation &T;
+  int dim;
+  bool affine;
+  Point x0 = {};
+  double J[3][3] = {};
+  double jacobian_bound = 0.0;
+
+  void Transform(const Point &xi, double *x)
+  {
+    mfem::IntegrationPoint ip;
+    ip.Set(xi[0], xi[1], xi[2], 0.0);
+    mfem::Vector X(x, dim);
+    T.Transform(ip, X);
+  }
+
+  // max over the element of |J|_2 <= max over the Bernstein coefficients C_a of J
+  // (J = sum_a B_a C_a with B_a >= 0, sum_a B_a = 1) of |C_a|_F.
+  double JacobianBound()
+  {
+    const int m = T.Order() - 1;
+    std::unique_ptr<mfem::FiniteElement> bernstein;
+    if (dim == 3)
+    {
+      bernstein = std::make_unique<mfem::H1Pos_TetrahedronElement>(m);
+    }
+    else
+    {
+      bernstein = std::make_unique<mfem::H1Pos_TriangleElement>(m);
+    }
+    const int n = bernstein->GetDof();
+    mfem::DenseMatrix B(n), values(n, dim * dim);
+    mfem::Vector shape(n);
+    int row = 0;
+    for (int i = 0; i <= m; i++)
+    {
+      for (int j = 0; i + j <= m; j++)
+      {
+        for (int k = 0; i + j + k <= m && (dim == 3 || k == 0); k++)
+        {
+          mfem::IntegrationPoint ip;
+          ip.Set(double(i) / m, double(j) / m, double(k) / m, 0.0);
+          bernstein->CalcShape(ip, shape);
+          B.SetRow(row, shape);
+          T.SetIntPoint(&ip);
+          const auto &jac = T.Jacobian();
+          for (int a = 0; a < dim * dim; a++)
+          {
+            values(row, a) = jac(a % dim, a / dim);
+          }
+          row++;
+        }
+      }
+    }
+    MFEM_VERIFY(row == n, "Unexpected Bernstein lattice size!");
+    mfem::DenseMatrixInverse inverse(B);
+    mfem::DenseMatrix coefficients(n, dim * dim);
+    inverse.Mult(values, coefficients);
+    double bound = 0.0;
+    for (int a = 0; a < n; a++)
+    {
+      double frobenius = 0.0;
+      for (int b = 0; b < dim * dim; b++)
+      {
+        frobenius += coefficients(a, b) * coefficients(a, b);
+      }
+      bound = std::max(bound, std::sqrt(frobenius));
+    }
+    return bound * (1.0 + 1e-12);
+  }
+
+public:
+  explicit ElementMap(mfem::ElementTransformation &T_) : T(T_), dim(T_.GetDimension())
+  {
+    const auto geom = T.GetGeometryType();
+    MFEM_VERIFY((geom == mfem::Geometry::TETRAHEDRON || geom == mfem::Geometry::TRIANGLE) &&
+                    T.GetSpaceDim() == dim,
+                "The cut-cell rule needs tetrahedra or triangles in their own dimension!");
+    const auto *iso = dynamic_cast<const mfem::IsoparametricTransformation *>(&T);
+    MFEM_VERIFY(iso, "The cut-cell rule needs an isoparametric element transformation!");
+    affine = T.Order() <= 1;
+    if (affine)
+    {
+      // The vertices of the reference element: 0, e_1, ..., e_dim.
+      std::array<Point, 4> X = {};
+      for (int v = 0; v <= dim; v++)
+      {
+        Point xi = {};
+        if (v > 0)
+        {
+          xi[v - 1] = 1.0;
+        }
+        Transform(xi, X[v].data());
+      }
+      x0 = X[0];
+      for (int i = 0; i < dim; i++)
+      {
+        for (int j = 0; j < dim; j++)
+        {
+          J[i][j] = X[j + 1][i] - X[0][i];
+        }
+      }
+    }
+    else
+    {
+      jacobian_bound = JacobianBound();
+    }
+  }
+
+  int Dimension() const { return dim; }
+
+  void Map(const Point &xi, double *x)
+  {
+    if (!affine)
+    {
+      Transform(xi, x);
+      return;
+    }
+    for (int i = 0; i < dim; i++)
+    {
+      x[i] = x0[i];
+      for (int j = 0; j < dim; j++)
+      {
+        x[i] += J[i][j] * xi[j];
+      }
+    }
+  }
+
+  // The center (the image of the reference centroid) and a radius of a ball holding the
+  // sub-element's image: on an affine element the largest distance from the center to a
+  // mapped vertex (the image is their convex hull); on a curved one the Jacobian bound
+  // times the largest reference distance from the centroid to a vertex.
+  void Ball(const SubElement &s, double *c, double &r)
+  {
+    Point xi_c = {};
+    for (int v = 0; v <= dim; v++)
+    {
+      for (int d = 0; d < dim; d++)
+      {
+        xi_c[d] += s[v][d] / (dim + 1);
+      }
+    }
+    Map(xi_c, c);
+    r = 0.0;
+    for (int v = 0; v <= dim; v++)
+    {
+      double squared = 0.0;
+      if (affine)
+      {
+        double x[3];
+        Map(s[v], x);
+        for (int d = 0; d < dim; d++)
+        {
+          squared += (x[d] - c[d]) * (x[d] - c[d]);
+        }
+      }
+      else
+      {
+        for (int d = 0; d < dim; d++)
+        {
+          squared += (s[v][d] - xi_c[d]) * (s[v][d] - xi_c[d]);
+        }
+      }
+      r = std::max(r, std::sqrt(squared));
+    }
+    if (!affine)
+    {
+      r *= jacobian_bound;
+    }
+  }
+};
+
+Point Midpoint(const Point &a, const Point &b)
+{
+  return {0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])};
+}
+
+// a < b lexicographically in (x, y, z), equal within tol.
+bool LexLess(const double *a, const double *b, double tol)
+{
+  for (int d = 0; d < 3; d++)
+  {
+    if (a[d] < b[d] - tol)
+    {
+      return true;
+    }
+    if (std::abs(a[d] - b[d]) > tol)
+    {
+      return false;
+    }
+  }
+  return false;
+}
+
+// The red refinement of a sub-element into 8 tetrahedra (4 triangles in 2D). In 3D the
+// octahedron is split along the SHORTEST of its three diagonals measured between the mapped
+// mid-points, ties (within 1e-9 of this sub-element's largest diagonal) broken by the
+// lexicographically smaller lower end point: a choice made by the geometry alone, the same
+// for every vertex order and every partition (design note (e2) (i), ERRATA E6 (3)).
+void Refine(const SubElement &s, ElementMap &map, std::vector<SubElement> &children)
+{
+  if (map.Dimension() == 2)
+  {
+    const Point m01 = Midpoint(s[0], s[1]), m02 = Midpoint(s[0], s[2]),
+                m12 = Midpoint(s[1], s[2]);
+    children.push_back({s[0], m01, m02, {}});
+    children.push_back({m01, s[1], m12, {}});
+    children.push_back({m02, m12, s[2], {}});
+    children.push_back({m01, m12, m02, {}});
+    return;
+  }
+  // Mid-points m01 m02 m03 m12 m13 m23 = 0..5; the diagonals join opposite ones.
+  const std::array<Point, 6> m = {Midpoint(s[0], s[1]), Midpoint(s[0], s[2]),
+                                  Midpoint(s[0], s[3]), Midpoint(s[1], s[2]),
+                                  Midpoint(s[1], s[3]), Midpoint(s[2], s[3])};
+  constexpr int opposite[3][2] = {{0, 5}, {1, 4}, {2, 3}};
+  double X[6][3] = {};
+  for (int k = 0; k < 6; k++)
+  {
+    map.Map(m[k], X[k]);
+  }
+  double length_squared[3], longest = 0.0, shortest = mfem::infinity();
+  const double *lower[3];
+  for (int d = 0; d < 3; d++)
+  {
+    const double *a = X[opposite[d][0]], *b = X[opposite[d][1]];
+    length_squared[d] = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                        (a[2] - b[2]) * (a[2] - b[2]);
+    longest = std::max(longest, length_squared[d]);
+    shortest = std::min(shortest, length_squared[d]);
+  }
+  const double tol = 1e-9 * std::sqrt(longest);
+  for (int d = 0; d < 3; d++)
+  {
+    const double *a = X[opposite[d][0]], *b = X[opposite[d][1]];
+    lower[d] = LexLess(b, a, tol) ? b : a;
+  }
+  int best = -1;
+  for (int d = 0; d < 3; d++)
+  {
+    if (length_squared[d] <= shortest * (1.0 + 1e-9) &&
+        (best < 0 || LexLess(lower[d], lower[best], tol)))
+    {
+      best = d;
+    }
+  }
+  children.push_back({s[0], m[0], m[1], m[2]});
+  children.push_back({m[0], s[1], m[3], m[4]});
+  children.push_back({m[1], m[3], s[2], m[5]});
+  children.push_back({m[2], m[4], m[5], s[3]});
+  // The 4 octahedron children around the diagonal (a, b): its equator p1, q1, p2, q2.
+  const int a = opposite[best][0], b = opposite[best][1];
+  const int p = (best + 1) % 3, q = (best + 2) % 3;
+  const int cycle[4] = {opposite[p][0], opposite[q][0], opposite[p][1], opposite[q][1]};
+  for (int k = 0; k < 4; k++)
+  {
+    children.push_back({m[a], m[b], m[cycle[k]], m[cycle[(k + 1) % 4]]});
+  }
+}
+
+// The order-q rule mapped onto a sub-element of reference measure scale x the parent's,
+// its points in the parent's reference coordinates; with a cell, only the points where the
+// indicator is 1 (the sampled rule), without one every point (a sub-element wholly inside).
+void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
+             ElementMap &map, const CellIndicator *cell, mfem::IntegrationRule &rule)
+{
+  const int dim = map.Dimension();
+  for (int i = 0; i < ir.GetNPoints(); i++)
+  {
+    const auto &ip = ir.IntPoint(i);
+    const double lambda[3] = {ip.x, ip.y, ip.z};
+    Point xi = s[0];
+    for (int v = 1; v <= dim; v++)
+    {
+      for (int d = 0; d < dim; d++)
+      {
+        xi[d] += lambda[v - 1] * (s[v][d] - s[0][d]);
+      }
+    }
+    if (cell)
+    {
+      double x[3] = {};
+      map.Map(xi, x);
+      if (!cell->Contains(x))
+      {
+        continue;
+      }
+    }
+    mfem::IntegrationPoint point;
+    point.Set(xi[0], xi[1], xi[2], ip.weight * scale);
+    rule.Append(point);
+  }
+}
+
+}  // namespace
+
+int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T)
+{
+  const int order = std::max(2 * field_order - 2, 0);
+  return (T.Order() <= 1) ? order : order + T.OrderW();
+}
+
+bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
+                       int rule_order, ElementRules &rules, Mode mode)
+{
+  for (auto &rule : rules.level)
+  {
+    rule.SetSize(0);
+  }
+  ElementMap map(T);
+  const int dim = map.Dimension();
+  MFEM_VERIFY(cell.Dimension() == dim, "The cut cell's dimension is not the mesh's!");
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(T.GetGeometryType(), rule_order);
+  SubElement root = {};
+  for (int v = 1; v <= dim; v++)
+  {
+    root[v][v - 1] = 1.0;
+  }
+  double c[3] = {}, r = 0.0;
+  map.Ball(root, c, r);
+  const CellIndicator near = cell.Near(c, r);
+  if (near.Empty())
+  {
+    return false;
+  }
+  // Levels 0..3 in one pass: a sub-element proved inside at level k enters the rules of the
+  // levels >= k whole; an undecided one is sampled at levels 2 and 3 and refined below 3.
+  std::vector<SubElement> live = {root}, next;
+  for (int k = 0; k <= kLevels[1]; k++)
+  {
+    const double scale = std::ldexp(1.0, -k * dim);
+    next.clear();
+    for (const auto &s : live)
+    {
+      double cs[3] = {}, rs = 0.0;
+      map.Ball(s, cs, rs);
+      const int inside = (mode == Mode::PRUNED) ? near.Classify(cs, rs) : 0;
+      for (int l = 0; l < 2; l++)
+      {
+        if ((inside > 0 && k <= kLevels[l]) || (inside == 0 && k == kLevels[l]))
+        {
+          AddRule(s, ir, scale, map, (inside > 0) ? nullptr : &near, rules.level[l]);
+        }
+      }
+      if (inside == 0 && k < kLevels[1])
+      {
+        Refine(s, map, next);
+      }
+    }
+    std::swap(live, next);
+  }
+  return rules.level[0].GetNPoints() > 0 || rules.level[1].GetNPoints() > 0;
+}
+
+std::array<std::vector<double>, 2> IntegrateDensity(mfem::Mesh &mesh,
+                                                    const CellIndicator &cell,
+                                                    int field_order, int nc,
+                                                    const Density &density, Mode mode)
+{
+  std::array<std::vector<double>, 2> sums = {std::vector<double>(nc, 0.0),
+                                             std::vector<double>(nc, 0.0)};
+  mfem::IsoparametricTransformation T;
+  ElementRules rules;
+  mfem::Vector x(mesh.SpaceDimension()), values(nc);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementTransformation(e, &T);
+    if (!BuildElementRules(T, cell, FieldRuleOrder(field_order, T), rules, mode))
+    {
+      continue;
+    }
+    for (int l = 0; l < 2; l++)
+    {
+      for (int i = 0; i < rules.level[l].GetNPoints(); i++)
+      {
+        const auto &ip = rules.level[l].IntPoint(i);
+        T.SetIntPoint(&ip);
+        T.Transform(ip, x);
+        density(x, values);
+        const double w = ip.weight * T.Weight();
+        for (int c = 0; c < nc; c++)
+        {
+          sums[l][c] += w * values(c);
+        }
+      }
+    }
+  }
+  return sums;
+}
+
+CellIndicator CellFromArrays(const std::vector<int> &slots,
+                             const std::vector<double> &points, double radius,
+                             double tie_tolerance, int slot, int dimension)
+{
+  MFEM_VERIFY(points.size() == 6 * slots.size(),
+              "A cell handed as arrays needs two end points (6 numbers) a segment!");
+  std::vector<Segment> segments(slots.size());
+  for (std::size_t k = 0; k < slots.size(); k++)
+  {
+    segments[k].slot = slots[k];
+    for (int d = 0; d < 3; d++)
+    {
+      segments[k].first[d] = points[6 * k + d];
+      segments[k].direction[d] = points[6 * k + 3 + d] - points[6 * k + d];
+    }
+  }
+  return {std::move(segments), radius, tie_tolerance, slot, dimension};
+}
+
+CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
+                              const std::vector<const mfem::Vector *> &fields,
+                              const Permittivity &epsilon, const CellIndicator &cell)
+{
+  auto &mesh = *fespace.GetParMesh();
+  const int n = static_cast<int>(fields.size()), dim = mesh.SpaceDimension();
+  CellMatrix result;
+  for (int l = 0; l < 2; l++)
+  {
+    result.matrix[l].SetSize(n);
+    result.matrix[l] = 0.0;
+    result.moments[l].assign(dim + 1, 0.0);
+  }
+  mfem::IsoparametricTransformation T;
+  ElementRules rules;
+  mfem::Array<int> vdofs;
+  mfem::DenseMatrix values, dshape, scaled, K, KV, eps(dim);
+  mfem::Vector column, x(dim);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    const mfem::FiniteElement &fe = *fespace.GetFE(e);
+    mesh.GetElementTransformation(e, &T);
+    if (!BuildElementRules(T, cell, FieldRuleOrder(fe.GetOrder(), T), rules))
+    {
+      continue;
+    }
+    // The fields' values on the element's dofs (ndof x n).
+    fespace.GetElementVDofs(e, vdofs);
+    const int ndof = fe.GetDof();
+    values.SetSize(ndof, n);
+    for (int i = 0; i < n; i++)
+    {
+      fields[i]->GetSubVector(vdofs, column);
+      values.SetCol(i, column);
+    }
+    epsilon(mesh.GetAttribute(e), eps);
+    dshape.SetSize(ndof, dim);
+    scaled.SetSize(ndof, dim);
+    for (int l = 0; l < 2; l++)
+    {
+      // K = sum over the rule's points of w |J| (grad N) eps (grad N)^T; M += 1/2 V^T K V.
+      K.SetSize(ndof);
+      K = 0.0;
+      for (int i = 0; i < rules.level[l].GetNPoints(); i++)
+      {
+        const auto &ip = rules.level[l].IntPoint(i);
+        T.SetIntPoint(&ip);
+        fe.CalcPhysDShape(T, dshape);
+        const double w = ip.weight * T.Weight();
+        mfem::Mult(dshape, eps, scaled);
+        mfem::AddMult_a_ABt(w, scaled, dshape, K);
+        T.Transform(ip, x);
+        result.moments[l][0] += w;
+        for (int d = 0; d < dim; d++)
+        {
+          result.moments[l][d + 1] += w * x(d);
+        }
+      }
+      KV.SetSize(ndof, n);
+      mfem::Mult(K, values, KV);
+      mfem::AddMult_a_AtB(0.5, values, KV, result.matrix[l]);
+    }
+  }
+  for (int l = 0; l < 2; l++)
+  {
+    Mpi::GlobalSum(n * n, result.matrix[l].GetData(), mesh.GetComm());
+    Mpi::GlobalSum(dim + 1, result.moments[l].data(), mesh.GetComm());
+  }
+  return result;
+}
+
+std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
+                                                const Permittivity &epsilon,
+                                                const std::vector<CellIndicator> &cells)
+{
+  const auto &fespace = *phi.ParFESpace();
+  auto &mesh = *fespace.GetParMesh();
+  const int dim = mesh.SpaceDimension();
+  std::vector<std::array<double, 2>> energies(cells.size(), {0.0, 0.0});
+  mfem::IsoparametricTransformation T;
+  ElementRules rules;
+  mfem::DenseMatrix eps(dim);
+  mfem::Vector grad(dim), flux(dim);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    const int order = fespace.GetFE(e)->GetOrder();
+    bool have_eps = false;
+    for (std::size_t k = 0; k < cells.size(); k++)
+    {
+      mesh.GetElementTransformation(e, &T);
+      if (!BuildElementRules(T, cells[k], FieldRuleOrder(order, T), rules))
+      {
+        continue;
+      }
+      if (!have_eps)
+      {
+        epsilon(mesh.GetAttribute(e), eps);
+        have_eps = true;
+      }
+      for (int l = 0; l < 2; l++)
+      {
+        for (int i = 0; i < rules.level[l].GetNPoints(); i++)
+        {
+          const auto &ip = rules.level[l].IntPoint(i);
+          T.SetIntPoint(&ip);
+          phi.GetGradient(T, grad);
+          eps.Mult(grad, flux);
+          energies[k][l] += 0.5 * ip.weight * T.Weight() * (grad * flux);
+        }
+      }
+    }
+  }
+  Mpi::GlobalSum(static_cast<int>(2 * cells.size()), energies.data()->data(),
+                 mesh.GetComm());
+  return energies;
+}
+
+}  // namespace palace::cutcell

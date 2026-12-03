@@ -68,4 +68,5 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/timeoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/waveportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/waveportreducedmodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/cutcellrule.cpp
 )

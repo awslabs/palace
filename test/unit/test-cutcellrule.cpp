@@ -1,0 +1,1107 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// The cut-cell rule of the energy-consistent total (palace/models/cutcellrule.hpp): its
+// known answers first (design note v2 (g), ERRATA E1, E2, E6, E8), each asserted.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <fmt/format.h>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "fem/bilinearform.hpp"
+#include "fem/coefficient.hpp"
+#include "fem/fespace.hpp"
+#include "fem/integrator.hpp"
+#include "fem/mesh.hpp"
+#include "linalg/vector.hpp"
+#include "models/cutcellrule.hpp"
+#include "utils/communication.hpp"
+
+namespace palace
+{
+
+namespace
+{
+
+using cutcell::CellIndicator;
+using cutcell::Mode;
+using cutcell::Segment;
+using Vertices = std::array<std::array<double, 3>, 4>;
+
+// The prototype's synthetic cell (idv2-econs tools/test_cutcell.py): slot 0 one segment,
+// slot 1 its collinear neighbour and a bent one; R = 1. With every slot set to 0 it is the
+// prototype's tube (the union of the two cells).
+std::vector<Segment> PrototypeSegments(bool tube)
+{
+  const int other = tube ? 0 : 1;
+  return {{0, {0.0, 0.0, 0.0}, {3.0, 0.0, 0.0}},
+          {other, {3.0, 0.0, 0.0}, {3.0, 0.0, 0.0}},
+          {other, {-2.0, 1.2, 0.0}, {2.0, -1.2, 0.0}}};
+}
+
+// The densities of the prototype's fixture: 1, x, y, z and |x|^6 (degree 6 = 2p - 2 at p
+// 4).
+void PrototypeDensity(const mfem::Vector &x, mfem::Vector &f)
+{
+  const double r2 = x * x;
+  f(0) = 1.0;
+  f(1) = x(0);
+  f(2) = x(1);
+  f(3) = x(2);
+  f(4) = r2 * r2 * r2;
+}
+
+// One affine tetrahedron with its vertices in the given order.
+struct OneTet
+{
+  mfem::Linear3DFiniteElement fe;
+  mfem::IsoparametricTransformation T;
+  explicit OneTet(const Vertices &X)
+  {
+    T.SetFE(&fe);
+    auto &P = T.GetPointMat();
+    P.SetSize(3, 4);
+    for (int v = 0; v < 4; v++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        P(d, v) = X[v][d];
+      }
+    }
+  }
+};
+
+// The cell integrals of a density over one element at levels 2 and 3 (|J|: either
+// orientation).
+std::array<std::vector<double>, 2> ElementIntegrals(mfem::ElementTransformation &T,
+                                                    const CellIndicator &cell, int order,
+                                                    int nc, const cutcell::Density &f,
+                                                    Mode mode = Mode::PRUNED)
+{
+  std::array<std::vector<double>, 2> sums = {std::vector<double>(nc, 0.0),
+                                             std::vector<double>(nc, 0.0)};
+  cutcell::ElementRules rules;
+  if (!cutcell::BuildElementRules(T, cell, order, rules, mode))
+  {
+    return sums;
+  }
+  mfem::Vector x(T.GetSpaceDim()), values(nc);
+  for (int l = 0; l < 2; l++)
+  {
+    for (int i = 0; i < rules.level[l].GetNPoints(); i++)
+    {
+      const auto &ip = rules.level[l].IntPoint(i);
+      T.SetIntPoint(&ip);
+      T.Transform(ip, x);
+      f(x, values);
+      for (int c = 0; c < nc; c++)
+      {
+        sums[l][c] += ip.weight * std::abs(T.Weight()) * values(c);
+      }
+    }
+  }
+  return sums;
+}
+
+// Random tetrahedra about the prototype's cell, as its test draws them (its own seed).
+std::vector<Vertices> RandomTets(int n, unsigned seed)
+{
+  std::mt19937 gen(seed);
+  std::uniform_real_distribution<double> center(-1.6, 1.6);
+  std::normal_distribution<double> spread(0.0, 0.35);
+  std::vector<Vertices> tets(n);
+  for (auto &X : tets)
+  {
+    const double c[3] = {center(gen) + 1.5, center(gen), center(gen)};
+    for (auto &v : X)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        v[d] = c[d] + spread(gen);
+      }
+    }
+  }
+  return tets;
+}
+
+// The prototype's three hand-made cut tetrahedra (idv2-ecell tools/proto_ref.py).
+const std::vector<Vertices> kHandTets = {
+    {{{0.3, -0.4, 0.2}, {1.9, 0.5, -0.6}, {0.8, 1.4, 0.3}, {1.2, -0.2, 1.3}}},
+    {{{2.4, 0.6, -0.5}, {3.7, -0.3, 0.4}, {2.9, 1.1, 0.9}, {3.1, -0.9, -0.8}}},
+    {{{-0.6, 0.3, -0.2}, {0.7, 0.9, 0.5}, {-0.3, -0.8, 0.6}, {0.4, 0.2, -1.1}}}};
+
+}  // namespace
+
+TEST_CASE("CutCellRule exact to degree 2p - 2 on a whole element", "[CutCell][Serial]")
+{
+  // A whole element (the cell holds it) takes its own order-(2p - 2) rule when pruned and
+  // 64 / 512 sub-tetrahedra each with that rule when uniform: both exact for every monomial
+  // of degree <= 2p - 2 on the reference tetrahedron (a! b! c! / (a + b + c + 3)!), within
+  // 1e-12 relative (the roundoff of up to 12,288 terms).
+  const Vertices reference = {
+      {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  const CellIndicator cell({{0, {0.25, 0.25, 0.25}, {0.0, 0.0, 0.0}}}, 10.0, 0.0, 0, 3);
+  for (int p = 1; p <= 4; p++)
+  {
+    const int q = 2 * p - 2;
+    std::vector<std::array<int, 3>> powers;
+    for (int a = 0; a <= q; a++)
+    {
+      for (int b = 0; a + b <= q; b++)
+      {
+        for (int c = 0; a + b + c <= q; c++)
+        {
+          powers.push_back({a, b, c});
+        }
+      }
+    }
+    const int nc = static_cast<int>(powers.size());
+    auto f = [&](const mfem::Vector &x, mfem::Vector &v)
+    {
+      for (int k = 0; k < nc; k++)
+      {
+        v(k) = std::pow(x(0), powers[k][0]) * std::pow(x(1), powers[k][1]) *
+               std::pow(x(2), powers[k][2]);
+      }
+    };
+    for (const auto mode : {Mode::PRUNED, Mode::UNIFORM})
+    {
+      OneTet tet(reference);
+      const auto sums = ElementIntegrals(tet.T, cell, q, nc, f, mode);
+      double worst = 0.0;
+      for (int k = 0; k < nc; k++)
+      {
+        const auto &[a, b, c] = powers[k];
+        const double exact = std::tgamma(a + 1) * std::tgamma(b + 1) * std::tgamma(c + 1) /
+                             std::tgamma(a + b + c + 4);
+        for (int l = 0; l < 2; l++)
+        {
+          worst = std::max(worst, std::abs(sums[l][k] / exact - 1.0));
+        }
+      }
+      INFO("p = " << p << (mode == Mode::PRUNED ? " pruned" : " uniform"));
+      CHECK(worst <= 1e-12);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule 24 vertex orders agree", "[CutCell][Serial]")
+{
+  // The shortest diagonal with its geometric tie and the symmetric 24-point rule make the
+  // rule a function of the element's geometry alone (design note (e2) (i); the prototype's
+  // KA4 2.7e-15): 24 orders of the hand-made and 20 random cut tetrahedra, both cells.
+  auto tets = RandomTets(20, 7);
+  tets.insert(tets.end(), kHandTets.begin(), kHandTets.end());
+  for (const bool tube : {false, true})
+  {
+    const CellIndicator cell(PrototypeSegments(tube), 1.0, 1e-12, 0, 3);
+    std::array<std::array<double, 5>, 2> scale = {}, spread = {};
+    for (const auto &X : tets)
+    {
+      std::array<int, 4> order = {0, 1, 2, 3};
+      std::array<std::vector<double>, 2> base;
+      bool have_base = false;
+      do
+      {
+        const Vertices Y = {X[order[0]], X[order[1]], X[order[2]], X[order[3]]};
+        OneTet tet(Y);
+        const auto sums = ElementIntegrals(tet.T, cell, 6, 5, PrototypeDensity);
+        if (!have_base)
+        {
+          base = sums;
+          have_base = true;
+        }
+        for (int l = 0; l < 2; l++)
+        {
+          for (int c = 0; c < 5; c++)
+          {
+            scale[l][c] = std::max(scale[l][c], std::abs(base[l][c]));
+            spread[l][c] = std::max(spread[l][c], std::abs(sums[l][c] - base[l][c]));
+          }
+        }
+      } while (std::next_permutation(order.begin(), order.end()));
+    }
+    double worst = 0.0;
+    for (int l = 0; l < 2; l++)
+    {
+      for (int c = 0; c < 5; c++)
+      {
+        worst = std::max(worst, spread[l][c] / scale[l][c]);
+      }
+    }
+    INFO((tube ? "tube" : "owned cell") << ": the 24 orders' largest spread " << worst);
+    CHECK(worst <= 1e-13);
+  }
+}
+
+TEST_CASE("CutCellRule pruned equals uniform", "[CutCell][Serial]")
+{
+  // Sub-tetrahedra proved wholly in or out are taken whole or dropped: on an affine element
+  // with a density of degree 2p - 2 that is the uniform rule's number up to the roundoff of
+  // a long sum (ERRATA E8: 1e-11 relative; the prototype's KA5 1.4e-12 in double).
+  const auto tets = RandomTets(60, 5);
+  for (const bool tube : {false, true})
+  {
+    const CellIndicator cell(PrototypeSegments(tube), 1.0, 1e-12, 0, 3);
+    std::array<std::array<double, 5>, 2> pruned = {}, uniform = {};
+    for (const auto &X : tets)
+    {
+      OneTet tet(X);
+      const auto p = ElementIntegrals(tet.T, cell, 6, 5, PrototypeDensity, Mode::PRUNED);
+      const auto u = ElementIntegrals(tet.T, cell, 6, 5, PrototypeDensity, Mode::UNIFORM);
+      for (int l = 0; l < 2; l++)
+      {
+        for (int c = 0; c < 5; c++)
+        {
+          pruned[l][c] += p[l][c];
+          uniform[l][c] += u[l][c];
+        }
+      }
+    }
+    double worst = 0.0;
+    for (int l = 0; l < 2; l++)
+    {
+      for (int c = 0; c < 5; c++)
+      {
+        worst = std::max(worst,
+                         std::abs(pruned[l][c] - uniform[l][c]) / std::abs(uniform[l][c]));
+      }
+    }
+    INFO((tube ? "tube" : "owned cell") << ": pruned against uniform " << worst);
+    CHECK(worst <= 1e-11);
+    CHECK(uniform[1][0] > 0.1);  // the fixture's tetrahedra do meet the cell
+  }
+}
+
+TEST_CASE("CutCellRule a polynomial density in cut elements against the prototype",
+          "[CutCell][Serial]")
+{
+  // idv2-econs tools/cutcell.py (read-only) on the hand-made tetrahedra, densities 1, x, y,
+  // z, |x|^6, levels 2 and 3, printed to 17 digits by idv2-ecell tools/proto_ref.py. Bar
+  // 1e-12 relative: two codes' summation orders (the same sub-tetrahedra, points and
+  // weights). The owned cell's third tetrahedron holds the wedge at the bend where the
+  // owned segment and its neighbour share a vertex: there both feet are that vertex and the
+  // distances tie; the prototype's exact d0 <= d1 splits the wedge by roundoff (its volume
+  // 0.2694 at level 3), the product gives it to the smaller slot as the ownership reader
+  // does: the values are the prototype's with the reader's tie (tools/proto_ref.py tie).
+  const double expected[2][3][2][5] = {
+      {{{0.62300123509421601, 0.65654251135634689, 0.18914560540435105, 0.17941989724173676,
+         3.3616333210437452},
+        {0.62411918500746633, 0.65765405153987833, 0.18961944892831711, 0.18016160271995629,
+         3.3703900308734478}},
+       {{0.03983167965547281, 0.11335632070276906, 0.011674473307539764,
+         -0.0032756759441138292, 23.763808400080016},
+        {0.039473177451616874, 0.11229851865043111, 0.011550444403927303,
+         -0.0033347745284941287, 23.487791532062072}},
+       {{0.28131777854662793, 0.050678532956307851, 0.045046407080728837,
+         -0.011401190912951296, 0.025497836569309554},
+        {0.28118002385227936, 0.05101861245511205, 0.045738026507710965,
+         -0.011746888834354348, 0.025456890997659656}}},
+      {{{0.62300123509421712, 0.65654251135634656, 0.18914560540435105, 0.17941989724173671,
+         3.3616333210437448},
+        {0.62411918500746033, 0.6576540515398781, 0.18961944892831695, 0.18016160271995599,
+         3.3703900308734474}},
+       {{0.086551684490559055, 0.26193150992935232, 0.0099740080483872121,
+         -0.00079119319802597836, 76.006962153473651},
+        {0.086385952748820022, 0.26145135188499369, 0.0098613421899831858,
+         -0.00086267016938125084, 75.867922671282329}},
+       {{0.4632443569166324, 0.023041221753113104, 0.069464999365408925,
+         -0.022761450429467277, 0.027120806526010975},
+        {0.46331909497871721, 0.023061847527699797, 0.069483775804786652,
+         -0.022860412536337707, 0.027175660217336504}}}};
+  double worst = 0.0;
+  for (int w = 0; w < 2; w++)
+  {
+    const CellIndicator cell(PrototypeSegments(w == 1), 1.0, 1e-12, 0, 3);
+    for (int t = 0; t < 3; t++)
+    {
+      OneTet tet(kHandTets[t]);
+      const auto sums = ElementIntegrals(tet.T, cell, 6, 5, PrototypeDensity);
+      for (int l = 0; l < 2; l++)
+      {
+        for (int c = 0; c < 5; c++)
+        {
+          const double d = std::abs(sums[l][c] / expected[w][t][l][c] - 1.0);
+          if (d > 1e-12)
+          {
+            fmt::print(
+                "CutCellRule prototype: cell {:d}, tet {:d}, level {:d}, density {:d}: "
+                "{:.17g} against {:.17g}\n",
+                w, t, cutcell::kLevels[l], c, sums[l][c], expected[w][t][l][c]);
+          }
+          worst = std::max(worst, d);
+        }
+      }
+    }
+  }
+  INFO("the largest relative difference from the prototype " << worst);
+  CHECK(worst <= 1e-12);
+}
+
+namespace
+{
+
+// Volume and first moments of a cell at levels 2 and 3 ([level][1, x, y, z]), the field's
+// order 4 (the 24-point rule a sub-tetrahedron, as the legs).
+std::array<std::vector<double>, 2> CellMoments(mfem::Mesh &mesh, const CellIndicator &cell)
+{
+  const int dim = mesh.SpaceDimension();
+  return cutcell::IntegrateDensity(mesh, cell, 4, dim + 1,
+                                   [dim](const mfem::Vector &x, mfem::Vector &f)
+                                   {
+                                     f(0) = 1.0;
+                                     for (int d = 0; d < dim; d++)
+                                     {
+                                       f(d + 1) = x(d);
+                                     }
+                                   });
+}
+
+// The level errors of a cell's volume (relative) and centroid (over R) against a closed
+// form, printed; returns the larger of the two at level 3.
+double LevelErrors(const std::string &name, const std::array<std::vector<double>, 2> &m,
+                   double volume, const std::array<double, 3> &centroid, double R, int dim)
+{
+  double worst = 0.0;
+  for (int l = 0; l < 2; l++)
+  {
+    const double dv = m[l][0] / volume - 1.0;
+    double dc = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      dc = std::max(dc, std::abs(m[l][d + 1] / m[l][0] - centroid[d]) / R);
+    }
+    fmt::print("CutCellRule {}: level {:d}: volume {:.12e} (closed form {:.12e}, error "
+               "{:+.3e}), centroid error {:.3e} R\n",
+               name, cutcell::kLevels[l], m[l][0], volume, dv, dc);
+    if (l == 1)
+    {
+      worst = std::max(std::abs(dv), dc);
+    }
+  }
+  return worst;
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule closed forms: a sphere, a straight tube, turns of 22.5 and 90 deg",
+          "[CutCell][Serial]")
+{
+  // ERRATA E2's known answers with no film: a point site's ball (4/3) pi R^3; a straight
+  // owned segment between collinear neighbours pi R^2 L; two owned arms with a turn theta
+  // pi R^2 (L1 + L2) + (2/3) R^3 (theta - 2 tan(theta / 2)) (the outer spherical wedge less
+  // the arms' inner overlap), the centroid from the same pieces' moments. Bar at level 3:
+  // 1e-3 (ERRATA E1's flag bar), on tetrahedra of edge 0.5 R (the thick legs' class).
+  const double R = 1.0, pi = std::numbers::pi;
+  auto mesh =
+      mfem::Mesh::MakeCartesian3D(10, 12, 8, mfem::Element::TETRAHEDRON, 5.0, 6.0, 4.0);
+  const double tol = 1e-12 * R;
+  {
+    const CellIndicator ball({{0, {2.5, 3.0, 2.0}, {0.0, 0.0, 0.0}}}, R, tol, 0, 3);
+    CHECK(LevelErrors("sphere", CellMoments(mesh, ball), 4.0 / 3.0 * pi * R * R * R,
+                      {2.5, 3.0, 2.0}, R, 3) <= 1e-3);
+  }
+  {
+    const CellIndicator tube({{1, {-1.0, 3.0, 2.0}, {2.0, 0.0, 0.0}},
+                              {0, {1.0, 3.0, 2.0}, {2.5, 0.0, 0.0}},
+                              {1, {3.5, 3.0, 2.0}, {2.0, 0.0, 0.0}}},
+                             R, tol, 0, 3);
+    CHECK(LevelErrors("straight tube", CellMoments(mesh, tube), pi * R * R * 2.5,
+                      {2.25, 3.0, 2.0}, R, 3) <= 1e-3);
+  }
+  {
+    // Two parallel segments 1.2 R apart (owned slot 0 at y = 3.6, not owned slot 1 at y =
+    // 2.4), each between collinear neighbours of slot 2 (ruling P7-R57): the foot over all
+    // segments stops the owned cell at the mid-plane: L times the disk less the segment
+    // beyond the bisector, its centroid moved away by (2/3) (R^2 - d^2)^(3/2) / area.
+    const double L = 2.5, d = 0.6 * R;
+    const double segment = R * R * std::acos(d / R) - d * std::sqrt(R * R - d * d);
+    const double area = pi * R * R - segment;
+    std::vector<Segment> segments;
+    for (const double y : {3.6, 2.4})
+    {
+      const int slot = (y > 3.0) ? 0 : 1;
+      segments.push_back({2, {-1.0, y, 2.0}, {2.0, 0.0, 0.0}});
+      segments.push_back({slot, {1.0, y, 2.0}, {L, 0.0, 0.0}});
+      segments.push_back({2, {1.0 + L, y, 2.0}, {2.0, 0.0, 0.0}});
+    }
+    const CellIndicator pair(segments, R, tol, 0, 3);
+    CHECK(LevelErrors(
+              "two parallel segments 1.2 R apart", CellMoments(mesh, pair), area * L,
+              {1.0 + 0.5 * L, 3.6 + 2.0 / 3.0 * std::pow(R * R - d * d, 1.5) / area, 2.0},
+              R, 3) <= 1e-3);
+  }
+  for (const double degrees : {22.5, 90.0})
+  {
+    // Arm 1 along +x into the vertex v, arm 2 turned by theta (left), arms of 2 R.
+    const double theta = degrees * pi / 180.0, L = 2.0 * R;
+    const std::array<double, 3> v = {2.5, 2.0, 2.0}, t1 = {1.0, 0.0, 0.0},
+                                t2 = {std::cos(theta), std::sin(theta), 0.0};
+    const std::array<double, 3> a = {v[0] - L, v[1], v[2]},
+                                b = {v[0] + L * t2[0], v[1] + L * t2[1], v[2]};
+    const CellIndicator turn({{1, {a[0] - L, a[1], a[2]}, {L, 0.0, 0.0}},
+                              {0, a, {L, 0.0, 0.0}},
+                              {0, v, {L * t2[0], L * t2[1], 0.0}},
+                              {1, b, {L * t2[0], L * t2[1], 0.0}}},
+                             R, tol, 0, 3);
+    const double volume = pi * R * R * 2.0 * L +
+                          2.0 / 3.0 * R * R * R * (theta - 2.0 * std::tan(theta / 2.0));
+    // The moments about v: the arms at their mid-points, the outer wedge (pi / 4) R^4
+    // sin(theta / 2) along -b, the inner overlap (pi / 8) R^4 tan(theta / 2) (cos + sec)
+    // (theta / 2) along b, b the inner bisector of the arms' inner normals n1, n2.
+    const double n1[2] = {-t1[1], t1[0]}, n2[2] = {-t2[1], t2[0]};
+    const double nb = std::hypot(n1[0] + n2[0], n1[1] + n2[1]);
+    const double bisector[2] = {(n1[0] + n2[0]) / nb, (n1[1] + n2[1]) / nb};
+    const double h = theta / 2.0;
+    const double wedge = pi / 4.0 * std::pow(R, 4) * std::sin(h),
+                 overlap = pi / 8.0 * std::pow(R, 4) * std::tan(h) *
+                           (std::cos(h) + 1.0 / std::cos(h));
+    std::array<double, 3> centroid = v;
+    for (int d = 0; d < 2; d++)
+    {
+      const double moment =
+          pi * R * R * L * 0.5 * L * (t2[d] - t1[d]) - (wedge + overlap) * bisector[d];
+      centroid[d] += moment / volume;
+    }
+    CHECK(LevelErrors(fmt::format("turn of {:g} deg", degrees), CellMoments(mesh, turn),
+                      volume, centroid, R, 3) <= 1e-3);
+  }
+}
+
+namespace
+{
+
+// A Cartesian triangle mesh of [0, 4]^2 with edge h less the elements whose centroid lies
+// in the box [lo, hi] (a film is not meshed).
+mfem::Mesh SquareWithHole(double h, const std::array<double, 2> &lo,
+                          const std::array<double, 2> &hi)
+{
+  const int n = static_cast<int>(std::lround(4.0 / h));
+  auto full = mfem::Mesh::MakeCartesian2D(n, n, mfem::Element::TRIANGLE, true, 4.0, 4.0);
+  std::vector<int> kept;
+  for (int e = 0; e < full.GetNE(); e++)
+  {
+    mfem::Array<int> v;
+    full.GetElementVertices(e, v);
+    double c[2] = {};
+    for (int k = 0; k < 3; k++)
+    {
+      c[0] += full.GetVertex(v[k])[0] / 3.0;
+      c[1] += full.GetVertex(v[k])[1] / 3.0;
+    }
+    if (!(c[0] > lo[0] && c[0] < hi[0] && c[1] > lo[1] && c[1] < hi[1]))
+    {
+      kept.push_back(e);
+    }
+  }
+  mfem::Mesh mesh(2, full.GetNV(), static_cast<int>(kept.size()), 0, 2);
+  for (int v = 0; v < full.GetNV(); v++)
+  {
+    mesh.AddVertex(full.GetVertex(v));
+  }
+  for (const int e : kept)
+  {
+    mfem::Array<int> v;
+    full.GetElementVertices(e, v);
+    mesh.AddTriangle(v.GetData(), 1);
+  }
+  mesh.FinalizeTriMesh(1, 0, true);
+  mesh.RemoveUnusedVertices();
+  mesh.GenerateBoundaryElements();
+  mesh.FinalizeTopology();
+  mesh.Finalize();
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule 2D closed forms: a disk, two overlapping disks, a film corner",
+          "[CutCell][Serial]")
+{
+  // Red sub-triangles, the same rule, the 2D distance to point sites (ruling P7-R56): a
+  // disk pi R^2; two sites at a < 2 R: each cell the disk less the segment beyond the
+  // bisector (R^2 acos(d / R) - d sqrt(R^2 - d^2), d = a / 2; its moment (2/3) (R^2 -
+  // d^2)^(3/2)); a site at the corner of an unmeshed film of thickness t < R: the disk less
+  // the strip under it (its area and moments in closed form). Triangles of edge R / 4 (a
+  // section's fine mesh); bar at level 3 1e-3 (ERRATA E1).
+  const double R = 1.0, pi = std::numbers::pi, tol = 1e-12 * R;
+  auto mesh = mfem::Mesh::MakeCartesian2D(16, 16, mfem::Element::TRIANGLE, true, 4.0, 4.0);
+  {
+    const CellIndicator disk({{0, {2.0, 2.0, 0.0}, {0.0, 0.0, 0.0}}}, R, tol, 0, 2);
+    CHECK(LevelErrors("disk", CellMoments(mesh, disk), pi * R * R, {2.0, 2.0, 0.0}, R, 2) <=
+          1e-3);
+  }
+  {
+    // Two metal ends 1.2 R apart on one sheet (ruling P7-R57): each cell stops at the
+    // bisector; the two cells' areas sum to the union's, 2 pi R^2 less the lens.
+    const double a = 1.2 * R, d = a / 2.0;
+    const double segment = R * R * std::acos(d / R) - d * std::sqrt(R * R - d * d);
+    const double area = pi * R * R - segment;
+    const double shift = 2.0 / 3.0 * std::pow(R * R - d * d, 1.5) / area;
+    double both = 0.0;
+    for (const int slot : {0, 1})
+    {
+      const CellIndicator two({{0, {1.6, 2.0, 0.0}, {0.0, 0.0, 0.0}},
+                               {1, {1.6 + a, 2.0, 0.0}, {0.0, 0.0, 0.0}}},
+                              R, tol, slot, 2);
+      const double x = (slot == 0) ? 1.6 - shift : 1.6 + a + shift;
+      const auto m = CellMoments(mesh, two);
+      both += m[1][0];
+      CHECK(LevelErrors(fmt::format("two sites 1.2 R apart, slot {:d}", slot), m, area,
+                        {x, 2.0, 0.0}, R, 2) <= 1e-3);
+    }
+    CHECK(std::abs(both / (2.0 * pi * R * R - 2.0 * segment) - 1.0) <= 1e-3);
+  }
+  {
+    // The film [0.5, 2] x [1.75, 2], the site at its corner (2, 2).
+    const double t = 0.25;
+    auto holed = SquareWithHole(0.25, {0.5, 1.75}, {2.0, 2.0});
+    const double strip =
+        0.5 * t * std::sqrt(R * R - t * t) + 0.5 * R * R * std::asin(t / R);
+    const double area = pi * R * R - strip;
+    const double mx = -0.5 * (R * R * t - t * t * t / 3.0),
+                 my = -(R * R * R - std::pow(R * R - t * t, 1.5)) / 3.0;
+    const CellIndicator corner({{0, {2.0, 2.0, 0.0}, {0.0, 0.0, 0.0}}}, R, tol, 0, 2);
+    CHECK(LevelErrors("film corner", CellMoments(holed, corner), area,
+                      {2.0 - mx / area, 2.0 - my / area, 0.0}, R, 2) <= 1e-3);
+  }
+}
+
+namespace
+{
+
+// The cell integrals of a density summed over the processes ([level][component]).
+std::array<std::vector<double>, 2> GlobalIntegrals(mfem::ParMesh &mesh,
+                                                   const CellIndicator &cell, int nc,
+                                                   const cutcell::Density &f,
+                                                   int field_order = 4)
+{
+  auto sums = cutcell::IntegrateDensity(mesh, cell, field_order, nc, f);
+  for (auto &level : sums)
+  {
+    Mpi::GlobalSum(nc, level.data(), mesh.GetComm());
+  }
+  return sums;
+}
+
+// The largest relative difference of two sets of integrals.
+double RelativeDifference(const std::array<std::vector<double>, 2> &a,
+                          const std::array<std::vector<double>, 2> &b)
+{
+  double worst = 0.0;
+  for (int l = 0; l < 2; l++)
+  {
+    for (std::size_t c = 0; c < a[l].size(); c++)
+    {
+      worst = std::max(worst, std::abs(a[l][c] - b[l][c]) / std::abs(b[l][c]));
+    }
+  }
+  return worst;
+}
+
+// 1, x, y, (z,) |x - (2.5, 3, 2)|^2: a density with no zero integral over the fixtures.
+void MomentDensity(const mfem::Vector &x, mfem::Vector &f)
+{
+  const double c[3] = {2.5, 3.0, 2.0};
+  double r2 = 0.0;
+  f(0) = 1.0;
+  for (int d = 0; d < x.Size(); d++)
+  {
+    f(d + 1) = x(d) + 1.0;
+    r2 += (x(d) - c[d]) * (x(d) - c[d]);
+  }
+  f(x.Size() + 1) = r2;
+}
+
+// A partition of the serial mesh: 0 METIS (MFEM's default), 1 slabs in x, 2 round robin.
+std::vector<int> Partition(mfem::Mesh &mesh, int kind, int size)
+{
+  std::vector<int> part(mesh.GetNE());
+  double lo = mfem::infinity(), hi = -mfem::infinity();
+  mfem::Vector c(mesh.SpaceDimension());
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementCenter(e, c);
+    lo = std::min(lo, c(0));
+    hi = std::max(hi, c(0));
+  }
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementCenter(e, c);
+    part[e] =
+        (kind == 1) ? std::min(size - 1, int((c(0) - lo) / (hi - lo) * size)) : e % size;
+  }
+  if (kind == 0)
+  {
+    int *metis = mesh.GeneratePartitioning(size);
+    std::copy(metis, metis + mesh.GetNE(), part.begin());
+    delete[] metis;
+  }
+  return part;
+}
+
+// The fixtures of the rank and adaptive cases: a box of tetrahedra (edge 0.5 R) with the
+// 90 deg turn's cell, or a square of triangles (edge R / 4) with two overlapping sites;
+// nodes: 0 none, 1 order-1 Nodes, 2 curved order-2 Nodes (a smooth displacement).
+mfem::Mesh FixtureMesh(int dim, int nodes)
+{
+  auto mesh =
+      (dim == 3)
+          ? mfem::Mesh::MakeCartesian3D(10, 12, 8, mfem::Element::TETRAHEDRON, 5.0, 6.0,
+                                        4.0)
+          : mfem::Mesh::MakeCartesian2D(16, 16, mfem::Element::TRIANGLE, true, 4.0, 4.0);
+  if (nodes > 0)
+  {
+    mesh.SetCurvature(nodes);
+  }
+  if (nodes == 2)
+  {
+    mesh.Transform(
+        [](const mfem::Vector &x, mfem::Vector &y)
+        {
+          y = x;
+          y(0) += 0.04 * std::sin(1.3 * x(1)) * std::sin(0.9 * x(0));
+          y(1) += 0.04 * std::sin(1.1 * x(0) + 0.3);
+        });
+  }
+  return mesh;
+}
+
+CellIndicator FixtureCell(int dim)
+{
+  const double tol = 1e-12;
+  if (dim == 2)
+  {
+    return {{{0, {1.6, 2.0, 0.0}, {0.0, 0.0, 0.0}}, {1, {2.6, 2.0, 0.0}, {0.0, 0.0, 0.0}}},
+            1.0,
+            tol,
+            0,
+            2};
+  }
+  return {{{1, {-1.5, 2.0, 2.0}, {2.0, 0.0, 0.0}},
+           {0, {0.5, 2.0, 2.0}, {2.0, 0.0, 0.0}},
+           {0, {2.5, 2.0, 2.0}, {0.0, 2.0, 0.0}},
+           {1, {2.5, 4.0, 2.0}, {0.0, 2.0, 0.0}}},
+          1.0,
+          tol,
+          0,
+          3};
+}
+
+// One adaptive round: refine the elements the ball (centre c, radius R) may cut (centre
+// within R +- 0.6 of c), then rebalance: nonconforming by MFEM's Rebalance (returns null,
+// the mesh changed in place); conforming gathered on the root and redistributed round
+// robin, as Palace's conforming rebalance partitions on the root (returns the new mesh).
+std::unique_ptr<mfem::ParMesh> RefineAndRebalance(mfem::ParMesh &mesh,
+                                                  const std::array<double, 3> &c, double R,
+                                                  bool nonconforming)
+{
+  const int dim = mesh.SpaceDimension();
+  mfem::Array<int> marked;
+  mfem::Vector x(dim);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementCenter(e, x);
+    double r2 = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      r2 += (x(d) - c[d]) * (x(d) - c[d]);
+    }
+    if (std::abs(std::sqrt(r2) - R) < 0.6)
+    {
+      marked.Append(e);
+    }
+  }
+  mesh.GeneralRefinement(marked, nonconforming ? 1 : 0);
+  if (nonconforming)
+  {
+    mesh.Rebalance();
+    return nullptr;
+  }
+  MPI_Comm comm = mesh.GetComm();
+  std::ostringstream os;
+  mesh.PrintAsSerial(os);
+  std::string text = os.str();
+  int n = static_cast<int>(text.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  text.resize(n);
+  Mpi::Broadcast(n, text.data(), 0, comm);
+  std::istringstream is(text);
+  mfem::Mesh gathered(is);
+  auto part = Partition(gathered, 2, Mpi::Size(comm));
+  return std::make_unique<mfem::ParMesh>(comm, gathered, part.data());
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule equal at every rank count and partition",
+          "[CutCell][Serial][Parallel]")
+{
+  // ERRATA E6 (6), ruling P7-R50: the rule is element-local and reads its coordinates from
+  // the element transformation (the Nodes when the mesh has them), so a partition changes
+  // the summation order only: within 1e-13 of the one-process value on the serial mesh, at
+  // every rank count (this case runs at 1, 2, 5 and 8 processes), in three partitions, on a
+  // mesh without Nodes, with order-1 Nodes and curved. The cell crosses the rank
+  // boundaries.
+  MPI_Comm comm = Mpi::World();
+  const int size = Mpi::Size(comm);
+  for (const int dim : {2, 3})
+  {
+    const auto cell = FixtureCell(dim);
+    for (const int nodes : {0, 1, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      auto reference = cutcell::IntegrateDensity(serial, cell, 4, dim + 2, MomentDensity);
+      for (const int kind : {0, 1, 2})
+      {
+        auto part = Partition(serial, kind, size);
+        mfem::ParMesh mesh(comm, serial, part.data());
+        const auto parallel = GlobalIntegrals(mesh, cell, dim + 2, MomentDensity);
+        const double local = cutcell::IntegrateDensity(
+            mesh, cell, 4, 1,
+            [](const mfem::Vector &, mfem::Vector &f) { f(0) = 1.0; })[1][0];
+        int holders = (local > 0.0) ? 1 : 0;
+        Mpi::GlobalSum(1, &holders, comm);
+        INFO(dim << "D, nodes " << nodes << ", partition " << kind << ", " << size
+                 << " processes, " << holders << " hold a part of the cell");
+        CHECK(RelativeDifference(parallel, reference) <= 1e-13);
+        CHECK(holders >= std::min(size, 2));
+      }
+    }
+  }
+}
+
+TEST_CASE("CutCellRule after one adaptive round with rebalancing",
+          "[CutCell][Serial][Parallel]")
+{
+  // ERRATA E6 (5), (6): nothing is cached; on the refined and rebalanced mesh (conforming:
+  // gathered and redistributed as Palace's conforming rebalance; nonconforming: MFEM's
+  // Rebalance) the rule is rebuilt and the integral of a fixed analytic density over a
+  // ball / disk moves by the level error only: both within 1e-3 of the closed form (ERRATA
+  // E1's bar), the move and the bars printed.
+  MPI_Comm comm = Mpi::World();
+  const double pi = std::numbers::pi, R = 1.0;
+  for (const int dim : {2, 3})
+  {
+    const std::array<double, 3> c = {2.5, 3.0, 2.0};
+    const CellIndicator ball({{0, {c[0], c[1], c[2]}, {0.0, 0.0, 0.0}}}, R, 1e-12, 0, dim);
+    // 1, x + 1, y + 1, (z + 1,) |x - c|^2 over the ball (disk) of radius R about c.
+    const double volume = (dim == 3) ? 4.0 / 3.0 * pi : pi;
+    std::vector<double> exact = {volume};
+    for (int d = 0; d < dim; d++)
+    {
+      exact.push_back(volume * (c[d] + 1.0));
+    }
+    exact.push_back((dim == 3) ? 4.0 * pi / 5.0 : pi / 2.0);
+    for (const bool nonconforming : {false, true})
+    {
+      auto serial = FixtureMesh(dim, 0);
+      if (nonconforming)
+      {
+        serial.EnsureNCMesh(true);
+      }
+      mfem::ParMesh mesh(comm, serial);
+      const auto before = GlobalIntegrals(mesh, ball, dim + 2, MomentDensity);
+      const long long ne0 = mesh.GetGlobalNE();
+      auto rebalanced = RefineAndRebalance(mesh, c, R, nonconforming);
+      auto &refined = rebalanced ? *rebalanced : mesh;
+      const auto after = GlobalIntegrals(refined, ball, dim + 2, MomentDensity);
+      double worst = 0.0, move = 0.0;
+      for (int l = 0; l < 2; l++)
+      {
+        for (std::size_t k = 0; k < exact.size(); k++)
+        {
+          worst = std::max({worst, std::abs(before[l][k] / exact[k] - 1.0),
+                            std::abs(after[l][k] / exact[k] - 1.0)});
+          move = std::max(move, std::abs(after[l][k] - before[l][k]) / exact[k]);
+        }
+      }
+      const double bar0 = std::abs(before[1][0] - before[0][0]) / exact[0],
+                   bar1 = std::abs(after[1][0] - after[0][0]) / exact[0];
+      if (Mpi::Root(comm))
+      {
+        fmt::print("CutCellRule adaptive round {}D {}: elements {:d} -> {:d}, largest move "
+                   "{:.3e}, volume bars {:.3e} -> {:.3e}, worst error {:.3e}\n",
+                   dim, nonconforming ? "nonconforming" : "conforming", ne0,
+                   refined.GetGlobalNE(), move, bar0, bar1, worst);
+      }
+      CHECK(refined.GetGlobalNE() > ne0);
+      CHECK(worst <= 1e-3);
+    }
+  }
+}
+
+namespace
+{
+
+// Attribute 2 for the elements with centre x < 2 (an anisotropic permittivity there).
+void SetTwoAttributes(mfem::Mesh &mesh)
+{
+  mfem::Vector c(mesh.SpaceDimension());
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementCenter(e, c);
+    mesh.SetAttribute(e, (c(0) < 2.0) ? 2 : 1);
+  }
+  mesh.SetAttributes();
+}
+
+// The permittivity of the fixtures: 1 on attribute 1, a full SPD tensor on attribute 2.
+void FixturePermittivity(int attribute, mfem::DenseMatrix &eps)
+{
+  const int dim = eps.Height();
+  eps = 0.0;
+  for (int i = 0; i < dim; i++)
+  {
+    eps(i, i) = (attribute == 2) ? 3.0 + i : 1.0;
+    for (int j = 0; j < dim && attribute == 2; j++)
+    {
+      eps(i, j) += (i == j) ? 0.0 : 0.4;
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule cell matrix of the whole mesh is Palace's domain matrix",
+          "[CutCell][Serial][Parallel]")
+{
+  // The brief's known answer (design note (g) T1): with a cell holding every element (one
+  // site, a radius beyond the mesh) the cell matrix is Palace's domain matrix 1/2 V_j^T
+  // M_elec V_i (DiffusionIntegrator with the permittivity tensors by attribute, as
+  // DomainPostOperator), within 1e-11 relative: two rules exact on affine elements (orders
+  // 2p - 2 and Palace's 2p), random fields, an anisotropic tensor on half of the mesh.
+  MPI_Comm comm = Mpi::World();
+  for (const int dim : {2, 3})
+  {
+    for (const int order : {1, 2, 3})
+    {
+      auto serial = FixtureMesh(dim, 0);
+      SetTwoAttributes(serial);
+      Mesh mesh(comm, serial);
+      fem::DefaultIntegrationOrder::p_trial = order;
+      mfem::H1_FECollection fec(order, dim);
+      FiniteElementSpace fespace(mesh, &fec);
+      mfem::DenseTensor eps(dim, dim, 2);
+      FixturePermittivity(1, eps(0));
+      FixturePermittivity(2, eps(1));
+      mfem::Array<int> attr_mat(static_cast<int>(mesh.MaxCeedAttribute()));
+      attr_mat = -1;
+      for (int k = 0; k < 2; k++)
+      {
+        for (auto attr : mesh.GetCeedAttributes(k + 1))
+        {
+          attr_mat[attr - 1] = k;
+        }
+      }
+      MaterialPropertyCoefficient coefficient(attr_mat, eps);
+      BilinearForm m(fespace);
+      m.AddDomainIntegrator<DiffusionIntegrator>(coefficient);
+      const auto M = m.PartialAssemble();
+      const int n = 4;
+      std::vector<Vector> local(n);
+      std::vector<const mfem::Vector *> fields;
+      mfem::ParGridFunction gf(&fespace.Get());
+      for (int i = 0; i < n; i++)
+      {
+        Vector t(fespace.GetTrueVSize());
+        linalg::SetRandom(comm, t, i + 1);
+        gf.SetFromTrueDofs(t);
+        local[i] = gf;
+      }
+      for (const auto &v : local)
+      {
+        fields.push_back(&v);
+      }
+      mfem::DenseMatrix Q(n);
+      Vector D(local[0].Size());
+      for (int i = 0; i < n; i++)
+      {
+        M->Mult(local[i], D);
+        for (int j = 0; j < n; j++)
+        {
+          Q(i, j) = 0.5 * linalg::LocalDot(local[j], D);
+        }
+      }
+      Mpi::GlobalSum(n * n, Q.GetData(), comm);
+      const CellIndicator whole({{0, {2.5, 3.0, 2.0}, {0.0, 0.0, 0.0}}}, 100.0, 1e-12, 0,
+                                dim);
+      const auto cell =
+          cutcell::AssembleCellMatrix(fespace.Get(), fields, FixturePermittivity, whole);
+      double worst = 0.0;
+      for (int l = 0; l < 2; l++)
+      {
+        for (int i = 0; i < n; i++)
+        {
+          for (int j = 0; j < n; j++)
+          {
+            worst =
+                std::max(worst, std::abs(cell.matrix[l](i, j) - Q(i, j)) / Q.MaxMaxNorm());
+          }
+        }
+      }
+      INFO(dim << "D, order " << order << ": the largest difference " << worst);
+      CHECK(worst <= 1e-11);
+      CHECK(std::abs(cell.moments[1][0] / ((dim == 3) ? 120.0 : 16.0) - 1.0) <= 1e-11);
+    }
+  }
+}
+
+namespace
+{
+
+// E_dev of the planted cells for phi = |x - c|^2 / 2 projected on order-2 H1 (exact on an
+// affine mesh): [cell][level]. CellFromArrays: the ball about c and the fixture's owned
+// cell.
+std::vector<std::array<double, 2>> PlantedEnergies(mfem::ParMesh &mesh,
+                                                   const std::array<double, 3> &c)
+{
+  const int dim = mesh.SpaceDimension();
+  mfem::H1_FECollection fec(2, dim);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction phi(&fespace);
+  mfem::FunctionCoefficient f(
+      [c, dim](const mfem::Vector &x)
+      {
+        double r2 = 0.0;
+        for (int d = 0; d < dim; d++)
+        {
+          r2 += (x(d) - c[d]) * (x(d) - c[d]);
+        }
+        return 0.5 * r2;
+      });
+  phi.ProjectCoefficient(f);
+  std::vector<CellIndicator> cells = {
+      cutcell::CellFromArrays({0}, {c[0], c[1], c[2], c[0], c[1], c[2]}, 1.0, 1e-12, 0,
+                              dim),
+      FixtureCell(dim)};
+  return cutcell::CellEnergies(phi, FixturePermittivity, cells);
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule device energies of planted cells", "[CutCell][Serial][Parallel]")
+{
+  // Caller 2 (part A: not wired to a solver) on cells handed as arrays: grad phi = x - c,
+  // so over the ball (disk) about c E_dev = 1/2 INTEGRAL |x - c|^2 = 2 pi R^5 / 5 (pi R^4 /
+  // 4), within 1e-3 (ERRATA E1) at level 3; over the owned cell it equals the same rule's
+  // integral of 1/2 |x - c|^2 (IntegrateDensity) within 1e-12; at every rank count within
+  // 1e-13 of the one-process value; after one adaptive round (nonconforming, rebalanced,
+  // the field projected anew) again within 1e-3 of the closed form.
+  MPI_Comm comm = Mpi::World();
+  const double pi = std::numbers::pi;
+  const std::array<double, 3> c = {2.5, 3.0, 2.0};
+  for (const int dim : {2, 3})
+  {
+    auto serial = FixtureMesh(dim, 0);
+    mfem::ParMesh self(MPI_COMM_SELF, serial);
+    const auto reference = PlantedEnergies(self, c);
+    mfem::ParMesh mesh(comm, serial);
+    const auto energies = PlantedEnergies(mesh, c);
+    const double exact = (dim == 3) ? 2.0 * pi / 5.0 : pi / 4.0;
+    auto half_r2 = [c, dim](const mfem::Vector &x, mfem::Vector &v)
+    {
+      v(0) = 0.0;
+      for (int d = 0; d < dim; d++)
+      {
+        v(0) += 0.5 * (x(d) - c[d]) * (x(d) - c[d]);
+      }
+    };
+    const auto same_rule = GlobalIntegrals(mesh, FixtureCell(dim), 1, half_r2, 2);
+    double ranks = 0.0, rule = 0.0;
+    for (int k = 0; k < 2; k++)
+    {
+      for (int l = 0; l < 2; l++)
+      {
+        ranks = std::max(ranks, std::abs(energies[k][l] / reference[k][l] - 1.0));
+      }
+    }
+    for (int l = 0; l < 2; l++)
+    {
+      rule = std::max(rule, std::abs(energies[1][l] / same_rule[l][0] - 1.0));
+    }
+    serial.EnsureNCMesh(true);
+    mfem::ParMesh nonconforming(comm, serial);
+    RefineAndRebalance(nonconforming, c, 1.0, true);
+    const auto after = PlantedEnergies(nonconforming, c);
+    if (Mpi::Root(comm))
+    {
+      fmt::print("CutCellRule device {}D: ball E_dev level 2 {:.12e}, level 3 {:.12e} "
+                 "(closed form {:.12e}); after the round {:.12e}, moved {:.3e}\n",
+                 dim, energies[0][0], energies[0][1], exact, after[0][1],
+                 std::abs(after[0][1] - energies[0][1]) / exact);
+    }
+    CHECK(ranks <= 1e-13);
+    CHECK(rule <= 1e-12);
+    CHECK(std::abs(energies[0][1] / exact - 1.0) <= 1e-3);
+    CHECK(std::abs(after[0][1] / exact - 1.0) <= 1e-3);
+  }
+}
+
+TEST_CASE("CutCellRule cell matrix equal at every rank count",
+          "[CutCell][Serial][Parallel]")
+{
+  // Caller 1 at 1, 2, 5, 8 processes (this case runs at each): three interpolated fields of
+  // order 3 (the same nodal values on every partition) over the fixture's owned cell, the
+  // matrices and moments at both levels within 1e-13 of the one-process value, with and
+  // without Nodes.
+  MPI_Comm comm = Mpi::World();
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 1})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      SetTwoAttributes(serial);
+      auto matrices = [&](mfem::ParMesh &mesh)
+      {
+        mfem::H1_FECollection fec(3, dim);
+        mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+        std::vector<mfem::ParGridFunction> gf;
+        gf.reserve(3);
+        for (int i = 0; i < 3; i++)
+        {
+          gf.emplace_back(&fespace);
+          mfem::FunctionCoefficient f(
+              [i](const mfem::Vector &x)
+              { return std::sin(0.7 * x(0) + i) * std::cos(0.5 * x(1)) + (i + 1) * x(0); });
+          gf.back().ProjectCoefficient(f);
+        }
+        std::vector<const mfem::Vector *> fields = {&gf[0], &gf[1], &gf[2]};
+        return cutcell::AssembleCellMatrix(fespace, fields, FixturePermittivity,
+                                           FixtureCell(dim));
+      };
+      mfem::ParMesh self(MPI_COMM_SELF, serial);
+      const auto reference = matrices(self);
+      mfem::ParMesh mesh(comm, serial);
+      const auto parallel = matrices(mesh);
+      double worst = 0.0;
+      for (int l = 0; l < 2; l++)
+      {
+        for (int i = 0; i < 9; i++)
+        {
+          worst = std::max(worst, std::abs(parallel.matrix[l].GetData()[i] -
+                                           reference.matrix[l].GetData()[i]) /
+                                      reference.matrix[l].MaxMaxNorm());
+        }
+        for (int d = 0; d <= dim; d++)
+        {
+          worst = std::max(
+              worst, std::abs(parallel.moments[l][d] / reference.moments[l][d] - 1.0));
+        }
+      }
+      INFO(dim << "D, nodes " << nodes << ", " << Mpi::Size(comm)
+               << " processes: " << worst);
+      CHECK(worst <= 1e-13);
+    }
+  }
+}
+
+}  // namespace palace
