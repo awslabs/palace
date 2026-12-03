@@ -204,13 +204,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
-  - Added three long regression cases on the 17-transmon processor of the DemoQPU17 example
-    of DeviceLayout.jl, with its 42 lines terminated by 50 Ω lumped ports and its 34
-    Josephson junctions as lumped ports, at Order 2 (7.1M unknowns): `qpu17_driven_uniform`,
-    a driven simulation of a readout line at three frequencies, `qpu17_driven_synth`, an
-    adaptive frequency sweep around the mode of a transmon with circuit synthesis of the
-    junctions, and `qpu17_eigenmode`, that mode as an eigenmode. They take 4, 14, and 10
-    minutes on the long-test runner. The mesh is stored gzip-compressed, so the cases are
+  - Added long regression cases on the 17-transmon processor of the DemoQPU17 example of
+    DeviceLayout.jl: `qpu17_driven_uniform`, `qpu17_driven_synth` (adaptive sweep with
+    circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
 
