@@ -20,6 +20,18 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2firstorder.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2guard.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2kernels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2cells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2fold.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2members.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2polyline.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2read.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2reading.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementdump.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementstage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2placement.cpp

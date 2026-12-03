@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Usage: check-identificationv2-sites [--complete] [SOURCE_DIR]
+
+Check that every guarded decision of identification v2 sits in one place (package P2's
+design note 6.5 (b), as ruled on 2026-12-01: one generated site table per group). Each
+table SOURCE_DIR/models/identificationv2sites*.hpp (gen_sites.py's output) names its
+group (a '// SITE-GROUP' line) and the sources that call its sites (one '// CALLED-IN'
+line each, paths under SOURCE_DIR). For every table:
+  - each row's name is 'k' + its call string (every character outside [A-Za-z0-9] as
+    '_'), names are unique and each name refers to its own row;
+  - in the CALLED-IN sources (comments removed) a row's name occurs at most as often as
+    the pinned Python file calls it (its 'calls' column), and exactly as often with
+    --complete (a source not yet written counts 0 and is an error only with --complete);
+  - no row's name occurs in any other file of SOURCE_DIR.
+A package adds a group by writing its table with gen_sites.py (naming its CALLED-IN
+sources): this script finds it by its file name.
+
+Options:
+  -h, --help     Show this help message and exit
+  --complete     Every row called exactly as often as the pinned file calls it
+
+Arguments:
+  SOURCE_DIR     Directory to scan (default: palace)
+"""
+
+import os
+import re
+import sys
+from collections import Counter
+
+ROW = re.compile(r'SiteInfo\{"([^"]*)", (\d+), "([^"]*)", GuardHelper::\w+, GuardKind::\w+, '
+                 r'"(?:[^"\\]|\\.)*", "[^"]*", "[^"]*", "[^"]*", -?\d+, (\d+), "[^"]*"\}')
+REF = re.compile(r'inline constexpr const SiteInfo &(\w+) = kTable\[(\d+)\];')
+
+
+def code_of(text):
+    """the text with its comments removed (string and character literals kept)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            out.append(" ")
+            i = n if j < 0 else j + 2
+        elif c in "\"'" and not (c == "'" and i and text[i - 1].isalnum()):
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def identifier(call):
+    return "k" + "".join(ch if ch.isalnum() else "_" for ch in call)
+
+
+def read_table(path, errors):
+    """(group, called-in paths, {name: calls}) of one table; its form's errors appended."""
+    text = open(path).read()
+    g = re.search(r"^// SITE-GROUP (\S+)$", text, re.M)
+    c = re.findall(r"^// CALLED-IN (\S+)$", text, re.M)
+    if not (g and c):
+        errors.append("%s: no SITE-GROUP or CALLED-IN line" % path)
+        return None, [], {}
+    rows = ROW.findall(text)
+    refs = dict((name, int(i)) for name, i in REF.findall(text))
+    names = {}
+    for grp, i, call, calls in rows:
+        name = identifier(call)
+        if grp != g.group(1) or int(i) != len(names):
+            errors.append("%s: row %s (%s) out of its group or order" % (path, i, call))
+        if name in names:
+            errors.append("%s: two rows named %s" % (path, name))
+        if refs.get(name) != int(i):
+            errors.append("%s: %s does not refer to its row %s" % (path, name, i))
+        names[name] = int(calls)
+    if len(refs) != len(names):
+        errors.append("%s: %d names for %d rows" % (path, len(refs), len(names)))
+    return g.group(1), c, names
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 0
+    complete = "--complete" in argv
+    rest = [a for a in argv if a != "--complete"]
+    root = (rest[0] if rest else "palace").rstrip("/")
+    if not os.path.isdir(root):
+        print("Error: Source directory '%s' does not exist" % root)
+        return 1
+    files = sorted(os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs
+                   if f.endswith((".cpp", ".hpp", ".h", ".cc")))
+    tables = [f for f in files if re.fullmatch(r"models/identificationv2sites\w*\.hpp", f)]
+    errors, seen = [], 0
+    word = re.compile(r"(?<![A-Za-z0-9_])k[A-Za-z0-9_]*")
+    code = {f: Counter(word.findall(code_of(open(os.path.join(root, f), errors="replace").read())))
+            for f in files}
+    for t in tables:
+        group, called, names = read_table(os.path.join(root, t), errors)
+        seen += len(names)
+        for name, calls in names.items():
+            n = sum(code[f][name] for f in called if f in code)
+            if n > calls or (complete and n != calls):
+                errors.append("%s: %s called %d times in %s, the pinned file %d" % (t, name, n, group, calls))
+            for f in files:
+                if f != t and f not in called and code[f][name]:
+                    errors.append("%s: %s (group %s) occurs outside its sources" % (f, name, group))
+        if complete:
+            errors += ["%s: CALLED-IN source %s does not exist" % (t, f) for f in called if f not in code]
+    for e in errors:
+        print(e)
+    print("%d tables, %d sites, %d errors" % (len(tables), seen, len(errors)))
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

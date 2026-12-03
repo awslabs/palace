@@ -82,6 +82,19 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2guard.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2kernels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2fold.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2members.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2polyline.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2read.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2reading.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2statementstage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2windows.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2foldinputs.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2statementio.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementio.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
@@ -275,6 +288,19 @@ target_compile_definitions(
           $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:IntelLLVM>>>:PALACE_WITH_COVERAGE="LLVM">
           $<$<AND:$<BOOL:${PALACE_BUILD_WITH_COVERAGE}>,$<CXX_COMPILER_ID:GNU>>:PALACE_WITH_COVERAGE="GCC">
 )
+
+# The bridge for the suite (identification v2, design note 9.2): a developer test
+# executable built with the unit tests and never installed.
+add_executable(palace-idv2-bridge
+  ${CMAKE_CURRENT_SOURCE_DIR}/../identificationv2/statement/bridge.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementio.cpp
+)
+target_include_directories(palace-idv2-bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(palace-idv2-bridge
+  PRIVATE $<$<BOOL:${PALACE_BUILD_WITH_SANITIZERS}>:sanitizer_flags>
+          ${LIB_TARGET_NAME}
+)
+add_dependencies(unit-tests palace-idv2-bridge)
 
 # Status messages for test target
 message(STATUS "Configured unit-tests target for unit tests using Catch2")

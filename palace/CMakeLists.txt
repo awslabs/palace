@@ -408,9 +408,10 @@ if(NOT "${TARGET_SOURCES_DEVICE}" STREQUAL "" AND (PALACE_WITH_CUDA OR PALACE_WI
 endif()
 
 # Identification v2's array translation units decide by tolerances at round-off: the exact
-# filter's arithmetic is pinned to binary64 with no fused multiply-add (decision 2436 (b)),
-# so contraction is off for these units alone. A unit case (the filter's bit canary) fails
-# if the option does not take effect.
+# filter's arithmetic and the class statement's (package P2: its guard, first-order factors,
+# kernels and stages) are pinned to binary64 with no fused multiply-add (decision 2436 (b)),
+# so contraction is off for these units alone. Unit cases (the filter's and the statement's
+# bit canaries) fail if the option does not take effect.
 # The application core of package P7 is one of them: its sums are compared with the offline
 # reference's unfused arithmetic; so is its mesh side (the store reader's at-load tests).
 # The mesh side's location unit (identificationv2placement.cpp) is NOT listed: it calls the
@@ -423,6 +424,17 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2field.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2firstorder.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2guard.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2kernels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2cells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2fold.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2members.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2polyline.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2read.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2reading.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2statementstage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2walk.cpp
 )

@@ -1,0 +1,442 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P2: the shared kernels of the class statement and its bit
+// canary (design note 6.7 (i)), and the plane rule (ruling P3-R1 (a)).
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "models/identificationv2firstorder.hpp"
+#include "models/identificationv2kernels.hpp"
+#include "models/identificationv2statementconstants.hpp"
+
+using namespace palace;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+fs::path StatementData()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+}
+
+bool SameBits(double a, double b)
+{
+  return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+}
+
+// A float of the dump tools' json ({"hex": float.hex, "repr": ...}) and an array of them.
+double Hex(const nlohmann::json &j)
+{
+  return std::strtod(j.at("hex").get<std::string>().c_str(), nullptr);
+}
+
+std::vector<double> Hexes(const nlohmann::json &j)
+{
+  std::vector<double> v;
+  for (const auto &x : j)
+  {
+    v.push_back(Hex(x));
+  }
+  return v;
+}
+
+// The largest |a - b| / max(|b|, floor) over two arrays of one length.
+double MaxRel(const std::vector<double> &a, const std::vector<double> &b,
+              double floor = 1e-300)
+{
+  REQUIRE(a.size() == b.size());
+  double m = 0.0;
+  for (std::size_t i = 0; i < a.size(); i++)
+  {
+    m = std::max(m, std::abs(a[i] - b[i]) / std::max(std::abs(b[i]), floor));
+  }
+  return m;
+}
+
+// The product's kernel of one canary row (canary_rows.py's kernels, the same inputs).
+double CanaryValue(const std::string &k, const std::vector<double> &x)
+{
+  if (k == "cross" || k == "dot")
+  {
+    return (k == "cross" ? identv2::Cross : identv2::Dot)(x[0], x[1], x[2], x[3]);
+  }
+  if (k == "norm")
+  {
+    return identv2::ChordNorm(x[0], x[1]);
+  }
+  if (k == "weight")
+  {
+    return identv2::BSplineWeight(x[0]);
+  }
+  if (k == "cdf")
+  {
+    return identv2::BSplineCdf(x[0], x[1]);
+  }
+  if (k == "hat3")
+  {
+    const std::vector<double> s{x[1], x[2], x[3]}, a{x[4], x[5], x[6]}, q{x[0]};
+    return identv2::HatSum(s, a, x[7], false, 0.0)(q)[0];
+  }
+  const std::vector<double> w{x[0], x[1], x[2]}, aphi(3, 0.0), Fi{x[3], 0.0, 0.0},
+      Fo{x[4], x[5], x[6]};
+  return identv2::FLin(w, aphi, Fi, Fo, false, identv2::Operand(0.0));
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 statement kernels are plain binary64 bit for bit",
+          "[identificationv2][Serial]")
+{
+  // 1,000 rows (canary_rows.py) of the statement's kernels computed in plain CPython
+  // floats; all but the cdf rows are kept where a fused multiply-add form differs, so a
+  // build that contracts the kernels' units fails here.
+  std::ifstream in(StatementData() / "canary-rows.txt");
+  REQUIRE(in.good());
+  std::string line;
+  std::size_t rows = 0, equal = 0;
+  while (std::getline(in, line))
+  {
+    std::istringstream words(line);
+    std::string kernel, word;
+    words >> kernel;
+    std::vector<double> x;
+    while (words >> word)
+    {
+      x.push_back(std::strtod(word.c_str(), nullptr));
+    }
+    REQUIRE(x.size() >= 2);
+    const double expected = x.back();
+    x.pop_back();
+    rows++;
+    equal += SameBits(CanaryValue(kernel, x), expected);
+  }
+  CHECK(rows == 1000);
+  CHECK(equal == rows);
+}
+
+TEST_CASE("IdentificationV2 plane rule takes a chain as planar within the length guard",
+          "[identificationv2][Serial]")
+{
+  // Ruling P3-R1 (a): planar when the spread of z is within the length guard of zero, never
+  // by exact equality of z. The domain of a chip in statement units: X = 10,000 um.
+  const identv2::Guard guard(10000.0);
+  const double z0 = 4.8, gL = guard.gL();
+  auto chain = [](const std::vector<double> &z)
+  {
+    std::vector<double> xyz;
+    for (std::size_t i = 0; i < z.size(); i++)
+    {
+      xyz.insert(xyz.end(), {10.0 * static_cast<double>(i), 3.0, z[i]});
+    }
+    return xyz;
+  };
+  const double up = std::nextafter(z0, 10.0), down = std::nextafter(z0, 0.0);
+  CHECK(identv2::PlanarChain(guard, chain({z0, z0, z0, z0})));
+  CHECK(identv2::PlanarChain(guard, chain({z0, up, down, z0})));  // one-unit noise
+  CHECK_FALSE(
+      identv2::PlanarChain(guard, chain({z0, z0 + 5e-4, z0 + 1e-3})));  // a 1-nm rise
+  CHECK_FALSE(
+      identv2::PlanarChain(guard, chain({z0, z0, z0 + 0.1, z0 + 0.1, z0})));  // a bump
+  CHECK(identv2::PlanarChain(guard, chain({0.0, gL})));  // at the guard
+  CHECK_FALSE(identv2::PlanarChain(guard, chain({0.0, std::nextafter(gL, 1.0)})));
+  CHECK_FALSE(identv2::PlanarChain(guard, chain({z0, std::nan("")})));  // NaN: not planar
+  CHECK(identv2::PlanarChain(guard, {}));
+  // The layer rule (ruling P3-R1 (b)): single linkage of the planar chains' heights within
+  // 0.5 um; a chain of the upper sheet 0.4 um off its neighbour joins it, 4.8 um apart do
+  // not.
+  const std::vector<double> heights{4.8, 0.0, 0.3, 5.2, 0.6 + guard.gL() / 2, 9.0};
+  CHECK(identv2::PlaneLayers(guard, heights, identv2::kLayerLinkUm) ==
+        std::vector<int>{1, 0, 0, 1, 0, 2});
+}
+
+TEST_CASE("IdentificationV2 layers a non-planar chain meets within the layer rule's link",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R27 (P3-R1 (c); base 13's layers_of): layers [0, 0.6], [4.8, 5.2] and [9, 9]
+  // (statement um); a chain of z range [zlo, zhi] meets a layer within 0.5 um of its range.
+  struct Tally : identv2::GuardSink
+  {
+    std::map<std::string_view, long> calls;
+    void OnCall(const identv2::GuardCall &c) override { calls[c.site.Info().call]++; }
+    void OnHalfTurn(const identv2::HalfTurnCall &) override {}
+  };
+  for (const double shift : {0.0, 1000.0})  // a rigid shift in z changes nothing
+  {
+    Tally tally;
+    const identv2::Guard guard(10000.0, &tally);
+    const double gL = guard.gL();
+    const std::vector<double> lo{shift, 4.8 + shift, 9.0 + shift},
+        hi{0.6 + shift, 5.2 + shift, 9.0 + shift};
+    auto met = [&](double zlo, double zhi)
+    {
+      return identv2::LayersMet(guard, lo, hi, zlo + shift, zhi + shift,
+                                identv2::kLayerLinkUm);
+    };
+    CHECK(met(0.2, 4.9) == std::vector<int>{0, 1});  // down a pocket wall: two layers
+    CHECK(met(2.0, 3.0).empty());                    // between the layers: none
+    const double lo1 = (4.8 + shift) - identv2::kLayerLinkUm - shift;
+    CHECK(met(2.0, lo1 - gL / 2) == std::vector<int>{1});  // zhi inside the guard: met
+    CHECK(met(2.0, lo1 - 2 * gL).empty());
+    const double hi0 = (0.6 + shift) + identv2::kLayerLinkUm - shift;
+    CHECK(met(hi0 + gL / 2, 2.0) == std::vector<int>{0});  // zlo inside the guard: met
+    CHECK(met(hi0 + 2 * gL, 2.0).empty());
+    // The second compare is read only where the first holds (Python's 'and').
+    CHECK(tally.calls["p2:meets-lo"] == 18);
+    CHECK(tally.calls["p2:meets-hi"] == 8);
+  }
+  const identv2::Guard guard(10000.0);
+  CHECK_THROWS(identv2::LayersMet(guard, std::vector<double>{0.0}, std::vector<double>{},
+                                  0.0, 1.0, identv2::kLayerLinkUm));
+}
+
+TEST_CASE(
+    "IdentificationV2 statement kernels equal the pinned file's on a loop and a chain",
+    "[identificationv2][Serial]")
+{
+  // kernel-cases.json: the pinned file's own HatSum, _f_io, _f_hat, _f_lin, _f_run,
+  // _f_at_max, _components, _comps_on, _hull_gap, _dist_to and _bspline_cdf
+  // (dump_constants.py).
+  std::ifstream in(StatementData() / "kernel-cases.json");
+  REQUIRE(in.good());
+  const auto doc = nlohmann::json::parse(in);
+  for (const std::string name : {"loop", "open"})
+  {
+    INFO(name);
+    const auto &c = doc.at("cases").at(name);
+    const bool closed = (name == "loop");
+    const auto s = Hexes(c.at("s")), chords = Hexes(c.at("c")), phi = Hexes(c.at("phi"));
+    const auto q = Hexes(c.at("q")), u = Hexes(c.at("u")), du = Hexes(c.at("du"));
+    const double T = Hex(c.at("T")), h = Hex(c.at("h"));
+    const identv2::NodeFactors F = identv2::FIo(chords, closed, s.size());
+    CHECK(F.in == Hexes(c.at("Fi")));
+    CHECK(F.out == Hexes(c.at("Fo")));
+    // HatSum: numpy's pairwise sum ported bit for bit; the product's sequential sum within
+    // 1e-14.
+    const auto hat = Hexes(c.at("hat"));
+    CHECK(identv2::HatSum(s, phi, h, closed, T, identv2::SumOrder::kPairwise)(q) == hat);
+    CHECK(MaxRel(identv2::HatSum(s, phi, h, closed, T)(q), hat, 1e-3) <= 1e-14);
+    std::vector<double> aphi(phi.size());
+    std::transform(phi.begin(), phi.end(), aphi.begin(),
+                   [](double x) { return std::abs(x); });
+    CHECK(MaxRel(identv2::FHat(s, aphi, u, du, F.in, F.out, h, closed, T, q),
+                 Hexes(c.at("f_hat"))) <= 1e-9);
+    CHECK(MaxRel({identv2::FLin(u, aphi, F.in, F.out, closed, identv2::Operand(du))},
+                 {Hex(c.at("f_lin"))}) <= 1e-9);
+    const std::size_t n = s.size();
+    const std::vector<std::size_t> one{2, 3, 4}, wrap{0, 1, n - 1}, gaps{1, 3, 4};
+    CHECK(identv2::FRun(one, F.in, F.out, closed) == Hex(c.at("f_run_one")));
+    CHECK(identv2::FRun(wrap, F.in, F.out, closed) == Hex(c.at("f_run_wrap")));
+    CHECK(MaxRel({identv2::FRun(gaps, F.in, F.out, closed)}, {Hex(c.at("f_run_gaps"))}) <=
+          1e-15);
+    // In numpy's order (shared commit S4) _f_hat, _f_lin and _f_run bit for bit.
+    constexpr auto pw = identv2::SumOrder::kPairwise;
+    CHECK(identv2::FHat(s, aphi, u, du, F.in, F.out, h, closed, T, q, pw) ==
+          Hexes(c.at("f_hat")));
+    CHECK(identv2::FLin(u, aphi, F.in, F.out, closed, identv2::Operand(du), pw) ==
+          Hex(c.at("f_lin")));
+    CHECK(identv2::FRun(gaps, F.in, F.out, closed, pw) == Hex(c.at("f_run_gaps")));
+    std::vector<double> Fn(n);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      Fn[i] = F.in[i] + F.out[i];
+    }
+    CHECK(identv2::FAtMax(aphi, Fn) == Hex(c.at("f_at_max")));
+    std::vector<std::uint8_t> mask;
+    for (const auto &m : c.at("mask"))
+    {
+      mask.push_back(static_cast<std::uint8_t>(Hex(m) != 0.0));
+    }
+    const auto runs = identv2::Components(mask, closed);
+    REQUIRE(runs.size() == c.at("comps").size());
+    for (std::size_t k = 0; k < runs.size(); k++)
+    {
+      CHECK(runs[k].i0 == c.at("comps")[k][0].at("int").get<std::size_t>());
+      CHECK(runs[k].i1 == c.at("comps")[k][1].at("int").get<std::size_t>());
+      CHECK(runs[k].full == c.at("comps")[k][2].get<bool>());
+    }
+    const auto grid = identv2::CompsOn(s, mask, T, closed);
+    REQUIRE(grid.size() == c.at("comps_on").size());
+    for (std::size_t k = 0; k < grid.size(); k++)
+    {
+      CHECK(grid[k].lo == Hex(c.at("comps_on")[k][2]));
+      CHECK(grid[k].hi == Hex(c.at("comps_on")[k][3]));
+    }
+    const identv2::Guard guard(Hex(c.at("X")));
+    const auto gaps_py = Hexes(c.at("hull_gap"));
+    const double y0s[] = {2.0, 5.0, T - 1.5, T + 4.0};
+    for (std::size_t k = 0; k < 4; k++)
+    {
+      CHECK(identv2::HullGap(guard, 1.0, 3.0, y0s[k], y0s[k] + 2.0, T, closed) ==
+            gaps_py[k]);
+    }
+    const std::vector<double> pts{0.5, T - 0.25, 7.0};
+    CHECK(identv2::DistTo(q, pts, T, closed) == Hexes(c.at("dist_to")));
+    const auto cdf = Hexes(c.at("cdf"));
+    for (std::size_t k = 0; k < q.size(); k++)
+    {
+      CHECK(SameBits(identv2::BSplineCdf(q[k] - 3.0, h / std::sqrt(2.0)), cdf[k]));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 statement sums in three orders", "[identificationv2][Serial]")
+{
+  // The product sums left to right; the test binary also reads reversed and numpy's np.sum
+  // (design note 6.7 (iv)); each from numpy's identity 0.0 (shared commit S4): numpy's
+  // np.sum of w is 1.0 and of negative zeros +0.0.
+  const std::vector<double> v(20, 0.1), w{1e16, 1.0, -1e16, 1.0}, z(3, -0.0);
+  CHECK(identv2::Sum(v, identv2::SumOrder::kSequential) == 2.0000000000000004);
+  CHECK(identv2::Sum(w, identv2::SumOrder::kSequential) == 1.0);
+  CHECK(identv2::Sum(w, identv2::SumOrder::kReversed) == 0.0);
+  CHECK(identv2::Sum({}, identv2::SumOrder::kPairwise) == 0.0);
+  CHECK(identv2::Sum(w, identv2::SumOrder::kPairwise) == 1.0);
+  for (const auto order : {identv2::SumOrder::kSequential, identv2::SumOrder::kReversed,
+                           identv2::SumOrder::kPairwise})
+  {
+    CHECK(SameBits(identv2::Sum(z, order), 0.0));
+    CHECK(SameBits(identv2::Sum({}, order), 0.0));
+  }
+}
+
+namespace
+{
+
+// sum_cases.py's draws(): splitmix64 from (set index << 32) + n, two draws z, y a value.
+std::uint64_t SplitMix64(std::uint64_t &state)
+{
+  state += 0x9E3779B97F4A7C15ULL;
+  std::uint64_t z = (state ^ (state >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+
+std::vector<double> Draws(const std::string &name, std::size_t set, std::size_t n)
+{
+  std::uint64_t state = (static_cast<std::uint64_t>(set) << 32) + n;
+  std::vector<double> out;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::uint64_t z = SplitMix64(state), y = SplitMix64(state);
+    const double u = static_cast<double>(z >> 11) * 0x1p-53, m = (u + u) - 1.0;
+    double v = (name == "positive") ? u : m;
+    v = (name == "cancel") ? std::ldexp(m, static_cast<int>(y % 86) - 30) : v;
+    v = (name == "tinyhuge")
+            ? ((i % 7 == 0) ? std::ldexp(static_cast<double>(1 + y % 8), -1074)
+                            : std::ldexp(m, static_cast<int>(y % 1961) - 960))
+            : v;
+    v = (name == "negzero") ? -0.0 : (name == "mixzero") ? ((z & 1) ? -0.0 : 0.0) : v;
+    v = (name == "nan" && i % 19 == 7) ? std::numeric_limits<double>::quiet_NaN() : v;
+    out.push_back(v);
+  }
+  return out;
+}
+
+// float.hex() strings ('nan' a NaN); equal = bit for bit, a NaN equal to a NaN.
+std::vector<double> HexList(const nlohmann::json &j)
+{
+  std::vector<double> v;
+  for (const auto &x : j)
+  {
+    const std::string s = x.get<std::string>();
+    v.push_back(s == "nan" ? std::numeric_limits<double>::quiet_NaN()
+                           : std::strtod(s.c_str(), nullptr));
+  }
+  return v;
+}
+
+bool SameValue(double a, double b)
+{
+  return (std::isnan(a) && std::isnan(b)) || SameBits(a, b);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 statement sums and extrema are numpy's over sizes",
+          "[identificationv2][Serial]")
+{
+  // sum-cases.json (sum_cases.py; numpy 2.5.5, shared commit S4): numpy's np.sum of seven
+  // sets at sizes 0..400 and np.max / np.min of three; a sequential sum is numpy's below 8.
+  std::ifstream in(StatementData() / "sum-cases.json");
+  REQUIRE(in.good());
+  const auto doc = nlohmann::json::parse(in);
+  const auto sets = doc.at("sets").get<std::vector<std::string>>();
+  for (std::size_t k = 0; k < sets.size(); k++)
+  {
+    INFO(sets[k]);
+    const auto want = HexList(doc.at("sum").at(sets[k]));
+    const bool extrema = doc.at("max").contains(sets[k]);
+    const auto hi = extrema ? HexList(doc.at("max").at(sets[k])) : std::vector<double>{};
+    const auto lo = extrema ? HexList(doc.at("min").at(sets[k])) : std::vector<double>{};
+    std::size_t pairwise = 0, sequential = 0, max = 0, min = 0;
+    for (std::size_t n = 0; n < want.size(); n++)
+    {
+      const auto v = Draws(sets[k], k, n);
+      pairwise += !SameValue(identv2::Sum(v, identv2::SumOrder::kPairwise), want[n]);
+      sequential +=
+          n < 8 && !SameValue(identv2::Sum(v, identv2::SumOrder::kSequential), want[n]);
+      double a = n ? v[0] : 0.0, b = a;
+      for (std::size_t i = 1; i < n; i++)
+      {
+        a = identv2::NumpyMaximum(a, v[i]);
+        b = identv2::NumpyMinimum(b, v[i]);
+      }
+      max += extrema && n && !SameValue(a, hi[n - 1]);
+      min += extrema && n && !SameValue(b, lo[n - 1]);
+    }
+    CHECK(want.size() == 401);
+    CHECK(pairwise == 0);
+    CHECK(sequential == 0);
+    CHECK(max == 0);
+    CHECK(min == 0);
+  }
+  // numpy's maximum and minimum of opposite zeros, in either order (the IEEE rule).
+  CHECK(!std::signbit(identv2::NumpyMaximum(-0.0, 0.0)));
+  CHECK(!std::signbit(identv2::NumpyMaximum(0.0, -0.0)));
+  CHECK(std::signbit(identv2::NumpyMinimum(0.0, -0.0)));
+  CHECK(std::signbit(identv2::NumpyMinimum(-0.0, 0.0)));
+}
+
+TEST_CASE("IdentificationV2 statement run factor in numpy's order is _f_run's",
+          "[identificationv2][Serial]")
+{
+  // sum-cases.json: the pinned file's own _f_run over m = 2..400 nodes with one gap (its
+  // np.sum branch), Fi a positive set and Fo |cancel| of 401 nodes (shared commit S4).
+  std::ifstream in(StatementData() / "sum-cases.json");
+  REQUIRE(in.good());
+  const auto doc = nlohmann::json::parse(in);
+  const auto want = HexList(doc.at("f_run"));
+  const auto Fi = Draws("positive", 0, 401);
+  auto Fo = Draws("cancel", 2, 401);
+  std::transform(Fo.begin(), Fo.end(), Fo.begin(), [](double x) { return std::abs(x); });
+  std::size_t pairwise = 0, sequential = 0;
+  for (std::size_t m = 2; m < 401; m++)
+  {
+    std::vector<std::size_t> sel(m);
+    std::iota(sel.begin(), sel.end(), 0);
+    std::transform(sel.begin() + m / 2, sel.end(), sel.begin() + m / 2,
+                   [](std::size_t i) { return i + 1; });
+    pairwise += !SameBits(identv2::FRun(sel, Fi, Fo, false, identv2::SumOrder::kPairwise),
+                          want[m - 2]);
+    sequential += m < 8 && !SameBits(identv2::FRun(sel, Fi, Fo, false), want[m - 2]);
+  }
+  CHECK(want.size() == 399);
+  CHECK(pairwise == 0);
+  CHECK(sequential == 0);
+}
