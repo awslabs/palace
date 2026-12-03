@@ -18,6 +18,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -494,7 +495,20 @@ WalkRun RunWalk(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
   mfem::ParGridFunction u(&fes), linear(&linear_fes);
   mfem::FunctionCoefficient coefficient(g);
   u.ProjectCoefficient(coefficient);
-  linear.ProjectCoefficient(coefficient);  // its vertex dofs: g at the vertices, exact
+  // g's linear interpolant: each vertex dof g at the walk's vertex coordinates (the nodes'
+  // where the mesh has Nodes): the same bits in every partition.
+  mfem::Array<int> dofs;
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    const auto c = WalkVertex(mesh, v);
+    mfem::Vector x(3);
+    for (int d = 0; d < 3; d++)
+    {
+      x(d) = c[d];
+    }
+    linear_fes.GetVertexDofs(v, dofs);
+    linear(dofs[0]) = g(x);
+  }
   const mfem::ParGridFunction *fields[] = {&u, &linear};
   const auto b = ProjectPlacedWalls(walked, block, held, fields, comm);
   WalkRun run;
@@ -544,6 +558,14 @@ void CompareWalk(const WalkRun &run, const WalkRun &reference)
     CHECK(run.records.empty());
     return;
   }
+  // The counted differences (the review's BLOCKER-1 reading): DRIVE points gained,
+  // triangles whose keys (masks, holders) differ, loads not bit-equal (field 1) or beyond
+  // 1e-13.
+  std::int64_t drive_gained = 0, triangles_differing = 0, loads_differing = 0;
+  for (std::size_t p = 0; p < run.drive.size() && p < reference.drive.size(); p++)
+  {
+    drive_gained += run.drive[p] - reference.drive[p];
+  }
   REQUIRE(run.records.size() == reference.records.size());
   for (std::size_t i = 0; i < run.records.size(); i++)
   {
@@ -551,10 +573,22 @@ void CompareWalk(const WalkRun &run, const WalkRun &reference)
     REQUIRE(a.owner == r.owner);
     REQUIRE(a.field == r.field);
     CHECK(a.vertex_values == r.vertex_values);
+    for (std::size_t t = 0;
+         t + kTriangleKeys <= std::min(a.vertex_values.size(), r.vertex_values.size());
+         t += kTriangleKeys)
+    {
+      triangles_differing += !std::equal(a.vertex_values.begin() + t,
+                                         a.vertex_values.begin() + t + kTriangleKeys,
+                                         r.vertex_values.begin() + t);
+    }
     REQUIRE(a.load.size() == r.load.size());
     if (r.field == 1)
     {
       CHECK(a.load == r.load);
+      for (std::size_t v = 0; v < r.load.size(); v++)
+      {
+        loads_differing += (a.load[v] != r.load[v]);
+      }
       continue;
     }
     double scale = 0.0, worst = 0.0;
@@ -565,12 +599,17 @@ void CompareWalk(const WalkRun &run, const WalkRun &reference)
     }
     CHECK(worst <= 1.0e-13 * scale);
   }
+  CHECK(drive_gained == 0);
+  CHECK(triangles_differing == 0);
+  CHECK(loads_differing == 0);
 }
 
 // The five partitions at this rank count (the mesh side's T-RANK (a) set): METIS, a rank
-// wall at z = 0, every cell on its own stride, an empty root, the mesh renumbered (METIS).
+// wall at z = 0, every cell on its own stride, an empty root, the mesh renumbered (METIS);
+// each on the mesh as made and on the mesh with Nodes (the meshes Palace loads carry them).
 void ForEachPartition(const std::function<mfem::Mesh(bool)> &make,
-                      const std::function<void(mfem::ParMesh &)> &body)
+                      const std::function<void(mfem::ParMesh &)> &body,
+                      const std::vector<bool> &variants = {false, true})
 {
   auto serial = make(false);
   const int np = Mpi::Size(MPI_COMM_WORLD);
@@ -583,17 +622,24 @@ void ForEachPartition(const std::function<mfem::Mesh(bool)> &make,
     strided.push_back(e % np);
     empty_root.push_back((np > 1) ? 1 + e % (np - 1) : 0);
   }
-  for (const auto &[name, partition] :
-       std::vector<std::pair<std::string, std::vector<int>>>{{"metis", {}},
-                                                             {"wall", wall},
-                                                             {"strided", strided},
-                                                             {"empty root", empty_root},
-                                                             {"renumbered", {}}})
+  for (const bool nodes : variants)
   {
-    CAPTURE(name, np);
-    auto m = make(name == "renumbered");
-    mfem::ParMesh mesh(MPI_COMM_WORLD, m, partition.empty() ? nullptr : partition.data());
-    body(mesh);
+    for (const auto &[name, partition] :
+         std::vector<std::pair<std::string, std::vector<int>>>{{"metis", {}},
+                                                               {"wall", wall},
+                                                               {"strided", strided},
+                                                               {"empty root", empty_root},
+                                                               {"renumbered", {}}})
+    {
+      CAPTURE(name, np, nodes);
+      auto m = make(name == "renumbered");
+      if (nodes)
+      {
+        m.EnsureNodes();  // as Palace's LoadMesh, before partitioning (ruling P7-R47)
+      }
+      mfem::ParMesh mesh(MPI_COMM_WORLD, m, partition.empty() ? nullptr : partition.data());
+      body(mesh);
+    }
   }
 }
 
@@ -926,6 +972,24 @@ std::vector<Placement> NonconformingWalls(HeldEntries &all)
   placements[2].origin = placements[3].origin = {0.0, 0.0};
   return placements;
 }
+
+// The half x < 0 of a parallel nonconforming mesh refined once (an adaptive round's order:
+// each rank makes its new vertices, and their nodes where the mesh has Nodes).
+void RefineHalf(mfem::ParMesh &mesh)
+{
+  mfem::Array<int> refine;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    mesh.GetElementCenter(e, c);
+    if (c(0) < 0.0)
+    {
+      refine.Append(e);
+    }
+  }
+  mesh.GeneralRefinement(refine, 1);
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
@@ -968,6 +1032,44 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
   ForEachPartition(
       [](bool) { return NonconformingBox(); }, [&](mfem::ParMesh &mesh)
       { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+TEST_CASE("IdentificationV2 walk: T-QUAD (q2) after a parallel refinement with Nodes",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Ruling P7-R47: the device box with Nodes (before partitioning) made nonconforming,
+  // partitioned, then its half x < 0 refined ON THE PARALLEL MESH (an adaptive round's
+  // order: each rank makes its new vertices' nodes); q2's walls; every point held once; the
+  // same in every partition as on the 1-process mesh refined alike.
+  HeldEntries all;
+  const auto placements = NonconformingWalls(all);
+  const auto Make = [](bool renumbered)
+  {
+    auto mesh = Box(6, 60.0, renumbered);
+    mesh.EnsureNCMesh(true);
+    return mesh;
+  };
+  std::vector<std::vector<double>> expected;
+  for (const auto &p : placements)
+  {
+    expected.push_back(ClosedFormLoad(all.builds.at(p.build), p, Cubic));
+  }
+  auto whole_serial = Make(false);
+  whole_serial.EnsureNodes();
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  RefineHalf(whole);
+  REQUIRE((whole.Nonconforming() && whole.GetNodes()));
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
+  CheckReference(reference, expected);
+  ForEachPartition(Make,
+                   [&](mfem::ParMesh &mesh)
+                   {
+                     RefineHalf(mesh);
+                     CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3),
+                                 reference);
+                   },
+                   {true});
 }
 
 namespace
@@ -1362,6 +1464,226 @@ TEST_CASE("IdentificationV2 walk: the mirror at a Natural truncation plane (T-RA
   ForEachPartition(
       [](bool renumbered) { return Box(6, 60.0, renumbered); }, [&](mfem::ParMesh &mesh)
       { CompareWalk(RunWalk(mesh, placements, all, settings, Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// The review's jittered box (BLOCKER-1): the device box [-30, 30]^3 um with each interior
+// vertex moved by up to 1 um a direction, a function of its position alone (the renumbered
+// copy moves alike): a rank's average of a vertex's copies over its cells is not the
+// vertex.
+mfem::Mesh JitteredBox(bool renumbered)
+{
+  const auto box =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+  return Rebuilt(box, renumbered,
+                 [](double *x)
+                 {
+                   std::uint64_t key = 0;
+                   bool interior = true;
+                   for (int d = 0; d < 3; d++)
+                   {
+                     key = 31 * key + static_cast<std::uint64_t>(std::lround(x[d]));
+                     interior = interior && x[d] > 0.0 && x[d] < 60.0;
+                   }
+                   std::mt19937_64 rng(key);
+                   for (int d = 0; d < 3; d++)
+                   {
+                     x[d] += (interior ? Uniform(rng, -1.0, 1.0) : 0.0) - 30.0;
+                   }
+                 });
+}
+
+// A wall of `count` separate triangles of a fixed seed, each within 4 um of a centre in
+// [-26, 26]^3 um, its orientation as drawn.
+StoredBuild RandomWall(const std::string &name, unsigned seed, int count)
+{
+  std::mt19937_64 rng(seed);
+  std::vector<double> X;
+  std::vector<int> cells;
+  for (int t = 0; t < count; t++)
+  {
+    const Point3 c = {Uniform(rng, -26.0, 26.0), Uniform(rng, -26.0, 26.0),
+                      Uniform(rng, -26.0, 26.0)};
+    for (int k = 0; k < 3; k++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        X.push_back(c[d] + Uniform(rng, -4.0, 4.0));
+      }
+      cells.push_back(3 * t + k);
+    }
+  }
+  return WallBuild(name, X, cells);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: the review's jittered box, with and without Nodes",
+          "[identificationv2][Serial][Parallel]")
+{
+  // BLOCKER-1 of the code review (ruling P7-R47): three walls of 100 separate triangles in
+  // the jittered box; a cubic in H1 of order 3; every point held once; at every rank count
+  // and partition, on the mesh as made and with Nodes, the holders and the linear field's b
+  // bit-equal to the 1-process reference.
+  HeldEntries all;
+  std::vector<Placement> placements;
+  std::vector<std::vector<double>> expected;
+  for (const unsigned seed : {31u, 32u, 33u})
+  {
+    const auto name = "3d/jittered-" + std::to_string(seed);
+    all.builds[name] = RandomWall(name, seed, 100);
+    placements.push_back(PlaceAt(seed, name, all));
+    placements.back().origin = {0.0, 0.0};
+    expected.push_back(ClosedFormLoad(all.builds.at(name), placements.back(), Cubic));
+  }
+  auto whole_serial = JitteredBox(false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
+  CheckReference(reference, expected);
+  ForEachPartition(
+      JitteredBox, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// Per vertex (its coordinates rounded to 1 pm) the bit patterns of the coordinates the walk
+// reads (WalkVertex), gathered from every rank on the root (the others: empty).
+using VertexBits =
+    std::map<std::array<std::int64_t, 3>, std::set<std::array<std::uint64_t, 3>>>;
+VertexBits GatheredVertexBits(const mfem::ParMesh &mesh)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<double> mine;
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    const auto x = WalkVertex(mesh, v);
+    mine.insert(mine.end(), x.begin(), x.end());
+  }
+  const int np = Mpi::Size(comm), n = static_cast<int>(mine.size());
+  std::vector<int> counts(np, 0), displs(np + 1, 0);
+  MPI_Gather(&n, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  for (int r = 0; r < np; r++)
+  {
+    displs[r + 1] = displs[r] + counts[r];
+  }
+  std::vector<double> all(displs[np]);
+  MPI_Gatherv(mine.data(), n, MPI_DOUBLE, all.data(), counts.data(), displs.data(),
+              MPI_DOUBLE, 0, comm);
+  VertexBits bits;
+  for (std::size_t i = 0; i + 3 <= all.size(); i += 3)
+  {
+    bits[{std::llround(all[i] * 1e6), std::llround(all[i + 1] * 1e6),
+          std::llround(all[i + 2] * 1e6)}]
+        .insert({std::bit_cast<std::uint64_t>(all[i]),
+                 std::bit_cast<std::uint64_t>(all[i + 1]),
+                 std::bit_cast<std::uint64_t>(all[i + 2])});
+  }
+  return bits;
+}
+
+// The face-neighbour corners the walk reads (FaceNeighbourCorners) against each owner's own
+// corners (WalkVertex) of the cells it sends: the corner coordinates differing, all ranks.
+std::int64_t GhostCornersDiffering(mfem::ParMesh &mesh)
+{
+  MPI_Comm comm = mesh.GetComm();
+  const auto ghost = FaceNeighbourCorners(mesh);
+  const int nfn = mesh.GetNFaceNeighbors();
+  std::vector<std::vector<double>> send(nfn), receive(nfn);
+  std::vector<MPI_Request> requests(2 * nfn);
+  mfem::Array<int> v;
+  for (int fn = 0; fn < nfn; fn++)
+  {
+    for (int i = 0; i < mesh.send_face_nbr_elements.RowSize(fn); i++)
+    {
+      mesh.GetElementVertices(mesh.send_face_nbr_elements.GetRow(fn)[i], v);
+      for (int k = 0; k < 4; k++)
+      {
+        const auto x = WalkVertex(mesh, v[k]);
+        send[fn].insert(send[fn].end(), x.begin(), x.end());
+      }
+    }
+    const int rank = mesh.GetFaceNbrRank(fn);
+    receive[fn].resize(
+        12 * (mesh.face_nbr_elements_offset[fn + 1] - mesh.face_nbr_elements_offset[fn]));
+    MPI_Isend(send[fn].data(), static_cast<int>(send[fn].size()), MPI_DOUBLE, rank, 0, comm,
+              &requests[2 * fn]);
+    MPI_Irecv(receive[fn].data(), static_cast<int>(receive[fn].size()), MPI_DOUBLE, rank, 0,
+              comm, &requests[2 * fn + 1]);
+  }
+  MPI_Waitall(2 * nfn, requests.data(), MPI_STATUSES_IGNORE);
+  std::int64_t differing = 0;
+  for (int fn = 0; fn < nfn; fn++)
+  {
+    const int first = mesh.face_nbr_elements_offset[fn];
+    for (std::size_t j = 0; j < receive[fn].size(); j++)
+    {
+      const double x = ghost[first + j / 12][(j % 12) / 3][j % 3];
+      differing +=
+          std::bit_cast<std::uint64_t>(x) != std::bit_cast<std::uint64_t>(receive[fn][j]);
+    }
+  }
+  Mpi::GlobalSum(1, &differing, comm);
+  return differing;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 walk: the walk's vertex coordinates, the same bits on every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Ruling P7-R47 (BLOCKER-1): on the jittered box as made and with Nodes, and with Nodes
+  // after a parallel nonconforming refinement, in the five partitions: a vertex's
+  // coordinates gathered from every rank that holds it are the same bits, the 1-process
+  // mesh's; every face-neighbour cell's corners are its owner's.
+  for (const bool refined : {false, true})
+  {
+    CAPTURE(refined);
+    const auto Make = [refined](bool renumbered)
+    {
+      auto mesh = JitteredBox(renumbered);
+      if (refined)
+      {
+        mesh.EnsureNCMesh(true);
+      }
+      return mesh;
+    };
+    auto serial = Make(false);
+    serial.EnsureNodes();
+    mfem::ParMesh whole(MPI_COMM_SELF, serial);
+    if (refined)
+    {
+      RefineHalf(whole);
+    }
+    const auto reference = GatheredVertexBits(whole);
+    ForEachPartition(
+        Make,
+        [&](mfem::ParMesh &mesh)
+        {
+          if (refined)
+          {
+            RefineHalf(mesh);
+          }
+          const auto bits = GatheredVertexBits(mesh);
+          CHECK(GhostCornersDiffering(mesh) == 0);
+          std::int64_t differing = 0, unlike = 0;
+          for (const auto &[key, patterns] : bits)
+          {
+            differing += (patterns.size() > 1);
+            const auto it = reference.find(key);
+            unlike += (it == reference.end() || it->second != patterns);
+          }
+          CHECK(differing == 0);
+          CHECK(unlike == 0);
+          CHECK((!Mpi::Root(MPI_COMM_WORLD) || bits.size() == reference.size()));
+        },
+        refined ? std::vector<bool>{true} : std::vector<bool>{false, true});
+  }
 }
 
 namespace

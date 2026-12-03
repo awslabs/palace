@@ -16,6 +16,7 @@ namespace mfem
 {
 
 class IntegrationPoint;
+class Mesh;
 
 }  // namespace mfem
 
@@ -159,6 +160,17 @@ std::vector<double> AssembleWallLoad(std::span<const int> triangles,
 // note 19.4 (2), (3), 19.8 (4)-(7), 19.9). Tetrahedral cells; a curved cell is walked and
 // tested by its straight-sided hull and evaluated by its own map.
 //
+
+// THE WALK'S VERTEX COORDINATES (ruling P7-R47): every corner the walk, its crack test and
+// ExtendedReference read; the same bits on every rank that sees the vertex. WalkVertex: a
+// local vertex, the mesh's node where it has Nodes (palace::mesh::GetVertexCoordinates;
+// never MFEM's vertex array, a rank's average over its local cells). FaceNeighbourCorners:
+// per face-neighbour cell (MFEM's face-neighbour numbering) its four corners in its vertex
+// order, from the Nodes' exchanged face-neighbour data where the mesh has Nodes
+// (ParGridFunction::FaceNbrData at GetFaceNbrElementVDofs), else face_nbr_vertices;
+// continuous Nodes only (a periodic mesh is not walked). Collective.
+Point3 WalkVertex(const mfem::Mesh &mesh, int v);
+std::vector<std::array<Point3, 4>> FaceNeighbourCorners(mfem::ParMesh &mesh);
 
 // THE WALK'S SETTINGS (design note 12, 19.8, 19.9; named settings of identv2, S0.6; lengths
 // in the mesh's unit, set by the caller from R): tau = kInFaceToleranceOverR R, delta_out =

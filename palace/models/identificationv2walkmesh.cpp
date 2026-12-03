@@ -28,9 +28,55 @@
 #include "models/surfaceresponselocator.hpp"
 #include "models/surfaceresponsemirror.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
 
 namespace palace::identv2
 {
+
+Point3 WalkVertex(const mfem::Mesh &mesh, int v)
+{
+  // The node itself where the mesh has Nodes (the vertex array is MFEM's average over a
+  // rank's local cells, SetVerticesFromNodes).
+  return palace::mesh::GetVertexCoordinates(mesh, v);
+}
+
+std::vector<std::array<Point3, 4>> FaceNeighbourCorners(mfem::ParMesh &mesh)
+{
+  // With Nodes MFEM never writes face_nbr_vertices (ParMesh::ExchangeFaceNbrNodes; NCMesh
+  // keeps no coordinates then): the Nodes' face-neighbour data, each sender's own values at
+  // the vdofs of the cells it sends ([component][dof]; an H1 cell's vertex dofs first).
+  mesh.ExchangeFaceNbrData();
+  auto *nodes = dynamic_cast<mfem::ParGridFunction *>(mesh.GetNodes());
+  MFEM_VERIFY(
+      !mesh.GetNodes() || (nodes && !nodes->FESpace()->IsDGSpace()),
+      "The ruled projection form walks a mesh with continuous parallel Nodes only!");
+  if (nodes)
+  {
+    nodes->ExchangeFaceNbrData();
+  }
+  std::vector<std::array<Point3, 4>> corners(mesh.GetNFaceNeighborElements());
+  mfem::Array<int> vdofs;
+  for (int g = 0; g < static_cast<int>(corners.size()); g++)
+  {
+    const auto *element = mesh.face_nbr_elements[g];
+    MFEM_VERIFY(element->GetGeometryType() == mfem::Geometry::TETRAHEDRON,
+                "The ruled projection form walks tetrahedral cells only!");
+    if (nodes)
+    {
+      nodes->ParFESpace()->GetFaceNbrElementVDofs(g, vdofs);
+    }
+    const int n = nodes ? vdofs.Size() / nodes->FESpace()->GetVDim() : 0;
+    for (int k = 0; k < 4; k++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        corners[g][k][d] = nodes ? nodes->FaceNbrData()(vdofs[d * n + k])
+                                 : mesh.face_nbr_vertices[element->GetVertices()[k]](d);
+      }
+    }
+  }
+  return corners;
+}
 
 namespace
 {
@@ -86,6 +132,7 @@ public:
   mfem::ParMesh &mesh;
   Lattice lattice;
   std::vector<Point3> low, high, ghost_low, ghost_high;
+  std::vector<std::array<Point3, 4>> ghost_corners;  // FaceNeighbourCorners
   std::vector<int> ghost_rank, ghost_slot, offsets;
   std::vector<Neighbour> neighbours;   // cell e's: [offsets[e], offsets[e + 1])
   std::vector<std::uint8_t> boundary;  // per cell, bit k: face k (opposite corner k)
@@ -110,8 +157,7 @@ private:
 
 Point3 WalkMesh::Vertex(int v) const
 {
-  const double *x = mesh.GetVertex(v);
-  return {x[0], x[1], x[2]};
+  return WalkVertex(mesh, v);
 }
 
 // The box of points (x y z each), and its extension by more.
@@ -160,7 +206,8 @@ WalkMesh::WalkMesh(mfem::ParMesh &mesh_) : mesh(mesh_)
     }
     BoxOf(corner, low[e], high[e]);
   }
-  // The ghost cells: their boxes (MFEM's face-neighbour vertices), ranks and positions.
+  // The ghost cells: their boxes (FaceNeighbourCorners), ranks and positions.
+  ghost_corners = FaceNeighbourCorners(mesh);
   const int ng = mesh.GetNFaceNeighborElements();
   ghost_low.resize(ng);
   ghost_high.resize(ng);
@@ -174,14 +221,8 @@ WalkMesh::WalkMesh(mfem::ParMesh &mesh_) : mesh(mesh_)
     {
       ghost_rank[g] = mesh.GetFaceNbrRank(fn);
       ghost_slot[g] = g - mesh.face_nbr_elements_offset[fn];
-      const auto *element = mesh.face_nbr_elements[g];
-      std::vector<Point3> corner;
-      for (int k = 0; k < element->GetNVertices(); k++)
-      {
-        const double *x = mesh.face_nbr_vertices[element->GetVertices()[k]]();
-        corner.push_back({x[0], x[1], x[2]});
-      }
-      BoxOf(corner, ghost_low[g], ghost_high[g]);
+      const auto &c = ghost_corners[g];
+      BoxOf(std::vector<Point3>(c.begin(), c.end()), ghost_low[g], ghost_high[g]);
     }
   }
   // The nonconforming masters' slave faces (MFEM's face list, ghost faces included).
@@ -218,9 +259,7 @@ WalkMesh::WalkMesh(mfem::ParMesh &mesh_) : mesh(mesh_)
       }
       else
       {
-        const double *x =
-            mesh.face_nbr_vertices[mesh.face_nbr_elements[side.index]->GetVertices()[c]]();
-        face[i] = lattice.Quantise({x[0], x[1], x[2]});
+        face[i] = lattice.Quantise(ghost_corners[side.index][c]);
       }
     }
     return face;
@@ -356,8 +395,7 @@ std::vector<bool> OnCrack(WalkMesh &walk, const std::vector<Point3> &points,
       mesh.GetBdrElementVertices(be, v);
       for (const int i : v)
       {
-        corners.push_back(
-            {mesh.GetVertex(i)[0], mesh.GetVertex(i)[1], mesh.GetVertex(i)[2]});
+        corners.push_back(WalkVertex(mesh, i));
       }
     }
   }

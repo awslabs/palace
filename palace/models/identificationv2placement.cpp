@@ -74,13 +74,14 @@ mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
   if (linear && mesh.GetElement(element)->GetGeometryType() == mfem::Geometry::TETRAHEDRON)
   {
     const int *v = mesh.GetElement(element)->GetVertices();
-    const double *v0 = mesh.GetVertex(v[0]);
+    const auto v0 = WalkVertex(mesh, v[0]);  // the walk's vertex read (ruling P7-R47)
     std::array<std::array<double, 3>, 4> e;  // the three edges from v0, then the point
     for (int k = 0; k < 3; k++)
     {
+      const auto vk = WalkVertex(mesh, v[k + 1]);
       for (int d = 0; d < 3; d++)
       {
-        e[k][d] = mesh.GetVertex(v[k + 1])[d] - v0[d];
+        e[k][d] = vk[d] - v0[d];
       }
     }
     for (int d = 0; d < 3; d++)
