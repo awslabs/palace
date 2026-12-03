@@ -1,6 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""idv2-schema round 4: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 4 = draft 3 + SCH-R19), written from the page
+"""LANE idv2-p10g's COPY of the reference tool of record (tools/schema2.py of page 7c2, sha256 39eb6424551abcef...) WITH ONE
+FUNCTION REPLACED (ruling SCH-R49, until the schema round 7c3's tool): R9's C is check_c (lifts weigh 0 or 1), not F4's dense
+check_weights; nothing else changed. idv2-schema round 4: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 4 = draft 3 + SCH-R19), written from the page
 alone; numpy and the standard library only; NOT product code. 'convert' writes five offline entries in the page's form (the
 converter of section O: test-only, stamped CONVERTED, a TEST library) into a store of this lane (a re-make is a new serial:
 nothing stored is replaced); 'read' runs every check of section R in the page's order and refuses by the first failing check's
@@ -16,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import zipfile
 import zlib
@@ -244,8 +247,8 @@ def member_names(e):
     names = ["X", "T", "group", "sheet", "V"] if s3 else ["xy", "s", "group", "L", "Z", "w"]
     if e["state"] == "BUILT":
         names += ["Q_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES]
+        names += ["%s_s%d_%s" % (a, i, t) for a in ("QC", "QX") for i in range(e["slots"]) for t in TYPES] + ["C"]   # F4: both
         if s3:
-            names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]
             names += ["seg_s%d" % i for i in range(e["owned_slots"])]
         elif e["box_of"] is not None and e["box_of"]["region"]["cut"] == "OBLIQUE":   # I4, F2: an OBLIQUE section box entry
             names += ["M%d_s0_%s" % (j, t) for j in (0, 1) for t in TYPES]
@@ -254,6 +257,28 @@ def member_names(e):
 
 def dtype_of(name):
     return "<i4" if name in ("T", "group") else "|u1" if name == "sheet" else "<f8"
+
+
+CHECK_ROWS_MAX = 256   # F4's precondition (SCH-R47): both sequences have period 256, so rows j and j + 256 weigh alike
+
+
+def check_weights(n):
+    """F4 (P10BC-R62): THE TWO DENSE CHECK SEQUENCES over the basis rows j = 0..n-1, each an integer over 1024 (exact):
+    c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod 256)) / 1024; c1[j] = (-1)^(j // 2) (256 + 3 ((141 j + 101) mod 256)) / 1024."""
+    j = np.arange(n, dtype=np.int64)
+    c0 = (1 - 2 * (j % 2)) * (256 + 3 * ((77 * j + 3) % 256))
+    c1 = (1 - 2 * ((j // 2) % 2)) * (256 + 3 * ((141 * j + 101) % 256))
+    return np.vstack([c0, c1]).astype(np.float64) / 1024.0
+
+
+def check_c(n, lifts):   # LANE idv2-p10g: SCH-R49's C (the schema lane's round-10 text of it), until the tool of 7c3
+    """F4's C (SCH-R49) over the n basis rows, the first LIFTS of them lifts: a mode row j check_weights' two formulas at its
+    index j; a LIFT row j weighs 0 or 1, (C[0, j], C[1, j]) = (1, 1), (1, 0), (0, 1) for j mod 3 = 0, 1, 2."""
+    if not 0 <= lifts <= n:
+        raise ValueError("check_c: %d lifts of %d rows" % (lifts, n))
+    C = check_weights(n)
+    C[:, :lifts] = np.array([[1.0, 1.0, 0.0], [1.0, 0.0, 1.0]])[:, np.arange(lifts) % 3]
+    return C
 
 
 def zip_check(path):
@@ -296,11 +321,12 @@ def read_npz(path, e):
         for i in info:
             if i.compress_type != zipfile.ZIP_STORED:
                 raise Refused("DEFLATED", i.filename)
-        have = [i.filename[:-4] if i.filename.endswith(".npy") else i.filename for i in info]
-        if sorted(set(names) - set(have)):
-            raise Refused("MEMBER-MISSING", str(sorted(set(names) - set(have))))
-        if sorted(set(have) - set(names)) or len(have) != len(set(have)):
-            raise Refused("MEMBER-EXTRA", str(sorted(set(have) - set(names)) or "a repeated name"))
+        have = [i.filename for i in info]                  # F1: names '<array>.npy' EXACTLY; any other keeps its full name
+        want = [n + ".npy" for n in names]
+        if sorted(set(want) - set(have)):
+            raise Refused("MEMBER-MISSING", str(sorted(set(want) - set(have))))
+        if sorted(set(have) - set(want)) or len(have) != len(set(have)):
+            raise Refused("MEMBER-EXTRA", str(sorted(set(have) - set(want)) or "a repeated name"))
         for n in names:
             raw[n] = z.read(n + ".npy")
     heads = {}
@@ -333,8 +359,8 @@ def check_shapes(e, A):
     want = {"X": (n, 3), "T": (lead(A["T"]), 3), "group": (n,), "sheet": (n,), "V": (rows, n)} if s3 else \
         {"xy": (n, 2), "s": (n,), "group": (n,), "L": (G - 1, n), "Z": (K, n), "w": (K,)}
     for k, a in A.items():
-        w = (rows, rows) if k.startswith(("Q_s", "M0_s", "M1_s")) else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" else \
-            (max(lead(a), 1), 2, 3) if k.startswith("seg_s") else want[k]
+        w = (rows, rows) if k.startswith(("Q_s", "M0_s", "M1_s")) else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" or \
+            k.startswith("QX_s") else (max(lead(a), 1), 2, 3) if k.startswith("seg_s") else want[k]
         if a.shape != w:
             q = k.startswith("Q_s") and a.shape == (rows + 2, rows + 2)
             raise Refused("CHECK-IN-Q" if q else "SHAPE", "%s %s, want %s" % (k, a.shape, w))
@@ -361,14 +387,14 @@ def check_geometry(e, A, R):
     if s3 and (np.abs(M @ M.T - np.eye(2)).max() > 1e-12 or f["mirror"] != bool(np.linalg.det(M) < 0)):
         raise Refused("FRAME", str(f))
     g = A["group"]
-    if g.min() < -1 or g.max() > G - 1 or (s3 and (A["T"].min() < 0 or A["T"].max() >= len(A["X"]))):
+    if g.size and (g.min() < -1 or g.max() > G - 1) or (s3 and A["T"].size and (A["T"].min() < 0 or A["T"].max() >= len(A["X"]))):
         raise Refused("INDEX", "group or T out of range")
     if s3 and (np.any((g >= 0) != (A["sheet"] > 0)) or A["sheet"].max() > 2):
         raise Refused("SHEET", "sheet against group")
     X, T = (A["X"], A["T"]) if s3 else (A["xy"], None)
     area = walls(X, T)[2]
-    if area.min() < 1e-14 * np.median(area):
-        raise Refused("DEGENERATE", "%d" % int(np.sum(area < 1e-14 * np.median(area))))
+    if area.size == 0 or area.min() < 1e-14 * np.median(area):        # no triangle (or knot segment) at all: DEGENERATE (Z5 (ddd))
+        raise Refused("DEGENERATE", "%d of %d" % (int(np.sum(area < 1e-14 * np.median(area))) if area.size else 0, area.size))
     if s3:
         check_topology(A)                                                  # N6 (P7M-R19), after DEGENERATE
     kinds = [g["kind"] for g in e["groups"]]
@@ -390,10 +416,11 @@ def check_topology(A):
         raise Refused("TOPOLOGY", "%d repeated, %d edges on more than two, %d vertices in none" % (rep, int((per_edge > 2).sum()), lone))
 
 
-def check_wall(A, field="electrostatic"):
+def check_wall(A, field="electrostatic", foot=None):
     """SCH-R26 as ruled by P7-R31, the anchor rule of SCH-R29 (3D): the wall's components by its triangles. NO-SHEET-CONTACT
     (every run): a component with no SHEET contact, or none with a SHEET contact of group 0. A component is ANCHORED when it holds
-    a SHEET contact of a group that has a SHEET contact on a component holding a group-0 SHEET contact (group 0 among them; one
+    a SHEET contact of a group that has a SHEET contact (for a Maxwell field, or a FAR-FACE contact whose foot passes foot(v):
+    P7M-R22; foot None = the guard read where placed) on a component holding a group-0 SHEET contact (group 0 among them; one
     step, order-free). NO-SHARED-GROUP (a Maxwell field only): a component not anchored; in the electrostatic reading such an
     entry is served and the fact returned (a list of words)."""
     if field not in ("electrostatic", "maxwell"):
@@ -415,10 +442,26 @@ def check_wall(A, field="electrostatic"):
         raise Refused("NO-SHEET-CONTACT", "components %s of %d; far-face-only groups %s" % ([i for i, s in enumerate(sg) if not s],
                                                                                          len(sg), ff))
     s0 = set().union(*(sg[i] for i in ref))                  # SCH-R29: the groups with a SHEET contact on a group-0 component
-    apart = [i for i, s in enumerate(sg) if not s & s0]
+    ok = np.ones(len(g), bool) if foot is None else np.isin(np.arange(len(g)), [v for v in np.flatnonzero(sh == 2) if foot(v)])
+    s0 |= set().union(*(set(g[(lab == roots[i]) & (sh == 2) & ok].tolist()) for i in ref)) if field == "maxwell" else set()
+    apart = [i for i, s in enumerate(sg) if not s & s0]      # P7M-R22: a FAR-FACE contact on a group-0 component anchors (Maxwell)
     if apart and field == "maxwell":
         raise Refused("NO-SHARED-GROUP", "components %s of %d" % (apart, len(sg)))
+    s1 = set().union(*(sg[i] for i in ref))
+    via = [i for i, s in enumerate(sg) if not s & s1] if field == "maxwell" else []
+    if via:                                                  # anchored through a far face only: its guard read where placed
+        return ["FAR-FACE ANCHOR (Maxwell): components %s of %d, the foot's guard %s" % (via, len(sg), "read" if foot else "at placement")]
     return ["NO-SHARED-GROUP served (electrostatic): components %s of %d" % (apart, len(sg))] if apart else []
+
+
+def check_slots(e):
+    """R9 SLOTS from entry.json alone (SCH-R45: a build without entry.npz is checked too): S1's counts (3D: slots = owned_slots
+    + 1, owned_slots >= 1; a section 1 / 1); a NOT-BUILT 0 / 0 or S1's; cause OWNERSHIP and the entry with no box 0 / 0 only."""
+    s3, n, o, nb = e["family"] == "3D", e["slots"], e["owned_slots"], e["state"] == "NOT-BUILT"
+    s1 = o >= 1 and n == (o + 1 if s3 else 1) and (s3 or o == 1)
+    zero_only = nb and (e["not_built"]["cause"] == "OWNERSHIP" or e["box"]["lo"] == [])
+    if not ((n, o) == (0, 0) if zero_only else s1 or (nb and (n, o) == (0, 0))):
+        raise Refused("SLOTS", "slots %d owned %d (%s%s)" % (n, o, e["state"], ", 0 / 0 only" if zero_only else ""))
 
 
 def check_basis(e, A):
@@ -435,6 +478,8 @@ def check_basis(e, A):
     if np.abs(Gm - np.eye(K)).max() > 1e-10:
         raise Refused("ORTHONORMAL", "%.2e" % np.abs(Gm - np.eye(K)).max())
     built = e["state"] == "BUILT"
+    if built and G - 1 + K > CHECK_ROWS_MAX:                   # F4's precondition (SCH-R47): no BUILT entry above it
+        raise Refused("CHECK", "%d basis rows: above F4's %d (the writer stores it NOT-BUILT, CHECK-ROWS)" % (G - 1 + K, CHECK_ROWS_MAX))
     cells = [(i, t) for i in range(e["slots"]) for t in TYPES] if built else []
     for i, t in cells:
         Q = A["Q_s%d_%s" % (i, t)]
@@ -443,14 +488,18 @@ def check_basis(e, A):
     for m in [k for k in A if k.startswith(("M0_s", "M1_s"))]:     # I4: a section box entry's moments, as Q (R9)
         if np.abs(A[m] - A[m].T).max() > 1e-12 * np.abs(A[m]).max():
             raise Refused("SYMMETRY", m)
-    for i, t in cells if s3 else []:
-        Q = A["Q_s%d_%s" % (i, t)]
-        for c, qc in zip(A["C"], A["QC_s%d_%s" % (i, t)]):
+    for i, t in cells:                                         # R9 CHECK (F4; both families, P10BC-R62)
+        Q, QC, QX = A["Q_s%d_%s" % (i, t)], A["QC_s%d_%s" % (i, t)], A["QX_s%d_%s" % (i, t)]
+        for c, qc in zip(A["C"], QC):
             if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
                 raise Refused("CHECK", "slot %d %s: %.3e against %.3e" % (i, t, c @ Q @ c, qc))
-    want = e["owned_slots"] + 1 if s3 else 1
-    if e["slots"] != want or e["owned_slots"] < 1 or (not s3 and e["owned_slots"] != 1):
-        raise Refused("SLOTS", "slots %d owned %d" % (e["slots"], e["owned_slots"]))
+        if e["converted_from"] is None and not np.array_equal(A["C"].view(np.uint64), check_c(len(Q), G - 1).view(np.uint64)):
+            raise Refused("CHECK", "C is not F4's two sequences (bit for bit)")
+        over = np.abs(QX - A["C"] @ Q) - 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
+        if (over > 0).any():                                   # F4's bar: 1e-9 sqrt(|QC[k]| |Q_jj|) per cross term
+            k, j = np.unravel_index(np.argmax(over), over.shape)
+            raise Refused("CHECK", "slot %d %s: the cross term QX[%d, %d] beyond F4's bar" % (i, t, k, j))
+    check_slots(e)                                             # R9 SLOTS (SCH-R45)
     seen = set()                                               # S2: the DISTINCT pieces, no segment twice
     for i in range(e["owned_slots"]) if s3 and built else []:
         for p, q in A["seg_s%d" % i].tolist():
@@ -496,7 +545,7 @@ def check_stamps(e, idx, item, fam, twice=False):
         raise Refused("LISTING", "%s%s" % (item["name"], " listed twice" if twice else " against its row"))
 
 
-CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG")
+CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG", "OWNERSHIP")   # X2 (OWNERSHIP: P10BC-R57)
 
 
 PROBLEM = {"readings": list, "frames": list, "K": int, "K_cause": str, "K_grow": float}  # B's problem (P6-R8): strict top level
@@ -572,9 +621,16 @@ def nested(e):
         raise Refused("FIELD-TYPE", "state %r not_built %r" % (e["state"], e["not_built"]))
     if e["not_built"] is not None and e["not_built"]["cause"] not in CAUSES:
         raise Refused("FIELD-TYPE", "not_built.cause %r" % e["not_built"]["cause"])
+    b, d = e["box"], 3 if e["family"] == "3D" else 2           # B, X1 (SCH-R45): d numbers a side, or empty on both sides
+    empty = b["lo"] == [] and b["hi"] == []
+    if not (empty and e["state"] == "NOT-BUILT" and e["npz_sha256"] is None) and not \
+            (len(b["lo"]) == len(b["hi"]) == d and all(type(v) in (int, float) for v in b["lo"] + b["hi"])):
+        raise Refused("FIELD-TYPE", "box %r in a %s build (empty on both sides: a NOT-BUILT, npz_sha256 null)" % (b, e["state"]))
     lv = e["limit"]["levels_um"]
     if not all(type(h) in (int, float) for h in lv):
         raise Refused("FIELD-TYPE", "limit.levels_um %r" % (lv,))
+    if not lv and e["converted_from"] is None and e["state"] != "NOT-BUILT":   # B (SCH-R45): a NOT-BUILT's = the levels meshed
+        raise Refused("LEVELS", "limit.levels_um [] in a %s entry not converted" % e["state"])
     if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):  # SCH-R24, R25
         raise Refused("LEVELS", "limit.levels_um %r" % (lv,))
 
@@ -716,6 +772,8 @@ def read_build(store, item, idx, fam, twice=False, path=None, field="electrostat
     (entry, arrays) or raises Refused. path: the directory read (default <store>/<name>; the writer's .partial). field: the
     run's field kind for check_wall (SCH-R26, P7-R31); facts: a list that receives the facts of a build served."""
     d = path or os.path.join(store, item["name"])
+    if not os.path.isfile(os.path.join(d, "entry.json")):                    # R10 LISTING: a listed build that is not stored
+        raise Refused("LISTING", "%s: no stored build" % item["name"])
     e = load_json(os.path.join(d, "entry.json"))                               # R1
     strict(e, FIELDS.get(e.get("family") if isinstance(e, dict) else None, FIELDS["3D"]), "entry.json", "entry_version", 1)
     nested(e)
@@ -735,6 +793,8 @@ def read_build(store, item, idx, fam, twice=False, path=None, field="electrostat
         if facts is not None:
             facts.extend(got)
         check_basis(e, A)                                                      # R8, R9
+    elif e["state"] == "NOT-BUILT":                                          # (a WALL without entry.npz: as before, Z5 (ggg))
+        check_slots(e)                                                         # R9 SLOTS without entry.npz (SCH-R45)
     check_stamps(e, idx, item, fam, twice)                                     # R10
     check_json7(e, idx)                                                        # R11 (draft 7)
     return e, A
@@ -879,6 +939,7 @@ def arrays3d(X, T, group, V, files, src, Qf, entries, combos, seg, z_sheets, R):
         Q = Qf[e["index"]]
         A["Q_s%d_%s" % (e["slot"], e["type"])] = Q[np.ix_(p, p)].copy()
         A["QC_s%d_%s" % (e["slot"], e["type"])] = np.array([Q[0, 0], Q[1, 1]])
+        A["QX_s%d_%s" % (e["slot"], e["type"])] = Q[np.ix_([0, 1], p)].copy()   # F4: Palace's Q(CHECK k, row j) at (k+1, j+3)
     C = np.zeros((2, len(files)))
     for r, comb in enumerate(combos):
         for c, f in comb:
@@ -950,6 +1011,10 @@ def publish(store, idx, e, A, records):
     on the made files, then the rename. The serial is the next free under its parent (I1): a re-make is a NEW build whose
     supersedes names the newest older one, which stays (nothing stored is replaced). SCH-R34: a NOT-BUILT whose stored basis
     fails a wall check is stored WITHOUT it (npz_sha256 null; the refusal in records/build.json 'wall'). Returns the index item."""
+    if e["state"] == "BUILT" and len(e["groups"]) - 1 + e["K"] > CHECK_ROWS_MAX:   # F4's precondition (SCH-R47): the drive
+        e.update(state="NOT-BUILT", slots=0, owned_slots=0, convergence=None,        # set refuses the model: no basis, no response
+                 not_built={"cause": "CONDUCTORS", "chain": ["drive:CHECK-ROWS"], "end_words": {}, "node_h": 0.0})
+        A = None
     parent = os.path.dirname(e["name"])
     pd = os.path.join(store, parent)
     have = sorted(int(n[1:]) for n in (os.listdir(pd) if os.path.isdir(pd) else []) if re.fullmatch(r"b\d{4}", n))
@@ -1026,18 +1091,73 @@ def mark_served(idx, utc):
                 r["served"] = r is new
 
 
+def proc_start(pid):
+    """the start time of a live process on this host (/proc/<pid>/stat field 22, clock ticks since boot), or None when gone."""
+    try:
+        return open("/proc/%d/stat" % int(pid)).read().rsplit(")", 1)[1].split()[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def index_problems(store, idx):
+    """I3's store check of the index (SCH-R38, T15-R21, T15-R26): INDEX-ORDER (a list not in the one order), INDEX-RANK (per
+    list a key with two ranks or two keys sharing one rank), LISTING <name> (a listed build not stored with the row's sha)."""
+    out = set()
+    for rows in (idx["Entries3D"], idx["Sections"]):
+        out |= {"INDEX-ORDER"} if [list_order(r) for r in rows] != sorted(list_order(r) for r in rows) else set()
+        rk, by = {}, {}
+        for r in rows:
+            rk.setdefault(r["key"], set()).add(r["rank"])
+            by.setdefault(r["rank"], set()).add(r["key"]) if r["rank"] is not None else None
+            p = os.path.join(store, r["name"], "entry.json")
+            out |= set() if os.path.isfile(p) and sha256(p) == r["entry_json_sha256"] else {"LISTING " + r["name"]}
+        out |= {"INDEX-RANK"} if any(len(s) > 1 for s in list(rk.values()) + list(by.values())) else set()
+    return sorted(out)
+
+
+def check_library(store, developer=True, field="electrostatic"):
+    """THE STORE CHECK TOOL's library check (SCH-R38): the reader's reading (read_library: another order is read without a
+    word) and the index's own words (index_problems), reported as out['index'], never a refusal of a run."""
+    idx, out = read_library(store, developer, field)
+    return idx, dict(out, **({"index": "; ".join(index_problems(store, idx))} if index_problems(store, idx) else {}))
+
+
+def break_lock(store, lock):
+    """I3 (SCH-R42 = T15-R21): a lock whose owner (its owner file '<host> <pid> <start>') is on this host and gone is broken ONCE,
+    after the stored index passes the store check (it parses, every listed build stored with its sha, the one order): returns
+    'INDEX-LOCK-BROKEN <owner line>'; an owner on another host, alive, unreadable, or an index failing: INDEX-LOCK-STALE (a stop)."""
+    p, ip = os.path.join(lock, "owner"), os.path.join(store, "process-library.json")
+    line = open(p).read().strip() if os.path.isfile(p) else ""
+    f = line.split()
+    gone = len(f) == 3 and f[0] == socket.gethostname() and f[1].isdigit() and proc_start(f[1]) != f[2]
+    try:
+        bad = [w for w in index_problems(store, load_json(ip)) if w != "INDEX-RANK"] if os.path.exists(ip) else []
+    except (Refused, OSError, KeyError, TypeError, AttributeError) as x:
+        bad = ["unparsed: %s" % x]
+    if not gone or bad:
+        raise SystemExit("INDEX-LOCK-STALE %s: owner %r, the index's check %s: the lane stops by name" % (lock, line, bad or "passes"))
+    shutil.rmtree(lock)
+    os.mkdir(lock)
+    return "INDEX-LOCK-BROKEN " + line
+
+
 def write_index(store, idx):
     """I3: the one mutable file, under the store's lock, as .partial + rename."""
     lock = os.path.join(store, ".lock", "index")
     os.makedirs(os.path.dirname(lock), exist_ok=True)
     if idx["Test"] and any(it["served"] for it in idx["Entries3D"] + idx["Sections"]):
         raise SystemExit("REFUSED-INPUT a served build in a test library (SCH-R16)")
+    words = []
     try:
         os.mkdir(lock)                                      # an atomic mkdir: a second writer fails here
     except FileExistsError:
-        raise SystemExit("REFUSED-LOCKED %s: a stale lock is reported, never broken by a writer (I3)" % lock)
+        words.append(break_lock(store, lock))               # SCH-R42: INDEX-LOCK-BROKEN once, or the stop INDEX-LOCK-STALE
+    with open(os.path.join(lock, "owner"), "w") as f:
+        f.write("%s %d %s\n" % (socket.gethostname(), os.getpid(), proc_start(os.getpid())))
     try:
         relist(store, idx)                                  # SCH-R22: a stored build not listed is listed again
+        if "INDEX-RANK" in index_problems(store, idx):     # T15-R26: nothing written, the lane's stop by name
+            raise SystemExit("INDEX-RANK %s: a key with two ranks or two keys sharing one rank: nothing written" % store)
         if not idx["Test"]:
             mark_served(idx, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         p = os.path.join(store, "process-library.json")
@@ -1045,7 +1165,9 @@ def write_index(store, idx):
             f.write(dumps(idx))
         os.replace(p + ".partial", p)
     finally:
+        os.remove(os.path.join(lock, "owner"))
         os.rmdir(lock)
+    return words
 
 
 def new_index(il, sub, profile):
@@ -1253,6 +1375,9 @@ def build_section(store, idx, rep="rep002-F", state="BUILT", not_built=None):
     A = {"xy": canon(Z0["xy"]), "s": Z0["s"], "group": np.array([m[g] if g >= 0 else -1 for g in Z0["group"].tolist()]),
          "L": Z0["L"].T[p[:nl]], "Z": Z0["Z"].T.copy(), "w": Z0["w"]}
     A.update({"Q_s0_%s" % t: Z0["%s@1nm" % t][np.ix_(p, p)].copy() for t in TYPES})
+    A["C"] = check_weights(len(p))                      # O2: its builder ran no check: C by F4, QC and QX from its Q (test only)
+    A.update({"QC_s0_%s" % t: np.einsum("ki,ij,kj->k", A["C"], A["Q_s0_%s" % t], A["C"]) for t in TYPES})
+    A.update({"QX_s0_%s" % t: A["C"] @ A["Q_s0_%s" % t] for t in TYPES})
     lo, hi = np.array([-a, -a]), np.array([a, a])
     wind(A["xy"], None, lo, hi, smp["R"])
     kinds = {g["id"]: g["kind"] for g in smp["groups"]}
@@ -1319,6 +1444,8 @@ def pad_group(e, A):
     e["rep_conductors"].append([])
     A["V"] = np.vstack([np.zeros((1, A["V"].shape[1])), A["V"]])
     A["C"] = np.hstack([np.zeros((2, 1)), A["C"]])
+    for k in [k for k in A if k.startswith("QX_s")]:                   # round 7c: the cross terms padded alike
+        A[k] = np.hstack([np.zeros((2, 1)), A[k]])
     for k in [k for k in A if k.startswith("Q_s")]:
         A[k] = np.pad(A[k], ((1, 0), (1, 0)))
 
@@ -1347,7 +1474,17 @@ FAULTS = [  # (the fault, the name it must be refused by, the plant on (entry, a
     ("a check array inside Q", "CHECK-IN-Q", check_in_q, (), False),
     ("a stamp of the wrong class (image among the compared)", "STAMP-CLASS",
      lambda e, A: e["stamps"].update(image=e["recorded"].pop("image")), (), False)]
-NOCONV = lambda e, A: e.update(converted_from=None)       # noqa: E731
+def noconv(e, A):
+    """a converted build turned into a product one (round 7c fixture): one level when it has none (B), and F4's C with QC, QX
+    re-made from its Q (a product entry holds F4's sequences; the offline C is a converted entry's only)."""
+    e.update(converted_from=None, limit=dict(e["limit"], levels_um=e["limit"]["levels_um"] or [0.001]))
+    if "C" in A:
+        A["C"] = check_weights(A["C"].shape[1])
+        for k in [k for k in A if k.startswith("Q_s")]:
+            A["QC" + k[1:]], A["QX" + k[1:]] = np.einsum("ki,ij,kj->k", A["C"], A[k], A["C"]), A["C"] @ A[k]
+
+
+NOCONV = noconv
 CASES3 = [  # ROUND 3 (MAJOR-1, MAJOR-2): (the case, the word wanted, the plant, the index's change, the row's change, Developer)
     ("a segment twice (seg_s0's first row repeated)", "REFUSED SLOTS",
      lambda e, A: A.update(seg_s0=np.concatenate([A["seg_s0"], A["seg_s0"][:1]])), {}, {}, True),

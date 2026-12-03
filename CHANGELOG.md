@@ -626,6 +626,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     THE STATION RECORD (the own sheet's substrate side, K, K_cause, K_grow) is read beside the
     station file by `stations.read_record` (the lookup stage's form; a station on a sheet of
     no side refused `SHEET-SIDE`). Palace's compiled code does not read these files.
+  - THE 2D SECTION BUILDER'S CHECK DRIVES (the shared schema page of record, draft 7c2, with
+    ruling SCH-R49 on its F4): every build drives CHECK and CHECK2 as Palace's Index 1 and 2,
+    each one source combining every basis row by `drive.check_weights` (a mode row by the
+    page's two dense formulas, a lift row by 0 or 1, since Palace holds a source's terminals
+    at exactly 1 V); `entry.npz` of a BUILT section gains `QC_s0_<T>`, `QX_s0_<T>` (the
+    cross terms) and `C`, checked at write against c^T Q c and the bar 1e-9 sqrt(|QC| |Q_jj|)
+    (`CHECK`); a model of more than 256 basis rows is stored NOT-BUILT, cause `CONDUCTORS`,
+    chain word `drive:CHECK-ROWS`; the trace tool writes `check.csv`, `check2.csv` first; the
+    recipe version is `p10a-2.0.0`. Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in

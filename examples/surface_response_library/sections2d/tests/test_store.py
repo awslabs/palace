@@ -17,6 +17,7 @@ import numpy as np
 
 from limit import convergence as LC
 from sections2d import build as B
+from sections2d import drive as DV
 from sections2d import smp as S
 from sections2d import stations as STN
 from sections2d import store as ST
@@ -25,7 +26,8 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader (a byte copy, sha256 ad2dfd25..., page 7b,
+# The schema page's REFERENCE writer and reader (the tool of record of page 7c2, sha256
+# 39eb6424..., its one function of C replaced by ruling SCH-R49's: the fixture's header;
 # ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
@@ -137,14 +139,18 @@ class StoreTest(unittest.TestCase):
         A, arr = np.load(os.path.join(d, "entry.npz")), np.load(
             os.path.join(self.built, "build.npz")
         )
+        checks = ["%s_s0_%s" % (a, t) for a in ("QC", "QX") for t in ST.TYPES] + ["C"]
         self.assertEqual(
             list(A.keys()),
-            ["xy", "s", "group", "L", "Z", "w", "Q_s0_SA", "Q_s0_MS", "Q_s0_MA"],
+            ["xy", "s", "group", "L", "Z", "w", "Q_s0_SA", "Q_s0_MS", "Q_s0_MA"] + checks,
         )
         # groups: 0 the ground (the reference), 1 the strip; one lift, then the 80 modes
         self.assertEqual([g["kind"] for g in e["groups"]], ["GROUND", "OWN"])
         np.testing.assert_array_equal(A["L"], arr["L"].T)
         np.testing.assert_array_equal(A["Q_s0_SA"], arr["SA@served"])
+        np.testing.assert_array_equal(A["C"], DV.check_weights(1, 80))  # F4 (SCH-R49)
+        self.assertEqual(A["QX_s0_SA"].shape, (2, 81))
+        self.assertEqual(e["name"].split("/")[2], ST.RECIPE_VERSION)  # F6: p10a-2.0.0
         self.assertEqual(
             e["limit"],
             {
@@ -280,6 +286,23 @@ class StoreTest(unittest.TestCase):
             )
             ST.publish_batch(store, [row], index_writer)
             self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_more_rows_than_the_checks_hold_is_stored_not_built_conductors(self):
+        """F4's precondition (SCH-R47): G - 1 + K above 256 rows is refused before any leg,
+        stored NOT-BUILT, cause CONDUCTORS, chain word drive:CHECK-ROWS, no entry.npz."""
+        work = os.path.join(self.tmp, "rows")
+        palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+        rec = B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=256), palace)
+        self.assertEqual((rec["causes"], "attempts" in rec), (["CHECK-ROWS"], False))
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertTrue(line.startswith("ENTRY NOT-BUILT "), line)
+        with open(os.path.join(store, row["name"], "entry.json")) as f:
+            nb = json.load(f)["not_built"]
+        self.assertEqual((nb["cause"], nb["chain"]), ("CONDUCTORS", ["drive:CHECK-ROWS"]))
+        self.assertFalse(os.path.exists(os.path.join(store, row["name"], "entry.npz")))
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
 
     def test_a_remake_is_a_new_serial_that_supersedes_and_nothing_is_replaced(self):
         store = self.store()
@@ -453,7 +476,7 @@ class StoreTest(unittest.TestCase):
         # review MINOR-1: X2's map, one planted NOT-BUILT record a cause (WALL is a state)
         page = {"MESHER": "MESH-GATE", "GATE-G7": "MESH-GATE", "SOLVE": "LEG"}
         page.update({"SIGNAL-TWICE": "LEG", "LIMIT": "LEG", "CONVERGENCE": "CONVERGENCE"})
-        page["PROFILE"] = "PROFILE"
+        page.update(PROFILE="PROFILE", **{"CHECK-ROWS": "CONDUCTORS"})
         work = os.path.join(self.tmp, "nb-causes")
         shutil.copytree(self.built, work)
         with open(os.path.join(work, "build-record.json")) as f:
@@ -510,6 +533,39 @@ class StoreTest(unittest.TestCase):
                 A = {k: v.copy() for k, v in good.items()}
                 plant(A)
                 self.assertEqual(ST.check_arrays(A, e), name)
+        swap = [0, 2, 1] + list(range(3, 81))  # P10BC-R62 (4): a row's trace swapped
+
+        def rows_swapped(
+            A,
+        ):  # on a response whose rows differ (the planted Palace's do not)
+            s = np.arange(1.0, 82.0) / 81.0
+            for t in ST.TYPES:
+                Q = A["Q_s0_" + t] * np.outer(s, s)
+                A.update({"Q_s0_" + t: Q, "QX_s0_" + t: A["C"] @ Q})
+                A["QC_s0_" + t] = np.array([c @ Q @ c for c in A["C"]])
+            self.assertIsNone(ST.check_arrays(A, e))
+            A["Q_s0_SA"] = A["Q_s0_SA"][np.ix_(swap, swap)].copy()
+
+        checks = {  # R9 CHECK (F4 as SCH-R49 rules it), each planted alone
+            "one rows-rows entry 1e-6 relative": lambda A: A["Q_s0_SA"].__setitem__(
+                (3, 3), A["Q_s0_SA"][3, 3] * (1 + 1e-6)
+            ),
+            "two rows swapped": rows_swapped,
+            "a cross term": lambda A: A["QX_s0_MA"].__setitem__(
+                (1, 5), A["QX_s0_MA"][1, 5] * 1.001
+            ),
+            "a check's energy": lambda A: A["QC_s0_MS"].__setitem__(
+                0, A["QC_s0_MS"][0] * (1 + 1e-6)
+            ),
+            "C not the weights": lambda A: A["C"].__setitem__((0, 0), 0.5),
+        }
+        for name, plant in checks.items():
+            with self.subTest(fault=name):
+                A = {k: v.copy() for k, v in good.items()}
+                plant(A)
+                self.assertEqual(ST.check_arrays(A, e), "CHECK")
+        A = dict(good, QX_s0_SA=np.full_like(good["QX_s0_SA"], np.nan))
+        self.assertEqual(ST.check_arrays(A, e), "NONFINITE")
 
     def test_levels_and_the_not_built_pairing_are_checked_by_the_writer(self):
         # SCH-R24, R25: planted on copies of the built work directory's record
@@ -692,10 +748,10 @@ class LayoutTest(unittest.TestCase):
 
     def test_the_groups_are_numbered_by_their_smallest_metal_vertex(self):
         smp = self.smp()  # ids: gnd 0, sig 1, q2 2, q3 3 (the facing sheet's, at x = -a)
-        self.assertEqual(ST.group_order(smp), [0, 3, 1, 2])
-        kinds = [g["kind"] for g in ST.groups_field(smp, ST.group_order(smp))]
+        self.assertEqual(DV.group_order(smp), [0, 3, 1, 2])
+        kinds = [g["kind"] for g in ST.groups_field(smp, DV.group_order(smp))]
         self.assertEqual(kinds, ["GROUND", "OTHER", "OWN", "OTHER"])
-        served = [g["served"] for g in ST.groups_field(smp, ST.group_order(smp))]
+        served = [g["served"] for g in ST.groups_field(smp, DV.group_order(smp))]
         self.assertEqual(served, [False, False, True, False])  # the own conductor's only
 
     def test_the_lifts_and_q_are_stored_in_the_page_order(self):
@@ -708,12 +764,17 @@ class LayoutTest(unittest.TestCase):
         }
         arr.update(L=L, Z=np.zeros((n, K)), w=np.ones(K))
         Q = np.diag([1.0, 2.0, 3.0, 10.0, 11.0])  # lifts of ids 1, 2, 3, then the modes
+        X = np.array([[7.0, 0.5, 21.0, 22.0, 23.0, 24.0, 25.0], [0.5, 8.0] + [0.0] * 5])
         arr.update({"%s@served" % t: Q for t in ST.TYPES})
-        A = ST.entry_arrays(arr, smp, ST.group_order(smp), 3, True)
+        arr.update({"%s#check@served" % t: X for t in ST.TYPES})  # CHECK, CHECK2's rows
+        A = ST.entry_arrays(arr, smp, DV.group_order(smp), 3, True)
         self.assertEqual(
             A["L"][:, 0].tolist(), [3.0, 1.0, 2.0]
         )  # groups 1, 2, 3 = ids 3, 1, 2
         self.assertEqual(np.diag(A["Q_s0_MS"]).tolist(), [3.0, 1.0, 2.0, 10.0, 11.0])
+        self.assertEqual(A["QC_s0_SA"].tolist(), [7.0, 8.0])  # F4: Palace's (1, 1), (2, 2)
+        self.assertEqual(A["QX_s0_SA"][0].tolist(), [23.0, 21.0, 22.0, 24.0, 25.0])
+        self.assertEqual(A["C"].tolist(), DV.check_weights(3, 2).tolist())
 
 
 class ConvergenceFieldTest(unittest.TestCase):

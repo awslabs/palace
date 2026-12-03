@@ -34,7 +34,10 @@ these files.
 [--levels 0.002,0.001] [--thin meshed]` (from `examples/surface_response_library`): the SMP
 is refused first if the builder does not build it (`PROFILE`: a profile it does not draw or
 its films and gaps cannot hold; `WALL`: a dielectric step while the wall section is not
-served, or one it cannot draw); else the drive set is made, every leg is meshed, gated and
+served, or one it cannot draw; `CHECK-ROWS`: more than 256 basis rows); else the drive set
+is made (Palace's Index 1 and 2 are the check drives CHECK and CHECK2 of the page's F4 as
+ruling SCH-R49 rules it, `drive.check_weights`: a mode row by F4's two dense formulas, a
+lift row by 0 or 1; the basis rows from Index 3), every leg is meshed, gated and
 solved at the corner levels (the finest also at the orders p - 1 and p + 1 for the
 convergence record of `limit/`), retried once at half the levels and growth, and the served
 Q is written with the stamps into the work directory `OUT` (its `build.json` record names

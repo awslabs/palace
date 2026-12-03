@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The store of a 2D section build: one BUILD of the library written as the shared schema
-page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7b by decision
-2498, sha256 2ea4fe1e4794b11b2ef99445a9de0a20dc5f943eb288ef5db29bcb71ca921fe0; page sections
-cited).
+page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7c2, sha256
+91629d9c54c420efe795facac05615a34fd3b2d50be8273deca73c6524127d41, with ruling SCH-R49 on
+its F4: the check drives' lift weights 0 or 1; page sections cited).
 
 A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
 form>/b<NNNN> (I1) holding entry.json (B), entry.npz (F: numpy.savez, every member stored,
@@ -57,9 +57,9 @@ from . import mesh2d as MH
 from . import smp as S
 from . import stations as STN
 
-PAGE_SHA256 = "2ea4fe1e4794b11b2ef99445a9de0a20dc5f943eb288ef5db29bcb71ca921fe0"
+PAGE_SHA256 = "91629d9c54c420efe795facac05615a34fd3b2d50be8273deca73c6524127d41"
 ENTRY_VERSION = 1
-RECIPE_VERSION = "p10a-1.0.0"
+RECIPE_VERSION = "p10a-2.0.0"  # F6: moves with F4 (the check drives, QC, QX and C)
 TYPES = ("SA", "MS", "MA")
 PROFILE_KEYS = (
     "MetalThickness",
@@ -77,7 +77,9 @@ CAUSE_OF = {
     "LIMIT": "LEG",
     "CONVERGENCE": "CONVERGENCE",
     "PROFILE": "PROFILE",
+    "CHECK-ROWS": "CONDUCTORS",  # X2: more basis rows than F4's precondition (SCH-R47)
 }
+CHAIN_WORD = {"CHECK-ROWS": "drive:CHECK-ROWS"}  # X2's chain word of a cause with no leg
 # The section builder's constants stamped on every entry (T1): sections are built with
 # perfect conductors and no crack.
 METAL_LAW, CRACK_FORM = "PEC", "NONE"
@@ -209,24 +211,6 @@ def profile_stamp(smp):
     return sha256_of(json.dumps(five, separators=(",", ":")).encode())[:16]
 
 
-def group_order(smp):
-    """G2: the SMP's group ids in the page's canonical order: the reference first (the
-    ground if any metal is ground, else the own conductor: smp.py's rule), then the others
-    by their smallest metal vertex (x, then y; an own film's lowest vertex at y = 0, a
-    facing film's at g - t)."""
-    first = {}
-    sheets = [(smp["own"], 0.0)]
-    if smp["facing"]:
-        sheets.append(
-            (smp["facing"]["intervals"], smp["facing"]["g"] - smp["profile"]["t"])
-        )
-    for ivs, y in sheets:
-        for x0, x1, _, g in ivs:
-            if g != smp["reference"]:
-                first[g] = min(first.get(g, (np.inf, np.inf)), (min(x0, x1), y))
-    return [smp["reference"]] + sorted(first, key=lambda g: (first[g], g))
-
-
 def groups_field(smp, order):
     """B: one row a group in the canonical order: kind, served (holds the own edge's metal),
     the sheets it lies on (0 own, 1 facing): information, never an index."""
@@ -305,11 +289,10 @@ def station_record(station, rec, smp):
 def entry_arrays(arr, smp, order, nl, built):
     """F2 in the page's layout: the knots (xy with one canonical zero, s, group in the
     canonical numbering), the basis as ROWS (L: the lifts in group order 1..G-1, Z: the
-    modes), w, and for a BUILT build the served Q of each Type over those rows."""
-    m = {g: k for k, g in enumerate(order)}
-    lift_groups = sorted(g for g in m if g != smp["reference"])
-    perm = [lift_groups.index(order[k]) for k in range(1, len(order))]
-    perm += [nl + j for j in range(arr["Z"].shape[1])]
+    modes), w, and for a BUILT build the served Q of each Type over those rows, the checks'
+    QC and QX (F4) and their weights C (drive.check_weights)."""
+    m, K = {g: k for k, g in enumerate(order)}, arr["Z"].shape[1]
+    perm = DV.stored_rows(smp, dict.fromkeys(g for g in m if g != smp["reference"]), K)
     out = {
         "xy": np.asarray(arr["xy"], float) + 0.0,
         "s": np.asarray(arr["s"], float) + 0.0,
@@ -320,11 +303,13 @@ def entry_arrays(arr, smp, order, nl, built):
         "Z": np.ascontiguousarray(np.asarray(arr["Z"]).T),
         "w": np.asarray(arr["w"], float),
     }
-    if built:
+    if built:  # F4: QC at the checks' own columns 0, 1; QX over the rows from column 2
+        out["C"], x, nd = DV.check_weights(nl, K), B.CHECK_SUFFIX, nl + K
         for t in TYPES:
-            out["Q_s0_%s" % t] = np.ascontiguousarray(
-                arr["%s@served" % t][np.ix_(perm, perm)]
-            )
+            q, X = arr["%s@served" % t], arr["%s%s@served" % (t, x)]
+            out["Q_s0_%s" % t] = np.ascontiguousarray(q[np.ix_(perm, perm)])
+            out["QC_s0_%s" % t] = np.array([X[0, 0], X[1, 1]])
+            out["QX_s0_%s" % t] = np.ascontiguousarray(X[:, 2 : 2 + nd][:, perm])
     return out
 
 
@@ -473,7 +458,7 @@ def state_of(rec, smp):
     node_h = float(rec.get("core_s", 0.0)) / 3600.0 / 64.0
     nb = {
         "cause": CAUSE_OF[B.cause_of(cause)],
-        "chain": chain or [cause],
+        "chain": chain or [CHAIN_WORD.get(cause, cause)],
         "end_words": words,
     }
     nb["node_h"] = node_h
@@ -484,7 +469,7 @@ def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
     """B: entry.json of one build (name, serial, supersedes, npz_sha256 set at publish);
     station: the representative station's record (station_record)."""
     K, K_cause, rec["K_check"] = station_record(station, rec, smp)
-    order, proc = group_order(smp), S.process(smp)
+    order, proc = DV.group_order(smp), S.process(smp)
     a, legs = float(smp["a"]), rec.get("attempts", [{}])[-1].get("legs", [])
     conv = rec.get("attempts", [{}])[-1].get("convergence")
     levels = rec.get("levels_um") or B.built_levels(
@@ -563,10 +548,13 @@ def recorded_field(rec, legs, work):
 
 
 def member_names(state):
-    """F2's members of a section entry: the basis, and the served Q of a BUILT build only
-    (NOT-BUILT and WALL: the basis only, X1, X4)."""
+    """F2's members of a section entry: the basis, and of a BUILT build only the served Q,
+    the checks' QC and QX and their weights C (F4; NOT-BUILT and WALL: the basis only, X1,
+    X4)."""
     names = ["xy", "s", "group", "L", "Z", "w"]
-    return names + (["Q_s0_%s" % t for t in TYPES] if state == "BUILT" else [])
+    if state != "BUILT":
+        return names
+    return names + ["%s_s0_%s" % (a, t) for a in ("Q", "QC", "QX") for t in TYPES] + ["C"]
 
 
 def check_entry(e):
@@ -587,7 +575,8 @@ def check_entry(e):
 def check_arrays(A, e):
     """The writer's checks of the section R lines on its own arrays before the rename (P2):
     ZERO (C3), INDEX and GROUPS (R5), NORMAL-INWARD (N5), BASIS and ORTHONORMAL (R8),
-    SYMMETRY and NONFINITE (R9, R3). Returns the first failure's name or None."""
+    SYMMETRY, CHECK (check_rows) and NONFINITE (R9, R3). Returns the first failure's name or
+    None."""
     xy, g, G = A["xy"], A["group"], len(e["groups"])
     if any(np.signbit(v) and v == 0.0 for v in xy.ravel()) or not all(
         map(np.isfinite, xy.ravel())
@@ -625,6 +614,29 @@ def check_arrays(A, e):
         Q = A["Q_s0_%s" % t]
         if not np.all(np.isfinite(Q)) or np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             return "SYMMETRY"
+    return check_rows(A) if "C" in A else None
+
+
+def check_rows(A):
+    """R9 CHECK on a BUILT section's arrays (F4 as SCH-R49 rules it): C bit for bit the
+    weights of drive.check_weights over at most CHECK_ROWS_MAX rows; c_k^T Q c_k = QC[k]
+    within 1e-9 |QC[k]| and (c_k^T Q)_j = QX[k, j] within 1e-9 sqrt(|QC[k]| |Q_jj|), each
+    Type. Returns CHECK, NONFINITE or None."""
+    nl, K = len(A["L"]), len(A["Z"])
+    want = DV.check_weights(nl, K)
+    if nl + K > DV.CHECK_ROWS_MAX or A["C"].shape != want.shape:
+        return "CHECK"
+    if not np.array_equal(A["C"].view(np.uint64), want.view(np.uint64)):
+        return "CHECK"
+    for t in TYPES:
+        Q, QC, QX = (A["%s_s0_%s" % (a, t)] for a in ("Q", "QC", "QX"))
+        if not (np.all(np.isfinite(QC)) and np.all(np.isfinite(QX))):
+            return "NONFINITE"
+        if any(abs(c @ Q @ c - qc) > 1e-9 * abs(qc) for c, qc in zip(A["C"], QC)):
+            return "CHECK"
+        bar = 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
+        if (np.abs(QX - A["C"] @ Q) > bar).any():
+            return "CHECK"
     return None
 
 
@@ -704,7 +716,7 @@ def publish(part, target, work, rec, smp, e, state):
     problem = check_entry(e)
     if os.path.exists(path):
         arr = dict(np.load(path))
-        A = entry_arrays(arr, smp, group_order(smp), rec["n_lift"], state == "BUILT")
+        A = entry_arrays(arr, smp, DV.group_order(smp), rec["n_lift"], state == "BUILT")
         e["npz_sha256"] = write_npz(part, A, state)
         problem = problem or check_arrays(A, e)
     elif state == "BUILT":
@@ -817,10 +829,11 @@ def publish_batch(store, rows, index_writer):
 
 
 def make_traces(entry_dir, outdir):
-    """P3 for a section: the DataFiles of the stored basis rows (lift<group>.csv by the
-    representative's group id, mode<j>.csv) as closed x,y,z,V curves through the stored
-    knots, and trace-manifest.tsv, written as <outdir>.partial and renamed. Returns TRACES-
-    OK or REFUSED-INPUT."""
+    """P3 for a section: the DataFiles in Palace's Index order, CHECK and CHECK2 (check.csv,
+    check2.csv: the stored C over the stored rows, drive.check_trace) of a BUILT entry, then
+    the stored basis rows (lift<group>.csv by the representative's group id, mode<j>.csv),
+    as closed x,y,z,V curves through the stored knots, and trace-manifest.tsv, written as
+    <outdir>.partial and renamed. Returns TRACES-OK or REFUSED-INPUT."""
     with open(os.path.join(entry_dir, "entry.json")) as f:
         e = json.load(f)
     if e["npz_sha256"] is None or os.path.exists(outdir):
@@ -834,7 +847,13 @@ def make_traces(entry_dir, outdir):
     os.makedirs(part)
     names = ["lift%02d.csv" % e["rep_conductors"][k][0] for k in range(1, len(e["groups"]))]
     names += ["mode%03d.csv" % j for j in range(len(A["Z"]))]
-    for name, row in zip(names, np.vstack([A["L"], A["Z"]])):
+    rows = list(np.vstack([A["L"], A["Z"]]))
+    if "C" in A.files:
+        names, rows = (
+            list(B.CHECK_FILES) + names,
+            [DV.check_trace(c, rows) for c in A["C"]] + rows,
+        )
+    for name, row in zip(names, rows):
         DV.write_trace(os.path.join(part, name), kn, row)
     lines = []
     for name in sorted(names):
