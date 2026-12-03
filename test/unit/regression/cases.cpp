@@ -34,6 +34,7 @@
 #include "fixtures.hpp"
 
 #include "regression_helpers.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
@@ -1300,6 +1301,156 @@ palace::test::CustomCheck TestWavePortShortedGuide(CircularWaveguideTE11 guide,
       CHECK(std::abs(std::log(std::abs(S)) - decay) <=
             rtol_analytic * std::abs(decay) + 1.0e-6);
       CHECK(std::abs(S - S_ref) <= rtol * std::abs(S_ref) + 1.0e-12);
+    }
+  };
+}
+
+// TestWavePortLossless, and a reference-free check of the reflection S₁₁ = −exp(−2ikₙL) of
+// the TM01 port mode of a lossless circular waveguide of radius a and length L (in m),
+// shorted at the far end, filled with a dielectric of relative permittivity εᵣ and a
+// permeability with the relative permeability μₜ in the plane of the port: kₙ² = μₜ εᵣ
+// (ω / c₀)² − (χ₀₁ / a)², with the first zero χ₀₁ of J₀, which does not depend on the
+// permeability along the guide. S₁₁ is compared to it within atol.
+palace::test::CustomCheck TestWavePortShortedGuideTM01(double eps_r, double mu_t, double a,
+                                                       double length, double atol)
+{
+  return [eps_r, mu_t, a, length, atol](palace::Table &actual, palace::Table &reference,
+                                        const std::filesystem::path &path)
+  {
+    TestWavePortLossless(1.0e-3)(actual, reference, path);
+    const palace::Column *f = nullptr, *abs_s = nullptr, *arg_s = nullptr;
+    for (auto &column : actual)
+    {
+      if (column.header_text == "f (GHz)")
+      {
+        f = &column;
+      }
+      else if (column.header_text == "|S[1][1]| (dB)")
+      {
+        abs_s = &column;
+      }
+      else if (column.header_text == "arg(S[1][1]) (deg.)")
+      {
+        arg_s = &column;
+      }
+    }
+    REQUIRE(f != nullptr);
+    REQUIRE(abs_s != nullptr);
+    REQUIRE(arg_s != nullptr);
+    constexpr double chi01 = 2.404825557695773;
+    for (std::size_t r = 0; r < actual.n_rows(); r++)
+    {
+      const double k =
+          2.0 * std::numbers::pi * f->data[r] * 1.0e9 / palace::electromagnetics::c0_;
+      const double kn = std::sqrt(mu_t * eps_r * k * k - (chi01 / a) * (chi01 / a));
+      const std::complex<double> S = std::polar(std::pow(10.0, abs_s->data[r] / 20.0),
+                                                arg_s->data[r] * std::numbers::pi / 180.0);
+      const std::complex<double> S_exact =
+          -std::exp(std::complex<double>(0.0, -2.0 * kn * length));
+      INFO("f = " << f->data[r] << " GHz: S11 = " << S << ", analytic " << S_exact);
+      CHECK(std::abs(S - S_exact) <= atol);
+    }
+  };
+}
+
+// A reference-free check of the transmission of a matched mode, with the propagation
+// constant kn(k) for the free-space wavenumber k (in 1/m), through a uniform guide of
+// length L (in m) between two wave ports: |S₁₁| below s11_max_db, and S₂₁ = exp(−ikₙL)
+// within atol (without kn, only |S₁₁|), and for a lossless guide TestWavePortLossless.
+palace::test::CustomCheck
+TestWavePortMatchedGuide(std::function<std::complex<double>(double)> kn, double length,
+                         double s11_max_db, double atol, bool lossless = true)
+{
+  return [kn, length, s11_max_db, atol, lossless](palace::Table &actual,
+                                                  palace::Table &reference,
+                                                  const std::filesystem::path &path)
+  {
+    if (lossless)
+    {
+      TestWavePortLossless(1.0e-3)(actual, reference, path);
+    }
+    const palace::Column *f = nullptr, *abs_s11 = nullptr, *abs_s21 = nullptr,
+                         *arg_s21 = nullptr;
+    for (auto &column : actual)
+    {
+      if (column.header_text == "f (GHz)")
+      {
+        f = &column;
+      }
+      else if (column.header_text == "|S[1][1]| (dB)")
+      {
+        abs_s11 = &column;
+      }
+      else if (column.header_text == "|S[2][1]| (dB)")
+      {
+        abs_s21 = &column;
+      }
+      else if (column.header_text == "arg(S[2][1]) (deg.)")
+      {
+        arg_s21 = &column;
+      }
+    }
+    REQUIRE(f != nullptr);
+    REQUIRE(abs_s11 != nullptr);
+    REQUIRE(abs_s21 != nullptr);
+    REQUIRE(arg_s21 != nullptr);
+    for (std::size_t r = 0; r < actual.n_rows(); r++)
+    {
+      INFO("f = " << f->data[r] << " GHz: |S11| = " << abs_s11->data[r] << " dB");
+      CHECK(abs_s11->data[r] < s11_max_db);
+      if (kn)
+      {
+        const double k =
+            2.0 * std::numbers::pi * f->data[r] * 1.0e9 / palace::electromagnetics::c0_;
+        const std::complex<double> S =
+            std::polar(std::pow(10.0, abs_s21->data[r] / 20.0),
+                       arg_s21->data[r] * std::numbers::pi / 180.0);
+        const auto S_exact = std::exp(std::complex<double>(0.0, -1.0) * kn(k) * length);
+        INFO("S21 = " << S << ", analytic " << S_exact);
+        CHECK(std::abs(S - S_exact) <= atol);
+      }
+    }
+  };
+}
+
+// Reference-free check of the propagation constants in mode-kn.csv: each of the expected
+// kₙ(k) for the free-space wavenumber k = ω/c₀ (in 1/m) at freq_ghz is one of the modes,
+// within rtol.
+palace::test::CustomCheck
+TestBoundaryModeKn(double freq_ghz,
+                   std::vector<std::function<std::complex<double>(double)>> expected,
+                   double rtol)
+{
+  return [freq_ghz, expected, rtol](palace::Table &actual, palace::Table &,
+                                    const std::filesystem::path &)
+  {
+    const palace::Column *re = nullptr, *im = nullptr;
+    for (auto &column : actual)
+    {
+      if (column.header_text == "Re{kn} (1/m)")
+      {
+        re = &column;
+      }
+      else if (column.header_text == "Im{kn} (1/m)")
+      {
+        im = &column;
+      }
+    }
+    REQUIRE(re != nullptr);
+    REQUIRE(im != nullptr);
+    const double k =
+        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / palace::electromagnetics::c0_;
+    for (const auto &kn_fn : expected)
+    {
+      const auto kn = kn_fn(k);
+      bool found = false;
+      for (std::size_t r = 0; r < actual.n_rows(); r++)
+      {
+        found = found || std::abs(std::complex<double>(re->data[r], im->data[r]) - kn) <=
+                             rtol * std::abs(kn);
+      }
+      INFO("expected kn = " << kn);
+      CHECK(found);
     }
   };
 }
@@ -2890,17 +3041,180 @@ TEST_CASE("cylinder_driven_wave_tm", "[Serial][Parallel][GPU][Regression]")
 }
 
 // TM01 (E_n != 0) driven through a uniaxial-anisotropic mu (mu_t != mu_z); mu_x = mu_y
-// keeps TM01 clean so the anisotropic mu^-1 path must still give Sum_i |S_i1|^2 = 1.
-// Rotated mu is covered by the WavePortData reconstruction unit test.
+// keeps TM01 clean so the anisotropic mu^-1 path must still give Sum_i |S_i1|^2 = 1, and
+// the port mode has the propagation constant of mu_t (about 90.2 1/m), for which the
+// short at the far end gives S11 = -exp(-2 i kn L): here within 4e-3 (0.2 degrees), and
+// within 8e-2 with the propagation constant of 75.2 1/m of the unrotated mu^-1, so that
+// 1e-2 tells them apart. The rectangular_guide cases cover a mu anisotropic in the plane
+// of the port.
 TEST_CASE("cylinder_driven_wave_tm_aniso", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-3;
   opts.atol = 1.0e-16;
   opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.custom_checks["port-S.csv"] = TestWavePortLossless(1.0e-3);
+  opts.custom_checks["port-S.csv"] =
+      TestWavePortShortedGuideTM01(2.08, 1.5, 2.74e-2, 5.48e-2, 1.0e-2);
   palace::test::RunRegressionCase("cylinder", "driven_wave_tm_aniso.json",
                                   "driven_wave_tm_aniso", opts);
+}
+
+// A uniform PEC guide, W x H x L = 1 x 0.4 x 1 m, at 0.5 GHz, between two wave ports, with
+// μ = diag(μx, μy, μz) = diag(2, 3, 1): the port mode with E along y has kₙ² = μx (k² -
+// (π/W)²/μz), the propagation constant of μy without the rotation of μ⁻¹ in the plane of
+// the port, and with the rotated μ⁻¹ of the port boundary condition and of the n×H of the
+// mode, S₂₁ = exp(−ikₙL) (here within 6e-3) and |S₁₁| is small (−67 dB here). The mode
+// with E along x, selected with its target, has kₙ² = μy (k² - (π/H)²/μz). With μ rotated
+// by 30 degrees in the plane of the ports, the modes have no closed form, and |S₁₁| (−71 dB
+// here) and |S₁₁|² + |S₂₁|² = 1 are checked.
+TEST_CASE("rectangular_guide_driven_aniso_te10", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k) { return std::sqrt(2.0 * (k * k - std::pow(std::numbers::pi, 2))); },
+      1.0, -50.0, 1.5e-2);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_te10.json",
+                                  "aniso_te10", opts);
+}
+
+TEST_CASE("rectangular_guide_driven_aniso_te01", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k)
+      { return std::sqrt(3.0 * (k * k - std::pow(std::numbers::pi / 0.4, 2))); }, 1.0,
+      -50.0, 1.5e-2);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_te01.json",
+                                  "aniso_te01", opts);
+}
+
+TEST_CASE("rectangular_guide_driven_aniso_rotated", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide({}, 1.0, -50.0, 0.0);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_rotated.json",
+                                  "aniso_rotated", opts);
+}
+
+// A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
+// absorbing sides x = 0 and x = W of second order, between two wave ports, at 0.4 to 0.6
+// GHz: the port mode is that of test::ExactAbsorbingParallelPlateKn, and with the term of
+// the second-order condition along the edges of the ports on the sides, which the
+// absorbing faces beyond the ports give the port boundary condition, S₂₁ = exp(−ikₙL)
+// (here within 4e-3) and |S₁₁| is small (−79 dB or less here, against −30 dB or more
+// without the edge term).
+TEST_CASE("rectangular_guide_driven_absorbing_edges", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k)
+      { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.5, k, 0, 2); }, 2.0,
+      -70.0, 1.0e-2, false);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_absorbing_edges.json",
+                                  "absorbing_edges", opts);
+}
+
+// The guide of rectangular_guide_driven_absorbing_edges at 0.5 GHz, with the m = 1 mode of
+// Hₓ = 0 at its ports, whose curl normal to the absorbing sides vanishes: it has the kₙ of
+// the first-order condition (test::ExactAbsorbingParallelPlateKn), and the two parts of the
+// term of the second-order condition along the edges of the ports, from ∇ₜEₙ and ikₙEₜ,
+// cancel (without the first, |S₁₁| is −49 dB instead of −98 dB).
+TEST_CASE("rectangular_guide_driven_absorbing_edges_m1",
+          "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
+  opts.paraview_fields = false;
+  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
+      [](double k)
+      { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.5, k, 1, 1); }, 2.0,
+      -70.0, 1.0e-2, false);
+  palace::test::RunRegressionCase("rectangular_guide", "driven_absorbing_edges_m1.json",
+                                  "absorbing_edges_m1", opts);
+}
+
+// The cross-section z = 0 of the guide of rectangular_guide_driven_aniso_te10, extracted
+// from the 3D mesh: with μ of principal values (2, 1.5, 1) rotated by 30 degrees about y,
+// tilted from the normal of the cross-section, the mode with E along y, a principal axis,
+// has kₙ² = μxx (k² - (μ⁻¹)zz (π/W)²), with the inverse of the in-plane block of μ and the
+// normal part of μ⁻¹ (the mode is 0.37% off with the normal part of μ inverted instead,
+// see RotateMaterialDefinitions). With absorbing sides x = 0 and x = W of second order
+// instead, the fundamental mode is that of test::ExactAbsorbingParallelPlateKn. The
+// BoundaryMode cases ask for the mode they check only: the modes odd about x = W/2, such as
+// the one with E along y varying twice along x, are orthogonal to the start vector of the
+// eigenvalue solver, so that it finds them through roundoff only, and their index is not
+// reliable (#1172).
+TEST_CASE("rectangular_guide_boundarymode_tilted", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.paraview_fields = false;
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
+  const double mu_xx = 2.0 * c * c + s * s, muinv_zz = 0.5 * s * s + c * c;
+  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(
+      0.5,
+      {[=](double k) -> std::complex<double>
+       { return std::sqrt(mu_xx * (k * k - muinv_zz * std::pow(std::numbers::pi, 2))); }},
+      1.0e-6);
+  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_tilted.json", "tilted",
+                                  opts);
+}
+
+TEST_CASE("rectangular_guide_boundarymode_absorbing", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.paraview_fields = false;
+  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(
+      0.5,
+      {[](double k)
+       { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.4, k, 0, 2); }},
+      1.0e-6);
+  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_absorbing.json",
+                                  "absorbing", opts);
+}
+
+// The cross-section of rectangular_guide_boundarymode_absorbing with "WavePortPEC" on its
+// sides x = 0 and x = W, over an impedance boundary and a second-order absorbing boundary,
+// which it overrides: the PEC rectangle, with the TE10 mode. The PEC list repeats an
+// attribute, which is one boundary condition.
+TEST_CASE("rectangular_guide_boundarymode_waveportpec",
+          "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.paraview_fields = false;
+  opts.custom_checks["mode-kn.csv"] =
+      TestBoundaryModeKn(0.5,
+                         {[](double k) -> std::complex<double>
+                          { return std::sqrt(k * k - std::pow(std::numbers::pi, 2)); }},
+                         1.0e-6);
+  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_waveportpec.json",
+                                  "waveportpec", opts);
 }
 
 // TM01 (E_n != 0) swept just above cutoff (~2.9 GHz): small k_n stresses the

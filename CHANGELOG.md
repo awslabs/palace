@@ -68,6 +68,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
     after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
     [PR 1205](https://github.com/awslabs/palace/pull/1205).
+  - `"BoundaryMode"` simulations now stop when a boundary attribute is given more than one
+    boundary condition, as the other simulation types do, instead of adding the terms of
+    each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
 
@@ -156,6 +160,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
     hybrid modes, it can be several times its value in version 0.19.0.
     [PR 1217](https://github.com/awslabs/palace/pull/1217).
+  - `"BoundaryMode"` simulations and wave port modes apply the second-order absorbing
+    boundary condition (`"Absorbing"` with `"Order": 2`) on the edges of the cross-section,
+    and wave ports its term along these edges, which changes their results (in a guide with
+    absorbing sides, |S11| goes from −37 to −79 dB). Modes on non-passive edges warn.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
+    differs from the in-plane one: the in-plane magnetic field of the mode was computed with
+    the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
+    permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
+    along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
+    from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Documentation
 
