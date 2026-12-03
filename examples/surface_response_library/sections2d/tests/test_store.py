@@ -415,11 +415,18 @@ class StoreTest(unittest.TestCase):
             shutil.rmtree(work)
 
     def test_a_mode_count_off_the_rule_is_refused_input(self):
-        work = os.path.join(self.tmp, "k4")
+        """K 81: above the record's 80 (K-RECORD passes) and off the page's rule (B):
+        refused by the rule, nothing stored (a K below the record's is K-RECORD: tested
+        above)."""
+        work = os.path.join(self.tmp, "k81")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
-        B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=4), palace)
-        line, row = ST.write_build(self.store(), work, LIBRARY, rank=0, station=REC)
-        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT") and "K 4" in line, line)
+        B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=81), palace)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
+        self.assertIn("REFUSED-INPUT K 81: the page stores 80 or 160", line)
+        self.assertIsNone(row)
+        self.assertFalse(os.path.exists(os.path.join(store, "sections")))
 
     def test_a_wall_refused_before_any_model_is_stored_as_wall_without_an_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
