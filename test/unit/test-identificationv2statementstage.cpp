@@ -5,9 +5,12 @@
 // 1 (ruling P2-R2; design note 8.4).
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -810,5 +813,129 @@ TEST_CASE("IdentificationV2 fold reads a mirrored mesh as the mesh mirrored",
     }
     CHECK(unmatched == 0);
     CHECK(differ == 0);
+  }
+}
+
+namespace
+{
+
+// One of the cube's 48 motions (k = 8 p + s: the axis permutation p of the six in
+// lexicographic order, the signs' bits s): each node's coordinate q is sign q times its
+// coordinate perm[q]; an odd motion swaps each triangle's last two corners, so that its
+// orientation is kept. Exact in floating point.
+identv2::Point3 CubeMotion(int k, const identv2::Point3 &x)
+{
+  static const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
+                                 {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+  const int *p = perm[k / 8];
+  return {((k & 1) ? -1.0 : 1.0) * x[p[0]], ((k & 2) ? -1.0 : 1.0) * x[p[1]],
+          ((k & 4) ? -1.0 : 1.0) * x[p[2]]};
+}
+identv2::BoundaryTriangles CubeMoved(const identv2::BoundaryTriangles &t, int k)
+{
+  const bool odd = (((k / 8) == 1 || (k / 8) == 2 || (k / 8) == 5) !=
+                    (std::popcount(unsigned(k & 7)) % 2 == 1));
+  identv2::BoundaryTriangles m = t;
+  for (std::size_t i = 0; 9 * i < t.xyz.size(); i++)
+  {
+    for (std::size_t c = 0; c < 3; c++)
+    {
+      const std::size_t from = 9 * i + 3 * ((odd && c > 0) ? 3 - c : c);
+      const auto y = CubeMotion(k, {t.xyz[from], t.xyz[from + 1], t.xyz[from + 2]});
+      std::copy(y.begin(), y.end(), m.xyz.begin() + 9 * i + 3 * c);
+    }
+  }
+  return m;
+}
+
+// A fixture set's golden edges (export_capbox.py: the pinned file's gated fields) that
+// no reading of d matches by the unordered pair of its ends within 1e-6 um, or that one
+// reads with another answer, kind, class after, tie, walk count or bound.
+std::size_t GoldenDiffer(const std::string &name, const identv2::EdgeClassification &c,
+                         const identv2::FoldDecision &d)
+{
+  static const char *kinds[] = {"SMOOTH", "FOLD-TURN", "FOLD-WINDOW", "FOLD-SHORT"};
+  static const char *afters[] = {"INTERIOR", "F", "F_box", "DIEL", "dropped"};
+  std::ifstream in(std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                   "fold" / ("foldpin-fixture-" + name + ".json"));
+  const auto g = nlohmann::json::parse(in);
+  std::size_t bad = 0;
+  for (const auto &e : g.at("edges"))
+  {
+    const auto at = [&](int k, int q)
+    { return std::strtod(e.at("ends_hex")[k][q].get<std::string>().c_str(), nullptr); };
+    const auto near = [&](const identv2::Point3 &x, int k)
+    {
+      return std::max({std::abs(x[0] - at(k, 0)), std::abs(x[1] - at(k, 1)),
+                       std::abs(x[2] - at(k, 2))}) <= 1e-6;
+    };
+    const auto r = std::find_if(d.edges.begin(), d.edges.end(),
+                                [&](const auto &a)
+                                {
+                                  const auto &p = c.node[a.ends[0]], &q = c.node[a.ends[1]];
+                                  return !a.diel && ((near(p, 0) && near(q, 1)) ||
+                                                     (near(p, 1) && near(q, 0)));
+                                });
+    bad +=
+        (r == d.edges.end() || e.at("before") != "UNDECIDED" ||
+         e.at("answer") != (r->answer == identv2::FoldAnswer::kFold ? "FOLD" : "SMOOTH") ||
+         e.at("kind") != kinds[int(r->kind)] || e.at("after") != afters[int(r->after)] ||
+         e.at("branch_tie") != r->branch_tie || e.at("walks") != r->walks ||
+         e.at("tie_bound") != r->tie_bound);
+  }
+  return bad;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 fold reads the closed box under the cube's motions as the box",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R38 (4): the fold-pin lane's closed boxes cap2 / cap4 (export_capbox.py; a
+  // box on a bent sheet, ended by a cap in a fold edge's cut plane), whose sections at M
+  // meet branching points in one order of M's halves and not in the other. Read as the
+  // pinned file reads them (FOLD-PIN K3's gated fields) and, under each of the cube's 48
+  // motions, every reading equal to the one of the moved edge. P1's array core orders the
+  // triangles by position, so a motion reorders the cut's segments: under worker A's MF6
+  // (the other order of M's halves never walked) the pinned reference with P1's order moves
+  // a kind on 36 of the 48 motions of each box (measured, lane idv2-p2b).
+  const auto key = [](const identv2::Point3 &a, const identv2::Point3 &b)
+  { return std::min(std::array{a, b}, std::array{b, a}); };
+  for (const std::string name : {"cap2", "cap4"})
+  {
+    CAPTURE(name);
+    double X = 0.0, R = 0.0;
+    const identv2::BoundaryTriangles t = FoldFixtureTriangles(name, X, R);
+    auto c = identv2::ClassifyBoundaryTriangles(t, X, R);
+    const auto d = identv2::DecideFolds(c, X, R);
+    CHECK(std::count_if(d.edges.begin(), d.edges.end(),
+                        [](const auto &a) { return !a.diel; }) == 11);
+    CHECK(GoldenDiffer(name, c, d) == 0);
+    for (int k = 0; k < 48; k++)
+    {
+      CAPTURE(k);
+      auto cm = identv2::ClassifyBoundaryTriangles(CubeMoved(t, k), X, R);
+      const auto dm = identv2::DecideFolds(cm, X, R);
+      REQUIRE(dm.edges.size() == d.edges.size());
+      std::map<std::array<identv2::Point3, 2>, std::size_t> at;
+      for (std::size_t i = 0; i < dm.edges.size(); i++)
+      {
+        at[key(cm.node[dm.edges[i].ends[0]], cm.node[dm.edges[i].ends[1]])] = i;
+      }
+      std::size_t differ = 0;
+      for (const auto &a : d.edges)
+      {
+        const auto it = at.find(
+            key(CubeMotion(k, c.node[a.ends[0]]), CubeMotion(k, c.node[a.ends[1]])));
+        const bool same = it != at.end() && [&](const auto &b)
+        {
+          return a.diel == b.diel && a.answer == b.answer && a.kind == b.kind &&
+                 a.after == b.after && a.branch_tie == b.branch_tie && a.walks == b.walks &&
+                 a.tie_bound == b.tie_bound;
+        }(dm.edges[it->second]);
+        differ += same ? 0 : 1;
+      }
+      CHECK(differ == 0);
+    }
   }
 }
