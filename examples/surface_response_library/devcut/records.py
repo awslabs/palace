@@ -128,7 +128,7 @@ def write_manifest(path, rows):
 def job_keywords(step):
     """the worker's keywords of one step of the build record, as mesh.attempt and build.level called the worker and record
     them: P10b-3's vertex zones and capped cell width (when on), NL-R7's row law with its vertex ladder (when not today's),
-    P10BC-R48's gap field (when given). The recheck re-makes a mesh at ALL its recorded numbers (the row law changes every
+    NL-R12's gap field and the gap check leg's divisor (when given). The recheck re-makes a mesh at ALL its recorded numbers (the row law changes every
     mesh of the rebuild: a recheck at today's law differs on every nested mesh)."""
     kw = {k: True for k in ("vertex_zones", "capped_cell_width") if step.get(k)}
     if step.get("row_law", "today") != "today":
@@ -146,10 +146,10 @@ def recheck(mdir, keep=False):
     with open(os.path.join(mdir, "build.json")) as f:
         b = json.load(f)
     d = os.path.join(mdir, "mesh", "w0000")
-    steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", [])
+    steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", []) + [g for g in [b.get("gap_check")] if g]
     sel = [(s["tag"], s["recipe"], s.get("gap_stations", False), job_keywords(s)) for s in steps
            if s.get("mesh_status") == "DONE"]
-    levels = {L["tag"] for L in b.get("levels", [])}
+    levels = {L["tag"] for L in b.get("levels", []) + [g for g in [b.get("gap_check")] if g]}   # NL-R13: no thin kept
     w = mesh.Worker(open(os.path.join(d, "recheck-worker.log"), "a", buffering=1))
     rec = {"model": os.path.abspath(mdir), "jobs": []}
     for tag, r, b11, kw in sel:

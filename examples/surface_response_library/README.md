@@ -29,13 +29,16 @@ configuration. This directory holds the Python package `devcut/`:
     B4, the one retry (the half recipe, only when every failed gate is G4 or G7; `gapgrade`
     in its place where P10c's trigger holds), the levels, another profile refused by name.
   - `jgap.py` (P10c): the junction-gap class of a cut (two conductors of one plane less than
-    0.25 R apart, or a lumped-port square inside the cut, whatever the port's R, L or C: a
-    port's kind belongs to the run's configuration, not to the model, ruling P10BC-R23) and
-    the trigger of the
-    `gapgrade` retry (the base numbers + rule B11, the window mesher's `gap_stations`), bounded
-    by the class: every failed gate is G4 and every ray of a failing plane lies in a gap of the
-    class. A model of the class is flagged K 160 and, once built, carries the departure
-    `D-jgap-1` in its build record.
+    0.25 R apart, on the cut's metal alone: the port clause is withdrawn, P10BC-R41) and the
+    trigger of the `gapgrade` retry (the base numbers + rule B11, the window mesher's
+    `gap_stations`), bounded by the class: every failed gate is G4 and every ray of a failing
+    plane lies in a gap of the class. A model of the class is flagged K 160 and, once built,
+    carries the departure `D-jgap-1` in its build record. THE CLASS'S ONE RECIPE (NL-R12 to
+    R15): the gap's mesh fixed at gap / 4 at every level (a gap below one cell at r refused
+    `GAP-BAND`), today's rows; THE GAP CHECK LEG (`gapcheck`: the base level with the gap's size
+    halved, solved once): its relative change a Type in records/convergence.json, SA or MS
+    beyond 0.5 % NOT-BUILT (CONVERGENCE), MA recorded (an indicator, not a bound); MA's named
+    uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
     mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
     two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh.

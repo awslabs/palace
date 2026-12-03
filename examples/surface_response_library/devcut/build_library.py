@@ -28,6 +28,7 @@ from . import build, buildlist, configure, cut, device, drive, entry, localdev, 
 
 R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
 LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
+GAP_CHECK_LEG = "thick-gapcheck"                        # NL-R13: the junction-gap class's gap check leg (no level)
 
 
 class StepRefused(Exception):
@@ -116,6 +117,8 @@ def step_configure(a):
         records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
+    if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
+        legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
     rd = os.path.abspath(a.run_dir or mdir)
     run = {"mesh": {t: os.path.join(md, "thick-%s.msh2" % t) for _, t in legs}, "traces": os.path.join(rd, "traces"),
@@ -140,13 +143,11 @@ def step_plan(a):
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    try:
-        rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, of_record=not a.test)
-    except buildlist.OpenClassRefused as x:
-        raise StepRefused(str(x))
+    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes)
+    n = sum(1 for r in rows if not r["name"].endswith("-" + GAP_CHECK_LEG))   # the levels (the gap check leg is none)
     from limit import forms
-    if a.form not in forms.FORMS or len(rows) not in forms.LEVEL_COUNTS[a.form] or (len(rows) == 1 and a.form != "NONE"):
-        raise StepRefused("form %s with %d legs: one level is NONE, two or three a form limit/ offers" % (a.form, len(rows)))
+    if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
+        raise StepRefused("form %s with %d levels: one level is NONE, two or three a form limit/ offers" % (a.form, n))
     buildlist.write(out, rows)
     return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
 

@@ -68,7 +68,7 @@ class Worker:
         if row_law != "today" or vertex_ladder_um is not None or gap_field is not None:  # NL-R7: the 11th (the row law),
             vz = " %d %d %s %s" % (int(bool(vertex_zones)), int(bool(capped_cell_width)), row_law,  # 12th (the ladder's r)
                                    "NaN" if vertex_ladder_um is None else repr(float(vertex_ladder_um)))
-        if gap_field is not None:  # P10BC-R48 / NL-R9: the 13th, the junction-gap class's gap field ('fixed' or a divisor)
+        if gap_field is not None:  # NL-R12, R13: the 13th, the class's gap field ('fixed'; the check leg: its divisor)
             vz += " " + (gap_field if gap_field == "fixed" else repr(float(gap_field)))
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
@@ -122,7 +122,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     ladder = float(numbers[0]) if row_law == "nested" else None  # NL-R7: the ladder held at the base level (this r)
     if row_law != "today":
         kw.update(row_law=row_law, vertex_ladder_um=ladder)
-    if gap_field is not None:  # P10BC-R48 / NL-R9: the junction-gap class's gap option (devcut.recipe.gap_field)
+    if gap_field is not None:  # NL-R12: the junction-gap class's gap field (devcut.recipe.JGAP_GAP_FIELD)
         kw.update(gap_field=gap_field)
     st = w.job(d, tag, numbers, timeout, gap_stations=b11, **kw)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
@@ -173,22 +173,21 @@ def gapgrade_fires(d, tag, R):
     return jgap.gapgrade_trigger(g, facts, pset, jgap.junction_gap_class(pset, R), R)
 
 
-def base_and_retry(w, dev, d, R, gap_option=None):
+def base_and_retry(w, dev, d, R):
     """the base attempt and, by rule, THE ONE RETRY (4.4; P10c 5.3-5.4): the cut's junction-gap class (devcut.jgap), the
     gapgrade retry where the class-bounded trigger holds, else the half by 4.4; the record of the builders' batch
-    (attempts, final, the passing tag) with the class, the trigger and the row law (NL-R7). GAP_OPTION (a cut of the class
-    only; devcut.recipe.JGAP_GAP_OPTIONS): the gap field of every attempt, a box below r refused GAP-BAND before any mesh."""
+    (attempts, final, the passing tag) with the class, the trigger and the row law (NL-R7). A cut of the class takes its
+    one recipe's gap field (NL-R12: devcut.recipe.JGAP_GAP_FIELD) in every attempt; a box below r refused GAP-BAND first."""
     t0 = time.time()
     with open(os.path.join(d, "facts.json")) as f:
         facts = json.load(f)
     with open(os.path.join(d, "pset-thick.json")) as f:
         pset = json.load(f)
     cls = jgap.junction_gap_class(pset, R)
-    law = recipe.row_law(cls["class"])  # NL-R7 (the junction-gap class: open, NL-R9)
+    law = recipe.row_law(cls["class"])  # NL-R7 (the junction-gap class: today's rows, NL-R12)
     rec = {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "facts": {k: v for k, v in facts.items() if k != "claim_pts"}, "junction_gap": cls, "row_law": law}
-    gf = recipe.gap_field(gap_option, "base") if cls["class"] else None
-    rec["gap_option"] = gap_option if cls["class"] else None
+    gf = rec["gap_field"] = recipe.JGAP_GAP_FIELD if cls["class"] else None
     n0 = recipe.numbers(facts, "base")
     band = recipe.gap_band(pset.get("LocalSizes", []), n0[0]) if gf is not None else []
     if band:  # JG-R18: NOT-BUILT, MESH-GATE, chain word GAP-BAND, with the gap widths; nothing meshed

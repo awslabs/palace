@@ -14,7 +14,7 @@ from devcut import configure, drive, entrycheck, traces
 from devcut.tests import synth_wall as sw
 
 R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
-LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025}
+LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025, "gapcheck": 0.01}   # gapcheck: NL-R13
 K_INPUTS = {"junction_gap": {"class": False}, "other_plane_area_um2": {}, "own": [1], "planes_z": [0.0],
             "box": [0.0, 0.0, 10.0, 10.0]}          # the K sentence's inputs: K 80, NONE
 
@@ -36,9 +36,10 @@ def rows_q(n, seed, scale):
     return scale * 1e-24 * (a @ a.T + n * np.eye(n))
 
 
-def write_model(root, levels=("base",), built=True, problem_version=2, staged=True):
+def write_model(root, levels=("base",), built=True, problem_version=2, staged=True, gap_scale=None):
     """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)}). STAGED: its
-    traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it)."""
+    traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it). A model of
+    the junction-gap class holds 'gapcheck' in LEVELS: its gap check leg's Q = the base leg's x GAP_SCALE[Type]."""
     mdir = os.path.join(root, "m")
     os.makedirs(os.path.join(mdir, "drive"))
     X, T, g, sh, V, C, lam = basis()
@@ -68,20 +69,28 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
                                             "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},
                                             "stamps": {"platform": {"machine": "test"}}, "recipe": {"version": "test"},
                                             "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k)} for k, t in enumerate(levels)]})
+    if "gapcheck" in levels:                          # NL-R13: the class's record and its gap check leg (passing)
+        with open(os.path.join(mdir, "build.json")) as f:
+            b = json.load(f)
+        b.update(junction_gap={"class": True}, gap_check={"tag": "gapcheck", "recipe": [0.01, 0.25, 0.25, 0.5],
+                 "thick_tets": 1507538, "boxes": [{"plane": "L1", "gap_um": 0.2, "size_um": 0.025, "ratio": 2.5}],
+                 "gates": {"pass": True, "failed": []}})
+        dump(os.path.join(mdir, "build.json"), b)
     dump(os.path.join(mdir, "kinds.json"), {"conductors": {"0": {"kind": "GROUND"}, "1": {"kind": "OWN"}}})
     dump(os.path.join(mdir, "frame.json"), {"O": [12.5, -3.25], "M": [[0.0, 1.0], [-1.0, 0.0]]})
     lib = os.path.join(mdir, "lib")
     os.makedirs(lib)
     n = configure.write_ownership(os.path.join(lib, "ownership.csv"), [[[10.0, 3.0, 0.0, 10.0, 7.0, 0.0]]],
                                   [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R)
-    names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4"}
+    names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4", "gapcheck": "thick-gapcheck"}
     dump(os.path.join(lib, "legs.json"), {"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
                                                                                   for t in levels]})
     q = {}
     for k, t in enumerate(levels):
         os.makedirs(os.path.join(lib, names[t]))
         q[t] = {(ty, s): rows_q(len(rows), 10 * k + 3 * i + s, 1.0 + 0.1 * k)
-                for i, ty in enumerate(TYPES) for s in range(len(n))}
+                for i, ty in enumerate(TYPES) for s in range(len(n))} if t != "gapcheck" else {
+            key: v * gap_scale[key[0]] for key, v in q["base"].items()}
         write_leg(os.path.join(root, "runs", names[t], "fetched"), rows, q[t], C, len(n))
         write_inputs(os.path.join(root, "runs", names[t]), "%064x" % k, dict(man), os.path.join(lib, "ownership.csv"))
     p = os.path.join(root, "problem.json")

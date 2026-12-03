@@ -30,7 +30,7 @@ class EntryWriter(unittest.TestCase):
         mdir, prob, q = se.write_model(self.tmp, levels, **kw) if not os.path.isdir(os.path.join(self.tmp, "m")) else \
             (os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"), getattr(self, "q", None))
         self.mdir, self.prob, self.q = mdir, prob, q
-        names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4"}
+        names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4", "gapcheck": "thick-gapcheck"}
         plan = dict(se.PLAN, legs=[{"name": "run-" + names[t], "config": os.path.join(mdir, "lib", names[t], "config.json"),
                                     "level": i} for i, t in enumerate(levels)], limit_form=form)
         legs = [{"leg": "run-" + names[t], "dir": os.path.join(self.tmp, "runs", names[t], "fetched"),
@@ -105,6 +105,39 @@ class EntryWriter(unittest.TestCase):
         ma = rec["third_level_check"]["MA"]
         self.assertEqual((word, rec["state"], ma["form"], ma["state"], ma["pass"]), ("STORED", "NOT-MADE", "TWO-TERM",
                                                                                     "REPORTED", None))
+
+    def convergence_json(self):
+        p = os.path.join(self.target, "records", "convergence.json")
+        with open(p if os.path.isfile(p) else p + ".gz", "rb") as f:
+            raw = f.read()
+        return json.loads(raw if os.path.isfile(p) else gzip.decompress(raw))
+
+    def test_the_junction_gap_class_stores_its_gap_check_and_mas_named_uncertainty(self):
+        """NL-R13, R14: the gap check leg's relative change a Type (summed, per slot, per drive) in records/convergence.json,
+        SA and MS within their 0.5 % bars PASS, MA RECORDED; the class's MA uncertainty; the check leg is no level."""
+        word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.002, "MS": 0.998, "MA": 1.03})
+        e, _ = self.stored()
+        g, c = self.convergence_json()["gap_check"], self.convergence_json()["junction_gap_class"]
+        self.assertEqual((word, e["limit"]["levels_um"], c["ma_uncertainty"], g["words"]), ("STORED", [0.01, 0.005], 0.07,
+                                                                                            "an indicator, not a bound"))
+        for t, d, v in (("SA", 0.002, "PASS"), ("MS", -0.002, "PASS"), ("MA", 0.03, "RECORDED")):
+            self.assertAlmostEqual(g["types"][t]["summed"], d, places=12)
+            self.assertEqual(g["types"][t]["verdict"], v)
+            np.testing.assert_allclose(g["types"][t]["per_drive"] + list(g["types"][t]["per_slot"].values()), d, atol=1e-12)
+
+    def test_the_gap_check_beyond_sas_bar_makes_the_entry_not_built_convergence(self):
+        word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.006, "MS": 1.0, "MA": 0.9})
+        e, _ = self.stored()
+        self.assertEqual((word, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["not_built"]["node_h"]),
+                         ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
+
+    def test_an_entry_of_the_class_without_its_gap_check_leg_is_refused(self):
+        self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
+        prob, plan, legs, b, t = self.args
+        keep = lambda xs, k: [x for x in xs if "gapcheck" not in x[k]]       # noqa: E731
+        with self.assertRaisesRegex(entry.InputRefused, "GAP-CHECK"):
+            entry.write_entry(prob, dict(plan, legs=keep(plan["legs"], "name")), keep(legs, "leg"), b,
+                              t.replace("/b0001", "/b0002"))
 
     def test_a_leg_that_ended_at_its_limit_makes_the_model_not_built_never_open(self):
         """M13 (P10BC-R14): a NUMBER with the end word and the node-h; the basis stored, no response."""

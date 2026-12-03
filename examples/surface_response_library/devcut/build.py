@@ -68,6 +68,40 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     return rec
 
 
+def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None):
+    """a corner level (or the gap check leg) of the passing attempt A0 at NUMBERS with A0's keywords (B11's gap stations,
+    the vertex zones, the capped cell width, NL-R7's row law with its ladder held) and GAP_FIELD (NL-R12, R13), then the
+    level's one retry by rule: VERTEX-ZONE on G7 alone, CAPPED-CELL-WIDTH on G1 alone, P10c's gapgrade on G4 alone."""
+    vz = bool(a0.get("vertex_zones"))
+    cw = {"capped_cell_width": True} if a0.get("capped_cell_width") else {}
+    law = {} if a0.get("row_law", "today") == "today" else {"row_law": a0["row_law"], "vertex_ladder_um": a0["vertex_ladder_um"]}
+    if gap_field is not None:
+        law["gap_field"] = gap_field
+    args = (w, dev, d, tag, numbers, tag0, R, a0.get("gap_stations", False))
+    L = level(*args, vertex_zones=vz, **cw, **law)  # none when off: today's call
+    if not vz and L["gates"]["failed"] == ["G7"] and vzone.retry_zones(d, tag, R):
+        L = dict(level(*args, vertex_zones=True, **cw, **law), first=L)
+    elif not cw and L["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, tag):
+        L = dict(level(*args, vertex_zones=vz, capped_cell_width=True, **law), first=L)
+    elif not args[-1] and L["gates"]["failed"] == ["G4"] and mesh.gapgrade_fires(d, tag, R):
+        L = dict(level(*args[:-1], True, vertex_zones=vz, **cw, **law), first=L)
+    return L
+
+
+def gap_check_leg(w, dev, d, a0, tag0, R):
+    """NL-R13 THE GAP CHECK LEG of a model of the junction-gap class: the passing attempt's numbers at the base level with
+    the B8 sizes halved (recipe.GAP_CHECK_DIVISOR: gap / 8), as a level (passing_level); a halved size below r is refused
+    GAP-BAND before any mesh. Its record carries the boxes at the check (size and size / r)."""
+    with open(os.path.join(d, "pset-thick.json")) as f:
+        local = json.load(f).get("LocalSizes", [])
+    r, tag = float(a0["recipe"][0]), recipe.GAP_CHECK_TAG
+    boxes, band = (f(local, r, recipe.GAP_CHECK_DIVISOR) for f in (recipe.gap_boxes, recipe.gap_band))
+    if band:
+        return {"tag": tag, "from_tag": tag0, "recipe": list(a0["recipe"]), "gap_band": band, "boxes": boxes,
+                "gates": {"pass": False, "failed": ["GAP-BAND"]}}
+    return dict(passing_level(w, dev, d, tag, tuple(a0["recipe"]), a0, tag0, R, recipe.GAP_CHECK_DIVISOR), boxes=boxes)
+
+
 def cause(rec):
     """the first stage that stopped the model and its failed gates (a NUMBER's cause)."""
     b = rec.get("base") or {}
@@ -78,8 +112,11 @@ def cause(rec):
         return "r:" + "+".join(att[-1].get("gates", {}).get("failed", [b.get("class", "?")])) + (
             "(after %s)" % att[-1]["tag"] if len(att) > 1 else "")
     for L in rec.get("levels", []):
-        if not L["gates"]["pass"]:
+        if not L["gates"]["pass"] and not L.get("cap"):   # NL-R15: the class's third level over the cap is no cause
             return "%s:%s" % (L["tag"], "+".join(L["gates"]["failed"]))
+    g = rec.get("gap_check")
+    if g is not None and not g["gates"]["pass"]:          # NL-R13: the gap check leg is a mesh of the build
+        return "%s:%s" % (g["tag"], "+".join(g["gates"]["failed"]))
     return None
 
 
@@ -106,7 +143,7 @@ def number(rec, kind):
     if c is None:
         return None
     steps = [(a["tag"], a["gates"]["failed"]) for a in (rec.get("base") or {}).get("attempts", [])]
-    for L in rec.get("levels", []):
+    for L in [x for x in rec.get("levels", []) if not x.get("cap")] + [g for g in [rec.get("gap_check")] if g]:
         steps.append((L["tag"], L["gates"]["failed"]))
         if L["gates"]["failed"]:
             break
@@ -129,10 +166,10 @@ def junction_gap_record(base, built):
     return rec, [recipe.JGAP_DEPARTURE] if built and jg["class"] else []
 
 
-def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, gap_option=None):
+def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe: the window builder's
-    inputs if not made, the base and the one retry, the levels asked; returns and writes MODEL_DIR/build.json. GAP_OPTION:
-    the junction-gap class's gap option of its open recipe (devcut.recipe.JGAP_GAP_OPTIONS; a cut of the class only)."""
+    inputs if not made, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
+    check leg (NL-R13; its fixed gap in every mesh, NL-R12); returns and writes MODEL_DIR/build.json."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
@@ -161,7 +198,7 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, gap_
     try:
         if not os.path.exists(os.path.join(d, "facts.json")):
             window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R)
-        rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R, gap_option).items() if k != "facts"}
+        rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
         n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
         rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
@@ -180,33 +217,27 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, gap_
     if rec.get("base", {}).get("final") == "PASS":
         tag0 = rec["base"]["final_tag"]
         a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
-        for tag in levels:  # P10b-3 VERTEX-ZONE: a vzone attempt's levels keep the zones; a level failing G7 alone on its
-            vz = bool(a0.get("vertex_zones"))  # thick mesh alone takes the zones as its one retry ("first": the level before)
-            cw = {"capped_cell_width": True} if a0.get("capped_cell_width") else {}  # P10b-3 CAPPED-CELL-WIDTH: the
-            law = {} if a0.get("row_law", "today") == "today" else {  # NL-R7: the passing attempt's law, its ladder held
-                "row_law": a0["row_law"], "vertex_ladder_um": a0["vertex_ladder_um"]}
-            if a0.get("gap_field") is not None:  # P10BC-R48 / NL-R9: the class's gap option at the level
-                law["gap_field"] = recipe.gap_field(rec["base"]["gap_option"], tag)
-            args = (w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R, a0.get("gap_stations", False))
-            L = level(*args, vertex_zones=vz, **cw, **law)  # same form for G1 alone (none when off: today's call)
-            if not vz and L["gates"]["failed"] == ["G7"] and vzone.retry_zones(d, tag, R):
-                L = dict(level(*args, vertex_zones=True, **cw, **law), first=L)
-            elif not cw and L["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, tag):
-                L = dict(level(*args, vertex_zones=vz, capped_cell_width=True, **law), first=L)
-            elif not args[-1] and L["gates"]["failed"] == ["G4"] and mesh.gapgrade_fires(d, tag, R):  # P10b-3 (iv):
-                L = dict(level(*args[:-1], True, vertex_zones=vz, **cw, **law), first=L)  # P10c's gapgrade at the level
+        jg = bool((rec["base"].get("junction_gap") or {}).get("class"))
+        for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
+            L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
+            if jg and tag == recipe.JGAP_CAP_LEVEL and L["gates"]["failed"] == ["G8"]:   # NL-R15: not built, CAP
+                L["cap"] = {"reason": "CAP", "thick_tets": L.get("thick_tets"), "built": None}
             rec["levels"].append(L)
+        if jg:
+            rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R)
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
-    tags = [a["tag"] for a in rec.get("base", {}).get("attempts", [])] + [L["tag"] for L in rec["levels"]]
+    tags = [a["tag"] for a in rec.get("base", {}).get("attempts", [])] + [L["tag"] for L in rec["levels"]] + (
+        [rec["gap_check"]["tag"]] if rec.get("gap_check") else [])
     rec["sizes"] = [readings(d, t) for t in tags]
     rec.update(cause=cause(rec), wall_s=round(time.time() - t0, 2))
     rec["number"] = number(rec, kind)
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)
     rec["built"] = rec["cause"] is None
     rec["junction_gap"], rec["departures"] = junction_gap_record(rec.get("base"), rec["built"])
-    tried = rec.get("base", {}).get("attempts", []) + [x for L in rec["levels"] for x in (L.get("first"), L) if x]
+    tried = rec.get("base", {}).get("attempts", []) + [x for L in rec["levels"] + [g for g in [rec.get("gap_check")] if g]
+                                                       for x in (L.get("first"), L) if x]
     front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
     if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
         rec["joined_by_front"] = front

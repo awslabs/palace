@@ -490,7 +490,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reader's constants. MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections' THEORY+CHECK build
     and the device-cut entry writer at three levels pass the profile's two lines to the
     third-level check and store its whole record in records/convergence.json
-    (`third_level_check`; REPORTED, it fails no entry). No Palace code, output or schema changes.
+    (`third_level_check`; REPORTED, it fails no entry). THE JUNCTION-GAP CLASS'S RECIPE IS RULED
+    (NL-R12 to R16; recipe `p10b-recipe-4`): the gap's mesh fixed at gap / 4 at every level (the
+    `scaled` option removed), a gap check leg on every entry of the class (the base level with
+    the gap's size halved: its change a Type in records/convergence.json, SA or MS beyond 0.5 %
+    NOT-BUILT, CONVERGENCE; MA recorded), MA's named uncertainty of about 7 %, the third level over
+    the cell cap not built (CAP); the refusal `JGAP-OPEN` is lifted. No Palace code, output or
+    schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the
