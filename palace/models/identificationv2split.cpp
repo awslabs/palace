@@ -71,12 +71,9 @@ Point3 ChainPosition(const SplitChain &chain, double t)
   return {A[0] + w * (B[0] - A[0]), A[1] + w * (B[1] - A[1]), A[2] + w * (B[2] - A[2])};
 }
 
-namespace
-{
-
 // The positions of a chain between reading arclengths a < b (any reals on a loop), the kept
 // nodes strictly inside included, in order [B13 split.py:58-75].
-std::vector<Point3> ChainPoints(const SplitChain &chain, double a, double b)
+std::vector<double> ChainTimes(const SplitChain &chain, double a, double b)
 {
   const std::size_t n = chain.x.size();
   const double L = chain.q.back();
@@ -109,6 +106,12 @@ std::vector<Point3> ChainPoints(const SplitChain &chain, double a, double b)
   }
   ts.push_back(b);
   std::sort(ts.begin(), ts.end());
+  return ts;
+}
+
+std::vector<Point3> ChainPoints(const SplitChain &chain, double a, double b)
+{
+  const std::vector<double> ts = ChainTimes(chain, a, b);
   std::vector<Point3> P;
   P.reserve(ts.size());
   for (const double t : ts)
@@ -117,8 +120,6 @@ std::vector<Point3> ChainPoints(const SplitChain &chain, double a, double b)
   }
   return P;
 }
-
-}  // namespace
 
 namespace
 {
@@ -232,6 +233,8 @@ Point3 Sub(const Point3 &u, const Point3 &v)
   return {u[0] - v[0], u[1] - v[1], u[2] - v[2]};
 }
 
+}  // namespace
+
 // The distance of two closed segments [P0, P1], [Q0, Q1]: the clamped closest-point
 // solution of the reference [B13 spatial.py:81-102] (a point segment handled; parallel: s =
 // 0).
@@ -265,8 +268,6 @@ double SegmentSegmentDistance(const Point3 &P0, const Point3 &P1, const Point3 &
                     r[2] + s * d1[2] - t * d2[2]};
   return std::sqrt(Dot(w, w));
 }
-
-}  // namespace
 
 namespace
 {
@@ -551,6 +552,7 @@ std::vector<SplitPiece> SplitStretch(const Stretch &s, const SplitChain &chain,
       anchors.push_back({s.t0 + FloorMod(chain.a10 - s.t0, L)});  // C2: P2's A10 start
     }
     SplitEnd end = anchors.front();
+    end.base = std::isnan(end.base) ? end.t : end.base;
     end.t += L;
     end.turn = static_cast<std::int8_t>(end.claim >= 0 ? end.turn + 1 : 0);
     anchors.push_back(end);
@@ -651,6 +653,7 @@ std::vector<std::int64_t> ShortChoices(const std::vector<double> &len,
 // One turn of the loop added to an end (a claim's end keeps its claim, one more turn).
 SplitEnd NextTurn(SplitEnd e, double L)
 {
+  e.base = std::isnan(e.base) ? e.t : e.base;
   e.t += L;
   e.turn = static_cast<std::int8_t>(e.claim >= 0 ? e.turn + 1 : 0);
   return e;

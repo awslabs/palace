@@ -3,10 +3,12 @@
 
 // Identification v2, package P5 (the window split and the caps): the unit cases of design
 // note 13.1 on small layouts written here (U1-U4: X1's stretches and regions, X3's cut; U5,
-// U6: X4's joins and merge; X2: the region template test; U7 and X6: the content) and the
-// recorded layouts of base 13 (13.0 (a)) read through the npy bridge.
+// U6: X4's joins and merge; X2: the region template test; U7 and X6: the content; U8-U17
+// with U9b: the cut, its causes and THE OWNER LIST) and the recorded layouts of base 13
+// (13.0 (a)) read through the npy bridge.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -14,6 +16,7 @@
 #include <limits>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1072,6 +1075,793 @@ TEST_CASE("IdentificationV2 split Split: X1 to X6 on one chain (X2, X3, X6)",
   CHECK(out.groups[0].spans[0].hi.t == 16.0);
 }
 
+// THE CUT AND THE OWNER LIST (note 4.6, 4.7, 5.3, 7.1; commit 5): hand-made devices.
+namespace
+{
+
+// A HAND-MADE DEVICE: chains whose kept segments each lie on a sub-edge of their own (P1's
+// EdgeClassification edge, class S unless given, its attribute field `conductor` set apart
+// from P3b's map so that a reader of the attribute fails, U9b), P3b's conductor of each
+// sub-edge; S2's triangles (EdgeClassification.triangle / node) with their conductor,
+// layer and outer class; and THE TEST-ONLY SCAN with MetalInBox's signature (note 18 (l)).
+struct Device
+{
+  std::vector<SplitChain> chains;
+  palace::identv2::EdgeClassification ec;
+  std::vector<std::int32_t> edge_layer;
+  DeviceConductors dc;
+  KeptDevice kd;
+  std::vector<double> layer_z = {0.0};
+
+  std::int32_t Chain(const std::vector<Point3> &x, bool loop, std::int32_t layer,
+                     const std::vector<std::int32_t> &cond, int attribute = 7,
+                     std::int8_t cls = palace::identv2::kClassS)
+  {
+    SplitChain c = MakeChain(x, loop, layer);
+    for (std::size_t k = 0; k < cond.size(); k++)
+    {
+      const auto n = static_cast<std::int64_t>(ec.node.size());
+      ec.node.push_back(x[k]);
+      ec.node.push_back(x[(k + 1) % x.size()]);
+      c.seg_subedge.push_back(static_cast<std::int64_t>(ec.edge.size()));
+      ec.edge.push_back({n, n + 1});
+      ec.edge_class.push_back(cls);
+      ec.conductor.push_back(attribute);
+      edge_layer.push_back(layer);
+      dc.conductor_of_subedge.push_back(cond[k]);
+    }
+    chains.push_back(c);
+    return static_cast<std::int32_t>(chains.size() - 1);
+  }
+  std::int64_t Triangle(const std::array<Point3, 3> &t, std::int32_t cond,
+                        std::int32_t layer, std::uint8_t outer = kOuterNone)
+  {
+    const auto n = static_cast<std::int64_t>(ec.node.size());
+    ec.node.insert(ec.node.end(), t.begin(), t.end());
+    ec.triangle.push_back({n, n + 1, n + 2});
+    dc.conductor_of_triangle.push_back(cond);
+    kd.layer.push_back(layer);
+    kd.outer_class.push_back(outer);
+    return static_cast<std::int64_t>(ec.triangle.size() - 1);
+  }
+  // A flat plan rectangle [x0, x1] x [y0, y1] at height z as two triangles.
+  void Rectangle(double x0, double x1, double y0, double y1, double z, std::int32_t cond,
+                 std::int32_t layer, std::uint8_t outer = kOuterNone)
+  {
+    Triangle({Point3{x0, y0, z}, Point3{x1, y0, z}, Point3{x1, y1, z}}, cond, layer, outer);
+    Triangle({Point3{x0, y0, z}, Point3{x1, y1, z}, Point3{x0, y1, z}}, cond, layer, outer);
+  }
+  MetalInBoxFunction Scan() const
+  {
+    const MetalInBoxFunction kept = ScanOf(chains);
+    return [this, kept](const MetalInBoxQuery &q)
+    {
+      MetalInBox out = kept(q);
+      const auto meets = [&q](const std::vector<Point3> &v)
+      {
+        double x0 = v[0][0], x1 = x0, y0 = v[0][1], y1 = y0;
+        for (const Point3 &p : v)
+        {
+          x0 = std::min(x0, p[0]), x1 = std::max(x1, p[0]);
+          y0 = std::min(y0, p[1]), y1 = std::max(y1, p[1]);
+        }
+        return x1 >= q.x0 && x0 <= q.x1 && y1 >= q.y0 && y0 <= q.y1;
+      };
+      const auto asked = [&q](std::int32_t l)
+      { return std::find(q.layers.begin(), q.layers.end(), l) != q.layers.end(); };
+      for (std::size_t e = 0; e < ec.edge.size(); e++)
+      {
+        if (asked(edge_layer[e]) && meets({ec.node[ec.edge[e][0]], ec.node[ec.edge[e][1]]}))
+        {
+          out.subedge.push_back(static_cast<std::int64_t>(e));
+          out.subedge_conductor.push_back(dc.conductor_of_subedge[e]);
+        }
+      }
+      for (std::size_t t = 0; t < ec.triangle.size(); t++)
+      {
+        const auto &v = ec.triangle[t];
+        const std::vector<Point3> p = {ec.node[v[0]], ec.node[v[1]], ec.node[v[2]]};
+        const double zlo = std::min({p[0][2], p[1][2], p[2][2]}),
+                     zhi = std::max({p[0][2], p[1][2], p[2][2]});
+        if (kd.outer_class[t] == kOuterNone && asked(kd.layer[t]) && meets(p))
+        {
+          out.triangle.push_back(static_cast<std::int64_t>(t));
+          out.conductor.push_back(dc.conductor_of_triangle[t]);
+        }
+        if (kd.outer_class[t] != kOuterNone && !std::isnan(q.z_lo) && meets(p) &&
+            zhi >= q.z_lo && zlo <= q.z_hi)
+        {
+          out.outer_triangle.push_back(static_cast<std::int64_t>(t));
+        }
+      }
+      return out;
+    };
+  }
+};
+
+// LIST SectionHomes in P3b's code's form (identificationv2sections.cpp: a home = a run of
+// adjacent section claims, ONE span from its first claim's t0_k to its last claim's t1_k;
+// on a loop + L once where it starts below 0, the whole loop by PyMod).
+SectionHomes HomesOf(const ClaimSet &cl, const std::vector<SplitChain> &chains)
+{
+  SectionHomes h;
+  h.span_off = h.claim_off = h.entry_off = h.band_off = h.facing_off = {0};
+  for (std::size_t c = 0; c < cl.chain.size(); c++)
+  {
+    if (!cl.section[c])
+    {
+      continue;
+    }
+    if (c == 0 || !cl.section[c - 1] || cl.chain[c - 1] != cl.chain[c] ||
+        cl.t1_k[c - 1] != cl.t0_k[c])
+    {
+      h.span_chain.push_back(cl.chain[c]);
+      h.span_xi0.push_back(cl.t0_k[c]);
+      h.span_xi1.push_back(cl.t1_k[c]);
+      h.span_off.push_back(h.span_off.back() + 1);
+      h.claim_off.push_back(h.claim_off.back());
+      h.flags.push_back(1);
+      h.entry.push_back({1, 2, 0, 0, 0, 0, 0, 0});
+      h.entry_off.push_back(static_cast<std::int64_t>(h.entry.size()));
+      h.band_off.push_back(0);
+      h.varying.push_back(0);
+      h.facing.push_back(5);
+      h.facing_off.push_back(static_cast<std::int64_t>(h.facing.size()));
+    }
+    h.span_xi1.back() = cl.t1_k[c];
+    h.claim.push_back(static_cast<std::int32_t>(c));
+    h.claim_off.back()++;
+  }
+  for (std::size_t k = 0; k < h.span_chain.size(); k++)
+  {
+    const SplitChain &ch = chains[h.span_chain[k]];
+    const double L = KeptArclength(ch).back();
+    if (ch.loop && h.span_xi1[k] - h.span_xi0[k] >= L - 1e-9)
+    {
+      h.span_xi0[k] = h.span_xi1[k] = std::fmod(std::fmod(h.span_xi0[k], L) + L, L);
+    }
+    else if (ch.loop && h.span_xi0[k] < 0.0)
+    {
+      h.span_xi0[k] += L;
+    }
+  }
+  return h;
+}
+
+// THE SEAM'S TEST (note 7.1 (d), 13.1 U15): every array of the list has its rows; per kept
+// chain the spans, sorted by start, meet end to start BIT FOR BIT (a loop closing on its
+// first span, an open chain from 0 to its kept length), a whole loop alone and flagged with
+// xi0 = xi1; no zero-length span; every T1 row equals its home bit for bit; the lengths sum
+// to |Gamma| within 1e-12 relative. The first failure, empty when none.
+std::string CheckSeam(const OwnerList &o, const SectionHomes &h,
+                      const std::vector<SplitChain> &chains)
+{
+  const std::size_t n = o.tier.size();
+  for (const std::size_t m :
+       {o.owner_id.size(), o.reason.size(), o.flags.size(), o.region.size(), o.e_in.size(),
+        o.l_cap.size(), o.diameter.size(), o.arclength.size(), o.varying.size()})
+  {
+    if (m != n)
+    {
+      return "a field without n_owners rows";
+    }
+  }
+  for (const std::size_t m : {o.span_off.size(), o.prov_off.size(), o.entry_off.size(),
+                              o.band_off.size(), o.facing_off.size()})
+  {
+    if (m != n + 1)
+    {
+      return "a CSR without n_owners + 1 offsets";
+    }
+  }
+  struct Span
+  {
+    double a, b;
+    bool whole;
+  };
+  std::vector<std::vector<Span>> per(chains.size());
+  for (std::size_t r = 0; r < n; r++)
+  {
+    for (auto s = o.span_off[r]; s < o.span_off[r + 1]; s++)
+    {
+      per[o.span_chain[s]].push_back(
+          {o.span_xi0[s], o.span_xi1[s], (o.flags[r] & kOwnerWholeLoop) != 0});
+    }
+  }
+  double total = 0.0, gamma = 0.0;
+  for (std::size_t c = 0; c < chains.size(); c++)
+  {
+    const double L = KeptArclength(chains[c]).back();
+    const std::string at = "chain " + std::to_string(c) + ": ";
+    gamma += L;
+    auto &v = per[c];
+    std::sort(v.begin(), v.end(), [](const Span &u, const Span &w) { return u.a < w.a; });
+    if (v.empty())
+    {
+      return at + "not covered";
+    }
+    if (v.size() == 1 && v[0].whole)
+    {
+      if (!chains[c].loop || v[0].a != v[0].b)
+      {
+        return at + "a whole span off a loop or with xi0 != xi1";
+      }
+      total += L;
+      continue;
+    }
+    for (std::size_t i = 0; i < v.size(); i++)
+    {
+      double len = v[i].b - v[i].a;
+      len = (chains[c].loop && len < 0.0) ? len + L : len;
+      if (v[i].whole || !(len > 0.0))
+      {
+        return at + "a whole span beside others, or a span of no length";
+      }
+      total += len;
+      if (i + 1 < v.size() && v[i].b != v[i + 1].a)
+      {
+        return at + "a gap or an overlap at " + std::to_string(v[i].b);
+      }
+    }
+    if (chains[c].loop ? v.back().b != v.front().a
+                       : (v.front().a != 0.0 || v.back().b != L))
+    {
+      return at + "the chain's ends are not its first and last span's";
+    }
+  }
+  if (!(std::abs(total - gamma) <= 1e-12 * gamma))
+  {
+    return "the lengths sum to " + std::to_string(total) + ", |Gamma| " +
+           std::to_string(gamma);
+  }
+  for (std::size_t r = 0; r < n; r++)
+  {
+    if (o.tier[r] != kTierSectionHome)
+    {
+      continue;
+    }
+    // The row's home: the one whose first claim is the row's first provenance.
+    std::size_t home = 0;
+    while (home + 1 < h.claim_off.size() &&
+           h.claim[h.claim_off[home]] != o.prov[o.prov_off[r]])
+    {
+      home++;
+    }
+    const std::size_t s = static_cast<std::size_t>(o.span_off[r]);
+    if (home + 1 >= h.claim_off.size() || o.span_off[r + 1] - o.span_off[r] != 1 ||
+        o.prov_off[r + 1] - o.prov_off[r] != h.claim_off[home + 1] - h.claim_off[home] ||
+        o.span_chain[s] != h.span_chain[home] || o.span_xi0[s] != h.span_xi0[home] ||
+        o.span_xi1[s] != h.span_xi1[home] || (o.flags[r] & 3) != h.flags[home] ||
+        o.reason[r] != -1)
+    {
+      return "a T1 row differs from its home " + std::to_string(home);
+    }
+  }
+  return "";
+}
+
+// Every span end of the list on chain c that lies at a claim boundary (within tau of a
+// claim end, read modulo a loop) is one of ClaimSet's or the homes' values there BIT FOR
+// BIT, and every other end is conv(t) of one of the given own ends (KeptOfReading, computed
+// once here); the count of ends of each kind in out.
+std::string CheckEnds(const OwnerList &o, const ClaimSet &cl, const SectionHomes &h,
+                      const std::vector<SplitChain> &chains,
+                      const std::vector<std::pair<std::int32_t, double>> &own_ends,
+                      std::array<std::size_t, 2> &out)
+{
+  for (std::size_t s = 0; s < o.span_chain.size(); s++)
+  {
+    const std::int32_t c = o.span_chain[s];
+    const SplitChain &ch = chains[c];
+    const std::vector<double> xi = KeptArclength(ch);
+    const double L = xi.back();
+    for (const double v : {o.span_xi0[s], o.span_xi1[s]})
+    {
+      std::vector<double> bound;
+      for (std::size_t k = 0; k < cl.chain.size(); k++)
+      {
+        if (cl.chain[k] == c)
+        {
+          bound.push_back(cl.t0_k[k]);
+          bound.push_back(cl.t1_k[k]);
+        }
+      }
+      for (std::size_t k = 0; k < h.span_chain.size(); k++)
+      {
+        if (h.span_chain[k] == c)
+        {
+          bound.push_back(h.span_xi0[k]);
+          bound.push_back(h.span_xi1[k]);
+        }
+      }
+      const double tau = 1e-6 * L;
+      bool near = false, exact = false;
+      for (const double b : bound)
+      {
+        for (const double k : {-1.0, 0.0, 1.0})
+        {
+          near = near || (std::abs(v - (b + k * L)) <= tau && (ch.loop || k == 0.0));
+        }
+        exact = exact || v == b;
+      }
+      if (near)
+      {
+        if (!exact && v != 0.0)
+        {
+          return "chain " + std::to_string(c) + ": an end at a claim boundary converted (" +
+                 std::to_string(v) + ")";
+        }
+        out[0]++;
+        continue;
+      }
+      bool converted = false;
+      for (const auto &[oc, t] : own_ends)
+      {
+        converted = converted || (oc == c && v == KeptOfReading(ch, xi, t));
+      }
+      if (!converted)
+      {
+        return "chain " + std::to_string(c) + ": an end inside a claim not conv(t) once (" +
+               std::to_string(v) + ")";
+      }
+      out[1]++;
+    }
+  }
+  return "";
+}
+
+// The own ends of a split (claim -1), each as the owner list reads it: its reading
+// arclength before any turn (SplitEnd.base), wrapped into [0, L) on a loop.
+std::vector<std::pair<std::int32_t, double>> OwnEnds(const SplitOutcome &out,
+                                                     const std::vector<SplitChain> &chains)
+{
+  std::vector<std::pair<std::int32_t, double>> e;
+  for (const CappedGroup &g : out.groups)
+  {
+    for (const SplitPiece &s : g.spans)
+    {
+      for (const SplitEnd &x : {s.lo, s.hi})
+      {
+        if (x.claim < 0)
+        {
+          const double L = chains[s.chain].q.back();
+          double t = std::isnan(x.base) ? x.t : x.base;
+          t = chains[s.chain].loop ? (t < 0.0 ? t + L : (t >= L ? t - L : t)) : t;
+          e.emplace_back(s.chain, t);
+        }
+      }
+    }
+  }
+  return e;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 split CutOf: the gather, OWN of 1, 2 and 3, no GROUND (X5, U8, U9, "
+    "U14)",
+    "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {2, 0, 0}, {4, 0, 0}}, false, 0, {0, 0});  // the claim's chain
+  d.Chain({{0, 2, 0}, {4, 2, 0}}, false, 0, {1});                // in the cut
+  d.Chain({{0, 10, 0}, {4, 10, 0}}, false, 0, {1});              // beyond the margin
+  d.Chain({{0, 4.45, 0}, {4, 4.45, 0}}, false, 0, {0});  // in the margin, not the cut
+  d.Chain({{0, -2, 0}, {4, -2, 0}}, false, 0, {2});
+  const MetalInBoxFunction scan = d.Scan();
+  const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+  const auto one = [](std::int32_t c) { return SplitPiece{c, {0.0}, {4.0}}; };
+  const CutProblem a = CutOf({one(0)}, cut);
+  CHECK(a.lab == std::vector<std::int8_t>{1, 1, 3, 1, 3, 0, 0});
+  CHECK(a.cond == std::vector<std::int32_t>{0, 0, 1, 0, 2, 0, 0});
+  CHECK(a.own == std::vector<std::int32_t>{0});
+  CHECK(!a.refused_own_count);
+  CHECK(a.A.size() == 7);
+  CHECK(a.B[2] == Point2{4.0, 2.0});
+  REQUIRE(a.S.size() == 1);
+  CHECK(a.S[0] == std::vector<Point2>{{0, 0}, {2, 0}, {4, 0}});
+  CHECK(std::isnan(a.zf));
+  CHECK(a.w1 == kW1None);
+  CHECK(!a.jgap);
+  CHECK(!a.leaves_device);
+  // OWN of two conductors: the other chain's piece is OWN; of three: refused (OWN-COUNT).
+  const CutProblem b = CutOf({one(0), one(1)}, cut);
+  CHECK(b.own == std::vector<std::int32_t>{0, 1});
+  CHECK(b.lab[2] == kLabOwn);
+  CHECK(!b.refused_own_count);
+  const CutProblem c = CutOf({one(0), one(1), one(4)}, cut);
+  CHECK(c.own == std::vector<std::int32_t>{0, 1, 2});
+  CHECK(c.refused_own_count);
+  // U14: no lab of kind 2 (GROUND) is ever written.
+  for (const CutProblem *x : {&a, &b, &c})
+  {
+    for (const std::int8_t l : x->lab)
+    {
+      CHECK((l & 3) != 2);
+    }
+  }
+  // U9: the conductor ids permuted (0 -> 2, 1 -> 0, 2 -> 1): lab, facts and pieces
+  // unchanged, cond permuted.
+  Device e = d;
+  for (std::int32_t &k : e.dc.conductor_of_subedge)
+  {
+    k = (k + 2) % 3;
+  }
+  const MetalInBoxFunction scan_e = e.Scan();
+  const CutContext cut_e{e.chains, e.ec, e.dc, e.kd, e.layer_z, scan_e, p};
+  const CutProblem ae = CutOf({one(0)}, cut_e);
+  CHECK(ae.lab == a.lab);
+  CHECK(ae.A == a.A);
+  CHECK(ae.B == a.B);
+  CHECK(ae.cond == std::vector<std::int32_t>{2, 2, 0, 2, 1, 2, 2});
+  CHECK(ae.own == std::vector<std::int32_t>{2});
+  CHECK(ae.jgap == a.jgap);
+  CHECK(ae.w1 == a.w1);
+}
+
+TEST_CASE("IdentificationV2 split CutOf: JGAP by the metal, conductor -1 (U9b, U17)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  // (y of the second chain, its conductor, its attribute, JGAP): ONE ATTRIBUTE ON TWO METAL
+  // PIECES finds the gap; ONE PIECE UNDER TWO ATTRIBUTES has none; 0.3 R is no gap; a
+  // sub-edge of conductor -1 is no JGAP side.
+  for (const auto &[y, cond, attr, jgap] :
+       std::vector<std::tuple<double, std::int32_t, int, bool>>{
+           {0.2, 1, 7, true}, {0.2, 0, 8, false}, {0.3, 1, 7, false}, {0.2, -1, 7, false}})
+  {
+    Device d;
+    d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0}, 7);
+    d.Chain({{0, y, 0}, {4, y, 0}}, false, 0, {cond}, attr);
+    const MetalInBoxFunction scan = d.Scan();
+    const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+    const CutProblem a = CutOf({SplitPiece{0, {0.0}, {4.0}}}, cut);
+    INFO("y " << y << ", conductor " << cond << ", attribute " << attr);
+    CHECK(a.jgap == jgap);
+    CHECK(a.own == std::vector<std::int32_t>{0});
+    const CutProblem b =
+        CutOf({SplitPiece{0, {0.0}, {4.0}}, SplitPiece{1, {0.0}, {4.0}}}, cut);
+    CHECK(b.own ==
+          (cond == 1 ? std::vector<std::int32_t>{0, 1} : std::vector<std::int32_t>{0}));
+    CHECK(b.cond[1] == cond);
+    CHECK(b.lab[1] == (cond >= 0 ? kLabOwn : kLabOther));
+  }
+}
+
+TEST_CASE("IdentificationV2 split CutOf: the facing layer and W1 by edge and by area (U10, "
+          "U17)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const SplitPiece s{0, {0.0}, {4.0}};
+  // A facing sheet 2 R above the claim's (layer 1); a layer 10 R away is never facing.
+  const auto device = []
+  {
+    Device d;
+    d.layer_z = {0.0, 2.0, 10.0};
+    d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0});
+    return d;
+  };
+  const auto w1_of = [&](const Device &d)
+  {
+    const MetalInBoxFunction scan = d.Scan();
+    const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+    return CutOf({s}, cut);
+  };
+  {
+    Device d = device();
+    d.Rectangle(1, 3, -1, 1, 2.0, 1, 1);  // another conductor's patch, no edge in the cut
+    const CutProblem a = w1_of(d);
+    CHECK(a.zf == 2.0);
+    CHECK(a.dz_R == 2.0);
+    CHECK(a.w1 == kW1ByArea);
+    CHECK(a.A.size() == 2);  // the own piece and the SERVED one: no facing edge
+  }
+  for (const auto &[x0, cond, w1] :
+       std::vector<std::tuple<double, std::int32_t, std::uint8_t>>{
+           {1.0, 0, kW1None},    // the own conductor's patch
+           {8.0, 1, kW1ByArea},  // 4 R from S's end: in the cut
+           {8.5, 1, kW1None},    // 4.5 R: beyond MODEL_CUT_R R
+           {1.0, -1, kW1None}})  // conductor -1: never W1 (U17)
+  {
+    Device d = device();
+    d.Rectangle(x0, x0 + 2, -1, 1, 2.0, cond, 1);
+    INFO("patch at x " << x0 << ", conductor " << cond);
+    CHECK(w1_of(d).w1 == w1);
+  }
+  {
+    // THE LARGEST CONDUCTOR (the review's plant fx3, 'W1 without the ground', fails here):
+    // a wide plane of conductor 2 under a small own patch is W1.
+    Device d = device();
+    d.Rectangle(-50, 50, -50, 50, 2.0, 2, 1);
+    d.Rectangle(1, 3, -1, 1, 2.0, 0, 1);
+    CHECK(w1_of(d).w1 == kW1ByArea);
+  }
+  for (const auto &[cond, w1] : std::vector<std::pair<std::int32_t, std::uint8_t>>{
+           {1, kW1ByEdge}, {0, kW1None}, {-1, kW1None}})
+  {
+    Device d = device();
+    d.Chain({{0, 1, 2}, {4, 1, 2}}, false, 1, {cond});  // a facing edge in the cut
+    const CutProblem a = w1_of(d);
+    INFO("facing edge of conductor " << cond);
+    CHECK(a.w1 == w1);
+    REQUIRE(a.lab.size() == 3);
+    CHECK(a.lab[1] == kLabFacingSheet + (cond == 0 ? kLabOwn : kLabOther));
+  }
+  {
+    // The nearest other layer within MODEL_CUT_R R; a tie by the lower z.
+    Device d = device();
+    d.layer_z = {0.0, 2.0, -2.0};
+    CHECK(w1_of(d).zf == -2.0);
+    d.layer_z = {0.0, 4.5};
+    CHECK(std::isnan(w1_of(d).zf));
+  }
+}
+
+TEST_CASE("IdentificationV2 split CutOf: LEAVES-DEVICE with the outer class (U13, U16)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0});
+  const auto run = [&]
+  {
+    const MetalInBoxFunction scan = d.Scan();
+    const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+    return CutOf({SplitPiece{0, {0.0}, {4.0}}}, cut);
+  };
+  CHECK(!run().leaves_device);
+  // An OPEN face 4.48 R below S: in the query's 3D box, beyond MODEL_CUT_R R in 3D.
+  d.Rectangle(-2, 6, -2, 2, -4.48, -1, -1, kOuterOpen);
+  CHECK(!run().leaves_device);
+  // A wall of class OTHER 2 R beyond S's end, and an exterior CONDUCTOR face 4 R from it.
+  const auto t = d.Triangle({Point3{6, -2, -2}, Point3{6, 2, -2}, Point3{6, 2, 2}}, -1, -1,
+                            kOuterOther);
+  const auto u = d.Triangle({Point3{8, -2, 0}, Point3{8, 2, 0}, Point3{8, 2, 1}}, 0, -1,
+                            kOuterConductor);
+  d.Triangle({Point3{9, -2, 0}, Point3{9, 2, 0}, Point3{9, 2, 1}}, 0, -1, kOuterConductor);
+  const CutProblem a = run();
+  CHECK(a.leaves_device);
+  CHECK(a.truncation_triangle == std::vector<std::int64_t>{t, u});
+  CHECK(a.truncation_class == std::vector<std::uint8_t>{kOuterOther, kOuterConductor});
+}
+
+TEST_CASE("IdentificationV2 split the corner cut: S with the class arms, E_in information "
+          "(4.7, U11)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  // U11 NO PORT ANYWHERE: the claim's metal given as class S and as class P (a port face's
+  // edge): the same problem and the same E_in.
+  std::vector<CutProblem> got;
+  for (const std::int8_t cls : {palace::identv2::kClassS, palace::identv2::kClassP})
+  {
+    Device d;
+    d.Chain({{0, 0, 0}, {5, 0, 0}, {10, 0, 0}}, false, 0, {0, 0}, 7, cls);
+    d.Chain({{0, 1, 0}, {10, 1, 0}}, false, 0, {1}, 7, cls);
+    d.Chain({{20, 0, 0}, {24, 0, 0}, {24, 4, 0}, {20, 4, 0}}, true, 0, {2, 2, 2, 2}, 7,
+            cls);
+    const MetalInBoxFunction scan = d.Scan();
+    const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+    const std::vector<CornerMember> corners = {{0, 3, 2.0, 4.0, 3.0, 2.0, "V90", false},
+                                               {2, 0, 1.0, 2.0, 1.0, 1.0, "", true}};
+    const SplitOutcome none;
+    const std::vector<CutProblem> pb =
+        CutProblems(SplitOwners{}, none, corners, ClaimSet{}, cut);
+    REQUIRE(pb.size() == 2);
+    got.push_back(pb[0]);
+    const CutProblem &a = pb[0];
+    CHECK(a.family == kFamilyCorner);
+    CHECK(a.member == 3);
+    CHECK(a.owner == -1);
+    CHECK(a.cls == "V90");
+    CHECK((a.ga == 2.0 && a.gb == 4.0 && a.arm_l == 3.0 && a.arm_r == 2.0));
+    // S = [ga - arm_l, gb + arm_r] clipped to the open chain: [0, 6].
+    CHECK(a.S == std::vector<std::vector<Point2>>{{{0, 0}, {5, 0}, {6, 0}}});
+    CHECK(a.own == std::vector<std::int32_t>{0});
+    CHECK(a.jgap == false);
+    // E_in in the capsule of r_E = 3 R about S: the own edge over x in [0, 9] and the other
+    // chain's over x in [0, 6 + sqrt 8].
+    CHECK(std::abs(a.e_in - (9.0 + 6.0 + std::sqrt(8.0))) <= 1e-12 * a.e_in);
+    // A loop model's S is its whole loop (C11).
+    CHECK(pb[1].S[0].front() == pb[1].S[0].back());
+    CHECK(pb[1].S[0].size() == 5);
+  }
+  CHECK(got[0].A == got[1].A);
+  CHECK(got[0].lab == got[1].lab);
+  CHECK(got[0].cond == got[1].cond);
+  CHECK(got[0].e_in == got[1].e_in);
+}
+
+TEST_CASE("IdentificationV2 split the seam's conversion conv(t) (7.1 (c))",
+          "[identificationv2][Serial]")
+{
+  // A reading arclength unlike the kept one: conv is exact at kept nodes and linear
+  // between.
+  SplitChain c = MakeChain({{0, 0, 0}, {3, 0, 0}, {3, 4, 0}}, false);
+  const std::vector<double> xi = KeptArclength(c);
+  CHECK(xi == std::vector<double>{0.0, 3.0, 7.0});
+  c.q = {0.0, 2.0, 10.0};
+  CHECK(KeptOfReading(c, xi, 2.0) == 3.0);
+  CHECK(KeptOfReading(c, xi, 10.0) == 7.0);
+  CHECK(KeptOfReading(c, xi, 6.0) == 5.0);
+  CHECK(KeptOfReading(c, xi, 1.0) == 1.5);
+  // A loop: its t wrapped into [0, L) by one addition or subtraction.
+  SplitChain l = MakeChain({{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {0, 4, 0}}, true);
+  const std::vector<double> xl = KeptArclength(l);
+  CHECK(xl.back() == 16.0);
+  CHECK(KeptOfReading(l, xl, -2.0) == 14.0);
+  CHECK(KeptOfReading(l, xl, 18.0) == 2.0);
+  CHECK(KeptOfReading(l, xl, 0.0) == 0.0);
+}
+
+TEST_CASE("IdentificationV2 split THE OWNER LIST on an open chain: homes copied, own ends "
+          "converted once (7.1, U15)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {7, 0, 0}, {13, 0, 0}, {20, 0, 0}}, false, 0, {0, 0, 0});
+  // P2's reading arclength unlike the kept one; the claims' t_r from their t_k by the map.
+  SplitChain &c = d.chains[0];
+  c.q = {0.0, 7.5, 13.25, 21.0};
+  const std::vector<double> xi = KeptArclength(c);
+  const auto reading = [&](double v)
+  {
+    std::size_t k = 0;
+    while (k + 2 < xi.size() && xi[k + 1] <= v)
+    {
+      k++;
+    }
+    return c.q[k] + (v - xi[k]) * (c.q[k + 1] - c.q[k]) / (xi[k + 1] - xi[k]);
+  };
+  ClaimSet cl;
+  AddClaims(cl, 0, {0, 3, 12, 15, 20}, {1, 0, 1, 0});
+  for (std::size_t k = 0; k < cl.chain.size(); k++)
+  {
+    cl.t0_r[k] = reading(cl.t0_k[k]);
+    cl.t1_r[k] = reading(cl.t1_k[k]);
+  }
+  const MetalInBoxFunction scan = d.Scan();
+  const SplitOutcome out =
+      Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+  const SectionHomes homes = HomesOf(cl, d.chains);
+  const SplitOwners own = MakeOwnerList(out, cl, homes, d.chains);
+  const OwnerList &o = own.list;
+  CHECK(CheckSeam(o, homes, d.chains) == "");
+  std::array<std::size_t, 2> ends{0, 0};
+  CHECK(CheckEnds(o, cl, homes, d.chains, OwnEnds(out, d.chains), ends) == "");
+  CHECK(ends[0] > 0);
+  CHECK(ends[1] > 0);  // X3's cuts inside the claim [3, 12]
+  // The rows in (layer, chain, xi0) order: T1 [0, 3], the windows, T1 [12, 15], ...
+  REQUIRE(o.tier.size() >= 5);
+  CHECK(o.tier.front() == kTierSectionHome);
+  CHECK(o.span_xi0[0] == 0.0);
+  for (std::size_t r = 0; r < o.tier.size(); r++)
+  {
+    INFO("row " << r);
+    CHECK(o.owner_id[r] == static_cast<std::int64_t>(r));
+    const bool home = o.tier[r] == kTierSectionHome;
+    CHECK((home ? (o.entry_off[r + 1] - o.entry_off[r] == 1 && o.flags[r] == 1)
+                : (o.entry_off[r + 1] == o.entry_off[r] && o.flags[r] == 0)));
+    CHECK(o.facing_off[r + 1] - o.facing_off[r] == (home ? 1 : 0));
+    CHECK(o.reason[r] == (home ? -1 : kReasonBent));
+    CHECK((home ? o.region[r] == -1 && o.e_in[r] == -1.0 && o.l_cap[r] == -1.0
+                : o.region[r] >= 0 && o.e_in[r] > 0.0 && o.l_cap[r] > 0.0));
+    CHECK(o.prov_off[r + 1] - o.prov_off[r] >= 1);
+    if (r > 0)
+    {
+      CHECK(o.span_xi0[o.span_off[r]] > o.span_xi0[o.span_off[r - 1]]);
+    }
+  }
+  for (std::size_t g = 0; g < out.groups.size(); g++)
+  {
+    CHECK(o.prov[o.prov_off[own.group_row[g]]] ==
+          (out.groups[g].spans[0].lo.t < cl.t1_r[1] ? 1 : 3));
+  }
+}
+
+namespace
+{
+
+// A square loop of side 4 from its node r (kept = reading arclength, L = 16) with claims of
+// the cyclic kinds ('T' TRUNC_COND, 'S' section, 'N' non-section) over the bounds b of the
+// walk from node 0, read from node r's start: the claim over the start gets t0 < 0.
+std::pair<Device, ClaimSet> RotatedLoop(int r, const std::string &kinds,
+                                        const std::vector<double> &b)
+{
+  std::vector<Point3> x = {{0, 0, 0}, {4, 0, 0}, {4, 4, 0}, {0, 4, 0}};
+  std::rotate(x.begin(), x.begin() + r, x.end());
+  Device d;
+  d.Chain(x, true, 0, {0, 0, 0, 0});
+  d.chains[0].a10 = 0.0;
+  const double s = 4.0 * r, L = 16.0;
+  std::vector<std::array<double, 3>> rows;  // t0, t1, kind index
+  for (std::size_t i = 0; i < kinds.size(); i++)
+  {
+    const double len = b[i + 1] - b[i];
+    double t0 = b[i] - s;
+    t0 = t0 < 0.0 ? t0 + L : t0;
+    t0 = (t0 + len > L) ? t0 - L : t0;
+    rows.push_back({t0, t0 + len, static_cast<double>(i)});
+  }
+  std::sort(rows.begin(), rows.end());
+  ClaimSet cl;
+  for (const auto &w : rows)
+  {
+    const char k = kinds[static_cast<std::size_t>(w[2])];
+    AddClaims(cl, 0, {w[0], w[1]}, {k == 'S' ? 1 : 0}, {k == 'T' ? 1 : 0});
+  }
+  return {d, cl};
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 split THE OWNER LIST on a loop: T5 RAW owners across the start, "
+    "for every start of the walk (U16, U15)",
+    "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  for (int r = 0; r < 4; r++)
+  {
+    INFO("walk from node " << r);
+    // TRUNC_COND runs at both ends of the walk from node 0 join across its start into ONE
+    // tier-5 owner (P5-R23 (4)); two section claims make one home.
+    {
+      const auto [d, cl] = RotatedLoop(r, "TSSNT", {0, 2, 6, 10, 14, 16});
+      const MetalInBoxFunction scan = d.Scan();
+      const SplitOutcome out =
+          Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+      const SectionHomes homes = HomesOf(cl, d.chains);
+      const OwnerList o = MakeOwnerList(out, cl, homes, d.chains).list;
+      CHECK(CheckSeam(o, homes, d.chains) == "");
+      std::array<std::size_t, 2> ends{0, 0};
+      CHECK(CheckEnds(o, cl, homes, d.chains, OwnEnds(out, d.chains), ends) == "");
+      REQUIRE(std::count(o.tier.begin(), o.tier.end(), kTierRawTruncCond) == 1);
+      const std::size_t t5 = static_cast<std::size_t>(
+          std::find(o.tier.begin(), o.tier.end(), kTierRawTruncCond) - o.tier.begin());
+      REQUIRE(o.span_off[t5 + 1] - o.span_off[t5] == 1);
+      const double a = o.span_xi0[o.span_off[t5]], b = o.span_xi1[o.span_off[t5]];
+      CHECK((b > a ? b - a : b - a + 16.0) == 4.0);
+      CHECK((r == 0 ? a > b : a < b));  // it wraps where the walk starts inside it
+      CHECK(o.flags[t5] == 0);
+      CHECK(o.reason[t5] == kReasonCut);
+      CHECK(o.prov_off[t5 + 1] - o.prov_off[t5] == 2);
+      // P3b's homes do not join across a loop's start (its code, as base 13's T1): from
+      // node 2 the two section claims lie on both sides of the start.
+      CHECK(std::count(o.tier.begin(), o.tier.end(), kTierSectionHome) == (r == 2 ? 2 : 1));
+    }
+    // A loop all of whose claims are flagged is ONE tier-5 owner: WHOLE_LOOP, xi0 = xi1 =
+    // 0.
+    {
+      const auto [d, cl] = RotatedLoop(r, "TTT", {1, 5, 11, 17});
+      const MetalInBoxFunction scan = d.Scan();
+      const SplitOutcome out =
+          Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+      const OwnerList o = MakeOwnerList(out, cl, HomesOf(cl, d.chains), d.chains).list;
+      CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
+      REQUIRE(o.tier == std::vector<std::uint8_t>{kTierRawTruncCond});
+      CHECK(o.flags[0] == kOwnerWholeLoop);
+      CHECK((o.span_xi0[0] == 0.0 && o.span_xi1[0] == 0.0));
+      CHECK(o.prov == std::vector<std::int32_t>{0, 1, 2});
+    }
+    // A section home round the whole loop is copied with WHOLE_LOOP (bit 2 on every tier).
+    {
+      const auto [d, cl] = RotatedLoop(r, "SS", {0, 8, 16});
+      const SectionHomes homes = HomesOf(cl, d.chains);
+      const MetalInBoxFunction scan = d.Scan();
+      const SplitOutcome out =
+          Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+      const OwnerList o = MakeOwnerList(out, cl, homes, d.chains).list;
+      REQUIRE(o.tier == std::vector<std::uint8_t>{kTierSectionHome});
+      CHECK(o.flags[0] == (1 | kOwnerWholeLoop));
+      CHECK(o.span_xi0[0] == homes.span_xi0[0]);
+    }
+  }
+}
+
 // THE RECORDED LAYOUTS (note 13.0 (a)): base 13's split on test_caps' random layouts, as
 // test/identificationv2/split/record_split.py writes them (the inputs in P5's recorded
 // form, the reference's non-section owners), read through the npy bridge.
@@ -1091,6 +1881,18 @@ struct RecordedOwner
          l_cap = std::numeric_limits<double>::quiet_NaN();
 };
 
+// Base 13's cut of one T3 window (commit 5's recorder): its first span (chain, t0, t1), its
+// pieces (plan A, B; kind 0 own sheet, 1 facing, 2 SERVED; the conductor by the metal),
+// OWN and JGAP.
+struct RecordedCut
+{
+  std::array<double, 3> first;
+  std::vector<std::array<double, 4>> ab;
+  std::vector<std::uint8_t> kind;
+  std::vector<std::int32_t> cond, own;
+  bool jgap = false;
+};
+
 struct RecordedLayout
 {
   SplitParams p;
@@ -1102,6 +1904,9 @@ struct RecordedLayout
   Metal metal;
   std::vector<double> layer_z;
   std::vector<RecordedOwner> owners;
+  DeviceConductors dc;
+  SectionHomes homes;
+  std::vector<RecordedCut> cuts;
 };
 
 Point3 Row3(const std::vector<double> &v, std::size_t k)
@@ -1188,6 +1993,49 @@ RecordedLayout ReadRecorded(const fs::path &file)
     r.metal.Add(Row3(ea, e), Row3(eb, e), static_cast<std::int8_t>(ecls[e]), elay[e]);
   }
   r.layer_z = f("layer_z");
+  // Commit 5: the sub-edge under each kept segment, the map, the homes, base 13's cuts.
+  const auto so = i("ch_seg_off"), ss = i("ch_seg_subedge");
+  for (std::size_t c = 0; c < r.chains.size(); c++)
+  {
+    r.chains[c].seg_subedge.assign(ss.begin() + so[c], ss.begin() + so[c + 1]);
+  }
+  r.dc.conductor_of_subedge = i("dc_subedge");
+  const auto hc = i("hm_span_chain"), hco = i("hm_claim_off");
+  r.homes.span_off = r.homes.claim_off = r.homes.entry_off = r.homes.band_off =
+      r.homes.facing_off = {0};
+  for (std::size_t h = 0; h < hc.size(); h++)
+  {
+    for (auto *v :
+         {&r.homes.span_off, &r.homes.entry_off, &r.homes.band_off, &r.homes.facing_off})
+    {
+      v->push_back(v == &r.homes.span_off ? static_cast<std::int64_t>(h + 1) : 0);
+    }
+    r.homes.claim_off.push_back(hco[h + 1]);
+    r.homes.flags.push_back(0);
+    r.homes.varying.push_back(0);
+  }
+  r.homes.span_chain = hc;
+  r.homes.span_xi0 = f("hm_span_xi0");
+  r.homes.span_xi1 = f("hm_span_xi1");
+  r.homes.claim = i("hm_claim");
+  const auto cf = f("cut_first"), ca = f("cut_a"), cb = f("cut_b");
+  const auto co = i("cut_off"), cc = i("cut_cond"), coo = i("cut_own_off"),
+             cown = i("cut_own");
+  const auto ck = u("cut_kind"), cj = u("cut_jgap");
+  for (std::size_t w = 0; w < cj.size(); w++)
+  {
+    RecordedCut x;
+    x.first = {cf[3 * w], cf[3 * w + 1], cf[3 * w + 2]};
+    for (auto k = co[w]; k < co[w + 1]; k++)
+    {
+      x.ab.push_back({ca[2 * k], ca[2 * k + 1], cb[2 * k], cb[2 * k + 1]});
+      x.kind.push_back(ck[k]);
+      x.cond.push_back(cc[k]);
+    }
+    x.own.assign(cown.begin() + coo[w], cown.begin() + coo[w + 1]);
+    x.jgap = cj[w] != 0;
+    r.cuts.push_back(x);
+  }
   // Base 13's non-section owners, in its order.
   const auto ot = u("own_tier");
   const auto oreg = i("own_region"), ooff = i("own_span_off"), och = i("own_span_chain");
@@ -1313,6 +2161,38 @@ std::string FirstDifference(std::vector<RecordedOwner> got, std::vector<Recorded
 namespace
 {
 
+// The first difference of a C++ window's cut from base 13's (empty when equal): OWN and
+// JGAP exact; the pieces as multisets, kind (own sheet, facing, SERVED) and conductor
+// exact, ends within tau_id (13.0 (a): problem pieces as sets to tau_id).
+std::string CutDifference(const CutProblem &pb, const RecordedCut &rc, double tau)
+{
+  if (pb.own != rc.own || pb.jgap != rc.jgap || pb.A.size() != rc.ab.size())
+  {
+    return "OWN, JGAP or the piece count (" + std::to_string(pb.A.size()) + " / " +
+           std::to_string(rc.ab.size()) + ")";
+  }
+  std::vector<bool> used(rc.ab.size(), false);
+  for (std::size_t k = 0; k < pb.A.size(); k++)
+  {
+    const std::uint8_t kind =
+        pb.lab[k] == kLabServed ? 2 : (pb.lab[k] >= kLabFacingSheet ? 1 : 0);
+    bool found = false;
+    for (std::size_t j = 0; j < rc.ab.size() && !found; j++)
+    {
+      const auto &w = rc.ab[j];
+      found = !used[j] && rc.kind[j] == kind && rc.cond[j] == pb.cond[k] &&
+              std::abs(pb.A[k][0] - w[0]) <= tau && std::abs(pb.A[k][1] - w[1]) <= tau &&
+              std::abs(pb.B[k][0] - w[2]) <= tau && std::abs(pb.B[k][1] - w[3]) <= tau;
+      used[j] = used[j] || found;
+    }
+    if (!found)
+    {
+      return "piece " + std::to_string(k) + " has no partner";
+    }
+  }
+  return "";
+}
+
 // The C++ owners of one layout for the split bridge (cpp_split.py), every field as '<f8'
 // through the checked writer: <dir>/own_*.npy in the recorded owners' form.
 void WriteOwners(const fs::path &dir, const std::vector<RecordedOwner> &owners)
@@ -1348,9 +2228,8 @@ void WriteOwners(const fs::path &dir, const std::vector<RecordedOwner> &owners)
 
 }  // namespace
 
-TEST_CASE(
-    "IdentificationV2 split the recorded layouts: base 13's non-section owners (13.0)",
-    "[identificationv2][Serial]")
+TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cuts (13.0)",
+          "[identificationv2][Serial]")
 {
   // 30 layouts of test_caps' random_layout (seeds 0-29), recorded with no port declared;
   // PALACE_IDV2_SPLIT_OUT=<dir> writes the C++ owners of each for the split bridge.
@@ -1366,7 +2245,8 @@ TEST_CASE(
   std::sort(files.begin(), files.end());
   REQUIRE(files.size() == 30);
   const char *out_dir = std::getenv("PALACE_IDV2_SPLIT_OUT");
-  std::size_t owners = 0, windows = 0, t2 = 0;
+  std::size_t owners = 0, windows = 0, t2 = 0, claim_ends = 0, own_ends = 0, cuts = 0,
+              recorded_cuts = 0, jgaps = 0;
   for (const fs::path &file : files)
   {
     INFO(file.filename().string());
@@ -1376,6 +2256,40 @@ TEST_CASE(
                                    r.layer_z, ScanWith(r.chains, r.metal), r.p);
     const std::vector<RecordedOwner> got = OwnersOf(out);
     CHECK(FirstDifference(got, r.owners, r.p.tau_id) == "");
+    // Commit 5: THE OWNER LIST (U15 on the recorded layouts) and base 13's cuts of the T3
+    // windows, matched by their first span within tau_id.
+    const SplitOwners so = MakeOwnerList(out, r.claims, r.homes, r.chains);
+    CHECK(CheckSeam(so.list, r.homes, r.chains) == "");
+    std::array<std::size_t, 2> ends{0, 0};
+    CHECK(CheckEnds(so.list, r.claims, r.homes, r.chains, OwnEnds(out, r.chains), ends) ==
+          "");
+    claim_ends += ends[0];
+    own_ends += ends[1];
+    const MetalInBoxFunction scan = ScanWith(r.chains, r.metal);
+    const KeptDevice kept;
+    const CutContext cut{r.chains, r.metal.ec, r.dc, kept, r.layer_z, scan, r.p};
+    const std::vector<CutProblem> pbs = CutProblems(so, out, {}, r.claims, cut);
+    CHECK(pbs.size() == r.cuts.size());
+    recorded_cuts += r.cuts.size();
+    for (const CutProblem &pb : pbs)
+    {
+      const auto g = std::find(so.group_row.begin(), so.group_row.end(), pb.owner) -
+                     so.group_row.begin();
+      std::vector<SplitPiece> sp = out.groups[g].spans;
+      std::sort(sp.begin(), sp.end(), [](const SplitPiece &u, const SplitPiece &v)
+                { return std::tie(u.chain, u.lo.t) < std::tie(v.chain, v.lo.t); });
+      const auto rc = std::find_if(r.cuts.begin(), r.cuts.end(),
+                                   [&](const RecordedCut &x)
+                                   {
+                                     return x.first[0] == sp[0].chain &&
+                                            std::abs(x.first[1] - sp[0].lo.t) <= r.tau_id &&
+                                            std::abs(x.first[2] - sp[0].hi.t) <= r.tau_id;
+                                   });
+      REQUIRE(rc != r.cuts.end());
+      CHECK(CutDifference(pb, *rc, r.tau_id) == "");
+      cuts++;
+      jgaps += pb.jgap;
+    }
     for (const RecordedOwner &o : got)
     {
       owners++;
@@ -1391,4 +2305,9 @@ TEST_CASE(
   CHECK(owners > 0);
   CHECK(windows > 0);
   CHECK(t2 > 0);
+  CHECK(cuts == recorded_cuts);
+  CHECK(cuts == windows);
+  CHECK(jgaps > 0);
+  CHECK(claim_ends > 0);
+  CHECK(own_ends > 0);
 }

@@ -248,7 +248,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     from the stretches to the capped groups. The split's recorder (base 13's frozen reference
     on 30 random dense layouts of its caps test, no port declared) and its fixtures: the unit
     test reads them through the npy bridge and equals the reference's non-section owners;
-    the split bridge serves the C++ owners to the reference's own caps test. No output, key,
+    the split bridge serves the C++ owners to the reference's own caps test.
+    `identificationv2cut.cpp` (an array unit, contraction off): the cut of a window and of
+    a corner member at MODEL_CUT_R by one call of the metal query (the kept edges of the own
+    and the facing sheet, each named by the device conductor of the metal under it; OWN of
+    one or two conductors, three refused; the junction gap of two conductors of one sheet
+    closer than 0.25 R; other-conductor metal of the facing sheet by an edge or by area; the
+    outer faces in the cut with their class, LEAVES-DEVICE) and THE ONE OWNER LIST (the
+    section homes copied bit for bit; the split's owners and the raw TRUNC-COND runs with
+    every end at a claim end taken as handed and every own end converted once to the kept
+    arclength, so the spans partition every chain). The recorder adds the section homes and
+    the reference's cuts; the unit test equals them. No output, key,
     schema or value changes with the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the

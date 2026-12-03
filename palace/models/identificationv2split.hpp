@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <string>
 #include <vector>
 #include "models/identificationv2geometry.hpp"
 
@@ -162,6 +163,11 @@ struct MetalInBoxQuery
 {
   double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0;
   std::vector<std::int32_t> layers;
+  // Q18 (owed by P3b, P5-R23 (5)): when set, the query also returns the OUTER triangles
+  // (KeptDevice.outer_class not 0) meeting the 3D box [x0, x1] x [y0, y1] x [z_lo, z_hi],
+  // on every layer and the tilted walls (NaN: not asked).
+  double z_lo = std::numeric_limits<double>::quiet_NaN(),
+         z_hi = std::numeric_limits<double>::quiet_NaN();
 };
 struct MetalInBox
 {
@@ -169,8 +175,9 @@ struct MetalInBox
   std::vector<std::int32_t> conductor;
   std::vector<std::int64_t> subedge;
   std::vector<std::int32_t> subedge_conductor;
-  std::vector<std::int32_t> kept_chain;  // the kept segments in the box, sorted by
-  std::vector<std::int32_t> kept_seg;    // (chain, k), k from the chain's kept node 0
+  std::vector<std::int32_t> kept_chain;      // the kept segments in the box, sorted by
+  std::vector<std::int32_t> kept_seg;        // (chain, k), k from the chain's kept node 0
+  std::vector<std::int64_t> outer_triangle;  // Q18's answer, sorted by triangle id
 };
 using MetalInBoxFunction = std::function<MetalInBox(const MetalInBoxQuery &)>;
 
@@ -189,6 +196,10 @@ struct SplitChain
   // The metal-side unit normal of the chain's first kept segment (P1's n_metal of its
   // sub-edge; base 13's ch.nmetal[0]): X2's sheet normal is (x_1 - x_0) x n_metal0.
   Point3 n_metal0{0.0, 0.0, 0.0};
+  // Per kept segment k (from kept node k; a loop's closing segment last) THE METAL SUB-EDGE
+  // UNDER IT: P1's EdgeChain.piece of its first raw piece, piece[kept[k]] (an index of
+  // EdgeClassification.edge and of DeviceConductors.conductor_of_subedge); -1 none.
+  std::vector<std::int64_t> seg_subedge;
 };
 
 // THE PROBLEM OF A WINDOW OR A CORNER CUT (note 6.1), one per T3 window and one per corner
@@ -220,6 +231,7 @@ struct CutProblem
   double e_in = 0.0;
   std::int8_t reason = -1;  // C10: the smallest reason bit over the overlapping claims
   double ga = 0.0, gb = 0.0, arm_l = 0.0, arm_r = 0.0;  // CORNER: P3's hull and arms
+  std::string cls;  // CORNER: P3's class name (empty: none)
 };
 
 // LIST OwnerList (note 7.1 (a); P5-R22; erratum E1 and P5-R28): THE ONE OWNER LIST of the
@@ -292,6 +304,17 @@ std::vector<std::int64_t> Regions(const std::vector<Stretch> &stretches,
 // open chain's clipped to it), linear between kept nodes [B13 split.py:78-86].
 Point3 ChainPosition(const SplitChain &chain, double t);
 
+// The positions of a chain between reading arclengths a < b (any reals on a loop), the kept
+// nodes strictly inside included, in order [B13 split.py:58-75]; ChainTimes gives their
+// reading arclengths.
+std::vector<double> ChainTimes(const SplitChain &chain, double a, double b);
+std::vector<Point3> ChainPoints(const SplitChain &chain, double a, double b);
+
+// The distance of two closed segments [P0, P1], [Q0, Q1]: the clamped closest-point
+// solution of the reference [B13 spatial.py:81-102].
+double SegmentSegmentDistance(const Point3 &P0, const Point3 &P1, const Point3 &Q0,
+                              const Point3 &Q1);
+
 // An end of a piece: its reading arclength t and, when it is a claim's end, that claim and
 // its side (0 t0, 1 t1) and the turns of the loop added (t = the claim's end + turn x the
 // reading length); claim -1 for an end P5 makes (an X3 cut, a sliver's midpoint, A10).
@@ -301,6 +324,10 @@ struct SplitEnd
   std::int32_t claim = -1;
   std::uint8_t side = 0;
   std::int8_t turn = 0;
+  // The reading arclength the end had before a loop's turn was added to it (NaN: never
+  // moved): an end moved by a turn is the same boundary as its unmoved copy, bit for bit
+  // (the owner list, note 7.1 (b)).
+  double base = std::numeric_limits<double>::quiet_NaN();
 };
 struct SplitPiece
 {
@@ -507,6 +534,94 @@ SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains
                    const EdgeClassification &metal_edges,
                    const std::vector<double> &layer_z, const MetalInBoxFunction &metal,
                    const SplitParams &p);
+
+// identificationv2cut.cpp: X5 AND THE CORNER CUT, THE CAUSES, THE T5 RAW OWNERS AND THE ONE
+// OWNER LIST (note 4.1, 4.6, 4.7, 5.3, 6.1, 7.1).
+//
+// THE SEAM'S CONVERSION (note 7.1 (c)): the kept arclength xi_k of each kept node (|x_{k+1}
+// - x_k| summed in kept order; a loop's closing length appended, as SplitChain.q), and
+// conv(t) = xi_k + (t - q_k) (xi_{k+1} - xi_k) / (q_{k+1} - q_k), k the largest with q_k <=
+// t, a loop's t wrapped first into [0, L) by one addition (t < 0) or one subtraction (t >=
+// L) of its reading length; t == q_k gives xi_k exactly.
+std::vector<double> KeptArclength(const SplitChain &chain);
+double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, double t);
+
+// C10 (note 3.4, 10): the smallest reason bit of the union of the reason sets of the claims
+// whose (t0_r, t1_r) meets a span's open interval (on a loop shifted by -L, 0 and L) [B13
+// tiers.py:101-128]; -1 none. held (when given) receives those claims, increasing.
+std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &claims,
+                        const std::vector<SplitChain> &chains,
+                        std::vector<std::int32_t> *held = nullptr);
+
+// THE ONE OWNER LIST (note 7.1; P5-R14, R22, R23 (1), (4), (8), R27, R28) and the row of
+// each owner of the split in it. Rows in (layer, chain, first span's xi0) order (12.2): T1
+// copied bit for bit from SectionHomes; T2 its stretch; T3 / T4 a capped group's spans; T5
+// a TRUNC_COND run. AN END P3b HANDS IS COPIED, AN END P5 MAKES IS CONVERTED ONCE: a P5 end
+// at a claim end takes, by claim id, the home's span end where a home starts or ends at
+// that boundary, else ClaimSet's t0_k of the claim after the boundary (on a loop, for the
+// claim that wraps the canonical start, the t1_k of the claim before it); only an end
+// inside a claim is converted, by KeptOfReading. Spans of one owner meeting on one chain
+// are one span; a span holding its whole loop is xi0 = xi1 = 0 with WHOLE_LOOP (E1; on a T1
+// row: xi0 == xi1). prov: T1 the home's claims, T2 P3's member id, T3 / T4 the claims
+// meeting its spans, T5 its run's claims; reason: C10 (-1 on T1).
+struct SplitOwners
+{
+  OwnerList list;
+  std::vector<std::int64_t> home_row;   // per section home
+  std::vector<std::int64_t> t2_row;     // per SplitOutcome.t2 entry
+  std::vector<std::int64_t> group_row;  // per SplitOutcome.groups entry
+  std::vector<std::int64_t> trunc_row;  // per StretchSet.trunc_runs entry
+};
+SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
+                          const SectionHomes &homes, const std::vector<SplitChain> &chains);
+
+// THE INPUTS OF A CUT (note 3.6 (b), (c), (g)): P3b's conductors and outer classes, S2's
+// triangles read in place (EdgeClassification.triangle and node), the layers' z, the query.
+struct CutContext
+{
+  const std::vector<SplitChain> &chains;
+  const EdgeClassification &metal_edges;
+  const DeviceConductors &conductors;
+  const KeptDevice &kept;
+  const std::vector<double> &layer_z;
+  const MetalInBoxFunction &metal;
+  const SplitParams &p;
+};
+
+// X5 THE CUT OF A SET OF SPANS (note 4.6, 5.3, 6.1; [B13 problem.py:302-353]): S = the
+// spans' polylines on the own layer (the first span's chain's); the facing layer = the
+// nearest other layer within MODEL_CUT_R x R in z (a tie: the lower z). ONE query: S's plan
+// box dilated by r_g = (MODEL_CUT_R + K9) R, the own and facing layers, Q18's z range S's z
+// +- r_g. The gathered pieces: the kept segments within r_g in plan of S (exact), own sheet
+// then facing, each in (chain, k) order; then S's segments, SERVED; cond = the conductor of
+// the sub-edge under each (SplitChain.seg_subedge). OWN = the conductors (>= 0) under the
+// SERVED pieces (3 or more: refused_own_count); lab = 4 sheet + (OWN if cond in OWN else
+// OTHER), never GROUND. JGAP: two own-sheet pieces in the cut (within MODEL_CUT_R R in plan
+// of S) of different conductors (>= 0) closer than K14 R. W1: a facing piece in the cut of
+// a conductor (>= 0) not in OWN (BY EDGE), else a facing-layer triangle of such a conductor
+// within MODEL_CUT_R R in plan of S (BY AREA). LEAVES-DEVICE: an outer triangle of Q18's
+// answer within MODEL_CUT_R R of S in 3D, handed with its class. E_in is set by
+// CutProblems.
+CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut);
+
+// P3's member with an arm record as the corner cut reads it (note 3.3, 4.7): its chain and
+// member id, the hull [ga, gb] and the class arms beyond each end (ArmRecord's mL, mR) in
+// reading arclength, and the map's loop model (S the whole loop: C11).
+struct CornerMember
+{
+  std::int32_t chain = -1, member = -1;
+  double ga = 0.0, gb = 0.0, arm_l = 0.0, arm_r = 0.0;
+  std::string cls;
+  bool loop_model = false;
+};
+
+// THE CUT PROBLEMS (note 6.1, 7.2): one per T3 window in row order (its group's spans;
+// halved and E_in from X6), then one per corner member in input order (S = [ga - arm_l, gb
+// + arm_r], a loop model's the whole loop; owner the T2 row of that member, else -1);
+// reason C10 over the problem's spans. No problem for T1, T2, T4 or T5 owners.
+std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcome &split,
+                                    const std::vector<CornerMember> &corners,
+                                    const ClaimSet &claims, const CutContext &cut);
 
 }  // namespace palace::identv2::split
 

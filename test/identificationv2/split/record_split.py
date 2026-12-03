@@ -8,7 +8,9 @@ their reading arclength, P3-R1's layers and the A10 start; the claims with secti
 members; the items of K1 WITHOUT the images of K5 (C12: LIST ItemSet holds no image); P1's metal sub-edges of the
 classes E_in counts; THE DEVICE-CONDUCTOR MAP from the metal, P3b 5.2: connected metal triangles joined by a shared
 edge, named by the smallest node by position) and ITS OUTPUTS (base 13's non-section owners: tier, region, spans,
-E_in, L_cap). Read by test/unit/test-identificationv2split.cpp through palace/utils/npyarray.hpp; not run by CTest.
+E_in, L_cap). COMMIT 5 adds: per kept segment the sub-edge under it, the section homes in P3b's form (base 13's T1
+rule) and base 13's cut of every T3 window with its pieces named by the metal (B13-R8), OWN and JGAP. Read by
+test/unit/test-identificationv2split.cpp through palace/utils/npyarray.hpp; not run by CTest.
   <python of identv2-ref/.venv> record_split.py <base13 dir> <out dir> [--seeds=0-29]
 Prints one json line a layout and a last line with the file sizes; exit 0 when every layout was recorded."""
 import hashlib
@@ -194,6 +196,119 @@ def conductor_arrays(md, st, ec_a, ec_b):
                 dc_triangle=np.array([cid[int(r)] for r in piece], np.int32))
 
 
+def seg_arrays(chains, ec):
+    """[COMMIT 5] SplitChain.seg_subedge: per kept segment k of each chain (from its kept node k; a loop's closing segment
+    last) the recorded sub-edge of its FIRST RAW PIECE (P1's EdgeChain.piece[kept[k]]), found by walking the chain's raw
+    nodes; -1 none (a named count)."""
+    keep = np.flatnonzero(np.isin(ec.cls, list(CLASS_CODE)))
+    at = {(min(a, b), max(a, b)): i for i, (a, b) in enumerate(np.asarray(ec.E)[keep].tolist())}
+    out, off = [], [0]
+    for c in chains:
+        seq = [int(v) for v in c.raw_nodes]
+        if c.loop and len(seq) > 1 and seq[-1] == seq[0]:
+            seq = seq[:-1]
+        nodes = [int(v) for v in c.nodes]
+        j = seq.index(nodes[0])
+        for k in range(len(nodes) if c.loop else len(nodes) - 1):
+            while seq[j % len(seq)] != nodes[k]:
+                j += 1
+            r = seq[(j + 1) % len(seq)]
+            out.append(at.get((min(nodes[k], r), max(nodes[k], r)), -1))
+        off.append(len(out))
+    return dict(ch_seg_subedge=np.array(out, np.int32), ch_seg_off=np.array(off, np.int32))
+
+
+def home_arrays(cl, st, chains, owners, p):
+    """[COMMIT 5] LIST SectionHomes in P3b's form (its code: one span a home; + L once where a loop span starts below 0;
+    PyMod on a whole loop) from base 13's own T1 rule (tiers.py:35-48: adjacent section claims of equal content), its
+    spans checked against base 13's T1 owners; flags 0 and the content left empty (not recorded)."""
+    homes, cur = [], None
+    for c in np.lexsort((cl.t0, cl.chain)).tolist():
+        if not st.section[c]:
+            cur = None
+            continue
+        if cur is not None and cur["key"] == st.content[c] and cur["chain"] == int(cl.chain[c]) and \
+                cur["t1"] == float(cl.t0[c]):
+            cur["t1"], cur["claims"] = float(cl.t1[c]), cur["claims"] + [c]
+        else:
+            cur = dict(key=st.content[c], chain=int(cl.chain[c]), t0=float(cl.t0[c]), t1=float(cl.t1[c]), claims=[c])
+            homes.append(cur)
+    t1 = [o.spans for o in owners if o.tier == "T1"]
+    if [[(h["chain"], h["t0"], h["t1"])] for h in homes] != [[tuple(s) for s in sp] for sp in t1]:
+        raise SystemExit("HOMES: the recorder's homes differ from base 13's T1 owners")
+    x0, x1 = [], []
+    for h in homes:
+        ch, a, b = chains[h["chain"]], h["t0"], h["t1"]
+        L = float(ch.s[-1])
+        if ch.loop and b - a >= L - p.tau_id:
+            a = b = a % L
+        elif ch.loop and a < 0.0:
+            a += L
+        x0.append(a)
+        x1.append(b)
+    off = np.cumsum([0] + [len(h["claims"]) for h in homes]).astype(np.int32)
+    return dict(hm_span_chain=np.array([h["chain"] for h in homes], np.int32), hm_span_xi0=np.array(x0, float),
+                hm_span_xi1=np.array(x1, float), hm_claim_off=off,
+                hm_claim=np.array([c for h in homes for c in h["claims"]], np.int32))
+
+
+def cut_arrays(chains, rec, owners, p):
+    """[COMMIT 5] base 13's cut of every T3 window (problem.py's Layout and gather, MODEL_CUT_R + MARGIN_R in plan),
+    its pieces NAMED BY THE METAL UNDER EACH (B13-R8's fix: per kept segment the conductor of its sub-edge, the
+    recorder's map) and its claim polylines S (split.chain_points) as the SERVED pieces; kind 0 own sheet, 1 facing,
+    2 SERVED; per window OWN (the conductors >= 0 under S) and JGAP (two own-sheet pieces within MODEL_CUT_R R of S on
+    different conductors >= 0 closer than 0.25 R, by base 13's seg_seg_dist)."""
+    from identv2 import problem as PB, spatial as SP, split as SPL
+    from identv2.params import MODEL_CUT_R
+    seg_c = rec["dc_subedge"][rec["ch_seg_subedge"]]
+    seg_c = np.where(rec["ch_seg_subedge"] >= 0, seg_c, -1)
+    so, zs = rec["ch_seg_off"], [float(rec["layer_z"][k]) for k in rec["ch_layer"]]
+    lay = PB.Layout([c.x[:, :2] for c in chains], [bool(c.loop) for c in chains], zs, [0] * len(chains), p.R)
+    for z, sh in lay.sheets.items():
+        on = [i for i in range(len(chains)) if zs[i] == z]
+        C = np.concatenate([seg_c[so[i]:so[i + 1]] for i in on])
+        Q = [np.vstack([chains[i].x[:, :2], chains[i].x[:1, :2]]) if chains[i].loop else chains[i].x[:, :2] for i in on]
+        sh["C"] = C[np.concatenate([np.linalg.norm(np.diff(q, axis=0), axis=1) > 0 for q in Q])]
+    rows = dict(cut_first=[], cut_off=[0], cut_a=[], cut_b=[], cut_kind=[], cut_cond=[], cut_own_off=[0], cut_own=[],
+                cut_jgap=[])
+    def a3(v):
+        return np.r_[v, 0.0][None]
+    for o in [o for o in owners if o.tier == "T3"]:
+        sp = sorted(o.spans)
+        S, served = [], []
+        for (c, a, b) in sp:
+            P, ts = SPL.chain_points(chains[c], a, b)
+            S.append(P[:, :2])
+            mid = np.mod(0.5 * (ts[:-1] + ts[1:]), chains[c].s[-1]) if chains[c].loop else 0.5 * (ts[:-1] + ts[1:])
+            k = np.clip(np.searchsorted(chains[c].s, mid, side="right") - 1, 0, so[c + 1] - so[c] - 1)
+            served += [(P[i, :2], P[i + 1, :2], int(seg_c[so[c] + k[i]])) for i in range(len(P) - 1)]
+        z0 = zs[sp[0][0]]
+        A, B, sid, C = lay.gather(S, z0, lay.facing(z0))
+        d = np.min([PB._segs_to_poly(A, B, s) for s in S], axis=0) if len(A) else np.zeros(0)
+        own = sorted({c for (_, _, c) in served if c >= 0})
+        o_ = np.flatnonzero((sid == 0) & (d <= MODEL_CUT_R * p.R))
+        jg = False
+        for i in o_.tolist():
+            for j in o_.tolist():
+                if j > i and C[i] >= 0 and C[j] >= 0 and C[i] != C[j]:
+                    jg = jg or float(SP.seg_seg_dist(a3(A[i]), a3(B[i]), a3(A[j]), a3(B[j]))[0]) < 0.25 * p.R
+        rows["cut_first"].append(sp[0])
+        rows["cut_a"] += list(A) + [s[0] for s in served]
+        rows["cut_b"] += list(B) + [s[1] for s in served]
+        rows["cut_kind"] += list(sid) + [2] * len(served)
+        rows["cut_cond"] += list(C) + [s[2] for s in served]
+        rows["cut_off"].append(len(rows["cut_kind"]))
+        rows["cut_own"] += own
+        rows["cut_own_off"].append(len(rows["cut_own"]))
+        rows["cut_jgap"].append(jg)
+    f = lambda v, t, s=None: np.array(v, t).reshape(s) if s else np.array(v, t)  # noqa: E731
+    return dict(cut_first=f(rows["cut_first"], float, (-1, 3)), cut_off=f(rows["cut_off"], np.int32),
+                cut_a=f(rows["cut_a"], float, (-1, 2)), cut_b=f(rows["cut_b"], float, (-1, 2)),
+                cut_kind=f(rows["cut_kind"], np.uint8), cut_cond=f(rows["cut_cond"], np.int32),
+                cut_own_off=f(rows["cut_own_off"], np.int32), cut_own=f(rows["cut_own"], np.int32),
+                cut_jgap=f(rows["cut_jgap"], np.uint8))
+
+
 def owner_arrays(owners):
     """Base 13's non-section owners in its order: tier, region, spans (chain, t0, t1), E_in and L_cap (T3 / T4)."""
     ns = [o for o in owners if o.tier in TIER]
@@ -226,6 +341,9 @@ def record(seed):
     rec.update(items)
     rec.update(metal_arrays(box["ec"], rec["layer_z"], p))
     rec.update(conductor_arrays(md, st, rec["ec_a"], rec["ec_b"]))
+    rec.update(seg_arrays(chains, box["ec"]))
+    rec.update(home_arrays(box["cl"], box["st"], chains, box["owners"], p))
+    rec.update(cut_arrays(chains, rec, box["owners"], p))
     rec.update(owner_arrays(box["owners"]))
     rec["n_image_items"] = np.array([n_image], np.int32)
     path = os.path.join(OUT, "layout-seed%02d.npz" % seed)
@@ -234,7 +352,9 @@ def record(seed):
     return {"seed": seed, "chains": len(chains), "claims": len(rec["cl_t0"]),
             "section": int(rec["cl_section"].sum()), "T2": t.count(2), "T3": t.count(3), "T4": t.count(4),
             "items": len(rec["it_kind"]), "image_items": n_image, "subedges": len(rec["ec_class"]),
-            "conductors": len(rec["dc_name"]), "layers": len(rec["layer_z"]), "bytes": os.path.getsize(path)}
+            "conductors": len(rec["dc_name"]), "layers": len(rec["layer_z"]), "homes": len(rec["hm_span_chain"]),
+            "segments_without_subedge": int((rec["ch_seg_subedge"] < 0).sum()), "cuts": len(rec["cut_jgap"]),
+            "cut_pieces": len(rec["cut_kind"]), "jgap": int(rec["cut_jgap"].sum()), "bytes": os.path.getsize(path)}
 
 
 if __name__ == "__main__":
