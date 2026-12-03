@@ -236,12 +236,14 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
                             const WalkSettings &settings);
 
 // THE LOADS OF A FIELD BATCH (design note 19.5, 19.7; the vertex form's b, ruling P7-R23):
-// each cell rank evaluates its held points from its local dofs and sends ONE PARTIAL (the
-// triangle, the mask of its points, 3 loads a field, summed in rule order) per (triangle,
-// rank) to the owner; the owner sums a triangle's partials in the order of their lowest
-// held point and assembles b over the wall in triangle order. Per placement of the owner's
-// block and field: b, one value per stored vertex (the load of ProjectWallLoad); an
-// unplaced placement's is empty. Scalar fields. Collective.
+// each cell rank evaluates its held points from its local dofs and sends ONE PARTIAL per
+// (triangle, rank) to the owner: its 3 loads a field summed in rule order when it holds all
+// seven points once, else each held point's q and values (lane note N11); the owner adds a
+// triangle's points in rule order (a point's load as the cell rank adds it) and assembles b
+// over the wall in triangle order: given the same point values, b is bit-equal at every
+// rank count and partition. Per placement of the owner's block and field: b, one value
+// per stored vertex (the load of ProjectWallLoad); an unplaced placement's is empty.
+// Scalar fields. Collective.
 std::vector<std::vector<std::vector<double>>>
 ProjectPlacedWalls(const WalkedWalls &walked, const std::vector<Placement> &block,
                    const HeldEntries &held,

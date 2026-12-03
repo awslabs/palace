@@ -170,7 +170,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     conforming, ghost and nonconforming master / slave faces, never across a crack or the
     domain's wall; a point in no cell evaluated by the nearest boundary cell within DELTA_OUT,
     beyond a Natural truncation plane at its mirror image, else counted to DRIVE; one partial
-    a triangle and rank summed by key to the owner: b in the vertex form of the array core
+    a triangle and rank to the owner (its points' loads when it holds part of the triangle),
+    every point's load added in rule order: b in the vertex form of the array core,
+    bit-equal at every rank count given the same point values
     (`identificationv2walk.cpp` contraction off; `identificationv2walkmesh.cpp` compiled as the
     operator's unit). Its tests (T-QUAD (q1)-(q5), T-RANK (c), the mirror) run at every rank
     count, partition and a renumbered mesh.

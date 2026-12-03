@@ -996,58 +996,91 @@ ProjectPlacedWalls(const WalkedWalls &walked, const std::vector<Placement> &bloc
                    std::span<const mfem::ParGridFunction *const> fields, MPI_Comm comm)
 {
   const std::size_t F = fields.size(), n = walked.held_points.size();
-  // The cell rank's partials (design note 19.5): a triangle's held points (sorted by q) in
-  // rule order, 3 loads a field, with the mask of the points.
+  // The cell rank's partials (design note 19.5, 19.7; lane note N11): per (triangle,
+  // owner) its held points sorted by q. All seven held once: {triangle, mask, 7, 3 loads a
+  // field summed in rule order}; else {triangle, mask, count, per point q and its F
+  // values}, which the owner adds in rule order: b is the same arithmetic at every rank
+  // count and partition.
+  constexpr int kAllPoints = (1 << kRulePoints) - 1;
   std::vector<std::vector<double>> to(Mpi::Size(comm));
   mfem::IntegrationPoint ip;
   for (std::size_t i = 0; i < n;)
   {
     const auto &first = walked.held_points[i];
-    std::vector<double> loads(3 * F, 0.0);
-    int mask = 0;
+    std::vector<double> loads(3 * F, 0.0), points;
+    int mask = 0, count = 0;
     for (; i < n && walked.held_points[i].owner == first.owner &&
            walked.held_points[i].triangle == first.triangle;
-         i++)
+         i++, count++)
     {
       const auto &point = walked.held_points[i];
       ip.Set3(point.reference[0], point.reference[1], point.reference[2]);
+      points.push_back(double(point.q));
       for (std::size_t f = 0; f < F; f++)
       {
-        AddPointLoad(point.q, point.area, fields[f]->GetValue(point.element, ip),
+        const double value = fields[f]->GetValue(point.element, ip);
+        AddPointLoad(point.q, point.area, value,
                      std::span<double, 3>(loads.data() + 3 * f, 3));
+        points.push_back(value);
       }
       mask |= 1 << point.q;
     }
     auto &r = to[first.owner];
-    r.insert(r.end(), {double(first.triangle), double(mask)});
-    r.insert(r.end(), loads.begin(), loads.end());
+    r.insert(r.end(), {double(first.triangle), double(mask), double(count)});
+    const auto &part = (mask == kAllPoints && count == kRulePoints) ? loads : points;
+    r.insert(r.end(), part.begin(), part.end());
   }
-  // The owner (design note 19.5, 19.7): a triangle's partials summed in the order of their
-  // lowest held point, then b over each wall in triangle order.
+  // The owner (design note 19.5, 19.7): a triangle's terms (a whole partial at q = 0, else
+  // each point at its q) in the order of (q, its partial's lowest held point), a point's
+  // load added as the cell rank adds it; then b over each wall in triangle order.
   const auto from = Exchange(to, comm);
-  const std::size_t values = 2 + 3 * F;
-  std::vector<std::tuple<std::int64_t, int, const double *>> order;
+  struct Term
+  {
+    std::int64_t triangle;
+    int q, lowest;
+    bool whole;
+    const double *data;
+  };
+  std::vector<Term> terms;
   for (const auto &r : from)
   {
-    for (std::size_t at = 0; at + values <= r.size(); at += values)
+    for (std::size_t at = 0; at + 3 <= r.size();)
     {
-      order.emplace_back(static_cast<std::int64_t>(r[at]),
-                         std::countr_zero(static_cast<unsigned>(r[at + 1])),
-                         r.data() + at + 2);
+      const auto t = static_cast<std::int64_t>(r[at]);
+      const int mask = static_cast<int>(r[at + 1]), count = static_cast<int>(r[at + 2]);
+      const int lowest = std::countr_zero(static_cast<unsigned>(mask));
+      const bool whole = (mask == kAllPoints && count == kRulePoints);
+      for (int j = 0, end = whole ? 1 : count; j < end; j++)
+      {
+        const std::size_t q_at = at + 3 + j * (1 + F);
+        terms.push_back({t, whole ? 0 : static_cast<int>(r[q_at]), lowest, whole,
+                         whole ? r.data() + at + 3 : r.data() + q_at + 1});
+      }
+      at += 3 + (whole ? 3 * F : count * (1 + F));
     }
   }
-  std::stable_sort(order.begin(), order.end(),
-                   [](const auto &a, const auto &b)
+  std::stable_sort(terms.begin(), terms.end(),
+                   [](const Term &a, const Term &b)
                    {
-                     return std::tie(std::get<0>(a), std::get<1>(a)) <
-                            std::tie(std::get<0>(b), std::get<1>(b));
+                     return std::tie(a.triangle, a.q, a.lowest) <
+                            std::tie(b.triangle, b.q, b.lowest);
                    });
   std::vector<double> loads(3 * F * walked.triangles.size(), 0.0);  // [t][f][k]
-  for (const auto &[t, lowest, partial] : order)
+  for (const auto &term : terms)
   {
-    for (std::size_t j = 0; j < 3 * F; j++)
+    double *load = loads.data() + 3 * F * term.triangle;
+    for (std::size_t f = 0; f < F; f++)
     {
-      loads[3 * F * t + j] += partial[j];
+      if (!term.whole)
+      {
+        AddPointLoad(term.q, walked.triangles[term.triangle].area, term.data[f],
+                     std::span<double, 3>(load + 3 * f, 3));
+        continue;
+      }
+      for (int k = 0; k < 3; k++)
+      {
+        load[3 * f + k] += term.data[3 * f + k];
+      }
     }
   }
   std::vector<std::vector<std::vector<double>>> b(block.size());

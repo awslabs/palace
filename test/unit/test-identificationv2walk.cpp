@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <random>
 #include <string>
 #include <utility>
@@ -390,7 +391,9 @@ TEST_CASE("IdentificationV2 walk: the point loads and the wall load",
 // (c)). Each case runs on the whole mesh on one process (the reference) and at the stream's
 // rank count in five partitions (METIS, a rank wall at z = 0, a stride, an empty root, the
 // mesh renumbered); every triangle's held weight is its area to 1e-14, the masks and every
-// rule point's cell are bit-equal to the reference's, b within 1e-13 of its largest.
+// rule point's cell are bit-equal to the reference's, b within 1e-13 of its largest, and
+// BIT-EQUAL for g's linear interpolant (its point values are the same bits in every
+// partition: T-RANK (a)'s 'bit-equal b given bit-equal point values').
 //
 
 namespace
@@ -445,8 +448,9 @@ Placement PlaceAt(std::int64_t owner, const std::string &build, const HeldEntrie
 
 // One run of the walk on `mesh` at its communicator: the owner blocks by triangle count;
 // this rank's block located, walked and projected for the field g (H1 of `order`, g
-// interpolated); on the root per placement two records: field 0 its b (load), field 1 its
-// walk's keys (vertex_values: per triangle its held, doubled, extended and mirrored masks,
+// interpolated) and g's linear interpolant; on the root per placement two records: field 0
+// its b (load), field 1 the linear interpolant's b (load) and its walk's keys
+// (vertex_values: per triangle its held, doubled, extended and mirrored masks,
 // its held weight over its area less 1, its 7 cells' keys); the drive counts and the
 // centroid starts over the ranks.
 struct WalkRun
@@ -484,12 +488,13 @@ WalkRun RunWalk(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
   settings.record_holders = true;
   const auto walls = LocatePlacedWalls(mesh, block, held, 1.0, settings.delta_out);
   const auto walked = WalkPlacedWalls(mesh, block, held, walls, settings);
-  mfem::H1_FECollection fec(order, 3);
-  mfem::ParFiniteElementSpace fes(&mesh, &fec);
-  mfem::ParGridFunction u(&fes);
+  mfem::H1_FECollection fec(order, 3), linear_fec(1, 3);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec), linear_fes(&mesh, &linear_fec);
+  mfem::ParGridFunction u(&fes), linear(&linear_fes);
   mfem::FunctionCoefficient coefficient(g);
   u.ProjectCoefficient(coefficient);
-  const mfem::ParGridFunction *fields[] = {&u};
+  linear.ProjectCoefficient(coefficient);  // its vertex dofs: g at the vertices, exact
+  const mfem::ParGridFunction *fields[] = {&u, &linear};
   const auto b = ProjectPlacedWalls(walked, block, held, fields, comm);
   WalkRun run;
   run.drive.assign(placements.size(), 0);
@@ -502,6 +507,7 @@ WalkRun RunWalk(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
     load.entry = keys.entry = block[p].build;
     load.load = b[p][0];
     keys.field = 1;
+    keys.load = b[p][1];
     for (std::size_t t = walked.offsets[p]; t < walked.offsets[p + 1]; t++)
     {
       const auto &w = walked.triangles[t];
@@ -527,7 +533,7 @@ WalkRun RunWalk(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
 
 // A run at this rank count against the reference (one process): the drive counts and the
 // centroid starts equal; per record the walk's keys bit-equal, b within 1e-13 of its
-// largest.
+// largest (field 0) and bit-equal (field 1, the linear interpolant).
 void CompareWalk(const WalkRun &run, const WalkRun &reference)
 {
   CHECK(run.drive == reference.drive);
@@ -545,6 +551,11 @@ void CompareWalk(const WalkRun &run, const WalkRun &reference)
     REQUIRE(a.field == r.field);
     CHECK(a.vertex_values == r.vertex_values);
     REQUIRE(a.load.size() == r.load.size());
+    if (r.field == 1)
+    {
+      CHECK(a.load == r.load);
+      continue;
+    }
     double scale = 0.0, worst = 0.0;
     for (std::size_t v = 0; v < r.load.size(); v++)
     {
@@ -1413,12 +1424,16 @@ TEST_CASE("IdentificationV2 walk: the battery on round 6's crops (G3, G9)",
   const auto walls = npy::ReadNpz(in / "walls.npz");
   const int p = npy::Int32Values(crop.at("p"))[0];
   auto serial = CropMesh(npy::Float64Values(crop.at("corners")));
-  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  // ONE serial grid function distributed by the METIS partition (lane note N9): every rank
+  // count reads the same dofs.
+  std::unique_ptr<int[]> partition(serial.GeneratePartitioning(Mpi::Size(MPI_COMM_WORLD)));
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial, partition.get());
   CropCoefficient coefficient(npy::Float64Values(crop.at("cV")), p);
   mfem::H1_FECollection fec(p, 3);
-  mfem::ParFiniteElementSpace fes(&mesh, &fec);
-  mfem::ParGridFunction u(&fes);
-  u.ProjectCoefficient(coefficient);
+  mfem::FiniteElementSpace serial_fes(&serial, &fec);
+  mfem::GridFunction serial_u(&serial_fes);
+  serial_u.ProjectCoefficient(coefficient);
+  mfem::ParGridFunction u(&mesh, &serial_u, partition.get());
   const mfem::ParGridFunction *fields[] = {&u};
   const fs::path out = in / ("product-np" + std::to_string(Mpi::Size(MPI_COMM_WORLD)));
   if (Mpi::Root(MPI_COMM_WORLD))
