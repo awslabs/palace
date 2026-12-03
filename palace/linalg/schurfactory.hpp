@@ -56,13 +56,17 @@ std::string SchurFactorizationName(LinearSolver type);
 // spd if A is real positive definite, and with refactor if it is factored again with new
 // values. With a grid, MUMPS's Schur complement is distributed on it (SchurBlocks). With
 // discard, only the Schur complement is used, so MUMPS discards its factors during the
-// factorization (the other solvers keep theirs). Collective.
+// factorization (the other solvers keep theirs). perm_in is a pivot order given to MUMPS
+// on rank 0 (see MumpsSchurSolverT; the other solvers order the matrix themselves).
+// Collective.
 template <typename T>
-std::unique_ptr<SchurFactorization<T>> MakeSchurFactorization(
-    LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm, HYPRE_BigInt n_glob,
-    int n_loc, typename SchurFactorization<T>::Coo &&coo,
-    const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows, bool spd,
-    bool refactor, const BlockCyclicGrid *grid = nullptr, bool discard = false);
+std::unique_ptr<SchurFactorization<T>>
+MakeSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm,
+                       HYPRE_BigInt n_glob, int n_loc,
+                       typename SchurFactorization<T>::Coo &&coo,
+                       const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
+                       bool spd, bool refactor, const BlockCyclicGrid *grid = nullptr,
+                       bool discard = false, std::vector<int> perm_in = {});
 
 }  // namespace palace
 

@@ -52,13 +52,15 @@ public:
   // grid_rows x grid_cols processes (by default, as square as the number of ranks allows).
   // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1),
   // which then holds only its active fronts: the Schur complement alone is used, and no
-  // solves.
+  // solves. perm_in, on rank 0, is a pivot order given to the analysis in place of
+  // computing one (ICNTL(7) = 1): the position of each global row (1-based), the Schur
+  // variables last in their order (see NestedDissection).
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},
                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
                     int block = 64, int grid_rows = 0, int grid_cols = 0,
-                    bool discard = false);
+                    bool discard = false, std::vector<MUMPS_INT> perm_in = {});
 
   ~MumpsSchurSolverT() override;
 
@@ -127,7 +129,7 @@ private:
   int nprow = 1, npcol = 1, mb;
   std::vector<int> row_cnt, row_disp, rows;
   int parent = 0;  // the vectors of the solves are of the parent space of rows
-  std::vector<MUMPS_INT> irn, jcn, listvar, irhs_loc, isol_loc;
+  std::vector<MUMPS_INT> irn, jcn, listvar, irhs_loc, isol_loc, perm;
   std::vector<T> val, schur, redrhs, rhs_loc, sol_loc;
   int reduced = 0;  // right-hand sides of the last Reduce, pending Expand
   double blr_tol = 0.0, scale = 1.0;

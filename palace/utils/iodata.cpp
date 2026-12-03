@@ -740,6 +740,9 @@ void IoData::CheckConfiguration()
                    "\"Solver.Linear.SuperLU3DCommunicator\" is not used!\n");
     }
     solver.substructuring->direct_solver = solver.linear.type;
+    solver.substructuring->parallel_ordering =
+        solver.linear.sym_factorization == SymbolicFactorization::PARMETIS ||
+        solver.linear.sym_factorization == SymbolicFactorization::PTSCOTCH;
 
     // A driven sweep solves the region as a driven problem with the dense S_E of the
     // environment on Γ (see the SpaceOperator of an environment), by FGMRES preconditioned

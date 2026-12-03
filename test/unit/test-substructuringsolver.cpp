@@ -48,6 +48,7 @@
 #include "linalg/errorestimator.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "linalg/mumpsschur.hpp"
+#include "linalg/nesteddissection.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/schurfactory.hpp"
 #include "linalg/vector.hpp"
@@ -2723,6 +2724,45 @@ TEST_CASE("SubstructuringSolver sparse direct solver choice",
   }
 }
 
+TEST_CASE("Substructuring keeps the request of a parallel ordering",
+          "[substructure][Serial]")
+{
+  // A parallel "ColumnOrdering" orders the environment of a driven run by nested dissection
+  // of its partition (see NestedDissection), which takes METIS alone: the request is kept
+  // where Palace, built without ParMETIS, replaces "ParMETIS" with METIS.
+  for (const std::string ordering : {"ParMETIS", "PTScotch", "METIS", ""})
+  {
+    CAPTURE(ordering);
+    json config = {
+        {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+        {"Boundaries",
+         {{"LumpedPort",
+           {{{"Index", 1},
+             {"R", 50.0},
+             {"Attributes", {2}},
+             {"Direction", "+Y"},
+             {"Excitation", true}}}}}},
+        {"Solver",
+         {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 1.0}}},
+          {"Substructuring",
+           {{"Region", {{"Attributes", {1}}}}, {"Environment", {{"Attributes", {2}}}}}}}}};
+    if (!ordering.empty())
+    {
+      config["Solver"]["Linear"]["ColumnOrdering"] = ordering;
+    }
+    IoData iodata(config, false);
+    CHECK(iodata.solver.substructuring->parallel_ordering ==
+          (ordering == "ParMETIS" || ordering == "PTScotch"));
+#if !defined(PALACE_WITH_PARMETIS)
+    if (ordering == "ParMETIS")
+    {
+      CHECK(iodata.solver.linear.sym_factorization == SymbolicFactorization::METIS);
+    }
+#endif
+  }
+}
 TEST_CASE_METHOD(palace::test::SharedTempDir, "SubstructuringSolver London sheet energies",
                  "[substructure][Serial][Parallel][Long]")
 {
@@ -6296,13 +6336,17 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   // source), a random vector on both sides (whose entries off the environment are ignored)
   // and a functional of the environment interior (as of a port voltage).
   std::vector<ComplexVector> b(3, ComplexVector(nt));
-  // A substructure that does not expand, whose factors MUMPS discards.
-  std::unique_ptr<DrivenSubstructure> twin;
+  // A substructure that does not expand, whose factors MUMPS discards, and one ordered by
+  // the nested dissection of its partition (for a parallel ordering).
+  std::unique_ptr<DrivenSubstructure> twin, ordered;
   if (type == LinearSolver::MUMPS)
   {
     twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
                                                 std::vector<int>{2}, type,
                                                 SymbolicFactorization::DEFAULT, false);
+    ordered = std::make_unique<DrivenSubstructure>(
+        space_op, std::vector<int>{1}, std::vector<int>{2}, type,
+        SymbolicFactorization::DEFAULT, true, true);
   }
   for (const double omega : {1.3, 0.7})
   {
@@ -6407,6 +6451,29 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       E = 0.0;
       CHECK_THROWS_WITH(twin->ExpandEnvironment(b[0], E),
                         Catch::Matchers::ContainsSubstring("kept with expand"));
+    }
+
+    // In another order, the same to rounding.
+    if (ordered)
+    {
+      ordered->Condense(omega, {&b[0], &b[1], &b[2]});
+      const auto share_o = ordered->TakeSchur();
+      const auto [red_o, pairings_o] = ordered->TakeBorder();
+      REQUIRE(share_o.size() == share.size());
+      double d[2] = {0.0, 0.0};
+      for (std::size_t q = 0; q < share.size(); q++)
+      {
+        d[0] = std::max(d[0], std::abs(share_o[q] - share[q]));
+        d[1] = std::max(d[1], std::abs(share[q]));
+      }
+      Mpi::GlobalMax(2, d, comm);
+      CAPTURE(d[0], d[1]);
+      CHECK(d[0] <= exact_tol * d[1]);
+      if (root)
+      {
+        CHECK(rel_diff(red_o.data(), red) <= exact_tol);
+        CHECK(rel_diff(pairings_o.data(), pairings) <= exact_tol);
+      }
     }
   }
 
@@ -7539,6 +7606,127 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   Vector d(u_on);
   d -= u_ref;
   CHECK(d.Norml2() <= 1.0e-9 * u_ref.Norml2());
+}
+
+TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
+          "[substructure][Serial][Parallel]")
+{
+  // The nested dissection of a second-order Nédélec system over the processes, with the
+  // DOFs of a face last (as Schur variables) and an extra unknown bordering the system on
+  // the last process, coupled to the first DOF of each process (whose entries that process
+  // gives): a permutation, with the extra unknown after the rows of the tree and the last
+  // rows at the end in their order, every coupling between rows of nodes of which one is
+  // the other or an ancestor of it (the separation of the tree), and the rows of a node
+  // after those of the nodes below it.
+  auto pmesh = MakeSplitCube(4);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::CurlCurlIntegrator);
+  a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  const bool root = Mpi::Root(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<int> cnt(nranks), disp(nranks, 0);
+  auto gather = [&](const std::vector<int> &x, bool all)
+  {
+    int m = static_cast<int>(x.size());
+    MPI_Allgather(&m, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    std::partial_sum(cnt.begin(), cnt.end() - 1, disp.begin() + 1);
+    std::vector<int> y(disp.back() + cnt.back());
+    if (all)
+    {
+      MPI_Allgatherv(x.data(), m, MPI_INT, y.data(), cnt.data(), disp.data(), MPI_INT,
+                     comm);
+    }
+    else
+    {
+      MPI_Gatherv(x.data(), m, MPI_INT, y.data(), cnt.data(), disp.data(), MPI_INT, 0,
+                  comm);
+    }
+    return y;
+  };
+  std::vector<int> mine;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine.push_back(static_cast<int>(fes.GetMyTDofOffset() + face[i]));
+  }
+  const auto face_dofs = gather(mine, true);
+  const std::vector<HYPRE_BigInt> last(face_dofs.begin(), face_dofs.end());
+  REQUIRE(!last.empty());
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const int extra = static_cast<int>(A->GetGlobalNumRows()) + 1;  // (1-based)
+  if (nt > 0)
+  {
+    irn.push_back(extra);
+    jcn.push_back(static_cast<int>(fes.GetMyTDofOffset()) + 1);
+  }
+  if (Mpi::Rank(comm) == nranks - 1)
+  {
+    rows.push_back(-1);
+    irn.push_back(extra);
+    jcn.push_back(extra);
+  }
+  const auto nd = NestedDissection(comm, static_cast<int>(rows.size()), irn, jcn, rows,
+                                   *fes.Dof_TrueDof_Matrix(), last);
+  const auto nodes = gather(nd.node, false), ei = gather(irn, false),
+             ej = gather(jcn, false);
+  CHECK(nd.parent.size() == nd.size.size());
+  CHECK((nranks == 1) == (nd.parent.size() == 1));
+  if (root)
+  {
+    const auto n = static_cast<std::size_t>(extra);
+    REQUIRE(nd.perm.size() == n);
+    std::vector<int> seen(n, 0);
+    for (int p : nd.perm)
+    {
+      REQUIRE((p >= 1 && p <= static_cast<int>(n)));
+      seen[p - 1]++;
+    }
+    CHECK(std::ranges::count(seen, 1) == static_cast<long>(n));
+    for (std::size_t k = 0; k < last.size(); k++)
+    {
+      CHECK(nd.perm[last[k]] == static_cast<int>(n - last.size() + k) + 1);
+    }
+    CHECK(nd.perm[n - 1] == static_cast<int>(n - last.size()));
+    // Whether node a is node b or an ancestor of it.
+    auto above = [&nd](int a, int b)
+    {
+      while (b >= 0 && b != a)
+      {
+        b = nd.parent[b];
+      }
+      return b == a;
+    };
+    int apart = 0, misplaced = 0, separated = 0;
+    for (std::size_t q = 0; q < ei.size(); q++)
+    {
+      const int i = ei[q] - 1, j = ej[q] - 1;
+      const int a = nodes[i], b = nodes[j];
+      if (i == j || a < 0 || b < 0)
+      {
+        continue;
+      }
+      apart += !above(a, b) && !above(b, a);
+      misplaced += (a != b && above(a, b) && nd.perm[i] < nd.perm[j]) ||
+                   (a != b && above(b, a) && nd.perm[j] < nd.perm[i]);
+      separated += (a != b);
+    }
+    CAPTURE(apart, misplaced, separated);
+    CHECK(apart == 0);
+    CHECK(misplaced == 0);
+    CHECK((nranks == 1) == (separated == 0));
+  }
 }
 
 #if defined(MFEM_USE_MUMPS)

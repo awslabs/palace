@@ -208,12 +208,14 @@ public:
   // by MUMPS, STRUMPACK or SuperLU_DIST (see SchurSolverFor), with the fill-reducing
   // ordering given. With expand, the factors of the environment are kept for
   // ExpandEnvironment; without, Condense needs only its Schur complement, so MUMPS discards
-  // them during the factorization.
+  // them during the factorization. With nested_dissection, MUMPS is given the environment
+  // ordered in parallel, by nested dissection of its partition over the processes (see
+  // NestedDissection), in place of ordering it on its host alone.
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
                      LinearSolver solver = LinearSolver::DEFAULT,
                      SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
-                     bool expand = true);
+                     bool expand = true, bool nested_dissection = false);
 
   // Online, against a model of the environment (saved, or sampled in this run): its
   // fingerprint centers, and on the mesh of the region (region_mesh) Γ is the set of the
@@ -306,14 +308,15 @@ private:
   SpaceOperator &space_op;
   LinearSolver solver;
   SymbolicFactorization ordering;
-  bool online, expand = true, region_only = false;
+  bool online, expand = true, nested_dissection = false, region_only = false;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
 
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
                      const DrivenSubstructureModel *model, bool region_mesh,
-                     LinearSolver solver, SymbolicFactorization ordering, bool expand);
+                     LinearSolver solver, SymbolicFactorization ordering, bool expand,
+                     bool nested_dissection);
 
   // The operator K + iω C - ω² M + A2(ω) of the environment, factored on its interior and
   // Γ: the lower-triangle pattern and the entries of the

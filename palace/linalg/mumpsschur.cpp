@@ -28,17 +28,16 @@ void Release(V &v)
 }  // namespace
 
 template <typename T>
-MumpsSchurSolverT<T>::MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc,
-                                        Coo &&A,
-                                        const std::vector<HYPRE_BigInt> &schur_vars,
-                                        double blr_tol, bool refactor, bool spd,
-                                        std::vector<int> rows,
-                                        SymbolicFactorization ordering, int block,
-                                        int grid_rows, int grid_cols, bool discard)
+MumpsSchurSolverT<T>::MumpsSchurSolverT(
+    MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
+    const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol, bool refactor, bool spd,
+    std::vector<int> rows, SymbolicFactorization ordering, int block, int grid_rows,
+    int grid_cols, bool discard, std::vector<MUMPS_INT> perm_in)
   : comm(comm), refactor(refactor), spd(spd), discard(discard), ordering(ordering),
     n_glob(n_glob), n_loc(n_loc), n_schur(static_cast<int>(schur_vars.size())),
     nprow(grid_rows), npcol(grid_cols), mb(block), rows(std::move(rows)),
-    irn(std::move(A.irn)), jcn(std::move(A.jcn)), val(std::move(A.val)), blr_tol(blr_tol)
+    irn(std::move(A.irn)), jcn(std::move(A.jcn)), perm(std::move(perm_in)),
+    val(std::move(A.val)), blr_tol(blr_tol)
 {
   // Parent vectors if any rank gives rows (a rank with no local rows gives none).
   int mine = !this->rows.empty();
@@ -143,6 +142,11 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
       icntl(7) = 5;
       break;
   }
+  if (!perm.empty())
+  {
+    icntl(7) = 1;  // the pivot order given on the host
+    id.perm_in = perm.data();
+  }
   icntl(14) = 50;  // workspace relaxation (%); raised on a workspace failure below
   icntl(31) = discard ? 1 : 0;  // the factors discarded during the factorization
   if (blr_tol > 0.0)
@@ -174,6 +178,8 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
   Check("analysis");
   peak_analysis = memory_reporting::GetPeakMemory();
   growth_analysis = peak_analysis - peak0;
+  Release(perm);
+  id.perm_in = nullptr;
   if (InGrid() && n_schur > 0)
   {
     id.schur_lld = std::max<MUMPS_INT>(1, id.schur_mloc);

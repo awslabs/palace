@@ -34,6 +34,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/mumps.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mumpscomplex.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/mumpsschur.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/nesteddissection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/nleps.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/operator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/rap.cpp

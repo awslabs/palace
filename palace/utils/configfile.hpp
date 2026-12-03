@@ -1500,6 +1500,12 @@ public:
   // given (set by IoData before it resolves the default), DEFAULT for Palace's preference.
   LinearSolver direct_solver = LinearSolver::DEFAULT;
 
+  // Whether config["Solver"]["Linear"]["ColumnOrdering"] asks for a parallel ordering
+  // ("ParMETIS" or "PTScotch") as given (set by IoData before it replaces one that Palace
+  // is built without): MUMPS is then given the environment of a driven run ordered by
+  // Palace in parallel, which takes METIS alone (see NestedDissection).
+  bool parallel_ordering = false;
+
   SubstructuringData() = default;
   SubstructuringData(const json &substructuring);
 };

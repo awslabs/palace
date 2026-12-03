@@ -189,7 +189,11 @@ counterpart of `"ParMETIS"` or `"PTScotch"`), and take no other option of it: th
 compression of STRUMPACK and the 3D algorithm of SuperLU_DIST are not used (*Palace* warns). When
 running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for the BLAS in use)
 avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with the sparse direct
-solvers of [Driven problems](#Driven-problems).
+solvers of [Driven problems](#Driven-problems), except that with `"ParMETIS"` or `"PTScotch"` MUMPS
+is given the environment ordered by *Palace*, in parallel (also when *Palace* is built without
+them): by nested dissection of the partition of the environment over the processes, each process
+ordering the unknowns it alone holds with METIS, so that MUMPS's host does not order the whole
+environment (its analysis is sequential, with a Schur complement).
 
 ## Magnetostatics
 
