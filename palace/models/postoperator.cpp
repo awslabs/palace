@@ -2789,8 +2789,11 @@ void PostOperator<solver_t>::MeasureInterfaceEFieldEnergy() const
     surf_post_op.ResetInterfaceLocalEdgeEnergyCache();
     for (const auto &[idx, data] : surf_post_op.eps_surfs)
     {
-      auto energy = surf_post_op.GetInterfaceElectricFieldEnergy(
-          idx, *E, measurement_cache.freq.real(), D_recovered.get());
+      // The energy and the edge energies in one call (one field evaluation per kept point
+      // of an ownership entry; P10D-R8): the same values and global sums as the two calls.
+      const auto [energy, edge_energies] =
+          surf_post_op.GetInterfaceElectricFieldEnergyAndEdgeEnergies(
+              idx, *E, measurement_cache.freq.real(), D_recovered.get());
 
       auto energy_participation_p = energy / *energy_electric_all;
       auto loss_tangent_delta = surf_post_op.GetInterfaceLossTangent(idx);
@@ -2801,8 +2804,7 @@ void PostOperator<solver_t>::MeasureInterfaceEFieldEnergy() const
       measurement_cache.interface_eps_i.emplace_back(Measurement::InterfaceData{
           idx, energy, loss_tangent_delta, energy_participation_p, quality_factor_Q});
 
-      for (const auto &edge :
-           surf_post_op.GetInterfaceEdgeElectricFieldEnergies(idx, *E, D_recovered.get()))
+      for (const auto &edge : edge_energies)
       {
         measurement_cache.interface_edge_i.emplace_back(Measurement::InterfaceEdgeData{
             idx, edge.distance, edge.energy_outside,

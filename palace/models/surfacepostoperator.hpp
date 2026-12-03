@@ -190,6 +190,12 @@ private:
         const GridFunction &E, const GridFunction *D, const MaterialOperator &mat_op,
         InterfaceDielectricComponent component = InterfaceDielectricComponent::TOTAL,
         bool apply_region = true, const mfem::DenseTensor *epsilon_s = nullptr) const;
+    // The same density before the ownership slot and region filters: GetCoefficient wraps
+    // it; the owned-sample cache evaluates it at the points the filters keep.
+    std::unique_ptr<mfem::Coefficient> GetUnfilteredCoefficient(
+        const GridFunction &E, const GridFunction *D, const MaterialOperator &mat_op,
+        InterfaceDielectricComponent component = InterfaceDielectricComponent::TOTAL,
+        const mfem::DenseTensor *epsilon_s = nullptr) const;
 
     // Whether a quadrature point enters this entry's integrals (the ownership slot and the
     // region); the explicit sample loops apply the same filter as GetCoefficient.
@@ -308,6 +314,33 @@ public:
     std::size_t RowSize() const { return Count() * static_cast<std::size_t>(components); }
   };
 
+  // The source-free part of the per-source integrals of ONE ownership entry (package P10d,
+  // the owned-sample cache; keyed per entry, never per ownership group: two slots of one
+  // group may carry different regions and edge distances): the points of the entry's
+  // attributes under its ownership rule, in the order of the per-source walk (boundary
+  // element, then point), that its energy, edge-energy and local-edge integrals keep, with
+  // their physical weights and edge-distance windows. KEPT: every point the entry owns
+  // (Includes: its slot and its region) and every other point whose terms are not +-0 (a
+  // non-finite weight or window), which enters with the value 0.0 that the ownership and
+  // region filters give it; a dropped point adds exactly +-0 to every integral.
+  struct OwnedInterfaceSamples
+  {
+    std::vector<int> elements;
+    std::vector<const mfem::IntegrationRule *> rules;
+    std::vector<int> points;
+    std::vector<double> weights;
+    std::vector<bool> owned;
+    // Per kept point and edge distance R: the outside window (R, inf), then the annulus
+    // window (R, 2 R), with the entry's smoothing.
+    std::vector<double> windows;
+    // Per kept point of a LocalizeEdgeEnergy entry (read at owned points only): the nearest
+    // edge segment, its distance and the distance along the edge to a nonregular vertex.
+    std::vector<std::size_t> segments;
+    std::vector<double> segment_distances, vertex_distances;
+
+    std::size_t Count() const { return weights.size(); }
+  };
+
   struct InterfaceEdgeEnergy
   {
     double distance;
@@ -389,6 +422,14 @@ public:
   std::vector<InterfaceEdgeEnergy>
   GetInterfaceEdgeElectricFieldEnergies(int idx, const GridFunction &E,
                                         const GridFunction *D = nullptr) const;
+  // The two above in one call, the same values and global sums in the same order (the
+  // energy's, then the edge energies'): an ownership entry with edge distances and no
+  // frequency-dependent substrate takes ONE field evaluation per kept point for both
+  // (P10D-R8); every other entry the two calls.
+  std::pair<double, std::vector<InterfaceEdgeEnergy>>
+  GetInterfaceElectricFieldEnergyAndEdgeEnergies(int idx, const GridFunction &E,
+                                                 double omega,
+                                                 const GridFunction *D = nullptr) const;
   InterfaceEdgeEnergy
   GetInterfaceOuterElectricFieldEnergy(int idx, const GridFunction &E,
                                        const GridFunction *D = nullptr) const;
@@ -757,6 +798,20 @@ public:
                                     const GridFunction &E, const GridFunction *D,
                                     double *row) const;
 
+  // The owned-sample cache of ownership entry idx (built at its first use, once per entry
+  // for the life of this operator, i.e. one mesh), and its keep rule: a point enters when
+  // the entry owns it or when its weight or one of its windows is not finite.
+  const OwnedInterfaceSamples &GetOwnedInterfaceSamples(int idx) const;
+  static bool KeepsOwnedInterfaceSample(bool owned, double weight,
+                                        const std::vector<double> &windows);
+  // The edge-energy term of a kept point, in today's association: the physical weight times
+  // (window x f), the value EdgeDistanceCoefficient returns (inline: the accumulation fuses
+  // with it as GetLocalSurfaceIntegral's does).
+  static double OwnedEdgeEnergyTerm(double weight, double window, double value)
+  {
+    return weight * (window * value);
+  }
+
   // P3-16: the batched amplitudes of the two forms above cannot represent the summed
   // energies of both sides of an interior sheet (SD-401 (d)), so the runs that use them
   // refuse such a sample before the solve: fails closed (collectively) when any sample of
@@ -766,6 +821,18 @@ public:
   void VerifyBatchedInterfaceResponse(const GridFunction &E) const;
 
 private:
+  // The owned-sample caches of the ownership entries, by postprocessing index.
+  mutable std::map<int, OwnedInterfaceSamples> owned_interface_samples;
+
+  // Whether the entry is MS with a frequency-dependent substrate (|D_n| = |ε(iω)| |E_n|):
+  // the energy and the combined energy + edge-energy call test it alike (one place).
+  bool UsesFrequencyDependentSubstrate(const InterfaceDielectricData &data) const;
+
+  // The per-source walk of an owned-sample cache: visit(k, T, ip) per kept point k, in the
+  // cached order, with the point set on its boundary element's transformation T.
+  template <typename Visit>
+  void WalkOwnedInterfaceSamples(const OwnedInterfaceSamples &samples, Visit &&visit) const;
+
   template <InterfaceDielectric Type>
   int CountSummedInterfaceResponseSamples(const InterfaceResponseSamples &samples,
                                           const GridFunction &E) const;

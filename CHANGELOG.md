@@ -112,6 +112,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     per owned slot, and a corner member's sub-slots (their cover chained along the member's
     stretch by geometry, no stored order read; reason SLOTS when more than 2 t of the stretch
     is uncovered or a sub-slot reaches more than 2 t beyond an end); its test reads three stored entries of end-to-end round 6 (`test/data/identificationv2/p7/`).
+  - IDENTIFICATION v2, PACKAGE P7, THE MAXWELL PART (in progress; decision 2487, rulings
+    P7M-R1..R12): THE ARRAY CORE OF THE MAXWELL FEED (`palace/models/identificationv2maxwell.hpp`
+    / `.cpp`, standard C++ only, compiled with contraction off; reached by unit tests only:
+    every output is unchanged): at load, a stored wall's edges and edge owners, the
+    closed-form Whitney edge mass (its gradients by cross products: accurate on thin
+    triangles), its components with one root each, the sheet contacts by
+    the stored sheet flag, the normal segments of a far-face-only conductor, and the wall
+    stiffness factored once (an envelope Cholesky in a reverse Cuthill-McKee order); an
+    entry with a component that holds no sheet contact, or one not anchored by the
+    order-free rule (a sheet contact of the reference conductor, or of a conductor that has
+    one on a component holding the reference conductor's; far-face contacts anchor nothing
+    until measured: one named constant), or a wall that is not a surface (a duplicated
+    triangle, an edge held by three triangles, a vertex in no triangle), is refused (reason
+    STAMP); per field, both parts,
+    the edge integrals summed from
+    their partials in an order that does not depend on their arrival, the least-squares
+    potential, the conductor potentials, the spread, the residual, the closure, the
+    imaginary share and the consistency reading and spreads over the field's largest
+    conductor potential difference (information: nothing acts on it here; none when that
+    difference is 0). THE MEDIAN FORM's array
+    part (ruling P7M-R1): the 7-point rule's points on each stored triangle's medians, their
+    two stations, the weights made at load, a triangle's three complex loads from the field's
+    integrals along its medians, the owner's load for the electrostatic core's projection
+    (with the contacts at the conductor potentials) and the energies of both parts; on a
+    gradient it equals the electrostatic 7-point form.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
@@ -310,6 +335,102 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     re-meshed model that built before builds byte for byte, except where the union guard
     restores a piece the old union dropped (one of 83: m949). No Palace code, output or
     schema changes.
+
+  - THE DEVICE-CUT BUILDER'S ENTRY WRITER USES THE SCHEMA PAGE'S NAMES AND NOT-BUILT FORMS (ruling
+    P10BC-R59; lane idv2-p10b2): a boolean or non-integer rank is FIELD-TYPE, a K record above the
+    drive set's K is K-RECORD, an ownership file whose groups differ is SEGMENTS; a NOT-BUILT entry
+    stores its box as three numbers (the window's domain when no wall was made) and its levels from
+    build.json's meshed levels; a model refused before any mesh keeps the empty forms, accepted by
+    the writer's check on a NOT-BUILT entry only. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S MODEL FOLDER IS BOUND TO ITS PROBLEM (ruling P10BC-R58; lane
+    idv2-p10b2): the mesh step records the problem file's sha256 and key digest in build.json; the
+    entry writer refuses REFUSED-INPUT PROBLEM-MODEL when the problem given is not the one the
+    folder was meshed from or a plan row leg is of another folder (a problem given with another
+    model's whole folder was stored under the wrong key). A folder meshed before the record is
+    read only under the TEST option. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S OWNERSHIP FILE PARTITIONS THE CLAIM PLANE'S EDGES (ruling P10BC-R57,
+    decision 2502; lane idv2-p10b2): the last slot drops an edge the claim covers within gate G6b's
+    1 nm (it took 1e-6 um, so a claim 1.5e-6 um off its edge's line left the edge in the last
+    slot, overlapping the owned slot); a check before the file is written refuses a claim off the
+    plane's edges or a last-slot piece on an owned piece: the model is NOT-BUILT OWNERSHIP and no
+    entry is stored. The lane's 29 stored entries carry no overlap. No Palace code, output or
+    schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER READS EVERY DIELECTRIC ENTRY OF A LEG AGAINST THE STAMP (lane
+    idv2-p10b2, closing round C4: two real models of batch 1 built by the command from problem
+    files of the schema page's form, stored and read back, their arrays byte-equal to the
+    version-1 builds; the code review's planted inputs re-run on one of them): one slot's layer
+    off the stamp, the others kept, was stored; it is now REFUSED-INPUT LAYERS. No Palace code,
+    output or schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7b
+    (decision 2498; ruling P10BC-R53; lane idv2-p10b2, closing round C3): a problem file of
+    version 1 is refused (REFUSED-INPUT VERSION) unless `--test`, whose entry is stamped converted
+    and goes only into a test library; version 2 is read strictly by the page's A (no port field,
+    six kinds); the plan row gives the rank and the plan's problem record, whose readings' digest
+    is asserted against the key (KEY) and whose K record against the problem file's; the stored K
+    is the larger of the record's and the builder's K sentence, the drive set is built with it and
+    the check (product, builder, AGREE or DISAGREE) is recorded and printed (`K-CHECK`); a wall
+    failing the wall checks is stored NOT-BUILT without its basis; an entry for a box is refused
+    (BOX: a named gap). `devcut/entrycheck.py` gains draft 7b's fields, a boolean never an integer,
+    TOPOLOGY, the far-face-only group, K-RECORD, KEY, BOX, RANK and the store check INDEX-ORDER.
+    The entries stored before stay of draft 6b's form. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER'S CLOSING FIXES (ruling P10BC-R54; lane idv2-p10b2, closing round
+    C2): the served column (Q_ij, never Q_total_ij) and every end word but DONE (FAILED, LIMIT,
+    CUT, CANCELED, NOT-RUN, any other) are tested; the stored K is re-read from the drive set's
+    recorded inputs by the one K sentence (`drive.k_of_inputs`; a mismatch REFUSED-INPUT
+    K-SENTENCE); a refused drive set keeps the K and the box it computed (`drive/refused.json`) and
+    the entry stores them, never a default (none computed and no record: NO-K); a leg without its
+    node-h is refused (LEG-NODE-H); every exception of the writer ends in one `ENTRY REFUSED-INPUT`
+    line; the builder's source sha256 covers `limit/`; the modes' sign fix is tested; the README
+    gives the entry step's JSON forms and the path with no job driver. No Palace code, output or
+    schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER BINDS EVERY INPUT TO ITS MODEL (ruling P10BC-R52; lane
+    idv2-p10b2, closing round C1): each leg by the harness's record of its run's inputs (the mesh
+    build.json records for the leg's tag, every trace as the plan row's manifest, the model's
+    ownership file), the basis by the wall sha256 and counts the drive set records, and a BUILT
+    entry only with its trace manifest and the traces its stored archive re-makes; each failure
+    REFUSED-INPUT by name (LEG-INPUTS, LEG-MESH, LEG-TRACES, LEG-OWNERSHIP, BASIS-WALL,
+    TRACE-MANIFEST, TRACES). No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S COMMAND AND GUIDE (design note P10b+c 9.3, 11; lane idv2-p10b2,
+    commit 7 of P10b): `python -m devcut.build_library device | mesh | configure | traces | plan |
+    entry | recheck | table` takes one model problem (the schema page's version 2, or the lanes'
+    version 1) from the chip's thin mesh and configuration to the files the job driver solves and
+    the entry writer stores, one step a call, each with one line and its records; `table` prints
+    the no-hand table by kind and cause. The README is the guide. The entry writer refuses a
+    version-2 problem whose kind is not one of the page's seven. No Palace code, output or schema
+    changes.
+
+  - THE DEVICE-CUT BUILDER'S ENTRY WRITER AND TRACE TOOL (design note P10b+c 7.4, 8.2; the
+    schema page draft 6b; rulings P10BC-R14, R34, R38, SCH-R28, SCH-R29; lane idv2-p10b2, commit
+    6 of P10b): `devcut/traces.py` re-makes a model's wall traces byte for byte from its basis;
+    `devcut/legread.py` reads a solved leg; `devcut/entry.py` writes the stored entry (entry.json,
+    entry.npz, records/) with its served Q through `limit/`, NOT-BUILT with one cause, and reads
+    it back by the page's checks (`devcut/entrycheck.py`) before its rename; `devcut/buildlist.py`
+    writes the job driver's build list. The drive set records each wall component's anchor by
+    the page's order-free rule; a model whose mesh holds no substrate-air surface is stored
+    NOT-BUILT (NO-SA, ruling P10BC-R39). No Palace code, output or schema changes.
+
+  - THE DEVICE'S REFERENCE METAL FROM THE METAL ALONE (ruling P10BC-R36; lane idv2-p10b2):
+    `devcut/device.py` takes the reference conductor as the device's largest connected metal
+    piece by area under every configuration (a tie refused, GROUND-TIE); the configuration's
+    Ground block is no longer an input, its pieces are recorded as information. On both chips
+    the device arrays are unchanged. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S DRIVE SET AND LEG CONFIGURATIONS (design note P10b+c 7.1-7.3;
+    rulings P10BC-R7, R33, R34; lane idv2-p10b2, commit 5 of P10b): `devcut/drive.py` makes a
+    built cut's drive set on its r leg's wall (groups by the schema page's rule G2 from the
+    metal, a lift for every group but the reference, K wall modes repeatable to the bit, CHECK
+    and CHECK2, the K sentence with its inputs, never a default; an island or a wall component
+    with no sheet contact is NOT-BUILT CONDUCTORS); `devcut/configure.py` writes each leg's
+    Palace configuration and the ownership file. On the device-cut lane's models: 66 of 72 leg
+    configurations byte-equal, the other 6 differ only by K 80 -> 160 under the sentence (two
+    of them TWICE members the lane defaulted to 80). No Palace code, output or schema changes.
 
   - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
     idv2-p10b1, commit 4 of P10b): `devcut/jgap.py` reads the junction-gap class on each cut
@@ -879,6 +1000,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
 
 #### Performance Improvements
+
+  - The per-source ownership pass of an interface entry with `OwnershipDataFile`, every
+    output unchanged to the bit (package P10d part B; rulings P10D-R1, R8, R9): the
+    quadrature points the entry keeps (its slot and its `Region`), their physical weights,
+    edge-distance windows and nearest edges are found ONCE per entry and mesh (keyed per
+    entry: two slots of one group may carry different regions and edge distances), and the
+    measurement evaluates the field once per kept point for the entry's energy and all its
+    edge energies, where each of the 1 + 2n integrals walked every point of the attributes
+    through the slot, region and edge-tree filters (the field evaluations were about 90 % of
+    that pass on a window and a corner model of DS-CTX-002 at Order 4). The same terms in
+    the same order with the same global sums; the cached path rounds the edge-distance
+    weights and the local-edge products where the filtered loops round them. Shown on this
+    host's compiler by a dual-path comparison (both routes on the same fields, memcmp per
+    source, entry and rank) at 1, 2 and 4 ranks and by a check of the object code.
 
   - The surface-response geometry passes at chip scale, every output unchanged (lane
     v1prefast; decision 2403 (3)): the corner-arm trim and extension read the patches near
