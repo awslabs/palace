@@ -322,6 +322,102 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDER'S ENTRY WRITER USES THE SCHEMA PAGE'S NAMES AND NOT-BUILT FORMS (ruling
+    P10BC-R59; lane idv2-p10b2): a boolean or non-integer rank is FIELD-TYPE, a K record above the
+    drive set's K is K-RECORD, an ownership file whose groups differ is SEGMENTS; a NOT-BUILT entry
+    stores its box as three numbers (the window's domain when no wall was made) and its levels from
+    build.json's meshed levels; a model refused before any mesh keeps the empty forms, accepted by
+    the writer's check on a NOT-BUILT entry only. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S MODEL FOLDER IS BOUND TO ITS PROBLEM (ruling P10BC-R58; lane
+    idv2-p10b2): the mesh step records the problem file's sha256 and key digest in build.json; the
+    entry writer refuses REFUSED-INPUT PROBLEM-MODEL when the problem given is not the one the
+    folder was meshed from or a plan row leg is of another folder (a problem given with another
+    model's whole folder was stored under the wrong key). A folder meshed before the record is
+    read only under the TEST option. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S OWNERSHIP FILE PARTITIONS THE CLAIM PLANE'S EDGES (ruling P10BC-R57,
+    decision 2502; lane idv2-p10b2): the last slot drops an edge the claim covers within gate G6b's
+    1 nm (it took 1e-6 um, so a claim 1.5e-6 um off its edge's line left the edge in the last
+    slot, overlapping the owned slot); a check before the file is written refuses a claim off the
+    plane's edges or a last-slot piece on an owned piece: the model is NOT-BUILT OWNERSHIP and no
+    entry is stored. The lane's 29 stored entries carry no overlap. No Palace code, output or
+    schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER READS EVERY DIELECTRIC ENTRY OF A LEG AGAINST THE STAMP (lane
+    idv2-p10b2, closing round C4: two real models of batch 1 built by the command from problem
+    files of the schema page's form, stored and read back, their arrays byte-equal to the
+    version-1 builds; the code review's planted inputs re-run on one of them): one slot's layer
+    off the stamp, the others kept, was stored; it is now REFUSED-INPUT LAYERS. No Palace code,
+    output or schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7b
+    (decision 2498; ruling P10BC-R53; lane idv2-p10b2, closing round C3): a problem file of
+    version 1 is refused (REFUSED-INPUT VERSION) unless `--test`, whose entry is stamped converted
+    and goes only into a test library; version 2 is read strictly by the page's A (no port field,
+    six kinds); the plan row gives the rank and the plan's problem record, whose readings' digest
+    is asserted against the key (KEY) and whose K record against the problem file's; the stored K
+    is the larger of the record's and the builder's K sentence, the drive set is built with it and
+    the check (product, builder, AGREE or DISAGREE) is recorded and printed (`K-CHECK`); a wall
+    failing the wall checks is stored NOT-BUILT without its basis; an entry for a box is refused
+    (BOX: a named gap). `devcut/entrycheck.py` gains draft 7b's fields, a boolean never an integer,
+    TOPOLOGY, the far-face-only group, K-RECORD, KEY, BOX, RANK and the store check INDEX-ORDER.
+    The entries stored before stay of draft 6b's form. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER'S CLOSING FIXES (ruling P10BC-R54; lane idv2-p10b2, closing round
+    C2): the served column (Q_ij, never Q_total_ij) and every end word but DONE (FAILED, LIMIT,
+    CUT, CANCELED, NOT-RUN, any other) are tested; the stored K is re-read from the drive set's
+    recorded inputs by the one K sentence (`drive.k_of_inputs`; a mismatch REFUSED-INPUT
+    K-SENTENCE); a refused drive set keeps the K and the box it computed (`drive/refused.json`) and
+    the entry stores them, never a default (none computed and no record: NO-K); a leg without its
+    node-h is refused (LEG-NODE-H); every exception of the writer ends in one `ENTRY REFUSED-INPUT`
+    line; the builder's source sha256 covers `limit/`; the modes' sign fix is tested; the README
+    gives the entry step's JSON forms and the path with no job driver. No Palace code, output or
+    schema changes.
+
+  - THE DEVICE-CUT ENTRY WRITER BINDS EVERY INPUT TO ITS MODEL (ruling P10BC-R52; lane
+    idv2-p10b2, closing round C1): each leg by the harness's record of its run's inputs (the mesh
+    build.json records for the leg's tag, every trace as the plan row's manifest, the model's
+    ownership file), the basis by the wall sha256 and counts the drive set records, and a BUILT
+    entry only with its trace manifest and the traces its stored archive re-makes; each failure
+    REFUSED-INPUT by name (LEG-INPUTS, LEG-MESH, LEG-TRACES, LEG-OWNERSHIP, BASIS-WALL,
+    TRACE-MANIFEST, TRACES). No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S COMMAND AND GUIDE (design note P10b+c 9.3, 11; lane idv2-p10b2,
+    commit 7 of P10b): `python -m devcut.build_library device | mesh | configure | traces | plan |
+    entry | recheck | table` takes one model problem (the schema page's version 2, or the lanes'
+    version 1) from the chip's thin mesh and configuration to the files the job driver solves and
+    the entry writer stores, one step a call, each with one line and its records; `table` prints
+    the no-hand table by kind and cause. The README is the guide. The entry writer refuses a
+    version-2 problem whose kind is not one of the page's seven. No Palace code, output or schema
+    changes.
+
+  - THE DEVICE-CUT BUILDER'S ENTRY WRITER AND TRACE TOOL (design note P10b+c 7.4, 8.2; the
+    schema page draft 6b; rulings P10BC-R14, R34, R38, SCH-R28, SCH-R29; lane idv2-p10b2, commit
+    6 of P10b): `devcut/traces.py` re-makes a model's wall traces byte for byte from its basis;
+    `devcut/legread.py` reads a solved leg; `devcut/entry.py` writes the stored entry (entry.json,
+    entry.npz, records/) with its served Q through `limit/`, NOT-BUILT with one cause, and reads
+    it back by the page's checks (`devcut/entrycheck.py`) before its rename; `devcut/buildlist.py`
+    writes the job driver's build list. The drive set records each wall component's anchor by
+    the page's order-free rule; a model whose mesh holds no substrate-air surface is stored
+    NOT-BUILT (NO-SA, ruling P10BC-R39). No Palace code, output or schema changes.
+
+  - THE DEVICE'S REFERENCE METAL FROM THE METAL ALONE (ruling P10BC-R36; lane idv2-p10b2):
+    `devcut/device.py` takes the reference conductor as the device's largest connected metal
+    piece by area under every configuration (a tie refused, GROUND-TIE); the configuration's
+    Ground block is no longer an input, its pieces are recorded as information. On both chips
+    the device arrays are unchanged. No Palace code, output or schema changes.
+
+  - THE DEVICE-CUT BUILDER'S DRIVE SET AND LEG CONFIGURATIONS (design note P10b+c 7.1-7.3;
+    rulings P10BC-R7, R33, R34; lane idv2-p10b2, commit 5 of P10b): `devcut/drive.py` makes a
+    built cut's drive set on its r leg's wall (groups by the schema page's rule G2 from the
+    metal, a lift for every group but the reference, K wall modes repeatable to the bit, CHECK
+    and CHECK2, the K sentence with its inputs, never a default; an island or a wall component
+    with no sheet contact is NOT-BUILT CONDUCTORS); `devcut/configure.py` writes each leg's
+    Palace configuration and the ownership file. On the device-cut lane's models: 66 of 72 leg
+    configurations byte-equal, the other 6 differ only by K 80 -> 160 under the sentence (two
+    of them TWICE members the lane defaulted to 80). No Palace code, output or schema changes.
+
   - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
     idv2-p10b1, commit 4 of P10b): `devcut/jgap.py` reads the junction-gap class on each cut
     (two conductors of one plane less than 0.25 R apart, or a lumped-port square inside the

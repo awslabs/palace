@@ -1,0 +1,237 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE PALACE CONFIGURATION OF A MODEL'S LEGS AND ITS OWNERSHIP FILE (design note P10b+c 7.1; the schema page S, F3; ported
+from the device-cut lane's config.py (ownership_csv, other_pieces, leg) and cfg/partb_config.py (leg_config)): one thick leg
+= Palace's electrostatic solve at Order 4 with MUMPS and one multigrid level, the drive set's sources as PrescribedPotential
+(Index 1 CHECK, 2 CHECK2, then the basis rows in the page's order), the owned-cell energies through Postprocessing Dielectric
+with OwnershipDataFile / OwnershipGroup (1 SA, 2 MS, 3 MA) / OwnershipSlot and LocalizeEdgeEnergy at EdgeDistances = [R],
+ResponseMatrix + AggregateResponseMatrix. No new Palace key. The paths the run reads (the mesh, the traces, the ownership
+file) are inputs: they are where the run sees them. R comes from the problem (M11): no micron length stands for it."""
+import json
+import os
+
+import numpy as np
+
+from . import msh2
+from .drive import WALL_NAMES
+from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
+
+ORDER = 4                                # S2.10: the thick legs at Order 4 ...
+LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 0.5, "EstimatorMaxIts": 5,
+          "EstimatorMG": True, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid level
+INTERFACE_LAYERS = {"SA": (0.002, 4.0), "MS": (0.002, 11.45), "MA": (0.002, 10.0)}  # (Thickness um, Permittivity): the stamp
+LOSS_TAN = 0.001
+SUBSTRATE_PERMITTIVITY, VACUUM_PERMITTIVITY = 11.45, 1.0
+REGION_HALF_UM = 1.7     # the owned cell's slab about the claim's plane: holds its sheet, never the facing one (4.7-4.8 um)
+OWNERSHIP_QUADRATURE = 8
+TYPES = ("SA", "MS", "MA")               # OwnershipGroup 1, 2, 3
+SEG_MIN_UM = 1e-9                        # a piece shorter than this is not a row
+
+
+class ConfigRefused(Exception):
+    """a model whose legs cannot be configured as every measured model was: NOT-BUILT (.sub its sub-cause, P10BC-R39)."""
+
+    def __init__(self, sub, why):
+        super().__init__("%s: %s" % (sub, why))
+        self.sub = sub
+
+
+def remainder(a, b, C, tol):
+    """the parameter intervals of the segment a-b NOT covered by the collinear claim segments C (within tol)."""
+    d = b - a
+    L = float(np.hypot(*d))
+    if L <= tol:
+        return []
+    u, n = d / L, np.array([-d[1], d[0]]) / L
+    cov = []
+    for p, q in C:
+        if abs((p - a) @ n) <= tol and abs((q - a) @ n) <= tol:
+            s0, s1 = sorted(((p - a) @ u, (q - a) @ u))
+            if s1 > tol and s0 < L - tol:
+                cov.append((max(0.0, s0) / L, min(L, s1) / L))
+    out, t = [], 0.0
+    for s0, s1 in sorted(cov):
+        if s0 * L > t * L + tol:
+            out.append((t, s0))
+        t = max(t, s1)
+    if (1.0 - t) * L > tol:
+        out.append((t, 1.0))
+    return out
+
+
+def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL):
+    """the last slot (S1): every edge piece of the claim plane's polygons within the cut box grown by R, the parts on the
+    claim (within G6b's bar) removed; rows [x0, y0, z, x1, y1, z]."""
+    x0, y0, x1, y1 = box[0] - R, box[1] - R, box[2] + R, box[3] + R
+    C = [(np.array(s[:2]), np.array(s[3:5])) for s in claim]
+    out = []
+    for pl in pset["Planes"]:
+        if abs(float(pl["SurfaceZ"]) - zc) > 1e-6:
+            continue
+        for q in pl["Polygons"]:
+            for ring in [q["Outer"]] + q["Holes"]:
+                P = np.asarray(ring, float)
+                for a, b in zip(P, np.roll(P, -1, axis=0)):
+                    if max(a[0], b[0]) < x0 or min(a[0], b[0]) > x1 or max(a[1], b[1]) < y0 or min(a[1], b[1]) > y1:
+                        continue
+                    out += [(a + t0 * (b - a), a + t1 * (b - a)) for t0, t1 in remainder(a, b, C, tol)]
+    return [[p[0], p[1], zc, q[0], q[1], zc] for p, q in out]
+
+
+def check_partition(pset, zc, owned, other):
+    """P10BC-R57: the slots PARTITION the claim plane's edges, else ConfigRefused OWNERSHIP: no owned length off every edge
+    of the plane (remainder within G6b's bar), no last-slot piece ON an owned piece (its part over the owned piece's extent,
+    longer than the bar, within the bar of that piece's line at both ends: its exact length along it)."""
+    E = [(a, b) for pl in pset["Planes"] if abs(float(pl["SurfaceZ"]) - zc) <= 1e-6 for q in pl["Polygons"]
+         for P in [np.asarray(r, float) for r in [q["Outer"]] + q["Holes"]] for a, b in zip(P, np.roll(P, -1, axis=0))]
+    off, on = 0.0, 0.0
+    for s in (s for segs in owned for s in segs):
+        a, b = np.array(s[:2], float), np.array(s[3:5], float)
+        L = float(np.hypot(*(b - a)))
+        if L <= MOVE_TOL:
+            continue
+        off += L * sum(t1 - t0 for t0, t1 in remainder(a, b, E, MOVE_TOL))
+        u, n = (b - a) / L, np.array([a[1] - b[1], b[0] - a[0]]) / L
+        for p in other:
+            p0, p1 = np.array(p[:2], float), np.array(p[3:5], float)
+            t0, t1 = (p0 - a) @ u, (p1 - a) @ u
+            lo, hi = max(min(t0, t1), 0.0), min(max(t0, t1), L)
+            if hi - lo > MOVE_TOL and max(abs((p0 + (t - t0) / (t1 - t0) * (p1 - p0) - a) @ n) for t in (lo, hi)) <= MOVE_TOL:
+                on += hi - lo
+    if off > 0.0 or on > 0.0:
+        raise ConfigRefused("OWNERSHIP", "the slots do not partition the plane's edges: %.6g um of the owned slots off "
+                            "them, %.6g um of the last slot on an owned piece" % (off, on))
+
+
+def write_ownership(path, owned, other, R):
+    """THE OWNERSHIP FILE (Palace's OwnershipDataFile, Signature rows only): slots 0..n-1 = the owned sub-slots OWNED (a list
+    of segment lists; a window has one), slot n = the other pieces OTHER; the same rows in OwnershipGroup 1, 2, 3 (SA, MS,
+    MA); Radius = R. Rows [x0, y0, z, x1, y1, z], one canonical zero. Returns the piece count per slot."""
+    rows, n = [], [0] * (len(owned) + 1)
+    for g in range(1, len(TYPES) + 1):
+        for slot, segs in enumerate(list(owned) + [other]):
+            for s in segs:
+                if np.hypot(s[3] - s[0], s[4] - s[1]) < SEG_MIN_UM:
+                    continue
+                rows.append("%d,1,%d,Signature,%.6f,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f" % ((g, slot, R) + tuple(float(v) + 0.0 for v in s)))
+                n[slot] += g == 1
+    with open(path, "w") as f:
+        f.write("Group,Conductor,Slot,Role,Radius,X0,Y0,Z0,X1,Y1,Z1\n" + "\n".join(rows) + "\n")
+    return n
+
+
+def present_attributes(mesh_path):
+    """the surface attributes a leg's mesh holds (its triangles' tags)."""
+    return set(msh2.read(mesh_path).trit.tolist())
+
+
+def interface_attributes(manifest, have):
+    """the leg mesh's interface attributes by Type (the window mesher's names): SA substrate-air and the pockets' faces, MS
+    metal-substrate, MA metal-air; its volumes; its wall attributes."""
+    att = {k: int(v["attribute"]) for k, v in manifest.items()}
+    vols = {k: a for k, a in att.items() if manifest[k]["dimension"] == 3}
+    by = {"SA": [a for k, a in att.items() if k == "substrate_air" or k.startswith("pocket_")],
+          "MS": [a for k, a in att.items() if k.endswith("_substrate") and k not in vols],
+          "MA": [a for k, a in att.items() if k.endswith("_air") and k != "substrate_air"]}
+    walls = sorted(att[n] for n in WALL_NAMES if n in att and att[n] in have)
+    return {t: [a for a in v if a in have] for t, v in by.items()}, vols, walls
+
+
+def dielectric_entries(by, walls, box, zc, R, n_slots, ownership):
+    """Postprocessing Dielectric: one entry a (Type, slot), the Types the mesh holds, in the owned cell's box slab."""
+    reg = {"BoxMin": [box[0], box[1], zc - REGION_HALF_UM], "BoxMax": [box[2], box[3], zc + REGION_HALF_UM]}
+    diel = []
+    for g, t in enumerate(TYPES, start=1):
+        for slot in range(n_slots):
+            if by[t]:
+                diel.append({"Index": len(diel) + 1, "Type": t, "Attributes": sorted(by[t]), "Thickness": INTERFACE_LAYERS[t][0],
+                             "Permittivity": INTERFACE_LAYERS[t][1], "LossTan": LOSS_TAN, "Region": reg,
+                             "OwnershipDataFile": ownership, "OwnershipGroup": g, "OwnershipSlot": slot,
+                             "OwnershipQuadratureOrder": OWNERSHIP_QUADRATURE, "LocalizeEdgeEnergy": True,
+                             "SaveLocalEdgeEnergy": False, "EdgeAttributes": sorted(by["SA"]), "EdgeExcludeAttributes": walls,
+                             "EdgeFrameNormal": [0.0, 0.0, 1.0], "EdgeDistances": [R], "EdgeDistanceSmoothing": 0.0})
+    return diel
+
+
+def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots):
+    """ONE THICK LEG's Palace configuration (a dict): DRIVE the drive set's record (devcut.drive.make), MANIFEST / HAVE the
+    leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
+    reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots."""
+    by, vols, walls = interface_attributes(manifest, have)
+    if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
+        raise ConfigRefused("NO-SA", "the leg's mesh holds no substrate-air surface (the edges are its perimeter)")
+    grp = {g["group"]: sorted(a for a in g["attributes"] if a in have) for g in drive["groups"]}
+    lifts = [r for r in drive["rows"] if r.startswith("lift-")]
+    pp = []
+    for i, r in enumerate(["check", "check2"] + drive["rows"], start=1):
+        s = {"Index": i, "Attributes": walls, "DataFile": os.path.join(traces, r + ".csv")}
+        lift = ((lifts[0] if r == "check" else lifts[-1]) if lifts else "") if r in ("check", "check2") else r
+        if lift.startswith("lift-"):
+            s["TerminalAttributes"] = grp[int(lift[5:])]
+        pp.append(s)
+    mats = [{"Attributes": sorted(a for k, a in vols.items() if k.startswith(p)), "Permittivity": e}
+            for p, e in (("substrate", SUBSTRATE_PERMITTIVITY), ("vacuum", VACUUM_PERMITTIVITY))]
+    cfg = {"Problem": {"Type": "Electrostatic", "Verbose": 2, "Output": "postpro",
+                       "OutputFormats": {"Paraview": False, "GridFunction": False}},
+           "Model": {"Mesh": mesh, "L0": 1e-06}, "Domains": {"Materials": [m for m in mats if m["Attributes"]]},
+           "Boundaries": {"PrescribedPotential": pp,
+                          "Postprocessing": {"Dielectric": dielectric_entries(by, walls, box, zc, R, n_slots, ownership)}},
+           "Solver": {"Order": ORDER, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
+                      "Linear": dict(LINEAR)}}
+    if grp[0]:
+        cfg["Boundaries"]["Ground"] = {"Attributes": grp[0]}
+    return cfg
+
+
+def write_json_as_palace_reads(path, cfg):
+    """a configuration as the lanes wrote it (json.dump, indent 1, no newline at the end)."""
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=1)
+
+
+def write_legs(mdir, drive, legs, run, out, R, owned=None):
+    """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
+    set DRIVE (devcut.drive.make's record) of the cut MDIR. RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
+    directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim). Returns the record,
+    also written to OUT/legs.json (the entry writer reads the slots and each leg's mesh tag from it)."""
+    w = os.path.join(mdir, "mesh", "w0000")
+    with open(os.path.join(mdir, "row.json")) as f:
+        W = json.load(f)["windows"][0]
+    with open(os.path.join(w, "facts.json")) as f:
+        box = [float(v) for v in json.load(f)["box"]]
+    with open(os.path.join(w, "pset-thick.json")) as f:
+        pset = json.load(f)
+    zc, claim = float(W["z"]), W["claim_segments"]
+    owned = owned if owned is not None else [claim]
+    os.makedirs(out, exist_ok=True)
+    other = other_pieces(pset, zc, claim, box, R)
+    try:                                   # P10BC-R57: no ownership file whose slots do not partition the edges
+        check_partition(pset, zc, owned, other)
+    except ConfigRefused as r:
+        with open(os.path.join(out, "legs.json"), "w") as f:
+            json.dump({"slots": [], "owned_slots": len(owned), "legs": [], "refused": {"sub": r.sub, "why": str(r)}}, f,
+                      indent=1, sort_keys=True)
+        raise
+    n = write_ownership(os.path.join(out, "ownership.csv"), owned, other, R)
+    rec = {"slots": n, "owned_slots": len(owned), "legs": []}
+    made = []
+    try:                                   # every leg's configuration made before any is written (P10BC-R39)
+        for name, tag in legs:
+            with open(os.path.join(w, "thick-%s.json" % tag)) as f:
+                manifest = json.load(f)["attributes"]
+            have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
+            made.append((name, tag, leg_config(drive, manifest, have, run["mesh"][tag], run["traces"], run["ownership"],
+                                               box, zc, R, len(n))))
+    except ConfigRefused as r:
+        rec["refused"] = {"sub": r.sub, "why": str(r)}
+    for name, tag, cfg in made if "refused" not in rec else []:
+        os.makedirs(os.path.join(out, name), exist_ok=True)
+        write_json_as_palace_reads(os.path.join(out, name, "config.json"), cfg)
+        diel = cfg["Boundaries"]["Postprocessing"]["Dielectric"]
+        rec["legs"].append({"name": name, "tag": tag, "sources": len(cfg["Boundaries"]["PrescribedPotential"]),
+                            "entries": [{"index": e["Index"], "type": e["Type"], "slot": e["OwnershipSlot"]} for e in diel]})
+    with open(os.path.join(out, "legs.json"), "w") as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+    if "refused" in rec:
+        raise ConfigRefused(rec["refused"]["sub"], rec["refused"]["why"])
+    return rec
