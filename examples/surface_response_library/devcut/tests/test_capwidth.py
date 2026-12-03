@@ -107,7 +107,7 @@ class BaseRetry(unittest.TestCase):
         for thin, want in ((True, ["base", "capwidth"]), (False, ["base"])):
             tags = []
 
-            def attempt(w, dev, d, tag, numbers, R, row_law="today"):
+            def attempt(w, dev, d, tag, numbers, R, row_law="today", gap_field=None):
                 tags.append(tag)
                 self.assertEqual(row_law, "nested")  # NL-R7: the base and its retry under the row law of record
                 if tag == "base":

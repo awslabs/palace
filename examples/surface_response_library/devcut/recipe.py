@@ -47,6 +47,14 @@ B4_THIN_DIVISOR = 3.0  # rule B4: the thin near-edge size <= the narrowest gap o
 # mesher's vertex_ladder_um = the passing attempt's r at every level), in every attempt and level of every kind but the
 # junction-gap class. THE JUNCTION-GAP CLASS'S RECIPE IS OPEN (NL-R9): it keeps today's rows (r (2^k - 1)) until ruled.
 ROW_LAW, ROW_LAW_JGAP = "nested", "today"
+# P10BC-R48 with JG-R15, JG-R18 and NL-R9: THE JUNCTION-GAP CLASS'S GAP SIZE FIELD, TWO OPTIONS OF ITS OPEN RECIPE, NEITHER
+# THE DEFAULT OF A LIBRARY OF RECORD UNTIL THE SUPERVISOR RULES: 'scaled' (JG-R15: the B8 boxes' size, gap / 4 at r, halved
+# a level: divided by the level's factor) and 'fixed' (NL-R9's arm F: the level-r size at every level); none given: today's
+# sizes. Under either, THE GAP-BAND REFUSAL (JG-R18): a box whose size at r falls below the band's radial r is NOT-BUILT,
+# MESH-GATE, chain word GAP-BAND, with its gap width (the ratio size / r is the same at every level under 'scaled'). WHILE
+# JGAP_CLASS_OPEN a build list of record holding a model of the class is refused by name (JGAP-OPEN; devcut.buildlist).
+JGAP_GAP_OPTIONS = ("scaled", "fixed")
+JGAP_CLASS_OPEN = True
 
 
 class ProfileRefused(ValueError):
@@ -101,7 +109,25 @@ def constants():
             "jgap_departure": JGAP_DEPARTURE, "vzone_retry_tag": VZONE_RETRY_TAG, "vzone_size_R": VZONE_SIZE_R,
             "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG, "capwidth_retry_tag": CAPWIDTH_RETRY_TAG,
             "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR,
-            "row_law": ROW_LAW, "row_law_jgap": ROW_LAW_JGAP, "vertex_ladder": "held at the passing attempt's r"}
+            "row_law": ROW_LAW, "row_law_jgap": ROW_LAW_JGAP, "vertex_ladder": "held at the passing attempt's r",
+            "jgap_gap_options": list(JGAP_GAP_OPTIONS), "jgap_class_open": JGAP_CLASS_OPEN}
+
+
+def gap_field(option, tag):
+    """the mesher's gap field of an attempt or level TAG under the class's OPTION: None (no option: today's sizes), 'fixed',
+    or the divisor of the B8 sizes (1.0 at an attempt, LEVELS[tag] at a corner level) for 'scaled'."""
+    if option is None:
+        return None
+    if option not in JGAP_GAP_OPTIONS:
+        raise ValueError("the junction-gap class's gap option %r is not one of %s" % (option, JGAP_GAP_OPTIONS))
+    return "fixed" if option == "fixed" else float(LEVELS.get(tag, 1.0))
+
+
+def gap_band(local_sizes, r):
+    """JG-R18: the B8 boxes (the polygon set's LocalSizes) whose size at r falls below the band's radial r: [{plane, gap_um,
+    size_um, ratio}]."""
+    return [{"plane": z["Plane"], "gap_um": z["Gap"], "size_um": z["Size"], "ratio": z["Size"] / r}
+            for z in local_sizes if z["Size"] < r]
 
 
 def row_law(junction_gap_class):

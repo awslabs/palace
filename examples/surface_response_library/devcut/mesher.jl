@@ -82,7 +82,18 @@ end
 # COLLINEAR_ROUNDOFF, recorded in every attempt's mesh record (the collision backstop alters
 # no band that it passes).
 const COLLINEAR_ROUNDOFF = true
-function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN)
+# P10BC-R48 / NL-R9 (the nested-levels lane's copy, commits 2bec14c, d44812d): the B8 boxes' sizes (gap / 4, the cut's)
+# divided by GDIV ('scaled': 1 at r, 2 at r/2, 4 at r/4) or kept (FIXED); a size below the level's radial r is refused by
+# name (GAP-BAND; devcut.mesh refuses it at r before any mesh).
+function gap_level_boxes(boxes, r, gdiv; fixed=false)  # FIXED: GDIV is 1 (the sizes kept)
+    out = [(b[1], b[2], b[3], b[4], b[5] / gdiv) for b in boxes]
+    small = [b[5] for b in out if b[5] < r]
+    isempty(small) || error("NOT-BUILT GAP-BAND: gap size $(minimum(small)) um below the radial r $(r) um")
+    return out
+end
+
+function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
+               gdiv=NaN, gfix=false)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -98,7 +109,8 @@ function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=fals
         port_faces=read_port_faces(pth),
         cross_plane_snap_um=snap,
         verbose=false,
-        local_boxes=read_local_boxes(pth),
+        local_boxes=isnan(gdiv) && !gfix ? read_local_boxes(pth) :
+                    gap_level_boxes(read_local_boxes(pth), r, gfix ? 1.0 : gdiv; fixed=gfix),
         size_at_R_um=NaN,
         vertex_ladder_um=ladder,
         vertex_column_z_ratio=vcz,
@@ -126,7 +138,7 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in (8, 9, 10, 11, 12) || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r
+    length(parts) in 8:13 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -134,6 +146,8 @@ for line in eachline(stdin)
     cw = length(parts) >= 10 && parse(Int, parts[10]) == 1
     law = length(parts) >= 11 ? Symbol(parts[11]) : :today
     ladder = length(parts) >= 12 ? parse(Float64, parts[12]) : NaN
+    gfix = length(parts) == 13 && parts[13] == "fixed"  # the 13th: the junction-gap class's gap field, absent = none
+    gdiv = length(parts) == 13 && !gfix ? parse(Float64, parts[13]) : NaN
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -147,7 +161,8 @@ for line in eachline(stdin)
         "vertex_zones" => vz,
         "capped_cell_width" => cw,
         "row_law" => string(law),
-        "vertex_ladder_um" => isnan(ladder) ? nothing : ladder
+        "vertex_ladder_um" => isnan(ladder) ? nothing : ladder,
+        "gap_field" => gfix ? "fixed" : isnan(gdiv) ? nothing : gdiv
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -164,7 +179,9 @@ for line in eachline(stdin)
                     roundoff=COLLINEAR_ROUNDOFF,
                     cw=cw,
                     law=law,
-                    ladder=ladder
+                    ladder=ladder,
+                    gdiv=gdiv,
+                    gfix=gfix
                 )
             ) for p in planes
         )
@@ -196,7 +213,9 @@ for line in eachline(stdin)
                 roundoff=COLLINEAR_ROUNDOFF,
                 cw=cw,
                 law=law,
-                ladder=ladder
+                ladder=ladder,
+                gdiv=gdiv,
+                gfix=gfix
             )
         )
     end

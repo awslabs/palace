@@ -380,7 +380,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the vertex ladder held at the passing attempt's r (the window mesher's keywords `row_law` and
     `vertex_ladder_um`, carried in the worker's job line and in every attempt and level record);
     the junction-gap class keeps today's rows while its recipe is open; every other 3D mesh
-    changes; the recipe version is `p10b-recipe-3`. No Palace code,
+    changes; the recipe version is `p10b-recipe-3`. THE JUNCTION-GAP CLASS'S RECIPE IS OPEN
+    (NL-R9): its gap size field is an option of the recipe, `scaled` (P10BC-R48, JG-R15: gap / 4
+    at r, halved a level) or `fixed` (the level-r size at every level), neither the default; under
+    either a gap whose size at r falls below r is refused by name (NOT-BUILT, MESH-GATE,
+    `GAP-BAND`) and the ray-independent count across each gap is recorded; a build list of record
+    holding a model of the class is refused (`JGAP-OPEN`) until the class is ruled. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each

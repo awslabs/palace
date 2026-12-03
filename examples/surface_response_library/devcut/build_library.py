@@ -140,7 +140,10 @@ def step_plan(a):
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes)
+    try:
+        rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, of_record=not a.test)
+    except buildlist.OpenClassRefused as x:
+        raise StepRefused(str(x))
     from limit import forms
     if a.form not in forms.FORMS or len(rows) not in forms.LEVEL_COUNTS[a.form] or (len(rows) == 1 and a.form != "NONE"):
         raise StepRefused("form %s with %d legs: one level is NONE, two or three a form limit/ offers" % (a.form, len(rows)))

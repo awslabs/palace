@@ -8,7 +8,13 @@ enters the class, the trigger, K or a record. THE TRIGGER of the gap-graded retr
 the class, every failed gate is G4, and every ray of every plane whose G4 fails lies in a gap of the class (across two
 conductors of its plane less than 0.25 R apart). B8's 1.0-um zone stays the mesher's sizing rule and is not the
 trigger."""
+import json
+import os
+
+import numpy as np
 from shapely.geometry import Point, Polygon
+
+from . import msh2
 
 SENTENCE_R = 0.25  # S2.4: two conductors of one plane less than this x R apart
 END_UM = 1e-6  # a ray's end lies on a conductor when it is within this of one of the conductor's polygons
@@ -77,3 +83,29 @@ def gapgrade_trigger(g, facts, pset, cls, R):
         if not all(class_gap(r, metal.get(y["plane"], {}), R) for r in rays):
             return False
     return True
+
+
+def gap_counts(d, tag):
+    """JG-R15 / the jgap lane's H2, H4: THE RAY-INDEPENDENT COUNT N2 of each B8 gap (the thick polygon set's LocalSizes of one
+    plane, gap and size: its boxes together) on the thick mesh TAG of the folder D: the gap's width over the median edge of
+    the mesh's horizontal substrate-air triangles whose centroid lies in one of its boxes (None where none does)."""
+    with open(os.path.join(d, "pset-thick.json")) as f:
+        local = json.load(f).get("LocalSizes", [])
+    with open(os.path.join(d, "thick-%s.json" % tag)) as f:
+        man = json.load(f)
+    m = msh2.read(os.path.join(d, "thick-%s.msh2" % tag))
+    sa = [v["attribute"] for k, v in man["attributes"].items() if v["dimension"] == 2 and k.startswith("substrate_air")]
+    P = m.xyz[m.tri[np.isin(m.trit, sa)]]
+    P = P[np.ptp(P[:, :, 2], axis=1) < 1e-9]
+    c, E = P.mean(axis=1), np.linalg.norm(P[:, [1, 2, 0]] - P, axis=2)
+    out = {}
+    for z in local:
+        x0, y0, x1, y1 = z["Box"]
+        g = out.setdefault((z["Plane"], z["Gap"], z["Size"]), np.zeros(len(c), bool))
+        g |= (c[:, 0] >= x0) & (c[:, 0] <= x1) & (c[:, 1] >= y0) & (c[:, 1] <= y1)
+    rows = []
+    for (plane, gap, size), inb in sorted(out.items()):
+        med = float(np.median(E[inb])) if inb.any() else None
+        rows.append({"plane": plane, "gap_um": gap, "size_um": size, "floor_triangles": int(inb.sum()),
+                     "median_floor_edge_um": med, "N2": gap / med if med else None})
+    return rows
