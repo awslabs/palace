@@ -943,6 +943,59 @@ std::vector<Plant> ArchivePlants()
        }}};
 }
 
+// The offsets of a member's local header and of its central-directory entry in
+// ZipArchive(p.members) (no extra field; every member stored, as the fixture's).
+std::pair<std::size_t, std::size_t> ZipOffsets(const Planted &p, const std::string &member)
+{
+  std::size_t local = 0, central = 0, at_local = 0, at_central = 0, found = 0;
+  for (const auto &m : p.members)
+  {
+    found += (m.name == member);
+    at_local = (m.name == member) ? local : at_local;
+    at_central = (m.name == member) ? central : at_central;
+    local += 30 + m.name.size() + m.file.size();
+    central += 46 + m.name.size();
+  }
+  REQUIRE(found == 1);
+  return {at_local, local + at_central};
+}
+
+// MINOR-2 / 3 of the review (rulings P7-R45, P7-R46): a local header not its central
+// entry's (H1 its name, H2 T's entry pointing at X's local header, H3 its extra length, H4
+// its signature) is CRC, as the reference tool (zipfile's local checks); the local METHOD
+// is not compared (the central one is read, as the tool reads it): READ.
+std::vector<Plant> LocalHeaderPlants()
+{
+  using Patch = std::function<void(Planted &, std::string &)>;
+  const auto patched = [](Patch patch)
+  {
+    return [patch](Planted &p)
+    {
+      p.archive = ZipArchive(p.members);
+      patch(p, p.archive);
+    };
+  };
+  const auto t = [](Planted &p) { return ZipOffsets(p, "T.npy"); };
+  return {{"H1 T's local name not its central entry's", "window", "CRC",
+           patched([t](Planted &p, std::string &a) { a[t(p).first + 30] = 'U'; })},
+          {"H2 T's central entry at X's local header", "window", "CRC",
+           patched(
+               [t](Planted &p, std::string &a)
+               {
+                 const std::size_t at = t(p).second + 42, x = ZipOffsets(p, "X.npy").first;
+                 for (int i = 0; i < 4; i++)
+                 {
+                   a[at + i] = static_cast<char>((x >> (8 * i)) & 0xFF);
+                 }
+               })},
+          {"H3 T's local extra length 4", "window", "CRC",
+           patched([t](Planted &p, std::string &a) { a[t(p).first + 28] = 4; })},
+          {"H4 T's local signature broken", "window", "CRC",
+           patched([t](Planted &p, std::string &a) { a[t(p).first] ^= 0x01; })},
+          {"control: T's local method 8, its central 0 (stored)", "window", "READ",
+           patched([t](Planted &p, std::string &a) { a[t(p).first + 8] = 8; })}};
+}
+
 // R3's shapes and values, R4, R5.
 std::vector<Plant> ArrayPlants()
 {
@@ -1260,9 +1313,10 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   options.developer = true;
   options.check_npz_sha256 = true;
   std::vector<Plant> plants;
-  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
-                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
-                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants()})
+  for (auto part :
+       {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+        ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(), KRecordPlants(),
+        NotBuiltPlants(), MemberPlants(), BoxPlants(), LocalHeaderPlants()})
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
@@ -1288,7 +1342,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 156);
+  CHECK(plants.size() == 161);
   CHECK(names.size() == 46);
 }
 
@@ -1943,6 +1997,49 @@ TEST_CASE("IdentificationV2 store: palace::npy's typed readers and its archive m
   CHECK(headers == 25 + 25 + 35 + 16 + 6 + 6 + 25 + 25 + 16 + 22);
 }
 
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: a local header not its own is CRC in both reads",
+                 "[identificationv2][Serial]")
+{
+  // Rulings P7-R45, P7-R46 (review MINOR-2, MINOR-3): the full member read and the
+  // header-only read (ReadNpzMemberHeader: the owner blocks' work) both judge T's local
+  // header by its signature and name against its central entry: H1-H4 are CRC at the full
+  // read and throw at the header-only one (the work 0: the build is refused at its read);
+  // the local method is not compared: READ, and T's rows.
+  StoreReadOptions options;
+  options.developer = true;
+  options.check_npz_sha256 = true;
+  const auto plants = LocalHeaderPlants();
+  for (std::size_t k = 0; k < plants.size(); k++)
+  {
+    CAPTURE(plants[k].what);
+    auto p = CopyBuild(temp_dir / ("local" + std::to_string(k)), plants[k].role);
+    const auto rows = static_cast<std::int64_t>(Get(p, "T").shape.at(0));
+    plants[k].plant(p);
+    WritePlanted(p);
+    const bool crc = plants[k].want == "CRC";
+    CHECK(Word(p.store, options) == (crc ? "REFUSED CRC" : "READ"));
+    const std::string name = p.row.at("name");
+    const fs::path npz = p.store / name / "entry.npz";
+    if (crc)
+    {
+      CHECK_THROWS_AS(npy::ReadNpzMemberHeader(npz, "T.npy"), std::runtime_error);
+    }
+    else
+    {
+      CHECK(npy::ReadNpzMemberHeader(npz, "T.npy").shape.at(0) == std::size_t(rows));
+    }
+    Placement placement;
+    placement.candidates = {{name, {0, 0}}};
+    const auto index = ReadStoreIndex(p.store, options);
+    REQUIRE(!index.refusal);
+    CHECK(PlacementWork(p.store, index, {placement}, MPI_COMM_SELF) ==
+          std::vector<std::int64_t>{crc ? 0 : rows});
+    fs::remove_all(p.store.parent_path());
+  }
+  CHECK(plants.size() == 5);
+}
+
 TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",
           "[identificationv2][Serial]")
 {
@@ -2118,9 +2215,10 @@ bool ArchiveStage(const std::string &check)
 std::vector<Plant> AllPlants()
 {
   std::vector<Plant> plants;
-  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
-                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
-                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants()})
+  for (auto part :
+       {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+        ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(), KRecordPlants(),
+        NotBuiltPlants(), MemberPlants(), BoxPlants(), LocalHeaderPlants()})
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
@@ -2172,9 +2270,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 156);
-  CHECK(same == 97);  // the plants of R1, R2, R10, R11 and the index
-  CHECK(read == 59);  // the archive's plants, which a JSON-only read does not see
+  CHECK(plants.size() == 161);
+  CHECK(same == 98);  // the plants of R1, R2, R10, R11 and the index
+  CHECK(read == 63);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
   WritePlanted(p);
@@ -2259,7 +2357,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 134);  // R1 to R5, R10, R11 and the FIELD-TYPE of no 3D archive
-  CHECK(read == 15);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
+  CHECK(refused == 138);  // R1 to R5, R10, R11 and the FIELD-TYPE of no 3D archive
+  CHECK(read == 16);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
   CHECK(skipped == 7);    // the index refused: no build read
 }

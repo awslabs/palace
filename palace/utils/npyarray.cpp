@@ -244,13 +244,24 @@ ZipEntry ParseZipEntry(std::string_view file, std::size_t at, std::size_t &next)
   return e;
 }
 
-// The packed bytes of a member: its local header read, an encrypted member refused, the
-// data inside the file.
+// Whether the local header at a central entry's offset is that member's own: its ZIP
+// signature and its name's bytes are the central entry's (the reference tool's local
+// checks; the method read is the central entry's, as the tool reads it: ruling P7-R46).
+bool LocalHeaderIsMember(std::string_view file, const ZipEntry &e)
+{
+  const std::size_t n_name = ReadLittle(file, e.offset + 26, 2, "a ZIP name");
+  return ReadLittle(file, e.offset, 4, "a ZIP local header") == 0x04034b50 &&
+         n_name == e.name.size() && e.offset + 30 + n_name <= file.size() &&
+         file.substr(e.offset + 30, n_name) == e.name;
+}
+
+// The packed bytes of a member: its local header read (its own: LocalHeaderIsMember), an
+// encrypted member refused, the data inside the file.
 std::string_view PackedMember(std::string_view file, const ZipEntry &e,
                               const std::string &where)
 {
-  NPY_VERIFY(ReadLittle(file, e.offset, 4, "a ZIP local header") == 0x04034b50,
-             where << ": bad ZIP local header!");
+  NPY_VERIFY(LocalHeaderIsMember(file, e),
+             where << ": bad ZIP local header (not its central entry's)!");
   NPY_VERIFY((e.flags & 1) == 0, where << ": an encrypted ZIP member!");
   const std::size_t data = e.offset + 30 +
                            ReadLittle(file, e.offset + 26, 2, "a ZIP name") +
@@ -377,6 +388,11 @@ std::vector<NpzMember> ReadNpzMembers(const fs::path &path)
     const auto entry = ParseZipEntry(file, at, next);
     at = next;
     const std::string where = path.string() + " member " + entry.name;
+    if (!LocalHeaderIsMember(file, entry))
+    {  // a local header not its own: the member is not intact (the reference tool's CRC)
+      members.push_back({entry.name, entry.method, true, false, {}});
+      continue;
+    }
     const auto packed = PackedMember(file, entry, where);
     NpzMember member{entry.name, entry.method, false, false, {}};
     if (entry.method == 0)
@@ -455,10 +471,13 @@ NpyArray ReadNpzMemberHeader(const fs::path &path, const std::string &member)
     const std::string where = path.string() + " member " + member;
     NPY_VERIFY(e.method == 0, where << ": a member not stored (its header is not read)!");
     const auto local = bytes(e.offset, 30, "a ZIP local header");
-    NPY_VERIFY(ReadLittle(local, 0, 4, "a ZIP local header") == 0x04034b50,
-               where << ": bad ZIP local header!");
-    const std::uint64_t data = e.offset + 30 + ReadLittle(local, 26, 2, "a ZIP name") +
-                               ReadLittle(local, 28, 2, "a ZIP extra");
+    const std::uint64_t n_name = ReadLittle(local, 26, 2, "a ZIP name");
+    NPY_VERIFY(ReadLittle(local, 0, 4, "a ZIP local header") == 0x04034b50 &&
+                   n_name == member.size() &&
+                   bytes(e.offset + 30, n_name, "a ZIP name") == member,
+               where << ": bad ZIP local header (not its central entry's)!");
+    const std::uint64_t data =
+        e.offset + 30 + n_name + ReadLittle(local, 28, 2, "a ZIP extra");
     const auto lead = bytes(data, std::min<std::uint64_t>(12, e.packed_size), "a header");
     NPY_VERIFY(lead.size() >= 10 && lead.substr(0, 6) == "\x93NUMPY",
                where << ": no NumPy magic string!");
