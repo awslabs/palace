@@ -77,9 +77,11 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-geodata.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
@@ -138,6 +140,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponseemptyrank.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponsefilmrule.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponselibrarycheck.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponselocator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponseresolution.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponseidentification.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfaceresponse-rootgather.cpp
@@ -247,6 +250,17 @@ set_property(
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
   APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_LIBCEED_JIT_SOURCE_DIR=\"${CMAKE_INSTALL_PREFIX}/include/palace/\""
 )
+
+# Identification v2's application core (palace/CMakeLists.txt, IDENTIFICATION_V2_ARRAY_SOURCES)
+# and its test are compiled with contraction off alike: the test's exact identities compare
+# the core's sums with its own.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set_property(
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2application.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
+    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+  )
+endif()
 
 # Add path for test data files.
 target_compile_definitions(

@@ -1,0 +1,120 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE DEVICE FROM ITS MESH AND CONFIGURATION (rule C1), THE GROUND (note 2.1), A SEVERED GROUND STAYS ONE CONDUCTOR (C4,
+mutation M8), NO PORT DRAWN (F2, mutation M9), on the synthetic one-plane device of synth_mesh.py.
+    run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+from devcut import cut, device, jgap, localdev, msh2, window  # noqa: E402
+from devcut.tests import synth_mesh  # noqa: E402
+
+A = synth_mesh.ATTR
+
+
+def island_problem(dev, R=1.9):
+    """a plain window on the island's top edge (y = 5, x in [-3, 3]); its pieces: the island's ring (OWN, served)."""
+    own = int(dev["metal_comp"][dev["metal_attr"] == A["island"]][0])
+    ring = np.array([(-5.0, -5.0), (5.0, -5.0), (5.0, 5.0), (-5.0, 5.0), (-5.0, -5.0)])
+    S = np.array([(3.0, 5.0), (-3.0, 5.0)])
+    return {"kind": "window", "R": R, "O": np.array([0.0, 5.0]), "chord": np.array([[-1.0, 0.0], [0.0, -1.0]]), "S": [S],
+            "z0": 0.0, "A": ring[:-1], "B": ring[1:], "lab": np.ones(4, np.int64), "cond": np.full(4, own),
+            "own": own, "ground": [int(dev["ground_comp"])]}
+
+
+class DeviceReader(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.mesh = os.path.join(cls.tmp.name, "device.msh")
+        cls.config = synth_mesh.write(cls.mesh)
+        cls.m = msh2.read(cls.mesh)
+        cls.dev = device.read_device(cls.m, cls.config)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_spec_by_rule(self):
+        spec = device.spec_from_config(self.config, self.m)
+        want = {"metal": [A["ground"], A["island"], A["bump"]], "bump": [A["bump"]], "exterior": [A["exterior"]],
+                "ports": [A["port"]], "gap": [A["gap"]], "substrate": [1], "vacuum": [3], "ground": []}
+        self.assertEqual({k: spec[k] for k in want}, want)
+        self.assertEqual(spec["mesh_sha256"], msh2.sha256_file(self.mesh))
+
+    def test_conductors_and_ground(self):
+        comp, attr = self.dev["metal_comp"], self.dev["metal_attr"]
+        self.assertEqual(len(np.unique(comp)), 3)                       # the U, the island, the bump's triangle
+        self.assertEqual(len(np.unique(comp[attr == A["ground"]])), 1)  # the U is one piece (joined by its row)
+        self.assertEqual(self.dev["ground_comp"], int(comp[attr == A["ground"]][0]))  # no Ground block: the largest
+        self.assertEqual(json.loads(str(self.dev["planes_json"])), [{"z": 0.0, "facing": "up", "substrate_thickness": 10.0}])
+
+    def test_ground_block(self):
+        c = json.loads(json.dumps(self.config))
+        c["Boundaries"]["Ground"] = {"Attributes": [A["island"]]}
+        d = device.read_device(self.m, c)
+        self.assertEqual(d["ground_comp"], int(d["metal_comp"][d["metal_attr"] == A["island"]][0]))
+        c["Boundaries"]["Ground"] = {"Attributes": [A["island"], A["ground"]]}
+        with self.assertRaisesRegex(ValueError, "CONDUCTORS"):
+            device.read_device(self.m, c)
+
+    def cut(self, name, R=1.9):
+        d = os.path.join(self.tmp.name, name)
+        P = island_problem(self.dev, R)
+        rec = cut.cut_problem(localdev.Device(self.dev), P, d, name)
+        window.main(os.path.join(d, "device.npz"), os.path.join(d, "row.json"), 0, os.path.join(d, "w"), cut.PAD_UM, R)
+        out = []
+        for f in ("kinds.json", "w/pset-thick.json", "w/pset-thin.json", "w/facts.json"):
+            with open(os.path.join(d, f)) as fh:
+                out.append(json.load(fh))
+        return (rec, *out)
+
+    def test_severed_ground_is_one_conductor(self):
+        """M8: the box cuts the U's row away; its two columns stay ONE conductor, the device's ground."""
+        rec, kinds, thick, _, facts = self.cut("m8")
+        labels = [q["Conductor"] for q in thick["Planes"][0]["Polygons"]]
+        self.assertEqual(labels.count("ground"), 2)
+        self.assertEqual(sorted(v["kind"] for v in kinds["conductors"].values()), ["GROUND", "OWN"])
+        self.assertEqual(rec["conductors"], 2)
+        self.assertEqual(facts["pieces_expected"], 3)
+
+    def test_the_class_does_not_read_the_port_kind(self):
+        """P10BC-R23: a lumped port's square in the cut makes the junction-gap class whatever the port's R, L or C: a port
+        of R = 50 ohm, of L = 3 nH and of L = -3 nH give the same cut, the same polygon sets and facts, the same class."""
+        got = []
+        for kind in ({"R": 50.0}, {"L": 3e-9}, {"L": -3e-9}):
+            c = json.loads(json.dumps(self.config))
+            port = {k: v for k, v in c["Boundaries"]["LumpedPort"][0].items() if k not in ("R", "L", "C")}
+            c["Boundaries"]["LumpedPort"] = [dict(port, **kind)]
+            dev = device.read_device(self.m, c)
+            d = os.path.join(self.tmp.name, "r23-%g" % list(kind.values())[0])
+            cut.cut_problem(localdev.Device(dev), island_problem(dev), d, "r23")
+            window.main(os.path.join(d, "device.npz"), os.path.join(d, "row.json"), 0, os.path.join(d, "w"), cut.PAD_UM, 1.9)
+            files = {}
+            for f in ("pset-thick.json", "pset-thin.json", "facts.json"):
+                with open(os.path.join(d, "w", f)) as fh:
+                    files[f] = json.load(fh)
+            got.append((jgap.junction_gap_class(files["pset-thick.json"], files["facts.json"]["port_squares"], 1.9), files))
+        self.assertEqual((got[0][0]["class"], got[0][0]["by_port"], got[0][0]["by_sentence"]), (True, True, False))
+        self.assertEqual(got[1], got[0])
+        self.assertEqual(got[2], got[0])
+
+    def test_port_recorded_not_drawn(self):
+        """F2: the port square is in the facts, not in either polygon set; M9: a port drawn fails the check."""
+        _, _, thick, thin, facts = self.cut("f2")
+        self.assertEqual(facts["ports"], [A["port"]])
+        self.assertNotIn("Ports", thick)
+        window.check_no_port(thick, thin)
+        drawn = json.loads(json.dumps(thin))
+        drawn["Planes"][0]["Polygons"].append({"Conductor": "port_%d" % A["port"], "Outer": facts["port_squares"][0], "Holes": []})
+        with self.assertRaisesRegex(ValueError, "F2"):
+            window.check_no_port(thick, drawn)
+        with self.assertRaisesRegex(ValueError, "F2"):
+            window.check_no_port(dict(thick, Ports=[{"Index": 1}]), thin)

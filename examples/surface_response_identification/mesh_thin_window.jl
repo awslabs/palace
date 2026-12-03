@@ -52,6 +52,12 @@
 # GATE: an image claimed by more than one metal sheet (coincident sheets = duplicate
 # boundary triangles) is an error. The manifest records `ReorientedLoops` (outers / holes),
 # `ToolImagesNotShared` and `ToolImagesShared` (both 0 for a written mesh).
+#
+# Two keys of the device-cut builder (examples/surface_response_library; design note P10b+c 3.4, 4.1), each
+# absent = today's mesh and record byte for byte: `Cavities` (rule B6, the etched pockets: per entry Plane,
+# Depth, Polygons; cut from that up-facing plane's substrate and fused into the vacuum; the manifest then
+# records `Pockets`) and `LocalSizes` (rule B8: per entry Plane, Box, Size, Margin; a Box field of that size
+# around the plane's surface, the minimum with the edge field).
 
 import Gmsh: gmsh
 import JSON
@@ -290,6 +296,36 @@ function mesh_thin_window(
         cut, _ = occ.cut([(3, vacuum_boxes[1])], prisms)
         vacuum_boxes[1] = cut[1][2]
     end
+    # E6 fix round (fix 3): pockets, cut from the plane's substrate and fused into the vacuum next to that plane
+    pocket_volume = 0.0
+    for cavity in get(spec, "Cavities", [])
+        k = findfirst(p -> p["Name"] == cavity["Plane"], planes)
+        k === nothing && error("a cavity on an unknown plane $(cavity["Plane"])")
+        planes[k]["Facing"] == "up" ||
+            error("a cavity needs an up-facing plane (the lower chip)")
+        z, depth = Float64(planes[k]["SurfaceZ"]), Float64(cavity["Depth"])
+        0.0 < depth < Float64(planes[k]["SubstrateThickness"]) ||
+            error("cavity depth $depth must lie inside the substrate")
+        for polygon in cavity["Polygons"]
+            face, outers, holes =
+                add_polygon(occ, polygon, z - depth; normalise=normalise_loops)
+            reoriented_outers += outers
+            reoriented_holes += holes
+            prism =
+                [(d, t) for (d, t) in occ.extrude([(2, face)], 0.0, 0.0, depth) if d == 3]
+            occ.synchronize()
+            pocket_volume += sum(gmsh.model.occ.getMass(d, t) for (d, t) in prism)
+            cut, _ = occ.cut([(3, substrate_boxes[k])], prism, -1, true, false)  # keep the prism (the tool)
+            length(cut) == 1 ||
+                error("a pocket splits the substrate of plane $(planes[k]["Name"])")
+            substrate_boxes[k] = cut[1][2]
+            fused, _ = occ.fuse([(3, vacuum_boxes[1])], prism)
+            length(fused) == 1 || error(
+                "a pocket does not touch the vacuum next to plane $(planes[k]["Name"])"
+            )
+            vacuum_boxes[1] = fused[1][2]
+        end
+    end
     # metal polygons as tool sheets
     tools = Tuple{Int32, Int32}[]
     tool_labels = Tuple{Int, String}[]  # (plane index, conductor label)
@@ -491,8 +527,40 @@ function mesh_thin_window(
     gmsh.model.mesh.field.setNumber(2, "SizeMax", lc_far)
     gmsh.model.mesh.field.setNumber(2, "DistMin", 2lc_fine)
     gmsh.model.mesh.field.setNumber(2, "DistMax", 10lc_fine)
-    gmsh.model.mesh.field.setAsBackgroundMesh(2)
-    gmsh.option.setNumber("Mesh.MeshSizeMin", lc_fine)
+    # E6 round 3, rule B8 (the port-local refinement; tools/v3 only): the polygon set's LocalSizes boxes, each a Box
+    # field of its size around its plane's surface (z within the box's margin), the minimum with field 2; without
+    # LocalSizes the field is field 2 alone (the round-2 mesh, byte for byte).
+    local_sizes = get(spec, "LocalSizes", [])
+    lc_min = lc_fine
+    if isempty(local_sizes)
+        gmsh.model.mesh.field.setAsBackgroundMesh(2)
+    else
+        plane_z = Dict(String(p["Name"]) => Float64(p["SurfaceZ"]) for p in planes)
+        fields = [2.0]
+        for (i, zone) in enumerate(local_sizes)
+            bx0, by0, bx1, by1 = Float64.(zone["Box"])
+            s, zc, pad = Float64(zone["Size"]),
+            plane_z[String(zone["Plane"])],
+            Float64(zone["Margin"])
+            tag = 100 + i
+            gmsh.model.mesh.field.add("Box", tag)
+            gmsh.model.mesh.field.setNumber(tag, "VIn", s)
+            gmsh.model.mesh.field.setNumber(tag, "VOut", lc_far)
+            gmsh.model.mesh.field.setNumber(tag, "XMin", bx0)
+            gmsh.model.mesh.field.setNumber(tag, "XMax", bx1)
+            gmsh.model.mesh.field.setNumber(tag, "YMin", by0)
+            gmsh.model.mesh.field.setNumber(tag, "YMax", by1)
+            gmsh.model.mesh.field.setNumber(tag, "ZMin", zc - pad)
+            gmsh.model.mesh.field.setNumber(tag, "ZMax", zc + pad)
+            gmsh.model.mesh.field.setNumber(tag, "Thickness", max(lc_far - s, 0.0))
+            push!(fields, Float64(tag))
+            lc_min = min(lc_min, s)
+        end
+        gmsh.model.mesh.field.add("Min", 99)
+        gmsh.model.mesh.field.setNumbers(99, "FieldsList", fields)
+        gmsh.model.mesh.field.setAsBackgroundMesh(99)
+    end
+    gmsh.option.setNumber("Mesh.MeshSizeMin", lc_min)
     gmsh.option.setNumber("Mesh.MeshSizeMax", lc_far)
     gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
     gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
@@ -541,6 +609,15 @@ function mesh_thin_window(
         "GmshVersion" => gmsh.option.getString("General.Version"),
         "Recipe" => "thin sheets at the planes, void bump columns with a metal shell, order 1, MSH 2.2 binary"
     )
+    # B6's record only when the set has Cavities (without them the record is today's, byte for byte)
+    if haskey(spec, "Cavities")
+        manifest["Pockets"] = Dict(
+            "Count" => sum(length(c["Polygons"]) for c in spec["Cavities"]; init=0),
+            "Volume_um3" => pocket_volume
+        )
+        manifest["Recipe"] =
+            replace(manifest["Recipe"], "shell, " => "shell, pockets as vacuum, ")
+    end
     open(replace(output, r"\.msh2$" => ".json"), "w") do stream
         JSON.print(stream, manifest, 1)
         return println(stream)

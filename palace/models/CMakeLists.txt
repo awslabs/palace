@@ -15,9 +15,11 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/farfieldboundaryoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/floquetportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2chains.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2edges.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2filter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
@@ -41,6 +43,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponsecoverage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponsefilmrule.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponselibrarycheck.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponselocator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponseresolution.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponseidentification.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/surfaceresponsemirror.cpp

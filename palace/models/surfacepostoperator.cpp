@@ -129,6 +129,28 @@ double EdgeDistanceWindowWeight(double distance, double distance_min, double dis
                            EdgeDistanceOutsideWeight(distance, distance_max, smoothing));
 }
 
+// The cached path's weights, out of line: the filtered loops round each weight at a call
+// boundary; a fused multiply-subtract across it changes the last bit if smoothing is not 0.
+[[gnu::noinline]] double OwnedSampleOutsideWeight(double distance, double radius,
+                                                  double smoothing)
+{
+  return EdgeDistanceOutsideWeight(distance, radius, smoothing);
+}
+
+// The cached local-edge products, out of line: the filtered loop rounds each product before
+// adding it (no fused multiply-add there); a fused one changes the last bit.
+[[gnu::noinline]] double OwnedSampleProduct(double a, double b)
+{
+  return a * b;
+}
+
+double OwnedSampleWindowWeight(double distance, double distance_min, double distance_max,
+                               double smoothing)
+{
+  return std::max(0.0, OwnedSampleOutsideWeight(distance, distance_min, smoothing) -
+                           OwnedSampleOutsideWeight(distance, distance_max, smoothing));
+}
+
 // Physical quadrature weight of a point, including the revolution measure 2 pi x of an
 // axisymmetric (r, z) mesh (config::ModelData::axisymmetric).
 double PhysicalQuadratureWeight(mfem::ElementTransformation &T,
@@ -962,10 +984,9 @@ SurfacePostOperator::InterfaceDielectricData::InterfaceDielectricData(
 }
 
 std::unique_ptr<mfem::Coefficient>
-SurfacePostOperator::InterfaceDielectricData::GetCoefficient(
+SurfacePostOperator::InterfaceDielectricData::GetUnfilteredCoefficient(
     const GridFunction &E, const GridFunction *D, const MaterialOperator &mat_op,
-    InterfaceDielectricComponent component, bool apply_region,
-    const mfem::DenseTensor *epsilon_s) const
+    InterfaceDielectricComponent component, const mfem::DenseTensor *epsilon_s) const
 {
   const GridFunction *recovered_flux = flux_recovery ? D : nullptr;
   MFEM_VERIFY(!flux_recovery || recovered_flux,
@@ -996,6 +1017,16 @@ SurfacePostOperator::InterfaceDielectricData::GetCoefficient(
           attr_list, E, mat_op, t, epsilon, nullptr, recovered_flux, component);
       break;
   }
+  return coefficient;
+}
+
+std::unique_ptr<mfem::Coefficient>
+SurfacePostOperator::InterfaceDielectricData::GetCoefficient(
+    const GridFunction &E, const GridFunction *D, const MaterialOperator &mat_op,
+    InterfaceDielectricComponent component, bool apply_region,
+    const mfem::DenseTensor *epsilon_s) const
+{
+  auto coefficient = GetUnfilteredCoefficient(E, D, mat_op, component, epsilon_s);
   if (ownership)
   {
     coefficient = std::make_unique<OwnershipCoefficient>(std::move(coefficient), ownership,
@@ -1736,6 +1767,30 @@ double SurfacePostOperator::GetInterfaceLossTangent(int idx) const
   return it->second.tandelta;
 }
 
+template <typename Visit>
+void SurfacePostOperator::WalkOwnedInterfaceSamples(const OwnedInterfaceSamples &samples,
+                                                    Visit &&visit) const
+{
+  auto &mesh = *h1_fespace.GetParMesh();
+  mfem::ElementTransformation *T = nullptr;
+  for (std::size_t k = 0; k < samples.Count(); k++)
+  {
+    if (k == 0 || samples.elements[k] != samples.elements[k - 1])
+    {
+      T = mesh.GetBdrElementTransformation(samples.elements[k]);
+    }
+    const auto &ip = samples.rules[k]->IntPoint(samples.points[k]);
+    T->SetIntPoint(&ip);
+    visit(k, *T, ip);
+  }
+}
+
+bool SurfacePostOperator::UsesFrequencyDependentSubstrate(
+    const InterfaceDielectricData &data) const
+{
+  return data.type == InterfaceDielectric::MS && mat_op.HasFrequencyDependentPermittivity();
+}
+
 double SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridFunction &E,
                                                             double omega,
                                                             const GridFunction *D) const
@@ -1786,15 +1841,33 @@ double SurfacePostOperator::GetInterfaceElectricFieldEnergy(int idx, const GridF
 
   // A frequency-dependent substrate of an MS interface uses |D_n| = |ε(iω)| |E_n|.
   std::optional<mfem::DenseTensor> epsilon_s;
-  if (it->second.type == InterfaceDielectric::MS &&
-      mat_op.HasFrequencyDependentPermittivity())
+  if (UsesFrequencyDependentSubstrate(it->second))
   {
     epsilon_s = MetalSubstratePermittivity(mat_op, omega);
   }
-  auto f = it->second.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::TOTAL,
-                                     true, epsilon_s ? &*epsilon_s : nullptr);
-  double dot =
-      GetLocalSurfaceIntegral(*f, attr_marker, it->second.ownership_quadrature_order);
+  const mfem::DenseTensor *substrate = epsilon_s ? &*epsilon_s : nullptr;
+  double dot = 0.0;
+  if (it->second.ownership)
+  {
+    // The owned-sample cache (P10d): the terms w x f of the filtered walk below at the
+    // points it keeps, in its order (a dropped point adds exactly +-0).
+    const auto &samples = GetOwnedInterfaceSamples(idx);
+    auto f = it->second.GetUnfilteredCoefficient(
+        E, D, mat_op, InterfaceDielectricComponent::TOTAL, substrate);
+    WalkOwnedInterfaceSamples(
+        samples,
+        [&](std::size_t k, mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
+        {
+          const double value = samples.owned[k] ? f->Eval(T, ip) : 0.0;
+          dot += samples.weights[k] * value;
+        });
+  }
+  else
+  {
+    auto f = it->second.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::TOTAL,
+                                       true, substrate);
+    dot = GetLocalSurfaceIntegral(*f, attr_marker, it->second.ownership_quadrature_order);
+  }
   Mpi::GlobalSum(1, &dot, E.GetComm());
   return weight * dot;
 }
@@ -1815,22 +1888,46 @@ SurfacePostOperator::GetInterfaceEdgeElectricFieldEnergies(int idx, const GridFu
   const auto &mesh = *h1_fespace.GetParMesh();
   const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
   const auto attr_marker = mesh::AttrToMarker(bdr_attr_max, data.attr_list);
-  auto coefficient = data.GetCoefficient(E, D, mat_op);
 
   std::vector<InterfaceEdgeEnergy> energies;
   energies.reserve(data.edge_distances.size());
   std::vector<double> local_energy(2 * data.edge_distances.size());
-  for (std::size_t i = 0; i < data.edge_distances.size(); i++)
+  if (data.ownership)
   {
-    const double distance = data.edge_distances[i];
-    EdgeDistanceCoefficient outside(*coefficient, *data.edge_distance_tree, distance,
-                                    mfem::infinity(), data.edge_distance_smoothing);
-    EdgeDistanceCoefficient annulus(*coefficient, *data.edge_distance_tree, distance,
-                                    2.0 * distance, data.edge_distance_smoothing);
-    local_energy[2 * i] =
-        GetLocalSurfaceIntegral(outside, attr_marker, data.ownership_quadrature_order);
-    local_energy[2 * i + 1] =
-        GetLocalSurfaceIntegral(annulus, attr_marker, data.ownership_quadrature_order);
+    // The owned-sample cache (P10d): per kept point ONE value of the unfiltered coefficient
+    // (pure: the 2n filtered walks below evaluate the same) and the terms w x (window x f)
+    // of those walks, each integral in their order.
+    const auto &samples = GetOwnedInterfaceSamples(idx);
+    auto f = data.GetUnfilteredCoefficient(E, D, mat_op);
+    const std::size_t window_count = local_energy.size();
+    WalkOwnedInterfaceSamples(
+        samples,
+        [&](std::size_t k, mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
+        {
+          const double value = samples.owned[k] ? f->Eval(T, ip) : 0.0;
+          const double weight = samples.weights[k];
+          const double *windows = samples.windows.data() + window_count * k;
+          for (std::size_t j = 0; j < window_count; j++)
+          {
+            local_energy[j] += OwnedEdgeEnergyTerm(weight, windows[j], value);
+          }
+        });
+  }
+  else
+  {
+    auto coefficient = data.GetCoefficient(E, D, mat_op);
+    for (std::size_t i = 0; i < data.edge_distances.size(); i++)
+    {
+      const double distance = data.edge_distances[i];
+      EdgeDistanceCoefficient outside(*coefficient, *data.edge_distance_tree, distance,
+                                      mfem::infinity(), data.edge_distance_smoothing);
+      EdgeDistanceCoefficient annulus(*coefficient, *data.edge_distance_tree, distance,
+                                      2.0 * distance, data.edge_distance_smoothing);
+      local_energy[2 * i] =
+          GetLocalSurfaceIntegral(outside, attr_marker, data.ownership_quadrature_order);
+      local_energy[2 * i + 1] =
+          GetLocalSurfaceIntegral(annulus, attr_marker, data.ownership_quadrature_order);
+    }
   }
   Mpi::GlobalSum(static_cast<int>(local_energy.size()), local_energy.data(), E.GetComm());
   ApplyTimeAverage(E, local_energy);
@@ -1840,6 +1937,55 @@ SurfacePostOperator::GetInterfaceEdgeElectricFieldEnergies(int idx, const GridFu
         {data.edge_distances[i], local_energy[2 * i], local_energy[2 * i + 1]});
   }
   return energies;
+}
+
+std::pair<double, std::vector<SurfacePostOperator::InterfaceEdgeEnergy>>
+SurfacePostOperator::GetInterfaceElectricFieldEnergyAndEdgeEnergies(
+    int idx, const GridFunction &E, double omega, const GridFunction *D) const
+{
+  auto it = eps_surfs.find(idx);
+  MFEM_VERIFY(it != eps_surfs.end(),
+              "Unknown interface dielectric postprocessing index requested!");
+  const auto &data = it->second;
+  // The energy's coefficient equals the edge energies' (TOTAL, no substrate table) unless
+  // an MS substrate is frequency dependent: then, and off the cache, the two calls.
+  if (!data.ownership || data.edge_distances.empty() ||
+      UsesFrequencyDependentSubstrate(data))
+  {
+    const double energy = GetInterfaceElectricFieldEnergy(idx, E, omega, D);
+    return {energy, GetInterfaceEdgeElectricFieldEnergies(idx, E, D)};
+  }
+  // ONE field evaluation per kept point for the energy and the 2n edge energies: each
+  // integral's terms as in the two calls (w x f; w x (window x f)), in the cached order.
+  const auto &samples = GetOwnedInterfaceSamples(idx);
+  auto f = data.GetUnfilteredCoefficient(E, D, mat_op);
+  double dot = 0.0;
+  std::vector<double> local_energy(2 * data.edge_distances.size());
+  const std::size_t window_count = local_energy.size();
+  WalkOwnedInterfaceSamples(
+      samples,
+      [&](std::size_t k, mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
+      {
+        const double value = samples.owned[k] ? f->Eval(T, ip) : 0.0;
+        const double weight = samples.weights[k];
+        dot += weight * value;
+        const double *windows = samples.windows.data() + window_count * k;
+        for (std::size_t j = 0; j < window_count; j++)
+        {
+          local_energy[j] += OwnedEdgeEnergyTerm(weight, windows[j], value);
+        }
+      });
+  Mpi::GlobalSum(1, &dot, E.GetComm());
+  const double energy = electromagnetics::TimeAverageWeight(E.HasImag()) * dot;
+  Mpi::GlobalSum(static_cast<int>(local_energy.size()), local_energy.data(), E.GetComm());
+  ApplyTimeAverage(E, local_energy);
+  std::vector<InterfaceEdgeEnergy> edges;
+  edges.reserve(data.edge_distances.size());
+  for (std::size_t i = 0; i < data.edge_distances.size(); i++)
+  {
+    edges.push_back({data.edge_distances[i], local_energy[2 * i], local_energy[2 * i + 1]});
+  }
+  return {energy, edges};
 }
 
 std::map<int, SurfacePostOperator::UncoveredEdgeEnergy>
@@ -3279,14 +3425,6 @@ SurfacePostOperator::GetInterfaceLocalEdgeElectricFieldEnergies(int idx,
   const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
   const auto attr_marker = mesh::AttrToMarker(bdr_attr_max, data.attr_list);
   const bool polarized = data.type != InterfaceDielectric::DEFAULT;
-  auto coefficient = polarized ? nullptr : data.GetCoefficient(E, D, mat_op);
-  auto normal_coefficient =
-      polarized ? data.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::NORMAL)
-                : nullptr;
-  auto tangential_coefficient =
-      polarized
-          ? data.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::TANGENTIAL)
-          : nullptr;
   const std::size_t edge_count = data.edge_distance_tree->Size();
   const std::size_t radius_count = data.edge_distances.size();
   std::vector<double> local_total_energy(edge_count, 0.0);
@@ -3297,68 +3435,151 @@ SurfacePostOperator::GetInterfaceLocalEdgeElectricFieldEnergies(int idx,
   const double max_distance =
       2.0 * data.edge_distances.back() * (1.0 + data.edge_distance_smoothing);
 
-  mfem::Vector point(mesh.SpaceDimension());
-  for (int be = 0; be < mesh.GetNBE(); be++)
+  if (data.ownership)
   {
-    const int attr = mesh.GetBdrAttribute(be);
-    if (attr <= 0 || attr > attr_marker.Size() || !attr_marker[attr - 1])
+    // The owned-sample cache (P10d): the statements of the filtered walk below at the
+    // points the entry owns, in its order, with the cached weight, nearest segment and
+    // distances, and the unfiltered coefficients.
+    const auto &samples = GetOwnedInterfaceSamples(idx);
+    using Component = InterfaceDielectricComponent;
+    auto coefficient = polarized ? nullptr : data.GetUnfilteredCoefficient(E, D, mat_op);
+    auto normal_coefficient =
+        polarized ? data.GetUnfilteredCoefficient(E, D, mat_op, Component::NORMAL)
+                  : nullptr;
+    auto tangential_coefficient =
+        polarized ? data.GetUnfilteredCoefficient(E, D, mat_op, Component::TANGENTIAL)
+                  : nullptr;
+    WalkOwnedInterfaceSamples(
+        samples,
+        [&](std::size_t k, mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
+        {
+          if (!samples.owned[k])
+          {
+            return;
+          }
+          const std::size_t segment = samples.segments[k];
+          const double distance = samples.segment_distances[k];
+          const double vertex_distance = samples.vertex_distances[k];
+          const double integration_weight = samples.weights[k];
+          const double normal_energy =
+              polarized ? integration_weight * normal_coefficient->Eval(T, ip) : 0.0;
+          const double tangential_energy =
+              polarized ? integration_weight * tangential_coefficient->Eval(T, ip) : 0.0;
+          const double energy = polarized ? normal_energy + tangential_energy
+                                          : integration_weight * coefficient->Eval(T, ip);
+          local_total_energy[segment] += energy;
+          local_total_polarized_energy[2 * segment] += normal_energy;
+          local_total_polarized_energy[2 * segment + 1] += tangential_energy;
+          if (distance >= max_distance)
+          {
+            return;
+          }
+          for (std::size_t radius = 0; radius < radius_count; radius++)
+          {
+            const std::size_t entry = radius * edge_count + segment;
+            const double matching_distance = data.edge_distances[radius];
+            const double outside_weight = OwnedSampleOutsideWeight(
+                distance, matching_distance, data.edge_distance_smoothing);
+            const double annulus_weight = OwnedSampleWindowWeight(
+                distance, matching_distance, 2.0 * matching_distance,
+                data.edge_distance_smoothing);
+            const double vertex_weight =
+                1.0 - OwnedSampleOutsideWeight(vertex_distance, matching_distance,
+                                               data.edge_distance_smoothing);
+            const double inside_weight = 1.0 - outside_weight;
+            local_energy[2 * entry] += OwnedSampleProduct(inside_weight, energy);
+            local_energy[2 * entry + 1] += OwnedSampleProduct(annulus_weight, energy);
+            local_vertex_energy[entry] +=
+                OwnedSampleProduct(inside_weight * vertex_weight, energy);
+            local_polarized_energy[4 * entry] +=
+                OwnedSampleProduct(inside_weight, normal_energy);
+            local_polarized_energy[4 * entry + 1] +=
+                OwnedSampleProduct(annulus_weight, normal_energy);
+            local_polarized_energy[4 * entry + 2] +=
+                OwnedSampleProduct(inside_weight, tangential_energy);
+            local_polarized_energy[4 * entry + 3] +=
+                OwnedSampleProduct(annulus_weight, tangential_energy);
+          }
+        });
+  }
+  else
+  {
+    // Entries without ownership only: ownership entries take the owned-sample cache above,
+    // so the ownership_rule choice and the slot test of Includes below are unreachable here
+    // (their removal is P4's).
+    MFEM_ASSERT(!data.ownership, "Ownership entries take the owned-sample cache!");
+    auto coefficient = polarized ? nullptr : data.GetCoefficient(E, D, mat_op);
+    auto normal_coefficient =
+        polarized ? data.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::NORMAL)
+                  : nullptr;
+    auto tangential_coefficient =
+        polarized
+            ? data.GetCoefficient(E, D, mat_op, InterfaceDielectricComponent::TANGENTIAL)
+            : nullptr;
+    mfem::Vector point(mesh.SpaceDimension());
+    for (int be = 0; be < mesh.GetNBE(); be++)
     {
-      continue;
-    }
-    auto *T = const_cast<mfem::ParMesh &>(mesh).GetBdrElementTransformation(be);
-    const auto *fe = h1_fespace.GetBE(be);
-    const auto &ir =
-        data.ownership_rule
-            ? data.ownership_rule->Get(fe->GetGeomType())
-            : mfem::IntRules.Get(fe->GetGeomType(), fem::DefaultIntegrationOrder::Get(*T));
-    for (int q = 0; q < ir.GetNPoints(); q++)
-    {
-      const auto &ip = ir.IntPoint(q);
-      T->SetIntPoint(&ip);
-      T->Transform(ip, point);
-      if (!data.Includes(point))
+      const int attr = mesh.GetBdrAttribute(be);
+      if (attr <= 0 || attr > attr_marker.Size() || !attr_marker[attr - 1])
       {
         continue;
       }
-      const auto nearest = data.edge_distance_tree->Nearest(point);
-      const double distance = std::sqrt(nearest.distance_squared);
-      const double vertex_distance =
-          data.edge_distance_tree->DistanceAlongEdgeToNonregularVertex(point,
-                                                                       nearest.segment);
-      const double integration_weight = PhysicalQuadratureWeight(*T, ip, axisymmetric);
-      const double normal_energy =
-          polarized ? integration_weight * normal_coefficient->Eval(*T, ip) : 0.0;
-      const double tangential_energy =
-          polarized ? integration_weight * tangential_coefficient->Eval(*T, ip) : 0.0;
-      const double energy = polarized ? normal_energy + tangential_energy
-                                      : integration_weight * coefficient->Eval(*T, ip);
-      local_total_energy[nearest.segment] += energy;
-      local_total_polarized_energy[2 * nearest.segment] += normal_energy;
-      local_total_polarized_energy[2 * nearest.segment + 1] += tangential_energy;
-      if (distance >= max_distance)
+      auto *T = const_cast<mfem::ParMesh &>(mesh).GetBdrElementTransformation(be);
+      const auto *fe = h1_fespace.GetBE(be);
+      const auto &ir = data.ownership_rule
+                           ? data.ownership_rule->Get(fe->GetGeomType())
+                           : mfem::IntRules.Get(fe->GetGeomType(),
+                                                fem::DefaultIntegrationOrder::Get(*T));
+      for (int q = 0; q < ir.GetNPoints(); q++)
       {
-        continue;
-      }
+        const auto &ip = ir.IntPoint(q);
+        T->SetIntPoint(&ip);
+        T->Transform(ip, point);
+        if (!data.Includes(point))
+        {
+          continue;
+        }
+        const auto nearest = data.edge_distance_tree->Nearest(point);
+        const double distance = std::sqrt(nearest.distance_squared);
+        const double vertex_distance =
+            data.edge_distance_tree->DistanceAlongEdgeToNonregularVertex(point,
+                                                                         nearest.segment);
+        const double integration_weight = PhysicalQuadratureWeight(*T, ip, axisymmetric);
+        const double normal_energy =
+            polarized ? integration_weight * normal_coefficient->Eval(*T, ip) : 0.0;
+        const double tangential_energy =
+            polarized ? integration_weight * tangential_coefficient->Eval(*T, ip) : 0.0;
+        const double energy = polarized ? normal_energy + tangential_energy
+                                        : integration_weight * coefficient->Eval(*T, ip);
+        local_total_energy[nearest.segment] += energy;
+        local_total_polarized_energy[2 * nearest.segment] += normal_energy;
+        local_total_polarized_energy[2 * nearest.segment + 1] += tangential_energy;
+        if (distance >= max_distance)
+        {
+          continue;
+        }
 
-      for (std::size_t radius = 0; radius < radius_count; radius++)
-      {
-        const std::size_t entry = radius * edge_count + nearest.segment;
-        const double matching_distance = data.edge_distances[radius];
-        const double outside_weight = EdgeDistanceOutsideWeight(
-            distance, matching_distance, data.edge_distance_smoothing);
-        const double annulus_weight =
-            EdgeDistanceWindowWeight(distance, matching_distance, 2.0 * matching_distance,
-                                     data.edge_distance_smoothing);
-        const double vertex_weight =
-            1.0 - EdgeDistanceOutsideWeight(vertex_distance, matching_distance,
-                                            data.edge_distance_smoothing);
-        local_energy[2 * entry] += (1.0 - outside_weight) * energy;
-        local_energy[2 * entry + 1] += annulus_weight * energy;
-        local_vertex_energy[entry] += (1.0 - outside_weight) * vertex_weight * energy;
-        local_polarized_energy[4 * entry] += (1.0 - outside_weight) * normal_energy;
-        local_polarized_energy[4 * entry + 1] += annulus_weight * normal_energy;
-        local_polarized_energy[4 * entry + 2] += (1.0 - outside_weight) * tangential_energy;
-        local_polarized_energy[4 * entry + 3] += annulus_weight * tangential_energy;
+        for (std::size_t radius = 0; radius < radius_count; radius++)
+        {
+          const std::size_t entry = radius * edge_count + nearest.segment;
+          const double matching_distance = data.edge_distances[radius];
+          const double outside_weight = EdgeDistanceOutsideWeight(
+              distance, matching_distance, data.edge_distance_smoothing);
+          const double annulus_weight =
+              EdgeDistanceWindowWeight(distance, matching_distance, 2.0 * matching_distance,
+                                       data.edge_distance_smoothing);
+          const double vertex_weight =
+              1.0 - EdgeDistanceOutsideWeight(vertex_distance, matching_distance,
+                                              data.edge_distance_smoothing);
+          local_energy[2 * entry] += (1.0 - outside_weight) * energy;
+          local_energy[2 * entry + 1] += annulus_weight * energy;
+          local_vertex_energy[entry] += (1.0 - outside_weight) * vertex_weight * energy;
+          local_polarized_energy[4 * entry] += (1.0 - outside_weight) * normal_energy;
+          local_polarized_energy[4 * entry + 1] += annulus_weight * normal_energy;
+          local_polarized_energy[4 * entry + 2] +=
+              (1.0 - outside_weight) * tangential_energy;
+          local_polarized_energy[4 * entry + 3] += annulus_weight * tangential_energy;
+        }
       }
     }
   }
@@ -3781,6 +4002,109 @@ SurfacePostOperator::CacheInterfaceResponseSamples() const
     result.push_back(std::move(samples));
   }
   return result;
+}
+
+bool SurfacePostOperator::KeepsOwnedInterfaceSample(bool owned, double weight,
+                                                    const std::vector<double> &windows)
+{
+  // A point the entry does not own enters its integrals as w x 0.0 and w x (window x 0.0)
+  // (the filters return 0.0 without evaluating the field): exactly +-0 when w and every
+  // window are finite, which leaves every partial sum unchanged; otherwise NaN, kept.
+  return owned || !std::isfinite(weight) ||
+         !std::all_of(windows.begin(), windows.end(),
+                      [](double window) { return std::isfinite(window); });
+}
+
+const SurfacePostOperator::OwnedInterfaceSamples &
+SurfacePostOperator::GetOwnedInterfaceSamples(int idx) const
+{
+  if (auto cached = owned_interface_samples.find(idx);
+      cached != owned_interface_samples.end())
+  {
+    return cached->second;
+  }
+  auto it = eps_surfs.find(idx);
+  MFEM_VERIFY(it != eps_surfs.end(),
+              "Unknown interface dielectric postprocessing index requested!");
+  const auto &data = it->second;
+  MFEM_VERIFY(data.ownership && data.ownership_rule,
+              "The owned-sample cache serves interface ownership entries only!");
+  auto &mesh = *h1_fespace.GetParMesh();
+  const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  const auto attr_marker = mesh::AttrToMarker(bdr_attr_max, data.attr_list);
+  std::vector<double> windows(2 * data.edge_distances.size());
+  OwnedInterfaceSamples samples;
+  mfem::Vector point(mesh.SpaceDimension());
+  for (int be = 0; be < mesh.GetNBE(); be++)
+  {
+    const int attr = mesh.GetBdrAttribute(be);
+    if (attr <= 0 || attr > attr_marker.Size() || !attr_marker[attr - 1])
+    {
+      continue;
+    }
+    auto *T = mesh.GetBdrElementTransformation(be);
+    const auto &rule = data.ownership_rule->Get(h1_fespace.GetBE(be)->GetGeomType());
+    for (int q = 0; q < rule.GetNPoints(); q++)
+    {
+      const auto &ip = rule.IntPoint(q);
+      MFEM_VERIFY(ip.weight >= 0.0, "Ownership quadrature requires nonnegative weights!");
+      T->SetIntPoint(&ip);
+      T->Transform(ip, point);
+      const bool owned = data.Includes(point);
+      const double weight = PhysicalQuadratureWeight(*T, ip, axisymmetric);
+      if (!windows.empty())
+      {
+        // The windows of GetInterfaceEdgeElectricFieldEnergies at this point.
+        const double distance = std::sqrt(data.edge_distance_tree->DistanceSquared(point));
+        for (std::size_t i = 0; i < data.edge_distances.size(); i++)
+        {
+          const double radius = data.edge_distances[i];
+          windows[2 * i] = OwnedSampleWindowWeight(distance, radius, mfem::infinity(),
+                                                   data.edge_distance_smoothing);
+          windows[2 * i + 1] = OwnedSampleWindowWeight(distance, radius, 2.0 * radius,
+                                                       data.edge_distance_smoothing);
+        }
+      }
+      if (!KeepsOwnedInterfaceSample(owned, weight, windows))
+      {
+        continue;
+      }
+      samples.elements.push_back(be);
+      samples.rules.push_back(&rule);
+      samples.points.push_back(q);
+      samples.weights.push_back(weight);
+      samples.owned.push_back(owned);
+      samples.windows.insert(samples.windows.end(), windows.begin(), windows.end());
+      if (data.localize_edge_energy)
+      {
+        // The local-edge loop reads these at the owned points only.
+        std::size_t segment = 0;
+        double segment_distance = 0.0, vertex_distance = 0.0;
+        if (owned)
+        {
+          const auto nearest = data.edge_distance_tree->Nearest(point);
+          segment = nearest.segment;
+          segment_distance = std::sqrt(nearest.distance_squared);
+          vertex_distance =
+              data.edge_distance_tree->DistanceAlongEdgeToNonregularVertex(point, segment);
+        }
+        samples.segments.push_back(segment);
+        samples.segment_distances.push_back(segment_distance);
+        samples.vertex_distances.push_back(vertex_distance);
+      }
+    }
+  }
+  // The nine vectors grew by push_back (capacity up to twice their size): stored at size.
+  samples.elements.shrink_to_fit();
+  samples.rules.shrink_to_fit();
+  samples.points.shrink_to_fit();
+  samples.weights.shrink_to_fit();
+  samples.owned.shrink_to_fit();
+  samples.windows.shrink_to_fit();
+  samples.segments.shrink_to_fit();
+  samples.segment_distances.shrink_to_fit();
+  samples.vertex_distances.shrink_to_fit();
+  return owned_interface_samples.emplace(idx, std::move(samples)).first->second;
 }
 
 template <InterfaceDielectric Type>
