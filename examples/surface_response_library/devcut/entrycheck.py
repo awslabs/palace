@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """THE ENTRY WRITER'S OWN READ OF WHAT IT MADE (the schema page P2: '<target>.partial ... checked by F5 (1) and every check
-of R'; the page of record DRAFT 7b and its reference tool idv2-schema tools/schema2.py, sha256 ad2dfd25af41f0bf..., read_build,
+of R'; the page of record DRAFT 7c3 (decision 2514, SCH-R50; SCHEMA.md sha256 9cfe931f84fce46c...) and its reference
+tool idv2-schema tools/schema2.py, sha256 01ec95b5da2ea56c..., read_build,
 ported for a 3D entry): check(entry_dir, field) raises EntryRefused(name, why) with the page's name of the first check that fails, in the
 page's order: R1 the fields (C4: VERSION, FIELD-MISSING, FIELD-EXTRA, FIELD-TYPE; the nested objects; LEVELS), F5 (1)
 NPZ-SHA, R3 the archive (ZIP, CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA, NPY-FORMAT, DTYPE, ORDER, SHAPE, CHECK-IN-Q,
@@ -317,7 +318,7 @@ def gram(Z, X, T):
 
 
 def f4_weights(n, lifts=0):
-    """F4 AS AMENDED BY SCH-R49 (PROVISIONAL; the check's own reading, independent of the writer's devcut.drive.check_rows):
+    """F4 AS AMENDED BY SCH-R49 (the page of record 7c3; the check's own reading, independent of devcut.drive.check_rows):
     over the basis rows j = 0..n-1 of which the first LIFTS are lifts: a mode row c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod
     256)) / 1024, c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101) mod 256)) / 1024; a lift row (c0, c1) = (1, 1), (1, 0),
     (0, 1) for j mod 3 = 0, 1, 2."""

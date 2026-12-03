@@ -355,9 +355,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     inside the problem's owned span), never at the midpoint of a whole kept segment that leaves
     the cut; a piece with no part in the cut is not probed and is counted in the cut's record.
     All 64 junction-gap owner windows of both chips now pass the cut (9 before). THE ENTRY
-    WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7c2 (P10BC-R62, R67): the two
-    CHECK drives are F4's sequences over every basis row, a lift row weighed 0 or 1 (SCH-R49,
-    provisional: Palace holds a source's terminals at exactly 1 V; each check holds at 1 V the
+    WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7c3 (decision 2514; P10BC-R62, R67): the two
+    CHECK drives are F4's sequences over every basis row, a lift row weighed 0 or 1 (SCH-R49:
+    Palace holds a source's terminals at exactly 1 V; each check holds at 1 V the
     lift groups it weighs 1) (a cut of more than 256 rows is
     NOT-BUILT, chain `drive:CHECK-ROWS`); the cross terms `QX_s<i>_<T>` are read from each leg's
     table and stored; the check reads C bit for bit and every cross term within F4's bar; an

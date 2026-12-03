@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE PAGE OF RECORD 7c2 IN THE ENTRY WRITER AND ITS CHECK (ruling P10BC-R62; F2, F4, R9): F4's two dense checks C, the
+"""THE PAGE OF RECORD 7c3 (decision 2514, SCH-R50) IN THE ENTRY WRITER AND ITS CHECK (rulings P10BC-R62, SCH-R49; F2, F4,
+R9): F4's two checks C (a mode row dense, a lift row 0 or 1), the
 cross terms QX stored from the legs' tables, the proof by F4's bar; a leg table changed by 1e-6 in one rows-rows entry, or
 with two rows' traces swapped, is refused CHECK; C read bit for bit; a BUILT entry above 256 rows refused CHECK."""
 import os
