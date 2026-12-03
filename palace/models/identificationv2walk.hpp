@@ -206,10 +206,10 @@ struct HeldPoint
 // offsets[p + 1]) in `triangles`, an unplaced placement none), `drive` (its rule points
 // held by none and neither extended nor mirrored, plus those held twice: > 0 sends the
 // placement to the fallback, reason DRIVE) and, with record_holders, each rule point's cell
-// (7 a triangle: the sum of its four quantised corners, a property of the mesh; {-1, -1,
-// -1} none). `centroid_starts`: triangles with no vertex start (each on a crack or in no
-// cell) started from their centroid's decision point. The cell rank's: the points its cells
-// hold, ordered by (owner, triangle, q).
+// (7 a triangle: the sum of its four quantised corners, a property of the mesh; an extended
+// point's the extending cell's; {-1, -1, -1} none). `centroid_starts`: triangles with no
+// vertex start (each on a crack or in no cell) started from their centroid's decision
+// point. The cell rank's: the points its cells hold, ordered by (owner, triangle, q).
 struct WalkedWalls
 {
   std::vector<std::size_t> offsets;

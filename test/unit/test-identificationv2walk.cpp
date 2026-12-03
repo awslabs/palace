@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <random>
 #include <string>
 #include <utility>
@@ -893,6 +894,38 @@ mfem::Mesh NonconformingBox()
   return mesh;
 }
 
+// T-QUAD (q2)'s walls: 40 triangles in the master faces' plane x = 0 (normals +-x), 40
+// crossing it, three reaching the fine side from the coarse one (a vertex 0.5 um beyond the
+// domain's wall x = -30, no start; two at x = 5: the fine side reached through the master
+// faces alone) and, the review's MAJOR-2, eight of size ~2 um 10 pm on the coarse side of
+// one square of masters, n = -x: their decision points in the slaves' cells (each slave of
+// a master face, not only its first, crossed from a coarse start).
+std::vector<Placement> NonconformingWalls(HeldEntries &all)
+{
+  all.builds["3d/in-master"] = PlaneWall("3d/in-master", 21, 40, 0.0, false, 0);
+  all.builds["3d/crossing"] = PlaneWall("3d/crossing", 22, 40, 0.0, true, 0);
+  std::vector<double> X, Y;
+  for (const auto &[y, z] :
+       std::vector<std::pair<double, double>>{{1, 2}, {-7, 4}, {9, -6}})
+  {
+    X.insert(X.end(), {-30.5, y, z, 5.0, y + 4.0, z - 3.0, 5.0, y - 2.0, z + 5.0});
+  }
+  for (const auto &[y, z] : std::vector<std::pair<double, double>>{
+           {2, 2}, {8, 2}, {2, 8}, {8, 8}, {5, 5}, {3.5, 6.5}, {6.5, 3.5}, {5, 1.5}})
+  {
+    Y.insert(Y.end(), {1.0e-5, y - 0.8, z - 0.6, 1.0e-5, y + 0.1, z + 0.9, 1.0e-5, y + 0.9,
+                       z - 0.4});
+  }
+  std::vector<int> cells(Y.size() / 3);
+  std::iota(cells.begin(), cells.end(), 0);
+  all.builds["3d/nc-reach"] = WallBuild("3d/nc-reach", X, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+  all.builds["3d/nc-slaves"] = WallBuild("3d/nc-slaves", Y, cells);
+  std::vector<Placement> placements = {
+      PlaceAt(0, "3d/in-master", all), PlaceAt(1, "3d/crossing", all),
+      PlaceAt(2, "3d/nc-reach", all), PlaceAt(3, "3d/nc-slaves", all)};
+  placements[2].origin = placements[3].origin = {0.0, 0.0};
+  return placements;
+}
 }  // namespace
 
 TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
@@ -903,22 +936,7 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
   // reads its master's plane. (The renumbered partition is METIS's again: no renumbering of
   // a nonconforming mesh.)
   HeldEntries all;
-  all.builds["3d/in-master"] = PlaneWall("3d/in-master", 21, 40, 0.0, false, 0);
-  all.builds["3d/crossing"] = PlaneWall("3d/crossing", 22, 40, 0.0, true, 0);
-  // Three triangles reaching the fine side from the coarse one: a vertex 0.5 um beyond the
-  // domain's wall x = -30 (no start), two at x = 5 (coarse cells): the fine side's points
-  // are reached through the master faces alone.
-  std::vector<double> X;
-  for (const auto &[y, z] :
-       std::vector<std::pair<double, double>>{{1, 2}, {-7, 4}, {9, -6}})
-  {
-    X.insert(X.end(), {-30.5, y, z, 5.0, y + 4.0, z - 3.0, 5.0, y - 2.0, z + 5.0});
-  }
-  all.builds["3d/nc-reach"] = WallBuild("3d/nc-reach", X, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-  std::vector<Placement> placements = {PlaceAt(0, "3d/in-master", all),
-                                       PlaceAt(1, "3d/crossing", all),
-                                       PlaceAt(2, "3d/nc-reach", all)};
-  placements[2].origin = {0.0, 0.0};
+  const auto placements = NonconformingWalls(all);
   std::vector<std::vector<double>> expected;
   for (const auto &p : placements)
   {
@@ -937,6 +955,14 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q2), a wall in a nonconforming face",
     for (int q = 0; q < kRulePoints; q++)
     {
       CHECK((keys[kTriangleKeys * t + 5 + 3 * q] > plane) == (t % 2 == 0));
+    }
+  }
+  const auto &slaves = reference.records[7].vertex_values;  // 3d/nc-slaves: fine cells
+  for (std::size_t t = 0; t < 8; t++)
+  {
+    for (int q = 0; q < kRulePoints; q++)
+    {
+      CHECK(slaves[kTriangleKeys * t + 5 + 3 * q] < plane);
     }
   }
   ForEachPartition(
@@ -1200,7 +1226,12 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q5) and T-RANK (c), a wall at the doma
       {Point3{out, 7.7, -8.8}, Point3{out, 12.1, -4.4}, Point3{out, 9.9, -12.2}},
       {Point3{30.0, -6.1, -2.2}, Point3{30.0, -1.4, -5.1}, Point3{30.0, -3.5, 3.6}},
       {Point3{30.0, -6.1, -2.2}, Point3{30.0, -3.5, 3.6}, Point3{30.0, -1.4, -5.1}},
-      {Point3{29.995, 14.1, 3.3}, Point3{30.001, 16.6, 1.2}, Point3{30.001, 12.2, 7.7}}};
+      {Point3{29.995, 14.1, 3.3}, Point3{30.001, 16.6, 1.2}, Point3{30.001, 12.2, 7.7}},
+      // The review's MAJOR-2: 1.5 nm beyond, the centroid over the wall's vertex (30, 10,
+      // 0), the medians' points over its edge z = 0: equal distances to the faces met there
+      // (19.8 (6): ties by the face's canonical vertices, then the cell's key).
+      {Point3{out, 13.0, 0.0}, Point3{out, 8.5, -2.0}, Point3{out, 8.5, 2.0}},
+      {Point3{out, 13.0, 0.0}, Point3{out, 8.5, 2.0}, Point3{out, 8.5, -2.0}}};
   HeldEntries all;
   all.builds["3d/wall"] = TriangleWall("3d/wall", t);
   std::vector<Placement> placements = {PlaceAt(0, "3d/wall", all)};
@@ -1214,7 +1245,7 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q5) and T-RANK (c), a wall at the doma
   CheckReference(reference, expected);
   const auto &keys = reference.records[1].vertex_values;
   // Beyond the wall and in it outward: every point extended; in it inward: held.
-  for (const int i : {0, 1})
+  for (const int i : {0, 1, 5, 6})
   {
     CHECK(keys[kTriangleKeys * i + 2] == 127.0);
   }

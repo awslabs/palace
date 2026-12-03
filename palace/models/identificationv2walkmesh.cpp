@@ -905,6 +905,12 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
         triangle.extended |= 1 << q;
         auto &r = extend[static_cast<int>(found->second[q][13])];
         r.insert(r.end(), {double(t), double(q), found->second[q][14]});
+        if (settings.record_holders)  // the extending cell's key
+        {
+          walked.holders[kRulePoints * t + q] = {std::int64_t(found->second[q][10]),
+                                                 std::int64_t(found->second[q][11]),
+                                                 std::int64_t(found->second[q][12])};
+        }
         continue;
       }
       const auto item = MakeItem(records[t].data(), walk.lattice, settings.tau, nullptr);
