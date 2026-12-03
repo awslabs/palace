@@ -9,8 +9,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -882,4 +885,57 @@ TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P
                    std::size_t(0)});
   CHECK(served(unbuilt, {{box, {0, 0}}, {rep, {0, 0}}}) ==
         std::tuple{rep, std::array<int, 2>{0, 0}, std::string(), std::size_t(1)});
+}
+
+TEST_CASE("IdentificationV2 mesh side: the work read from T's headers alone (MINOR-7)",
+          "[identificationv2][Serial]")
+{
+  // PALACE_IDV2_P7D_WORKSTORE: a store of many listed builds (lane idv2-p7d's
+  // bin/p7d_work_store.py); PALACE_IDV2_P7D_WORKMODE "header" (PlacementWork: T's local
+  // and NPY headers alone) or "whole" (the read before commit p7-4d (3): every used archive
+  // whole by ReadNpzMembers). One placement a build; the seconds printed, the peak memory
+  // the process's; both modes give the same work. Skipped without the store.
+  const char *dir = std::getenv("PALACE_IDV2_P7D_WORKSTORE");
+  const char *mode = std::getenv("PALACE_IDV2_P7D_WORKMODE");
+  if (!dir || !mode)
+  {
+    SKIP("PALACE_IDV2_P7D_WORKSTORE or PALACE_IDV2_P7D_WORKMODE is not set");
+  }
+  StoreReadOptions options;
+  options.developer = true;
+  const auto index = ReadStoreIndex(dir, options);
+  REQUIRE(!index.refusal);
+  std::vector<Placement> placements(index.rows.size());
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    placements[p].owner = static_cast<std::int64_t>(p);
+    placements[p].candidates = {{index.rows[p].name, {0, 0}}};
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  std::vector<std::int64_t> work(placements.size(), 0);
+  if (std::string(mode) == "header")
+  {
+    work = PlacementWork(dir, index, placements, MPI_COMM_SELF);
+  }
+  else
+  {
+    for (std::size_t p = 0; p < placements.size(); p++)
+    {
+      for (const auto &m :
+           npy::ReadNpzMembers(fs::path(dir) / index.rows[p].name / "entry.npz"))
+      {
+        work[p] = (m.name == "T.npy") ? npy::ParseNpyHeader(m.file).shape[0] : work[p];
+      }
+    }
+  }
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  std::int64_t total = 0;
+  for (const auto w : work)
+  {
+    CHECK(w > 0);
+    total += w;
+  }
+  std::printf("IDV2 P7D WORK %s: %zu builds, %lld triangles, %.3f s\n", mode, work.size(),
+              static_cast<long long>(total), seconds);
 }

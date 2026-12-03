@@ -1796,6 +1796,37 @@ TEST_CASE("IdentificationV2 store: palace::npy's typed readers and its archive m
   CHECK((members[0].unpacked && members[0].intact && members[0].file == file));
   WriteBytes(dir.temp_dir / "cut.npz", archive.substr(0, archive.size() - 10));
   CHECK_THROWS_AS(npy::ReadNpzMembers(dir.temp_dir / "cut.npz"), std::runtime_error);
+  // ReadNpzMemberHeader (review MINOR-7): one STORED member's NPY header from the end
+  // record, the directory and its local header alone; equal to the whole read's on every
+  // member of the fixture's archives; a member deflated, missing, or a cut archive throws.
+  CHECK(npy::ReadNpzMemberHeader(dir.temp_dir / "m.npz", "a.npy").shape ==
+        std::vector<std::size_t>{3});
+  CHECK_THROWS_AS(npy::ReadNpzMemberHeader(dir.temp_dir / "m.npz", "b.npy"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(npy::ReadNpzMemberHeader(dir.temp_dir / "m.npz", "c.npy"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(npy::ReadNpzMemberHeader(dir.temp_dir / "cut.npz", "a.npy"),
+                  std::runtime_error);
+  std::size_t headers = 0;
+  for (const auto &store : {StoreDir(), ProductStoreDir()})
+  {
+    for (const auto &e : fs::recursive_directory_iterator(store))
+    {
+      if (e.path().filename() != "entry.npz")
+      {
+        continue;
+      }
+      for (const auto &m : npy::ReadNpzMembers(e.path()))
+      {
+        const auto whole = npy::ParseNpyHeader(m.file),
+                   alone = npy::ReadNpzMemberHeader(e.path(), m.name);
+        CHECK((alone.descr == whole.descr && alone.fortran_order == whole.fortran_order &&
+               alone.shape == whole.shape && alone.data.empty()));
+        headers++;
+      }
+    }
+  }
+  CHECK(headers == 25 + 25 + 35 + 16 + 6 + 6 + 25 + 25 + 16 + 22);
 }
 
 TEST_CASE("IdentificationV2 store: the anchor rule is order-free (SCH-R29)",

@@ -63,6 +63,12 @@ struct NpzMember
   std::string file;
 };
 std::vector<NpzMember> ReadNpzMembers(const fs::path &path);
+// The NPY header (descr, order, shape; no data) of one STORED member of a .npz, by its full
+// name ('T.npy'), reading the end record, the central directory, the member's local header
+// and its NPY header alone: never the archive whole (review MINOR-7 of lane idv2-p7c2: the
+// work of an owner block from T's rows). A damaged archive, a member missing or not
+// stored throws std::runtime_error.
+NpyArray ReadNpzMemberHeader(const fs::path &path, const std::string &member);
 
 // Write one .npy file through the checked writer (utils/outputfile.hpp): not collective.
 void WriteNpy(const fs::path &path, const NpyArray &array);

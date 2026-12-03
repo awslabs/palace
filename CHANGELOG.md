@@ -177,7 +177,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     placement (page H2): each owner's candidates in rank, the first BUILT one read whole and
     not refused serving (a refused candidate passed over: P7-R36; none: NOT-BUILT or STAMP);
     the frame composed from the reading pair (M_p = M_r^T M_m, O_p = O_m - O_r M_p), the
-    mirror in z by the two substrate sides, a normal carried as a vector.
+    mirror in z by the two substrate sides, a normal carried as a vector. `palace::npy` gains
+    `ReadNpzMemberHeader` (one stored member's NPY header from the ZIP end record, the central
+    directory and its local header alone): an owner block's work reads T's headers only, not
+    every used archive whole (on 200 archives of 3.4 MB: 4.3 s to 0.005 s).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

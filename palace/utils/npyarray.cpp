@@ -407,6 +407,71 @@ std::vector<NpzMember> ReadNpzMembers(const fs::path &path)
   return members;
 }
 
+NpyArray ReadNpzMemberHeader(const fs::path &path, const std::string &member)
+{
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  NPY_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
+  const std::uint64_t size = static_cast<std::uint64_t>(in.tellg());
+  const auto bytes = [&](std::uint64_t at, std::uint64_t n, const char *what)
+  {
+    NPY_VERIFY(at <= size && n <= size - at,
+               "NumPy .npz: " << path << ": " << what << " lies past the end!");
+    std::string out(n, '\0');
+    in.seekg(static_cast<std::streamoff>(at));
+    NPY_VERIFY(in.read(out.data(), static_cast<std::streamsize>(n)),
+               "NumPy .npz: " << path << ": " << what << " cannot be read!");
+    return out;
+  };
+  // The end record (22 bytes) and the 20 before it (a ZIP64 locator's place); where the
+  // archive holds a comment, the end record's whole reach.
+  std::uint64_t tail_at = (size > 42) ? size - 42 : 0;
+  auto tail = bytes(tail_at, size - tail_at, "the ZIP end record");
+  if (tail.size() < 42 || tail.rfind("PK\x05\x06") != 20)
+  {
+    tail_at = (size > 65557) ? size - 65557 : 0;
+    tail = bytes(tail_at, size - tail_at, "the ZIP end record");
+  }
+  const auto end = tail.rfind("PK\x05\x06");
+  NPY_VERIFY(end != std::string::npos && end + 22 <= tail.size(),
+             "NumPy .npz: " << path << " has no ZIP end record!");
+  NPY_VERIFY(end < 20 || tail.compare(end - 20, 4, "PK\x06\x07") != 0,
+             "NumPy .npz: " << path << " holds a ZIP64 end record (not read)!");
+  const auto count = ReadLittle(tail, end + 10, 2, "the ZIP end record"),
+             directory_size = ReadLittle(tail, end + 12, 4, "the ZIP end record"),
+             directory_at = ReadLittle(tail, end + 16, 4, "the ZIP end record");
+  NPY_VERIFY(count != 0xFFFF && directory_at != 0xFFFFFFFFu,
+             "NumPy .npz: " << path << " needs a ZIP64 end record (not read)!");
+  const auto directory = bytes(directory_at, directory_size, "the ZIP central directory");
+  std::size_t at = 0;
+  for (std::uint64_t i = 0; i < count; i++)
+  {
+    std::size_t next = 0;
+    const auto e = ParseZipEntry(directory, at, next);
+    at = next;
+    if (e.name != member)
+    {
+      continue;
+    }
+    const std::string where = path.string() + " member " + member;
+    NPY_VERIFY(e.method == 0, where << ": a member not stored (its header is not read)!");
+    const auto local = bytes(e.offset, 30, "a ZIP local header");
+    NPY_VERIFY(ReadLittle(local, 0, 4, "a ZIP local header") == 0x04034b50,
+               where << ": bad ZIP local header!");
+    const std::uint64_t data = e.offset + 30 + ReadLittle(local, 26, 2, "a ZIP name") +
+                               ReadLittle(local, 28, 2, "a ZIP extra");
+    const auto lead = bytes(data, std::min<std::uint64_t>(12, e.packed_size), "a header");
+    NPY_VERIFY(lead.size() >= 10 && lead.substr(0, 6) == "\x93NUMPY",
+               where << ": no NumPy magic string!");
+    const int n_length = (static_cast<unsigned char>(lead[6]) == 1) ? 2 : 4;
+    NPY_VERIFY(lead.size() >= std::size_t(8 + n_length), where << ": a header cut short!");
+    const std::uint64_t length = 8 + n_length + ReadLittle(lead, 8, n_length, "a length");
+    NPY_VERIFY(length <= e.packed_size, where << ": the header lies past the member!");
+    return ParseNpyHeader(bytes(data, length, "a NumPy header"));
+  }
+  NPY_VERIFY(false, "NumPy .npz: " << path << " holds no member " << member << "!");
+  return {};
+}
+
 void WriteNpy(const fs::path &path, const NpyArray &array)
 {
   CheckDataSize(array);

@@ -2120,22 +2120,15 @@ std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
 namespace
 {
 
-// The rows of T of a stored archive, 0 where it gives none (the build is refused when its
-// rank reads it).
+// The rows of T of a stored archive from T's NPY header alone (npy::ReadNpzMemberHeader:
+// the end record, the central directory, T's local and NPY headers; review MINOR-7), 0
+// where it gives none (the build is refused when its rank reads it).
 std::int64_t StoredTriangles(const fs::path &npz)
 {
   try
   {
-    for (const auto &member : npy::ReadNpzMembers(npz))
-    {
-      const auto header = (member.name == "T.npy")
-                              ? std::optional(npy::ParseNpyHeader(member.file))
-                              : std::nullopt;
-      if (header && header->shape.size() == 2)
-      {
-        return static_cast<std::int64_t>(header->shape[0]);
-      }
-    }
+    const auto header = npy::ReadNpzMemberHeader(npz, "T.npy");
+    return (header.shape.size() == 2) ? static_cast<std::int64_t>(header.shape[0]) : 0;
   }
   catch (const std::exception &)
   {
