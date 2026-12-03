@@ -252,7 +252,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     then the bisector of their unsigned distances; a point and another line THE PARABOLA,
     cut exactly as a chord polygon plus parabolic segments, or within the tolerance of the
     line its degenerate form beyond the line's near end), a leaf in a medial plane whole to
-    the smaller owner as a tie area, the two sites in a fixed order.
+    the smaller owner as a tie area, the two sites in a fixed order. THE CERTIFIED
+    SUBDIVISION OF ONE ELEMENT (`palace/models/identificationv2ownercellssubdivision.hpp` /
+    `.cpp`): a flat triangle, or a flat quadrilateral's two triangles (a curved element is a
+    named stop), split into leaves at their edge midpoints until each is outside N, of one
+    owner, in a wall, cut exactly at its at most two active sites (the dominance rule) or at
+    a kept node's fan, or uncertified at the floor 1e-3 R (its area and the Bernstein bound
+    of its energy counted in no owner); the point owner's tie of a node lying on another
+    piece's line now follows the cut (rulings P4-R34..R38). A developer bridge mode,
+    `palace-idv2-bridge ownercells`.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

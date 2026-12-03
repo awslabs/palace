@@ -627,6 +627,13 @@ Point3 LexPositive(const Point3 &n)
   return pos ? n : Point3{-n[0], -n[1], -n[2]};
 }
 
+bool WithinDeltaOfLine(const Point3 &p, const Point3 &a, const Point3 &u, double delta)
+{
+  const Point3 r = V3Sub(p, a);
+  const double t = V3Dot(r, u);
+  return V3Norm(V3Sub(r, {t * u[0], t * u[1], t * u[2]})) <= delta;
+}
+
 namespace
 {
 
@@ -744,9 +751,12 @@ std::int32_t WedgeOwner(const Point3 &x, const Point3 &v, std::span<const Candid
   return (ell[i2] - ell[i1] <= g.delta) ? std::min(o1, b.owner) : o1;
 }
 
-// A candidate whose foot is an end p of its segment is dropped where another candidate's
-// segment is incident at p with its foot inside it (the distance falls along it from p): so
-// a point beside a piece near its end node is not read as a tie with the node.
+// THE DOMINATED CANDIDATE (P4-R35, R36, the note's errata E2, E3 to 3.5 (d); NOTES W8): a
+// candidate whose foot is an end p of its segment is dominated by a candidate whose foot
+// lies inside its segment farther than delta from p and whose kept piece's LINE passes
+// within delta of p (C24's predicate: inside that tie band the segment takes the point). A
+// dominated candidate is no tie partner and no foot; both feet at p (within delta) stay a
+// tie.
 void DropDominatedFeet(std::vector<Candidate> &S, const OwnerGeometry &g)
 {
   std::vector<Candidate> kept;
@@ -756,8 +766,12 @@ void DropDominatedFeet(std::vector<Candidate> &S, const OwnerGeometry &g)
     for (const auto &o : S)
     {
       const auto &s = g.segments[o.seg];
-      dominated = dominated || (c.end != -1 && o.seg != c.seg && o.end == -1 &&
-                                (s.a == c.f || s.b == c.f));
+      const auto &ch = g.chains[s.chain];
+      const auto k = static_cast<std::size_t>(s.piece);
+      dominated = dominated ||
+                  (c.end != -1 && o.seg != c.seg && o.end == -1 &&
+                   WithinDeltaOfLine(c.f, ch.x[k], PieceDirection(ch, k, true), g.delta) &&
+                   V3Norm(V3Sub(o.f, c.f)) > g.delta);
     }
     if (!dominated)
     {
@@ -855,12 +869,11 @@ PointOwner OwnerOfPoint(const OwnerGeometry &geometry, const SegmentGrid &grid,
   {
     return r;
   }
-  const std::int32_t o = DecideOwner(x, S, geometry);
-  // The foot (C34): the nearest point within the owner's candidates (an end foot dropped
-  // beside an inside foot of the adjacent segment); two within delta: the lexicographically
-  // smaller.
-  std::erase_if(S, [&](const Candidate &c) { return geometry.segments[c.seg].owner != o; });
   DropDominatedFeet(S, geometry);
+  const std::int32_t o = DecideOwner(x, S, geometry);
+  // The foot (C34): the nearest point within the owner's candidates (the dominated dropped
+  // above); two within delta: the lexicographically smaller.
+  std::erase_if(S, [&](const Candidate &c) { return geometry.segments[c.seg].owner != o; });
   double d_o = std::numeric_limits<double>::infinity();
   for (const auto &c : S)
   {

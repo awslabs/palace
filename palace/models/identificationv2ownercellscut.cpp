@@ -969,7 +969,12 @@ LeafCut PointLineCut(const FaceFrame &f, std::span<const Point2> leaf, const Lea
   const LeafSite &P = a_point ? a : b, &L = a_point ? b : a;
   const SiteForm &fp = a_point ? fa : fb, &fl = a_point ? fb : fa;
   LeafCut cut{true, {}};
-  if (std::fabs(LineValue(fl.lateral, fp.c)) <= g.delta)
+  // C24's condition by the predicate the point API shares (P4-R36), on the projections onto
+  // the face (NOTES W18): the point's and the line's.
+  const double un = Dot3(L.u, f.n);
+  const Point3 u_face =
+      Unit3({L.u[0] - un * f.n[0], L.u[1] - un * f.n[1], L.u[2] - un * f.n[2]});
+  if (WithinDeltaOfLine(FromFace(f, fp.c), FromFace(f, InFace(f, L.p)), u_face, g.delta))
   {
     NearLineParts(f, leaf, P, P.node ? P.p : FromFace(f, fp.c), L, g, candidates, cut);
     return cut;
@@ -983,6 +988,22 @@ LeafCut PointLineCut(const FaceFrame &f, std::span<const Point2> leaf, const Lea
 }
 
 }  // namespace
+
+CutPart PolygonInSiteWall(const FaceFrame &f, std::span<const Point2> polygon,
+                          const LeafSite &site, const OwnerGeometry &g)
+{
+  auto owned = SiteWalls(f, polygon, site, g);
+  CutPart part;
+  if (owned.size() == 1 && owned[0].tie)
+  {
+    part = {owned[0].owner,
+            1.0,
+            true,
+            owned[0].tie_other,
+            {std::move(owned[0].polygon), {}, {}}};
+  }
+  return part;
+}
 
 LeafCut CutLeafOneSite(const FaceFrame &f, std::span<const Point2> leaf,
                        const LeafSite &site, const OwnerGeometry &g)

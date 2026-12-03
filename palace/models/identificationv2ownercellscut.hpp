@@ -172,6 +172,13 @@ LeafSite PieceSite(const OwnerGeometry &g, std::span<const std::int32_t> candida
 LeafSite NodeSite(const OwnerGeometry &g, std::span<const std::int32_t> candidates,
                   const Point3 &v);
 
+// A POLYGON IN A WALL OF A SITE (design note 3.5 (c1), C29): where every vertex lies within
+// delta of one of the site's owner walls or wedge planes (the walls of CutLeafOneSite), the
+// part of the whole polygon with the owner on the wall's + side, as TIE naming the other
+// owner; else a part with tie false.
+CutPart PolygonInSiteWall(const FaceFrame &f, std::span<const Point2> polygon,
+                          const LeafSite &site, const OwnerGeometry &g);
+
 // THE EXACT LEAF CUT AT ONE SITE (design note 4.3 (i), (i'), (ii); 3.5 (c1); C10, C21,
 // C29): the leaf is split by the site's owner walls (a piece: the planes normal to it at
 // its owner boundaries, in increasing t; a node: the planes of the nearest incident line,

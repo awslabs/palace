@@ -164,6 +164,11 @@ Point3 PieceDirection(const KeptChain &chain, std::size_t k, bool forward);
 // the + side of every wall.
 Point3 LexPositive(const Point3 &n);
 
+// C24's CONDITION (P4-R27, P4-R36: one predicate for the cut and the point API): the point
+// p lies within delta of the LINE through a with unit direction u. Inside that tie band the
+// segment takes the point on its slab side (C24; P4-R35's domination at distance 0).
+bool WithinDeltaOfLine(const Point3 &p, const Point3 &a, const Point3 &u, double delta);
+
 // THE CANONICAL KEY (design note 3.4 (C); P4-R2; C14): (tier; P_min, the lexicographically
 // smallest of the owner's span end points, compared exactly as binary64 coordinates; the
 // unit direction from P_min into its span; the metal side there (P1's n_metal of that
