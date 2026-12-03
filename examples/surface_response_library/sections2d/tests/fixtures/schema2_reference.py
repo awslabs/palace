@@ -1,8 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""LANE idv2-p10g's COPY of the reference tool of record (tools/schema2.py of page 7c2, sha256 39eb6424551abcef...) WITH ONE
-FUNCTION REPLACED (ruling SCH-R49, until the schema round 7c3's tool): R9's C is check_c (lifts weigh 0 or 1), not F4's dense
-check_weights; nothing else changed. idv2-schema round 4: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 4 = draft 3 + SCH-R19), written from the page
+"""idv2-schema round 4: A REFERENCE WRITER AND READER OF THE SCHEMA PAGE (SCHEMA.md, draft 4 = draft 3 + SCH-R19), written from the page
 alone; numpy and the standard library only; NOT product code. 'convert' writes five offline entries in the page's form (the
 converter of section O: test-only, stamped CONVERTED, a TEST library) into a store of this lane (a re-make is a new serial:
 nothing stored is replaced); 'read' runs every check of section R in the page's order and refuses by the first failing check's
@@ -263,17 +261,18 @@ CHECK_ROWS_MAX = 256   # F4's precondition (SCH-R47): both sequences have period
 
 
 def check_weights(n):
-    """F4 (P10BC-R62): THE TWO DENSE CHECK SEQUENCES over the basis rows j = 0..n-1, each an integer over 1024 (exact):
-    c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod 256)) / 1024; c1[j] = (-1)^(j // 2) (256 + 3 ((141 j + 101) mod 256)) / 1024."""
+    """F4's TWO MODE FORMULAS at the row indices j = 0..n-1, each an integer over 1024 (exact): c0[j] = (-1)^j (256 + 3 ((77 j + 3)
+    mod 256)) / 1024; c1[j] = (-1)^(j // 2) (256 + 3 ((141 j + 101) mod 256)) / 1024. A mode row's weights; C itself is check_c."""
     j = np.arange(n, dtype=np.int64)
     c0 = (1 - 2 * (j % 2)) * (256 + 3 * ((77 * j + 3) % 256))
     c1 = (1 - 2 * ((j // 2) % 2)) * (256 + 3 * ((141 * j + 101) % 256))
     return np.vstack([c0, c1]).astype(np.float64) / 1024.0
 
 
-def check_c(n, lifts):   # LANE idv2-p10g: SCH-R49's C (the schema lane's round-10 text of it), until the tool of 7c3
-    """F4's C (SCH-R49) over the n basis rows, the first LIFTS of them lifts: a mode row j check_weights' two formulas at its
-    index j; a LIFT row j weighs 0 or 1, (C[0, j], C[1, j]) = (1, 1), (1, 0), (0, 1) for j mod 3 = 0, 1, 2."""
+def check_c(n, lifts):
+    """F4's C (SCH-R49) over the n basis rows, the first LIFTS of them lifts (lifts = len(entry.json groups) - 1): a mode row j
+    (j >= lifts) check_weights' two formulas at its index j; a LIFT row j weighs 0 or 1, (C[0, j], C[1, j]) = (1, 1), (1, 0),
+    (0, 1) for j mod 3 = 0, 1, 2 (one Palace source holds its TerminalAttributes at exactly 1 V, every other terminal at 0)."""
     if not 0 <= lifts <= n:
         raise ValueError("check_c: %d lifts of %d rows" % (lifts, n))
     C = check_weights(n)
@@ -494,7 +493,7 @@ def check_basis(e, A):
             if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
                 raise Refused("CHECK", "slot %d %s: %.3e against %.3e" % (i, t, c @ Q @ c, qc))
         if e["converted_from"] is None and not np.array_equal(A["C"].view(np.uint64), check_c(len(Q), G - 1).view(np.uint64)):
-            raise Refused("CHECK", "C is not F4's two sequences (bit for bit)")
+            raise Refused("CHECK", "C is not F4's form for %d lifts (bit for bit)" % (G - 1))
         over = np.abs(QX - A["C"] @ Q) - 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
         if (over > 0).any():                                   # F4's bar: 1e-9 sqrt(|QC[k]| |Q_jj|) per cross term
             k, j = np.unravel_index(np.argmax(over), over.shape)
@@ -1375,7 +1374,7 @@ def build_section(store, idx, rep="rep002-F", state="BUILT", not_built=None):
     A = {"xy": canon(Z0["xy"]), "s": Z0["s"], "group": np.array([m[g] if g >= 0 else -1 for g in Z0["group"].tolist()]),
          "L": Z0["L"].T[p[:nl]], "Z": Z0["Z"].T.copy(), "w": Z0["w"]}
     A.update({"Q_s0_%s" % t: Z0["%s@1nm" % t][np.ix_(p, p)].copy() for t in TYPES})
-    A["C"] = check_weights(len(p))                      # O2: its builder ran no check: C by F4, QC and QX from its Q (test only)
+    A["C"] = check_c(len(p), nl)                        # O2: its builder ran no check: C by F4, QC and QX from its Q (test only)
     A.update({"QC_s0_%s" % t: np.einsum("ki,ij,kj->k", A["C"], A["Q_s0_%s" % t], A["C"]) for t in TYPES})
     A.update({"QX_s0_%s" % t: A["C"] @ A["Q_s0_%s" % t] for t in TYPES})
     lo, hi = np.array([-a, -a]), np.array([a, a])
@@ -1479,7 +1478,7 @@ def noconv(e, A):
     re-made from its Q (a product entry holds F4's sequences; the offline C is a converted entry's only)."""
     e.update(converted_from=None, limit=dict(e["limit"], levels_um=e["limit"]["levels_um"] or [0.001]))
     if "C" in A:
-        A["C"] = check_weights(A["C"].shape[1])
+        A["C"] = check_c(A["C"].shape[1], len(e["groups"]) - 1)
         for k in [k for k in A if k.startswith("Q_s")]:
             A["QC" + k[1:]], A["QX" + k[1:]] = np.einsum("ki,ij,kj->k", A["C"], A[k], A["C"]), A["C"] @ A[k]
 

@@ -26,9 +26,11 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader (the tool of record of page 7c2, sha256
-# 39eb6424..., its one function of C replaced by ruling SCH-R49's: the fixture's header;
-# ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
+# The schema page's REFERENCE writer and reader: THE DRAFT TOOL of round 7c3 (the schema
+# lane's tools/schema2-r10.py, byte for byte: REF_SHA256; the tool of record of page 7c2,
+# 39eb6424..., with its C made SCH-R49's check_c; the page pin stays 7c2; ruling P10AE-R17):
+# read_library reads back every build, write_index is the stand-in.
+REF_SHA256 = "01ec95b5da2ea56c4e4275ccf33d0b44fca0b0a74fd188be146d1f1da8fdb52d"
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
 )
@@ -76,6 +78,30 @@ def make_work(root, name, smp, env=None):
 def read_back(store):
     """The reference reader on the store as a product library: {name: word}."""
     return REF.read_library(store, developer=False)[1]
+
+
+def reference_word(store, row, A, e, scratch):
+    """The reference reader's word on a PLANTED copy of the published build ROW: its
+    entry.npz re-written with the arrays A (numpy.savez, as the writer), entry.json's
+    npz_sha256 and the index row's entry_json_sha256 made consistent (the plant alone
+    differs), the copy read as a product library; an index refusal is its name."""
+    copy = os.path.join(scratch, "planted-%d" % len(os.listdir(scratch)))
+    shutil.copytree(store, copy)
+    d = os.path.join(copy, row["name"])
+    np.savez(os.path.join(d, "entry.npz"), **A)
+    with open(os.path.join(d, "entry.npz"), "rb") as f:
+        e = dict(e, npz_sha256=ST.sha256_of(f.read()))
+    with open(os.path.join(d, "entry.json"), "wb") as f:
+        f.write(ST.dumps(e))
+    idx = index_of(copy)
+    for r in idx["Sections"]:
+        if r["name"] == row["name"]:
+            r["entry_json_sha256"] = ST.sha256_of(ST.dumps(e))
+    REF.write_index(copy, idx)
+    try:
+        return read_back(copy)[row["name"]]
+    except REF.Refused as r:
+        return "REFUSED " + r.name
 
 
 def index_of(store):
@@ -126,6 +152,12 @@ class StoreTest(unittest.TestCase):
     def store(self):
         d = tempfile.mkdtemp(dir=self.tmp)
         return os.path.join(d, "store")
+
+    def test_the_reference_fixture_is_the_draft_tool_byte_for_byte(self):
+        import hashlib
+
+        with open(os.path.join(FIXTURES, "schema2_reference.py"), "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), REF_SHA256)
 
     def test_a_built_section_is_stored_in_the_page_layout_and_read_back(self):
         store = self.store()
@@ -506,13 +538,21 @@ class StoreTest(unittest.TestCase):
         shutil.rmtree(work)
 
     def test_the_writer_refuses_planted_faults_by_name(self):
-        store = self.store()
+        """each plant refused by the product's writer AND by the reference reader (the
+        draft tool) on a published copy, by the same name (the page's P2 and R lines)."""
+        store, scratch = self.store(), tempfile.mkdtemp(dir=self.tmp)
         _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        self.assertEqual(ST.publish_batch(store, [row], index_writer), "INDEX WRITTEN")
         d = os.path.join(store, row["name"])
         with open(os.path.join(d, "entry.json")) as f:
             e = json.load(f)
         good = dict(np.load(os.path.join(d, "entry.npz")))
         self.assertIsNone(ST.check_arrays(good, e))
+        self.assertEqual(reference_word(store, row, good, e, scratch), "READ")
+        both = lambda A, name: (
+            self.assertEqual(ST.check_arrays(A, e), name),
+            self.assertEqual(reference_word(store, row, A, e, scratch), "REFUSED " + name),
+        )
         faults = {
             "ZERO": lambda A: A["xy"].__setitem__((0, 1), -0.0)
             or A["xy"].__setitem__((0, 0), -0.0),
@@ -532,7 +572,7 @@ class StoreTest(unittest.TestCase):
             with self.subTest(fault=name):
                 A = {k: v.copy() for k, v in good.items()}
                 plant(A)
-                self.assertEqual(ST.check_arrays(A, e), name)
+                both(A, name)
         swap = [0, 2, 1] + list(range(3, 81))  # P10BC-R62 (4): a row's trace swapped
 
         def rows_swapped(
@@ -563,9 +603,9 @@ class StoreTest(unittest.TestCase):
             with self.subTest(fault=name):
                 A = {k: v.copy() for k, v in good.items()}
                 plant(A)
-                self.assertEqual(ST.check_arrays(A, e), "CHECK")
+                both(A, "CHECK")
         A = dict(good, QX_s0_SA=np.full_like(good["QX_s0_SA"], np.nan))
-        self.assertEqual(ST.check_arrays(A, e), "NONFINITE")
+        both(A, "NONFINITE")
 
     def test_levels_and_the_not_built_pairing_are_checked_by_the_writer(self):
         # SCH-R24, R25: planted on copies of the built work directory's record

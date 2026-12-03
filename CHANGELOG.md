@@ -634,7 +634,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cross terms) and `C`, checked at write against c^T Q c and the bar 1e-9 sqrt(|QC| |Q_jj|)
     (`CHECK`); a model of more than 256 basis rows is stored NOT-BUILT, cause `CONDUCTORS`,
     chain word `drive:CHECK-ROWS`; the trace tool writes `check.csv`, `check2.csv` first; the
-    recipe version is `p10a-2.0.0`. Palace's compiled code does not read these files.
+    recipe version is `p10a-2.0.0`. Palace's compiled code does not read these files. The
+    tests read the stored entries, and every fault the writer refuses (by the same name), by
+    the schema's draft reference tool of round 7c3.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
