@@ -212,6 +212,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     junctions, and `qpu17_eigenmode`, that mode as an eigenmode. They take 4, 14, and 10
     minutes on the long-test runner. The mesh is stored gzip-compressed, so the cases are
     skipped when MFEM is built without zlib.
+    [PR 1342](https://github.com/awslabs/palace/pull/1342).
 
 ## [0.20.0] - 2026-11-23
 
