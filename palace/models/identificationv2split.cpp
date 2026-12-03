@@ -1,0 +1,582 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2split.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
+#include "models/identificationv2geometry.hpp"
+
+namespace palace::identv2::split
+{
+
+SplitParams MakeSplitParams(double R, double X)
+{
+  if (!(R > 0.0) || !(X >= 0.0))
+  {
+    throw std::invalid_argument("MakeSplitParams: R must be positive and X not negative");
+  }
+  SplitParams p;
+  p.R = R;
+  p.X = X;
+  p.D = R + std::sqrt(2.0) * R;      // K2: R + r_o, r_o = sqrt(2) R [B13 params.py:156-157]
+  p.tau = kTieTauOverR * R;          // K6
+  p.tau_id = FilterTolerance(X, R);  // K7: 4096 eps (X + R)
+  p.l_cap = kWindowCapR * R;
+  p.lambda_cap = kArclengthCapR * R;
+  p.d_merge = p.D;
+  return p;
+}
+
+namespace
+{
+
+// numpy's floor modulo of a float (npy_divmod): fmod, then + b when the signs differ.
+double FloorMod(double a, double b)
+{
+  double mod = std::fmod(a, b);
+  if (mod != 0.0)
+  {
+    if ((b < 0.0) != (mod < 0.0))
+    {
+      mod += b;
+    }
+  }
+  else
+  {
+    mod = std::copysign(0.0, b);
+  }
+  return mod;
+}
+
+}  // namespace
+
+Point3 ChainPosition(const SplitChain &chain, double t)
+{
+  const std::size_t n = chain.x.size();
+  const std::size_t npieces = chain.loop ? n : n - 1;
+  const double L = chain.q.back();
+  const double tt = chain.loop ? FloorMod(t, L) : std::clamp(t, 0.0, L);
+  const auto it = std::upper_bound(chain.q.begin(), chain.q.end(), tt);
+  std::ptrdiff_t k = (it - chain.q.begin()) - 1;
+  k = std::clamp<std::ptrdiff_t>(k, 0, static_cast<std::ptrdiff_t>(npieces) - 1);
+  const Point3 &A = chain.x[k];
+  const Point3 &B = chain.x[(k + 1) % n];
+  const double seg = chain.q[k + 1] - chain.q[k];
+  const double w = seg > 0.0 ? (tt - chain.q[k]) / seg : 0.0;
+  return {A[0] + w * (B[0] - A[0]), A[1] + w * (B[1] - A[1]), A[2] + w * (B[2] - A[2])};
+}
+
+namespace
+{
+
+// The positions of a chain between reading arclengths a < b (any reals on a loop), the kept
+// nodes strictly inside included, in order [B13 split.py:58-75].
+std::vector<Point3> ChainPoints(const SplitChain &chain, double a, double b)
+{
+  const std::size_t n = chain.x.size();
+  const double L = chain.q.back();
+  std::vector<double> ts = {a};
+  if (chain.loop)
+  {
+    const double base = std::floor(a / L) * L;
+    const long reps = static_cast<long>(std::ceil((b - base) / L)) + 1;
+    for (long rep = 0; rep < reps; rep++)
+    {
+      for (std::size_t k = 0; k < n; k++)
+      {
+        const double t = base + static_cast<double>(rep) * L + chain.q[k];
+        if (a < t && t < b)
+        {
+          ts.push_back(t);
+        }
+      }
+    }
+  }
+  else
+  {
+    for (std::size_t k = 1; k + 1 < n; k++)
+    {
+      if (a < chain.q[k] && chain.q[k] < b)
+      {
+        ts.push_back(chain.q[k]);
+      }
+    }
+  }
+  ts.push_back(b);
+  std::sort(ts.begin(), ts.end());
+  std::vector<Point3> P;
+  P.reserve(ts.size());
+  for (const double t : ts)
+  {
+    P.push_back(ChainPosition(chain, t));
+  }
+  return P;
+}
+
+}  // namespace
+
+namespace
+{
+
+// The claim kinds of X1: 0 section, 1 a plain non-section claim, 2 TRUNC_COND (P3b 7.4:
+// such a claim is non-section; a section claim flagged TRUNC_COND is refused by name).
+struct ClaimRun
+{
+  int kind = 0;
+  std::vector<std::int32_t> claims;
+};
+std::vector<ClaimRun> ClaimRuns(const ClaimSet &claims, std::size_t i0, std::size_t i1)
+{
+  std::vector<ClaimRun> runs;
+  for (std::size_t c = i0; c < i1; c++)
+  {
+    const bool trunc = (claims.flags[c] & kClaimTruncCond) != 0;
+    if (claims.section[c] && trunc)
+    {
+      throw std::invalid_argument("Stretches: a section claim flagged TRUNC_COND");
+    }
+    const int kind = claims.section[c] ? 0 : (trunc ? 2 : 1);
+    if (kind != 0 && (runs.empty() || runs.back().kind != kind ||
+                      runs.back().claims.back() != static_cast<int>(c) - 1))
+    {
+      runs.push_back({kind, {}});
+    }
+    if (kind != 0)
+    {
+      runs.back().claims.push_back(static_cast<std::int32_t>(c));
+    }
+  }
+  return runs;
+}
+
+// The runs of one chain as stretches (kind 1) and tier-5 runs (kind 2); a run whose first
+// claim follows its last in the walk is the one joined across a loop's start.
+void AppendRuns(const ClaimSet &claims, const SplitChain &chain, std::int32_t ch,
+                std::vector<ClaimRun> &runs, bool whole, StretchSet &out)
+{
+  for (ClaimRun &run : runs)
+  {
+    if (run.kind == 2)
+    {
+      out.trunc_runs.push_back({ch, std::move(run.claims), whole && chain.loop});
+      continue;
+    }
+    Stretch s;
+    s.chain = ch;
+    s.t0 = claims.t0_r[run.claims.front()];
+    if (run.claims.front() > run.claims.back())
+    {
+      s.t0 -= chain.q.back();
+    }
+    s.t1 = claims.t1_r[run.claims.back()];
+    s.closed = whole && chain.loop;
+    s.claims = std::move(run.claims);
+    out.stretches.push_back(std::move(s));
+  }
+}
+
+}  // namespace
+
+StretchSet Stretches(const ClaimSet &claims, const std::vector<SplitChain> &chains)
+{
+  StretchSet out;
+  const std::size_t n = claims.chain.size();
+  for (std::size_t i0 = 0, i1 = 0; i0 < n; i0 = i1)
+  {
+    const std::int32_t ch = claims.chain[i0];
+    for (i1 = i0; i1 < n && claims.chain[i1] == ch; i1++)
+    {
+      if (i1 > i0 && !(claims.t0_r[i1] > claims.t0_r[i1 - 1]))
+      {
+        throw std::invalid_argument("Stretches: claims not in (chain, t0) order");
+      }
+    }
+    if (i1 < n && claims.chain[i1] < ch)
+    {
+      throw std::invalid_argument("Stretches: claims not in (chain, t0) order");
+    }
+    std::vector<ClaimRun> runs = ClaimRuns(claims, i0, i1);
+    const SplitChain &chain = chains[ch];
+    const bool whole = runs.size() == 1 && runs[0].claims.size() == i1 - i0;
+    // On a loop the runs at both ends of the walk join across the start (t0 < 0 then).
+    if (chain.loop && runs.size() > 1 && runs.front().kind == runs.back().kind &&
+        runs.front().claims.front() == static_cast<std::int32_t>(i0) &&
+        runs.back().claims.back() == static_cast<std::int32_t>(i1 - 1))
+    {
+      ClaimRun &last = runs.back();
+      last.claims.insert(last.claims.end(), runs.front().claims.begin(),
+                         runs.front().claims.end());
+      runs.front() = std::move(last);
+      runs.pop_back();
+    }
+    AppendRuns(claims, chain, ch, runs, whole, out);
+  }
+  return out;
+}
+
+namespace
+{
+
+double Dot(const Point3 &u, const Point3 &v)
+{
+  return u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+}
+
+Point3 Sub(const Point3 &u, const Point3 &v)
+{
+  return {u[0] - v[0], u[1] - v[1], u[2] - v[2]};
+}
+
+// The distance of two closed segments [P0, P1], [Q0, Q1]: the clamped closest-point
+// solution of the reference [B13 spatial.py:81-102] (a point segment handled; parallel: s =
+// 0).
+double SegmentSegmentDistance(const Point3 &P0, const Point3 &P1, const Point3 &Q0,
+                              const Point3 &Q1)
+{
+  const Point3 d1 = Sub(P1, P0), d2 = Sub(Q1, Q0), r = Sub(P0, Q0);
+  const double a = Dot(d1, d1), e = Dot(d2, d2), f = Dot(d2, r), c = Dot(d1, r),
+               b = Dot(d1, d2);
+  const double den = a * e - b * b;
+  double s = den > 0.0 ? std::clamp((b * f - c * e) / den, 0.0, 1.0) : 0.0;
+  double t = e > 0.0 ? (b * s + f) / e : 0.0;
+  if (t < 0.0)
+  {
+    s = a > 0.0 ? std::clamp(-c / a, 0.0, 1.0) : 0.0;
+  }
+  else if (t > 1.0)
+  {
+    s = a > 0.0 ? std::clamp((b - c) / a, 0.0, 1.0) : 0.0;
+  }
+  t = std::clamp(t, 0.0, 1.0);
+  if (e <= 0.0 && a > 0.0)
+  {
+    s = std::clamp(-c / a, 0.0, 1.0);
+  }
+  if (a <= 0.0 && e > 0.0)
+  {
+    t = std::clamp(f / e, 0.0, 1.0);
+  }
+  const Point3 w = {r[0] + s * d1[0] - t * d2[0], r[1] + s * d1[1] - t * d2[1],
+                    r[2] + s * d1[2] - t * d2[2]};
+  return std::sqrt(Dot(w, w));
+}
+
+}  // namespace
+
+namespace
+{
+
+// True when two polylines come closer than d (strictly).
+bool PolylinesCloser(const std::vector<Point3> &P, const std::vector<Point3> &Q, double d)
+{
+  for (std::size_t i = 0; i + 1 < P.size(); i++)
+  {
+    for (std::size_t j = 0; j + 1 < Q.size(); j++)
+    {
+      if (SegmentSegmentDistance(P[i], P[i + 1], Q[j], Q[j + 1]) < d)
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// The plan box of a polyline dilated by r, on one layer.
+MetalInBoxQuery DilatedBox(const std::vector<Point3> &P, double r, std::int32_t layer)
+{
+  MetalInBoxQuery box{P[0][0], P[0][0], P[0][1], P[0][1], {layer}};
+  for (const Point3 &x : P)
+  {
+    box.x0 = std::min(box.x0, x[0]);
+    box.x1 = std::max(box.x1, x[0]);
+    box.y0 = std::min(box.y0, x[1]);
+    box.y1 = std::max(box.y1, x[1]);
+  }
+  box.x0 -= r;
+  box.x1 += r;
+  box.y0 -= r;
+  box.y1 += r;
+  return box;
+}
+
+}  // namespace
+
+namespace
+{
+
+// The stretches (indices, sorted, unique) that overlap a kept segment the query found.
+std::vector<std::int32_t>
+StretchesOnSegments(const MetalInBox &found, const std::vector<Stretch> &stretches,
+                    const std::vector<SplitChain> &chains,
+                    const std::vector<std::vector<std::int32_t>> &on_chain)
+{
+  std::vector<std::int32_t> out;
+  for (std::size_t m = 0; m < found.kept_chain.size(); m++)
+  {
+    const SplitChain &chain = chains[found.kept_chain[m]];
+    const double qa = chain.q[found.kept_seg[m]], qb = chain.q[found.kept_seg[m] + 1];
+    const double L = chain.q.back();
+    for (const std::int32_t j : on_chain[found.kept_chain[m]])
+    {
+      for (int turn = chain.loop ? -1 : 0; turn <= (chain.loop ? 1 : 0); turn++)
+      {
+        if (qa + turn * L <= stretches[j].t1 && qb + turn * L >= stretches[j].t0)
+        {
+          out.push_back(j);
+          break;
+        }
+      }
+    }
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+}  // namespace
+
+std::vector<std::int64_t> Regions(const std::vector<Stretch> &stretches,
+                                  const std::vector<SplitChain> &chains,
+                                  const SplitParams &p, const MetalInBoxFunction &metal)
+{
+  const std::size_t n = stretches.size();
+  std::vector<std::vector<Point3>> poly(n);
+  std::vector<std::vector<std::int32_t>> on_chain(chains.size());
+  for (std::size_t i = 0; i < n; i++)
+  {
+    poly[i] = ChainPoints(chains[stretches[i].chain], stretches[i].t0, stretches[i].t1);
+    on_chain[stretches[i].chain].push_back(static_cast<std::int32_t>(i));
+  }
+  std::vector<std::int64_t> parent(n);
+  std::iota(parent.begin(), parent.end(), std::int64_t{0});
+  const auto find = [&parent](std::int64_t a)
+  {
+    while (parent[a] != a)
+    {
+      parent[a] = parent[parent[a]];
+      a = parent[a];
+    }
+    return a;
+  };
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::int32_t layer = chains[stretches[i].chain].layer;  // K19: one layer
+    const MetalInBox found = metal(DilatedBox(poly[i], p.D, layer));
+    for (const std::int32_t j : StretchesOnSegments(found, stretches, chains, on_chain))
+    {
+      const std::int64_t ri = find(static_cast<std::int64_t>(i)), rj = find(j);
+      if (static_cast<std::size_t>(j) > i && chains[stretches[j].chain].layer == layer &&
+          ri != rj && PolylinesCloser(poly[i], poly[j], p.D - p.tau_id))  // C14's band
+      {
+        parent[std::max(ri, rj)] = std::min(ri, rj);
+      }
+    }
+  }
+  std::vector<std::int64_t> label(n, -1), of_root(n, -1);
+  std::int64_t next = 0;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::int64_t r = find(static_cast<std::int64_t>(i));
+    label[i] = of_root[r] >= 0 ? of_root[r] : (of_root[r] = next++);
+  }
+  return label;
+}
+
+std::vector<std::array<double, 2>> CutInterval(double a, double b, double l_cap,
+                                               double tau_id)
+{
+  const double g = b - a;
+  if (g <= l_cap + tau_id)
+  {
+    return {{a, b}};
+  }
+  const long j =
+      std::max(0L, static_cast<long>(std::floor((g - l_cap + tau_id) / (2.0 * l_cap))));
+  const double lo = a + static_cast<double>(j) * l_cap,
+               hi = b - static_cast<double>(j) * l_cap;
+  const double m = hi - lo;
+  const long k = std::max(static_cast<long>(std::ceil((m - tau_id) / l_cap)), 1L);
+  std::vector<double> ends = {a};
+  for (long i = 1; i <= j; i++)
+  {
+    ends.push_back(a + static_cast<double>(i) * l_cap);  // the last of them is lo
+  }
+  for (long i = 1; i < k; i++)
+  {
+    ends.push_back(lo + m * static_cast<double>(i) / static_cast<double>(k));
+  }
+  for (long i = j; i >= 1; i--)
+  {
+    ends.push_back(b - static_cast<double>(i) * l_cap);  // the first of them is hi
+  }
+  ends.push_back(b);
+  std::vector<std::array<double, 2>> pieces;
+  for (std::size_t i = 0; i + 1 < ends.size(); i++)
+  {
+    pieces.push_back({ends[i], ends[i + 1]});
+  }
+  return pieces;
+}
+
+namespace
+{
+
+// True when t lies within tol of a claim bound (on a loop, of a bound moved by -2..2
+// turns), as the reference reads it [B13 split.py:224-231]. cb sorted.
+bool IsClaimBound(double t, const std::vector<double> &cb, double loop_length, double tol)
+{
+  const int turns = loop_length > 0.0 ? 2 : 0;
+  for (int k = -turns; k <= turns; k++)
+  {
+    const double tk = t + static_cast<double>(k) * (loop_length > 0.0 ? loop_length : 0.0);
+    const auto it = std::lower_bound(cb.begin(), cb.end(), tk - tol);
+    if (it != cb.end() && std::abs(*it - tk) <= tol)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+std::vector<SplitEnd> JoinSliverIntervals(std::vector<SplitEnd> a,
+                                          const std::vector<double> &claim_bounds,
+                                          double loop_length, double tau_id)
+{
+  std::vector<double> cb = claim_bounds;
+  std::sort(cb.begin(), cb.end());
+  std::size_t i = 0;
+  while (a.size() > 2 && i < a.size() - 1)
+  {
+    if (a[i + 1].t - a[i].t > tau_id)
+    {
+      i++;
+      continue;
+    }
+    const bool inner_l = 0 < i, inner_r = i + 1 < a.size() - 1;
+    if (inner_l && !IsClaimBound(a[i].t, cb, loop_length, tau_id))
+    {
+      a.erase(a.begin() + i);  // joins the left interval
+    }
+    else if (inner_r && !IsClaimBound(a[i + 1].t, cb, loop_length, tau_id))
+    {
+      a.erase(a.begin() + i + 1);  // joins the right interval
+    }
+    else if (inner_l && inner_r)
+    {
+      a[i] = SplitEnd{0.5 * (a[i].t + a[i + 1].t)};  // P5's own end
+      a.erase(a.begin() + i + 1);
+    }
+    else
+    {
+      a.erase(a.begin() + (inner_l ? i : i + 1));
+    }
+    i = i > 0 ? i - 1 : 0;
+  }
+  return a;
+}
+
+namespace
+{
+
+// The claim bounds of a stretch inside its span, each with its claim (tiers.py:74-81,
+// split.py: 148-158): a closed stretch's bound within tau_id of its start IS its start; a
+// closed stretch of one whole-loop claim has none. Sorted; equal values kept once (the
+// first in walk order).
+std::vector<SplitEnd> InnerAnchors(const Stretch &s, const SplitChain &chain,
+                                   const ClaimSet &claims, const SplitParams &p,
+                                   std::vector<double> &bound_values)
+{
+  const double L = chain.q.back();
+  const std::int32_t c0 = s.claims.front();
+  if (s.closed && s.claims.size() == 1 && claims.t1_r[c0] - claims.t0_r[c0] >= L - p.tau_id)
+  {
+    return {};
+  }
+  const double span0 = s.t0, span1 = s.closed ? s.t0 + L : s.t1;
+  std::vector<SplitEnd> out;
+  for (const std::int32_t c : s.claims)
+  {
+    for (std::uint8_t side = 0; side < 2; side++)
+    {
+      const double t = side == 0 ? claims.t0_r[c] : claims.t1_r[c];
+      bound_values.push_back(t);
+      for (int k = chain.loop ? -2 : 0; k <= (chain.loop ? 2 : 0); k++)
+      {
+        const double tt = t + static_cast<double>(k) * L;
+        const bool at_start = s.closed && std::abs(tt - span0) <= p.tau_id;
+        if (at_start)
+        {
+          out.push_back({span0, c0, 0, 0});
+        }
+        else if (span0 < tt && tt < span1)
+        {
+          out.push_back({tt, c, side, static_cast<std::int8_t>(k)});
+        }
+      }
+    }
+  }
+  std::stable_sort(out.begin(), out.end(),
+                   [](const SplitEnd &u, const SplitEnd &v) { return u.t < v.t; });
+  out.erase(std::unique(out.begin(), out.end(),
+                        [](const SplitEnd &u, const SplitEnd &v) { return u.t == v.t; }),
+            out.end());
+  return out;
+}
+
+}  // namespace
+
+std::vector<SplitPiece> SplitStretch(const Stretch &s, const SplitChain &chain,
+                                     const ClaimSet &claims, const SplitParams &p)
+{
+  const double L = chain.q.back();
+  std::vector<double> bound_values;
+  std::vector<SplitEnd> anchors = InnerAnchors(s, chain, claims, p, bound_values);
+  if (s.closed)
+  {
+    if (anchors.empty())
+    {
+      if (!std::isfinite(chain.a10))
+      {
+        throw std::invalid_argument(
+            "SplitStretch: an anchor-free loop without its A10 start");
+      }
+      anchors.push_back({s.t0 + FloorMod(chain.a10 - s.t0, L)});  // C2: P2's A10 start
+    }
+    SplitEnd end = anchors.front();
+    end.t += L;
+    end.turn = static_cast<std::int8_t>(end.claim >= 0 ? end.turn + 1 : 0);
+    anchors.push_back(end);
+  }
+  else
+  {
+    const bool joined = s.claims.front() > s.claims.back();  // across a loop's start
+    anchors.insert(anchors.begin(), SplitEnd{s.t0, s.claims.front(), 0,
+                                             static_cast<std::int8_t>(joined ? -1 : 0)});
+    anchors.push_back({s.t1, s.claims.back(), 1, 0});
+  }
+  anchors =
+      JoinSliverIntervals(std::move(anchors), bound_values, chain.loop ? L : 0.0, p.tau_id);
+  std::vector<SplitPiece> pieces;
+  for (std::size_t i = 0; i + 1 < anchors.size(); i++)
+  {
+    const auto cut = CutInterval(anchors[i].t, anchors[i + 1].t, p.l_cap, p.tau_id);
+    for (std::size_t k = 0; k < cut.size(); k++)
+    {
+      const SplitEnd lo = k == 0 ? anchors[i] : SplitEnd{cut[k][0]};
+      const SplitEnd hi = k + 1 == cut.size() ? anchors[i + 1] : SplitEnd{cut[k][1]};
+      if (hi.t > lo.t)
+      {
+        pieces.push_back({s.chain, lo, hi});
+      }
+    }
+  }
+  return pieces;
+}
+
+}  // namespace palace::identv2::split

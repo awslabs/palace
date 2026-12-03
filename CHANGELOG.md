@@ -229,6 +229,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
+    version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
+    in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
+    package's typed lists (the recorded form of P3b's claims, conductors, kept device, items,
+    section homes and its one metal query; the cut problem; THE ONE OWNER LIST with the bit
+    WHOLE_LOOP) and its constants; `identificationv2split.cpp` (an array unit, contraction
+    off) the stretches and the TRUNC_COND runs, the regions within one layer, and the capped
+    cut of a stretch at its claim bounds and P2's A10 start, slivers never dropped. No
+    output, key, schema or value changes with the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

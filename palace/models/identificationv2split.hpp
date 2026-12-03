@@ -1,0 +1,330 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_SPLIT_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_SPLIT_HPP
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <vector>
+
+namespace palace::identv2::split
+{
+
+//
+// PACKAGE P5 OF IDENTIFICATION v2: THE WINDOW SPLIT AND THE CAPS (design note version 5,
+// sha16 7a1f2742fadb546d, with its erratum E1 and rulings P5-R1..R29). Standard library
+// only; on the root, under the switch "IdentificationV2" only. P5 computes in P2's READING
+// arclength t (a claim's t0 / t1 are ClaimSet's t0_r / t1_r) and hands spans in P1's KEPT
+// arclength (the seam, note 7.1). Mesh units throughout; R is the matching radius in them.
+//
+// P3b's lists that P5 reads are held here in their RECORDED FORM: field for field as P3b's
+// note version 3 with its errata names and types them (note 3.4, 3.6), in this namespace so
+// that nothing clashes with P3b's own types when they reach main (the lane's NOTES W1).
+//
+
+using Point2 = std::array<double, 2>;
+using Point3 = std::array<double, 3>;
+
+// THE CONSTANTS (note sec. 10; every value an internal constant under the one switch, in no
+// key and no configuration field). K1 R and K7 tau_id = 4096 eps (X + R) come with the
+// input (SplitParams); K2 D = R + sqrt 2 R is formed there; the rules K5, K12, K16-K19 and
+// C1-C14 are code. K20 is P3's (the layer ids are read); K21 is a test bound only.
+inline constexpr double kWindowCapR = 4.0;      // K3 L_cap,win: M on ONE cluster (P5-R5)
+inline constexpr double kArclengthCapR = 8.0;   // K4 Lambda_cap = 2 L_cap,win: NONE
+inline constexpr double kTieTauOverR = 1.0e-3;  // K6 tau = EPS_G R / S_G: I
+inline constexpr double kModelCutR = 3.0 + 2.68 / 1.9;  // K8 MODEL_CUT_R: M on ONE cluster
+inline constexpr double kKeyMarginR = 0.1;              // K9 the gather's margin: N
+inline constexpr double kContentRadiusR = 3.0;          // K10 r_E: NONE (P5-R13)
+inline constexpr double kContentCapR = 60.0;     // K11 E_cap: G + M, a cost cap (P5-R8)
+inline constexpr double kTemplateRadiusR = 3.0;  // K13 a_drive: NONE (P5-R13)
+inline constexpr double kJunctionGapR = 0.25;    // K14 JGAP: I (S2.4, BC R4)
+inline constexpr int kOwnConductorsMax = 2;  // K17 OWN of 1 or 2; 3+ refused: I (BC R33)
+
+// The lengths of one run (mesh units) from R and X, as the reference's Params.make forms
+// them [B13 params.py:153-169]: D = R + sqrt(2) R, tau = 1e-3 R, tau_id = P1's
+// FilterTolerance(X, R), L_cap,win = 4 R, Lambda_cap = 8 R, d_merge = D.
+struct SplitParams
+{
+  double R = 0.0, X = 0.0, D = 0.0, tau = 0.0, tau_id = 0.0, l_cap = 0.0, lambda_cap = 0.0,
+         d_merge = 0.0;
+};
+SplitParams MakeSplitParams(double R, double X);
+
+// LIST Reason (P3b 12.3): bit indices of ClaimSet.reasons.
+enum ReasonBit : std::uint8_t
+{
+  kReasonMetal3D = 0,
+  kReasonCut = 1,
+  kReasonBent = 2,
+  kReasonCurved = 3,
+  kReasonOblique = 4,
+  kReasonTaper = 5,
+  kReasonFace = 6,
+  kReasonTurnNeighbour = 7
+};
+// ClaimSet.flags (P3b 12.3; E10): bit 0 S_TAPER, bit 1 TAPER_NB, bit 2 TRUNC_COND.
+inline constexpr std::uint8_t kClaimSTaper = 1, kClaimTaperNb = 2, kClaimTruncCond = 4;
+
+// LIST ClaimSet (P3b 12.3): one row a claim, sorted by (chain, t0_k); a claim's id is its
+// row. A TRUNC_COND claim is non-section (P3b 7.4).
+struct ClaimSet
+{
+  std::vector<std::int32_t> chain;
+  std::vector<double> t0_k,
+      t1_k;  // kept-polyline arclength; a loop claim may have t0_k < 0
+  std::vector<double> t0_r, t1_r;  // P2's reading arclength (P5's computation)
+  std::vector<std::uint8_t> section;
+  std::vector<std::uint16_t> reasons;
+  std::vector<std::int8_t> first;
+  std::vector<std::uint8_t> flags;
+};
+
+// LIST DeviceConductors (P3b 12.4): the connected metal, ids 0..n-1 in name order,
+// partition labels only; -1 none (never OWN, W1 or a JGAP side), -2 TWO-PIECES (a welded
+// node).
+inline constexpr std::int32_t kConductorNone = -1, kConductorTwoPieces = -2;
+struct DeviceConductors
+{
+  std::vector<std::int32_t> conductor_of_triangle;
+  std::vector<std::int32_t> conductor_of_subedge;
+  std::vector<std::int32_t> conductor_of_node;
+  std::vector<std::int32_t> conductor_of_piece;
+  std::int32_t n_conductors = 0;
+  std::vector<Point3> name;
+  std::vector<std::uint8_t> alone;
+};
+
+// LIST KeptDevice (P3b 12.6): per kept triangle (S2's order) its outer class (decision
+// 2494) and P3-R1's layer id (-1 a tilted triangle).
+inline constexpr std::uint8_t kOuterNone = 0, kOuterConductor = 1, kOuterOpen = 2,
+                              kOuterOther = 3;
+struct KeptDevice
+{
+  std::vector<std::uint8_t> outer_class;
+  std::vector<std::int32_t> layer;
+};
+
+// LIST ItemSet (P3b 12.7 with erratum E9): the items of K1 that X2's domain test reads.
+enum ItemKind : std::uint8_t
+{
+  kItemLine = 0,
+  kItemBent = 1,
+  kItemEnd = 2,
+  kItemC = 3,
+  kItemF = 4,
+  kItemW = 5,
+  kItemDiel = 6,
+  kItemTrunc = 7,
+  kItemMFace = 8,
+  kItemDFace = 9
+};
+inline constexpr std::uint8_t kItemSideUnread = 1;  // ItemSet.flags bit 0 (E9)
+struct ItemSet
+{
+  std::vector<std::uint8_t> kind;
+  std::vector<Point3> seg_a, seg_b;
+  std::vector<std::int32_t> seg_item;
+  std::vector<std::array<double, 9>> tri;
+  std::vector<std::int32_t> tri_item;
+  std::vector<Point3> plane_p0,
+      plane_n;  // NaN for an edge item; no meaning in a flagged sign
+  std::vector<std::uint8_t> outer_class;
+  std::vector<std::uint8_t> flags;
+};
+
+// LIST SectionHomes (P3b 12.8): handed to P5 only; copied bit for bit into the owner list.
+struct SectionHomes
+{
+  std::vector<std::int64_t> span_off;
+  std::vector<std::int32_t> span_chain;
+  std::vector<double> span_xi0, span_xi1;
+  std::vector<std::int64_t> claim_off;
+  std::vector<std::int32_t> claim;
+  std::vector<std::uint8_t> flags;
+  std::vector<std::int64_t> entry_off;
+  std::vector<std::array<std::int32_t, 8>> entry;
+  std::vector<std::int64_t> band_off;
+  std::vector<std::array<std::int32_t, 3>> band;
+  std::vector<std::uint8_t> varying;
+  std::vector<std::int64_t> facing_off;
+  std::vector<std::int32_t> facing;
+};
+
+// LIST MetalInBox (P3b 12.5; P5-R18): THE ONE QUERY of the metal in a closed plan box on
+// given layers (-1 the tilted walls). P5 builds no index: every search of P5's is one call
+// of the query it is handed (P3b's from commit 6; a test-only linear scan before, note 18
+// (l)).
+struct MetalInBoxQuery
+{
+  double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0;
+  std::vector<std::int32_t> layers;
+};
+struct MetalInBox
+{
+  std::vector<std::int64_t> triangle;
+  std::vector<std::int32_t> conductor;
+  std::vector<std::int64_t> subedge;
+  std::vector<std::int32_t> subedge_conductor;
+  std::vector<std::int32_t> kept_chain;  // the kept segments in the box, sorted by
+  std::vector<std::int32_t> kept_seg;    // (chain, k), k from the chain's kept node 0
+};
+using MetalInBoxFunction = std::function<MetalInBox(const MetalInBoxQuery &)>;
+
+// ONE CHAIN AS P5 READS IT (note 3.1-3.3): P1's kept polyline x (a loop without its first
+// node repeated), P2's reading arclength q of each kept node (q[0] = 0; a loop's closing
+// length appended, so q.size() = x.size() + 1 on a loop, x.size() on an open chain),
+// P3-R1's layer id (-1 tilted) and P2's A10 start of an anchor-free loop (reading arclength
+// in [0, q.back()); NaN on an open chain).
+struct SplitChain
+{
+  bool loop = false;
+  std::vector<Point3> x;
+  std::vector<double> q;
+  std::int32_t layer = -1;
+  double a10 = std::numeric_limits<double>::quiet_NaN();
+};
+
+// THE PROBLEM OF A WINDOW OR A CORNER CUT (note 6.1), one per T3 window and one per corner
+// member, handed to P6; positions in the identification's units. lab = 4 x sheet (0 own, 1
+// facing) + kind (0 SERVED, 1 OWN, 3 OTHER; no GROUND kind 2 is ever written: P5-R2); cond
+// and own are P3b's conductor ids (partition labels); no port field (P5-R7).
+inline constexpr std::uint8_t kFamilyWindow = 0, kFamilyCorner = 1;
+inline constexpr std::int8_t kLabServed = 0, kLabOwn = 1, kLabOther = 3,
+                             kLabFacingSheet = 4;
+inline constexpr std::uint8_t kW1None = 0, kW1ByEdge = 1, kW1ByArea = 2;
+struct CutProblem
+{
+  std::uint8_t family = kFamilyWindow;
+  std::int64_t owner = -1;   // the owner's row in the OwnerList
+  std::int32_t member = -1;  // P3's member id (CORNER only)
+  std::vector<std::vector<Point2>>
+      S;  // the claim polylines, metal on the left as P1's walk
+  double z0 = 0.0, zf = std::numeric_limits<double>::quiet_NaN(), dz_R = 0.0;
+  std::vector<Point2> A, B;
+  std::vector<std::int8_t> lab;
+  std::vector<std::int32_t> cond;
+  std::vector<std::int32_t> own;   // sorted, 1 or 2 ids
+  bool refused_own_count = false;  // 3+ conductors under the served pieces (CONDUCTORS)
+  bool leaves_device = false;      // an outer face within MODEL_CUT_R R of S (C7)
+  std::vector<std::int64_t> truncation_triangle;  // those faces, by kept triangle id,
+  std::vector<std::uint8_t> truncation_class;     // with their outer class (3.7)
+  std::uint8_t w1 = kW1None;
+  bool jgap = false, halved = false;
+  double e_in = 0.0;
+  std::int8_t reason = -1;  // C10: the smallest reason bit over the overlapping claims
+  double ga = 0.0, gb = 0.0, arm_l = 0.0, arm_r = 0.0;  // CORNER: P3's hull and arms
+};
+
+// LIST OwnerList (note 7.1 (a); P5-R22; erratum E1 and P5-R28): THE ONE OWNER LIST of the
+// chip, handed whole to P4 and P6; struct of arrays in P5's order (12.2); a ragged field a
+// CSR; spans in P1's kept arclength from the chain's canonical start (P1's kept node 0).
+// Fields off their tiers hold -1, 0 or an empty CSR (note 18 (n)).
+inline constexpr std::uint8_t kTierSectionHome = 1, kTierCornerMember = 2, kTierWindow = 3,
+                              kTierContent = 4, kTierRawTruncCond = 5;
+// OwnerList.flags: bits 0 S_TAPER and 1 TAPER_NB (T1 only, SectionHomes.flags bit for bit);
+// bit 2 WHOLE_LOOP on every tier (the owner's span is its whole closed chain; then span_xi0
+// = span_xi1 = the canonical start, and no reader takes a meaning from their equality).
+inline constexpr std::uint8_t kOwnerWholeLoop = 4;
+struct OwnerList
+{
+  std::vector<std::uint8_t> tier;
+  std::vector<std::int64_t> owner_id;
+  std::vector<std::int64_t> span_off;
+  std::vector<std::int32_t> span_chain;
+  std::vector<double> span_xi0, span_xi1;
+  std::vector<std::int64_t> prov_off;
+  std::vector<std::int32_t> prov;
+  std::vector<std::int8_t> reason;
+  std::vector<std::uint8_t> flags;
+  std::vector<std::int64_t> entry_off;
+  std::vector<std::array<std::int32_t, 8>> entry;
+  std::vector<std::int64_t> band_off;
+  std::vector<std::array<std::int32_t, 3>> band;
+  std::vector<std::uint8_t> varying;
+  std::vector<std::int64_t> facing_off;
+  std::vector<std::int32_t> facing;
+  std::vector<std::int64_t> region;
+  std::vector<double> e_in, l_cap, diameter, arclength;
+};
+
+// X1 THE STRETCHES (note 4.1; [B13 split.py:24-55]): a maximal run of adjacent non-section
+// claims of a chain that are not flagged TRUNC_COND; a whole such loop is CLOSED; on a loop
+// the runs at both ends of the walk join across the start (t0 < 0 then). claims: ClaimSet
+// ids in walk order.
+struct Stretch
+{
+  std::int32_t chain = -1;
+  double t0 = 0.0, t1 = 0.0;
+  bool closed = false;
+  std::vector<std::int32_t> claims;
+};
+// A maximal run of adjacent TRUNC_COND claims of one chain: ONE tier-5 raw owner (note 4.1,
+// P5-R23 (4)); on a loop the runs at both ends join across the start; whole_loop when every
+// claim of a loop is flagged.
+struct TruncRun
+{
+  std::int32_t chain = -1;
+  std::vector<std::int32_t> claims;
+  bool whole_loop = false;
+};
+struct StretchSet
+{
+  std::vector<Stretch> stretches;    // in (chain, t0) order
+  std::vector<TruncRun> trunc_runs;  // in (chain, walk) order
+};
+StretchSet Stretches(const ClaimSet &claims, const std::vector<SplitChain> &chains);
+
+// X1 THE REGIONS (note 4.1): two stretches of ONE layer are linked when their polylines
+// come closer than D - tau_id (C14's band); a region is a connected component, labelled
+// densely in the order of its smallest stretch. The candidates come from the one query.
+std::vector<std::int64_t> Regions(const std::vector<Stretch> &stretches,
+                                  const std::vector<SplitChain> &chains,
+                                  const SplitParams &p, const MetalInBoxFunction &metal);
+
+// The position of a chain at reading arclength t (a loop's t taken modulo its length; an
+// open chain's clipped to it), linear between kept nodes [B13 split.py:78-86].
+Point3 ChainPosition(const SplitChain &chain, double t);
+
+// An end of a piece: its reading arclength t and, when it is a claim's end, that claim and
+// its side (0 t0, 1 t1) and the turns of the loop added (t = the claim's end + turn x the
+// reading length); claim -1 for an end P5 makes (an X3 cut, a sliver's midpoint, A10).
+struct SplitEnd
+{
+  double t = 0.0;
+  std::int32_t claim = -1;
+  std::uint8_t side = 0;
+  std::int8_t turn = 0;
+};
+struct SplitPiece
+{
+  std::int32_t chain = -1;
+  SplitEnd lo, hi;
+};
+
+// X3 THE CUT OF AN INTERVAL [a, b] (note 4.3; [B13 split.py:119-131]): one piece when
+// b - a <= l_cap + tau_id; else j pieces of exactly l_cap from EACH end inward and the
+// middle in k equal pieces. Adjacent pieces share their end bit for bit; the first starts
+// at a and the last ends at b bit for bit.
+std::vector<std::array<double, 2>> CutInterval(double a, double b, double l_cap,
+                                               double tau_id);
+
+// A sliver interval (<= tau_id) between anchors is never dropped [B13 split.py:218-253]: it
+// joins the neighbour not separated by a claim boundary, else its two anchors become their
+// midpoint; the stretch ends are kept. loop_length > 0 on a loop (claim bounds read modulo
+// it).
+std::vector<SplitEnd> JoinSliverIntervals(std::vector<SplitEnd> anchors,
+                                          const std::vector<double> &claim_bounds,
+                                          double loop_length, double tau_id);
+
+// X3 THE CAPPED SPLIT OF ONE STRETCH (note 4.3; [B13 split.py:142-215; tiers.py:74-81]):
+// anchors = its ends and every claim boundary inside it (a closed stretch of one whole-loop
+// claim: P2's A10 start); each interval cut by CutInterval. Pieces in walk order.
+std::vector<SplitPiece> SplitStretch(const Stretch &stretch, const SplitChain &chain,
+                                     const ClaimSet &claims, const SplitParams &p);
+
+}  // namespace palace::identv2::split
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_SPLIT_HPP
