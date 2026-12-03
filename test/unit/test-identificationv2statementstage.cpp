@@ -706,6 +706,160 @@ TEST_CASE_METHOD(
   CHECK(run.at("FoldPerimeterSha256") == Sha256Hex(bytes("fold_perimeter.json")));
 }
 
+namespace
+{
+
+// A 12 x 3 um PEC sheet (attribute 10) over 2 < x < 14, 7 < y < 10 on the plane z = 2 of a
+// 16 x 16 x 4 um box of tetrahedra (material 1 below the plane, 2 above; the box's sides
+// keep attributes 1 to 6), CREASED along x = 8: the plane's nodes at x > 8 rise by
+// (x - 8) / 1024 (a turn of 0.056 deg; every coordinate exact). P1 hands the crease's three
+// sub-edges on the sheet UNDECIDED and ends the sheet's loop at their two ends on its
+// border; the fold reads them SMOOTH on the metal's own surface (6 um of sheet each side,
+// beyond the section's reach R + sqrt 2 R), so the chains rebuilt after it are one loop of
+// perimeter 30 um.
+mfem::Mesh CreasedSheetMesh()
+{
+  auto box =
+      mfem::Mesh::MakeCartesian3D(16, 16, 2, mfem::Element::TETRAHEDRON, 16.0, 16.0, 4.0);
+  mfem::Array<int> v;
+  std::vector<std::array<int, 3>> sheet;
+  for (int f = 0; f < box.GetNumFaces(); f++)
+  {
+    box.GetFaceVertices(f, v);
+    std::array<double, 3> c{};
+    for (int i = 0; i < v.Size(); i++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        c[d] += box.GetVertex(v[i])[d] / v.Size();
+      }
+    }
+    if (std::abs(c[2] - 2.0) < 1e-12 && c[0] > 2.0 && c[0] < 14.0 && c[1] > 7.0 &&
+        c[1] < 10.0)
+    {
+      sheet.push_back({v[0], v[1], v[2]});
+    }
+  }
+  mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE() + int(sheet.size()));
+  for (int i = 0; i < box.GetNV(); i++)
+  {
+    const double *x = box.GetVertex(i);
+    const double rise = (x[2] == 2.0 && x[0] > 8.0) ? (x[0] - 8.0) / 1024.0 : 0.0;
+    mesh.AddVertex(x[0], x[1], x[2] + rise);
+  }
+  for (int e = 0; e < box.GetNE(); e++)
+  {
+    box.GetElementVertices(e, v);
+    double z = 0.0;
+    for (int i = 0; i < v.Size(); i++)
+    {
+      z += box.GetVertex(v[i])[2];
+    }
+    mfem::Element *element = box.GetElement(e)->Duplicate(&mesh);
+    element->SetAttribute((z < 2.0 * v.Size()) ? 1 : 2);
+    mesh.AddElement(element);
+  }
+  for (int i = 0; i < box.GetNBE(); i++)
+  {
+    mesh.AddBdrElement(box.GetBdrElement(i)->Duplicate(&mesh));
+  }
+  for (const auto &corners : sheet)
+  {
+    mesh.AddBdrElement(new mfem::Triangle(corners.data(), 10));
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, true);
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(test::PerRankTempDir,
+                 "IdentificationV2 statement reads the chains joined after the fold",
+                 "[identificationv2][Serial]")
+{
+  // The review's MAJOR-1 (ruling P2-R42 (1)): the statement reads the chains the fold
+  // leaves. (i) Worker A's fixture nc-hang-q (P1's chains end at its UNDECIDED edges, most
+  // of them read SMOOTH): DecideFolds, RebuildChainsAfterFolds and ClassifyChains in the
+  // seam's order read fewer chains than P1's, one of them through a node where two of P1's
+  // chains end and longer than each. (ii) The seam itself (the review's mutation S2
+  // replaces its rebuild) on CreasedSheetMesh: P1's stage has two open chains (15 um each);
+  // the pass's statement reads one, the loop, with a member beyond either of P1's chains'
+  // ends.
+  identv2::EdgeStageResult p1 = FoldFixtureStage("nc-hang-q"),
+                           stage = FoldFixtureStage("nc-hang-q");
+  const auto folds = identv2::DecideFolds(stage.classification, stage.X, stage.R);
+  const auto joined =
+      identv2::RebuildChainsAfterFolds(stage.classification, stage.X, stage.R);
+  const auto read = identv2::ClassifyChains(stage.classification, joined, stage.X, stage.R);
+  const auto read1 = identv2::ClassifyChains(p1.classification, p1.chains, p1.X, p1.R);
+  // Per node where an open chain of P1's ends, the longest of P1's readings ending there.
+  std::map<std::int64_t, double> end_T;
+  for (std::size_t k = 0; k < p1.chains.chains.size(); k++)
+  {
+    const auto &ch = p1.chains.chains[k];
+    for (const auto i : {ch.node.front(), ch.node.back()})
+    {
+      if (!ch.loop)
+      {
+        end_T[i] = std::max(end_T[i], read1.chains[k].reading.atoms.T);
+      }
+    }
+  }
+  std::size_t through = 0;
+  for (std::size_t k = 0; k < joined.chains.size(); k++)
+  {
+    const auto &n = joined.chains[k].node;
+    for (std::size_t j = 1; j + 1 < n.size(); j++)
+    {
+      const auto it = end_T.find(n[j]);
+      through += (it != end_T.end() && read.chains[k].reading.atoms.T > it->second) ? 1 : 0;
+    }
+  }
+  CAPTURE(folds.edges.size(), joined.chains.size(), p1.chains.chains.size(), through);
+  REQUIRE(read.chains.size() == joined.chains.size());
+  CHECK(joined.chains.size() < p1.chains.chains.size());
+  CHECK(through > 0);
+  auto serial = CreasedSheetMesh();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  IoData iodata(Units(1.0e-6, 1.0e-6));
+  iodata.domains.materials.resize(2);
+  iodata.domains.materials[0].attributes = {1};
+  iodata.domains.materials[1].attributes = {2};
+  iodata.boundaries.pec.attributes = {10};
+  iodata.problem.output = temp_dir.string();
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  identv2::RouteIdentification(request, iodata, mesh, 1.9);
+  CHECK(identv2::RunEdgeStage(iodata, mesh, 1.9).chains.chains.size() == 2);
+  std::vector<std::filesystem::path> passes;
+  for (const auto &e :
+       std::filesystem::directory_iterator(temp_dir / "diagnostics" / "identification-v2"))
+  {
+    passes.push_back(e.path());
+  }
+  REQUIRE(passes.size() == 1);
+  const auto text_of = [&](const std::string &name)
+  {
+    std::ifstream in(passes[0] / name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  // The crease's three sub-edges read SMOOTH; one chain read (the offsets [0, n] of its
+  // points and of its members); off its plane by the crease, so its members but no points
+  // are dumped (ruling P2-R27 (2)); a member past 16 um, beyond the end of either of P1's
+  // chains (15 um).
+  const auto run = nlohmann::json::parse(text_of("stage.json"));
+  CAPTURE(run.value("FoldEdgesUndecided", -1), run.value("FoldEdgesSmooth", -1));
+  CHECK((run.value("FoldEdgesUndecided", 0) == 3 && run.value("FoldEdgesSmooth", 0) == 3));
+  const auto offsets = [&](const std::string &name)
+  { return npy::ParseNpy(text_of(name)).data.size() / sizeof(std::int64_t); };
+  CHECK((offsets("statement_chain_points.npy") == 2 &&
+         offsets("statement_chain_members.npy") == 2));
+  const auto b = npy::Float64Values(npy::ParseNpy(text_of("statement_member_b.npy")));
+  REQUIRE(!b.empty());
+  CHECK(*std::max_element(b.begin(), b.end()) > 16.0);
+}
+
 TEST_CASE("IdentificationV2 fold reads a renumbered mesh as the mesh",
           "[identificationv2][Serial]")
 {
