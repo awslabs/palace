@@ -94,23 +94,25 @@ std::string SchurFactorizationName(LinearSolver type)
 }
 
 template <typename T>
-std::unique_ptr<SchurFactorization<T>> MakeSchurFactorization(
-    LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm, HYPRE_BigInt n_glob,
-    int n_loc, typename SchurFactorization<T>::Coo &&coo,
-    const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows, bool spd,
-    bool refactor, const BlockCyclicGrid *grid, bool discard, std::vector<int> perm_in)
+std::unique_ptr<SchurFactorization<T>>
+MakeSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm,
+                       HYPRE_BigInt n_glob, int n_loc,
+                       typename SchurFactorization<T>::Coo &&coo,
+                       const std::vector<HYPRE_BigInt> &schur_vars, std::vector<int> rows,
+                       bool spd, bool refactor, const BlockCyclicGrid *grid, bool discard,
+                       std::vector<int> perm_in, double blr_tol)
 {
 #if defined(MFEM_USE_MUMPS)
   if (type == LinearSolver::MUMPS)
   {
     return grid
                ? std::make_unique<MumpsSchurSolverT<T>>(
-                     comm, n_glob, n_loc, std::move(coo), schur_vars, kBlrTol, refactor,
+                     comm, n_glob, n_loc, std::move(coo), schur_vars, blr_tol, refactor,
                      spd, std::move(rows), ordering, grid->BlockSize(),
                      grid->NumProcessRows(), grid->NumProcessCols(), discard,
                      std::move(perm_in))
                : std::make_unique<MumpsSchurSolverT<T>>(
-                     comm, n_glob, n_loc, std::move(coo), schur_vars, kBlrTol, refactor,
+                     comm, n_glob, n_loc, std::move(coo), schur_vars, blr_tol, refactor,
                      spd, std::move(rows), ordering, 64, 0, 0, discard, std::move(perm_in));
   }
 #else
@@ -119,20 +121,20 @@ std::unique_ptr<SchurFactorization<T>> MakeSchurFactorization(
   MFEM_CONTRACT_VAR(grid);
   MFEM_CONTRACT_VAR(discard);
   MFEM_CONTRACT_VAR(perm_in);
+  MFEM_CONTRACT_VAR(blr_tol);
 #endif
   return std::make_unique<DirectSchurSolverT<T>>(
       comm, n_glob, n_loc, std::move(coo), schur_vars, std::move(rows), type, ordering);
 }
 
-template std::unique_ptr<SchurFactorization<double>>
-MakeSchurFactorization<double>(LinearSolver, SymbolicFactorization, MPI_Comm, HYPRE_BigInt,
-                               int, SchurFactorization<double>::Coo &&,
-                               const std::vector<HYPRE_BigInt> &, std::vector<int>, bool,
-                               bool, const BlockCyclicGrid *, bool, std::vector<int>);
+template std::unique_ptr<SchurFactorization<double>> MakeSchurFactorization<double>(
+    LinearSolver, SymbolicFactorization, MPI_Comm, HYPRE_BigInt, int,
+    SchurFactorization<double>::Coo &&, const std::vector<HYPRE_BigInt> &, std::vector<int>,
+    bool, bool, const BlockCyclicGrid *, bool, std::vector<int>, double);
 template std::unique_ptr<SchurFactorization<std::complex<double>>>
 MakeSchurFactorization<std::complex<double>>(
     LinearSolver, SymbolicFactorization, MPI_Comm, HYPRE_BigInt, int,
     SchurFactorization<std::complex<double>>::Coo &&, const std::vector<HYPRE_BigInt> &,
-    std::vector<int>, bool, bool, const BlockCyclicGrid *, bool, std::vector<int>);
+    std::vector<int>, bool, bool, const BlockCyclicGrid *, bool, std::vector<int>, double);
 
 }  // namespace palace

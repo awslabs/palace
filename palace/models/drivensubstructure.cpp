@@ -535,10 +535,15 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
                  nd.size.empty() ? 0 : nd.size[0]);
       perm = std::move(nd.perm);
     }
+    // Full rank: BLR at round-off compresses the fronts of an environment little (its
+    // factors by 4% on the 17-transmon QPU at order 2, 30 M rows on 96 processes), and its
+    // clustering takes about 250 B per row of the whole matrix on every process in the
+    // analysis, which on the QPU raised the peak memory of the processes by 40% on average,
+    // with no faster factorization.
     side.schur = MakeSchurFactorization<std::complex<double>>(
         type, ordering, comm, n_sys + ny, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)}, schur_vars, sys.rows,
-        false, true, schur_grid.get(), !expand, std::move(perm));
+        false, true, schur_grid.get(), !expand, std::move(perm), 0.0);
     return;
   }
 
