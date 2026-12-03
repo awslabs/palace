@@ -78,6 +78,51 @@ def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL):
     return [[p[0], p[1], zc, q[0], q[1], zc] for p, q in out]
 
 
+def problem_owned(P, O, M, zc):
+    """P10BC-R60 (the page's A owned, members; S1): the problem's owned slot-0 rows and its members' stretches mapped into
+    the build frame (x_local = (x_dev - O) M^T, snapped as the cut is): (pieces [[x0, y0, zc, x1, y1, zc]], {member: plan
+    polyline}); (None, {}) where the problem gives no owned rows (a version-1 or test problem: the claim is slot 0)."""
+    from .localdev import snap
+    to = lambda p: snap((np.asarray(p, float)[..., :2] - np.asarray(O, float)) @ np.asarray(M, float).T)  # noqa: E731
+    rows = [r for r in P.get("owned") or [] if int(r[2]) == 0 and int(r[0]) == 1]      # OwnershipGroup 1, in order
+    pieces = [[float(v) for v in to(r[5:7])] + [zc] + [float(v) for v in to(r[8:10])] + [zc] for k, r in enumerate(rows)
+              if r[5:11] not in [q[5:11] for q in rows[:k]]]
+    members = {str(m["member"]): to(m["stretch"]) for m in P.get("members") or [] if len(m["stretch"]) >= 2}
+    return (pieces or None), members
+
+
+def seg_dist(P, a, b):
+    """the distances of the points P to the segment a-b and their parameters on it (clipped to [0, 1])."""
+    d = b - a
+    t = np.clip(((P - a) @ d) / max(float(d @ d), 1e-300), 0.0, 1.0)
+    return np.linalg.norm(P - (a + t[:, None] * d[None, :]), axis=1), t
+
+
+def sub_slots(pieces, members, tol):
+    """S1 (P10BC-R60; e2e subslot6.py's construction): the owned pieces split at every covered member's mapped end (a vertex
+    of its mapped stretch within TOL of a piece and inside it; breakpoints closer than TOL are one); a part belongs to member
+    u when its midpoint lies within TOL of u's mapped stretch; the parts of one owner set are ONE sub-slot, the sub-slots in
+    the order of their first part. Returns (sub-slots [[row, ...], ...], {member: [sub-slot, ...]})."""
+    parts = []
+    for s in pieces:
+        a, b, L = np.array(s[:2], float), np.array(s[3:5], float), float(np.hypot(s[3] - s[0], s[4] - s[1]))
+        ts = sorted({0.0, 1.0} | {float(x) for m in members.values() for x, dd in zip(*reversed(seg_dist(m, a, b)))
+                                  if dd < tol and 1e-6 < x < 1.0 - 1e-6})
+        keep = [0.0]
+        for x in ts[1:-1]:
+            if (x - keep[-1]) * L >= tol and (1.0 - x) * L >= tol:
+                keep.append(x)
+        parts += [(a + t0 * (b - a), a + t1 * (b - a), s[2]) for t0, t1 in zip(keep, keep[1:] + [1.0])]
+    own = {u: {k for k, (p, q, _) in enumerate(parts) if min(seg_dist((0.5 * (p + q))[None, :], m[i], m[i + 1])[0][0]
+                                                              for i in range(len(m) - 1)) < tol} for u, m in members.items()}
+    grp = {}
+    for k in range(len(parts)):
+        grp.setdefault(tuple(sorted(u for u in own if k in own[u])), []).append(k)
+    keys = sorted(grp, key=lambda g: min(grp[g]))
+    row = lambda p, q, z: [float(p[0]), float(p[1]), z, float(q[0]), float(q[1]), z]  # noqa: E731
+    return [[row(*parts[k]) for k in grp[g]] for g in keys], {u: [i for i, g in enumerate(keys) if u in g] for u in sorted(own)}
+
+
 def check_partition(pset, zc, owned, other):
     """P10BC-R57: the slots PARTITION the claim plane's edges, else ConfigRefused OWNERSHIP: no owned length off every edge
     of the plane (remainder within G6b's bar), no last-slot piece ON an owned piece (its part over the owned piece's extent,
@@ -189,11 +234,12 @@ def write_json_as_palace_reads(path, cfg):
         json.dump(cfg, f, indent=1)
 
 
-def write_legs(mdir, drive, legs, run, out, R, owned=None):
+def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None):
     """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
     set DRIVE (devcut.drive.make's record) of the cut MDIR. RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
-    directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim). Returns the record,
-    also written to OUT/legs.json (the entry writer reads the slots and each leg's mesh tag from it)."""
+    directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim), MEMBERS {member: its
+    sub-slots} (recorded). The last slot = every other edge piece, the owned pieces removed. Returns the record, also written
+    to OUT/legs.json (the entry writer reads the slots and each leg's mesh tag from it)."""
     w = os.path.join(mdir, "mesh", "w0000")
     with open(os.path.join(mdir, "row.json")) as f:
         W = json.load(f)["windows"][0]
@@ -204,7 +250,7 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None):
     zc, claim = float(W["z"]), W["claim_segments"]
     owned = owned if owned is not None else [claim]
     os.makedirs(out, exist_ok=True)
-    other = other_pieces(pset, zc, claim, box, R)
+    other = other_pieces(pset, zc, [s for slot in owned for s in slot], box, R)
     try:                                   # P10BC-R57: no ownership file whose slots do not partition the edges
         check_partition(pset, zc, owned, other)
     except ConfigRefused as r:
@@ -214,6 +260,8 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None):
         raise
     n = write_ownership(os.path.join(out, "ownership.csv"), owned, other, R)
     rec = {"slots": n, "owned_slots": len(owned), "legs": []}
+    if members:
+        rec["members"] = {u: members[u] for u in sorted(members)}
     made = []
     try:                                   # every leg's configuration made before any is written (P10BC-R39)
         for name, tag in legs:
