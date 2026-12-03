@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-2-0",
+  "$id": "urn:palace:schema:8-3-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3832,6 +3832,51 @@
           "type": "boolean",
           "description": "Sum `surface-response-matrix.csv` entries over physical edges before writing. The output retains one synthetic edge per interface and matching radius, reducing coupon output size while preserving the interface-aggregated core- and full-patch response operators.",
           "default": false
+        },
+        "CellMatrix": {
+          "type": "object",
+          "description": "The cut-cell matrix of the energy-consistent total, written beside `domain-response-matrix.csv` (absent by default; requires `ResponseMatrix`): for each owned slot at the cut-cell rule's levels 2 and 3, `cell-response-matrix.csv` (one half of the integral over the cell of eps grad phi_i . grad phi_j over every prescribed-potential source) and `cell-volume.csv` (the cell's meshed volume, or area in 2D, and centroid). The cell of a slot is the set of points within the radius of the cell's segments whose nearest segment belongs to the slot (ties to the smaller slot): in 3D the Signature rows of one `OwnershipDataFile` group (Boundary rows refused), in 2D inline point `Sites` with their `Radius`.",
+          "additionalProperties": false,
+          "required": ["OwnedSlots"],
+          "properties": {
+            "OwnershipDataFile": {
+              "type": "string",
+              "minLength": 1,
+              "description": "3D: the interface ownership file whose Signature rows and radius make the cells (the format of the dielectric `OwnershipDataFile`)."
+            },
+            "OwnershipGroup": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "3D: the ownership group of the cells."
+            },
+            "Radius": {
+              "type": "number",
+              "exclusiveMinimum": 0.0,
+              "description": "2D: the cells' radius, in mesh units."
+            },
+            "Sites": {
+              "type": "array",
+              "minItems": 1,
+              "description": "2D: the point sites [x, y, slot] (mesh units), each on the boundary of the meshed domain (a section's metal edge).",
+              "items": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "OwnedSlots": {
+              "type": "array",
+              "minItems": 1,
+              "description": "The slots whose cells are written.",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
         },
         "ResponseArchive": {
           "type": "object",

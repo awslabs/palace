@@ -19,6 +19,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE CUT-CELL MATRIX OF THE ENERGY-CONSISTENT TOTAL (ruling P7-R55, decision 2525; part
+    A): a new key `"Solver"`/`"Electrostatic"`/`"CellMatrix"` (absent by default: without
+    it no new code runs and every output is unchanged) writes, beside
+    `domain-response-matrix.csv`, for each owned slot at the cut-cell rule's levels 2 and 3,
+    `cell-response-matrix.csv` (one half of the integral over the cell of eps grad phi_i .
+    grad phi_j over every prescribed-potential source) and `cell-volume.csv` (the cell's
+    meshed volume, or area in 2D, and centroid). The cell of a slot: the points within the
+    radius of the Signature rows of an ownership group (3D) or of inline point `"Sites"`
+    (2D) whose nearest segment belongs to the slot. The rule
+    (`palace/models/cutcellrule.hpp`, one routine for the builders' legs and, later, the
+    device run): red sub-elements (the octahedron split along its shortest diagonal, ties by
+    coordinates), the field's order-(2p - 2) rule on each, the indicator at the rule's
+    points, sub-elements proved inside or outside by the distance's Lipschitz bound taken
+    whole (a curved element's radius bounded by the Bernstein form of its Jacobian).
+    Requires `"ResponseMatrix"`; refused in a response-archive mode, for a group with
+    Boundary rows, and for a 2D site with no boundary node within 1e-9 of the radius.
+    SchemaVer 8-3-0
   - A CURVED MESH UNDER ADAPTIVE ROUNDS IS NAMED AT LOAD (spec S1.76, decision 2426 (b)):
     when the mesh geometry is curved (nodes of order 2 or higher, `"Model"`/
     `"RemoveCurvature"` not set), the surface-response correction of an electrostatic,

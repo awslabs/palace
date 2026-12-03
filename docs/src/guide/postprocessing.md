@@ -174,7 +174,12 @@ file. These include:
     matching radius. Coupon generation enables `AggregateResponseMatrix` to sum physical
     edges by interface and matching radius before writing. It also writes
     `domain-response-matrix.csv`, the domain-energy response over the same prescribed
-    potential basis. Driven, eigenmode, and
+    potential basis. With
+    [`CellMatrix`](../config/reference.md#config-solver-electrostatic-cellmatrix) it also
+    writes `cell-response-matrix.csv` and `cell-volume.csv`: the same quadratic form over
+    the cut cell of each owned slot (the points within the radius of the cell's segments
+    whose nearest segment is the slot's) at the cut-cell rule's levels 2 and 3, and the
+    cell's meshed volume and centroid. Driven, eigenmode, and
     two-dimensional boundary-mode simulations can apply a compatible
     fabrication-process library with
     [`Solver.SurfaceResponseCorrection`](../config/reference.md#config-solver-surfaceresponsecorrection).
