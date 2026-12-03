@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
@@ -133,7 +134,41 @@ struct HandChains
     }
     chains.chains.push_back(std::move(ch));
   }
+  // A chain given with P1's metal normals of its pieces (rows), for chains off the z
+  // planes.
+  void AddWithNormals(const std::vector<identv2::Point3> &nodes,
+                      const std::vector<identv2::Point3> &n_metal, bool loop = false)
+  {
+    identv2::EdgeChain ch;
+    ch.loop = loop;
+    for (std::size_t i = 0; i < nodes.size(); i++)
+    {
+      ch.node.push_back(std::int64_t(classification.node.size()));
+      classification.node.push_back(nodes[i]);
+      ch.kept.push_back(i);
+    }
+    for (const auto &m : n_metal)
+    {
+      ch.piece.push_back(std::int64_t(classification.n_metal.size()));
+      classification.n_metal.push_back(m);
+    }
+    chains.chains.push_back(std::move(ch));
+  }
 };
+
+// The same chains turned by deg about the x axis (nodes and metal normals alike).
+HandChains TurnedAboutX(HandChains h, double deg)
+{
+  const double a = deg * std::numbers::pi / 180.0, c = std::cos(a), s = std::sin(a);
+  for (auto *rows : {&h.classification.node, &h.classification.n_metal})
+  {
+    for (auto &p : *rows)
+    {
+      p = {p[0], c * p[1] - s * p[2], s * p[1] + c * p[2]};
+    }
+  }
+  return h;
+}
 
 }  // namespace
 
@@ -226,20 +261,30 @@ TEST_CASE(
   }
 }
 
-TEST_CASE("IdentificationV2 statement stage lists chains off the z planes (temporary stop)",
+TEST_CASE("IdentificationV2 statement stage reads a chain off the z planes in its frame",
           "[identificationv2][Serial]")
 {
-  // Ruling P2-R27 (2), TEMPORARY (the integration round wires the fold page's frame of a
-  // plane and removes it): a chain whose z spreads beyond the length guard is listed in
-  // non_planar and not read; the seam stops on it. The chains in a plane are read.
+  // Ruling P2-R27 (2): a chain whose z spreads beyond the length guard is read in its own
+  // plane's frame (the fold page's FrameOffZPlane: n = u x n_metal, lexicographically
+  // positive); its metal side by P1's count in that frame (here the metal on the right);
+  // one whose nodes leave that plane is read in it anyway and listed in non_planar.
   HandChains hand;
   hand.Add({{0.0, 0.0, 0.0}, {10.0, 0.0, 0.0}, {10.0, 10.0, 0.0}});
   hand.Add({{0.0, 20.0, 0.0}, {10.0, 20.0, 1.0}, {20.0, 20.0, 2.0}});
+  // Its nodes off its own plane too (z 0, 0, 1, 5): read in that plane anyway, and listed.
+  hand.Add({{0.0, 40.0, 0.0}, {10.0, 40.0, 0.0}, {10.0, 50.0, 1.0}, {0.0, 50.0, 5.0}});
   const auto stage = identv2::ClassifyChains(hand.classification, hand.chains, 100.0, 1.9);
-  CHECK(stage.non_planar == std::vector<std::size_t>{1});
-  CHECK((!stage.chains[1].frame.planar && !stage.chains[1].frame.z_plane));
-  CHECK(stage.chains[1].reading.atoms.P.empty());
-  CHECK(stage.chains[0].frame.planar);
+  CHECK(stage.non_planar == std::vector<std::size_t>{2});
+  CHECK((!stage.chains[2].frame.planar && !stage.chains[2].frame.z_plane));
+  CHECK((!stage.chains[2].reading.atoms.P.empty() && stage.chains[2].reading.metal_left));
+  CHECK((stage.chains[1].frame.planar && !stage.chains[1].frame.z_plane));
+  const double N = std::sqrt(101.0);
+  CHECK(std::abs(stage.chains[1].frame.normal[0] - 1.0 / N) < 1e-15);
+  CHECK(std::abs(stage.chains[1].frame.normal[2] + 10.0 / N) < 1e-15);
+  CHECK(stage.chains[1].frame.e1 == std::array<double, 3>{0.0, 1.0, 0.0});
+  CHECK(!stage.chains[1].reading.atoms.P.empty());
+  CHECK(!stage.chains[1].reading.metal_left);
+  CHECK((stage.chains[0].frame.planar && stage.chains[0].frame.z_plane));
   CHECK(!stage.chains[0].reading.atoms.P.empty());
   // metal_left by P1's count of the raw pieces: a tie reads left, a majority right reads
   // right (design note 2.2 (d)).
@@ -250,9 +295,101 @@ TEST_CASE("IdentificationV2 statement stage lists chains off the z planes (tempo
   const auto read = identv2::ClassifyChains(sides.classification, sides.chains, 100.0, 1.9);
   CHECK((read.chains[0].reading.metal_left && !read.chains[1].reading.metal_left));
   // Ruling P2-R31 (2): the chains read with the metal on their right are counted (printed
-  // and recorded in stage.json), never reversed; a chain off the z planes is not read.
-  CHECK(identv2::StatementChainsMetalOnRight(stage) == 0);
+  // and recorded in stage.json), never reversed; off the z planes by the count in the
+  // frame.
+  CHECK(identv2::StatementChainsMetalOnRight(stage) == 1);
   CHECK(identv2::StatementChainsMetalOnRight(read) == 1);
+}
+
+TEST_CASE("IdentificationV2 statement stage reads a turned layout as the flat one",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R27 (2) (base 13 curve.py plane_coords: a rigid motion of the layout reads
+  // the same chain): a corner and a four-sided pad loop (no right angle: no class line),
+  // flat and turned about x by -30 and -90 degrees off the z planes, read in their frames:
+  // the same metal side, members and classes, keys within 1e-9; the frame is the turned
+  // plane's (e1 = x, e2 = the turned y).
+  const double R = 1.9e-6, X = 2e-4;
+  HandChains flat;
+  flat.Add({{-1e-4, 0.0, 0.0}, {0.0, 0.0, 0.0}, {-1e-5, 1e-4, 0.0}});
+  flat.Add({{5e-5, -1.5e-4, 0.0},
+            {1.5e-4, -1.4e-4, 0.0},
+            {1.4e-4, -5e-5, 0.0},
+            {6e-5, -6e-5, 0.0}},
+           true);
+  const auto a = identv2::ClassifyChains(flat.classification, flat.chains, X, R);
+  const identv2::Guard guard(a.X);
+  for (const double deg : {-30.0, -90.0})
+  {
+    CAPTURE(deg);
+    const double t = deg * std::numbers::pi / 180.0;
+    const auto turned = TurnedAboutX(flat, deg);
+    const auto b = identv2::ClassifyChains(turned.classification, turned.chains, X, R);
+    CHECK(b.non_planar.empty());
+    for (std::size_t k = 0; k < 2; k++)
+    {
+      CAPTURE(k);
+      const auto &fa = a.chains[k], &fb = b.chains[k];
+      CHECK((fb.frame.planar && !fb.frame.z_plane));
+      CHECK(std::abs(fb.frame.e1[0] - 1.0) < 1e-15);
+      CHECK((std::abs(fb.frame.e2[1] - std::cos(t)) < 1e-15 &&
+             std::abs(fb.frame.e2[2] - std::sin(t)) < 1e-15));
+      CHECK(fb.reading.metal_left == fa.reading.metal_left);
+      REQUIRE(fb.reading.clusters.size() == fa.reading.clusters.size());
+      for (std::size_t m = 0; m < fa.reading.clusters.size(); m++)
+      {
+        const auto &ma = fa.reading.clusters[m], &mb = fb.reading.clusters[m];
+        CHECK(mb.cls == ma.cls);
+        CHECK((std::abs(mb.a - ma.a) < 1e-9 && std::abs(mb.b - ma.b) < 1e-9));
+        CHECK(std::abs(mb.theta - ma.theta) < 1e-9);
+      }
+      REQUIRE(fb.kept_s.size() == fa.kept_s.size());
+      for (std::size_t i = 0; i < fa.kept_s.size(); i++)
+      {
+        CHECK(std::abs(fb.kept_s[i] - fa.kept_s[i]) < 1e-9);
+      }
+      const auto pa = identv2::Read(guard, fa.reading, fa.kept_s);
+      const auto pb = identv2::Read(guard, fb.reading, fa.kept_s);
+      CHECK(pb.code == pa.code);
+      CHECK(pb.nsub == pa.nsub);
+    }
+  }
+  CHECK(!a.chains[0].reading.clusters.empty());
+  CHECK(!a.chains[1].reading.clusters.empty());
+}
+
+TEST_CASE(
+    "IdentificationV2 statement stage reads the layers a chain off the z planes meets",
+    "[identificationv2][Serial]")
+{
+  // Ruling P2-R27 (1)-(2) (base 13 curve.py context_nodes): a chain off the z planes (a
+  // wall in the plane y = -2 um, its top 0.4 um below a sheet's layer z = 0) reads as
+  // context the kept nodes of the layers it meets within D R + gL in 3D, in its own frame;
+  // it is no other of any chain. 0.6 um lower its top leaves the layer's link (0.5 um): no
+  // context.
+  const double R = 1.9e-6, X = 2e-4, h = std::hypot(10.0, 99.0);
+  for (const double dz : {0.0, -6e-7})
+  {
+    CAPTURE(dz);
+    HandChains hand;
+    hand.Add({{-1e-4, 0.0, 0.0}, {0.0, 0.0, 0.0}, {-1e-5, 1e-4, 0.0}});
+    hand.AddWithNormals({{1e-6, -2e-6, -1e-4 + dz},
+                         {1e-6, -2e-6, -4e-7 + dz},
+                         {1e-4, -2e-6, -1.04e-5 + dz}},
+                        {{1.0, 0.0, 0.0}, {-10.0 / h, 0.0, -99.0 / h}});
+    const auto both = identv2::ClassifyChains(hand.classification, hand.chains, X, R);
+    const auto &sheet = both.chains[0], &wall = both.chains[1];
+    CHECK((sheet.frame.z_plane && wall.frame.planar && !wall.frame.z_plane));
+    CHECK(wall.frame.e2 == std::array<double, 3>{0.0, 0.0, -1.0});
+    CHECK((wall.reading.metal_left && sheet.reading.metal_left));
+    REQUIRE(wall.reading.clusters.size() == 1);
+    REQUIRE(sheet.reading.clusters.size() == 1);
+    CHECK(!sheet.reading.clusters[0].ctx.has_value());  // the wall is no other of the sheet
+    const auto &ctx = wall.reading.clusters[0].ctx;
+    CHECK(ctx.has_value() == (dz == 0.0));
+    CHECK(std::abs(ctx.value_or(0.0) - (dz == 0.0 ? std::hypot(1.0, 0.4) / 1.9 : 0.0)) <
+          1e-9);
+  }
 }
 
 TEST_CASE("IdentificationV2 seam stops by name off the profile radius 1.9 um",
@@ -267,20 +404,6 @@ TEST_CASE("IdentificationV2 seam stops by name off the profile radius 1.9 um",
                     ContainsSubstring("IDENTIFICATION v2 STOP (ruling P2-R2)"));
   CHECK_THROWS_WITH(identv2::StopOnProfile(2.0),
                     ContainsSubstring("this run's matching radius is 2 um"));
-}
-
-TEST_CASE("IdentificationV2 seam stops by name on chains off the z planes (temporary stop)",
-          "[identificationv2][Serial]")
-{
-  // Ruling P2-R27 (2), TEMPORARY: THE INTEGRATION ROUND REMOVES THIS STOP when it wires the
-  // fold page's frame of a plane (a design with an air bridge or a bump's rim must not stop
-  // a run on our main).
-  using Catch::Matchers::ContainsSubstring;
-  CHECK_NOTHROW(identv2::StopOnChainsOffZPlanes(0));
-  CHECK_THROWS_WITH(
-      identv2::StopOnChainsOffZPlanes(3),
-      ContainsSubstring("IDENTIFICATION v2 STOP (ruling P2-R27, temporary): 3 "
-                        "chains do not lie in a plane z = const"));
 }
 
 TEST_CASE("IdentificationV2 statement dump writes its named files at kept nodes and ends",

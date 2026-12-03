@@ -60,14 +60,11 @@ void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     const IoData &iodata, const mfem::ParMesh &mesh, double matching_radius);
 
-// THE SEAM's NAMED STOPS of package P2 (P1's form: each on every process alike, its
-// argument a global quantity). PERMANENT in version 1 (ruling P2-R2; design note 8.4): the
-// class statement reads at the library radius 1.9 um only, |R_um / 1.9 - 1| <= 1e-12.
+// THE SEAM's NAMED STOP of package P2 (P1's form: on every process alike, its argument a
+// global quantity). PERMANENT in version 1 (ruling P2-R2; design note 8.4): the class
+// statement reads at the library radius 1.9 um only, |R_um / 1.9 - 1| <= 1e-12. (A chain
+// off the z planes is read in its own plane's frame: ruling P2-R27 (2).)
 void StopOnProfile(double R_um);
-// TEMPORARY (ruling P2-R27 (2); THE INTEGRATION ROUND REMOVES IT when it wires the fold
-// page's frame of a plane): version 1 reads no chain off the z planes; chains = the count
-// ClassifyChains lists on the root, broadcast.
-void StopOnChainsOffZPlanes(std::int64_t chains);
 
 struct EdgeClassification;
 struct ChainSet;
@@ -135,10 +132,11 @@ std::string FoldPerimeterFile(const FoldDecision &folds, const EdgeClassificatio
                               const ChainSet &chains, double X, double R,
                               double length_scale);
 
-// THE CHAINS READ WITH THE METAL ON THEIR RIGHT (ruling P2-R31 (2)): the chains read in
-// their planes whose metal_left is false (where P1's exact z test gives C4's direction and
-// P2's plane rule holds the chain planar); the statement reads them so (never reversed in
-// P2). Printed in the stage's console block and recorded in stage.json.
+// THE CHAINS READ WITH THE METAL ON THEIR RIGHT (ruling P2-R31 (2)): the chains whose
+// metal_left is false (in a plane z = const where P1's exact z test gives C4's direction
+// and P2's plane rule holds the chain planar; off the z planes, by the count in its frame);
+// the statement reads them so (never reversed in P2). Printed in the stage's console block
+// and recorded in stage.json.
 std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage);
 
 }  // namespace palace::identv2

@@ -120,13 +120,17 @@ std::vector<T> FoldColumn(const FoldDecision &folds, F &&field)
 }
 
 // The kept polyline's point (nondimensional) at reading arclength s (ks: the kept nodes'
-// arclengths, statement um): on the chord whose ends hold s (a loop's last chord closes it,
-// s modulo the loop's length), linearly; an open chain's s beyond an end reads that end.
+// arclengths, statement um, in the chain's frame): on the chord whose ends hold s (a loop's
+// last chord closes it, s modulo the loop's length), linearly; an open chain's s beyond an
+// end reads that end.
 Point3 KeptPointAt(const EdgeClassification &c, const EdgeChain &ch,
-                   std::span<const double> ks, double scale, double s)
+                   const ChainFrame &frame, std::span<const double> ks, double scale,
+                   double s)
 {
   const std::size_t n = ks.size();
   auto at = [&](std::size_t i) -> const Point3 & { return c.node[ch.node[ch.kept[i]]]; };
+  const auto along = [&](const Point3 &p, const std::array<double, 3> &e)
+  { return (p[0] * e[0] + p[1] * e[1] + p[2] * e[2]) * scale; };
   if (n < 2)
   {
     return n ? at(0) : Point3{0.0, 0.0, 0.0};
@@ -135,7 +139,9 @@ Point3 KeptPointAt(const EdgeClassification &c, const EdgeChain &ch,
   if (ch.loop)
   {
     const Point3 &a = at(n - 1), &b = at(0);
-    T += ChordNorm(scale * (b[0] - a[0]), scale * (b[1] - a[1]));
+    T += frame.z_plane ? ChordNorm(scale * (b[0] - a[0]), scale * (b[1] - a[1]))
+                       : ChordNorm(along(b, frame.e1) - along(a, frame.e1),
+                                   along(b, frame.e2) - along(a, frame.e2));
     s -= T * std::floor(s / T);
   }
   std::size_t j = std::upper_bound(ks.begin(), ks.end(), s) - ks.begin();
@@ -194,7 +200,8 @@ std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResul
     }
     for (const double s : p.s)
     {
-      const Point3 x = KeptPointAt(c, chains.chains[res.chain], res.kept_s, stage.scale, s);
+      const Point3 x =
+          KeptPointAt(c, chains.chains[res.chain], res.frame, res.kept_s, stage.scale, s);
       p.xyz.insert(p.xyz.end(),
                    {x[0] * length_scale, x[1] * length_scale, x[2] * length_scale});
     }

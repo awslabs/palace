@@ -161,11 +161,12 @@ void PrintFoldStage(MPI_Comm comm, const FoldDecision &folds, double length_scal
 void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
                          const StatementDump &dump, const StatementStageCost &cost)
 {
-  std::int64_t read = 0, turn = 0;
+  std::int64_t z_plane = 0, turn = 0;
   for (const auto &c : st.chains)
   {
-    read += c.frame.planar ? 1 : 0;
+    z_plane += c.frame.z_plane ? 1 : 0;
   }
+  const auto read = std::int64_t(st.chains.size());
   const std::int64_t metal_right = StatementChainsMetalOnRight(st);
   for (const auto cls : dump.member_cls)
   {
@@ -175,11 +176,12 @@ void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
   Mpi::Print(
       comm,
       "IDENTIFICATION v2: class statement (package P2) on the root: {:d} chains after the "
-      "fold read in their planes z = const ({:d} with the metal on the right); {:d} "
+      "fold read, {:d} in their planes z = const and {:d} in their own plane's frame ({:d} "
+      "of them not within the length guard of it); {:d} with the metal on the right; {:d} "
       "members ({:d} TURN, {:d} WINDOW); {:d} points dumped (the kept nodes and the "
       "members' ends); scale 1.9 / R = {:.17g}, X = {:.17g} statement um\n",
-      read, metal_right, members, turn, members - turn, std::int64_t(dump.s.size()),
-      st.scale, st.X);
+      read, z_plane, read - z_plane, std::int64_t(st.non_planar.size()), metal_right,
+      members, turn, members - turn, std::int64_t(dump.s.size()), st.scale, st.X);
   Mpi::Print(comm,
              "IDENTIFICATION v2: class statement: root memory {:d} B before; process "
              "high-water mark {:d} B before, {:d} B after; {:.2f} s, the dump's reading "
@@ -221,7 +223,7 @@ std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage)
   std::int64_t n = 0;
   for (const auto &c : stage.chains)
   {
-    n += (c.frame.planar && !c.reading.metal_left) ? 1 : 0;
+    n += c.reading.metal_left ? 0 : 1;
   }
   return n;
 }
@@ -265,7 +267,6 @@ void RouteIdentification(
   StatementStageResult statement;
   StatementDump statement_dump;
   StatementStageCost cost;
-  std::int64_t off_plane = 0;
   if (Mpi::Root(comm))
   {
     files = EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds);
@@ -279,13 +280,9 @@ void RouteIdentification(
     statement = ClassifyChains(stage.classification, chains, stage.X, stage.R);
     const auto dump_at = std::chrono::steady_clock::now();
     statement.seconds = std::chrono::duration<double>(dump_at - read_at).count();
-    off_plane = std::int64_t(statement.non_planar.size());
-    if (off_plane == 0)
-    {
-      statement_dump = StatementDumpArrays(
-          statement,
-          StatementDumpPointsOf(statement, stage.classification, chains, length_scale));
-    }
+    statement_dump = StatementDumpArrays(
+        statement,
+        StatementDumpPointsOf(statement, stage.classification, chains, length_scale));
     fold_perimeter = FoldPerimeterFile(folds, stage.classification, chains, stage.X,
                                        stage.R, length_scale);
     cost.dump_seconds =
@@ -293,8 +290,6 @@ void RouteIdentification(
     cost.high_water_after = memory_reporting::GetPeakMemory();
     statement.peak_gb = double(cost.high_water_after) / 1e9;
   }
-  Mpi::Broadcast(1, &off_plane, 0, comm);
-  StopOnChainsOffZPlanes(off_plane);
   PrintFoldStage(comm, folds, length_scale, cost.fold_seconds);
   PrintStatementStage(comm, statement, statement_dump, cost);
   // The dump for the bridge (design note 7): one directory per pass of the seam.
@@ -319,16 +314,6 @@ void StopOnProfile(double R_um)
                   << fmt::format("{:.17g}", R_um)
                   << " um (|R / 1.9 - 1| above 1e-12): the statement's windows at another "
                      "radius are a rule question (design note 2.2 (c)).");
-}
-
-void StopOnChainsOffZPlanes(std::int64_t chains)
-{
-  MFEM_VERIFY(chains == 0,
-              "IDENTIFICATION v2 STOP (ruling P2-R27, temporary): "
-                  << chains
-                  << " chains do not lie in a plane z = const (the spread of their z is "
-                     "beyond the length guard); version 1 reads no chain off the z planes "
-                     "until the fold page's frame of a plane is wired.");
 }
 
 }  // namespace palace::identv2

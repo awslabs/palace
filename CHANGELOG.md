@@ -135,9 +135,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     With the developer switch `"IdentificationV2"` on, the statement now runs after P1's edge
     stage on the root (`identificationv2statementstage.cpp`: the chains read at 1.9 / R in
     their planes, their context within D R + gL) and writes its dump beside P1's
-    (`identificationv2statementdump.cpp`), with two named stops: a library radius other
-    than 1.9 um, and (until the fold page's frame is wired) a chain off the z planes. The
-    chains read with the metal on their right are counted in the stage's console block and
+    (`identificationv2statementdump.cpp`), with one named stop, a library radius other than
+    1.9 um; a chain off the z planes is read in its own plane's frame (the fold page's
+    `FrameOffZPlane`), its context the kept nodes of the layers it meets. The chains read
+    with the metal on their right are counted in the stage's console block and
     in `stage.json` (`StatementChainsMetalOnRight`). The fold decision runs first (the next
     entry's `DecideFolds`, in place on the root's classification once P1's files are made,
     then `RebuildChainsAfterFolds`): the statement reads the chains after it; the fold's

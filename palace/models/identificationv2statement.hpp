@@ -423,10 +423,11 @@ TailCode TailClass(const Guard &guard, std::span<const SubCluster> keys, bool me
 // R = 1.9 um only: |R_um / 1.9 - 1| <= kProfileUnitTolerance; otherwise a named stop.
 bool ProfileAccepted(double R_um);
 
-// A chain's 2D frame (design note 2.3): planar by PlanarChain (ruling P3-R1 (a)); a chain
-// in a plane z = const reads (x, y) as they are (z_plane, its plane's z); any other plane
-// reads in the basis e1, e2 of its normal (fold-pin's FP-NORM / FP-NAXIS form, set by stage
-// B5).
+// A chain's 2D frame (design note 2.3): z_plane by PlanarChain (ruling P3-R1 (a)); a chain
+// in a plane z = const reads (x, y) as they are (z its raw nodes' smallest z); any other
+// plane reads in the basis e1, e2 of its normal (the fold page's FP-NORM / FP-NAXIS form,
+// FrameOffZPlane; ruling P2-R27 (2)), planar when every node lies within the length guard
+// of it.
 struct ChainFrame
 {
   bool planar = true, z_plane = true;
@@ -448,8 +449,9 @@ struct StatementChainResult
 
 // The stage's result: the scale 1.9 / R (kept nodes, nondimensional, x scale = statement
 // um; ruling P2-R2), the guard's domain X in statement um (the filter's X x scale), every
-// chain's reading in ChainSet order, the chains read with no plane (named in a console
-// line), and the stage's seconds and root peak (stage.json, P1's keys).
+// chain's reading in ChainSet order, the chains off the z planes not within the length
+// guard of their own plane (read in it anyway; counted in the console line), and the
+// stage's seconds and root peak (stage.json, P1's keys).
 struct StatementStageResult
 {
   double scale = 0.0, X = 0.0;
@@ -497,9 +499,10 @@ std::map<std::string, std::string> StatementDumpFiles(const StatementDump &dump,
 
 // THE STATEMENT ON P1's CHAINS (ClassifyChains; design note 1.1 (c), 2.3, 8.1): each kept
 // chain scaled, put in its frame, its context the other planar chains' kept nodes of its
-// plane within D R + gL (a k-d tree per plane, identificationv2kdtree.hpp; the guarded
-// compare at 10a:815:86 decides), read by StageA and StageB; X and R in the
-// classification's units.
+// layer within D R + gL (a k-d tree per layer, identificationv2kdtree.hpp; the guarded
+// compare at 10a:815:86 decides; a chain off the z planes: the kept nodes of the layers it
+// meets within D R + gL in 3D, in its frame, and it is no other of any chain), read by
+// StageA and StageB; X and R in the classification's units.
 StatementStageResult ClassifyChains(const EdgeClassification &classification,
                                     const ChainSet &chains, double X, double R);
 
