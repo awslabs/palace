@@ -281,6 +281,7 @@ struct Placement
   std::string build;
   std::array<int, 2> reading = {0, 0};
   std::string fallback;
+  std::vector<std::string> passed_over;  // per candidate passed over, in rank: its word
 };
 
 // The developer list {"Placements": [{"Owner", "Candidates": [{"Build", "Reading": [i_r,
@@ -339,11 +340,14 @@ std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x);   // u
 std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n);  // unit
 
 // THE PASS-OVER (page I3 and R's footer; ruling P7-R36): each placement of `block` is
-// served by its first candidate in rank whose index row is BUILT, read whole (R1 to R11)
-// and not refused, a 3D wall, whose reading pair composes a frame (READING); a candidate
-// refused is passed over to the next. Every candidate read is held (read once, kept). None
-// serves: `build` empty, `fallback` NOT-BUILT where no candidate's row is BUILT and one is
-// NOT-BUILT, else STAMP (the page's 'none passes'). Not collective.
+// served by its first candidate in rank whose index row is BUILT (a 3D build; in a product
+// library the key's SERVED build, SCH-R22), read whole (R1 to R11) and not refused, not
+// built for a box (I4: never offered; ruling P7-R45), a 3D wall, whose reading pair
+// composes a frame; a candidate passed over adds its word to `passed_over`: LISTING (not
+// listed), its row's state (NOT-BUILT, WALL), FAMILY, SERVED, its refusal's check, BOX,
+// READING. Every candidate read is held (read once, kept). None serves: `build` empty,
+// `fallback` NOT-BUILT where no candidate's row is BUILT and one is NOT-BUILT, else STAMP
+// (the page's 'none passes'). Not collective.
 void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
                      const fs::path &store, const StoreIndex &index,
                      const StoreReadOptions &options);

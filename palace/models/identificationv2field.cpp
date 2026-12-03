@@ -2266,6 +2266,7 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
   {
     p.build.clear();
     p.fallback.clear();
+    p.passed_over.clear();
     bool built = false, not_built = false;  // among the candidates' index rows
     for (const auto &c : p.candidates)
     {
@@ -2274,19 +2275,32 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
                        [&](const StoreIndexRow &r) { return r.name == c.build; });
       built = built || (row != index.rows.end() && row->state == "BUILT");
       not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
-      if (row == index.rows.end() || row->state != "BUILT")
-      {
-        continue;  // only a BUILT build serves (R10's STATE): never read for it
+      std::string word;  // why this candidate is passed over (none: it serves)
+      if (row == index.rows.end() || row->state != "BUILT" || row->family != "3D" ||
+          (!index.test && !row->served))
+      {  // never read for it: only a key's served (SCH-R22) BUILT (R10) 3D build serves
+        word = (row == index.rows.end()) ? "LISTING"
+               : (row->state != "BUILT") ? row->state
+               : (row->family != "3D")   ? "FAMILY"
+                                         : "SERVED";
       }
-      HoldOne(held, store, index, c.build, options);
-      const auto &b = held.builds.at(c.build);
-      if (b.has_arrays && !b.refusal && b.stored.wall_dimension == 2 &&
-          ComposePlacedFrame(p, c.reading, b))
+      else
+      {
+        HoldOne(held, store, index, c.build, options);
+        const auto &b = held.builds.at(c.build);  // BOX: built for a box, in no scan (I4)
+        word = b.refusal                                             ? b.refusal->check
+               : !b.entry.at("box_of").is_null()                     ? "BOX"
+               : (!b.has_arrays || b.stored.wall_dimension != 2)     ? "FAMILY"
+               : ComposePlacedFrame(p, c.reading, b) == std::nullopt ? "READING"
+                                                                     : "";
+      }
+      if (word.empty())
       {
         p.build = c.build;
         p.reading = c.reading;
         break;
       }
+      p.passed_over.push_back(word);
     }
     p.fallback = !p.build.empty() ? "" : (!built && not_built) ? "NOT-BUILT" : "STAMP";
   }
