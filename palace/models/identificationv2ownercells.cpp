@@ -339,8 +339,8 @@ std::pair<std::size_t, double> PieceAt(const KeptChain &chain, double t, bool fo
   return {std::min(j - 1, m - 1), t};  // j == n: past the last node, the closing piece
 }
 
-// The unit direction of kept piece k (x_{k+1} - x_k over its norm, summed x, y, z),
-// reversed when read backward.
+}  // namespace
+
 Point3 PieceDirection(const KeptChain &chain, std::size_t k, bool forward)
 {
   const Point3 &a = chain.x[k], &b = chain.x[(k + 1) % chain.x.size()];
@@ -348,8 +348,6 @@ Point3 PieceDirection(const KeptChain &chain, std::size_t k, bool forward)
   const double L = std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
   return forward ? Point3{d0 / L, d1 / L, d2 / L} : Point3{-d0 / L, -d1 / L, -d2 / L};
 }
-
-}  // namespace
 
 OwnerKey CanonicalKey(const OwnerRecord &owner, std::span<const KeptChain> chains)
 {
@@ -621,12 +619,16 @@ Point3 V3Cross(const Point3 &a, const Point3 &b)
   return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
-// n or -n, whichever is lexicographically positive (InterfaceRegion's half-open rule, C13).
+}  // namespace
+
 Point3 LexPositive(const Point3 &n)
 {
   const bool pos = (n[0] != 0.0) ? n[0] > 0.0 : ((n[1] != 0.0) ? n[1] > 0.0 : n[2] > 0.0);
   return pos ? n : Point3{-n[0], -n[1], -n[2]};
 }
+
+namespace
+{
 
 // A point's candidate segment: its distance (P1's SegmentDistance), its foot f at the
 // parameter tau of a -> b and where f lies (0 at a, 1 at b, -1 inside).

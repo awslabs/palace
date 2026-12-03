@@ -156,6 +156,14 @@ double ExactSum(std::span<const double> terms);
 // L_c), else x_k + ((t - xi_k) / (xi_{k+1} - xi_k)) (x_{k+1} - x_k), unfused.
 Point3 PointAtArclength(const KeptChain &chain, std::size_t piece, double t);
 
+// The unit direction of kept piece k (x_{k+1} - x_k over its norm), reversed when read
+// backward (forward = false).
+Point3 PieceDirection(const KeptChain &chain, std::size_t k, bool forward);
+
+// n or -n, whichever is lexicographically positive (InterfaceRegion's half-open rule, C13):
+// the + side of every wall.
+Point3 LexPositive(const Point3 &n);
+
 // THE CANONICAL KEY (design note 3.4 (C); P4-R2; C14): (tier; P_min, the lexicographically
 // smallest of the owner's span end points, compared exactly as binary64 coordinates; the
 // unit direction from P_min into its span; the metal side there (P1's n_metal of that

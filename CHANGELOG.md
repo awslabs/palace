@@ -240,7 +240,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     numbering; a full tie the named stop `CANONICAL-KEY-TIE`), the owner segments with
     their candidate grid, the exact orientation sign of a kept node, and THE OWNER OF A
     POINT with its foot (kind, stored arclength, turn sign) and the foot's station cell (a
-    kept node by its integer, a loop by the non-negative remainder).
+    kept node by its integer, a loop by the non-negative remainder). THE EXACT LEAF CUT AT
+    ONE SITE (`palace/models/identificationv2ownercellscut.hpp` / `.cpp`): a leaf of a flat
+    face split by a piece's owner walls or a node's wedge cells (one pass, shared cut
+    points; a leaf lying in a wall whole to its + side as a tie area) and by the edge
+    region's boundary (a strip, or a disk as its chord polygon plus circular segments),
+    and the piece rules handed in by the caller (a triangle rule of the density's degree;
+    a circular segment as its sector in polar coordinates minus a triangle).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

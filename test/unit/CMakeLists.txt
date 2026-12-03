@@ -100,6 +100,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -276,6 +277,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2field.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()
