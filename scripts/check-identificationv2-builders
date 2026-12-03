@@ -16,6 +16,11 @@ when a subpackage has no tests/__init__.py or no test_*.py, when a directory hol
 but no __init__.py, when the interpreter lacks numpy or scipy, when a test fails, or when
 every test of a subpackage is skipped.
 
+The Julia tests of the window mesher the builders call (every test_*.jl of MESHER_DIR,
+one julia process each, in that folder's pinned project: julia --project=.) run after
+them when julia is found; a failing one fails the check. Without julia they are named
+as SKIPPED and the check's result is the Python tests' alone.
+
 Options:
   -h, --help                       Show this help message and exit
   -l, --list                       List the subpackages found and exit
@@ -26,6 +31,9 @@ Arguments:
 
 Environment:
   PYTHON                           The interpreter (default: python3)
+  JULIA                            The Julia executable (default: julia)
+  MESHER_DIR                       The window mesher's folder (default:
+                                   LIBRARY_DIR/../cpw3d_surface/window_validation)
 "
 }
 
@@ -53,6 +61,8 @@ set -- "${POSITIONAL[@]}"
 LIBRARY_DIR="${1:-examples/surface_response_library}"
 LIBRARY_DIR="${LIBRARY_DIR%/}"
 PYTHON="${PYTHON:-python3}"
+JULIA="${JULIA:-julia}"
+MESHER_DIR="${MESHER_DIR:-$LIBRARY_DIR/../cpw3d_surface/window_validation}"
 
 if [[ ! -d "$LIBRARY_DIR" ]]; then
     echo "Error: Library directory '$LIBRARY_DIR' does not exist"
@@ -96,6 +106,7 @@ export PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
+export JULIA_NUM_THREADS="${JULIA_NUM_THREADS:-1}"
 
 if ! "$PYTHON" -B -c "import numpy, scipy" > /dev/null 2>&1; then
     echo "Error: the interpreter '$PYTHON' cannot import numpy and scipy (set PYTHON)"
@@ -124,9 +135,48 @@ for name in "${SUBPACKAGES[@]}"; do
     rm -f "$LOG"
 done
 
+# The Julia tests of the window mesher, each in its folder's pinned project.
+JTESTS=()
+JFAILED=()
+if [[ -d "$MESHER_DIR" ]]; then
+    for f in "$MESHER_DIR"/test_*.jl; do
+        [[ -f "$f" ]] && JTESTS+=("$(basename "$f")")
+    done
+fi
+if [[ ${#JTESTS[@]} -eq 0 ]]; then
+    echo "SKIPPED: the Julia tests of the window mesher: no test_*.jl in $MESHER_DIR"
+elif ! command -v "$JULIA" > /dev/null 2>&1; then
+    echo "SKIPPED: the Julia tests of the window mesher (julia not found as '$JULIA'):" \
+        "${JTESTS[*]}"
+else
+    START=$SECONDS
+    for f in "${JTESTS[@]}"; do
+        LOG="$(mktemp)"
+        (cd "$MESHER_DIR" && "$JULIA" --project=. "$f") > "$LOG" 2>&1
+        STATUS=$?
+        if [[ $STATUS -ne 0 ]]; then
+            echo "Error: the Julia test $f of the window mesher failed (exit $STATUS):"
+            grep -E 'Test Summary|Fail|Error' "$LOG" | head -20 | sed 's/^/  /'
+            JFAILED+=("$f")
+        fi
+        rm -f "$LOG"
+    done
+    if [[ ${#JFAILED[@]} -eq 0 ]]; then
+        echo "The ${#JTESTS[@]} Julia tests of the window mesher pass ($((SECONDS - START)) s):" \
+            "${JTESTS[*]}"
+    fi
+fi
+
+if [[ ${#JFAILED[@]} -gt 0 ]]; then
+    echo "Error: ${#JFAILED[@]} of ${#JTESTS[@]} Julia tests of the window mesher failed:" \
+        "${JFAILED[*]}"
+fi
 if [[ ${#FAILED[@]} -gt 0 ]]; then
     echo "Error: ${#FAILED[@]} of ${#SUBPACKAGES[@]} builder subpackages failed:" \
         "${FAILED[*]}"
+    exit 1
+fi
+if [[ ${#JFAILED[@]} -gt 0 ]]; then
     exit 1
 fi
 echo "All ${#SUBPACKAGES[@]} builder subpackages pass their tests: ${SUMMARY[*]}"
