@@ -91,7 +91,9 @@ never inferred here), a facing sheet then in the own substrate's half is refused
 producer's traces (erratum E6: walls and floors): a rim vertical to 1 pm from a sheet's
 plane into its substrate, its foot inside the box only with its floor; a bent or sloped
 trace is `WALL-NOT-STEP`; a trace of undecided side `WALL-SIDE`; a station on a TRUNC-COND
-claim `TRUNC-COND`, one with a curved trace `WALL-CURVED`: counted, no member.
+claim `TRUNC-COND`, one with a curved trace `WALL-CURVED`: counted, no member. A station
+whose `kap` and `kR` are NaN is one P2 does not read SECTION (erratum E12 (b)): skipped
+`NOT-SECTION`, counted with its length; any other value not finite is refused.
 
 ## Named states and switches
 

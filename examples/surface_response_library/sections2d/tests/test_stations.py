@@ -374,6 +374,24 @@ class TestStations(unittest.TestCase):
         f = self.plant("m_x_lo", at("m_x_lo", 1, 0.1))  # no own interval at the own edge
         self.assertEqual(f["weight"].tolist(), [400000, 500000])
 
+    def test_a_station_p2_does_not_read_section_is_skipped_not_section(self):
+        """erratum E12 (b): kap = kR = NaN marks a station whose P2 reading is not SECTION
+        (no section problem): skipped NOT-SECTION, counted with its length, not refused; kap
+        or kR alone NaN, or a NaN in another field, stays refused 'a value not finite'."""
+        lists = synth()
+        S = lists["StationList"]
+        S["kap"][[0, 3]] = S["kR"][[0, 3]] = np.nan
+        with tempfile.TemporaryDirectory() as tmp:
+            f = ST.fold(stations(tmp, lists), PROCESS)
+        self.assertEqual(f["refused"], {})
+        self.assertEqual(f["skipped"], {"NOT-SECTION": [2, 500000], "WALL": [1, 100000]})
+        self.assertEqual(f["problem_of"].tolist(), [-1, 0, 0, -1, 1, -1])
+        self.assertEqual(f["weight"].tolist(), [400000, 200000])
+        for field in ("kap", "kR", "m_x_hi", "s_hi"):
+            f = self.plant(field, lambda S, B, n=field: S[n].__setitem__(1, np.nan))
+            self.assertEqual(f["refused"][field]["why"], "a value not finite")
+            self.assertNotIn("NOT-SECTION", f["skipped"])
+
     def test_the_rule_check_takes_off_the_stored_ends_rounding(self):
         """G4 (the producer's own check, 11.9): a cell of 8 ulp at s = 2 um is read at a v
         whose v (s_hi - s_lo) / 2 is 1.5 t / 8 (4 ulp of |s| off: 0.75 t / 8); 3 t / 8:

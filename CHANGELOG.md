@@ -645,6 +645,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`both_sides`). The store pins the schema page of record at draft 7c3, whose tool of
     record the tests read every stored entry with. Palace's compiled code does not read these
     files.
+  - THE 2D SECTION BUILDER'S READER AFTER ITS REVIEW (ruling P10AE-R46): a station whose
+    `kap` and `kR` are NaN (the producer's mark of a station not read SECTION, erratum E12
+    (b)) is skipped by name, `NOT-SECTION`, counted with its length, instead of refused; any
+    other value not finite stays refused. No station of the two chips read so far changes.
+    Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in

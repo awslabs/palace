@@ -17,6 +17,7 @@ the schema and the fields it read.
 
 import hashlib
 import json
+import math
 import os
 
 import numpy as np
@@ -265,14 +266,28 @@ def refuse(st, name, k, why):
     )
 
 
+def not_section(st):
+    """erratum E12 (b): the stations whose P2 reading is not SECTION, kap = kR = NaN (such a
+    station has no section problem: skipped NOT-SECTION; its kap and kR exempt from 'every
+    value finite'). Under 'base13-sr1' none (base 13's status names them)."""
+    if st.schema != SCHEMA_P3B:
+        return np.zeros(st.n, bool)
+    return np.isnan(st.a["kap"]) & np.isnan(st.a["kR"])
+
+
 def _check_cells(st):
-    """finite values (h_facing NaN: no facing sheet); s within its cell; a positive weight
+    """finite values (h_facing NaN: no facing sheet; kap = kR = NaN: not SECTION, E12 (b));
+    s within its cell; a positive weight
     (12.9; under 'base13-sr1' a cell of no length is refused alike); the cells of a stretch
     (claim_kind, stretch) share their ends bit for bit (one gap: a loop's wrap), else under
     'base13-sr1' (no stretch id) the cells of a chain do not overlap."""
+    exempt = not_section(st)
     for name, x in st.a.items():  # NaN means none in wall_rate (the adapter) and h_facing
         if x.dtype.kind == "f" and name not in ("wall_rate", "h_facing"):
-            _require(st, name, ~np.isfinite(x), "a value not finite")
+            bad = ~np.isfinite(x)
+            if name in ("kap", "kR"):
+                bad &= ~exempt
+            _require(st, name, bad, "a value not finite")
     if "h_facing" in st.a:
         _require(st, "h_facing", np.isinf(st.a["h_facing"]), "a value infinite")
     a = st.a
@@ -657,11 +672,13 @@ def _skip(st, k, wq):
     'base13-sr1', which holds no problem of a wall station (W-P10a-29), the rate's or WALL;
     WALL-NOT-STEP: a dielectric that is no step; WALL-SIDE: a trace whose vacuum side is
     undecided, E2), not a section or an error of the reading (base 13's status); under
-    'p3b-stations-1' first TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED
-    (bit 5, E7: raw)."""
+    'p3b-stations-1' first NOT-SECTION (kap = kR = NaN: P2 does not read SECTION, E12 (b)),
+    then TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED (bit 5, E7: raw)."""
     a = st.a
     if st.bad[k]:
         return "REFUSED"
+    if st.schema == SCHEMA_P3B and math.isnan(a["kap"][k]) and math.isnan(a["kR"][k]):
+        return "NOT-SECTION"
     if wq[k] == 0:
         return "WEIGHT-0"
     if st.schema == SCHEMA_P3B and a["flags"][k] & (FLAG_TRUNC_COND | FLAG_WALL_CURVED):
@@ -750,7 +767,8 @@ def _fold_record(record_of, j, r, tally):
 def fold(st, process=None):
     """Every member station's SMP, folded by sha before any distance: byte-equal problems
     are one problem with the sum of their weights (1-pm quanta). A station of weight 0 is
-    not a member (P10AE-R27); nor a wall, a refused station or, under 'base13-sr1', one not
+    not a member (P10AE-R27); nor a wall, a refused station, one P2 does not read SECTION
+    (NOT-SECTION, E12 (b)) or, under 'base13-sr1', one not
     READ: each counted by kind. Returns {schema, fields_read, not_held, shas, smps, weight,
     problem_of, skipped, refused, record_of: each problem's record (P10AE-R38: its first
     station's holding the largest K, its substrate side that station's: P10AE-R45, the page
