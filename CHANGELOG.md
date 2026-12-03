@@ -433,6 +433,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     corrected solve's `"SolveTol"`); every output file of the
     surface-response product is written through *Palace*'s checked writers (a failed
     write aborts).
+  - Every internal design is written by a neutral design label (`DESIGN-A` to `DESIGN-M`,
+    compact `designa` and the like) in the contents and the paths of the tracked files;
+    no logic changes. The embedded verdict data's `"Provenance"` text changes with it, and
+    so the verdict block's `"Sha256"` in the outputs. The tests and tools that read records
+    kept outside the repository under a design's own name find it through the private pair
+    file named by `SPR_LANE_NAMES` (`examples/lane_names.py`).
 
 #### New Features
 

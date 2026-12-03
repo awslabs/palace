@@ -16,13 +16,15 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # examples/: lane_names
 import coverage_report as cr  # noqa: E402
 import coverage_marks as cm  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
-RECORD_S1 = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/"
-             "stretchfix-regrade/runs/j2/designb-S1-thin-P4-sfr/postpro")
-RECORD_S1_MANIFEST = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/"
-                      "stretchfix-regrade/runs/j2/designb-S1-thin-preflight-sfr-j2/postpro/surface-response-requirements.json")
+RECORD_S1 = lane_name("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/"
+                      "stretchfix-regrade/runs/j2/designb-S1-thin-P4-sfr/postpro")
+RECORD_S1_MANIFEST = lane_name("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/"
+                               "stretchfix-regrade/runs/j2/designb-S1-thin-preflight-sfr-j2/postpro/surface-response-requirements.json")
 
 # The fixture: 3 interfaces (1 SA, 2 MS, 3 MA), 3 models (m1 Exact isolated edge, m2 Exact SEC-3 grown, m3
 # Interpolated concave corner), the shared label m1+m2 split by weight length 3 : 1.

@@ -22,8 +22,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # examples/: lane_names
 import grade_cells as gc  # noqa: E402
 import coverage_marks as cm  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
 # Decisions 1934 / 1942: a --band report is read ONLY with the provenance of the allowed writer (coverage_report.py beside this file).
 CR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "coverage_report.py")
@@ -43,10 +45,10 @@ MX_REFERENCES = {"W06": {5.2: "W06-mx-r10-p4-a2", 5.7: "W06-mx-r10-p4-a2", 6.2: 
                  "W05": {5.2: "W05-mx-r10-p4-a3-f5p2", 5.7: "W05-mx-r10-p4-a3-f5p7", 6.2: "W05-mx-r10-p4-a3-f6p2"},
                  "FE6": {5.2: "FE6-mx-r10-p4-a2-f5p2", 5.7: "FE6-mx-r10-p4-a2-f5p7", 6.2: "FE6-mx-r10-p4-a2-f6p2"}}
 # The 995 card: the 7 RE-SCORED windows (junction-driven followers; the E_cap renormalisation of the card tools) and the 4 CARRIED
-# pembed-form windows (read from the card JSON, decision 1233 (1)).
+# pembed-form windows (read from the card JSON, decision 1233 (1)); by the names the records keep (lane_names.py).
 CARD_995 = os.path.join(V3H, "mx-stretchfix-rescore", "results", "scorecard-11windows-mx-v3j-stretchfix.json")
-RESCORED_995 = ("designb-S1", "designd-C1", "designd-C2", "designd-C2p", "designd-C3", "designb-S3p", "designb-S4")
-CARRIED_995 = ("designd-C4", "designe-O2", "designb-S5", "designb-S6")
+RESCORED_995 = tuple(map(lane_name, ("designb-S1", "designd-C1", "designd-C2", "designd-C2p", "designd-C3", "designb-S3p", "designb-S4")))
+CARRIED_995 = tuple(map(lane_name, ("designd-C4", "designe-O2", "designb-S5", "designb-S6")))
 LIBRARY_V3J = os.path.join(V3H, "boxgrow", "campaign", "records", "library", "s2-r1p9-v3-j", "process-library.json")
 REFRESH = os.path.join(RECORDS, "stage2-20261004", "reference-refresh-17", "results", "refresh.json")
 # Ruling 1948 / decision 1966 item (3): the stage-E --band reports RE-CREATED by the allowed writer (coverage_report of this branch, with its

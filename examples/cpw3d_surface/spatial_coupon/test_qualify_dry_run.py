@@ -32,6 +32,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "qualify"))
+sys.path.insert(0, str(HERE.parents[1]))  # examples/: lane_names (the batch-1 replay root keeps the names)
 import build_configs  # noqa: E402
 import build_plan  # noqa: E402
 import case_inputs  # noqa: E402
@@ -43,6 +44,7 @@ import qualify_library  # noqa: E402
 import summarize_cost  # noqa: E402
 from mixed_mesh import SHELL_LABEL_STRIDE, h1_dofs_from_counts  # noqa: E402
 from run_gmsh_only_matrix import radial_shells_record, sha256  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
 ASSESSMENT = Path(os.environ.get("COUPON_ASSESSMENT_ROOT", HERE.parents[3] / "coupon-accuracy-assessment-20260913"))
 # A read-only mirror of graded_v2 inputs the assessment tree does not hold (the ten-edge input 09).
@@ -1706,25 +1708,25 @@ BATCH1_REQUALIFICATION_CONTROLS = BATCH1 / "records" / "eight-edge-requalificati
 def batch1_stored_root(window, kind="fab"):
     """The stored qualify root of a window (qualify/<W>/fab-<case> or thin-<case>)."""
     case = BATCH1_WINDOWS[window]["Case"]
-    return BATCH1 / "qualify" / window / f"{kind}-{case}"
+    return BATCH1 / "qualify" / lane_name(window) / f"{kind}-{case}"
 
 
 def batch1_available():
     needed = [BATCH1_REQUALIFICATION_CONTROLS]
     for window, spec in BATCH1_WINDOWS.items():
         case = spec["Case"]
-        needed += [BATCH1 / "registration" / window / "manifest-main.json",
-                   BATCH1 / "registration" / window / "build" / "library-build.json",
-                   BATCH1 / "registration" / window / "build" / case / "identity.msh",
+        needed += [BATCH1 / "registration" / lane_name(window) / "manifest-main.json",
+                   BATCH1 / "registration" / lane_name(window) / "build" / "library-build.json",
+                   BATCH1 / "registration" / lane_name(window) / "build" / case / "identity.msh",
                    batch1_stored_root(window) / "library-qualification.json",
                    batch1_stored_root(window) / case / "results" / "main" / f"{case}-p4" / "reducer" / "surface-response-matrix.csv"]
         if "RequalifiedControls" in spec:
-            needed += [BATCH1 / "requalify" / window / "library-qualification.json",
-                       BATCH1 / "requalify" / window / case / "results" / "main" / f"{case}-p5-control" / "reducer" / "surface-response-matrix.csv",
+            needed += [BATCH1 / "requalify" / lane_name(window) / "library-qualification.json",
+                       BATCH1 / "requalify" / lane_name(window) / case / "results" / "main" / f"{case}-p5-control" / "reducer" / "surface-response-matrix.csv",
                        batch1_stored_root(window, "thin") / f"{case}-thin" / "results" / "main" / f"{case}-thin-p4" / "reducer" / "surface-response-matrix.csv",
                        BATCH1 / "f-qualification" / case / "spatial-qualification-requal.json",
                        BATCH1 / "f-qualification" / case / "dense" / "dense-traces.json",
-                       BATCH1 / "preflight" / window / "c0-p4" / "postpro" / "palace.json",
+                       BATCH1 / "preflight" / lane_name(window) / "c0-p4" / "postpro" / "palace.json",
                        BATCH1 / "library" / f"b1-requal-interim-{window.split('-')[1]}" / "process-library.json"]
     needed.append(BATCH1 / "registration" / "designb-S4" / "build" / f"{BATCH1_WINDOWS['designb-S4']['Case']}-thin" / "identity.msh")
     return all(path.is_file() for path in needed)
@@ -1772,8 +1774,8 @@ class Batch1ReplayTest(unittest.TestCase):
             local = cls.tmp / window
             local.mkdir()
             manifest = local / "manifest-main.json"
-            manifest.write_text(relocated((BATCH1 / "registration" / window / "manifest-main.json").read_text()))
-            build = json.loads(relocated((BATCH1 / "registration" / window / "build" / "library-build.json").read_text()))
+            manifest.write_text(relocated((BATCH1 / "registration" / lane_name(window) / "manifest-main.json").read_text()))
+            build = json.loads(relocated((BATCH1 / "registration" / lane_name(window) / "build" / "library-build.json").read_text()))
             build["Library"]["Manifest"] = {"Path": str(manifest), "SHA256": sha256(manifest)}
             (local / "library-build.json").write_text(json.dumps(build, indent=2))
             cls.build_records[window] = local / "library-build.json"
@@ -2110,7 +2112,7 @@ class Batch1ReplayTest(unittest.TestCase):
         # The split of record under the cost model of record (V3, decision 457 (2)): [94, 164] = the
         # decision-479 re-qualification's own record of the stored plan; the first pass ran cost model V2
         # (f695da1b...) and split [101, 157] - the stored per-block statuses merge to the same stage totals.
-        requal_case = json.loads((BATCH1 / "requalify" / window / "library-qualification.json").read_text())["Cases"][0]
+        requal_case = json.loads((BATCH1 / "requalify" / lane_name(window) / "library-qualification.json").read_text())["Cases"][0]
         self.assertEqual((case["Split"]["N"], case["JobPolicy"]["Mode"], case["Split"]["Blocks"]), (2, "frugal", requal_case["Split"]["Blocks"]))
         self.assertEqual((case["Split"]["Blocks"], stored_case["Split"]["Blocks"]), ([94, 164], [101, 157]))
         self.assertEqual(case["Controls"]["Indices"], spec["Controls"])
@@ -2245,7 +2247,7 @@ class Batch1ReplayTest(unittest.TestCase):
         spec = BATCH1_WINDOWS[window]
         case_id = spec["Case"]
         stored_root = batch1_stored_root(window)
-        requalify_root = BATCH1 / "requalify" / window
+        requalify_root = BATCH1 / "requalify" / lane_name(window)
         requal_case = json.loads((requalify_root / "library-qualification.json").read_text())["Cases"][0]
         self.assertEqual(controls_record["AmplitudeInformedControls"], spec["RequalifiedControls"])
         self.assertEqual(controls_record["RecordedControls"], spec["Controls"])
@@ -2338,7 +2340,7 @@ class Batch1ReplayTest(unittest.TestCase):
         command = [sys.executable, str(HERE / "coupon_library.py"), "spatial-qualify", "evaluate", "--dense-traces", str(dense_traces),
                    "--fabricated-matrices", str(self.run_root / case_id / "results" / "main" / f"{case_id}-p4" / "reducer"),
                    "--thin-matrices", str(batch1_stored_root(window, "thin") / f"{case_id}-thin" / "results" / "main" / f"{case_id}-thin-p4" / "reducer"),
-                   *[token for order in (3, 4, 5) for token in ("--gate", str(BATCH1 / "preflight" / window / f"c0-p{order}" / "postpro" / "palace.json"))],
+                   *[token for order in (3, 4, 5) for token in ("--gate", str(BATCH1 / "preflight" / lane_name(window) / f"c0-p{order}" / "postpro" / "palace.json"))],
                    "--library", str(BATCH1 / "library" / f"b1-requal-interim-{window.split('-')[1]}" / "process-library.json"),
                    "--output", str(output), "--dry-run"]
         result = subprocess.run(command, text=True, capture_output=True)

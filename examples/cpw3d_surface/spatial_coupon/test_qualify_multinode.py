@@ -21,12 +21,14 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "qualify"))
+sys.path.insert(0, str(HERE.parents[1]))  # examples/: lane_names
 import build_plan  # noqa: E402
 import estimate_stages  # noqa: E402
 import job_split  # noqa: E402
 import qualify_library  # noqa: E402
 import replay_plans  # noqa: E402
 import run_stages  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
 ASSESSMENT = Path(os.environ.get("COUPON_ASSESSMENT_ROOT", HERE.parents[3] / "coupon-accuracy-assessment-20260913"))
 # The loop-end fab coupon 1b26671c9080 (PBS 57103 build; loopend-first-case/evidence/dryrun).
@@ -471,8 +473,8 @@ class RunnerMultiNodeTest(unittest.TestCase):
 
 LOOP_END_RECORDS = ASSESSMENT / "curved-clusters-20261005" / "loopend-first-case" / "records"
 LOOP_END_F = ASSESSMENT / "curved-clusters-20261005" / "loopend-first-case" / "f-qualification" / "spatial-38-edge-f0461584cccf"
-STORED_RUNS = [ASSESSMENT / "stage2-20261004" / "coupons-a" / "qualify" / "designb-S2p" / "fab-spatial-3-edge-2c54db92028f" / "library-qualification.json",
-               ASSESSMENT / "stage2-20261004" / "coupons-bc" / "qualify" / "designd-C3" / "fab-spatial-19-edge-12b9d5c5c1bf" / "library-qualification.json"]
+STORED_RUNS = [ASSESSMENT / "stage2-20261004" / "coupons-a" / "qualify" / lane_name("designb-S2p") / "fab-spatial-3-edge-2c54db92028f" / "library-qualification.json",
+               ASSESSMENT / "stage2-20261004" / "coupons-bc" / "qualify" / lane_name("designd-C3") / "fab-spatial-19-edge-12b9d5c5c1bf" / "library-qualification.json"]
 
 
 class ReplayStoredPlansTest(unittest.TestCase):
