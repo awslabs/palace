@@ -99,8 +99,11 @@ These include:
 
 ### Limits of stored-energy accounting
 
-Boundary-mode energies, per unit length of the guide, include all the components of the
-fields. The electric energy includes the polarization energy of a frequency-dependent
+Boundary-mode energies include all the components of the fields. They are the energies per
+unit length of the guide multiplied by the characteristic length of the model in meters
+([`config["Model"]["Lc"]`](../config/reference.md#config-model-lc) times `L0`, by default
+the largest dimension of the mesh), in J: divide by this length for the energies per unit
+length. The electric energy includes the polarization energy of a frequency-dependent
 material that has a stored energy; for a material without one, it is not reported (see
 [Energy and postprocessing](model.md#Energy-and-postprocessing)).
 Lumped L/C energies use the circuit voltage and branch current, which can differ from the
