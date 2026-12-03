@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <regex>
@@ -566,10 +567,84 @@ void IoData::CheckConfiguration()
     }
   }
 
+  // The anchor solves are part of adaptive driven circuit synthesis.
+  if (problem.type != ProblemType::DRIVEN || !solver.driven.adaptive_circuit_synthesis)
+  {
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.synthesis_anchor)
+      {
+        Mpi::Warning("\"SynthesisAnchor\" of lumped port {:d} has no effect without "
+                     "adaptive driven circuit synthesis (\"AdaptiveCircuitSynthesis\")!\n",
+                     idx);
+      }
+    }
+  }
+  else
+  {
+    // The quasistatic anchor solves need the static limit of the model, which the stretch
+    // of a PML region does not have.
+    if (!domains.pml.empty())
+    {
+      for (const auto &[idx, data] : boundaries.lumpedport)
+      {
+        MFEM_VERIFY(!data.synthesis_anchor,
+                    fmt::format("\"SynthesisAnchor\" of lumped port {:d} is not supported "
+                                "with PML regions!",
+                                idx));
+      }
+    }
+
+    // The samples of an excitation index span the quasistatic response to the combined
+    // drive of its ports, and an anchor that of its port, so that the basis has the
+    // quasistatic responses of the k ports with an inductance under an excitation index
+    // when k - 1 of them have an anchor, and that of a port with an inductance which is not
+    // excited only when it has one.
+    std::map<int, std::vector<int>> unanchored;  // By excitation index, 0 when not excited
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.active && data.include_in_synthesis && (data.L != 0.0 || data.Ls != 0.0) &&
+          !data.synthesis_anchor)
+      {
+        unanchored[data.excitation].push_back(idx);
+      }
+    }
+    for (const auto &[excitation, ports] : unanchored)
+    {
+      const bool plural = (ports.size() > 1);
+      if (excitation == 0)
+      {
+        Mpi::Warning("Lumped port{} {} {} an inductance and {} not excited, but no "
+                     "\"SynthesisAnchor\": the synthesized circuit may underestimate the "
+                     "static inductance across {}!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "have" : "has",
+                     plural ? "are" : "is", plural ? "them" : "it");
+      }
+      else if (plural)
+      {
+        Mpi::Warning("Lumped ports {} have an inductance and share excitation index {:d}, "
+                     "but no \"SynthesisAnchor\", which all but one of them need: the "
+                     "synthesized circuit may underestimate the static inductance across "
+                     "them!\n",
+                     fmt::join(ports, ", "), excitation);
+      }
+    }
+  }
+
   // Check that the provided domain and boundary objects are all supported by the requested
   // problem type.
   if (problem.type == ProblemType::DRIVEN)
   {
+    // Surface current and current dipole sources are part of every excitation, so that
+    // they radiate in the scattered field of a plane wave.
+    if (!domains.plane_wave.empty() &&
+        (!boundaries.current.empty() || !domains.current_dipole.empty()))
+    {
+      Mpi::Warning(
+          "Surface current and current dipole sources are added to every "
+          "excitation, also to those with a plane wave: their radiation is part of "
+          "the scattered field, its far field and the radar cross section!\n");
+    }
     // Driven (frequency) solver itself has no unsupported domain or boundary objects.
     // Can't synthesize non-LRC circuit (same conditions as eigenmode solver)
     MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis ||
@@ -583,6 +658,11 @@ void IoData::CheckConfiguration()
                     solver.driven.sample_f.size() >= 2,
                 "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) requires "
                 "at least two distinct frequency samples!\n");
+    // A plane wave is not a port of the synthesized circuit, and its excitation is not
+    // linear in the frequency.
+    MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis || domains.plane_wave.empty(),
+                "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) does not "
+                "support plane wave excitations (PlaneWave)!\n");
     MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis ||
                     !boundaries.lumpedport.empty() || !boundaries.waveport.empty(),
                 "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) requires "
@@ -603,6 +683,15 @@ void IoData::CheckConfiguration()
                 "support a nonzero Floquet wave vector (FloquetWaveVector): its terms make "
                 "the system matrices Hermitian rather than complex symmetric, so the "
                 "synthesized circuit matrices would not be symmetric.\n");
+    // With a Floquet wave vector, B has a k × E term besides the curl of E, which the
+    // written curl of the basis does not contain.
+    MFEM_VERIFY(
+        !solver.driven.adaptive_save_basis ||
+            std::hypot(k[0], k[1], k[2]) <= std::numeric_limits<double>::epsilon(),
+        "Driven system with the basis output (AdaptiveSaveBasis) does not support a "
+        "nonzero Floquet wave vector (FloquetWaveVector): the magnetic flux density "
+        "then has a k × E term which the written curl of the basis does not "
+        "contain.\n");
     // Second-order absorbing (farfield), surface-conductivity, and rational surface
     // impedance boundaries are supported in circuit synthesis: their frequency-dependent
     // contributions are folded into the synthesised pencil via the same auxiliary-state
@@ -741,6 +830,20 @@ void IoData::CheckConfiguration()
       Mpi::Warning(
           "BoundaryMode problem type does not support surface current excitation!\n");
     }
+  }
+
+  // Plane waves are excitations of driven simulations (the eigenmode and transient solvers
+  // reject them when setting up the operators), which the other problem types ignore.
+  if (!domains.plane_wave.empty() && (problem.type == ProblemType::ELECTROSTATIC ||
+                                      problem.type == ProblemType::MAGNETOSTATIC ||
+                                      problem.type == ProblemType::BOUNDARYMODE))
+  {
+    Mpi::Warning("{} problem type does not support plane wave excitations "
+                 "(\"PlaneWave\")!\n",
+                 problem.type == ProblemType::ELECTROSTATIC
+                     ? "Electrostatic"
+                     : (problem.type == ProblemType::MAGNETOSTATIC ? "Magnetostatic"
+                                                                   : "BoundaryMode"));
   }
 
   // Superconductor sheet boundaries (kinetic inductance) are only meaningful for the
@@ -969,6 +1072,12 @@ void IoData::CheckConfiguration()
       solver.linear.pc_mat_shifted = 0;
     }
   }
+  // Selective inversion in the STRUMPACK coarse solvers (not a configuration key). The
+  // inverses add to the time of each factorization and save time in each solve with it,
+  // which pays when a factorization serves many solves: the modes, time steps, terminals
+  // or sources of the other problem types, against the few tens of solves of one frequency
+  // and excitation of a driven problem.
+  solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
       problem.type == ProblemType::MAGNETOSTATIC &&
@@ -1225,6 +1334,12 @@ void IoData::NondimensionalizeInputs(std::unique_ptr<mfem::Mesh> &mesh)
 
   // Current dipole location coordinates.
   for (auto &[idx, data] : domains.current_dipole)
+  {
+    config::Nondimensionalize(units, data);
+  }
+
+  // Plane wave phase reference points.
+  for (auto &[idx, data] : domains.plane_wave)
   {
     config::Nondimensionalize(units, data);
   }

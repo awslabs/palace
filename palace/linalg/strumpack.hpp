@@ -51,6 +51,48 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
   opts.set_proportional_mapping(strumpack::ProportionalMapping::FACTOR_MEMORY);
 }
 
+// Enable the STRUMPACK option which replaces the triangular factors of the fronts
+// distributed over several processes by their inverses after each factorization (selective
+// inversion). The solves with these fronts then use matrix products, which need a constant
+// number of messages, instead of distributed triangular solves: each solve gets faster on
+// many processes, and each factorization slower. STRUMPACK inverts the factors T of a front
+// only if their condition number || |T⁻¹| |T| ||_∞ is at most a limit, as a solve with the
+// inverted factors can lose backward accuracy up to about that factor, and keeps the
+// triangular solves in the other fronts. Palace sets the limit to 1e8 instead of the
+// STRUMPACK default of 1e3: on the eigenmode problems this was measured on, 1e8 inverts
+// every front where 1e3 keeps the triangular solves in the largest ones, where most of the
+// solve time is spent, and on a nearly singular low-frequency driven problem the results
+// were accurate to 2e-7 with limits of 1e8 and 1e10 and wrong with 1e12. The fronts
+// compressed as BLR, HSS or HODLR matrices are other classes and are not changed. A front
+// stored with ZFP is a dense distributed front, which STRUMPACK compresses after the
+// inversion: with lossy ZFP compression the option is not enabled, and the triangular
+// solves are kept. STRUMPACK ignores the option when built with SLATE. As for the shared
+// permutation, this does nothing with a STRUMPACK which lacks the option.
+// Only the coarse solvers ask for it (see ConfigurePreconditionerSolver): the mode
+// eigenvalue solver showed no gain where it was measured, the direct solve of the PML
+// regions was not measured, and the single precision inverses of the mixed precision
+// solver would not be accurate enough with this limit.
+template <typename ScalarType>
+inline void EnableStrumpackSelectiveInversion(strumpack::SPOptions<ScalarType> &opts)
+{
+  // Not with lossy ZFP compression: the fronts would store their compressed inverses, whose
+  // error grows with the condition number of the front.
+  if (opts.compression() == strumpack::CompressionType::LOSSY ||
+      opts.compression() == strumpack::CompressionType::ZFP_BLR_HODLR)
+  {
+    return;
+  }
+  constexpr double max_cond = 1.0e8;
+  if constexpr (requires {
+                  opts.enable_selective_inversion();
+                  opts.set_selective_inversion_max_cond(max_cond);
+                })
+  {
+    opts.enable_selective_inversion();
+    opts.set_selective_inversion_max_cond(max_cond);
+  }
+}
+
 //
 // A wrapper for the STRUMPACK direct solver package.
 //
@@ -64,7 +106,7 @@ public:
   StrumpackSolverBase(MPI_Comm comm, SymbolicFactorization reorder,
                       SparseCompression compression, double lr_tol, int butterfly_l,
                       int lossy_prec, bool reorder_reuse, int print,
-                      bool factor_size_mapping = true);
+                      bool factor_size_mapping = true, bool selective_inversion = false);
 
   StrumpackSolverBase(const IoData &iodata, MPI_Comm comm, int print)
     : StrumpackSolverBase(comm, iodata.solver.linear.sym_factorization,

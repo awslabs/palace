@@ -18,6 +18,7 @@
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
+#include "utils/dorfler.hpp"
 
 namespace palace
 {
@@ -504,6 +505,73 @@ TEST_CASE("Flux recovery minimizes the energy-norm error across material interfa
     CHECK(weighted < 1.0e-10);
     CHECK(unweighted > 1.0e-3);
   }
+}
+
+TEST_CASE("Dorfler marking with processes without error",
+          "[errorestimator][Serial][Parallel]")
+{
+  // All the error is on the first process. The second has only zero estimates, as for
+  // masked PML elements, and the others none: they must not lower the threshold, and the
+  // marking is that of the first process alone, the largest estimate.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm);
+  Vector e((rank == 0) ? 3 : (rank == 1) ? 2 : 0);
+  e = 0.0;
+  if (rank == 0)
+  {
+    e(0) = 1.0;
+    e(1) = 3.0;
+    e(2) = 2.0;
+  }
+  const auto [threshold, marked_fraction] = utils::ComputeDorflerThreshold(comm, e, 0.5);
+  CHECK(threshold == 3.0);
+  CHECK_THAT(marked_fraction, WithinRel(9.0 / 14.0, 1.0e-14));
+}
+
+// The elements of a process are split among its OpenMP threads, so with fewer elements than
+// threads, the libCEED operators of some threads are empty (as when a mesh has fewer
+// elements than processes, one element on each). With a single element, the recovered
+// flux B = ∇ × E = 1 is exact and the error vanishes.
+TEST_CASE("Flux error estimator on threads without elements",
+          "[errorestimator][Serial][Parallel]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  auto smesh = mfem::Mesh::MakeCartesian2D(1, 1, mfem::Element::QUADRILATERAL);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+  constexpr int order = 2;
+  fem::DefaultIntegrationOrder::p_trial = order;
+
+  config::MaterialData material;
+  material.attributes = {1};
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op({material}, periodic, ProblemType::EIGENMODE, mesh);
+
+  mfem::ND_FECollection nd_fec(order, 2);
+  mfem::H1_FECollection h1_fec(order, 2);
+  mfem::L2_FECollection l2_fec(order - 1, 2, mfem::BasisType::GaussLegendre,
+                               mfem::FiniteElement::INTEGRAL);
+  FiniteElementSpace nd_fespace(mesh, &nd_fec), l2_fespace(mesh, &l2_fec);
+  FiniteElementSpaceHierarchy h1_fespaces(
+      std::make_unique<FiniteElementSpace>(mesh, &h1_fec));
+
+  mfem::ParGridFunction E(&nd_fespace.Get());
+  mfem::VectorFunctionCoefficient E_coeff(2,
+                                          [](const mfem::Vector &x, mfem::Vector &v)
+                                          {
+                                            v(0) = -0.5 * x(1);
+                                            v(1) = 0.5 * x(0);
+                                          });
+  E.ProjectCoefficient(E_coeff);
+  Vector e(nd_fespace.GetTrueVSize()), b(l2_fespace.GetTrueVSize());
+  E.GetTrueDofs(e);
+  l2_fespace.GetDiscreteInterpolator(nd_fespace).Mult(e, b);
+
+  CurlFluxErrorEstimator<Vector> estimator(mat_op, l2_fespace, h1_fespaces, 1.0e-14, 1000,
+                                           0, false);
+  ErrorIndicator indicator;
+  estimator.AddErrorIndicator(b, 1.0, indicator);
+  CHECK(indicator.Local().Size() == mesh.GetNE());
+  CHECK(indicator.Max(comm) < 1.0e-10);
 }
 
 }  // namespace palace

@@ -10,6 +10,7 @@
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
 #include "models/materialoperator.hpp"
+#include "models/modeoperatorassembly.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
@@ -269,8 +270,9 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
 {
   MFEM_VERIFY(mat_op.SpaceDimension() == 2,
               "Mode analysis domain postprocessing requires a 2D material operator!");
-  // Out-of-plane permittivity on the H1 space and in-plane inverse permeability on the ND
-  // space, as in the mode eigenproblem.
+  // Out-of-plane permittivity on the H1 space, and on the ND space, for z_hat x Bt, the
+  // in-plane inverse permeability rotated by 90 degrees, as in the mode eigenproblem
+  // (mode_assembly::GetTransverseInvPermeability).
   auto Assemble = [&](const FiniteElementSpace &fespace, const mfem::DenseTensor &mat,
                       const std::vector<int> *attributes)
   {
@@ -286,16 +288,17 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
     AddMassIntegrator(m, fespace, q);
     return m.PartialAssemble();
   };
+  const auto nu =
+      mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), nullptr);
   M_elec_n = Assemble(h1_fespace, mat_op.GetPermittivityScalar(), nullptr);
-  M_mag_t = Assemble(nd_fespace, mat_op.GetInvPermeability(), nullptr);
+  M_mag_t = Assemble(nd_fespace, nu, nullptr);
   D_n.SetSize(M_elec_n->Height());
   D_n.UseDevice(true);
   for (const auto &[idx, data] : postpro.energy)
   {
-    M_n_i.emplace(
-        idx, std::make_pair(
-                 Assemble(h1_fespace, mat_op.GetPermittivityScalar(), &data.attributes),
-                 Assemble(nd_fespace, mat_op.GetInvPermeability(), &data.attributes)));
+    M_n_i.emplace(idx, std::make_pair(Assemble(h1_fespace, mat_op.GetPermittivityScalar(),
+                                               &data.attributes),
+                                      Assemble(nd_fespace, nu, &data.attributes)));
   }
   SetUpFrequencyDependentForms(postpro, mat_op, h1_fespace, {}, M_elec_n_fd, M_elec_n_fd_i);
 }
