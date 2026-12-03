@@ -36,12 +36,13 @@ class PageF4(unittest.TestCase):
         self.assertFalse(os.path.exists(self.target) or os.path.exists(self.target + ".partial"))
         return str(x.exception).split(":")[0]
 
-    def test_a_built_entry_stores_fs_dense_c_and_the_cross_terms(self):
+    def test_a_built_entry_stores_c_and_the_cross_terms(self):
         self.write()
         e, A = self.stored()
         n = len(e["groups"]) - 1 + e["K"]
         self.assertEqual(A["C"].tobytes(), drive.check_rows(2, se.K).tobytes())
-        self.assertEqual(A["C"].tobytes(), entrycheck.f4_weights(n).tobytes())     # the check's own reading of F4
+        self.assertEqual(A["C"].tobytes(), entrycheck.f4_weights(n, 1).tobytes())  # the check's own reading (SCH-R49)
+        self.assertEqual(A["C"][:, 0].tolist(), [1.0, 1.0])                         # the one lift at 1 V in both checks
         for (t, s), q in self.q["base"].items():
             self.assertEqual(A["QX_s%d_%s" % (s, t)].shape, (2, n))
             self.assertTrue(np.allclose(A["QX_s%d_%s" % (s, t)], A["C"] @ q, rtol=1e-13, atol=0))

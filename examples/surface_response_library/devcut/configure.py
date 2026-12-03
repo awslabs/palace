@@ -13,7 +13,7 @@ import os
 import numpy as np
 
 from . import msh2
-from .drive import WALL_NAMES
+from .drive import WALL_NAMES, check_rows
 from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
 ORDER = 4                                # S2.10: the thick legs at Order 4 ...
@@ -206,13 +206,17 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
     if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
         raise ConfigRefused("NO-SA", "the leg's mesh holds no substrate-air surface (the edges are its perimeter)")
     grp = {g["group"]: sorted(a for a in g["attributes"] if a in have) for g in drive["groups"]}
-    lifts = [r for r in drive["rows"] if r.startswith("lift-")]
+    C = check_rows(len(drive["groups"]), drive["K"])   # SCH-R49: a check holds at 1 V every lift group it weighs 1
+    if C.shape[1] != len(drive["rows"]):
+        raise ConfigRefused("ROWS", "the drive set's %d rows against C's %d" % (len(drive["rows"]), C.shape[1]))
+    held = {r: [int(r[5:]) for j, r in enumerate(drive["rows"]) if r.startswith("lift-") and C[k, j] == 1.0]
+            for k, r in enumerate(("check", "check2"))}
     pp = []
     for i, r in enumerate(["check", "check2"] + drive["rows"], start=1):
         s = {"Index": i, "Attributes": walls, "DataFile": os.path.join(traces, r + ".csv")}
-        lift = ((lifts[0] if r == "check" else lifts[-1]) if lifts else "") if r in ("check", "check2") else r
-        if lift.startswith("lift-"):
-            s["TerminalAttributes"] = grp[int(lift[5:])]
+        terms = held[r] if r in held else [int(r[5:])] if r.startswith("lift-") else []
+        if terms:
+            s["TerminalAttributes"] = sorted(a for g in terms for a in grp[g])
         pp.append(s)
     mats = [{"Attributes": sorted(a for k, a in vols.items() if k.startswith(p)), "Permittivity": e}
             for p, e in (("substrate", SUBSTRATE_PERMITTIVITY), ("vacuum", VACUUM_PERMITTIVITY))]

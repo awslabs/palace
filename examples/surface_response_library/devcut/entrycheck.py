@@ -316,13 +316,16 @@ def gram(Z, X, T):
     return S @ S.T + sum(p @ p.T for p in parts)
 
 
-def f4_weights(n):
-    """F4 AS THE PAGE WRITES IT (the check's own reading, independent of the writer's devcut.drive.check_rows): over the basis
-    rows j = 0..n-1, c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod 256)) / 1024, c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101)
-    mod 256)) / 1024."""
+def f4_weights(n, lifts=0):
+    """F4 AS AMENDED BY SCH-R49 (PROVISIONAL; the check's own reading, independent of the writer's devcut.drive.check_rows):
+    over the basis rows j = 0..n-1 of which the first LIFTS are lifts: a mode row c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod
+    256)) / 1024, c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101) mod 256)) / 1024; a lift row (c0, c1) = (1, 1), (1, 0),
+    (0, 1) for j mod 3 = 0, 1, 2."""
     j = np.arange(n, dtype=np.int64)
     c0 = np.where(j % 2 == 0, 1, -1) * (256 + 3 * ((77 * j + 3) % 256))
     c1 = np.where((j // 2) % 2 == 0, 1, -1) * (256 + 3 * ((141 * j + 101) % 256))
+    c0 = np.where(j < lifts, np.where(j % 3 != 2, 1024, 0), c0)
+    c1 = np.where(j < lifts, np.where(j % 3 != 1, 1024, 0), c1)
     return np.array([c0, c1], dtype=np.float64) / 1024.0
 
 
@@ -359,8 +362,8 @@ def basis(e, A):
         for c, qc in zip(A["C"], QC):
             if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
                 raise EntryRefused("CHECK", "slot %d %s: %.3e against %.3e" % (i, t, c @ Q @ c, qc))
-        if e["converted_from"] is None and A["C"].tobytes() != f4_weights(len(Q)).tobytes():
-            raise EntryRefused("CHECK", "C is not F4's two sequences (bit for bit)")
+        if e["converted_from"] is None and A["C"].tobytes() != f4_weights(len(Q), len(e["groups"]) - 1).tobytes():
+            raise EntryRefused("CHECK", "C is not F4's two sequences as SCH-R49 amends them (bit for bit)")
         over = np.abs(QX - A["C"] @ Q) - 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
         if (over > 0).any():                          # F4's bar: 1e-9 sqrt(|QC[k]| |Q_jj|) per cross term
             k, j = np.unravel_index(np.argmax(over), over.shape)

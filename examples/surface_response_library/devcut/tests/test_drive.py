@@ -214,19 +214,37 @@ class TestKSentence(unittest.TestCase):
 
 
 class TestChecksGapWinding(unittest.TestCase):
-    def test_check_rows_are_the_pages_two_dense_sequences(self):
-        """F4 (P10BC-R62): the page's known answers x 1024; every row weighted, |c| in [256, 1021] / 1024, one row's
-        magnitudes distinct up to 256 rows, the two never equal in magnitude; exact in binary64 (integers over 1024)."""
-        C = drive.check_rows(3, 80)
-        self.assertEqual(C.shape, (2, 82))
+    def test_check_rows_are_f4_on_the_modes_and_0_or_1_on_the_lifts(self):
+        """F4 as SCH-R49 amends it: the page's known answers x 1024 at their row index (no lift: rows 0..7); two lifts:
+        (1, 1), (1, 0) and the modes at j = 2..; every mode |c| in [256, 1021] / 1024, its magnitudes distinct up to 256 rows,
+        the two never equal in magnitude; exact in binary64; the mode rows a function of the row index alone."""
+        C = drive.check_rows(1, 80)
+        self.assertEqual(C.shape, (2, 80))
         self.assertEqual((C[0, :8] * 1024).tolist(), [265, -496, 727, -958, 421, -652, 883, -346])
         self.assertEqual((C[1, :8] * 1024).tolist(), [559, 982, -637, -292, 715, 370, -793, -448])
+        C3 = drive.check_rows(3, 78)
+        self.assertEqual(C3[:, :2].tolist(), [[1.0, 1.0], [1.0, 0.0]])
+        self.assertTrue(np.array_equal(C3[:, 2:], C[:, 2:]))
         C = drive.check_rows(97, 160)                                  # 256 rows: the precondition's largest
+        m = C[:, 96:]
         self.assertTrue(np.array_equal(C * 1024, np.round(C * 1024)))
-        self.assertTrue(np.all(np.abs(C) >= 256 / 1024) and np.all(np.abs(C) <= 1021 / 1024))
-        self.assertEqual([len(set(np.abs(c).tolist())) for c in C], [256, 256])
-        self.assertFalse(np.any(np.abs(C[0]) == np.abs(C[1])))
-        self.assertTrue(np.array_equal(drive.check_rows(1, 80), drive.check_rows(3, 78)))   # a function of the row index alone
+        self.assertTrue(np.all(np.abs(m) >= 256 / 1024) and np.all(np.abs(m) <= 1021 / 1024))
+        self.assertEqual([len(set(np.abs(c).tolist())) for c in m], [160, 160])
+        self.assertFalse(np.any(np.abs(m[0]) == np.abs(m[1])))
+        self.assertEqual(C[:, :6].T.tolist(), [[1, 1], [1, 0], [0, 1], [1, 1], [1, 0], [0, 1]])
+
+    def test_up_to_three_lifts_no_two_rows_are_proportional(self):
+        """SCH-R49: the page's property (no two rows with proportional weight pairs) holds for 1, 2, 3 lifts at K 80 and
+        160; every row weighs in one check at least; at four lifts two lifts three apart share their pair (a named limit)."""
+        for G in (2, 3, 4):
+            for K in (80, 160):
+                C = drive.check_rows(G, K)
+                cross = np.outer(C[0], C[1]) - np.outer(C[1], C[0])
+                np.fill_diagonal(cross, 1.0)
+                self.assertTrue(np.all(cross != 0.0), (G, K))
+                self.assertTrue(np.all(np.abs(C).sum(axis=0) > 0))
+        C = drive.check_rows(5, 80)
+        self.assertEqual(C[:, 0].tolist(), C[:, 3].tolist())
 
     def test_more_rows_than_256_are_refused_check_rows_before_the_basis(self):  # SCH-R47
         X, T, cond = two_conductor_wall()

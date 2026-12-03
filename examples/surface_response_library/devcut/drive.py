@@ -7,7 +7,7 @@ the mesher at every metal crossing (S1.61, read by wall_grading). THE GROUPS are
 page's rule G2 FROM THE METAL (group 0 the ground where the meshed metal holds it, else the own conductor; the others by their
 smallest metal vertex in the build frame), never from a label or a device number (P10BC-R32, R33). A LIFT for every group but
 group 0, K wall modes (zero on every contact, M-orthonormal; a fixed start vector and a fixed sign, so that a rebuild repeats
-them), CHECK and CHECK2 as exact dense combinations of every row (F4). The K SENTENCE with its inputs (P10BC-R7). What the
+them), CHECK and CHECK2 as exact combinations of every row (F4 as amended by SCH-R49: a lift weighed 0 or 1). The K SENTENCE with its inputs (P10BC-R7). What the
 page refuses at the builder (cause CONDUCTORS): a group with no wall contact (L1, NO-CONTACT), a wall component with no sheet
 contact (SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), K's inputs
 unreadable, more basis rows than F4's 256 (CHECK-ROWS, SCH-R47), a stored K the wall cannot carry (K-RECORD, P10BC-R42:
@@ -174,12 +174,17 @@ def wall_basis(X, T, group, G, K):
 
 
 def check_rows(G, K):
-    """C (2, G-1+K) over the basis rows j = 0..G-2+K in V's order (F4, P10BC-R62: DENSE, every lift and every mode weighted,
-    each an integer over 1024, exact in binary64): CHECK c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod 256)) / 1024, CHECK2
-    c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101) mod 256)) / 1024: exact combinations, never rows of Q."""
+    """C (2, G-1+K) over the basis rows j = 0..G-2+K in V's order, each an integer over 1024, exact in binary64 (SCH-R49 =
+    P10BC-R71, PROVISIONAL until real solves pass; F4 amended: Palace holds a source's TerminalAttributes at exactly 1 V, so
+    a lift is weighed 0 or 1): a MODE row j >= G-1 keeps F4's formulas at its row index, CHECK c0[j] = (-1)^j (256 + 3
+    ((77 j + 3) mod 256)) / 1024, CHECK2 c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101) mod 256)) / 1024; a LIFT row j <=
+    G-2 weighs (c0, c1) = (1, 1), (1, 0), (0, 1) for j mod 3 = 0, 1, 2 (above three lifts two lifts three apart share
+    their pair: a named limit, built). Exact combinations, never rows of Q."""
     j = np.arange(G - 1 + K, dtype=np.int64)
     c0 = (1 - 2 * (j % 2)) * (256 + 3 * ((77 * j + 3) % 256))
     c1 = (1 - 2 * ((j // 2) % 2)) * (256 + 3 * ((141 * j + 101) % 256))
+    lift = j < G - 1
+    c0[lift], c1[lift] = np.where(j[lift] % 3 != 2, 1024, 0), np.where(j[lift] % 3 != 1, 1024, 0)
     return np.vstack([c0, c1]).astype(np.float64) / 1024.0
 
 
