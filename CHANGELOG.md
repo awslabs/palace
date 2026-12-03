@@ -173,7 +173,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and `QC` (its CHECK), the moments of an OBLIQUE section entry built for a box (SYMMETRY);
     TOPOLOGY; a group with far-face contacts only; BOX and RANK (R11, also in the JSON-only
     read); the index's ranks by key. The product computes no key digest (SCH-R31). The test
-    stores are written by the page's reference tool (`test/identificationv2/p7store/`).
+    stores are written by the page's reference tool (`test/identificationv2/p7store/`). The
+    placement (page H2): each owner's candidates in rank, the first BUILT one read whole and
+    not refused serving (a refused candidate passed over: P7-R36; none: NOT-BUILT or STAMP);
+    the frame composed from the reading pair (M_p = M_r^T M_m, O_p = O_m - O_r M_p), the
+    mirror in z by the two substrate sides, a normal carried as a vector.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

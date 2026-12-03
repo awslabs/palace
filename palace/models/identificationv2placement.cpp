@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <set>
 #include <span>
 #include <vector>
@@ -25,17 +26,6 @@ namespace palace::identv2
 
 namespace
 {
-
-// A stored vertex placed at a member (schema page H2): x_u = O_m + x M_m in plan (M_m's
-// rows e1 and e2), z_u = z + (z_m - z0); then um to the mesh's unit.
-std::array<double, 3> PlacedPoint(const Placement &p, double z0, const double *x,
-                                  double length_scale)
-{
-  const auto &M = p.frame;
-  return {(p.origin[0] + (x[0] * M[0] + x[1] * M[2])) * length_scale,
-          (p.origin[1] + (x[0] * M[1] + x[1] * M[3])) * length_scale,
-          (x[2] + (p.z - z0)) * length_scale};
-}
 
 // The second pass's answer a point (design note 19.8 (6)): the distance to the nearest
 // boundary face, that face's canonical vertices (x y z of the three, sorted by x, then y,
@@ -270,22 +260,30 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
   walls.offsets.push_back(0);
   for (const auto &p : block)
   {
-    const auto it = held.builds.find(p.build);
-    MFEM_VERIFY(it != held.builds.end(),
+    const auto it = p.build.empty() ? held.builds.end() : held.builds.find(p.build);
+    MFEM_VERIFY(p.build.empty() || it != held.builds.end(),
                 "A placement's build " << p.build << " is not held!");
-    const auto &b = it->second;
     // Only a BUILT build is placed (the page's R10 STATE): a NOT-BUILT or WALL build, one
-    // refused, without arrays or not a 3D wall is not, and its placement is the fallback's.
-    const bool placed = b.row.state == "BUILT" && b.has_arrays && !b.refusal &&
-                        b.stored.wall_dimension == 2;
-    walls.unplaced.push_back(!placed);
-    if (placed)
+    // refused, without arrays or not a 3D wall is not, nor one whose reading pair composes
+    // no frame (H2: READING), nor a placement no candidate serves; each is the fallback's.
+    std::optional<PlacedFrame> frame;
+    if (it != held.builds.end())
     {
-      const double z0 = b.entry.at("frame").at("z0").get<double>();
-      for (std::size_t v = 0; v < b.stored.X.size() / 3; v++)
+      const auto &b = it->second;
+      frame = (b.row.state == "BUILT" && b.has_arrays && !b.refusal &&
+               b.stored.wall_dimension == 2)
+                  ? ComposePlacedFrame(p, p.reading, b)
+                  : std::nullopt;
+    }
+    walls.unplaced.push_back(!frame);
+    if (frame)
+    {
+      const auto &X = it->second.stored.X;
+      for (std::size_t v = 0; v < X.size() / 3; v++)
       {
-        const auto u = PlacedPoint(p, z0, b.stored.X.data() + 3 * v, length_scale);
-        walls.points.insert(walls.points.end(), u.begin(), u.end());
+        const auto u = PlacedPoint(*frame, X.data() + 3 * v);  // um, then the mesh's unit
+        walls.points.insert(walls.points.end(), {u[0] * length_scale, u[1] * length_scale,
+                                                 u[2] * length_scale});
       }
     }
     walls.offsets.push_back(walls.points.size() / 3);

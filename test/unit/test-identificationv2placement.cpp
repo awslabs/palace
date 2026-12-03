@@ -122,10 +122,12 @@ Placement Place(std::int64_t owner, const std::string &build, const HeldEntries 
   const std::array<double, 2> c = {0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])};
   Placement p;
   p.owner = owner;
+  p.candidates = {{build, {0, 0}}};  // a converted entry: its one reading (gap W1)
   p.build = build;
   p.frame = M;
   p.origin = {d[0] - (c[0] * M[0] + c[1] * M[2]), d[1] - (c[0] * M[1] + c[1] * M[3])};
   p.z = z;
+  p.substrate_side = held.builds.at(build).entry.at("substrate_side").get<int>();  // s_z 1
   p.owned_slots.assign(1, 0);
   return p;
 }
@@ -158,10 +160,11 @@ MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &place
     if (blocks[p] == Mpi::Rank(comm))
     {
       block.push_back(placements[p]);
-      names.push_back(placements[p].build);
+      names.push_back(placements[p].candidates.at(0).build);
     }
   }
   HoldEntries(held, StoreDir(), index, names, options);
+  ServeCandidates(block, held, StoreDir(), index, options);
   const double delta_out = kDeltaOutOverR * index.matching_radius;
   // A batch of two fields: the quadratic in H1 of order 2 (exact) and a piecewise-linear
   // interpolant of a non-polynomial field (two cells' extensions differ: which cell serves
@@ -213,7 +216,7 @@ StoredBuild TwoPlaneBuild()
   b.row.name = "3d/two-plane";
   b.row.state = "BUILT";
   b.has_arrays = true;
-  b.entry = {{"frame", {{"z0", 0.0}}}};
+  b.entry = {{"frame", {{"z0", 0.0}}}, {"problem", nullptr}, {"substrate_side", 1}};
   b.stored.wall_dimension = 2;
   b.stored.groups = 2;
   b.stored.X = {1, 1, 4.8, 2, 1, 4.8, 1, 2, 4.8, 1.5, 1.5, 4.7,
@@ -334,15 +337,23 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
 {
   const auto row = [](json owner)
   {
-    return json{{"Owner", owner},   {"Build", "3d/b"},
-                {"O", {1.5, -2.0}}, {"M", {{0.0, 1.0}, {-1.0, 0.0}}},
-                {"z", 0.25},        {"OwnedSlots", {0, 2}}};
+    const json candidates = {{{"Build", "3d/a"}, {"Reading", {1, 0}}},
+                             {{"Build", "3d/b"}, {"Reading", {0, 2}}}};
+    return json{{"Owner", owner},      {"Candidates", candidates},
+                {"O", {1.5, -2.0}},    {"M", {{0.0, 1.0}, {-1.0, 0.0}}},
+                {"z", 0.25},           {"SubstrateSide", -1},
+                {"OwnedSlots", {0, 2}}};
   };
   const auto list = ParsePlacementList({{"Placements", {row(3), row(7)}}});
   REQUIRE(list.size() == 2);
-  CHECK((list[0].owner == 3 && list[1].owner == 7 && list[0].build == "3d/b"));
+  CHECK((list[0].owner == 3 && list[1].owner == 7 && list[0].build.empty()));
+  REQUIRE(list[0].candidates.size() == 2);
+  CHECK((list[0].candidates[0].build == "3d/a" && list[0].candidates[1].build == "3d/b"));
+  CHECK((list[0].candidates[0].reading == std::array<int, 2>{1, 0} &&
+         list[0].candidates[1].reading == std::array<int, 2>{0, 2}));
   CHECK((list[0].origin == std::array<double, 2>{1.5, -2.0} && list[0].z == 0.25));
-  CHECK(list[0].frame == std::array<double, 4>{0.0, 1.0, -1.0, 0.0});
+  CHECK((list[0].frame == std::array<double, 4>{0.0, 1.0, -1.0, 0.0} &&
+         list[0].substrate_side == -1));
   CHECK(list[0].owned_slots == std::vector<int>{0, 2});
   const std::vector<std::pair<std::string, std::function<void(json &)>>> faults = {
       {"owners not increasing", [](json &l) { l["Placements"][1]["Owner"] = 3; }},
@@ -352,6 +363,14 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
       {"O not finite", [](json &l) { l["Placements"][0]["O"][0] = "inf"; }},
       {"slots not increasing", [](json &l) { l["Placements"][0]["OwnedSlots"] = {2, 2}; }},
       {"a negative owner", [](json &l) { l["Placements"][0]["Owner"] = -1; }},
+      {"no candidate", [](json &l) { l["Placements"][0]["Candidates"] = json::array(); }},
+      {"a candidate without its reading",
+       [](json &l) { l["Placements"][0]["Candidates"][0].erase("Reading"); }},
+      {"a negative i_r",
+       [](json &l) { l["Placements"][0]["Candidates"][0]["Reading"][0] = -1; }},
+      {"a reading of one index",
+       [](json &l) { l["Placements"][0]["Candidates"][1]["Reading"] = {0}; }},
+      {"SubstrateSide 0", [](json &l) { l["Placements"][0]["SubstrateSide"] = 0; }},
       {"another top field", [](json &l) { l["Version"] = 1; }}};
   for (const auto &[what, plant] : faults)
   {
@@ -464,7 +483,7 @@ TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
            {0, kWindow}, {1, kCut}, {2, kS7}, {3, "3d/none"}})
   {
     placements[p].owner = p;
-    placements[p].build = name;
+    placements[p].candidates = {{name, {0, 0}}};
   }
   const auto work = PlacementWork(StoreDir(), index, placements, MPI_COMM_WORLD);
   CHECK(work == std::vector<std::int64_t>{4266, 7712, 8528, 0});
@@ -753,4 +772,114 @@ TEST_CASE("IdentificationV2 mesh side: the gather orders the owners' records",
     CHECK(r.vertex_values == std::vector<double>(owner % 10 + 1, 0.5 * owner + r.field));
     CHECK((r.energies.size() == 2 && std::signbit(r.energies[1].energy)));
   }
+}
+
+TEST_CASE("IdentificationV2 mesh side: the placement's frame from the reading pair (H2)",
+          "[identificationv2][Serial]")
+{
+  // Page H2 on the product library's REP (a stand-in problem record of two readings, the
+  // second a reflection): M_p = M_r^T M_m, O_p = O_m - O_r M_p, z_u = z_m + s_z (z - z0),
+  // a normal by M_p and s_z; a pair outside the readings composes none (READING); a
+  // converted entry is placed by O_r = 0, M_r = I and its one reading (gap W1).
+  StoreReadOptions options;
+  const fs::path product = StoreDir().parent_path() / "store-product";
+  const auto index = ReadStoreIndex(product, options);
+  REQUIRE(!index.refusal);
+  const auto rep = *std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                 { return r.family == "3D" && r.rank.has_value(); });
+  HeldEntries held;
+  HoldEntries(held, product, index, {rep.name}, options);
+  const auto &b = held.builds.at(rep.name);
+  REQUIRE((!b.refusal && b.has_arrays));
+  const auto &f1 = b.entry.at("problem").at("frames")[1];
+  const std::array<double, 2> Or = {f1.at("O")[0].get<double>(),
+                                    f1.at("O")[1].get<double>()};
+  REQUIRE(f1.at("M") == json({{0.0, 1.0}, {1.0, 0.0}}));
+  Placement p;
+  p.origin = {3.0, -2.0};
+  p.frame = {0.0, 1.0, -1.0, 0.0};  // M_m: a rotation by 90 degrees
+  p.z = 7.5;
+  p.substrate_side = -b.entry.at("substrate_side").get<int>();  // the other side: s_z = -1
+  const auto f = ComposePlacedFrame(p, {1, 0}, b);
+  REQUIRE(f);
+  CHECK(f->frame == std::array<double, 4>{-1.0, 0.0, 0.0, 1.0});  // M_r^T M_m: a mirror
+  CHECK(f->s_z == -1);
+  const double z0 = b.entry.at("frame").at("z0").get<double>();
+  for (std::size_t v = 0; v < b.stored.X.size() / 3; v += 997)
+  {
+    const double *x = &b.stored.X[3 * v];
+    const double y[2] = {x[1] - Or[1],
+                         x[0] - Or[0]};  // (x - O_r) M_r^T, M_r = [[0,1],[1,0]]
+    const auto u = PlacedPoint(*f, x);
+    CHECK(std::abs(u[0] - (3.0 - y[1])) <= 1e-12 * (1.0 + std::abs(u[0])));
+    CHECK(std::abs(u[1] - (-2.0 + y[0])) <= 1e-12 * (1.0 + std::abs(u[1])));
+    CHECK(u[2] == 7.5 - (x[2] - z0));
+  }
+  const double e1[3] = {1.0, 0.0, 0.0}, ez[3] = {0.0, 0.0, 1.0};
+  CHECK(PlacedNormal(*f, e1) == std::array<double, 3>{-1.0, 0.0, 0.0});
+  CHECK(PlacedNormal(*f, ez) == std::array<double, 3>{0.0, 0.0, -1.0});
+  CHECK(!ComposePlacedFrame(p, {2, 0}, b));   // REP holds two readings
+  CHECK(!ComposePlacedFrame(p, {0, -1}, b));  // i_m below 0
+  HeldEntries test_held;
+  StoreReadOptions developer;
+  developer.developer = true;
+  const auto test_index = ReadStoreIndex(StoreDir(), developer);
+  HoldEntries(test_held, StoreDir(), test_index, {kWindow}, developer);
+  const auto &w = test_held.builds.at(kWindow);
+  p.substrate_side = w.entry.at("substrate_side").get<int>();
+  const auto g = ComposePlacedFrame(p, {0, 3}, w);
+  REQUIRE(g);
+  CHECK((g->frame == p.frame && g->origin == p.origin && g->s_z == 1));
+  CHECK(!ComposePlacedFrame(p, {1, 0}, w));
+}
+
+TEST_CASE("IdentificationV2 mesh side: a refused candidate is passed over (I3, P7-R36)",
+          "[identificationv2][Serial]")
+{
+  // The first candidate in rank that is BUILT, read whole and not refused serves, its pair
+  // composing a frame; a refused one (here JSON-SHA, READING) is passed over; a NOT-BUILT
+  // row is never read; none serving: NOT-BUILT where no candidate's row is BUILT, else
+  // STAMP.
+  StoreReadOptions options;
+  const fs::path product = StoreDir().parent_path() / "store-product";
+  auto index = ReadStoreIndex(product, options);
+  REQUIRE(!index.refusal);
+  std::string rep, box;
+  for (const auto &r : index.rows)
+  {
+    if (r.family == "3D")
+    {
+      (r.rank ? rep : box) = r.name;  // BOX, built for a box, has no rank
+    }
+  }
+  REQUIRE((!rep.empty() && !box.empty()));
+  const auto served = [&](const StoreIndex &idx, std::vector<PlacementCandidate> candidates)
+  {
+    std::vector<Placement> block(1);
+    block[0].candidates = std::move(candidates);
+    HeldEntries held;
+    ServeCandidates(block, held, product, idx, options);
+    return std::tuple{block[0].build, block[0].reading, block[0].fallback, held.reads};
+  };
+  CHECK(served(index, {{rep, {1, 0}}, {box, {0, 0}}}) ==
+        std::tuple{rep, std::array<int, 2>{1, 0}, std::string(), std::size_t(1)});
+  CHECK(served(index, {{"3d/none", {0, 0}}, {rep, {2, 0}}, {box, {1, 4}}}) ==
+        std::tuple{box, std::array<int, 2>{1, 4}, std::string(), std::size_t(2)});
+  auto damaged = index;  // REP's entry.json against another sha256: JSON-SHA at its read
+  for (auto &r : damaged.rows)
+  {
+    r.entry_json_sha256 = (r.name == rep) ? std::string(64, '0') : r.entry_json_sha256;
+  }
+  CHECK(std::get<0>(served(damaged, {{rep, {0, 0}}, {box, {0, 0}}})) == box);
+  CHECK(std::get<2>(served(damaged, {{rep, {0, 0}}})) == "STAMP");
+  auto unbuilt = index;  // BOX's row NOT-BUILT: never read, the answer NOT-BUILT
+  for (auto &r : unbuilt.rows)
+  {
+    r.state = (r.name == box) ? "NOT-BUILT" : r.state;
+  }
+  CHECK(served(unbuilt, {{box, {0, 0}}}) ==
+        std::tuple{std::string(), std::array<int, 2>{0, 0}, std::string("NOT-BUILT"),
+                   std::size_t(0)});
+  CHECK(served(unbuilt, {{box, {0, 0}}, {rep, {0, 0}}}) ==
+        std::tuple{rep, std::array<int, 2>{0, 0}, std::string(), std::size_t(1)});
 }

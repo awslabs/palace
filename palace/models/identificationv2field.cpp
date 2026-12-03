@@ -1991,6 +1991,34 @@ std::vector<double> PlacementNumbers(const json &value, std::size_t count,
   return numbers;
 }
 
+// The candidates of a placement in rank: a non-empty array of {"Build": a name,
+// "Reading": [i_r, i_m] two integers not negative}, no other field.
+std::vector<PlacementCandidate> PlacementCandidates(const json &value,
+                                                    const std::string &where)
+{
+  if (!value.is_array() || value.empty())
+  {
+    PlacementError(where + ": Candidates is not a non-empty array");
+  }
+  std::vector<PlacementCandidate> candidates;
+  for (const auto &c : value)
+  {
+    const auto &reading = c.is_object() ? c.value("Reading", json()) : json();
+    const bool pair =
+        reading.is_array() && reading.size() == 2 &&
+        std::all_of(reading.begin(), reading.end(), [](const json &i)
+                    { return i.is_number_integer() && i.get<std::int64_t>() >= 0; });
+    if (!c.is_object() || c.size() != 2 || !c.contains("Build") ||
+        !c.at("Build").is_string() || c.at("Build").get<std::string>().empty() || !pair)
+    {
+      PlacementError(where + ": a candidate is not {Build: a name, Reading: [i_r, i_m]}");
+    }
+    candidates.push_back(
+        {c.at("Build").get<std::string>(), {reading[0].get<int>(), reading[1].get<int>()}});
+  }
+  return candidates;
+}
+
 }  // namespace
 
 std::vector<Placement> ParsePlacementList(const json &list)
@@ -2000,7 +2028,8 @@ std::vector<Placement> ParsePlacementList(const json &list)
   {
     PlacementError("not an object with the one field Placements (an array)");
   }
-  const std::set<std::string> fields = {"Owner", "Build", "O", "M", "z", "OwnedSlots"};
+  const std::set<std::string> fields = {"Owner", "Candidates",    "O",         "M",
+                                        "z",     "SubstrateSide", "OwnedSlots"};
   std::vector<Placement> placements;
   for (const auto &p : list.at("Placements"))
   {
@@ -2009,8 +2038,8 @@ std::vector<Placement> ParsePlacementList(const json &list)
         !std::all_of(fields.begin(), fields.end(),
                      [&](const auto &f) { return p.contains(f); }))
     {
-      PlacementError(where +
-                     ": not an object of the fields Owner, Build, O, M, z, OwnedSlots");
+      PlacementError(where + ": not an object of the fields Owner, Candidates, O, M, z, "
+                             "SubstrateSide, OwnedSlots");
     }
     Placement placement;
     if (!p.at("Owner").is_number_integer() || p.at("Owner").get<std::int64_t>() < 0 ||
@@ -2020,11 +2049,13 @@ std::vector<Placement> ParsePlacementList(const json &list)
       PlacementError(where + ": Owner is not an integer above the previous owner's");
     }
     placement.owner = p.at("Owner").get<std::int64_t>();
-    if (!p.at("Build").is_string() || p.at("Build").get<std::string>().empty())
+    placement.candidates = PlacementCandidates(p.at("Candidates"), where);
+    const auto &side = p.at("SubstrateSide");
+    if (!side.is_number_integer() || (side != -1 && side != 1))
     {
-      PlacementError(where + ": Build is not a name");
+      PlacementError(where + ": SubstrateSide is not -1 or +1");
     }
-    placement.build = p.at("Build").get<std::string>();
+    placement.substrate_side = side.get<int>();
     const auto O = PlacementNumbers(p.at("O"), 2, where + ": O");
     placement.origin = {O[0], O[1]};
     if (!p.at("M").is_array() || p.at("M").size() != 2)
@@ -2086,6 +2117,34 @@ std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
   return rank;
 }
 
+namespace
+{
+
+// The rows of T of a stored archive, 0 where it gives none (the build is refused when its
+// rank reads it).
+std::int64_t StoredTriangles(const fs::path &npz)
+{
+  try
+  {
+    for (const auto &member : npy::ReadNpzMembers(npz))
+    {
+      const auto header = (member.name == "T.npy")
+                              ? std::optional(npy::ParseNpyHeader(member.file))
+                              : std::nullopt;
+      if (header && header->shape.size() == 2)
+      {
+        return static_cast<std::int64_t>(header->shape[0]);
+      }
+    }
+  }
+  catch (const std::exception &)
+  {
+  }
+  return 0;
+}
+
+}  // namespace
+
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
                                         const std::vector<Placement> &placements,
                                         MPI_Comm comm)
@@ -2093,40 +2152,55 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
   std::vector<std::int64_t> work(placements.size(), 0);
   if (Mpi::Root(comm))
   {
-    std::map<std::string, std::int64_t> triangles;
-    for (const auto &row : index.rows)
+    std::map<std::string, std::int64_t> triangles;  // by build, each archive read once
+    const auto built = [&](const PlacementCandidate &c)
     {
-      triangles.emplace(row.name, 0);
-    }
-    for (auto &[name, count] : triangles)
-    {
-      const bool used = std::any_of(placements.begin(), placements.end(),
-                                    [&](const Placement &p) { return p.build == name; });
-      try
-      {
-        for (const auto &member : used ? npy::ReadNpzMembers(store / name / "entry.npz")
-                                       : std::vector<npy::NpzMember>{})
-        {
-          const auto header = (member.name == "T.npy")
-                                  ? std::optional(npy::ParseNpyHeader(member.file))
-                                  : std::nullopt;
-          count = (header && header->shape.size() == 2) ? header->shape[0] : count;
-        }
-      }
-      catch (const std::exception &)
-      {
-        count = 0;  // no readable T: the build is refused when its rank reads it
-      }
-    }
+      return std::any_of(index.rows.begin(), index.rows.end(), [&](const StoreIndexRow &r)
+                         { return r.name == c.build && r.state == "BUILT"; });
+    };
     for (std::size_t p = 0; p < placements.size(); p++)
     {
-      const auto it = triangles.find(placements[p].build);
-      work[p] = (it != triangles.end()) ? it->second : 0;
+      const auto &cs = placements[p].candidates;
+      const auto c = std::find_if(cs.begin(), cs.end(), built);
+      if (c != cs.end() && !triangles.contains(c->build))
+      {
+        triangles[c->build] = StoredTriangles(store / c->build / "entry.npz");
+      }
+      work[p] = (c != cs.end()) ? triangles.at(c->build) : 0;
     }
   }
   Mpi::Broadcast(static_cast<int>(work.size()), work.data(), 0, comm);
   return work;
 }
+
+namespace
+{
+
+// Hold one build: read once (a name the index does not list held refused, LISTING).
+void HoldOne(HeldEntries &held, const fs::path &store, const StoreIndex &index,
+             const std::string &name, const StoreReadOptions &options)
+{
+  if (held.builds.contains(name))
+  {
+    return;
+  }
+  const auto listed = std::count_if(index.rows.begin(), index.rows.end(),
+                                    [&](const StoreIndexRow &r) { return r.name == name; });
+  if (listed == 0)
+  {
+    StoredBuild build;
+    build.row.name = name;
+    build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
+    held.builds.emplace(name, std::move(build));
+    return;
+  }
+  const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
+                                  [&](const StoreIndexRow &r) { return r.name == name; });
+  held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options));
+  held.reads++;
+}
+
+}  // namespace
 
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
                  const std::vector<std::string> &names, const StoreReadOptions &options)
@@ -2135,25 +2209,93 @@ void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &ind
   std::erase_if(held.builds, [&](const auto &b) { return !wanted.contains(b.first); });
   for (const auto &name : wanted)
   {
-    if (held.builds.contains(name))
+    HoldOne(held, store, index, name, options);
+  }
+}
+
+std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
+                                              const std::array<int, 2> &reading,
+                                              const StoredBuild &build)
+{
+  const auto &e = build.entry, &problem = e.at("problem");
+  const std::size_t readings = problem.is_null() ? 1 : problem.at("frames").size();
+  if (reading[0] < 0 || reading[1] < 0 || static_cast<std::size_t>(reading[0]) >= readings)
+  {
+    return std::nullopt;  // READING
+  }
+  std::array<double, 2> Or = {0.0, 0.0};
+  std::array<double, 4> Mr = {1.0, 0.0, 0.0, 1.0};
+  if (!problem.is_null())
+  {
+    const auto &f = problem.at("frames")[reading[0]];
+    Or = {f.at("O")[0].get<double>(), f.at("O")[1].get<double>()};
+    Mr = {f.at("M")[0][0].get<double>(), f.at("M")[0][1].get<double>(),
+          f.at("M")[1][0].get<double>(), f.at("M")[1][1].get<double>()};
+  }
+  const auto &Mm = placement.frame;
+  PlacedFrame placed;
+  auto &Mp = placed.frame;  // (M_r^T M_m)_ik = M_r[0][i] M_m[0][k] + M_r[1][i] M_m[1][k]
+  for (int i = 0; i < 2; i++)
+  {
+    for (int k = 0; k < 2; k++)
     {
-      continue;
+      Mp[2 * i + k] = Mr[i] * Mm[k] + Mr[2 + i] * Mm[2 + k];
     }
-    const auto listed =
-        std::count_if(index.rows.begin(), index.rows.end(),
-                      [&](const StoreIndexRow &r) { return r.name == name; });
-    if (listed == 0)
+  }
+  for (int k = 0; k < 2; k++)
+  {
+    placed.origin[k] = placement.origin[k] - (Or[0] * Mp[k] + Or[1] * Mp[2 + k]);
+  }
+  placed.z_member = placement.z;
+  placed.z0 = e.at("frame").at("z0").get<double>();
+  placed.s_z = (placement.substrate_side == e.at("substrate_side").get<int>()) ? 1 : -1;
+  return placed;
+}
+
+std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x)
+{
+  const auto &M = f.frame;
+  return {f.origin[0] + (x[0] * M[0] + x[1] * M[2]),
+          f.origin[1] + (x[0] * M[1] + x[1] * M[3]), f.z_member + f.s_z * (x[2] - f.z0)};
+}
+
+std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n)
+{
+  const auto &M = f.frame;
+  return {n[0] * M[0] + n[1] * M[2], n[0] * M[1] + n[1] * M[3], f.s_z * n[2]};
+}
+
+void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
+                     const fs::path &store, const StoreIndex &index,
+                     const StoreReadOptions &options)
+{
+  for (auto &p : block)
+  {
+    p.build.clear();
+    p.fallback.clear();
+    bool built = false, not_built = false;  // among the candidates' index rows
+    for (const auto &c : p.candidates)
     {
-      StoredBuild build;
-      build.row.name = name;
-      build.refusal = StoreRefusal{"LISTING", name + ": not listed in the index"};
-      held.builds.emplace(name, std::move(build));
-      continue;
+      const auto row =
+          std::find_if(index.rows.begin(), index.rows.end(),
+                       [&](const StoreIndexRow &r) { return r.name == c.build; });
+      built = built || (row != index.rows.end() && row->state == "BUILT");
+      not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
+      if (row == index.rows.end() || row->state != "BUILT")
+      {
+        continue;  // only a BUILT build serves (R10's STATE): never read for it
+      }
+      HoldOne(held, store, index, c.build, options);
+      const auto &b = held.builds.at(c.build);
+      if (b.has_arrays && !b.refusal && b.stored.wall_dimension == 2 &&
+          ComposePlacedFrame(p, c.reading, b))
+      {
+        p.build = c.build;
+        p.reading = c.reading;
+        break;
+      }
     }
-    const auto &row = *std::find_if(index.rows.begin(), index.rows.end(),
-                                    [&](const StoreIndexRow &r) { return r.name == name; });
-    held.builds.emplace(name, ReadStoredBuild(store, index, row, listed > 1, options));
-    held.reads++;
+    p.fallback = !p.build.empty() ? "" : (!built && not_built) ? "NOT-BUILT" : "STAMP";
   }
 }
 
