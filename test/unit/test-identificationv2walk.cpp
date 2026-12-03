@@ -1489,10 +1489,10 @@ TEST_CASE("IdentificationV2 walk: the mirror at a Natural truncation plane (T-RA
 namespace
 {
 
-// The review's jittered box (BLOCKER-1): the device box [-30, 30]^3 um with each interior
-// vertex moved by up to 1 um a direction, a function of its position alone (the renumbered
-// copy moves alike): a rank's average of a vertex's copies over its cells is not the
-// vertex.
+// The review's jittered box (BLOCKER-1): the device box [-30, 30]^3 um with each vertex
+// moved by up to 1 um along each direction it is free in (on a face or an edge: along it),
+// a function of its position alone (the renumbered copy moves alike): a rank's average of a
+// vertex's copies over its cells is not the vertex.
 mfem::Mesh JitteredBox(bool renumbered)
 {
   const auto box =
@@ -1501,16 +1501,15 @@ mfem::Mesh JitteredBox(bool renumbered)
                  [](double *x)
                  {
                    std::uint64_t key = 0;
-                   bool interior = true;
                    for (int d = 0; d < 3; d++)
                    {
                      key = 31 * key + static_cast<std::uint64_t>(std::lround(x[d]));
-                     interior = interior && x[d] > 0.0 && x[d] < 60.0;
                    }
                    std::mt19937_64 rng(key);
-                   for (int d = 0; d < 3; d++)
+                   for (int d = 0; d < 3; d++)  // along the box's faces and edges too
                    {
-                     x[d] += (interior ? Uniform(rng, -1.0, 1.0) : 0.0) - 30.0;
+                     const bool inside = x[d] > 0.0 && x[d] < 60.0;
+                     x[d] += (inside ? Uniform(rng, -1.0, 1.0) : 0.0) - 30.0;
                    }
                  });
 }
@@ -1550,6 +1549,29 @@ TEST_CASE("IdentificationV2 walk: the review's jittered box, with and without No
   HeldEntries all;
   std::vector<Placement> placements;
   std::vector<std::vector<double>> expected;
+  // And the tie at the wall (MAJOR-2) on jittered coordinates: two triangles 1.5 nm beyond
+  // x = 30, both normals, the centroid over the face vertex nearest (30, 10, 0): the faces
+  // met there tie exactly; the tie rule reads their corners, the same bits on every rank.
+  auto whole_serial = JitteredBox(false);
+  Point3 V = {0.0, 0.0, 0.0};
+  double best = 1.0e300;
+  for (int v = 0; v < whole_serial.GetNV(); v++)
+  {
+    const double *x = whole_serial.GetVertex(v);
+    if (x[0] == 30.0 && std::hypot(x[1] - 10.0, x[2]) < best)
+    {
+      best = std::hypot(x[1] - 10.0, x[2]);
+      V = {x[0], x[1], x[2]};
+    }
+  }
+  const double out = 30.0 + 1.5e-3;
+  const Point3 a = {out, V[1] + 3.0, V[2]}, b = {out, V[1] - 1.5, V[2] - 2.0},
+               c = {out, V[1] - 1.5, V[2] + 2.0};
+  all.builds["3d/jittered-tie"] = TriangleWall("3d/jittered-tie", {{a, b, c}, {a, c, b}});
+  placements.push_back(PlaceAt(30, "3d/jittered-tie", all));
+  placements.back().origin = {0.0, 0.0};
+  expected.push_back(
+      ClosedFormLoad(all.builds.at("3d/jittered-tie"), placements.back(), Cubic));
   for (const unsigned seed : {31u, 32u, 33u})
   {
     const auto name = "3d/jittered-" + std::to_string(seed);
@@ -1558,7 +1580,6 @@ TEST_CASE("IdentificationV2 walk: the review's jittered box, with and without No
     placements.back().origin = {0.0, 0.0};
     expected.push_back(ClosedFormLoad(all.builds.at(name), placements.back(), Cubic));
   }
-  auto whole_serial = JitteredBox(false);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
   CHECK(reference.drive == std::vector<std::int64_t>(placements.size(), 0));
