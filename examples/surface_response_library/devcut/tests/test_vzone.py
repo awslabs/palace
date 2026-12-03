@@ -3,6 +3,7 @@
 """P10b-3 RULE VERTEX-ZONE (devcut.vzone; lane idv2-p10b3 FIX-NOTE s.4): the zones of a cut's metal vertices, the thick
 sets only, the one retry where G7 alone failed on the thick mesh alone, at the base and at a corner level."""
 import json
+import math
 import os
 import sys
 import tempfile
@@ -56,6 +57,15 @@ class Zones(unittest.TestCase):
         self.assertEqual(len(z), 2)  # (5, -5) and (5, 5) only
         zc = vzone.vertex_zones(pset([SQUARE], box=(-6.0, 20.0)), R)
         self.assertEqual(min(q["Box"][0] for q in zc), -6.0)  # clipped to the box
+
+    def test_a_16_gon_has_16_zones_and_a_single_20_deg_vertex_has_one(self):  # the turn bar (10 deg) under 20 and 22.5
+        gon = [[8.0 * math.cos(math.radians(22.5 * k)), 8.0 * math.sin(math.radians(22.5 * k))] for k in range(16)]
+        self.assertEqual(len(vzone.vertex_zones(pset([gon]), R)), 16)  # each chord node turns by 22.5 deg
+        y20 = -5.0 + 10.0 * math.tan(math.radians(20.0))
+        z = vzone.vertex_zones(pset([[[-10.0, -5.0], [0.0, -5.0], [10.0, y20], [10.0, 5.0], [-10.0, 5.0]]]), R)
+        self.assertEqual(len(z), 5)  # the 20-deg vertex at (0, -5) and the four others
+        self.assertTrue(any(abs(q["Box"][0] + q["Box"][2]) < 1e-9 and abs(q["Box"][1] + q["Box"][3] + 10.0) < 1e-9
+                            for q in z))  # a zone about (0, -5)
 
 
 def gates_record(failed, thick=True, thin=True):
