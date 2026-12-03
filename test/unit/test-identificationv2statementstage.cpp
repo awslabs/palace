@@ -6,12 +6,23 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
+#include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2mesh.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/surfaceresponseidentification.hpp"
+#include "utils/configfile.hpp"
+#include "utils/iodata.hpp"
 #include "utils/npyarray.hpp"
 
 using namespace palace;
@@ -298,8 +309,10 @@ TEST_CASE("IdentificationV2 statement dump writes its named files at kept nodes 
   folds.edges.resize(1);
   folds.edges[0].edge = 7;
   folds.edges[0].walks = 2;
-  const auto files =
-      identv2::StatementDumpFiles(identv2::StatementDumpArrays(stage, points), folds);
+  folds.edges[0].kind = identv2::FoldKind::kFoldWindow;
+  folds.edges[0].after = identv2::FoldAfter::kDropped;
+  const auto files = identv2::StatementDumpFiles(
+      identv2::StatementDumpArrays(stage, points), folds, "{}\n");
   CHECK(files.size() == identv2::kStatementDumpFileNames.size());
   for (const auto name : identv2::kStatementDumpFileNames)
   {
@@ -315,4 +328,209 @@ TEST_CASE("IdentificationV2 statement dump writes its named files at kept nodes 
   CHECK((edge.descr == "<i8" && edge.shape == std::vector<std::size_t>{1}));
   const auto walks = npy::ParseNpy(files.at("fold_walks.npy"));
   CHECK((walks.descr == "<i4" && walks.data == std::string("\x02\0\0\0", 4)));
+  // The fold page's kind and after, one byte an edge (ruling P2-R34), and the perimeter
+  // file's text as given (ruling P2-R33).
+  const auto fold_kind = npy::ParseNpy(files.at("fold_kind.npy"));
+  CHECK((fold_kind.descr == "|i1" && fold_kind.data == std::string("\x02", 1)));
+  const auto fold_after = npy::ParseNpy(files.at("fold_after.npy"));
+  CHECK((fold_after.descr == "|i1" && fold_after.data == std::string("\x04", 1)));
+  CHECK(files.at("fold_perimeter.json") == "{}\n");
+}
+
+namespace
+{
+
+// A fold fixture set of worker A's (test/data/identificationv2/fold, export_t7b.py
+// --fixture) through P1's array core: the classification and chains of P1's stage.
+identv2::EdgeStageResult FoldFixtureStage(const std::string &name)
+{
+  const auto a =
+      npy::ReadNpz(std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                   "fold" / ("foldpin-fixture-" + name + ".npz"));
+  const auto col = [&](const char *k) { return npy::Float64Values(a.at(k)); };
+  identv2::BoundaryTriangles t;
+  t.xyz = col("bt__xyz");
+  for (const double v : col("bt__attr"))
+  {
+    t.attribute.push_back(static_cast<int>(v));
+  }
+  for (const double v : col("bt__kind"))
+  {
+    t.kind.push_back(static_cast<std::uint8_t>(v));
+  }
+  for (const double v : col("bt__material"))
+  {
+    t.material.push_back(static_cast<int>(v));
+  }
+  identv2::EdgeStageResult stage;
+  stage.X = col("meta").at(0);
+  stage.R = col("meta").at(1);
+  stage.classification = identv2::ClassifyBoundaryTriangles(t, stage.X, stage.R);
+  stage.chains = identv2::BuildChains(stage.classification, stage.X, stage.R);
+  return stage;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 fold perimeter file is P1's perimeter table after the fold",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R33 on worker A's five fold fixtures: fold_perimeter.json has P1's fields,
+  // units and order, with the fold's rows F and F_box; the rows no fold moves are P1's,
+  // UNDECIDED and DIEL-UNDECIDED read 0, the facets leave the metal edges and the folds of
+  // the interface join DIEL; Gamma = S + P is the length of the chains after the fold.
+  const auto keys = [](const nlohmann::json &j)
+  {
+    std::vector<std::string> k;
+    for (const auto &item : j.items())
+    {
+      k.push_back(item.key());
+    }
+    return k;
+  };
+  const auto length =
+      [](const identv2::EdgeClassification &c, std::int64_t a, std::int64_t b)
+  {
+    return std::hypot(c.node[b][0] - c.node[a][0], c.node[b][1] - c.node[a][1],
+                      c.node[b][2] - c.node[a][2]);
+  };
+  const auto near = [](double x, double y)
+  { return std::abs(x - y) <= 1e-12 * std::abs(y); };
+  double gamma = 0.0, folds_in_all = 0.0;
+  for (const std::string name : {"nc-hang-q", "nc-red1", "tree4", "tree5", "bump4"})
+  {
+    CAPTURE(name);
+    identv2::EdgeStageResult stage = FoldFixtureStage(name);
+    const auto p1 = nlohmann::json::parse(
+        identv2::EdgeStageDumpFiles(stage, 1.0, 1, 0.0).at("perimeter.json"));
+    auto &c = stage.classification;
+    const auto folds = identv2::DecideFolds(c, stage.X, stage.R);
+    const auto chains = identv2::RebuildChainsAfterFolds(c, stage.X, stage.R);
+    const auto t = nlohmann::json::parse(
+        identv2::FoldPerimeterFile(folds, c, chains, stage.X, stage.R, 1.0));
+    auto form = p1;
+    form["Lengths"]["F"] = form["Lengths"]["F_box"] = 0.0;
+    CHECK(keys(t) == keys(form));
+    for (const char *k : {"Chains", "Lengths", "Nondimensional", "Triangles"})
+    {
+      CAPTURE(k);
+      CHECK(keys(t[k]) == keys(form[k]));
+    }
+    for (const char *k :
+         {"LengthUnit", "MeshLengthRelativeScale", "Nondimensional", "Triangles"})
+    {
+      CHECK(t[k] == p1[k]);
+    }
+    const auto &L = t["Lengths"], &L1 = p1["Lengths"];
+    for (const char *k : {"S", "P", "C", "W", "Gamma", "Unclassified"})
+    {
+      CAPTURE(k);
+      CHECK(L[k] == L1[k]);
+    }
+    CHECK((L["UNDECIDED"] == 0.0 && L["DIEL-UNDECIDED"] == 0.0));
+    double facet = 0.0, dropped = 0.0, chain_length = 0.0;
+    for (const auto &e : folds.edges)
+    {
+      const double l = length(c, e.ends[0], e.ends[1]);
+      facet += (e.after == identv2::FoldAfter::kInterior) ? l : 0.0;
+      dropped += (e.after == identv2::FoldAfter::kDropped) ? l : 0.0;
+    }
+    CHECK(near(double(L["F"]) + facet, double(L1["UNDECIDED"])));
+    CHECK(near(double(L["MetalEdges"]) + facet, double(L1["MetalEdges"])));
+    CHECK(near(double(L["DIEL"]) + dropped,
+               double(L1["DIEL"]) + double(L1["DIEL-UNDECIDED"])));
+    for (const auto &ch : chains.chains)
+    {
+      for (const auto e : ch.piece)
+      {
+        chain_length += length(c, c.edge[e][0], c.edge[e][1]);
+      }
+    }
+    CHECK(near(chain_length, double(L["Gamma"])));
+    gamma += double(L["Gamma"]);
+    folds_in_all += double(L["F"]) + facet;
+  }
+  CHECK(gamma > 0.0);
+  CHECK(folds_in_all > 0.0);
+}
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 seam writes P1's files as P1's stage alone and folds after",
+    "[identificationv2][Serial]")
+{
+  // Ruling P2-R33 (i): with the switch on the seam makes P1's files from P1's stage BEFORE
+  // the fold reclassifies it in place: every P1 file of the pass but stage.json is
+  // byte-equal to P1's stage alone. A unit cube's bottom and front faces PEC: their common
+  // edge is UNDECIDED in P1's files and read a fold (F, here F_box) in P2's.
+  auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  IoData iodata(Units(1.0, 1.0));
+  iodata.domains.materials.resize(1);
+  iodata.domains.materials[0].attributes = {1};
+  iodata.boundaries.pec.attributes = {1, 2};
+  iodata.problem.output = temp_dir.string();
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  const double R = 1.9e-6;
+  identv2::RouteIdentification(request, iodata, mesh, R);
+  const auto alone =
+      identv2::EdgeStageDumpFiles(identv2::RunEdgeStage(iodata, mesh, R),
+                                  iodata.units.GetMeshLengthRelativeScale(), 1, 0.0);
+  std::vector<std::filesystem::path> passes;
+  for (const auto &e :
+       std::filesystem::directory_iterator(temp_dir / "diagnostics" / "identification-v2"))
+  {
+    passes.push_back(e.path());
+  }
+  REQUIRE(passes.size() == 1);
+  const auto bytes = [&](const std::string &name)
+  {
+    std::ifstream in(passes[0] / name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  std::size_t equal = 0;
+  for (const auto &[name, text] : alone)
+  {
+    CAPTURE(name);
+    if (name != "stage.json")
+    {
+      CHECK(bytes(name) == text);
+      equal++;
+    }
+  }
+  CHECK(equal == alone.size() - 1);
+  const auto after = npy::ParseNpy(bytes("fold_after.npy"));
+  const std::string folded{char(identv2::FoldAfter::kF), char(identv2::FoldAfter::kFBox)};
+  CHECK(after.data.find_first_of(folded) != std::string::npos);
+  // Ruling P2-R37: the fold's rows are P1's undecided rows in P1's order: row r's ends (the
+  // decision on P1's stage alone) are P1's undecided row r's through undecided_edge.npy,
+  // edge_nodes.npy and node_xyz.npy (nondimensional), and fold_edge.npy is its edge.
+  auto stage = identv2::RunEdgeStage(iodata, mesh, R);
+  const auto d = identv2::DecideFolds(stage.classification, stage.X, stage.R);
+  const auto ints = [&](const std::string &name)
+  {
+    const auto a = npy::ParseNpy(bytes(name));
+    std::vector<std::int64_t> v(a.data.size() / 8);
+    std::memcpy(v.data(), a.data.data(), a.data.size());
+    return v;
+  };
+  const auto row = ints("undecided_edge.npy"), nodes = ints("edge_nodes.npy"),
+             fold_edge = ints("fold_edge.npy");
+  const auto xyz = npy::Float64Values(npy::ParseNpy(bytes("node_xyz.npy")));
+  REQUIRE((row.size() == d.edges.size() && fold_edge.size() == d.edges.size()));
+  for (std::size_t r = 0; r < d.edges.size(); r++)
+  {
+    CAPTURE(r);
+    CHECK(fold_edge[r] == d.edges[r].edge);
+    for (std::size_t j = 0; j < 2; j++)
+    {
+      const auto &p = stage.classification.node[d.edges[r].ends[j]];
+      const auto n = std::size_t(nodes[2 * row[r] + j]);
+      CHECK((xyz[3 * n] == p[0] && xyz[3 * n + 1] == p[1] && xyz[3 * n + 2] == p[2]));
+    }
+  }
+  const auto run = nlohmann::json::parse(bytes("stage.json"));
+  CHECK(run.at("FoldEdgesF").get<std::int64_t>() >= 1);
+  CHECK(run.at("FoldPerimeterSha256") == Sha256Hex(bytes("fold_perimeter.json")));
 }

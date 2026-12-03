@@ -484,10 +484,16 @@ struct StatementDump
 StatementDump StatementDumpArrays(const StatementStageResult &stage,
                                   std::span<const StatementDumpPoints> points);
 // Every file of the dump by name with its bytes (.npy files; P1's WriteEdgeStageDump writes
-// them): the arrays above and, per edge of folds, edge, diel, answer, code at M, kept
-// length and the second form's branch_tie, walks and tie_bound (FoldReading).
+// them): the arrays above and, per edge of folds, edge, diel, answer (FoldAnswer: 0 SMOOTH,
+// 1 FOLD), code at M, kept length, the second form's branch_tie, walks and tie_bound, kind
+// (FoldKind: 0 SMOOTH, 1 FOLD-TURN, 2 FOLD-WINDOW, 3 FOLD-SHORT) and after (FoldAfter: 0
+// INTERIOR, 1 F, 2 F_box, 3 DIEL, 4 dropped), one byte each, the fold page's names
+// (FoldReading; ruling P2-R34); and fold_perimeter.json, the text FoldPerimeterFile makes
+// (ruling P2-R33). The fold's rows are P1's undecided rows (undecided_edge.npy), in P1's
+// order (ruling P2-R37).
 std::map<std::string, std::string> StatementDumpFiles(const StatementDump &dump,
-                                                      const FoldDecision &folds);
+                                                      const FoldDecision &folds,
+                                                      const std::string &fold_perimeter);
 
 // THE STATEMENT ON P1's CHAINS (ClassifyChains; design note 1.1 (c), 2.3, 8.1): each kept
 // chain scaled, put in its frame, its context the other planar chains' kept nodes of its

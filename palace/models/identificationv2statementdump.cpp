@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "models/identificationv2.hpp"
 #include "models/identificationv2statement.hpp"
 #include "utils/npyarray.hpp"
@@ -203,7 +204,8 @@ std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResul
 }
 
 std::map<std::string, std::string> StatementDumpFiles(const StatementDump &d,
-                                                      const FoldDecision &folds)
+                                                      const FoldDecision &folds,
+                                                      const std::string &fold_perimeter)
 {
   const std::size_t N = d.s.size(), M = d.member_a.size(), E = folds.edges.size();
   std::map<std::string, std::string> f;
@@ -251,12 +253,52 @@ std::map<std::string, std::string> StatementDumpFiles(const StatementDump &d,
   f["fold_tie_bound.npy"] =
       Npy("|b1", {E},
           FoldColumn<std::uint8_t>(folds, [](const auto &e) { return e.tie_bound; }));
+  f["fold_kind.npy"] =
+      Npy("|i1", {E}, FoldColumn<std::int8_t>(folds, [](const auto &e) { return e.kind; }));
+  f["fold_after.npy"] = Npy(
+      "|i1", {E}, FoldColumn<std::int8_t>(folds, [](const auto &e) { return e.after; }));
+  f["fold_perimeter.json"] = fold_perimeter;
   MFEM_VERIFY(f.size() == kStatementDumpFileNames.size() &&
                   std::all_of(kStatementDumpFileNames.begin(),
                               kStatementDumpFileNames.end(), [&](std::string_view name)
                               { return f.count(std::string(name)); }),
               "IDENTIFICATION v2: the statement's dump files are not its list's");
   return f;
+}
+
+std::string FoldPerimeterFile(const FoldDecision &folds, const EdgeClassification &c,
+                              const ChainSet &chains, double X, double R,
+                              double length_scale)
+{
+  const FoldPerimeter &p = folds.perimeter;
+  const double k = length_scale;
+  nlohmann::json t;  // P1's perimeter.json, field for field (identificationv2mesh.cpp)
+  t["Lengths"] = {{"S", k * p.s},
+                  {"P", k * p.p},
+                  {"C", k * p.c},
+                  {"F", k * p.f},
+                  {"F_box", k * p.f_box},
+                  {"W", k * p.w},
+                  {"UNDECIDED", k * p.undecided},
+                  {"Gamma", k * p.gamma},
+                  {"MetalEdges", k * p.metal},
+                  {"Unclassified", k * p.unclassified},
+                  {"DIEL", k * p.diel},
+                  {"DIEL-UNDECIDED", k * p.diel_undecided}};
+  t["LengthUnit"] = "mesh";
+  t["MeshLengthRelativeScale"] = k;
+  t["Triangles"] = {{"Merged", c.merged},
+                    {"MergedOfDifferentAttributes", c.merged_different_attribute},
+                    {"EdgesOfDifferentAttributes", c.edge_attribute_differs}};
+  t["Chains"] = {{"Chains", chains.chains.size()},
+                 {"Loops", chains.loops},
+                 {"EndEnds", chains.end_ends},
+                 {"JunctionEnds", chains.junction_ends},
+                 {"RawNodes", chains.raw_nodes},
+                 {"KeptNodes", chains.kept_nodes},
+                 {"MetalSideNodes", chains.metal_side_nodes}};
+  t["Nondimensional"] = {{"X", X}, {"R", R}, {"Tolerance", FilterTolerance(X, R)}};
+  return t.dump(2) + "\n";
 }
 
 }  // namespace palace::identv2

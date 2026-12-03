@@ -314,8 +314,9 @@ DumpedStage ReadDump(const fs::path &dir)
 
 // THE STATEMENT STAGE ON A PASS'S DUMP (design note G7, G13): ClassifyChains on P1's dumped
 // chains, as the seam runs it: out/dump the statement's files (StatementDumpFiles of the
-// dump's points: byte-equal to the run's own when the bridge computes what the seam did),
-// out/r every chain's reading as the per-chain asset's columns (P1's order), out/a the
+// dump's points: byte-equal to the run's own statement_*.npy when the bridge computes what
+// the seam did; the fold's files of no decision: P1's dump holds no triangles to decide
+// on), out/r every chain's reading as the per-chain asset's columns (P1's order), out/a the
 // atoms with no context nodes (ClassifyChains keeps them inside).
 void ChipOfDump(const fs::path &dump, const fs::path &out, std::size_t &chains)
 {
@@ -326,7 +327,7 @@ void ChipOfDump(const fs::path &dump, const fs::path &out, std::size_t &chains)
   fs::create_directories(out / "dump");
   identv2::WriteEdgeStageDump(
       out / "dump", identv2::StatementDumpFiles(identv2::StatementDumpArrays(stage, points),
-                                                identv2::FoldDecision{}));
+                                                identv2::FoldDecision{}, std::string()));
   std::vector<identv2::ChainReading> r;
   std::vector<identv2::io::StageAChain> a;
   for (const auto &c : stage.chains)

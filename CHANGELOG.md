@@ -138,9 +138,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2statementdump.cpp`), with two named stops: a library radius other
     than 1.9 um, and (until the fold page's frame is wired) a chain off the z planes. The
     chains read with the metal on their right are counted in the stage's console block and
-    in `stage.json` (`StatementChainsMetalOnRight`). With the switch off every output is
-    unchanged.
-  - IDENTIFICATION v2, PACKAGE P2, THE FOLD DECISION (worker A; on no path yet):
+    in `stage.json` (`StatementChainsMetalOnRight`). The fold decision runs first (the next
+    entry's `DecideFolds`, in place on the root's classification once P1's files are made,
+    then `RebuildChainsAfterFolds`): the statement reads the chains after it; the fold's
+    per-edge readings, with their kind and class after, join the dump, and its perimeter
+    table after the fold is `fold_perimeter.json`, in the form of P1's `perimeter.json`
+    with the rows F and F_box; `stage.json` gains `FoldSeconds`, the fold's edge counts
+    and that file's sha256. With the switch off every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P2, THE FOLD DECISION (worker A):
     `DecideFolds` reads every UNDECIDED edge (on the metal triangles) and every
     DIEL-UNDECIDED edge (on the interface surface) SMOOTH or a fold by the class statement on
     its normal section, as version 2.1 of the fold-pin lane's page pins it (the flood and
@@ -149,7 +154,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     guard); the classes after (a facet edge, F, F_box, DIEL) and the perimeter;
     `RebuildChainsAfterFolds`; the frame of a chain off the z planes
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
-    file. Nothing calls them yet: every output is unchanged.
+    file. The seam calls them with the developer switch on (the entry above); with it off
+    every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 #include "utils/communication.hpp"
@@ -72,11 +73,12 @@ struct EdgeClassification;
 struct ChainSet;
 struct StatementStageResult;
 struct StatementDumpPoints;
+struct FoldDecision;
 
-// THE FILES OF PACKAGE P2's DUMP (design note 9.1; ruling P2-R29 (1)), by name, in the
-// pass's directory beside P1's: identificationv2statementdump.cpp writes exactly these (it
-// checks), and the seam's unit case reads the directory against them.
-inline constexpr std::array<std::string_view, 33> kStatementDumpFileNames = {
+// THE FILES OF PACKAGE P2's DUMP (design note 9.1; rulings P2-R29 (1), P2-R33, P2-R34), by
+// name, in the pass's directory beside P1's: identificationv2statementdump.cpp writes
+// exactly these (it checks), and the seam's unit case reads the directory against them.
+inline constexpr std::array<std::string_view, 36> kStatementDumpFileNames = {
     "statement_chain_points.npy",
     "statement_chain_members.npy",
     "statement_s.npy",
@@ -109,7 +111,10 @@ inline constexpr std::array<std::string_view, 33> kStatementDumpFileNames = {
     "fold_kept_length.npy",
     "fold_branch_tie.npy",
     "fold_walks.npy",
-    "fold_tie_bound.npy"};
+    "fold_tie_bound.npy",
+    "fold_kind.npy",
+    "fold_after.npy",
+    "fold_perimeter.json"};
 
 // THE DUMP's POINTS of every chain read (ruling P2-R5 (b); design note 9.1;
 // identificationv2statementdump.cpp): per chain in P1's order its kept nodes in walk order,
@@ -120,6 +125,15 @@ std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResul
                                                        const EdgeClassification &c,
                                                        const ChainSet &chains,
                                                        double length_scale);
+
+// THE PERIMETER TABLE AFTER THE FOLD (ruling P2-R33; design note 7.5):
+// fold_perimeter.json's text, in exactly the form of P1's perimeter.json (its fields, units
+// and order: one reader reads both), with the fold's two rows F (every fold, F_box among
+// them) and F_box, the counts of the chains after the fold, and P1's triangle counts; X and
+// R in the classification's units.
+std::string FoldPerimeterFile(const FoldDecision &folds, const EdgeClassification &c,
+                              const ChainSet &chains, double X, double R,
+                              double length_scale);
 
 // THE CHAINS READ WITH THE METAL ON THEIR RIGHT (ruling P2-R31 (2)): the chains read in
 // their planes whose metal_left is false (where P1's exact z test gives C4's direction and
