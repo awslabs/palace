@@ -1,0 +1,820 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+import gzip
+import importlib.util
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from limit import convergence as LC
+from sections2d import build as B
+from sections2d import smp as S
+from sections2d import stations as STN
+from sections2d import store as ST
+from sections2d.tests.test_build import FAKE, LEVELS, chip
+from sections2d.tests.test_mesh2d import needs_gmsh
+from sections2d.tests.test_smp import as_raw
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+# The schema page's REFERENCE writer and reader (a byte copy, sha256 ad2dfd25..., page 7b,
+# ruling P10AE-R17): read_library reads back every build, write_index is the stand-in.
+_spec = importlib.util.spec_from_file_location(
+    "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
+)
+REF = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(REF)
+LIBRARY = ST.Library("THEORY", LEVELS, "10a")
+# A PLANTED station record (P10AE-R32): the product writes it in its station file; here the
+# tests state it, of the product's form, for the test chips' K of 80.
+REC = dict(source=STN.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.0)
+REC["metal_definition"] = "planted 1"
+
+
+def index_writer(store, rows):
+    """THE STAND-IN of the job driver's one index writer (tests only): the reference's
+    new_index as a PRODUCT library (Test false) with the first entry's stamps, the rows
+    added to Sections in rank order, written by the reference's write_index (which lists
+    again a stored build no row names and marks each key's served build: SCH-R22)."""
+    path = os.path.join(store, "process-library.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            idx = json.load(f)
+    else:
+        with open(os.path.join(store, rows[0]["name"], "entry.json")) as f:
+            e = json.load(f)
+        st = e["stamps"]
+        idx = REF.new_index(
+            st["interface_layers"], st["substrate_permittivity"], st["profile"]
+        )
+        idx.update(Test=False, MatchingRadius=st["R_um"], MatchingTolerance=st["t_R"])
+        idx.update(RuleVersion=st["rule_version"])
+        idx["LimitForm"] = {k: e["limit"][k] for k in ("form", "exponents")}
+    idx["Sections"] = sorted(idx["Sections"] + rows, key=lambda r: (r["rank"], r["name"]))
+    REF.write_index(store, idx)
+    return "INDEX WRITTEN"
+
+
+def make_work(root, name, smp, env=None):
+    """A build's work directory made on the planted Palace (fake_palace.py)."""
+    palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+    with mock.patch.dict(os.environ, env or {}):
+        B.build(smp, os.path.join(root, name), B.Recipe(levels_um=LEVELS), palace)
+    return os.path.join(root, name)
+
+
+def read_back(store):
+    """The reference reader on the store as a product library: {name: word}."""
+    return REF.read_library(store, developer=False)[1]
+
+
+def index_of(store):
+    with open(os.path.join(store, "process-library.json")) as f:
+        return json.load(f)
+
+
+def plant_not_built(root, built):
+    """PLANTED: a copy of the built work directory whose record says NOT BUILT by
+    CONVERGENCE (the same key: a re-make that failed)."""
+    work = os.path.join(root, "nb-planted")
+    if not os.path.exists(work):
+        shutil.copytree(built, work)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(work, "build-record.json"), "w") as f:
+            json.dump(dict(rec, status="NOT BUILT", causes=["CONVERGENCE"]), f)
+    return work
+
+
+def _records(d):
+    """{record name: its uncompressed bytes} of the build d, each read by the reference's
+    read_record through records/manifest.json (the page's I2)."""
+    with open(os.path.join(d, "records", "manifest.json")) as f:
+        man = json.load(f)
+    return {r["name"]: REF.read_record(d, r["name"], man) for r in man["records"]}
+
+
+@needs_gmsh
+class StoreTest(unittest.TestCase):
+    """Every build the store writes is read back by the reference reader with no refusal."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="sections2d-store-")
+        cls.built = make_work(cls.tmp, "built", chip())
+        cls.conv = make_work(
+            cls.tmp, "conv", chip(own=[[0.0, 2.6, "sig"]]), {"FAKE_PALACE_Q": "0.9"}
+        )
+        cls.prof = make_work(
+            cls.tmp, "prof", chip(profile={"angle_deg": 2.0})
+        )  # does not fit
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def store(self):
+        d = tempfile.mkdtemp(dir=self.tmp)
+        return os.path.join(d, "store")
+
+    def test_a_built_section_is_stored_in_the_page_layout_and_read_back(self):
+        store = self.store()
+        line, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        self.assertTrue(line.startswith("ENTRY STORED sections/"), line)
+        self.assertEqual(ST.publish_batch(store, [row], index_writer), "INDEX WRITTEN")
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        A, arr = np.load(os.path.join(d, "entry.npz")), np.load(
+            os.path.join(self.built, "build.npz")
+        )
+        self.assertEqual(
+            list(A.keys()),
+            ["xy", "s", "group", "L", "Z", "w", "Q_s0_SA", "Q_s0_MS", "Q_s0_MA"],
+        )
+        # groups: 0 the ground (the reference), 1 the strip; one lift, then the 80 modes
+        self.assertEqual([g["kind"] for g in e["groups"]], ["GROUND", "OWN"])
+        np.testing.assert_array_equal(A["L"], arr["L"].T)
+        np.testing.assert_array_equal(A["Q_s0_SA"], arr["SA@served"])
+        self.assertEqual(
+            e["limit"],
+            {
+                "form": "THEORY",
+                "levels_um": list(LEVELS),
+                "exponents": e["limit"]["exponents"],
+            },
+        )
+        self.assertEqual(e["convergence"]["types"]["MA"]["graded"], False)
+        self.assertEqual(e["recorded"]["image"]["GitTag"], "planted-fake")  # MINOR-2
+        self.assertNotEqual(e["recorded"]["platform"], "")
+        self.assertEqual(e["name"].split("/")[-1], "b0001")
+        self.assertEqual(e["name"].split("/")[3], REF.profile_stamp(e["stamps"]["profile"]))
+        records = _records(d)
+        self.assertIn("legs/0.004/thick-4nm-p5/surface-response-matrix.csv", records)
+        with open(
+            os.path.join(self.built, "post-thick-4nm-p5", "surface-response-matrix.csv"),
+            "rb",
+        ) as f:
+            self.assertEqual(
+                records["legs/0.004/thick-4nm-p5/surface-response-matrix.csv"], f.read()
+            )
+        stored = os.path.join(
+            d, "records", "legs/0.004/thick-4nm-p5/surface-response-matrix.csv.gz"
+        )
+        with open(stored, "rb") as f:
+            self.assertEqual(
+                f.read(10)[:8], bytes.fromhex("1f8b080000000000")
+            )  # time 0, no name
+
+    def test_the_page_7b_fields_come_from_the_station_record(self):
+        """P10AE-R31, R32: substrate_side and smp's K, K_cause, K_grow from the station's
+        record, box_of null, rank an integer, the key the SMP's sha without the K fields;
+        records/build.json holds the K_check; READ by the tool of record of draft 7b."""
+        store = self.store()
+        rec = dict(REC, substrate_side=1, K_grow=0.125)
+        line, row = ST.write_build(store, self.built, LIBRARY, rank=3, station=rec)
+        self.assertTrue(line.startswith("ENTRY STORED sections/"), line)
+        self.assertEqual(ST.publish_batch(store, [row], index_writer), "INDEX WRITTEN")
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        kf = {k: e["smp"][k] for k in ("K", "K_cause", "K_grow")}
+        self.assertEqual((e["substrate_side"], e["box_of"], e["rank"]), (1, None, 3))
+        self.assertEqual(kf, {"K": 80, "K_cause": "NONE", "K_grow": 0.125})
+        bare = {k: v for k, v in e["smp"].items() if k not in kf}
+        self.assertEqual(
+            (e["key"], e["recorded"]["metal_definition"]), (S.sha(bare), "planted 1")
+        )
+        check = json.loads(_records(d)["build.json"])["K_check"]
+        want = {"K": 80, "K_cause": "NONE"}
+        self.assertEqual(check, {"product": want, "builder": want, "word": "AGREE"})
+
+    def test_a_write_without_its_station_record_is_refused_by_the_page_names(self):
+        """P10AE-R31, R32: no record, a side not -1 / +1 (SHEET-SIDE; the fold's set of both
+        sides too, P10AE-R38); a record short of K_grow, a K_grow not finite or below 0
+        (P10AE-R39), a K 160 with no cause, a record of base 13's adapter in a product
+        library, a stored K below the record's (K-RECORD); a box entry (BOX); a boolean rank
+        (RANK): nothing stored. The adapter's record in a TEST library: refused alike
+        (P10AE-R33).
+        """
+        short = {k: v for k, v in REC.items() if k != "K_grow"}
+        for station, rank, box, word in (
+            (None, 0, None, "SHEET-SIDE"),
+            (dict(REC, substrate_side=0), 0, None, "SHEET-SIDE"),
+            (dict(REC, substrate_side=[-1, 1]), 0, None, "SHEET-SIDE"),
+            (short, 0, None, "K-RECORD"),
+            (dict(REC, K_grow=-0.25), 0, None, "K-RECORD"),
+            (dict(REC, K_grow=float("inf")), 0, None, "K-RECORD"),
+            (dict(REC, K_grow=float("nan")), 0, None, "K-RECORD"),
+            (dict(REC, K=160), 0, None, "K-RECORD"),
+            (dict(REC, source="base13-sr1"), 0, None, "K-RECORD"),
+            (dict(REC, K=160, K_cause="UNDECIDED"), 0, None, "K-RECORD"),
+            (REC, 0, {"cut": "ALONG"}, "BOX"),
+            (REC, True, None, "RANK"),
+        ):
+            store = self.store()
+            line, row = ST.write_build(store, self.built, LIBRARY, rank, station, box)
+            self.assertTrue(
+                line.startswith("ENTRY REFUSED-INPUT") and "(%s" % word in line, line
+            )
+            made = os.path.exists(store) and os.listdir(store)  # nothing stored
+            self.assertEqual((row, made), (None, False), line)
+        store = (
+            self.store()
+        )  # a TEST library's store (the reference's new index: Test true)
+        os.makedirs(store)
+        REF.write_index(store, REF.new_index({}, 11.45, REF.PROFILE_OF_RECORD))
+        adapter = dict(REC, source="base13-sr1")
+        line, row = ST.write_build(store, self.built, LIBRARY, 0, adapter)
+        self.assertTrue(
+            line.startswith("ENTRY REFUSED-INPUT") and "(K-RECORD" in line, line
+        )
+        self.assertEqual((row, "sections" in os.listdir(store)), (None, False))
+
+    def test_a_record_K_above_the_builders_is_built_and_checked_DISAGREE(self):
+        """P10BC-R42 for sections (P10AE-R32): a record's K 160 (UNDECIDED) above the
+        builder's own 80: built with 160, stored K 160 with the product's cause, K_check
+        DISAGREE."""
+        station = dict(REC, K=160, K_cause="UNDECIDED")
+        palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+        work = os.path.join(self.tmp, "k160")
+        B.build(chip(), work, B.Recipe(levels_um=LEVELS), palace, station)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=station)
+        self.assertTrue(line.startswith("ENTRY STORED"), line)
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        with open(os.path.join(store, row["name"], "entry.json")) as f:
+            e = json.load(f)
+        check = json.loads(_records(os.path.join(store, row["name"]))["build.json"])
+        self.assertEqual(
+            (e["K"], e["K_cause"], check["K_check"]["word"]), (160, "UNDECIDED", "DISAGREE")
+        )
+        self.assertEqual(check["K_check"]["builder"], {"K": 80, "K_cause": "NONE"})
+
+    def test_not_built_builds_are_stored_with_their_basis_only(self):
+        # one profile a library (S2.8): the 80-degree problem goes to a library of its own
+        for work, cause, members in (
+            (self.conv, "CONVERGENCE", 6),
+            (self.prof, "PROFILE", 0),
+        ):
+            store = self.store()
+            line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+            self.assertTrue(line.startswith("ENTRY NOT-BUILT "), line)
+            with open(os.path.join(store, row["name"], "entry.json")) as f:
+                e = json.load(f)
+            self.assertEqual((e["state"], e["not_built"]["cause"]), ("NOT-BUILT", cause))
+            npz = os.path.join(store, row["name"], "entry.npz")
+            self.assertEqual(
+                len(np.load(npz).keys()) if os.path.exists(npz) else 0, members
+            )
+            ST.publish_batch(store, [row], index_writer)
+            self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_a_remake_is_a_new_serial_that_supersedes_and_nothing_is_replaced(self):
+        store = self.store()
+        _, first = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        _, second = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        self.assertEqual([first["name"][-5:], second["name"][-5:]], ["b0001", "b0002"])
+        with open(os.path.join(store, second["name"], "entry.json")) as f:
+            self.assertEqual(json.load(f)["supersedes"], first["name"])
+        self.assertEqual((first["served"], second["served"]), (False, False))  # SCH-R22
+        ST.publish_batch(store, [first, second], index_writer)
+        served = [r["name"][-5:] for r in index_of(store)["Sections"] if r["served"]]
+        self.assertEqual(served, ["b0002"])  # the newest BUILT
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_the_served_build_is_the_newest_built_and_each_change_is_one_row(self):
+        # SCH-R22, the reference's sequence (i): NOT-BUILT, BUILT, NOT-BUILT, BUILT of a key
+        nb, store = plant_not_built(self.tmp, self.built), self.store()
+        for work, want in (
+            (nb, "b0001"),
+            (self.built, "b0002"),
+            (nb, "b0002"),
+            (self.built, "b0004"),
+        ):
+            _, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+            ST.publish_batch(store, [row], index_writer)
+            idx = index_of(store)
+            served = [r["name"][-5:] for r in idx["Sections"] if r["served"]]
+            self.assertEqual(served, [want])
+        moves = [(c["from"][-5:], c["to"][-5:], c["why"]) for c in idx["Changes"]]
+        want = [("b0001", "b0002", "newest BUILT"), ("b0002", "b0004", "newest BUILT")]
+        self.assertEqual(moves, want)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_a_stored_build_no_row_names_is_listed_again_from_its_entry_json(self):
+        # sequence (iii): a writer stopped between the store and the index
+        store = self.store()
+        _, lost = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        mine = ST.index_row(os.path.join(store, lost["name"]))
+        self.assertEqual(mine, REF.index_row(store, lost["name"]))
+        ST.publish_batch(store, [row], index_writer)
+        rows = sorted((r["name"][-5:], r["served"]) for r in index_of(store)["Sections"])
+        self.assertEqual(rows, [("b0001", False), ("b0002", True)])
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+
+    def test_the_trace_tool_remakes_the_build_traces_byte_for_byte(self):
+        store = self.store()
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        out = os.path.join(store, "remade")
+        self.assertEqual(ST.make_traces(os.path.join(store, row["name"]), out), "TRACES-OK")
+        made = sorted(f for f in os.listdir(out) if f.endswith(".csv"))
+        self.assertEqual(made, sorted(os.listdir(os.path.join(self.built, "traces"))))
+        for f in made:
+            with open(os.path.join(out, f), "rb") as a, open(
+                os.path.join(self.built, "traces", f), "rb"
+            ) as b:
+                self.assertEqual(a.read(), b.read(), f)
+
+    def test_a_built_section_holding_a_wall_is_stored_as_the_state_wall(self):
+        work = os.path.join(self.tmp, "wall-planted")
+        shutil.copytree(self.built, work)
+        # PLANTED: the built model's problem given a wall (the wall model itself is drawn by
+        # wall.py): the store maps a BUILT section with a dielectric step to the state WALL.
+        with open(os.path.join(work, "smp.json")) as f:
+            smp = json.load(f)
+        smp = S.canonical(dict(as_raw(smp), walls=[["own", 5.3, 1, 20.0]]))
+        with open(os.path.join(work, "smp.json"), "w") as f:
+            json.dump(smp, f)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(work, "build-record.json"), "w") as f:
+            json.dump(dict(rec, sha=S.sha(smp)), f)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertEqual((line.split()[1], row["state"]), ("STORED", "WALL"))
+        with np.load(os.path.join(store, row["name"], "entry.npz")) as A:
+            self.assertEqual(sorted(A.files), sorted(ST.member_names("WALL")))  # X4: no Q
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        shutil.rmtree(work)
+
+    def test_a_rounded_section_is_stored_built_in_a_product_library(self):
+        # ruling P10AE-R22 (the hold of R21 lifted): a rounded profile planted on a copy of
+        # the built work directory is stored and read; its profile stamp names the radius
+        work = os.path.join(self.tmp, "r22-rounded")
+        shutil.copytree(self.built, work)
+        with open(os.path.join(work, "smp.json")) as f:
+            raw = as_raw(json.load(f))
+        prof = dict(raw["profile"], angle_deg=80.0, r_top=0.01, r_bot=0.01)
+        smp = S.canonical(dict(raw, profile=prof))
+        with open(os.path.join(work, "smp.json"), "w") as f:
+            json.dump(smp, f)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(work, "build-record.json"), "w") as f:
+            json.dump(dict(rec, sha=S.sha(smp)), f)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertEqual((line.split()[1], row["state"]), ("STORED", "BUILT"), line)
+        sharp = S.canonical(dict(raw, profile=dict(prof, r_top=0.0, r_bot=0.0)))
+        # the stamp names the radius: not the sharp profile's at the same angle
+        self.assertNotEqual(ST.profile_stamp(smp), ST.profile_stamp(sharp))
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        shutil.rmtree(work)
+
+    def test_a_curved_section_is_stored_and_a_clipped_one_refused_by_name(self):
+        # commit A6, rulings P10AE-R23, R25: an unclipped curved section is stored BUILT and
+        # read; one whose box reaches its curvature axis (1 / |kappa| < a = 5.7 um) is
+        # refused by name and nothing is stored: the boundary |kappa| a 0.999997 | 1.000002
+        for kappa, stored in (
+            (0.05, True),
+            (0.175438, True),
+            (-0.175439, False),
+            (-0.3, False),
+        ):
+            work = os.path.join(self.tmp, "a6-%g" % kappa)
+            shutil.copytree(self.built, work)
+            with open(os.path.join(work, "smp.json")) as f:
+                smp = S.canonical(dict(as_raw(json.load(f)), kappa=kappa))
+            with open(os.path.join(work, "smp.json"), "w") as f:
+                json.dump(smp, f)
+            with open(os.path.join(work, "build-record.json")) as f:
+                rec = json.load(f)
+            with open(os.path.join(work, "build-record.json"), "w") as f:
+                json.dump(dict(rec, sha=S.sha(smp), states=S.states(smp)), f)
+            store = self.store()
+            line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+            if stored:
+                self.assertEqual((line.split()[1], row["state"]), ("STORED", "BUILT"), line)
+                ST.publish_batch(store, [row], index_writer)
+                self.assertEqual(set(read_back(store).values()), {"READ"})
+            else:
+                self.assertIsNone(row)
+                self.assertIn(
+                    "REFUSED-INPUT - - (CLIPPED-BOX: the box (a 5.7 um) reaches", line
+                )
+                self.assertFalse(os.path.exists(os.path.join(store, "sections")))
+            shutil.rmtree(work)
+
+    def test_a_mode_count_off_the_rule_is_refused_input(self):
+        """K 81: above the record's 80 (K-RECORD passes) and off the page's rule (B):
+        refused by the rule, nothing stored (a K below the record's is K-RECORD: tested
+        above)."""
+        work = os.path.join(self.tmp, "k81")
+        palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+        B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=81), palace)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
+        self.assertIn("REFUSED-INPUT K 81: the page stores 80 or 160", line)
+        self.assertIsNone(row)
+        self.assertFalse(os.path.exists(os.path.join(store, "sections")))
+
+    def test_a_wall_refused_before_any_model_is_stored_as_wall_without_an_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, store = os.path.join(tmp, "w"), os.path.join(tmp, "store")
+            B.build(chip(walls=[["own", 5.3, 1, 20.0]]), work, B.Recipe(), None)
+            line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+            self.assertEqual((line.split()[1], line.split()[3]), ("STORED", "-"), line)
+            with open(os.path.join(store, row["name"], "entry.json")) as f:
+                e = json.load(f)
+            self.assertEqual(
+                (e["state"], e["not_built"], e["npz_sha256"]), ("WALL",) + (None,) * 2
+            )
+            self.assertFalse(os.path.exists(os.path.join(store, row["name"], "entry.npz")))
+            ST.publish_batch(store, [row], index_writer)
+            self.assertEqual(set(read_back(store).values()), {"READ"})  # X4, SCH-R23
+
+    def test_each_build_cause_is_stored_under_the_pages_cause(self):
+        # review MINOR-1: X2's map, one planted NOT-BUILT record a cause (WALL is a state)
+        page = {"MESHER": "MESH-GATE", "GATE-G7": "MESH-GATE", "SOLVE": "LEG"}
+        page.update({"SIGNAL-TWICE": "LEG", "LIMIT": "LEG", "CONVERGENCE": "CONVERGENCE"})
+        page["PROFILE"] = "PROFILE"
+        work = os.path.join(self.tmp, "nb-causes")
+        shutil.copytree(self.built, work)
+        with open(os.path.join(work, "build-record.json")) as f:
+            rec = json.load(f)
+        for cause, want in page.items():
+            with self.subTest(cause=cause):
+                with open(os.path.join(work, "build-record.json"), "w") as f:
+                    json.dump(dict(rec, status="NOT BUILT", causes=[cause]), f)
+                store = self.store()
+                _, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+                with open(os.path.join(store, row["name"], "entry.json")) as f:
+                    self.assertEqual(json.load(f)["not_built"]["cause"], want)
+        shutil.rmtree(work)
+
+    def test_a_failed_solve_keeps_its_configuration_and_logs(self):
+        # review MINOR-3: a solve ended by a signal twice (SIGNAL-TWICE), stored NOT-BUILT
+        work = make_work(self.tmp, "signal", chip(), {"FAKE_PALACE_END": "signal"})
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertTrue(line.startswith("ENTRY NOT-BUILT "), line)
+        rec = _records(os.path.join(store, row["name"]))
+        names = sorted(n for n in rec if n.startswith("legs/"))
+        top = names[0].rsplit("/", 1)[0]
+        tag = top.split("/")[-1]
+        want = ["%s/%s%s" % (top, tag, x) for x in (".json", ".log", ".signal.log")]
+        self.assertEqual(names, want)
+        shutil.rmtree(work)
+
+    def test_the_writer_refuses_planted_faults_by_name(self):
+        store = self.store()
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        good = dict(np.load(os.path.join(d, "entry.npz")))
+        self.assertIsNone(ST.check_arrays(good, e))
+        faults = {
+            "ZERO": lambda A: A["xy"].__setitem__((0, 1), -0.0)
+            or A["xy"].__setitem__((0, 0), -0.0),
+            "INDEX": lambda A: A["group"].__setitem__(0, 7),
+            "NORMAL-INWARD": lambda A: A.update(xy=A["xy"][::-1].copy()),
+            "BASIS": lambda A: A["L"].__setitem__(
+                (0, int(np.flatnonzero(A["group"] == 0)[0])), 0.1
+            ),
+            "ORTHONORMAL": lambda A: A["Z"].__setitem__(
+                (0, int(np.flatnonzero(A["group"] < 0)[0])), 1.0
+            ),
+            "SYMMETRY": lambda A: A["Q_s0_MS"].__setitem__(
+                (0, 1), A["Q_s0_MS"][0, 1] * 1.01
+            ),
+        }
+        for name, plant in faults.items():
+            with self.subTest(fault=name):
+                A = {k: v.copy() for k, v in good.items()}
+                plant(A)
+                self.assertEqual(ST.check_arrays(A, e), name)
+
+    def test_levels_and_the_not_built_pairing_are_checked_by_the_writer(self):
+        # SCH-R24, R25: planted on copies of the built work directory's record
+        for name, levels in (
+            ("up", [1e-3, 2e-3]),
+            ("equal", [2e-3] * 2),
+            ("zero", [2e-3, 0.0]),
+        ):
+            with self.subTest(levels=name):
+                work, store = os.path.join(self.tmp, "lv-" + name), self.store()
+                shutil.copytree(self.built, work)
+                with open(os.path.join(work, "build-record.json")) as f:
+                    rec = json.load(f)
+                with open(os.path.join(work, "build-record.json"), "w") as f:
+                    json.dump(dict(rec, levels_um=levels), f)
+                line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+                self.assertEqual(
+                    (line.split()[1], line.split()[-1], row),
+                    ("REFUSED-INPUT", "(LEVELS)", None),
+                )
+                target = os.path.join(store, line.split()[2])
+                self.assertFalse(
+                    os.path.exists(target) or os.path.exists(target + ".partial")
+                )
+                shutil.rmtree(work)
+        for state, nb in (("NOT-BUILT", None), ("BUILT", {"cause": "LEG"})):
+            with mock.patch.object(ST, "state_of", return_value=(state, nb)):
+                line, _ = ST.write_build(
+                    self.store(), self.built, LIBRARY, rank=0, station=REC
+                )
+            self.assertEqual(line.split()[-1], "(FIELD-TYPE)", line)
+        store = self.store()
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        e["limit"]["levels_um"].reverse()  # the trace tool reads LEVELS as well
+        with open(os.path.join(d, "entry.json"), "w") as f:
+            json.dump(e, f)
+        out = os.path.join(self.tmp, "traces-levels")
+        self.assertEqual(ST.make_traces(d, out), "REFUSED-INPUT LEVELS")
+
+    def test_records_are_read_by_their_uncompressed_identity(self):
+        with tempfile.TemporaryDirectory() as rdir:
+            raw = b"interface,basis_i,basis_j,Q\n" * 500
+            man = ST.write_records(rdir, [("legs/x/s.csv", raw), ("build.json", b"{}")])
+            self.assertEqual(
+                sorted(os.listdir(rdir)), ["build.json", "legs", "manifest.json"]
+            )
+            self.assertEqual(ST.read_record(rdir, "legs/x/s.csv", man), raw)
+            path = os.path.join(rdir, "legs/x/s.csv.gz")
+            with open(path, "rb") as f:
+                good = f.read()
+            level9 = gzip.compress(
+                raw, compresslevel=9, mtime=0
+            )  # another deflate's bytes: READ
+            row = [r for r in man["records"] if r["name"] == "legs/x/s.csv"][0]
+            buf = io.BytesIO()  # review MINOR-1: a gzip member whose header names a file
+            with gzip.GzipFile(filename="x", mode="wb", fileobj=buf, mtime=0) as gz:
+                gz.write(raw)
+            for data, want in (
+                (good[:20] + bytes([good[20] ^ 1]) + good[21:], "RECORD-SHA"),
+                (good[:4] + b"\x01\x00\x00\x00" + good[8:], "RECORD-FORM"),
+                (buf.getvalue(), "RECORD-FORM"),
+                (level9, None),
+            ):
+                with open(path, "wb") as f:
+                    f.write(data)
+                row.update(stored_bytes=len(data), stored_sha256=ST.sha256_of(data))
+                if want is None:
+                    self.assertEqual(ST.read_record(rdir, "legs/x/s.csv", man), raw)
+                    continue
+                if want == "RECORD-SHA":
+                    row.update(
+                        stored_sha256=ST.sha256_of(good)
+                    )  # the listed copy is the good one
+                with self.assertRaises(ST.RecordRefused) as cm:
+                    ST.read_record(rdir, "legs/x/s.csv", man)
+                self.assertEqual(cm.exception.name, want)
+
+    def test_a_record_that_does_not_read_back_refuses_the_build(self):
+        store = self.store()
+        bad = (
+            lambda raw, compresslevel, mtime: b"\x1f\x8b\x08\x00"
+            + bytes(6)
+            + b"not deflate"
+        )
+        with mock.patch.object(ST.gzip, "compress", bad):
+            line, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        self.assertTrue(
+            line.startswith("ENTRY REFUSED-INPUT") and "RECORD-FORM" in line, line
+        )
+        self.assertIsNone(row)
+        self.assertEqual(
+            ST.next_serial(store, ST.parent_of(chip(), LIBRARY))[0], 1
+        )  # nothing stored
+
+    def test_a_drive_with_no_geometric_tail_is_stored_with_its_infinities_null(self):
+        work = os.path.join(self.store() + "-work")
+        shutil.copytree(self.built, work)
+        path = os.path.join(work, "build-record.json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec["attempts"][-1]["convergence"]["types"]["SA"]["per_drive"]["b_conv"][0] = np.inf
+        with open(path, "w") as f:
+            json.dump(rec, f)  # Infinity, as a real build writes r >= 1 (P10AE-R18)
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+        self.assertTrue(line.startswith("ENTRY STORED"), line)
+        ST.publish_batch(store, [row], index_writer)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        rdir = os.path.join(store, row["name"], "records")
+        man = json.load(open(os.path.join(rdir, "manifest.json")))
+        for name in ("build.json", "convergence.json"):
+            js = json.loads(ST.read_record(rdir, name, man))
+            self.assertEqual(js["non_finite_to_null"], 1, name)
+        self.assertIsNone(js["types"]["SA"]["per_drive"]["b_conv"][0])
+
+    def test_a_writer_that_fails_leaves_no_partial_and_says_refused_input(self):
+        store = self.store()
+        with mock.patch.object(ST, "record_files", side_effect=RuntimeError("planted")):
+            line, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        self.assertEqual(
+            (line.split()[:2], line[-23:], row),
+            (["ENTRY", "REFUSED-INPUT"], "(RuntimeError: planted)", None),
+        )
+        left = [d for _, ds, _ in os.walk(store) for d in ds if d.endswith(".partial")]
+        self.assertEqual(
+            (left, ST.next_serial(store, ST.parent_of(chip(), LIBRARY))[0]), ([], 1)
+        )
+
+    def test_a_claim_is_tested_again_once_locked_and_an_ownerless_lock_goes_stale(self):
+        # review MINOR-4 (a): a build published and released between the test and the mkdir
+        store, smp = self.store(), chip()
+        lock = os.path.join(store, ".lock", S.sha(smp))
+        with mock.patch.object(ST, "next_serial", side_effect=[(1, None), (2, "b0001")]):
+            self.assertFalse(ST.claim(store, smp, LIBRARY))
+        self.assertFalse(os.path.exists(lock))  # released
+        # (b) a lock with no owner file: held while young, reclaimed once 60 s old
+        os.makedirs(lock)
+        self.assertFalse(ST.claim(store, smp, LIBRARY))
+        old = time.time() - ST.OWNERLESS_STALE_S - 1.0
+        os.utime(lock, (old, old))
+        self.assertTrue(ST.claim(store, smp, LIBRARY))
+        ST.release(store, smp)
+
+    def test_one_build_per_sha_and_a_stopped_build_leaves_the_index_unchanged(self):
+        store, smp = self.store(), chip()
+        self.assertTrue(ST.claim(store, smp, LIBRARY))
+        self.assertFalse(ST.claim(store, smp, LIBRARY))  # a live owner holds it
+        ST.release(store, smp)
+        lock = os.path.join(store, ".lock", S.sha(smp))
+        os.makedirs(lock)
+        with open(os.path.join(lock, "owner.json"), "w") as f:
+            json.dump(
+                {"host": ST.socket.gethostname(), "pid": 2**22 + 12345, "start": 0.0}, f
+            )
+        self.assertTrue(ST.claim(store, smp, LIBRARY))  # its owner is gone: reclaimed
+        _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        ST.release(store, smp)
+        ST.publish_batch(store, [row], index_writer)
+        self.assertFalse(ST.claim(store, smp, LIBRARY))  # published: never built again
+        with open(os.path.join(store, "process-library.json"), "rb") as f:
+            before = f.read()
+        stopped = os.path.join(store, os.path.dirname(row["name"]), "b0002.partial")
+        os.makedirs(os.path.join(stopped, "records"))  # a build stopped mid-way
+        with open(os.path.join(store, "process-library.json"), "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(set(read_back(store).values()), {"READ"})
+        _, again = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
+        self.assertEqual((again["name"][-5:], os.path.exists(stopped)), ("b0002", False))
+
+
+class LayoutTest(unittest.TestCase):
+    """G2's numbering and F2's rows where the group ids are not the page's order."""
+
+    def smp(self):
+        own = [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [4.0, 5.7, "q2"]]
+        return chip(own=own, facing={"g": 4.8, "intervals": [[-5.7, -3.0, "q3"]]})
+
+    def test_the_groups_are_numbered_by_their_smallest_metal_vertex(self):
+        smp = self.smp()  # ids: gnd 0, sig 1, q2 2, q3 3 (the facing sheet's, at x = -a)
+        self.assertEqual(ST.group_order(smp), [0, 3, 1, 2])
+        kinds = [g["kind"] for g in ST.groups_field(smp, ST.group_order(smp))]
+        self.assertEqual(kinds, ["GROUND", "OTHER", "OWN", "OTHER"])
+        served = [g["served"] for g in ST.groups_field(smp, ST.group_order(smp))]
+        self.assertEqual(served, [False, False, True, False])  # the own conductor's only
+
+    def test_the_lifts_and_q_are_stored_in_the_page_order(self):
+        smp, n, K = self.smp(), 6, 2
+        L = np.array([[g] * n for g in (1, 2, 3)], float).T  # the build's columns, by id
+        arr = {
+            "xy": np.zeros((n, 2)),
+            "s": np.arange(n, dtype=float),
+            "group": -np.ones(n, int),
+        }
+        arr.update(L=L, Z=np.zeros((n, K)), w=np.ones(K))
+        Q = np.diag([1.0, 2.0, 3.0, 10.0, 11.0])  # lifts of ids 1, 2, 3, then the modes
+        arr.update({"%s@served" % t: Q for t in ST.TYPES})
+        A = ST.entry_arrays(arr, smp, ST.group_order(smp), 3, True)
+        self.assertEqual(
+            A["L"][:, 0].tolist(), [3.0, 1.0, 2.0]
+        )  # groups 1, 2, 3 = ids 3, 1, 2
+        self.assertEqual(np.diag(A["Q_s0_MS"]).tolist(), [3.0, 1.0, 2.0, 10.0, 11.0])
+
+
+class ConvergenceFieldTest(unittest.TestCase):
+    def test_verdicts_pass_refused_and_not_converged(self):
+        slow = [[1.0], [1.9], [2.7], [1.9]]  # r = 0.89: refused where graded
+        fast = [[1.0], [1.001], [1.0011], [1.001]]
+        rec = LC.model_record({"SA": slow, "MS": fast, "MA": slow}, 4, 0.001, 0.002)
+        types = ST.convergence_field(rec)["types"]
+        verdicts = {t: (types[t]["graded"], types[t]["verdict"]) for t in ST.TYPES}
+        want = {
+            "SA": (True, "REFUSED"),
+            "MS": (True, "PASS"),
+            "MA": (False, "NOT-CONVERGED"),
+        }
+        self.assertEqual(verdicts, want)
+
+
+class BuilderSourceTest(unittest.TestCase):
+    def test_the_builder_source_hash_lists_limit(self):
+        # review MINOR-7: limit/ makes the served Q: a change of a limit file changes it
+        here = os.path.dirname(os.path.abspath(ST.__file__))
+        skip = shutil.ignore_patterns("tests", "__pycache__")
+        with tempfile.TemporaryDirectory() as tmp:
+            for pkg in ("sections2d", "limit"):
+                src = os.path.join(os.path.dirname(here), pkg)
+                shutil.copytree(src, os.path.join(tmp, pkg), ignore=skip)
+            before = ST.tree_sha(os.path.join(tmp, "sections2d"))
+            with open(os.path.join(tmp, "limit", "forms.py"), "a") as f:
+                f.write("\n")
+            after = ST.tree_sha(os.path.join(tmp, "sections2d"))
+        self.assertEqual(before, ST.tree_sha(here))
+        self.assertNotEqual(after, before)
+
+
+PALACE = os.environ.get(
+    "SECTIONS2D_PALACE"
+)  # a Palace executable of the main (T-M); else skipped
+
+
+@needs_gmsh
+@unittest.skipUnless(PALACE, "T-M needs SECTIONS2D_PALACE (and SECTIONS2D_LAUNCHER, _LIB)")
+class TodaysReaderTest(unittest.TestCase):
+    """T-M: the main's Palace stops on a Version-4 library by name (P10AE-R3)."""
+
+    def test_the_mains_binary_refuses_a_version_4_library_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
+            work = os.path.join(tmp, "work")
+            B.build(chip(), work, B.Recipe(levels_um=LEVELS, keep_mesh=True), palace)
+            store = os.path.join(tmp, "store")
+            _, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+            ST.publish_batch(store, [row], index_writer)
+            index = os.path.join(store, "process-library.json")
+            with open(os.path.join(work, "thick-8nm.json")) as f:
+                cfg = json.load(f)
+            es = cfg["Solver"]["Electrostatic"]
+            es["ResponseCorrection"] = {"Library": index, "TargetInterfaces": [1, 2, 3]}
+            with open(os.path.join(work, "tm.json"), "w") as f:
+                json.dump(cfg, f)
+            launcher = tuple(os.environ.get("SECTIONS2D_LAUNCHER", "mpirun -n").split())
+            real = B.Palace(PALACE, launcher, os.environ.get("SECTIONS2D_LIB"), 1, 600.0)
+            rc, _, _, _ = B.run_once(os.path.join(work, "tm.json"), real, "tm.log")
+            with open(os.path.join(work, "tm.log")) as f:
+                log = f.read()
+        self.assertNotEqual(rc, 0)
+        self.assertIn(
+            'Fabrication-process response library "%s" has unsupported version!' % index,
+            log,
+        )
+
+
+@needs_gmsh
+@unittest.skipUnless(
+    PALACE, "a real build needs SECTIONS2D_PALACE (and _LAUNCHER, _LIB, _NP)"
+)
+class RealBuildStoreTest(unittest.TestCase):
+    """P10AE-R18: a REAL build (key010-F: three drives with no geometric tail) is stored
+    with its records' infinities null and read back by the reference reader."""
+
+    def test_a_real_build_with_infinite_per_drive_tails_is_stored_and_read(self):
+        with open(
+            os.path.join(os.path.dirname(__file__), "fixtures", "smp_key010F.json")
+        ) as f:
+            smp = S.read(json.load(f))
+        launcher = tuple(os.environ.get("SECTIONS2D_LAUNCHER", "mpirun -n").split())
+        nproc = int(os.environ.get("SECTIONS2D_NP", "4"))
+        real = B.Palace(PALACE, launcher, os.environ.get("SECTIONS2D_LIB"), nproc)
+        with tempfile.TemporaryDirectory() as tmp:
+            work, store = os.path.join(tmp, "work"), os.path.join(tmp, "store")
+            self.assertEqual(B.build(smp, work, B.Recipe(), real)["status"], "BUILT")
+            line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
+            self.assertTrue(line.startswith("ENTRY STORED"), line)
+            ST.publish_batch(store, [row], index_writer)
+            self.assertEqual(set(read_back(store).values()), {"READ"})
+            rdir = os.path.join(store, row["name"], "records")
+            man = json.load(open(os.path.join(rdir, "manifest.json")))
+            nulled = json.loads(ST.read_record(rdir, "build.json", man))[
+                "non_finite_to_null"
+            ]
+        self.assertGreater(nulled, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

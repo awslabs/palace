@@ -1,0 +1,86 @@
+{
+ "R": 1.9,
+ "a": 5.7,
+ "cell": [
+  -0.5,
+  1.0
+ ],
+ "eps_sub": 11.45,
+ "facing": {
+  "g": 4.8,
+  "intervals": [
+   [
+    0.182107,
+    0.950107,
+    "OWN",
+    0
+   ]
+  ]
+ },
+ "groups": [
+  {
+   "id": 0,
+   "kind": "GROUND"
+  }
+ ],
+ "info": {
+  "chip": "DS-CTX-002",
+  "facing_beyond_wall": false,
+  "key": 10,
+  "label_groups": {
+   "0": 0
+  },
+  "oblique_deg_max": 0.0,
+  "station_to_edge": 0.0003464389997134276,
+  "station_xy": [
+   -6259.7039,
+   3440.964946439
+  ],
+  "t1_key": "(False, 0, ((-526, 0, 'LINE', -1, 'same', 0, 0), (1053, 0, 'LINE', -1, 'same', 0, 0), (1579, 0, 'LINE', 1, 'same', 0, 0)), ((96, -2526, 'LINE'), (2632, 0, 'LINE')), 1, ('FACING', 'DFACE', 2526), ('FACING', 'MFACE', 2526))",
+  "z0": 0.0,
+  "zf": 4.8
+ },
+ "layers": {
+  "MA": [
+   0.002,
+   10.0
+  ],
+  "MS": [
+   0.002,
+   11.45
+  ],
+  "SA": [
+   0.002,
+   4.0
+  ]
+ },
+ "own": [
+  [
+   -5.7,
+   -1.0,
+   "OWN",
+   0
+  ],
+  [
+   0.0,
+   2.0,
+   "OWN",
+   0
+  ],
+  [
+   3.0,
+   5.0,
+   "OWN",
+   0
+  ]
+ ],
+ "profile": {
+  "angle_deg": 90.0,
+  "oe": 0.05,
+  "r_bot": 0.0,
+  "r_top": 0.0,
+  "t": 0.1
+ },
+ "reference": 0,
+ "version": "smp-1"
+}
