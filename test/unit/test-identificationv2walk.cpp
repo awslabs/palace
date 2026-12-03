@@ -1549,25 +1549,26 @@ TEST_CASE("IdentificationV2 walk: the review's jittered box, with and without No
   HeldEntries all;
   std::vector<Placement> placements;
   std::vector<std::vector<double>> expected;
-  // And the tie at the wall (MAJOR-2) on jittered coordinates: two triangles 1.5 nm beyond
-  // x = 30, both normals, the centroid over the face vertex nearest (30, 10, 0): the faces
-  // met there tie exactly; the tie rule reads their corners, the same bits on every rank.
+  // And the tie at the wall (MAJOR-2) on jittered coordinates: over EACH vertex V inside
+  // the face x = 30, two triangles 1.5 nm beyond it, both normals, their centroid over V:
+  // the faces met at V tie exactly; the tie rule reads their corners, the same bits
+  // everywhere.
   auto whole_serial = JitteredBox(false);
-  Point3 V = {0.0, 0.0, 0.0};
-  double best = 1.0e300;
+  const double out = 30.0 + 1.5e-3;
+  std::vector<std::array<Point3, 3>> ties;
   for (int v = 0; v < whole_serial.GetNV(); v++)
   {
-    const double *x = whole_serial.GetVertex(v);
-    if (x[0] == 30.0 && std::hypot(x[1] - 10.0, x[2]) < best)
+    const double *V = whole_serial.GetVertex(v);
+    if (V[0] == 30.0 && std::abs(V[1]) < 29.0 && std::abs(V[2]) < 29.0)
     {
-      best = std::hypot(x[1] - 10.0, x[2]);
-      V = {x[0], x[1], x[2]};
+      const Point3 a = {out, V[1] + 3.0, V[2]}, b = {out, V[1] - 1.5, V[2] - 2.0},
+                   c = {out, V[1] - 1.5, V[2] + 2.0};
+      ties.push_back({a, b, c});
+      ties.push_back({a, c, b});
     }
   }
-  const double out = 30.0 + 1.5e-3;
-  const Point3 a = {out, V[1] + 3.0, V[2]}, b = {out, V[1] - 1.5, V[2] - 2.0},
-               c = {out, V[1] - 1.5, V[2] + 2.0};
-  all.builds["3d/jittered-tie"] = TriangleWall("3d/jittered-tie", {{a, b, c}, {a, c, b}});
+  REQUIRE(ties.size() == 50);
+  all.builds["3d/jittered-tie"] = TriangleWall("3d/jittered-tie", ties);
   placements.push_back(PlaceAt(30, "3d/jittered-tie", all));
   placements.back().origin = {0.0, 0.0};
   expected.push_back(
