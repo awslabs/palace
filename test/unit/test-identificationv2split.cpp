@@ -3,16 +3,22 @@
 
 // Identification v2, package P5 (the window split and the caps): the unit cases of design
 // note 13.1 on small layouts written here (U1-U4: X1's stretches and regions, X3's cut; U5,
-// U6: X4's joins and merge; X2: the region template test; U7 and X6: the content).
+// U6: X4's joins and merge; X2: the region template test; U7 and X6: the content) and the
+// recorded layouts of base 13 (13.0 (a)) read through the npy bridge.
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <limits>
 #include <random>
+#include <string>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2split.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace::identv2::split;
 
@@ -1064,4 +1070,325 @@ TEST_CASE("IdentificationV2 split Split: X1 to X6 on one chain (X2, X3, X6)",
   REQUIRE(out.groups[0].spans.size() == 1);
   CHECK(out.groups[0].spans[0].lo.t == 12.0);
   CHECK(out.groups[0].spans[0].hi.t == 16.0);
+}
+
+// THE RECORDED LAYOUTS (note 13.0 (a)): base 13's split on test_caps' random layouts, as
+// test/identificationv2/split/record_split.py writes them (the inputs in P5's recorded
+// form, the reference's non-section owners), read through the npy bridge.
+namespace
+{
+
+namespace fs = std::filesystem;
+
+// A non-section owner: tier 2, 3 or 4, region, spans (chain, t0, t1), E_in and L_cap (NaN
+// on a T2).
+struct RecordedOwner
+{
+  std::uint8_t tier = 0;
+  std::int64_t region = -1;
+  std::vector<std::array<double, 3>> spans;
+  double e_in = std::numeric_limits<double>::quiet_NaN(),
+         l_cap = std::numeric_limits<double>::quiet_NaN();
+};
+
+struct RecordedLayout
+{
+  SplitParams p;
+  double tau_id = 0.0;
+  std::vector<SplitChain> chains;
+  ClaimSet claims;
+  std::vector<ChainMembers> members;
+  ItemSet items;
+  Metal metal;
+  std::vector<double> layer_z;
+  std::vector<RecordedOwner> owners;
+};
+
+Point3 Row3(const std::vector<double> &v, std::size_t k)
+{
+  return {v[3 * k], v[3 * k + 1], v[3 * k + 2]};
+}
+
+RecordedLayout ReadRecorded(const fs::path &file)
+{
+  namespace npy = palace::npy;
+  const auto a = npy::ReadNpz(file);
+  const auto f = [&a](const char *k) { return npy::Float64Values(a.at(k)); };
+  const auto i = [&a](const char *k) { return npy::Int32Values(a.at(k)); };
+  const auto u = [&a](const char *k) { return npy::UInt8Values(a.at(k)); };
+  RecordedLayout r;
+  const auto meta = f("meta");
+  r.p = MakeSplitParams(meta[0], meta[1]);
+  r.tau_id = meta[2];
+  const auto xo = i("ch_x_off"), qo = i("ch_q_off"), lay = i("ch_layer");
+  const auto x = f("ch_x"), q = f("ch_q"), a10 = f("ch_a10"), nm = f("ch_nmetal0");
+  const auto loop = u("ch_loop");
+  const auto mo = i("mem_off");
+  const auto ma = f("mem_a"), mb = f("mem_b");
+  const auto mt = u("mem_turn"), mw = u("mem_loop_window");
+  for (std::size_t c = 0; c + 1 < xo.size(); c++)
+  {
+    SplitChain ch;
+    ch.loop = loop[c] != 0;
+    for (auto k = xo[c]; k < xo[c + 1]; k++)
+    {
+      ch.x.push_back(Row3(x, k));
+    }
+    ch.q.assign(q.begin() + qo[c], q.begin() + qo[c + 1]);
+    ch.layer = lay[c];
+    ch.a10 = ch.loop ? a10[c] : std::numeric_limits<double>::quiet_NaN();
+    ch.n_metal0 = Row3(nm, c);
+    r.chains.push_back(ch);
+    ChainMembers m;
+    m.a.assign(ma.begin() + mo[c], ma.begin() + mo[c + 1]);
+    m.b.assign(mb.begin() + mo[c], mb.begin() + mo[c + 1]);
+    m.turn.assign(mt.begin() + mo[c], mt.begin() + mo[c + 1]);
+    m.loop_window = mw[c] != 0;
+    r.members.push_back(m);
+  }
+  // Base 13 keeps one arclength (t_k = t_r) and the first reason alone (its one bit).
+  r.claims.chain = i("cl_chain");
+  r.claims.t0_k = r.claims.t0_r = f("cl_t0");
+  r.claims.t1_k = r.claims.t1_r = f("cl_t1");
+  r.claims.section = u("cl_section");
+  for (const std::int32_t b : i("cl_first"))
+  {
+    r.claims.first.push_back(static_cast<std::int8_t>(b));
+    r.claims.reasons.push_back(b >= 0 ? static_cast<std::uint16_t>(1u << b) : 0);
+    r.claims.flags.push_back(0);
+  }
+  // The items of K1 (no image: C12); the planes and classes X2 does not read left NaN / 0.
+  const auto kind = u("it_kind");
+  r.items.kind = kind;
+  const auto sa = f("it_seg_a"), sb = f("it_seg_b"), tri = f("it_tri");
+  r.items.seg_item = i("it_seg_item");
+  for (std::size_t k = 0; k < r.items.seg_item.size(); k++)
+  {
+    r.items.seg_a.push_back(Row3(sa, k));
+    r.items.seg_b.push_back(Row3(sb, k));
+  }
+  r.items.tri_item = i("it_tri_item");
+  for (std::size_t k = 0; k < r.items.tri_item.size(); k++)
+  {
+    std::array<double, 9> t;
+    std::copy(tri.begin() + 9 * k, tri.begin() + 9 * k + 9, t.begin());
+    r.items.tri.push_back(t);
+  }
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  r.items.plane_p0.assign(kind.size(), {nan, nan, nan});
+  r.items.plane_n.assign(kind.size(), {nan, nan, nan});
+  r.items.outer_class.assign(kind.size(), kOuterNone);
+  r.items.flags.assign(kind.size(), 0);
+  // P1's metal sub-edges of the counted classes, with a layer each; the layers' z.
+  const auto ea = f("ec_a"), eb = f("ec_b");
+  const auto ecls = u("ec_class");
+  const auto elay = i("ec_layer");
+  for (std::size_t e = 0; e < ecls.size(); e++)
+  {
+    r.metal.Add(Row3(ea, e), Row3(eb, e), static_cast<std::int8_t>(ecls[e]), elay[e]);
+  }
+  r.layer_z = f("layer_z");
+  // Base 13's non-section owners, in its order.
+  const auto ot = u("own_tier");
+  const auto oreg = i("own_region"), ooff = i("own_span_off"), och = i("own_span_chain");
+  const auto o0 = f("own_span_t0"), o1 = f("own_span_t1"), oe = f("own_e_in"),
+             ol = f("own_l_cap");
+  for (std::size_t k = 0; k < ot.size(); k++)
+  {
+    RecordedOwner o;
+    o.tier = ot[k];
+    o.region = oreg[k];
+    for (auto s = ooff[k]; s < ooff[k + 1]; s++)
+    {
+      o.spans.push_back({static_cast<double>(och[s]), o0[s], o1[s]});
+    }
+    o.e_in = oe[k];
+    o.l_cap = ol[k];
+    r.owners.push_back(o);
+  }
+  return r;
+}
+
+}  // namespace
+
+namespace
+{
+
+// The C++ split's non-section owners in the recorded form: each T2 (its region's stretches
+// in their order), then each capped group.
+std::vector<RecordedOwner> OwnersOf(const SplitOutcome &out)
+{
+  std::vector<RecordedOwner> own;
+  for (std::size_t k = 0; k < out.t2.size(); k++)
+  {
+    RecordedOwner o;
+    o.tier = kTierCornerMember;
+    o.region = out.t2_region[k];
+    for (std::size_t s = 0; s < out.region.size(); s++)
+    {
+      const Stretch &st = out.stretches.stretches[s];
+      if (out.region[s] == o.region)
+      {
+        o.spans.push_back({static_cast<double>(st.chain), st.t0, st.t1});
+      }
+    }
+    own.push_back(o);
+  }
+  for (const CappedGroup &g : out.groups)
+  {
+    RecordedOwner o;
+    o.tier = g.tier;
+    o.region = g.region;
+    for (const SplitPiece &s : g.spans)
+    {
+      o.spans.push_back({static_cast<double>(s.chain), s.lo.t, s.hi.t});
+    }
+    o.e_in = g.e_in;
+    o.l_cap = g.l_cap;
+    own.push_back(o);
+  }
+  return own;
+}
+
+// The first difference of two owner sets (empty when equal): owners matched by their first
+// span after sorting spans by (chain, t0); tiers, regions and L_cap exact, span ends to
+// tau_id, E_in to 1e-12 relative (13.0 (a)).
+std::string FirstDifference(std::vector<RecordedOwner> got, std::vector<RecordedOwner> want,
+                            double tau_id)
+{
+  const auto sorted = [](std::vector<RecordedOwner> &v)
+  {
+    for (auto &o : v)
+    {
+      std::sort(o.spans.begin(), o.spans.end());
+    }
+    std::sort(v.begin(), v.end(), [](const RecordedOwner &a, const RecordedOwner &b)
+              { return a.spans < b.spans; });
+  };
+  sorted(got);
+  sorted(want);
+  if (got.size() != want.size())
+  {
+    return "owners " + std::to_string(got.size()) + " against " +
+           std::to_string(want.size());
+  }
+  for (std::size_t k = 0; k < got.size(); k++)
+  {
+    const RecordedOwner &g = got[k], &w = want[k];
+    const std::string at = "owner " + std::to_string(k) + " (chain " +
+                           std::to_string(w.spans.empty() ? -1.0 : w.spans[0][0]) +
+                           ", t0 " + std::to_string(w.spans.empty() ? 0.0 : w.spans[0][1]) +
+                           "): ";
+    if (g.tier != w.tier || g.region != w.region || g.spans.size() != w.spans.size())
+    {
+      return at + "tier " + std::to_string(g.tier) + " / " + std::to_string(w.tier) +
+             ", region " + std::to_string(g.region) + " / " + std::to_string(w.region) +
+             ", spans " + std::to_string(g.spans.size()) + " / " +
+             std::to_string(w.spans.size());
+    }
+    for (std::size_t s = 0; s < g.spans.size(); s++)
+    {
+      if (g.spans[s][0] != w.spans[s][0] ||
+          std::abs(g.spans[s][1] - w.spans[s][1]) > tau_id ||
+          std::abs(g.spans[s][2] - w.spans[s][2]) > tau_id)
+      {
+        return at + "span " + std::to_string(s) + " differs";
+      }
+    }
+    const bool both_nan = std::isnan(g.e_in) && std::isnan(w.e_in);
+    if (!both_nan && !(std::abs(g.e_in - w.e_in) <= 1e-12 * std::abs(w.e_in)))
+    {
+      return at + "E_in " + std::to_string(g.e_in) + " / " + std::to_string(w.e_in);
+    }
+    if (!(g.l_cap == w.l_cap || (std::isnan(g.l_cap) && std::isnan(w.l_cap))))
+    {
+      return at + "L_cap " + std::to_string(g.l_cap) + " / " + std::to_string(w.l_cap);
+    }
+  }
+  return "";
+}
+
+}  // namespace
+
+namespace
+{
+
+// The C++ owners of one layout for the split bridge (cpp_split.py), every field as '<f8'
+// through the checked writer: <dir>/own_*.npy in the recorded owners' form.
+void WriteOwners(const fs::path &dir, const std::vector<RecordedOwner> &owners)
+{
+  namespace npy = palace::npy;
+  fs::create_directories(dir);
+  std::vector<double> tier, region, off = {0.0}, chain, t0, t1, e_in, l_cap;
+  for (const RecordedOwner &o : owners)
+  {
+    tier.push_back(o.tier);
+    region.push_back(static_cast<double>(o.region));
+    for (const auto &s : o.spans)
+    {
+      chain.push_back(s[0]);
+      t0.push_back(s[1]);
+      t1.push_back(s[2]);
+    }
+    off.push_back(static_cast<double>(chain.size()));
+    e_in.push_back(o.e_in);
+    l_cap.push_back(o.l_cap);
+  }
+  const auto put = [&dir](const char *name, const std::vector<double> &v)
+  { npy::WriteNpy(dir / name, npy::Float64Array({v.size()}, v)); };
+  put("own_tier.npy", tier);
+  put("own_region.npy", region);
+  put("own_span_off.npy", off);
+  put("own_span_chain.npy", chain);
+  put("own_span_t0.npy", t0);
+  put("own_span_t1.npy", t1);
+  put("own_e_in.npy", e_in);
+  put("own_l_cap.npy", l_cap);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 split the recorded layouts: base 13's non-section owners (13.0)",
+    "[identificationv2][Serial]")
+{
+  // 30 layouts of test_caps' random_layout (seeds 0-29), recorded with no port declared;
+  // PALACE_IDV2_SPLIT_OUT=<dir> writes the C++ owners of each for the split bridge.
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "split";
+  std::vector<fs::path> files;
+  for (const auto &e : fs::directory_iterator(dir))
+  {
+    if (e.path().extension() == ".npz")
+    {
+      files.push_back(e.path());
+    }
+  }
+  std::sort(files.begin(), files.end());
+  REQUIRE(files.size() == 30);
+  const char *out_dir = std::getenv("PALACE_IDV2_SPLIT_OUT");
+  std::size_t owners = 0, windows = 0, t2 = 0;
+  for (const fs::path &file : files)
+  {
+    INFO(file.filename().string());
+    const RecordedLayout r = ReadRecorded(file);
+    CHECK(r.p.tau_id == r.tau_id);
+    const SplitOutcome out = Split(r.claims, r.chains, r.members, r.items, r.metal.ec,
+                                   r.layer_z, ScanWith(r.chains, r.metal), r.p);
+    const std::vector<RecordedOwner> got = OwnersOf(out);
+    CHECK(FirstDifference(got, r.owners, r.p.tau_id) == "");
+    for (const RecordedOwner &o : got)
+    {
+      owners++;
+      windows += o.tier == kTierWindow;
+      t2 += o.tier == kTierCornerMember;
+    }
+    if (out_dir != nullptr)
+    {
+      WriteOwners(fs::path(out_dir) / file.stem(), got);
+    }
+  }
+  // The recorded layouts reach every non-section tier but T4 (none on the 30; U7 holds it).
+  CHECK(owners > 0);
+  CHECK(windows > 0);
+  CHECK(t2 > 0);
 }

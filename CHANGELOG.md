@@ -245,8 +245,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cap (the metal edge length within 3 R of a group in 3D, each sub-edge counted once; a
     group over 60 R has each piece's zero claim measured, then ONE halving and re-merge, and
     what stays over is served raw by its content) and the split of the non-section claims
-    from the stretches to the capped groups. No output, key, schema or value changes with
-    the switch on or off.
+    from the stretches to the capped groups. The split's recorder (base 13's frozen reference
+    on 30 random dense layouts of its caps test, no port declared) and its fixtures: the unit
+    test reads them through the npy bridge and equals the reference's non-section owners;
+    the split bridge serves the C++ owners to the reference's own caps test. No output, key,
+    schema or value changes with the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
