@@ -206,7 +206,7 @@ def wall_grading(X, T, group, R):
 
 def k_sentence(dev, kinds, box, z0, zf, jgap):
     """P10BC-R7 (S1.60 as amended): K = 160 where the cut is of the junction-gap class (P10c: two conductors of one plane
-    less than 0.25 R apart, or a lumped port's surface in the cut, P10BC-R4, R23) OR metal of the other plane belonging to a
+    less than 0.25 R apart, P10BC-R4; no port is read, R41) OR metal of the other plane belonging to a
     conductor NOT IN THE ENTRY'S OWN (the ground included; bump-joined grounds are one conductor) lies in the model's box
     (an area test over the cut's device metal, whether or not it has an edge there); else 80. Never a default: inputs that
     cannot be read (the class not read, a plane of the problem not the device's, no own conductor, no box) refuse

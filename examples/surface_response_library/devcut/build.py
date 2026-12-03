@@ -113,7 +113,7 @@ def junction_gap_record(base, built):
     jg = (base or {}).get("junction_gap")
     if jg is None:
         return None, []
-    rec = {"class": jg["class"], "by_sentence": jg["by_sentence"], "by_port": jg["by_port"],
+    rec = {"class": jg["class"], "by_sentence": jg["by_sentence"],   # no port clause (P10BC-R41)
            "K_160_by_class": jg["class"], "gapgrade_trigger": base.get("junction_gap_trigger", False)}
     return rec, [recipe.JGAP_DEPARTURE] if built and jg["class"] else []
 

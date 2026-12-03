@@ -154,8 +154,7 @@ def gapgrade_fires(d, tag, R):
         pset = json.load(f)
     with open(os.path.join(d, "gates-%s.json" % tag)) as f:
         g = json.load(f)
-    squares = facts.get("port_squares", [])
-    return jgap.gapgrade_trigger(g, facts, pset, squares, jgap.junction_gap_class(pset, squares, R), R)
+    return jgap.gapgrade_trigger(g, facts, pset, jgap.junction_gap_class(pset, R), R)
 
 
 def base_and_retry(w, dev, d, R):
@@ -167,8 +166,7 @@ def base_and_retry(w, dev, d, R):
         facts = json.load(f)
     with open(os.path.join(d, "pset-thick.json")) as f:
         pset = json.load(f)
-    squares = facts.get("port_squares", [])
-    cls = jgap.junction_gap_class(pset, squares, R)
+    cls = jgap.junction_gap_class(pset, R)
     rec = {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "facts": {k: v for k, v in facts.items() if k != "claim_pts"}, "junction_gap": cls}
     r0 = attempt(w, dev, d, "base", recipe.numbers(facts, "base"), R)
@@ -176,7 +174,7 @@ def base_and_retry(w, dev, d, R):
     trig = False
     if r0["gates"]["failed"] == ["G4"]:
         with open(os.path.join(d, "gates-base.json")) as f:
-            trig = jgap.gapgrade_trigger(json.load(f), facts, pset, squares, cls, R)
+            trig = jgap.gapgrade_trigger(json.load(f), facts, pset, cls, R)
     rec["junction_gap_trigger"] = trig
     vzn = vzone.retry_zones(d, "base", R) if r0["gates"]["failed"] == ["G7"] else 0  # P10b-3 VERTEX-ZONE's trigger
     if vzn:

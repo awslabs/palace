@@ -363,7 +363,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     from `entry.json` alone; the recipe version is `p10b-recipe-2`. THE OWNED SLOT IS SPLIT AT ITS
     MEMBERS' ENDS (P10BC-R60): the configure step maps the problem's owned slot 0 into the build
     frame and writes one sub-slot per owner set of its members' mapped stretches, every sub-slot
-    under the partition check. No Palace code,
+    under the partition check. THE BUILDERS READ NO PORT (P10BC-R41, decision 2493): the
+    junction-gap class, its retry trigger and K come from the cut's metal alone; no lumped-port
+    square, gap axis or port note enters the cut's facts or a record. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
