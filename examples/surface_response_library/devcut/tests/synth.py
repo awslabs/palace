@@ -50,7 +50,8 @@ def problem():
         lab += [4 * k + (1 if c == 1 else 2)] * (len(P) - 1)
     A += S[:-1].tolist(); B += S[1:].tolist(); lab += [0, 0]
     return {"kind": "single vertex", "R": R, "O": np.array([2.0, 2.0]), "chord": chord(S), "S": [S], "z0": 0.0, "zf": 4.8,
-            "A": np.array(A), "B": np.array(B), "lab": np.array(lab), "cond": np.zeros(len(lab), np.int64), "own": 1, "ground": [0]}
+            "A": np.array(A), "B": np.array(B), "lab": np.array(lab), "own": 1, "ground": [0],
+            "cond": np.isin(lab, (0, 1)).astype(np.int64)}  # the labels' partition = the metal's (P10BC-R32)
 
 
 def moved(dev, P, deg=0.0, shift=(0.0, 0.0), mirror=False):
