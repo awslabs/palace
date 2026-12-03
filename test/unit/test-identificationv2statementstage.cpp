@@ -4,7 +4,9 @@
 // Identification v2, package P2, the statement stage on a mesh: the profile line of version
 // 1 (ruling P2-R2; design note 8.4).
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -464,8 +466,9 @@ namespace
 {
 
 // A fold fixture set of worker A's (test/data/identificationv2/fold, export_t7b.py
-// --fixture) through P1's array core: the classification and chains of P1's stage.
-identv2::EdgeStageResult FoldFixtureStage(const std::string &name)
+// --fixture): the array core's input, and its X and R.
+identv2::BoundaryTriangles FoldFixtureTriangles(const std::string &name, double &X,
+                                                double &R)
 {
   const auto a =
       npy::ReadNpz(std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
@@ -485,12 +488,53 @@ identv2::EdgeStageResult FoldFixtureStage(const std::string &name)
   {
     t.material.push_back(static_cast<int>(v));
   }
+  X = col("meta").at(0);
+  R = col("meta").at(1);
+  return t;
+}
+
+// The same set through P1's array core: the classification and chains of P1's stage.
+identv2::EdgeStageResult FoldFixtureStage(const std::string &name)
+{
   identv2::EdgeStageResult stage;
-  stage.X = col("meta").at(0);
-  stage.R = col("meta").at(1);
+  const auto t = FoldFixtureTriangles(name, stage.X, stage.R);
   stage.classification = identv2::ClassifyBoundaryTriangles(t, stage.X, stage.R);
   stage.chains = identv2::BuildChains(stage.classification, stage.X, stage.R);
   return stage;
+}
+
+// The triangles renumbered: in the order of their indices' residues mod stride (stride 1:
+// reversed), each one's corners turned cyclically by its new index mod 3 (the same faces).
+identv2::BoundaryTriangles Renumbered(const identv2::BoundaryTriangles &t,
+                                      std::size_t stride)
+{
+  const std::size_t n = t.attribute.size();
+  std::vector<std::size_t> order;
+  for (std::size_t r = 0; r < stride; r++)
+  {
+    for (std::size_t i = r; i < n; i += stride)
+    {
+      order.push_back(i);
+    }
+  }
+  if (stride == 1)
+  {
+    std::reverse(order.begin(), order.end());
+  }
+  identv2::BoundaryTriangles out;
+  for (std::size_t j = 0; j < n; j++)
+  {
+    const std::size_t i = order[j];
+    for (std::size_t c = 0; c < 3; c++)
+    {
+      const auto from = t.xyz.begin() + std::ptrdiff_t(9 * i + 3 * ((c + j) % 3));
+      out.xyz.insert(out.xyz.end(), from, from + 3);
+    }
+    out.attribute.push_back(t.attribute[i]);
+    out.kind.push_back(t.kind[i]);
+    out.material.insert(out.material.end(), {t.material[2 * i], t.material[2 * i + 1]});
+  }
+  return out;
 }
 
 }  // namespace
@@ -656,4 +700,46 @@ TEST_CASE_METHOD(
   const auto run = nlohmann::json::parse(bytes("stage.json"));
   CHECK(run.at("FoldEdgesF").get<std::int64_t>() >= 1);
   CHECK(run.at("FoldPerimeterSha256") == Sha256Hex(bytes("fold_perimeter.json")));
+}
+
+TEST_CASE("IdentificationV2 fold reads a renumbered mesh as the mesh",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R30 (1): worker A's five fold fixtures with their boundary elements
+  // renumbered (the triangles in another order, each one's corners turned cyclically: the
+  // same faces) through P1's array core and the fold: the same edges, and every per-edge
+  // reading equal (answer, kind, after, code at M, kept length, the ties and the bound). It
+  // pins that the fold's input does not depend on the numbering; worker A's MF6 (the other
+  // order of M's halves never walked) is NOT reachable so (ruling P2-R38): P1's array core
+  // welds the nodes by position and sorts the merged triangles, so which half comes first
+  // is a function of the positions alone.
+  for (const std::string name : {"nc-hang-q", "nc-red1", "tree4", "tree5", "bump4"})
+  {
+    CAPTURE(name);
+    double X = 0.0, R = 0.0;
+    const identv2::BoundaryTriangles t = FoldFixtureTriangles(name, X, R);
+    auto c = identv2::ClassifyBoundaryTriangles(t, X, R);
+    const auto d = identv2::DecideFolds(c, X, R);
+    for (const std::size_t stride : {1, 7})
+    {
+      CAPTURE(stride);
+      auto c2 = identv2::ClassifyBoundaryTriangles(Renumbered(t, stride), X, R);
+      CHECK(c2.node == c.node);
+      CHECK(c2.edge == c.edge);
+      const auto d2 = identv2::DecideFolds(c2, X, R);
+      REQUIRE(d2.edges.size() == d.edges.size());
+      std::size_t differ = 0;
+      for (std::size_t i = 0; i < d.edges.size(); i++)
+      {
+        const auto &a = d.edges[i], &b = d2.edges[i];
+        differ += (a.edge != b.edge || a.diel != b.diel || a.answer != b.answer ||
+                   a.kind != b.kind || a.after != b.after || a.code_at_M != b.code_at_M ||
+                   a.kept_length != b.kept_length || a.branch_tie != b.branch_tie ||
+                   a.walks != b.walks || a.tie_bound != b.tie_bound)
+                      ? 1
+                      : 0;
+      }
+      CHECK(differ == 0);
+    }
+  }
 }
