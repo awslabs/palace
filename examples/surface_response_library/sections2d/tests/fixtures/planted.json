@@ -1,0 +1,110 @@
+[
+ {
+  "g_um": 4.8,
+  "fault": "P1",
+  "probes": 1495,
+  "mismatch": 81,
+  "grid": 0,
+  "a1b_rows": 27,
+  "new_rows": 54
+ },
+ {
+  "g_um": 4.8,
+  "fault": "P2",
+  "probes": 1495,
+  "mismatch": 100,
+  "grid": 19,
+  "a1b_rows": 27,
+  "new_rows": 54
+ },
+ {
+  "g_um": 4.8,
+  "fault": "P3",
+  "probes": 1495,
+  "mismatch": 45,
+  "grid": 0,
+  "a1b_rows": 18,
+  "new_rows": 27
+ },
+ {
+  "g_um": 4.8,
+  "fault": "P4",
+  "probes": 1495,
+  "mismatch": 18,
+  "grid": 0,
+  "a1b_rows": 9,
+  "new_rows": 9
+ },
+ {
+  "g_um": 4.8,
+  "fault": "P5",
+  "probes": 1495,
+  "mismatch": 18,
+  "grid": 0,
+  "a1b_rows": 9,
+  "new_rows": 9
+ },
+ {
+  "g_um": 4.8,
+  "fault": "F1b",
+  "probes": 1495,
+  "mismatch": 108,
+  "grid": 0,
+  "a1b_rows": 0,
+  "new_rows": 108
+ },
+ {
+  "g_um": 5.0,
+  "fault": "P1",
+  "probes": 1495,
+  "mismatch": 81,
+  "grid": 0,
+  "a1b_rows": 27,
+  "new_rows": 54
+ },
+ {
+  "g_um": 5.0,
+  "fault": "P2",
+  "probes": 1495,
+  "mismatch": 81,
+  "grid": 0,
+  "a1b_rows": 27,
+  "new_rows": 54
+ },
+ {
+  "g_um": 5.0,
+  "fault": "P3",
+  "probes": 1495,
+  "mismatch": 45,
+  "grid": 0,
+  "a1b_rows": 18,
+  "new_rows": 27
+ },
+ {
+  "g_um": 5.0,
+  "fault": "P4",
+  "probes": 1495,
+  "mismatch": 18,
+  "grid": 0,
+  "a1b_rows": 9,
+  "new_rows": 9
+ },
+ {
+  "g_um": 5.0,
+  "fault": "P5",
+  "probes": 1495,
+  "mismatch": 18,
+  "grid": 0,
+  "a1b_rows": 9,
+  "new_rows": 9
+ },
+ {
+  "g_um": 5.0,
+  "fault": "F1b",
+  "probes": 1495,
+  "mismatch": 108,
+  "grid": 0,
+  "a1b_rows": 0,
+  "new_rows": 108
+ }
+]
