@@ -482,6 +482,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     yet: the sections' third-level check and the 3D one wire it in the builders' second
     follow-up (P10BC-R72). No Palace code, output or schema changes.
 
+  - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
+    READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
+    by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,
+    its generator beside it) pins the relation, claim kind, flag and wall bits, the curvature
+    (finite and NaN), the metal law and the image rows against the layout, not against the
+    reader's constants. No Palace code, output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the
     band collision reads no crossing from round-off; a plane's substrate and bump only where
