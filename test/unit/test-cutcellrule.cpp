@@ -1104,4 +1104,32 @@ TEST_CASE("CutCellRule cell matrix equal at every rank count",
   }
 }
 
+TEST_CASE("CutCellRule pruned equals uniform on a curved mesh", "[CutCell][Serial]")
+{
+  // ERRATA E6 (4): on a curved element the pruning radius must bound the curved
+  // sub-element. With order-2 Nodes |J| has degree 3 and the rule's order is 2p - 2 + 3, so
+  // at p = 2 the densities 1, x, y, z are integrated exactly on a sub-element taken whole:
+  // pruned equals uniform up to roundoff (1e-11, as ERRATA E8) only if no sub-element was
+  // taken whole or dropped wrongly.
+  for (const int dim : {2, 3})
+  {
+    auto mesh = FixtureMesh(dim, 2);
+    const auto cell = FixtureCell(dim);
+    auto moments = [dim](const mfem::Vector &x, mfem::Vector &f)
+    {
+      f(0) = 1.0;
+      for (int d = 0; d < dim; d++)
+      {
+        f(d + 1) = x(d);
+      }
+    };
+    const auto pruned = cutcell::IntegrateDensity(mesh, cell, 2, dim + 1, moments);
+    const auto uniform =
+        cutcell::IntegrateDensity(mesh, cell, 2, dim + 1, moments, Mode::UNIFORM);
+    INFO(dim << "D curved: pruned against uniform " << RelativeDifference(pruned, uniform));
+    CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
+    CHECK(pruned[1][0] > 1.0);
+  }
+}
+
 }  // namespace palace
