@@ -126,6 +126,46 @@ class GapCheckLeg(unittest.TestCase):
         self.assertEqual(build.cause(rec), "cr4:G8")
 
 
+def model_of(cls, cr4_failed):
+    """build_model on a planted cut (the base passing, the worker and level mocked: cr2 passes, cr4 fails CR4_FAILED, the
+    gap check passes); of the class CLS. Returns (the build record, the level calls (tag, gap_field))."""
+    calls = []
+
+    def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, **kw):
+        calls.append((tag, kw.get("gap_field")))
+        failed = list(cr4_failed) if tag == "cr4" else []
+        return {"tag": tag, "gates": {"pass": not failed, "failed": failed}, "thick_tets": 5.4e6 if failed else 1e6}
+    a0 = {"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5], "gap_field": "fixed" if cls else None,
+          "gates": {"pass": True, "failed": []}}
+    base = {"final": "PASS", "final_tag": "base", "attempts": [a0], "junction_gap": {"class": cls, "by_sentence": cls}}
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(build.gates, "DeviceIndex"), \
+            mock.patch.object(build.mesh, "Worker") as worker, mock.patch.object(build.window, "main"), \
+            mock.patch.object(build.mesh, "base_and_retry", return_value=base), \
+            mock.patch.object(build, "level", side_effect=level), \
+            mock.patch.object(build.records, "lock_check", return_value={}):
+        worker.return_value.gmsh = {}
+        os.makedirs(os.path.join(d, "mesh", "w0000"))
+        for name, obj in (("facts.json", {"planes": []}), ("pset-thick.json", {"Planes": [], "LocalSizes": local(0.121)})):
+            with open(os.path.join(d, "mesh", "w0000", name), "w") as f:
+                json.dump(obj, f)
+        return build.build_model(d, R, "WINDOW", list(recipe.PROFILE_OF_RECORD), ("cr2", "cr4")), calls
+
+
+class ClassBuild(unittest.TestCase):
+    def test_a_model_of_the_class_its_boolean_fixed_levels_gap_check_and_cap(self):
+        rec, calls = model_of(True, ["G8"])
+        self.assertEqual(calls, [("cr2", "fixed"), ("cr4", "fixed"), ("gapcheck", 2.0)])
+        self.assertEqual((rec["junction_gap_class"], rec["built"], rec["levels"][1]["cap"]["reason"], rec["gap_check"]["tag"]),
+                         (True, True, "CAP", "gapcheck"))
+
+    def test_a_model_not_of_the_class_has_no_check_and_its_cr4_over_the_cap_fails(self):
+        rec, calls = model_of(False, ["G8"])
+        self.assertEqual((calls, rec["junction_gap_class"], rec["built"], rec["cause"], "gap_check" in rec),
+                         ([("cr2", None), ("cr4", None)], False, False, "cr4:G8", False))
+        rec, _ = model_of(True, ["G7", "G8"])                 # G8 with another failure: no CAP, the model fails
+        self.assertEqual((rec["built"], "cap" in rec["levels"][1]), (False, False))
+
+
 class ClassBuildList(unittest.TestCase):
     def test_a_model_of_the_class_has_its_build_list_with_the_check_leg_last(self):
         """the refusal JGAP-OPEN is lifted (NL-R16): the class's list holds its levels and its gap check leg."""

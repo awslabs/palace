@@ -174,7 +174,7 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
            "R_um": R, "levels_asked": list(levels), "levels": [], "recipe": recipe.constants(), "gate_bars": gates.bars(),
-           "stamps": records.stamps()}
+           "stamps": records.stamps(), "junction_gap_class": False}   # P10BC-R75: the class, ONE boolean (set below)
     try:
         recipe.check_profile(profile)
     except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
@@ -199,6 +199,7 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         if not os.path.exists(os.path.join(d, "facts.json")):
             window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
+        rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
         n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
         rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
@@ -217,7 +218,7 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     if rec.get("base", {}).get("final") == "PASS":
         tag0 = rec["base"]["final_tag"]
         a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
-        jg = bool((rec["base"].get("junction_gap") or {}).get("class"))
+        jg = rec["junction_gap_class"]
         for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
             L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
             if jg and tag == recipe.JGAP_CAP_LEVEL and L["gates"]["failed"] == ["G8"]:   # NL-R15: not built, CAP

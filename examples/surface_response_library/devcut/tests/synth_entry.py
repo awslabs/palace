@@ -62,6 +62,7 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     att = [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5]}]
     lv = [{"tag": t, "recipe": [LEVELS[t], 0.25, 0.25, 0.5]} for t in ("cr2", "cr4") if t in levels or t == "cr2"]
     dump(os.path.join(mdir, "build.json"), {"built": built, "R_um": R, "cause": None if built else "r:G7", "levels": lv,
+                                            "junction_gap_class": "gapcheck" in levels,   # P10BC-R75: one boolean
                                             "base": {"attempts": att, "final": "PASS" if built else "FAIL",
                                                      "final_tag": "base" if built else None},
                                             "number": None if built else {"reason": "MESH-GATE", "word": "G7", "cause": "r:G7",
@@ -72,7 +73,7 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     if "gapcheck" in levels:                          # NL-R13: the class's record and its gap check leg (passing)
         with open(os.path.join(mdir, "build.json")) as f:
             b = json.load(f)
-        b.update(junction_gap={"class": True}, gap_check={"tag": "gapcheck", "recipe": [0.01, 0.25, 0.25, 0.5],
+        b.update(junction_gap={"class": True, "by_sentence": True}, gap_check={"tag": "gapcheck", "recipe": [0.01, 0.25, 0.25, 0.5],
                  "thick_tets": 1507538, "boxes": [{"plane": "L1", "gap_um": 0.2, "size_um": 0.025, "ratio": 2.5}],
                  "gates": {"pass": True, "failed": []}})
         dump(os.path.join(mdir, "build.json"), b)

@@ -463,6 +463,15 @@ def leg_items(rows, mdir):
     return items
 
 
+def jgap_class(build):
+    """P10BC-R75: THE JUNCTION-GAP CLASS of a build, its ONE boolean build.json junction_gap_class (the builder's sentence,
+    devcut.jgap); page 7d's 3D flag JUNCTION-GAP is set from it alone (part 2). Another value: REFUSED-INPUT (JGAP-CLASS)."""
+    v = build.get("junction_gap_class")
+    if type(v) is not bool:
+        raise InputRefused("JGAP-CLASS: build.json junction_gap_class is %r, not a boolean" % (v,))
+    return v
+
+
 def gap_check_record(build, check, r_row, drive, slots_n):
     """NL-R13 THE GAP CHECK of an entry of the junction-gap class (records/convergence.json gap_check): its mesh (sha256,
     tets, the boxes at gap / 8 with size / r), per Type the relative change v(gap / 8) / v(gap / 4) - 1 of the base leg
@@ -636,7 +645,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     lib = load(lp) if drive is not None and cause != "OWNERSHIP" else {"slots": [], "owned_slots": 0}   # SCH-R46: 0 / 0
     libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
             "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
-    if (build.get("junction_gap") or {}).get("class"):   # NL-R13, R14: the class's gap check and MA's named uncertainty
+    if jgap_class(build):                             # NL-R13, R14: the class's gap check and MA's named uncertainty
         if cause is None and not check:
             raise InputRefused("GAP-CHECK: an entry of the junction-gap class without its gap check leg (NL-R13)")
         if cause is None:

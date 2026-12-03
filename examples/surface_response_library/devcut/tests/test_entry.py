@@ -131,6 +131,15 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual((word, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["not_built"]["node_h"]),
                          ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
 
+    def test_the_class_is_one_boolean_of_build_json(self):
+        """P10BC-R75: the writer reads the class from build.json junction_gap_class alone (page 7d's flag: part 2); a
+        build.json without the boolean is refused by name; the flags stay [] under page 7c3."""
+        word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
+        self.assertEqual((word, self.stored()[0]["flags"], entry.jgap_class({"junction_gap_class": True})), ("STORED", [], True))
+        for bad in ({}, {"junction_gap_class": 1}, {"junction_gap_class": None}):
+            with self.assertRaisesRegex(entry.InputRefused, "JGAP-CLASS"):
+                entry.jgap_class(bad)
+
     def test_an_entry_of_the_class_without_its_gap_check_leg_is_refused(self):
         self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
         prob, plan, legs, b, t = self.args
