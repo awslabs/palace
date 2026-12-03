@@ -586,6 +586,13 @@ class StoreTest(unittest.TestCase):
             self.assertIsNone(ST.check_arrays(A, e))
             A["Q_s0_SA"] = A["Q_s0_SA"][np.ix_(swap, swap)].copy()
 
+        def c_moved(A):  # only C's own bit-for-bit check can see it: QC, QX agree with it
+            A["C"][0, 3] += 1.0 / 1024.0
+            for t in ST.TYPES:
+                Q = A["Q_s0_" + t]
+                A["QX_s0_" + t] = A["C"] @ Q
+                A["QC_s0_" + t] = np.array([c @ Q @ c for c in A["C"]])
+
         checks = {  # R9 CHECK (F4 as SCH-R49 rules it), each planted alone
             "one rows-rows entry 1e-6 relative": lambda A: A["Q_s0_SA"].__setitem__(
                 (3, 3), A["Q_s0_SA"][3, 3] * (1 + 1e-6)
@@ -598,6 +605,12 @@ class StoreTest(unittest.TestCase):
                 0, A["QC_s0_MS"][0] * (1 + 1e-6)
             ),
             "C not the weights": lambda A: A["C"].__setitem__((0, 0), 0.5),
+            "C off by 1/1024, QC and QX made from it": c_moved,
+            "a cross term 1e-8 of its bar's scale": lambda A: A["QX_s0_MA"].__setitem__(
+                (1, 5),
+                A["QX_s0_MA"][1, 5]
+                + 1e-8 * np.sqrt(abs(A["QC_s0_MA"][1]) * abs(A["Q_s0_MA"][5, 5])),
+            ),
         }
         for name, plant in checks.items():
             with self.subTest(fault=name):
@@ -606,6 +619,17 @@ class StoreTest(unittest.TestCase):
                 both(A, "CHECK")
         A = dict(good, QX_s0_SA=np.full_like(good["QX_s0_SA"], np.nan))
         both(A, "NONFINITE")
+
+    def test_the_writer_check_refuses_more_rows_than_the_checks_hold(self):
+        """R9's precondition at write (F4: the mode sequences have period 256): 257 rows
+        refused CHECK even where C, QC and QX agree; 256 rows read."""
+        for K, want in ((DV.CHECK_ROWS_MAX, "CHECK"), (DV.CHECK_ROWS_MAX - 1, None)):
+            A = {"L": np.zeros((1, 3)), "Z": np.zeros((K, 3)), "C": DV.check_weights(1, K)}
+            for t in ST.TYPES:
+                Q = np.eye(K + 1)
+                A.update({"Q_s0_" + t: Q, "QX_s0_" + t: A["C"] @ Q})
+                A["QC_s0_" + t] = np.array([c @ Q @ c for c in A["C"]])
+            self.assertEqual(ST.check_rows(A), want)
 
     def test_levels_and_the_not_built_pairing_are_checked_by_the_writer(self):
         # SCH-R24, R25: planted on copies of the built work directory's record

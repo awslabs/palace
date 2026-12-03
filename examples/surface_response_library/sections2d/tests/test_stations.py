@@ -374,6 +374,25 @@ class TestStations(unittest.TestCase):
         f = self.plant("m_x_lo", at("m_x_lo", 1, 0.1))  # no own interval at the own edge
         self.assertEqual(f["weight"].tolist(), [400000, 500000])
 
+    def test_the_rule_check_takes_off_the_stored_ends_rounding(self):
+        """G4 (the producer's own check, 11.9): a cell of 8 ulp at s = 2 um is read at a v
+        whose v (s_hi - s_lo) / 2 is 1.5 t / 8 (4 ulp of |s| off: 0.75 t / 8); 3 t / 8:
+        refused."""
+        s_hi, t8 = 2.0 + 16 * np.finfo(float).eps, 0.02 * SM.R_UM / 8
+
+        def tiny(x):  # station 5, alone in sub-stretch 2: its cell [2, s_hi]
+            def change(S, B):
+                S["s_hi"][5], S["s"][5] = s_hi, 0.5 * (2.0 + s_hi)
+                B["s_ev1"][2], B["v"][2] = s_hi, 2 * x * t8 / (s_hi - 2.0)
+
+            return change
+
+        self.plant("SubStretches.v", tiny(3.0))
+        lists = synth()
+        tiny(1.5)(lists["StationList"], lists["SubStretches"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(ST.fold(stations(tmp, lists), PROCESS)["refused"], {})
+
     def test_one_gap_is_a_loop_wrap(self):
         """a stretch's cells with one gap (a loop's start inside the stretch) stand."""
         lists = synth()
@@ -433,7 +452,7 @@ class TestStations(unittest.TestCase):
     def test_the_fold_counts_records_that_differ(self):
         """P10AE-R38: a K-160 JUNCTION-GAP station behind a K-80 one: the problem takes K
         160 with its cause, counted by field; a problem whose stations hold both substrate
-        sides records the set, counted; nothing refused."""
+        sides keeps its representative's (P10AE-R45), counted; nothing refused."""
         lists = synth()
         S = lists["StationList"]
         S["h_facing"][4], S["x"][4, 2] = (
@@ -454,7 +473,7 @@ class TestStations(unittest.TestCase):
             )
             f = ST.fold(st, PROCESS)
         got = [(p["K"], p["K_cause"], p["substrate_side"]) for p in f["record_of"]]
-        self.assertEqual(got, [(160, "JUNCTION-GAP", -1), (80, "NONE", [-1, 1])])
+        self.assertEqual(got, [(160, "JUNCTION-GAP", -1), (80, "NONE", -1)])
         want = dict(substrate_side=1, K=1, K_cause=1, K_grow=0)
         self.assertEqual(f["record_differs"], want)
         self.assertEqual((f["k_rose"], f["both_sides"], f["refused"]), (1, 1, {}))
@@ -463,7 +482,8 @@ class TestStations(unittest.TestCase):
         """P10AE-R40, R41: the canonical frame has the own substrate at h < 0: a top-chip
         station (its sheet's side +1: facing sheet at h = -4.8, its rim going up) and its
         bottom-chip mirror image give ONE problem key (one build serves both), the record
-        holding both sides; a facing sheet in the own substrate's half, and a station on a
+        the representative's side, both counted (P10AE-R45); a facing sheet in the own
+        substrate's half, and a station on a
         sheet of no side (SHEET-SIDE), are refused by name."""
         fl, own, fac = ST.FLAG_WALL_INSIDE, [(0.0, 2.6, 0, SAME)], [(-A, A, 1, OTHER)]
         rows = [(0, 0, 0.0, 0.2, fl, own, 4.8, fac), (1, 1, 0.0, 0.2, fl, own, -4.8, fac)]
@@ -480,9 +500,7 @@ class TestStations(unittest.TestCase):
         self.assertEqual((len(f["shas"]), f["problem_of"].tolist()), (1, [0, 0]))
         self.assertEqual(f["smps"][0]["facing"]["g"], 4.8)
         self.assertEqual(f["smps"][0]["walls"], [["own", 5.0, 1, 5.7]])
-        self.assertEqual(
-            (f["record_of"][0]["substrate_side"], f["both_sides"]), ([-1, 1], 1)
-        )
+        self.assertEqual((f["record_of"][0]["substrate_side"], f["both_sides"]), (-1, 1))
         got = {n: {k: v["stations"] for k, v in out[n]["refused"].items()} for n in out}
         want = {"pair": {}, "in": {"h_facing": 2}, "none": {"substrate_side": 1}}
         self.assertEqual(got, want)

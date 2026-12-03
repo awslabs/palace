@@ -77,8 +77,10 @@ K_grow; until the product writes it, a lane tool's stand-in) (or `stations.from_
 weight zero, a wall, a refused one: counted, no member) -> `plan.plan(smps, shas, weight,
 radius_R)` (a product plan at t - t / 8) -> the representatives in rank order; at run time
 `plan.serve` picks the first within t. The distance is K4 in 2D with the curvature clause
-and the wall clause. A problem's record is its first station's with the largest K; both
-substrate sides are recorded as a set; the stations whose record differs are counted by
+and the wall clause. A problem's record is its first station's with the largest K, its
+substrate side that station's (the page has no field for a set of sides: P10AE-R45; a
+problem holding both sides is a count, `both_sides`, and the reader mirrors when it serves);
+the stations whose record differs are counted by
 field (`record_differs`, `k_rose`, `both_sides`; P10AE-R38). THE CANONICAL FRAME of a
 section problem has the own sheet's substrate at h < 0: a station whose record's
 `substrate_side` is +1 (a top chip) is read mirrored, h -> -h for the facing sheet and
@@ -105,8 +107,11 @@ claim `TRUNC-COND`, one with a curved trace `WALL-CURVED`: counted, no member.
   dielectric row's `rate`) is at most `smp.GAMMA_MAX` = 0.071, the statement's taper cut
   (P10AE-R36; above it `WALL-RATE`, with none `WALL-NO-RATE`); a step on the facing sheet
   (`WALL-FACING`) or whose floor lies inside the box (`WALL-FLOOR`) is held until a
-  comparison of that form passes (P10AE-R37). `smp.wall_cause` is the geometry's test (the
-  build and the entry), `smp.walls_served` the station's (the plan).
+  comparison of that form passes (P10AE-R37; N1'' of lane p10g: no floor inside any box of
+  the producer's files; the facing step's site could not judge, both planted faults within
+  the bar; a rim of rate in (tan 1 deg, 0.071] and a rim near D passed, served).
+  `smp.wall_cause` is the geometry's test (the build and the entry), `smp.walls_served` the
+  station's (the plan).
 
 ## Tests
 

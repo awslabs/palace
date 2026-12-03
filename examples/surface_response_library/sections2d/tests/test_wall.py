@@ -209,6 +209,20 @@ class WallRefusedTest(unittest.TestCase):
         )
         self.assertIsNone(S.wall_cause([["own", 5.0, 1, A - q / 2]], S.R_UM, A))
 
+    def test_the_forms_the_n1_sites_judged(self):
+        """N1'' (P10AE-R37; the device's own cut at one drawn site a form, both planted
+        faults missing): a rim whose rate lies in (tan 1 deg, GAMMA_MAX] (CTX-002 station
+        2,940,295) and a rim near D (station 1,843,395, 2.508 R) passed: served. The facing
+        step's site (SCT-002-D2 station 3,143,017) could not judge (both faults within the
+        bar): held."""
+        band = [["own", -5.004573619515458, -1, A]], [[-0.060488856060593885, 0.0] * 2]
+        near = [["own", -4.765198368052873, -1, A]], [[0.0036832805031923287, 0.0] * 2]
+        for walls, rates in (band, near):
+            self.assertTrue(S.walls_served(walls, S.R_UM, A, rates), walls)
+        facing = [["facing", -5.0, -1, 0.9]]
+        self.assertEqual(S.wall_cause(facing, S.R_UM, A), S.WALL_FACING)
+        self.assertFalse(S.walls_served(facing, S.R_UM, A, [[0.0] * 4]))
+
 
 class WallKeyTest(unittest.TestCase):
     def test_K4_wall_clause(self):

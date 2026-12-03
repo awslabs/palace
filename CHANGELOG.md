@@ -637,6 +637,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     recipe version is `p10a-2.0.0`. Palace's compiled code does not read these files. The
     tests read the stored entries, and every fault the writer refuses (by the same name), by
     the schema's draft reference tool of round 7c3.
+  - THE 2D SECTION BUILDER'S WALL FORMS JUDGED ON THE DEVICE'S OWN CUT (ruling P10AE-R37):
+    a rim whose rate lies between tan 1 degree and 0.071, and a rim near 2.41 R, stay served;
+    a step on the facing sheet and an own step whose floor lies in the box stay held
+    (`WALL-FACING`, `WALL-FLOOR`). A section problem's record keeps its representative
+    station's substrate side (ruling P10AE-R45); a problem holding both sides is counted
+    (`both_sides`). Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
