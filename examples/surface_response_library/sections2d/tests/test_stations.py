@@ -319,7 +319,8 @@ class TestStations(unittest.TestCase):
 
     def test_the_station_record_read_with_the_stations(self):
         """P10AE-R32: the product's record of each station (substrate side, K, K_cause,
-        K_grow) read all or none, checked by field; each problem keeps its first station's.
+        K_grow) read all or none, checked by field; each problem keeps its first station's
+        where they are equal (P10AE-R38).
         """
         recs = lambda: dict(  # noqa: E731
             substrate_side=np.full(len(ROWS), -1, np.int8),
@@ -350,6 +351,25 @@ class TestStations(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 h = ST.fold(rd(tmp, dict(synth(), **r), **MD), PROCESS)
             self.assertEqual(h["refused"][name]["stations"], 1, name)
+
+    def test_the_fold_counts_records_that_differ(self):
+        """P10AE-R38: a K-160 JUNCTION-GAP station behind a K-80 one: the problem takes K
+        160 with its cause, counted by field; a problem whose stations hold both substrate
+        sides records the set, counted; nothing refused."""
+        r = dict(
+            substrate_side=np.array([-1, -1, -1, -1, -1, 1, -1], np.int8),
+            K=np.array([80, 160, 80, 80, 80, 80, 80], np.uint8),
+            K_cause=np.array([0, 1, 0, 0, 0, 0, 0], np.uint8),
+            K_grow=np.full(len(ROWS), 0.25),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write(tmp, dict(synth(), **r), **MD)
+            f = ST.fold(ST.read(path, SM.R_UM, 0.02), PROCESS)
+        got = [(p["K"], p["K_cause"], p["substrate_side"]) for p in f["record_of"]]
+        self.assertEqual(got, [(160, "JUNCTION-GAP", -1), (80, "NONE", [-1, 1])])
+        want = dict(substrate_side=1, K=1, K_cause=1, K_grow=0)
+        self.assertEqual(f["record_differs"], want)
+        self.assertEqual((f["k_rose"], f["both_sides"], f["refused"]), (1, 1, {}))
 
     def test_adapter_refused_by_name(self):
         """base 13's records: a weight that is not its cell's length, a WALL with no flag, a

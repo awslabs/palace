@@ -542,14 +542,38 @@ def _member(st, k, process, held):
     return st.problems[p], held[p]
 
 
+RECORD_COMPARED = ("substrate_side", "K", "K_cause", "K_grow")  # a station's own fields
+
+
+def _fold_record(record_of, j, r, tally):
+    """P10AE-R38: station record r joins problem j's (j new: opened with r), counted by
+    field where it differs from the problem's first station's; the problem takes the first
+    record holding the largest K (with that K's cause and K_grow); its sides are gathered.
+    """
+    first, sides, differ = tally["first"], tally["sides"], tally["differ"]
+    if j == len(record_of):
+        record_of.append(r), first.append(r), sides.append(set())
+    if r is None:
+        return
+    for f in RECORD_COMPARED:
+        differ[f] += int(r[f] != first[j][f])
+    sides[j].add(r["substrate_side"])
+    if r["K"] > record_of[j]["K"]:
+        record_of[j] = r
+
+
 def fold(st, process=None):
     """Every member station's SMP, folded by sha before any distance: byte-equal problems
     are one problem with the sum of their weights (1-pm quanta). A station of weight 0 is
     not a member (P10AE-R27); nor a wall, a refused station or, under 'base13-sr1', one not
     READ: each counted by kind. Returns {schema, fields_read, not_held, shas, smps, weight,
-    problem_of, skipped, refused, record_of: the record of each problem's first station}."""
+    problem_of, skipped, refused, record_of: each problem's record (P10AE-R38: its first
+    station's holding the largest K; both substrate sides held: the set [-1, 1]),
+    record_differs: the member stations whose field differs from their problem's first
+    station's, by field; k_rose, both_sides: the problems so changed; nothing refused}."""
     wq = st.weight_quanta()
     index, shas, smps, weight, record_of = {}, [], [], [], []
+    tally = dict(first=[], sides=[], differ={f: 0 for f in RECORD_COMPARED})
     problem_of, skipped, held = np.full(st.n, -1, np.int64), {}, {}
     for k in range(st.n):
         why = _skip(st, k, wq)
@@ -567,9 +591,13 @@ def fold(st, process=None):
         if j is None:
             j = index[h] = len(shas)
             shas.append(h), smps.append(m), weight.append(0)
-            record_of.append(record(st, k))
+        _fold_record(record_of, j, record(st, k), tally)
         weight[j] += int(wq[k])
         problem_of[k] = j
+    both = [j for j, s in enumerate(tally["sides"]) if len(s) > 1]
+    for j in both:
+        record_of[j] = dict(record_of[j], substrate_side=sorted(tally["sides"][j]))
+    rose = [r is not None and r["K"] > f["K"] for r, f in zip(record_of, tally["first"])]
     return dict(
         schema=st.schema,
         fields_read=list(FIELDS_READ[st.schema])
@@ -582,4 +610,7 @@ def fold(st, process=None):
         skipped=skipped,
         refused=st.refused,
         record_of=record_of,
+        record_differs=tally["differ"],
+        k_rose=int(sum(rose)),
+        both_sides=len(both),
     )

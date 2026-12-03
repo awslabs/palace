@@ -445,7 +445,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     identification's typed station list (schema `p3b-stations-1`, every field required)
     and, until that code lands, base 13's records under `base13-sr1` (the fields it holds
     only, the others listed); an inconsistent station is refused by its field and counted;
-    a station of weight zero is no member; byte-equal problems folded by sha.
+    a station of weight zero is no member; byte-equal problems folded by sha (P10AE-R38: a
+    problem takes its largest K with that K's cause, both substrate sides as a set, and the
+    stations whose record differs are counted by field).
     `cover_ref.py`: the section cover of record, ported (the model key K4 read in 2D and
     round 13's greedy: a representative serves only what lies within t of it).
     `plan.py`: the library's build plan, a bounded cover of built representatives (one
