@@ -680,6 +680,43 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     See `examples/surface_response_library/sections2d/README.md`.
     Palace's compiled code does not
     read these files: no output and no value changes.
+  - THE 2D SECTION BUILDER READS THE PRODUCER'S STATION FILES (identification v2, package
+    P10a, the sections follow-up; rulings P10AE-R41 (c), R42): `sections2d/stations.py` reads
+    LIST StationList and LIST SubStretches as package P3b writes them (its note 12.9 with the
+    errata E2, E5, E6, E7: the header listing every array with its dtype, shape and sha256,
+    one `<list>.<name>.npy` a field; the metal intervals of both sheets in one list, the rates
+    of every content end per sub-stretch, the dielectric traces of walls and floors with the
+    vacuum's side); a station on a TRUNC-COND claim or with a curved wall trace, or whose
+    trace side is undecided, is skipped by name (`TRUNC-COND`, `WALL-CURVED`, `WALL-SIDE`).
+    THE STATION RECORD (the own sheet's substrate side, K, K_cause, K_grow) is read beside the
+    station file by `stations.read_record` (the lookup stage's form; a station on a sheet of
+    no side refused `SHEET-SIDE`). Palace's compiled code does not read these files.
+  - THE 2D SECTION BUILDER'S CHECK DRIVES (the shared schema page of record, draft 7c2, with
+    ruling SCH-R49 on its F4): every build drives CHECK and CHECK2 as Palace's Index 1 and 2,
+    each one source combining every basis row by `drive.check_weights` (a mode row by the
+    page's two dense formulas, a lift row by 0 or 1, since Palace holds a source's terminals
+    at exactly 1 V); `entry.npz` of a BUILT section gains `QC_s0_<T>`, `QX_s0_<T>` (the
+    cross terms) and `C`, checked at write against c^T Q c and the bar 1e-9 sqrt(|QC| |Q_jj|)
+    (`CHECK`); a model of more than 256 basis rows is stored NOT-BUILT, cause `CONDUCTORS`,
+    chain word `drive:CHECK-ROWS`; the trace tool writes `check.csv`, `check2.csv` first; the
+    recipe version is `p10a-2.0.0`. Palace's compiled code does not read these files. The
+    tests read the stored entries, and every fault the writer refuses (by the same name), by
+    the schema's draft reference tool of round 7c3.
+  - THE 2D SECTION BUILDER'S WALL FORMS JUDGED ON THE DEVICE'S OWN CUT (ruling P10AE-R37):
+    a rim whose rate lies between tan 1 degree and 0.071, and a rim near 2.41 R, stay served;
+    a step on the facing sheet and an own step whose floor lies in the box stay held
+    (`WALL-FACING`, `WALL-FLOOR`). A section problem's record keeps its representative
+    station's substrate side (ruling P10AE-R45); a problem holding both sides is counted
+    (`both_sides`). The store pins the schema page of record at draft 7c3, whose tool of
+    record the tests read every stored entry with. Palace's compiled code does not read these
+    files.
+  - THE 2D SECTION BUILDER'S READER AFTER ITS REVIEW (ruling P10AE-R46): a station whose
+    `kap` and `kR` are NaN (the producer's mark of a station not read SECTION, erratum E12
+    (b)) is skipped by name, `NOT-SECTION`, counted with its length, instead of refused; any
+    other value not finite stays refused. A station whose frame's `n_z` is not +e_z is
+    refused by name, `FRAME-NZ` (heights are measured along `n_z`; the mirror by the sign of
+    `n_z` is not served). No station of the two chips read so far changes.
+    Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in

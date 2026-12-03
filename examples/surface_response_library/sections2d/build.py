@@ -51,6 +51,7 @@ CAUSES = (
     "CONVERGENCE",
     "PROFILE",
     "WALL",
+    "CHECK-ROWS",
 )
 
 
@@ -64,6 +65,8 @@ def cause_of(cause):
 
 DRAWN = Drawn("sections2d", sloped_wall=True, top_rounding=True, bottom_rounding=True)
 LEVELS_UM = (0.002, 0.001)  # the corner levels of record (h, h / 2)
+CHECK_FILES = ("check.csv", "check2.csv")  # Palace's Index 1, 2 (F4); the rows from Index 3
+CHECK_SUFFIX = "#check"  # a solve's matrix name + this: its CHECK and CHECK2 rows
 ORDER = 4
 DEVICE_SPACING_UM = 0.005
 
@@ -118,12 +121,21 @@ def mode_count(smp):
 
 
 def write_sources(smp, kn, lift, Z, tdir, devices=()):
-    """The DataFiles in drive order: lifts (group order), modes; then one source per device
-    drive (a comparison, not part of the model). Returns [(path, group(s) at 1 V or None)].
-    """
+    """The DataFiles in Palace's Index order: CHECK and CHECK2 (F4 as SCH-R49 rules it: the
+    combination of the stored rows by drive.check_weights, their metal held at 1 V the lift
+    groups each weighs 1), then the lifts (sorted group id), the modes; then one source per
+    device drive (a comparison, not part of the model). Returns [(path, group(s) at 1 V or
+    None)]."""
     os.makedirs(tdir, exist_ok=True)
-    src = []
     pl = (lambda xy: AX.place_xy(smp, xy)) if AX.curved(smp) else None
+    perm, order = DV.stored_rows(smp, lift, Z.shape[1]), DV.group_order(smp)
+    rows = [lift[g] for g in sorted(lift)] + [Z[:, j] for j in range(Z.shape[1])]
+    C, src = DV.check_weights(len(lift), Z.shape[1]), []
+    for k, name in enumerate(CHECK_FILES):
+        p = os.path.join(tdir, name)
+        DV.write_trace(p, kn, DV.check_trace(C[k], [rows[i] for i in perm]), pl)
+        held = [order[1 + j] for j in range(len(lift)) if C[k, j] == 1.0]
+        src.append((p, held or None))
     for gr in sorted(lift):
         p = os.path.join(tdir, "lift%02d.csv" % gr)
         DV.write_trace(p, kn, lift[gr], pl)
@@ -265,18 +277,24 @@ def keep_records(post):
 
 def read_leg(post, n, entries):
     """{"D": the domain matrix, type: Q of the own owned cell, "<type>_<sheet>_<owned>": the
-    others} of one solve, each (n, n) over the sources."""
+    others} of one solve over its n sources, each over the basis and device drives (Palace's
+    Index 3 on), and beside each "<name>" + CHECK_SUFFIX its rows of CHECK and CHECK2 (Index
+    1, 2) over every source: the checks' own energies at columns 0, 1, the cross terms
+    after."""
     Q = PR.read_matrix(
         os.path.join(post, "surface-response-matrix.csv"), "Q_total_ij (J)", n
     )
     D = PR.read_matrix(
         os.path.join(post, "domain-response-matrix.csv"), "Q_ij (J)", n, key=()
     )
-    mats = {"D": D[()]}
+    full = {"D": D[()]}
     for idx, _, ty, sheet, owned in entries:
-        mats[ty if (sheet == "own" and owned) else "%s_%s_%d" % (ty, sheet, owned)] = Q[
+        full[ty if (sheet == "own" and owned) else "%s_%s_%d" % (ty, sheet, owned)] = Q[
             (idx,)
         ]
+    nc, mats = len(CHECK_FILES), {}
+    for name, M in full.items():
+        mats[name], mats[name + CHECK_SUFFIX] = M[nc:, nc:], M[:nc, :]
     return mats
 
 
@@ -339,6 +357,19 @@ def serve_and_stamp(proc, mats, stamped, recipe, conv, nd, builder):
         h: {t: mats[("thick", h, p)][t][:nd, :nd] for t in INTERFACE_TYPES} for h in stamped
     }
     served = LF.serve(recipe.limit_form, stamped, q, rates, recipe.family)
+    nc, x = len(CHECK_FILES), CHECK_SUFFIX  # the checks' rows at the same form (F4: linear)
+    qc = {
+        h: {t: mats[("thick", h, p)][t + x][:, : nc + nd] for t in INTERFACE_TYPES}
+        for h in stamped
+    }
+    served.update(
+        {
+            t + x: v
+            for t, v in LF.serve(
+                recipe.limit_form, stamped, qc, rates, recipe.family
+            ).items()
+        }
+    )
     chk = None
     if recipe.limit_form == "THEORY+CHECK":
         e = [diag(mats, ("thick", h, p), nd) for h in stamped]
@@ -456,6 +487,9 @@ def build(smp, out, recipe=None, palace=None, station=None):
     if station is not None:
         rec["station"] = dict(station)
     refused = refusal(smp, recipe.wall_served)
+    rows = len(smp["groups"]) - 1 + (mode_count(smp) if recipe.K is None else recipe.K)
+    if refused is None and rows > DV.CHECK_ROWS_MAX:  # F4's precondition (SCH-R47)
+        refused = ("CHECK-ROWS", "%d basis rows: above %d" % (rows, DV.CHECK_ROWS_MAX))
     if refused is not None:
         rec.update(causes=[refused[0]], detail=refused[1])
         return write_record(out, rec, t0)
