@@ -55,9 +55,13 @@ configuration. This directory holds the Python package `devcut/`:
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
     and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
-    file's slots PARTITION the claim plane's edges (P10BC-R57): an edge on the claim within gate
-    G6b's 1 nm (`gates.MOVE_TOL`) leaves the last slot; a claim off the edges, or a last-slot
-    piece on an owned piece, writes no file: the model is NOT-BUILT OWNERSHIP, never stored.
+    owned slot is the problem's slot-0 rows mapped into the build frame, SPLIT AT EVERY COVERED
+    MEMBER'S MAPPED END (P10BC-R60, the page's S1: one sub-slot per owner set; legs.json names
+    each member's sub-slots); a problem with no owned rows has the claim as its one owned slot.
+    The file's slots PARTITION the claim plane's edges (P10BC-R57): an edge on the owned pieces
+    within gate G6b's 1 nm (`gates.MOVE_TOL`) leaves the last slot; an owned piece off the edges,
+    or a last-slot piece on an owned piece, writes no file: the model is NOT-BUILT OWNERSHIP, its
+    record stored with slots 0 / 0 and no basis (P10BC-R67).
   - `traces.py` (P10b-2): THE TRACE TOOL (`python -m devcut.traces BASIS OUTDIR`): a model's wall
     traces byte for byte from its basis in entry.npz form (the stage and the proof of the job
     driver); `TRACES-OK` or `REFUSED-INPUT`.

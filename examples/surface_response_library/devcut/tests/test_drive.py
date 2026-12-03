@@ -214,14 +214,84 @@ class TestKSentence(unittest.TestCase):
 
 
 class TestChecksGapWinding(unittest.TestCase):
-    def test_check_rows_are_exact_combinations(self):
-        C = drive.check_rows(3, 80)
-        want = np.zeros((2, 82))
-        want[0, [0, 2 + 5, 2 + 17]] = [1.0, 0.3, -0.2]
-        want[1, [1, 2 + 1, 2 + 79]] = [1.0, 0.7, 0.25]
-        self.assertTrue(np.array_equal(C, want))
-        C1 = drive.check_rows(1, 80)                                # one group: no lift, the modes only
-        self.assertEqual([C1[0, 5], C1[0, 17], C1[1, 1], C1[1, 79], np.count_nonzero(C1)], [0.3, -0.2, 0.7, 0.25, 4])
+    def test_check_rows_are_f4_on_the_modes_and_0_or_1_on_the_lifts(self):
+        """F4 as SCH-R49 amends it: the page's known answers x 1024 at their row index (no lift: rows 0..7); two lifts:
+        (1, 1), (1, 0) and the modes at j = 2..; every mode |c| in [256, 1021] / 1024, its magnitudes distinct up to 256 rows,
+        the two never equal in magnitude; exact in binary64; the mode rows a function of the row index alone."""
+        C = drive.check_rows(1, 80)
+        self.assertEqual(C.shape, (2, 80))
+        self.assertEqual((C[0, :8] * 1024).tolist(), [265, -496, 727, -958, 421, -652, 883, -346])
+        self.assertEqual((C[1, :8] * 1024).tolist(), [559, 982, -637, -292, 715, 370, -793, -448])
+        C3 = drive.check_rows(3, 78)
+        self.assertEqual(C3[:, :2].tolist(), [[1.0, 1.0], [1.0, 0.0]])
+        self.assertTrue(np.array_equal(C3[:, 2:], C[:, 2:]))
+        C = drive.check_rows(97, 160)                                  # 256 rows: the precondition's largest
+        m = C[:, 96:]
+        self.assertTrue(np.array_equal(C * 1024, np.round(C * 1024)))
+        self.assertTrue(np.all(np.abs(m) >= 256 / 1024) and np.all(np.abs(m) <= 1021 / 1024))
+        self.assertEqual([len(set(np.abs(c).tolist())) for c in m], [160, 160])
+        self.assertFalse(np.any(np.abs(m[0]) == np.abs(m[1])))
+        self.assertEqual(C[:, :6].T.tolist(), [[1, 1], [1, 0], [0, 1], [1, 1], [1, 0], [0, 1]])
+
+    def test_up_to_three_lifts_no_two_rows_are_proportional(self):
+        """SCH-R49: the page's property (no two rows with proportional weight pairs) holds for 1, 2, 3 lifts at K 80 and
+        160; every row weighs in one check at least; at four lifts two lifts three apart share their pair (a named limit)."""
+        for G in (2, 3, 4):
+            for K in (80, 160):
+                C = drive.check_rows(G, K)
+                cross = np.outer(C[0], C[1]) - np.outer(C[1], C[0])
+                np.fill_diagonal(cross, 1.0)
+                self.assertTrue(np.all(cross != 0.0), (G, K))
+                self.assertTrue(np.all(np.abs(C).sum(axis=0) > 0))
+        C = drive.check_rows(5, 80)
+        self.assertEqual(C[:, 0].tolist(), C[:, 3].tolist())
+
+    def test_more_rows_than_256_are_refused_check_rows_before_the_basis(self):  # SCH-R47
+        X, T, cond = two_conductor_wall()
+        g = np.array([0 if v == 0 else 1 if v == 7 else -1 for v in cond.tolist()], np.int32)
+        for K, want in ((256, "CHECK-ROWS"), (255, "BASIS-REACHED")):
+            c = {"gmap": {0: 0, 7: 1}, "K": K, "K_cause": "BOTH", "k_inputs": {"planted": 1}, "X": X, "T": T, "group": g,
+                 "sheets_z": [0.0], "box": (X.min(axis=0), X.max(axis=0))}
+            with mock.patch.object(drive, "cut_wall", return_value=c), \
+                    mock.patch.object(drive, "wall_basis", side_effect=drive.Refused("BASIS-REACHED", "")), \
+                    self.assertRaises(drive.Refused) as e:
+                drive.make("/nonexistent", "base", {"z0": 0.0, "R": 1.9})
+            self.assertEqual(e.exception.sub, want)
+        self.assertEqual(e.exception.computed, {})
+        with mock.patch.object(drive, "cut_wall", return_value=dict(c, K=256)), self.assertRaises(drive.Refused) as e:
+            drive.make("/nonexistent", "base", {"z0": 0.0, "R": 1.9})
+        self.assertEqual(e.exception.computed["K"], 256)               # the refusal keeps what it computed (P10BC-R54)
+
+    def made_with(self, P, group=None, builder=(80, "NONE")):
+        """drive.make on the two-conductor wall (GROUP: the cut's contacts, default its own) with the builder's K BUILDER and
+        the problem P; wall_basis stopped at its call: (the sub-cause, the K it was called with or the refusal's computed)."""
+        X, T, cond = two_conductor_wall()
+        g = np.array([0 if v == 0 else 1 if v == 7 else -1 for v in cond.tolist()], np.int32) if group is None else group
+        c = {"gmap": {0: 0, 7: 1}, "K": builder[0], "K_cause": builder[1], "k_inputs": {"planted": 1}, "X": X, "T": T,
+             "group": g, "sheets_z": [0.0], "box": (X.min(axis=0), X.max(axis=0))}
+        with mock.patch.object(drive, "cut_wall", return_value=c), mock.patch.object(drive, "wall_refusal"), \
+                mock.patch.object(drive, "wall_basis", side_effect=drive.Refused("BASIS-REACHED", "")) as wb, \
+                self.assertRaises(drive.Refused) as e:
+            drive.make("/nonexistent", "base", dict(P, z0=0.0, R=1.9))
+        return e.exception.sub, wb.call_args[0][4] if wb.called else e.exception.computed
+
+    def test_p10bc_r42_the_records_k_is_the_one_the_basis_is_made_with(self):
+        """K decided once by the product: the record's 160 (UNDECIDED) over the builder's 80; the builder's 160 over a
+        record of 80 (never fewer modes than asked); no record (TEST): the builder's."""
+        self.assertEqual(self.made_with({"K": 160, "K_cause": "UNDECIDED"}), ("BASIS-REACHED", 160))
+        self.assertEqual(self.made_with({"K": 80, "K_cause": "NONE"}, builder=(160, "BOTH")), ("BASIS-REACHED", 160))
+        self.assertEqual(self.made_with({}), ("BASIS-REACHED", 80))
+
+    def test_p10bc_r42_a_k_the_wall_cannot_carry_is_refused_k_record(self):
+        """a wall of 100 free vertices: the record's 160 is refused K-RECORD before the basis (keeping what it computed),
+        never cut down to what the wall holds; the record's 80 reaches the basis."""
+        X, _, _ = two_conductor_wall()
+        g = np.zeros(len(X), np.int32)
+        g[:100] = -1
+        sub, computed = self.made_with({"K": 160, "K_cause": "JUNCTION-GAP"}, group=g)
+        self.assertEqual(sub, "K-RECORD")                  # first: a basis reached is a failure of this test, not an error
+        self.assertEqual((computed["K"], computed["K_cause"]), (80, "NONE"))
+        self.assertEqual(self.made_with({"K": 80, "K_cause": "NONE"}, group=g), ("BASIS-REACHED", 80))
 
     def test_truncation_reads_the_eigen_gap_at_80(self):
         lam = np.linspace(1.0, 2.0, 160)

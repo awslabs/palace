@@ -6,9 +6,13 @@ IT (bld-cut's recipe of record was reachable only through E6_G7_BAR and BLDCUT_V
 microns tied to the stamped process of the profile of record (S2.8): a problem of another profile is refused by name (C3);
 another profile's recipe is P10e's. The gates' bars are devcut.gates' constants (G7 1.12 R, G8 5.2 M). P10c (5.3): the
 junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds, is
-flagged K 160 and carries the named departure D-jgap-1."""
+flagged K 160 and carries the named departure D-jgap-1. THE WINDOW SETBACK IS OPEN (ME-R23 (b)): the cut's box keeps its
+walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68 um); that setback missed its 1 % on both
+clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
+its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-1"
+RECIPE_VERSION = "p10b-recipe-3"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+# and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form.
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -39,6 +43,19 @@ JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
 VERTEX_COLUMN_Z_RATIO = 16.0  # rule F3 in every thick mesh (the measured sliver law; bld-cut RESULT l.54-67)
 B4_THIN_DIVISOR = 3.0  # rule B4: the thin near-edge size <= the narrowest gap or metal width / this
+# NL-R7 THE ROW LAW OF THE REBUILD (the nested-levels lane): NESTED ROWS (the band's row ends at r 2^(k-1), so a level r/2
+# holds every row end of level r plus one row at the edge) WITH THE VERTEX LADDER HELD AT THE BASE LEVEL (the thick
+# mesher's vertex_ladder_um = the passing attempt's r at every level), in every attempt and level of every kind but the
+# junction-gap class. THE JUNCTION-GAP CLASS'S RECIPE IS OPEN (NL-R9): it keeps today's rows (r (2^k - 1)) until ruled.
+ROW_LAW, ROW_LAW_JGAP = "nested", "today"
+# P10BC-R48 with JG-R15, JG-R18 and NL-R9: THE JUNCTION-GAP CLASS'S GAP SIZE FIELD, TWO OPTIONS OF ITS OPEN RECIPE, NEITHER
+# THE DEFAULT OF A LIBRARY OF RECORD UNTIL THE SUPERVISOR RULES: 'scaled' (JG-R15: the B8 boxes' size, gap / 4 at r, halved
+# a level: divided by the level's factor) and 'fixed' (NL-R9's arm F: the level-r size at every level); none given: today's
+# sizes. Under either, THE GAP-BAND REFUSAL (JG-R18): a box whose size at r falls below the band's radial r is NOT-BUILT,
+# MESH-GATE, chain word GAP-BAND, with its gap width (the ratio size / r is the same at every level under 'scaled'). WHILE
+# JGAP_CLASS_OPEN a build list of record holding a model of the class is refused by name (JGAP-OPEN; devcut.buildlist).
+JGAP_GAP_OPTIONS = ("scaled", "fixed")
+JGAP_CLASS_OPEN = True
 
 
 class ProfileRefused(ValueError):
@@ -92,4 +109,28 @@ def constants():
             "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG, "jgap_K": JGAP_K,
             "jgap_departure": JGAP_DEPARTURE, "vzone_retry_tag": VZONE_RETRY_TAG, "vzone_size_R": VZONE_SIZE_R,
             "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG, "capwidth_retry_tag": CAPWIDTH_RETRY_TAG,
-            "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR}
+            "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR,
+            "row_law": ROW_LAW, "row_law_jgap": ROW_LAW_JGAP, "vertex_ladder": "held at the passing attempt's r",
+            "jgap_gap_options": list(JGAP_GAP_OPTIONS), "jgap_class_open": JGAP_CLASS_OPEN}
+
+
+def gap_field(option, tag):
+    """the mesher's gap field of an attempt or level TAG under the class's OPTION: None (no option: today's sizes), 'fixed',
+    or the divisor of the B8 sizes (1.0 at an attempt, LEVELS[tag] at a corner level) for 'scaled'."""
+    if option is None:
+        return None
+    if option not in JGAP_GAP_OPTIONS:
+        raise ValueError("the junction-gap class's gap option %r is not one of %s" % (option, JGAP_GAP_OPTIONS))
+    return "fixed" if option == "fixed" else float(LEVELS.get(tag, 1.0))
+
+
+def gap_band(local_sizes, r):
+    """JG-R18: the B8 boxes (the polygon set's LocalSizes) whose size at r falls below the band's radial r: [{plane, gap_um,
+    size_um, ratio}]."""
+    return [{"plane": z["Plane"], "gap_um": z["Gap"], "size_um": z["Size"], "ratio": z["Size"] / r}
+            for z in local_sizes if z["Size"] < r]
+
+
+def row_law(junction_gap_class):
+    """NL-R7: the row law of a cut's every attempt and level (ROW_LAW; the junction-gap class: ROW_LAW_JGAP, open)."""
+    return ROW_LAW_JGAP if junction_gap_class else ROW_LAW

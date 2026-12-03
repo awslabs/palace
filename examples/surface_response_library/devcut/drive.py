@@ -7,9 +7,11 @@ the mesher at every metal crossing (S1.61, read by wall_grading). THE GROUPS are
 page's rule G2 FROM THE METAL (group 0 the ground where the meshed metal holds it, else the own conductor; the others by their
 smallest metal vertex in the build frame), never from a label or a device number (P10BC-R32, R33). A LIFT for every group but
 group 0, K wall modes (zero on every contact, M-orthonormal; a fixed start vector and a fixed sign, so that a rebuild repeats
-them), CHECK and CHECK2 as exact combinations (F4). The K SENTENCE with its inputs (P10BC-R7). What the page refuses at the
-builder (cause CONDUCTORS): a group with no wall contact (L1, NO-CONTACT), a wall component with no sheet contact
-(SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), K's inputs unreadable."""
+them), CHECK and CHECK2 as exact combinations of every row (F4 as amended by SCH-R49: a lift weighed 0 or 1). The K SENTENCE with its inputs (P10BC-R7). What the
+page refuses at the builder (cause CONDUCTORS): a group with no wall contact (L1, NO-CONTACT), a wall component with no sheet
+contact (SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), K's inputs
+unreadable, more basis rows than F4's 256 (CHECK-ROWS, SCH-R47), a stored K the wall cannot carry (K-RECORD, P10BC-R42:
+K is decided once by the product, the problem's record; the builder's own K sentence is its check and gives the larger)."""
 import hashlib
 import json
 import os
@@ -28,13 +30,12 @@ SHEET_TOL_UM = 1e-6       # F2: a contact within this of a sheet plane is a SHEE
 START_SEED = 20261202     # the wall eigensolver's start vector: numpy's frozen RandomState stream (a rebuild repeats it)
 K_BASE, K_RAISED = 80, 160  # S1.60: the two mode counts of the ruled sentence
 OTHER_AREA_MIN_UM2 = 1e-6   # the K sentence's area test: other-plane metal of at least this in the box (a 1-nm x 1-um strip)
-CHECK = ((0.3, 5), (-0.2, 17))    # CHECK = the first lift + these modes (the lanes' lib_config6 combination)
-CHECK2 = ((0.7, 1), (0.25, -1))   # CHECK2 = the last lift + these modes (-1 = mode K - 1)
+CHECK_ROWS_MAX = 256  # F4's precondition (SCH-R47): both check sequences have period 256; a cut of more rows is CHECK-ROWS
 
 
 class Refused(Exception):
     """a cut the page refuses at the builder: NOT-BUILT, cause CONDUCTORS, with its sub-cause (NO-CONTACT, NO-SHEET-CONTACT,
-    K-INPUTS, NO-REFERENCE)."""
+    K-INPUTS, NO-REFERENCE, CHECK-ROWS, K-RECORD: a stored K the wall cannot carry, P10BC-R42)."""
 
     def __init__(self, sub, why):
         super().__init__("%s: %s" % (sub, why))
@@ -173,15 +174,18 @@ def wall_basis(X, T, group, G, K):
 
 
 def check_rows(G, K):
-    """C (2, G-1+K) over the basis rows (F4): CHECK = the first lift + 0.3 mode 5 - 0.2 mode 17, CHECK2 = the last lift +
-    0.7 mode 1 + 0.25 mode K-1 (no lift in a cut of one group): exact combinations, never rows of Q."""
-    C = np.zeros((2, G - 1 + K))
-    for r, (lift, combo) in enumerate(((0, CHECK), (G - 2, CHECK2))):
-        if G > 1:
-            C[r, lift] = 1.0
-        for c, j in combo:
-            C[r, G - 1 + j % K] = c
-    return C
+    """C (2, G-1+K) over the basis rows j = 0..G-2+K in V's order, each an integer over 1024, exact in binary64 (SCH-R49 =
+    P10BC-R71; the page of record 7c3's F4, decision 2514: Palace holds a source's TerminalAttributes at exactly 1 V, so
+    a lift is weighed 0 or 1): a MODE row j >= G-1 keeps F4's formulas at its row index, CHECK c0[j] = (-1)^j (256 + 3
+    ((77 j + 3) mod 256)) / 1024, CHECK2 c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101) mod 256)) / 1024; a LIFT row j <=
+    G-2 weighs (c0, c1) = (1, 1), (1, 0), (0, 1) for j mod 3 = 0, 1, 2 (above three lifts two lifts three apart share
+    their pair: a named limit, built). Exact combinations, never rows of Q."""
+    j = np.arange(G - 1 + K, dtype=np.int64)
+    c0 = (1 - 2 * (j % 2)) * (256 + 3 * ((77 * j + 3) % 256))
+    c1 = (1 - 2 * ((j // 2) % 2)) * (256 + 3 * ((141 * j + 101) % 256))
+    lift = j < G - 1
+    c0[lift], c1[lift] = np.where(j[lift] % 3 != 2, 1024, 0), np.where(j[lift] % 3 != 1, 1024, 0)
+    return np.vstack([c0, c1]).astype(np.float64) / 1024.0
 
 
 def eigen_gap(lam, k):
@@ -208,7 +212,7 @@ def wall_grading(X, T, group, R):
 
 def k_sentence(dev, kinds, box, z0, zf, jgap):
     """P10BC-R7 (S1.60 as amended): K = 160 where the cut is of the junction-gap class (P10c: two conductors of one plane
-    less than 0.25 R apart, or a lumped port's surface in the cut, P10BC-R4, R23) OR metal of the other plane belonging to a
+    less than 0.25 R apart, P10BC-R4; no port is read, R41) OR metal of the other plane belonging to a
     conductor NOT IN THE ENTRY'S OWN (the ground included; bump-joined grounds are one conductor) lies in the model's box
     (an area test over the cut's device metal, whether or not it has an edge there); else 80. Never a default: inputs that
     cannot be read (the class not read, a plane of the problem not the device's, no own conductor, no box) refuse
@@ -360,6 +364,19 @@ def make(mdir, tag, P, out=None):
         r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
         raise
+    if G - 1 + K > CHECK_ROWS_MAX:                   # F4's precondition (SCH-R47): NOT-BUILT, chain 'drive:CHECK-ROWS'
+        r = Refused("CHECK-ROWS", "%d basis rows (G %d - 1 + K %d) above F4's %d" % (G - 1 + K, G, K, CHECK_ROWS_MAX))
+        r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
+                      "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
+        raise r
+    nfree = int((group < 0).sum())
+    if nfree <= K:                                   # P10BC-R42: a K the wall cannot carry is refused by name, never cut down
+        r = Refused("K-RECORD", "K %d (%s, the %s's) needs more than the wall's %d free vertices" % (
+            K, cause, "record" if check and (K, cause) == (check["product"]["K"], check["product"]["K_cause"]) else "builder",
+            nfree))
+        r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
+                      "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
+        raise r
     V, lam = wall_basis(X, T, group, G, K)
     rows = ["lift-%03d" % k for k in range(1, G)] + ["mode-%03d" % j for j in range(K)]
     rec = {"tag": tag, "mesh_sha256": msh2.sha256_file(os.path.join(mdir, "mesh", "w0000", "thick-%s.msh2" % tag)),

@@ -12,6 +12,8 @@ import json
 import math
 import os
 
+from . import recipe
+
 COLUMNS = ("name", "config", "layout", "limit_min", "peak_gb", "expected_gb", "largest_gb", "expect", "fetch", "est_min",
            "model", "level", "kind", "basis", "problem", "entry", "supersedes")
 INSTANCE, RANKS, NODE_GB = "r8g.48xlarge", 192, 1536.0   # the legs' node (the offline lanes' layout r8g.48xlarge:1:192)
@@ -31,13 +33,23 @@ def estimate(tets, sources):
     return nodes, round(mt * GB_PER_MTET / nodes, 1), round(minutes, 1), max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes))
 
 
-def model_rows(mdir, prefix, problem, entry_parent, supersedes=None):
+class OpenClassRefused(ValueError):
+    """NL-R9: a build list of record holding a model of the junction-gap class while its recipe is open (JGAP-OPEN)."""
+
+
+def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, of_record=True):
     """the rows of the model MDIR (its lib/legs.json and build.json): leg names PREFIX-<leg>, the configurations
-    MDIR/lib/<leg>/config.json, the basis MDIR/drive/basis.npz, the entry's parent ENTRY_PARENT (I1, without b<NNNN>)."""
+    MDIR/lib/<leg>/config.json, the basis MDIR/drive/basis.npz, the entry's parent ENTRY_PARENT (I1, without b<NNNN>). A
+    list OF_RECORD (not a test library's) of a model of the junction-gap class is refused JGAP-OPEN while
+    devcut.recipe.JGAP_CLASS_OPEN (the supervisor's ruling on the class's recipe flips it)."""
     with open(os.path.join(mdir, "lib", "legs.json")) as f:
         legs = json.load(f)["legs"]
     with open(os.path.join(mdir, "build.json")) as f:
-        tets = {s["tag"]: s["thick_tets"] for s in json.load(f).get("sizes") or []}
+        b = json.load(f)
+    if of_record and recipe.JGAP_CLASS_OPEN and ((b.get("base") or {}).get("junction_gap") or {}).get("class"):
+        raise OpenClassRefused("JGAP-OPEN: %s is of the junction-gap class, whose recipe is open (NL-R9): no build list of "
+                               "record holds it" % mdir)
+    tets = {s["tag"]: s["thick_tets"] for s in b.get("sizes") or []}
     rows, model = [], prefix
     for level, leg in enumerate(legs):
         if leg["tag"] not in tets or not tets[leg["tag"]]:

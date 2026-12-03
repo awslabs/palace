@@ -125,6 +125,19 @@ def write_manifest(path, rows):
         f.write("\n".join("\t".join(r) for r in [MANIFEST_HEAD] + rows) + "\n")
 
 
+def job_keywords(step):
+    """the worker's keywords of one step of the build record, as mesh.attempt and build.level called the worker and record
+    them: P10b-3's vertex zones and capped cell width (when on), NL-R7's row law with its vertex ladder (when not today's),
+    P10BC-R48's gap field (when given). The recheck re-makes a mesh at ALL its recorded numbers (the row law changes every
+    mesh of the rebuild: a recheck at today's law differs on every nested mesh)."""
+    kw = {k: True for k in ("vertex_zones", "capped_cell_width") if step.get(k)}
+    if step.get("row_law", "today") != "today":
+        kw.update(row_law=step["row_law"], vertex_ladder_um=step.get("vertex_ladder_um"))
+    if step.get("gap_field") is not None:
+        kw.update(gap_field=step["gap_field"])
+    return kw
+
+
 def recheck(mdir, keep=False):
     """THE RECHECK: every mesh of the build record rebuilt at its recorded numbers (each attempt and level that meshed)
     and compared with the recorded sha256 byte for byte -> MODEL_DIR/recheck.json."""
@@ -134,20 +147,21 @@ def recheck(mdir, keep=False):
         b = json.load(f)
     d = os.path.join(mdir, "mesh", "w0000")
     steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", [])
-    sel = [(s["tag"], s["recipe"], s.get("gap_stations", False)) for s in steps if s.get("mesh_status") == "DONE"]
+    sel = [(s["tag"], s["recipe"], s.get("gap_stations", False), job_keywords(s)) for s in steps
+           if s.get("mesh_status") == "DONE"]
     levels = {L["tag"] for L in b.get("levels", [])}
     w = mesh.Worker(open(os.path.join(d, "recheck-worker.log"), "a", buffering=1))
     rec = {"model": os.path.abspath(mdir), "jobs": []}
-    for tag, r, b11 in sel:
-        s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11)
+    for tag, r, b11, kw in sel:
+        s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11, **kw)
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
             mesh.join(d, tag, w.gmsh)
         if tag in levels and os.path.exists(os.path.join(d, "thin-%s.msh2" % tag)):
             os.remove(os.path.join(d, "thin-%s.msh2" % tag))  # a level's thin mesh is not kept (as the build)
-        rec["jobs"].append({"tag": tag, "recipe": r, "gap_stations": b11, "status": s})
+        rec["jobs"].append({"tag": tag, "recipe": r, "gap_stations": b11, "keywords": kw, "status": s})
     w.stop()
-    names = {"%s-%s%s.msh2" % (p, t, x) for t, _, _ in sel for p in ("thick", "thin") for x in ("", "-plane-L1", "-plane-L2")}
+    names = {"%s-%s%s.msh2" % (p, t, x) for t, *_ in sel for p in ("thick", "thin") for x in ("", "-plane-L1", "-plane-L2")}
     want = {f: v[0] for f, v in b["meshes"].items() if f in names}
     got = {f: v[0] for f, v in keep_as_sha256(d, keep).items()}
     rec.update(equal=sorted(f for f in want if got.get(f) == want[f]), differ=sorted(f for f in want if f in got and got[f] != want[f]),

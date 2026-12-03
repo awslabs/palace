@@ -108,35 +108,37 @@ class DeviceReader(unittest.TestCase):
         self.assertEqual(rec["conductors"], 2)
         self.assertEqual(facts["pieces_expected"], 3)
 
-    def test_the_class_does_not_read_the_port_kind(self):
-        """P10BC-R23: a lumped port's square in the cut makes the junction-gap class whatever the port's R, L or C: a port
-        of R = 50 ohm, of L = 3 nH and of L = -3 nH give the same cut, the same polygon sets and facts, the same class."""
+    def test_the_cut_reads_no_port(self):
+        """P10BC-R41 (decision 2493): a port of R = 50 ohm, of L = 3 nH, of L = -3 nH and NO port give the same cut: the
+        same polygon sets and facts, no port field in the facts, the class from the metal alone."""
         got = []
-        for kind in ({"R": 50.0}, {"L": 3e-9}, {"L": -3e-9}):
+        for kind in ({"R": 50.0}, {"L": 3e-9}, {"L": -3e-9}, None):
             c = json.loads(json.dumps(self.config))
             port = {k: v for k, v in c["Boundaries"]["LumpedPort"][0].items() if k not in ("R", "L", "C")}
-            c["Boundaries"]["LumpedPort"] = [dict(port, **kind)]
+            c["Boundaries"]["LumpedPort"] = [dict(port, **kind)] if kind else []
             dev = device.read_device(self.m, c)
-            d = os.path.join(self.tmp.name, "r23-%g" % list(kind.values())[0])
-            cut.cut_problem(localdev.Device(dev), island_problem(dev), d, "r23")
+            d = os.path.join(self.tmp.name, "r41-%s" % (kind and list(kind.values())[0]))
+            cut.cut_problem(localdev.Device(dev), island_problem(dev), d, "r41")
             window.main(os.path.join(d, "device.npz"), os.path.join(d, "row.json"), 0, os.path.join(d, "w"), cut.PAD_UM, 1.9)
             files = {}
             for f in ("pset-thick.json", "pset-thin.json", "facts.json"):
                 with open(os.path.join(d, "w", f)) as fh:
                     files[f] = json.load(fh)
-            got.append((jgap.junction_gap_class(files["pset-thick.json"], files["facts.json"]["port_squares"], 1.9), files))
-        self.assertEqual((got[0][0]["class"], got[0][0]["by_port"], got[0][0]["by_sentence"]), (True, True, False))
-        self.assertEqual(got[1], got[0])
-        self.assertEqual(got[2], got[0])
+            got.append((jgap.junction_gap_class(files["pset-thick.json"], 1.9), files))
+        self.assertEqual((got[0][0]["class"], got[0][0]["by_sentence"]), (False, False))
+        self.assertFalse([k for k in got[0][1]["facts.json"] if "port" in k])
+        self.assertFalse([n for n in got[0][1]["facts.json"]["notes"] if n.startswith("PORT-")])
+        for g in got[1:]:
+            self.assertEqual(g, got[0])
 
-    def test_port_recorded_not_drawn(self):
-        """F2: the port square is in the facts, not in either polygon set; M9: a port drawn fails the check."""
-        _, _, thick, thin, facts = self.cut("f2")
-        self.assertEqual(facts["ports"], [A["port"]])
+    def test_port_not_drawn(self):
+        """F2: no port in either polygon set; M9: a port drawn fails the check."""
+        _, _, thick, thin, _ = self.cut("f2")
         self.assertNotIn("Ports", thick)
         window.check_no_port(thick, thin)
         drawn = json.loads(json.dumps(thin))
-        drawn["Planes"][0]["Polygons"].append({"Conductor": "port_%d" % A["port"], "Outer": facts["port_squares"][0], "Holes": []})
+        sq = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+        drawn["Planes"][0]["Polygons"].append({"Conductor": "port_%d" % A["port"], "Outer": sq, "Holes": []})
         with self.assertRaisesRegex(ValueError, "F2"):
             window.check_no_port(thick, drawn)
         with self.assertRaisesRegex(ValueError, "F2"):

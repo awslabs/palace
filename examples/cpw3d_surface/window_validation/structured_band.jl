@@ -235,17 +235,18 @@ function vertex_ladder_stations(
     length_um::Float64,
     tangential_um::Float64,
     radial_um::Float64,
-    phi::Float64
+    phi::Float64;
+    row_law::Symbol=:today
 )
     stations = Float64[]
     first = 2.0 / tan(0.5 * phi)
     j = 1
-    while 2.0^j - 1.0 < first - 1.0e-9
+    while (row_law == :nested ? 2.0^(j - 1) : 2.0^j - 1.0) < first - 1.0e-9
         j += 1
     end
     previous = 0.0
     while true
-        s = radial_um * (2.0^j - 1.0)
+        s = row_law == :nested ? radial_um * 2.0^(j - 1) : radial_um * (2.0^j - 1.0)
         spacing = s - previous
         spacing <= tangential_um * (1.0 + 1.0e-6) || break
         s + 0.5 * spacing <= 0.5 * length_um || break
@@ -264,16 +265,17 @@ function vertex_graded_curve_nodes(
     tangential_um::Float64,
     radial_um::Float64,
     phi_a::Float64,
-    phi_b::Float64
+    phi_b::Float64;
+    row_law::Symbol=:today
 )
     isnan(phi_a) && isnan(phi_b) && return curve_transfinite_nodes(curve, tangential_um), 0
     length_um = point_distance(curve.a, curve.b)
     ladder_a =
         isnan(phi_a) ? Float64[] :
-        vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a)
+        vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a; row_law=row_law)
     ladder_b =
         isnan(phi_b) ? Float64[] :
-        vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b)
+        vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b; row_law=row_law)
     start = isempty(ladder_a) ? 0.0 : ladder_a[end]
     stop = isempty(ladder_b) ? length_um : length_um - ladder_b[end]
     remaining = stop - start
@@ -499,7 +501,8 @@ function segment_facing_distance(
     return best
 end
 
-band_heights(radial_um::Float64, growth::Float64, rows::Int) =
+band_heights(radial_um::Float64, growth::Float64, rows::Int; row_law::Symbol=:today) =
+    row_law == :nested ? [radial_um * growth^(k - 1) for k = 1:rows] :
     [radial_um * (growth^k - 1.0) / (growth - 1.0) for k = 1:rows]
 
 # Largest row count whose height stays within `limit` (at least one row: the first row is
@@ -674,9 +677,11 @@ function chain_segment_rows(
     curves::Vector{PlanCurve},
     heights::Vector{Float64},
     radial_um::Float64,
-    statistics::BandStatistics
+    statistics::BandStatistics;
+    row_law::Symbol=:today
 )
     rows_max = length(heights)
+    growth = rows_max > 1 ? heights[2] / heights[1] : 2.0  # nested: the band's own growth (MINOR-3)
     reach = heights[end] / BAND_CAP_FRACTION + 1.0
     n_segments = length(chain.segment_curve)
     rows = Vector{Int}(undef, n_segments)
@@ -695,7 +700,7 @@ function chain_segment_rows(
             curves,
             reach
         )
-        rows[s] = band_cap_rows(d, radial_um, rows_max)
+        rows[s] = band_cap_rows(d, radial_um, rows_max; row_law=row_law, growth=growth)
         distances[s] = d
         d < 2.5radial_um && (statistics.segments_below_2p5r += 1)
         statistics.length_um_by_rows[rows[s]] =
@@ -1318,7 +1323,8 @@ function mesh_partition_band(
     collision_cell_um::Float64,
     chains_out::Vector{Tuple{Bool, Int, Vector{BandColumn}}},
     sizing::RegionSizing;
-    collinear_roundoff::Bool=false
+    collinear_roundoff::Bool=false,
+    row_law::Symbol=:today
 )
     where = "partition $(partition.surface)"
     band = NTuple{3, Point2}[]
@@ -1329,7 +1335,7 @@ function mesh_partition_band(
         tops = Vector{Point2}[]
         for chain in chains
             segment_rows, segment_distances =
-                chain_segment_rows(chain, curves, heights, radial_um, statistics)
+                chain_segment_rows(chain, curves, heights, radial_um, statistics; row_law=row_law)
             columns, _, node_rows = chain_columns(
                 chain,
                 segment_rows,

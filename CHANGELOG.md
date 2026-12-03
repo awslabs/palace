@@ -437,6 +437,52 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### New Features
 
+  - THE DEVICE-CUT BUILDERS' FOLLOW-UP (ruling P10BC-R70; lane idv2-p10f): THE PROBE OF A
+    PIECE IS TAKEN WHERE THE MODEL IS (P10BC-R69): the metal of a problem's edge piece is
+    probed at the midpoint of its part inside the cut's local device (and, for a served piece,
+    inside the problem's owned span), never at the midpoint of a whole kept segment that leaves
+    the cut; a piece with no part in the cut is not probed and is counted in the cut's record.
+    All 64 junction-gap owner windows of both chips now pass the cut (9 before). THE ENTRY
+    WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7c3 (decision 2514; P10BC-R62, R67): the two
+    CHECK drives are F4's sequences over every basis row, a lift row weighed 0 or 1 (SCH-R49:
+    Palace holds a source's terminals at exactly 1 V; each check holds at 1 V the
+    lift groups it weighs 1) (a cut of more than 256 rows is
+    NOT-BUILT, chain `drive:CHECK-ROWS`); the cross terms `QX_s<i>_<T>` are read from each leg's
+    table and stored; the check reads C bit for bit and every cross term within F4's bar; an
+    OWNERSHIP refusal is stored as its NOT-BUILT record (slots 0 / 0, no basis); SLOTS is read
+    from `entry.json` alone; the recipe version is `p10b-recipe-2`. THE OWNED SLOT IS SPLIT AT ITS
+    MEMBERS' ENDS (P10BC-R60): the configure step maps the problem's owned slot 0 into the build
+    frame and writes one sub-slot per owner set of its members' mapped stretches, every sub-slot
+    under the partition check. THE BUILDERS READ NO PORT (P10BC-R41, decision 2493): the
+    junction-gap class, its retry trigger and K come from the cut's metal alone; no lumped-port
+    square, gap axis or port note enters the cut's facts or a record. K IS DECIDED ONCE BY THE
+    PRODUCT (P10BC-R42): the drive set is made with the problem record's K (the builder's own
+    sentence its check, the larger kept); a K the cut's wall cannot carry is refused by name
+    (NOT-BUILT, chain `drive:K-RECORD`), never cut down. THE RECIPE'S NUMBERS ARE PINNED by a
+    unit test (the vertex zone's size among them); the window setback is named OPEN (ME-R23),
+    unchanged. MA'S THIRD-LEVEL CHECK BY THE TWO-TERM FORM (NL-R8): with the profile's two
+    singular lines (the top corner, 1/3; the triple line) the limit package's check solves the
+    two-term limit through three levels and reports the stored two-level value's bias (never a
+    verdict); SA and MS unchanged. THE ROW LAW OF THE REBUILD (NL-R7): every attempt and corner
+    level of a cut outside the junction-gap class meshes NESTED ROWS (row ends at r 2^(k-1)) with
+    the vertex ladder held at the passing attempt's r (the window mesher's keywords `row_law` and
+    `vertex_ladder_um`, carried in the worker's job line and in every attempt and level record);
+    the junction-gap class keeps today's rows while its recipe is open; every other 3D mesh
+    changes; the recipe version is `p10b-recipe-3`. THE JUNCTION-GAP CLASS'S RECIPE IS OPEN
+    (NL-R9): its gap size field is an option of the recipe, `scaled` (P10BC-R48, JG-R15: gap / 4
+    at r, halved a level) or `fixed` (the level-r size at every level), neither the default; under
+    either a gap whose size at r falls below r is refused by name (NOT-BUILT, MESH-GATE,
+    `GAP-BAND`) and the ray-independent count across each gap is recorded; a build list of record
+    holding a model of the class is refused (`JGAP-OPEN`) until the class is ruled. The recheck
+    re-makes every mesh at all its recorded keywords (the row law and its ladder, the vertex zones,
+    the capped cell width, the gap field): before, it re-made them at today's law. THE FIX
+    SESSION (P10BC-R73): the partition check also refuses owned rows that overlap without being
+    identical (NOT-BUILT, OWNERSHIP; a reversed duplicate row is kept once, as an identical one);
+    the builders check runs the window mesher's Julia tests when julia is found and names them
+    as skipped when it is not. The two-term MA check is a library form with no product caller
+    yet: the sections' third-level check and the 3D one wire it in the builders' second
+    follow-up (P10BC-R72). No Palace code, output or schema changes.
+
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the
     band collision reads no crossing from round-off; a plane's substrate and bump only where
