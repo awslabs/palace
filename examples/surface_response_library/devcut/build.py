@@ -19,17 +19,22 @@ from .cut import PAD_UM
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
 
 
-def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False, capped_cell_width=False):
+def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False, capped_cell_width=False,
+          row_law="today", vertex_ladder_um=None):
     """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS (rule B11 as in the
     passing attempt: GAP_STATIONS; VERTEX-ZONE's zoned thick sets: VERTEX_ZONES; CAPPED-CELL-WIDTH's keyword:
-    CAPPED_CELL_WIDTH), the join of a two-plane cut, the gates;
+    CAPPED_CELL_WIDTH; NL-R7's ROW_LAW with the vertex ladder held at the passing attempt's r: VERTEX_LADDER_UM), the join
+    of a two-plane cut, the gates;
     the worker's thin mesh beside it (the passing thin mesh again) is removed (not a level)."""
     t0 = time.time()
     kw = dict(({"vertex_zones": True} if vertex_zones else {}),
               **({"capped_cell_width": True} if capped_cell_width else {}))  # none when off: today's call
+    if row_law != "today":
+        kw.update(row_law=row_law, vertex_ladder_um=vertex_ladder_um)
     s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
-           "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2)}
+           "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law,
+           "vertex_ladder_um": vertex_ladder_um}  # NL-R7: the level record carries the law and the ladder
     if vertex_zones:
         rec["vertex_zones"] = True
     if capped_cell_width:
@@ -171,14 +176,16 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         for tag in levels:  # P10b-3 VERTEX-ZONE: a vzone attempt's levels keep the zones; a level failing G7 alone on its
             vz = bool(a0.get("vertex_zones"))  # thick mesh alone takes the zones as its one retry ("first": the level before)
             cw = {"capped_cell_width": True} if a0.get("capped_cell_width") else {}  # P10b-3 CAPPED-CELL-WIDTH: the
+            law = {} if a0.get("row_law", "today") == "today" else {  # NL-R7: the passing attempt's law, its ladder held
+                "row_law": a0["row_law"], "vertex_ladder_um": a0["vertex_ladder_um"]}
             args = (w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R, a0.get("gap_stations", False))
-            L = level(*args, vertex_zones=vz, **cw)  # same form for G1 alone (none when off: today's call)
+            L = level(*args, vertex_zones=vz, **cw, **law)  # same form for G1 alone (none when off: today's call)
             if not vz and L["gates"]["failed"] == ["G7"] and vzone.retry_zones(d, tag, R):
-                L = dict(level(*args, vertex_zones=True, **cw), first=L)
+                L = dict(level(*args, vertex_zones=True, **cw, **law), first=L)
             elif not cw and L["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, tag):
-                L = dict(level(*args, vertex_zones=vz, capped_cell_width=True), first=L)
+                L = dict(level(*args, vertex_zones=vz, capped_cell_width=True, **law), first=L)
             elif not args[-1] and L["gates"]["failed"] == ["G4"] and mesh.gapgrade_fires(d, tag, R):  # P10b-3 (iv):
-                L = dict(level(*args[:-1], True, vertex_zones=vz, **cw), first=L)  # P10c's gapgrade at the level
+                L = dict(level(*args[:-1], True, vertex_zones=vz, **cw, **law), first=L)  # P10c's gapgrade at the level
             rec["levels"].append(L)
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used

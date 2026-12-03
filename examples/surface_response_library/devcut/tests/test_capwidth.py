@@ -107,15 +107,16 @@ class BaseRetry(unittest.TestCase):
         for thin, want in ((True, ["base", "capwidth"]), (False, ["base"])):
             tags = []
 
-            def attempt(w, dev, d, tag, numbers, R):
+            def attempt(w, dev, d, tag, numbers, R, row_law="today"):
                 tags.append(tag)
+                self.assertEqual(row_law, "nested")  # NL-R7: the base and its retry under the row law of record
                 if tag == "base":
                     with open(os.path.join(d, "gates-base.json"), "w") as f:
                         json.dump(gates_record(["G1"], thick=False, thin=thin), f)
                     return {"tag": tag, "gates": {"pass": False, "failed": ["G1"]}}
                 return {"tag": tag, "gates": {"pass": True, "failed": []}}
             with tempfile.TemporaryDirectory() as d, mock.patch.object(mesh, "attempt", side_effect=attempt), \
-                    mock.patch.object(mesh.jgap, "junction_gap_class", return_value={}):
+                    mock.patch.object(mesh.jgap, "junction_gap_class", return_value={"class": False}):
                 for name in ("facts.json", "pset-thick.json"):
                     with open(os.path.join(d, name), "w") as f:
                         json.dump({"planes": []}, f)

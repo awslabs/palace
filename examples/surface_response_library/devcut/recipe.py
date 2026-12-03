@@ -11,7 +11,7 @@ walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-2"  # 2 (P10BC-R62, the page of record 7c2's F6): F4's dense CHECK drives
+RECIPE_VERSION = "p10b-recipe-3"  # 2 (P10BC-R62, the page of record 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -42,6 +42,11 @@ JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
 VERTEX_COLUMN_Z_RATIO = 16.0  # rule F3 in every thick mesh (the measured sliver law; bld-cut RESULT l.54-67)
 B4_THIN_DIVISOR = 3.0  # rule B4: the thin near-edge size <= the narrowest gap or metal width / this
+# NL-R7 THE ROW LAW OF THE REBUILD (the nested-levels lane): NESTED ROWS (the band's row ends at r 2^(k-1), so a level r/2
+# holds every row end of level r plus one row at the edge) WITH THE VERTEX LADDER HELD AT THE BASE LEVEL (the thick
+# mesher's vertex_ladder_um = the passing attempt's r at every level), in every attempt and level of every kind but the
+# junction-gap class. THE JUNCTION-GAP CLASS'S RECIPE IS OPEN (NL-R9): it keeps today's rows (r (2^k - 1)) until ruled.
+ROW_LAW, ROW_LAW_JGAP = "nested", "today"
 
 
 class ProfileRefused(ValueError):
@@ -95,4 +100,10 @@ def constants():
             "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG, "jgap_K": JGAP_K,
             "jgap_departure": JGAP_DEPARTURE, "vzone_retry_tag": VZONE_RETRY_TAG, "vzone_size_R": VZONE_SIZE_R,
             "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG, "capwidth_retry_tag": CAPWIDTH_RETRY_TAG,
-            "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR}
+            "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR,
+            "row_law": ROW_LAW, "row_law_jgap": ROW_LAW_JGAP, "vertex_ladder": "held at the passing attempt's r"}
+
+
+def row_law(junction_gap_class):
+    """NL-R7: the row law of a cut's every attempt and level (ROW_LAW; the junction-gap class: ROW_LAW_JGAP, open)."""
+    return ROW_LAW_JGAP if junction_gap_class else ROW_LAW

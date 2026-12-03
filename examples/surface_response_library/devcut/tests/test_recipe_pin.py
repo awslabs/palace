@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from devcut import cut, recipe, vzone, window  # noqa: E402
 
 RECORD = {
-    "recipe_version": "p10b-recipe-2",
+    "recipe_version": "p10b-recipe-3",
     "profile": {"MetalThickness": 0.1, "OveretchDepth": 0.05, "SidewallAngle": 90.0, "TopRoundingRadius": 0.0,
                 "BottomRoundingRadius": 0.0},
     "recipes": {"base": [0.01, 0.25, 0.25, 0.5], "half": [0.005, 0.125, 0.125, 0.25], "gapgrade": [0.01, 0.25, 0.25, 0.5],
@@ -21,7 +21,8 @@ RECORD = {
     "retry_on": ["G4", "G7"], "retry_tag": "half", "gap_stations_tags": ["gapgrade"], "jgap_retry_tag": "gapgrade",
     "jgap_K": 160, "jgap_departure": "D-jgap-1", "vzone_retry_tag": "vzone", "vzone_size_R": 0.85, "vzone_half_R": 2.0,
     "vzone_min_turn_deg": 10.0, "capwidth_retry_tag": "capwidth", "levels": {"cr2": 2.0, "cr4": 4.0},
-    "vertex_column_z_ratio": 16.0, "b4_thin_divisor": 3.0}
+    "vertex_column_z_ratio": 16.0, "b4_thin_divisor": 3.0, "row_law": "nested", "row_law_jgap": "today",
+    "vertex_ladder": "held at the passing attempt's r"}
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
           "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,
           "DIE_AREA_TOL": 1e-06, "DIE_SLICE_UM": 0.5, "DIE_SLOPE_UM": 0.001, "DIE_SNAP_UM": 2e-06, "FILM": 0.1,

@@ -373,7 +373,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     unchanged. MA'S THIRD-LEVEL CHECK BY THE TWO-TERM FORM (NL-R8): with the profile's two
     singular lines (the top corner, 1/3; the triple line) the limit package's check solves the
     two-term limit through three levels and reports the stored two-level value's bias (never a
-    verdict); SA and MS unchanged. No Palace code,
+    verdict); SA and MS unchanged. THE ROW LAW OF THE REBUILD (NL-R7): every attempt and corner
+    level of a cut outside the junction-gap class meshes NESTED ROWS (row ends at r 2^(k-1)) with
+    the vertex ladder held at the passing attempt's r (the window mesher's keywords `row_law` and
+    `vertex_ladder_um`, carried in the worker's job line and in every attempt and level record);
+    the junction-gap class keeps today's rows while its recipe is open; every other 3D mesh
+    changes; the recipe version is `p10b-recipe-3`. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each

@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # THE MESH WORKER of the device-cut builder (design note P10b+c 4.1, 4.6-4.7; ported from
 # the builders' tools/v3/worker.jl): ONE Julia process meshes many attempts. Jobs on stdin,
-# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO B11 [VZ]" (devcut.mesh writes every
-# number in full precision; the values PARSED here are the ones recorded; B11 = 0 | 1: P10c's
+# one a line: "DIR TAG RADIAL TANGENTIAL LC_FINE LC_FAR VCZ_RATIO B11 [VZ [CW [LAW [LADDER]]]]"
+# (devcut.mesh writes every number in full precision; the values PARSED here are the ones recorded; B11 = 0 | 1: P10c's
 # rule B11, the window mesher's keyword gap_stations, off | on; VZ = 0 | 1, absent = 0: P10b-3
 # rule VERTEX-ZONE, the thick leg reads DIR/pset-*.vz.json (devcut.vzone) in place of
 # DIR/pset-*.json; the thin leg never; CW = 0 | 1, absent = 0, only after VZ: P10b-3 rule
-# CAPPED-CELL-WIDTH, the thick leg's keyword capped_cell_width). For each job:
+# CAPPED-CELL-WIDTH, the thick leg's keyword capped_cell_width; LAW = today | nested, absent =
+# today, only after CW: ruling NL-R7's row law, the window mesher's keyword row_law; LADDER = the
+# vertex ladder's r in um, absent = NaN (the radial row), only after LAW: the ladder held at the
+# base level, the keyword vertex_ladder_um). For each job:
 #   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
 #          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
 #          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
@@ -79,7 +82,7 @@ end
 # COLLINEAR_ROUNDOFF, recorded in every attempt's mesh record (the collision backstop alters
 # no band that it passes).
 const COLLINEAR_ROUNDOFF = true
-function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false)
+function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -97,11 +100,12 @@ function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=fals
         verbose=false,
         local_boxes=read_local_boxes(pth),
         size_at_R_um=NaN,
-        vertex_ladder_um=NaN,
+        vertex_ladder_um=ladder,
         vertex_column_z_ratio=vcz,
         gap_stations=b11,
         collinear_roundoff=roundoff,
-        capped_cell_width=cw
+        capped_cell_width=cw,
+        row_law=law
     )
 end
 
@@ -122,12 +126,14 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in (8, 9, 10) || continue
+    length(parts) in (8, 9, 10, 11, 12) || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
     vz = length(parts) >= 9 && parse(Int, parts[9]) == 1
-    cw = length(parts) == 10 && parse(Int, parts[10]) == 1
+    cw = length(parts) >= 10 && parse(Int, parts[10]) == 1
+    law = length(parts) >= 11 ? Symbol(parts[11]) : :today
+    ladder = length(parts) >= 12 ? parse(Float64, parts[12]) : NaN
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -139,7 +145,9 @@ for line in eachline(stdin)
         "gap_stations" => b11,
         "collinear_roundoff" => COLLINEAR_ROUNDOFF,
         "vertex_zones" => vz,
-        "capped_cell_width" => cw
+        "capped_cell_width" => cw,
+        "row_law" => string(law),
+        "vertex_ladder_um" => isnan(ladder) ? nothing : ladder
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -154,7 +162,9 @@ for line in eachline(stdin)
                     snap=SNAP_PER_PLANE_UM,
                     b11=b11,
                     roundoff=COLLINEAR_ROUNDOFF,
-                    cw=cw
+                    cw=cw,
+                    law=law,
+                    ladder=ladder
                 )
             ) for p in planes
         )
@@ -184,7 +194,9 @@ for line in eachline(stdin)
                 vcz;
                 b11=b11,
                 roundoff=COLLINEAR_ROUNDOFF,
-                cw=cw
+                cw=cw,
+                law=law,
+                ladder=ladder
             )
         )
     end
