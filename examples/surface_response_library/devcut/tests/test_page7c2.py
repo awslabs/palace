@@ -71,21 +71,38 @@ class PageF4(unittest.TestCase):
         self.edit_table(swapped)
         self.assertEqual(self.refused(), "CHECK")
 
+    def planted(self, edit, rename=None):
+        """the check's word on a copy of the stored entry whose arrays EDIT(A) changed (re-written stored; RENAME: member names)."""
+        d = os.path.join(self.tmp, "plant")
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(self.target, d)
+        e, A = self.stored()
+        edit(A)
+        import io
+        import zipfile
+        with zipfile.ZipFile(os.path.join(d, "entry.npz"), "w") as z:
+            for k in entrycheck.member_names(e):
+                b = io.BytesIO()
+                np.lib.format.write_array(b, np.ascontiguousarray(A[k]))
+                z.writestr((rename or {}).get(k, k + ".npy"), b.getvalue(), zipfile.ZIP_STORED)
+        e["npz_sha256"] = entrycheck.sha256(os.path.join(d, "entry.npz"))
+        se.dump(os.path.join(d, "entry.json"), e)
+        try:
+            entrycheck.check(d)
+        except entrycheck.EntryRefused as x:
+            return x.name
+        return "READ"
+
     def test_c_is_read_bit_for_bit(self):
         self.write()
-        for name, change in (("one entry one ulp", lambda C: C.__setitem__((1, 40), np.nextafter(C[1, 40], 2.0))),
-                             ("the old sparse C", lambda C: C.__setitem__(slice(None), np.where(np.abs(C) > 0.9, C, 0.0)))):
-            d = os.path.join(self.tmp, "plant")
-            shutil.rmtree(d, ignore_errors=True)
-            shutil.copytree(self.target, d)
-            e, A = self.stored()
-            change(A["C"])
-            np.savez(os.path.join(d, "entry.npz"), **{k: A[k] for k in entrycheck.member_names(e)})
-            e["npz_sha256"] = entrycheck.sha256(os.path.join(d, "entry.npz"))
-            se.dump(os.path.join(d, "entry.json"), e)
-            with self.assertRaises(entrycheck.EntryRefused) as x:
-                entrycheck.check(d)
-            self.assertEqual(x.exception.name, "CHECK", name)
+        one_ulp = lambda A: A["C"].__setitem__((1, 40), np.nextafter(A["C"][1, 40], 2.0))  # noqa: E731
+        sparse = lambda A: A["C"].__setitem__(slice(None), np.where(np.abs(A["C"]) > 0.9, A["C"], 0.0))  # noqa: E731
+        self.assertEqual([self.planted(one_ulp), self.planted(sparse)], ["CHECK", "CHECK"])
+
+    def test_no_triangle_and_a_member_without_npy_are_refused_by_the_pages_names(self):  # the page's Z5 (ddd)
+        self.write()
+        self.assertEqual(self.planted(lambda A: A.update(T=np.zeros((0, 3), np.int32))), "DEGENERATE")
+        self.assertEqual(self.planted(lambda A: None, rename={"X": "X"}), "MEMBER-MISSING")
 
     def test_a_built_entry_of_257_rows_is_refused_check(self):   # SCH-R47: the writer stores it NOT-BUILT CHECK-ROWS
         e = {"groups": [{}] * 98, "K": 160, "state": "BUILT", "slots": 2, "owned_slots": 1, "converted_from": None}

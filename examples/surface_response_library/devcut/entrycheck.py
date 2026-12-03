@@ -185,11 +185,12 @@ def read_npz(path, e):
         info = z.infolist()
         if any(i.compress_type != zipfile.ZIP_STORED for i in info):
             raise EntryRefused("DEFLATED", [i.filename for i in info if i.compress_type != zipfile.ZIP_STORED][0])
-        have = [i.filename[:-4] if i.filename.endswith(".npy") else i.filename for i in info]
-        if set(names) - set(have):
-            raise EntryRefused("MEMBER-MISSING", str(sorted(set(names) - set(have))))
-        if set(have) - set(names) or len(have) != len(set(have)):
-            raise EntryRefused("MEMBER-EXTRA", str(sorted(set(have) - set(names)) or "a repeated name"))
+        have = [i.filename for i in info]             # F1: member names '<array>.npy' exactly (a name without it keeps
+        want = [n + ".npy" for n in names]            # its full name: the page's Z5 (ddd))
+        if set(want) - set(have):
+            raise EntryRefused("MEMBER-MISSING", str(sorted(set(want) - set(have))))
+        if set(have) - set(want) or len(have) != len(set(have)):
+            raise EntryRefused("MEMBER-EXTRA", str(sorted(set(have) - set(want)) or "a repeated name"))
         raw = {n: z.read(n + ".npy") for n in names}
     for n in names:
         f = io.BytesIO(raw[n])
@@ -288,13 +289,14 @@ def geometry(e, A, R, field):
     if np.abs(M @ M.T - np.eye(2)).max() > 1e-12 or f["mirror"] != bool(np.linalg.det(M) < 0):
         raise EntryRefused("FRAME", str(f))
     g, T = A["group"], A["T"]
-    if g.min() < -1 or g.max() > G - 1 or T.min() < 0 or T.max() >= len(A["X"]):
+    if g.size and (g.min() < -1 or g.max() > G - 1) or T.size and (T.min() < 0 or T.max() >= len(A["X"])):
         raise EntryRefused("INDEX", "group or T out of range")
-    if np.any((g >= 0) != (A["sheet"] > 0)) or A["sheet"].max() > 2:
+    if np.any((g >= 0) != (A["sheet"] > 0)) or (A["sheet"].size and A["sheet"].max() > 2):
         raise EntryRefused("SHEET", "sheet against group")
     area = triangles(A["X"], T)[2]
-    if area.min() < 1e-14 * np.median(area):
-        raise EntryRefused("DEGENERATE", "%d" % int(np.sum(area < 1e-14 * np.median(area))))
+    if area.size == 0 or area.min() < 1e-14 * np.median(area):   # no triangle at all: DEGENERATE (the page's Z5 (ddd))
+        raise EntryRefused("DEGENERATE", "%d of %d" % (int(np.sum(area < 1e-14 * np.median(area))) if area.size else 0,
+                                                       area.size))
     topology(A)                                             # N6 (P7M-R19), after DEGENERATE
     kinds = [x["kind"] for x in e["groups"]]
     if [x["group"] for x in e["groups"]] != list(range(G)) or ("GROUND" in kinds and kinds[0] != "GROUND"):
