@@ -128,6 +128,22 @@ def type_rates(process):
     return out
 
 
+TWO_TERM_TYPES = ("MA",)  # NL-R8: MA's two singular lines (the top corner in air, the triple line) at their own rates
+
+
+def two_term_rates(process):
+    """{type: (a1, a2)} of the third-level check's two-term form (NL-R8 (b)): for each of TWO_TERM_TYPES whose two touched
+    points both stay singular, their rates, the slower first (a1 = the type's rate of record); a type with one point left
+    is absent (its check keeps the one-term form)."""
+    rates = point_rates(process)
+    out = {}
+    for t in TWO_TERM_TYPES:
+        left = sorted(rates[x] for x in TYPE_POINTS[t] if x in rates)
+        if len(left) == 2:
+            out[t] = (left[0], left[1])
+    return out
+
+
 def exponents(process):
     """{type: rate or None}: the exponents the extrapolation of the process uses."""
     return {t: rate for t, (rate, _) in type_rates(process).items()}

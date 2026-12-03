@@ -370,7 +370,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     sentence its check, the larger kept); a K the cut's wall cannot carry is refused by name
     (NOT-BUILT, chain `drive:K-RECORD`), never cut down. THE RECIPE'S NUMBERS ARE PINNED by a
     unit test (the vertex zone's size among them); the window setback is named OPEN (ME-R23),
-    unchanged. No Palace code,
+    unchanged. MA'S THIRD-LEVEL CHECK BY THE TWO-TERM FORM (NL-R8): with the profile's two
+    singular lines (the top corner, 1/3; the triple line) the limit package's check solves the
+    two-term limit through three levels and reports the stored two-level value's bias (never a
+    verdict); SA and MS unchanged. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
