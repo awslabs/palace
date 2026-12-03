@@ -527,6 +527,8 @@ std::vector<Plant> EntryJsonPlants()
        [](Planted &p) { p.entry["limit"]["levels_um"] = {0.001, 0.002}; }},
       {"levels equal", "section", "LEVELS",
        [](Planted &p) { p.entry["limit"]["levels_um"] = {0.002, 0.002}; }},
+      {"levels [] in an entry not converted", "window", "LEVELS",
+       [](Planted &p) { p.entry["converted_from"] = nullptr; }},
       {"a level as a string", "section", "FIELD-TYPE",
        [](Planted &p) { p.entry["limit"]["levels_um"] = {"0.002", 0.001}; }},
       {"npz_sha256 null on a BUILT build", "window", "FIELD-TYPE",
@@ -587,6 +589,10 @@ std::vector<Plant> ArchivePlants()
        [](Planted &p) { p.members.push_back({"kind.npy", p.members[0].file, 0}); }},
       {"a repeated member (two X.npy)", "window", "MEMBER-EXTRA",
        [](Planted &p) { p.members.push_back(Find(p, "X")); }},
+      {"X stored as 'X' (no .npy)", "window", "MEMBER-MISSING",
+       [](Planted &p) { Find(p, "X").name = "X"; }},
+      {"a stray member 'V' beside V.npy", "window", "MEMBER-EXTRA",
+       [](Planted &p) { p.members.push_back({"V", Find(p, "V").file, 0}); }},
       {"NPY format 2.0 (X)", "window", "NPY-FORMAT",
        [npy2](Planted &p) { Find(p, "X").file = npy2(Find(p, "X").file); }},
       {"T as <i8", "window", "DTYPE",
@@ -802,9 +808,10 @@ std::vector<Plant> BasisPlants()
 std::vector<Plant> ResponseAndStampPlants()
 {
   const auto product = [](Planted &p, bool served)
-  {
+  {  // a product entry carries its levels (page draft 6b: [] only for a converted entry)
     p.index["Test"] = false;
     p.entry["converted_from"] = nullptr;
+    p.entry["limit"]["levels_um"] = {0.002, 0.001};
     p.index["Entries3D"][0]["served"] = served;
   };
   return {{"Q_s0_SA asymmetric by 1e-9 of its largest", "window", "SYMMETRY",
@@ -872,7 +879,11 @@ std::vector<Plant> ResponseAndStampPlants()
              p.index["Entries3D"][0]["served"] = true;
            }},
           {"a product build in a test library", "window", "CONVERTED",
-           [](Planted &p) { p.entry["converted_from"] = nullptr; }},
+           [](Planted &p)
+           {
+             p.entry["converted_from"] = nullptr;
+             p.entry["limit"]["levels_um"] = {0.002, 0.001};
+           }},
           {"a served build in a test library", "window", "SERVED",
            [](Planted &p) { p.index["Entries3D"][0]["served"] = true; }},
           {"a product library whose key has no served build", "window", "SERVED",
@@ -946,7 +957,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     names.insert(want);
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 80);
+  CHECK(plants.size() == 83);
   CHECK(names.size() == 40);
 }
 
@@ -1689,9 +1700,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 80);
-  CHECK(same == 39);  // the plants of R1, R2, R10 and the index
-  CHECK(read == 41);  // the archive's plants, which a JSON-only read does not see
+  CHECK(plants.size() == 83);
+  CHECK(same == 40);  // the plants of R1, R2, R10 and the index
+  CHECK(read == 43);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
   WritePlanted(p);
@@ -1772,7 +1783,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 62);  // R1 to R5, and the sections' FIELD-TYPE
+  CHECK(refused == 65);  // R1 to R5, and the sections' FIELD-TYPE
   CHECK(read == 12);     // R6 to R9 and NPZ-SHA: placed, then refused by the full read
   CHECK(skipped == 6);   // the index refused: no build read
 }

@@ -300,15 +300,18 @@ inline constexpr double kDeltaOutOverR = 0.01;
 
 // THE PLACED WALLS OF A RANK'S BLOCK, LOCATED (design note 19.4 (1), 19.8 (6), 19.9): per
 // placement (in the block's order) its build's wall vertices placed by H2 and scaled by
-// `length_scale` (um to the mesh's unit; none for a build without arrays), each located by
-// DistributedPointLocator (no gslib fallback) and each one in no cell by THE SECOND PASS:
+// `length_scale` (um to the mesh's unit), each located by DistributedPointLocator (no
+// gslib fallback) and each one in no cell by THE SECOND PASS:
 // the cells whose boxes expanded by `delta_out` (absolute, mesh units) hold it are the
 // candidates; the nearest of their boundary faces (the distance to the triangle of the
 // face's canonical vertices, ties by those vertices: a property of the mesh) gives the
 // cell, whose polynomial is extended there when that distance is at most `delta_out`;
 // beyond, the vertex is held by none and its placement goes to the fallback, reason DRIVE
-// (`drive`, its count of such vertices). No decision reads a rank, an element number or the
-// locator's own tolerances. Collective. (LocatePlacedWalls and EvaluatePlacedVertices are
+// (`drive`, its count of such vertices). Only a build of state BUILT, read with its arrays
+// and not refused, a 3D wall, is placed; any other placement has no vertex and is counted
+// to the fallback (`unplaced`; the load's reason is its build's: NOT-BUILT, WALL, the
+// refusal). No decision reads a rank, an element number or the locator's own tolerances.
+// Collective. (LocatePlacedWalls and EvaluatePlacedVertices are
 // defined in identificationv2placement.cpp, the one unit of this header that calls the
 // locator.)
 struct LocatedWalls
@@ -319,6 +322,7 @@ struct LocatedWalls
   std::vector<double> reference;     // the reference coordinates there, 3 a vertex
   std::vector<double> outside;     // 0 in a cell, else the nearest boundary face's distance
   std::vector<std::size_t> drive;  // per placement: its vertices held by none
+  std::vector<bool> unplaced;      // per placement: its build not placed (the fallback's)
 };
 LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &block,
                                const HeldEntries &held, double length_scale,

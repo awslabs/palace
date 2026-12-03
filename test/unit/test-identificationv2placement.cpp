@@ -126,7 +126,7 @@ Placement Place(std::int64_t owner, const std::string &build, const HeldEntries 
   p.frame = M;
   p.origin = {d[0] - (c[0] * M[0] + c[1] * M[2]), d[1] - (c[0] * M[1] + c[1] * M[3])};
   p.z = z;
-  p.owned_slots = {0};
+  p.owned_slots.assign(1, 0);
   return p;
 }
 
@@ -211,6 +211,7 @@ StoredBuild TwoPlaneBuild()
 {
   StoredBuild b;
   b.row.name = "3d/two-plane";
+  b.row.state = "BUILT";
   b.has_arrays = true;
   b.entry = {{"frame", {{"z0", 0.0}}}};
   b.stored.wall_dimension = 2;
@@ -531,6 +532,33 @@ TEST_CASE("IdentificationV2 mesh side: a group on the facing film reads the film
   CHECK(!read.conductors);
   // The FAR-FACE contact (z = 4.7) reads the field there and is not among group 0's reads.
   CHECK(std::abs(values[0][3] - (1.0 - 4.7 / 4.8)) <= 1.0e-12);
+}
+
+TEST_CASE("IdentificationV2 mesh side: only a BUILT build is placed (review MINOR-5)",
+          "[identificationv2][Serial]")
+{
+  // The page's R10 STATE: a NOT-BUILT and a WALL build (read without a response) are not
+  // placed: none of their vertices is located and their placements are counted to the
+  // fallback; the BUILT build between them is placed as when alone.
+  auto serial = DeviceBox();
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  HeldEntries held;
+  std::vector<Placement> block;
+  for (const char *state : {"NOT-BUILT", "BUILT", "WALL"})
+  {
+    auto b = TwoPlaneBuild();
+    b.row.state = state;
+    held.builds.emplace(std::string("3d/") + state, b);
+    Placement p;
+    p.owner = static_cast<std::int64_t>(block.size());
+    p.build = std::string("3d/") + state;
+    block.push_back(p);
+  }
+  const auto walls = LocatePlacedWalls(mesh, block, held, 1.0, kDeltaOutOverR * 1.9);
+  CHECK(walls.offsets == std::vector<std::size_t>{0, 0, 8, 8});
+  CHECK(walls.unplaced == std::vector<bool>{true, false, true});
+  CHECK(walls.drive == std::vector<std::size_t>{0, 0, 0});
+  CHECK(std::count(walls.rank.begin(), walls.rank.end(), 0) == 8);
 }
 
 TEST_CASE(

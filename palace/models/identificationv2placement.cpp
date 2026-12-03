@@ -274,7 +274,12 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
     MFEM_VERIFY(it != held.builds.end(),
                 "A placement's build " << p.build << " is not held!");
     const auto &b = it->second;
-    if (b.has_arrays && !b.refusal && b.stored.wall_dimension == 2)
+    // Only a BUILT build is placed (the page's R10 STATE): a NOT-BUILT or WALL build, one
+    // refused, without arrays or not a 3D wall is not, and its placement is the fallback's.
+    const bool placed = b.row.state == "BUILT" && b.has_arrays && !b.refusal &&
+                        b.stored.wall_dimension == 2;
+    walls.unplaced.push_back(!placed);
+    if (placed)
     {
       const double z0 = b.entry.at("frame").at("z0").get<double>();
       for (std::size_t v = 0; v < b.stored.X.size() / 3; v++)

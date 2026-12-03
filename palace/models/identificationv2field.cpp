@@ -306,8 +306,9 @@ void CheckEnumerations(const json &e)
 }
 
 // The levels (SCH-R24, R25: FIELD-TYPE for a level that is not a number; LEVELS for one
-// that is not positive and finite, or levels not strictly decreasing) and the box's corners
-// (numbers: 3 a 3D entry's, 2 a section's).
+// that is not positive and finite, levels not strictly decreasing, or none in an entry
+// that is not converted: page draft 6b, '[] only for a CONVERTED entry') and the box's
+// corners (numbers: 3 a 3D entry's, 2 a section's).
 void CheckLevelsAndBox(const json &e)
 {
   const auto &levels = e.at("limit").at("levels_um");
@@ -317,6 +318,10 @@ void CheckLevelsAndBox(const json &e)
     {
       Refuse("FIELD-TYPE", "limit.levels_um " + levels.dump());
     }
+  }
+  if (levels.empty() && e.at("converted_from").is_null())
+  {
+    Refuse("LEVELS", "limit.levels_um [] in an entry that is not converted");
   }
   for (std::size_t i = 0; i < levels.size(); i++)
   {
@@ -399,22 +404,25 @@ ReadArrays(const std::map<std::string, const npy::NpzMember *> &have,
   return arrays;
 }
 
-// R3 after CRC and DEFLATED: the member set, then NPY-FORMAT, DTYPE and ORDER over every
-// member, then each array's data.
+// R3 after CRC and DEFLATED: the member set (page F1: each member named '<array>.npy'
+// exactly; a name without '.npy' is a stray name of its own), then NPY-FORMAT, DTYPE and
+// ORDER over every member, then each array's data.
 std::map<std::string, npy::NpyArray> ReadMembers(const std::vector<npy::NpzMember> &members,
                                                  const std::vector<std::string> &names)
 {
-  std::map<std::string, const npy::NpzMember *> have;
+  std::map<std::string, const npy::NpzMember *> have;  // by the member's full name
   bool repeated = false;
   std::string missing, extra;
   for (const auto &m : members)
   {
-    const auto name =
-        m.name.ends_with(".npy") ? m.name.substr(0, m.name.size() - 4) : m.name;
-    repeated = repeated || have.count(name);
-    have[name] = &m;
+    repeated = repeated || have.count(m.name);
+    have[m.name] = &m;
   }
-  const std::set<std::string> wanted(names.begin(), names.end());
+  std::set<std::string> wanted;
+  for (const auto &name : names)
+  {
+    wanted.insert(name + ".npy");
+  }
   for (const auto &name : wanted)
   {
     missing += have.count(name) ? "" : " " + name;
@@ -431,7 +439,12 @@ std::map<std::string, npy::NpyArray> ReadMembers(const std::vector<npy::NpzMembe
   {
     Refuse("MEMBER-EXTRA", extra.empty() ? " a repeated name" : extra);
   }
-  return ReadArrays(have, names);
+  std::map<std::string, const npy::NpzMember *> by_array;  // every name ends in .npy here
+  for (const auto &[name, m] : have)
+  {
+    by_array[name.substr(0, name.size() - 4)] = m;
+  }
+  return ReadArrays(by_array, names);
 }
 
 // R3 (F1, F2), the archive, in the page's order, each check over every member before the
@@ -1884,15 +1897,18 @@ GatherOwnerDumpRecords(const std::vector<OwnerDumpRecord> &records, MPI_Comm com
   {
     PackRecord(r, packed);
   }
-  MFEM_VERIFY(packed.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
-              "A rank's dump records exceed one gather!");
-  const int size = Mpi::Size(comm), bytes = static_cast<int>(packed.size());
+  // The byte counts summed over the ranks in 64 bits and checked on every rank before the
+  // gather (a refusal on one rank alone would leave the others in the gather).
+  const std::int64_t mine = static_cast<std::int64_t>(packed.size());
+  std::int64_t total = 0;
+  MPI_Allreduce(&mine, &total, 1, MPI_INT64_T, MPI_SUM, comm);
+  MFEM_VERIFY(total <= std::numeric_limits<int>::max(),
+              "The gathered dump records exceed one gather!");
+  const int size = Mpi::Size(comm), bytes = static_cast<int>(mine);
   std::vector<int> counts(Mpi::Root(comm) ? size : 0), offsets(counts.size() + 1, 0);
   MPI_Gather(&bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
   for (std::size_t r = 0; r < counts.size(); r++)
   {
-    MFEM_VERIFY(offsets[r] <= std::numeric_limits<int>::max() - counts[r],
-                "The gathered dump records exceed one gather!");
     offsets[r + 1] = offsets[r] + counts[r];
   }
   std::string all(Mpi::Root(comm) ? offsets.back() : 0, '\0');
