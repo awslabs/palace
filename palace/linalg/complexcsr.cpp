@@ -66,6 +66,36 @@ ComplexLocalCSR::ComplexLocalCSR(const ComplexOperator &op, bool drop_small_entr
     }
   }
 
+  // Whether the two parts have the same sparsity pattern with the columns of each row in
+  // the same order, as when they are assembled on the same pattern. The entries of the
+  // imaginary part are then added in place to those of the real part.
+  const bool same = [&]()
+  {
+    if (!hAr || !hAi || hAr == hAi)
+    {
+      return false;
+    }
+    auto *Ar = (hypre_ParCSRMatrix *)const_cast<mfem::HypreParMatrix &>(*hAr);
+    auto *Ai = (hypre_ParCSRMatrix *)const_cast<mfem::HypreParMatrix &>(*hAi);
+    auto SameBlock = [&](const hypre_CSRMatrix *a, const hypre_CSRMatrix *b)
+    {
+      const auto nnz = hypre_CSRMatrixNumNonzeros(a);
+      return nnz == hypre_CSRMatrixNumNonzeros(b) &&
+             std::equal(hypre_CSRMatrixI(a), hypre_CSRMatrixI(a) + n_loc + 1,
+                        hypre_CSRMatrixI(b)) &&
+             std::equal(hypre_CSRMatrixJ(a), hypre_CSRMatrixJ(a) + nnz,
+                        hypre_CSRMatrixJ(b));
+    };
+    const auto n_offd = hypre_CSRMatrixNumCols(hypre_ParCSRMatrixOffd(Ar));
+    return hypre_ParCSRMatrixFirstColDiag(Ar) == hypre_ParCSRMatrixFirstColDiag(Ai) &&
+           SameBlock(hypre_ParCSRMatrixDiag(Ar), hypre_ParCSRMatrixDiag(Ai)) &&
+           SameBlock(hypre_ParCSRMatrixOffd(Ar), hypre_ParCSRMatrixOffd(Ai)) &&
+           n_offd == hypre_CSRMatrixNumCols(hypre_ParCSRMatrixOffd(Ai)) &&
+           std::equal(hypre_ParCSRMatrixColMapOffd(Ar),
+                      hypre_ParCSRMatrixColMapOffd(Ar) + n_offd,
+                      hypre_ParCSRMatrixColMapOffd(Ai));
+  }();
+
   // Entries of a local row sorted by global column index, with the entries of the two parts
   // in the same column added, and without the small entries if they are dropped (the test
   // is the one of hypre_ParCSRMatrixDropSmallEntries for the 2-norm of the row, which
@@ -85,15 +115,28 @@ ComplexLocalCSR::ComplexLocalCSR(const ComplexOperator &op, bool drop_small_entr
       const hypre_CSRMatrix *offd = hypre_ParCSRMatrixOffd(A);
       const HYPRE_BigInt first_col = hypre_ParCSRMatrixFirstColDiag(A);
       const HYPRE_BigInt *col_map = hypre_ParCSRMatrixColMapOffd(A);
+      const bool add = same && part == hAi;
+      std::size_t n = 0;
+      auto Push = [&](HYPRE_BigInt col, double a)
+      {
+        if (add)
+        {
+          MFEM_ASSERT(n < row.size() && row[n].first == col,
+                      "Real and imaginary parts with different column indices!");
+          row[n++].second += s * a;
+        }
+        else
+        {
+          row.emplace_back(col, s * a);
+        }
+      };
       for (HYPRE_Int k = hypre_CSRMatrixI(diag)[i]; k < hypre_CSRMatrixI(diag)[i + 1]; k++)
       {
-        row.emplace_back(first_col + hypre_CSRMatrixJ(diag)[k],
-                         s * hypre_CSRMatrixData(diag)[k]);
+        Push(first_col + hypre_CSRMatrixJ(diag)[k], hypre_CSRMatrixData(diag)[k]);
       }
       for (HYPRE_Int k = hypre_CSRMatrixI(offd)[i]; k < hypre_CSRMatrixI(offd)[i + 1]; k++)
       {
-        row.emplace_back(col_map[hypre_CSRMatrixJ(offd)[k]],
-                         s * hypre_CSRMatrixData(offd)[k]);
+        Push(col_map[hypre_CSRMatrixJ(offd)[k]], hypre_CSRMatrixData(offd)[k]);
       }
     }
     std::sort(row.begin(), row.end(),

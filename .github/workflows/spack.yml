@@ -25,6 +25,8 @@ env:
 jobs:
   # Filter to allow skipping the test if no relevant changes occurred.
   filter:
+    # Forks have no self-hosted runners; jobs that need this one skip too.
+    if: github.repository == 'awslabs/palace'
     runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.filter.outputs.test }}

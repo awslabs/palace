@@ -1110,11 +1110,15 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
   // Rotate a 3x3 symmetric M into the local frame and encode the result as a
   // SymmetricMatrixData<3>. The rotated tensor is block-diagonal in the local frame:
   //   leading 2x2 = R^T M R   (in-plane)
-  //   (2, 2)     = n^T M n    (out-of-plane)
+  //   (2, 2)     = n^T M n    (out-of-plane), or 1 / (n^T M⁻¹ n) with inverse_normal
   //   cross terms 0.
   // We represent the 2x2 block via its 2x2 eigendecomposition (two unit eigenvectors
-  // lifted to 3D with a trailing 0) and the scalar out-of-plane via (0, 0, 1).
-  auto Rotated = [&](const mfem::DenseMatrix &M3)
+  // lifted to 3D with a trailing 0) and the scalar out-of-plane via (0, 0, 1). For the
+  // permeability, the 2D mode solve takes the inverse of the in-plane block, (μₜₜ)⁻¹, and
+  // the out-of-plane component of the inverse, (μ⁻¹)ₙₙ, as for a 2D mesh (see
+  // mode_assembly::GetTransverseInvPermeability), dropping the terms which couple the
+  // normal and in-plane parts of the magnetic field of a tilted μ.
+  auto Rotated = [&](const mfem::DenseMatrix &M3, bool inverse_normal)
   {
     mfem::DenseMatrix temp(3, 2), A(2, 2);
     Mult(M3, R, temp);
@@ -1141,7 +1145,13 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
       w1 = {1.0, 0.0};
       w2 = {0.0, 1.0};
     }
-    const double sn = M3.InnerProduct(normal, normal);
+    double sn = M3.InnerProduct(normal, normal);
+    if (inverse_normal)
+    {
+      mfem::DenseMatrix M3inv(M3);
+      M3inv.Invert();
+      sn = 1.0 / M3inv.InnerProduct(normal, normal);
+    }
     config::SymmetricMatrixData<3> out(0.0);
     out.s = {s1, s2, sn};
     out.v = {{{w1[0], w1[1], 0.0}, {w2[0], w2[1], 0.0}, {0.0, 0.0, 1.0}}};
@@ -1151,18 +1161,69 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
   // An isotropic tensor is invariant under rotation. It stays exactly isotropic, not
   // isotropic up to the roundoff of the rotation, so that checks which require a scalar
   // property (frequency-dependent materials) hold in every frame.
-  auto Rotate = [&](config::SymmetricMatrixData<3> &data)
+  auto Rotate = [&](config::SymmetricMatrixData<3> &data, bool inverse_normal = false)
   {
-    data = internal::mat::IsIsotropic(data) ? config::SymmetricMatrixData<3>(data.s[0])
-                                            : Rotated(internal::mat::ToDenseMatrix(data));
+    data = internal::mat::IsIsotropic(data)
+               ? config::SymmetricMatrixData<3>(data.s[0])
+               : Rotated(internal::mat::ToDenseMatrix(data), inverse_normal);
   };
   for (auto &data : materials)
   {
-    Rotate(data.mu_r);
+    Rotate(data.mu_r, true);
     Rotate(data.epsilon_r);
     Rotate(data.tandelta);
     Rotate(data.sigma);
     // `lambda_L` is a scalar length; unchanged by rotation.
+  }
+}
+
+void WarnTiltedPermeability(const std::vector<config::MaterialData> &materials,
+                            const mfem::Vector &normal, const mfem::Mesh *mesh,
+                            MPI_Comm comm, const std::string &where)
+{
+  // The materials of the elements of the cross-section, on any process.
+  std::vector<int> used(materials.size(), 0);
+  for (int e = 0; mesh && e < mesh->GetNE(); e++)
+  {
+    const int attr = mesh->GetAttribute(e);
+    for (std::size_t i = 0; i < materials.size(); i++)
+    {
+      const auto &attrs = materials[i].attributes;
+      used[i] = used[i] || (std::ranges::find(attrs, attr) != attrs.end());
+    }
+  }
+  Mpi::GlobalMax(static_cast<int>(used.size()), used.data(), comm);
+  mfem::Vector n(normal), mu_n(3);
+  n /= n.Norml2();
+  std::vector<int> attributes;
+  for (std::size_t i = 0; i < materials.size(); i++)
+  {
+    const auto &mu_r = materials[i].mu_r;
+    if (!used[i] || internal::mat::IsIsotropic(mu_r))
+    {
+      continue;
+    }
+    const auto mu = internal::mat::ToDenseMatrix(mu_r);
+    mu.Mult(n, mu_n);
+    mu_n.Add(-(n * mu_n), n);
+    if (mu_n.Norml2() > 1.0e-6 * mu.FNorm())
+    {
+      attributes.insert(attributes.end(), materials[i].attributes.begin(),
+                        materials[i].attributes.end());
+    }
+  }
+  if (!attributes.empty())
+  {
+    std::ranges::sort(attributes);
+    Mpi::Warning(
+        "The permeability of the materials with attributes {} has no principal axis along "
+        "the normal of {}: the 2D mode solve keeps the inverse of the in-plane part of μ "
+        "and "
+        "the normal part of μ⁻¹, and drops the terms which couple the normal and in-plane "
+        "parts of the magnetic field. The propagation constant of the modes with the "
+        "electric field along a principal axis in the plane is then exact, but not their "
+        "field, nor the impedances and wave port S-parameters computed from it.\n",
+        fmt::join(attributes, ", "), where);
   }
 }
 
@@ -1187,6 +1248,32 @@ bool MaterialPropertyCoefficient::IsExactlyZero() const
     if (data[i] != 0.0)
     {
       return false;
+    }
+  }
+  return true;
+}
+
+bool MaterialPropertyCoefficient::IsSymmetric() const
+{
+  for (int k = 0; k < mat_coeff.SizeK(); k++)
+  {
+    double max = 0.0;
+    for (int i = 0; i < mat_coeff.SizeI(); i++)
+    {
+      for (int j = 0; j < mat_coeff.SizeJ(); j++)
+      {
+        max = std::max(max, std::abs(mat_coeff(i, j, k)));
+      }
+    }
+    for (int i = 0; i < mat_coeff.SizeI(); i++)
+    {
+      for (int j = i + 1; j < mat_coeff.SizeJ(); j++)
+      {
+        if (std::abs(mat_coeff(i, j, k) - mat_coeff(j, i, k)) > 1.0e-12 * max)
+        {
+          return false;
+        }
+      }
     }
   }
   return true;

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-1-1",
+  "$id": "urn:palace:schema:6-6-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -166,6 +166,14 @@
           "additionalItems": false,
           "items": {
             "$ref": "#/$defs/CurrentDipole"
+          }
+        },
+        "PlaneWave": {
+          "type": "array",
+          "description": "Array of incident plane wave excitations, with the total-field/scattered-field formulation: the plane wave is injected on the boundary S of a total-field region given by volume attributes, and the unknown is the total field inside S and the scattered field outside. The outputs are the total field, and the far field is computed from the scattered field. The elements outside of the region which touch S must have one isotropic, lossless, non-dispersive material, which sets the wavenumber of the plane wave. Supported for driven simulations, with a uniform or an adaptive frequency sweep (without circuit synthesis).",
+          "additionalItems": false,
+          "items": {
+            "$ref": "#/$defs/PlaneWave"
           }
         },
         "Postprocessing": {
@@ -1070,6 +1078,59 @@
         }
       }
     },
+    "PlaneWave": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Index",
+        "Attributes",
+        "Direction",
+        "Polarization"
+      ],
+      "properties": {
+        "Index": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "Excitation index of this plane wave."
+        },
+        "Attributes": {
+          "$ref": "#/$defs/Attributes",
+          "description": "Volume attributes of the total-field region. The elements outside of it which touch its boundary must have one isotropic, lossless, non-dispersive material."
+        },
+        "Direction": {
+          "description": "Propagation direction, as a keyword (`\"+X\"`, ..., `\"-Z\"`) or an array of three values.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DipoleDirection"
+            },
+            {
+              "$ref": "#/$defs/Vector3"
+            }
+          ]
+        },
+        "Polarization": {
+          "description": "Polarization of the incident electric field, as a keyword or an array of three values (the component along the propagation direction is removed).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DipoleDirection"
+            },
+            {
+              "$ref": "#/$defs/Vector3"
+            }
+          ]
+        },
+        "Amplitude": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "default": 1.0,
+          "description": "Amplitude of the incident electric field, V/m."
+        },
+        "Origin": {
+          "$ref": "#/$defs/Vector3",
+          "description": "Point where the incident field has zero phase, in mesh length units. Defaults to the origin."
+        }
+      }
+    },
     "DomainPostprocessing": {
       "type": "object",
       "title": "Domain Postprocessing",
@@ -1632,6 +1693,12 @@
           "description": "Controls whether this lumped port contributes a port-mode basis vector to the reduced-order model when adaptive driven circuit synthesis is enabled ([AdaptiveCircuitSynthesis](@ref config-solver-driven-adaptivecircuitsynthesis)). The boundary condition itself (the `R`/`L`/`C` or `Rs`/`Ls`/`Cs` termination) is always enforced; only the inclusion of the port mode in the synthesized circuit matrices is affected. Set to `false` on passive terminations whose row/column in the synthesized ``L^{-1}``, ``C``, ``R^{-1}`` matrices is not needed \u2014 for example, peripheral 50 Ohm launcher pads kept in the simulation for correct physics but not measured. Setting this to `false` reduces the size of the PROM basis by one vector per excluded port. Excited ports must always be included; the configuration parser will reject a port with `\"Excitation\" > 0` and `\"IncludeInSynthesis\": false`.",
           "default": true,
           "x-palace-advanced": true
+        },
+        "SynthesisAnchor": {
+          "type": "boolean",
+          "description": "Adds a quasistatic anchor solve for this lumped port when adaptive driven circuit synthesis is enabled ([AdaptiveCircuitSynthesis](@ref config-solver-driven-adaptivecircuitsynthesis)): the screened quasistatic response to a current into this port, ``(K_0 + \\nu^2 M) x = b_p`` with ``K_0`` the static (DC) system stiffness, is added to the reduced-order basis as the column `anchor_<index>_re` of the exported circuit matrices. Requires a nonzero `\"L\"` or `\"Ls\"`, with `\"Active\"` and `\"IncludeInSynthesis\"` not `false`. The screening frequency ``\\nu``, or several of them, is set by [AdaptiveCircuitSynthesisAnchorFreq](@ref config-solver-driven-adaptivecircuitsynthesisanchorfreq).",
+          "default": false,
+          "x-palace-advanced": true
         }
       }
     },
@@ -1729,6 +1796,12 @@
           "type": "boolean",
           "description": "Controls whether this lumped port contributes a port-mode basis vector to the reduced-order model when adaptive driven circuit synthesis is enabled ([AdaptiveCircuitSynthesis](@ref config-solver-driven-adaptivecircuitsynthesis)). The boundary condition itself (the `R`/`L`/`C` or `Rs`/`Ls`/`Cs` termination) is always enforced; only the inclusion of the port mode in the synthesized circuit matrices is affected. Set to `false` on passive terminations whose row/column in the synthesized ``L^{-1}``, ``C``, ``R^{-1}`` matrices is not needed \u2014 for example, peripheral 50 Ohm launcher pads kept in the simulation for correct physics but not measured. Setting this to `false` reduces the size of the PROM basis by one vector per excluded port. Excited ports must always be included; the configuration parser will reject a port with `\"Excitation\" > 0` and `\"IncludeInSynthesis\": false`.",
           "default": true,
+          "x-palace-advanced": true
+        },
+        "SynthesisAnchor": {
+          "type": "boolean",
+          "description": "Adds a quasistatic anchor solve for this lumped port when adaptive driven circuit synthesis is enabled ([AdaptiveCircuitSynthesis](@ref config-solver-driven-adaptivecircuitsynthesis)): the screened quasistatic response to a current into this port, ``(K_0 + \\nu^2 M) x = b_p`` with ``K_0`` the static (DC) system stiffness, is added to the reduced-order basis as the column `anchor_<index>_re` of the exported circuit matrices. Requires a nonzero `\"L\"` or `\"Ls\"`, with `\"Active\"` and `\"IncludeInSynthesis\"` not `false`. The screening frequency ``\\nu``, or several of them, is set by [AdaptiveCircuitSynthesisAnchorFreq](@ref config-solver-driven-adaptivecircuitsynthesisanchorfreq).",
+          "default": false,
           "x-palace-advanced": true
         }
       }
@@ -2610,6 +2683,10 @@
       "x-palace-advanced": true,
       "oneOf": [
         {
+          "description": "Use Palace's default variant for each solver.",
+          "const": "Default"
+        },
+        {
           "description": "Modified Gram-Schmidt.",
           "const": "MGS"
         },
@@ -2946,7 +3023,7 @@
         },
         "MaxSize": {
           "type": "integer",
-          "description": "Maximum subspace dimension for the eigenvalue solver. If omitted, Palace uses `max(2 \u00d7 N, N + 15)`.",
+          "description": "Maximum subspace dimension for the eigenvalue solver. If omitted, Palace uses `max(2 \u00d7 N, N + 15)`, and with the quality factor region of `MinQ`, 6 more for the solves of adaptive mesh refinement after one which took more than 10 Krylov cycles, which then converge to a tenth of `Tol`.",
           "exclusiveMinimum": 0
         },
         "N": {
@@ -2988,6 +3065,13 @@
           "default": false,
           "x-palace-advanced": true
         },
+        "MinQ": {
+          "type": "number",
+          "description": "Minimum quality factor `|Q| = |\u03c9| / (2 |Im{\u03c9}|)` of the eigenmodes searched for in problems with damping: strongly damped or growing modes with lower `|Q|` are excluded from the search, so that their slowly converging Ritz values cannot stall the others. Values \u2264 0.5 disable the restriction (every damped mode has `Q` \u2265 0.5). With the restriction, a warm-started solve of adaptive mesh refinement accepts an eigenpair at its first Krylov restart only if its error estimate is below a tenth of the tolerance. Only used by the SLEPc solver, except with the `\"SLP\"` nonlinear solver, and with `\"Hybrid\"` only for its initial guess. Structures whose wanted modes have lower `Q` need a lower value.",
+          "minimum": 0.0,
+          "default": 0.54,
+          "x-palace-advanced": true
+        },
         "MassOrthogonal": {
           "type": "boolean",
           "description": "Orthogonalize eigenvectors with respect to the mass matrix.",
@@ -3019,7 +3103,7 @@
         },
         "PreconditionerLag": {
           "type": "integer",
-          "description": "Number of eigensolver iterations between preconditioner updates.",
+          "description": "Number of quasi-Newton iterations between preconditioner updates (`0` updates it at every iteration, as `1`), and the length of the windows in which an attempt stalls (see `NonlinearMaxIts`).",
           "minimum": 0,
           "default": 10,
           "x-palace-advanced": true
@@ -3033,14 +3117,14 @@
         },
         "MaxRestart": {
           "type": "integer",
-          "description": "Maximum number of restarts for the eigensolver.",
+          "description": "Maximum number of restarts of the quasi-Newton refinement of an initial guess in the `\"Hybrid\"` nonlinear eigenvalue solver, after attempts which do not give a new eigenvalue above the target. Of those which converge below the target, the first `MaxRestart` do not count (none does for the random guess, until an eigenvalue is found above the target).",
           "minimum": 0,
           "default": 2,
           "x-palace-advanced": true
         },
         "NonlinearMaxIts": {
           "type": "integer",
-          "description": "Maximum number of quasi-Newton iterations of each attempt to converge an eigenpair in the `\"Hybrid\"` nonlinear eigenvalue solver, before restarting.",
+          "description": "Maximum number of quasi-Newton iterations of each attempt to converge an eigenpair in the `\"Hybrid\"` nonlinear eigenvalue solver, before restarting. An attempt ends earlier when it stalls, when its residual decreases by less than 10% in two windows of `PreconditionerLag` iterations in a row. An initial guess which stalls before `N` eigenpairs are found is refined again: without this end if fewer are found, and once, with it, if it is nearer the target than those found.",
           "exclusiveMinimum": 0,
           "default": 100,
           "x-palace-advanced": true
@@ -3131,7 +3215,7 @@
         },
         "AdaptiveGSOrthogonalization": {
           "$ref": "#/$defs/Orthogonalization",
-          "description": "Gram-Schmidt variant for orthogonalizing the adaptive reduced-order model basis. Same options as [`/Linear/GSOrthogonalization`](@ref config-solver-linear-gsorthogonalization), with `\"MGS\"` applied as `\"CGS2\"`.",
+          "description": "Gram-Schmidt variant for orthogonalizing the adaptive reduced-order model basis. Same options as [`/Linear/GSOrthogonalization`](@ref config-solver-linear-gsorthogonalization), with `\"MGS\"` and `\"Default\"` applied as `\"CGS2\"`.",
           "default": "CGS2",
           "x-palace-advanced": true
         },
@@ -3144,6 +3228,31 @@
           "$ref": "#/$defs/AdaptiveCircuitSynthesisDomainOrthogonalization",
           "description": "Weight matrix type for domain orthogonalization when building synthesized circuit matrices.",
           "default": "Energy",
+          "x-palace-advanced": true
+        },
+        "AdaptiveSaveBasis": {
+          "type": "boolean",
+          "description": "Write the basis of the adaptive reduced-order model and its curl as MFEM grid functions (`gridfunction/driven/basis/`), and the reduced solution coefficients at every output frequency (`rom-basis-coefficients.csv`), so that the fields can be reconstructed offline at any output frequency as E(ω) = Σₖ yₖ(ω) Eₖ and B(ω) = (i/ω) Σₖ yₖ(ω) ∇×Eₖ. Requires an adaptive sweep ([AdaptiveTol](@ref config-solver-driven-adaptivetol) > 0), and no Floquet wave vector.",
+          "default": false
+        },
+        "AdaptiveCircuitSynthesisAnchorFreq": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0.0
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0.0
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          ],
+          "description": "Screening frequency ``\\nu / 2\\pi``, GHz, or a list of them, of the anchor solves of adaptive driven circuit synthesis (see [SynthesisAnchor](@ref config-boundaries-lumpedport) on `LumpedPort`), ``(K_0 + \\nu^2 M) x = b_p``. The lowest, which should be well below the sweep band, but at least a thousandth of its lowest frequency, gives the quasistatic anchor `anchor_<index>_re`, and each other frequency adds the screened response of the port at that imaginary frequency, of the lossless DC-limit model, as the column `anchor_<index>_nu<k>_re` (``k = 1, 2, \\ldots``), which the synthesized circuit then reproduces exactly. `0` (default) selects one tenth of the lowest sweep frequency.",
+          "default": 0.0,
           "x-palace-advanced": true
         }
       },
@@ -3690,8 +3799,8 @@
         },
         "GSOrthogonalization": {
           "$ref": "#/$defs/Orthogonalization",
-          "description": "Gram-Schmidt variant used to orthogonalize vectors in Krylov subspace methods and other parts of the solver.",
-          "default": "MGS"
+          "description": "Gram-Schmidt variant used to orthogonalize vectors in Krylov subspace methods and other parts of the solver. `\"Default\"` is `\"CGS2\"` for GMRES and FGMRES on GPUs ([`/Solver/Device`](@ref config-solver-device) `\"GPU\"`) and `\"MGS\"` otherwise, including for the SLEPc eigenvalue solvers. With `\"CGS2\"`, GMRES and FGMRES reorthogonalize each basis vector one iteration late, with one global reduction per iteration.",
+          "default": "Default"
         }
       }
     }

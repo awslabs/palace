@@ -11,10 +11,12 @@
 #include <numbers>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
 #include <Eigen/Dense>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -26,16 +28,22 @@
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
+#include "linalg/ksp.hpp"
 #include "models/materialoperator.hpp"
+#include "models/planewaveoperator.hpp"
 #include "models/postoperator.hpp"
 #include "models/postoperatorcsv.hpp"
 #include "models/romoperator.hpp"
 #include "models/spaceoperator.hpp"
+#include "models/surfacepostoperator.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/constants.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/jsonschema.hpp"
+#include "utils/tablecsv.hpp"
 
 using namespace palace;
 using namespace nlohmann;
@@ -84,14 +92,18 @@ public:
   using RomOperator::CalculateNormalizedPROMMatrices;
   using RomOperator::FitExactSplitDispersion;
   using RomOperator::FitScalarDispersion;
+  using RomOperator::KeptDirectionsMass;
   using RomOperator::NormalizedMatrices;
   using RomOperator::RomOperator;
   using RomOperator::WavePortAuxBlock;
   using RomOperator::WavePortDispersionFit;
+  using RomOperator::WavePortLoadRows;
+  using RomOperator::WavePortReferenceAdmittance;
   using RomOperator::WavePortRegime;
   using RomOperator::wp_pairing_error;
   auto &GetWeightOp() const { return weight_op_W; }
   auto &GetOrthR() const { return orth_R; }
+  auto &GetNodeLabels() const { return v_node_label; }
   auto &GetVectors() const { return V; }
   // Replace the basis only (not the projections), for the reduced postprocessing.
   void SetBasis(std::vector<Vector> &&basis) { V = std::move(basis); }
@@ -310,12 +322,6 @@ auto LoadScaleParMesh2(IoData &iodata, MPI_Comm world_comm)
   {
     std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
     auto smesh = mesh::Load(iodata, world_comm);
-    int ne = smesh ? smesh->GetNE() : 0;
-    Mpi::GlobalMax(1, &ne, world_comm);
-    if (Mpi::Size(world_comm) > ne)
-    {
-      SKIP("Mesh has fewer elements than processes");
-    }
     if (iodata.model.Lc <= 0.0)
     {
       iodata.model.Lc = mesh::ComputeReferenceLength(smesh, world_comm);
@@ -2762,6 +2768,178 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // The remaining diagonal entry corresponds to port 2 (R = 50 Ohm, no L, no C).
   CHECK_THAT(std::real((*resistance_R_inv)(0, 0)), WithinRel(1.0 / port2_ref_R));
   CHECK_THAT(std::imag((*resistance_R_inv)(0, 0)), WithinAbs(0.0, 1e-15));
+}
+
+// The exported interface capacitance matrices rom-interface-<index>-C.csv are the
+// interface dielectric energy forms projected onto the PROM basis with the normalization of
+// rom-C-re.csv: for the synthesized coordinates y of any field, yᴴ C_Γ y / yᴴ Re{C} y is
+// the surface participation ratio U / (¼ uᴴ M u) of the prolonged field u, a peak phasor
+// with the time-averaged interface energy U.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator-Synthesis-InterfaceCapacitanceMatrices",
+                 "[romoperator][postoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const auto mesh_path =
+      fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_3_2_1_tet.msh";
+
+  // Exterior boundaries of the 3 × 2 × 1 cube (the lumped port is on attribute 14).
+  std::vector<int> walls;
+  for (int attr = 1; attr <= 22; attr++)
+  {
+    if (attr != 14)
+    {
+      walls.push_back(attr);
+    }
+  }
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  setup_json["Model"] = {{"Mesh", mesh_path}, {"Refinement", json::object({})}};
+  setup_json["Domains"] = {
+      {"Materials", json::array({json::object({{"Attributes", json::array({1, 2, 3})},
+                                               {"Permeability", 1.0},
+                                               {"Permittivity", 1.0}}),
+                                 json::object({{"Attributes", json::array({4, 5, 6})},
+                                               {"Permeability", 1.0},
+                                               {"Permittivity", 9.0}})})}};
+  json dielectric = json::array();
+  int index = 0;
+  for (const auto *type : {"Default", "MA", "MS", "SA"})
+  {
+    dielectric.push_back(json::object({{"Index", ++index},
+                                       {"Type", type},
+                                       {"Attributes", walls},
+                                       {"Thickness", 2.0e-3},
+                                       {"Permittivity", 10.0},
+                                       {"LossTan", 1.0e-3}}));
+  }
+  setup_json["Boundaries"] = {
+      {"LumpedPort",
+       json::array({json::object(
+           {{"Index", 1},
+            {"R", 50.0},
+            {"L", 1.0e-9},
+            {"C", 1.0e-12},
+            {"Excitation", uint(1)},
+            {"Elements", json::array({json::object({{"Attributes", json::array({14})},
+                                                    {"Direction", "+Z"}})})}})})},
+      {"Postprocessing", {{"Dielectric", dielectric}}}};
+  setup_json["Solver"] = {
+      {"Order", 2UL},
+      {"Device", "CPU"},
+      {"Driven",
+       {{"AdaptiveTol", 1.0e-3},
+        {"AdaptiveCircuitSynthesis", true},
+        {"MinFreq", 2.0},
+        {"MaxFreq", 32.0},
+        {"FreqStep", 30.0}}},
+      {"Linear",
+       {{"Type", "Default"}, {"KSPType", "GMRES"}, {"MaxIts", 200}, {"Tol", 1.0e-10}}}};
+
+  IoData iodata(setup_json, false);
+  auto mesh = LoadScaleParMesh2(iodata, comm);
+  SpaceOperator space_op(iodata, mesh);
+  RomOperatorTest rom_op(iodata, space_op, 4);
+  DrivenPostOperatorTest post_op(iodata, space_op);
+
+  // A port mode and two field samples (their real and imaginary parts).
+  rom_op.AddLumpedPortModesForSynthesis();
+  for (int seed : {42, 44})
+  {
+    ComplexVector sample(space_op.GetNDSpace().GetTrueVSize());
+    sample.UseDevice(true);
+    linalg::SetRandom(comm, sample.Real(), seed);
+    linalg::SetRandom(comm, sample.Imag(), seed + 1);
+    rom_op.UpdatePROM(sample, fmt::format("sample_{:d}", seed));
+  }
+  const auto &V = rom_op.GetBasis();
+  const long n = static_cast<long>(V.size());
+  REQUIRE(n == 5);
+
+  const auto forms = post_op.GetInterfaceElectricFieldEnergyMatrices(V);
+  REQUIRE(forms.size() == 4);
+  rom_op.PrintPROMMatrices(iodata.units, temp_dir, forms);
+  Mpi::Barrier(comm);
+
+  auto read_matrix = [](const fs::path &p, std::vector<std::string> &labels)
+  {
+    REQUIRE(fs::is_regular_file(p));
+    TableWithCSVFile file(p.string(), /*load_existing_file=*/true);
+    auto &table = file.table;
+    const long cols = static_cast<long>(table.n_cols()),
+               rows = static_cast<long>(table.n_rows());
+    Eigen::MatrixXd M(rows, cols);
+    labels.clear();
+    for (long c = 0; c < cols; c++)
+    {
+      labels.push_back(table[c].header_text);
+      for (long r = 0; r < rows; r++)
+      {
+        M(r, c) = table[c].data[r];
+      }
+    }
+    return M;
+  };
+  std::vector<std::string> labels_C;
+  const Eigen::MatrixXd C = read_matrix(fs::path(temp_dir) / "rom-C-re.csv", labels_C);
+  REQUIRE(C.rows() == n);
+
+  // Port-row scaling and capacitance unit of rom-C-re.csv.
+  Eigen::VectorXd d = Eigen::VectorXd::Ones(n);
+  d(0) = rom_op.GetOrthR()(0, 0);
+  const double unit_farad = iodata.units.GetScaleFactor<Units::ValueType::CAPACITANCE>();
+  const auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+
+  // Complex synthesized coordinates y, reduced-basis coordinates z = D y, and the prolonged
+  // field u = V z.
+  Eigen::VectorXcd y(n);
+  for (long j = 0; j < n; j++)
+  {
+    y(j) = std::complex<double>(1.0 / (j + 1.0), 0.3 - 0.1 * j);
+  }
+  const Eigen::VectorXcd z = d.cast<std::complex<double>>().cwiseProduct(y);
+  ComplexVector u(space_op.GetNDSpace().GetTrueVSize()), Mu(u.Size());
+  u.UseDevice(true);
+  Mu.UseDevice(true);
+  u = 0.0;
+  for (long j = 0; j < n; j++)
+  {
+    linalg::AXPY(z(j).real(), V[j], u.Real());
+    linalg::AXPY(z(j).imag(), V[j], u.Imag());
+  }
+  M->Mult(u, Mu);
+  const double energy_elec = 0.25 * linalg::Dot(comm, Mu, u).real();
+  REQUIRE(energy_elec > 0.0);
+  // The interface energies of the prolonged field, which do not depend on the frequency
+  // for constant materials.
+  SurfacePostOperator surf_post_op(iodata, space_op.GetMaterialOp(),
+                                   space_op.GetH1Space().Get(),
+                                   space_op.GetNDSpace().Get());
+  GridFunction E(space_op.GetNDSpace(), true);
+  E.Real().SetFromTrueDofs(u.Real());
+  E.Imag().SetFromTrueDofs(u.Imag());
+
+  int num_nonzero = 0;
+  for (const auto &[idx, B] : forms)
+  {
+    CAPTURE(idx);
+    std::vector<std::string> labels;
+    const Eigen::MatrixXd C_i = read_matrix(
+        fs::path(temp_dir) / fmt::format("rom-interface-{:d}-C.csv", idx), labels);
+    CHECK(labels == labels_C);
+    const Eigen::MatrixXd C_ref = 2.0 * unit_farad * d.asDiagonal() * B * d.asDiagonal();
+    CHECK((C_i - C_ref).norm() <= 1.0e-14 * C_ref.norm());
+    CHECK((C_i - C_i.transpose()).norm() == 0.0);
+
+    const double p_matrix =
+        (y.adjoint() * C_i * y)(0).real() / (y.adjoint() * C * y)(0).real();
+    const double p_direct =
+        surf_post_op.GetInterfaceElectricFieldEnergy(idx, E, 1.0) / energy_elec;
+    CAPTURE(p_matrix, p_direct);
+    CHECK(p_matrix == Catch::Approx(p_direct).epsilon(1.0e-10));
+    num_nonzero += (p_direct > 0.0);
+  }
+  CHECK(num_nonzero == 4);
 }
 
 // Two lumped ports, one with L and C, and a domain energy postprocessing region, on the
@@ -5223,6 +5401,90 @@ TEST_CASE("RomOperator-AugmentedPencil-Eigenvalues", "[romoperator][Serial]")
   CHECK(std::abs(eval_unaug(root_minus)) < 1.0e-10);
 }
 
+// The reference admittance of a wave port is the admittance of its load at its terminal,
+// with the other basis vectors held at zero, after the elimination of its auxiliary states.
+// A basis vector constrains the Schur complement whatever its size in the field: the
+// imaginary part of a nearly real port mode, or a sample, on whose rows the load of a fit
+// with poles is singular, since it is realized on the directions of the boundary mass above
+// the rank tolerance.
+TEST_CASE("RomOperator-WavePortReferenceAdmittance", "[romoperator][Serial]")
+{
+  // Rows: the mode of port 2, the terminal of port 1, the mode of port 12 (whose label
+  // starts like those of port 1), a sample, the imaginary part of the mode of port 1, a
+  // sample which the boundary mass couples at 1e-15, a sample, and the mode of port 2.
+  const std::vector<std::string> labels = {
+      "waveport_2_re", "waveport_1_re",   "waveport_12_re",  "sample_e1_s0_re",
+      "waveport_1_im", "sample_e1_s0_im", "sample_e1_s1_re", "waveport_2_im"};
+  const long n = static_cast<long>(labels.size());
+  Eigen::MatrixXd M = Eigen::MatrixXd::Zero(n, n);
+  M(1, 1) = 1.0;
+  M(4, 4) = 0.2;
+  M(3, 3) = 0.5;
+  M(6, 6) = 0.8;
+  M(1, 4) = M(4, 1) = 0.1;
+  M(1, 3) = M(3, 1) = 0.3;
+  M(1, 6) = M(6, 1) = -0.2;
+  M(3, 4) = M(4, 3) = 0.05;
+  M(4, 6) = M(6, 4) = 0.02;
+  M(3, 6) = M(6, 3) = 0.1;
+  M(1, 5) = M(5, 1) = 1.0e-15;
+  M(5, 5) = 1.0e-30;
+
+  // The load of port 1 with its aux states, with the polynomial part on the kept directions
+  // too, as for an active port.
+  const std::complex<double> i1(0.0, 1.0);
+  const Eigen::MatrixXcd Mp_r = i1 * M.cast<std::complex<double>>();
+  RomOperatorTest::WavePortAuxBlock blk;
+  blk.port_idx = 1;
+  REQUIRE(RomOperatorTest::AddAuxBlockDirections(blk, Mp_r, 1.0e-12));
+  REQUIRE(blk.u_dirs.size() == 4);
+  blk.poles = {std::complex<double>(2.0, -0.5)};
+  blk.residues = {std::complex<double>(0.3, 0.1)};
+  const Eigen::MatrixXcd Mp_fit = RomOperatorTest::KeptDirectionsMass(blk, n);
+  const std::complex<double> alpha0(0.4, 0.1), alpha1(2.0, 0.0), alpha2(0.1, 0.0);
+  Eigen::MatrixXcd Kr = Eigen::MatrixXcd::Zero(n, n), Cr = Kr, Mr = Kr;
+  RomOperatorTest::ApplyComplexPolynomialFitCorrections(alpha0, alpha1, alpha2, Mp_fit, Kr,
+                                                        Cr, Mr);
+  std::vector<std::string> aux_labels;
+  const auto aug = RomOperatorTest::BuildAugmentedPencil(Kr, Cr, Mr, {blk}, aux_labels);
+
+  // The total labels end with aux states of ports 2 and 12, whose rows in this load are
+  // zero.
+  std::vector<std::string> total_labels = labels;
+  total_labels.insert(total_labels.end(), aux_labels.begin(), aux_labels.end());
+  total_labels.insert(total_labels.end(), {"waveport_2_p0d0", "waveport_12_p0d0"});
+  const long n_total = static_cast<long>(total_labels.size());
+  auto pad = [n_total](const Eigen::MatrixXcd &A)
+  {
+    auto B = std::make_unique<Eigen::MatrixXcd>(Eigen::MatrixXcd::Zero(n_total, n_total));
+    B->topLeftCorner(A.rows(), A.cols()) = A;
+    return B;
+  };
+  RomOperatorTest::NormalizedMatrices::PortLoad load;
+  load.L_inv = pad(aug.Kr);
+  load.R_inv = pad(aug.Cr);
+  load.C = pad(aug.Mr);
+
+  // The rows of the reference admittance are the terminal and the aux states of port 1.
+  const auto rows = RomOperatorTest::WavePortLoadRows(total_labels, labels.size(), 1);
+  CHECK(rows == std::vector<long>{1, 8, 9, 10, 11});
+
+  // With L⁻¹, R⁻¹ and C the pencil Kᵣ, Cᵣ and Mᵣ, the load is Y(s) = (Kᵣ + iω Cᵣ - ω² Mᵣ)
+  // / (iω) at s = iω. Eliminating the aux states leaves i kₙ(ω) P on the rows of the basis,
+  // with kₙ the fit and P the kept part of M, so the reference admittance is kₙ(ω) P₁₁ / ω.
+  // Over the imaginary part of the mode too, it would be kₙ(ω) (P₁₁ - P₁₄ P₄₁ / P₄₄) / ω,
+  // 5% smaller.
+  const double omega = 1.3;
+  const std::complex<double> kn = alpha0 + alpha1 * omega + alpha2 * omega * omega +
+                                  blk.residues[0] / (omega - blk.poles[0]);
+  const Eigen::MatrixXd P = Mp_fit.imag();
+  const std::complex<double> y_want = kn * P(1, 1) / omega;
+  const std::complex<double> y =
+      RomOperatorTest::WavePortReferenceAdmittance(load, rows, i1 * omega);
+  INFO("Y_ref " << y << ", expected " << y_want);
+  CHECK(std::abs(y - y_want) <= 1.0e-12 * std::abs(y_want));
+}
+
 namespace
 {
 
@@ -5408,4 +5670,1335 @@ TEST_CASE("RomOperator-SolveReducedSystem-Parallel", "[romoperator][Serial][Para
   {
     CHECK(x.isZero());
   }
+}
+
+// AdaptiveSaveBasis writes the PROM basis and its curl with the mesh files, and the reduced
+// solution coefficients of the online sweep. Check that these files, read back as a user
+// reads them, rebuild the expanded PROM solution E and B = -∇×E / (iω) in the units of the
+// regular grid function output.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator adaptive basis output rebuilds the expanded fields",
+                 "[postoperator][romoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  json setup_json = ReducedPostprocessingSetup(temp_dir);
+  IoData iodata(setup_json, false);
+  auto mesh = LoadScaleParMesh2(iodata, comm);
+  SpaceOperator space_op(iodata, mesh);
+  RomOperator rom_op(iodata, space_op, 4);
+  DrivenPostOperatorTest post_op(iodata, space_op);
+  const auto &units = iodata.units;
+  const double mesh_Lc0 = units.GetMeshLengthRelativeScale();
+
+  // The PROM from HDM solutions of both excitations at the ends of the band.
+  const auto &sample_f = iodata.solver.driven.sample_f;
+  REQUIRE(sample_f.size() == 2);
+  ComplexVector E(space_op.GetNDSpace().GetTrueVSize());
+  E.UseDevice(true);
+  for (int excitation_idx : {1, 2})
+  {
+    for (double omega : {sample_f.front(), sample_f.back()})
+    {
+      rom_op.SolveHDM(excitation_idx, omega, E);
+      rom_op.UpdatePROM(E, fmt::format("sample_e{:d}_{:.3e}", excitation_idx, omega));
+    }
+  }
+  const auto &basis = rom_op.GetBasis();
+  const std::size_t n = basis.size();
+  REQUIRE(n > 1);
+  post_op.WriteBasisGridFunctions(basis);
+
+  // The online sweep at frequencies away from the samples, where the PROM solution is a
+  // combination of all basis vectors, with the coefficients recorded as in the driver.
+  // The expanded fields are the references, in the units of the regular grid
+  // function output.
+  const std::vector<double> omega = {0.6 * sample_f.front() + 0.4 * sample_f.back(),
+                                     0.3 * sample_f.front() + 0.7 * sample_f.back()};
+  const auto &curl = space_op.GetCurlMatrix();
+  ComplexVector B(curl.Height());
+  B.UseDevice(true);
+  std::map<std::pair<int, std::size_t>, std::unique_ptr<GridFunction>> E_ref, B_ref;
+  for (std::size_t i = 0; i < omega.size(); i++)
+  {
+    rom_op.SolvePROM(omega[i]);
+    for (int excitation_idx : {1, 2})
+    {
+      post_op.RecordBasisCoefficients(excitation_idx, i, omega.size(),
+                                      rom_op.GetReducedSolution(excitation_idx));
+      rom_op.ExpandPROMSolution(excitation_idx, E);
+      curl.Mult(E.Real(), B.Real());
+      curl.Mult(E.Imag(), B.Imag());
+      B *= -1.0 / (1i * omega[i]);
+      auto &e = E_ref[{excitation_idx, i}];
+      e = std::make_unique<GridFunction>(space_op.GetNDSpace(), true);
+      e->Real().SetFromTrueDofs(E.Real());
+      e->Imag().SetFromTrueDofs(E.Imag());
+      ScaleGridFunction(mesh_Lc0, *e);
+      units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(*e);
+      auto &b = B_ref[{excitation_idx, i}];
+      b = std::make_unique<GridFunction>(space_op.GetCurlSpace(), true);
+      b->Real().SetFromTrueDofs(B.Real());
+      b->Imag().SetFromTrueDofs(B.Imag());
+      ScaleGridFunction(mesh_Lc0, *b);
+      units.DimensionalizeInPlace<Units::ValueType::FIELD_B>(*b);
+    }
+  }
+  post_op.WriteBasisCoefficients(omega);
+  Mpi::Barrier(comm);
+
+  // The coefficient table: one row per frequency, with the coefficients of both
+  // excitations.
+  std::ifstream csv_file(temp_dir / "rom-basis-coefficients.csv");
+  REQUIRE(csv_file.good());
+  std::stringstream csv;
+  csv << csv_file.rdbuf();
+  Table table(csv.str());
+  REQUIRE(table.n_cols() == 1 + 2 * 2 * n);
+  auto column = [&](std::string_view header)
+  {
+    auto it = std::ranges::find(table.begin(), table.end(), header, &Column::header_text);
+    REQUIRE(it != table.end());
+    REQUIRE(it->n_rows() == omega.size());
+    return it->data;
+  };
+  const auto f = column("f (GHz)");
+  const double unit_GHz =
+      units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) / (2.0 * std::numbers::pi);
+  for (std::size_t i = 0; i < omega.size(); i++)
+  {
+    CHECK_THAT(f[i], WithinRel(omega[i] * unit_GHz, 1.0e-15));
+  }
+  auto y_csv = [&](int excitation_idx, std::size_t i)
+  {
+    Eigen::VectorXcd yi(n);
+    for (std::size_t k = 0; k < n; k++)
+    {
+      const auto key = fmt::format("y[{:d}][{:d}]", k + 1, excitation_idx);
+      yi(k) = {column(fmt::format("Re{{{}}}", key))[i],
+               column(fmt::format("Im{{{}}}", key))[i]};
+    }
+    return yi;
+  };
+
+  // The basis files of this process go with its mesh file, in the input length unit.
+  const fs::path basis_dir = temp_dir / "gridfunction" / "driven" / "basis";
+  const int rank = Mpi::Rank(comm);
+  mfem::Mesh file_mesh((basis_dir / fmt::format("mesh.{:06d}", rank)).string(), 1, 0);
+  const mfem::ParMesh &pmesh = space_op.GetNDSpace().GetParMesh();
+  REQUIRE(file_mesh.GetNE() == pmesh.GetNE());
+  REQUIRE(file_mesh.GetNV() == pmesh.GetNV());
+  for (int v = 0; v < pmesh.GetNV(); v++)
+  {
+    for (int d = 0; d < pmesh.SpaceDimension(); d++)
+    {
+      CHECK_THAT(file_mesh.GetVertex(v)[d],
+                 WithinAbs(mesh_Lc0 * pmesh.GetVertex(v)[d], 1.0e-12 * mesh_Lc0));
+    }
+  }
+  auto basis_file = [&](const std::string &name, std::size_t k)
+  { return basis_dir / fmt::format("{}_{:06d}.gf.{:06d}", name, k + 1, rank); };
+  CHECK_FALSE(fs::exists(basis_file("E", n)));
+  CHECK_FALSE(fs::exists(basis_file("curlE", n)));
+
+  // Σₖ yₖ Fₖ from the written files F = E or curlE, as real and imaginary parts.
+  auto rebuild = [&](const std::string &name, const Eigen::VectorXcd &yi, int size)
+  {
+    mfem::Vector re(size), im(size);
+    re = 0.0;
+    im = 0.0;
+    for (std::size_t k = 0; k < n; k++)
+    {
+      std::ifstream in(basis_file(name, k));
+      REQUIRE(in.good());
+      mfem::GridFunction Fk(&file_mesh, in);
+      REQUIRE(Fk.Size() == size);
+      re.Add(yi(k).real(), Fk);
+      im.Add(yi(k).imag(), Fk);
+    }
+    return std::make_pair(re, im);
+  };
+  // A field of this process as the grid function output writes it, in the degrees of
+  // freedom of the written mesh (ParGridFunction::Save changes the sign of the degrees of
+  // freedom on shared entities whose orientation differs from the local one).
+  auto as_written = [&](const mfem::ParGridFunction &gf)
+  {
+    std::stringstream ss;
+    ss.precision(std::numeric_limits<double>::max_digits10);
+    gf.Save(ss);
+    mfem::GridFunction written(&file_mesh, ss);
+    return mfem::Vector(written);
+  };
+  auto relative_error = [&](const mfem::Vector &x, const mfem::Vector &ref)
+  {
+    mfem::Vector d(x);
+    d -= ref;
+    double nums[2] = {d * d, ref * ref};
+    Mpi::GlobalSum(2, nums, comm);
+    REQUIRE(nums[1] > 0.0);
+    return std::sqrt(nums[0] / nums[1]);
+  };
+  for (std::size_t i = 0; i < omega.size(); i++)
+  {
+    for (int excitation_idx : {1, 2})
+    {
+      CAPTURE(i, excitation_idx);
+      const Eigen::VectorXcd yi = y_csv(excitation_idx, i);
+      const auto &e = *E_ref.at({excitation_idx, i});
+      const auto &b = *B_ref.at({excitation_idx, i});
+
+      // E = Σₖ yₖ Eₖ, at full precision.
+      auto [E_re, E_im] = rebuild("E", yi, e.Real().Size());
+      CHECK(relative_error(E_re, as_written(e.Real())) < 1.0e-10);
+      CHECK(relative_error(E_im, as_written(e.Imag())) < 1.0e-10);
+
+      // B = (i / ω) Σₖ yₖ ∇×Eₖ, with ω in rad/s from the frequency of the table. On this
+      // small mesh at GHz frequencies the field is nearly curl free, so the discrete curl
+      // is a small difference of large edge values, and the curl of the sum and the sum of
+      // the curls differ by round-off amplified by about (c₀ / ωL)², here up to 2e-8. Wrong
+      // units, signs, or ordering give O(1) errors.
+      auto [C_re, C_im] = rebuild("curlE", yi, b.Real().Size());
+      const double omega_SI = 2.0 * std::numbers::pi * 1.0e9 * f[i];
+      mfem::Vector B_re(C_im), B_im(C_re);
+      B_re *= -1.0 / omega_SI;
+      B_im *= 1.0 / omega_SI;
+      CHECK(relative_error(B_re, as_written(b.Real())) < 1.0e-6);
+      CHECK(relative_error(B_im, as_written(b.Imag())) < 1.0e-6);
+    }
+  }
+}
+
+// =============================================================================
+// QUASISTATIC ANCHOR SOLVES
+// =============================================================================
+
+TEST_CASE("RomOperator-Synthesis-AnchorOnCapOnlyPortRejected", "[romoperator][Serial]")
+{
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", "."}};
+  setup_json["Model"] = {{"Mesh", "placeholder.msh"}};
+  setup_json["Domains"] = {
+      {"Materials", json::array({json::object(
+                        {{"Attributes", json::array({1})}, {"Permittivity", 1.0}})})}};
+  setup_json["Boundaries"] = {
+      {"LumpedPort", json::array({json::object({{"Index", 1},
+                                                {"C", 1.0e-12},
+                                                {"SynthesisAnchor", true},
+                                                {"Attributes", json::array({100})},
+                                                {"Direction", "+X"}})})}};
+  setup_json["Solver"] = {{"Order", 1UL},
+                          {"Driven",
+                           {{"AdaptiveTol", 1e-3},
+                            {"AdaptiveCircuitSynthesis", true},
+                            {"MinFreq", 2.0},
+                            {"MaxFreq", 32.0},
+                            {"FreqStep", 1.0}}}};
+
+  CHECK_THROWS_WITH((IoData{setup_json, false}),
+                    Catch::Matchers::ContainsSubstring("SynthesisAnchor"));
+}
+
+TEST_CASE("RomOperator-Synthesis-AnchorOnExcludedPortRejected", "[romoperator][Serial]")
+{
+  // A port excluded from synthesis, or inactive, which leaves its inductance out of the
+  // model.
+  const std::string excluded = GENERATE("IncludeInSynthesis", "Active");
+  CAPTURE(excluded);
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", "."}};
+  setup_json["Model"] = {{"Mesh", "placeholder.msh"}};
+  setup_json["Domains"] = {
+      {"Materials", json::array({json::object(
+                        {{"Attributes", json::array({1})}, {"Permittivity", 1.0}})})}};
+  setup_json["Boundaries"] = {
+      {"LumpedPort", json::array({json::object({{"Index", 1},
+                                                {"L", 25.0e-9},
+                                                {"SynthesisAnchor", true},
+                                                {excluded, false},
+                                                {"Attributes", json::array({100})},
+                                                {"Direction", "+X"}})})}};
+  setup_json["Solver"] = {{"Order", 1UL},
+                          {"Driven",
+                           {{"AdaptiveTol", 1e-3},
+                            {"AdaptiveCircuitSynthesis", true},
+                            {"MinFreq", 2.0},
+                            {"MaxFreq", 32.0},
+                            {"FreqStep", 1.0}}}};
+
+  CHECK_THROWS_WITH((IoData{setup_json, false}),
+                    Catch::Matchers::ContainsSubstring("SynthesisAnchor") &&
+                        Catch::Matchers::ContainsSubstring(excluded));
+}
+
+TEST_CASE("RomOperator-Synthesis-AnchorWithPMLRejected", "[romoperator][Serial]")
+{
+  // The quasistatic anchor solves need the static limit of the model, which the stretch of
+  // a PML region does not have.
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", "."}};
+  setup_json["Model"] = {{"Mesh", "placeholder.msh"}};
+  setup_json["Domains"] = {
+      {"Materials", json::array({json::object(
+                        {{"Attributes", json::array({1, 2})}, {"Permittivity", 1.0}})})},
+      {"PML", json::array({json::object({{"Attributes", json::array({2})}})})}};
+  setup_json["Boundaries"] = {
+      {"LumpedPort", json::array({json::object({{"Index", 1},
+                                                {"L", 1.0e-9},
+                                                {"SynthesisAnchor", true},
+                                                {"Attributes", json::array({100})},
+                                                {"Direction", "+X"}})})}};
+  setup_json["Solver"] = {{"Order", 1UL},
+                          {"Driven",
+                           {{"AdaptiveTol", 1e-3},
+                            {"AdaptiveCircuitSynthesis", true},
+                            {"MinFreq", 2.0},
+                            {"MaxFreq", 32.0},
+                            {"FreqStep", 1.0}}}};
+
+  CHECK_THROWS_WITH((IoData{setup_json, false}),
+                    Catch::Matchers::ContainsSubstring("PML regions"));
+  setup_json["Domains"].erase("PML");
+  CHECK_NOTHROW(IoData{setup_json, false});
+
+  // Without circuit synthesis, the anchor only has no effect.
+  setup_json["Domains"]["PML"] =
+      json::array({json::object({{"Attributes", json::array({2})}})});
+  setup_json["Solver"]["Driven"]["AdaptiveCircuitSynthesis"] = false;
+  CHECK_NOTHROW(IoData{setup_json, false});
+}
+
+// The samples of an excitation index span the quasistatic response to the combined drive of
+// its ports, so that of the k ports with an inductance under an index, k - 1 need an
+// anchor, and so does a port with an inductance which is not excited: the configuration
+// warns of the ports with an inductance without an anchor which are not excited, or two or
+// more of which share an excitation index.
+TEST_CASE("RomOperator-Synthesis-AnchorWarnings", "[romoperator][Serial]")
+{
+  auto Port = [](int idx, int excitation, bool anchor)
+  {
+    json port = json::object({{"Index", idx},
+                              {"R", 50.0},
+                              {"L", 10.0e-9},
+                              {"SynthesisAnchor", anchor},
+                              {"Attributes", json::array({100 + idx})},
+                              {"Direction", "+X"}});
+    if (excitation > 0)
+    {
+      port["Excitation"] = excitation;
+    }
+    return port;
+  };
+  auto Warnings = [](const json &ports)
+  {
+    json setup_json;
+    setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", "."}};
+    setup_json["Model"] = {{"Mesh", "placeholder.msh"}};
+    setup_json["Domains"] = {
+        {"Materials", json::array({json::object(
+                          {{"Attributes", json::array({1})}, {"Permittivity", 1.0}})})}};
+    setup_json["Boundaries"] = {{"LumpedPort", ports}};
+    setup_json["Solver"] = {{"Order", 1UL},
+                            {"Driven",
+                             {{"AdaptiveTol", 1e-3},
+                              {"AdaptiveCircuitSynthesis", true},
+                              {"MinFreq", 2.0},
+                              {"MaxFreq", 32.0},
+                              {"FreqStep", 1.0}}}};
+    return test::CaptureStdout([&] { IoData iodata(setup_json, false); });
+  };
+  const std::string warning = "an inductance and";
+
+  // Two ports under an excitation index need one anchor, and three need two.
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 1, false)})),
+             ContainsSubstring("Lumped ports 1, 2 have an inductance and share excitation "
+                               "index 1"));
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 1, true)})),
+             !ContainsSubstring(warning));
+  CHECK_THAT(
+      Warnings(json::array({Port(1, 1, true), Port(2, 1, false), Port(3, 1, false)})),
+      ContainsSubstring("Lumped ports 2, 3 have an inductance and share excitation "
+                        "index 1"));
+  CHECK_THAT(Warnings(json::array({Port(1, 1, true), Port(2, 1, false), Port(3, 1, true)})),
+             !ContainsSubstring(warning));
+
+  // A port which is the only one under its excitation index needs none, and a port which is
+  // not excited one.
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 2, false)})),
+             !ContainsSubstring(warning));
+  CHECK_THAT(
+      Warnings(json::array({Port(1, 1, false), Port(2, 0, false), Port(3, 0, false)})),
+      ContainsSubstring("Lumped ports 2, 3 have an inductance and are not excited"));
+  CHECK_THAT(Warnings(json::array({Port(1, 1, false), Port(2, 0, true)})),
+             !ContainsSubstring(warning));
+}
+
+// "AdaptiveCircuitSynthesisAnchorFreq" is a screening frequency or a list of them, parsed
+// in ascending order, with 0 for the default frequency, one tenth of the lowest sweep
+// frequency, which drops a repeat of it. An empty list, a negative frequency and a
+// repeated one are rejected, by the schema and by the parser, and a lowest frequency below
+// a thousandth of the lowest sweep frequency by the parser.
+TEST_CASE("RomOperator-Synthesis-AnchorFreqList", "[romoperator][Serial]")
+{
+  auto MakeConfig = [](const json &anchor_freq)
+  {
+    json setup_json;
+    setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", "."}};
+    setup_json["Model"] = {{"Mesh", "placeholder.msh"}};
+    setup_json["Domains"] = {
+        {"Materials", json::array({json::object(
+                          {{"Attributes", json::array({1})}, {"Permittivity", 1.0}})})}};
+    setup_json["Boundaries"] = {
+        {"LumpedPort", json::array({json::object({{"Index", 1},
+                                                  {"L", 25.0e-9},
+                                                  {"SynthesisAnchor", true},
+                                                  {"Attributes", json::array({100})},
+                                                  {"Direction", "+X"}})})}};
+    setup_json["Solver"] = {{"Order", 1UL},
+                            {"Driven",
+                             {{"AdaptiveTol", 1e-3},
+                              {"AdaptiveCircuitSynthesis", true},
+                              {"AdaptiveCircuitSynthesisAnchorFreq", anchor_freq},
+                              {"MinFreq", 2.0},
+                              {"MaxFreq", 32.0},
+                              {"FreqStep", 1.0}}}};
+    return setup_json;
+  };
+
+  {
+    const auto config = MakeConfig(0.5);
+    CHECK(ValidateConfig(config).empty());
+    IoData iodata(config, false);
+    CHECK(iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq ==
+          std::vector<double>{0.5});
+  }
+  {
+    const auto config = MakeConfig(json::array({300.0, 0.0, 30.0}));
+    CHECK(ValidateConfig(config).empty());
+    IoData iodata(config, false);
+    CHECK(iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq ==
+          std::vector<double>{0.2, 30.0, 300.0});
+  }
+  {
+    IoData iodata(MakeConfig(json::array({0.0, 0.2})), false);
+    CHECK(iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq ==
+          std::vector<double>{0.2});
+  }
+  {
+    // The resolved configuration records the frequencies which are used, for the default
+    // too, but only with circuit synthesis.
+    auto config = MakeConfig(0.0);
+    config["Solver"]["Driven"].erase("AdaptiveCircuitSynthesisAnchorFreq");
+    IoData iodata(config, false);
+    CHECK(IoData::ConcretizeDefaults(
+              iodata, config)["Solver"]["Driven"]["AdaptiveCircuitSynthesisAnchorFreq"] ==
+          json(0.2));
+    config["Solver"]["Driven"]["AdaptiveCircuitSynthesis"] = false;
+    config["Boundaries"]["LumpedPort"][0]["SynthesisAnchor"] = false;
+    IoData iodata_no_synthesis(config, false);
+    CHECK_FALSE(IoData::ConcretizeDefaults(iodata_no_synthesis, config)["Solver"]["Driven"]
+                    .contains("AdaptiveCircuitSynthesisAnchorFreq"));
+  }
+  {
+    // At least a thousandth of the lowest sweep frequency, 2 GHz.
+    IoData iodata(MakeConfig(json::array({0.002, 3.0})), false);
+    CHECK(iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq ==
+          std::vector<double>{0.002, 3.0});
+    CHECK_THROWS_WITH(
+        (IoData{MakeConfig(json::array({0.0019, 3.0})), false}),
+        Catch::Matchers::ContainsSubstring("AdaptiveCircuitSynthesisAnchorFreq"));
+  }
+  for (const auto &anchor_freq :
+       {json::array(), json::array({-1.0}), json::array({30.0, 0.0, 30.0})})
+  {
+    CAPTURE(anchor_freq.dump());
+    CHECK_FALSE(ValidateConfig(MakeConfig(anchor_freq)).empty());
+    CHECK_THROWS_WITH(
+        (IoData{MakeConfig(anchor_freq), false}),
+        Catch::Matchers::ContainsSubstring("AdaptiveCircuitSynthesisAnchorFreq"));
+  }
+}
+
+// The anchor column solves the screened system (K + ν²M) x = b_p for the drive b_p = W v_p
+// of the port node, whose projection onto the W-orthonormal basis is the port row: the
+// coordinates c of x = V c then satisfy (Kr + ν²Mr) c = s e_p, whatever the other basis
+// vectors are.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator-Synthesis-AnchorSolvesScreenedSystem",
+                 "[romoperator][Serial][Parallel]")
+{
+  MPI_Comm world_comm = Mpi::World();
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  setup_json["Model"] = {
+      {"Mesh", fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_3_2_1_tet.msh"},
+      {"L0", 1.0e-2},
+      {"Refinement", json::object({})}};
+  setup_json["Domains"] = {
+      {"Materials",
+       json::array({json::object({{"Attributes", json::array({1, 2, 3, 4, 5, 6})},
+                                  {"Permeability", 1.0},
+                                  {"Permittivity", 4.0}})})}};
+  setup_json["Boundaries"] = {
+      {"LumpedPort",
+       json::array({json::object(
+           {{"Index", 1},
+            {"L", 10.0e-9},
+            {"C", 1.0e-12},
+            {"SynthesisAnchor", true},
+            {"Excitation", uint(1)},
+            {"Elements", json::array({json::object({{"Attributes", json::array({14})},
+                                                    {"Direction", "+Z"}})})}})})}};
+  setup_json["Solver"] = {
+      {"Order", 2UL},
+      {"Device", "CPU"},
+      {"Driven",
+       {{"AdaptiveTol", 1.0e-3},
+        {"AdaptiveCircuitSynthesis", true},
+        {"MinFreq", 1.0},
+        {"MaxFreq", 3.0},
+        {"FreqStep", 0.5}}},
+      {"Linear",
+       {{"Type", "Default"}, {"KSPType", "GMRES"}, {"MaxIts", 500}, {"Tol", 1.0e-12}}}};
+
+  IoData iodata(setup_json, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, world_comm);
+  SpaceOperator space_op(iodata, mesh_io);
+  RomOperatorTest prom_op(iodata, space_op, 10);
+  prom_op.AddLumpedPortModesForSynthesis();
+  const double nu = 0.1 * iodata.solver.driven.sample_f.front();
+  prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
+  for (int seed : {42, 44})
+  {
+    ComplexVector sample(space_op.GetNDSpace().GetTrueVSize());
+    sample.UseDevice(true);
+    linalg::SetRandom(world_comm, sample.Real(), seed);
+    linalg::SetRandom(world_comm, sample.Imag(), seed + 1);
+    prom_op.UpdatePROM(sample, fmt::format("sample_{:d}", seed));
+  }
+  const auto &labels = prom_op.GetNodeLabels();
+  REQUIRE(labels.size() == 6);
+  REQUIRE(labels[0] == "port_1_re");
+  REQUIRE(labels[1] == "anchor_1_re");
+
+  const Eigen::VectorXd c = prom_op.GetOrthR().col(1);
+  const Eigen::VectorXd r = (prom_op.GetKr().real() + nu * nu * prom_op.GetMr().real()) * c;
+  CAPTURE(r.transpose());
+  REQUIRE(std::abs(r(0)) > 0.0);
+  CHECK(r.tail(r.size() - 1).norm() <= 1.0e-8 * std::abs(r(0)));
+}
+
+// A port with a negative inductance, for example the linearized inductance of a Josephson
+// junction biased at a phase beyond π/2, can be anchored as well, here the second of two
+// ports (an excited port must have a nonnegative inductance). The negative inductance makes
+// the screened system (K + ν²M) indefinite, but away from ν² = −ω_m² for the modes of the
+// linearized model with ω_m² < 0 it is nonsingular, and the anchor still solves it, with
+// (Kr + ν²Mr) c = s e_p in the reduced basis as for a positive inductance. A negative
+// per-square inductance is accepted too.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator-Synthesis-AnchorWithNegativeInductance",
+                 "[romoperator][Serial][Parallel]")
+{
+  const double L = GENERATE(10.0e-9, -10.0e-9);
+  CAPTURE(L);
+  MPI_Comm world_comm = Mpi::World();
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  setup_json["Model"] = {
+      {"Mesh", fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_3_2_1_tet.msh"},
+      {"L0", 1.0e-2},
+      {"Refinement", json::object({})}};
+  setup_json["Domains"] = {
+      {"Materials",
+       json::array({json::object({{"Attributes", json::array({1, 2, 3, 4, 5, 6})},
+                                  {"Permeability", 1.0},
+                                  {"Permittivity", 4.0}})})}};
+  // The ports are on boundary attributes 1 and 14, which share no vertex.
+  setup_json["Boundaries"] = {
+      {"LumpedPort",
+       json::array(
+           {json::object(
+                {{"Index", 1},
+                 {"R", 50.0},
+                 {"Excitation", uint(1)},
+                 {"Elements", json::array({json::object({{"Attributes", json::array({1})},
+                                                         {"Direction", "+Y"}})})}}),
+            json::object(
+                {{"Index", 2},
+                 {"L", L},
+                 {"C", 1.0e-12},
+                 {"SynthesisAnchor", true},
+                 {"Elements", json::array({json::object({{"Attributes", json::array({14})},
+                                                         {"Direction", "+Z"}})})}})})}};
+  setup_json["Solver"] = {
+      {"Order", 2UL},
+      {"Device", "CPU"},
+      {"Driven",
+       {{"AdaptiveTol", 1.0e-3},
+        {"AdaptiveCircuitSynthesis", true},
+        {"MinFreq", 1.0},
+        {"MaxFreq", 3.0},
+        {"FreqStep", 0.5}}},
+      {"Linear",
+       {{"Type", "Default"}, {"KSPType", "GMRES"}, {"MaxIts", 500}, {"Tol", 1.0e-12}}}};
+  {
+    json per_square = setup_json;
+    auto &port = per_square["Boundaries"]["LumpedPort"][1];
+    port.erase("L");
+    port.erase("C");
+    port["Ls"] = L;
+    CHECK_NOTHROW(IoData(per_square, false));
+  }
+
+  IoData iodata(setup_json, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, world_comm);
+  SpaceOperator space_op(iodata, mesh_io);
+  RomOperatorTest prom_op(iodata, space_op, 10);
+  prom_op.AddLumpedPortModesForSynthesis();
+  const double nu = 0.1 * iodata.solver.driven.sample_f.front();
+  prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
+  for (int seed : {42, 44})
+  {
+    ComplexVector sample(space_op.GetNDSpace().GetTrueVSize());
+    sample.UseDevice(true);
+    linalg::SetRandom(world_comm, sample.Real(), seed);
+    linalg::SetRandom(world_comm, sample.Imag(), seed + 1);
+    prom_op.UpdatePROM(sample, fmt::format("sample_{:d}", seed));
+  }
+  const auto &labels = prom_op.GetNodeLabels();
+  REQUIRE(labels.size() == 7);
+  REQUIRE(labels[0] == "port_1_re");
+  REQUIRE(labels[1] == "port_2_re");
+  REQUIRE(labels[2] == "anchor_2_re");
+
+  const Eigen::VectorXd c = prom_op.GetOrthR().col(2);
+  Eigen::VectorXd r = (prom_op.GetKr().real() + nu * nu * prom_op.GetMr().real()) * c;
+  CAPTURE(r.transpose());
+  const double r_port = r(1);
+  REQUIRE(std::abs(r_port) > 0.0);
+  r(1) = 0.0;
+  CHECK(r.norm() <= 1.0e-8 * std::abs(r_port));
+}
+
+// With several screening frequencies, the lowest gives the quasistatic anchor anchor_1_re,
+// the same as alone, and each other frequency ν_k adds the screened response of the port
+// at that frequency, anchor_1_nu<k>_re, whose
+// coordinates c satisfy (Kr + ν_k²Mr) c = s e_p whatever the other basis vectors are. The
+// screened response of the port at any imaginary frequency iκ, e_pᵀ (Kr + κ²Mr)⁻¹ e_p,
+// which is a lower bound in any basis, can then only increase.
+TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator-Synthesis-AnchorFrequencies",
+                 "[romoperator][Serial][Parallel]")
+{
+  MPI_Comm world_comm = Mpi::World();
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  setup_json["Model"] = {
+      {"Mesh", fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_3_2_1_tet.msh"},
+      {"L0", 1.0e-2},
+      {"Refinement", json::object({})}};
+  setup_json["Domains"] = {
+      {"Materials",
+       json::array({json::object({{"Attributes", json::array({1, 2, 3, 4, 5, 6})},
+                                  {"Permeability", 1.0},
+                                  {"Permittivity", 4.0}})})}};
+  setup_json["Boundaries"] = {
+      {"LumpedPort",
+       json::array({json::object(
+           {{"Index", 1},
+            {"L", 10.0e-9},
+            {"C", 1.0e-12},
+            {"SynthesisAnchor", true},
+            {"Excitation", uint(1)},
+            {"Elements", json::array({json::object({{"Attributes", json::array({14})},
+                                                    {"Direction", "+Z"}})})}})})}};
+  setup_json["Solver"] = {
+      {"Order", 2UL},
+      {"Device", "CPU"},
+      {"Driven",
+       {{"AdaptiveTol", 1.0e-3},
+        {"AdaptiveCircuitSynthesis", true},
+        {"AdaptiveCircuitSynthesisAnchorFreq", json::array({30.0, 0.0, 3.0})},
+        {"MinFreq", 1.0},
+        {"MaxFreq", 3.0},
+        {"FreqStep", 0.5}}},
+      {"Linear",
+       {{"Type", "Default"}, {"KSPType", "GMRES"}, {"MaxIts", 500}, {"Tol", 1.0e-12}}}};
+
+  IoData iodata(setup_json, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, world_comm);
+  SpaceOperator space_op(iodata, mesh_io);
+  const auto &nu = iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq;
+  REQUIRE(nu.size() == 3);
+  auto BuildPROM = [&](const std::vector<double> &nu_s)
+  {
+    auto prom_op = std::make_unique<RomOperatorTest>(iodata, space_op, 10);
+    prom_op->AddLumpedPortModesForSynthesis();
+    prom_op->AddLumpedPortAnchorModesForSynthesis(nu_s);
+    for (int seed : {42, 44})
+    {
+      ComplexVector sample(space_op.GetNDSpace().GetTrueVSize());
+      sample.UseDevice(true);
+      linalg::SetRandom(world_comm, sample.Real(), seed);
+      linalg::SetRandom(world_comm, sample.Imag(), seed + 1);
+      prom_op->UpdatePROM(sample, fmt::format("sample_{:d}", seed));
+    }
+    return prom_op;
+  };
+  const auto prom_all = BuildPROM(nu);
+  const auto prom_one = BuildPROM({nu.front()});
+
+  const auto &labels = prom_all->GetNodeLabels();
+  REQUIRE(labels.size() == 8);
+  CHECK(labels[0] == "port_1_re");
+  CHECK(labels[1] == "anchor_1_re");
+  CHECK(labels[2] == "anchor_1_nu1_re");
+  CHECK(labels[3] == "anchor_1_nu2_re");
+  CHECK(prom_one->GetNodeLabels().size() == 6);
+
+  // The quasistatic anchor does not depend on the other frequencies.
+  const Eigen::VectorXd c0 = prom_all->GetOrthR().col(1).head(2);
+  CHECK((c0 - prom_one->GetOrthR().col(1).head(2)).norm() <= 1.0e-12 * c0.norm());
+
+  // Each anchor solves its screened system.
+  const Eigen::MatrixXd Kr = prom_all->GetKr().real(), Mr = prom_all->GetMr().real();
+  for (std::size_t k = 0; k < nu.size(); k++)
+  {
+    CAPTURE(k);
+    const Eigen::VectorXd c = prom_all->GetOrthR().col(1 + k);
+    const Eigen::VectorXd r = (Kr + nu[k] * nu[k] * Mr) * c;
+    REQUIRE(std::abs(r(0)) > 0.0);
+    CHECK(r.tail(r.size() - 1).norm() <= 1.0e-8 * std::abs(r(0)));
+  }
+
+  // The screened response of the port between the two upper frequencies is a lower bound
+  // which the added vectors raise.
+  const double kappa = std::sqrt(nu[1] * nu[2]);
+  auto Response = [kappa](const RomOperatorTest &prom_op)
+  {
+    const Eigen::MatrixXd A =
+        prom_op.GetKr().real() + kappa * kappa * prom_op.GetMr().real();
+    return Eigen::VectorXd(A.ldlt().solve(Eigen::VectorXd::Unit(A.rows(), 0)))(0);
+  };
+  const double response_all = Response(*prom_all), response_one = Response(*prom_one);
+  CAPTURE(response_all, response_one);
+  CHECK(response_one > 0.0);
+  CHECK(response_all >= response_one * (1.0 - 1.0e-12));
+}
+
+// =============================================================================
+// ANCHOR SOLVES WITH FREQUENCY-DEPENDENT BOUNDARIES
+// =============================================================================
+
+namespace
+{
+
+// Driven circuit-synthesis configuration on the unit cube, 1 mm across, with an inductive,
+// anchored lumped port on attribute 100 and the given boundary conditions on the other
+// faces. The size keeps the anchor systems well conditioned at the screening frequencies
+// of these tests: in a cube 1 µm across, ν L / c is below 1e-3 at 30 GHz, and anchors which
+// are equal in exact arithmetic differ by up to 1e-6 between sparse direct solvers.
+json AnchorCubeConfig(const std::string &output, const json &boundaries)
+{
+  json setup_json;
+  setup_json["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", output}};
+  setup_json["Model"] = {
+      {"Mesh", fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_1_1_1_tet.msh"},
+      {"L0", 1.0e-3},
+      {"Refinement", json::object({})}};
+  setup_json["Domains"] = {
+      {"Materials", json::array({json::object({{"Attributes", json::array({1})},
+                                               {"Permeability", 1.0},
+                                               {"Permittivity", 1.0}})})}};
+  setup_json["Boundaries"] = boundaries;
+  setup_json["Boundaries"]["LumpedPort"] =
+      json::array({json::object({{"Index", 1},
+                                 {"L", 25.0e-9},
+                                 {"SynthesisAnchor", true},
+                                 {"Excitation", uint(1)},
+                                 {"Attributes", json::array({100})},
+                                 {"Direction", "+X"}})});
+  setup_json["Solver"] = {
+      {"Order", 1UL},
+      {"Device", "CPU"},
+      {"Driven",
+       {{"AdaptiveTol", 1e-3},
+        {"AdaptiveCircuitSynthesis", true},
+        {"MinFreq", 2.0},
+        {"MaxFreq", 32.0},
+        {"FreqStep", 1.0}}},
+      {"Linear",
+       {{"Type", "Default"}, {"KSPType", "GMRES"}, {"MaxIts", 500}, {"Tol", 1e-12}}}};
+  return setup_json;
+}
+
+// The anchor column (basis vector 1, after the single port mode) for the given
+// configuration.
+Vector ComputeAnchorColumn(const json &setup_json)
+{
+  IoData iodata(setup_json, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh_io);
+  RomOperatorTest prom_op(iodata, space_op, 100);
+  prom_op.AddLumpedPortModesForSynthesis();
+  prom_op.AddLumpedPortAnchorModesForSynthesis(0.1 * iodata.solver.driven.sample_f.front());
+  REQUIRE(prom_op.GetReducedDimension() == 2);
+  REQUIRE(prom_op.GetNodeLabels().back() == "anchor_1_re");
+  return prom_op.GetVectors().at(1);
+}
+
+double RelativeDifference(const Vector &a, const Vector &b)
+{
+  REQUIRE(a.Size() == b.Size());
+  Vector d(a);
+  d -= b;
+  const double na = std::sqrt(linalg::Dot(Mpi::World(), a, a));
+  REQUIRE(na > 0.0);
+  return std::sqrt(linalg::Dot(Mpi::World(), d, d)) / na;
+}
+
+// The anchor columns (basis vectors 1, 2, ..., after the single port mode) for the given
+// configuration, at its anchor frequencies.
+std::vector<Vector> ComputeAnchorColumns(const json &setup_json)
+{
+  IoData iodata(setup_json, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh_io);
+  RomOperatorTest prom_op(iodata, space_op, 100);
+  prom_op.AddLumpedPortModesForSynthesis();
+  const auto &nu = iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq;
+  prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
+  REQUIRE(prom_op.GetReducedDimension() == 1 + nu.size());
+  const auto &V = prom_op.GetVectors();
+  return {V.begin() + 1, V.begin() + 1 + nu.size()};
+}
+
+// Purely inductive sheet, Zs(s) = s·Ls, as an Impedance boundary (stiffness 1/Ls) or a
+// RationalImpedance (Robin coefficient g(s) = 1/Ls, a constant in A2).
+constexpr double sheet_Ls = 2.0e-9;
+
+json InductiveImpedance(int attr)
+{
+  return json::array(
+      {json::object({{"Attributes", json::array({attr})}, {"Ls", sheet_Ls}})});
+}
+
+json InductiveRationalImpedance(int attr)
+{
+  return json::array({json::object({{"Attributes", json::array({attr})},
+                                    {"Numerator", json::array({sheet_Ls, 0.0})},
+                                    {"Denominator", json::array({1.0})}})});
+}
+
+// Parallel LC sheet, Ys(s) = 1/(s·Ls) + s·Cs, as an Impedance boundary (stiffness 1/Ls,
+// mass Cs) or a RationalImpedance, Zs(s) = s·Ls / (1 + s²·Ls·Cs), whose Robin coefficient
+// g(s) = 1/Ls + s²·Cs is the polynomial part of its quotient.
+constexpr double sheet_Cs = 1.0e-15;
+json ParallelLCImpedance(int attr)
+{
+  return json::array({json::object(
+      {{"Attributes", json::array({attr})}, {"Ls", sheet_Ls}, {"Cs", sheet_Cs}})});
+}
+json ParallelLCRationalImpedance(int attr)
+{
+  return json::array(
+      {json::object({{"Attributes", json::array({attr})},
+                     {"Numerator", json::array({sheet_Ls, 0.0})},
+                     {"Denominator", json::array({sheet_Ls * sheet_Cs, 0.0, 1.0})}})});
+}
+
+}  // namespace
+
+// The anchor solve evaluates frequency-dependent boundaries at their quasistatic (DC)
+// limit. Second-order farfield and surface conductivity are singular at ω = 0 and a
+// resistive rational impedance has no DC term: none may enter the static operator at
+// ω = 0 (surface conductivity enters the anchor solves at the screening frequency
+// instead), and the anchor solve must stay finite (its preconditioner must not evaluate
+// them at ω = 0).
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorWithFrequencyDependentBoundaries",
+                 "[romoperator][Serial]")
+{
+  json boundaries;
+  boundaries["Absorbing"] = {{"Order", 2}, {"Attributes", json::array({101})}};
+  boundaries["Conductivity"] = json::array(
+      {json::object({{"Attributes", json::array({102})}, {"Conductivity", 5.8e7}})});
+  boundaries["RationalImpedance"] =
+      json::array({json::object({{"Attributes", json::array({103})},
+                                 {"Numerator", json::array({50.0})},
+                                 {"Denominator", json::array({1.0})}})});
+  const auto setup_json = AnchorCubeConfig(temp_dir, boundaries);
+
+  {
+    IoData iodata(setup_json, false);
+    auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
+    SpaceOperator space_op(iodata, mesh_io);
+    CHECK(space_op.GetExtraSystemMatrix(SpaceOperator::QuasistaticLimit{},
+                                        Operator::DIAG_ZERO) == nullptr);
+  }
+  const auto v = ComputeAnchorColumn(setup_json);
+  const double norm = std::sqrt(linalg::Dot(Mpi::World(), v, v));
+  CHECK(std::isfinite(norm));
+  CHECK(norm > 0.0);
+}
+
+// Surface conductivity, which vanishes at DC, enters the anchor solves at the screening
+// frequency, where a good conductor is nearly PEC: with a copper lid on the cube, 1 cm
+// across, whose skin depth is about 5 µm there, the anchor is close to that with a PEC lid,
+// and not to that with an open one.
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorWithConductivity", "[romoperator][Serial]")
+{
+  auto Config = [this](const json &boundaries)
+  {
+    auto setup_json = AnchorCubeConfig(temp_dir, boundaries);
+    setup_json["Model"]["L0"] = 1.0e-2;
+    return setup_json;
+  };
+  json conductivity, pec;
+  conductivity["Conductivity"] = json::array(
+      {json::object({{"Attributes", json::array({101})}, {"Conductivity", 5.8e7}})});
+  pec["PEC"] = {{"Attributes", json::array({101})}};
+  const auto v_conductivity = ComputeAnchorColumn(Config(conductivity));
+  const auto v_pec = ComputeAnchorColumn(Config(pec));
+  const auto v_open = ComputeAnchorColumn(Config(json::object()));
+  const double d_pec = RelativeDifference(v_conductivity, v_pec);
+  const double d_open = RelativeDifference(v_conductivity, v_open);
+  CAPTURE(d_pec, d_open);
+  CHECK(d_open > 0.1);
+  CHECK(d_pec < 1.0e-4);
+}
+
+// An inductive rational surface impedance carries DC current, so it must enter the anchor
+// solve through its DC Robin term 1/Ls: a RationalImpedance sheet must give the same anchor
+// as the equivalent Impedance sheet, whose 1/Ls term is part of the stiffness matrix.
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorInductiveRationalImpedance",
+                 "[romoperator][Serial]")
+{
+  json impedance, rational;
+  impedance["Impedance"] = InductiveImpedance(101);
+  rational["RationalImpedance"] = InductiveRationalImpedance(101);
+  const auto v_impedance = ComputeAnchorColumn(AnchorCubeConfig(temp_dir, impedance));
+  const auto v_rational = ComputeAnchorColumn(AnchorCubeConfig(temp_dir, rational));
+  CHECK(RelativeDifference(v_impedance, v_rational) < 1.0e-8);
+
+  // The DC Robin term must actually matter: without the sheet, the anchor differs.
+  const auto v_open = ComputeAnchorColumn(AnchorCubeConfig(temp_dir, json::object()));
+  CHECK(RelativeDifference(v_impedance, v_open) > 1.0e-3);
+}
+
+// The capacitive term of a rational surface impedance, which circuit synthesis puts in the
+// capacitance matrix, enters the anchor solves with the screening term: a parallel LC sheet
+// as a RationalImpedance must give the anchors of the equivalent Impedance sheet, whose Cs
+// is part of the mass matrix, also at a screening frequency at which the capacitance
+// matters, here about 7% of the Robin coefficient.
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorParallelLCRationalImpedance",
+                 "[romoperator][Serial]")
+{
+  auto Config = [this](const json &sheet)
+  {
+    json boundaries;
+    boundaries[sheet.begin().key()] = sheet.begin().value();
+    auto setup_json = AnchorCubeConfig(temp_dir, boundaries);
+    setup_json["Solver"]["Driven"]["AdaptiveCircuitSynthesisAnchorFreq"] =
+        json::array({0.0, 30.0});
+    return setup_json;
+  };
+  const auto v_impedance =
+      ComputeAnchorColumns(Config({{"Impedance", ParallelLCImpedance(101)}}));
+  const auto v_rational = ComputeAnchorColumns(
+      Config({{"RationalImpedance", ParallelLCRationalImpedance(101)}}));
+  const auto v_inductive =
+      ComputeAnchorColumns(Config({{"Impedance", InductiveImpedance(101)}}));
+  REQUIRE(v_impedance.size() == 2);
+  REQUIRE(v_rational.size() == 2);
+  for (std::size_t k = 0; k < v_impedance.size(); k++)
+  {
+    CAPTURE(k);
+    CHECK(RelativeDifference(v_impedance[k], v_rational[k]) < 1.0e-8);
+  }
+  CHECK(RelativeDifference(v_impedance[1], v_inductive[1]) > 1.0e-3);
+}
+
+// An anchor is a real field which satisfies the PEC conditions: its drive is zero on the
+// Dirichlet dofs, and the imaginary part of its response, of O(tan δ) with a loss tangent,
+// is dropped, so that each screening frequency adds one real basis vector. The terminals of
+// the port are PEC, and the second screening frequency is close enough to the modes of the
+// cube for the loss tangent to matter.
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "RomOperator-Synthesis-AnchorWithPECAndLossTangent",
+                 "[romoperator][Serial][Parallel]")
+{
+  json boundaries;
+  boundaries["PEC"] = {{"Attributes", json::array({104, 105})}};
+  auto setup_json = AnchorCubeConfig(temp_dir, boundaries);
+  setup_json["Model"]["L0"] = 1.0e-2;
+  setup_json["Domains"]["Materials"][0]["LossTan"] = 0.05;
+  setup_json["Solver"]["Driven"]["AdaptiveCircuitSynthesisAnchorFreq"] =
+      json::array({0.0, 10.0});
+  IoData iodata(setup_json, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh_io);
+  RomOperatorTest prom_op(iodata, space_op, 100);
+  prom_op.AddLumpedPortModesForSynthesis();
+  prom_op.AddLumpedPortAnchorModesForSynthesis(
+      iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq);
+  REQUIRE(prom_op.GetReducedDimension() == 3);
+  CHECK(prom_op.GetNodeLabels().at(1) == "anchor_1_re");
+  CHECK(prom_op.GetNodeLabels().at(2) == "anchor_1_nu1_re");
+  const auto &dbc = space_op.GetNDDbcTDofLists().back();
+  int num_dbc = dbc.Size();
+  Mpi::GlobalSum(1, &num_dbc, Mpi::World());
+  REQUIRE(num_dbc > 0);
+  for (std::size_t k = 1; k < 3; k++)
+  {
+    CAPTURE(k);
+    const auto &v = prom_op.GetVectors().at(k);
+    const auto *data = v.HostRead();
+    double max_dbc = 0.0;
+    for (int i : dbc)
+    {
+      max_dbc = std::max(max_dbc, std::abs(data[i]));
+    }
+    Mpi::GlobalMax(1, &max_dbc, Mpi::World());
+    CHECK(max_dbc == 0.0);
+  }
+}
+
+// The PROM excitation of a plane wave, evaluated from the restrictions of D_Xᵀ V to the
+// layer dofs and the incident field on the layer only, is the projection Vᵀ b of the HDM
+// excitation b = (A g_T)_O - (A g_O)_T with A = K + iω C - ω² M: on a conforming mesh, on
+// a nonconforming one with elements refined on both sides of the boundary of the
+// total-field region (whose layer couples through the constraints of hanging entities),
+// and on a periodic cell with an oblique plane wave and a Floquet wave vector which scales
+// with the frequency (whose antisymmetric terms need the true transposes of the operators
+// of partial assembly).
+TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator plane wave excitation",
+                 "[romoperator][Serial][Parallel]")
+{
+  enum class Case
+  {
+    Conforming,
+    Nonconforming,
+    Periodic
+  };
+  const auto test_case = GENERATE(Case::Conforming, Case::Nonconforming, Case::Periodic);
+  const int n = 5;
+  const double theta = std::numbers::pi / 6.0, f_ref = 0.15;  // GHz
+  json config;
+  config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  config["Model"] = {{"Mesh", (temp_dir / "cube.mesh").string()},
+                     {"L0", 1.0}};  // A wavelength of a few cells
+  config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
+                       {"PlaneWave",
+                        {{{"Index", 1},
+                          {"Attributes", {1}},
+                          {"Direction", {std::sin(theta), 0.0, std::cos(theta)}},
+                          {"Polarization", "+Y"},
+                          {"Amplitude", 1.0}}}}};
+  config["Solver"] = {
+      {"Order", 2},
+      {"Driven",
+       {{"Samples", {{{"MinFreq", 0.1}, {"MaxFreq", 0.2}, {"FreqStep", 0.05}}}}}}};
+
+  // Attribute 1 is the total-field region: the center element of a cube of n x n x n
+  // hexahedra, or the slab of the middle layer of elements along z on the periodic cell.
+  // MFEM's boundary attributes of the cube are 1 (z = 0), 2 (y = 0), 3 (x = 1), 4 (y = 1),
+  // 5 (x = 0) and 6 (z = 1).
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0, false);
+  mfem::Vector c;
+  for (int e = 0; e < serial_mesh.GetNE(); e++)
+  {
+    serial_mesh.GetElementCenter(e, c);
+    bool tf = std::abs(c(2) - 0.5) < 0.5 / n;
+    if (test_case != Case::Periodic)
+    {
+      tf = tf && std::abs(c(0) - 0.5) < 0.5 / n && std::abs(c(1) - 0.5) < 0.5 / n;
+    }
+    serial_mesh.SetAttribute(e, tf ? 1 : 2);
+  }
+  serial_mesh.SetAttributes();
+  if (test_case == Case::Nonconforming)
+  {
+    // Refine the total-field element and one element of the layer outside of it.
+    mfem::Array<int> refine;
+    for (int e = 0; e < serial_mesh.GetNE(); e++)
+    {
+      serial_mesh.GetElementCenter(e, c);
+      if ((std::abs(c(0) - 0.5) < 0.5 / n && std::abs(c(1) - 0.5) < 0.5 / n &&
+           std::abs(c(2) - 0.5) < 0.5 / n) ||
+          (std::abs(c(0) - 0.5) < 0.5 / n && std::abs(c(1) - 0.5) < 0.5 / n &&
+           std::abs(c(2) - 0.5 - 1.0 / n) < 0.5 / n))
+      {
+        refine.Append(e);
+      }
+    }
+    REQUIRE(refine.Size() == 2);
+    serial_mesh.EnsureNCMesh();
+    serial_mesh.GeneralRefinement(refine, 1);
+  }
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream fo(temp_dir / "cube.mesh");
+    fo.precision(16);
+    serial_mesh.Print(fo);
+  }
+  Mpi::Barrier(Mpi::World());
+  if (test_case == Case::Periodic)
+  {
+    // Periodic along x and y, with the Floquet wave vector of the plane wave at f_ref,
+    // which scales with the frequency; absorbing on z.
+    const double k_F =
+        2.0 * std::numbers::pi * f_ref * 1.0e9 / electromagnetics::c0_ * std::sin(theta);
+    config["Boundaries"] = {{"Absorbing", {{"Attributes", {1, 6}}, {"Order", 1}}},
+                            {"Periodic",
+                             {{"FloquetWaveVector", {k_F, 0.0, 0.0}},
+                              {"FloquetReferenceFrequency", f_ref},
+                              {"BoundaryPairs",
+                               {{{"DonorAttributes", {5}},
+                                 {"ReceiverAttributes", {3}},
+                                 {"Translation", {1.0, 0.0, 0.0}}},
+                                {{"DonorAttributes", {2}},
+                                 {"ReceiverAttributes", {4}},
+                                 {"Translation", {0.0, 1.0, 0.0}}}}}}}};
+  }
+  else
+  {
+    config["Boundaries"] = {
+        {"Absorbing", {{"Attributes", {1, 2, 3, 4, 5, 6}}, {"Order", 1}}}};
+  }
+  CAPTURE(config.dump());
+
+  IoData iodata(config, false);
+  auto mesh = LoadScaleParMesh2(iodata, Mpi::World());
+  SpaceOperator space_op(iodata, mesh);
+  REQUIRE(space_op.GetMaterialOp().HasWaveVector() == (test_case == Case::Periodic));
+  RomOperatorTest prom_op(iodata, space_op, 3);
+  const auto comm = space_op.GetComm();
+  ComplexVector v(space_op.GetNDSpace().GetTrueVSize());
+  v.UseDevice(true);
+  for (int j = 0; j < 3; j++)
+  {
+    v = 0.0;
+    linalg::SetRandom(comm, v.Real(), 1 + j + 3 * Mpi::Rank(comm));
+    prom_op.UpdatePROM(v, "test");
+  }
+  REQUIRE(prom_op.GetReducedDimension() == 3);
+
+  auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+  auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  REQUIRE(C);
+  ComplexVector b(v.Size());
+  b.UseDevice(true);
+  for (double omega : iodata.solver.driven.sample_f)
+  {
+    CAPTURE(omega);
+    auto A = space_op.GetSystemMatrix(std::complex<double>(1.0, 0.0), 1i * omega,
+                                      std::complex<double>(-omega * omega, 0.0), K.get(),
+                                      C.get(), M.get());
+    b = 0.0;
+    REQUIRE(space_op.AddPlaneWaveExcitationVector(1, omega, *A, b));
+    Eigen::VectorXcd full(3);
+    for (int i = 0; i < 3; i++)
+    {
+      full(i) = {linalg::Dot(comm, prom_op.GetVectors()[i], b.Real()),
+                 linalg::Dot(comm, prom_op.GetVectors()[i], b.Imag())};
+    }
+    REQUIRE(full.norm() > 0.0);
+    prom_op.SolvePROM(omega);
+    const Eigen::VectorXcd reduced = prom_op.GetAr() * prom_op.GetReducedSolution(1);
+    CHECK((reduced - full).norm() <= 1.0e-10 * full.norm());
+
+    // The same for this excitation alone.
+    prom_op.SolvePROM(omega, 1);
+    CHECK((prom_op.GetAr() * prom_op.GetReducedSolution(1) - full).norm() <=
+          1.0e-10 * full.norm());
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Plane wave leakage under nonconforming refinement",
+                 "[planewaveoperator][Serial][Parallel]")
+{
+  // An empty total-field region in a vacuum box: the scattered field outside of the layer
+  // around S (the leakage) and the error of the total field inside T only come from the
+  // discretization of the source. After one nonconforming refinement of one element of the
+  // layer, completed by the marking of the adaptive refinement to the whole layer on both
+  // sides of S (PlaneWaveOperator::AddLayerToMarkedElements), both must be lower than on
+  // the initial mesh. The total-field region is the center block of 2 x 2 x 2 elements of a
+  // cube of 6 x 6 x 6 hexahedra, of size a quarter of the wavelength, with p = 2: refining
+  // only the layer outside of S raises the error in T instead (5.9e-3 to 1.7e-2 here). A
+  // single level of the preconditioner keeps the solve short (a direct one if available).
+  const int n = 6;
+  json config;
+  config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
+  config["Model"] = {{"Mesh", (temp_dir / "box.mesh").string()}, {"L0", 1.0}};
+  config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
+                       {"PlaneWave",
+                        {{{"Index", 1},
+                          {"Attributes", {1}},
+                          {"Direction", "+Z"},
+                          {"Polarization", "+X"},
+                          {"Amplitude", 1.0}}}}};
+  config["Boundaries"] = {
+      {"Absorbing", {{"Attributes", {1, 2, 3, 4, 5, 6}}, {"Order", 1}}}};
+  config["Solver"] = {{"Order", 2},
+                      {"Linear", {{"Tol", 1.0e-10}, {"MaxIts", 1000}, {"MGMaxLevels", 1}}},
+                      {"Driven", {{"Samples", {{{"Type", "Point"}, {"Freq", {0.45}}}}}}}};
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0, false);
+  mfem::Vector c;
+  for (int e = 0; e < serial_mesh.GetNE(); e++)
+  {
+    serial_mesh.GetElementCenter(e, c);
+    const bool tf = std::abs(c(0) - 0.5) < 1.0 / n && std::abs(c(1) - 0.5) < 1.0 / n &&
+                    std::abs(c(2) - 0.5) < 1.0 / n;
+    serial_mesh.SetAttribute(e, tf ? 1 : 2);
+  }
+  serial_mesh.SetAttributes();
+  serial_mesh.EnsureNCMesh();
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream fo(temp_dir / "box.mesh");
+    fo.precision(16);
+    serial_mesh.Print(fo);
+  }
+  Mpi::Barrier(Mpi::World());
+  CAPTURE(config.dump());
+  IoData iodata(config, false);
+  auto mesh = LoadScaleParMesh2(iodata, Mpi::World());
+  REQUIRE(mesh.back()->Get().Nonconforming());
+
+  // The leakage and the error of the total field in T, as norms of the true dofs relative
+  // to the incident field on the same dofs.
+  auto Measure = [&iodata](std::vector<std::unique_ptr<Mesh>> &mesh)
+  {
+    SpaceOperator space_op(iodata, mesh);
+    const auto comm = space_op.GetComm();
+    const auto &nd_fespace = space_op.GetNDSpace();
+    const auto &plane_wave_op = space_op.GetPlaneWaveOp();
+    const double omega = iodata.solver.driven.sample_f[0];
+    auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+    auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+    auto A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
+                                      K.get(), C.get(), M.get());
+    auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
+        1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
+    ComplexKspSolver ksp(iodata, space_op.GetNDSpaces(), &space_op.GetH1Spaces());
+    ksp.SetOperators(*A, *P);
+    const int size = nd_fespace.GetTrueVSize();
+    ComplexVector RHS(size), E(size), E_t, E_s, g(size);
+    RHS.UseDevice(true);
+    E.UseDevice(true);
+    g.UseDevice(true);
+    RHS = 0.0;
+    REQUIRE(space_op.AddPlaneWaveExcitationVector(1, omega, *A, RHS));
+    E = 0.0;
+    ksp.Mult(RHS, E);
+    REQUIRE(plane_wave_op.GetTotalAndScatteredField(1, omega, nd_fespace, E, E_t, E_s));
+    REQUIRE(plane_wave_op.GetIncidentField(1, omega, nd_fespace, g));
+    const auto *m = plane_wave_op.GetTotalFieldMarker(1, nd_fespace).HostRead();
+    mfem::Array<int> tdofs, elements;
+    plane_wave_op.GetLayer(1, nd_fespace, tdofs, elements);
+    std::vector<bool> layer(size, false);
+    for (int i : tdofs)
+    {
+      layer[i] = true;
+    }
+    double sums[4] = {0.0, 0.0, 0.0, 0.0};  // Leakage, incident outside, error, incident T
+    // The fields may be on the device (MFEM's debug device in the tests): the host loop
+    // reads them through HostRead.
+    const auto *gr = g.Real().HostRead(), *gi = g.Imag().HostRead();
+    const auto *tr = E_t.Real().HostRead(), *ti = E_t.Imag().HostRead();
+    const auto *sr = E_s.Real().HostRead(), *si = E_s.Imag().HostRead();
+    for (int i = 0; i < size; i++)
+    {
+      const double g2 = std::norm(std::complex<double>(gr[i], gi[i]));
+      if (m[i] > 0.0)
+      {
+        sums[2] += std::norm(std::complex<double>(tr[i] - gr[i], ti[i] - gi[i]));
+        sums[3] += g2;
+      }
+      else if (!layer[i])
+      {
+        sums[0] += std::norm(std::complex<double>(sr[i], si[i]));
+        sums[1] += g2;
+      }
+    }
+    Mpi::GlobalSum(4, sums, comm);
+    return std::make_pair(std::sqrt(sums[0] / sums[1]), std::sqrt(sums[2] / sums[3]));
+  };
+  const auto [leakage_0, error_0] = Measure(mesh);
+
+  // Mark one element of the layer, above the total-field region, and complete the marking.
+  mfem::ParMesh &pmesh = mesh.back()->Get();
+  mfem::Array<int> marked;
+  for (int e = 0; e < pmesh.GetNE(); e++)
+  {
+    pmesh.GetElementCenter(e, c);
+    if (std::abs(c(0) - 5.0 / 12.0) < 1.0e-6 && std::abs(c(1) - 5.0 / 12.0) < 1.0e-6 &&
+        std::abs(c(2) - 0.75) < 1.0e-6)
+    {
+      marked.Append(e);
+    }
+  }
+  int counts[2] = {marked.Size(), 0};
+  PlaneWaveOperator(iodata.domains.plane_wave, iodata.units, pmesh, false)
+      .AddLayerToMarkedElements(*mesh.back(), marked);
+  counts[1] = marked.Size();
+  Mpi::GlobalSum(2, counts, pmesh.GetComm());
+  REQUIRE(counts[0] == 1);
+  CHECK(counts[1] > 1);
+  pmesh.GeneralRefinement(marked, 1, 0);
+  mesh.back()->Update();
+  const auto [leakage_1, error_1] = Measure(mesh);
+  CAPTURE(leakage_0, leakage_1, error_0, error_1);
+  CHECK(leakage_1 < leakage_0);
+  CHECK(error_1 < error_0);
+
+  // Two refinements inside the region next to the layer, as BaseSolver refines, with the
+  // default level limit: the second one also refines part of the layer, which the rest of
+  // the layer must follow, so that S has no hanging faces (24 without it).
+  auto Complete = [&](mfem::Array<int> &marked)
+  {
+    return PlaneWaveOperator(iodata.domains.plane_wave, iodata.units, pmesh, false)
+        .AddLayerToMarkedElements(*mesh.back(), marked);
+  };
+  for (const auto &[x, z] :
+       {std::pair{11.0 / 24.0, 13.0 / 24.0}, std::pair{21.0 / 48.0, 25.0 / 48.0}})
+  {
+    marked.SetSize(0);
+    for (int e = 0; e < pmesh.GetNE(); e++)
+    {
+      pmesh.GetElementCenter(e, c);
+      if (std::abs(c(0) - x) < 1.0e-6 && std::abs(c(1) - x) < 1.0e-6 &&
+          std::abs(c(2) - z) < 1.0e-6)
+      {
+        marked.Append(e);
+      }
+    }
+    Complete(marked);
+    do
+    {
+      pmesh.GeneralRefinement(marked, 1, 1);
+      mesh.back()->Update();
+      marked.SetSize(0);
+    } while (Complete(marked));
+  }
+  auto InT = [&pmesh](const auto &el)
+  {
+    return 1 == ((el.location == mfem::Mesh::ElementLocation::Local)
+                     ? pmesh.GetAttribute(el.index)
+                     : pmesh.face_nbr_elements[el.index]->GetAttribute());
+  };
+  int hanging = 0;
+  for (int f = 0; f < pmesh.GetNumFaces(); f++)
+  {
+    const auto info = pmesh.GetFaceInformation(f);
+    hanging += (info.IsNonconformingFine() && InT(info.element[0]) != InT(info.element[1]));
+  }
+  Mpi::GlobalSum(1, &hanging, pmesh.GetComm());
+  CHECK(hanging == 0);
 }

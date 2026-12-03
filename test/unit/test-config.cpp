@@ -186,6 +186,69 @@ TEST_CASE("Config Domain Postprocessing", "[config][Serial]")
   }
 }
 
+TEST_CASE("Config Plane Wave", "[config][Serial]")
+{
+  json domains = {{"Materials", {{{"Attributes", {1, 2, 3}}}}},
+                  {"PlaneWave",
+                   {{{"Index", 2},
+                     {"Attributes", {3, 1}},
+                     {"Direction", "+Z"},
+                     {"Polarization", {1.0, 0.0, 0.5}}},
+                    {{"Index", 1},
+                     {"Attributes", {2}},
+                     {"Direction", {0.0, -1.0, 0.0}},
+                     {"Polarization", "-X"},
+                     {"Amplitude", 2.5},
+                     {"Origin", {0.1, 0.2, 0.3}}}}}};
+
+  SECTION("Plane waves are parsed by index")
+  {
+    config::DomainData data(domains);
+    REQUIRE(data.plane_wave.size() == 2);
+    const auto &pw1 = data.plane_wave.at(1);
+    CHECK(pw1.attributes == std::vector<int>{2});
+    CHECK(pw1.direction == std::array<double, 3>{0.0, -1.0, 0.0});
+    CHECK(pw1.polarization == std::array<double, 3>{-1.0, 0.0, 0.0});
+    CHECK(pw1.amplitude == 2.5);
+    CHECK(pw1.origin == std::array<double, 3>{0.1, 0.2, 0.3});
+
+    // Attributes are sorted; the amplitude and the origin have defaults. The polarization
+    // is made orthogonal to the direction by the operator, not by the parser.
+    const auto &pw2 = data.plane_wave.at(2);
+    CHECK(pw2.attributes == std::vector<int>{1, 3});
+    CHECK(pw2.direction == std::array<double, 3>{0.0, 0.0, 1.0});
+    CHECK(pw2.polarization == std::array<double, 3>{1.0, 0.0, 0.5});
+    CHECK(pw2.amplitude == 1.0);
+    CHECK(pw2.origin == std::array<double, 3>{0.0, 0.0, 0.0});
+  }
+
+  SECTION("Required fields and unique indices")
+  {
+    for (const auto *key : {"Attributes", "Direction", "Polarization", "Index"})
+    {
+      json missing = domains;
+      missing["PlaneWave"][0].erase(key);
+      CHECK_THROWS(config::DomainData(missing));
+    }
+    json repeated = domains;
+    repeated["PlaneWave"][1]["Index"] = 2;
+    CHECK_THROWS_WITH(config::DomainData(repeated),
+                      Catch::Matchers::ContainsSubstring("Repeated \"Index\""));
+  }
+
+  SECTION("Amplitude must be positive and finite")
+  {
+    for (double amplitude : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN()})
+    {
+      json bad = domains;
+      bad["PlaneWave"][1]["Amplitude"] = amplitude;
+      CHECK_THROWS_WITH(config::DomainData(bad),
+                        Catch::Matchers::ContainsSubstring("\"Amplitude\""));
+    }
+  }
+}
+
 TEST_CASE("Config Interior Boundary Sheets", "[config][Serial]")
 {
   // Sheets (for error estimation and interface dielectric postprocessing) and the
@@ -1198,6 +1261,25 @@ TEST_CASE("Config Driven Solver", "[config][Serial]")
     CHECK_NOTHROW(config::DrivenSolverData(synthesis_single));
   }
 
+  SECTION("Adaptive basis output")
+  {
+    json adaptive = {
+        {"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}, {"AdaptiveTol", 1e-3}};
+    config::DrivenSolverData off(adaptive);
+    CHECK_FALSE(off.adaptive_save_basis);
+
+    json on = adaptive;
+    on["AdaptiveSaveBasis"] = true;
+    config::DrivenSolverData data(on);
+    CHECK(data.adaptive_save_basis);
+
+    // The output needs an adaptive sweep.
+    json uniform = on;
+    uniform.erase("AdaptiveTol");
+    CHECK_THROWS_WITH(config::DrivenSolverData(uniform),
+                      ContainsSubstring("requires an adaptive frequency sweep"));
+  }
+
   SECTION("Circuit synthesis requires two distinct samples")
   {
     auto Check = [](ProblemType type, const json &driven)
@@ -1372,6 +1454,36 @@ TEST_CASE("Config preconditioner matrix symmetry", "[config][Serial]")
   CHECK(Symmetry(json{{"PCMatShifted", true}}, true) == MatrixSymmetry::UNSYMMETRIC);
 }
 
+TEST_CASE("Config adaptive basis output with a Floquet wave vector", "[config][Serial]")
+{
+  // The written curl of the basis gives B without the k × E term of a Floquet wave vector.
+  auto Load = [](bool floquet)
+  {
+    json boundaries = json::object();
+    if (floquet)
+    {
+      boundaries["Periodic"] = {
+          {"FloquetWaveVector", {0.0, 1.0, 0.0}},
+          {"BoundaryPairs", {{{"DonorAttributes", {1}}, {"ReceiverAttributes", {2}}}}}};
+    }
+    json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", boundaries},
+                   {"Solver",
+                    {{"Driven",
+                      {{"MinFreq", 1.0},
+                       {"MaxFreq", 3.0},
+                       {"FreqStep", 0.5},
+                       {"AdaptiveTol", 1e-3},
+                       {"AdaptiveSaveBasis", true}}}}}};
+    IoData iodata(config, false);
+  };
+  CHECK_NOTHROW(Load(false));
+  CHECK_THROWS_WITH(Load(true),
+                    Catch::Matchers::ContainsSubstring("nonzero Floquet wave vector"));
+}
+
 TEST_CASE("Config PML complex frequency shift", "[config][Serial]")
 {
   // For a static PML, the complex frequency shift is equivalent to a different real stretch
@@ -1493,6 +1605,12 @@ TEST_CASE("Config Eigenmode saved modes", "[config][Serial]")
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 3}, {"Save", 2}}).n_post == 2);
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 2}, {"Save", 3}}).n_post == 2);
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 2}, {"Save", -1}}).n_post == 0);
+}
+
+TEST_CASE("Config Eigenmode minimum quality factor", "[config][Serial]")
+{
+  CHECK(config::EigenSolverData(json{{"Target", 1.0}}).min_q == 0.54);
+  CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"MinQ", 0.0}}).min_q == 0.0);
 }
 
 TEST_CASE("Config Eigenmode iteration limits", "[config][Serial]")
@@ -2390,10 +2508,10 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
 
     CHECK(j_linear["Tol"].get<double>() == Catch::Approx(1.0e-6));
     CHECK(j_linear["MaxIts"].get<int>() == 100);
-    CHECK(j_linear["GSOrthogonalization"].get<std::string>() == "MGS");
-    // PCSide and ColumnOrdering default to the DEFAULT enum value (not a compile-time
-    // alias); the concretized name records that the user accepted Palace's internal
-    // default rather than naming a specific backend option.
+    // PCSide, ColumnOrdering, and GSOrthogonalization default to the DEFAULT enum value
+    // (not a compile-time alias); the concretized name records that the user accepted
+    // Palace's internal default rather than naming a specific backend option.
+    CHECK(j_linear["GSOrthogonalization"].get<std::string>() == "Default");
     CHECK(j_linear["PCSide"].get<std::string>() == "Default");
     CHECK(j_linear["ColumnOrdering"].get<std::string>() == "Default");
   }
