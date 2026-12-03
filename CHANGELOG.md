@@ -307,7 +307,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one-conductor PEC shell of the cut's final box (P10BC-R22); the junction-gap retry on a
     corner level's own G4 record; a relative model folder joined (P10BC-R49); the advancing
     front, once, where Delaunay refuses a sound cavity's boundary (P10BC-R51). Each
-    re-meshed model that built before builds byte for byte. No Palace code, output or
+    re-meshed model that built before builds byte for byte, except where the union guard
+    restores a piece the old union dropped (one of 83: m949). No Palace code, output or
     schema changes.
 
   - THE JUNCTION-GAP RECIPE (P10c; design note P10b+c section 5, ruling P10BC-R4; lane
