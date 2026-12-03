@@ -104,8 +104,11 @@ ComplexLocalCSR::ComplexLocalCSR(const ComplexOperator &op, bool drop_small_entr
   auto MergeRow = [&](int i)
   {
     row.clear();
-    for (const auto &[part, s] : parts)
+    for (const auto &part_scale : parts)
     {
+      // Not a structured binding: Clang cannot capture one in a lambda with OpenMP.
+      const mfem::HypreParMatrix *part = part_scale.first;
+      const std::complex<double> s = part_scale.second;
       if (!part)
       {
         continue;
