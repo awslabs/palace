@@ -15,7 +15,8 @@ where scripts/check-identificationv2-sites counts the group's calls.
 THE STATEMENT'S GROUP (this package): --group statement --source r10a=<proofs>/classify_r10a_h.py
   --source r6=<proofs>/classify_r6_h.py --decisions <identv2>/rules19g/DECISIONS.tsv --no-row 10a:292:14b
   --no-row 10a:440:61b --no-row 10a:177:18r --pq-labels --called-in ... --out palace/models/identificationv2sites.hpp
-Not run by CTest; the standard library only."""
+ALL THREE TABLES OF P2 AT ONCE, with the arguments of record: test/identificationv2/gen_all_sites.py
+(ruling P2-R30 (3)). Not run by CTest; the standard library only."""
 import argparse
 import ast
 import hashlib
