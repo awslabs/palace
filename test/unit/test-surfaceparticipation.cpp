@@ -340,11 +340,11 @@ int JoinedPoint(const std::map<int, ParticipationModeJoin> &joins, int point)
   return join.joined ? join.nearest : -1;
 }
 
-// The five modes of the DESIGN-C window at Order 2 (lane v1table, run KA-X1-EIG-O2, level 1:
-// Re{f} in GHz, p raw of the six whole interfaces of surface-participation.csv, |p| of the
-// six lumped ports of port-EPR.csv). The participation vectors of the same field are nearly
-// parallel: modes 1 / 3 / 5 overlap by 0.9976 to 0.9993, modes 2 / 4 by 0.9986 (the others
-// 0.82 to 0.86); with the ports, modes 1 / 3 / 5 overlap by 0.02 to 0.33.
+// The five modes of the DESIGN-C window at Order 2 (lane v1table, run KA-X1-EIG-O2, level
+// 1: Re{f} in GHz, p raw of the six whole interfaces of surface-participation.csv, |p| of
+// the six lumped ports of port-EPR.csv). The participation vectors of the same field are
+// nearly parallel: modes 1 / 3 / 5 overlap by 0.9976 to 0.9993, modes 2 / 4 by 0.9986 (the
+// others 0.82 to 0.86); with the ports, modes 1 / 3 / 5 overlap by 0.02 to 0.33.
 const std::vector<ParticipationModeSignature> kCtx002Modes = {
     {1,
      4.374736052950,

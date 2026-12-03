@@ -11,8 +11,8 @@
 
 // Lane L4 (decision 1829; DESIGN-L4-v2 s2; PREREG-L4-IMPL s2): the mark-not-applied
 // policy's marked set, the measurement marks, the run metadata and banner, the
-// terminal-matrix marks (ERRATUM-1829 E-1) and the DESIGN-C replay cells (prereg P9) through
-// the C++ status rule.
+// terminal-matrix marks (ERRATUM-1829 E-1) and the DESIGN-C replay cells (prereg P9)
+// through the C++ status rule.
 
 namespace palace
 {

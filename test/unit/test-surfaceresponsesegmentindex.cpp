@@ -30,8 +30,8 @@ struct Chord
 // A CPW-like meander in the plane z = 0.5: `turns` periods of a straight run of `run` along
 // x (`run_chords` chords) followed by a half-turn of radius `radius` (`turn_chords`
 // chords), (run_chords + turn_chords) x turns chords in all (the chain of a long chorded
-// resonator edge: DESIGN-H's class). Coordinates in mm-scale units offset from the origin so
-// that rounding is of the record's magnitude.
+// resonator edge: DESIGN-H's class). Coordinates in mm-scale units offset from the origin
+// so that rounding is of the record's magnitude.
 std::vector<Chord> Meander(int turns, int turn_chords, double run, double radius,
                            int run_chords)
 {

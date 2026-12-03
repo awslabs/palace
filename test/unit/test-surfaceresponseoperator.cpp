@@ -11767,8 +11767,8 @@ TEST_CASE("SurfaceResponseOperatorSignatureBoxSupport",
   // point by coordinate_scale = Lc / L0 (its basis-points contract: the file is in mesh
   // units), and `config.matching_radius` is already nondimensional, so the box corners must
   // be built in mesh units too — otherwise the placeholder's support is 1 / Lc too small
-  // (1 / 1055 on the designd-C3 window) and a claimed cell through the frame origin reads as
-  // strictly containing the box (the pass-02 abort of record). The fixture is the C3
+  // (1 / 1055 on the designd-C3 window) and a claimed cell through the frame origin reads
+  // as strictly containing the box (the pass-02 abort of record). The fixture is the C3
   // record in patch units: R = 1.9, Lc = 1055 um, the 02db9a314b1b Signature Box, a cell of
   // 0.256 R on a claimed segment whose line passes 0.0018 R from the frame origin.
   using Patch = config::ElectrostaticSolverData::ResponseCorrectionPatchData;
@@ -14011,8 +14011,8 @@ constexpr double covered_factor_relative_tolerance = 1.0e-10;
 
 }  // namespace
 
-// Decision 899 (OI-DESIGN-L-ARC-ADAPT): a run whose INPUT mesh is the saved adapted mesh of an
-// AMR run (SaveAdaptMesh, the MFEM nonconforming format) identifies on the ROOT level of
+// Decision 899 (OI-DESIGN-L-ARC-ADAPT): a run whose INPUT mesh is the saved adapted mesh of
+// an AMR run (SaveAdaptMesh, the MFEM nonconforming format) identifies on the ROOT level of
 // that mesh — the producing run's initial mesh — so it reproduces the producing run's
 // identification (the features, keys, matched lengths and patches the producer carried
 // through its own AMR) and, on the same final mesh with the same patches, its final-cycle

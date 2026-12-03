@@ -1804,16 +1804,16 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
               std::to_string(result.vertices.size()) + " vertices, " +
               std::to_string(result.metal_components) + " metal components");
 
-    // (6b) Root-level perimeter (decision 899, OI-DESIGN-L-ARC-ADAPT): a refinement-generated
-    // vertex of the perimeter lies inside a root perimeter edge, so it has exactly two
-    // perimeter segments, collinear, with the attributes of that root edge (the children
-    // inherit them); the two are merged into the root edge and the vertex is dropped (and
-    // recorded as a refinement point of the merged segment for the frame builders). A
-    // non-collinear midpoint (a curved edge) is kept and counted; any other shape (a
-    // valence other than two, differing attributes) is not a refinement vertex of a root
-    // perimeter edge and the census is inconsistent: fail closed. Afterwards the segments
-    // are re-sorted by their canonical point pair and the vertices renumbered by first
-    // appearance, the decision-82 numbering of the root mesh (the root points sort
+    // (6b) Root-level perimeter (decision 899, OI-DESIGN-L-ARC-ADAPT): a
+    // refinement-generated vertex of the perimeter lies inside a root perimeter edge, so it
+    // has exactly two perimeter segments, collinear, with the attributes of that root edge
+    // (the children inherit them); the two are merged into the root edge and the vertex is
+    // dropped (and recorded as a refinement point of the merged segment for the frame
+    // builders). A non-collinear midpoint (a curved edge) is kept and counted; any other
+    // shape (a valence other than two, differing attributes) is not a refinement vertex of
+    // a root perimeter edge and the census is inconsistent: fail closed. Afterwards the
+    // segments are re-sorted by their canonical point pair and the vertices renumbered by
+    // first appearance, the decision-82 numbering of the root mesh (the root points sort
     // identically with the refinement points removed).
     if (surface.root_level_perimeter &&
         std::any_of(refinement_point.begin(), refinement_point.end(),

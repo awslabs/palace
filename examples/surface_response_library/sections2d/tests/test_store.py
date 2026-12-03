@@ -155,7 +155,8 @@ class StoreTest(unittest.TestCase):
 
     def test_the_page_pin_and_the_reference_are_7c3s_of_record(self):
         """Decision 2514 / SCH-R50: the store pins the page of record 7c3 by its sha256, and
-        the fixture is that page's tool of record (tools/schema2.py) byte for byte but for the neutral design labels."""
+        the fixture is that page's tool of record (tools/schema2.py) byte for byte but for
+        the neutral design labels."""
         import hashlib
 
         page = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"
