@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """P10b-3 RULE CAPPED-CELL-WIDTH (devcut.capwidth; lane idv2-p10b3 FIX-NOTE s.10b): the one retry where G1 alone failed
 on the thick mesh alone, at the base and at a corner level, with the thick mesher's keyword capped_cell_width."""
+import itertools
 import json
 import os
 import sys
@@ -121,6 +122,32 @@ class BaseRetry(unittest.TestCase):
                 rec = mesh.base_and_retry(None, None, d, R)
             self.assertEqual((tags, rec["final"], rec.get("capped_cell_width", False)),
                              (want, "PASS" if thin else "FAIL", thin))
+
+
+class RecordingWorker:
+    """a fake mesh.Worker for the real build.level: records each job's keywords, meshes nothing (ends TIMEOUT)."""
+    gmsh = {}
+
+    def __init__(self):
+        self.jobs = []
+
+    def job(self, d, tag, numbers, timeout, **kw):
+        self.jobs.append(kw)
+        return "TIMEOUT"
+
+
+class LevelForwarding(unittest.TestCase):
+    def test_the_real_level_sends_each_keyword_exactly_when_asked_and_records_what_it_sent(self):
+        for gs, vz, cw in itertools.product((False, True), repeat=3):
+            w = RecordingWorker()
+            with tempfile.TemporaryDirectory() as d:
+                rec = build.level(w, None, d, "cr2", recipe.RECIPES["half"], "base", R, gs, vertex_zones=vz,
+                                  capped_cell_width=cw)
+            sent = dict({"gap_stations": gs}, **({"vertex_zones": True} if vz else {}),
+                        **({"capped_cell_width": True} if cw else {}))
+            self.assertEqual(w.jobs, [sent])  # each keyword exactly when asked; none extra when off
+            for k in ("gap_stations", "vertex_zones", "capped_cell_width"):
+                self.assertEqual(bool(rec.get(k)), bool(sent.get(k)), k)  # the record says what was sent
 
 
 if __name__ == "__main__":
