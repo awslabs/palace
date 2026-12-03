@@ -87,6 +87,18 @@ def step_mesh(a):
     return "MESH", "NUMBER", a.model, "%s %s" % (b["cause"], (b.get("number") or {}).get("word") or "")
 
 
+def owned_sub_slots(mdir, P):
+    """P10BC-R60 (the page's S1): the problem's owned slot 0 mapped into the cut's build frame and split at every covered
+    member's mapped end (devcut.configure.sub_slots, within t = t_R R); (None, None) where the problem gives no owned rows."""
+    if not P.get("owned"):
+        return None, None
+    fr, row = entry.load(os.path.join(mdir, "frame.json")), entry.load(os.path.join(mdir, "row.json"))["windows"][0]
+    pieces, members = configure.problem_owned(P, fr["O"], fr["M"], float(row["z"]))
+    if pieces is None:
+        return None, None
+    return configure.sub_slots(pieces, members, float(P["t_R"]) * float(P["R"]))
+
+
 def step_configure(a):
     """DRIVE (step 8, its first half): the drive set on the passing r mesh (devcut.drive) and the Palace configuration of
     every leg built (the r leg and each passing level), with the paths the run reads: the meshes in RUN_MESH_DIR, the
@@ -109,8 +121,8 @@ def step_configure(a):
     run = {"mesh": {t: os.path.join(md, "thick-%s.msh2" % t) for _, t in legs}, "traces": os.path.join(rd, "traces"),
            "ownership": os.path.join(rd, "lib", "ownership.csv")}
     try:
-        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"])
-    except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57): NOT-BUILT by name, never a stored entry
+        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P))
+    except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57, R67): NOT-BUILT by name, its record stored 0 / 0 (SCH-R46)
         return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
     return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(n for n, _ in legs))
 
@@ -128,7 +140,10 @@ def step_plan(a):
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes)
+    try:
+        rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, of_record=not a.test)
+    except buildlist.OpenClassRefused as x:
+        raise StepRefused(str(x))
     from limit import forms
     if a.form not in forms.FORMS or len(rows) not in forms.LEVEL_COUNTS[a.form] or (len(rows) == 1 and a.form != "NONE"):
         raise StepRefused("form %s with %d legs: one level is NONE, two or three a form limit/ offers" % (a.form, len(rows)))

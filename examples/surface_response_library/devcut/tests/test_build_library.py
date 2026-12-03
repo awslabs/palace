@@ -201,7 +201,7 @@ class BuildLibrary(unittest.TestCase):
         m = planted(self.tmp, "h", "PLAIN", config_sub="OWNERSHIP")
         self.assertEqual(bl.model_state(m), ("window-plain", "CONFIGURE", "NOT-BUILT OWNERSHIP", "-"))
 
-    def test_an_ownership_refusal_ends_the_configure_step_by_name_and_no_entry_is_stored(self):
+    def test_an_ownership_refusal_ends_the_configure_step_by_name_and_its_record_is_stored_0_0(self):  # P10BC-R67, SCH-R46
         mdir, prob, _ = se.write_model(self.tmp)
         b = entry.load(os.path.join(mdir, "build.json"))
         se.dump(os.path.join(mdir, "build.json"), dict(b, base=dict(b["base"], final_tag="base")))
@@ -219,10 +219,17 @@ class BuildLibrary(unittest.TestCase):
         P = entry.read_problem(prob)
         target = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]),
                               "NONE", "b0001")
-        with self.assertRaises(entry.InputRefused) as x:
-            entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [], os.path.join(mdir, "drive", "basis.npz"), target)
-        self.assertIn("OWNERSHIP: the model is NOT-BUILT by its ownership file, nothing stored", str(x.exception))
-        self.assertFalse(os.path.exists(target) or os.path.exists(target + ".partial"))
+        try:
+            word, name, sha = entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [],
+                                                os.path.join(mdir, "drive", "basis.npz"), target)
+        except entry.InputRefused as x:      # the writer's own check refusing its own record: a failure, not an error
+            self.fail("the OWNERSHIP record refused by the writer's own check: %s" % x)
+        e = entry.load(os.path.join(target, "entry.json"))
+        self.assertEqual((word, sha, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["slots"], e["owned_slots"],
+                          e["npz_sha256"]), ("NOT-BUILT", "-", "NOT-BUILT", "OWNERSHIP", ["configure:OWNERSHIP"], 0, 0, None))
+        self.assertFalse(os.path.exists(os.path.join(target, "entry.npz")))     # no response, no basis
+        self.assertFalse(any("ownership" in n for n in entry.read_records(os.path.join(target, "records"))))  # nor its file
+        entrycheck.check(target)
 
     def test_a_drive_set_refusal_is_recorded_tabled_and_stored_not_built(self):
         mdir, prob, _ = se.write_model(self.tmp)
@@ -247,6 +254,28 @@ class BuildLibrary(unittest.TestCase):
         nb = e["not_built"]
         self.assertEqual((word, sha, nb["cause"], nb["chain"]), ("NOT-BUILT", "-", "CONDUCTORS", ["drive:NO-SHEET-CONTACT"]))
         self.assertEqual((e["K"], e["K_cause"], e["box"]), (160, "JUNCTION-GAP", box))
+
+    def test_more_than_256_rows_end_the_configure_step_and_are_stored_not_built_check_rows(self):  # SCH-R47, X2
+        mdir, prob, _ = se.write_model(self.tmp)
+        b = entry.load(os.path.join(mdir, "build.json"))
+        se.dump(os.path.join(mdir, "build.json"), dict(b, base=dict(b["base"], final_tag="base")))
+        shutil.rmtree(os.path.join(mdir, "drive"))
+        r = bl.drive.Refused("CHECK-ROWS", "257 basis rows (G 98 - 1 + K 160) above F4's 256")
+        box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}
+        r.computed = {"K": 80, "K_cause": "NONE", "k_inputs": se.K_INPUTS, "box": box}
+        with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
+                mock.patch.object(bl.drive, "make", side_effect=r):
+            rc, out = run(["configure", "--model", mdir, "--problem", prob])
+        self.assertEqual((rc, out[-1].split()[1], out[-1].split()[-1]), (0, "NUMBER", "CONDUCTORS:CHECK-ROWS"))
+        P = entry.read_problem(prob)
+        target = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]),
+                              "NONE", "b0001")
+        word, _, sha = entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [], os.path.join(mdir, "drive", "basis.npz"),
+                                         target)
+        e = entry.load(os.path.join(target, "entry.json"))
+        self.assertEqual((word, sha, e["not_built"]["cause"], e["not_built"]["chain"], e["slots"], e["owned_slots"]),
+                         ("NOT-BUILT", "-", "CONDUCTORS", ["drive:CHECK-ROWS"], 0, 0))
+        entrycheck.check(target)
 
 
 if __name__ == "__main__":
