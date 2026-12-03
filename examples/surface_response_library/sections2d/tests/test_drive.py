@@ -129,5 +129,31 @@ class ConfigTest(unittest.TestCase):
             self.assertFalse(PR.ended_by_signal(1) or PR.ended_by_signal(0))
 
 
+class CheckWeightsTest(unittest.TestCase):
+    def test_the_modes_keep_F4_and_the_lifts_weigh_0_or_1(self):
+        """F4's known answers (x 1024) at a mode row's index; SCH-R49's lift pairs (1, 1),
+        (1, 0), (0, 1) by j mod 3; bit for bit the reference tool's C (the fixture's
+        check_c); a check's trace is the weighted sum of the rows."""
+        C = DV.check_weights(0, 8) * 1024
+        self.assertEqual(C[0].tolist(), [265, -496, 727, -958, 421, -652, 883, -346])
+        self.assertEqual(C[1].tolist(), [559, 982, -637, -292, 715, 370, -793, -448])
+        C = DV.check_weights(4, 3)
+        self.assertEqual(C[:, :4].T.tolist(), [[1, 1], [1, 0], [0, 1], [1, 1]])
+        self.assertEqual(C[:, 4:].tolist(), DV.check_weights(0, 7)[:, 4:].tolist())
+        import importlib.util
+
+        path = os.path.join(os.path.dirname(__file__), "fixtures", "schema2_reference.py")
+        spec = importlib.util.spec_from_file_location("schema2_ref_drive", path)
+        ref = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ref)
+        for nl, K in ((0, 80), (1, 80), (3, 160), (96, 160)):
+            got, want = DV.check_weights(nl, K), ref.check_c(nl + K, nl)
+            self.assertTrue(np.array_equal(got.view(np.uint64), want.view(np.uint64)))
+        rows = np.arange(12.0).reshape(3, 4)
+        np.testing.assert_array_equal(
+            DV.check_trace([1.0, 0.0, -0.5], rows), rows[0] - 0.5 * rows[2]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
