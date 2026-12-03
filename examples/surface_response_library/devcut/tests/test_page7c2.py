@@ -1,0 +1,100 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE PAGE OF RECORD 7c2 IN THE ENTRY WRITER AND ITS CHECK (ruling P10BC-R62; F2, F4, R9): F4's two dense checks C, the
+cross terms QX stored from the legs' tables, the proof by F4's bar; a leg table changed by 1e-6 in one rows-rows entry, or
+with two rows' traces swapped, is refused CHECK; C read bit for bit; a BUILT entry above 256 rows refused CHECK."""
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from devcut import drive, entry, entrycheck
+from devcut.tests import synth_entry as se
+from devcut.tests import test_entry as te
+
+TABLE = os.path.join("runs", "thick-r", "fetched", "postpro", "surface-response-matrix.csv")
+
+
+class PageF4(unittest.TestCase):
+    setUp, tearDown, write, stored = te.EntryWriter.setUp, te.EntryWriter.tearDown, te.EntryWriter.write, te.EntryWriter.stored
+
+    def edit_table(self, edit):
+        """the synthetic model made, then each line of its r leg's response table passed through EDIT(fields) (in place)."""
+        self.mdir, self.prob, self.q = se.write_model(self.tmp, ("base",))
+        p = os.path.join(self.tmp, TABLE)
+        with open(p) as f:
+            head, *lines = f.read().splitlines()
+        with open(p, "w") as f:
+            f.write("\n".join([head] + [",".join(edit(ln.split(","))) for ln in lines]) + "\n")
+
+    def refused(self):
+        with self.assertRaises(entry.InputRefused) as x:
+            self.write(raw=True)
+        self.assertFalse(os.path.exists(self.target) or os.path.exists(self.target + ".partial"))
+        return str(x.exception).split(":")[0]
+
+    def test_a_built_entry_stores_fs_dense_c_and_the_cross_terms(self):
+        self.write()
+        e, A = self.stored()
+        n = len(e["groups"]) - 1 + e["K"]
+        self.assertEqual(A["C"].tobytes(), drive.check_rows(2, se.K).tobytes())
+        self.assertEqual(A["C"].tobytes(), entrycheck.f4_weights(n).tobytes())     # the check's own reading of F4
+        for (t, s), q in self.q["base"].items():
+            self.assertEqual(A["QX_s%d_%s" % (s, t)].shape, (2, n))
+            self.assertTrue(np.allclose(A["QX_s%d_%s" % (s, t)], A["C"] @ q, rtol=1e-13, atol=0))
+        self.assertIn("QX_s1_MA", entrycheck.member_names(e))
+        entrycheck.check(self.target)
+
+    def test_one_rows_rows_entry_changed_is_refused_check(self):
+        """P10BC-R62 (4): a rows-rows DIAGONAL entry x (1 + 1e-6) and an off-diagonal one x (1 + 1e-4) (SA slot 0 at R) are
+        refused CHECK. NAMED LIMIT (the page's Z6 resolution: 5.7e-6 relative for a coupled off-diagonal): an off-diagonal
+        entry of this synthetic share at 1e-6 lies inside F4's bar and is READ."""
+        for (i, j), rel, want in ((("5", "5"), 1e-6, "CHECK"), (("5", "7"), 1e-4, "CHECK"), (("5", "7"), 1e-6, "STORED")):
+            def bump(r):
+                if r[0] == "1" and abs(float(r[2]) / (se.R * 1e-6) - 1.0) < 1e-9 and (r[3], r[4]) == (i, j):
+                    r[5] = "%.17g" % (float(r[5]) * (1.0 + rel))
+                return r
+            shutil.rmtree(self.tmp)
+            os.makedirs(self.tmp)
+            self.edit_table(bump)
+            self.assertEqual(self.write(raw=True)[0] if want == "STORED" else self.refused(), want, (i, j, rel))
+
+    def test_a_rows_trace_swapped_with_another_rows_is_refused_check(self):
+        swap = {"5": "9", "9": "5"}                       # the traces of rows 2 and 6 run in each other's place
+
+        def swapped(r):
+            r[3], r[4] = swap.get(r[3], r[3]), swap.get(r[4], r[4])
+            return r
+        self.edit_table(swapped)
+        self.assertEqual(self.refused(), "CHECK")
+
+    def test_c_is_read_bit_for_bit(self):
+        self.write()
+        for name, change in (("one entry one ulp", lambda C: C.__setitem__((1, 40), np.nextafter(C[1, 40], 2.0))),
+                             ("the old sparse C", lambda C: C.__setitem__(slice(None), np.where(np.abs(C) > 0.9, C, 0.0)))):
+            d = os.path.join(self.tmp, "plant")
+            shutil.rmtree(d, ignore_errors=True)
+            shutil.copytree(self.target, d)
+            e, A = self.stored()
+            change(A["C"])
+            np.savez(os.path.join(d, "entry.npz"), **{k: A[k] for k in entrycheck.member_names(e)})
+            e["npz_sha256"] = entrycheck.sha256(os.path.join(d, "entry.npz"))
+            se.dump(os.path.join(d, "entry.json"), e)
+            with self.assertRaises(entrycheck.EntryRefused) as x:
+                entrycheck.check(d)
+            self.assertEqual(x.exception.name, "CHECK", name)
+
+    def test_a_built_entry_of_257_rows_is_refused_check(self):   # SCH-R47: the writer stores it NOT-BUILT CHECK-ROWS
+        e = {"groups": [{}] * 98, "K": 160, "state": "BUILT", "slots": 2, "owned_slots": 1, "converted_from": None}
+        A = {"V": np.zeros((257, 4)), "group": np.full(4, -1), "X": None, "T": None}
+        with mock.patch.object(entrycheck, "gram", return_value=np.eye(160)), \
+                self.assertRaises(entrycheck.EntryRefused) as x:
+            entrycheck.basis(e, A)
+        self.assertEqual(x.exception.name, "CHECK")
+
+
+if __name__ == "__main__":
+    unittest.main()

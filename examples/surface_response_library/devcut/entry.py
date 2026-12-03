@@ -267,16 +267,17 @@ def read_records(rdir):
 
 
 def served(form, levels, per_level, process):
-    """{(Type, slot): (Q, QC)} at the library's form (limit.forms.serve; one level: NONE); PER_LEVEL {level: {"Q": {(T, s): Q},
-    "QC": {(T, s): QC}}}; the exponents {T: rate} (None for NONE). Every limit form is linear in Q: QC by the same operation."""
+    """{(Type, slot): (Q, QC, QX)} at the library's form (limit.forms.serve; one level: NONE); PER_LEVEL {level: {"Q": {(T, s):
+    Q}, "QC": {(T, s): QC}, "QX": {(T, s): QX}}}; the exponents {T: rate} (None for NONE). Every limit form is linear in Q:
+    QC and QX by the same operation (F4), so c^T Q c = QC and c^T Q = QX hold at every form."""
     from limit import exponents, forms
     rates = {t: None for t in legread.TYPES} if form == "NONE" else exponents.exponents(process)
     out = {}
     for key in sorted(per_level[levels[-1]]["Q"]):
         t = key[0]
-        q = forms.serve(form, levels, {h: {t: per_level[h]["Q"][key]} for h in levels}, {t: rates[t]})[t]
-        qc = forms.serve(form, levels, {h: {t: per_level[h]["QC"][key]} for h in levels}, {t: rates[t]})[t]
-        out[key] = (np.asarray(q, float), np.asarray(qc, float))
+        q, qc, qx = (forms.serve(form, levels, {h: {t: per_level[h][a][key]} for h in levels}, {t: rates[t]})[t]
+                     for a in ("Q", "QC", "QX"))
+        out[key] = (np.asarray(q, float), np.asarray(qc, float), np.asarray(qx, float))
     return out, (None if form == "NONE" else {t: float(rates[t]) if rates[t] is not None else None for t in legread.TYPES})
 
 
@@ -460,8 +461,8 @@ def leg_items(rows, mdir):
 
 
 def arrays_of(basis, drive, rows, lib, form, problem):
-    """F2: the basis arrays (X, T, group, sheet, V) and, for a BUILT entry, Q_s<i>_<T> and QC_s<i>_<T> at the served form,
-    C and seg_s<i>; returns (arrays, exponents)."""
+    """F2: the basis arrays (X, T, group, sheet, V) and, for a BUILT entry, Q_s<i>_<T>, QC_s<i>_<T> and QX_s<i>_<T> at the
+    served form, C and seg_s<i>; returns (arrays, exponents)."""
     from limit import stamps as lstamps
     with np.load(basis, allow_pickle=False) as z:
         A = {k: z[k] for k in ("X", "T", "group", "sheet", "V", "C")}
@@ -474,8 +475,8 @@ def arrays_of(basis, drive, rows, lib, form, problem):
     fab = dict({k: problem["profile"][k] for k in PROFILE_NAMES}, SubstratePermittivity=float(lib["substrate"]))
     proc = lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in lib["layers"].items()})
     sq, expo = served(form, levels, per, proc)
-    for (t, s), (q, qc) in sq.items():
-        A["Q_s%d_%s" % (s, t)], A["QC_s%d_%s" % (s, t)] = q, qc
+    for (t, s), (q, qc, qx) in sq.items():
+        A["Q_s%d_%s" % (s, t)], A["QC_s%d_%s" % (s, t)], A["QX_s%d_%s" % (s, t)] = q, qc, qx
     A["C"] = C
     A.update({"seg_s%d" % i: s for i, s in segments(os.path.join(lib["dir"], "ownership.csv"), lib["owned"]).items()})
     return A, expo
@@ -547,8 +548,8 @@ def state_of(build, drive, basis, rows):
         return "CONDUCTORS", ["drive:%s" % r["sub"]]
     lp = os.path.join(os.path.dirname(os.path.dirname(basis)), "lib", "legs.json")
     ref = load(lp).get("refused") if os.path.isfile(lp) else None
-    if ref and ref["sub"] == "OWNERSHIP":   # P10BC-R57: slots that do not partition the edges: never a stored entry
-        raise InputRefused("OWNERSHIP: the model is NOT-BUILT by its ownership file, nothing stored (%s)" % ref["why"])
+    if ref and ref["sub"] == "OWNERSHIP":   # P10BC-R57, R67 (SCH-R46): the NOT-BUILT record stored, no basis, slots 0 / 0
+        return "OWNERSHIP", ["configure:OWNERSHIP"]
     if ref:   # P10BC-R39 (NO-SA): X2's nearest cause; the page has none for a mesh lacking an interface type (named gap)
         return "MESH-GATE", ["configure:%s" % ref["sub"]]
     bad = ["%s:%s" % (r["lib"], r["end_word"]) for r in rows if r["end_word"] != DONE]
@@ -591,7 +592,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     lp = os.path.join(mdir, "lib", "legs.json")
     if drive is not None and not os.path.isfile(lp):
         raise InputRefused("a drive set without its legs' configuration (%s)" % lp)
-    lib = load(lp) if drive is not None else {"slots": [], "owned_slots": 0}
+    lib = load(lp) if drive is not None and cause != "OWNERSHIP" else {"slots": [], "owned_slots": 0}   # SCH-R46: 0 / 0
     libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
             "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
     for r in rows if cause is None else []:           # EVERY Dielectric entry (one a Type and slot) at the stamp's layer
@@ -602,12 +603,13 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
             raise InputRefused("LAYERS: leg %s: its Dielectric entries %s are not at the stamp's interface layers" % (
                 r["leg"], bad or "(a Type missing)"))
     try:
-        A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive else ({}, None)
+        A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive and cause != "OWNERSHIP" \
+            else ({}, None)                           # SCH-R46: an OWNERSHIP record stores no basis (no entry.npz)
     except legread.LegRefused as x:
         raise InputRefused(str(x))
     wall = None
     try:                                              # SCH-R34: a wall failing the wall checks: stored without its basis
-        entrycheck.wall_refusal(A, len(drive["groups"])) if drive else None
+        entrycheck.wall_refusal(A, len(drive["groups"])) if drive and A else None
     except entrycheck.EntryRefused as x:
         wall, A, cause, chain = {"refused": x.name, "why": str(x)}, {}, "CONDUCTORS", ["wall:%s" % x.name]
     fr = load(os.path.join(mdir, "frame.json"))

@@ -6,8 +6,8 @@ sources must be CHECK, CHECK2 and the model's basis rows in that order (the driv
 (Type, slot) with EdgeDistances = [R]. Q of (Type, slot) = the column 'Q_ij (J)' of surface-response-matrix.csv on the rows
 whose 'R (m)' is R x 1e-6 (relative 1e-9) and whose interface is that entry's Index, ONE edge an interface, the upper
 triangle copied to both halves from one value; the basis block is Palace indices 3.. (the rows), QC = the entries (1, 1) and
-(2, 2) (CHECK, CHECK2: never rows of Q). Every (Type, slot) of the page must be there. A leg that cannot be read so is
-refused by name (LegRefused: the entry writer's REFUSED-INPUT)."""
+(2, 2), QX the entries (1, 3..) and (2, 3..) (CHECK, CHECK2 and their cross terms: never rows of Q). Every (Type, slot) of the
+page must be there. A leg that cannot be read so is refused by name (LegRefused: the entry writer's REFUSED-INPUT)."""
 import csv
 import json
 import os
@@ -49,8 +49,9 @@ def surface_q(path, R_um):
 
 
 def read_leg(leg_dir, rows, R_um, slots):
-    """{"Q": {(Type, slot): (n, n)}, "QC": {(Type, slot): (2,)}} of the leg fetched into LEG_DIR; ROWS the basis rows' names
-    (the drive set's, page order), SLOTS the ownership file's slot count."""
+    """{"Q": {(Type, slot): (n, n)}, "QC": {(Type, slot): (2,)}, "QX": {(Type, slot): (2, n)}} of the leg fetched into
+    LEG_DIR (QX: the cross terms Q(CHECK, row j), Q(CHECK2, row j) = Palace's (k + 1, j + 3), F4; P10BC-R62); ROWS the basis
+    rows' names (the drive set's, page order), SLOTS the ownership file's slot count."""
     for p in (RESOLVED, SURFACE):
         if not os.path.isfile(os.path.join(leg_dir, p)):
             raise LegRefused("%s: %s missing" % (leg_dir, p))
@@ -67,10 +68,11 @@ def read_leg(leg_dir, rows, R_um, slots):
         raise LegRefused("%s: the Dielectric entries %s are not one a (Type, slot) of %s at [R]" % (leg_dir, sorted(got), slots))
     Qf = surface_q(os.path.join(leg_dir, SURFACE), R_um)
     n = len(rows) + 2
-    out = {"Q": {}, "QC": {}}
+    out = {"Q": {}, "QC": {}, "QX": {}}
     for key, itf in sorted(got.items()):
         Q = Qf.get(itf)
         if Q is None or Q.shape != (n, n):
             raise LegRefused("%s: interface %d holds %s, want (%d, %d)" % (leg_dir, itf, None if Q is None else Q.shape, n, n))
         out["Q"][key], out["QC"][key] = Q[2:, 2:].copy(), np.array([Q[0, 0], Q[1, 1]])
+        out["QX"][key] = Q[:2, 2:].copy()
     return out

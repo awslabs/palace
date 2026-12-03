@@ -354,7 +354,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     probed at the midpoint of its part inside the cut's local device (and, for a served piece,
     inside the problem's owned span), never at the midpoint of a whole kept segment that leaves
     the cut; a piece with no part in the cut is not probed and is counted in the cut's record.
-    All 64 junction-gap owner windows of both chips now pass the cut (9 before). No Palace code,
+    All 64 junction-gap owner windows of both chips now pass the cut (9 before). THE ENTRY
+    WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7c2 (P10BC-R62, R67): the two
+    CHECK drives are F4's dense sequences over every basis row (a cut of more than 256 rows is
+    NOT-BUILT, chain `drive:CHECK-ROWS`); the cross terms `QX_s<i>_<T>` are read from each leg's
+    table and stored; the check reads C bit for bit and every cross term within F4's bar; an
+    OWNERSHIP refusal is stored as its NOT-BUILT record (slots 0 / 0, no basis); SLOTS is read
+    from `entry.json` alone; the recipe version is `p10b-recipe-2`. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
