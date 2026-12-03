@@ -360,7 +360,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     NOT-BUILT, chain `drive:CHECK-ROWS`); the cross terms `QX_s<i>_<T>` are read from each leg's
     table and stored; the check reads C bit for bit and every cross term within F4's bar; an
     OWNERSHIP refusal is stored as its NOT-BUILT record (slots 0 / 0, no basis); SLOTS is read
-    from `entry.json` alone; the recipe version is `p10b-recipe-2`. No Palace code,
+    from `entry.json` alone; the recipe version is `p10b-recipe-2`. THE OWNED SLOT IS SPLIT AT ITS
+    MEMBERS' ENDS (P10BC-R60): the configure step maps the problem's owned slot 0 into the build
+    frame and writes one sub-slot per owner set of its members' mapped stretches, every sub-slot
+    under the partition check. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
