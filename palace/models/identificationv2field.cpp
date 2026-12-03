@@ -1667,8 +1667,11 @@ std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
   Wide before = 0;
   for (std::size_t o = 0; o < work.size(); o++)
   {
-    // r W <= P w_o < (r + 1) W: r = floor(P w_o / W), exact in integers.
-    rank[o] = (total > 0) ? static_cast<int>((before * ranks) / total) : 0;
+    // r W <= P w_o < (r + 1) W: r = floor(P w_o / W), exact in integers; an owner with
+    // w_o = W (an owner of no work after all the work) takes the last rank, P - 1.
+    rank[o] = (total > 0)
+                  ? static_cast<int>(std::min<Wide>(ranks - 1, (before * ranks) / total))
+                  : 0;
     before += work[o];
   }
   return rank;

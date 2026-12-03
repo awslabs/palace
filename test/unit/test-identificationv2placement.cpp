@@ -15,6 +15,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -360,6 +361,29 @@ TEST_CASE("IdentificationV2 mesh side: the developer placement list",
   }
 }
 
+// Design note 19.2's interval, read against `blocks`: owner o at the rank r with r W <= P
+// w_o < (r + 1) W, the last rank P - 1 when w_o = W > 0, rank 0 when W = 0 (sums of int64).
+bool OwnerBlocksByInterval(const std::vector<std::int64_t> &work, int P,
+                           const std::vector<int> &blocks, std::size_t &at_end)
+{
+  std::int64_t W = 0, before = 0;
+  for (const auto w : work)
+  {
+    W += w;
+  }
+  bool ok = blocks.size() == work.size();
+  for (std::size_t o = 0; ok && o < work.size(); before += work[o], o++)
+  {
+    const std::int64_t r = blocks[o];
+    at_end += (W > 0 && before == W);
+    ok = (r >= 0 && r <= P - 1) &&
+         ((W == 0)        ? r == 0
+          : (before == W) ? r == P - 1
+                          : (r * W <= P * before && P * before < (r + 1) * W));
+  }
+  return ok;
+}
+
 TEST_CASE("IdentificationV2 mesh side: the owner blocks are cut by work alone",
           "[identificationv2][Serial]")
 {
@@ -373,6 +397,16 @@ TEST_CASE("IdentificationV2 mesh side: the owner blocks are cut by work alone",
   // An owner of no work sits at the rank of the work before it; a large count does not
   // overflow (P w_o is formed in 128 bits).
   CHECK(OwnerBlocks(std::vector<std::int64_t>{5, 0, 5}, 2) == std::vector<int>{0, 1, 1});
+  // An owner of no work after all the work takes the last rank, never the rank P (review
+  // MAJOR-1): the review's two cases, then every owner of no work and owners of no work
+  // before, between and after working ones.
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{5, 0}, 2) == std::vector<int>{0, 1});
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{3, 4, 0, 0}, 4) ==
+        std::vector<int>{0, 1, 3, 3});
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{0, 0, 0, 0}, 3) ==
+        std::vector<int>{0, 0, 0, 0});
+  CHECK(OwnerBlocks(std::vector<std::int64_t>{0, 6, 0, 6, 0}, 3) ==
+        std::vector<int>{0, 0, 1, 1, 2});
   const std::int64_t big = std::int64_t(1) << 60;
   CHECK(OwnerBlocks(std::vector<std::int64_t>{big, big, big, big}, 1024) ==
         std::vector<int>{0, 256, 512, 768});
@@ -385,6 +419,26 @@ TEST_CASE("IdentificationV2 mesh side: the owner blocks are cut by work alone",
   const auto blocks = OwnerBlocks(random_work, 8);
   CHECK(std::is_sorted(blocks.begin(), blocks.end()));
   CHECK((blocks.front() == 0 && blocks.back() <= 7));
+  // 10,000 random work vectors at 1 to 192 ranks, an owner of no work one time in three
+  // (some after all the work): every rank in [0, P - 1], by 19.2's interval,
+  // non-decreasing.
+  std::mt19937_64 random(20261203);
+  std::size_t failed = 0, unsorted = 0, at_end = 0;
+  for (int t = 0; t < 10000; t++)
+  {
+    const int P = 1 + static_cast<int>(random() % 192);
+    std::vector<std::int64_t> w(1 + random() % 40);
+    for (auto &x : w)
+    {
+      x = (random() % 3 == 0) ? 0 : 1 + static_cast<std::int64_t>(random() % 1000);
+    }
+    const auto r = OwnerBlocks(w, P);
+    failed += !OwnerBlocksByInterval(w, P, r, at_end);
+    unsorted += !std::is_sorted(r.begin(), r.end());
+  }
+  CHECK(failed == 0);
+  CHECK(unsorted == 0);
+  CHECK(at_end > 1000);  // the owners after all the work were met
 }
 
 TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",

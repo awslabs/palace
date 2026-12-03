@@ -268,8 +268,9 @@ struct Placement
 std::vector<Placement> ParsePlacementList(const nlohmann::json &list);
 
 // THE OWNER BLOCKS (design note 19.2): owner o of `work` (canonical order) goes to the rank
-// r with r W <= P w_o < (r + 1) W, w_o the work before it, W the total and P `ranks` (W =
-// 0: every owner to rank 0). The blocks depend on the work and P alone.
+// r with r W <= P w_o < (r + 1) W, w_o the work before it, W the total and P `ranks`; an
+// owner with w_o = W (no work after all the work) to the last rank, P - 1 (W = 0: every
+// owner to rank 0). The blocks depend on the work and P alone.
 std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks);
 
 // Each placement's work, its build's stored triangle count (the rows of T), read on the
