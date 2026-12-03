@@ -361,6 +361,7 @@ class TestStations(unittest.TestCase):
         )
         for name, k, v in (
             ("substrate_side", 0, 0),
+            ("substrate_side", 3, 0),  # on the anchor, whose frame is never read (R40)
             ("K", 1, 160),
             ("K_grow", 2, np.nan),
             ("K_grow", 2, -0.25),  # P10AE-R39: a negative wall move
