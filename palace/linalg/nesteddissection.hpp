@@ -10,18 +10,28 @@
 namespace palace
 {
 
+// The most rows of a leaf of the nested dissection of the environment of a driven
+// substructuring (see NestedDissection): the leaves of more processes are ordered jointly
+// by METIS, whose separators make smaller fronts than those between processes. On the
+// 17-transmon QPU at order 2 (30 M rows on 96 processes), this limit made leaves of 12
+// processes (3.75 M rows), whose fronts MUMPS estimates at 1.16 times those of METIS's
+// ordering of the whole matrix, against 1.27 times with leaves of 6 processes and 1.76
+// times with leaves of one.
+inline constexpr long long kNestedDissectionLeafRows = 5000000;
+
 //
 // A fill-reducing ordering of a symmetric system distributed by rows over the processes of
 // comm (the global rows in rank order), computed in parallel by nested dissection of the
 // partition of its unknowns over the processes, so that no process holds the graph of the
 // whole system (as MUMPS's sequential analysis with a Schur complement does). The processes
 // are bisected recursively by their couplings (METIS on rank 0, on the graph of the
-// processes) into a binary tree, each unknown goes to the lowest common ancestor in it of
-// the processes whose elements hold it, which makes the separators of the tree's nodes, and
-// each process orders the unknowns that it alone holds, its leaf, by METIS's nested
-// dissection. The unknowns of a node follow those of its subtrees; the unknowns with no
-// true DOF (extra unknowns bordering the system) follow those of the tree, and the last
-// ones given (the Schur variables of a partial factorization) follow all.
+// processes) into a binary tree whose leaves are processes or groups of them, each unknown
+// goes to the lowest common ancestor in it of the processes whose elements hold it, which
+// makes the separators of the tree's nodes, and the unknowns of each leaf, which only its
+// processes hold, are ordered jointly by METIS's nested dissection on its first process.
+// The unknowns of a node follow those of its subtrees; the unknowns with no true DOF (extra
+// unknowns bordering the system) follow those of the tree, and the last ones given (the
+// Schur variables of a partial factorization) follow all.
 //
 struct NestedDissectionOrder
 {
@@ -36,12 +46,14 @@ struct NestedDissectionOrder
 
 // From the lower-triangle COO entries of the n_loc local rows (1-based global indices), the
 // local true DOF of each local row (-1 for an extra unknown), the prolongation P of the
-// true DOFs (whose pattern tells the processes each true DOF belongs to), and last, the
-// global (0-based) rows to order last, in their order (replicated). Collective.
+// true DOFs (whose pattern tells the processes each true DOF belongs to), last, the global
+// (0-based) rows to order last, in their order (replicated), and leaf_rows: a leaf of
+// several processes holds at most leaf_rows rows (0: leaves of one process). Collective.
 NestedDissectionOrder
 NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
                  const std::vector<int> &jcn, const std::vector<int> &rows,
-                 const mfem::HypreParMatrix &P, const std::vector<HYPRE_BigInt> &last);
+                 const mfem::HypreParMatrix &P, const std::vector<HYPRE_BigInt> &last,
+                 long long leaf_rows = 0);
 
 }  // namespace palace
 

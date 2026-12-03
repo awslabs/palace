@@ -26,18 +26,27 @@ struct RankTree
 };
 
 // Bisect the processes ranks (vertices of the graph of all of them, xadj/adjncy with edge
-// weights adjwgt and vertex weights vwgt) recursively, appending the nodes of the subtree
-// under parent.
-void Bisect(const std::vector<int> &ranks, int parent, const std::vector<idx_t> &xadj,
-            const std::vector<idx_t> &adjncy, const std::vector<idx_t> &adjwgt,
-            const std::vector<idx_t> &vwgt, RankTree &tree)
+// weights adjwgt, and vertex weights vwgt, their rows) recursively into leaves of one
+// process or of at most leaf_rows rows, appending the nodes of the subtree under parent.
+void Bisect(const std::vector<int> &ranks, int parent, long long leaf_rows,
+            const std::vector<idx_t> &xadj, const std::vector<idx_t> &adjncy,
+            const std::vector<idx_t> &adjwgt, const std::vector<idx_t> &vwgt,
+            RankTree &tree)
 {
   const int node = static_cast<int>(tree.parent.size());
   tree.parent.push_back(parent);
   tree.depth.push_back((parent < 0) ? 0 : tree.depth[parent] + 1);
-  if (ranks.size() == 1)
+  long long rows = 0;
+  for (int r : ranks)
   {
-    tree.leaf[ranks[0]] = node;
+    rows += vwgt[r];
+  }
+  if (ranks.size() == 1 || rows <= leaf_rows)
+  {
+    for (int r : ranks)
+    {
+      tree.leaf[r] = node;
+    }
     return;
   }
   // The graph induced on the processes of the node, bisected by METIS (which may leave a
@@ -82,8 +91,8 @@ void Bisect(const std::vector<int> &ranks, int parent, const std::vector<idx_t> 
     half[0].assign(ranks.begin(), ranks.begin() + n / 2);
     half[1].assign(ranks.begin() + n / 2, ranks.end());
   }
-  Bisect(half[0], node, xadj, adjncy, adjwgt, vwgt, tree);
-  Bisect(half[1], node, xadj, adjncy, adjwgt, vwgt, tree);
+  Bisect(half[0], node, leaf_rows, xadj, adjncy, adjwgt, vwgt, tree);
+  Bisect(half[1], node, leaf_rows, xadj, adjncy, adjwgt, vwgt, tree);
 }
 
 // The lowest common ancestor of two nodes of a tree.
@@ -108,7 +117,8 @@ int Ancestor(const RankTree &tree, int a, int b)
 NestedDissectionOrder
 NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
                  const std::vector<int> &jcn, const std::vector<int> &rows,
-                 const mfem::HypreParMatrix &P, const std::vector<HYPRE_BigInt> &last)
+                 const mfem::HypreParMatrix &P, const std::vector<HYPRE_BigInt> &last,
+                 long long leaf_rows)
 {
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
   MFEM_VERIFY(static_cast<int>(rows.size()) == n_loc,
@@ -241,7 +251,7 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     }
     std::vector<int> ranks(nranks);
     std::iota(ranks.begin(), ranks.end(), 0);
-    Bisect(ranks, -1, xadj, adjncy, adjwgt, vwgt, tree);
+    Bisect(ranks, -1, leaf_rows, xadj, adjncy, adjwgt, vwgt, tree);
   }
   int nn = static_cast<int>(tree.parent.size());
   MPI_Bcast(&nn, 1, MPI_INT, 0, comm);
@@ -296,59 +306,105 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   }
   Pt.reset();
 
-  // The local rows of the leaf of this process, ordered by METIS's nested dissection of
-  // their graph (their couplings are with the leaf and the separators above it).
+  // The rows of a leaf, of the processes of its group, ordered jointly by METIS's nested
+  // dissection of their graph on the group's first process (their couplings are with the
+  // leaf and the separators above it): each process gives it its leaf rows (ascending, and
+  // the processes in rank order, so that all of them are sorted) and their entries off the
+  // diagonal, and takes back the rows' positions in the leaf.
   const int leaf = tree.leaf[rank];
-  std::vector<int> leaf_index(n_loc, -1);
-  idx_t nl = 0;
+  std::vector<int> leaf_index(n_loc, -1), my_rows, pairs;
   for (int i = 0; i < n_loc; i++)
   {
     if (order.node[i] == leaf)
     {
-      leaf_index[i] = static_cast<int>(nl++);
+      leaf_index[i] = static_cast<int>(my_rows.size());
+      my_rows.push_back(static_cast<int>(r0 + i));
     }
   }
-  std::vector<idx_t> iperm(nl, 0);
-  if (nl > 1)
+  for (std::size_t q = 0; q < irn.size(); q++)
   {
-    std::vector<idx_t> deg(nl + 1, 0);
-    // The leaf rows of an entry, by their local indices (-1 for a row of another process
-    // or of the separators, aside or not).
-    auto leaf_of = [&](long long g)
-    { return (g >= r0 && g < r0 + n_loc) ? leaf_index[g - r0] : -1; };
-    auto both = [&](std::size_t q, int &a, int &b)
+    const long long i = irn[q] - 1, j = jcn[q] - 1;
+    if (i != j && i >= r0 && i < r0 + n_loc && leaf_index[i - r0] >= 0)
     {
-      a = leaf_of(irn[q] - 1);
-      b = leaf_of(jcn[q] - 1);
-      return a >= 0 && b >= 0 && a != b;
-    };
-    for (std::size_t q = 0; q < irn.size(); q++)
-    {
-      int a, b;
-      if (both(q, a, b))
-      {
-        deg[a + 1]++;
-        deg[b + 1]++;
-      }
+      pairs.push_back(static_cast<int>(i));
+      pairs.push_back(static_cast<int>(j));
     }
-    std::partial_sum(deg.begin(), deg.end(), deg.begin());
-    std::vector<idx_t> adjncy(deg[nl]), fill(deg.begin(), deg.end() - 1), perm(nl);
-    for (std::size_t q = 0; q < irn.size(); q++)
-    {
-      int a, b;
-      if (both(q, a, b))
-      {
-        adjncy[fill[a]++] = b;
-        adjncy[fill[b]++] = a;
-      }
-    }
-    idx_t options[METIS_NOPTIONS];
-    METIS_SetDefaultOptions(options);
-    adjncy.resize(std::max<std::size_t>(adjncy.size(), 1));
-    MFEM_VERIFY(METIS_NodeND(&nl, deg.data(), adjncy.data(), nullptr, options, perm.data(),
-                             iperm.data()) == METIS_OK,
-                "NestedDissection: METIS's nested dissection of a leaf failed!");
   }
+  MPI_Comm group;
+  MPI_Comm_split(comm, leaf, rank, &group);
+  const int gsize = Mpi::Size(group);
+  const bool groot = Mpi::Root(group);
+  auto gather =
+      [&](const std::vector<int> &x, std::vector<int> &xcnt, std::vector<int> &xdsp)
+  {
+    const int m = static_cast<int>(x.size());
+    xcnt.assign(gsize, 0);
+    xdsp.assign(gsize, 0);
+    MPI_Gather(&m, 1, MPI_INT, xcnt.data(), 1, MPI_INT, 0, group);
+    std::vector<int> y;
+    if (groot)
+    {
+      std::partial_sum(xcnt.begin(), xcnt.end() - 1, xdsp.begin() + 1);
+      y.resize(
+          std::max<std::size_t>(static_cast<std::size_t>(xdsp.back()) + xcnt.back(), 1));
+    }
+    MPI_Gatherv(x.data(), m, MPI_INT, y.data(), xcnt.data(), xdsp.data(), MPI_INT, 0,
+                group);
+    return y;
+  };
+  std::vector<int> row_cnt, row_dsp, pair_cnt, pair_dsp;
+  const auto rows_all = gather(my_rows, row_cnt, row_dsp);
+  auto pairs_all = gather(pairs, pair_cnt, pair_dsp);
+  pairs = {};
+  std::vector<int> leaf_pos(std::max<std::size_t>(my_rows.size(), 1), 0), pos_all;
+  if (groot)
+  {
+    const idx_t nl_all = static_cast<idx_t>(row_dsp.back()) + row_cnt.back();
+    const std::size_t npairs = static_cast<std::size_t>(pair_dsp.back()) + pair_cnt.back();
+    // The leaf indices of the entries' rows and columns (-1 for a column off the leaf).
+    const auto rows_end = rows_all.begin() + nl_all;
+    for (std::size_t q = 0; q < npairs; q++)
+    {
+      const auto it = std::lower_bound(rows_all.begin(), rows_end, pairs_all[q]);
+      pairs_all[q] = (it != rows_end && *it == pairs_all[q])
+                         ? static_cast<int>(it - rows_all.begin())
+                         : -1;
+    }
+    std::vector<idx_t> iperm(std::max<idx_t>(nl_all, 1), 0);
+    if (nl_all > 1)
+    {
+      std::vector<idx_t> deg(nl_all + 1, 0);
+      for (std::size_t q = 0; q + 1 < npairs; q += 2)
+      {
+        if (pairs_all[q] >= 0 && pairs_all[q + 1] >= 0)
+        {
+          deg[pairs_all[q] + 1]++;
+          deg[pairs_all[q + 1] + 1]++;
+        }
+      }
+      std::partial_sum(deg.begin(), deg.end(), deg.begin());
+      std::vector<idx_t> adjncy(std::max<idx_t>(deg[nl_all], 1)),
+          fill(deg.begin(), deg.end() - 1), perm(nl_all);
+      for (std::size_t q = 0; q + 1 < npairs; q += 2)
+      {
+        const int a = pairs_all[q], b = pairs_all[q + 1];
+        if (a >= 0 && b >= 0)
+        {
+          adjncy[fill[a]++] = b;
+          adjncy[fill[b]++] = a;
+        }
+      }
+      idx_t nl = nl_all, options[METIS_NOPTIONS];
+      METIS_SetDefaultOptions(options);
+      MFEM_VERIFY(METIS_NodeND(&nl, deg.data(), adjncy.data(), nullptr, options,
+                               perm.data(), iperm.data()) == METIS_OK,
+                  "NestedDissection: METIS's nested dissection of a leaf failed!");
+    }
+    pos_all.assign(iperm.begin(), iperm.end());
+  }
+  MPI_Scatterv(pos_all.data(), row_cnt.data(), row_dsp.data(), MPI_INT, leaf_pos.data(),
+               static_cast<int>(my_rows.size()), MPI_INT, 0, group);
+  MPI_Comm_free(&group);
 
   // The positions: the nodes in postorder (the extra unknowns after them, as a last node),
   // the rows of a node in rank order (the leaf's in METIS's order), the last rows at the
@@ -401,9 +457,9 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
       continue;
     }
     const int k = (order.node[i] >= 0) ? order.node[i] : nn;
-    pos[i] =
-        static_cast<int>(node_start[k] + ((k == leaf) ? iperm[leaf_index[i]] : next[k]++)) +
-        1;
+    pos[i] = static_cast<int>(node_start[k] +
+                              ((k == leaf) ? leaf_pos[leaf_index[i]] : next[k]++)) +
+             1;
   }
 
   // To rank 0, in the order of the global rows, with the last rows in their order.

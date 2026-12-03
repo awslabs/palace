@@ -516,9 +516,9 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     std::vector<int> perm;
     if (type == LinearSolver::MUMPS && nested_dissection)
     {
-      auto nd =
-          NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
-                           *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(), schur_vars);
+      auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
+                                 *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
+                                 schur_vars, kNestedDissectionLeafRows);
       long long leaves = 0, separators = 0, largest = 0;
       for (std::size_t k = 0; k < nd.size.size(); k++)
       {

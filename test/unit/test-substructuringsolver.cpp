@@ -7618,7 +7618,10 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
   // gives): a permutation, with the extra unknown after the rows of the tree and the last
   // rows at the end in their order, every coupling between rows of nodes of which one is
   // the other or an ancestor of it (the separation of the tree), and the rows of a node
-  // after those of the nodes below it.
+  // after those of the nodes below it; with leaves of one process, of groups of them
+  // ordered jointly (at most a third of the rows), and of all of them (one leaf).
+  const int leaf_part = GENERATE(0, 3, 1);  // leaves of no rows, a third of them, all
+  CAPTURE(leaf_part);
   auto pmesh = MakeSplitCube(4);
   mfem::ND_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
@@ -7678,12 +7681,17 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
     irn.push_back(extra);
     jcn.push_back(extra);
   }
+  const long long leaf_rows = leaf_part ? extra / leaf_part : 0;
   const auto nd = NestedDissection(comm, static_cast<int>(rows.size()), irn, jcn, rows,
-                                   *fes.Dof_TrueDof_Matrix(), last);
+                                   *fes.Dof_TrueDof_Matrix(), last, leaf_rows);
+  const bool one_leaf = (nranks == 1 || leaf_part == 1), single = (leaf_part == 0);
   const auto nodes = gather(nd.node, false), ei = gather(irn, false),
              ej = gather(jcn, false);
   CHECK(nd.parent.size() == nd.size.size());
-  CHECK((nranks == 1) == (nd.parent.size() == 1));
+  if (one_leaf || single)
+  {
+    CHECK(one_leaf == (nd.parent.size() == 1));
+  }
   if (root)
   {
     const auto n = static_cast<std::size_t>(extra);
@@ -7726,7 +7734,10 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
     CAPTURE(apart, misplaced, separated);
     CHECK(apart == 0);
     CHECK(misplaced == 0);
-    CHECK((nranks == 1) == (separated == 0));
+    if (one_leaf || single)
+    {
+      CHECK(one_leaf == (separated == 0));
+    }
   }
 }
 

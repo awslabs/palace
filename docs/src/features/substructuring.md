@@ -191,9 +191,10 @@ running MUMPS with MPI, setting `OPENBLAS_NUM_THREADS=1` (or the equivalent for 
 avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, with the sparse direct
 solvers of [Driven problems](#Driven-problems), except that with `"ParMETIS"` or `"PTScotch"` MUMPS
 is given the environment ordered by *Palace*, in parallel (also when *Palace* is built without
-them): by nested dissection of the partition of the environment over the processes, each process
-ordering the unknowns it alone holds with METIS, so that MUMPS's host does not order the whole
-environment (its analysis is sequential, with a Schur complement).
+them): by nested dissection of the partition of the environment over the processes, groups of
+processes (of at most 5 million unknowns) ordering jointly with METIS the unknowns they alone hold,
+so that MUMPS's host does not order the whole environment (its analysis is sequential, with a Schur
+complement).
 
 ## Magnetostatics
 
