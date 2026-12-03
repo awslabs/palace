@@ -12,7 +12,8 @@ configuration. This directory holds the Python package `devcut/`:
   - `msh2.py`: a Gmsh 2.2 reader (ASCII or binary).
   - `device.py`: the device from its mesh and configuration by rule C1 (metal = PEC, Ground,
     Terminal and Ls sheets minus the exterior box; bumps; lumped-port squares; SA gaps;
-    substrate and vacuum volumes), its conductors by connectivity and its ground.
+    substrate and vacuum volumes), its conductors by connectivity and its ground (the largest
+    connected metal piece by area under every configuration: P10BC-R36).
   - `frame.py`, `localdev.py`: rule F1, the model's own frame (order-, position-, turn- and
     mirror-free) and the device cropped and renamed in it.
   - `cut.py`: the cut of one model problem (the box: the claim's box + 3 R + 2.68 um, R from
@@ -45,6 +46,30 @@ configuration. This directory holds the Python package `devcut/`:
     not build as a NUMBER (reason, kind, cause chain, sizes), the build record with its stamps
     (threads, platform, versions against `python-lock.txt`), the mesh manifest and the recheck.
     A mesh worker whose Gmsh is not the lock file's `gmsh==` is refused by name (cause GMSH).
+  - `drive.py` (P10b-2): THE DRIVE SET of a built cut on its r leg's thick mesh: the wall trace
+    mesh (the mesh's own wall, wound out of the domain), the conductor groups numbered by the
+    schema page's rule G2 from the cut's metal (never from a label or a number), a lift for every
+    group but the reference, K wall modes (a fixed start vector and sign: a rebuild repeats them),
+    CHECK and CHECK2, the K sentence with its inputs (ruling P10BC-R7; never a default), and the
+    page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
+  - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
+    sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
+    and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
+    file's slots PARTITION the claim plane's edges (P10BC-R57): an edge on the claim within gate
+    G6b's 1 nm (`gates.MOVE_TOL`) leaves the last slot; a claim off the edges, or a last-slot
+    piece on an owned piece, writes no file: the model is NOT-BUILT OWNERSHIP, never stored.
+  - `traces.py` (P10b-2): THE TRACE TOOL (`python -m devcut.traces BASIS OUTDIR`): a model's wall
+    traces byte for byte from its basis in entry.npz form (the stage and the proof of the job
+    driver); `TRACES-OK` or `REFUSED-INPUT`.
+  - `legread.py`, `entrycheck.py`, `entry.py` (P10b-2): THE ENTRY WRITER (`python -m devcut.entry
+    --problem P --plan-row ROW --legs LEGS --basis B --target T`): a solved leg's tables read, the
+    stored entry of the schema page (entry.json, entry.npz, records/), its served Q through
+    limit/, NOT-BUILT with one cause, read back by the page's checks before its rename; never
+    replaces a stored entry; the index is the job driver's. A NOT-BUILT entry's box is the wall's,
+    else the drive set refusal's, else the window's domain; its levels the legs', else build.json's
+    meshed levels; a model refused before any mesh keeps the empty forms (named for the page).
+  - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate).
+  - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
 mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll, JSON; its
@@ -52,20 +77,79 @@ Manifest.toml is not tracked), so the environment is resolved from it:
 
     julia --project=examples/cpw3d_surface/window_validation -e 'using Pkg; Pkg.instantiate()'
 
-BUILDING ONE MODEL (until P10b-2's command), from `examples/surface_response_library` with the
-Julia environment instantiated and `julia` on the path:
+BUILDING A LIBRARY ENTRY: THE COMMAND (from `examples/surface_response_library`, the Julia
+environment instantiated, `julia` on the path, the lock file's Python with numpy, scipy, shapely).
+One model problem goes through the steps below, one call a step; each step prints one line
+`<STEP> <OK|NUMBER|REFUSED> <model> <detail>`. NUMBER: the model ends there, its cause in its
+records (a result, exit 0; the entry writer stores it NOT-BUILT). REFUSED: an input the step
+refuses (exit 2); a step never overwrites its own output: a re-make is a new model directory.
+No step calls the cluster: the job driver submits the legs, stores, proves and releases (P10BC-R14).
 
-    from devcut import build, cut, device, localdev, msh2
-    dev = localdev.Device(device.read_device(msh2.read("chip.msh"), config))  # or Device("dev.npz")
-    cut.cut_problem(dev, P, "m1", "m1")   # -> m1/device.npz, row.json, frame.json, kinds.json
-    rec = build.build_model("m1", P["R"], P["kind"], [0.1, 0.05, 90.0, 0.0, 0.0], levels=("cr2",))
+INPUTS. The chip's thin device mesh (Gmsh 2.2) and its Palace configuration (JSON); the model
+problem (version 2, the schema page's A of draft 7b, read strictly, written by the identification;
+version 1, the device-cut lane's files, read only under `--test` for the lanes' assets, its key the
+file's sha256): `kind`, `R` (um), the frame
+inputs `O`, `chord`, the pieces `A`, `B`, `lab` (4 x sheet + kind: 0 SERVED, 1 OWN, 2 GROUND,
+3 OTHER; a piece has its metal on its left), `cond`, the claim polylines `S`, the plane `z0`, `own`,
+`ground`, the `profile` (another than the recipe's is refused by name); the corner levels to build
+(none: r only; `cr2`: r and r/2); the paths where the run reads its meshes, traces and ownership
+file. The reference metal is the device's largest connected metal piece (P10BC-R36); conductor
+numbers are names only: the groups are numbered from the metal (the schema page's G2).
 
-`config` is the chip's Palace configuration (a dict). `P` is the model problem: `kind`, `R`
-(um), the frame inputs `O` (2), `chord` (2 x 2), `A` and `B` (the pieces' ends, n x 2) and `lab`
-(n; 4 x sheet (0 own, 1 facing) + kind (0 SERVED, 1 OWN, 2 GROUND, 3 OTHER); a piece has its
-metal on its left), the claim polylines `S`, the plane `z0`, `own` (the own conductor) and
-`ground` (a list), conductors in the device's numbering. The build writes `m1/build.json`
-(built, or a NUMBER with its cause) and the meshes under `m1/mesh/w0000/`.
+THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory):
+
+    device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz       # once a chip
+    mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2]
+    configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
+    traces    --model DIR
+    plan      --model DIR --problem P.json --prefix NAME [--form NONE]
+      (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
+    entry     --problem P.json --plan-row ROW --legs LEGS --basis DIR/drive/basis.npz --target T
+    recheck   --model DIR                                               # after the runs
+    table     DIR [DIR ...] [--out MODELS.tsv]
+
+`mesh`: the frame, the cut, the kinds, the mesh, the gates, the one retry, the levels. `configure`:
+the drive set (a lift a group but the reference, K wall modes, CHECK, CHECK2, the K sentence) and
+every passing leg's Palace configuration. `plan`: the build list (the driver's 17 columns) and the
+entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+(`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
+REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
+
+THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
+hand from `build-list.tsv` and the harness's run directories: the path with no job driver):
+
+    ROW  {"legs": [{"name": "<leg run name>", "config": "DIR/lib/thick-r/config.json", "level": 0}],
+          "limit_form": "NONE", "trace_manifest": "DIR/traces/trace-manifest.tsv", "supersedes": null,
+          "rank": 12, "problem": {"readings": [...], "frames": [{"O": [x, y], "M": [[..], [..]]}], "K": 80,
+                                "K_cause": "NONE", "K_grow": 0.0}}
+    LEGS [{"leg": "<leg run name>", "dir": "<run dir>/fetched", "end_word": "DONE", "node_h": 0.12}]
+
+One ROW leg a build-list row (coarse level first); `rank` and `problem` are the plan's (P6's plan
+record: its exact bytes; the readings' digest must be the problem file's `key_digest`, its K record
+the problem file's); a `box_of` is refused (BOX: this builder builds no entry for a box); a rank
+missing or null is RANK, a boolean or a non-integer FIELD-TYPE. One LEGS
+row a solved leg: its fetched directory (the harness's `inputs.json` beside it binds the leg to
+the model's mesh, traces and ownership file), its end word (DONE, else NOT-BUILT LEG) and its node-h.
+The model folder is bound to its problem (P10BC-R58): the mesh step records the problem file's
+sha256 and key digest in `build.json` (`problem_file`), and the writer refuses PROBLEM-MODEL when
+the problem given is not that one or a ROW leg's configuration is not of the folder; a folder
+meshed before that record is read only under `--test`.
+A problem file of version 1 (the lanes') is refused (VERSION) unless `--test`, whose entry is
+stamped converted and goes only into a test library (an index with `Test: true`).
+
+RECORDS (in DIR): `device.npz`, `row.json`, `frame.json`, `kinds.json` (the cut); `build.json`
+(stamps, recipe, gates, attempts, levels, sizes, every mesh's sha256, a NUMBER's cause, the problem
+file's sha256 and key digest);
+`mesh/w0000/` (the thick meshes the run reads; the others kept as sha256); `drive/drive.json` and
+`drive/basis.npz` (or `drive/refused.json`); `lib/ownership.csv`, `lib/<leg>/config.json`,
+`lib/legs.json`; `traces/` with `trace-manifest.tsv`; `build-list.tsv`; `recheck.json`. The stored
+entry (entry.json, entry.npz, records/) is the schema page's; the index is the job driver's.
+
+THE NO-HAND TABLE (`table`): the models by the page's kind; how many built with no hand step, how
+many of them on the one retry, and every other model by the first step that ended it with its
+cause: CUT CONDUCTORS, STAMP PROFILE or GMSH, MESH MESH-GATE <gates>, DRIVE CONDUCTORS:NO-CONTACT
+or NO-SHEET-CONTACT, CONFIGURE MESH-GATE:configure:NO-SA, CONFIGURE NOT-BUILT OWNERSHIP. No model
+is repaired by hand.
 
 Rule F1-ZERO: every number the cut writes leaves it with one canonical zero (`jsonio.py`'s
 `canonical_zero`, used by the JSON writer and by F1's snap), so a problem moved, turned,

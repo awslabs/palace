@@ -62,20 +62,28 @@ def spec_from_config(config, m, tol=1e-9):
     return {"metal": metal, "bump": [a for a in metal if not flat[trit == a].all()],
             "ports": _attrs(b.get("LumpedPort", [])), "exterior": exterior,
             "gap": _attrs([d for d in b.get("Postprocessing", {}).get("Dielectric", []) if d.get("Type") == "SA"]),
-            "substrate": _attrs([m_ for m_ in mats if m_ not in eps1]), "vacuum": _attrs(eps1),
-            "ground": _attrs(b["Ground"]) if "Ground" in b else [], "mesh_sha256": m.sha256}
+            "substrate": _attrs([m_ for m_ in mats if m_ not in eps1]), "vacuum": _attrs(eps1), "mesh_sha256": m.sha256}
 
 
-def ground_conductor(spec, metal_attr, comp, carea):
-    """THE GROUND (note 2.1): the connected piece that holds the configuration's Ground attributes (refused when they lie
-    in more than one piece); a configuration with no Ground block (eigenmode, driven: every PEC at 0 V) takes the
-    largest piece by area, the lanes' rule (device.py)."""
-    if not spec["ground"]:
-        return int(np.argmax(carea))
-    held = np.unique(comp[np.isin(metal_attr, spec["ground"])])
-    if len(held) != 1:
-        raise ValueError("CONDUCTORS: the Ground attributes %s lie in %d connected pieces" % (spec["ground"], len(held)))
-    return int(held[0])
+AREA_TIE_REL = 1e-9  # the two largest metal pieces' areas closer than this (relative): a tie, refused by name (P10BC-R36)
+
+
+def ground_conductor(carea):
+    """THE REFERENCE METAL (note 2.1 as ruled by P10BC-R36): the device's largest connected metal piece by area (bump
+    columns join the planes: one piece), ONE RULE FOR EVERY CONFIGURATION (the Ground block is not an input: a model must
+    not depend on how a run is configured); the two largest within AREA_TIE_REL of each other: refused (GROUND-TIE)."""
+    a = np.asarray(carea, float)
+    o = np.argsort(-a, kind="stable")
+    if len(o) > 1 and a[o[1]] >= a[o[0]] * (1.0 - AREA_TIE_REL):
+        raise ValueError("CONDUCTORS: GROUND-TIE: the two largest metal pieces %d, %d have areas %r, %r um2"
+                         % (o[0], o[1], a[o[0]], a[o[1]]))
+    return int(o[0])
+
+
+def ground_block_pieces(config, metal_attr, comp):
+    """INFORMATION (P10BC-R36): the metal pieces holding the configuration's Ground attributes (none without the block)."""
+    b = config["Boundaries"]
+    return sorted(np.unique(comp[np.isin(metal_attr, _attrs(b["Ground"]) if "Ground" in b else [])]).tolist())
 
 
 def read_device(mesh, config):
@@ -89,7 +97,7 @@ def read_device(mesh, config):
     comp = components(tri[metal])
     area = 0.5 * np.linalg.norm(np.cross(X[tri[metal, 1]] - X[tri[metal, 0]], X[tri[metal, 2]] - X[tri[metal, 0]]), axis=1)
     carea = np.bincount(comp, weights=area)
-    ground = ground_conductor(spec, trit[metal], comp, carea)
+    ground = ground_conductor(carea)
     # planes: z of horizontal metal triangles; facing from the substrate volumes' z extents
     tz = X[tri[metal]][:, :, 2]
     flat = np.ptp(tz, axis=1) < 1e-9
@@ -116,4 +124,6 @@ def read_device(mesh, config):
     res["planes_json"] = np.array(json.dumps(planes))
     res["names_json"] = np.array(json.dumps({str(k): v for k, v in names.items()}))
     res["spec_json"] = np.array(json.dumps(spec))
+    res["ground_block_json"] = np.array(json.dumps({"pieces": ground_block_pieces(config, trit[metal], comp),
+                                                   "rule_piece": ground}))   # information only (P10BC-R36)
     return res
