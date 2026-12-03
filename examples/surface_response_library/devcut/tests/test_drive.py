@@ -244,6 +244,36 @@ class TestChecksGapWinding(unittest.TestCase):
             drive.make("/nonexistent", "base", {"z0": 0.0, "R": 1.9})
         self.assertEqual(e.exception.computed["K"], 256)               # the refusal keeps what it computed (P10BC-R54)
 
+    def made_with(self, P, group=None, builder=(80, "NONE")):
+        """drive.make on the two-conductor wall (GROUP: the cut's contacts, default its own) with the builder's K BUILDER and
+        the problem P; wall_basis stopped at its call: (the sub-cause, the K it was called with or the refusal's computed)."""
+        X, T, cond = two_conductor_wall()
+        g = np.array([0 if v == 0 else 1 if v == 7 else -1 for v in cond.tolist()], np.int32) if group is None else group
+        c = {"gmap": {0: 0, 7: 1}, "K": builder[0], "K_cause": builder[1], "k_inputs": {"planted": 1}, "X": X, "T": T,
+             "group": g, "sheets_z": [0.0], "box": (X.min(axis=0), X.max(axis=0))}
+        with mock.patch.object(drive, "cut_wall", return_value=c), mock.patch.object(drive, "wall_refusal"), \
+                mock.patch.object(drive, "wall_basis", side_effect=drive.Refused("BASIS-REACHED", "")) as wb, \
+                self.assertRaises(drive.Refused) as e:
+            drive.make("/nonexistent", "base", dict(P, z0=0.0, R=1.9))
+        return e.exception.sub, wb.call_args[0][4] if wb.called else e.exception.computed
+
+    def test_p10bc_r42_the_records_k_is_the_one_the_basis_is_made_with(self):
+        """K decided once by the product: the record's 160 (UNDECIDED) over the builder's 80; the builder's 160 over a
+        record of 80 (never fewer modes than asked); no record (TEST): the builder's."""
+        self.assertEqual(self.made_with({"K": 160, "K_cause": "UNDECIDED"}), ("BASIS-REACHED", 160))
+        self.assertEqual(self.made_with({"K": 80, "K_cause": "NONE"}, builder=(160, "BOTH")), ("BASIS-REACHED", 160))
+        self.assertEqual(self.made_with({}), ("BASIS-REACHED", 80))
+
+    def test_p10bc_r42_a_k_the_wall_cannot_carry_is_refused_k_record(self):
+        """a wall of 100 free vertices: the record's 160 is refused K-RECORD before the basis (keeping what it computed),
+        never cut down to what the wall holds; the record's 80 reaches the basis."""
+        X, _, _ = two_conductor_wall()
+        g = np.zeros(len(X), np.int32)
+        g[:100] = -1
+        sub, computed = self.made_with({"K": 160, "K_cause": "JUNCTION-GAP"}, group=g)
+        self.assertEqual((sub, computed["K"], computed["K_cause"]), ("K-RECORD", 80, "NONE"))
+        self.assertEqual(self.made_with({"K": 80, "K_cause": "NONE"}, group=g), ("BASIS-REACHED", 80))
+
     def test_truncation_reads_the_eigen_gap_at_80(self):
         lam = np.linspace(1.0, 2.0, 160)
         lam[80] = lam[79] * 1.001                                   # M16: a gap of 0.1 % at mode 80

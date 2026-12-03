@@ -365,7 +365,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     frame and writes one sub-slot per owner set of its members' mapped stretches, every sub-slot
     under the partition check. THE BUILDERS READ NO PORT (P10BC-R41, decision 2493): the
     junction-gap class, its retry trigger and K come from the cut's metal alone; no lumped-port
-    square, gap axis or port note enters the cut's facts or a record. No Palace code,
+    square, gap axis or port note enters the cut's facts or a record. K IS DECIDED ONCE BY THE
+    PRODUCT (P10BC-R42): the drive set is made with the problem record's K (the builder's own
+    sentence its check, the larger kept); a K the cut's wall cannot carry is refused by name
+    (NOT-BUILT, chain `drive:K-RECORD`), never cut down. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each

@@ -10,7 +10,8 @@ group 0, K wall modes (zero on every contact, M-orthonormal; a fixed start vecto
 them), CHECK and CHECK2 as exact dense combinations of every row (F4). The K SENTENCE with its inputs (P10BC-R7). What the
 page refuses at the builder (cause CONDUCTORS): a group with no wall contact (L1, NO-CONTACT), a wall component with no sheet
 contact (SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), K's inputs
-unreadable, more basis rows than F4's 256 (CHECK-ROWS, SCH-R47)."""
+unreadable, more basis rows than F4's 256 (CHECK-ROWS, SCH-R47), a stored K the wall cannot carry (K-RECORD, P10BC-R42:
+K is decided once by the product, the problem's record; the builder's own K sentence is its check and gives the larger)."""
 import hashlib
 import json
 import os
@@ -34,7 +35,7 @@ CHECK_ROWS_MAX = 256  # F4's precondition (SCH-R47): both check sequences have p
 
 class Refused(Exception):
     """a cut the page refuses at the builder: NOT-BUILT, cause CONDUCTORS, with its sub-cause (NO-CONTACT, NO-SHEET-CONTACT,
-    K-INPUTS, NO-REFERENCE, CHECK-ROWS)."""
+    K-INPUTS, NO-REFERENCE, CHECK-ROWS, K-RECORD: a stored K the wall cannot carry, P10BC-R42)."""
 
     def __init__(self, sub, why):
         super().__init__("%s: %s" % (sub, why))
@@ -360,6 +361,14 @@ def make(mdir, tag, P, out=None):
         raise
     if G - 1 + K > CHECK_ROWS_MAX:                   # F4's precondition (SCH-R47): NOT-BUILT, chain 'drive:CHECK-ROWS'
         r = Refused("CHECK-ROWS", "%d basis rows (G %d - 1 + K %d) above F4's %d" % (G - 1 + K, G, K, CHECK_ROWS_MAX))
+        r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
+                      "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
+        raise r
+    nfree = int((group < 0).sum())
+    if nfree <= K:                                   # P10BC-R42: a K the wall cannot carry is refused by name, never cut down
+        r = Refused("K-RECORD", "K %d (%s, the %s's) needs more than the wall's %d free vertices" % (
+            K, cause, "record" if check and (K, cause) == (check["product"]["K"], check["product"]["K_cause"]) else "builder",
+            nfree))
         r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
         raise r
