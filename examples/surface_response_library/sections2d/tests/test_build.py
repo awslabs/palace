@@ -1,0 +1,228 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+import hashlib
+import json
+import os
+import platform
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from limit import exponents as LE
+from sections2d import build as B
+from sections2d import gates2d as GT
+from sections2d import mesh2d as MH
+from sections2d import smp as S
+from sections2d.tests.test_mesh2d import needs_gmsh
+from sections2d.tests.test_smp import of_record
+
+FAKE = os.path.join(os.path.dirname(__file__), "fake_palace.py")
+LEVELS = (0.008, 0.004)  # coarse levels: the tests mesh in seconds
+
+
+def chip(**kw):
+    raw = {
+        "own": [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [4.0, 5.7, "gnd"]],
+        "own_label": "sig",
+        "ground": ["gnd"],
+        "facing": {"g": 4.8, "intervals": [[-5.7, -1.0, "gnd"], [1.5, 5.7, "gnd"]]},
+    }
+    raw.update(kw)
+    return S.canonical(of_record(raw))
+
+
+def fake_build(smp, env=None, timeout_s=60.0, **recipe):
+    """(the build record, its arrays) of a build on the planted Palace (fake_palace.py)."""
+    palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, timeout_s)
+    recipe = B.Recipe(**dict({"levels_um": LEVELS, "K": 4}, **recipe))
+    with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, env or {}):
+        rec = B.build(smp, out, recipe, palace)
+        path = os.path.join(out, "build.npz")
+        arr = dict(np.load(path)) if os.path.exists(path) else None
+        with open(os.path.join(out, "build-record.json")) as f:
+            assert json.load(f) == json.loads(json.dumps(rec))
+    return rec, arr
+
+
+@needs_gmsh
+class PlantedBuildTest(unittest.TestCase):
+    """The build's legs, record, served form and stamps on the planted Palace."""
+
+    def test_the_palace_binary_is_recorded_by_its_sha256(self):
+        with tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(out, "post-a"))
+            with open(os.path.join(out, "post-a", "palace.json"), "w") as f:
+                json.dump({"GitTag": "v0-g1"}, f)
+            got = B.palace_identity(B.Palace(FAKE), out)
+        with open(FAKE, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(got, {"binary": FAKE, "sha256": sha, "GitTag": "v0-g1"})
+
+    def test_a_converged_build_is_built_served_and_stamped(self):
+        rec, arr = fake_build(chip())
+        self.assertEqual(
+            (rec["status"], rec["causes"], len(rec["attempts"])), ("BUILT", [], 1)
+        )
+        legs = rec["attempts"][0]["legs"]
+        self.assertEqual([lg["tag"] for lg in legs], ["thick-8nm", "thick-4nm", "thin-8nm"])
+        self.assertEqual([len(lg["solves"]) for lg in legs], [1, 3, 0])
+        self.assertEqual(legs[2]["status"], "MESHED")
+        kept = [
+            "post-thick-4nm/domain-response-matrix.csv",
+            "post-thick-4nm/palace.json",
+            "post-thick-4nm/surface-response-matrix.csv",
+        ]
+        self.assertEqual(
+            legs[1]["solves"][0]["records"], kept + ["thick-4nm.json", "thick-4nm.log"]
+        )
+        # review MINOR-2: the record names the Palace that ran and the platform
+        palace = {"binary": "planted", "sha256": None, "GitTag": "planted-fake"}
+        self.assertEqual((rec["palace"], rec["platform"]), (palace, platform.platform()))
+        self.assertEqual(rec["stamps"]["LimitForm"], "THEORY")
+        self.assertEqual(rec["stamps"]["Levels"], list(LEVELS))
+        self.assertEqual(rec["stamps"]["ThinLeg"], "meshed")
+        a = LE.exponents(S.process(chip()))["SA"]
+        q8, q4 = arr["SA@8nm"][:5, :5], arr["SA@4nm"][:5, :5]
+        np.testing.assert_allclose(
+            arr["SA@served"], q4 + (q4 - q8) / (2.0**a - 1.0), rtol=1e-15
+        )
+        self.assertIn("MA@4nm-p5", arr)
+        self.assertEqual(
+            arr["SA@served"].shape, (5, 5)
+        )  # one lift (the strip) + K = 4 modes
+
+    def test_a_refused_record_takes_one_retry_then_convergence(self):
+        rec, arr = fake_build(chip(), {"FAKE_PALACE_Q": "0.9"})
+        self.assertEqual(
+            (rec["status"], rec["causes"], len(rec["attempts"])),
+            ("NOT BUILT", ["CONVERGENCE"], 2),
+        )
+        self.assertEqual(rec["attempts"][0]["convergence"]["refused_types"], ["SA", "MS"])
+        self.assertNotIn("SA@served", arr)
+
+    def test_the_retry_halves_the_levels_and_the_growth(self):
+        rec, _ = fake_build(
+            chip(),
+            {
+                "FAKE_PALACE_Q": "0.9",
+                "FAKE_PALACE_Q_FINE": "0.1",
+                "FAKE_PALACE_FINE_BELOW": "0.003",
+            },
+        )
+        self.assertEqual((rec["status"], len(rec["attempts"])), ("BUILT", 2))
+        retry = rec["attempts"][1]
+        self.assertEqual(
+            (retry["levels_um"], retry["growth"]), ([0.004, 0.002], MH.GROWTH / 2)
+        )
+        self.assertEqual(rec["stamps"]["Levels"], [0.004, 0.002])
+
+    def test_a_run_ended_by_a_signal_is_run_again_once(self):
+        rec, _ = fake_build(chip(), {"FAKE_PALACE_END": "signal-once"})
+        self.assertEqual(rec["status"], "BUILT")
+        first = rec["attempts"][0]["legs"][0]["solves"][0]
+        self.assertEqual(first["signal_end"]["rc"], 139)
+
+    def test_the_ends_of_a_run_are_named_causes(self):
+        for end, cause in (
+            ("signal", "SIGNAL-TWICE"),
+            ("fail", "SOLVE"),
+            ("sleep", "LIMIT"),
+        ):
+            with self.subTest(end=end):
+                rec, _ = fake_build(chip(), {"FAKE_PALACE_END": end}, timeout_s=2.0)
+                self.assertEqual((rec["status"], rec["causes"]), ("NOT BUILT", [cause]))
+                self.assertEqual(len(rec["attempts"]), 1)  # no retry for a solve's end
+
+    def test_the_thin_leg_is_solved_under_its_option(self):
+        rec, arr = fake_build(chip(), thin_leg="solved")
+        self.assertEqual(rec["stamps"]["ThinLeg"], "solved")
+        self.assertEqual(len(rec["attempts"][0]["legs"][2]["solves"]), 1)
+        self.assertIn("SA@thin-8nm", arr)
+
+    def test_a_failed_gate_takes_one_retry_then_gate_gn(self):
+        real = GT.gates
+
+        def failing(smp, data, kind):
+            g, cls, ok = real(smp, data, kind)
+            g["G6"]["pass"] = False
+            return g, cls, False
+
+        with mock.patch.object(GT, "gates", failing):
+            rec, _ = fake_build(chip())
+        self.assertEqual(
+            (rec["status"], rec["causes"], len(rec["attempts"])),
+            ("NOT BUILT", ["GATE-G6"], 2),
+        )
+        self.assertEqual(rec["attempts"][1]["legs"][0]["h_um"], LEVELS[0] / 2)
+
+    def test_a_mesher_failure_is_mesher_with_no_retry(self):
+        with mock.patch.object(MH, "make_mesh", side_effect=RuntimeError("planted")):
+            rec, arr = fake_build(chip())
+        self.assertEqual((rec["causes"], len(rec["attempts"])), (["MESHER"], 1))
+        self.assertIn("planted", rec["attempts"][0]["legs"][0]["detail"])
+
+
+class RuleTest(unittest.TestCase):
+    def test_refusals_are_recorded_before_any_leg(self):
+        for smp, cause in (
+            (chip(profile={"angle_deg": 2.0}), "PROFILE"),  # its 2-um gap: 2 x 1.43 um
+            (chip(walls=[["own", 5.3, 1, 20.0]]), "WALL"),  # the far ring (P10AE-R34)
+        ):
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as out:
+                rec = B.build(smp, out, B.Recipe(), None)
+                self.assertEqual((rec["status"], rec["causes"]), ("NOT BUILT", [cause]))
+                self.assertNotIn("attempts", rec)
+                self.assertEqual(sorted(os.listdir(out)), ["build-record.json", "smp.json"])
+
+    def test_a_sloped_and_rounded_profile_is_drawn_and_one_that_does_not_fit_refused(self):
+        self.assertIsNone(B.refusal(chip(profile={"angle_deg": 80.0, "r_top": 0.01})))
+        cause, why = B.refusal(chip(profile={"angle_deg": 2.0}))  # 2 x 0.05 cot 2 deg
+        self.assertEqual((cause, why[:21]), ("PROFILE", "the gap [-2, 0] (2 um"))
+        cause, why = B.refusal(chip(profile={"r_bot": 5e-5}))
+        self.assertEqual((cause, why), ("PROFILE", "r_bot 5e-05 um is below 0.0001 um"))
+
+    def test_a_curved_section_is_built_not_refused(self):
+        # commit A6: a curved SMP is built through axisym.py (test_axisym.py)
+        self.assertIsNone(B.refusal(chip(kappa=0.05)))
+
+    def test_the_mode_count_rule(self):
+        self.assertEqual(B.mode_count(chip()), 80)
+        other = {"g": 4.8, "intervals": [[-5.7, 5.7, "top"]]}
+        self.assertEqual(B.mode_count(chip(facing=other)), 160)
+        gap = [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [2.9, 5.7, "q2"]]
+        self.assertEqual(B.mode_count(chip(own=gap)), 160)  # 0.3 um < 0.25 R = 0.475 um
+
+    def test_a_device_drive_is_written_in_the_reference_gauge(self):
+        smp = chip()  # groups: 0 the ground (the reference), 1 the strip (OWN)
+        with tempfile.TemporaryDirectory() as tmp:
+            dev = {"V": {1: 1.3, 0: 0.3}, "fun": lambda xy: np.full(len(xy), 0.8)}
+            path, held = B.device_source(smp, dev, os.path.join(tmp, "d.csv"))
+            v = np.loadtxt(path, delimiter=",", skiprows=1)[:, 3]
+        self.assertEqual((smp["reference"], held), (0, [1]))
+        np.testing.assert_allclose(v, 0.5, rtol=1e-15)
+        two = {"V": {0: 1.3, 1: 0.3, 2: 0.8}, "fun": dev["fun"]}  # offsets 1.0 and 0.5
+        other = chip(own=[[-5.7, -2.0, "a"], [0.0, 2.6, "sig"]], ground=[])
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(S.SMPError):
+            B.device_source(other, two, os.path.join(tmp, "d.csv"))
+
+    def test_the_levels_built_and_the_closed_causes(self):
+        self.assertEqual(B.built_levels(B.Recipe("NONE", (0.001,))), [0.002, 0.001])
+        self.assertEqual(
+            B.built_levels(B.Recipe("THEORY+CHECK", (0.002, 0.001, 0.0005))),
+            [0.002, 0.001, 0.0005],
+        )
+        with self.assertRaises(ValueError):
+            B.built_levels(B.Recipe("THEORY", (0.002, 0.0015)))
+        self.assertEqual(
+            [B.cause_of(c) for c in ("GATE-G7", "LIMIT")], ["GATE-Gn", "LIMIT"]
+        )
+        with self.assertRaises(ValueError):
+            B.cause_of("REPAIRED")
+
+
+if __name__ == "__main__":
+    unittest.main()

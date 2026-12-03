@@ -13,20 +13,27 @@ import os
 import time
 import traceback
 
-from . import gates, mesh, recipe, records, window
+from . import capwidth, gates, mesh, recipe, records, vzone, window
 from .cut import PAD_UM
 
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
 
 
-def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False):
+def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False, capped_cell_width=False):
     """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS (rule B11 as in the
-    passing attempt: GAP_STATIONS), the join of a two-plane cut, the gates; the worker's thin mesh beside it (the passing
-    thin mesh again) is removed (not a level)."""
+    passing attempt: GAP_STATIONS; VERTEX-ZONE's zoned thick sets: VERTEX_ZONES; CAPPED-CELL-WIDTH's keyword:
+    CAPPED_CELL_WIDTH), the join of a two-plane cut, the gates;
+    the worker's thin mesh beside it (the passing thin mesh again) is removed (not a level)."""
     t0 = time.time()
-    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations)
+    kw = dict(({"vertex_zones": True} if vertex_zones else {}),
+              **({"capped_cell_width": True} if capped_cell_width else {}))  # none when off: today's call
+    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
            "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2)}
+    if vertex_zones:
+        rec["vertex_zones"] = True
+    if capped_cell_width:
+        rec["capped_cell_width"] = True
     mp = os.path.join(d, "mesh-%s.json" % tag)
     if s == "DONE" and os.path.exists(mp):
         with open(mp) as f:
@@ -149,14 +156,30 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         rec.update(cause="GMSH", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
+    except (window.UnionError, window.DieError) as e:  # B14 (P10b-3 fix (vi)): UNION; B13 (fix (i)): DIE-* (the first word)
+        w.stop()
+        word = str(e).split(":")[0]
+        n = {"reason": "NOT-BUILT", "word": word, "kind": kind, "cause": word, "cause_chain": str(e), "sizes": []}
+        rec.update(cause=word, built=False, meshes={}, number=n)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
     except Exception:  # noqa: BLE001  (recorded, never repaired)
         rec["error"] = traceback.format_exc()[-800:]
     if rec.get("base", {}).get("final") == "PASS":
         tag0 = rec["base"]["final_tag"]
         a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
-        for tag in levels:
-            rec["levels"].append(level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R,
-                                       a0.get("gap_stations", False)))
+        for tag in levels:  # P10b-3 VERTEX-ZONE: a vzone attempt's levels keep the zones; a level failing G7 alone on its
+            vz = bool(a0.get("vertex_zones"))  # thick mesh alone takes the zones as its one retry ("first": the level before)
+            cw = {"capped_cell_width": True} if a0.get("capped_cell_width") else {}  # P10b-3 CAPPED-CELL-WIDTH: the
+            args = (w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), tag0, R, a0.get("gap_stations", False))
+            L = level(*args, vertex_zones=vz, **cw)  # same form for G1 alone (none when off: today's call)
+            if not vz and L["gates"]["failed"] == ["G7"] and vzone.retry_zones(d, tag, R):
+                L = dict(level(*args, vertex_zones=True, **cw), first=L)
+            elif not cw and L["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, tag):
+                L = dict(level(*args, vertex_zones=vz, capped_cell_width=True), first=L)
+            elif not args[-1] and L["gates"]["failed"] == ["G4"] and mesh.gapgrade_fires(d, tag, R):  # P10b-3 (iv):
+                L = dict(level(*args[:-1], True, vertex_zones=vz, **cw), first=L)  # P10c's gapgrade at the level
+            rec["levels"].append(L)
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
@@ -167,5 +190,15 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)
     rec["built"] = rec["cause"] is None
     rec["junction_gap"], rec["departures"] = junction_gap_record(rec.get("base"), rec["built"])
+    tried = rec.get("base", {}).get("attempts", []) + [x for L in rec["levels"] for x in (L.get("first"), L) if x]
+    front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
+    if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
+        rec["joined_by_front"] = front
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
+
+
+def front_join_count(recs):
+    """P10BC-R51: how many build records of a build set were joined (at any attempt or level) by the advancing front; the
+    set builder prints it beside its other counts."""
+    return sum(1 for b in recs if b.get("joined_by_front"))
