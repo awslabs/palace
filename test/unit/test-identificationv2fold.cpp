@@ -379,9 +379,12 @@ TEST_CASE("IdentificationV2 fold reads the in-tree fixture as the goldens",
           "[identificationv2][Serial]")
 {
   // Through the array core (P1's path: ClassifyBoundaryTriangles, then DecideFolds), every
-  // golden edge of each fixture set: two non-conforming sets and three whose three fields
-  // are not trivial (FOLD-PIN K3: the kind and the three fields array-equal).
-  for (const std::string name : {"nc-hang-q", "nc-red1", "tree4", "tree5", "bump4"})
+  // golden edge of each fixture set: two non-conforming sets, three whose three fields are
+  // not trivial (FOLD-PIN K3: the kind and the three fields array-equal) and stag1e-10,
+  // whose FP-SIDE decisions 1.23 and 1.65 guards off the cut plane read on it under an
+  // angle guard gA doubled (ruling P2-R42 (2): the review's F4).
+  for (const std::string name :
+       {"nc-hang-q", "nc-red1", "tree4", "tree5", "bump4", "stag1e-10"})
   {
     CAPTURE(name);
     const FixtureSet f = ReadFixture(name);

@@ -128,12 +128,12 @@ TEST_CASE("IdentificationV2 statement stage B equals the in-tree assets' reading
 {
   // Ruling P2-R18 (review MAJOR-1), ALWAYS ON: the pinned file's own stage-A arrays of the
   // small asset (10 map chains, dump_chain_reading.py) and of stage B's fixture (those 10,
-  // 5 more map cases and 36 attack chains, stageb_fixture.py) through StageB equal the
+  // 5 more map cases and 37 attack chains, stageb_fixture.py) through StageB equal the
   // file's per-chain readings: discrete columns exact, factors within 1e-9 relative, keys
   // within 1e-7.
   for (const auto &[stem, want] :
        {std::pair<std::string, std::size_t>{"asset-small", 10},
-        std::pair<std::string, std::size_t>{"stageb-fixture", 51}})
+        std::pair<std::string, std::size_t>{"stageb-fixture", 52}})
   {
     std::size_t chains = 0;
     const auto got = StageBColumns(StatementData() / (stem + "-a.npz"), chains);

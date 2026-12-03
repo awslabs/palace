@@ -120,7 +120,7 @@ TEST_CASE("IdentificationV2 statement read equals the pinned read at the fixture
 {
   // Ruling P2-R18 (review MAJOR-1), ALWAYS ON: stage B's fixture (stageb_fixture.py: the 10
   // map chains of the small asset and 5 more map cases at the harness's design points and
-  // 36 attack chains at their ends, nodes, seams and members' edges +- 1e-12 and a grid)
+  // 37 attack chains at their ends, nodes, seams and members' edges +- 1e-12 and a grid)
   // through StageB, read at its points: every per-point field equals the pinned read()
   // there (code nsub band mask coarse poly tail tail_cls exact; theta L kR within 1e-7, NaN
   // where NaN).
@@ -136,7 +136,7 @@ TEST_CASE("IdentificationV2 statement read equals the pinned read at the fixture
   const auto bad = ColumnsDiffer(ref, got, 1e-7);
   INFO(chains << " chains, " << points << " points; " << bad.size() << " fields differ"
               << (bad.empty() ? std::string() : ", the first " + bad.front()));
-  CHECK(chains == 51);
+  CHECK(chains == 52);
   CHECK(ref.size() == 11);
   CHECK(bad.empty());
 }
@@ -223,5 +223,5 @@ TEST_CASE("IdentificationV2 statement reads no field at no point",
     const auto res = identv2::StageB(g, std::move(c.atoms), c.others, c.metal_left);
     read_none += identv2::Read(g, res, {}).code.empty() ? 1 : 0;
   }
-  CHECK((fixture.size() == 51 && read_none == fixture.size()));
+  CHECK((fixture.size() == 52 && read_none == fixture.size()));
 }

@@ -356,18 +356,25 @@
 "classification-34",
 1,
 193
+],
+[
+"merge-pair-45-28-g3",
+"attack",
+"classification-35",
+0,
+286
 ]
 ],
 "head": {
-"chains": 51,
+"chains": 52,
 "files": {
-"stageb-fixture-a.npz": "9ca564ec5e98419b5add2f31207114af511d00b018d276b19abd21291e9f95d2",
-"stageb-fixture-q.npz": "6a982a9d44c38ce685ddb91a2f2f1f7940750e6d720419af26310bd2fe45b36b",
-"stageb-fixture-r.npz": "7f2e48776f061bd6058d135608dbf7d847e884e8e5512db2af4b2ca1017f057f",
-"stageb-fixture-rec.json": "028a222e336d8ce8cf8121727e85cd057f03e23b7d51bffd571fea09624139cb"
+"stageb-fixture-a.npz": "b19588733cf10231bd53fce66568642f532099a5cd4acbd708be010be2d82840",
+"stageb-fixture-q.npz": "4b2d6f7dd065b7390502a078f887ce288f4d014bc90b078fd53cca126d9bba6f",
+"stageb-fixture-r.npz": "702b2cefb5241ef0a0ac1a72d988c8bb10e525911113e7a45615bdb73472abaa",
+"stageb-fixture-rec.json": "176ce0bdf39b86a012eb79d01a7e87f3ac5a636132b4ee8264d0e1681691c272"
 },
 "numpy": "2.5.5",
-"points": 11259,
+"points": 11545,
 "python": "3.13.12",
 "rule_lane_sha256": {
 "curve-suite/harness.py": "7ebc94bb46c310415ed04d18ccb4bc01ad350205ccfa635f5c0dff7e2b610728",

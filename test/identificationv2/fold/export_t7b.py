@@ -28,8 +28,10 @@ METAL, TRUNC, PORT = 1, 2, 4  # the array core's kind bits (identificationv2geom
 # THE IN-TREE FIXTURE (the default stream's always-run case; supervisor's note 2: the fold check's port defects m1-m3 of
 # fold-pin-r3b-check.md must each fail a case of it): two non-conforming sets (nc-hang-q: m1, m3; nc-red1, MFEM's
 # 1-to-4 split: m2, m3) and the version-2 sets whose three fields are not trivial (tree4: 16 sections; tree5: past the
-# bound; bump4: M's two orders, walks 2), each through the array core (P1's path), with its golden edges' gated fields.
-FIXTURE = ["nc-hang-q", "nc-red1", "tree4", "tree5", "bump4"]
+# bound; bump4: M's two orders, walks 2), each through the array core (P1's path), with its golden edges' gated fields;
+# and stag1e-10 (ruling P2-R42 (2), the review's MINOR-4: its FP-SIDE decisions 1.23 and 1.65 guards off the cut plane
+# read on it with the angle guard gA doubled, the review's F4: of the 116 small sets the one that catches F4).
+FIXTURE = ["nc-hang-q", "nc-red1", "tree4", "tree5", "bump4", "stag1e-10"]
 GATED = ("ends_hex", "before", "answer", "kind", "after", "branch_tie", "walks", "tie_bound")
 
 

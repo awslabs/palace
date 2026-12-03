@@ -16,10 +16,11 @@ writes in <out dir> (the in-tree copy: test/data/identificationv2/statement/; a 
                            files' sha256, the interpreter (python, numpy)
 THE CHAINS: the 10 map chains of asset-small (map12_arm_end_d3, map12_loop_p10, map12_pair_v90_d9, map12_taper_in_arm;
 cases hNone and h0.5) and five more map cases (MAP_EXTRA) at the harness's design points [harness.py:221-227], as the
-gates read them; and 36 ATTACK chains of the review's kinds (hairpins exact and within round-off, 2- and 3-node chains,
+gates read them; and 37 ATTACK chains of the review's kinds (hairpins exact and within round-off, 2- and 3-node chains,
 loops of perimeter 8 R, two tails of one class and of two classes meeting, three and four corners in one group, convex
 and concave fillets, coarse fillets, a vertex beside an arc, two arcs a short gap apart, cells far below R, a cusp, a
-flat run within the guard, a 96-gon, a 200-deg fillet, a facing pair, vertices beside the tail classes' angles), each
+flat run within the guard, a 96-gon, a 200-deg fillet, a facing pair, vertices beside the tail classes' angles; last,
+ruling P2-R42 (2): an S-MERGE pair of unequal strengths), each
 read at its ends, every node +- 1e-12, the seam +- 1e-12, its members' edges +- 1e-12 and a grid of R / 8 past its ends.
 Refuses an interpreter but CPython 3.12 or later (review MINOR-4, ruling P2-R19: the design points sum segment lengths
 with the built-in sum()). Not run by CTest: the unit cases of test-identificationv2windows.cpp and -read.cpp read its
@@ -146,7 +147,13 @@ def attack_chains(R, EPS):
     ]
     facing = [("facing-a", t(_path(R, ("L", 12, 6), ("T", 90), ("L", 6, 3))), False, True),
               ("facing-b", t(_path(R, ("L", 12, 6), ("T", 90), ("L", 6, 3)) + [0, 1.5 * R]), False, False)]
-    return [[(n, np.asarray(P, float), c, m)] for n, P, c, m in one] + [facing]
+    # an S-MERGE pair of UNEQUAL strengths (ruling P2-R42 (2), the review's MINOR-4 and T5): fillets of 45 and 28 deg
+    # 3 R apart, the weaker within +-25 % of Theta_merge, the stronger beyond it: merge_near reads the STRONGER one
+    # (10a:720:44), so the pinned reading has no S-MERGE band here and the weaker one's would
+    merge = ("merge-pair-45-28-g3", t(_path(R, ("L", 8, 4), ("A", 3, 45, 9), ("L", 3, 3), ("A", 3, 28, 6), ("L", 8, 4))),
+             False, True)
+    single = lambda n, P, c, m: [(n, np.asarray(P, float), c, m)]  # noqa: E731
+    return [single(*x) for x in one] + [facing] + [single(*merge)]
 
 
 def attack_points(R, P, closed, res):
