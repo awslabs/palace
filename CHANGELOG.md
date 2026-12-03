@@ -570,6 +570,92 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `scripts/check-identificationv2-builders` runs the tests of every builder subpackage
     (`PYTHON` with numpy and scipy). Palace's compiled code does not read these files: no
     output and no value changes.
+  - THE 2D SECTION BUILDER WITH A FACING PLANE (identification v2, package P10a; rulings
+    P10AE-R1..R32): a Python subpackage `examples/surface_response_library/sections2d/`.
+    `smp.py`: the section model problem (smp-1 read as stored; smp-2 adds the own edge's
+    curvature `kappa` and the dielectric steps `walls`, each written only when not
+    default), its canonical form and its name (the sha256, made by this tool only; a
+    reading without its R, profile, layers or substrate permittivity is refused by name:
+    no default); a profile the builder does not draw is refused `PROFILE`, a flip chip
+    whose chips differ `PROFILE`, a dielectric step `WALL`; the named state
+    `CLIPPED-BOX`. `mesh2d.py`, `gates2d.py`: the
+    thick and thin meshes with the facing plane (gmsh's built-in kernel on an explicit
+    graph of lines and circle arcs: one problem, one mesh, byte for byte; the profile drawn:
+    the film's face and the etched wall at the sidewall angle, the top and trench corners
+    rounded by arcs meshed at min(h, radius / 8); a profile its films and gaps cannot hold
+    refused `PROFILE`) and the gates G1-G8 with the depth probes at +-t/8 and +-oe/8 about
+    each plane and the profile's probes beside its sloped faces and fillets (a failed gate:
+    `GATE-Gn`); `drive.py`:
+    the wall, its trace knots and the drive set (lifts, K wall modes by S1.60's rule, the
+    projection of a device drive); `config2d.py`, `palace_run.py`, `build.py`: the Palace
+    configuration, the run (a run ended by a signal re-run once, else `SIGNAL-TWICE`), the
+    legs at the corner levels with orders p - 1 and p + 1 at the finest (the convergence
+    record of limit/), the one automatic retry at half the levels and growth, the served Q
+    under the library's one limit form and the stamps, into a build's work directory (its
+    record names the Palace binary that ran, by its sha256 and GitTag, and the platform; a
+    failed solve keeps its configuration and logs among the build's records).
+    `store.py`: the build written to the store as the ruled schema page makes it
+    (decisions 2484, 2486, 2488, 2498; the page at draft 7b, sha256 2ea4fe1e...): one
+    entry.json and one
+    uncompressed entry.npz (the basis as rows, the served Q per type in J per 1-um
+    slice), records/ (each record gzip'd with a manifest of its uncompressed and stored
+    sha256; a non-finite number of a JSON record written null, the count stated in it),
+    the station's record copied from the product's station file (the own sheet's substrate
+    side, the product's K, K_cause and K_grow in the stored SMP; without it, or with a
+    K_grow not finite or below 0, the write is refused `SHEET-SIDE` or `K-RECORD`; the
+    stored K at least the record's, the builder's
+    own beside it as a check), no entry built for a box (refused `BOX`), a rank an integer,
+    a build serial, NOT-BUILT and WALL builds (a WALL in the NOT-BUILT form: the basis
+    only, no response), the writer's checks of the levels (positive, strictly
+    decreasing: `LEVELS`) and of the not_built field (filled exactly when NOT-BUILT:
+    `FIELD-TYPE`), the atomic `.partial` + rename (a writer that fails removes its
+    `.partial` and says `REFUSED-INPUT`), the dispatch lock by sha (tested again once
+    taken; a lock with no owner is stale after 60 s), the trace tool, the builder's
+    source hash (its own files and limit/'s); the index is left to the job driver's one
+    index writer (ruling P10AE-R17), which marks each key's served build (SCH-R22) and
+    lists again a stored build that no row names (`store.index_row`).
+    `axisym.py`: the curved section (the identification's `kappa`): the (r, z) half-plane
+    of a body of revolution solved by Palace's `Model.Axisymmetric`, the own edge at
+    r = 1 / |kappa| (both sheets planes, a facing interval an annulus), the response per
+    unit length of the edge; where the axis lies inside the box the box is cut at it
+    (natural there; `CLIPPED-BOX`): a build whose box reaches its curvature axis is refused
+    by the store by name, nothing stored (P10AE-R23, R25).
+    `stations.py`: the plan's stations, READ, never placed (P10AE-R26..R29): the
+    identification's typed station list (schema `p3b-stations-1`, every field required)
+    and, until that code lands, base 13's records under `base13-sr1` (the fields it holds
+    only, the others listed); an inconsistent station is refused by its field and counted;
+    a station of weight zero is no member; byte-equal problems folded by sha (P10AE-R38: a
+    problem takes its largest K with that K's cause, both substrate sides as a set, and the
+    stations whose record differs are counted by field; P10AE-R40, R41: the canonical frame
+    has the own substrate at h < 0, a station whose record's substrate side is +1 read
+    mirrored by one function, no record of the side refused `SHEET-SIDE`, a facing sheet
+    in the own substrate refused by name).
+    `cover_ref.py`: the section cover of record, ported (the model key K4 read in 2D and
+    round 13's greedy: a representative serves only what lies within t of it).
+    `plan.py`: the library's build plan, a bounded cover of built representatives (one
+    k-d tree query a ball, no ball or pair list held; the curvature within t at the box
+    wall; built representatives first, in their ranks; one that did not build re-covered
+    before the fallback, at most three times; the run-time choice the first within t).
+    THE DIELECTRIC WALL (P10AE-R4, R30): a vertical substrate step of either sheet in the
+    ring beyond D (`walls`: the sheet, x_w, the pocket's side, the depth) is drawn (the
+    pocket's vacuum in the air region; a floor at the box edge is the box wall) and gated
+    (G6's probes either side of the step and its floor); a step the mesher cannot draw is
+    refused `WALL`; the plan keys the steps (the same per sheet and side with one depth,
+    every x_w within t); the station list's wall segments become steps with the pocket's
+    side as their own field. THE NEAR RING IS SERVED (P10AE-R34): the comparison N1' (the
+    2D wall section against the device's own cross-section at a near parallel rim, like
+    for like) passed on DS-CTX-002 and DS-SCT-002-D2 (SA and MS within 0.08 %, a rim moved
+    by 0.05 um missed by 4.4-9.7 %): a section whose every step lies at |x_w| < 2.7 R is
+    built and served; a step in the far ring is refused `WALL` at build, stored as the
+    state `WALL`, skipped by the plan (`smp.walls_served`). A station's step is served
+    only where every end's |dx_w / ds| is at most the section-validity bound
+    `smp.GAMMA_MAX` = 0.071, the statement's taper cut (P10AE-R36: the dielectric row's
+    `rate`; above it or with none: held, counted); a step on the facing sheet, or whose
+    floor lies inside the box, is held `WALL` until a comparison of that form passes
+    (P10AE-R37).
+    See `examples/surface_response_library/sections2d/README.md`.
+    Palace's compiled code does not
+    read these files: no output and no value changes.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
