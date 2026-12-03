@@ -19,6 +19,62 @@ import scipy.linalg as sla
 
 SPACING_PER_A = 40.0
 GRADE_FACTOR, GRADE_SPANS = 4.0, 4.0
+# THE TWO CHECK DRIVES (the page's F4 as ruling SCH-R49 rules it, provisional until a real
+# solve passes its bar): Palace holds a source's terminals at exactly 1 V, so a lift row
+# weighs 0 or 1, (CHECK, CHECK2) by its index j mod 3; a mode row keeps F4's two formulas
+CHECK_ROWS_MAX = 256  # F4's precondition (SCH-R47): the mode sequences have period 256
+LIFT_CHECK_PAIRS = ((1.0, 1.0), (1.0, 0.0), (0.0, 1.0))
+
+
+def check_weights(n_lift, K):
+    """C (2, n_lift + K): the weights of CHECK (row 0) and CHECK2 (row 1) over the stored
+    basis rows (V's order: the lifts in group order, then the modes). A MODE row j keeps
+    F4's formulas at its index j: (-1)^j (256 + 3 ((77 j + 3) mod 256)) / 1024 and
+    (-1)^floor(j / 2) (256 + 3 ((141 j + 101) mod 256)) / 1024 (integers over 1024: exact);
+    a LIFT row j weighs LIFT_CHECK_PAIRS[j mod 3] (SCH-R49 (ii))."""
+    j = np.arange(n_lift + K, dtype=np.int64)
+    c0 = (1 - 2 * (j % 2)) * (256 + 3 * ((77 * j + 3) % 256))
+    c1 = (1 - 2 * ((j // 2) % 2)) * (256 + 3 * ((141 * j + 101) % 256))
+    C = np.vstack([c0, c1]).astype(np.float64) / 1024.0
+    for i in range(n_lift):
+        C[:, i] = LIFT_CHECK_PAIRS[i % 3]
+    return C
+
+
+def check_trace(c, rows):
+    """The P1 trace of one check drive: its weights c over the stored rows (the knot values
+    of each row), summed row by row in their order (no BLAS: the build and the trace tool
+    make the same bytes)."""
+    v = np.zeros(np.shape(rows)[1])
+    for cj, row in zip(c, rows):
+        v = v + cj * np.asarray(row, float)
+    return v
+
+
+def group_order(smp):
+    """G2: the SMP's group ids in the page's canonical order: the reference first (the
+    ground if any metal is ground, else the own conductor: smp.py's rule), then the others
+    by their smallest metal vertex (x, then y; an own film's lowest vertex at y = 0, a
+    facing film's at g - t)."""
+    first = {}
+    sheets = [(smp["own"], 0.0)]
+    if smp["facing"]:
+        sheets.append(
+            (smp["facing"]["intervals"], smp["facing"]["g"] - smp["profile"]["t"])
+        )
+    for ivs, y in sheets:
+        for x0, x1, _, g in ivs:
+            if g != smp["reference"]:
+                first[g] = min(first.get(g, (np.inf, np.inf)), (min(x0, x1), y))
+    return [smp["reference"]] + sorted(first, key=lambda g: (first[g], g))
+
+
+def stored_rows(smp, lift, K):
+    """The build's drive index of each stored basis row (V's order, the page's G2: the
+    lifts in group_order 1..G-1, then the K modes); the build drives the lifts in sorted
+    group id, then the modes."""
+    ids = sorted(lift)
+    return [ids.index(g) for g in group_order(smp)[1:]] + [len(ids) + m for m in range(K)]
 
 
 def perimeter_xy(a, s):

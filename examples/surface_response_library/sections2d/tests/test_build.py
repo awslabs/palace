@@ -14,6 +14,7 @@ import numpy as np
 
 from limit import exponents as LE
 from sections2d import build as B
+from sections2d import drive as DV
 from sections2d import gates2d as GT
 from sections2d import mesh2d as MH
 from sections2d import smp as S
@@ -94,6 +95,23 @@ class PlantedBuildTest(unittest.TestCase):
         self.assertEqual(
             arr["SA@served"].shape, (5, 5)
         )  # one lift (the strip) + K = 4 modes
+        q = arr["SA@4nm"]  # F4: Palace's rows 1, 2 (the checks) split off: the planted form
+        m = len(q)  # of fake_palace.py over the m other sources: E (I + J / (4 m))
+        np.testing.assert_allclose(q, q[0, 1] * (1 + 4 * m * np.eye(m)), rtol=1e-12)
+
+    def test_each_check_drive_holds_at_1_V_the_lifts_it_weighs_1(self):
+        """SCH-R49: CHECK and CHECK2 hold at 1 V the lift groups their row of C weighs 1
+        (lift j's pair (1, 1), (1, 0), (0, 1) by j mod 3; a mode row never)."""
+        two = chip(own=[[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [4.0, 5.7, "oth"]])
+        n, K = 4, 3
+        kn = {"xy": np.c_[np.arange(n, dtype=float), np.zeros(n)]}
+        for smp, want in ((chip(), [[1], [1]]), (two, [[1, 2], [1]])):
+            order = DV.group_order(smp)
+            lift = {g: np.zeros(n) for g in order[1:]}
+            with tempfile.TemporaryDirectory() as tmp:
+                src = B.write_sources(smp, kn, lift, np.zeros((n, K)), tmp)
+            held = [[order.index(g) for g in h] for _, h in src[:2]]
+            self.assertEqual(held, want)
 
     def test_a_refused_record_takes_one_retry_then_convergence(self):
         rec, arr = fake_build(chip(), {"FAKE_PALACE_Q": "0.9"})
