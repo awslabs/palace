@@ -128,7 +128,9 @@ def type_rates(process):
     return out
 
 
-TWO_TERM_TYPES = ("MA",)  # NL-R8: MA's two singular lines (the top corner in air, the triple line) at their own rates
+TWO_TERM_TYPES = (
+    "MA",
+)  # NL-R8: MA's two singular lines (the top corner in air, the triple line) at their own rates
 
 
 def two_term_rates(process):

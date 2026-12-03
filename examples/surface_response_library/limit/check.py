@@ -90,7 +90,9 @@ def check_type(e_h, e_h2, e_h4, rate, bar):
 def two_term_limit(e_h, e_h2, e_h4, a1, a2):
     """L of E(h) = L + c1 h^a1 + c2 h^a2 through the levels h, h / 2, h / 4 (three unknowns, three levels), as an array."""
     h = np.array([1.0, 0.5, 0.25])
-    w = np.linalg.solve(np.column_stack([np.ones(3), h**a1, h**a2]).T, np.array([1.0, 0.0, 0.0]))
+    w = np.linalg.solve(
+        np.column_stack([np.ones(3), h**a1, h**a2]).T, np.array([1.0, 0.0, 0.0])
+    )
     e = (np.atleast_1d(np.asarray(x, dtype=float)) for x in (e_h, e_h2, e_h4))
     return sum(wk * ek for wk, ek in zip(w, e))
 
@@ -101,20 +103,41 @@ def check_type_two_term(e_h, e_h2, e_h4, rates, bar):
     fraction of |L_two_term|). REPORTED: no verdict, it fails nothing (pass None)."""
     a1, a2 = rates
     out = {}
-    for name, x in (("per_drive", (e_h, e_h2, e_h4)), ("summed", tuple(np.sum(v) for v in (e_h, e_h2, e_h4)))):
-        l2 = np.atleast_1d(extrapolate(np.asarray(x[0], float), np.asarray(x[1], float), a1))
+    for name, x in (
+        ("per_drive", (e_h, e_h2, e_h4)),
+        ("summed", tuple(np.sum(v) for v in (e_h, e_h2, e_h4))),
+    ):
+        l2 = np.atleast_1d(
+            extrapolate(np.asarray(x[0], float), np.asarray(x[1], float), a1)
+        )
         lt = two_term_limit(*x, a1, a2)
         out[name] = {"L_theory": l2, "L_two_term": lt, "bias": (l2 - lt) / np.abs(lt)}
-    return {"state": "REPORTED", "form": "TWO-TERM", "rate": a1, "rates": [a1, a2], "bar": bar,
-            "per_drive": {k: [_plain(x) for x in v] for k, v in out["per_drive"].items()},
-            "n": int(out["per_drive"]["bias"].size), "per_drive_passed": None,
-            "summed": {k: _plain(v[0]) for k, v in out["summed"].items()},
-            "bias": _plain(out["summed"]["bias"][0]), "error": None, "pass": None}
+    return {
+        "state": "REPORTED",
+        "form": "TWO-TERM",
+        "rate": a1,
+        "rates": [a1, a2],
+        "bar": bar,
+        "per_drive": {k: [_plain(x) for x in v] for k, v in out["per_drive"].items()},
+        "n": int(out["per_drive"]["bias"].size),
+        "per_drive_passed": None,
+        "summed": {k: _plain(v[0]) for k, v in out["summed"].items()},
+        "bias": _plain(out["summed"]["bias"][0]),
+        "error": None,
+        "pass": None,
+    }
 
 
 def check_model(dimension, energies, rates, two_term=None):
     """{type: record} of one model; energies: {type: (E_h, E_h/2, E_h/4) over drives}; TWO_TERM {type: (a1, a2)}
-    (limit.exponents.two_term_rates of the profile: MA's two lines, NL-R8) takes those types' two-term record."""
+    (limit.exponents.two_term_rates of the profile: MA's two lines, NL-R8) takes those types' two-term record.
+    """
     bars, two_term = BARS[dimension], two_term or {}
-    return {t: check_type_two_term(*energies[t], two_term[t], bars[t]) if t in two_term else
-            check_type(*energies[t], rates[t], bars[t]) for t in energies}
+    return {
+        t: (
+            check_type_two_term(*energies[t], two_term[t], bars[t])
+            if t in two_term
+            else check_type(*energies[t], rates[t], bars[t])
+        )
+        for t in energies
+    }
