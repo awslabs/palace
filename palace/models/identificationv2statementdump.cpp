@@ -120,35 +120,22 @@ std::vector<T> FoldColumn(const FoldDecision &folds, F &&field)
 }
 
 // The kept polyline's point (nondimensional) at reading arclength s (ks: the kept nodes'
-// arclengths, statement um, in the chain's frame): on the chord whose ends hold s (a loop's
-// last chord closes it, s modulo the loop's length), linearly; an open chain's s beyond an
-// end reads that end.
+// arclengths, statement um, in the chain's frame): KeptPositionAt's segment and fraction,
+// linearly; at fraction 1 the kept node itself.
 Point3 KeptPointAt(const EdgeClassification &c, const EdgeChain &ch,
                    const ChainFrame &frame, std::span<const double> ks, double scale,
                    double s)
 {
   const std::size_t n = ks.size();
   auto at = [&](std::size_t i) -> const Point3 & { return c.node[ch.node[ch.kept[i]]]; };
-  const auto along = [&](const Point3 &p, const std::array<double, 3> &e)
-  { return (p[0] * e[0] + p[1] * e[1] + p[2] * e[2]) * scale; };
   if (n < 2)
   {
     return n ? at(0) : Point3{0.0, 0.0, 0.0};
   }
-  double T = ks[n - 1];
-  if (ch.loop)
-  {
-    const Point3 &a = at(n - 1), &b = at(0);
-    T += frame.z_plane ? ChordNorm(scale * (b[0] - a[0]), scale * (b[1] - a[1]))
-                       : ChordNorm(along(b, frame.e1) - along(a, frame.e1),
-                                   along(b, frame.e2) - along(a, frame.e2));
-    s -= T * std::floor(s / T);
-  }
-  std::size_t j = std::upper_bound(ks.begin(), ks.end(), s) - ks.begin();
-  j = std::min(j == 0 ? std::size_t(0) : j - 1, ch.loop ? n - 1 : n - 2);
-  const double lo = ks[j], hi = (j + 1 < n) ? ks[j + 1] : T;
-  const double t = (hi > lo) ? std::clamp((s - lo) / (hi - lo), 0.0, 1.0) : 0.0;
-  const Point3 &a = at(j), &b = at((j + 1) % n);
+  const KeptPosition k =
+      KeptPositionAt(ks, ch.loop, KeptPolylineLength(c, ch, frame, ks, scale), s);
+  const double t = k.fraction;
+  const Point3 &a = at(k.segment), &b = at((k.segment + 1) % n);
   if (t == 1.0)
   {
     return b;  // a kept node itself, exactly
@@ -157,6 +144,41 @@ Point3 KeptPointAt(const EdgeClassification &c, const EdgeChain &ch,
 }
 
 }  // namespace
+
+KeptPosition KeptPositionAt(std::span<const double> kept_s, bool loop, double T, double s)
+{
+  const std::size_t n = kept_s.size();
+  if (n < 2)
+  {
+    return {};
+  }
+  if (loop)
+  {
+    s -= T * std::floor(s / T);
+  }
+  std::size_t j = std::upper_bound(kept_s.begin(), kept_s.end(), s) - kept_s.begin();
+  j = std::min(j == 0 ? std::size_t(0) : j - 1, loop ? n - 1 : n - 2);
+  const double lo = kept_s[j], hi = (j + 1 < n) ? kept_s[j + 1] : T;
+  return {j, (hi > lo) ? std::clamp((s - lo) / (hi - lo), 0.0, 1.0) : 0.0};
+}
+
+double KeptPolylineLength(const EdgeClassification &c, const EdgeChain &ch,
+                          const ChainFrame &frame, std::span<const double> kept_s,
+                          double scale)
+{
+  const std::size_t n = kept_s.size();
+  double T = n ? kept_s[n - 1] : 0.0;
+  if (ch.loop && n >= 2)
+  {
+    const auto along = [&](const Point3 &p, const std::array<double, 3> &e)
+    { return (p[0] * e[0] + p[1] * e[1] + p[2] * e[2]) * scale; };
+    const Point3 &a = c.node[ch.node[ch.kept[n - 1]]], &b = c.node[ch.node[ch.kept[0]]];
+    T += frame.z_plane ? ChordNorm(scale * (b[0] - a[0]), scale * (b[1] - a[1]))
+                       : ChordNorm(along(b, frame.e1) - along(a, frame.e1),
+                                   along(b, frame.e2) - along(a, frame.e2));
+  }
+  return T;
+}
 
 StatementDump StatementDumpArrays(const StatementStageResult &stage,
                                   std::span<const StatementDumpPoints> points)

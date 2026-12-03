@@ -447,6 +447,29 @@ struct StatementChainResult
   ChainReading reading;
 };
 
+// WHERE ON THE KEPT POLYLINE A READING COORDINATE LIES (ruling P2-R39: the one place of the
+// rule; the dump's points and P3b's run ends read it). kept_s: the kept nodes' arclengths
+// (statement um, in the chain's frame), loop: the chain's loop flag, T: its length
+// (KeptPolylineLength). Kept segment j runs from kept node j to node j + 1 (a loop's last,
+// n - 1, back to node 0); fraction in [0, 1] along it, linear in s. A loop reads s modulo
+// T; an open chain's s before its start reads segment 0 at 0, beyond its end the last
+// segment at 1. A COORDINATE ON A KEPT NODE TAKES THE SEGMENT THAT STARTS THERE, at
+// fraction 0 (of kept nodes at one coordinate, the last one's); the last node of an open
+// chain takes the last segment at 1. A segment of zero length reads 0; under two kept
+// nodes: segment 0 at 0.
+struct KeptPosition
+{
+  std::size_t segment = 0;
+  double fraction = 0.0;
+};
+KeptPosition KeptPositionAt(std::span<const double> kept_s, bool loop, double T, double s);
+
+// The kept polyline's length (statement um): kept_s's last; a loop adds its closing chord
+// from the last kept node of ch to the first (the chain's frame; scale = 1.9 / R).
+double KeptPolylineLength(const EdgeClassification &c, const EdgeChain &ch,
+                          const ChainFrame &frame, std::span<const double> kept_s,
+                          double scale);
+
 // The stage's result: the scale 1.9 / R (kept nodes, nondimensional, x scale = statement
 // um; ruling P2-R2), the guard's domain X in statement um (the filter's X x scale), every
 // chain's reading in ChainSet order, the chains off the z planes not within the length

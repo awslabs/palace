@@ -939,3 +939,34 @@ TEST_CASE("IdentificationV2 fold reads the closed box under the cube's motions a
     }
   }
 }
+
+TEST_CASE("IdentificationV2 statement kept position of a reading coordinate",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R39: KeptPositionAt, the one place of 'where on the kept polyline is a
+  // reading coordinate' (the dump's points; P3b's run ends). Kept nodes at 0, 1, 3, 6.
+  using P = std::pair<std::size_t, double>;
+  const std::vector<double> ks = {0.0, 1.0, 3.0, 6.0};
+  const auto at = [&](bool loop, double T, double s)
+  {
+    const auto k = identv2::KeptPositionAt(ks, loop, T, s);
+    return P{k.segment, k.fraction};
+  };
+  // An open chain: inside a segment, ON a kept node (the segment that starts there, at 0),
+  // its last node (the last segment at 1), before its start and beyond its end.
+  CHECK(at(false, 6.0, 2.0) == P{1, 0.5});
+  CHECK(at(false, 6.0, 1.0) == P{1, 0.0});
+  CHECK(at(false, 6.0, 6.0) == P{2, 1.0});
+  CHECK(at(false, 6.0, -1.0) == P{0, 0.0});
+  CHECK(at(false, 6.0, 7.0) == P{2, 1.0});
+  // A loop of length 8 (its closing chord 2): across its start, at T, ON a kept node.
+  CHECK(at(true, 8.0, 7.0) == P{3, 0.5});
+  CHECK(at(true, 8.0, -1.0) == P{3, 0.5});
+  CHECK(at(true, 8.0, 8.0) == P{0, 0.0});
+  CHECK(at(true, 8.0, 9.0) == P{1, 0.0});
+  CHECK(at(true, 8.0, 3.0) == P{2, 0.0});
+  // Kept nodes at one coordinate: the last one's segment; under two nodes: segment 0 at 0.
+  CHECK(identv2::KeptPositionAt(std::vector<double>{0.0, 1.0, 1.0, 2.0}, false, 2.0, 1.0)
+            .segment == 2);
+  CHECK(identv2::KeptPositionAt(std::vector<double>{4.0}, true, 4.0, 1.0).segment == 0);
+}
