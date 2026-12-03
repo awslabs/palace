@@ -50,11 +50,15 @@ public:
   // so with Schur variables a parallel ordering is replaced by its sequential counterpart.
   // block: the block size of the distribution of the Schur complement, on a grid of
   // grid_rows x grid_cols processes (by default, as square as the number of ranks allows).
+  // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1),
+  // which then holds only its active fronts: the Schur complement alone is used, and no
+  // solves.
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},
                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
-                    int block = 64, int grid_rows = 0, int grid_cols = 0);
+                    int block = 64, int grid_rows = 0, int grid_cols = 0,
+                    bool discard = false);
 
   ~MumpsSchurSolverT() override;
 
@@ -115,7 +119,7 @@ private:
 
   MPI_Comm comm;
   int rank = 0;
-  bool refactor = false, spd = true, factored = false;
+  bool refactor = false, spd = true, factored = false, discard = false;
   SymbolicFactorization ordering = SymbolicFactorization::DEFAULT;
   HYPRE_BigInt n_glob;
   int n_loc, n_schur;

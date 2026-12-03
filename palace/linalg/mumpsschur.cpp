@@ -34,11 +34,11 @@ MumpsSchurSolverT<T>::MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int 
                                         double blr_tol, bool refactor, bool spd,
                                         std::vector<int> rows,
                                         SymbolicFactorization ordering, int block,
-                                        int grid_rows, int grid_cols)
-  : comm(comm), refactor(refactor), spd(spd), ordering(ordering), n_glob(n_glob),
-    n_loc(n_loc), n_schur(static_cast<int>(schur_vars.size())), nprow(grid_rows),
-    npcol(grid_cols), mb(block), rows(std::move(rows)), irn(std::move(A.irn)),
-    jcn(std::move(A.jcn)), val(std::move(A.val)), blr_tol(blr_tol)
+                                        int grid_rows, int grid_cols, bool discard)
+  : comm(comm), refactor(refactor), spd(spd), discard(discard), ordering(ordering),
+    n_glob(n_glob), n_loc(n_loc), n_schur(static_cast<int>(schur_vars.size())),
+    nprow(grid_rows), npcol(grid_cols), mb(block), rows(std::move(rows)),
+    irn(std::move(A.irn)), jcn(std::move(A.jcn)), val(std::move(A.val)), blr_tol(blr_tol)
 {
   // Parent vectors if any rank gives rows (a rank with no local rows gives none).
   int mine = !this->rows.empty();
@@ -144,6 +144,7 @@ void MumpsSchurSolverT<T>::Init(const std::vector<HYPRE_BigInt> &schur_vars)
       break;
   }
   icntl(14) = 50;  // workspace relaxation (%); raised on a workspace failure below
+  icntl(31) = discard ? 1 : 0;  // the factors discarded during the factorization
   if (blr_tol > 0.0)
   {
     icntl(35) = 2;  // BLR in both factorization and solve (compressed factors)
@@ -495,6 +496,7 @@ template <typename T>
 void MumpsSchurSolverT<T>::SolveInternal(const std::vector<const VecType *> &X,
                                          const std::vector<VecType *> &Y)
 {
+  MFEM_VERIFY(!discard, "MumpsSchurSolver: its factors are discarded, so it cannot solve!");
   MFEM_VERIFY(!reduced, "MumpsSchurSolver: a Reduce is pending its Expand!");
   const int n = static_cast<int>(X.size());
   constexpr int B = 32;
@@ -518,6 +520,7 @@ void MumpsSchurSolverT<T>::Reduce(const std::vector<const VecType *> &B,
 {
   // The forward elimination is kept for Expand (MUMPS's RHSINTR), so the whole batch is
   // condensed in one solve. The condensation is independent of the scaling of A.
+  MFEM_VERIFY(!discard, "MumpsSchurSolver: its factors are discarded, so it cannot solve!");
   MFEM_VERIFY(n_schur > 0 && !reduced, "MumpsSchurSolver: invalid Reduce!");
   const int nb = static_cast<int>(B.size());
   SetRhs(B);

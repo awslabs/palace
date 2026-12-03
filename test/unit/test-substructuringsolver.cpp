@@ -6296,6 +6296,14 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   // source), a random vector on both sides (whose entries off the environment are ignored)
   // and a functional of the environment interior (as of a port voltage).
   std::vector<ComplexVector> b(3, ComplexVector(nt));
+  // A substructure that does not expand, whose factors MUMPS discards.
+  std::unique_ptr<DrivenSubstructure> twin;
+  if (type == LinearSolver::MUMPS)
+  {
+    twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
+                                                std::vector<int>{2}, type,
+                                                SymbolicFactorization::DEFAULT, false);
+  }
   for (const double omega : {1.3, 0.7})
   {
     CAPTURE(omega);
@@ -6314,9 +6322,9 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     }
     ds.Condense(omega, {&b[0], &b[1], &b[2]});
     // The shares of the processes of the lower triangle of S_E, by columns on rank 0.
+    const auto share = ds.TakeSchur();
     std::vector<std::complex<double>> lower;
-    ToRoot<std::complex<double>>(comm, ds.TakeSchur(), TriangleShareSizes(nG, comm),
-                                 kTriangleChunk,
+    ToRoot<std::complex<double>>(comm, share, TriangleShareSizes(nG, comm), kTriangleChunk,
                                  [&lower](const std::complex<double> *x, std::size_t m)
                                  { lower.insert(lower.end(), x, x + m); });
     if (root)
@@ -6372,6 +6380,33 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       const double d_pair = rel_diff(pairings.data(), p_ref);
       CAPTURE(d_pair);
       CHECK(d_pair <= exact_tol);
+    }
+
+    // Without its factors, the twin condenses alike, and expands nothing.
+    if (twin)
+    {
+      twin->Condense(omega, {&b[0], &b[1], &b[2]});
+      const auto share_d = twin->TakeSchur();
+      const auto [red_d, pairings_d] = twin->TakeBorder();
+      REQUIRE(share_d.size() == share.size());
+      double d[2] = {0.0, 0.0};
+      for (std::size_t q = 0; q < share.size(); q++)
+      {
+        d[0] = std::max(d[0], std::abs(share_d[q] - share[q]));
+        d[1] = std::max(d[1], std::abs(share[q]));
+      }
+      Mpi::GlobalMax(2, d, comm);
+      CAPTURE(d[0], d[1]);
+      CHECK(d[0] <= 1.0e-14 * d[1]);
+      if (root)
+      {
+        CHECK(rel_diff(red_d.data(), red) <= 1.0e-14);
+        CHECK(rel_diff(pairings_d.data(), pairings) <= 1.0e-14);
+      }
+      ComplexVector E(nt);
+      E = 0.0;
+      CHECK_THROWS_WITH(twin->ExpandEnvironment(b[0], E),
+                        Catch::Matchers::ContainsSubstring("kept with expand"));
     }
   }
 
@@ -7666,6 +7701,97 @@ TEST_CASE("MumpsSchurSolver keeps its tolerance relative when refactored",
       }
       CAPTURE(k, d, m);
       CHECK(d <= 1.0e-8 * m);
+    }
+  }
+}
+
+TEST_CASE("MumpsSchurSolver discards its factors for its Schur complement alone",
+          "[substructure][Serial][Parallel]")
+{
+  // With discard, MUMPS discards the factors during the factorization (ICNTL(31) = 1): the
+  // Schur complement is that of the factors kept, at the first values and refactored with
+  // new ones, in the block low-rank (BLR) factorization of the condensations; the solves
+  // are refused.
+  auto pmesh = MakeSplitCube(4);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  a.AddDomainIntegrator(new mfem::MassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  auto schur = [&](bool discard)
+  {
+    ComplexMumpsSchurSolver::Coo coo;
+    std::vector<std::vector<double>> vals;
+    std::vector<int> row_ptr;
+    LowerTrianglePattern({A.get()}, coo.irn, coo.jcn, vals, row_ptr);
+    for (double v : vals[0])
+    {
+      coo.val.push_back(std::complex<double>(1.0, 0.1) * v);
+    }
+    ComplexMumpsSchurSolver solver(comm, A->GetGlobalNumRows(), nt, std::move(coo),
+                                   schur_vars, kBlrTol, true, false, {},
+                                   SymbolicFactorization::DEFAULT, 64, 0, 0, discard);
+    std::array<std::vector<std::complex<double>>, 2> S;
+    S[0] = solver.ReleaseSchur();
+    for (auto &v : solver.Values())
+    {
+      v *= std::complex<double>(2.0, -0.5);
+    }
+    solver.Refactor();
+    S[1] = solver.ReleaseSchur();
+    if (discard)
+    {
+      ComplexVector x(nt), y(nt);
+      x = 1.0;
+      std::vector<std::complex<double>> red;
+      CHECK_THROWS_WITH(solver.SolveInternal({&x}, {&y}),
+                        Catch::Matchers::ContainsSubstring("factors are discarded"));
+      CHECK_THROWS_WITH(solver.Reduce({&x}, red),
+                        Catch::Matchers::ContainsSubstring("factors are discarded"));
+    }
+    return S;
+  };
+  const auto kept = schur(false), discarded = schur(true);
+  if (Mpi::Root(comm))
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      REQUIRE(discarded[k].size() == kept[k].size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < kept[k].size(); q++)
+      {
+        d = std::max(d, std::abs(discarded[k][q] - kept[k][q]));
+        m = std::max(m, std::abs(kept[k][q]));
+      }
+      CAPTURE(k, d, m);
+      CHECK(d <= 1.0e-14 * m);
     }
   }
 }

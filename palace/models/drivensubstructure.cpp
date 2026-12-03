@@ -62,9 +62,10 @@ std::unique_ptr<mfem::HypreParMatrix> StealPart(const ComplexOperator *A, bool i
 DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        const std::vector<int> &region_attributes,
                                        const std::vector<int> &environment_attributes,
-                                       LinearSolver solver, SymbolicFactorization ordering)
+                                       LinearSolver solver, SymbolicFactorization ordering,
+                                       bool expand)
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, nullptr, false,
-                       solver, ordering)
+                       solver, ordering, expand)
 {
 }
 
@@ -74,7 +75,8 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        const DrivenSubstructureModel &model,
                                        bool region_mesh)
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, &model,
-                       region_mesh, LinearSolver::DEFAULT, SymbolicFactorization::DEFAULT)
+                       region_mesh, LinearSolver::DEFAULT, SymbolicFactorization::DEFAULT,
+                       false)
 {
 }
 
@@ -83,9 +85,9 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        const std::vector<int> &environment_attributes,
                                        const DrivenSubstructureModel *saved,
                                        bool region_mesh, LinearSolver solver,
-                                       SymbolicFactorization ordering)
+                                       SymbolicFactorization ordering, bool expand)
   : space_op(space_op), solver(solver), ordering(ordering), online(saved != nullptr),
-    region_attrs(region_attributes)
+    expand(expand), region_attrs(region_attributes)
 {
   env.attrs = environment_attributes;
   const auto &fes = space_op.GetNDSpace().Get();
@@ -499,7 +501,7 @@ void DrivenSubstructure::Factor(Side &side, double omega,
     side.schur = MakeSchurFactorization<std::complex<double>>(
         SchurSolverFor(solver, SchurKind::ENVIRONMENT), ordering, comm, n_sys + ny, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)}, schur_vars, sys.rows,
-        false, true, schur_grid.get());
+        false, true, schur_grid.get(), !expand);
     return;
   }
 
@@ -583,7 +585,8 @@ ComplexVector Masked(const ComplexVector &b, const std::vector<char> &mask,
 
 void DrivenSubstructure::ExpandEnvironment(const ComplexVector &b, ComplexVector &E)
 {
-  MFEM_VERIFY(!online && env.schur, "ExpandEnvironment needs the environment factor!");
+  MFEM_VERIFY(!online && env.schur && expand,
+              "ExpandEnvironment needs the environment's factors, kept with expand!");
   // The reduction of b paired with the expansion of the values of E on Γ, gathered on root
   // in interface order.
   ComplexVector x = Masked(b, iface.env_int, &iface.gamma);

@@ -206,11 +206,14 @@ public:
   // Offline: the environment is condensed (see Condense), factored with its Schur
   // complement onto Γ by the sparse direct solver given (STRUMPACK, MUMPS or SUPERLU), else
   // by MUMPS, STRUMPACK or SuperLU_DIST (see SchurSolverFor), with the fill-reducing
-  // ordering given.
+  // ordering given. With expand, the factors of the environment are kept for
+  // ExpandEnvironment; without, Condense needs only its Schur complement, so MUMPS discards
+  // them during the factorization.
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
                      LinearSolver solver = LinearSolver::DEFAULT,
-                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT);
+                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
+                     bool expand = true);
 
   // Online, against a model of the environment (saved, or sampled in this run): its
   // fingerprint centers, and on the mesh of the region (region_mesh) Γ is the set of the
@@ -241,7 +244,8 @@ public:
 
   // The environment's part u_E = A_EE^-1 (b_E - A_EΓ u_Γ) of the solution E of the region
   // and Γ (zero on the environment's interior, where it is set) of the right-hand side b,
-  // with the environment factorization of the last condensation. Offline only. Collective.
+  // with the environment factorization of the last condensation (kept with expand).
+  // Offline only. Collective.
   void ExpandEnvironment(const ComplexVector &b, ComplexVector &E);
 
   // S_E(ω) of the last condensation (complex symmetric, in interface order), by the share
@@ -302,14 +306,14 @@ private:
   SpaceOperator &space_op;
   LinearSolver solver;
   SymbolicFactorization ordering;
-  bool online, region_only = false;
+  bool online, expand = true, region_only = false;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
 
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
                      const DrivenSubstructureModel *model, bool region_mesh,
-                     LinearSolver solver, SymbolicFactorization ordering);
+                     LinearSolver solver, SymbolicFactorization ordering, bool expand);
 
   // The operator K + iω C - ω² M + A2(ω) of the environment, factored on its interior and
   // Γ: the lower-triangle pattern and the entries of the
