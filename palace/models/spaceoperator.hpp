@@ -306,8 +306,9 @@ public:
   }
 
   // Returns lists of all boundary condition true dofs, PEC included, for the auxiliary
-  // H1 space hierarchy. These are all boundaries which affect the stiffness and damping
-  // (K and C) matrices, used for nullspace corrections.
+  // H1 space hierarchy. These are all boundaries with terms in the stiffness, damping, mass
+  // or frequency-dependent matrices, used for nullspace corrections: these terms vanish on
+  // the gradients of potentials which are zero on them.
   const std::vector<mfem::Array<int>> &GetAuxBdrTDofLists() const
   {
     return aux_bdr_tdof_lists;

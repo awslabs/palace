@@ -28,7 +28,9 @@ class MaterialOperator;
 //
 // This solver implements a projection onto a divergence-free space satisfying Gᵀ M x = 0,
 // where G represents the discrete gradient matrix with columns spanning the nullspace of
-// the curl-curl operator.
+// the curl-curl operator, and M the mass matrix of the permittivity. For complex vectors,
+// the permittivity is complex with a loss tangent, ε (1 - i tan δ), as in the mass matrix
+// of an eigenvalue problem.
 //
 template <typename VecType>
 class DivFreeSolver
@@ -37,9 +39,11 @@ class DivFreeSolver
       std::conditional_t<std::is_same_v<VecType, ComplexVector>, ComplexOperator, Operator>;
 
 private:
-  // Operators for the divergence-free projection.
-  std::unique_ptr<OperType> M;
-  std::unique_ptr<Operator> WeakDiv;
+  // Operators for the divergence-free projection: Gᵀ M G for the real part of the
+  // permittivity on each level of the hierarchy, and the weak divergence Gᵀ M. With a
+  // complex permittivity, also the imaginary parts, and Gᵀ M G on the finest level.
+  std::unique_ptr<OperType> M, A;
+  std::unique_ptr<Operator> WeakDiv, WeakDivImag, MImag;
   const Operator *Grad;
   const mfem::Array<int> *bdr_tdof_list_M;
 
@@ -48,7 +52,8 @@ private:
   // from being singular.
   std::vector<mfem::Array<int>> aux_tdof_lists;
 
-  // Linear solver for the projected linear system (Gᵀ M G) y = x.
+  // Linear solver for the projected linear system (Gᵀ M G) y = x, preconditioned with the
+  // real part.
   std::unique_ptr<BaseKspSolver<OperType>> ksp;
 
   // Workspace objects for solver application.

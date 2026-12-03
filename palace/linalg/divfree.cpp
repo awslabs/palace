@@ -116,7 +116,38 @@ DivFreeSolver<VecType>::DivFreeSolver(
   }
   Grad = &nd_fespace.GetDiscreteInterpolator(h1_fespaces.GetFinestFESpace());
 
-  // The system matrix for the projection is real and SPD. As the coarse solver of
+  // With a loss tangent, the eigenvectors of an eigenvalue problem satisfy Gᵀ M x = 0 with
+  // the complex permittivity of its mass matrix: the other terms of the problem vanish on
+  // the gradients of the potentials, which are zero on the boundaries where these terms
+  // are (see SpaceOperator::GetAuxBdrTDofLists), except a conductivity, with which the
+  // projection is not used. The projection with respect to the real part would remove an
+  // irrotational part of the eigenvectors where the loss tangent varies.
+  if constexpr (std::is_same_v<VecType, ComplexVector>)
+  {
+    if (mat_op.HasLossTangent())
+    {
+      MaterialPropertyCoefficient epsilon_imag_func(mat_op.GetAttributeToMaterial(),
+                                                    mat_op.GetPermittivityImag());
+      constexpr bool skip_zeros = false;
+      BilinearForm m(h1_fespaces.GetFinestFESpace());
+      m.AddDomainIntegrator<DiffusionIntegrator>(epsilon_imag_func);
+      auto Mi = std::make_unique<ParOperator>(m.Assemble(skip_zeros),
+                                              h1_fespaces.GetFinestFESpace());
+      Mi->SetEssentialTrueDofs(ptr_h1_bdr_tdof_lists->back(),
+                               Operator::DiagonalPolicy::DIAG_ZERO);
+      MImag = std::move(Mi);
+      BilinearForm weakdiv(nd_fespace, h1_fespaces.GetFinestFESpace());
+      weakdiv.AddDomainIntegrator<MixedVectorWeakDivergenceIntegrator>(epsilon_imag_func);
+      WeakDivImag = std::make_unique<ParOperator>(weakdiv.PartialAssemble(), nd_fespace,
+                                                  h1_fespaces.GetFinestFESpace(), false);
+      const auto &M_mg = static_cast<const BaseMultigridOperator<OperType> &>(*M);
+      A = std::make_unique<ComplexWrapperOperator>(M_mg.GetFinestOperator().Real(),
+                                                   MImag.get());
+    }
+  }
+
+  // The system matrix for the projection is real and SPD, or complex symmetric with a
+  // positive definite real part, which preconditions it. As the coarse solver of
   // multigrid, the AMG solve is a small problem whose V-cycle is latency bound in parallel:
   // a second level of aggressive coarsening shortens the hierarchy.
   auto amg = std::make_unique<MfemWrapperSolver<OperType>>(
@@ -137,15 +168,23 @@ DivFreeSolver<VecType>::DivFreeSolver(
     pc = std::move(amg);
   }
 
-  auto pcg =
-      std::make_unique<CgSolver<OperType>>(h1_fespaces.GetFinestFESpace().GetComm(), print);
-  pcg->SetInitialGuess(false);
-  pcg->SetRelTol(tol);
-  pcg->SetAbsTol(std::numeric_limits<double>::epsilon());
-  pcg->SetMaxIter(max_it);
+  std::unique_ptr<IterativeSolver<OperType>> solver;
+  MPI_Comm comm = h1_fespaces.GetFinestFESpace().GetComm();
+  if (A)
+  {
+    solver = std::make_unique<GmresSolver<OperType>>(comm, print);
+  }
+  else
+  {
+    solver = std::make_unique<CgSolver<OperType>>(comm, print);
+  }
+  solver->SetInitialGuess(false);
+  solver->SetRelTol(tol);
+  solver->SetAbsTol(std::numeric_limits<double>::epsilon());
+  solver->SetMaxIter(max_it);
 
-  ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(pcg), std::move(pc));
-  ksp->SetOperators(*M, *M);
+  ksp = std::make_unique<BaseKspSolver<OperType>>(std::move(solver), std::move(pc));
+  ksp->SetOperators(A ? *A : *M, *M);
 
   psi.SetSize(h1_fespaces.GetFinestFESpace().GetTrueVSize());
   rhs.SetSize(h1_fespaces.GetFinestFESpace().GetTrueVSize());
@@ -163,6 +202,11 @@ void DivFreeSolver<VecType>::Mult(VecType &y) const
   {
     WeakDiv->Mult(y.Real(), rhs.Real());
     WeakDiv->Mult(y.Imag(), rhs.Imag());
+    if (WeakDivImag)
+    {
+      WeakDivImag->AddMult(y.Imag(), rhs.Real(), -1.0);
+      WeakDivImag->AddMult(y.Real(), rhs.Imag(), 1.0);
+    }
   }
   else
   {
