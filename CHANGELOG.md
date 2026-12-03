@@ -229,6 +229,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
+    cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
+    CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,
+    compiled with contraction off; reached by unit tests only: every output is unchanged):
+    the owner records read from P5's owner list (its flag bit WHOLE_LOOP), THE LOAD CHECK
+    of the owners' spans (bit-for-bit meetings, an exact length sum against the edge's
+    length: the named stop `OWNER-LIST-PARTITION`), the exact order-free accumulator (one
+    binary scale, integer limbs, rounded once), THE CANONICAL KEY in one function (free of
+    numbering; a full tie the named stop `CANONICAL-KEY-TIE`), the owner segments with
+    their candidate grid, the exact orientation sign of a kept node, and THE OWNER OF A
+    POINT with its foot (kind, stored arclength, turn sign) and the foot's station cell (a
+    kept node by its integer, a loop by the non-negative remainder).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

@@ -416,6 +416,8 @@ endif()
 # reference's unfused arithmetic; so is its mesh side (the store reader's at-load tests).
 # The mesh side's location unit (identificationv2placement.cpp) is NOT listed: it calls the
 # surface-response locator, whose inline bodies are compiled as in the operator's unit.
+# The array core of package P4 (identificationv2ownercells.cpp) is one of them: its exact
+# orientation sign and exact sums are error-free transformations of unfused binary64.
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
@@ -434,6 +436,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2statementstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercells.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   set_property(
