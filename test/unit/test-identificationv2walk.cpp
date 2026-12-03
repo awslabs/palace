@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -22,6 +23,7 @@
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2maxwell.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
 
 using namespace palace;
@@ -151,6 +153,10 @@ TEST_CASE("IdentificationV2 walk: the exact orientation and its perturbation",
   CHECK(DecidedSign(f0, f1, f2, in, {x, y, up}) == 1);  // n and e1 in the plane: e2 decides
   CHECK(DecidedSign(f0, f1, f2, {1, 1, -1}, {up, x, y}) == -1);  // off the plane: no tie
   CHECK(PerturbedSign(f0, f1, f1, {up, x, y}) == 0);             // a degenerate face
+  // n decides before e1 and e1 before e2, whatever the later ones say.
+  const Lattice3 down = {0, 0, -(1 << 30)};
+  CHECK(DecidedSign(f0, f1, f2, in, {up, down, down}) == 1);
+  CHECK(DecidedSign(f0, f1, f2, in, {x, up, down}) == 1);
 }
 
 namespace
@@ -268,6 +274,47 @@ TEST_CASE("IdentificationV2 walk: exactly one cell a point, ties on a lattice (P
                  e2 = {-sign * r, -sign * r, 0.0};
     const auto sum = Holder({s + h, s + h, s + f}, {Q(n), Q(e1), Q(e2)});
     CHECK((sign > 0) == (sum[0] > sum[1]));
+  }
+}
+
+TEST_CASE("IdentificationV2 walk: a slave face reads its master's plane (P7-R12)",
+          "[identificationv2][Serial]")
+{
+  // Design note 19.8 (2): a coarse cell above the master face (a, b, c) in z = 0 and four
+  // fine cells below it whose hanging vertices (the edge midpoints) lie one lattice unit
+  // below the plane (the rounding of a hanging vertex). Reading the master's plane, a point
+  // in z = 0 near a hanging vertex is held once with either normal; reading their own
+  // planes, the fine cells leave a sliver held by none.
+  const std::int64_t S = std::int64_t(1) << 20;
+  const Lattice3 a = {0, 0, 0}, b = {4 * S, 0, 0}, c = {0, 4 * S, 0}, d = {S, S, 2 * S};
+  const Lattice3 ab = {2 * S, 0, -1}, bc = {2 * S, 2 * S, -1}, ca = {0, 2 * S, -1};
+  const Lattice3 e = {S, S, -2 * S};
+  const LatticeFace master = {a, b, c};
+  std::vector<LatticeCell> cells = {
+      LatticeCellOf({a, b, c, d}, {nullptr, nullptr, nullptr, nullptr})};
+  for (const auto &f :
+       std::vector<LatticeFace>{{a, ab, ca}, {ab, b, bc}, {ca, bc, c}, {ab, bc, ca}})
+  {
+    cells.push_back(
+        LatticeCellOf({e, f[0], f[1], f[2]}, {&master, nullptr, nullptr, nullptr}));
+  }
+  const Lattice3 up = {0, 0, 1 << 30}, down = {0, 0, -(1 << 30)}, x = {1 << 30, 0, 0},
+                 y = {0, 1 << 30, 0};
+  for (const auto &p : std::vector<Lattice3>{{2 * S - 3, 5, 0},
+                                             {2 * S + 2, 2 * S - 7, 0},
+                                             {4, 2 * S + 3, 0},
+                                             {2 * S - 9, 2 * S + 1, 0}})
+  {
+    for (const auto &frame : {std::array<Lattice3, 3>{up, x, y}, {down, x, y}})
+    {
+      int holders = 0;
+      for (const auto &cell : cells)
+      {
+        holders += (FacesBeyond(cell, p, frame) == 0);
+      }
+      CAPTURE(p[0], p[1], frame[0][2]);
+      CHECK(holders == 1);
+    }
   }
 }
 
@@ -974,4 +1021,287 @@ TEST_CASE("IdentificationV2 walk: T-QUAD (q4), ties on the device's edges and ve
   ForEachPartition(
       TieBox, [&](mfem::ParMesh &mesh)
       { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// THE CRACKED BOX (T-QUAD (q3)): the device box in 12^3 cubes of 5 um, CRACKED along the
+// whole plane z = 0 (attribute 7 on both sides): every vertex at z = 0 duplicated for the
+// cells above, the plane's faces boundary faces of the cells on each side; the box's own
+// boundary faces follow their cell's side.
+mfem::Mesh CrackedBox(bool renumbered)
+{
+  const auto box = Box(12, 60.0, renumbered);
+  std::vector<int> twin(box.GetNV(), -1);
+  int nv = box.GetNV();
+  for (int v = 0; v < box.GetNV(); v++)
+  {
+    twin[v] = (box.GetVertex(v)[2] == 0.0) ? nv++ : -1;
+  }
+  std::vector<std::array<int, 3>> sheet;  // the plane's faces, each side's vertices
+  mfem::Mesh mesh(3, nv, box.GetNE(), box.GetNBE() + 2 * 12 * 12 * 2);
+  for (int v = 0; v < box.GetNV(); v++)
+  {
+    mesh.AddVertex(box.GetVertex(v));
+  }
+  for (int v = 0; v < box.GetNV(); v++)
+  {
+    if (twin[v] >= 0)
+    {
+      mesh.AddVertex(box.GetVertex(v));
+    }
+  }
+  const auto Above = [&](const mfem::Element *element)
+  {
+    double z = 0.0;
+    for (int k = 0; k < element->GetNVertices(); k++)
+    {
+      z += box.GetVertex(element->GetVertices()[k])[2];
+    }
+    return z > 0.0;
+  };
+  const auto Copy = [&](const mfem::Element *element, bool above)
+  {
+    auto *copy = element->Duplicate(&mesh);
+    int *w = copy->GetVertices();
+    for (int k = 0; above && k < copy->GetNVertices(); k++)
+    {
+      w[k] = (twin[w[k]] >= 0) ? twin[w[k]] : w[k];
+    }
+    return copy;
+  };
+  const auto &fv = mfem::Geometry::Constants<mfem::Geometry::TETRAHEDRON>::FaceVert;
+  for (int e = 0; e < box.GetNE(); e++)
+  {
+    auto *copy = Copy(box.GetElement(e), Above(box.GetElement(e)));
+    mesh.AddElement(copy);
+    for (int k = 0; k < 4; k++)
+    {
+      const int *w = box.GetElement(e)->GetVertices();
+      if (twin[w[fv[k][0]]] >= 0 && twin[w[fv[k][1]]] >= 0 && twin[w[fv[k][2]]] >= 0)
+      {
+        const int *c = copy->GetVertices();
+        sheet.push_back({c[fv[k][0]], c[fv[k][1]], c[fv[k][2]]});
+      }
+    }
+  }
+  for (int i = 0; i < box.GetNBE(); i++)
+  {
+    // A boundary face of the box with its cell's side: above when its vertices' mean is.
+    mesh.AddBdrElement(Copy(box.GetBdrElement(i), Above(box.GetBdrElement(i))));
+  }
+  for (const auto &f : sheet)
+  {
+    mesh.AddBdrTriangle(f[0], f[1], f[2], 7);
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, false);
+  return mesh;
+}
+
+// A wall of separate triangles.
+StoredBuild TriangleWall(const std::string &name,
+                         const std::vector<std::array<Point3, 3>> &t)
+{
+  std::vector<double> X;
+  std::vector<int> cells;
+  for (const auto &v : t)
+  {
+    for (const auto &x : v)
+    {
+      cells.push_back(static_cast<int>(X.size() / 3));
+      X.insert(X.end(), x.begin(), x.end());
+    }
+  }
+  return WallBuild(name, X, cells);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: T-QUAD (q3), a cracked sheet",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.8 (7), T-QUAD (q3): triangles with 0, 1 and 2 vertices on the crack z =
+  // 0, one crossing it through a vertex on it, two lying in it (normals down and up: no
+  // vertex starts, each started from its centroid's decision point). The walk never crosses
+  // the crack; every point held once, an in-crack point on the + side of its stored normal.
+  const std::vector<std::array<Point3, 3>> t = {
+      {Point3{-12.3, 4.1, 3.2}, Point3{-8.7, 6.6, 1.1}, Point3{-10.2, 9.9, 4.4}},
+      {Point3{1.3, -4.4, 0.0}, Point3{4.2, -2.1, -2.5}, Point3{2.2, -7.7, -1.9}},
+      {Point3{7.7, 3.3, 0.0}, Point3{11.1, 5.5, 0.0}, Point3{9.4, 1.2, 3.6}},
+      {Point3{-3.3, -9.1, 2.4}, Point3{-1.1, -6.2, -3.1}, Point3{-5.5, -4.4, 0.0}},
+      {Point3{-6.6, 12.2, 0.0}, Point3{-2.2, 14.1, 0.0}, Point3{-4.4, 9.8, 0.0}},
+      {Point3{-6.6, 12.2, 0.0}, Point3{-4.4, 9.8, 0.0}, Point3{-2.2, 14.1, 0.0}}};
+  HeldEntries all;
+  all.builds["3d/crack"] = TriangleWall("3d/crack", t);
+  std::vector<Placement> placements = {PlaceAt(0, "3d/crack", all)};
+  placements[0].origin = {0.0, 0.0};
+  const std::vector<std::vector<double>> expected = {
+      ClosedFormLoad(all.builds.at("3d/crack"), placements[0], Cubic)};
+  auto settings = Settings();
+  settings.crack_attributes = {7};
+  auto whole_serial = CrackedBox(false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, settings, Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>{0});
+  CHECK(reference.centroid_starts == 2.0);
+  CheckReference(reference, expected);
+  const auto &keys = reference.records[1].vertex_values;
+  const double plane = 4.0 * std::ldexp(1.0, 39);  // z = 0 on the lattice, four corners
+  for (int q = 0; q < kRulePoints; q++)
+  {
+    CHECK(keys[kTriangleKeys * 4 + 5 + 3 * q + 2] < plane);  // the stored normal down
+    CHECK(keys[kTriangleKeys * 5 + 5 + 3 * q + 2] > plane);  // up
+  }
+  ForEachPartition(
+      CrackedBox, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, settings, Cubic, 3), reference); });
+}
+
+TEST_CASE("IdentificationV2 walk: T-QUAD (q5) and T-RANK (c), a wall at the domain's wall",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.8 (6), 19.9, T-QUAD (q5), T-RANK (c): triangles 1.5 nm beyond the box's
+  // face x = 30 (within DELTA_OUT = 19 nm: their vertices found by the second pass), lying
+  // in the face with the stored normal outward and inward, and one crossing it by 1 nm. A
+  // point outside every cell is evaluated by the nearest boundary cell's polynomial
+  // extended: every point counted once, the same at every rank count and partition.
+  const double out = 30.0 + 1.5e-3;
+  const std::vector<std::array<Point3, 3>> t = {
+      {Point3{out, -3.1, 2.2}, Point3{out, 4.4, 1.1}, Point3{out, 0.5, 6.6}},
+      {Point3{out, 7.7, -8.8}, Point3{out, 12.1, -4.4}, Point3{out, 9.9, -12.2}},
+      {Point3{30.0, -6.1, -2.2}, Point3{30.0, -1.4, -5.1}, Point3{30.0, -3.5, 3.6}},
+      {Point3{30.0, -6.1, -2.2}, Point3{30.0, -3.5, 3.6}, Point3{30.0, -1.4, -5.1}},
+      {Point3{29.995, 14.1, 3.3}, Point3{30.001, 16.6, 1.2}, Point3{30.001, 12.2, 7.7}}};
+  HeldEntries all;
+  all.builds["3d/wall"] = TriangleWall("3d/wall", t);
+  std::vector<Placement> placements = {PlaceAt(0, "3d/wall", all)};
+  placements[0].origin = {0.0, 0.0};
+  const std::vector<std::vector<double>> expected = {
+      ClosedFormLoad(all.builds.at("3d/wall"), placements[0], Cubic)};
+  auto whole_serial = Box(6, 60.0, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>{0});
+  CheckReference(reference, expected);
+  const auto &keys = reference.records[1].vertex_values;
+  // Beyond the wall and in it outward: every point extended; in it inward: held.
+  for (const int i : {0, 1})
+  {
+    CHECK(keys[kTriangleKeys * i + 2] == 127.0);
+  }
+  CHECK((keys[kTriangleKeys * 2 + 2] == 127.0) != (keys[kTriangleKeys * 3 + 2] == 127.0));
+  CHECK(keys[kTriangleKeys * 2] + keys[kTriangleKeys * 3] == 127.0);
+  // The crossing triangle (a vertex 5 nm inside, two 1 nm beyond): some points held, some
+  // extended.
+  CHECK(keys[kTriangleKeys * 4] > 0.0);
+  CHECK(keys[kTriangleKeys * 4 + 2] > 0.0);
+  ForEachPartition(
+      [](bool renumbered) { return Box(6, 60.0, renumbered); }, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// b by the 7-point rule with the value of each rule point given (the walk's own points).
+std::vector<double> RuleLoad(const StoredBuild &build,
+                             const std::function<double(const Point3 &)> &value)
+{
+  const auto &X = build.stored.X;
+  const auto &T = build.stored.cells;
+  std::vector<double> b(X.size() / 3, 0.0);
+  for (std::size_t t = 0; t < T.size() / 3; t++)
+  {
+    PlacedTriangle triangle;
+    for (int k = 0; k < 3; k++)
+    {
+      std::copy_n(X.begin() + 3 * T[3 * t + k], 3, triangle.vertex[k].begin());
+    }
+    const double area = FrameOf(triangle).area;
+    const auto x = RulePointsOf(triangle);
+    for (int q = 0; q < kRulePoints; q++)
+    {
+      const auto &rule = TriangleRule()[q];
+      const double wg = rule.weight * area * value(x[q]);
+      for (int k = 0; k < 3; k++)
+      {
+        b[T[3 * t + k]] += wg * rule.barycentric[k];
+      }
+    }
+  }
+  return b;
+}
+
+// The box's face x = 30 as a Natural truncation plane (outward normal +x).
+std::vector<MirrorPlane> NaturalPlaneX30()
+{
+  MirrorPlane plane;
+  plane.attribute = 2;
+  plane.normal = {1.0, 0.0, 0.0};
+  plane.offset = 30.0;
+  plane.faces = 72;
+  plane.status = "Natural";
+  plane.box_min = {30.0, -30.0, -30.0};
+  plane.box_max = {30.0, 30.0, 30.0};
+  return {plane};
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: the mirror at a Natural truncation plane (T-RANK (c))",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 19.9 (the reader lane's review MINOR-3): 20 triangles crossing the box's
+  // face x = 30 by up to 3 um. With the face a Natural truncation plane a point beyond it
+  // by more than DELTA_OUT is evaluated at its mirror image (V(p) = V(sigma p)), held once
+  // by the exact rule (its decision point and frame mirrored), one within DELTA_OUT
+  // extended: every point counted once, the same at every rank count and partition. Without
+  // the plane the points beyond DELTA_OUT go to DRIVE.
+  std::mt19937_64 rng(30);
+  std::vector<std::array<Point3, 3>> t(20);
+  for (auto &v : t)
+  {
+    for (auto &x : v)
+    {
+      x = {Uniform(rng, 27.0, 33.0), Uniform(rng, -20.0, 20.0), Uniform(rng, -20.0, 20.0)};
+    }
+  }
+  HeldEntries all;
+  all.builds["3d/mirror"] = TriangleWall("3d/mirror", t);
+  std::vector<Placement> placements = {PlaceAt(0, "3d/mirror", all)};
+  placements[0].origin = {0.0, 0.0};
+  const auto planes = NaturalPlaneX30();
+  auto settings = Settings();
+  settings.planes = &planes;
+  settings.mirror_band = 3.0 * 1.9;
+  settings.mirror_tolerance = 1.0e-6;
+  const auto Mirrored = [&](const Point3 &x)
+  {
+    mfem::Vector p(3);
+    p(0) = (x[0] - 30.0 > settings.delta_out) ? 60.0 - x[0] : x[0];
+    p(1) = x[1];
+    p(2) = x[2];
+    return Cubic(p);
+  };
+  const std::vector<std::vector<double>> expected = {
+      RuleLoad(all.builds.at("3d/mirror"), Mirrored)};
+  auto whole_serial = Box(6, 60.0, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, settings, Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>{0});
+  CheckReference(reference, expected);
+  double mirrored = 0.0;
+  for (std::size_t i = 0; i < t.size(); i++)
+  {
+    mirrored += std::popcount(
+        static_cast<unsigned>(reference.records[1].vertex_values[kTriangleKeys * i + 3]));
+  }
+  CHECK(mirrored >= 20.0);
+  const auto unmirrored = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(static_cast<double>(unmirrored.drive[0]) == mirrored);
+  ForEachPartition(
+      [](bool renumbered) { return Box(6, 60.0, renumbered); }, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, settings, Cubic, 3), reference); });
 }
