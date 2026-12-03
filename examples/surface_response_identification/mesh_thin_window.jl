@@ -162,10 +162,8 @@ function unshared_tool_images(domain_map, n_objects, tool_labels, footprint_colu
             length(volumes) == 2 && continue
             if length(volumes) == 1
                 bounds = gmsh.model.getBoundingBox(2, tag)
-                any(
-                    column -> bbox_within(bounds, column..., tol),
-                    footprint_columns
-                ) && continue
+                any(column -> bbox_within(bounds, column..., tol), footprint_columns) &&
+                    continue
             end
             push!(unshared, ("$(label) (plane $(k))", tag, length(volumes)))
         end
@@ -191,6 +189,20 @@ function on_box_wall(bounds, x0, x1, y0, y1, z0, z1, tol)
            (abs(ymin - y1) < tol && abs(ymax - y1) < tol) ||
            (abs(zmin - z0) < tol && abs(zmax - z0) < tol) ||
            (abs(zmin - z1) < tol && abs(zmax - z1) < tol)
+end
+
+# P10b-3 fix (i): is the plan point (x, y) within tol of an edge of a DieFootprint polygon?
+function on_footprint_outline(x, y, polygons, tol)
+    for polygon in polygons, loop in vcat([polygon["Outer"]], get(polygon, "Holes", []))
+        n = length(loop)
+        for i = 1:n
+            a, b = loop[i], loop[mod1(i + 1, n)]
+            vx, vy = b[1] - a[1], b[2] - a[2]
+            t = clamp(((x - a[1]) * vx + (y - a[2]) * vy) / (vx * vx + vy * vy), 0.0, 1.0)
+            hypot(x - a[1] - t * vx, y - a[2] - t * vy) <= tol && return true
+        end
+    end
+    return false
 end
 
 function mesh_thin_window(
@@ -296,6 +308,35 @@ function mesh_thin_window(
         cut, _ = occ.cut([(3, vacuum_boxes[1])], prisms)
         vacuum_boxes[1] = cut[1][2]
     end
+    # P10b-3 fix (i): DieFootprint (absent = today's mesh): plane k's substrate only where its
+    # die is (the box intersected with the footprint's prism); the rest is fused into the vacuum
+    off_die_volume = 0.0
+    die_polygons = Dict{Int, Any}()
+    for die in get(spec, "DieFootprint", [])
+        k = findfirst(p -> p["Name"] == die["Plane"], planes)
+        k === nothing && error("a DieFootprint on an unknown plane $(die["Plane"])")
+        die_polygons[k] = die["Polygons"]
+        lo, hi = substrate_span[k]
+        prisms = Tuple{Int32, Int32}[]
+        for polygon in die["Polygons"]
+            face, outers, holes = add_polygon(occ, polygon, lo; normalise=normalise_loops)
+            reoriented_outers += outers
+            reoriented_holes += holes
+            extruded = occ.extrude([(2, face)], 0.0, 0.0, hi - lo)
+            append!(prisms, [(d, t) for (d, t) in extruded if d == 3])
+        end
+        off, _ = occ.cut([(3, substrate_boxes[k])], prisms, -1, false, false)
+        on, _ = occ.intersect([(3, substrate_boxes[k])], prisms, -1, true, true)
+        length(on) == 1 ||
+            error("DIE-SPLIT: plane $(planes[k]["Name"])'s die is $(length(on)) pieces")
+        substrate_boxes[k] = on[1][2]
+        occ.synchronize()
+        off_die_volume += sum(gmsh.model.occ.getMass(d, t) for (d, t) in off; init=0.0)
+        fused, _ = occ.fuse([(3, vacuum_boxes[1])], off)
+        length(fused) == 1 ||
+            error("the off-die region of plane $(planes[k]["Name"]) is not one vacuum")
+        vacuum_boxes[1] = fused[1][2]
+    end
     # E6 fix round (fix 3): pockets, cut from the plane's substrate and fused into the vacuum next to that plane
     pocket_volume = 0.0
     for cavity in get(spec, "Cavities", [])
@@ -367,7 +408,8 @@ function mesh_thin_window(
         error(
             "conformity gate: $(length(unshared)) metal sheet image(s) not shared by two " *
             "volumes after the fragment (a free sheet would be meshed twice); no mesh " *
-            "written. First: " * join(first_unshared, "; ")
+            "written. First: " *
+            join(first_unshared, "; ")
         )
     end
     shared = shared_tool_images(domain_map, n_objects, tool_labels)
@@ -379,7 +421,8 @@ function mesh_thin_window(
         error(
             "conformity gate: $(length(shared)) fragment image(s) claimed by more than " *
             "one metal sheet (coincident sheets would carry duplicate triangles); no mesh " *
-            "written. First: " * join(first_shared, "; ")
+            "written. First: " *
+            join(first_shared, "; ")
         )
     end
     substrate_tags = [Int32[] for _ in planes]
@@ -432,12 +475,28 @@ function mesh_thin_window(
     end
     exterior = Int32[]
     gap = [Int32[] for _ in planes]
+    die_wall = [Int32[] for _ in planes]  # P10b-3 fix (i)
     for (dim, tag) in gmsh.model.getEntities(2)
         tag in assigned && continue
         bounds = gmsh.model.getBoundingBox(dim, tag)
         if on_box_wall(bounds, x0, x1, y0, y1, zmin_all, zmax_all, tol)
             push!(exterior, tag)
             continue
+        end
+        if !isempty(die_polygons) && bounds[6] - bounds[3] > tol
+            cx, cy, _ = gmsh.model.occ.getCenterOfMass(dim, tag)
+            k = findfirst(
+                j ->
+                    haskey(die_polygons, j) &&
+                    substrate_span[j][1] - tol <= bounds[3] &&
+                    bounds[6] <= substrate_span[j][2] + tol &&
+                    on_footprint_outline(cx, cy, die_polygons[j], tol),
+                eachindex(planes)
+            )
+            if k !== nothing
+                push!(die_wall[k], tag)
+                continue
+            end
         end
         for (k, z) in enumerate(z_levels)
             if abs(bounds[3] - z) < tol && abs(bounds[6] - z) < tol
@@ -473,6 +532,13 @@ function mesh_thin_window(
                 "gap_$(name)"
             )
             attributes["gap_$(name)"] = Int(chip_planes[k]["Gap"][1])
+        end
+        # P10b-3 fix (i): plane k's die wall, the thick mesher's numbers (lower 11461, upper 11462)
+        if !isempty(die_wall[k])
+            plane_z = Float64(plane["SurfaceZ"])
+            wall_attribute = 11461 + count(p -> Float64(p["SurfaceZ"]) < plane_z, planes)
+            gmsh.model.addPhysicalGroup(2, die_wall[k], wall_attribute, "die_wall_$(name)")
+            attributes["die_wall_$(name)"] = wall_attribute
         end
         for ((kk, label), tags) in sort!(collect(metal); by=first)
             kk == k || continue
@@ -617,6 +683,14 @@ function mesh_thin_window(
         )
         manifest["Recipe"] =
             replace(manifest["Recipe"], "shell, " => "shell, pockets as vacuum, ")
+    end
+    # P10b-3 fix (i): the record only when the set has DieFootprint (absent = today's bytes)
+    if haskey(spec, "DieFootprint")
+        manifest["DieFootprint"] = Dict(
+            "Planes" => [planes[k]["Name"] for k in sort!(collect(keys(die_polygons)))],
+            "OffDieVolume_um3" => off_die_volume,
+            "WallSurfaces" => sum(length.(die_wall); init=0)
+        )
     end
     open(replace(output, r"\.msh2$" => ".json"), "w") do stream
         JSON.print(stream, manifest, 1)

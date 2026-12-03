@@ -5,12 +5,15 @@ claim row in the window builder's form. The device is read once for many problem
 
 R comes from the problem (choice C2 as ruled, P10BC-R13): the R parts of every cut length scale with it; the micron
 constants below stay microns for the profile of record (the 2.68 um in R is gap G-R3, named)."""
+import json
 import os
 
 import numpy as np
 
 from . import frame
 from . import localdev
+from . import shells
+from . import window
 from .jsonio import write_json
 
 PAD_UM = 2.68                 # MODEL_CUT_R = 3 R + 2.68 um (= 4.41 R at R = 1.9 um) from the claim's box
@@ -38,44 +41,72 @@ def claim_row(S, z, reason, label):
             "station_max": 0.0, "claim_segments": [list(p0) + list(p1) for p0, p1 in segs], "member": label}
 
 
-def own_conductors(loc, P, O, M):
-    """the conductors (loc's ids) of the sheet-0 metal just left of each of the problem's sheet-0 SERVED and OWN pieces
-    (labels 4 x sheet + kind: 0 and 1; a piece has its metal on its left in the device's plan), one list a piece."""
+def edge_conductors(loc, P, O, M):
+    """P10BC-R25 / R32: the conductors (loc's ids) of the metal just LEFT of the midpoint of each edge of the problem (a
+    piece has its metal on its left in the device's plan), on its sheet's plane (lab // 4: 0 = z0, 1 = the facing zf):
+    [(lab, cond, [ids])] for every edge longer than 1e-9 um."""
     X, T, C = loc["X"], loc["metal_tri"], loc["metal_comp"]
     zt = X[T][:, :, 2]
-    on = (np.ptp(zt, axis=1) < 1e-9) & (np.abs(zt[:, 0] - float(P["z0"])) < 1e-6)
-    tri, comp = X[T[on]][:, :, :2], C[on]
-    a = np.asarray(P["A"], float)[:, :2][np.isin(np.asarray(P["lab"]), (0, 1))]
-    b = np.asarray(P["B"], float)[:, :2][np.isin(np.asarray(P["lab"]), (0, 1))]
-    a, b = a[np.linalg.norm(b - a, axis=1) > 1e-9], b[np.linalg.norm(b - a, axis=1) > 1e-9]
-    t = (b - a) / np.linalg.norm(b - a, axis=1)[:, None]
-    p = (0.5 * (a + b) + OWN_PROBE_R * float(P["R"]) * np.c_[-t[:, 1], t[:, 0]] - O) @ np.asarray(M, float).T
+    flat = np.ptp(zt, axis=1) < 1e-9
+    sheet = {s: flat & (np.abs(zt[:, 0] - float(z)) < 1e-6) for s, z in ((0, P["z0"]), (1, P.get("zf"))) if z is not None}
+    lab, cond = np.asarray(P["lab"]), np.asarray(P["cond"])
+    a, b = np.asarray(P["A"], float)[:, :2], np.asarray(P["B"], float)[:, :2]
+    keep = np.linalg.norm(b - a, axis=1) > 1e-9
+    t = (b - a)[keep] / np.linalg.norm(b - a, axis=1)[keep][:, None]
+    p = (0.5 * (a + b)[keep] + OWN_PROBE_R * float(P["R"]) * np.c_[-t[:, 1], t[:, 0]] - O) @ np.asarray(M, float).T
     out = []
-    for q in p:
-        v = tri - q
+    for q, lb, cb in zip(p, lab[keep], cond[keep]):
+        on = sheet.get(int(lb) // 4, np.zeros(len(T), bool))
+        v = X[T[on]][:, :, :2] - q
         c = [v[:, i, 0] * v[:, (i + 1) % 3, 1] - v[:, i, 1] * v[:, (i + 1) % 3, 0] for i in range(3)]
         hit = ((c[0] >= 0) & (c[1] >= 0) & (c[2] >= 0)) | ((c[0] <= 0) & (c[1] <= 0) & (c[2] <= 0))
-        out.append(sorted(set(comp[hit].tolist())))
+        out.append((int(lb), int(cb), sorted(set(C[on][hit].tolist()))))
     return out
 
 
+def label_partition(edges):
+    """RULINGS P10BC-R32 / R33: A CONDUCTOR'S IDENTITY IS THE METAL, ITS NUMBER IS A NAME. edges = [(lab, cond, [device
+    conductors under it])]; the own pieces are lab 0 and 1. Returns (OWN, label_map, label_split, refusal or None):
+    OWN = the device conductors under the own pieces (one or two); each label's HOME = the one conductor under its other
+    edges (or under its own pieces when it has no other); label_map = the homes that are not the label's own number;
+    label_split = a label whose own pieces lie off its home or on two conductors (builds: R33). Refused (sub-causes):
+    PIECE-NO-METAL, PIECE-TWO-METALS, LABEL-SPLIT (a label's other edges on two conductors), LABEL-MERGED (two labels
+    with one home), OWN-COUNT (three or more own conductors, or none)."""
+    if any(not g for _, _, g in edges) or any(len(g) > 1 for _, _, g in edges):
+        bad = "PIECE-NO-METAL" if any(not g for _, _, g in edges) else "PIECE-TWO-METALS"
+        return set(), {}, {}, "%s: %d of %d edges" % (bad, sum(len(g) != 1 for _, _, g in edges), len(edges))
+    other, ownc = {}, {}
+    for lb, cb, (d,) in edges:
+        (ownc if lb in (0, 1) else other).setdefault(cb, set()).add(d)
+    if any(len(s) > 1 for s in other.values()):
+        return set(), {}, {}, "LABEL-SPLIT: %s" % {c: sorted(s) for c, s in other.items() if len(s) > 1}
+    home = {c: min(s) for c, s in other.items()}
+    home.update({c: min(s) for c, s in ownc.items() if c not in home and len(s) == 1})
+    if len(set(home.values())) < len(home):
+        return set(), {}, {}, "LABEL-MERGED: %s" % home
+    own = set().union(*ownc.values()) if ownc else set()
+    if not 1 <= len(own) <= 2:
+        return own, {}, {}, "OWN-COUNT: %s" % sorted(own)
+    split = {c: sorted(s | ({home[c]} if c in home else set())) for c, s in ownc.items() if s != {home.get(c)}}
+    return own, {c: d for c, d in home.items() if c != d}, split, None
+
+
 def conductor_kinds(loc, ren, P, dev, O, M):
-    """CONDUCTORS KINDED (note 3.3, C4; ruling P10BC-R25): every conductor of the cut (its id after rename_conductors) gets
-    its kind, GROUND (the device's ground), OWN (the device's metal under the problem's own pieces, own_conductors; the
-    ground too when it is own) or OTHER, and the sheets it has metal on (0 = the claim's plane z0, 1 = facing). Returns
-    (the kinds, the refusal or None): a problem whose ground is not the device's, or whose own conductors are not the
-    device's metal under its own pieces (a piece on no metal or on two; none in the cut), is refused 'CONDUCTORS: ...',
-    which the build makes a NUMBER (devcut.build)."""
+    """CONDUCTORS KINDED (note 3.3, C4; rulings P10BC-R25, R32, R33, R36): every conductor of the cut (its id after
+    rename_conductors) gets its kind, GROUND (the cut's metal on the device's rule piece, ground_comp: the metal decides),
+    OWN (label_partition's: the device's metal under the problem's own pieces; the ground too when it is own) or OTHER,
+    and the sheets it has metal on (0 = the claim's plane z0, 1 = facing). Returns (the kinds, the refusal or None, the
+    records label_map / label_split / ground_mismatch where not empty): the problem's ground number is a name, never an
+    identity (R36): where it is not the rule piece's it is recorded; a problem that label_partition refuses is refused
+    'CONDUCTORS: ...', which the build makes a NUMBER (devcut.build)."""
     ground, back = int(dev["ground_comp"]), {r: c for c, r in ren.items()}
-    under = own_conductors(loc, P, O, M)
-    own = {back[r] for g in under for r in g}
-    want = {int(c) for c in np.atleast_1d(P["own"])}
-    refused = None
+    own, lmap, split, why = label_partition([(lb, cb, [int(back[r]) for r in g]) for lb, cb, g in edge_conductors(loc, P, O, M)])
+    refused, extra = ("CONDUCTORS: " + why) if why else None, {}
     if sorted(int(g) for g in P["ground"]) != [ground]:
-        refused = "CONDUCTORS: the problem's ground %s is not the device's (%d)" % (P["ground"], ground)
-    elif not under or any(len(g) != 1 for g in under) or own != want:
-        refused = "CONDUCTORS: the device's metal under the problem's %d own pieces is %s (%d on no metal), its own is %s" % (
-            len(under), sorted(own), sum(not g for g in under), sorted(want))
+        extra["ground_mismatch"] = {"problem": sorted(int(g) for g in P["ground"]), "device": ground}
+    for key, v in (("label_map", lmap), ("label_split", split)):
+        if v:
+            extra[key] = {str(c): v[c] for c in sorted(v)}
     zt = loc["X"][loc["metal_tri"]][:, :, 2]
     flat = np.ptp(zt, axis=1) < 1e-9           # the sheets (a bump column's triangles are not on a plane)
     out = {}
@@ -84,7 +115,7 @@ def conductor_kinds(loc, ren, P, dev, O, M):
         sheets = sorted({0 if abs(zz - float(P["z0"])) < 1e-6 else 1 for zz in zt[on, 0].tolist()})
         kind = "OWN" if c in own else "GROUND" if c == ground else "OTHER"
         out[str(r)] = {"kind": kind, "sheets": sheets, "device_conductor": int(c)}
-    return out, refused
+    return out, refused, extra
 
 
 def cut_problem(dev, P, d, label):
@@ -106,9 +137,17 @@ def cut_problem(dev, P, d, label):
     inside = bool(np.all((corners >= lo) & (corners <= hi)))
     os.makedirs(d, exist_ok=True)
     np.savez(os.path.join(d, "device.npz"), **loc)
+    # P10BC-R22 (P10b-3 FIX-NOTE s.12a): the closed conductor shells of the widest search region the window can make,
+    # as facts of the device; the gate decides on the final box. No file where there is none.
+    zw = window.widest_z(json.loads(str(dev["planes_json"])), float(P["z0"]), R, PAD_UM, float(dev["lo"][2]),
+                         float(dev["hi"][2]))
+    sh = shells.closed_shells(dev, O, M, rc, *shells.widest_region(cb, g + WALL_MOVES_UM, zw))
+    if sh is not None:
+        np.savez(os.path.join(d, shells.SHELLS_FILE), **sh)
     write_json(os.path.join(d, "row.json"), {"source": label, "windows": [row]})
-    kinds, refused = conductor_kinds(loc, ren, P, dev, O, M)
-    write_json(os.path.join(d, "kinds.json"), dict({"conductors": kinds}, **({"refused": refused} if refused else {})), indent=1)
+    kinds, refused, extra = conductor_kinds(loc, ren, P, dev, O, M)
+    write_json(os.path.join(d, "kinds.json"), dict({"conductors": kinds}, **extra, **({"refused": refused} if refused else {})),
+               indent=1)
     rec = dict(problem=label, O=O.tolist(), M=M.tolist(), frame=finfo, rc_um=float(rc), conductors=len(ren),
                device_vertices=int(len(loc["X"])), cut_inside_device=inside, R_um=R, pad_um=PAD_UM)
     write_json(os.path.join(d, "frame.json"), rec, indent=1)
