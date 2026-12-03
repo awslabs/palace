@@ -206,6 +206,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
+  - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
+    MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
+    which fails on a host access to data whose valid copy is on the device. They ran only
+    in the long tests, after the merge.
+    [PR 1337](https://github.com/awslabs/palace/pull/1337).
   - Concurrent runs of the tests no longer overwrite or delete each other's temporary
     files, which made them fail or hang, or register fewer installed tests. Without
     `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in

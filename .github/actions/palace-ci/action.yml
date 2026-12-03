@@ -39,6 +39,10 @@ inputs:
     description: 'Additional test cases to run after default tests (space-separated list)'
     required: false
     default: ''
+  debug-device-unit-tests:
+    description: 'Also run the unit tests on the debug device of MFEM, on 1 and 2 processes'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -446,6 +450,7 @@ runs:
         variant: ${{ inputs.variant }}
         test-cases: ${{ inputs.test-cases }}
         additional-test-cases: ${{ inputs.additional-test-cases }}
+        debug-device-unit-tests: ${{ inputs.debug-device-unit-tests }}
 
     # We print timing if we don't run the regression tests, otherwise, it will
     # be regression test job that prints the file. (This is for the build-xxx

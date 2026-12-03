@@ -122,6 +122,9 @@ jobs:
         with:
           toolchain: gcc
           additional-test-cases: transmon_coarse
+          # A host access to data whose valid copy is on the device fails on the debug
+          # device: checked here before the merge, and by the long tests after it.
+          debug-device-unit-tests: 'true'
 
   build-test-arm64-llvm:
     needs: filter
