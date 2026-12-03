@@ -1,0 +1,13 @@
+{
+ "K_check": {
+  "builder": {
+   "K": 80,
+   "K_cause": "NONE"
+  },
+  "problem": {
+   "K": 80,
+   "K_cause": "NONE"
+  },
+  "word": "AGREE"
+ }
+}
