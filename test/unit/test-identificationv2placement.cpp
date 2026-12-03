@@ -4,8 +4,8 @@
 // THE MESH SIDE OF THE APPLICATION OF STORED RESPONSES (package P7, commit p7-4a; design
 // note 19.2-19.5, 19.7, 19.8 (6), 19.9; rulings P7-R33, P7-R35): the developer placement
 // list, the owner blocks, the entries a rank holds, the placed walls located in a device
-// mesh and the device field at their vertices (T-RANK (a), (c): the same values and keys at
-// every rank count, partition and numbering), the group potentials by position.
+// mesh and the device field at their vertices (T-RANK (a), (c), (d): the same values and
+// keys at every rank count, partition and numbering), the group potentials by position.
 
 #include <algorithm>
 #include <array>
@@ -135,6 +135,41 @@ Placement Place(std::int64_t owner, const std::string &build, const HeldEntries 
   return p;
 }
 
+// Page H2's placed point evaluated WITHOUT CONTRACTION (review MINOR-1): each product
+// rounded alone (volatile: this unit contracts), then the sums in PlacedPoint's order,
+// x_u = O_p + (x0 M_p00 + x1 M_p10), y_u = O_p1 + (x0 M_p01 + x1 M_p11),
+// z_u = z_m + s_z (z - z0).
+std::array<double, 3> UnfusedPlacedPoint(const std::array<double, 2> &O,
+                                         const std::array<double, 4> &M, double z_m,
+                                         int s_z, double z0, const double *x)
+{
+  volatile double a = x[0] * M[0], b = x[1] * M[2], c = x[0] * M[1], d = x[1] * M[3];
+  volatile double s = a + b, t = c + d, w = s_z * (x[2] - z0);
+  return {O[0] + s, O[1] + t, z_m + w};
+}
+
+// Page H2's composed frame without contraction: M_p = M_r^T M_m, then O_p = O_m - O_r M_p
+// (ComposePlacedFrame's order).
+std::pair<std::array<double, 2>, std::array<double, 4>>
+UnfusedComposedFrame(const std::array<double, 2> &Or, const std::array<double, 4> &Mr,
+                     const std::array<double, 2> &Om, const std::array<double, 4> &Mm)
+{
+  std::array<double, 4> Mp;
+  std::array<double, 2> Op;
+  for (int i = 0; i < 4; i++)
+  {
+    volatile double a = Mr[i / 2] * Mm[i % 2], b = Mr[2 + i / 2] * Mm[2 + i % 2];
+    Mp[i] = a + b;
+  }
+  for (int k = 0; k < 2; k++)
+  {
+    volatile double a = Or[0] * Mp[k], b = Or[1] * Mp[2 + k];
+    volatile double s = a + b;
+    Op[k] = Om[k] - s;
+  }
+  return {Op, Mp};
+}
+
 // One run of the mesh side on `mesh` at its communicator: the work and the owner blocks,
 // this rank's block held, located and evaluated; per placement three records gathered on
 // the root: fields 0 and 1 = the batch's two device fields at its vertices (with the group
@@ -146,6 +181,7 @@ struct MeshSideRun
   std::vector<OwnerDumpRecord> records;
   std::vector<std::int64_t> drive;
   std::vector<double> reference;  // the root's own located reference coordinates (1 rank)
+  std::vector<double> points;     // this rank's placed points, its block's order (um x 1)
 };
 MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &placements,
                         HeldEntries &held)
@@ -206,6 +242,7 @@ MeshSideRun RunMeshSide(mfem::ParMesh &mesh, const std::vector<Placement> &place
   Mpi::GlobalSum(static_cast<int>(run.drive.size()), run.drive.data(), comm);
   run.records = GatherOwnerDumpRecords(records, comm);
   run.reference = walls.reference;
+  run.points = walls.points;
   return run;
 }
 
@@ -709,6 +746,86 @@ TEST_CASE("IdentificationV2 mesh side: T-RANK (c), a wall at the domain's wall",
   }
   CHECK((second_pass[1] == 331 && second_pass[2] == 331));
   CompareAtThisRankCount(placements, reference, interior, 0, at);
+}
+
+TEST_CASE("IdentificationV2 mesh side: T-RANK (d), a generic frame placed by H2 unfused",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Review MINOR-1: frames that are not axis-aligned (37 and 71 degrees, one a mirror), z
+  // offsets, s_z = -1 once: every placed point is page H2 evaluated without contraction,
+  // bit for bit (PlacedPoint's unit is built with -ffp-contract=off; main's contracted form
+  // moved the last digit); the values and keys at every rank count as T-RANK (a).
+  StoreReadOptions options;
+  options.developer = true;
+  HeldEntries all;
+  HoldEntries(all, StoreDir(), ReadStoreIndex(StoreDir(), options), {kWindow, kCut, kS7},
+              options);
+  const auto frame = [](double degrees, bool mirror) -> std::array<double, 4>
+  {
+    const double a = degrees * std::acos(-1.0) / 180.0, c = std::cos(a), s = std::sin(a);
+    return {c, s, mirror ? s : -s, mirror ? -c : c};
+  };
+  std::vector<Placement> placements = {
+      Place(1, kWindow, all, frame(37.0, false), {2.5, -1.25}, 1.75),
+      Place(4, kCut, all, frame(37.0, true), {0.5, -0.5}, -0.6),
+      Place(7, kS7, all, frame(71.0, false), {0.5, 1.5}, 2.25)};
+  placements[1].substrate_side = -placements[1].substrate_side;  // s_z = -1
+  auto whole_serial = DeviceBox();
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  HeldEntries held_whole;
+  const auto reference = RunMeshSide(whole, placements, held_whole);
+  REQUIRE(reference.records.size() == 3 * placements.size());
+  std::size_t total = 0;
+  for (const auto &q : placements)
+  {
+    total += all.builds.at(q.build).stored.X.size();
+  }
+  REQUIRE((reference.points.size() == total && reference.reference.size() == total));
+  std::vector<std::vector<bool>> interior;
+  std::size_t at = 0, inside = 0, unfused = 0, contracted_differs = 0;
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    const auto &q = placements[p];
+    const auto &b = all.builds.at(q.build);
+    const double z0 = b.entry.at("frame").at("z0").get<double>();
+    const int s_z = (q.substrate_side == b.entry.at("substrate_side").get<int>()) ? 1 : -1;
+    interior.emplace_back(b.stored.X.size() / 3);
+    for (std::size_t v = 0; v < b.stored.X.size() / 3; v++, at++)
+    {
+      const double *x = &b.stored.X[3 * v], *r = reference.reference.data() + 3 * at;
+      const auto want = UnfusedPlacedPoint(q.origin, q.frame, q.z, s_z, z0, x);
+      unfused += std::memcmp(reference.points.data() + 3 * at, want.data(), 24) == 0;
+      contracted_differs +=
+          q.origin[0] + std::fma(x[0], q.frame[0], x[1] * q.frame[2]) != want[0];
+      interior[p][v] = std::min({1.0 - r[0] - r[1] - r[2], r[0], r[1], r[2]}) > 1.0e-6;
+      inside += interior[p][v];
+    }
+  }
+  CHECK(unfused == at);           // every placed point bit for bit
+  CHECK(contracted_differs > 0);  // a contracted form moves some: the case sees it
+  CHECK(inside > at / 2);
+  CompareAtThisRankCount(placements, reference, interior, inside, at);
+  // The composed frame at a generic angle (O_r off the origin, M_r a rotation; z0 0.37):
+  // ComposePlacedFrame and PlacedPoint equal H2 unfused on S7's every vertex.
+  StoredBuild toy;
+  toy.entry = json::parse(R"({"frame": {"z0": 0.37}, "substrate_side": 1,
+      "problem": {"frames": [{"O": [1.3, -0.7], "M": [[0.0, 1.0], [-1.0, 0.0]]}]}})");
+  const auto Mr = frame(23.0, false);
+  toy.entry["problem"]["frames"][0]["M"] = {{Mr[0], Mr[1]}, {Mr[2], Mr[3]}};
+  auto q = placements[2];
+  q.substrate_side = -1;  // s_z = -1
+  const auto h = ComposePlacedFrame(q, {0, 0}, toy);
+  REQUIRE(h);
+  const auto [Op, Mp] = UnfusedComposedFrame({1.3, -0.7}, Mr, q.origin, q.frame);
+  CHECK((h->origin == Op && h->frame == Mp && h->s_z == -1));
+  const auto &X = all.builds.at(kS7).stored.X;
+  std::size_t composed = 0;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    composed +=
+        PlacedPoint(*h, &X[3 * v]) == UnfusedPlacedPoint(Op, Mp, q.z, -1, 0.37, &X[3 * v]);
+  }
+  CHECK(composed == X.size() / 3);
 }
 
 TEST_CASE("IdentificationV2 mesh side: the vertex values in the binary64 dump",
