@@ -67,7 +67,9 @@ enum EdgeClass : std::int8_t
   kClassUndecided = 5,
   kClassW = 6,
   kClassDiel = 7,
-  kClassDielUndecided = 8
+  kClassDielUndecided = 8,
+  // Package P2's fold decision (design note 4.3, 7.5): an UNDECIDED edge read as a fold.
+  kClassF = 9
 };
 
 // What the array core gives the chain builder (design note 1.3-1.5). Every index is a rank
@@ -89,6 +91,21 @@ struct EdgeClassification
   // The information rows of the perimeter table (design note 6).
   std::int64_t degenerate_dropped = 0, untagged_dropped = 0, merged = 0,
                merged_different_attribute = 0, edge_attribute_differs = 0;
+  // PACKAGE P2's INPUTS (ruling P2-R1; P2 design note 2.2 (a)-(b), 4.3, 7.7; read by the
+  // fold decision, never by P1's dump): the merged boundary triangles (welded node ids
+  // increasing, kind bits, attribute) as ClassifyEdges indexes them; per sub-edge of edge,
+  // a CSR into them (edge_tri_offsets, edge_tri) and its truncation flag (a non-metal
+  // truncation incidence: F_box's input); the dielectric flood's surface (the metal and
+  // interface triangles and the untagged faces left, sorted, as the dielectric folds read
+  // it) with every sub-edge of its own subdivision and their CSR into it; and the fold
+  // decision's flags per edge (edge_facet: an INTERIOR edge that was UNDECIDED; edge_fbox:
+  // F_box), empty until it runs.
+  std::vector<std::array<std::int64_t, 3>> triangle, surface_triangle;
+  std::vector<std::uint8_t> triangle_kind, edge_truncation, edge_facet, edge_fbox;
+  std::vector<int> triangle_attribute;
+  std::vector<std::int64_t> edge_tri_offsets, edge_tri, surface_edge_tri_offsets,
+      surface_edge_tri;
+  std::vector<std::array<std::int64_t, 2>> surface_edge;
 };
 
 // THE ARRAY CORE of the edge stage (SPEC S1.1-S1.3): weld (C1), drop the untagged faces

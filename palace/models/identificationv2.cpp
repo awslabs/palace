@@ -6,9 +6,16 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <map>
+#include <string>
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2statement.hpp"
+#include "models/surfaceresponseidentification.hpp"
+#include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/outputdir.hpp"
 
 namespace palace::identv2
@@ -20,6 +27,14 @@ namespace
 // The passes of the seam in this process, each dumped as its own iteration<k> (ruling
 // P0-R5: an adaptive run passes once, so a run dumps iteration1).
 int seam_passes = 0;
+
+// The next pass's dump directory (design note 7): <output>/diagnostics/identification-v2/
+// iteration<k>, k counting this process's passes.
+fs::path NextDumpDirectory(const IoData &iodata)
+{
+  return fs::path(iodata.problem.output) / "diagnostics" / "identification-v2" /
+         fmt::format("iteration{:d}", ++seam_passes);
+}
 
 // The edge stage's lines (root only): what was gathered and what it cost, the tolerance,
 // and the sub-edges by class with the information rows of the array core.
@@ -94,7 +109,132 @@ void PrintPerimeterTable(MPI_Comm comm, const EdgeStageResult &stage, double len
              stage.chains.nearband_nodes, stage.chains.nearband_chains);
 }
 
+// The statement stage's cost on the root (stage.json, P1's keys' form; design note 8.2):
+// the root's resident memory and the process high-water mark before it, the mark after the
+// dump's reading, and the seconds of the dump's reading (the classification's are the
+// result's).
+struct StatementStageCost
+{
+  long memory_before = 0, high_water_before = 0, high_water_after = 0;
+  double dump_seconds = 0.0, fold_seconds = 0.0;
+};
+
+// The fold decision's edge counts (ruling P2-R33): the UNDECIDED edges read and how they
+// end (the facets, F, F_box), the DIEL-UNDECIDED ones (DIEL, dropped), and the second
+// form's ties at a branch and sections at the bound.
+std::map<std::string, std::int64_t> FoldEdgeCounts(const FoldDecision &folds)
+{
+  std::map<std::string, std::int64_t> n{
+      {"FoldEdgesUndecided", 0}, {"FoldEdgesSmooth", 0},        {"FoldEdgesF", 0},
+      {"FoldEdgesFBox", 0},      {"FoldEdgesDielUndecided", 0}, {"FoldEdgesDiel", 0},
+      {"FoldEdgesDropped", 0},   {"FoldBranchTies", 0},         {"FoldTieBounds", 0}};
+  for (const auto &e : folds.edges)
+  {
+    n[e.diel ? "FoldEdgesDielUndecided" : "FoldEdgesUndecided"]++;
+    n["FoldEdgesSmooth"] += (e.after == FoldAfter::kInterior) ? 1 : 0;
+    n["FoldEdgesF"] += (e.after == FoldAfter::kF || e.after == FoldAfter::kFBox) ? 1 : 0;
+    n["FoldEdgesFBox"] += (e.after == FoldAfter::kFBox) ? 1 : 0;
+    n["FoldEdgesDiel"] += (e.after == FoldAfter::kDiel) ? 1 : 0;
+    n["FoldEdgesDropped"] += (e.after == FoldAfter::kDropped) ? 1 : 0;
+    n["FoldBranchTies"] += e.branch_tie ? 1 : 0;
+    n["FoldTieBounds"] += e.tie_bound ? 1 : 0;
+  }
+  return n;
+}
+
+// The fold decision's console line (root only; ruling P2-R33): the edges read and how they
+// end, then the perimeter table after the fold in P1's line form (mesh units), the seconds.
+void PrintFoldStage(MPI_Comm comm, const FoldDecision &folds, double length_scale,
+                    double seconds)
+{
+  auto n = FoldEdgeCounts(folds);
+  const FoldPerimeter &p = folds.perimeter;
+  const double k = length_scale;
+  Mpi::Print(
+      comm,
+      "IDENTIFICATION v2: fold decision (package P2) on the root: {:d} UNDECIDED edges "
+      "({:d} SMOOTH, {:d} F of them F_box {:d}), {:d} DIEL-UNDECIDED ({:d} DIEL, {:d} "
+      "dropped); perimeter table after it (mesh units): S {:.9g}, P {:.9g}, C {:.9g}, "
+      "F {:.9g}, F_box {:.9g}, W {:.9g}, UNDECIDED {:.9g}; Gamma = S + P {:.9g}; "
+      "metal edges {:.9g}; unclassified {:.9g}; DIEL {:.9g}, DIEL-UNDECIDED {:.9g}; "
+      "{:.2f} s\n",
+      n["FoldEdgesUndecided"], n["FoldEdgesSmooth"], n["FoldEdgesF"], n["FoldEdgesFBox"],
+      n["FoldEdgesDielUndecided"], n["FoldEdgesDiel"], n["FoldEdgesDropped"], k * p.s,
+      k * p.p, k * p.c, k * p.f, k * p.f_box, k * p.w, k * p.undecided, k * p.gamma,
+      k * p.metal, k * p.unclassified, k * p.diel, k * p.diel_undecided, seconds);
+}
+
+// The statement stage's console block (root only): the chains read, their members by class,
+// the points dumped, the scale and the guard's domain; the root's memory and the seconds.
+void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
+                         const StatementDump &dump, const StatementStageCost &cost)
+{
+  std::int64_t z_plane = 0, turn = 0;
+  for (const auto &c : st.chains)
+  {
+    z_plane += c.frame.z_plane ? 1 : 0;
+  }
+  const auto read = std::int64_t(st.chains.size());
+  const std::int64_t metal_right = StatementChainsMetalOnRight(st);
+  for (const auto cls : dump.member_cls)
+  {
+    turn += (cls == std::uint8_t(MemberClass::kTurn)) ? 1 : 0;
+  }
+  const auto members = std::int64_t(dump.member_cls.size());
+  Mpi::Print(
+      comm,
+      "IDENTIFICATION v2: class statement (package P2) on the root: {:d} chains after the "
+      "fold read, {:d} in their planes z = const and {:d} in their own plane's frame ({:d} "
+      "of them not within the length guard of it); {:d} with the metal on the right; {:d} "
+      "members ({:d} TURN, {:d} WINDOW); {:d} points dumped (the kept nodes and the "
+      "members' ends); scale 1.9 / R = {:.17g}, X = {:.17g} statement um\n",
+      read, z_plane, read - z_plane, std::int64_t(st.non_planar.size()), metal_right,
+      members, turn, members - turn, std::int64_t(dump.s.size()), st.scale, st.X);
+  Mpi::Print(comm,
+             "IDENTIFICATION v2: class statement: root memory {:d} B before; process "
+             "high-water mark {:d} B before, {:d} B after; {:.2f} s, the dump's reading "
+             "{:.2f} s\n",
+             cost.memory_before, cost.high_water_before, cost.high_water_after, st.seconds,
+             cost.dump_seconds);
+}
+
+// P2's keys in the pass's stage.json (P1's file of what depends on the rank count, the
+// partition and the host): the statement's seconds, its dump's reading's, the root's
+// memory; the chains read with the metal on their right (ruling P2-R31 (2)); the fold
+// decision's seconds (DecideFolds and the rebuild), its edge counts and the name and sha256
+// of its perimeter file (ruling P2-R33).
+void AddStatementStageKeys(std::string &stage_json, const StatementStageResult &st,
+                           const StatementStageCost &cost, const FoldDecision &folds,
+                           const std::string &fold_perimeter)
+{
+  auto run = nlohmann::json::parse(stage_json);
+  run["StatementChainsMetalOnRight"] = StatementChainsMetalOnRight(st);
+  run["StatementSeconds"] = st.seconds;
+  run["StatementDumpSeconds"] = cost.dump_seconds;
+  run["StatementRootMemoryBefore"] = cost.memory_before;
+  run["StatementRootProcessHighWaterMarkBefore"] = cost.high_water_before;
+  run["StatementRootProcessHighWaterMarkAfter"] = cost.high_water_after;
+  run["FoldSeconds"] = cost.fold_seconds;
+  for (const auto &[key, n] : FoldEdgeCounts(folds))
+  {
+    run[key] = n;
+  }
+  run["FoldPerimeterFile"] = "fold_perimeter.json";
+  run["FoldPerimeterSha256"] = Sha256Hex(fold_perimeter);
+  stage_json = run.dump(2) + "\n";
+}
+
 }  // namespace
+
+std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage)
+{
+  std::int64_t n = 0;
+  for (const auto &c : stage.chains)
+  {
+    n += c.reading.metal_left ? 0 : 1;
+  }
+  return n;
+}
 
 bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &request)
 {
@@ -116,21 +256,86 @@ void RouteIdentification(
                        : iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
                              kMatchingRadiusWithoutLibraryMeters);
   const auto started = std::chrono::steady_clock::now();
-  const EdgeStageResult stage = RunEdgeStage(iodata, mesh, R);
+  // Not const: on the root the fold decision reclassifies its classification in place, once
+  // P1's files are made (ruling P2-R33 (i)).
+  EdgeStageResult stage = RunEdgeStage(iodata, mesh, R);
   const double seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
   const double length_scale = iodata.units.GetMeshLengthRelativeScale();
   PrintEdgeStage(comm, stage, seconds);
   PrintPerimeterTable(comm, stage, length_scale);
+  // PACKAGE P2 (design notes 7, 8): on the root alone (ruling P2-R4: measured first), after
+  // the profile line: P1's files made from P1's stage, then the fold decision on its
+  // classification (in place) and the chains rebuilt after it (ruling P2-R33 (i)), then the
+  // class statement on those chains.
+  // A REFUSED PROFILE (ruling P2-R41): P1's stage has completed, so its files are written
+  // as without package P2 (the pass's directory, the same bytes), then the named stop ends
+  // the run on every process alike: a later stage's stop does not erase an earlier stage's
+  // files.
+  const double R_um = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6;
+  if (!ProfileAccepted(R_um))
+  {
+    const fs::path dir = NextDumpDirectory(iodata);
+    EnsureDirectory(dir, comm);
+    if (Mpi::Root(comm))
+    {
+      WriteEdgeStageDump(dir,
+                         EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
+    }
+  }
+  StopOnProfile(R_um);
+  std::map<std::string, std::string> files;  // the pass's dump: P1's files, then P2's
+  FoldDecision folds;
+  std::string fold_perimeter;
+  StatementStageResult statement;
+  StatementDump statement_dump;
+  StatementStageCost cost;
+  if (Mpi::Root(comm))
+  {
+    files = EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds);
+    cost.memory_before = memory_reporting::GetCurrentMemory();
+    cost.high_water_before = memory_reporting::GetPeakMemory();
+    const auto fold_at = std::chrono::steady_clock::now();
+    folds = DecideFolds(stage.classification, stage.X, stage.R);
+    const ChainSet chains = RebuildChainsAfterFolds(stage.classification, stage.X, stage.R);
+    const auto read_at = std::chrono::steady_clock::now();
+    cost.fold_seconds = std::chrono::duration<double>(read_at - fold_at).count();
+    statement = ClassifyChains(stage.classification, chains, stage.X, stage.R);
+    const auto dump_at = std::chrono::steady_clock::now();
+    statement.seconds = std::chrono::duration<double>(dump_at - read_at).count();
+    statement_dump = StatementDumpArrays(
+        statement,
+        StatementDumpPointsOf(statement, stage.classification, chains, length_scale));
+    fold_perimeter = FoldPerimeterFile(folds, stage.classification, chains, stage.X,
+                                       stage.R, length_scale);
+    cost.dump_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - dump_at).count();
+    cost.high_water_after = memory_reporting::GetPeakMemory();
+    statement.peak_gb = double(cost.high_water_after) / 1e9;
+  }
+  PrintFoldStage(comm, folds, length_scale, cost.fold_seconds);
+  PrintStatementStage(comm, statement, statement_dump, cost);
   // The dump for the bridge (design note 7): one directory per pass of the seam.
-  const fs::path dir = fs::path(iodata.problem.output) / "diagnostics" /
-                       "identification-v2" / fmt::format("iteration{:d}", ++seam_passes);
+  const fs::path dir = NextDumpDirectory(iodata);
   EnsureDirectory(dir, comm);
   if (Mpi::Root(comm))
   {
-    WriteEdgeStageDump(dir,
-                       EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
+    // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
+    // directory, each written once by its producer; P2's keys in stage.json.
+    files.merge(StatementDumpFiles(statement_dump, folds, fold_perimeter));
+    AddStatementStageKeys(files.at("stage.json"), statement, cost, folds, fold_perimeter);
+    WriteEdgeStageDump(dir, files);
   }
+}
+
+void StopOnProfile(double R_um)
+{
+  MFEM_VERIFY(ProfileAccepted(R_um),
+              "IDENTIFICATION v2 STOP (ruling P2-R2): the class statement reads at the "
+              "library radius 1.9 um only; this run's matching radius is "
+                  << fmt::format("{:.17g}", R_um)
+                  << " um (|R / 1.9 - 1| above 1e-12): the statement's windows at another "
+                     "radius are a rule question (design note 2.2 (c)).");
 }
 
 }  // namespace palace::identv2

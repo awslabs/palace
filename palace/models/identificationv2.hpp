@@ -4,7 +4,11 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_HPP
 
+#include <array>
+#include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 
@@ -55,6 +59,85 @@ bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &req
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     const IoData &iodata, const mfem::ParMesh &mesh, double matching_radius);
+
+// THE SEAM's NAMED STOP of package P2 (P1's form: on every process alike, its argument a
+// global quantity). PERMANENT in version 1 (ruling P2-R2; design note 8.4): the class
+// statement reads at the library radius 1.9 um only, |R_um / 1.9 - 1| <= 1e-12. (A chain
+// off the z planes is read in its own plane's frame: ruling P2-R27 (2).)
+void StopOnProfile(double R_um);
+
+struct EdgeClassification;
+struct ChainSet;
+struct StatementStageResult;
+struct StatementDumpPoints;
+struct FoldDecision;
+
+// THE FILES OF PACKAGE P2's DUMP (design note 9.1; rulings P2-R29 (1), P2-R33, P2-R34), by
+// name, in the pass's directory beside P1's: identificationv2statementdump.cpp writes
+// exactly these (it checks), and the seam's unit case reads the directory against them.
+inline constexpr std::array<std::string_view, 36> kStatementDumpFileNames = {
+    "statement_chain_points.npy",
+    "statement_chain_members.npy",
+    "statement_s.npy",
+    "statement_xyz.npy",
+    "statement_code.npy",
+    "statement_theta.npy",
+    "statement_L.npy",
+    "statement_nsub.npy",
+    "statement_kR.npy",
+    "statement_band.npy",
+    "statement_mask.npy",
+    "statement_coarse.npy",
+    "statement_poly.npy",
+    "statement_tail.npy",
+    "statement_tail_cls.npy",
+    "statement_member_a.npy",
+    "statement_member_b.npy",
+    "statement_member_t.npy",
+    "statement_member_ts.npy",
+    "statement_member_tt.npy",
+    "statement_member_band.npy",
+    "statement_member_kinds.npy",
+    "statement_member_kind.npy",
+    "statement_member_cls.npy",
+    "statement_member_reason.npy",
+    "fold_edge.npy",
+    "fold_diel.npy",
+    "fold_answer.npy",
+    "fold_code_at_M.npy",
+    "fold_kept_length.npy",
+    "fold_branch_tie.npy",
+    "fold_walks.npy",
+    "fold_tie_bound.npy",
+    "fold_kind.npy",
+    "fold_after.npy",
+    "fold_perimeter.json"};
+
+// THE DUMP's POINTS of every chain read (ruling P2-R5 (b); design note 9.1;
+// identificationv2statementdump.cpp): per chain in P1's order its kept nodes in walk order,
+// then each member's ends a and b; per point its reading arclength s (statement um), the
+// kept polyline's point at s (mesh units: x length_scale; a loop modulo its length) and
+// Read's fields. A chain not read has none.
+std::vector<StatementDumpPoints> StatementDumpPointsOf(const StatementStageResult &stage,
+                                                       const EdgeClassification &c,
+                                                       const ChainSet &chains,
+                                                       double length_scale);
+
+// THE PERIMETER TABLE AFTER THE FOLD (ruling P2-R33; design note 7.5):
+// fold_perimeter.json's text, in exactly the form of P1's perimeter.json (its fields, units
+// and order: one reader reads both), with the fold's two rows F (every fold, F_box among
+// them) and F_box, the counts of the chains after the fold, and P1's triangle counts; X and
+// R in the classification's units.
+std::string FoldPerimeterFile(const FoldDecision &folds, const EdgeClassification &c,
+                              const ChainSet &chains, double X, double R,
+                              double length_scale);
+
+// THE CHAINS READ WITH THE METAL ON THEIR RIGHT (ruling P2-R31 (2)): the chains whose
+// metal_left is false (in a plane z = const where P1's exact z test gives C4's direction
+// and P2's plane rule holds the chain planar; off the z planes, by the count in its frame);
+// the statement reads them so (never reversed in P2). Printed in the stage's console block
+// and recorded in stage.json.
+std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage);
 
 }  // namespace palace::identv2
 
