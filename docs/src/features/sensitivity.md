@@ -120,8 +120,10 @@ port property:
     `"Inductance"` matrix, in F and H, with the indices of their `"Terminals"` or
     `"SurfaceCurrent"` boundaries.
   - Eigenmode simulations write the `"Frequency"`, in GHz, and the `"QualityFactor"` of each
-    of the `"Modes"` of `eig.csv`. The quality factor of a mode without losses, and the
-    derivatives of a degenerate mode, are `null`.
+    of the `"Modes"` of `eig.csv`, with the energy balance of each eigenvector as there,
+    including the irrotational part of the losses that the divergence-free projection
+    leaves out. The quality factor of a mode without losses, and the derivatives of a
+    degenerate mode, are `null`.
 
 The derivatives with respect to a parameter are in the unit of the quantity per unit of
 the parameter, and those with respect to a property per relative change of it.
