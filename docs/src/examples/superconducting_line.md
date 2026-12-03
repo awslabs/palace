@@ -116,7 +116,7 @@ include_example_file("superconducting_line/mode_surface", "mode-kn.csv") # hide
 
 With the meshed films, the electric energy includes the stored energy of the Mattis-Bardeen
 term, the kinetic energy of the supercurrent, which is the energy `E_elec[1]` of the
-postprocessing domain of the Nb films (per unit length):
+postprocessing domain of the Nb films:
 
 ```@example include_example
 include_example_file("superconducting_line/mode", "domain-E.csv") # hide
