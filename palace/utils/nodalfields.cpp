@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -294,8 +295,8 @@ std::vector<std::string> ParseNames(const std::vector<std::string> &header,
   return names;
 }
 
-// Parse a row [s, e) of n comma-separated numbers, which ends at an end of line or a null
-// character.
+// Parse a row [s, e) of n comma-separated finite numbers, which ends at an end of line or a
+// null character.
 bool ParseRow(const char *s, const char *e, int n, double *row)
 {
   auto Skip = [&s, e]()
@@ -327,8 +328,8 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
     s = end;
 #else
     // libc++ has std::from_chars for floating point only from LLVM 20. strtod skips the
-    // whitespace before a number, so it starts before the end of the row, at which it ends.
-    if (s == e)
+    // whitespace before a number, past the end of the row: as std::from_chars, allow none.
+    if (s == e || std::isspace(static_cast<unsigned char>(*s)))
     {
       return false;
     }
@@ -340,6 +341,11 @@ bool ParseRow(const char *s, const char *e, int n, double *row)
     }
     s = end;
 #endif
+    // A NaN or an infinity would give derivatives of null, as for undefined ones.
+    if (!std::isfinite(row[k]))
+    {
+      return false;
+    }
     Skip();
     if (k + 1 < n)
     {
@@ -452,7 +458,7 @@ void NodalFields::Read(const std::string &path, const std::string &mesh_file,
     }
     MFEM_VERIFY(ParseRow(s, e, n_cols, row.data()),
                 "Line " << l << " of the design velocity table " << path
-                        << " is not a row of " << n_cols << " numbers!");
+                        << " is not a row of " << n_cols << " finite numbers!");
     rows++;
     index.Find(row.data(), found);
     if (found.empty() && unmatched++ == 0)
