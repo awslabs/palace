@@ -194,6 +194,31 @@ class TestStations(unittest.TestCase):
         self.assertEqual(sorted(full["weight"].tolist()), sorted(f["weight"].tolist()))
         self.assertEqual(f["skipped"], {"WALL": [1, 100000]})
 
+    def test_the_adapter_names_a_wall_station_by_its_rims_rate(self):
+        """P10AE-R36: base 13 holds no wall row: the share table's reading fills one rate
+        pair a wall station: above GAMMA_MAX WALL-RATE, NaN WALL-NO-RATE, within it WALL
+        (base 13 holds no problem of a wall station); a reading not one pair a station is
+        refused by name."""
+        got = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            js, nz, keep = b13(tmp)
+            j = [i for i, k in enumerate(keep) if ROWS[k][4] & ST.FLAG_WALL_INSIDE]
+            p = os.path.join(tmp, "rates.npz")
+            for rate, cause in (
+                (0.2, "WALL-RATE"),
+                (np.nan, "WALL-NO-RATE"),
+                (0.01, "WALL"),
+            ):
+                np.savez(p, station=np.array(j), rate=np.array([[-0.01, rate]]))
+                f = ST.fold(ST.from_base13(js, nz, p))
+                got[cause] = (f["skipped"], f["fields_read"][-1])
+            np.savez(p, station=np.array(j + j), rate=np.zeros((2, 2)))
+            with self.assertRaises(ST.StationRefused) as cm:
+                ST.from_base13(js, nz, p)
+        for cause, (skipped, last) in got.items():
+            self.assertEqual((skipped, last), ({cause: [1, 100000]}, "wall_rate"))
+        self.assertEqual(cm.exception.field, "wall_rate")
+
     def test_file_refused_by_name(self):
         """a file that is not the full set of its schema is refused whole, by the field."""
         cases = [
@@ -221,6 +246,15 @@ class TestStations(unittest.TestCase):
                     np.save(
                         os.path.join(path, "kap.npy"), a["kap"] + 1e-3
                     )  # not the header's sha
+                with self.assertRaises(ST.StationRefused) as e:
+                    ST.read(path, SM.R_UM, 0.02)
+                self.assertEqual(e.exception.field, field)
+        for rows, field in ((2, "diel_rate"), (1, None)):  # P10AE-R36: one pair a row
+            with tempfile.TemporaryDirectory() as tmp:
+                path = write(tmp, dict(synth(), diel_rate=np.zeros((rows, 2))))
+                if field is None:
+                    self.assertIn("diel_rate", ST.read(path, SM.R_UM, 0.02).a)
+                    continue
                 with self.assertRaises(ST.StationRefused) as e:
                     ST.read(path, SM.R_UM, 0.02)
                 self.assertEqual(e.exception.field, field)

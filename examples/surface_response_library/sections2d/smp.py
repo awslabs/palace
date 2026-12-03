@@ -38,9 +38,14 @@ WALL = (
 # the device's own cross-section at a near parallel rim, like for like) passed on two sites:
 # a section whose every step lies in the NEAR RING (|x_w| < NEAR_RING_R R) is built and
 # served; a step in the far ring (no site long enough to test it) is refused WALL at build,
-# stored as the state WALL, skipped by the plan (walls_served).
+# stored as the state WALL, skipped by the plan (wall_cause; a station: walls_served).
 WALL_SECTIONS_SERVED = True
 NEAR_RING_R = 2.7
+# THE SECTION-VALIDITY BOUND (SPEC 0.98 S1.48: the taper cut's gamma_max; P10AE-R36): a
+# section assumes that nothing in its box moves along the edge faster than |dx / ds| =
+# GAMMA_MAX; a wall rim alike: a step is served only where every end's |rate| is at most it.
+GAMMA_MAX = 0.071
+WALL_RATE, WALL_NO_RATE = "WALL-RATE", "WALL-NO-RATE"  # the causes held by a rate
 
 
 class SMPError(ValueError):
@@ -292,27 +297,55 @@ def box_x(smp):
     return (-a, 1.0 / k) if k > 0.0 else (1.0 / k, a)
 
 
-def walls_served(walls, R):
-    """True if the wall section of these steps [[sheet, x_w, side, depth]] is served: the
-    switch on and every step in the near ring D <= |x_w| < NEAR_RING_R R (P10AE-R34: a rim
-    within D or in the far ring is held); no step: True."""
+def wall_cause(walls, R):
+    """The named cause holding the wall section of these steps [[sheet, x_w, side, depth]]
+    by their geometry (None: served; no step: None): WALL where a step lies within D or in
+    the far ring |x_w| >= NEAR_RING_R R, or the switch is off (P10AE-R34). A build and an
+    entry read this alone: a section problem holds no rate (its stations do: walls_served).
+    """
     R = float(R)
     near = all(D_R * R <= abs(qz(float(w[1]))) < NEAR_RING_R * R for w in walls or [])
-    return near and (WALL_SECTIONS_SERVED or not walls)
+    return None if near and (WALL_SECTIONS_SERVED or not walls) else WALL
+
+
+def rate_cause(rates):
+    """The cause holding steps by their ends' signed rates dx_w / ds (one pair a step; None
+    for a step with no rate): WALL-NO-RATE where an end has none (None or NaN), WALL-RATE
+    where an end's |rate| is above GAMMA_MAX (an infinite one too), else None (P10AE-R36).
+    """
+    ends = [r for p in rates for r in ((None, None) if p is None else p)]
+    if any(r is None or math.isnan(float(r)) for r in ends):
+        return WALL_NO_RATE
+    return WALL_RATE if any(abs(float(r)) > GAMMA_MAX for r in ends) else None
+
+
+def walls_served(walls, R, rates):
+    """True if a station's steps are served: their geometry (wall_cause) and every end's
+    |rate| <= GAMMA_MAX (rate_cause; rates one pair a step, P10AE-R36); no step: True."""
+    if walls and len(rates) != len(walls):
+        raise SMPError(
+            "one rate pair a step: %d steps, %d pairs" % (len(walls), len(rates))
+        )
+    return not walls or (wall_cause(walls, R) is None and rate_cause(rates) is None)
 
 
 def buildable(smp, drawn, wall_served=None):
     """The SMP's process if the builder may build it: a profile it does not draw is refused
-    PROFILE; a dielectric step WALL unless the wall section is served (walls_served: the
-    near ring; wall_served True: a measurement build, N1's).
+    PROFILE; a dielectric step WALL unless the wall section is served (wall_cause: its
+    geometry, the near ring; wall_served True: a measurement build, N1's).
     """
     proc = refuse_undrawn(process(smp), drawn)
     walls = smp.get("walls")
-    served = walls_served(walls, smp["R"]) if wall_served is None else wall_served
-    if walls and not served:
+    why = (
+        wall_cause(walls, smp["R"])
+        if wall_served is None
+        else (None if wall_served else WALL)
+    )
+    if walls and why is not None:
         raise WallRefused(
-            "%d dielectric step(s) in the box, one at |x_w| >= %g R or the switch off:"
-            " the fallback serves" % (len(walls), NEAR_RING_R)
+            "%d dielectric step(s) in the box held %s by their geometry (wall_cause; the"
+            " near ring is |x_w| < %g R): the fallback serves"
+            % (len(walls), why, NEAR_RING_R)
         )
     return proc
 

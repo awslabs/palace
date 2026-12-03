@@ -155,14 +155,32 @@ class WallRefusedTest(unittest.TestCase):
             )
         D = S.D_R * S.R_UM  # a rim within D is held (the rule lane has it), not refused
         self.assertEqual(
-            [S.walls_served([["own", x, 1, 20.0]], S.R_UM) for x in (4.5, D, 5.0)],
-            [False, True, True],
+            [S.wall_cause([["own", x, 1, 20.0]], S.R_UM) for x in (4.5, D, 5.0)],
+            [S.WALL, None, None],
         )
         near = wall_smp([["own", 5.0, 1, 20.0]])
         with mock.patch.object(S, "WALL_SECTIONS_SERVED", False):
             self.assertEqual(B.refusal(near)[0], S.WALL)
             self.assertEqual(SR.state_of(built, near), ("WALL", None))
         self.assertEqual(SR.state_of(built, wall_smp([])), ("BUILT", None))
+
+    def test_walls_served_reads_every_end(self):
+        """P10AE-R36: walls_served = the geometry (wall_cause) and every end's |dx_w / ds|
+        <= GAMMA_MAX: one end NaN, None or above the bound holds the step; one pair a step."""
+        w, g = [["own", 5.0, 1, 20.0]], S.GAMMA_MAX
+        for rates, served in (
+            ([[0.0, g]], True),
+            ([[0.0, -g * (1 + 1e-9)]], False),
+            ([[np.nan, 0.0]], False),
+            ([None], False),
+        ):
+            self.assertEqual(S.walls_served(w, S.R_UM, rates), served, rates)
+        self.assertEqual(S.rate_cause([[0.0, 1.0]]), S.WALL_RATE)
+        self.assertEqual(S.rate_cause([[1.0, np.nan]]), S.WALL_NO_RATE)
+        self.assertTrue(S.walls_served([], S.R_UM, []))
+        self.assertFalse(S.walls_served([["own", 5.3, 1, 20.0]], S.R_UM, [[0.0, 0.0]]))
+        with self.assertRaises(S.SMPError):
+            S.walls_served(w, S.R_UM, [])
 
 
 class WallKeyTest(unittest.TestCase):
@@ -197,9 +215,10 @@ class WallKeyTest(unittest.TestCase):
 
 
 class WallStationTest(unittest.TestCase):
-    def fold(self, side=1, xw=5.0):
+    def fold(self, side=1, xw=5.0, rate=0.0):
         """three wall stations after three plain ones: a step (x_w 5, the pocket's side the
-        field diel_side), a sloped segment, a segment off the sheet's plane."""
+        field diel_side, both ends' dx_w / ds the rate: None, the field not in the file), a
+        sloped segment, a segment off the sheet's plane."""
         from sections2d import stations as ST
         from sections2d.tests import test_stations as TS
 
@@ -214,6 +233,8 @@ class WallStationTest(unittest.TestCase):
         }
         a = TS.synth(rows, diel)
         a["diel_side"][0] = side
+        if rate is not None:
+            a["diel_rate"] = np.full((len(a["diel_seg"]), 2), float(rate))
         with tempfile.TemporaryDirectory() as tmp:
             return ST.fold(ST.read(TS.write(tmp, a), S.R_UM, 0.02), TS.PROCESS)
 
@@ -238,3 +259,24 @@ class WallStationTest(unittest.TestCase):
         out = self.fold(1, 5.3)
         self.assertEqual([out["skipped"][k][0] for k in ("WALL", "WALL-NOT-STEP")], [1, 2])
         self.assertFalse(any(m.get("walls") for m in out["smps"]))
+
+    def test_a_step_is_served_only_within_the_rate_bound(self):
+        """P10AE-R36: a rim whose |dx_w / ds| is above GAMMA_MAX is held WALL-RATE, no plan
+        member; one at half the bound (either sign) is served; with no rate (the field not
+        in the file) held WALL-NO-RATE; a rate not finite refused by name at its station."""
+        g = S.GAMMA_MAX
+        for rate, cause in (
+            (2 * g, "WALL-RATE"),
+            (-1.0, "WALL-RATE"),
+            (None, "WALL-NO-RATE"),
+        ):
+            out = self.fold(rate=rate)
+            self.assertEqual(out["skipped"][cause][0], 1, rate)
+            self.assertFalse(any(m.get("walls") for m in out["smps"]), rate)
+        for rate in (np.nan, -np.inf):
+            got = self.fold(rate=rate)["refused"]["diel_rate"]
+            self.assertEqual((got["stations"], got["first"]), (3, 3), rate)
+        for rate in (0.5 * g, -0.5 * g, g):
+            out = self.fold(rate=rate)
+            self.assertEqual(out["smps"][out["problem_of"][3]]["walls"][0][1], 5.0, rate)
+            self.assertNotIn("WALL-RATE", out["skipped"])

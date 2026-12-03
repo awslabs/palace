@@ -269,5 +269,13 @@ class ReadTest(unittest.TestCase):
             S.read({k: v for k, v in smp.items() if k != "cell"})
 
 
+class RateBoundTest(unittest.TestCase):
+    def test_the_rate_bound_is_the_statements_taper_cut(self):
+        """P10AE-R36, a known answer: GAMMA_MAX is the statement's 0.071 (SPEC 0.98 S1.48):
+        a rim whose ends move at |dx_w / ds| 0.070 is within it, one at 0.072 held."""
+        got = [S.rate_cause([[r, -r]]) for r in (0.070, 0.072)]
+        self.assertEqual(got, [None, S.WALL_RATE])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -443,10 +443,11 @@ def record_files(work, rec):
 
 def state_of(rec, smp):
     """(state, not_built) of a build: BUILT, WALL (a section holding a dielectric step the
-    wall section does not serve: smp.walls_served, the far ring or the switch off; in X1's
-    form with not_built null: X4, SCH-R23), or NOT-BUILT with its cause (X2)."""
+    wall section does not serve by its geometry: smp.wall_cause, the far ring or the switch
+    off; in X1's form with not_built null: X4, SCH-R23), or NOT-BUILT with its cause (X2).
+    A station's rate is not the entry's: the plan holds a steep one (P10AE-R36)."""
     if rec["status"] == "BUILT":
-        held = smp.get("walls") and not S.walls_served(smp["walls"], smp["R"])
+        held = smp.get("walls") and S.wall_cause(smp["walls"], smp["R"]) is not None
         return ("WALL" if held else "BUILT"), None
     cause = rec["causes"][0]
     if cause == "WALL":

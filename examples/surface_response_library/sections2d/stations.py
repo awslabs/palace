@@ -58,6 +58,11 @@ DIEL = {
     "flag": ("uint8", ()),
     "side": ("int8", ()),  # the pocket's side of the segment, a sign along n_m (P3B-R20)
 }  # (x0, h0, x1, h1); inside / outline
+# diel_rate: the signed rates dx / ds of a dielectric row's two ends, as the metal rows'
+# 'rate' (P10AE-R36): read where the file lists it, finite as every float of the file (a
+# value not finite is refused by name); not listed: no rate, every step held WALL-NO-RATE
+DIEL_RATE = ("float64", (2,))
+DIEL_FIELDS = tuple(DIEL) + ("rate",)  # every field of a dielectric row
 # THE STATION'S RECORD, written once by the product in its station file (P6's StationSMP;
 # P6-R25, R28 (4), R31; P10AE-R32), never a field of P3b's list: all of it or none.
 RECORD = {
@@ -152,7 +157,9 @@ def read(path, R, t_R):
         raise StationRefused(miss[0], "-", "a field of the station record is missing")
     if held and not isinstance(head.get("metal_definition"), str):
         raise StationRefused("metal_definition", "-", "the record's conductors not named")
-    for name, (dtype, tail) in list(full_set().items()) + [(k, RECORD[k]) for k in held]:
+    rate = [("diel_rate", DIEL_RATE)] if "diel_rate" in listed else []
+    extra = [(k, RECORD[k]) for k in held] + rate
+    for name, (dtype, tail) in list(full_set().items()) + extra:
         if name not in listed:
             raise StationRefused(name, "-", "a field of the full set is missing")
         x = np.load(os.path.join(path, name + ".npy"), allow_pickle=False)
@@ -171,7 +178,7 @@ TAU = 1e-9  # relative: a unit vector, an orthogonality, the rule's bound
 def _row_station(st, name, rows):
     """the stations of a ragged field's rows (by its part's offsets), else the rows."""
     part, _, field = name.partition("_")
-    if (part in SHEETS and field in RAGGED) or (part == "diel" and field in DIEL):
+    if (part in SHEETS and field in RAGGED) or (part == "diel" and field in DIEL_FIELDS):
         return np.searchsorted(st.a[part + "_off"], rows, side="right") - 1
     return rows
 
@@ -203,7 +210,7 @@ def _check_cells(st):
     stretch share their ends bit for bit (one gap: a loop's wrap), else under 'base13-sr1'
     (no stretch id) the cells of a chain do not overlap."""
     for name, x in st.a.items():
-        if x.dtype.kind == "f":
+        if x.dtype.kind == "f" and name != "wall_rate":  # the adapter's: NaN = no rim read
             _require(st, name, ~np.isfinite(x), "a value not finite")
     a = st.a
     anchor = (a["flags"] & FLAG_ANCHOR) > 0
@@ -255,6 +262,8 @@ def _check_content(st):
         )
         if bad:
             raise StationRefused(part + "_off", "-", "offsets do not index %d rows" % rows)
+    if "diel_rate" in a and len(a["diel_rate"]) != len(a["diel_seg"]):
+        raise StationRefused("diel_rate", "-", "not one rate pair a dielectric row")
     nc = int(st.header.get("n_conductors", -1))
     for part in SHEETS:
         c = a[part + "_cond"]
@@ -351,13 +360,16 @@ def file_sha(path):
     return h.hexdigest()
 
 
-def from_base13(json_path, npz_path):
+def from_base13(json_path, npz_path, wall_rates=None):
     """THE ADAPTER (ruling P10AE-R28; it leaves at P3b's merge; the one place that knows
     base 13's layout): SR1's records (sr1_13's <chip>.json with its folded smp-1 problems,
     and its .stations.npz) in the typed form with the fields base 13 holds only; the header
     lists every field of the full set it does not hold. SR1's anchors weigh nothing and are
     not stations (P10AE-R27): they are counted in the header. The problems are straight
-    (base 13 holds no curvature a station)."""
+    (base 13 holds no curvature a station). wall_rates (P10AE-R36; base 13 holds no wall
+    row): an npz of 'station' and 'rate' (n, 2), the smallest and largest signed dx_w / ds
+    of a wall station's rims (the share table's reading), filled as wall_rate (NaN: none).
+    """
     with open(json_path) as f:
         rec = json.load(f)
     z = np.load(npz_path, allow_pickle=False)
@@ -382,6 +394,18 @@ def from_base13(json_path, npz_path):
         source=dict(json=json_path, json_sha256=file_sha(json_path), npz=npz_path),
     )
     header["source"]["npz_sha256"] = file_sha(npz_path)
+    if wall_rates is not None:
+        r = np.load(wall_rates, allow_pickle=False)
+        k, rate = r["station"], r["rate"]
+        out = k.size and (k.min() < 0 or k.max() >= len(s0))
+        if rate.shape != (len(k), 2) or len(np.unique(k)) != len(k) or out:
+            raise StationRefused("wall_rate", "-", "not one pair a station of SR1")
+        arrays["wall_rate"] = np.full((len(s0), 2), np.nan)
+        arrays["wall_rate"][k] = rate
+        header["held"].append("wall_rate")
+        header["source"].update(
+            wall_rates=wall_rates, wall_rates_sha256=file_sha(wall_rates)
+        )
     st = Stations(SCHEMA_B13, header, arrays, rec["problems"], rec["shas"])
     _require(st, "w_um", z["w_um"] != s1 - s0, "the weight is not s1 - s0")
     check(st, float(rec["R"]), None)
@@ -417,6 +441,19 @@ def walls_of(st, k):
     return out or None
 
 
+def rates_of(st, k):
+    """station k's rate pairs, one a step of walls_of (its dielectric rows in order;
+    P10AE-R36): diel_rate's rows, a None each where the file lists none; under 'base13-sr1'
+    (no row) one pair, the adapter's wall_rate, else None."""
+    a = st.a
+    if st.schema == SCHEMA_B13:
+        return [a["wall_rate"][k].tolist() if "wall_rate" in a else None]
+    lo, hi = int(a["diel_off"][k]), int(a["diel_off"][k + 1])
+    if "diel_rate" not in a:
+        return [None] * (hi - lo)
+    return [r.tolist() for r in a["diel_rate"][lo:hi]]
+
+
 def raw_reading(st, k, process):
     """the raw reading smp.canonical takes, from station k's content under 'p3b-stations-1':
     x along n_m from the own edge (metal of the own conductor on x > 0), the facing sheet at
@@ -449,9 +486,10 @@ def raw_reading(st, k, process):
 
 
 def _skip(st, k, wq):
-    """why station k is not a member (None: it is): weight 0 (P10AE-R27), a wall (WALL: the
-    state, held where smp.walls_served is False (a step in the far ring, or the switch off),
-    and always under 'base13-sr1', which holds no problem of a wall station: W-P10a-29;
+    """why station k is not a member (None: it is): weight 0 (P10AE-R27), a wall (the
+    geometry's cause where smp.walls_served is False: WALL, a step in the far ring or the
+    switch off; else the rate's: WALL-NO-RATE, WALL-RATE above GAMMA_MAX (P10AE-R36); under
+    'base13-sr1', which holds no problem of a wall station (W-P10a-29), the rate's or WALL;
     WALL-NOT-STEP: a dielectric that is no step), not a section or an error of the reading
     (base 13's status)."""
     if st.bad[k]:
@@ -459,11 +497,14 @@ def _skip(st, k, wq):
     if wq[k] == 0:
         return "ANCHOR" if st.a["flags"][k] & FLAG_ANCHOR else "WEIGHT-0"
     if st.a["flags"][k] & WALL_FLAGS:
-        steps = walls_of(st, k) if st.schema == SCHEMA_P3B else None
-        if st.schema == SCHEMA_P3B and steps is None:
+        if st.schema == SCHEMA_B13:
+            rated = "wall_rate" in st.a
+            return (SM.rate_cause(rates_of(st, k)) if rated else None) or "WALL"
+        steps, rates, R = walls_of(st, k), rates_of(st, k), st.header["R"]
+        if steps is None:
             return "WALL-NOT-STEP"
-        if st.schema != SCHEMA_P3B or not SM.walls_served(steps, st.header["R"]):
-            return "WALL"
+        if not SM.walls_served(steps, R, rates):
+            return SM.wall_cause(steps, R) or SM.rate_cause(rates)
     if st.schema == SCHEMA_B13 and st.a["status"][k] != 0:
         return ("READ", "WALL", "NOT-SECTION", "ERROR")[int(st.a["status"][k])]
     return None
@@ -529,7 +570,8 @@ def fold(st, process=None):
         problem_of[k] = j
     return dict(
         schema=st.schema,
-        fields_read=list(FIELDS_READ[st.schema]),
+        fields_read=list(FIELDS_READ[st.schema])
+        + [f for f in ("diel_rate", "wall_rate") if f in st.a],  # read where listed
         not_held=list(st.header.get("not_held", [])),
         shas=shas,
         smps=smps,

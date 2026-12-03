@@ -15,7 +15,8 @@ wall_probes), the plan's key (plan.wall_key), the station list's steps (stations
 the side its own field: P3B-R20).
 
 THE SERVED STATE is smp.walls_served: the switch WALL_SECTIONS_SERVED is on since N1' passed
-(P10AE-R34) and serves the near ring |x_w| < smp.NEAR_RING_R R; a far step is held WALL.
+(P10AE-R34) and serves the near ring |x_w| < smp.NEAR_RING_R R; a far step is held WALL;
+a station's step is served only where every end's |dx_w / ds| <= smp.GAMMA_MAX (P10AE-R36).
 """
 
 from . import smp as S
