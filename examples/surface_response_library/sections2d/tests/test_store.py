@@ -26,9 +26,9 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader: THE DRAFT TOOL of round 7c3 (the schema
-# lane's tools/schema2-r10.py, byte for byte: REF_SHA256; the tool of record of page 7c2,
-# 39eb6424..., with its C made SCH-R49's check_c; the page pin stays 7c2; ruling P10AE-R17):
+# The schema page's REFERENCE writer and reader: THE TOOL OF RECORD of page 7c3 (decision
+# 2514 / SCH-R50: the schema lane's tools/schema2.py = round 10's schema2-r10.py, byte for
+# byte: REF_SHA256; the page's sha256 is store.PAGE_SHA256; ruling P10AE-R17):
 # read_library reads back every build, write_index is the stand-in.
 REF_SHA256 = "01ec95b5da2ea56c4e4275ccf33d0b44fca0b0a74fd188be146d1f1da8fdb52d"
 _spec = importlib.util.spec_from_file_location(
@@ -153,9 +153,13 @@ class StoreTest(unittest.TestCase):
         d = tempfile.mkdtemp(dir=self.tmp)
         return os.path.join(d, "store")
 
-    def test_the_reference_fixture_is_the_draft_tool_byte_for_byte(self):
+    def test_the_page_pin_and_the_reference_are_7c3s_of_record(self):
+        """Decision 2514 / SCH-R50: the store pins the page of record 7c3 by its sha256, and
+        the fixture is that page's tool of record (tools/schema2.py) byte for byte."""
         import hashlib
 
+        page = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"
+        self.assertEqual(ST.PAGE_SHA256, page)
         with open(os.path.join(FIXTURES, "schema2_reference.py"), "rb") as f:
             self.assertEqual(hashlib.sha256(f.read()).hexdigest(), REF_SHA256)
 
@@ -539,7 +543,7 @@ class StoreTest(unittest.TestCase):
 
     def test_the_writer_refuses_planted_faults_by_name(self):
         """each plant refused by the product's writer AND by the reference reader (the
-        draft tool) on a published copy, by the same name (the page's P2 and R lines)."""
+        tool of record of 7c3) on a published copy, by the same name (page P2, R)."""
         store, scratch = self.store(), tempfile.mkdtemp(dir=self.tmp)
         _, row = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
         self.assertEqual(ST.publish_batch(store, [row], index_writer), "INDEX WRITTEN")

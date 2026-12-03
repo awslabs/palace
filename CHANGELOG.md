@@ -642,7 +642,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a step on the facing sheet and an own step whose floor lies in the box stay held
     (`WALL-FACING`, `WALL-FLOOR`). A section problem's record keeps its representative
     station's substrate side (ruling P10AE-R45); a problem holding both sides is counted
-    (`both_sides`). Palace's compiled code does not read these files.
+    (`both_sides`). The store pins the schema page of record at draft 7c3, whose tool of
+    record the tests read every stored entry with. Palace's compiled code does not read these
+    files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in

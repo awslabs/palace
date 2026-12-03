@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The store of a 2D section build: one BUILD of the library written as the shared schema
-page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7c2, sha256
-91629d9c54c420efe795facac05615a34fd3b2d50be8273deca73c6524127d41, with ruling SCH-R49 on
-its F4: the check drives' lift weights 0 or 1; page sections cited).
+page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7c3, decision
+2514 / SCH-R50, sha256 9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1; its
+F4 as ruling SCH-R49 makes it: the check drives' lift weights 0 or 1; page sections cited).
 
 A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
 form>/b<NNNN> (I1) holding entry.json (B), entry.npz (F: numpy.savez, every member stored,
@@ -57,7 +57,7 @@ from . import mesh2d as MH
 from . import smp as S
 from . import stations as STN
 
-PAGE_SHA256 = "91629d9c54c420efe795facac05615a34fd3b2d50be8273deca73c6524127d41"
+PAGE_SHA256 = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"  # 7c3
 ENTRY_VERSION = 1
 RECIPE_VERSION = "p10a-2.0.0"  # F6: moves with F4 (the check drives, QC, QX and C)
 TYPES = ("SA", "MS", "MA")
