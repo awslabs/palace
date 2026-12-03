@@ -385,7 +385,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     at r, halved a level) or `fixed` (the level-r size at every level), neither the default; under
     either a gap whose size at r falls below r is refused by name (NOT-BUILT, MESH-GATE,
     `GAP-BAND`) and the ray-independent count across each gap is recorded; a build list of record
-    holding a model of the class is refused (`JGAP-OPEN`) until the class is ruled. No Palace code,
+    holding a model of the class is refused (`JGAP-OPEN`) until the class is ruled. The recheck
+    re-makes every mesh at all its recorded keywords (the row law and its ladder, the vertex zones,
+    the capped cell width, the gap field): before, it re-made them at today's law. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each

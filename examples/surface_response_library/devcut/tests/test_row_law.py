@@ -113,6 +113,26 @@ class RowLaw(unittest.TestCase):
         held = {"row_law": "nested", "vertex_ladder_um": 0.01}
         self.assertEqual(calls, [("cr2", 0.005, held), ("cr4", 0.0025, held)])
 
+    def test_the_recheck_remakes_every_mesh_at_its_recorded_law_ladder_and_keywords(self):
+        """devcut.records.recheck calls the worker as the build did: a nested base at its ladder, a today's attempt with
+        none, a vertex-zone level with the held ladder, a gap field (the real proof's m5684: a recheck at today's law
+        made both nested thick meshes DIFFER)."""
+        steps = {"base": {"attempts": [
+            {"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5], "mesh_status": "DONE", "row_law": "nested", "vertex_ladder_um": 0.01},
+            {"tag": "gapgrade", "recipe": [0.01, 0.25, 0.25, 0.5], "mesh_status": "DONE", "gap_stations": True, "row_law": "today",
+             "vertex_ladder_um": None, "gap_field": 1.0}]}, "meshes": {}, "levels": [
+            {"tag": "cr2", "recipe": [0.005, 0.25, 0.25, 0.5], "mesh_status": "DONE", "row_law": "nested", "vertex_ladder_um": 0.01,
+             "vertex_zones": True}, {"tag": "cr4", "recipe": [0.0025, 0.25, 0.25, 0.5], "mesh_status": "FAIL"}]}
+        w = KeywordWorker()
+        w.stop = lambda: None
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(mesh, "Worker", return_value=w):
+            os.makedirs(os.path.join(d, "mesh", "w0000"))
+            with open(os.path.join(d, "build.json"), "w") as f:
+                json.dump(steps, f)
+            build.records.recheck(d)
+        self.assertEqual(w.calls, [("base", {"row_law": "nested", "vertex_ladder_um": 0.01}), ("gapgrade", {"gap_field": 1.0}),
+                                   ("cr2", {"vertex_zones": True, "row_law": "nested", "vertex_ladder_um": 0.01})])
+
 
 if __name__ == "__main__":
     unittest.main()
