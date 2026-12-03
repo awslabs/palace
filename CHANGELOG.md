@@ -368,7 +368,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     square, gap axis or port note enters the cut's facts or a record. K IS DECIDED ONCE BY THE
     PRODUCT (P10BC-R42): the drive set is made with the problem record's K (the builder's own
     sentence its check, the larger kept); a K the cut's wall cannot carry is refused by name
-    (NOT-BUILT, chain `drive:K-RECORD`), never cut down. No Palace code,
+    (NOT-BUILT, chain `drive:K-RECORD`), never cut down. THE RECIPE'S NUMBERS ARE PINNED by a
+    unit test (the vertex zone's size among them); the window setback is named OPEN (ME-R23),
+    unchanged. No Palace code,
     output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each

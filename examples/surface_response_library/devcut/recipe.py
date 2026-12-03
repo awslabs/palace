@@ -6,7 +6,10 @@ IT (bld-cut's recipe of record was reachable only through E6_G7_BAR and BLDCUT_V
 microns tied to the stamped process of the profile of record (S2.8): a problem of another profile is refused by name (C3);
 another profile's recipe is P10e's. The gates' bars are devcut.gates' constants (G7 1.12 R, G8 5.2 M). P10c (5.3): the
 junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds, is
-flagged K 160 and carries the named departure D-jgap-1."""
+flagged K 160 and carries the named departure D-jgap-1. THE WINDOW SETBACK IS OPEN (ME-R23 (b)): the cut's box keeps its
+walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68 um); that setback missed its 1 % on both
+clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
+its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
 RECIPE_VERSION = "p10b-recipe-2"  # 2 (P10BC-R62, the page of record 7c2's F6): F4's dense CHECK drives
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
