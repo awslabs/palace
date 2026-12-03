@@ -647,6 +647,18 @@ std::vector<Plant> NotBuiltPlants()
            [slots](Planted &p) { slots(p, 0, 0); }},
           {"control: a NOT-BUILT with no level", "not-built", "READ",
            [](Planted &p) { p.entry["limit"]["levels_um"] = json::array(); }},
+          {"control: a product NOT-BUILT of the empty form (no level, not converted)",
+           "sec", "READ",
+           [empty](Planted &p)
+           {
+             p.entry["state"] = p.index["Sections"][0]["state"] = "NOT-BUILT";
+             p.entry["not_built"] = {{"cause", "LEG"},
+                                     {"chain", {"r:LIMIT"}},
+                                     {"end_words", {{"r", "LIMIT"}}},
+                                     {"node_h", 0.0}};
+             p.entry["convergence"] = nullptr;
+             empty(p);
+           }},
           {"a BUILT product section with no level", "sec", "LEVELS",
            [](Planted &p) { p.entry["limit"]["levels_um"] = json::array(); }},
           {"not_built.cause GAP-BAND (a chain word)", "not-built", "FIELD-TYPE",
@@ -1256,7 +1268,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 151);
+  CHECK(plants.size() == 152);
   CHECK(names.size() == 46);
 }
 
@@ -2140,8 +2152,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 151);
-  CHECK(same == 93);  // the plants of R1, R2, R10, R11 and the index
+  CHECK(plants.size() == 152);
+  CHECK(same == 94);  // the plants of R1, R2, R10, R11 and the index
   CHECK(read == 58);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
@@ -2225,7 +2237,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 129);  // R1 to R5, R10, R11 and the sections' FIELD-TYPE
+  CHECK(refused == 130);  // R1 to R5, R10, R11 and the sections' FIELD-TYPE
   CHECK(read == 15);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
   CHECK(skipped == 7);    // the index refused: no build read
 }
