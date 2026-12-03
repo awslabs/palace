@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -741,5 +742,73 @@ TEST_CASE("IdentificationV2 fold reads a renumbered mesh as the mesh",
       }
       CHECK(differ == 0);
     }
+  }
+}
+
+TEST_CASE("IdentificationV2 fold reads a mirrored mesh as the mesh mirrored",
+          "[identificationv2][Serial]")
+{
+  // Ruling P2-R38 (2): worker A's five fold fixtures mirrored x -> -x (each triangle's last
+  // two corners swapped, so that its orientation and its material sides are kept) through
+  // P1's array core and the fold: as many readings, and each reading equal to the one of
+  // the mirrored edge (answer, kind, after, code at M, the ties, the walks and the bound;
+  // the kept length within 1e-12 relative): a physical invariance. MEASURED (ruling
+  // P2-R38): worker A's MF6 (the other order of M's halves never walked) passes this case
+  // too, as it passes every golden edge: no section of these fixtures has two orders that
+  // give other sections; MF6's catcher is a hand-made branching section.
+  const auto key = [](const identv2::Point3 &a, const identv2::Point3 &b)
+  { return std::min(std::array{a, b}, std::array{b, a}); };
+  const auto mirror = [](identv2::Point3 p) { return identv2::Point3{-p[0], p[1], p[2]}; };
+  for (const std::string name : {"nc-hang-q", "nc-red1", "tree4", "tree5", "bump4"})
+  {
+    CAPTURE(name);
+    double X = 0.0, R = 0.0;
+    const identv2::BoundaryTriangles t = FoldFixtureTriangles(name, X, R);
+    identv2::BoundaryTriangles m = t;
+    for (std::size_t i = 0; 9 * i < m.xyz.size(); i++)
+    {
+      for (std::size_t c = 0; c < 3; c++)
+      {
+        m.xyz[9 * i + 3 * c] = -t.xyz[9 * i + 3 * ((c == 0) ? 0 : 3 - c)];
+        m.xyz[9 * i + 3 * c + 1] = t.xyz[9 * i + 3 * ((c == 0) ? 0 : 3 - c) + 1];
+        m.xyz[9 * i + 3 * c + 2] = t.xyz[9 * i + 3 * ((c == 0) ? 0 : 3 - c) + 2];
+      }
+    }
+    auto c = identv2::ClassifyBoundaryTriangles(t, X, R);
+    auto cm = identv2::ClassifyBoundaryTriangles(m, X, R);
+    const auto d = identv2::DecideFolds(c, X, R);
+    const auto dm = identv2::DecideFolds(cm, X, R);
+    REQUIRE(dm.edges.size() == d.edges.size());
+    std::map<std::array<identv2::Point3, 2>, std::size_t> at;
+    for (std::size_t i = 0; i < dm.edges.size(); i++)
+    {
+      at[key(cm.node[dm.edges[i].ends[0]], cm.node[dm.edges[i].ends[1]])] = i;
+    }
+    std::size_t differ = 0, unmatched = 0;
+    for (const auto &a : d.edges)
+    {
+      const auto it = at.find(key(mirror(c.node[a.ends[0]]), mirror(c.node[a.ends[1]])));
+      if (it == at.end())
+      {
+        unmatched++;
+        continue;
+      }
+      const auto &b = dm.edges[it->second];
+      const bool same =
+          a.diel == b.diel && a.answer == b.answer && a.kind == b.kind &&
+          a.after == b.after && a.code_at_M == b.code_at_M &&
+          a.branch_tie == b.branch_tie && a.walks == b.walks &&
+          a.tie_bound == b.tie_bound &&
+          std::abs(a.kept_length - b.kept_length) <= 1e-12 * std::abs(a.kept_length);
+      differ += same ? 0 : 1;
+      if (!same)
+      {
+        UNSCOPED_INFO("edge " << a.edge << ": answer " << int(a.answer) << " / "
+                              << int(b.answer) << ", kind " << int(a.kind) << " / "
+                              << int(b.kind) << ", walks " << a.walks << " / " << b.walks);
+      }
+    }
+    CHECK(unmatched == 0);
+    CHECK(differ == 0);
   }
 }
