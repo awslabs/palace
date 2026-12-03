@@ -1,0 +1,12633 @@
+{
+"edges": [
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.7000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.9000000000000p+2",
+"-0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.6000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.4000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.2000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.c000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.8000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.4000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.8000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p-1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x0.0p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p-1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.8000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.4000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.8000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.c000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.2000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.4000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.6000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.8000000000000p+2",
+"-0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.5000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.3000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.1000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.e000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.a000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.6000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.2000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.c000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.4000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.8000000000000p-1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.0000000000000p-2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.0000000000000p-2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.8000000000000p-1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.4000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.c000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.2000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.6000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.a000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.e000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.1000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.3000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.5000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.7000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.9000000000000p+2",
+"-0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.6000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.4000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.2000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.c000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.8000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.4000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.8000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p-1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x0.0p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p-1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.8000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.4000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.8000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.c000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.2000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.4000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.6000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.8000000000000p+2",
+"-0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.7000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.9000000000000p+2",
+"-0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.6000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.4000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.2000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.c000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.8000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.4000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.8000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p-1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x0.0p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p-1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.8000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.4000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.8000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.c000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.2000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.4000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.6000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.8000000000000p+2",
+"-0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.7000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.9000000000000p+2",
+"-0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.6000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.4000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.2000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.c000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.8000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.4000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.8000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p-1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x0.0p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p-1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.8000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.4000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.8000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.c000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.2000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.4000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.6000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.8000000000000p+2",
+"-0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.7000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.9000000000000p+2",
+"-0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.6000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.4000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.2000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.c000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.8000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.4000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.8000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p-1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x0.0p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p-1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.8000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.4000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.8000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.c000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.2000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.4000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.6000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.8000000000000p+2",
+"-0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.5000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.3000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.1000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.e000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.a000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.6000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.2000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.c000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.4000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.8000000000000p-1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.0000000000000p-2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.0000000000000p-2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.8000000000000p-1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.4000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.c000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.2000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.6000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.a000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.e000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.1000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.3000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.5000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.7000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.9000000000000p+2",
+"-0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.6000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.4000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.2000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.c000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.8000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.4000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.8000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p-1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x0.0p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p-1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.8000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.4000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.8000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.c000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.2000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.4000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.6000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.8000000000000p+2",
+"-0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.5000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.3000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.1000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.e000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.a000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.6000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.2000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.c000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.4000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.8000000000000p-1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.0000000000000p-2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.0000000000000p-2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.8000000000000p-1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.4000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.c000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.2000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.6000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.a000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.e000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.1000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.3000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.5000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.7000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.9000000000000p+2",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.6000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.4000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.2000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.c000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.8000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.4000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.8000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"-0x1.0000000000000p-1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x0.0p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p-3",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-3",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p-1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.8000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.4000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.8000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.c000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.0000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.2000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.4000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.6000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+],
+[
+"0x1.8000000000000p+2",
+"0x1.bb67ae8584000p-2",
+"-0x1.3333333400000p-9"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.5000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.3000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.1000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.e000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.a000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.6000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.2000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.c000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.4000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.8000000000000p-1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"-0x1.0000000000000p-2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.0000000000000p-2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.8000000000000p-1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.4000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.c000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.2000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.6000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.a000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.e000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.1000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.3000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.5000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.7000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+],
+[
+"0x1.9000000000000p+2",
+"0x1.bb67ae8584000p-1",
+"-0x1.3333333300000p-7"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.6000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.4000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.2000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.c000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.8000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.4000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.8000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"-0x1.0000000000000p-1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x0.0p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p-1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.8000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.4000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.8000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.c000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.0000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.2000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.4000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.6000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+],
+[
+"0x1.8000000000000p+2",
+"0x1.4c8dc2e424000p+0",
+"-0x1.5999999980000p-6"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"-0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.7000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+],
+[
+"0x1.9000000000000p+2",
+"0x1.bb67ae8585000p+0",
+"-0x1.3333333340000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.6000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.4000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.2000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.c000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.8000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.4000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.8000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"-0x1.0000000000000p-1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x0.0p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p-1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.8000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.4000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.8000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.c000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.0000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.2000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.4000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.6000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+],
+[
+"0x1.8000000000000p+2",
+"0x1.1520cd1373000p+1",
+"-0x1.e000000000000p-5"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"-0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.7000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+],
+[
+"0x1.9000000000000p+2",
+"0x1.4c8dc2e423800p+1",
+"-0x1.59999999a0000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.6000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.4000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.2000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.c000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.8000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.4000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.8000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"-0x1.0000000000000p-1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x0.0p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p-1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.8000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.4000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.8000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.c000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.0000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.2000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.4000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.6000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+],
+[
+"0x1.8000000000000p+2",
+"0x1.83fab8b4d4000p+1",
+"-0x1.d666666660000p-4"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"-0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.7000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+],
+[
+"0x1.9000000000000p+2",
+"0x1.bb67ae8585000p+1",
+"-0x1.3333333330000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.6000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.4000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.2000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.c000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.8000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.4000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.8000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"-0x1.0000000000000p-1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x0.0p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p-1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.8000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.4000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.8000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.c000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.0000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.2000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.4000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.6000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+],
+[
+"0x1.8000000000000p+2",
+"0x1.f2d4a45635800p+1",
+"-0x1.84ccccccd0000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.5000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.3000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.1000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.e000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.a000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.6000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.2000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.c000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.4000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.8000000000000p-1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"-0x1.0000000000000p-2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.0000000000000p-2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.8000000000000p-1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.4000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.c000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.2000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.6000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.a000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.e000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.1000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.3000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.5000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.7000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+],
+[
+"0x1.9000000000000p+2",
+"0x1.1520cd1373000p+2",
+"-0x1.e000000000000p-3"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.6000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.4000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.2000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.c000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.8000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.4000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.8000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"-0x1.0000000000000p-1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x0.0p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p-1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.8000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+0",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.4000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.8000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.c000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+1",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.0000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.2000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.4000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.6000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+],
+[
+"0x1.8000000000000p+2",
+"0x1.30d747fbcb400p+2",
+"-0x1.2266666668000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.7000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"-0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.0000000000000p-2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.8000000000000p-1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.4000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.c000000000000p+0",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.2000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.a000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.e000000000000p+1",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.1000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.3000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.5000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.7000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.7000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+],
+[
+"0x1.9000000000000p+2",
+"0x1.4c8dc2e423800p+2",
+"-0x1.5999999998000p-2"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+}
+],
+"head": {
+"foldpin": "6ef7425b6c9fb2bf",
+"golden": "FOLD-PIN.md version 2.1 (foldpin.PIN21 = PIN + sub (FP-R18): the flood and the cut on P1's common subdivision)",
+"implementation": "CPython",
+"numpy": "2.5.5",
+"python": "3.13.12",
+"set": "nc-hang-q"
+}
+}

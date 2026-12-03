@@ -26,10 +26,12 @@
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2mesh.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponseoperator.hpp"
 #include "surfaceresponse-fixtures.hpp"
+#include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
 #include "utils/memoryreporting.hpp"
@@ -173,8 +175,10 @@ TEST_CASE_METHOD(
     const auto log =
         CaptureStdout(temp_dir / "on.log",
                       [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
-    // The pass's dump (package P1; design note 7): one new iteration<k> of 25 files, here
-    // of no chain.
+    // The pass's dump (package P1, design note 7; package P2, ruling P2-R29): one new
+    // iteration<k> holding EXACTLY P1's files and P2's (kStatementDumpFileNames) by name,
+    // here of no chain; a file of neither list, or a listed file absent, fails with its
+    // name (a later package appends its own list in one line).
     const fs::path dumps = temp_dir / "postpro" / "diagnostics" / "identification-v2";
     std::vector<fs::path> passes;
     for (const auto &entry : fs::directory_iterator(dumps))
@@ -182,7 +186,34 @@ TEST_CASE_METHOD(
       passes.push_back(entry.path());
     }
     CHECK(passes.size() == 1);
-    CHECK(std::distance(fs::directory_iterator(passes[0]), fs::directory_iterator()) == 25);
+    std::map<std::string, int>
+        names;  // 1 listed and absent, 2 present and unlisted, 3 both
+    for (const std::string_view name :
+         {"chain_ends.npy",    "chain_loop.npy",     "chain_offsets.npy",
+          "edge_class.npy",    "edge_conductor.npy", "edge_m.npy",
+          "edge_nodes.npy",    "kept.npy",           "kept_offsets.npy",
+          "lines.json",        "loop_start.npy",     "node_xyz.npy",
+          "perimeter.json",    "piece_class.npy",    "piece_conductor.npy",
+          "piece_nmetal.npy",  "raw_fixed.npy",      "raw_nearband.npy",
+          "raw_xyz.npy",       "stage.json",         "start_rule.npy",
+          "undecided_dir.npy", "undecided_edge.npy", "undecided_ends.npy",
+          "undecided_mid.npy"})
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kStatementDumpFileNames)
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto &entry : fs::directory_iterator(passes[0]))
+    {
+      names[entry.path().filename().string()] |= 2;
+    }
+    for (const auto &[name, seen] : names)
+    {
+      CAPTURE(name, seen);
+      CHECK(seen == 3);
+    }
     std::ifstream offsets(passes[0] / "chain_offsets.npy", std::ios::binary);
     const auto chain_offsets = npy::ParseNpy(std::string(
         std::istreambuf_iterator<char>(offsets), std::istreambuf_iterator<char>()));
@@ -211,6 +242,77 @@ TEST_CASE_METHOD(
     CHECK(log.starts_with(
         "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on"));
   }
+}
+
+TEST_CASE_METHOD(test::PerRankTempDir,
+                 "IdentificationV2 refused profile writes P1's files and then stops",
+                 "[identificationv2][Serial]")
+{
+  // Ruling P2-R41: at a matching radius other than 1.9 um P1's stage has completed, so the
+  // pass holds exactly P1's files as P1's stage makes them, then P2-R2's named stop.
+  const auto on = Parse(Correction({{"Developer", true}, {"IdentificationV2", true}}),
+                        Block::ELECTROSTATIC);
+  const auto mesh = SwitchCaseMesh();
+  IoData iodata(Units(1.0, 1.0));
+  iodata.problem.output = (temp_dir / "postpro").string();
+  const double R = 2e-6;  // 2 um, the case's length unit being 1 m
+  std::string stop;
+  const auto log = CaptureStdout(temp_dir / "refused.log",
+                                 [&]()
+                                 {
+                                   try
+                                   {
+                                     identv2::RouteIdentification(on, iodata, *mesh, R);
+                                   }
+                                   catch (const std::exception &e)
+                                   {
+                                     stop = e.what();
+                                   }
+                                 });
+  CHECK_THAT(stop,
+             Catch::Matchers::ContainsSubstring(
+                 "IDENTIFICATION v2 STOP (ruling P2-R2): the class statement reads "
+                 "at the library radius 1.9 um only; this run's matching radius is "));
+  CHECK(log.find("IDENTIFICATION v2: edge stage: 12 triangles") != std::string::npos);
+  CHECK(log.find("IDENTIFICATION v2: fold decision") == std::string::npos);
+  // The one pass: P1's 25 files, each byte for byte as P1's stage makes them (stage.json
+  // with its measured keys masked), and nothing of package P2.
+  std::vector<fs::path> passes;
+  for (const auto &entry :
+       fs::directory_iterator(temp_dir / "postpro" / "diagnostics" / "identification-v2"))
+  {
+    passes.push_back(entry.path());
+  }
+  REQUIRE(passes.size() == 1);
+  const auto expected = identv2::EdgeStageDumpFiles(
+      identv2::RunEdgeStage(iodata, *mesh, R), iodata.units.GetMeshLengthRelativeScale(),
+      Mpi::Size(MPI_COMM_WORLD), 0.0);
+  CHECK(expected.size() == 25);
+  std::size_t written = 0;
+  for (const auto &entry : fs::directory_iterator(passes[0]))
+  {
+    const std::string name = entry.path().filename().string();
+    CAPTURE(name);
+    REQUIRE(expected.count(name) == 1);
+    std::ifstream in(entry.path(), std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+    auto Masked = [](const std::string &text)
+    {
+      auto run = nlohmann::json::parse(text);
+      for (const char *key :
+           {"Seconds", "RootMemoryBefore", "RootProcessHighWaterMarkBefore",
+            "RootProcessHighWaterMarkAfter"})
+      {
+        run.erase(key);
+      }
+      return run;
+    };
+    CHECK((name == "stage.json" ? Masked(bytes) == Masked(expected.at(name))
+                                : bytes == expected.at(name)));
+    written++;
+  }
+  CHECK(written == expected.size());
 }
 
 TEST_CASE("IdentificationV2 switch is echoed only as given", "[identificationv2][Serial]")

@@ -164,6 +164,71 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
     (`ReadSheetContacts`: index, x y z in the build frame and group of each SHEET contact, after
     the page's R3 to R5 on its archive).
+  - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
+    part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
+    round 19h's rule of a decision, a per-site guard raised by first-order factors carried
+    through the statement, `identificationv2firstorder.cpp`), its shared kernels
+    (`identificationv2kernels.cpp`, with the plane and layer rules of a chain and the layers
+    a chain off the planes meets), the
+    constants as one table (`identificationv2statementconstants.hpp`) and one generated
+    site table per pinned file (`identificationv2sites*.hpp`, written by
+    `test/identificationv2/statement/gen_sites.py`; `scripts/check-identificationv2-sites`
+    checks that each decision sits in one place). These units are compiled with
+    floating-point contraction off and checked bit for bit by a unit case. The types that
+    cross between the statement's two stages and to the value-provider map are declared
+    (`identificationv2statement.hpp`, `identificationv2fold.hpp`), and P1's edge stage keeps
+    the triangles the fold decision floods (switch on only). The statement's dump layout
+    (`identificationv2statementdump.cpp`), a developer bridge for the suite
+    (`test/identificationv2/statement/bridge.cpp`, not installed), the test-only exchange of
+    the statement's structs with NumPy arrays and the tools that dump the pinned file's
+    per-chain readings are in place. The shared sums start from numpy's identity 0.0 and
+    their numpy order is numpy's sum over all values; the maximum and minimum of two values
+    follow numpy's signed zeros; each is checked against numpy's own results over sizes.
+    Nothing calls them yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P2, STAGE A OF THE CLASS STATEMENT (in progress; on no path
+    yet): the reading polyline of a chain (`identificationv2polyline.cpp`: the collapse of a
+    run of short chords, a collapsed 180-degree turn read on the side of its raw turning as
+    round 19h rules, the fold flag S-FOLD, the straight-run grid, the MC1 record) and its
+    reading (`identificationv2reading.cpp`: vertices, the 20-40-degree node groups, the
+    curve reading, the concentration's cores and runs, S-JOIN; `StageA`), the pinned file's
+    (`classify_r10a_h.py`) one for one, every decision through the guard with its
+    first-order factor. Nothing calls them yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P2, STAGE B OF THE CLASS STATEMENT (worker B): from stage A's
+    reading atoms to the per-chain interface P3 reads and the reading
+    at points, as round 19h's pinned file computes them (`identificationv2members.cpp`,
+    `-cells.cpp`, `-windows.cpp`, `-read.cpp`, with stage B's own internal header
+    `identificationv2stageb.hpp`): the sub-clusters and their keys, the compound pass, the
+    closing rule, the merge band, the owned extents, the cells, the section density, the
+    members' templates and reasons, the loop window and `read()`, every decision through
+    the guard with its first-order factor. Fed the pinned file's own stage-A arrays through
+    the developer bridge it equals the file's per-chain readings and the statement's
+    per-point goldens. `Read` refuses a guard of another domain than the classification's.
+    With the developer switch `"IdentificationV2"` on, the statement now runs after P1's edge
+    stage on the root (`identificationv2statementstage.cpp`: the chains read at 1.9 / R in
+    their planes, their context within D R + gL) and writes its dump beside P1's
+    (`identificationv2statementdump.cpp`), with one named stop, a library radius other than
+    1.9 um (P1's files of the pass are written before it); a chain off the z planes is read
+    in its own plane's frame (the fold page's
+    `FrameOffZPlane`), its context the kept nodes of the layers it meets. The chains read
+    with the metal on their right are counted in the stage's console block and
+    in `stage.json` (`StatementChainsMetalOnRight`). The fold decision runs first (the next
+    entry's `DecideFolds`, in place on the root's classification once P1's files are made,
+    then `RebuildChainsAfterFolds`): the statement reads the chains after it; the fold's
+    per-edge readings, with their kind and class after, join the dump, and its perimeter
+    table after the fold is `fold_perimeter.json`, in the form of P1's `perimeter.json`
+    with the rows F and F_box; `stage.json` gains `FoldSeconds`, the fold's edge counts
+    and that file's sha256. With the switch off every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P2, THE FOLD DECISION (worker A):
+    `DecideFolds` reads every UNDECIDED edge (on the metal triangles) and every
+    DIEL-UNDECIDED edge (on the interface surface) SMOOTH or a fold by the class statement on
+    its normal section, as version 2.1 of the fold-pin lane's page pins it (the flood and
+    the cut on P1's common subdivision, the fan at a node on the plane, the straightest
+    continuation at a branching point with ties walked, the frame and the sense by the
+    guard); the classes after (a facet edge, F, F_box, DIEL) and the perimeter;
+    `RebuildChainsAfterFolds`; the frame of a chain off the z planes
+    (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
+    file. The seam calls them with the developer switch on (the entry above); with it off
+    every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

@@ -1,0 +1,243 @@
+{
+"edges": [
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+1",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"-0x1.6ccccccccccccp+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x0.0p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x0.0p+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.6ccccccccccccp+0",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "INTERIOR",
+"answer": "SMOOTH",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"0x1.6ccccccccccccp+0",
+"0x0.0p+0",
+"0x0.0p+0"
+],
+[
+"0x1.6ccccccccccccp+1",
+"0x0.0p+0",
+"0x0.0p+0"
+]
+],
+"kind": "SMOOTH",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.ffec097f5af8ap-1",
+"0x1.1df0b2b89dd1ep-6"
+],
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.ffec097f5af8ap-1",
+"0x1.0477c2cae2774p+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": false,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.7ff1071f843a8p+0",
+"0x1.ace90c14ecbadp-6"
+],
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.7ff1071f843a8p+0",
+"0x1.06b3a43053b2fp+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 1
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+1",
+"0x1.ffec097f5af8ap-1",
+"0x1.0477c2cae2774p+0"
+],
+[
+"-0x1.6ccccccccccccp+0",
+"0x1.ffec097f5af8ap-1",
+"0x1.0477c2cae2774p+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 2
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+0",
+"0x1.ffec097f5af8ap-1",
+"0x1.0477c2cae2774p+0"
+],
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.ffec097f5af8ap-1",
+"0x1.0477c2cae2774p+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 2
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.ffec097f5af8ap-1",
+"0x1.0477c2cae2774p+0"
+],
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.7ff1071f843a8p+0",
+"0x1.06b3a43053b2fp+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 2
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+1",
+"0x1.7ff1071f843a8p+0",
+"0x1.06b3a43053b2fp+0"
+],
+[
+"-0x1.6ccccccccccccp+0",
+"0x1.7ff1071f843a8p+0",
+"0x1.06b3a43053b2fp+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 2
+},
+{
+"after": "F",
+"answer": "FOLD",
+"before": "UNDECIDED",
+"branch_tie": true,
+"ends_hex": [
+[
+"-0x1.6ccccccccccccp+0",
+"0x1.7ff1071f843a8p+0",
+"0x1.06b3a43053b2fp+0"
+],
+[
+"-0x1.6ccccccccccccp-1",
+"0x1.7ff1071f843a8p+0",
+"0x1.06b3a43053b2fp+0"
+]
+],
+"kind": "FOLD-TURN",
+"tie_bound": false,
+"walks": 2
+}
+],
+"head": {
+"foldpin": "6ef7425b6c9fb2bf",
+"golden": "FOLD-PIN.md version 2.1 (foldpin.PIN21 = PIN + sub (FP-R18): the flood and the cut on P1's common subdivision)",
+"implementation": "CPython",
+"numpy": "2.5.5",
+"python": "3.13.12",
+"set": "cap2"
+}
+}
