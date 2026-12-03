@@ -4,6 +4,7 @@
 devcut.entrycheck (its read of what it made) and devcut.traces on the stored archive, on a synthetic solved model whose every
 value is known (tests/synth_entry.py)."""
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -29,7 +30,7 @@ class EntryWriter(unittest.TestCase):
         mdir, prob, q = se.write_model(self.tmp, levels, **kw) if not os.path.isdir(os.path.join(self.tmp, "m")) else \
             (os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"), getattr(self, "q", None))
         self.mdir, self.prob, self.q = mdir, prob, q
-        names = {"base": "thick-r", "cr2": "thick-r2"}
+        names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4"}
         plan = dict(se.PLAN, legs=[{"name": "run-" + names[t], "config": os.path.join(mdir, "lib", names[t], "config.json"),
                                     "level": i} for i, t in enumerate(levels)], limit_form=form)
         legs = [{"leg": "run-" + names[t], "dir": os.path.join(self.tmp, "runs", names[t], "fetched"),
@@ -91,6 +92,19 @@ class EntryWriter(unittest.TestCase):
         for (t, s), q in self.q["base"].items():
             want = q if rates[t] is None else forms.extrapolate(q, self.q["cr2"][(t, s)], rates[t])
             self.assertTrue(np.array_equal(A["Q_s%d_%s" % (s, t)], want))
+
+    def test_three_levels_store_the_third_level_check_in_the_convergence_record(self):
+        """NL-R8 (b): THEORY+CHECK at three levels: records/convergence.json holds third_level_check, MA by the two-term
+        form (REPORTED, failing nothing); the entry is STORED; two levels hold none."""
+        word, _, _ = self.write(("base", "cr2", "cr4"), "THEORY+CHECK")
+        entry.read_records(os.path.join(self.target, "records"))         # the records as listed (I2)
+        p = os.path.join(self.target, "records", "convergence.json")
+        with open(p if os.path.isfile(p) else p + ".gz", "rb") as f:
+            raw = f.read()
+        rec = json.loads(raw if os.path.isfile(p) else gzip.decompress(raw))
+        ma = rec["third_level_check"]["MA"]
+        self.assertEqual((word, rec["state"], ma["form"], ma["state"], ma["pass"]), ("STORED", "NOT-MADE", "TWO-TERM",
+                                                                                    "REPORTED", None))
 
     def test_a_leg_that_ended_at_its_limit_makes_the_model_not_built_never_open(self):
         """M13 (P10BC-R14): a NUMBER with the end word and the node-h; the basis stored, no response."""
@@ -632,6 +646,24 @@ class EntryWriter(unittest.TestCase):
         buildlist.write(os.path.join(self.tmp, "build.tsv"), rows)
         with open(os.path.join(self.tmp, "build.tsv")) as f:
             self.assertEqual([len(l.rstrip("\n").split("\t")) for l in f], [17, 17])
+
+
+class ThirdLevelCheck(unittest.TestCase):
+    """NL-R8 (b), P10BC-R73 (4): the device-cut builder's limit step at three levels gives the third-level check, MA by
+    the two-term form (REPORTED), each drive's energy = Q's diagonal summed over the slots; none below three levels."""
+
+    def test_three_levels_summed_over_slots_and_two_term_ma(self):
+        from limit import check as lcheck, exponents
+        from limit.profile import PROCESS_OF_RECORD as P
+        levels, rng = [0.4, 0.2, 0.1], np.random.default_rng(5)
+        per = {h: {"Q": {(t, s): np.diag(rng.uniform(1, 2, 3)) for t in ("SA", "MS", "MA") for s in (0, 1)}} for h in levels}
+        got = entry.third_level_check(per, levels, P)
+        E = {t: [np.diag(per[h]["Q"][(t, 0)]) + np.diag(per[h]["Q"][(t, 1)]) for h in levels] for t in ("SA", "MS", "MA")}
+        want = lcheck.check_model("3D", E, exponents.exponents(P), two_term=exponents.two_term_rates(P))
+        self.assertEqual(got, entry.json_safe(want))
+        self.assertEqual((got["MA"]["form"], got["MA"]["state"], got["MA"]["pass"]), ("TWO-TERM", "REPORTED", None))
+        self.assertIsNone(entry.third_level_check(per, levels[:2], P))
+        json.dumps(got)                                   # records/convergence.json: plain JSON
 
 
 if __name__ == "__main__":

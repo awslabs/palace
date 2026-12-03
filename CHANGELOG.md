@@ -487,7 +487,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,
     its generator beside it) pins the relation, claim kind, flag and wall bits, the curvature
     (finite and NaN), the metal law and the image rows against the layout, not against the
-    reader's constants. No Palace code, output or schema changes.
+    reader's constants. MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections' THEORY+CHECK build
+    and the device-cut entry writer at three levels pass the profile's two lines to the
+    third-level check and store its whole record in records/convergence.json
+    (`third_level_check`; REPORTED, it fails no entry). No Palace code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the

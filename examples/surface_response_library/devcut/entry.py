@@ -461,16 +461,28 @@ def leg_items(rows, mdir):
     return items
 
 
+def third_level_check(per, levels, process):
+    """NL-R8 (b), P10BC-R73 (4): THE THIRD-LEVEL CHECK of a model read at three corner levels (limit.check.check_model,
+    the 3D bars), MA's by the two-term form of the profile's two lines (limit.exponents.two_term_rates); a Type's
+    energies at a level: each stored drive's own energy over the whole model (Q's diagonal summed over the slots).
+    REPORTED in records/convergence.json (third_level_check): it fails no entry (S2.7). None below three levels."""
+    if len(levels) != 3:
+        return None
+    from limit import check as lcheck, exponents
+    E = {t: [sum(np.diag(q) for (tq, _), q in sorted(per[h]["Q"].items()) if tq == t) for h in levels] for t in legread.TYPES}
+    return json_safe(lcheck.check_model("3D", E, exponents.exponents(process), two_term=exponents.two_term_rates(process)))
+
+
 def arrays_of(basis, drive, rows, lib, form, problem):
     """F2: the basis arrays (X, T, group, sheet, V) and, for a BUILT entry, Q_s<i>_<T>, QC_s<i>_<T> and QX_s<i>_<T> at the
-    served form, C and seg_s<i>; returns (arrays, exponents)."""
+    served form, C and seg_s<i>; returns (arrays, exponents, the third-level check or None)."""
     from limit import stamps as lstamps
     with np.load(basis, allow_pickle=False) as z:
         A = {k: z[k] for k in ("X", "T", "group", "sheet", "V", "C")}
     bind_basis(A, drive)
     C = A.pop("C")
     if not rows:
-        return A, None
+        return A, None, None
     levels = [r["level_um"] for r in rows]
     per = {r["level_um"]: legread.read_leg(r["dir"], drive["rows"], drive_R(rows), lib["slots_n"]) for r in rows}
     fab = dict({k: problem["profile"][k] for k in PROFILE_NAMES}, SubstratePermittivity=float(lib["substrate"]))
@@ -480,7 +492,7 @@ def arrays_of(basis, drive, rows, lib, form, problem):
         A["Q_s%d_%s" % (s, t)], A["QC_s%d_%s" % (s, t)], A["QX_s%d_%s" % (s, t)] = q, qc, qx
     A["C"] = C
     A.update({"seg_s%d" % i: s for i, s in segments(os.path.join(lib["dir"], "ownership.csv"), lib["owned"]).items()})
-    return A, expo
+    return A, expo, third_level_check(per, levels, proc)
 
 
 def drive_R(rows):
@@ -604,10 +616,12 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
             raise InputRefused("LAYERS: leg %s: its Dielectric entries %s are not at the stamp's interface layers" % (
                 r["leg"], bad or "(a Type missing)"))
     try:
-        A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive and cause != "OWNERSHIP" \
-            else ({}, None)                           # SCH-R46: an OWNERSHIP record stores no basis (no entry.npz)
+        A, expo, chk = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive and \
+            cause != "OWNERSHIP" else ({}, None, None)   # SCH-R46: an OWNERSHIP record stores no basis (no entry.npz)
     except legread.LegRefused as x:
         raise InputRefused(str(x))
+    if chk is not None:                               # NL-R8 (b): REPORTED beside the convergence record, failing nothing
+        conv_rec["third_level_check"] = chk
     wall = None
     try:                                              # SCH-R34: a wall failing the wall checks: stored without its basis
         entrycheck.wall_refusal(A, len(drive["groups"])) if drive and A else None

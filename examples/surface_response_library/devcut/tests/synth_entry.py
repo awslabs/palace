@@ -14,7 +14,7 @@ from devcut import configure, drive, entrycheck, traces
 from devcut.tests import synth_wall as sw
 
 R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
-LEVELS = {"base": 0.01, "cr2": 0.005}
+LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025}
 K_INPUTS = {"junction_gap": {"class": False}, "other_plane_area_um2": {}, "own": [1], "planes_z": [0.0],
             "box": [0.0, 0.0, 10.0, 10.0]}          # the K sentence's inputs: K 80, NONE
 
@@ -59,7 +59,7 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
         with open(os.path.join(mdir, "traces", "trace-manifest.tsv"), "w") as f:   # the manifest (no trace files)
             f.write("".join("%s\t%s\n" % r for r in man))
     att = [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5]}]
-    lv = [{"tag": "cr2", "recipe": [0.005, 0.25, 0.25, 0.5]}]
+    lv = [{"tag": t, "recipe": [LEVELS[t], 0.25, 0.25, 0.5]} for t in ("cr2", "cr4") if t in levels or t == "cr2"]
     dump(os.path.join(mdir, "build.json"), {"built": built, "R_um": R, "cause": None if built else "r:G7", "levels": lv,
                                             "base": {"attempts": att, "final": "PASS" if built else "FAIL",
                                                      "final_tag": "base" if built else None},
@@ -74,7 +74,7 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     os.makedirs(lib)
     n = configure.write_ownership(os.path.join(lib, "ownership.csv"), [[[10.0, 3.0, 0.0, 10.0, 7.0, 0.0]]],
                                   [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R)
-    names = {"base": "thick-r", "cr2": "thick-r2"}
+    names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4"}
     dump(os.path.join(lib, "legs.json"), {"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
                                                                                   for t in levels]})
     q = {}
