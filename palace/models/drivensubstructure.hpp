@@ -6,6 +6,7 @@
 
 #include <array>
 #include <complex>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -227,14 +228,16 @@ public:
   ~DrivenSubstructure();
 
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
-  // TakeSchur), and with it vectors y of the environment's interior and Γ (its sources and
-  // functionals; their entries elsewhere are ignored), which border its system: their
+  // TakeSchur), and with it ny vectors y of the environment's interior and Γ (its sources
+  // and functionals; their entries elsewhere are ignored), which border its system: their
   // condensations onto Γ, y_Γ - A_ΓE A_EE^-1 y_E, and their pairings y_j^T A_EE^-1 y_k (see
-  // TakeBorder), from the one partial factorization. The analysis of the first frequency is
-  // reused at the next ones, so the vectors keep their supports: their nonzeros at the
-  // first frequency, and the DOFs of the environment's wave ports they touch. Offline only.
-  // Collective.
-  void Condense(double omega, const std::vector<const ComplexVector *> &y);
+  // TakeBorder), from the one partial factorization. vector(k, y) sets y to vector k (true
+  // DOFs) at ω: the vectors are taken one at a time, of which only the entries on their
+  // supports are kept. The analysis of the first frequency is reused at the next ones, so
+  // the vectors keep their supports: their nonzeros at the first frequency, and the DOFs of
+  // the environment's wave ports they touch. Offline only. Collective.
+  using VectorFunction = std::function<void(int, ComplexVector &)>;
+  void Condense(double omega, int ny, const VectorFunction &vector);
 
   // The condensations onto Γ (|Γ| x |y|) and the pairings (|y| x |y|) of the vectors of the
   // last condensation, column-major, on rank 0 (empty on the others), handed over.
@@ -382,18 +385,18 @@ private:
   std::vector<std::unique_ptr<mfem::HypreParMatrix>> ExtraParts(const Side &side,
                                                                 double omega);
 
-  // The pattern and entries of a side at the first frequency, bordered by the vectors y.
-  void Setup(Side &side, double omega, const std::vector<const ComplexVector *> &y);
+  // The pattern and entries of a side at the first frequency, bordered by ny vectors.
+  void Setup(Side &side, double omega, int ny, const VectorFunction &vector);
 
   // Factor a side (set up at ω), or refactor it at another frequency.
-  void Factor(Side &side, double omega, const std::vector<const ComplexVector *> &y);
+  void Factor(Side &side, double omega, int ny, const VectorFunction &vector);
 
   // The entries of a side at ω on its pattern, given its A2(ω), modal terms and bordering
   // vectors.
   void Fill(const Side &side, double omega,
             const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
             const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
-            const std::vector<const ComplexVector *> &y,
+            int ny, const VectorFunction &vector,
             std::vector<std::complex<double>> &val) const;
 };
 

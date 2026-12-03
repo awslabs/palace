@@ -106,15 +106,12 @@ private:
   std::unique_ptr<DrivenSubstructure> ds;
   int nG = 0, n = 0;
   std::vector<int> ex_idx;
-  std::vector<ComplexVector> rhs;
   // The ports of the environment, and their attributes (for the model).
   std::vector<int> env_ports, env_port_attributes;
   // A restart continues the sweep in its order, all excitations at a frequency before the
   // next one: the records of the frequencies before that of solve "Restart" are kept.
   std::size_t first_freq = 0;
-  // The model: the functionals of the environment's ports, and the model column of each
-  // excitation (-1: no sources in the environment).
-  std::vector<ComplexVector> port_l;
+  // The model: the model column of each excitation (-1: no sources in the environment).
   std::vector<int> ex_col;
   int np = 0, ne = 0;
   // Adaptive: the samples of the rational model, chosen greedily as the adaptive driven
@@ -132,15 +129,12 @@ private:
   // wave ports, and so their sources, are reproducible to their eigensolver tolerance over
   // the spectral gap only.
   double SourceTol(int ex) const;
-  // The sources of a model's excitations lie away from Γ (as the lumped ports do).
-  void CheckSource(int k) const;
-  // The functionals l_j of the environment's ports at ω.
-  std::vector<const ComplexVector *> PortFunctionals(double omega);
+  // The sources b of a model's excitation k lie away from Γ (as the lumped ports do).
+  void CheckSource(int k, const ComplexVector &b) const;
   // The record of the environment at ω: the share of this process of S_E (see
-  // TriangleShare), and on rank 0 the condensed functionals of the environment's ports,
-  // h_j = Reduce(l_j), and with the condensed sources g_k and interior solutions
-  // x_k = A_EE^-1 b_E,k (Γ held at 0) of the excitations with environment sources,
-  // c_jk = l_j^T x_k, since l_j^T u_k = l_j^T x_k + h_j^T u_Γ,k.
+  // TriangleShare), and on rank 0 the condensed functionals h_j of the environment's
+  // ports, the condensed sources g_k of the excitations with environment sources, and their
+  // pairings c_jk (see DrivenSubstructure::Condense).
   Record CondensedEnvironment(double omega);
   void ScaleRecord(std::vector<std::complex<double>> &x, bool inverse);
   // Adaptive: sample the environment for the rational model, and check its passivity.
@@ -174,11 +168,6 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
     ex_idx.push_back(idx);
   }
   n = static_cast<int>(ex_idx.size());
-  rhs.assign(n, ComplexVector(space_op.GetNDSpace().GetTrueVSize()));
-  for (int k = 0; k < n; k++)
-  {
-    rhs[k].UseDevice(true);
-  }
   env_ports = EnvironmentPorts(iodata, *ds, env_port_attributes);
   first_freq = (iodata.solver.driven.restart - 1) / n;
   SetUpModel();
@@ -194,11 +183,13 @@ void DrivenSubstructuredSweep::SetUpModel()
       TrueDofSignatures(space_op.GetNDSpace().Get(), ds->GetInterface().index, nG);
   model.fp_centers = ds->FingerprintCenters();
   model.env_fp = ds->EnvironmentFingerprint(omega_sample[0]);
+  ComplexVector b(space_op.GetNDSpace().GetTrueVSize());
+  b.UseDevice(true);
   for (int k = 0; k < n; k++)
   {
-    space_op.GetExcitationVector(ex_idx[k], omega_sample[0], rhs[k]);
-    CheckSource(k);
-    const auto fp = ds->SourceFingerprint(rhs[k]);
+    space_op.GetExcitationVector(ex_idx[k], omega_sample[0], b);
+    CheckSource(k, b);
+    const auto fp = ds->SourceFingerprint(b);
     ex_col.push_back(-1);
     if (fp[0] != 0.0)
     {
@@ -220,10 +211,6 @@ void DrivenSubstructuredSweep::SetUpModel()
   else
   {
     model.omega = omega_sample;
-  }
-  for (int p : env_ports)
-  {
-    port_l.push_back((p > 0) ? VoltageFunctional(space_op, p) : ComplexVector());
   }
   if (save)
   {
@@ -305,28 +292,13 @@ double DrivenSubstructuredSweep::SourceTol(int ex) const
 }
 
 // The sources of a model's excitations lie away from Γ (as the lumped ports do).
-void DrivenSubstructuredSweep::CheckSource(int k) const
+void DrivenSubstructuredSweep::CheckSource(int k, const ComplexVector &b) const
 {
-  MFEM_VERIFY(!ds->OnInterface(rhs[k]),
+  MFEM_VERIFY(!ds->OnInterface(b),
               "Excitation " << ex_idx[k]
                             << " has sources on the substructuring interface: a saved "
                                "driven model, or an adaptive sweep, needs the sources "
                                "(surface currents, current dipoles) away from it!");
-}
-
-// The functionals l_j of the environment's ports at ω.
-std::vector<const ComplexVector *> DrivenSubstructuredSweep::PortFunctionals(double omega)
-{
-  std::vector<const ComplexVector *> L(np);
-  for (int j = 0; j < np; j++)
-  {
-    if (env_ports[j] < 0)
-    {
-      port_l[j] = WaveOverlapFunctional(space_op, -env_ports[j], omega);
-    }
-    L[j] = &port_l[j];
-  }
-  return L;
 }
 
 // The record alone, from the environment (not factoring the region): the sources b_k of
@@ -336,17 +308,19 @@ std::vector<const ComplexVector *> DrivenSubstructuredSweep::PortFunctionals(dou
 // 0), since l_j^T u_k = c_jk + h_j^T u_Γ,k.
 DrivenSubstructureModel::Record DrivenSubstructuredSweep::CondensedEnvironment(double omega)
 {
-  std::vector<const ComplexVector *> Y(ne);
-  for (int e = 0; e < ne; e++)
+  // Each vector is computed when the environment takes it, so that they are not all held.
+  auto vector = [&](int k, ComplexVector &y)
   {
-    const int k =
-        static_cast<int>(std::ranges::find(ex_idx, model.excitations[e]) - ex_idx.begin());
-    space_op.GetExcitationVector(ex_idx[k], omega, rhs[k]);
-    Y[e] = &rhs[k];
-  }
-  const auto L = PortFunctionals(omega);
-  Y.insert(Y.end(), L.begin(), L.end());
-  ds->Condense(omega, Y);
+    if (k < ne)
+    {
+      space_op.GetExcitationVector(model.excitations[k], omega, y);
+      return;
+    }
+    const int p = env_ports[k - ne];
+    y = (p > 0) ? VoltageFunctional(space_op, p)
+                : WaveOverlapFunctional(space_op, -p, omega);
+  };
+  ds->Condense(omega, ne + np, vector);
   auto [red, pairings] = ds->TakeBorder();
   DrivenSubstructureModel::Record rec;
   rec.S = ds->TakeSchur();

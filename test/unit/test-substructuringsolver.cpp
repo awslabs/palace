@@ -6336,6 +6336,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   // source), a random vector on both sides (whose entries off the environment are ignored)
   // and a functional of the environment interior (as of a port voltage).
   std::vector<ComplexVector> b(3, ComplexVector(nt));
+  auto take = [&b](int k, ComplexVector &y) { y = b[k]; };
   // A substructure that does not expand, whose factors MUMPS discards, and one ordered by
   // the nested dissection of its partition (for a parallel ordering).
   std::unique_ptr<DrivenSubstructure> twin, ordered;
@@ -6364,7 +6365,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
         b[2].Real()(i) = 0.0;
       }
     }
-    ds.Condense(omega, {&b[0], &b[1], &b[2]});
+    ds.Condense(omega, 3, take);
     // The shares of the processes of the lower triangle of S_E, by columns on rank 0.
     const auto share = ds.TakeSchur();
     std::vector<std::complex<double>> lower;
@@ -6429,7 +6430,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     // Without its factors, the twin condenses alike, and expands nothing.
     if (twin)
     {
-      twin->Condense(omega, {&b[0], &b[1], &b[2]});
+      twin->Condense(omega, 3, take);
       const auto share_d = twin->TakeSchur();
       const auto [red_d, pairings_d] = twin->TakeBorder();
       REQUIRE(share_d.size() == share.size());
@@ -6456,7 +6457,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     // In another order, the same to rounding.
     if (ordered)
     {
-      ordered->Condense(omega, {&b[0], &b[1], &b[2]});
+      ordered->Condense(omega, 3, take);
       const auto share_o = ordered->TakeSchur();
       const auto [red_o, pairings_o] = ordered->TakeBorder();
       REQUIRE(share_o.size() == share.size());
@@ -6478,7 +6479,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   }
 
   // The vectors keep their number, and their supports of the first frequency.
-  CHECK_THROWS_WITH(ds.Condense(1.0, {&b[0], &b[1]}),
+  CHECK_THROWS_WITH(ds.Condense(1.0, 2, take),
                     Catch::Matchers::ContainsSubstring("changed between frequencies"));
   for (int i = 0; i < nt; i++)
   {
@@ -6487,7 +6488,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       b[2].Real()(i) = 1.0;
     }
   }
-  CHECK_THROWS_WITH(ds.Condense(1.0, {&b[0], &b[1], &b[2]}),
+  CHECK_THROWS_WITH(ds.Condense(1.0, 3, take),
                     Catch::Matchers::ContainsSubstring("outside its support"));
 }
 #endif

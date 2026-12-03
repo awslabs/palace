@@ -232,8 +232,8 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
 
 }  // namespace
 
-void DrivenSubstructure::Setup(Side &side, double omega,
-                               const std::vector<const ComplexVector *> &y)
+void DrivenSubstructure::Setup(Side &side, double omega, int ny,
+                               const VectorFunction &vector)
 {
 #if defined(MFEM_USE_MUMPS)
   static_assert(std::is_same_v<MUMPS_INT, int>, "MUMPS_INT must be a 32-bit int!");
@@ -300,7 +300,7 @@ void DrivenSubstructure::Setup(Side &side, double omega,
     Mpi::GlobalMax(1, &side.border, comm);
     side.border = (side.border > 0.0) ? side.border : 1.0;
   }
-  const int nterm = static_cast<int>(terms.size()), ny = static_cast<int>(y.size());
+  const int nterm = static_cast<int>(terms.size());
   const bool last = (Mpi::Rank(comm) == Mpi::Size(comm) - 1);
   MFEM_VERIFY(sys.n_glob + nterm + ny <= std::numeric_limits<int>::max(),
               "The system of the environment needs fewer than 2^31 unknowns (32-bit "
@@ -332,6 +332,7 @@ void DrivenSubstructure::Setup(Side &side, double omega,
   // The vectors y border the system after the modal terms, with an extra unknown per vector
   // on the last rank, a Schur variable, against the DOFs of its support: its nonzeros, and
   // the DOFs of the side's wave ports it touches, whose modes change with the frequency.
+  // Each vector is taken in turn, and its nonzeros kept.
   const int nwp = static_cast<int>(side.wave_ports.size());
   std::vector<const char *> port_mark(nwp);
   for (int p = 0; p < nwp; p++)
@@ -339,13 +340,17 @@ void DrivenSubstructure::Setup(Side &side, double omega,
     port_mark[p] = wave_port_dofs.at(side.wave_ports[p]).data();
   }
   std::vector<double> big(ny, 0.0), touch(static_cast<std::size_t>(ny) * nwp, 0.0);
+  std::vector<std::vector<int>> nonzeros(ny);
+  ComplexVector y;
   for (int k = 0; k < ny; k++)
   {
-    const double *yr = y[k]->Real().HostRead(), *yi = y[k]->Imag().HostRead();
-    for (int i = 0; i < nt; i++)
+    vector(k, y);
+    const double *yr = y.Real().HostRead(), *yi = y.Imag().HostRead();
+    for (int i = 0; i < y.Size(); i++)
     {
       if (sys.Index(i) >= 0 && (yr[i] != 0.0 || yi[i] != 0.0))
       {
+        nonzeros[k].push_back(i);
         big[k] = std::max(big[k], std::abs(std::complex<double>(yr[i], yi[i])));
         for (int p = 0; p < nwp; p++)
         {
@@ -354,6 +359,7 @@ void DrivenSubstructure::Setup(Side &side, double omega,
       }
     }
   }
+  y = ComplexVector();
   Mpi::GlobalMax(ny, big.data(), comm);
   Mpi::GlobalMax(ny * nwp, touch.data(), comm);
   side.border_dofs.assign(ny, {});
@@ -361,11 +367,12 @@ void DrivenSubstructure::Setup(Side &side, double omega,
   for (int k = 0; k < ny; k++)
   {
     side.border_scale[k] = (big[k] > 0.0) ? side.border / big[k] : 1.0;
-    const double *yr = y[k]->Real().HostRead(), *yi = y[k]->Imag().HostRead();
     const int row = static_cast<int>(sys.n_glob + nterm + k + 1);
+    auto nz = nonzeros[k].begin();
     for (int i = 0; i < nt; i++)
     {
-      bool in = sys.Index(i) >= 0 && (yr[i] != 0.0 || yi[i] != 0.0);
+      bool in = (nz != nonzeros[k].end() && *nz == i);
+      nz += in;
       for (int p = 0; !in && p < nwp; p++)
       {
         in = sys.Index(i) >= 0 && touch[static_cast<std::size_t>(k) * nwp + p] > 0.0 &&
@@ -378,6 +385,7 @@ void DrivenSubstructure::Setup(Side &side, double omega,
         sys.jcn.push_back(static_cast<int>(sys.Index(i) + 1));
       }
     }
+    std::vector<int>().swap(nonzeros[k]);
     if (last)
     {
       sys.rows.push_back(-1);
@@ -386,7 +394,7 @@ void DrivenSubstructure::Setup(Side &side, double omega,
   side.val.resize(sys.irn.size());
   auto extra = ExtraParts(side, omega);
   side.extra = extra[0] || extra[1];
-  Fill(side, omega, extra, terms, y, side.val);
+  Fill(side, omega, extra, terms, ny, vector, side.val);
 }
 
 std::array<std::unique_ptr<mfem::HypreParMatrix>, 2>
@@ -414,9 +422,8 @@ DrivenSubstructure::SideParts(const Side &side, int op) const
 void DrivenSubstructure::Fill(
     const Side &side, double omega,
     const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
-    const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
-    const std::vector<const ComplexVector *> &y,
-    std::vector<std::complex<double>> &val) const
+    const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms, int ny,
+    const VectorFunction &vector, std::vector<std::complex<double>> &val) const
 {
   const auto coef = Coefficients(omega);
   const auto &parts = side.system->parts;
@@ -456,22 +463,24 @@ void DrivenSubstructure::Fill(
     }
   }
 
-  // The bordering vectors, scaled, on their supports, which are to hold all of their
-  // entries on the system.
-  MFEM_VERIFY(y.size() == side.border_dofs.size(),
+  // The bordering vectors, each taken in turn, scaled, on their supports, which are to hold
+  // all of their entries on the system.
+  MFEM_VERIFY(static_cast<std::size_t>(ny) == side.border_dofs.size(),
               "The vectors bordering the system of the environment changed between "
               "frequencies!");
   const auto &sys = *side.system;
   double outside = 0.0;
-  for (std::size_t k = 0; k < y.size(); k++)
+  ComplexVector y;
+  for (int k = 0; k < ny; k++)
   {
-    const double *yr = y[k]->Real().HostRead(), *yi = y[k]->Imag().HostRead();
+    vector(k, y);
+    const double *yr = y.Real().HostRead(), *yi = y.Imag().HostRead();
     for (int i : side.border_dofs[k])
     {
       val[q++] = side.border_scale[k] * std::complex<double>(yr[i], yi[i]);
       outside -= (yr[i] != 0.0 || yi[i] != 0.0);
     }
-    for (int i = 0; i < y[k]->Size(); i++)
+    for (int i = 0; i < y.Size(); i++)
     {
       outside += sys.Index(i) >= 0 && (yr[i] != 0.0 || yi[i] != 0.0);
     }
@@ -481,15 +490,14 @@ void DrivenSubstructure::Fill(
                               "entries outside its support at the first frequency!");
 }
 
-void DrivenSubstructure::Factor(Side &side, double omega,
-                                const std::vector<const ComplexVector *> &y)
+void DrivenSubstructure::Factor(Side &side, double omega, int ny,
+                                const VectorFunction &vector)
 {
   if (!side.schur)
   {
     // The Schur variables: Γ, in interface order, then the bordering unknowns, which follow
     // the system and the modal terms' unknowns.
     MPI_Comm comm = space_op.GetComm();
-    const int ny = static_cast<int>(side.border_dofs.size());
     schur_grid = std::make_unique<BlockCyclicGrid>(comm, iface.size + ny, Mpi::Size(comm));
     auto &sys = *side.system;
     const HYPRE_BigInt n_sys =
@@ -538,7 +546,7 @@ void DrivenSubstructure::Factor(Side &side, double omega,
   auto extra = ExtraParts(side, omega);
   MFEM_VERIFY(side.extra == (extra[0] || extra[1]),
               "The frequency-dependent part of a substructure operator changed!");
-  Fill(side, omega, extra, ModalTerms(side, omega), y, side.schur->Values());
+  Fill(side, omega, extra, ModalTerms(side, omega), ny, vector, side.schur->Values());
   side.schur->Refactor();
 }
 
@@ -547,14 +555,14 @@ MPI_Comm DrivenSubstructure::GetComm() const
   return space_op.GetComm();
 }
 
-void DrivenSubstructure::Condense(double omega, const std::vector<const ComplexVector *> &y)
+void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &vector)
 {
   MFEM_VERIFY(!online, "An online substructure has no environment to condense!");
   if (!env.schur)
   {
     // The pattern first, so that the assembled operators are released before the
     // factorization.
-    Setup(env, omega, y);
+    Setup(env, omega, ny, vector);
   }
   // The Schur complement onto Γ and the bordering unknowns is [S_E, Y_Γ - A_ΓE A_EE^-1 Y_E;
   // ., -Y_E^T A_EE^-1 Y_E] for the scaled vectors Y, on the grid, which MUMPS hands over
@@ -564,8 +572,8 @@ void DrivenSubstructure::Condense(double omega, const std::vector<const ComplexV
   Release(S);
   Release(red_y);
   Release(pair_y);
-  Factor(env, omega, y);
-  const int nG = iface.size, ny = static_cast<int>(env.border_dofs.size());
+  Factor(env, omega, ny, vector);
+  const int nG = iface.size;
   const auto blocks = env.schur->ReleaseSchurBlocks(*schur_grid);
   S = ShareFromGrid(*schur_grid, blocks, nG);
   const auto cols = schur_grid->GatherColumnsToRoot(blocks, nG, ny);
