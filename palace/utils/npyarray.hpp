@@ -5,6 +5,7 @@
 #define PALACE_UTILS_NPY_ARRAY_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -33,8 +34,12 @@ struct NpyArray
 
 // A .npy file (format 1.0, 2.0 or 3.0) <-> NpyArray. FormatNpy writes NumPy's own header
 // (format 1.0, the keys in sorted order, numpy/lib/format.py's spare space after the shape,
-// padded to 64 bytes), so a file NumPy wrote formats back to the same bytes.
+// padded to 64 bytes), so a file NumPy wrote formats back to the same bytes. A file that
+// cannot be read throws std::runtime_error, in every build (MFEM_VERIFY would end a build
+// whose MFEM does not throw, as the product image's: the store reader refuses by name).
+// ParseNpyHeader reads the header alone (descr, order and shape; no data).
 NpyArray ParseNpy(std::string_view file);
+NpyArray ParseNpyHeader(std::string_view file);
 std::string FormatNpy(const NpyArray &array);
 
 // Every member of a .npz file (a ZIP archive of .npy files, stored or deflated, as
@@ -44,12 +49,30 @@ std::string FormatNpy(const NpyArray &array);
 std::map<std::string, std::string> ReadNpzFiles(const fs::path &path);
 std::map<std::string, NpyArray> ReadNpz(const fs::path &path);
 
+// THE HARDENED READ of the stored library (schema page F1, F7): every member of a .npz in
+// its central directory's order, a repeated name listed again: its name ('.npy' kept), its
+// ZIP method (0 stored, 8 deflated), whether its bytes were unpacked (a stored member; a
+// deflated one in a build with zlib) and, if so, whether their size and CRC-32 match its
+// entry. A damaged archive (no end record, a ZIP64 end record, an entry, a local header or
+// a member past the file's end, an encrypted member) throws std::runtime_error.
+struct NpzMember
+{
+  std::string name;
+  std::uint64_t method = 0;
+  bool unpacked = false, intact = false;
+  std::string file;
+};
+std::vector<NpzMember> ReadNpzMembers(const fs::path &path);
+
 // Write one .npy file through the checked writer (utils/outputfile.hpp): not collective.
 void WriteNpy(const fs::path &path, const NpyArray &array);
 
-// The two ends where product code takes and gives binary64 arrays: a copy of the bits of a
-// '<f8' C-order array (anything else is refused by name), and the array of given values.
+// The ends where product code takes and gives arrays: a copy of the bits of a '<f8', '<i4'
+// or '|u1' C-order array (anything else is refused by name: std::runtime_error), and the
+// array of given binary64 values.
 std::vector<double> Float64Values(const NpyArray &array);
+std::vector<std::int32_t> Int32Values(const NpyArray &array);
+std::vector<std::uint8_t> UInt8Values(const NpyArray &array);
 NpyArray Float64Array(const std::vector<std::size_t> &shape,
                       const std::vector<double> &values);
 

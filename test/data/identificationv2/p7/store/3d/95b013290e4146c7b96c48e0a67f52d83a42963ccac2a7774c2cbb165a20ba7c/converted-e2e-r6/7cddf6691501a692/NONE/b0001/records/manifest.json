@@ -1,0 +1,12 @@
+{
+ "records": [
+  {
+   "bytes": 2407,
+   "name": "build.json",
+   "sha256": "b565118cb1ce45f7f30bdc001412c353bae297e2942368062fd30c332b7f44dc",
+   "stored_bytes": 2407,
+   "stored_sha256": "b565118cb1ce45f7f30bdc001412c353bae297e2942368062fd30c332b7f44dc"
+  }
+ ],
+ "records_version": 1
+}
