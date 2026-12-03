@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <utility>
+#include <fmt/format.h>
 #include "utils/communication.hpp"
 #include "utils/memoryreporting.hpp"
 
@@ -281,40 +283,45 @@ void MumpsSchurSolverT<T>::Factor()
     {
       v *= scale;  // Schur(A / s) = S / s
     }
-    if (!factored)
-    {
-      // INFOG(21/22), (18/19), (16/17): memory used, allocated and estimated (full rank),
-      // max per rank / total (MB); INFOG(29/35): theoretical / effective factor entries.
-      auto big = [](MUMPS_INT v) { return v >= 0 ? static_cast<double>(v) : -1.0e6 * v; };
-      const int nranks = static_cast<int>(row_cnt.size());
-      Mpi::Print(
-          comm,
-          " MUMPS BLR (tol = {:.1e}): factor entries {:.1f}% of full rank, memory "
-          "{:.2f} GB used of {:.2f} GB allocated ({:.2f} GB estimated) on {:d} rank{} "
-          "({:.2f} / {:.2f} GB max per rank)\n",
-          blr_tol, 100.0 * big(id.infog[34]) / big(id.infog[28]), id.infog[21] / 1024.0,
-          id.infog[18] / 1024.0, id.infog[16] / 1024.0, nranks, (nranks > 1) ? "s" : "",
-          id.infog[20] / 1024.0, id.infog[17] / 1024.0);
-    }
   }
   if (!factored)
   {
-    // The growth of the peak memory of the processes in the analysis, on the host, and in
-    // the first factorization, over the processes.
+    // INFOG(21/22), (18/19), (16/17): memory used, allocated and estimated, max per rank /
+    // total (MB); INFOG(29/35): theoretical / effective factor entries (BLR).
+    auto big = [](MUMPS_INT v) { return v >= 0 ? static_cast<double>(v) : -1.0e6 * v; };
+    const int nranks = static_cast<int>(row_cnt.size());
+    const std::string blr =
+        (blr_tol > 0.0)
+            ? fmt::format(", BLR (tol = {:.1e}) with factor entries {:.1f}% of "
+                          "full rank",
+                          blr_tol, 100.0 * big(id.infog[34]) / big(id.infog[28]))
+            : std::string();
+    Mpi::Print(
+        comm,
+        " MUMPS memory {:.2f} GB used of {:.2f} GB allocated ({:.2f} GB estimated) on "
+        "{:d} rank{} ({:.2f} / {:.2f} GB max per rank){}\n",
+        id.infog[21] / 1024.0, id.infog[18] / 1024.0, id.infog[16] / 1024.0, nranks,
+        (nranks > 1) ? "s" : "", id.infog[20] / 1024.0, id.infog[17] / 1024.0, blr);
+
+    // The growth of the peak memory of the processes in the analysis, on the host and on
+    // the others (which hold arrays of the size of the whole matrix), and in the first
+    // factorization.
     const long peak = memory_reporting::GetPeakMemory();
-    double grow[2] = {static_cast<double>(peak - peak_analysis), static_cast<double>(peak)},
-           grow_max[2], grow_sum[2];
-    MPI_Reduce(grow, grow_max, 2, MPI_DOUBLE, MPI_MAX, 0, comm);
-    MPI_Reduce(grow, grow_sum, 2, MPI_DOUBLE, MPI_SUM, 0, comm);
-    const double nranks = static_cast<double>(row_cnt.size());
+    double grow[3] = {static_cast<double>(peak - peak_analysis), static_cast<double>(peak),
+                      (rank > 0) ? static_cast<double>(growth_analysis) : 0.0},
+           grow_max[3] = {}, grow_sum[3] = {};
+    MPI_Reduce(grow, grow_max, 3, MPI_DOUBLE, MPI_MAX, 0, comm);
+    MPI_Reduce(grow, grow_sum, 3, MPI_DOUBLE, MPI_SUM, 0, comm);
     using memory_reporting::FormatBytes;
-    Mpi::Print(comm,
-               " MUMPS peak memory per rank: analysis +{} on the host (to {}), "
-               "factorization +{} max, +{} avg (to {} max, {} avg)\n",
-               FormatBytes(static_cast<double>(growth_analysis)),
-               FormatBytes(static_cast<double>(peak_analysis)), FormatBytes(grow_max[0]),
-               FormatBytes(grow_sum[0] / nranks), FormatBytes(grow_max[1]),
-               FormatBytes(grow_sum[1] / nranks));
+    Mpi::Print(
+        comm,
+        " MUMPS peak memory per rank: analysis +{} on the host (to {}), +{} max and "
+        "+{} avg on the others; factorization +{} max, +{} avg (to {} max, {} avg)\n",
+        FormatBytes(static_cast<double>(growth_analysis)),
+        FormatBytes(static_cast<double>(peak_analysis)), FormatBytes(grow_max[2]),
+        FormatBytes(grow_sum[2] / std::max(nranks - 1, 1)), FormatBytes(grow_max[0]),
+        FormatBytes(grow_sum[0] / nranks), FormatBytes(grow_max[1]),
+        FormatBytes(grow_sum[1] / nranks));
   }
   factored = true;
 }
