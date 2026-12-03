@@ -17,16 +17,20 @@ namespace palace::identv2
 
 //
 // THE FOLD DECISION (package P2, design note 7; its pinned form is the fold-pin lane's
-// page, FOLD-PIN.md, and its goldens: ruling P2-R3; the form's SECOND VERSION, fold-pin
-// rulings FP-R2, FP-R6, FP-R7: golden v2 gates the fold commits). Every UNDECIDED edge of
-// P1 (two metal faces, not opposite) and every DIEL-UNDECIDED edge of the interface surface
-// is read SMOOTH or FOLD by the pinned statement on its NORMAL SECTION: the flood from the
-// edge's own triangles through shared sub-edges of every triangle the plane through M
-// normal to d cuts within D_section = R + sqrt 2 R of M (a vertex read on the plane pushes
-// every triangle holding it: the fan), the two branches through the two faces (at a
-// branching point the straightest continuation, site FP-TURN; a tie walks every candidate),
-// V = b2 reversed + b1, filtered with M fixed, read at M as one open chain. Standard
-// headers only.
+// page, FOLD-PIN.md, and its goldens: ruling P2-R3; the form's VERSION 2.1, fold-pin
+// rulings FP-R2, FP-R6..R10, FP-R18: goldens v2 and v2nc gate the fold commits). Every
+// UNDECIDED edge of P1 (two metal faces, not opposite) and every DIEL-UNDECIDED edge of the
+// interface surface is read SMOOTH or FOLD by the pinned statement on its NORMAL SECTION:
+// the flood from the edge's own triangles through shared sub-edges of every triangle the
+// plane through M normal to d cuts within D_section = R + sqrt 2 R of M (a vertex read on
+// the plane pushes every triangle holding it: the fan; the flood and the cut read P1's
+// common subdivision, FP-R18), the two branches through the two faces (at a branching
+// point the straightest continuation, site FP-TURN; a tie walks every candidate; where the
+// walk meets a branching point M's two halves are walked in both orders and other sections
+// are a tie, FP-R9), V = b2 reversed + b1, filtered with M fixed, read at M as one open
+// chain. THE SECTION IS A SET (FP-R8, FP-R10): each cut end carries its origin (a mesh
+// vertex, or the side it was cut on), a copy is a segment of the same two origins and is
+// kept once (copies of other bits: the stop FP-DUP-BITS). Standard headers only.
 //
 
 // The answer, its kind and the edge's class after it (FOLD-PIN K2).
@@ -95,9 +99,9 @@ struct FoldSection
 // continuation (site FP-TURN); where that singles out none (a tie, or no incoming segment)
 // every tied candidate is walked and the edge takes the first answer in the precedence
 // FOLD-TURN, FOLD-WINDOW, FOLD-SHORT, SMOOTH: branch_tie = a tie at a branch decided the
-// answer by the precedence; walks = the number of sections walked (1 with no tie);
-// tie_bound = the bound was reached (more than 4 tied branching points on one section or
-// more than 16 sections in all): the answer is FOLD-TURN by the bound.
+// answer by the precedence; walks = the number of sections walked (1 with no tie, 0 when
+// tie_bound); tie_bound = the bound was reached (more than 4 tied branching points on one
+// section or more than 16 sections in all): the answer is FOLD-TURN by the bound.
 struct FoldReading
 {
   std::int64_t edge = -1;
