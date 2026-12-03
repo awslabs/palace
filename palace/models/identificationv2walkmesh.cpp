@@ -81,19 +81,24 @@ std::vector<std::array<Point3, 4>> FaceNeighbourCorners(mfem::ParMesh &mesh)
 namespace
 {
 
-// One all-to-all of double records: `to[r]` goes to rank r; returns what each rank sent
-// here.
-std::vector<std::vector<double>> Exchange(const std::vector<std::vector<double>> &to,
+// One all-to-all of double records: `to[r]` goes to rank r (each freed once packed);
+// returns what each rank sent here.
+std::vector<std::vector<double>> Exchange(std::vector<std::vector<double>> to,
                                           MPI_Comm comm)
 {
   const int size = Mpi::Size(comm);
   std::vector<int> send(size), recv(size), sdispl(size + 1, 0), rdispl(size + 1, 0);
-  std::vector<double> packed;
   for (int r = 0; r < size; r++)
   {
     send[r] = static_cast<int>(to[r].size());
     sdispl[r + 1] = sdispl[r] + send[r];
+  }
+  std::vector<double> packed;
+  packed.reserve(sdispl[size]);
+  for (int r = 0; r < size; r++)
+  {
     packed.insert(packed.end(), to[r].begin(), to[r].end());
+    std::vector<double>().swap(to[r]);
   }
   Mpi::Alltoall(1, send.data(), recv.data(), comm);
   for (int r = 0; r < size; r++)
@@ -103,6 +108,7 @@ std::vector<std::vector<double>> Exchange(const std::vector<std::vector<double>>
   std::vector<double> got(rdispl[size]);
   Mpi::Alltoallv(packed.data(), send.data(), sdispl.data(), got.data(), recv.data(),
                  rdispl.data(), comm);
+  std::vector<double>().swap(packed);
   std::vector<std::vector<double>> from(size);
   for (int r = 0; r < size; r++)
   {
@@ -421,7 +427,7 @@ std::vector<bool> OnCrack(WalkMesh &walk, const std::vector<Point3> &points,
       }
     }
   }
-  const auto from = Exchange(to, comm);
+  const auto from = Exchange(std::move(to), comm);
   std::vector<std::vector<double>> answer(size);
   std::optional<ElementPointLocator> cells;
   mfem::Array<int> faces, orientations;
@@ -451,7 +457,7 @@ std::vector<bool> OnCrack(WalkMesh &walk, const std::vector<Point3> &points,
       answer[r].push_back(near ? 1.0 : 0.0);
     }
   }
-  const auto back = Exchange(answer, comm);
+  const auto back = Exchange(std::move(answer), comm);
   std::vector<bool> on(points.size(), false);
   for (int r = 0; r < size; r++)
   {
@@ -473,25 +479,35 @@ constexpr int kItemValues = 16;
 // answering rank and cell.
 constexpr int kNearestCompared = 13, kNearestValues = 15;
 
+// A walked triangle's record on a rank (kept until the walk returns; the review's MAJOR-1:
+// its geometry is made where it is read): its owner, index there, orientation, the mask of
+// the rule points it is walked for, its mirror planes, its placed vertices, this rank's
+// held and doubled points and their cells, the cells tested and the ghosts sent to (sorted;
+// released once the phase's results are taken).
 struct WalkItem
 {
   int owner = 0, orientation = 1, mask = 0, mirror = 0;
   std::int64_t triangle = 0;
-  std::array<Point3, 3> vertex, walked;  // as placed; as walked (mirrored)
-  std::array<Point3, kRulePoints> x;     // the points evaluated (mirrored)
-  std::array<Lattice3, kRulePoints> y;   // the decision points on the lattice
-  std::array<Lattice3, 3> frame;         // n, e1, e2 quantised (mirrored)
-  double area = 0.0;
+  std::array<Point3, 3> vertex;          // as placed
   int held = 0, doubled = 0;             // this rank's
   std::array<int, kRulePoints> element;  // the holding cell, -1
-  std::array<std::array<double, kNearestValues>, kRulePoints> nearest;
+  std::vector<int> visited, forwarded;
 };
 
-// The item of a record, its geometry made by the contraction-off unit's arithmetic (the
-// same bits on every rank), then mirrored through its planes in ascending index (design
-// note 19.9: the decision point and the frame with it).
-WalkItem MakeItem(const double *record, const Lattice &lattice, double tau,
-                  const std::vector<MirrorPlane> *planes)
+// An item's geometry where it is read (a flood; the points' evaluation): the contraction-
+// off unit's arithmetic (the same bits on every rank, every time), then mirrored through
+// its planes in ascending index (design note 19.9: the decision point and the frame too).
+struct ItemGeometry
+{
+  std::array<Point3, 3> walked;         // as walked (mirrored)
+  std::array<Point3, kRulePoints> x;    // the points evaluated (mirrored)
+  std::array<Lattice3, kRulePoints> y;  // the decision points on the lattice
+  std::array<Lattice3, 3> frame;        // n, e1, e2 quantised (mirrored)
+  double area = 0.0;
+};
+
+// The item of a record (its cells unset).
+WalkItem MakeItem(const double *record)
 {
   WalkItem item;
   item.owner = static_cast<int>(record[0]);
@@ -499,20 +515,29 @@ WalkItem MakeItem(const double *record, const Lattice &lattice, double tau,
   item.orientation = static_cast<int>(record[2]);
   item.mask = static_cast<int>(record[3]);
   item.mirror = static_cast<int>(record[4]);
-  PlacedTriangle t;
-  t.orientation = item.orientation;
   for (int k = 0; k < 3; k++)
   {
-    t.vertex[k] = {record[7 + 3 * k], record[8 + 3 * k], record[9 + 3 * k]};
+    item.vertex[k] = {record[7 + 3 * k], record[8 + 3 * k], record[9 + 3 * k]};
   }
-  item.vertex = item.walked = t.vertex;
+  item.element.fill(-1);
+  return item;
+}
+
+ItemGeometry GeometryOf(const WalkItem &item, const Lattice &lattice, double tau,
+                        const std::vector<MirrorPlane> *planes)
+{
+  PlacedTriangle t;
+  t.orientation = item.orientation;
+  t.vertex = item.vertex;
+  ItemGeometry g;
+  g.walked = t.vertex;
   const auto frame = FrameOf(t);
-  item.area = frame.area;
-  item.x = RulePointsOf(t);
+  g.area = frame.area;
+  g.x = RulePointsOf(t);
   std::array<Point3, kRulePoints> y;
   for (int q = 0; q < kRulePoints; q++)
   {
-    y[q] = DecisionPoint(item.x[q], frame.normal, tau);
+    y[q] = DecisionPoint(g.x[q], frame.normal, tau);
   }
   std::array<Point3, 3> directions = {frame.normal, frame.e1, frame.e2};
   for (int i = 0; item.mirror && planes && i < static_cast<int>(planes->size()); i++)
@@ -520,9 +545,9 @@ WalkItem MakeItem(const double *record, const Lattice &lattice, double tau,
     if (item.mirror & (1 << i))
     {
       const auto &plane = (*planes)[i];
-      for (auto &p : item.walked)
+      for (auto &p : g.walked)
         p = plane.Reflect(p);
-      for (auto &p : item.x)
+      for (auto &p : g.x)
         p = plane.Reflect(p);
       for (auto &p : y)
         p = plane.Reflect(p);
@@ -532,15 +557,13 @@ WalkItem MakeItem(const double *record, const Lattice &lattice, double tau,
   }
   for (int q = 0; q < kRulePoints; q++)
   {
-    item.y[q] = lattice.Quantise(y[q]);
-    item.element[q] = -1;
-    item.nearest[q].fill(std::numeric_limits<double>::infinity());
+    g.y[q] = lattice.Quantise(y[q]);
   }
   for (int k = 0; k < 3; k++)
   {
-    item.frame[k] = QuantiseDirection(directions[k]);
+    g.frame[k] = QuantiseDirection(directions[k]);
   }
-  return item;
+  return g;
 }
 
 // THE WALK ON A RANK (design note 19.4 (2), (3), 19.8 (4)): the items it has met (each
@@ -555,7 +578,19 @@ public:
   WalkMesh &walk;
   const WalkSettings &settings;
   std::vector<WalkItem> items;
-  std::map<std::array<std::int64_t, 3>, int> slot_of;
+  struct KeyHash
+  {
+    std::size_t operator()(const std::array<std::int64_t, 3> &k) const
+    {
+      return std::hash<std::uint64_t>()((std::uint64_t(k[1]) * 0x9E3779B97F4A7C15ull) ^
+                                        (std::uint64_t(k[0]) << 8) ^ std::uint64_t(k[2]));
+    }
+  };
+  std::unordered_map<std::array<std::int64_t, 3>, int, KeyHash> slot_of;
+  // The nearest boundary face of a point beyond one (design note 19.8 (6)), only for such a
+  // point: per (slot << 3 | q) the distance, the face's canonical vertices, the cell's key,
+  // the answering rank and cell (kNearestValues, compared on the first kNearestCompared).
+  std::unordered_map<std::uint64_t, std::array<double, kNearestValues>> nearest;
 
   int Slot(const double *record)
   {
@@ -565,29 +600,32 @@ public:
     const auto [it, made] = slot_of.try_emplace(key, static_cast<int>(items.size()));
     if (made)
     {
-      items.push_back(MakeItem(record, walk.lattice, settings.tau, settings.planes));
+      items.push_back(MakeItem(record));
     }
     items[it->second].mask |= static_cast<int>(record[3]);
     return it->second;
   }
   void Flood(int slot, int start, std::vector<std::vector<double>> &to);
   void Rounds(std::vector<std::vector<double>> to);
+  // The visit records freed once a phase's results are taken (the review's MAJOR-1).
+  void Release();
+  // Every item freed once the held points are made.
+  void Free();
 
 private:
-  std::unordered_set<std::uint64_t> visited, forwarded;
-  void Test(WalkItem &item, int c);
+  void Test(WalkItem &item, const ItemGeometry &g, int slot, int c);
 };
 
 // The exact test of an item's points in local cell c (design note 19.8 (2)-(6)): a point
 // held, held again (doubled), or beyond a boundary face of c: its distance to that face's
 // triangle and the face's key, the nearest kept (a mirror item's points are not extended).
-void Walker::Test(WalkItem &item, int c)
+void Walker::Test(WalkItem &item, const ItemGeometry &g, int slot, int c)
 {
   const auto &cell = walk.Cell(c);
   for (int q = 0; q < kRulePoints; q++)
   {
     const int bit = 1 << q;
-    const int beyond = (item.mask & bit) ? FacesBeyond(cell, item.y[q], item.frame) : -1;
+    const int beyond = (item.mask & bit) ? FacesBeyond(cell, g.y[q], g.frame) : -1;
     if (beyond == 0)
     {
       item.doubled |= (item.held & bit);
@@ -602,7 +640,7 @@ void Walker::Test(WalkItem &item, int c)
       }
       const auto face = walk.CanonicalVertices(c, k);
       const auto key = walk.CellKey(c);
-      std::array<double, kNearestValues> answer = {Distance(item.x[q], face),
+      std::array<double, kNearestValues> answer = {Distance(g.x[q], face),
                                                    face[0][0],
                                                    face[0][1],
                                                    face[0][2],
@@ -617,11 +655,13 @@ void Walker::Test(WalkItem &item, int c)
                                                    double(key[2]),
                                                    double(Mpi::Rank(walk.mesh.GetComm())),
                                                    double(c)};
-      if (std::lexicographical_compare(answer.begin(), answer.begin() + kNearestCompared,
-                                       item.nearest[q].begin(),
-                                       item.nearest[q].begin() + kNearestCompared))
+      const auto [it, made] =
+          nearest.try_emplace((std::uint64_t(slot) << 3) | std::uint64_t(q), answer);
+      if (!made && std::lexicographical_compare(
+                       answer.begin(), answer.begin() + kNearestCompared,
+                       it->second.begin(), it->second.begin() + kNearestCompared))
       {
-        item.nearest[q] = answer;
+        it->second = answer;
       }
     }
   }
@@ -633,22 +673,25 @@ void Walker::Test(WalkItem &item, int c)
 void Walker::Flood(int slot, int start, std::vector<std::vector<double>> &to)
 {
   auto &item = items[slot];
+  const auto g = GeometryOf(item, walk.lattice, settings.tau, settings.planes);
   std::vector<int> stack = {start};
+  std::unordered_set<int> now;  // this flood's tested cells; the earlier ones in visited
   while (!stack.empty())
   {
     const int c = stack.back();
     stack.pop_back();
-    if (!visited.insert((std::uint64_t(slot) << 32) | std::uint32_t(c)).second)
+    if (std::binary_search(item.visited.begin(), item.visited.end(), c) ||
+        !now.insert(c).second)
     {
       continue;
     }
-    Test(item, c);
+    Test(item, g, slot, c);
     for (int i = walk.offsets[c]; i < walk.offsets[c + 1]; i++)
     {
       const auto &n = walk.neighbours[i];
-      if (!TriangleMeetsBox(
-              item.walked, n.ghost ? walk.ghost_low[n.index] : walk.low[n.index],
-              n.ghost ? walk.ghost_high[n.index] : walk.high[n.index], settings.delta_out))
+      if (!TriangleMeetsBox(g.walked, n.ghost ? walk.ghost_low[n.index] : walk.low[n.index],
+                            n.ghost ? walk.ghost_high[n.index] : walk.high[n.index],
+                            settings.delta_out))
       {
         continue;
       }
@@ -656,9 +699,11 @@ void Walker::Flood(int slot, int start, std::vector<std::vector<double>> &to)
       {
         stack.push_back(n.index);
       }
-      else if (forwarded.insert((std::uint64_t(slot) << 32) | std::uint32_t(n.index))
-                   .second)
+      else if (const auto at =
+                   std::lower_bound(item.forwarded.begin(), item.forwarded.end(), n.index);
+               at == item.forwarded.end() || *at != n.index)
       {
+        item.forwarded.insert(at, n.index);
         auto &r = to[walk.ghost_rank[n.index]];
         r.insert(r.end(), {double(item.owner), double(item.triangle),
                            double(item.orientation), double(item.mask), double(item.mirror),
@@ -670,6 +715,26 @@ void Walker::Flood(int slot, int start, std::vector<std::vector<double>> &to)
       }
     }
   }
+  const auto middle = item.visited.insert(item.visited.end(), now.begin(), now.end());
+  std::sort(middle, item.visited.end());
+  std::inplace_merge(item.visited.begin(), middle, item.visited.end());
+}
+
+void Walker::Release()
+{
+  for (auto &item : items)
+  {
+    std::vector<int>().swap(item.visited);
+    std::vector<int>().swap(item.forwarded);
+  }
+  decltype(nearest)().swap(nearest);
+}
+
+void Walker::Free()
+{
+  Release();
+  decltype(items)().swap(items);
+  decltype(slot_of)().swap(slot_of);
 }
 
 // The exchange rounds (design note 19.4 (2)): until no rank forwards an item.
@@ -688,7 +753,7 @@ void Walker::Rounds(std::vector<std::vector<double>> to)
     {
       return;
     }
-    const auto from = Exchange(to, comm);
+    const auto from = Exchange(std::move(to), comm);
     to.assign(from.size(), {});
     for (std::size_t r = 0; r < from.size(); r++)
     {
@@ -758,10 +823,11 @@ std::vector<std::vector<double>> Results(Walker &walker, bool holders, int size,
     std::vector<double> nearest;
     for (int q = 0; q < kRulePoints; q++)
     {
-      if ((item.mask & ~item.held & (1 << q)) && std::isfinite(item.nearest[q][0]))
+      const auto found = walker.nearest.find((std::uint64_t(i) << 3) | std::uint64_t(q));
+      if ((item.mask & ~item.held & (1 << q)) && found != walker.nearest.end())
       {
         nearest.push_back(q);
-        nearest.insert(nearest.end(), item.nearest[q].begin(), item.nearest[q].end());
+        nearest.insert(nearest.end(), found->second.begin(), found->second.end());
       }
     }
     r.push_back(static_cast<double>(nearest.size() / (1 + kNearestValues)));
@@ -867,7 +933,6 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
   // decision point is located (design note 19.8 (7)).
   std::vector<std::vector<double>> to(size);
   std::vector<double> centroids, centroid_records;
-  std::vector<std::array<double, kItemValues>> records;  // the owner's, per triangle
   walked.offsets.push_back(0);
   for (std::size_t p = 0; p < block.size(); p++)
   {
@@ -890,8 +955,8 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
       }
       const auto frame = FrameOf(triangle);
       walked.triangles.push_back({0, 0, 0, 0, frame.area});
-      auto &record = records.emplace_back(TriangleRecord(
-          me, walked.triangles.size() - 1, orientation, 0x7F, 0, triangle.vertex));
+      auto record = TriangleRecord(me, walked.triangles.size() - 1, orientation, 0x7F, 0,
+                                   triangle.vertex);
       if (!(frame.area > 0.0))
       {
         continue;  // no weight: not walked, not counted
@@ -910,6 +975,22 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
     }
     walked.offsets.push_back(walked.triangles.size());
   }
+  // The record of the block's triangle t, made again where a point held by none needs it.
+  const auto RecordOf = [&](std::size_t t)
+  {
+    const std::size_t p =
+        std::upper_bound(walked.offsets.begin(), walked.offsets.end(), t) -
+        walked.offsets.begin() - 1;
+    const auto &M = block[p].frame;
+    const auto &T = held.builds.at(block[p].build).stored.cells;
+    std::array<Point3, 3> vertex;
+    for (int k = 0; k < 3; k++)
+    {
+      vertex[k] = points[walls.offsets[p] + T[3 * (t - walked.offsets[p]) + k]];
+    }
+    return TriangleRecord(me, t, (M[0] * M[3] - M[1] * M[2] < 0.0) ? -1 : 1, 0x7F, 0,
+                          vertex);
+  };
   walked.centroid_starts = centroids.size() / 3;
   LocateStarts(mesh, centroids, centroid_records, to);
   walker.Rounds(std::move(to));
@@ -920,6 +1001,7 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
   const auto nearest =
       MergeResults(Exchange(Results(walker, settings.record_holders, size, 0), comm),
                    walked, settings.record_holders);
+  walker.Release();
   // A point held by none (design note 19.8 (6), 19.9): within delta_out of the nearest
   // boundary face, that cell's rank evaluates it extended; else beyond a Natural truncation
   // plane its mirror image is walked (the points of a triangle grouped by their planes);
@@ -951,11 +1033,13 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
         }
         continue;
       }
-      const auto item = MakeItem(records[t].data(), walk.lattice, settings.tau, nullptr);
-      const auto image = settings.planes ? ReflectIntoDomain(item.x[q], *settings.planes,
-                                                             settings.mirror_band,
-                                                             settings.mirror_tolerance)
-                                         : std::nullopt;
+      const auto x =
+          GeometryOf(MakeItem(RecordOf(t).data()), walk.lattice, settings.tau, nullptr)
+              .x[q];
+      const auto image = settings.planes
+                             ? ReflectIntoDomain(x, *settings.planes, settings.mirror_band,
+                                                 settings.mirror_tolerance)
+                             : std::nullopt;
       int bits = 0;
       for (const int i : image ? image->planes : std::vector<int>{})
       {
@@ -968,11 +1052,11 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
     }
     for (const auto &[bits, mask] : planes_of)
     {
-      auto record = records[t];
+      auto record = RecordOf(t);
       record[3] = mask;
       record[4] = bits;
       const auto image =
-          MakeItem(record.data(), walk.lattice, settings.tau, settings.planes);
+          GeometryOf(MakeItem(record.data()), walk.lattice, settings.tau, settings.planes);
       const auto &x = image.x[std::countr_zero(static_cast<unsigned>(mask))];
       mirror_points.insert(mirror_points.end(), x.begin(), x.end());
       mirror_records.insert(mirror_records.end(), record.begin(), record.end());
@@ -985,20 +1069,37 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
   walker.Rounds(std::move(mirror_to));
   MergeResults(Exchange(Results(walker, settings.record_holders, size, walked_items), comm),
                walked, settings.record_holders);
-  // The held points of this rank's cells, the extended ones with them (19.8 (6)).
+  walker.Release();
+  // The held points of this rank's cells, the extended ones with them (19.8 (6)); their
+  // count first (the vector holds them exactly: the review's MAJOR-1).
+  const auto asked = Exchange(std::move(extend), comm);
+  std::size_t count = 0;
   for (const auto &item : walker.items)
   {
+    count += std::popcount(static_cast<unsigned>(item.held));
+  }
+  for (const auto &r : asked)
+  {
+    count += r.size() / 3;
+  }
+  walked.held_points.reserve(count);
+  for (const auto &item : walker.items)
+  {
+    if (!item.held)
+    {
+      continue;
+    }
+    const auto g = GeometryOf(item, walk.lattice, settings.tau, settings.planes);
     for (int q = 0; q < kRulePoints; q++)
     {
       if (item.held & (1 << q))
       {
-        const auto ip = ExtendedReference(mesh, item.element[q], item.x[q]);
+        const auto ip = ExtendedReference(mesh, item.element[q], g.x[q]);
         walked.held_points.push_back(
-            {item.owner, item.triangle, q, item.element[q], {ip.x, ip.y, ip.z}, item.area});
+            {item.owner, item.triangle, q, item.element[q], {ip.x, ip.y, ip.z}, g.area});
       }
     }
   }
-  const auto asked = Exchange(extend, comm);
   for (int r = 0; r < size; r++)
   {
     for (std::size_t at = 0; at + 3 <= asked[r].size(); at += 3)
@@ -1007,10 +1108,12 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
           {std::int64_t(r), static_cast<std::int64_t>(asked[r][at]), std::int64_t(0)}));
       const int q = static_cast<int>(asked[r][at + 1]),
                 e = static_cast<int>(asked[r][at + 2]);
-      const auto ip = ExtendedReference(mesh, e, item.x[q]);
-      walked.held_points.push_back({r, item.triangle, q, e, {ip.x, ip.y, ip.z}, item.area});
+      const auto g = GeometryOf(item, walk.lattice, settings.tau, nullptr);
+      const auto ip = ExtendedReference(mesh, e, g.x[q]);
+      walked.held_points.push_back({r, item.triangle, q, e, {ip.x, ip.y, ip.z}, g.area});
     }
   }
+  walker.Free();
   std::sort(
       walked.held_points.begin(), walked.held_points.end(),
       [](const HeldPoint &a, const HeldPoint &b)
@@ -1077,7 +1180,7 @@ ProjectPlacedWalls(const WalkedWalls &walked, const std::vector<Placement> &bloc
   // The owner (design note 19.5, 19.7): a triangle's terms (a whole partial at q = 0, else
   // each point at its q) in the order of (q, its partial's lowest held point), a point's
   // load added as the cell rank adds it; then b over each wall in triangle order.
-  const auto from = Exchange(to, comm);
+  const auto from = Exchange(std::move(to), comm);
   struct Term
   {
     std::int64_t triangle;

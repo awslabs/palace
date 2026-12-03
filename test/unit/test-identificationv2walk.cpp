@@ -1755,6 +1755,76 @@ mfem::Mesh CropMesh(const std::vector<double> &corners)
   return mesh;
 }
 
+// G9's BLOCK (the review's MAJOR-1; PALACE_IDV2_P7W_BLOCK): every member's wall walked and
+// projected in ONE call, the members cut into owner blocks by work as a run's are; each
+// rank holds its block's entries only. The root writes block.npy: the triangles, seconds to
+// locate, walk and project (the largest over the ranks), then per rank its block's
+// triangles, its held points, its peak resident MB before the call and after it.
+void BatteryBlock(mfem::ParMesh &mesh, const std::map<std::string, npy::NpyArray> &walls,
+                  std::span<const mfem::ParGridFunction *const> fields, const fs::path &out)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<std::int64_t> work;
+  for (std::size_t k = 0; walls.contains("T" + std::to_string(k)); k++)
+  {
+    work.push_back(npy::Int32Values(walls.at("T" + std::to_string(k))).size() / 3);
+  }
+  const auto rank_of = OwnerBlocks(work, Mpi::Size(comm));
+  HeldEntries held;
+  std::vector<Placement> block;
+  double mine[4] = {0.0, 0.0, 0.0, 0.0}, seconds[3];
+  for (std::size_t k = 0; k < work.size(); k++)
+  {
+    if (rank_of[k] == Mpi::Rank(comm))
+    {
+      const auto name = "3d/member" + std::to_string(k);
+      const auto T = npy::Int32Values(walls.at("T" + std::to_string(k)));
+      held.builds[name] =
+          WallBuild(name, npy::Float64Values(walls.at("X" + std::to_string(k))),
+                    std::vector<int>(T.begin(), T.end()));
+      block.push_back(PlaceAt(static_cast<std::int64_t>(k), name, held));
+      block.back().origin = {0.0, 0.0};
+      mine[0] += static_cast<double>(work[k]);
+    }
+  }
+  const auto Resident = []
+  {
+    rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    return usage.ru_maxrss / 1024.0;
+  };
+  mine[2] = Resident();
+  Mpi::Barrier(comm);
+  double t0 = MPI_Wtime();
+  const auto located = LocatePlacedWalls(mesh, block, held, 1.0, Settings().delta_out);
+  seconds[0] = MPI_Wtime() - t0;
+  t0 = MPI_Wtime();
+  const auto walked = WalkPlacedWalls(mesh, block, held, located, Settings());
+  seconds[1] = MPI_Wtime() - t0;
+  t0 = MPI_Wtime();
+  [[maybe_unused]] const auto b = ProjectPlacedWalls(walked, block, held, fields, comm);
+  seconds[2] = MPI_Wtime() - t0;
+  mine[1] = static_cast<double>(walked.held_points.size());
+  mine[3] = Resident();
+  Mpi::GlobalMax(3, seconds, comm);
+  for (const auto &w : walked.triangles)
+  {
+    CHECK(w.doubled == 0);
+  }
+  std::vector<double> ranks(4 * Mpi::Size(comm));
+  MPI_Gather(mine, 4, MPI_DOUBLE, ranks.data(), 4, MPI_DOUBLE, 0, comm);
+  if (Mpi::Root(comm))
+  {
+    std::vector<double> row = {0.0, seconds[0], seconds[1], seconds[2]};
+    for (const auto w : work)
+    {
+      row[0] += static_cast<double>(w);
+    }
+    row.insert(row.end(), ranks.begin(), ranks.end());
+    npy::WriteNpy(out / "block.npy", npy::Float64Array({row.size()}, row));
+  }
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 walk: the battery on round 6's crops (G3, G9)",
@@ -1792,6 +1862,11 @@ TEST_CASE("IdentificationV2 walk: the battery on round 6's crops (G3, G9)",
   if (Mpi::Root(MPI_COMM_WORLD))
   {
     fs::create_directories(out);
+  }
+  if (std::getenv("PALACE_IDV2_P7W_BLOCK"))
+  {
+    BatteryBlock(mesh, walls, fields, out);
+    return;
   }
   std::vector<double> stats;
   for (std::size_t k = 0; walls.contains("X" + std::to_string(k)); k++)

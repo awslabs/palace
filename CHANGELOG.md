@@ -175,7 +175,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     bit-equal at every rank count given the same point values
     (`identificationv2walk.cpp` contraction off; `identificationv2walkmesh.cpp` compiled as the
     operator's unit). Its tests (T-QUAD (q1)-(q5), T-RANK (c), the mirror) run at every rank
-    count, partition and a renumbered mesh.
+    count, partition and a renumbered mesh. Every vertex the walk reads (its cells, its crack
+    test, the extended reference) comes from the mesh's nodes where it has Nodes, as the
+    meshes Palace loads do (a local vertex by `mesh::GetVertexCoordinates`, a face-neighbour
+    cell's corners from the Nodes' exchanged face-neighbour data; ruling P7-R47): the same
+    bits on every rank; a walked item keeps neither its geometry nor a nearest-face record
+    (only a point beyond a boundary face has one) and is freed once its results are taken;
+    the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
