@@ -497,8 +497,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     NOT-BUILT, CONVERGENCE; MA recorded), MA's named uncertainty of about 7 %, the third level over
     the cell cap not built (CAP); the refusal `JGAP-OPEN` is lifted. The class is ONE boolean of
     build.json (`junction_gap_class`), the entry writer's only reading of it (P10BC-R75: page 7d's
-    3D flag `JUNCTION-GAP` is set from it in the second part). No Palace code, output or schema
-    changes.
+    3D flag `JUNCTION-GAP` is set from it in the second part). A CUT THAT LEAVES THE DEVICE IS
+    CLIPPED AT THE DEVICE'S PLAN BOX (P10BC-R43, the blind-route lane's clip ported): the frame
+    re-chosen device-aligned, the clip face carrying the device's own condition there (natural:
+    attribute 11461; ground: 11462, in the legs' Ground; any other `CLIP-BC`, not built, stored as
+    `MESH-GATE`), no trace, drive or edge on it, its pieces out of the ownership's last slot (the
+    member's cell keeps its wedge up to the wall); a cut inside the device is unchanged. No Palace
+    code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the

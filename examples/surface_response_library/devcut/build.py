@@ -13,7 +13,7 @@ import os
 import time
 import traceback
 
-from . import capwidth, gates, jgap, mesh, recipe, records, vzone, window
+from . import capwidth, clip, gates, jgap, mesh, recipe, records, vzone, window
 from .cut import PAD_UM
 
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
@@ -55,6 +55,11 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
                 rec.update(gates={"pass": g["pass"], "failed": g["failed"]}, thick_tets=g["G8"].get("thick_tets"))
             except Exception as e:  # noqa: BLE001  (recorded, never repaired)
                 rec["gates"] = {"pass": False, "failed": ["GATE-ERROR"], "error": repr(e)[-400:]}
+            if rec["gates"]["pass"] and "clip_json" in dev:   # P10BC-R43: the clip face re-tagged after a passing gate
+                try:
+                    rec["clip"] = clip.apply(dev, d, tag)
+                except ValueError as e:  # CLIP-NO-FACE: recorded, never repaired
+                    rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-400:]}
             rec["thick_sha16"] = mesh.sha16(os.path.join(d, "thick-%s.msh2" % tag))
             if gap_field is not None:  # JG-R15 / H2: N2 of every B8 gap at the level, beside G4
                 rec["gap_counts"] = jgap.gap_counts(d, tag)
@@ -190,6 +195,16 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         n = {"reason": "NOT-BUILT", "word": "CONDUCTORS", "kind": kind, "cause": "CONDUCTORS", "cause_chain": refused,
              "sizes": []}
         rec.update(cause="CONDUCTORS", built=False, meshes={}, number=n)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
+    fp, clip_rec = os.path.join(mdir, "frame.json"), {}
+    if os.path.exists(fp):
+        with open(fp) as f:
+            clip_rec = json.load(f).get("clip") or {}
+    if clip_rec.get("refused"):  # P10BC-R43: the clip face cannot carry the device's own condition: NOT-BUILT, nothing meshed
+        n = {"reason": "NOT-BUILT", "word": "CLIP-BC", "kind": kind, "cause": "CLIP-BC", "cause_chain": clip_rec["refused"],
+             "sizes": []}   # stored as X2's MESH-GATE with this chain (page 7c3 has no CLIP-BC; as CUT-DOMAIN's before)
+        rec.update(cause="CLIP-BC", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
     os.makedirs(d, exist_ok=True)

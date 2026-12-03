@@ -150,6 +150,12 @@ def recheck(mdir, keep=False):
     sel = [(s["tag"], s["recipe"], s.get("gap_stations", False), job_keywords(s)) for s in steps
            if s.get("mesh_status") == "DONE"]
     levels = {L["tag"] for L in b.get("levels", []) + [g for g in [b.get("gap_check")] if g]}   # NL-R13: no thin kept
+    clipped = {s["tag"] for s in steps if s.get("clip")}   # P10BC-R43: the thick meshes the build re-tagged
+    if clipped:
+        import numpy as np
+        from . import clip
+        with np.load(os.path.join(mdir, "device.npz")) as z:
+            cdev = {"clip_json": z["clip_json"]}
     w = mesh.Worker(open(os.path.join(d, "recheck-worker.log"), "a", buffering=1))
     rec = {"model": os.path.abspath(mdir), "jobs": []}
     for tag, r, b11, kw in sel:
@@ -157,6 +163,8 @@ def recheck(mdir, keep=False):
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
             mesh.join(d, tag, w.gmsh)
+        if tag in clipped and s == "DONE":
+            clip.apply(cdev, d, tag)
         if tag in levels and os.path.exists(os.path.join(d, "thin-%s.msh2" % tag)):
             os.remove(os.path.join(d, "thin-%s.msh2" % tag))  # a level's thin mesh is not kept (as the build)
         rec["jobs"].append({"tag": tag, "recipe": r, "gap_stations": b11, "keywords": kw, "status": s})

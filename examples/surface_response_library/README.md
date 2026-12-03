@@ -20,7 +20,13 @@ configuration. This directory holds the Python package `devcut/`:
     the problem) and the conductor kinds (OWN, GROUND, OTHER per sheet). OWN is the device's
     metal under the problem's own pieces; a problem whose own conductor or ground disagrees
     with the device is refused (`kinds.json` 'refused'): the build makes it a NUMBER
-    (NOT-BUILT, cause CONDUCTORS), nothing meshed.
+    (NOT-BUILT, cause CONDUCTORS), nothing meshed. A cut whose box leaves the device is CLIPPED
+    at the device's plan box (P10BC-R43): the frame re-chosen device-aligned (`frame.clip_frame`),
+    the clip record in `frame.json` (each side's plane and the device's own condition there,
+    `device.side_conditions`: natural or ground, any other `CLIP-BC`: NOT-BUILT, nothing meshed).
+  - `clip.py`: the clip face after a passing gate: the thick mesh's triangles on a clipped side
+    re-tagged 11461 (natural) or 11462 (ground, joined to the legs' Ground) in place, ASCII or
+    binary; no trace, drive or edge there; its pieces leave the ownership's last slot.
   - `window.py`, `split_planes.py`: the polygon sets of the window mesher
     (`examples/cpw3d_surface/window_validation/`), pockets (rule B6), the port-local sizes
     (rule B8), the facts the gates compare against, the content measure; no lumped port is

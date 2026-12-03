@@ -16,6 +16,7 @@ G6 material probes: a 9 x 9 grid at 10 depths per plane (6, and 0.9 and 1.1 of t
    tolerance on EVERY plane (the round-1 widening on the upper plane is gone: one plan mesh per plane moves no edge).
    CUT-DOMAIN (a class, not a gate): a probe where the DEVICE has no element (outside a bump column) is not compared and
    the window is named CUT-DOMAIN: it leaves the device's meshed domain (the jagged edge of a cut of the chip's elements).
+   A cut leaving the device's plan BOX is clipped there before (devcut.cut, P10BC-R43): its probes lie inside the device.
    PRISM DEVIATION (minor 6): both meshes model a pocket as B6's VERTICAL prism; the device's pocket wall slopes (by up to
    0.25 um, the review's reading): probes within POCKET_WALL_TOL of the prism's wall, at the pocket's depths, are not
    compared (counted: pocket_wall_points_skipped).

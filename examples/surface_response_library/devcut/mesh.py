@@ -18,7 +18,7 @@ import threading
 import time
 import traceback
 
-from . import capwidth, gates, jgap, recipe, records, vzone
+from . import capwidth, clip, gates, jgap, recipe, records, vzone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -155,6 +155,12 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
             rec["gates"] = {"pass": g["pass"], "failed": g["failed"]}
         except Exception:  # noqa: BLE001  (recorded, never repaired)
             rec["gates"] = {"pass": False, "failed": ["GATE-ERROR"], "error": traceback.format_exc()[-600:]}
+        if rec["gates"]["pass"] and "clip_json" in dev:   # P10BC-R43: the clip face re-tagged after a passing gate
+            try:
+                rec["clip"] = clip.apply(dev, d, tag)
+                rec["mesh"]["thick"]["sha16"] = sha16(os.path.join(d, "thick-%s.msh2" % tag))
+            except ValueError as e:  # CLIP-NO-FACE: recorded, never repaired
+                rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-600:]}
         if gap_field is not None:  # JG-R15 / H2: the ray-independent count N2 of every B8 gap, beside G4
             rec["gap_counts"] = jgap.gap_counts(d, tag)
     rec["gate_wall_s"] = round(time.time() - t1, 2)
