@@ -59,15 +59,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
     which *Palace* carries through its refinement of the mesh, so that the derivatives are
     those of simulations on morphed input meshes, at fixed lumped port elements and source
-    currents. SchemaVer 6-6-0.
+    currents. SchemaVer 6-7-0.
     [PR 1127](https://github.com/awslabs/palace/pull/1127).
 
 #### Interface Changes
 
+  - `Im{f}` and `Q` in `eig.csv` are computed from the energy balance of the eigenvectors
+    instead of the eigenvalues, whose error is amplified by up to 2Q in the quality factor.
+    A warning is printed when an eigenvalue differs from the energy balance by more than 10
+    times `Solver.Eigenmode.Tol`. [PR 1320](https://github.com/awslabs/palace/pull/1320).
   - Eigenmode simulations now postprocess the converged modes, with a warning, when fewer than
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - For problems with damping, the SLEPc eigenvalue solver no longer searches for modes with
+    `|Q|` below `config["Solver"]["Eigenmode"]["MinQ"]` (new, default `0.54`), which could
+    stall the others. With adaptive mesh refinement, warm starts also follow two-cycle cold
+    solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
+    after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
+    [PR 1205](https://github.com/awslabs/palace/pull/1205).
 
 #### Performance Improvements
 
@@ -137,6 +147,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     conditions, nonsymmetric material tensors), whose transpose was taken equal to the
     operator itself: the transposes are now assembled from the transposed integrators.
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
+  - Fixed the quasi-Newton refinement of the `"Hybrid"` nonlinear eigenvalue solver
+    returning unconverged eigenpairs when eigenvectors of distinct eigenvalues are linearly
+    dependent, and modes farther from the target than those of its other guesses: once
+    `"N"` modes are found, each guess left nearer the target is refined once, at some extra
+    cost, and all those found of a degenerate last mode are returned. An attempt which
+    stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
+    target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
+    [PR 1299](https://github.com/awslabs/palace/pull/1299).
 
 #### Documentation
 

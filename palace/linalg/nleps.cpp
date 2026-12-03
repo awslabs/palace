@@ -166,7 +166,7 @@ QuasiNewtonSolver::QuasiNewtonSolver(MPI_Comm comm,
 void QuasiNewtonSolver::SetPreconditionerLag(int preconditioner_update_freq,
                                              double preconditioner_update_tol)
 {
-  preconditioner_lag = preconditioner_update_freq;
+  preconditioner_lag = std::max(preconditioner_update_freq, 1);  // 0 as 1, every iteration
   preconditioner_tol = preconditioner_update_tol;
 }
 
@@ -358,10 +358,25 @@ int QuasiNewtonSolver::Solve()
   // Reference: Effenberger, Robust successive computation of eigenpairs for nonlinear
   //            eigenvalue problems, SIAM J. Matrix Anal. Appl. (2013).
   // The deflation scheme solves an extended problem of size n + k, where n is the original
-  // problem size and k is the number of converged eigenpairs. The extended operators are
-  // never explicitly constructed and two separate vectors of length n and k are used to
-  // store the extended solution: [v, v2] where v is a ComplexVector distributed across all
-  // processes and v2 is an Eigen::VectorXcd stored redundantly on all processes.
+  // problem size and k is the number of deflated eigenpairs, those of the minimal invariant
+  // pair (X, H). The extended operators are never explicitly constructed and two separate
+  // vectors of length n and k are used to store the extended solution: [v, v2] where v is a
+  // ComplexVector distributed across all processes and v2 is an Eigen::VectorXcd stored
+  // redundantly on all processes. An extended eigenpair (λ, [v, v2]) gives the eigenpair
+  // (λ, x) of T, x = v + X (λ I - H)⁻¹ v2, and Xᴴ v = 0: v is the part of x orthogonal to
+  // the deflated eigenvectors.
+  //
+  // The initial guesses are refined in the order of SetInitialGuess, with restarts, until
+  // the requested number of eigenvalues is found above the target; an attempt ends when it
+  // stalls. If fewer are found, the guesses whose attempts stalled are refined again
+  // without that exit, and then a random guess. The iteration from a guess converges to an
+  // eigenpair which need not be the one the guess approximates, and with more guesses than
+  // requested eigenvalues, those refined first are the most accurate ones (see
+  // SetInitialGuess), not the nearest: the eigenvalues found can be farther from the
+  // target than those of the guesses left. Each guess left, and each whose attempts
+  // stalled, is refined once (with the stall exit), nearest the target first, while it is
+  // nearer than the requested number of eigenvalues found (see Nearer below), and the
+  // nearest of those found are returned.
 
   // Set initial guess from linear eigensolver.
   SetInitialGuess();
@@ -375,8 +390,8 @@ int QuasiNewtonSolver::Solve()
 
   // u/u2 hold the residual at the committed iterate; du/du2 the Newton correction.
   // v_trial/v2_trial are scratch for line-search trial normalization (v itself cannot
-  // be rolled back once normalized).
-  ComplexVector v, u, w, c, w0, z, du, v_trial;
+  // be rolled back once normalized). x holds the eigenvector of a converged iterate.
+  ComplexVector v, u, w, c, w0, z, du, v_trial, x;
   v.SetSize(n);
   u.SetSize(n);
   w.SetSize(n);
@@ -385,6 +400,7 @@ int QuasiNewtonSolver::Solve()
   z.SetSize(n);
   du.SetSize(n);
   v_trial.SetSize(n);
+  x.SetSize(n);
   v.UseDevice(true);
   u.UseDevice(true);
   w.UseDevice(true);
@@ -393,15 +409,26 @@ int QuasiNewtonSolver::Solve()
   z.UseDevice(true);
   du.UseDevice(true);
   v_trial.UseDevice(true);
+  x.UseDevice(true);
 
-  // Eigen Matrix/Vectors for extended operator of size k.
-  Eigen::MatrixXcd H;
+  // Eigen Matrix/Vectors for extended operator of size k, and the Gram matrix G = Xᴴ X of
+  // the deflated eigenvectors with its factorization.
+  Eigen::MatrixXcd H, G;
+  Eigen::FullPivLU<Eigen::MatrixXcd> G_lu;
   Eigen::VectorXcd u2, z2, c2, w2, v2, du2, v2_trial;
 
-  // Storage for eigenpairs.
+  // Storage for the deflated eigenvectors, and for the eigenpairs found above the target,
+  // with their unit eigenvectors and the initial guess of their attempts (num_init_guess
+  // for the random guess).
+  struct FoundEigenpair
+  {
+    std::complex<double> eig;
+    ComplexVector x;
+    int guess;
+  };
   std::vector<ComplexVector> X;
-  std::vector<std::complex<double>> eigs;
   X.reserve(nev);
+  std::vector<FoundEigenpair> found;
 
   // Set defaults.
   if (nleps_it <= 0)
@@ -425,30 +452,66 @@ int QuasiNewtonSolver::Solve()
   const double ksp_rel_tol = opInv->GetRelTol();
   const double inexact_tol = std::sqrt(rtol);
 
-  int k = 0, restart = 0, guess_idx = 0;
-  while (k < nev)
-  {
-    // If > max_restart with the same initial guess, skip to next initial guess.
-    // If we tried all initial guesses and the random guess, end search even if k < nev.
-    if (restart > max_restart)
-    {
-      if (guess_idx < num_init_guess)
-      {
-        guess_idx++;
-        restart = 0;
-      }
-      else
-      {
-        break;
-      }
-    }
+  // An eigenvector computed to the tolerance which lies in the span of the deflated
+  // eigenvectors has a part orthogonal to them at the level of the tolerance (relative to
+  // its norm), and one of order one otherwise: the two are told apart at √tol. The two
+  // eigenvalues of a degenerate pair converged to the tolerance agree to about the
+  // tolerance (relative): eigenvalues within 10 times the tolerance are taken as the same.
+  const double span_tol = std::sqrt(rtol);
+  const double eig_tol = 10.0 * rtol;
 
+  // Whether initial guess i is nearer the target than λₙ, the num_requested-th nearest
+  // eigenvalue found above it: above the target and below λₙ, and nearer the target than
+  // λₙ in the complex plane too. The initial guesses solve an approximation of T(λ) near
+  // the target frequencies, less accurate away from them: a guess farther from the target
+  // than λₙ in the complex plane, that of a more strongly damped mode, is the least likely
+  // to converge, and each iteration costs a linear solve. A guess with the value of the
+  // guess which gave λₙ (within eig_tol) counts as nearer too: it can be that of another
+  // eigenpair of a degenerate λₙ, returned with it, and it can lie just above λₙ.
+  const int num_requested = nev;
+  auto NumFound = [&]() { return static_cast<int>(found.size()); };
+  auto Nearer = [&](int i)
+  {
+    std::vector<std::size_t> order(found.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::ranges::nth_element(order, order.begin() + (num_requested - 1), [&](auto l, auto r)
+                             { return found[l].eig.imag() < found[r].eig.imag(); });
+    const auto &f_n = found[order[num_requested - 1]];
+    if (f_n.guess < num_init_guess && std::abs(eigenvalues[i] - eigenvalues[f_n.guess]) <=
+                                          eig_tol * std::abs(eigenvalues[f_n.guess]))
+    {
+      return true;
+    }
+    return eigenvalues[i].imag() > sigma.imag() && eigenvalues[i].imag() < f_n.eig.imag() &&
+           std::abs(eigenvalues[i] - sigma) < std::abs(f_n.eig - sigma);
+  };
+
+  // The outcome of an attempt: a new eigenvalue above the target, one found before, one at
+  // or below the target (deflated, or not if its eigenvector is in the span of the deflated
+  // ones), or no convergence (after a stall of the iteration, or another failure).
+  enum class Outcome
+  {
+    FOUND,
+    FOUND_BEFORE,
+    BELOW_DEFLATED,
+    BELOW,
+    STALLED,
+    FAILED
+  };
+
+  // One attempt from initial guess `guess` (num_init_guess for the random guess), the
+  // restart-th from it. With stall_exit, the attempt ends when it stalls. next_attempt
+  // completes the messages of an attempt which does not converge.
+  int k = 0;
+  auto Attempt = [&](int guess, int restart, bool stall_exit,
+                     const char *next_attempt) -> Outcome
+  {
     // Set the eigenpair estimate to the initial guess.
     std::complex<double> eig, eig_opInv;
-    if (guess_idx < num_init_guess)
+    if (guess < num_init_guess)
     {
-      eig = eigenvalues[guess_idx];
-      v = eigenvectors[guess_idx];
+      eig = eigenvalues[guess];
+      v = eigenvectors[guess];
     }
     else
     {
@@ -513,34 +576,24 @@ int QuasiNewtonSolver::Solve()
                               ComplexVector &x1, Eigen::VectorXcd &x2)
     {
       // Solve the block linear system
-      // |T(σ) U(σ)| |x1| = |b1|
-      // |A(σ) B(σ)| |x2|   |b2|
-      // x1 = T^-1 b1
-      // x2 = SS^-1 (b2 - A x1) where SS = (B - A T^-1 U) = - X^* X S^-1
-      // x1 = x1 - X S x2
+      // |T(σ)  T(σ) X S⁻¹| |x1| = |b1|
+      // |  Xᴴ         0  | |x2|   |b2|
+      // with S = σ I - H and G = Xᴴ X:
+      // x1 = T⁻¹ b1 + X G⁻¹ (b2 - Xᴴ T⁻¹ b1)
+      // x2 = -S G⁻¹ (b2 - Xᴴ T⁻¹ b1)
       opInv->Mult(b1, x1);
       if (k == 0)  // no deflation
       {
         return;
       }
-      x2.conservativeResize(k);
+      Eigen::VectorXcd y(k);
       for (int j = 0; j < k; j++)
       {
-        x2(j) = b2(j) - linalg::Dot(GetComm(), x1, X[j]);
+        y(j) = b2(j) - linalg::Dot(GetComm(), x1, X[j]);
       }
-      Eigen::MatrixXcd SS(k, k);
-      for (int i = 0; i < k; i++)
-      {
-        for (int j = 0; j < k; j++)
-        {
-          SS(i, j) = linalg::Dot(GetComm(), X[i], X[j]);
-        }
-      }
-      const Eigen::MatrixXcd S = eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H;
-      SS = -S.fullPivLu().solve(SS);
-      x2 = SS.fullPivLu().solve(x2);
-      const ComplexVector XSx2 = MatVecMult(X, S.fullPivLu().solve(x2));
-      linalg::AXPY(-1.0, XSx2, x1);
+      y = G_lu.solve(y);
+      x2 = -(eig_opInv * Eigen::MatrixXcd::Identity(k, k) - H) * y;
+      linalg::AXPY(1.0, MatVecMult(X, y), x1);
     };
 
     // Compute w0 = T^-1 c and normalize it. The w0 vector is only used as a
@@ -594,50 +647,135 @@ int QuasiNewtonSolver::Solve()
     double res = compute_residual(eig, v, v2, u, u2, A2n);
     double res_check = res;  // Residual at the previous preconditioner update check
 
-    int it = 0, diverged_it = 0;
-    while (it < nleps_it)
+    int it = 0, diverged_it = 0, stalled_windows = 0;
+    while (true)
     {
+      // End if residual below tolerance, for the extended eigenpair and for the eigenpair
+      // (λ, x) of T itself, T(λ) x = u: with deflation, x is not normalized, and ‖x‖ < 1
+      // when x lies near the span of the deflated eigenvectors.
+      double norm_x = 0.0;
+      if (res < rtol)
+      {
+        x = v;
+        if (k > 0)
+        {
+          const Eigen::MatrixXcd S = eig * Eigen::MatrixXcd::Identity(k, k) - H;
+          linalg::AXPY(1.0, MatVecMult(X, S.fullPivLu().solve(v2)), x);
+        }
+        norm_x = linalg::Norml2(GetComm(), x);
+      }
+      const bool converged = (res < rtol && linalg::Norml2(GetComm(), u) < rtol * norm_x);
+
+      // An attempt which does not converge ends when it has stalled in two windows in a row
+      // (with stall_exit), or at the iteration limit: once its last iterate is tested.
+      if (!converged && (stalled_windows >= 2 || it == nleps_it))
+      {
+        const bool stalled = (stalled_windows >= 2);
+        if (print > 0)
+        {
+          Mpi::Print(GetComm(),
+                     "Eigenvalue {:d}, Quasi-Newton {} {:d} iterations (residual norm "
+                     "{:.6e}), {}.\n",
+                     k, stalled ? "stalled after" : "did not converge in", it, res,
+                     next_attempt);
+        }
+        return stalled ? Outcome::STALLED : Outcome::FAILED;
+      }
       if (print > 0)
       {
         Mpi::Print(GetComm(),
                    "{:d} NLEPS (nconv={:d}, restart={:d}) residual norm {:.6e}\n", it, k,
                    restart, res);
       }
-
-      // End if residual below tolerance and eigenvalue above the target.
-      if (res < rtol)
+      if (converged)
       {
+        const bool in_range = (eig.imag() > sigma.imag());
+        // The eigenpair is deflated if its eigenvector is not in the span of the deflated
+        // eigenvectors (eigenvectors of distinct eigenvalues of a nonlinear eigenvalue
+        // problem can be linearly dependent). In that span, the invariant pair extended
+        // with it would not be minimal: its new column v / ‖v‖ would be rounding error,
+        // with the entries of H in 1 / ‖v‖, and the deflated problem of the next
+        // eigenpairs would be wrong.
+        const double scale = linalg::Norml2(GetComm(), v);
+        const bool deflate = (scale >= span_tol * norm_x);
+        // A deflated eigenpair is a new one: the deflated problem has the eigenvalues of T
+        // but those deflated, and an eigenvector out of the span of the deflated ones is
+        // that of an eigenvalue not deflated (another eigenvector of a degenerate one, or
+        // that of a distinct one, possibly within √tol and with a close eigenvector near an
+        // exceptional point). An eigenpair which is not deflated can be found again: it is
+        // one found before if its eigenvector lies in the span of the eigenvectors found
+        // with its eigenvalue, more than one for a degenerate eigenvalue (a combination of
+        // them is an eigenvector too). Its eigenvalue is taken as the same within √tol,
+        // wider than eig_tol: at an exceptional point (a defective eigenvalue), two
+        // eigenvalues converged to the tolerance agree only to about √tol; the test of the
+        // eigenvector tells distinct eigenpairs apart.
+        bool found_before = false;
+        if (in_range && !deflate)
+        {
+          std::vector<const ComplexVector *> same;
+          for (const auto &f : found)
+          {
+            if (std::abs(f.eig - eig) <= span_tol * std::abs(f.eig))
+            {
+              same.push_back(&f.x);
+            }
+          }
+          if (const int m = static_cast<int>(same.size()); m > 0)
+          {
+            // The projection P onto their span has ‖P x‖² = bᴴ Gs⁻¹ b, with b = Xsᴴ x and
+            // the Gram matrix Gs = Xsᴴ Xs of these eigenvectors Xs.
+            Eigen::MatrixXcd Gs(m, m);
+            Eigen::VectorXcd b(m);
+            for (int i = 0; i < m; i++)
+            {
+              b(i) = linalg::Dot(GetComm(), x, *same[i]);
+              for (int j = 0; j <= i; j++)
+              {
+                Gs(j, i) = linalg::Dot(GetComm(), *same[i], *same[j]);
+                Gs(i, j) = std::conj(Gs(j, i));
+              }
+            }
+            const double proj2 = std::real(b.dot(Gs.fullPivLu().solve(b)));
+            found_before = (proj2 >= 0.99 * 0.99 * norm_x * norm_x);
+          }
+        }
         if (print > 0)
         {
           Mpi::Print(GetComm(),
                      "Eigenvalue {:d}, Quasi-Newton converged in {:d} iterations "
-                     "({:.3e}{:+.3e}i).\n",
-                     k, it, eig.real(), eig.imag());
+                     "({:.3e}{:+.3e}i){}.\n",
+                     k, it, eig.real(), eig.imag(),
+                     found_before ? ", found before"
+                     : !deflate   ? ", in the span of the deflated eigenvectors"
+                                  : "");
         }
-        // Update the invariant pair with normalization.
-        const auto scale = linalg::Norml2(GetComm(), v);
-        v *= 1.0 / scale;
-        eigs.resize(k + 1);
-        eigs[k] = eig;
-        X.resize(k + 1);
-        X[k] = v;
-        H.conservativeResizeLike(Eigen::MatrixXd::Zero(k + 1, k + 1));
-        H.col(k).head(k) = v2 / scale;
-        H(k, k) = eig;
-        k++;
-        // If the eigenvalue is inside the desired range, increment initial guess index
-        // Otherwise, use the same initial guess again and increment number of desired
-        // eigenvalues.
-        if (eig.imag() > sigma.imag())
+        if (in_range && !found_before)
         {
-          guess_idx++;
+          found.push_back({eig, x, guess});
+          found.back().x *= 1.0 / norm_x;
         }
-        else
+        if (deflate)
         {
-          nev++;
+          // Update the invariant pair with normalization.
+          v *= 1.0 / scale;
+          X.resize(k + 1);
+          X[k] = v;
+          H.conservativeResizeLike(Eigen::MatrixXd::Zero(k + 1, k + 1));
+          H.col(k).head(k) = v2 / scale;
+          H(k, k) = eig;
+          G.conservativeResize(k + 1, k + 1);
+          for (int j = 0; j <= k; j++)
+          {
+            G(j, k) = linalg::Dot(GetComm(), X[k], X[j]);  // X[j]ᴴ X[k]
+            G(k, j) = std::conj(G(j, k));
+          }
+          G_lu.compute(G);
+          k++;
         }
-        restart = 0;  // reset restart counter
-        break;
+        return found_before ? Outcome::FOUND_BEFORE
+               : in_range   ? Outcome::FOUND
+               : deflate    ? Outcome::BELOW_DEFLATED
+                            : Outcome::BELOW;
       }
       // Stop if large residual for 10 consecutive iterations.
       diverged_it = (res > 0.9) ? diverged_it + 1 : 0;
@@ -647,11 +785,10 @@ int QuasiNewtonSolver::Solve()
         {
           Mpi::Print(GetComm(),
                      "Eigenvalue {:d}, Quasi-Newton not converging after {:d} iterations, "
-                     "restarting.\n",
-                     k, it);
+                     "{}.\n",
+                     k, it, next_attempt);
         }
-        restart++;
-        break;
+        return Outcome::FAILED;
       }
 
       // Compute w = J * v. The A2 finite difference is a matrix-free sum (each A2 may
@@ -738,9 +875,15 @@ int QuasiNewtonSolver::Solve()
       if (it > 0 && it % preconditioner_lag == 0)
       {
         update = (res > preconditioner_tol) || (res * (res / res_check) > rtol);
+        // A window of preconditioner_lag iterations stalls if it reduces the residual by
+        // less than 10% (below preconditioner_tol, the preconditioner is updated after
+        // such a window).
+        stalled_windows = (stall_exit && res > 0.9 * res_check) ? stalled_windows + 1 : 0;
         res_check = res;
       }
-      if (update)
+      // An attempt which has stalled in two windows in a row ends unless its new iterate
+      // has converged: either way, the preconditioner is not needed again.
+      if (update && stalled_windows < 2)
       {
         eig_opInv = eig;
         opA2 = (*funcA2)(eig_opInv);
@@ -759,70 +902,154 @@ int QuasiNewtonSolver::Solve()
       }
 
       it++;
-      if (it == nleps_it)
+    }
+  };
+
+  // Refines initial guess g (num_init_guess for the random guess) in up to max_restart + 1
+  // attempts, until one gives an eigenvalue above the target (for the random guess, each
+  // such eigenvalue starts the count again, until num_requested are found). A new attempt
+  // follows one which converges at or below the target, once its eigenpair is deflated,
+  // without a restart for the first max_restart of them: the eigenvalues below the target
+  // can be without number (as the gradient fields at λ = 0). For the random guess, the last
+  // one, none of them counts while no eigenvalue is found above the target: the search
+  // would end with none. Returns whether an attempt stalled while none gave an eigenvalue
+  // above the target.
+  auto Refine = [&](int g, bool stall_exit)
+  {
+    bool stalled = false;
+    int restart = 0, num_below = 0;
+    while (restart <= max_restart)
+    {
+      // With no deflated eigenpair, a new attempt from the same initial guess repeats the
+      // last one (the same guess and c vector, and no deflation component; exactly, unless
+      // the linear solves start from their last solution with "InitialGuess"), except for
+      // the random guess made of two initial guesses: the search moves on to the next guess
+      // instead. With fewer eigenvalues found than requested, a guess is always followed by
+      // another one (the random guess last).
+      const bool same_attempt = (k == 0) && (g < num_init_guess || num_init_guess < 3);
+      const char *next_attempt = (!same_attempt && restart < max_restart) ? "restarting"
+                                 : (g < num_init_guess) ? "moving on to the next guess"
+                                                        : "ending the search";
+      switch (Attempt(g, restart, stall_exit, next_attempt))
       {
-        if (print > 0)
+        case Outcome::FOUND:
+          // The random guess goes on, as a new one, until the requested number is found.
+          if (g < num_init_guess || NumFound() >= num_requested)
+          {
+            return false;
+          }
+          restart = 0;
+          break;
+        case Outcome::BELOW_DEFLATED:
+          restart = (num_below++ < max_restart || (g == num_init_guess && NumFound() == 0))
+                        ? 0
+                        : restart + 1;
+          break;
+        case Outcome::FOUND_BEFORE:
+        case Outcome::BELOW:
+          restart++;
+          break;
+        case Outcome::STALLED:
+          stalled = true;
+          restart = same_attempt ? max_restart + 1 : restart + 1;
+          break;
+        case Outcome::FAILED:
+          restart = same_attempt ? max_restart + 1 : restart + 1;
+          break;
+      }
+    }
+    return stalled;
+  };
+
+  // The initial guesses in the order of SetInitialGuess, with the stall exit.
+  std::vector<int> stalled;
+  int guess_idx = 0;
+  for (; guess_idx < num_init_guess && NumFound() < num_requested; guess_idx++)
+  {
+    if (Refine(guess_idx, true))
+    {
+      stalled.push_back(guess_idx);
+    }
+  }
+
+  // With fewer eigenvalues than requested, the guesses whose attempts stalled are refined
+  // again without the stall exit: an attempt which stalls for a while can still converge.
+  // Then the random guess.
+  std::size_t num_stalled_refined = 0;
+  for (; num_stalled_refined < stalled.size() && NumFound() < num_requested;
+       num_stalled_refined++)
+  {
+    if (print > 0 && num_stalled_refined == 0)
+    {
+      Mpi::Print(GetComm(), "Refining again the {:d} initial guess{} which stalled\n",
+                 stalled.size(), (stalled.size() > 1) ? "es" : "");
+    }
+    Refine(stalled[num_stalled_refined], false);
+  }
+  if (NumFound() < num_requested)
+  {
+    Refine(num_init_guess, false);
+  }
+
+  // The initial guesses left and those whose attempts stalled (not refined again), nearest
+  // the target first, each in one attempt if it is nearer the target than the eigenvalues
+  // found, with the stall exit: such an attempt rarely gives a nearer eigenvalue after a
+  // stall, and without the exit, one which does not converge runs to the iteration limit.
+  if (NumFound() >= num_requested)
+  {
+    std::vector<int> nearer(stalled.begin() + num_stalled_refined, stalled.end());
+    for (int i = guess_idx; i < num_init_guess; i++)
+    {
+      nearer.push_back(i);
+    }
+    std::ranges::stable_sort(nearer, [&](const auto i, const auto j)
+                             { return eigenvalues[i].imag() < eigenvalues[j].imag(); });
+    bool first = true;
+    for (auto pos = nearer.begin(); pos != nearer.end(); ++pos)
+    {
+      if (Nearer(*pos))
+      {
+        if (print > 0 && first)
         {
-          Mpi::Print(GetComm(),
-                     "Eigenvalue {:d}, Quasi-Newton did not converge in {:d} iterations, "
-                     "restarting.\n",
-                     k, nleps_it);
+          Mpi::Print(GetComm(), "Refining the initial guesses left which are nearer the "
+                                "target than the eigenvalues found\n");
         }
-        restart++;
+        first = false;
+        // An attempt which does not converge leaves the eigenvalues found, and so which of
+        // the next guesses are nearer the target.
+        const bool last = std::none_of(pos + 1, nearer.end(), Nearer);
+        Attempt(*pos, 0, true, last ? "ending the search" : "moving on to the next guess");
       }
     }
   }
-  nev = k;  // in case some guesses did not converge
-  if (nev == 0)
-  {
-    // No eigenpair converged: there is no invariant pair to extract eigenpairs from (and
-    // the Schur decomposition does not support an empty matrix).
-    eigenvalues.clear();
-    eigenvectors.clear();
-    perm = std::make_unique<int[]>(0);
-    RescaleEigenvectors(0);
-    return 0;
-  }
 
-  // Eigenpair extraction from the invariant pair (X, H).
-  Eigen::ComplexEigenSolver<Eigen::MatrixXcd> eps;
-  eps.compute(H);
-  // H eigenvectors are ordered arbitrarily, need to match them to order of X.
-  std::vector<int> order(nev), order_eigen(nev), order2(nev);
+  // The requested eigenpairs are the num_requested nearest the target of those found above
+  // it, and all those found with the eigenvalue of the last one, so that a degenerate
+  // eigenvalue is not split.
+  std::vector<std::size_t> order(found.size());
   std::iota(order.begin(), order.end(), 0);
-  std::iota(order_eigen.begin(), order_eigen.end(), 0);
-  std::iota(order2.begin(), order2.end(), 0);
-  std::ranges::sort(order, [&](auto l, auto r) { return eigs[l].imag() < eigs[r].imag(); });
-  std::ranges::sort(order_eigen, [&epseig = eps.eigenvalues()](auto l, auto r)
-                    { return epseig(l).imag() < epseig(r).imag(); });
-  std::ranges::sort(order2, [&](auto l, auto r) { return order[l] < order[r]; });
-
-  // Sort Eigen eigenvectors.
-  std::vector<Eigen::VectorXcd> Xeig;
-  for (int i = 0; i < nev; i++)
+  std::ranges::stable_sort(order, [&](auto l, auto r)
+                           { return found[l].eig.imag() < found[r].eig.imag(); });
+  std::size_t num_return = std::min(order.size(), static_cast<std::size_t>(num_requested));
+  while (num_return < order.size() &&
+         std::abs(found[order[num_return]].eig - found[order[num_return - 1]].eig) <=
+             eig_tol * std::abs(found[order[num_return - 1]].eig))
   {
-    Xeig.push_back(eps.eigenvectors().col(order_eigen[i]));
+    num_return++;
   }
-
-  // Recover the eigenvectors in the target range.
+  order.resize(num_return);
   eigenvalues.clear();
   eigenvectors.clear();
-  for (int i = 0; i < nev; i++)
+  for (const auto i : order)
   {
-    if (eigs[i].imag() > sigma.imag())
-    {
-      ComplexVector eigv = MatVecMult(X, Xeig[order2[i]]);
-      eigenvalues.push_back(eigs[i]);
-      eigenvectors.push_back(eigv);
-    }
+    eigenvalues.push_back(found[i].eig);
+    eigenvectors.push_back(std::move(found[i].x));
   }
   nev = eigenvalues.size();
 
-  // Get ordering of the reported eigenpairs.
+  // The reported eigenpairs are ordered by their imaginary part.
   perm = std::make_unique<int[]>(nev);
   std::iota(perm.get(), perm.get() + nev, 0);
-  std::sort(perm.get(), perm.get() + nev, [&eig = this->eigenvalues](auto l, auto r)
-            { return eig[l].imag() < eig[r].imag(); });
 
   // Compute the eigenpair residuals for eigenvalue λ.
   RescaleEigenvectors(nev);
