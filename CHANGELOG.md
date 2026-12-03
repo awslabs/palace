@@ -164,6 +164,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
     (`ReadSheetContacts`: index, x y z in the build frame and group of each SHEET contact, after
     the page's R3 to R5 on its archive).
+  - IDENTIFICATION v2, PACKAGE P7, THE READER ON THE SCHEMA PAGE OF RECORD (commit p7-4d;
+    draft 7c2, decision 2509; rulings P7-R38, SCH-R40, SCH-R48; reached by unit tests only):
+    the entry's rank (both families, null for an entry built for a box), substrate side,
+    problem record and its frames, the K record's domain, K-RECORD, a BUILT section's
+    convergence record, the NOT-BUILT forms of SCH-R45 (no box, no level, the slots from
+    `entry.json` alone) and OWNERSHIP; the cross terms `QX` (read, not used), a section's `C`
+    and `QC` (its CHECK), the moments of an OBLIQUE section entry built for a box (SYMMETRY);
+    TOPOLOGY; a group with far-face contacts only; BOX and RANK (R11, also in the JSON-only
+    read); the index's ranks by key. The product computes no key digest (SCH-R31). The test
+    stores are written by the page's reference tool (`test/identificationv2/p7store/`).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

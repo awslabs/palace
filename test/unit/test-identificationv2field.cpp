@@ -1,15 +1,18 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Identification v2, package P7, commit p7-3: the store reader of the application of stored
-// responses (design note 2.3, 2.4; ruling P7-R3; the shared schema page of record,
-// SCHEMA.md draft 6b) and the binary64 developer dump (MAJOR-3). The test library
-// test/data/identificationv2/p7/store/ was written by the schema lane's reference tool
-// (tools/schema2.py; store-MANIFEST.tsv): round 6's O4 window w0003, O4 cut w0001 (two
-// owned sub-slots), S7 window w0017 (three groups), and the section rep002-F as BUILT, WALL
-// and NOT-BUILT. Every planted fault is a copy of one build written again here, its archive
-// STORED with its CRC-32 made and both sha256 made again, so that only the planted check
-// can refuse it.
+// Identification v2, package P7, commits p7-3 and p7-4d: the store reader of the
+// application of stored responses (design note 2.3, 2.4; ruling P7-R3; the shared schema
+// page of record, SCHEMA.md draft 7c2, decision 2509) and the binary64 developer dump
+// (MAJOR-3). The test stores test/data/identificationv2/p7/store/ and store-product/ were
+// written by the schema lane's reference tool of record (tools/schema2.py, sha256
+// 39eb6424...) through test/identificationv2/p7store/make_store.py (store-MANIFEST.tsv): a
+// TEST library of round 6's O4 window w0003, O4 cut w0001 (two owned sub-slots), S7 window
+// w0017 (three groups) and the section rep002-F as BUILT, WALL and NOT-BUILT; a PRODUCT
+// library of a 3D representative REP (a stand-in problem record), an entry BOX built for a
+// box under it, a section SEC and an OBLIQUE section entry SBOX built for a box under SEC.
+// Every planted fault is a copy of one build written again here, its archive STORED with
+// its CRC-32 made and both sha256 made again, so that only the planted check can refuse it.
 
 #include <algorithm>
 #include <array>
@@ -64,6 +67,12 @@ bool Refuses(StoreRunKind run)
 fs::path StoreDir()
 {
   return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+
+// The product library of the fixture (make_store.py): REP, BOX, SEC, SBOX.
+fs::path ProductStoreDir()
+{
+  return StoreDir().parent_path() / "store-product";
 }
 
 std::string Bytes(const fs::path &path)
@@ -187,25 +196,32 @@ struct Planted
   std::function<void(std::string &)> text;  // an edit of entry.json's text (a NaN)
 };
 
-// The test library's builds by role: "window" (O4 w0003), "cut" (O4 cut w0001: two owned
-// sub-slots), "win3" (S7 win w0017: three groups), "section", "wall", "not-built".
+// The fixture's builds by role: of the test library "window" (O4 w0003), "cut" (O4 cut
+// w0001: two owned sub-slots), "win3" (S7 win w0017: three groups), "section", "wall",
+// "not-built"; of the product library "rep" (REP), "box" (BOX, its parent REP copied and
+// listed beside it), "sec" (SEC), "sbox" (SBOX, its parent SEC likewise).
 Planted CopyBuild(const fs::path &root, const std::string &role)
 {
-  const auto index = json::parse(Bytes(StoreDir() / "process-library.json"));
+  const bool product = role == "rep" || role == "box" || role == "sec" || role == "sbox";
+  const fs::path dir = product ? ProductStoreDir() : StoreDir();
+  const auto index = json::parse(Bytes(dir / "process-library.json"));
   for (const char *list : {"Entries3D", "Sections"})
   {
     for (const auto &row : index.at(list))
     {
       const auto entry =
-          json::parse(Bytes(StoreDir() / row.at("name").get<std::string>() / "entry.json"));
+          json::parse(Bytes(dir / row.at("name").get<std::string>() / "entry.json"));
       const std::string kind = entry.at("kind"), state = entry.at("state");
+      const bool box = !entry.at("box_of").is_null();
       const bool match =
           (role == "window" && kind == "window-plain" && entry.at("groups").size() == 1) ||
           (role == "cut" && kind == "corner-unrecorded" && entry.at("owned_slots") == 2) ||
           (role == "win3" && kind == "window-plain" && entry.at("groups").size() == 3) ||
           (role == "section" && kind == "section" && state == "BUILT") ||
           (role == "wall" && state == "WALL") ||
-          (role == "not-built" && state == "NOT-BUILT");
+          (role == "not-built" && state == "NOT-BUILT") ||
+          (product && (role == "rep" || role == "sec") == !box &&
+           (role == "rep" || role == "box") == (kind != "section"));
       if (!match)
       {
         continue;
@@ -213,8 +229,21 @@ Planted CopyBuild(const fs::path &root, const std::string &role)
       Planted p{root / role, index, row, entry, {}, std::string(list) == "Sections"};
       p.index["Entries3D"] = p.section ? json::array() : json::array({row});
       p.index["Sections"] = p.section ? json::array({row}) : json::array();
-      for (const auto &m : npy::ReadNpzMembers(
-               StoreDir() / row.at("name").get<std::string>() / "entry.npz"))
+      if (box)  // the parent listed and stored beside it (I4)
+      {
+        const std::string parent = entry.at("box_of").at("parent");
+        for (const auto &r : index.at(list))
+        {
+          if (r.at("name") == parent)
+          {
+            p.index[list].push_back(r);
+          }
+        }
+        fs::create_directories(p.store / parent);
+        fs::copy(dir / parent, p.store / parent, fs::copy_options::recursive);
+      }
+      for (const auto &m :
+           npy::ReadNpzMembers(dir / row.at("name").get<std::string>() / "entry.npz"))
       {
         p.members.push_back({m.name, m.file, 0});
       }
@@ -276,7 +305,7 @@ void WritePlanted(Planted &p)
     p.text(text);
   }
   WriteBytes(dir / "entry.json", text);
-  auto &row = p.index.at(p.section ? "Sections" : "Entries3D")[0];
+  auto &row = p.index.at(p.section ? "Sections" : "Entries3D")[0];  // the planted row first
   row["entry_json_sha256"] =
       p.keep_json_sha ? p.row.at("entry_json_sha256").get<std::string>() : Sha256Hex(text);
   if (p.list_twice)
@@ -417,37 +446,50 @@ TEST_CASE(
     "IdentificationV2 store: the arrays read equal the reference reader's bit for bit",
     "[identificationv2][Serial]")
 {
-  // store-arrays.json: per build, the sha256 of each array the reference reader
-  // (tools/schema2.py read_build) returns, its C-order bytes (lane bin/p7c2_digests.py).
-  // Every array the reader holds equals it; a section's s and w only are not held.
+  // store-arrays.json: per store and build, the sha256 of each array the reference reader
+  // (tools/schema2.py read_build) returns, its C-order bytes (make_store.py). Every array
+  // the reader holds equals it; the ones it reads and does not hold (QX: R3 only, page F2;
+  // the moments of a box entry: R9's SYMMETRY; a section's s and w: records) equal it as
+  // palace::npy reads them from the archive.
   const auto digests = json::parse(Bytes(StoreDir().parent_path() / "store-arrays.json"));
   StoreReadOptions options;
   options.developer = true;
-  const auto index = ReadStoreIndex(StoreDir(), options);
-  REQUIRE(!index.refusal);
-  std::size_t compared = 0;
-  for (const auto &row : index.rows)
+  std::size_t compared = 0, unheld = 0;
+  for (const auto &dir : {StoreDir(), ProductStoreDir()})
   {
-    CAPTURE(row.name);
-    const auto build = ReadStoredBuild(StoreDir(), index, row, false, options);
-    REQUIRE(!build.refusal);
-    const auto held = HeldArrays(build);
-    const auto &want = digests.at(row.name);
-    for (const auto &[name, digest] : want.items())
+    const auto index = ReadStoreIndex(dir, options);
+    REQUIRE(!index.refusal);
+    for (const auto &row : index.rows)
     {
-      CAPTURE(name);
-      if (row.family == "SECTION" && (name == "s" || name == "w"))
+      CAPTURE(row.name);
+      const auto build = ReadStoredBuild(dir, index, row, false, options);
+      REQUIRE(!build.refusal);
+      const auto held = HeldArrays(build);
+      const auto &want = digests.at(dir.filename().string()).at(row.name);
+      std::map<std::string, std::string> stored;  // the archive's arrays by palace::npy
+      for (const auto &m : npy::ReadNpzMembers(dir / row.name / "entry.npz"))
       {
-        CHECK(!held.count(name));
-        continue;
+        stored[m.name.substr(0, m.name.size() - 4)] = npy::ParseNpy(m.file).data;
       }
-      REQUIRE(held.count(name));
-      CHECK(Sha256Hex(held.at(name)) == digest.get<std::string>());
-      compared++;
+      CHECK(stored.size() == want.size());
+      for (const auto &[name, digest] : want.items())
+      {
+        CAPTURE(name);
+        CHECK(Sha256Hex(stored.at(name)) == digest.get<std::string>());
+        const bool read_only = name.starts_with("QX_s") || name.starts_with("M0_s") ||
+                               name.starts_with("M1_s") ||
+                               (row.family == "SECTION" && (name == "s" || name == "w"));
+        CHECK(held.count(name) == !read_only);
+        if (held.count(name))
+        {
+          CHECK(Sha256Hex(held.at(name)) == digest.get<std::string>());
+        }
+        (read_only ? unheld : compared)++;
+      }
     }
-    CHECK(held.size() + (row.family == "SECTION" ? 2 : 0) == want.size());
   }
-  CHECK(compared == 19 + 26 + 19 + 7 + 4 + 4);
+  CHECK(compared == 19 + 19 + 26 + 11 + 4 + 4 + 19 + 19 + 11 + 11);
+  CHECK(unheld == 6 + 6 + 9 + 5 + 2 + 2 + 6 + 6 + 5 + 11);
 }
 
 namespace
@@ -488,6 +530,250 @@ std::size_t VertexOfGroup(Planted &p, int g)
   const auto it = std::find(group.begin(), group.end(), g);
   REQUIRE(it != group.end());
   return it - group.begin();
+}
+
+// Drafts 7 to 7c2 (page B, I4, X1): the rank, the substrate side, a port field, the
+// problem record and its frames, the K record's domain, a BUILT section's convergence
+// record.
+std::vector<Plant> RecordPlants()
+{
+  const auto frame0 = [](Planted &p) -> json & { return p.entry["problem"]["frames"][0]; };
+  return {{"rank a boolean", "window", "FIELD-TYPE",
+           [](Planted &p) { p.entry["rank"] = true; }},
+          {"rank 1.5", "window", "FIELD-TYPE", [](Planted &p) { p.entry["rank"] = 1.5; }},
+          {"rank missing", "section", "FIELD-MISSING",
+           [](Planted &p) { p.entry.erase("rank"); }},
+          {"substrate_side 0", "window", "FIELD-TYPE",
+           [](Planted &p) { p.entry["substrate_side"] = 0; }},
+          {"a port field (decision 2493)", "rep", "FIELD-EXTRA",
+           [](Planted &p) { p.entry["junction_ports"] = json::array(); }},
+          {"a 3D entry without its problem field", "rep", "FIELD-MISSING",
+           [](Planted &p) { p.entry.erase("problem"); }},
+          {"the problem with members", "rep", "FIELD-EXTRA",
+           [](Planted &p) { p.entry["problem"]["members"] = json::array(); }},
+          {"problem.K_grow an integer", "rep", "FIELD-TYPE",
+           [](Planted &p) { p.entry["problem"]["K_grow"] = 0; }},
+          {"a reading that is not an object", "rep", "FIELD-TYPE",
+           [](Planted &p) { p.entry["problem"]["readings"][0] = 1.0; }},
+          {"a frame with a field z", "rep", "FIELD-EXTRA",
+           [frame0](Planted &p) { frame0(p)["z"] = 0.0; }},
+          {"a frame's M of an integer entry", "rep", "FIELD-TYPE",
+           [frame0](Planted &p) { frame0(p)["M"] = {{1, 0.0}, {0.0, 1.0}}; }},
+          {"a frame's M not orthonormal (1 + 1e-9)", "rep", "FIELD-TYPE",
+           [frame0](Planted &p) { frame0(p)["M"] = {{1.0 + 1e-9, 0.0}, {0.0, 1.0}}; }},
+          {"a frame's M not canonical (1e-13)", "rep", "FIELD-TYPE",
+           [frame0](Planted &p) { frame0(p)["M"] = {{1.0, 1e-13}, {0.0, 1.0}}; }},
+          {"a frame's O -0.0", "rep", "FIELD-TYPE",
+           [frame0](Planted &p) { frame0(p)["O"] = {-0.0, 0.0}; }},
+          {"one frame fewer than the readings", "rep", "FIELD-TYPE",
+           [](Planted &p) { p.entry["problem"]["frames"].erase(1); }},
+          {"the K record 160 with NONE", "rep", "FIELD-TYPE",
+           [](Planted &p) { p.entry["problem"]["K"] = 160; }},
+          {"a BUILT section not converted without its convergence", "sec", "FIELD-TYPE",
+           [](Planted &p) { p.entry["convergence"] = nullptr; }},
+          {"control: a BUILT 3D entry without its convergence (its reason in records/)",
+           "rep", "READ",
+           [](Planted &p) { REQUIRE(p.entry.at("convergence").is_null()); }}};
+}
+
+// R10 (B, T1, T2; P6-R28): the stored K's domain, K-RECORD, T2's metal_definition, the rank
+// against its row.
+std::vector<Plant> KRecordPlants()
+{
+  return {{"K 80 with K_cause UNDECIDED", "window", "STAMP",
+           [](Planted &p) { p.entry["K_cause"] = "UNDECIDED"; }},
+          {"the record's K 160, UNDECIDED, above the stored 80", "rep", "K-RECORD",
+           [](Planted &p)
+           {
+             p.entry["problem"]["K"] = 160;
+             p.entry["problem"]["K_cause"] = "UNDECIDED";
+           }},
+          {"a product entry without its problem record", "rep", "K-RECORD",
+           [](Planted &p) { p.entry["problem"] = nullptr; }},
+          {"a product section whose record holds no K", "sec", "K-RECORD",
+           [](Planted &p) { p.entry["smp"].erase("K"); }},
+          {"a product section whose record's K_grow is an integer", "sec", "K-RECORD",
+           [](Planted &p) { p.entry["smp"]["K_grow"] = 0; }},
+          {"recorded without metal_definition (T2)", "window", "STAMP-CLASS",
+           [](Planted &p) { p.entry["recorded"].erase("metal_definition"); }},
+          {"the row's rank not the entry's (3D)", "window", "LISTING",
+           [](Planted &p) { p.index["Entries3D"][0]["rank"] = 99; }},
+          {"the row's rank not the entry's (a section)", "section", "LISTING",
+           [](Planted &p) { p.index["Sections"][0]["rank"] = nullptr; }}};
+}
+
+// X1, X2, B (SCH-R45, R46): the NOT-BUILT forms, their levels, box and slots from
+// entry.json alone, with or without entry.npz; OWNERSHIP.
+std::vector<Plant> NotBuiltPlants()
+{
+  const auto bare = [](Planted &p) { p.entry["npz_sha256"] = nullptr; };  // no entry.npz
+  const auto empty = [bare](Planted &p)
+  {  // X1's empty form: no box, no archive, 0 / 0
+    bare(p);
+    p.entry["box"] = {{"lo", json::array()}, {"hi", json::array()}};
+    p.entry["limit"]["levels_um"] = json::array();
+    p.entry["groups"] = p.entry["rep_conductors"] = json::array();
+    p.entry["slots"] = p.entry["owned_slots"] = 0;
+    p.entry["not_built"]["end_words"] = json::object();
+  };
+  const auto slots = [](Planted &p, int n, int o)
+  {
+    p.entry["slots"] = n;
+    p.entry["owned_slots"] = o;
+  };
+  return {{"an empty box on a BUILT build", "window", "FIELD-TYPE", [](Planted &p)
+           { p.entry["box"] = {{"lo", json::array()}, {"hi", json::array()}}; }},
+          {"an empty box on a NOT-BUILT holding its basis", "not-built", "FIELD-TYPE",
+           [](Planted &p)
+           { p.entry["box"] = {{"lo", json::array()}, {"hi", json::array()}}; }},
+          {"lo [] with hi of two, no archive", "not-built", "FIELD-TYPE",
+           [bare](Planted &p) { bare(p), p.entry["box"]["lo"] = json::array(); }},
+          {"control: the empty form", "not-built", "READ", empty},
+          {"the empty form at slots 1 / 1", "not-built", "SLOTS",
+           [empty, slots](Planted &p) { empty(p), slots(p, 1, 1); }},
+          {"control: the mesher-refusal form (a box, no archive, no level)", "not-built",
+           "READ",
+           [bare](Planted &p) { bare(p), p.entry["limit"]["levels_um"] = json::array(); }},
+          {"control: OWNERSHIP at 0 / 0, no archive", "not-built", "READ",
+           [bare, slots](Planted &p)
+           { bare(p), slots(p, 0, 0), p.entry["not_built"]["cause"] = "OWNERSHIP"; }},
+          {"OWNERSHIP at S1's 1 / 1", "not-built", "SLOTS",
+           [bare](Planted &p) { bare(p), p.entry["not_built"]["cause"] = "OWNERSHIP"; }},
+          {"a NOT-BUILT at 2 / 1", "not-built", "SLOTS",
+           [slots](Planted &p) { slots(p, 2, 1); }},
+          {"a NOT-BUILT at 2 / 1, no archive", "not-built", "SLOTS",
+           [bare, slots](Planted &p) { bare(p), slots(p, 2, 1); }},
+          {"control: a NOT-BUILT at 0 / 0 holding its basis", "not-built", "READ",
+           [slots](Planted &p) { slots(p, 0, 0); }},
+          {"control: a NOT-BUILT with no level", "not-built", "READ",
+           [](Planted &p) { p.entry["limit"]["levels_um"] = json::array(); }},
+          {"a BUILT product section with no level", "sec", "LEVELS",
+           [](Planted &p) { p.entry["limit"]["levels_um"] = json::array(); }},
+          {"not_built.cause GAP-BAND (a chain word)", "not-built", "FIELD-TYPE",
+           [](Planted &p) { p.entry["not_built"]["cause"] = "GAP-BAND"; }}};
+}
+
+// F2, R3, N6, G6, R9 (drafts 7 to 7c2): QX (R3 only), a section's C and QC, the moments of
+// an OBLIQUE section entry built for a box, TOPOLOGY, a group with FAR-FACE contacts only.
+std::vector<Plant> MemberPlants()
+{
+  const auto drop = [](Planted &p, const std::string &array)
+  { std::erase_if(p.members, [&](const Member &m) { return m.name == array + ".npy"; }); };
+  return {
+      {"QX_s0_SA missing", "window", "MEMBER-MISSING",
+       [drop](Planted &p) { drop(p, "QX_s0_SA"); }},
+      {"QX_s0_MS of three rows", "window", "SHAPE",
+       [](Planted &p)
+       {
+         auto a = Get(p, "QX_s0_MS");
+         auto v = npy::Float64Values(a);
+         v.insert(v.end(), v.begin(), v.begin() + a.shape[1]);
+         Put(p, "QX_s0_MS", Typed("<f8", {3, a.shape[1]}, v));
+       }},
+      {"a NaN in QX_s0_MA", "window", "NONFINITE",
+       [](Planted &p) { EditF(p, "QX_s0_MA", [](auto &v) { v[1] = std::nan(""); }); }},
+      {"a section without C", "section", "MEMBER-MISSING",
+       [drop](Planted &p) { drop(p, "C"); }},
+      {"a section's CHECK energy off by 1e-6 (QC_s0_MS[0])", "section", "CHECK",
+       [](Planted &p) { EditF(p, "QC_s0_MS", [](auto &v) { v[0] *= 1.0 + 1e-6; }); }},
+      {"a section's CHECK2 energy off by 1e-6 (QC_s0_SA[1])", "section", "CHECK",
+       [](Planted &p) { EditF(p, "QC_s0_SA", [](auto &v) { v[1] *= 1.0 + 1e-6; }); }},
+      {"M0_s0_SA missing in an OBLIQUE box entry", "sbox", "MEMBER-MISSING",
+       [drop](Planted &p) { drop(p, "M0_s0_SA"); }},
+      {"a moment in a section not built for a box", "sec", "MEMBER-EXTRA", [](Planted &p)
+       { p.members.push_back({"M0_s0_SA.npy", Find(p, "Q_s0_SA").file, 0}); }},
+      {"M1_s0_MS asymmetric by 1e-9 of its largest", "sbox", "SYMMETRY",
+       [](Planted &p)
+       {
+         EditF(p, "M1_s0_MS",
+               [](auto &q)
+               {
+                 const double big =
+                     std::abs(*std::max_element(q.begin(), q.end(), [](double a, double b)
+                                                { return std::abs(a) < std::abs(b); }));
+                 q[1] += 1e-9 * big;
+               });
+       }},
+      {"a triangle repeated (N6)", "window", "TOPOLOGY",
+       [](Planted &p)
+       {
+         auto a = Get(p, "T");
+         auto t = npy::Int32Values(a);
+         t.insert(t.end(), t.begin(), t.begin() + 3);
+         Put(p, "T", Typed("<i4", {a.shape[0] + 1, 3}, t));
+       }},
+      {"a group with FAR-FACE contacts only (G6)", "win3", "NO-SHEET-CONTACT",
+       [](Planted &p)
+       {
+         const auto group = npy::Int32Values(Get(p, "group"));
+         auto a = Get(p, "sheet");
+         auto sheet = npy::UInt8Values(a);
+         for (std::size_t v = 0; v < group.size(); v++)
+         {
+           sheet[v] = (group[v] == 2) ? 2 : sheet[v];
+         }
+         Put(p, "sheet", Typed("|u1", a.shape, sheet));
+       }}};
+}
+
+// I4, R11 (SCH-R33, R36, R37): an entry built for a box (its parent, its region against the
+// model box) and the rank; KEY is the Python tools' alone (SCH-R31): never refused here.
+std::vector<Plant> BoxPlants()
+{
+  const auto region = [](Planted &p) -> json & { return p.entry["box_of"]["region"]; };
+  const auto box = [](Planted &p, const char *side, int i)
+  { return p.entry["box"][side][i].get<double>(); };
+  const auto ranked = [](Planted &p, const json &rank)
+  {
+    p.entry["rank"] = rank;
+    for (auto &row : p.index[p.section ? "Sections" : "Entries3D"])
+    {
+      row["rank"] = (row["name"] == p.row["name"]) ? rank : row["rank"];
+    }
+  };
+  return {{"a 3D region without M", "box", "FIELD-MISSING",
+           [region](Planted &p) { region(p).erase("M"); }},
+          {"box_of without declared", "box", "FIELD-MISSING",
+           [](Planted &p) { p.entry["box_of"].erase("declared"); }},
+          {"a section region inside 0", "sbox", "FIELD-TYPE",
+           [region](Planted &p) { region(p)["inside"] = 0; }},
+          {"a section region cut ACROSS", "sbox", "FIELD-TYPE",
+           [region](Planted &p) { region(p)["cut"] = "ACROSS"; }},
+          {"a parent not listed", "box", "BOX",
+           [](Planted &p) { p.entry["box_of"]["parent"] = "3d/none/b0001"; }},
+          {"a 3D region above the model box", "box", "BOX",
+           [region, box](Planted &p)
+           {
+             region(p)["lo"][2] = box(p, "hi", 2) + 1.0;
+             region(p)["hi"][2] = box(p, "hi", 2) + 2.0;
+           }},
+          {"a 3D region holding the whole model box", "box", "BOX",
+           [region, box](Planted &p)
+           {
+             for (int i = 0; i < 3; i++)
+             {
+               region(p)["lo"][i] = box(p, "lo", i) - 1.0;
+               region(p)["hi"][i] = box(p, "hi", i) + 1.0;
+             }
+           }},
+          {"a 3D region of M not orthonormal (1 + 1e-9)", "box", "BOX",
+           [region](Planted &p) { region(p)["M"] = {{1.0 + 1e-9, 0.0}, {0.0, 1.0}}; }},
+          {"a section interval beyond the 2D box", "sbox", "BOX",
+           [region, box](Planted &p) { region(p)["interval"][1] = box(p, "hi", 0) + 1.0; }},
+          {"an OBLIQUE interval of one point", "sbox", "BOX",
+           [region](Planted &p) { region(p)["interval"][1] = region(p)["interval"][0]; }},
+          {"a z range beside the 2D box's y range", "sbox", "BOX", [region, box](Planted &p)
+           { region(p)["z"] = {box(p, "hi", 1) + 1.0, box(p, "hi", 1) + 2.0}; }},
+          {"control: a z range meeting the y range", "sbox", "READ",
+           [region, box](Planted &p)
+           { region(p)["z"] = {box(p, "lo", 1), box(p, "hi", 1)}; }},
+          {"an entry built for a box with a rank", "box", "RANK",
+           [ranked](Planted &p) { ranked(p, 5); }},
+          {"a product entry not built for a box without a rank", "rep", "RANK",
+           [ranked](Planted &p) { ranked(p, nullptr); }},
+          {"control: a key not its problem's digest (KEY: the Python tools)", "rep", "READ",
+           [](Planted &p)
+           { p.entry["key"] = p.index["Entries3D"][0]["key"] = std::string(64, '0'); }}};
 }
 
 // R1: entry.json's fields, their nested objects and enumerations, the levels, the pairing.
@@ -726,9 +1012,9 @@ void AddSecondGroup(Planted &p)
   for (auto &m : p.members)
   {
     const std::string name = m.name.substr(0, m.name.size() - 4);
-    if (name.starts_with("Q_s") || name == "C")
+    if (name.starts_with("Q_s") || name == "C" || name.starts_with("QX_s"))
     {
-      pad(name, name != "C");
+      pad(name, name.starts_with("Q_s"));
     }
   }
   const auto V = Get(p, "V");
@@ -808,10 +1094,7 @@ std::vector<Plant> BasisPlants()
 std::vector<Plant> ResponseAndStampPlants()
 {
   const auto product = [](Planted &p, bool served)
-  {  // a product entry carries its levels (page draft 6b: [] only for a converted entry)
-    p.index["Test"] = false;
-    p.entry["converted_from"] = nullptr;
-    p.entry["limit"]["levels_um"] = {0.002, 0.001};
+  {  // REP, a product build of the product library, served or not
     p.index["Entries3D"][0]["served"] = served;
   };
   return {{"Q_s0_SA asymmetric by 1e-9 of its largest", "window", "SYMMETRY",
@@ -878,17 +1161,17 @@ std::vector<Plant> ResponseAndStampPlants()
              p.index["Test"] = false;
              p.index["Entries3D"][0]["served"] = true;
            }},
-          {"a product build in a test library", "window", "CONVERTED",
+          {"a product build in a test library", "rep", "CONVERTED",
            [](Planted &p)
            {
-             p.entry["converted_from"] = nullptr;
-             p.entry["limit"]["levels_um"] = {0.002, 0.001};
+             p.index["Test"] = true;
+             p.index["Entries3D"][0]["served"] = false;
            }},
           {"a served build in a test library", "window", "SERVED",
            [](Planted &p) { p.index["Entries3D"][0]["served"] = true; }},
-          {"a product library whose key has no served build", "window", "SERVED",
+          {"a product library whose key has no served build", "rep", "SERVED",
            [product](Planted &p) { product(p, false); }},
-          {"control: that build served in a product library", "window", "READ",
+          {"control: that build served in a product library", "rep", "READ",
            [product](Planted &p) { product(p, true); }}};
 }
 
@@ -938,7 +1221,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   options.check_npz_sha256 = true;
   std::vector<Plant> plants;
   for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
-                    ResponseAndStampPlants(), ListingAndIndexPlants()})
+                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
+                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants()})
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
@@ -957,8 +1241,50 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     names.insert(want);
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 83);
-  CHECK(names.size() == 40);
+  CHECK(plants.size() == 149);
+  CHECK(names.size() == 45);
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: the index's ranks by key and its order (I3, R11)",
+                 "[identificationv2][Serial]")
+{
+  // R11's RANK, the index's half (T15-R26): per list, a key whose builds carry two ranks,
+  // or a rank two keys carry, is refused by key; the one order is the index writer's
+  // contract (INDEX-ORDER, SCH-R38, never a reader's refusal): a reversed index is READ.
+  StoreReadOptions options;
+  options.developer = true;
+  const auto copy = [&](const std::string &tag)
+  {
+    fs::copy(StoreDir(), temp_dir / tag, fs::copy_options::recursive);
+    return std::pair{temp_dir / tag,
+                     json::parse(Bytes(temp_dir / tag / "process-library.json"))};
+  };
+  const auto rerank = [](const fs::path &d, json &row, const json &rank)
+  {
+    auto e = json::parse(Bytes(d / row.at("name").get<std::string>() / "entry.json"));
+    row["rank"] = e["rank"] = rank;
+    const auto text = e.dump(1);
+    WriteBytes(d / row.at("name").get<std::string>() / "entry.json", text);
+    row["entry_json_sha256"] = Sha256Hex(text);
+  };
+  auto [reversed, a] = copy("reversed");
+  std::reverse(a["Entries3D"].begin(), a["Entries3D"].end());
+  std::reverse(a["Sections"].begin(), a["Sections"].end());
+  WriteBytes(reversed / "process-library.json", a.dump(1));
+  CHECK(Word(reversed, options) == "READ");
+  auto [shared, b] = copy("shared");  // two 3D keys of one rank
+  rerank(shared, b["Entries3D"][1], b["Entries3D"][0]["rank"]);
+  WriteBytes(shared / "process-library.json", b.dump(1));
+  CHECK(Word(shared, options) == "REFUSED RANK; REFUSED RANK");
+  CHECK(ReadStoreWords(shared, options)
+            .at("key " + b["Entries3D"][1]["key"].get<std::string>()) == "REFUSED RANK");
+  auto [two, c] = copy("two");  // one section key, its WALL build of another rank
+  auto &wall = *std::find_if(c["Sections"].begin(), c["Sections"].end(),
+                             [](const json &r) { return r["state"] == "WALL"; });
+  rerank(two, wall, wall["rank"].get<int>() + 7);
+  WriteBytes(two / "process-library.json", c.dump(1));
+  CHECK(Word(two, options) == "REFUSED RANK");
 }
 
 namespace
@@ -1625,7 +1951,7 @@ namespace
 const std::set<std::string> kArchiveChecksR3R5 = {
     "ZIP",   "CRC",   "DEFLATED", "MEMBER-MISSING", "MEMBER-EXTRA", "NPY-FORMAT",
     "DTYPE", "ORDER", "SHAPE",    "CHECK-IN-Q",     "NONFINITE",    "ZERO",
-    "FRAME", "INDEX", "SHEET",    "DEGENERATE",     "GROUPS"};
+    "FRAME", "INDEX", "SHEET",    "DEGENERATE",     "TOPOLOGY",     "GROUPS"};
 const std::set<std::string> kArchiveChecksR6R9 = {
     "NORMAL-INWARD", "NO-CONTACT",  "NO-SHEET-CONTACT", "NO-SHARED-GROUP",
     "BASIS",         "ORTHONORMAL", "SYMMETRY",         "CHECK",
@@ -1648,7 +1974,8 @@ std::vector<Plant> AllPlants()
 {
   std::vector<Plant> plants;
   for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
-                    ResponseAndStampPlants(), ListingAndIndexPlants()})
+                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
+                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants()})
   {
     plants.insert(plants.end(), part.begin(), part.end());
   }
@@ -1700,9 +2027,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 83);
-  CHECK(same == 40);  // the plants of R1, R2, R10 and the index
-  CHECK(read == 43);  // the archive's plants, which a JSON-only read does not see
+  CHECK(plants.size() == 149);
+  CHECK(same == 91);  // the plants of R1, R2, R10, R11 and the index
+  CHECK(read == 58);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
   WritePlanted(p);
@@ -1769,9 +2096,11 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
       fs::remove_all(p.store.parent_path());
       continue;
     }
-    const auto contacts =
-        ReadSheetContacts(p.store, ReadStoredBuild(p.store, planted, planted.rows.at(0),
-                                                   planted.rows.size() > 1, json_only));
+    const auto twice =
+        std::count_if(planted.rows.begin(), planted.rows.end(),
+                      [&](const auto &r) { return r.name == planted.rows.at(0).name; }) > 1;
+    const auto contacts = ReadSheetContacts(
+        p.store, ReadStoredBuild(p.store, planted, planted.rows.at(0), twice, json_only));
     const auto got = contacts.refusal ? contacts.refusal->check : std::string("READ");
     const bool json_stage = !ArchiveStage(check) && check != "READ";
     const std::string want = json_stage                           ? check
@@ -1783,7 +2112,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 65);  // R1 to R5, and the sections' FIELD-TYPE
-  CHECK(read == 12);     // R6 to R9 and NPZ-SHA: placed, then refused by the full read
-  CHECK(skipped == 6);   // the index refused: no build read
+  CHECK(refused == 128);  // R1 to R5, R10, R11 and the sections' FIELD-TYPE
+  CHECK(read == 15);      // R6 to R9 and NPZ-SHA: placed, then refused by the full read
+  CHECK(skipped == 6);    // the index refused: no build read
 }

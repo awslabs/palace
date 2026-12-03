@@ -36,9 +36,11 @@ namespace identv2
 // THE MESH SIDE OF THE APPLICATION OF STORED RESPONSES (package P7; design note 12). This
 // unit reads the stored library (commit p7-3; ruling P7-R3): the index and, per build, its
 // entry.json and entry.npz in the form of the shared schema page of record
-// (v1/lanes/idv2-schema/SCHEMA.md, draft 6b, decision 2488), every check of the page's
-// section R run in its order, each refusal by the page's name. records/ is never opened.
-// The mesh side (commit p7-4a; below the dump) places and locates the stored walls.
+// (v1/lanes/idv2-schema/SCHEMA.md, draft 7c2, decision 2509), every check of the page's
+// section R the reader owns run in its order, each refusal by the page's name (the key
+// digest, F4's sequences, the cross terms and the 256-row bound are the Python tools'
+// alone: SCH-R31, R9). records/ is never opened. The mesh side (commit p7-4a; below the
+// dump) places and locates the stored walls.
 //
 
 // A refusal by a check of the schema page: the check's name (its section R: VERSION,
@@ -52,19 +54,21 @@ struct StoreRefusal
 inline constexpr const char *kStoreRefusalReason = "STAMP";
 
 // One listed build, as its index row names it (page I3): family "3D" (Entries3D, with its
-// kind) or "SECTION" (Sections, with its rank).
+// kind) or "SECTION" (Sections); its rank (a key's, both lists), none for an entry built
+// for a box (I4).
 struct StoreIndexRow
 {
   std::string family, key, kind, name, entry_json_sha256, state;
   bool served = false;
-  int rank = -1;
+  std::optional<int> rank;
 };
 
 // THE INDEX <store>/process-library.json (page I3, Version 4), read once a run. `fields`:
 // the file as read (an entry's compared stamps equal its fields as JSON values, T1); the
-// rows of Entries3D then Sections as listed; per key whose served marks break SCH-R16 (a
-// product library: not exactly one served build of the key) the refusal SERVED. A refused
-// index
+// rows of Entries3D then Sections as listed; per key the refusal of the index's half of
+// R11 and I3: SERVED where its served marks break SCH-R16 (a product library: not exactly
+// one served build of the key and family), else RANK (a key of two ranks, or a rank of two
+// keys, in one list). A refused index
 // (`refusal` set) holds nothing else.
 struct StoreIndex
 {
@@ -90,7 +94,7 @@ enum class StoreRunKind : std::uint8_t
 // (TEST-LIBRARY, SCH-R16). check_npz_sha256: entry.json's npz_sha256 checked against the
 // archive (NPZ-SHA, page F5 (1): the product checks it only under a developer option).
 // json_only: THE JSON-ONLY READ of a build (ruling P6-R24 (a); the lookup's key data at
-// load): the page's R1, R2 and R10 alone, no archive opened (has_arrays false; its
+// load): the page's R1, R2, R10 and R11 alone, no archive opened (has_arrays false; its
 // archive's checks R3 to R9 run at the build's full read, which may still refuse it).
 struct StoreReadOptions
 {
@@ -126,8 +130,9 @@ std::vector<WallComponent> FindWallComponents(std::span<const std::int32_t> tria
                                               std::span<const std::uint8_t> sheet);
 
 // Rulings P7-R30, R31 and SCH-R29 (= P7M-R14; the anchor rule is order-free) on the
-// components: NO-SHEET-CONTACT (a component without a SHEET contact, or no SHEET contact of
-// group 0) for every run; for a run in refused_runs, NO-SHARED-GROUP when a component is
+// components: NO-SHEET-CONTACT (a component without a SHEET contact, no SHEET contact of
+// group 0, or a group with FAR-FACE contacts only: page G6) for every run; for a run in
+// refused_runs, NO-SHARED-GROUP when a component is
 // not ANCHORED: it holds no SHEET contact of group 0 nor of a group that has a SHEET
 // contact on a component holding one of group 0 (SHEET contacts only on both sides: a
 // far-face contact anchors nothing until measured, P7M-R13). std::nullopt: none.
@@ -152,11 +157,11 @@ std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &
 // every slot's responses, a NOT-BUILT or WALL one with its basis alone: X1, X4), what the
 // core's at-load checks make of it (design note 2.4), and the page's arrays the core does
 // not hold: per vertex the sheet flag (3D: 0 free, 1 SHEET, 2 FAR-FACE), CHECK2's
-// combination (C's row 1) and per response both check energies (QC), and per owned sub-slot
-// its distinct segments (seg_s<i>, two ends x y z each). A sub-slot's segments enter
-// StoredEntry as one polyline per chain of segments joined end to end at equal points (a
-// sub-slot can hold separate pieces); a 3D wall's components (information, P7-R31). A
-// refused build holds its refusal and nothing to serve.
+// combination (C's row 1) and per response both check energies (QC; both families, F4), and
+// per owned sub-slot its distinct segments (seg_s<i>, two ends x y z each). A sub-slot's
+// segments enter StoredEntry as one polyline per chain of segments joined end to end at
+// equal points (a sub-slot can hold separate pieces); a 3D wall's components (information,
+// P7-R31). A refused build holds its refusal and nothing to serve.
 struct StoredBuild
 {
   StoreIndexRow row;
@@ -173,11 +178,12 @@ struct StoredBuild
 };
 
 // Read one listed build: every check of the page's section R in its order, R1 (entry.json)
-// to R10 (the stamps against the index, the Test flag, the listing), and between R7 and R8
-// WallComponentRefusal on a 3D wall's components (NO-SHEET-CONTACT for every run,
-// NO-SHARED-GROUP for a Maxwell run only); then the core's PrepareStoredEntry.
+// to R10 (the stamps against the index, the Test flag, the listing) and R11 (BOX, RANK),
+// and between R7 and R8 WallComponentRefusal on a 3D wall's components (NO-SHEET-CONTACT
+// for every run, NO-SHARED-GROUP for a Maxwell run only); then the core's
+// PrepareStoredEntry. A NOT-BUILT build without entry.npz: R9's SLOTS from entry.json.
 // `listed_twice`: its name is listed more than once (LISTING). With options.json_only: R1,
-// R2 and R10 alone (ruling P6-R24 (a)).
+// R2, R10 and R11 alone (ruling P6-R24 (a)).
 StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options);
