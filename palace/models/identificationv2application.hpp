@@ -77,16 +77,19 @@ inline constexpr double kStoredResponseSymmetryBar = 1.0e-12;
 inline constexpr double kStoredCheckEnergyBar = 1.0e-9;
 
 // What the load makes of an entry (design note 2.4, 4.1): accepted, or refused to the
-// fallback with reason STAMP (SPEC S1.57) and the check that failed; the mode rows and each
-// group's lift row (-1 for the reference group) in the stored order; the mass products of
-// the gauge, made at load (design note 4.1, the vertex form, ruling P7-R23): M 1 and, per
-// group k = 1 .. G - 1, M l_k (l_k the whole lift row; block k - 1), one value per vertex
-// each (G vectors of the wall's size an entry). Nothing is recomputed from a basis: the
-// stored rows are the ones the responses are over.
+// fallback with reason STAMP (SPEC S1.57), the check that failed in `refusal` and its name
+// in `check` (the schema page's R8 / R9: BASIS, ORTHONORMAL, SYMMETRY, CHECK; STRUCTURE for
+// the sizes, indices and finite values the store reader checks before); the mode rows and
+// each group's lift row (-1 for the reference group) in the stored order; the mass products
+// of the gauge, made at load (design note 4.1, the vertex form, ruling P7-R23): M 1 and,
+// per group k = 1 .. G - 1, M l_k (l_k the whole lift row; block k - 1), one value per
+// vertex each (G vectors of the wall's size an entry). Nothing is recomputed from a basis:
+// the stored rows are the ones the responses are over.
 struct PreparedEntry
 {
   bool accepted = false;
   std::string refusal;
+  std::string check;
   std::vector<int> mode_row;
   std::vector<int> lift_row;
   std::vector<double> mass_reference;

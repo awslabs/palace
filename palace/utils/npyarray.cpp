@@ -12,11 +12,26 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <sstream>
+#include <stdexcept>
 #include <mfem.hpp>
 #if defined(MFEM_USE_ZLIB)
 #include <zlib.h>
 #endif
 #include "utils/outputfile.hpp"
+
+// A file that cannot be read throws std::runtime_error with the message, in every build
+// (MFEM_VERIFY ends a build whose MFEM does not throw: the store reader refuses by name).
+#define NPY_VERIFY(condition, message)              \
+  do                                                \
+  {                                                 \
+    if (!(condition))                               \
+    {                                               \
+      std::ostringstream npy_message_;              \
+      npy_message_ << message;                      \
+      throw std::runtime_error(npy_message_.str()); \
+    }                                               \
+  } while (false)
 
 namespace palace::npy
 {
@@ -27,7 +42,8 @@ namespace
 // The unsigned little-endian integer of `bytes` bytes at `at`, inside `text` (checked).
 std::uint64_t ReadLittle(std::string_view text, std::size_t at, int bytes, const char *what)
 {
-  MFEM_VERIFY(at + bytes <= text.size(), "NumPy file: " << what << " lies past its end!");
+  NPY_VERIFY(at <= text.size() && static_cast<std::size_t>(bytes) <= text.size() - at,
+             "NumPy file: " << what << " lies past its end!");
   std::uint64_t value = 0;
   for (int i = bytes - 1; i >= 0; i--)
   {
@@ -42,6 +58,7 @@ std::size_t ElementCount(const std::vector<std::size_t> &shape)
   std::size_t count = 1;
   for (const auto n : shape)
   {
+    NPY_VERIFY(n == 0 || count <= SIZE_MAX / n, "NumPy file: the shape's count overflows!");
     count *= n;
   }
   return count;
@@ -55,7 +72,7 @@ std::size_t ItemSize(const std::string &descr)
   const bool simple = descr.size() >= 3 && std::strchr("<>|=", descr[0]) &&
                       std::isalpha(static_cast<unsigned char>(descr[1])) &&
                       descr.find_first_not_of("0123456789", 2) == std::string::npos;
-  MFEM_VERIFY(simple, "NumPy file: dtype '" << descr << "' is not a simple dtype!");
+  NPY_VERIFY(simple, "NumPy file: dtype '" << descr << "' is not a simple dtype!");
   const std::size_t n = std::stoull(descr.substr(2));
   return descr[1] == 'U' ? 4 * n : n;
 }
@@ -66,16 +83,15 @@ std::size_t ItemSize(const std::string &descr)
 std::string_view HeaderValue(std::string_view dict, std::string_view key, char end)
 {
   const auto at = dict.find("'" + std::string(key) + "':");
-  MFEM_VERIFY(at != std::string_view::npos, "NumPy file: header without '" << key << "'!");
+  NPY_VERIFY(at != std::string_view::npos, "NumPy file: header without '" << key << "'!");
   auto from = dict.find_first_not_of(' ', at + key.size() + 3);
-  MFEM_VERIFY(from != std::string_view::npos,
-              "NumPy file: header ends at '" << key << "'!");
+  NPY_VERIFY(from != std::string_view::npos, "NumPy file: header ends at '" << key << "'!");
   if (end != ',')
   {
     from++;  // past the opening quote or parenthesis
   }
   const auto to = dict.find(end, from);
-  MFEM_VERIFY(to != std::string_view::npos, "NumPy file: '" << key << "' is not closed!");
+  NPY_VERIFY(to != std::string_view::npos, "NumPy file: '" << key << "' is not closed!");
   return dict.substr(from, to - from);
 }
 
@@ -93,9 +109,10 @@ std::string ShapeText(const std::vector<std::size_t> &shape)
 // The data hold exactly the elements of the shape.
 void CheckDataSize(const NpyArray &array)
 {
-  MFEM_VERIFY(array.data.size() == ElementCount(array.shape) * ItemSize(array.descr),
-              "NumPy file: " << array.data.size() << " data bytes for shape "
-                             << ShapeText(array.shape) << " of '" << array.descr << "'!");
+  const std::size_t count = ElementCount(array.shape), item = ItemSize(array.descr);
+  NPY_VERIFY((item == 0 || count <= SIZE_MAX / item) && array.data.size() == count * item,
+             "NumPy file: " << array.data.size() << " data bytes for shape "
+                            << ShapeText(array.shape) << " of '" << array.descr << "'!");
 }
 
 // The shape from the text between the tuple's parentheses.
@@ -165,10 +182,10 @@ std::string Inflate(std::string_view packed, std::size_t size, const std::string
 {
   std::string out(size, '\0');
 #if defined(MFEM_USE_ZLIB)
-  MFEM_VERIFY(packed.size() <= UINT_MAX && size <= UINT_MAX,
-              where << ": a member above 4 GiB is not read!");
+  NPY_VERIFY(packed.size() <= UINT_MAX && size <= UINT_MAX,
+             where << ": a member above 4 GiB is not read!");
   z_stream z{};
-  MFEM_VERIFY(inflateInit2(&z, -MAX_WBITS) == Z_OK, where << ": inflateInit2 failed!");
+  NPY_VERIFY(inflateInit2(&z, -MAX_WBITS) == Z_OK, where << ": inflateInit2 failed!");
   z.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(packed.data()));
   z.avail_in = static_cast<uInt>(packed.size());
   z.next_out = reinterpret_cast<Bytef *>(out.data());
@@ -176,8 +193,8 @@ std::string Inflate(std::string_view packed, std::size_t size, const std::string
   const int status = inflate(&z, Z_FINISH);
   const auto written = z.total_out;
   inflateEnd(&z);
-  MFEM_VERIFY(status == Z_STREAM_END && written == size,
-              where << ": the deflated data do not inflate to their stated size!");
+  NPY_VERIFY(status == Z_STREAM_END && written == size,
+             where << ": the deflated data do not inflate to their stated size!");
 #else
   static_cast<void>(packed);
   MFEM_ABORT(where << ": a deflated member needs a build with zlib!");
@@ -195,13 +212,12 @@ struct ZipEntry
 // The central-directory entry at `at` (ZIP64 sizes and offset from its extra field 0x0001).
 ZipEntry ParseZipEntry(std::string_view file, std::size_t at, std::size_t &next)
 {
-  MFEM_VERIFY(ReadLittle(file, at, 4, "a ZIP entry") == 0x02014b50,
-              "NumPy .npz: bad ZIP central-directory entry!");
+  NPY_VERIFY(ReadLittle(file, at, 4, "a ZIP entry") == 0x02014b50,
+             "NumPy .npz: bad ZIP central-directory entry!");
   const auto rd = [&](std::size_t o, int n)
   { return ReadLittle(file, at + o, n, "a ZIP entry"); };
   const std::size_t n_name = rd(28, 2), n_extra = rd(30, 2), n_comment = rd(32, 2);
-  MFEM_VERIFY(at + 46 + n_name <= file.size(),
-              "NumPy .npz: a ZIP entry lies past its end!");
+  NPY_VERIFY(at + 46 + n_name <= file.size(), "NumPy .npz: a ZIP entry lies past its end!");
   ZipEntry e{std::string(file.substr(at + 46, n_name)),
              rd(10, 2),
              rd(8, 2),
@@ -228,48 +244,70 @@ ZipEntry ParseZipEntry(std::string_view file, std::size_t at, std::size_t &next)
   return e;
 }
 
-// The bytes of a member (stored or deflated), its size and CRC-32 checked.
-std::string MemberBytes(std::string_view file, const ZipEntry &e, const std::string &where)
+// The packed bytes of a member: its local header read, an encrypted member refused, the
+// data inside the file.
+std::string_view PackedMember(std::string_view file, const ZipEntry &e,
+                              const std::string &where)
 {
-  MFEM_VERIFY(ReadLittle(file, e.offset, 4, "a ZIP local header") == 0x04034b50,
-              where << ": bad ZIP local header!");
-  MFEM_VERIFY((e.flags & 1) == 0, where << ": an encrypted ZIP member!");
+  NPY_VERIFY(ReadLittle(file, e.offset, 4, "a ZIP local header") == 0x04034b50,
+             where << ": bad ZIP local header!");
+  NPY_VERIFY((e.flags & 1) == 0, where << ": an encrypted ZIP member!");
   const std::size_t data = e.offset + 30 +
                            ReadLittle(file, e.offset + 26, 2, "a ZIP name") +
                            ReadLittle(file, e.offset + 28, 2, "a ZIP extra");
-  MFEM_VERIFY(data + e.packed_size <= file.size(),
-              where << ": the member lies past the end!");
-  const auto packed = file.substr(data, e.packed_size);
-  MFEM_VERIFY(e.method == 0 || e.method == 8,
-              where << ": ZIP method " << e.method
-                    << " (only stored and deflated are read)!");
+  NPY_VERIFY(data <= file.size() && e.packed_size <= file.size() - data,
+             where << ": the member lies past the end!");
+  return file.substr(data, e.packed_size);
+}
+
+// The bytes of a member (stored or deflated), its size and CRC-32 checked.
+std::string MemberBytes(std::string_view file, const ZipEntry &e, const std::string &where)
+{
+  const auto packed = PackedMember(file, e, where);
+  NPY_VERIFY(e.method == 0 || e.method == 8,
+             where << ": ZIP method " << e.method
+                   << " (only stored and deflated are read)!");
   std::string bytes =
       (e.method == 0) ? std::string(packed) : Inflate(packed, e.size, where);
-  MFEM_VERIFY(bytes.size() == e.size && Crc32(bytes) == e.crc,
-              where << ": the member's size or CRC-32 does not match its ZIP entry!");
+  NPY_VERIFY(bytes.size() == e.size && Crc32(bytes) == e.crc,
+             where << ": the member's size or CRC-32 does not match its ZIP entry!");
   return bytes;
 }
 
-}  // namespace
-
-NpyArray ParseNpy(std::string_view file)
+// A .npy file's header: its array without data, and where the data start.
+NpyArray ParseHeader(std::string_view file, std::size_t &start)
 {
-  MFEM_VERIFY(file.size() >= 10 && file.substr(0, 6) == "\x93NUMPY",
-              "NumPy file: no NumPy magic string!");
+  NPY_VERIFY(file.size() >= 10 && file.substr(0, 6) == "\x93NUMPY",
+             "NumPy file: no NumPy magic string!");
   const auto major = static_cast<unsigned char>(file[6]);
-  MFEM_VERIFY(major >= 1 && major <= 3, "NumPy file: format " << int(major) << " unknown!");
+  NPY_VERIFY(major >= 1 && major <= 3, "NumPy file: format " << int(major) << " unknown!");
   const int n_length = (major == 1) ? 2 : 4;
   const std::size_t length = ReadLittle(file, 8, n_length, "the header length");
-  const std::size_t start = 8 + n_length + length;
-  MFEM_VERIFY(start <= file.size(), "NumPy file: the header lies past the end!");
+  start = 8 + n_length + length;
+  NPY_VERIFY(start <= file.size(), "NumPy file: the header lies past the end!");
   const auto dict = file.substr(8 + n_length, length);
   NpyArray array;
   array.descr = std::string(HeaderValue(dict, "descr", '\''));
   const auto order = HeaderValue(dict, "fortran_order", ',');
-  MFEM_VERIFY(order == "False" || order == "True",
-              "NumPy file: fortran_order '" << order << "'!");
+  NPY_VERIFY(order == "False" || order == "True",
+             "NumPy file: fortran_order '" << order << "'!");
   array.fortran_order = (order == "True");
   array.shape = ParseShape(HeaderValue(dict, "shape", ')'));
+  return array;
+}
+
+}  // namespace
+
+NpyArray ParseNpyHeader(std::string_view file)
+{
+  std::size_t start = 0;
+  return ParseHeader(file, start);
+}
+
+NpyArray ParseNpy(std::string_view file)
+{
+  std::size_t start = 0;
+  auto array = ParseHeader(file, start);
   array.data = std::string(file.substr(start));
   CheckDataSize(array);
   return array;
@@ -284,16 +322,16 @@ std::string FormatNpy(const NpyArray &array)
 std::map<std::string, std::string> ReadNpzFiles(const fs::path &path)
 {
   std::ifstream in(path, std::ios::binary);
-  MFEM_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
+  NPY_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
   const std::string file((std::istreambuf_iterator<char>(in)),
                          std::istreambuf_iterator<char>());
   const auto end = file.rfind("PK\x05\x06");
-  MFEM_VERIFY(end != std::string::npos && end + 22 <= file.size(),
-              "NumPy .npz: " << path << " has no ZIP end record!");
+  NPY_VERIFY(end != std::string::npos && end + 22 <= file.size(),
+             "NumPy .npz: " << path << " has no ZIP end record!");
   const auto count = ReadLittle(file, end + 10, 2, "the ZIP end record");
   std::size_t at = ReadLittle(file, end + 16, 4, "the ZIP end record");
-  MFEM_VERIFY(count != 0xFFFF && at != 0xFFFFFFFFu,
-              "NumPy .npz: " << path << " needs a ZIP64 end record (not read)!");
+  NPY_VERIFY(count != 0xFFFF && at != 0xFFFFFFFFu,
+             "NumPy .npz: " << path << " needs a ZIP64 end record (not read)!");
   std::map<std::string, std::string> members;
   for (std::uint64_t i = 0; i < count; i++)
   {
@@ -301,7 +339,7 @@ std::map<std::string, std::string> ReadNpzFiles(const fs::path &path)
     const auto entry = ParseZipEntry(file, at, next);
     at = next;
     const std::string where = path.string() + " member " + entry.name;
-    MFEM_VERIFY(entry.name.ends_with(".npy"), where << " is not a .npy file!");
+    NPY_VERIFY(entry.name.ends_with(".npy"), where << " is not a .npy file!");
     members[entry.name.substr(0, entry.name.size() - 4)] = MemberBytes(file, entry, where);
   }
   return members;
@@ -317,6 +355,58 @@ std::map<std::string, NpyArray> ReadNpz(const fs::path &path)
   return arrays;
 }
 
+std::vector<NpzMember> ReadNpzMembers(const fs::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  NPY_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
+  const std::string file((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+  const auto end = file.rfind("PK\x05\x06");
+  NPY_VERIFY(end != std::string::npos && end + 22 <= file.size(),
+             "NumPy .npz: " << path << " has no ZIP end record!");
+  NPY_VERIFY(end < 20 || file.compare(end - 20, 4, "PK\x06\x07") != 0,
+             "NumPy .npz: " << path << " holds a ZIP64 end record (not read)!");
+  const auto count = ReadLittle(file, end + 10, 2, "the ZIP end record");
+  std::size_t at = ReadLittle(file, end + 16, 4, "the ZIP end record");
+  NPY_VERIFY(count != 0xFFFF && at != 0xFFFFFFFFu,
+             "NumPy .npz: " << path << " needs a ZIP64 end record (not read)!");
+  std::vector<NpzMember> members;
+  for (std::uint64_t i = 0; i < count; i++)
+  {
+    std::size_t next = 0;
+    const auto entry = ParseZipEntry(file, at, next);
+    at = next;
+    const std::string where = path.string() + " member " + entry.name;
+    const auto packed = PackedMember(file, entry, where);
+    NpzMember member{entry.name, entry.method, false, false, {}};
+    if (entry.method == 0)
+    {
+      member.file = std::string(packed);
+      member.unpacked = true;
+    }
+#if defined(MFEM_USE_ZLIB)
+    else if (entry.method == 8)
+    {
+      member.unpacked = true;  // a stream that does not inflate to its size: not intact
+      try
+      {
+        member.file = (entry.size <= 1032 * (packed.size() + 1))
+                          ? Inflate(packed, entry.size, where)
+                          : "";
+      }
+      catch (const std::runtime_error &)
+      {
+        member.file.clear();
+      }
+    }
+#endif
+    member.intact = member.unpacked && member.file.size() == entry.size &&
+                    Crc32(member.file) == entry.crc;
+    members.push_back(std::move(member));
+  }
+  return members;
+}
+
 void WriteNpy(const fs::path &path, const NpyArray &array)
 {
   CheckDataSize(array);
@@ -329,21 +419,44 @@ void WriteNpy(const fs::path &path, const NpyArray &array)
                   });
 }
 
-std::vector<double> Float64Values(const NpyArray &array)
+namespace
 {
-  MFEM_VERIFY(array.descr == "<f8" && !array.fortran_order,
-              "NumPy file: '" << array.descr << "' "
-                              << (array.fortran_order ? "Fortran" : "C")
-                              << "-order data are not little-endian binary64 in C order!");
-  MFEM_VERIFY(std::endian::native == std::endian::little,
-              "NumPy file: '<f8' data are read only on a little-endian host!");
+
+// A copy of the bits of a C-order array of dtype `descr` (`what`: its words in the
+// message); anything else is refused by name.
+template <typename T>
+std::vector<T> TypedValues(const NpyArray &array, const char *descr, const char *what)
+{
+  NPY_VERIFY(array.descr == descr && !array.fortran_order,
+             "NumPy file: '" << array.descr << "' "
+                             << (array.fortran_order ? "Fortran" : "C")
+                             << "-order data are not " << what << " in C order!");
+  NPY_VERIFY(sizeof(T) == 1 || std::endian::native == std::endian::little,
+             "NumPy file: '" << descr << "' data are read only on a little-endian host!");
   CheckDataSize(array);
-  std::vector<double> values(array.data.size() / sizeof(double));
+  std::vector<T> values(array.data.size() / sizeof(T));
   if (!values.empty())
   {
     std::memcpy(values.data(), array.data.data(), array.data.size());
   }
   return values;
+}
+
+}  // namespace
+
+std::vector<double> Float64Values(const NpyArray &array)
+{
+  return TypedValues<double>(array, "<f8", "little-endian binary64");
+}
+
+std::vector<std::int32_t> Int32Values(const NpyArray &array)
+{
+  return TypedValues<std::int32_t>(array, "<i4", "little-endian 32-bit integers");
+}
+
+std::vector<std::uint8_t> UInt8Values(const NpyArray &array)
+{
+  return TypedValues<std::uint8_t>(array, "|u1", "unsigned bytes");
 }
 
 NpyArray Float64Array(const std::vector<std::size_t> &shape,
