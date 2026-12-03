@@ -447,7 +447,7 @@ def state_of(rec, smp):
     off; in X1's form with not_built null: X4, SCH-R23), or NOT-BUILT with its cause (X2).
     A station's rate is not the entry's: the plan holds a steep one (P10AE-R36)."""
     if rec["status"] == "BUILT":
-        held = smp.get("walls") and S.wall_cause(smp["walls"], smp["R"]) is not None
+        held = smp.get("walls") and S.wall_cause(smp["walls"], smp["R"], smp["a"])
         return ("WALL" if held else "BUILT"), None
     cause = rec["causes"][0]
     if cause == "WALL":

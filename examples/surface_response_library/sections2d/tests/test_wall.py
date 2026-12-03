@@ -20,6 +20,7 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import of_record
 
 H = 0.004  # a coarse corner level: the drawing and the gates, not a value
+A = S.qz(S.A_R * S.R_UM)  # the box half-width a (um)
 OPEN = [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"]]  # the gap (2.6, 5.7) reaches the box wall
 
 
@@ -155,7 +156,7 @@ class WallRefusedTest(unittest.TestCase):
             )
         D = S.D_R * S.R_UM  # a rim within D is held (the rule lane has it), not refused
         self.assertEqual(
-            [S.wall_cause([["own", x, 1, 20.0]], S.R_UM) for x in (4.5, D, 5.0)],
+            [S.wall_cause([["own", x, 1, 20.0]], S.R_UM, A) for x in (4.5, D, 5.0)],
             [S.WALL, None, None],
         )
         near = wall_smp([["own", 5.0, 1, 20.0]])
@@ -166,7 +167,8 @@ class WallRefusedTest(unittest.TestCase):
 
     def test_walls_served_reads_every_end(self):
         """P10AE-R36: walls_served = the geometry (wall_cause) and every end's |dx_w / ds|
-        <= GAMMA_MAX: one end NaN, None or above the bound holds the step; one pair a step."""
+        <= GAMMA_MAX: one end NaN, None or above the bound holds the step; one pair a step.
+        """
         w, g = [["own", 5.0, 1, 20.0]], S.GAMMA_MAX
         for rates, served in (
             ([[0.0, g]], True),
@@ -174,13 +176,38 @@ class WallRefusedTest(unittest.TestCase):
             ([[np.nan, 0.0]], False),
             ([None], False),
         ):
-            self.assertEqual(S.walls_served(w, S.R_UM, rates), served, rates)
+            self.assertEqual(S.walls_served(w, S.R_UM, A, rates), served, rates)
         self.assertEqual(S.rate_cause([[0.0, 1.0]]), S.WALL_RATE)
         self.assertEqual(S.rate_cause([[1.0, np.nan]]), S.WALL_NO_RATE)
-        self.assertTrue(S.walls_served([], S.R_UM, []))
-        self.assertFalse(S.walls_served([["own", 5.3, 1, 20.0]], S.R_UM, [[0.0, 0.0]]))
+        self.assertTrue(S.walls_served([], S.R_UM, A, []))
+        self.assertFalse(S.walls_served([["own", 5.3, 1, 20.0]], S.R_UM, A, [[0.0, 0.0]]))
         with self.assertRaises(S.SMPError):
-            S.walls_served(w, S.R_UM, [])
+            S.walls_served(w, S.R_UM, A, [])
+
+    def test_facing_steps_and_floors_in_the_box_are_held(self):
+        """P10AE-R37: a step on the facing sheet (WALL-FACING) and an own step whose floor
+        lies inside the box (WALL-FLOOR) are refused WALL at build and a built one is the
+        state WALL; a rim anywhere in D..2.7 R with its floor at or beyond the box serves.
+        """
+        built = {"status": "BUILT"}
+        for name, cause in (
+            ("the facing sheet", S.WALL_FACING),
+            ("a floor inside the box", S.WALL_FLOOR),
+            ("both sides", S.WALL_FLOOR),
+        ):
+            m = CASES[name][0]
+            self.assertEqual(S.wall_cause(m["walls"], m["R"], m["a"]), cause, name)
+            cause_, reason = B.refusal(m)
+            self.assertEqual((cause_, cause in reason), (S.WALL, True), reason)
+            self.assertEqual(SR.state_of(built, m), ("WALL", None), name)
+        for xw in (S.D_R * S.R_UM + 1e-6, 4.6, 5.1, S.NEAR_RING_R * S.R_UM - 2e-6):
+            for depth in (A, 20.0):
+                self.assertIsNone(B.refusal(wall_smp([["own", xw, 1, depth]])), (xw, depth))
+        q = S.QUANTUM_UM
+        self.assertEqual(
+            S.wall_cause([["own", 5.0, 1, A - 2 * q]], S.R_UM, A), S.WALL_FLOOR
+        )
+        self.assertIsNone(S.wall_cause([["own", 5.0, 1, A - q / 2]], S.R_UM, A))
 
 
 class WallKeyTest(unittest.TestCase):
@@ -215,19 +242,22 @@ class WallKeyTest(unittest.TestCase):
 
 
 class WallStationTest(unittest.TestCase):
-    def fold(self, side=1, xw=5.0, rate=0.0):
+    def fold(self, side=1, xw=5.0, rate=0.0, seg=None, fac_h=-1.0):
         """three wall stations after three plain ones: a step (x_w 5, the pocket's side the
-        field diel_side, both ends' dx_w / ds the rate: None, the field not in the file), a
-        sloped segment, a segment off the sheet's plane."""
+        field diel_side, both ends' dx_w / ds the rate: None, the field not in the file;
+        seg: another segment; fac_h >= 0: a facing sheet of OTHER metal), a sloped
+        segment, a segment off the sheet's plane."""
         from sections2d import stations as ST
         from sections2d.tests import test_stations as TS
 
         own, A = [(0.0, 2.6, 0, 0)], TS.A
+        fac = [(-A, A, 1, 1)] if fac_h >= 0 else []
         rows = TS.ROWS[:3] + [
-            (1, 1, s, s + 0.2, ST.FLAG_WALL_INSIDE, own, -1.0, []) for s in (0.0, 0.2, 0.4)
+            (1, 1, s, s + 0.2, ST.FLAG_WALL_INSIDE, own, fac_h, fac)
+            for s in (0.0, 0.2, 0.4)
         ]
         diel = {
-            3: [(xw, 0.0, xw, -A)],
+            3: [seg or (xw, 0.0, xw, -A)],
             4: [(5.0, 0.0, 5.3, -A)],
             5: [(5.0, -1.0, 5.0, -A)],
         }
@@ -280,3 +310,14 @@ class WallStationTest(unittest.TestCase):
             out = self.fold(rate=rate)
             self.assertEqual(out["smps"][out["problem_of"][3]]["walls"][0][1], 5.0, rate)
             self.assertNotIn("WALL-RATE", out["skipped"])
+
+    def test_facing_steps_and_floors_in_the_box_are_no_members(self):
+        """P10AE-R37: in the station list a step on the facing sheet is held WALL-FACING,
+        an own step whose floor lies inside the box WALL-FLOOR: counted, no plan member."""
+        for kw, cause in (
+            (dict(seg=(5.0, 0.0, 5.0, -2.0)), "WALL-FLOOR"),
+            (dict(seg=(5.0, 3.0, 5.0, A), fac_h=3.0), "WALL-FACING"),
+        ):
+            out = self.fold(**kw)
+            self.assertEqual(out["skipped"][cause][0], 1, cause)
+            self.assertFalse(any(m.get("walls") for m in out["smps"]), cause)

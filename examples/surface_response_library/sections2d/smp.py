@@ -46,6 +46,7 @@ NEAR_RING_R = 2.7
 # GAMMA_MAX; a wall rim alike: a step is served only where every end's |rate| is at most it.
 GAMMA_MAX = 0.071
 WALL_RATE, WALL_NO_RATE = "WALL-RATE", "WALL-NO-RATE"  # the causes held by a rate
+WALL_FACING, WALL_FLOOR = "WALL-FACING", "WALL-FLOOR"  # forms not measured (P10AE-R37)
 
 
 class SMPError(ValueError):
@@ -297,15 +298,21 @@ def box_x(smp):
     return (-a, 1.0 / k) if k > 0.0 else (1.0 / k, a)
 
 
-def wall_cause(walls, R):
+def wall_cause(walls, R, a):
     """The named cause holding the wall section of these steps [[sheet, x_w, side, depth]]
     by their geometry (None: served; no step: None): WALL where a step lies within D or in
-    the far ring |x_w| >= NEAR_RING_R R, or the switch is off (P10AE-R34). A build and an
+    the far ring |x_w| >= NEAR_RING_R R, or the switch is off (P10AE-R34); WALL-FACING a
+    step on the facing sheet, WALL-FLOOR an own step whose floor lies inside the box (its
+    depth below a by more than a quantum): forms not measured (P10AE-R37). A build and an
     entry read this alone: a section problem holds no rate (its stations do: walls_served).
     """
-    R = float(R)
-    near = all(D_R * R <= abs(qz(float(w[1]))) < NEAR_RING_R * R for w in walls or [])
-    return None if near and (WALL_SECTIONS_SERVED or not walls) else WALL
+    R, walls = float(R), walls or []
+    near = all(D_R * R <= abs(qz(float(w[1]))) < NEAR_RING_R * R for w in walls)
+    cause = None if near and (WALL_SECTIONS_SERVED or not walls) else WALL
+    if cause is None and any(w[0] == "facing" for w in walls):
+        cause = WALL_FACING
+    floor_in = [w for w in walls if w[0] == "own" and float(w[3]) < a - QUANTUM_UM]
+    return WALL_FLOOR if cause is None and floor_in else cause
 
 
 def rate_cause(rates):
@@ -319,14 +326,15 @@ def rate_cause(rates):
     return WALL_RATE if any(abs(float(r)) > GAMMA_MAX for r in ends) else None
 
 
-def walls_served(walls, R, rates):
-    """True if a station's steps are served: their geometry (wall_cause) and every end's
-    |rate| <= GAMMA_MAX (rate_cause; rates one pair a step, P10AE-R36); no step: True."""
+def walls_served(walls, R, a, rates):
+    """True if a station's steps are served: their geometry in its box a (wall_cause) and
+    every end's |rate| <= GAMMA_MAX (rate_cause; rates one pair a step, P10AE-R36); no step:
+    True."""
     if walls and len(rates) != len(walls):
         raise SMPError(
             "one rate pair a step: %d steps, %d pairs" % (len(walls), len(rates))
         )
-    return not walls or (wall_cause(walls, R) is None and rate_cause(rates) is None)
+    return not walls or (wall_cause(walls, R, a) is None and rate_cause(rates) is None)
 
 
 def buildable(smp, drawn, wall_served=None):
@@ -337,7 +345,7 @@ def buildable(smp, drawn, wall_served=None):
     proc = refuse_undrawn(process(smp), drawn)
     walls = smp.get("walls")
     why = (
-        wall_cause(walls, smp["R"])
+        wall_cause(walls, smp["R"], smp["a"])
         if wall_served is None
         else (None if wall_served else WALL)
     )

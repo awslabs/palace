@@ -463,7 +463,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     for like) passed on DS-CTX-002 and DS-SCT-002-D2 (SA and MS within 0.08 %, a rim moved
     by 0.05 um missed by 4.4-9.7 %): a section whose every step lies at |x_w| < 2.7 R is
     built and served; a step in the far ring is refused `WALL` at build, stored as the
-    state `WALL`, skipped by the plan (`smp.walls_served`).
+    state `WALL`, skipped by the plan (`smp.walls_served`). A station's step is served
+    only where every end's |dx_w / ds| is at most the section-validity bound
+    `smp.GAMMA_MAX` = 0.071, the statement's taper cut (P10AE-R36: the dielectric row's
+    `rate`; above it or with none: held, counted); a step on the facing sheet, or whose
+    floor lies inside the box, is held `WALL` until a comparison of that form passes
+    (P10AE-R37).
     See `examples/surface_response_library/sections2d/README.md`.
     Palace's compiled code does not
     read these files: no output and no value changes.

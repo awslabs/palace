@@ -488,7 +488,8 @@ def raw_reading(st, k, process):
 def _skip(st, k, wq):
     """why station k is not a member (None: it is): weight 0 (P10AE-R27), a wall (the
     geometry's cause where smp.walls_served is False: WALL, a step in the far ring or the
-    switch off; else the rate's: WALL-NO-RATE, WALL-RATE above GAMMA_MAX (P10AE-R36); under
+    switch off; WALL-FACING, WALL-FLOOR (P10AE-R37); else the rate's: WALL-NO-RATE,
+    WALL-RATE above GAMMA_MAX (P10AE-R36); under
     'base13-sr1', which holds no problem of a wall station (W-P10a-29), the rate's or WALL;
     WALL-NOT-STEP: a dielectric that is no step), not a section or an error of the reading
     (base 13's status)."""
@@ -501,10 +502,11 @@ def _skip(st, k, wq):
             rated = "wall_rate" in st.a
             return (SM.rate_cause(rates_of(st, k)) if rated else None) or "WALL"
         steps, rates, R = walls_of(st, k), rates_of(st, k), st.header["R"]
+        a = SM.qz(SM.A_R * R)  # the station's box: smp.canonical's
         if steps is None:
             return "WALL-NOT-STEP"
-        if not SM.walls_served(steps, R, rates):
-            return SM.wall_cause(steps, R) or SM.rate_cause(rates)
+        if not SM.walls_served(steps, R, a, rates):
+            return SM.wall_cause(steps, R, a) or SM.rate_cause(rates)
     if st.schema == SCHEMA_B13 and st.a["status"][k] != 0:
         return ("READ", "WALL", "NOT-SECTION", "ERROR")[int(st.a["status"][k])]
     return None
