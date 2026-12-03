@@ -525,6 +525,8 @@ std::vector<Plant> EntryJsonPlants()
        [](Planted &p) { p.entry["limit"]["levels_um"] = {0.002, 0.0}; }},
       {"levels increasing", "section", "LEVELS",
        [](Planted &p) { p.entry["limit"]["levels_um"] = {0.001, 0.002}; }},
+      {"levels equal", "section", "LEVELS",
+       [](Planted &p) { p.entry["limit"]["levels_um"] = {0.002, 0.002}; }},
       {"a level as a string", "section", "FIELD-TYPE",
        [](Planted &p) { p.entry["limit"]["levels_um"] = {"0.002", 0.001}; }},
       {"npz_sha256 null on a BUILT build", "window", "FIELD-TYPE",
@@ -644,6 +646,13 @@ std::vector<Plant> ArrayPlants()
        [](Planted &p) { EditF(p, "Q_s0_MA", [](auto &q) { q[0] = std::nan(""); }); }},
       {"-0.0 in X", "window", "ZERO", [](Planted &p)
        { EditF(p, "X", [](auto &x) { *std::find(x.begin() + 2, x.end(), 0.0) = -0.0; }); }},
+      {"-0.0 in seg_s0", "window", "ZERO",
+       [](Planted &p)
+       {
+         EditF(p, "seg_s0", [](auto &s) { *std::find(s.begin(), s.end(), 0.0) = -0.0; });
+       }},
+      {"-0.0 in a box corner (lo z)", "window", "ZERO",
+       [](Planted &p) { p.entry["box"]["lo"][2] = -0.0; }},
       {"a frame entry 6.1e-17 (not canonical)", "window", "ZERO",
        [](Planted &p) { p.entry["frame"]["M"][0][1] = 6.123233995736766e-17; }},
       {"det M = -1 with mirror false", "window", "FRAME",
@@ -663,6 +672,13 @@ std::vector<Plant> ArrayPlants()
        {
          auto a = Get(p, "sheet");
          a.data[VertexOfGroup(p, -1)] = 1;
+         Put(p, "sheet", a);
+       }},
+      {"a contact's sheet flag 3", "window", "SHEET",
+       [](Planted &p)
+       {
+         auto a = Get(p, "sheet");
+         a.data[VertexOfGroup(p, 0)] = 3;
          Put(p, "sheet", a);
        }},
       {"a triangle of zero area", "window", "DEGENERATE",
@@ -930,7 +946,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     names.insert(want);
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 76);
+  CHECK(plants.size() == 80);
   CHECK(names.size() == 40);
 }
 
@@ -1673,9 +1689,9 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     }
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(plants.size() == 76);
-  CHECK(same == 38);  // the plants of R1, R2, R10 and the index
-  CHECK(read == 38);  // the archive's plants, which a JSON-only read does not see
+  CHECK(plants.size() == 80);
+  CHECK(same == 39);  // the plants of R1, R2, R10 and the index
+  CHECK(read == 41);  // the archive's plants, which a JSON-only read does not see
   auto p = CopyBuild(temp_dir / "not-an-archive", "window");
   p.archive = "not an archive";
   WritePlanted(p);
@@ -1756,7 +1772,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     read += got == "READ";
     fs::remove_all(p.store.parent_path());
   }
-  CHECK(refused == 58);  // R1 to R5, and the sections' FIELD-TYPE
+  CHECK(refused == 62);  // R1 to R5, and the sections' FIELD-TYPE
   CHECK(read == 12);     // R6 to R9 and NPZ-SHA: placed, then refused by the full read
   CHECK(skipped == 6);   // the index refused: no build read
 }
