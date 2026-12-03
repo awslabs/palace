@@ -387,8 +387,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `GAP-BAND`) and the ray-independent count across each gap is recorded; a build list of record
     holding a model of the class is refused (`JGAP-OPEN`) until the class is ruled. The recheck
     re-makes every mesh at all its recorded keywords (the row law and its ladder, the vertex zones,
-    the capped cell width, the gap field): before, it re-made them at today's law. No Palace code,
-    output or schema changes.
+    the capped cell width, the gap field): before, it re-made them at today's law. THE FIX
+    SESSION (P10BC-R73): the partition check also refuses owned rows that overlap without being
+    identical (NOT-BUILT, OWNERSHIP; a reversed duplicate row is kept once, as an identical one);
+    the builders check runs the window mesher's Julia tests when julia is found and names them
+    as skipped when it is not. The two-term MA check is a library form with no product caller
+    yet: the sections' third-level check and the 3D one wire it in the builders' second
+    follow-up (P10BC-R72). No Palace code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the
