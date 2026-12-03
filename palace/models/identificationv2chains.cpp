@@ -28,9 +28,11 @@ bool GammaClass(std::int8_t k)
   return k == kClassS || k == kClassP;
 }
 
+// A contact ends a chain: C, UNDECIDED, W, and F (a fold stays a contact: package P2's
+// design note 4.3; P1 itself never writes kClassF).
 bool ContactClass(std::int8_t k)
 {
-  return k == kClassC || k == kClassUndecided || k == kClassW;
+  return k == kClassC || k == kClassUndecided || k == kClassW || k == kClassF;
 }
 
 // The Gamma edges at each welded node (compressed rows; edge ids increasing in each row).

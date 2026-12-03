@@ -1,0 +1,375 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "identificationv2kernels.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include "models/identificationv2sites.hpp"
+#include "models/identificationv2sitesp2.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// numpy's pairwise_sum of binary64 (loops_utils.h): below 8 a sequential sum from 0, up to
+// 128 eight partial sums combined as a tree, above it two halves.
+double PairwiseSum(const double *a, std::size_t n)
+{
+  if (n < 8)
+  {
+    double res = 0.0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      res += a[i];
+    }
+    return res;
+  }
+  if (n <= 128)
+  {
+    double r[8];
+    std::copy(a, a + 8, r);
+    std::size_t i = 8;
+    for (; i < n - (n % 8); i += 8)
+    {
+      for (std::size_t j = 0; j < 8; j++)
+      {
+        r[j] += a[i + j];
+      }
+    }
+    double res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+    for (; i < n; i++)
+    {
+      res += a[i];
+    }
+    return res;
+  }
+  std::size_t n2 = n / 2;
+  n2 -= n2 % 8;
+  return PairwiseSum(a, n2) + PairwiseSum(a + n2, n - n2);
+}
+
+}  // namespace
+
+// A sum of the values in the stated order, each from numpy's identity 0.0 (measured on
+// numpy 2.5.5, shared commit S4: np.sum([]) and np.sum([-0.0]) are +0.0; a start from the
+// first value differs from numpy on an all-negative-zero input only). kPairwise is numpy's
+// np.sum of a contiguous line: 0.0 + pairwise_sum over all n (0 of 414 sizes off in 7 data
+// sets; its leaf's own -0.0 start is not observable after the 0.0).
+double Sum(std::span<const double> v, SumOrder order)
+{
+  switch (order)
+  {
+    case SumOrder::kSequential:
+      return std::accumulate(v.begin(), v.end(), 0.0);
+    case SumOrder::kReversed:
+      return std::accumulate(v.rbegin(), v.rend(), 0.0);
+    case SumOrder::kPairwise:
+      return 0.0 + PairwiseSum(v.data(), v.size());
+  }
+  return 0.0;
+}
+
+double Cross(double ax, double ay, double bx, double by)
+{
+  return ax * by - ay * bx;
+}
+
+double Dot(double ax, double ay, double bx, double by)
+{
+  return ax * bx + ay * by;
+}
+
+double ChordNorm(double dx, double dy)
+{
+  return std::sqrt(dx * dx + dy * dy);
+}
+
+double Turning(double ax, double ay, double bx, double by)
+{
+  return std::atan2(Cross(ax, ay, bx, by), Dot(ax, ay, bx, by));
+}
+
+// planar(z) [plane_rule.py]: np.max(z) - np.min(z) through the guard at 'p2:plane'.
+bool PlanarChain(const Guard &guard, std::span<const double> xyz)
+{
+  const std::size_t n = xyz.size() / 3;
+  double hi = n ? xyz[2] : 0.0, lo = hi;
+  for (std::size_t i = 1; i < n; i++)
+  {
+    hi = NumpyMaximum(hi, xyz[3 * i + 2]);
+    lo = NumpyMinimum(lo, xyz[3 * i + 2]);
+  }
+  return guard.Cmp(sites_p2::kp2_plane, hi - lo, CmpOp::kLe, 0.0);
+}
+
+// layers(z, link) [plane_rule.py]: heights in stable increasing order; a new layer where
+// the gap to the previous height is not within link (guarded at 'p2:layer').
+std::vector<int> PlaneLayers(const Guard &guard, std::span<const double> z, double link)
+{
+  std::vector<std::size_t> order(z.size());
+  std::iota(order.begin(), order.end(), 0);
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return NumpyLess(z[a], z[b]); });
+  std::vector<int> layer(z.size(), 0);
+  int cur = 0;
+  for (std::size_t k = 1; k < order.size(); k++)
+  {
+    if (!guard.Cmp(sites_p2::kp2_layer, z[order[k]] - z[order[k - 1]], CmpOp::kLe, link))
+    {
+      cur++;
+    }
+    layer[order[k]] = cur;
+  }
+  return layer;
+}
+
+// meets(zlo, zhi, lo, hi, link) [plane_rule.py]: per layer the two guarded compares, the
+// second read only when the first holds (Python's 'and').
+std::vector<int> LayersMet(const Guard &guard, std::span<const double> lo,
+                           std::span<const double> hi, double zlo, double zhi, double link)
+{
+  if (lo.size() != hi.size())
+  {
+    throw std::invalid_argument(
+        "LayersMet: the layers' lower and upper bounds differ in count");
+  }
+  std::vector<int> met;
+  for (std::size_t k = 0; k < lo.size(); k++)
+  {
+    if (guard.Cmp(sites_p2::kp2_meets_lo, lo[k] - link, CmpOp::kLe, zhi) &&
+        guard.Cmp(sites_p2::kp2_meets_hi, hi[k] + link, CmpOp::kGe, zlo))
+    {
+      met.push_back(int(k));
+    }
+  }
+  return met;
+}
+
+// HatSum's weight [r6h:88]: np.where(x <= 1, 2.0 / 3.0 - x ** 2 + 0.5 * x ** 3, np.where(x
+// <= 2, (2 - x) ** 3 / 6.0, 0.0)); numpy's x ** 2 is x x, its x ** 3 libm's pow.
+double BSplineWeight(double x)
+{
+  if (x <= 1)
+  {
+    return 2.0 / 3.0 - x * x + 0.5 * std::pow(x, 3.0);
+  }
+  return (x <= 2) ? std::pow(2 - x, 3.0) / 6.0 : 0.0;
+}
+
+// _bspline_cdf [10ah:1170-1174]: t = np.minimum(|x| / st, 2.0); W = 2 t / 3 - t ** 3 / 3 +
+// t ** 4 / 8 on [0, 1], else 11 / 24 + (1 - (2 - t) ** 4) / 24; 0.5 +- W by the sign of x.
+double BSplineCdf(double x, double st)
+{
+  const double t = NumpyMinimum(std::abs(x) / st, 2.0);
+  const double W = (t <= 1) ? 2 * t / 3 - std::pow(t, 3.0) / 3 + std::pow(t, 4.0) / 8
+                            : 11.0 / 24.0 + (1.0 - std::pow(2.0 - t, 4.0)) / 24.0;
+  return (x >= 0) ? 0.5 + W : 0.5 - W;
+}
+
+// HatSum.__init__ [r6h:69-75] and _f_hat's unrolling [10ah:152-155]: k = int(np.ceil(3 * h
+// / T)) + 1 periods each way on a loop, then np.argsort(kind="stable") (a NaN last).
+UnrolledNodes Unroll(std::span<const double> s, double h, bool closed, double T)
+{
+  const long k = closed ? static_cast<long>(std::ceil(3 * h / T)) + 1 : 0;
+  const std::size_t n = s.size();
+  std::vector<double> x0;
+  std::vector<std::size_t> order;
+  for (long j = -k; j <= k; j++)
+  {
+    for (std::size_t i = 0; i < n; i++)
+    {
+      x0.push_back(closed ? s[i] + static_cast<double>(j) * T : s[i]);
+      order.push_back(order.size());
+    }
+  }
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return NumpyLess(x0[a], x0[b]); });
+  UnrolledNodes out;
+  for (const std::size_t o : order)
+  {
+    out.node.push_back(o % n);
+    out.x.push_back(x0[o]);
+  }
+  return out;
+}
+
+HatSum::HatSum(std::span<const double> s, std::span<const double> a, double h, bool closed,
+               double T, SumOrder order)
+  : st_(h / std::sqrt(2.0)), order_(order)
+{
+  const UnrolledNodes u = Unroll(s, h, closed, T);
+  x_ = u.x;
+  for (const std::size_t i : u.node)
+  {
+    a_.push_back(a[i]);
+  }
+}
+
+// HatSum.__call__ [r6h:77-92]: per q the nodes in [q - 2 st, q + 2 st], read over the
+// widest support's M columns (the masked ones 0.0), summed in the stated order, / st.
+std::vector<double> HatSum::operator()(std::span<const double> q) const
+{
+  const std::size_t n = x_.size();
+  std::vector<std::size_t> lo(q.size()), hi(q.size());
+  std::size_t M = 1;
+  for (std::size_t j = 0; j < q.size(); j++)
+  {
+    lo[j] = std::partition_point(x_.begin(), x_.end(),
+                                 [&](double x) { return NumpyLess(x, q[j] - 2 * st_); }) -
+            x_.begin();
+    hi[j] = std::partition_point(x_.begin(), x_.end(),
+                                 [&](double x) { return !NumpyLess(q[j] + 2 * st_, x); }) -
+            x_.begin();
+    M = std::max(M, hi[j] > lo[j] ? hi[j] - lo[j] : 0);
+  }
+  std::vector<double> out(q.size(), 0.0), terms(M);
+  for (std::size_t j = 0; j < q.size() && n; j++)
+  {
+    for (std::size_t m = 0; m < M; m++)
+    {
+      const std::size_t i = std::min(lo[j] + m, n - 1);
+      const double w = BSplineWeight(std::abs(q[j] - x_[i]) / st_);
+      terms[m] = (lo[j] + m < hi[j]) ? w * a_[i] : 0.0;
+    }
+    out[j] = Sum(terms, order_) / st_;
+  }
+  return out;
+}
+
+// _components [r6h:95-115].
+std::vector<MaskRun> Components(std::span<const std::uint8_t> mask, bool closed)
+{
+  const std::size_t n = mask.size();
+  const bool any = std::any_of(mask.begin(), mask.end(), [](std::uint8_t m) { return m; });
+  if (!any)
+  {
+    return {};
+  }
+  if (std::all_of(mask.begin(), mask.end(), [](std::uint8_t m) { return m; }))
+  {
+    return {MaskRun{0, n - 1, true}};
+  }
+  std::vector<MaskRun> runs;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    if (mask[i] && (i == 0 || !mask[i - 1]))
+    {
+      std::size_t j = i;
+      while (j + 1 < n && mask[j + 1])
+      {
+        j++;
+      }
+      runs.push_back(MaskRun{i, j, false});
+    }
+  }
+  if (closed && runs.size() > 1 && runs.front().i0 == 0 && runs.back().i1 == n - 1)
+  {
+    runs.front().i0 = runs.back().i0;
+    runs.pop_back();
+  }
+  return runs;
+}
+
+// _comps_on [10ah:327-333].
+std::vector<GridRun> CompsOn(std::span<const double> g, std::span<const std::uint8_t> mask,
+                             double T, bool closed)
+{
+  std::vector<GridRun> out;
+  for (const MaskRun &r : Components(mask, closed))
+  {
+    const double lo = g[r.i0], hi = g[r.i1] + ((closed && r.i0 > r.i1) ? T : 0.0);
+    out.push_back(GridRun{r.i0, r.i1, lo, r.full ? lo + T : hi});
+  }
+  return out;
+}
+
+namespace
+{
+
+// Python's min(x, y) of two floats: y only when y < x.
+double PyMin(double x, double y)
+{
+  return (y < x) ? y : x;
+}
+
+double PyMax2(double x, double y)
+{
+  return (y > x) ? y : x;
+}
+
+}  // namespace
+
+// _hull_gap [10ah:336-342].
+double HullGap(const Guard &guard, double x_lo, double x_hi, double y_lo, double y_hi,
+               double T, bool closed)
+{
+  if (!closed)
+  {
+    return PyMax2(0.0, PyMax2(x_lo, y_lo) - PyMin(x_hi, y_hi));
+  }
+  const double d1 = guard.Mod(sites_statement::k10a_261_9, y_lo - x_hi, T);
+  const double d2 = guard.Mod(sites_statement::k10a_262_9, x_lo - y_hi, T);
+  const bool apart =
+      guard.Cmp(sites_statement::k10a_263_36, (x_hi - x_lo) + (y_hi - y_lo), CmpOp::kLt, T);
+  return apart ? PyMax2(0.0, PyMin(d1, d2)) : 0.0;
+}
+
+namespace
+{
+
+// _dist_to's last two lines on the sorted positions x: the nearer of x[k - 1] and x[k] at
+// k = np.clip(np.searchsorted(x, q), 1, len(x) - 1) (one position: that one).
+std::vector<double> DistToSorted(std::span<const double> q, const std::vector<double> &x)
+{
+  std::vector<double> out(q.size());
+  for (std::size_t j = 0; j < q.size(); j++)
+  {
+    if (x.size() < 2)
+    {
+      out[j] = std::abs(q[j] - x[0]);
+      continue;
+    }
+    const std::size_t s = std::partition_point(x.begin(), x.end(), [&](double v)
+                                               { return NumpyLess(v, q[j]); }) -
+                          x.begin();
+    const std::size_t k = std::clamp<std::size_t>(s, 1, x.size() - 1);
+    out[j] = NumpyMinimum(std::abs(q[j] - x[k - 1]), std::abs(q[j] - x[k]));
+  }
+  return out;
+}
+
+}  // namespace
+
+// _dist_to [10ah:1237-1244]: pts sorted (np.mod by T on a loop), on a loop with a copy each
+// way.
+std::vector<double> DistTo(std::span<const double> q, std::span<const double> pts, double T,
+                           bool closed)
+{
+  if (pts.empty())
+  {
+    return std::vector<double>(q.size(), std::numeric_limits<double>::infinity());
+  }
+  std::vector<double> p(pts.begin(), pts.end()), x;
+  for (double &v : p)
+  {
+    v = closed ? NumpyMod(v, T) : v;
+  }
+  std::stable_sort(p.begin(), p.end(), NumpyLess);
+  for (const double sh :
+       closed ? std::vector<double>{-T, 0.0, T} : std::vector<double>{0.0})
+  {
+    for (const double v : p)
+    {
+      x.push_back(sh == 0.0 ? v : v + sh);
+    }
+  }
+  return DistToSorted(q, x);
+}
+
+}  // namespace palace::identv2

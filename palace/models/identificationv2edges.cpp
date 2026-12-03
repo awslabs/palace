@@ -9,6 +9,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
+#include "models/identificationv2kdtree.hpp"
 
 namespace palace::identv2
 {
@@ -156,124 +157,6 @@ std::vector<std::int64_t> Weld(const std::vector<Point3> &copy, double tol,
     welded[i] = unique_id[unique_of[i]];
   }
   return welded;
-}
-
-// Whether the segment [A, B] meets the box [lo - pad, hi + pad] (the slab test).
-bool SegmentMeetsBox(const Point3 &A, const Point3 &B, const Point3 &lo, const Point3 &hi,
-                     double pad)
-{
-  double s0 = 0.0, s1 = 1.0;
-  for (int k = 0; k < 3; k++)
-  {
-    const double a = A[k], d = B[k] - A[k], l = lo[k] - pad, h = hi[k] + pad;
-    if (d == 0.0)
-    {
-      if (a < l || a > h)
-      {
-        return false;
-      }
-      continue;
-    }
-    const double t0 = (l - a) / d, t1 = (h - a) / d;
-    s0 = std::max(s0, std::min(t0, t1));
-    s1 = std::min(s1, std::max(t0, t1));
-    if (s0 > s1)
-    {
-      return false;
-    }
-  }
-  return true;
-}
-
-// A static k-d tree over the candidate nodes of the subdivision (design note 1.3 (d),
-// MINOR-5): median splits on the widest axis, leaves of at most 8 nodes, so that a long
-// edge of the air box visits the few cells along its own face and not the chip's.
-class KdTree
-{
-public:
-  KdTree(const std::vector<Point3> &point, std::vector<std::int64_t> ids)
-    : point(point), id(std::move(ids))
-  {
-    if (!id.empty())
-    {
-      Build(0, id.size());
-    }
-  }
-
-  // Calls f(node id) for every node in a cell whose box, widened by pad, meets [A, B].
-  template <typename F>
-  void Visit(const Point3 &A, const Point3 &B, double pad, F &&f) const;
-
-private:
-  struct Cell
-  {
-    Point3 lo, hi;
-    std::size_t begin, end, left = 0, right = 0;  // children: 0 = a leaf
-  };
-  const std::vector<Point3> &point;
-  std::vector<std::int64_t> id;
-  std::vector<Cell> cell;
-  std::size_t Build(std::size_t begin, std::size_t end);
-};
-
-std::size_t KdTree::Build(std::size_t begin, std::size_t end)
-{
-  const std::size_t c = cell.size();
-  cell.push_back({point[id[begin]], point[id[begin]], begin, end});
-  for (std::size_t i = begin; i < end; i++)
-  {
-    for (int k = 0; k < 3; k++)
-    {
-      cell[c].lo[k] = std::min(cell[c].lo[k], point[id[i]][k]);
-      cell[c].hi[k] = std::max(cell[c].hi[k], point[id[i]][k]);
-    }
-  }
-  if (end - begin > 8)
-  {
-    const Point3 span = Minus(cell[c].hi, cell[c].lo);
-    const int axis =
-        (span[0] >= span[1] && span[0] >= span[2]) ? 0 : (span[1] >= span[2] ? 1 : 2);
-    const std::size_t mid = begin + (end - begin) / 2;
-    std::nth_element(
-        id.begin() + begin, id.begin() + mid, id.begin() + end,
-        [&](std::int64_t a, std::int64_t b)
-        { return std::make_pair(point[a][axis], a) < std::make_pair(point[b][axis], b); });
-    const std::size_t left = Build(begin, mid), right = Build(mid, end);
-    cell[c].left = left;
-    cell[c].right = right;
-  }
-  return c;
-}
-
-template <typename F>
-void KdTree::Visit(const Point3 &A, const Point3 &B, double pad, F &&f) const
-{
-  std::array<std::size_t, 256> stack;
-  std::size_t depth = 0;
-  if (!cell.empty())
-  {
-    stack[depth++] = 0;
-  }
-  while (depth > 0)
-  {
-    const Cell &c = cell[stack[--depth]];
-    if (!SegmentMeetsBox(A, B, c.lo, c.hi, pad))
-    {
-      continue;
-    }
-    if (c.left == 0)
-    {
-      for (std::size_t i = c.begin; i < c.end; i++)
-      {
-        f(id[i]);
-      }
-    }
-    else
-    {
-      stack[depth++] = c.left;
-      stack[depth++] = c.right;
-    }
-  }
 }
 
 using Triangle = std::array<std::int64_t, 3>;
@@ -524,9 +407,15 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
                  [](const WeldedTriangle &t) { return t.v; });
   const std::vector<Incidence> inc = SubdividedIncidences(out.node, v, tol);
   std::vector<Point3> w;
+  out.edge_tri_offsets.assign(1, 0);
   for (std::size_t i = 0, j = 0; i < inc.size(); i = j)
   {
     j = EdgeEnd(inc, i);
+    for (std::size_t k = i; k < j; k++)
+    {
+      out.edge_tri.push_back(inc[k].tri);
+    }
+    out.edge_tri_offsets.push_back(static_cast<std::int64_t>(out.edge_tri.size()));
     bool truncation = false, port = false;
     int lowest = -1, highest = -1;
     w.clear();
@@ -551,6 +440,13 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
     out.conductor.push_back(lowest);
     out.n_metal.push_back(h.n_metal);
     out.edge_attribute_differs += (lowest != highest);
+    out.edge_truncation.push_back(truncation);
+  }
+  out.triangle = v;
+  for (const WeldedTriangle &t : tri)
+  {
+    out.triangle_kind.push_back(t.kind);
+    out.triangle_attribute.push_back(t.attribute);
   }
 }
 
@@ -581,17 +477,23 @@ void ClassifyDielectricEdges(const std::vector<WeldedTriangle> &boundary,
     surface.push_back(t.v);
   }
   std::sort(surface.begin(), surface.end());
+  out.surface_triangle = surface;
   const std::vector<Incidence> ext = SubdividedIncidences(out.node, exterior, tol);
   const std::vector<Incidence> inc = SubdividedIncidences(out.node, surface, tol);
   std::vector<Point3> w;
+  out.surface_edge_tri_offsets.assign(1, 0);
   for (std::size_t i = 0, j = 0; i < inc.size(); i = j)
   {
     j = EdgeEnd(inc, i);
     w.clear();
+    out.surface_edge.push_back({inc[i].lo, inc[i].hi});
     for (std::size_t k = i; k < j; k++)
     {
       w.push_back(FarPerpendicular(out.node, inc[k]));
+      out.surface_edge_tri.push_back(inc[k].tri);
     }
+    out.surface_edge_tri_offsets.push_back(
+        static_cast<std::int64_t>(out.surface_edge_tri.size()));
     const HalfPlanes h =
         CountHalfPlanes(w, Unit(Minus(out.node[inc[i].hi], out.node[inc[i].lo])), tol);
     const std::array<std::int64_t, 2> e = {inc[i].lo, inc[i].hi};
