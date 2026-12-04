@@ -7,17 +7,20 @@ P10a; design note 4.4-4.6; rulings P10AE-R26..R29; A9).
 The members are the folded station problems of positive weight (stations.fold: a station of
 weight zero is no member). Round 13's exact duplicates are folded first
 (cover_ref.fold_exact); then every leader's ball weight is found by ONE query of a k-d tree
-in the max norm (a tree a bucket of the discrete part and the own role; cover_ref.within2d
-and the curvature clause decide each candidate), no ball or pair list is ever stored; the
+in the max norm (a tree a bucket of the discrete part and the own role: a prefilter, every
+pair it returns decided by the plan's distance), no ball or pair list is ever stored; the
 lazy greedy of round 13 (cover_ref.greedy_cover's rule) chooses the representatives, each
 ball recomputed when it is needed. Built representatives enter as seeds, first, and keep
 their ranks; a representative that did not build is re-covered before any fallback.
 
-THE PLAN'S DISTANCE: K4 in 2D (cover_ref.within2d, its role the constant cover_ref.ROLE),
-the curvature clause (note 5.4 (A)): |d kappa| a^2 / 2 <= t, and the wall clause (note 6.3):
-the same steps per sheet and side with the same depth, every |d x_w| <= t. The radius is an
-argument: a product plan covers at t - t / 8 (the stations lie within t / 8 of every point
-they stand for), round 13's known answer at t - 2e-6 R.
+THE PLAN'S DISTANCE IS THE LOOKUP'S (decision 2513; rulings P10BC-R74 (2), R82 (1)):
+keys/pairs.within2d, the one exact Python predicate of the pair (K4 in 2D, the curvature
+clause, the wall clause, the images and the narrow-feature clause of erratum E1, as coded
+there: P6-R44 (2)), with the role of the constant cover_ref.ROLE ('k4' = pairs.REFERENCE).
+It decides the exact duplicates' fold, every ball, a member's check against its
+representative and the run-time choice (serve). The radius is an argument: a product plan
+covers at t - t / 8 (the stations lie within t / 8 of every point they stand for), round
+13's known answer at t - 2e-6 R.
 """
 
 import heapq
@@ -29,9 +32,12 @@ import time
 import numpy as np
 from scipy.spatial import cKDTree
 
+from keys import pairs as PR
+
 from . import cover_ref as CR
 
 ATTEMPTS = 3  # a representative that did not build: its ball re-covered at most this often
+PAIRS_ROLE = {"k4": PR.REFERENCE}  # cover_ref's role -> the pair predicate's (no other)
 
 
 def peak_gb():
@@ -79,9 +85,16 @@ def numbers(P, X):
     return np.c_[np.array([CR.features(p) for p in P]), X]
 
 
-def near(xa, xb, t):
-    """the extras agree: the same step count, |d (kappa a^2 / 2)| and every |d x_w| <= t."""
-    return len(xa) == len(xb) and float(np.max(np.abs(xa - xb))) <= t
+def section(m):
+    """a canonical SMP as the pair predicate's section arrays (keys/pairs.section_from_smp)."""
+    return PR.section_from_smp(m)
+
+
+def within(A, B, r_R, role=CR.ROLE):
+    """THE PLAN'S DISTANCE: two problems' section arrays within r_R (in R) by
+    keys/pairs.within2d at the pair predicate's form of role (a role it has not: KeyError).
+    """
+    return PR.within2d(A, B, r_R, PAIRS_ROLE[role])[0]
 
 
 class Finder:
@@ -90,8 +103,8 @@ class Finder:
 
     def __init__(self, smps, role=CR.ROLE):
         self.P = [prep(m, role) for m in smps]
+        self.S, self.role = [section(m) for m in smps], role
         self.X = extras(smps)
-        self.width = self.X.shape[1] - 1
         self.F = numbers(self.P, self.X)
         bk = {}
         for i, p in enumerate(self.P):
@@ -104,8 +117,7 @@ class Finder:
             self.tree.append(cKDTree(self.F[ix]))
 
     def within(self, i, j, r_R):
-        t = r_R * self.P[i]["R"]
-        return near(self.X[i], self.X[j], t) and CR.within2d(self.P[i], self.P[j], r_R)[0]
+        return within(self.S[i], self.S[j], r_R, self.role)
 
     def ball(self, i, r_R):
         """the problems within r_R of i (i excluded), sorted."""
@@ -206,10 +218,19 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
         raise ValueError(
             "a member of weight zero (P10AE-R27: a station that weighs nothing)"
         )
-    P0 = [prep(m, role) for m in smps]
+    P0, S0 = [prep(m, role) for m in smps], [section(m) for m in smps]
     k0 = extras(smps)
     # round 13's exact duplicates; the extras numbers of the grid (a cell <= EXACT_R R)
-    lead = CR.fold_exact(P0, list(shas), numbers(P0, k0)) if len(smps) else np.zeros(0, int)
+    lead = (
+        CR.fold_exact(
+            P0,
+            list(shas),
+            numbers(P0, k0),
+            lambda x, i: within(S0[x], S0[i], CR.EXACT_R, role),
+        )
+        if len(smps)
+        else np.zeros(0, int)
+    )
     L = np.flatnonzero(lead == np.arange(len(smps)))
     pos = np.full(len(smps), -1, np.int64)
     pos[L] = np.arange(len(L))
@@ -246,7 +267,7 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
         1
         for i in range(len(smps))
         if out_rep[i] is not None
-        and not _within_member(finder, rep_of[lm[i]], P0[i], smps[i], radius_R)
+        and not _within_member(finder, rep_of[lm[i]], S0[i], radius_R)
     )
     record = dict(
         radius_R=radius_R,
@@ -276,12 +297,10 @@ def plan(smps, shas, weight, radius_R, seeds=(), exclude=(), nproc=1, role=CR.RO
     return dict(reps=reps_out, rep_of=out_rep, rep_smp=rep_smp, record=record)
 
 
-def _within_member(finder, r, Pm, m, radius_R):
+def _within_member(finder, r, Sm, radius_R):
     """a member within its representative's radius (a leader's duplicate: within radius + 2
     EXACT_R, as round 13's)."""
-    t = (radius_R + 2 * CR.EXACT_R) * Pm["R"]
-    close = near(finder.X[r], extras([m], finder.width)[0], t)
-    return close and CR.within2d(finder.P[r], Pm, radius_R + 2 * CR.EXACT_R)[0]
+    return within(finder.S[r], Sm, radius_R + 2 * CR.EXACT_R, finder.role)
 
 
 def recover(prev, smps, shas, weight, radius_R, failed, tries=None, nproc=1, role=CR.ROLE):
@@ -318,8 +337,8 @@ def recover(prev, smps, shas, weight, radius_R, failed, tries=None, nproc=1, rol
 def serve(rep_smps, m, t_R, role=CR.ROLE):
     """The run-time choice (note 4.6 (v)): the first representative within t in the stored
     rank order (rep_smps in rank order); None: no model within t (the fallback, named)."""
-    Pm, xm, t = prep(m, role), extras([m])[0], t_R * m["R"]
+    Sm = section(m)
     for k, r in enumerate(rep_smps):
-        if near(extras([r])[0], xm, t) and CR.within2d(prep(r, role), Pm, t_R)[0]:
+        if within(section(r), Sm, t_R, role):
             return k
     return None

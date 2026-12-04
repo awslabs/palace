@@ -76,8 +76,10 @@ K_grow; until the product writes it, a lane tool's stand-in) (or `stations.from_
 -> `stations.fold` (the member stations' SMPs by sha, weights in 1-pm quanta; a station of
 weight zero, a wall, a refused one: counted, no member) -> `plan.plan(smps, shas, weight,
 radius_R)` (a product plan at t - t / 8) -> the representatives in rank order; at run time
-`plan.serve` picks the first within t. The distance is K4 in 2D with the curvature clause
-and the wall clause. A problem's record is its first station's with the largest K, its
+`plan.serve` picks the first within t. The distance is the lookup's: `keys/pairs.within2d`
+(K4 in 2D, the curvature and wall clauses, the images and the narrow-feature clause of
+decision 2513, decided exactly; the plan imports it and holds no test of its own; the role
+of `cover_ref.ROLE`). A problem's record is its first station's with the largest K, its
 substrate side that station's (the page has no field for a set of sides: P10AE-R45; a
 problem holding both sides is a count, `both_sides`, and the reader mirrors when it serves);
 the stations whose record differs are counted by

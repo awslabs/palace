@@ -219,13 +219,15 @@ def greedy_cover(w, sha, ball, ub=None):
     return reps, rep_of
 
 
-def fold_exact(P, sh, F=None):
+def fold_exact(P, sh, F=None, within=None):
     """The leader of every prepared problem: problems whose finder numbers share a grid cell
-    of EXACT_R and lie within EXACT_R of the cell's leader (the smallest sha; within2d) are
-    its duplicates (linear: no pair search in a dense cluster). F: the finder's numbers
+    of EXACT_R and lie within EXACT_R of the cell's leader (the smallest sha; within2d, or
+    within(leader, i) where the caller decides by its own distance: the plan's) are its
+    duplicates (linear: no pair search in a dense cluster). F: the finder's numbers
     (default: features), a number more of a clause more (the plan's curvature)."""
     R = P[0]["R"]
     F = np.array([features(p) for p in P]) if F is None else F
+    same = within or (lambda x, i: within2d(P[x], P[i], EXACT_R)[0])
     F = np.where(np.isfinite(F), F, -7.0)
     cell = {}
     for i in sorted(range(len(P)), key=lambda i: sh[i]):
@@ -235,7 +237,7 @@ def fold_exact(P, sh, F=None):
     for g in cell.values():
         L = []
         for i in g:
-            hit = next((x for x in L if within2d(P[x], P[i], EXACT_R)[0]), None)
+            hit = next((x for x in L if same(x, i)), None)
             if hit is None:
                 L.append(i)
             else:
