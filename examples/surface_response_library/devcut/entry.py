@@ -14,8 +14,9 @@ BOUND TO THE MODEL (P10BC-R52): each leg by the harness's inputs.json beside its
 wall_sha256, a BUILT entry by its trace manifest and the traces its stored archive re-makes.
     python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T [--test]
     -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->' (before it 'K-CHECK <word>
-    <name>' when the problem holds its K record); the page of record: draft 7c3 (decision 2514, SCH-R50; idv2-schema
-    SCHEMA.md sha256 9cfe931f84fce46c...; its reference tool tools/schema2.py sha256 01ec95b5da2ea56c...)."""
+    <name>' when the problem holds its K record); the page of record: draft 7e (installed after 7c3, decision 2514,
+    SCH-R50; idv2-schema SCHEMA.md sha256 177a7064ef981116...; its reference tool tools/schema2.py sha256
+    300937ee7b7ada92...); its entries stay version 1 (K 160, cause UNDECIDED) until the version-2 writer."""
 import argparse
 import csv
 import gzip

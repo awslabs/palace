@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The store of a 2D section build: one BUILD of the library written as the shared schema
-page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7c3, decision
-2514 / SCH-R50, sha256 9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1; its
+page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7e, installed
+2026-12-04 after 7c3 (decision 2514 / SCH-R50), sha256 177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5; its
 F4 as ruling SCH-R49 makes it: the check drives' lift weights 0 or 1; page sections cited).
 
 A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
@@ -58,7 +58,7 @@ from . import mesh2d as MH
 from . import smp as S
 from . import stations as STN
 
-PAGE_SHA256 = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"  # 7c3
+PAGE_SHA256 = "177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5"  # 7e
 ENTRY_VERSION = 1
 RECIPE_VERSION = "p10a-2.1.0"  # F6: moves with F4 (the check drives, QC, QX and C); 2.1.0: the one mode count (P10BC-R85 (3))
 TYPES = ("SA", "MS", "MA")

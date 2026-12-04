@@ -793,6 +793,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     holds per Type the trace share above 160 and CHECK / CHECK2 served at 160 and 320 (information,
     no bar); the entry stored at 160 is unchanged. The review's minors of part 2
     (MINORS-OWED rows 37 to 41). Recipe versions `p10b-recipe-6` (3D) and `p10a-2.1.0` (sections).
+    The section store and its reference reader pin the schema page of record at draft 7e (installed
+    after 7c3; `sections2d.store.PAGE_SHA256`, the reference copy of its tool re-made from the
+    installed tool); entries stay version 1 (K 160, cause UNDECIDED), which 7e reads as before.
     No Palace code or output changes.
 
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION

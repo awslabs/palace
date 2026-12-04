@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """THE ENTRY WRITER'S OWN READ OF WHAT IT MADE (the schema page P2: '<target>.partial ... checked by F5 (1) and every check
-of R'; the page of record DRAFT 7c3 (decision 2514, SCH-R50; SCHEMA.md sha256 9cfe931f84fce46c...) and its reference
-tool idv2-schema tools/schema2.py, sha256 01ec95b5da2ea56c..., read_build,
+of R'; the page of record DRAFT 7e (installed after 7c3, decision 2514, SCH-R50; SCHEMA.md sha256 177a7064ef981116...)
+and its reference tool idv2-schema tools/schema2.py, sha256 300937ee7b7ada92..., read_build,
 ported for a 3D entry): check(entry_dir, field) raises EntryRefused(name, why) with the page's name of the first check that fails, in the
 page's order: R1 the fields (C4: VERSION, FIELD-MISSING, FIELD-EXTRA, FIELD-TYPE; the nested objects; LEVELS), F5 (1)
 NPZ-SHA, R3 the archive (ZIP, CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA, NPY-FORMAT, DTYPE, ORDER, SHAPE, CHECK-IN-Q,

@@ -26,11 +26,11 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader: THE TOOL OF RECORD of page 7c3 (decision
-# 2514 / SCH-R50: the schema lane's tools/schema2.py = round 10's schema2-r10.py, byte for
-# byte but for the neutral design labels: REF_SHA256; the page's sha256 is store.PAGE_SHA256; ruling P10AE-R17):
+# The schema page's REFERENCE writer and reader: THE TOOL OF RECORD of page 7e (installed after
+# 7c3, decision 2514 / SCH-R50: the schema lane's tools/schema2.py = round 12's schema2-r12.py,
+# byte for byte but for the neutral design labels: REF_SHA256; the page's sha256 is store.PAGE_SHA256; ruling P10AE-R17):
 # read_library reads back every build, write_index is the stand-in.
-REF_SHA256 = "50381b25f35f87cd63e0f3b493ec54f0039b268fbc4ee6af4d4ee5e7edb918a2"
+REF_SHA256 = "91c59b15847dd3963d311388a69d52a078f5dd60799d0a2898ea0c7c6a104659"
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
 )
@@ -153,13 +153,13 @@ class StoreTest(unittest.TestCase):
         d = tempfile.mkdtemp(dir=self.tmp)
         return os.path.join(d, "store")
 
-    def test_the_page_pin_and_the_reference_are_7c3s_of_record(self):
-        """Decision 2514 / SCH-R50: the store pins the page of record 7c3 by its sha256, and
+    def test_the_page_pin_and_the_reference_are_of_the_page_of_record(self):
+        """Decision 2514 / SCH-R50: the store pins the page of record (7e) by its sha256, and
         the fixture is that page's tool of record (tools/schema2.py) byte for byte but for
         the neutral design labels."""
         import hashlib
 
-        page = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"
+        page = "177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5"
         self.assertEqual(ST.PAGE_SHA256, page)
         with open(os.path.join(FIXTURES, "schema2_reference.py"), "rb") as f:
             self.assertEqual(hashlib.sha256(f.read()).hexdigest(), REF_SHA256)
