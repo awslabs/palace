@@ -14,6 +14,7 @@
 #include <mpi.h>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2application.hpp"
+#include "models/identificationv2cellread.hpp"
 #include "utils/filesystem.hpp"
 
 namespace mfem
@@ -161,8 +162,9 @@ std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &
 // per owned sub-slot its distinct segments (seg_s<i>, two ends x y z each). A sub-slot's
 // segments enter StoredEntry as one polyline per chain of segments joined end to end at
 // equal points (a sub-slot can hold separate pieces); a 3D wall's components (information,
-// P7-R31). A refused build holds its refusal and nothing to serve. `junction_gap`: a 3D
-// entry flagged JUNCTION-GAP (page B, SCH-R53), handed on unread.
+// P7-R31). A refused build holds its refusal and nothing to serve. `cell`: its cell form
+// (page F8, R12: a state of D, never a refusal of the build; identificationv2cellread.hpp);
+// `junction_gap`: a 3D entry flagged JUNCTION-GAP (page B, SCH-R53), handed on unread.
 struct StoredBuild
 {
   StoreIndexRow row;
@@ -176,6 +178,7 @@ struct StoredBuild
   std::vector<std::array<double, 2>> check_energies;
   std::vector<std::vector<double>> segments;
   std::vector<WallComponent> components;
+  StoredCell cell;
   bool junction_gap = false;
 };
 

@@ -399,6 +399,36 @@ void CheckLevelsAndBox(const json &e)
   }
 }
 
+// R1 on a version-2 entry's cell stamp (F8 (3); the tool's nested_cell), once its field is
+// typed (an object or null): strict, its levels integers, its gate PASS or G-CELL, an
+// object only in a BUILT entry (a NOT-BUILT or WALL entry holds no response); else
+// FIELD-TYPE. Its values are R12's (a state of D), never a refusal.
+void CheckCellStamp(const json &e)
+{
+  if (!e.contains("cell") || e.at("cell").is_null())
+  {
+    return;
+  }
+  const auto &c = e.at("cell");
+  Strict(c,
+         {{"rule", kStr},
+          {"R_um", kFloat},
+          {"levels", kList},
+          {"quadrature", kStr},
+          {"subdivision", kStr},
+          {"routine_version", kStr},
+          {"gate", kStr}},
+         "cell");
+  const auto &levels = c.at("levels");
+  if (e.at("state") != "BUILT" || (c.at("gate") != "PASS" && c.at("gate") != "G-CELL") ||
+      !std::all_of(levels.begin(), levels.end(),
+                   [](const json &x) { return x.is_number_integer(); }))
+  {
+    Refuse("FIELD-TYPE", "cell (gate " + c.at("gate").dump() + ", levels " + levels.dump() +
+                             ") in a " + e.at("state").get<std::string>() + " entry");
+  }
+}
+
 // F2: the dtype of a member by its array's name.
 std::string DtypeOf(const std::string &name)
 {
@@ -587,6 +617,7 @@ std::vector<std::string> MemberNames(const json &e)
       names.push_back("M" + std::to_string(j) + "_s0_" + type);  // I4: the moments
     }
   }
+  AppendCellMemberNames(e, names);  // F8 (3): a version-2 entry's cell arrays
   return names;
 }
 
@@ -621,7 +652,9 @@ void CheckShapes(const json &e, const std::map<std::string, npy::NpyArray> &A,
     const std::vector<std::int64_t> shape(a.shape.begin(), a.shape.end());
     const bool square =
         name.starts_with("Q_s") || name.starts_with("M0_s") || name.starts_with("M1_s");
-    const auto w = square                     ? std::vector<std::int64_t>{rows, rows}
+    const auto cell = CellMemberShape(name, rows, section ? 2 : 3);  // F8's members
+    const auto w = cell                       ? *cell
+                   : square                   ? std::vector<std::int64_t>{rows, rows}
                    : name.starts_with("QC_s") ? std::vector<std::int64_t>{2}
                    : (name == "C" || name.starts_with("QX_s"))
                        ? std::vector<std::int64_t>{2, rows}
@@ -1633,6 +1666,7 @@ void ReadBuildArrays(const fs::path &dir, const json &e, const StoreIndex &index
     Refuse(build.prepared.check, build.prepared.refusal);
   }
   CheckSecondSourceAndSlots(e, a, build);
+  build.cell = TakeCellArrays(e, A);  // F8: judged at R12, after R11
   build.has_arrays = true;
 }
 
@@ -1683,6 +1717,7 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     CheckRecords(e);
     CheckEnumerations(e);
     CheckLevelsAndBox(e);
+    CheckCellStamp(e);
     const bool archive = !e.at("npz_sha256").is_null();
     if (!archive && (e.at("state") == "BUILT" || fs::exists(dir / "entry.npz")))
     {
@@ -1703,6 +1738,11 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     CheckStamps(e, index.fields);  // R10
     CheckListing(e, index.test, row, listed_twice);
     CheckBoxAndRank(e, index);  // R11 (JSON-level)
+    if (!options.json_only)
+    {  // R12: a state of the cell form, never a refusal of the build
+      JudgeStoredCell(e, build.stored.check_combination, build.check2_combination,
+                      build.cell);
+    }
     build.junction_gap = e.at("flags") == json::array({"JUNCTION-GAP"});  // B (SCH-R53)
     build.entry = std::move(e);
   }
