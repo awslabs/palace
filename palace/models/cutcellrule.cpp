@@ -446,6 +446,34 @@ int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T)
   return (T.Order() <= 1) ? order : order + T.OrderW();
 }
 
+namespace
+{
+
+// A caller's rule order: the field's, plus in an axisymmetric (r, z) run the degree of the
+// revolution measure 2 pi x (T.Order(): 1 on an affine triangle), so that the weighted
+// field integrand stays integrated exactly on an affine element.
+int CallerRuleOrder(int field_order, const mfem::ElementTransformation &T,
+                    bool axisymmetric)
+{
+  return FieldRuleOrder(field_order, T) + (axisymmetric ? T.Order() : 0);
+}
+
+// The revolution measure 2 pi x at a physical point of an axisymmetric (r, z) mesh (x = r),
+// as Palace's libCEED geometry factors weight every domain integral
+// (fem/qfunctions/22/geom_axisymmetric_22_qf.h).
+double RevolutionMeasure(const mfem::Vector &x)
+{
+  return 2.0 * M_PI * x(0);
+}
+
+void VerifyAxisymmetric(const mfem::Mesh &mesh, bool axisymmetric)
+{
+  MFEM_VERIFY(!axisymmetric || (mesh.Dimension() == 2 && mesh.SpaceDimension() == 2),
+              "The cut cell's axisymmetric (r, z) measure needs a two-dimensional mesh!");
+}
+
+}  // namespace
+
 bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                        int rule_order, ElementRules &rules, Mode mode)
 {
@@ -564,9 +592,11 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
 
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
-                              const Permittivity &epsilon, const CellIndicator &cell)
+                              const Permittivity &epsilon, const CellIndicator &cell,
+                              bool axisymmetric)
 {
   auto &mesh = *fespace.GetParMesh();
+  VerifyAxisymmetric(mesh, axisymmetric);
   const int n = static_cast<int>(fields.size()), dim = mesh.SpaceDimension();
   CellMatrix result;
   for (int l = 0; l < 2; l++)
@@ -591,7 +621,7 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
   {
     const mfem::FiniteElement &fe = *fespace.GetFE(e);
     mesh.GetElementTransformation(e, &T);
-    if (!BuildElementRules(T, cell, FieldRuleOrder(fe.GetOrder(), T), rules))
+    if (!BuildElementRules(T, cell, CallerRuleOrder(fe.GetOrder(), T, axisymmetric), rules))
     {
       continue;
     }
@@ -618,10 +648,14 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
         const auto &ip = rules.level[l].IntPoint(i);
         T.SetIntPoint(&ip);
         fe.CalcPhysDShape(T, dshape);
-        const double w = ip.weight * T.Weight();
+        T.Transform(ip, x);
+        double w = ip.weight * T.Weight();
+        if (axisymmetric)
+        {
+          w *= RevolutionMeasure(x);
+        }
         mfem::Mult(dshape, eps, scaled);
         mfem::AddMult_a_ABt(w, scaled, dshape, K);
-        T.Transform(ip, x);
         element(0) += w;
         for (int d = 0; d < dim; d++)
         {
@@ -659,16 +693,18 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
 
 std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
                                                 const Permittivity &epsilon,
-                                                const std::vector<CellIndicator> &cells)
+                                                const std::vector<CellIndicator> &cells,
+                                                bool axisymmetric)
 {
   const auto &fespace = *phi.ParFESpace();
   auto &mesh = *fespace.GetParMesh();
+  VerifyAxisymmetric(mesh, axisymmetric);
   const int dim = mesh.SpaceDimension();
   std::vector<std::array<CompensatedSum, 2>> totals(cells.size());
   mfem::IsoparametricTransformation T;
   ElementRules rules;
   mfem::DenseMatrix eps(dim);
-  mfem::Vector grad(dim), flux(dim);
+  mfem::Vector grad(dim), flux(dim), x(dim);
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const int order = fespace.GetFE(e)->GetOrder();
@@ -676,7 +712,7 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
     for (std::size_t k = 0; k < cells.size(); k++)
     {
       mesh.GetElementTransformation(e, &T);
-      if (!BuildElementRules(T, cells[k], FieldRuleOrder(order, T), rules))
+      if (!BuildElementRules(T, cells[k], CallerRuleOrder(order, T, axisymmetric), rules))
       {
         continue;
       }
@@ -694,7 +730,15 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
           T.SetIntPoint(&ip);
           phi.GetGradient(T, grad);
           eps.Mult(grad, flux);
-          element += 0.5 * ip.weight * T.Weight() * (grad * flux);
+          if (axisymmetric)
+          {
+            T.Transform(ip, x);
+            element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * (grad * flux);
+          }
+          else
+          {
+            element += 0.5 * ip.weight * T.Weight() * (grad * flux);
+          }
         }
         totals[k][l].Add(element);
       }

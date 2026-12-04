@@ -32,7 +32,9 @@ std::vector<CellIndicator> ConfiguredCells(const IoData &iodata, mfem::ParMesh &
 // cell-response-matrix.csv (Slot, Level, basis_i, basis_j, D_ij (J): the upper triangle of
 // the cell matrix over every source the leg holds; 2D: J for a slice of length Lc, as
 // Palace's 2D energies) and cell-volume.csv (Slot, Level, the volume (m^3; 2D: the area,
-// m^2) and the centroid (m)), in the precision of domain-response-matrix.csv.
+// m^2) and the centroid (m)), in the precision of domain-response-matrix.csv. An
+// axisymmetric (r, z) run writes the revolved cell's: D in J of the whole revolution, as
+// domain-response-matrix.csv, V in m^3, and the mean (r, z) over that volume.
 void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
                        mfem::ParFiniteElementSpace &fespace,
                        const std::vector<const mfem::Vector *> &fields,

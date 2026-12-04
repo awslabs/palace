@@ -179,7 +179,8 @@ file. These include:
     writes `cell-response-matrix.csv` and `cell-volume.csv`: the same quadratic form over
     the cut cell of each owned slot (the points within the radius of the cell's segments
     whose nearest segment is the slot's) at the cut-cell rule's levels 2 and 3, and the
-    cell's meshed volume and centroid. Driven, eigenmode, and
+    cell's meshed volume and centroid (in an axisymmetric run, those of the revolved cell:
+    every point weighted by 2 pi r as the domain integrals, the volume in m^3). Driven, eigenmode, and
     two-dimensional boundary-mode simulations can apply a compatible
     fabrication-process library with
     [`Solver.SurfaceResponseCorrection`](../config/reference.md#config-solver-surfaceresponsecorrection).
