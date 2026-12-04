@@ -42,9 +42,9 @@ Line VerticalLine(double x, double y, double z0, double z1)
 // The two cracks of record (decision 745 (1); the lane contourcover REPORT 1.1): the
 // exact element intersections of two tets sharing the face a 158-nm line crosses, whose
 // independently rounded clips of that face leave a gap of a few tens of ULP of the
-// coordinate magnitude. ctx003-C4 (PBS 62551): line 297, parameter 9.1975876448039284e-01
+// coordinate magnitude. designd-C4 (PBS 62551): line 297, parameter 9.1975876448039284e-01
 // to 9.1975876468043716e-01 on a line of length 1.5011e-04 (internal units, Lc = 1055 um;
-// coordinate scale 6.75); osc003-O2 (PBS 62556): line 1018, 6.1012003333674247e-01 to
+// coordinate scale 6.75); designe-O2 (PBS 62556): line 1018, 6.1012003333674247e-01 to
 // 6.1012003360164113e-01 on 1.0383e-04 (Lc = 1525 um; coordinate scale 1.81).
 struct CrackOfRecord
 {
@@ -57,11 +57,11 @@ struct CrackOfRecord
 };
 
 const std::array<CrackOfRecord, 2> kCracksOfRecord = {
-    CrackOfRecord{"ctx003-C4", 297,
+    CrackOfRecord{"designd-C4", 297,
                   VerticalLine(-6.6490033793415808e+00, 3.6334089021739100e+00,
                                -1.3509670079635962e-03, -1.5010744532928826e-03),
                   6.75, 9.1975876448039284e-01, 9.1975876468043716e-01},
-    CrackOfRecord{"osc003-O2", 1018,
+    CrackOfRecord{"designe-O2", 1018,
                   VerticalLine(1.7546010928963933e+00, -1.2027177539972731e+00,
                                1.0382513661202186e-03, 1.1420765027322405e-03),
                   1.81, 6.1012003333674247e-01, 6.1012003360164113e-01}};

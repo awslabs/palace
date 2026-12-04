@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """THE ENTRY WRITER'S OWN READ OF WHAT IT MADE (the schema page P2: '<target>.partial ... checked by F5 (1) and every check
-of R'; the page of record DRAFT 7b and its reference tool idv2-schema tools/schema2.py, sha256 ad2dfd25af41f0bf..., read_build,
+of R'; the page of record DRAFT 7c3 (decision 2514, SCH-R50; SCHEMA.md sha256 9cfe931f84fce46c...) and its reference
+tool idv2-schema tools/schema2.py, sha256 01ec95b5da2ea56c..., read_build,
 ported for a 3D entry): check(entry_dir, field) raises EntryRefused(name, why) with the page's name of the first check that fails, in the
 page's order: R1 the fields (C4: VERSION, FIELD-MISSING, FIELD-EXTRA, FIELD-TYPE; the nested objects; LEVELS), F5 (1)
 NPZ-SHA, R3 the archive (ZIP, CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA, NPY-FORMAT, DTYPE, ORDER, SHAPE, CHECK-IN-Q,
@@ -36,9 +37,10 @@ PROBLEM_FILE = {"problem_version": int, "kind": str, "key_digest": str, "t_R": f
                 "substrate_side": int, "K": int, "K_cause": str, "K_grow": float, "device": dict}   # A (draft 7b)
 KINDS = ("corner-single-vertex", "corner-compound", "corner-fillet", "window-plain", "window-facing-other",
          "window-junction-gap")                    # A's kinds (no 'window-port': decision 2493, SCH-R36)
-CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG")
+CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG", "OWNERSHIP")  # X2 (SCH-R46)
 K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")
 EPS_M = 2.0 ** -40
+CHECK_ROWS_MAX = 256   # F4's precondition (SCH-R47): both sequences have period 256
 
 
 class EntryRefused(Exception):
@@ -99,19 +101,20 @@ def fields(e):
         raise EntryRefused("FIELD-TYPE", "not_built.cause %r" % e["not_built"]["cause"])
     if e["npz_sha256"] is None and e["state"] == "BUILT":
         raise EntryRefused("FIELD-TYPE", "npz_sha256 null")
+    # SCH-R45 (X1, B; = P10BC-R59 as written): the box three floats a side, or empty on both sides only in a NOT-BUILT entry
+    # with npz_sha256 null (the cut refused before its box existed); a NOT-BUILT entry's levels = the levels meshed, possibly
+    # none; a BUILT entry holds at least one unless converted. In the reference tool's order: box, levels' type, [], order.
+    lo, hi, nb = e["box"]["lo"], e["box"]["hi"], e["state"] == "NOT-BUILT"
+    if not (all(len(v) == 3 and all(type(x) is float for x in v) for v in (lo, hi))
+            or (nb and lo == [] and hi == [] and e["npz_sha256"] is None)):
+        raise EntryRefused("FIELD-TYPE", "box %r" % (e["box"],))
     lv = e["limit"]["levels_um"]
     if not all(type(h) in (int, float) for h in lv):
         raise EntryRefused("FIELD-TYPE", "limit.levels_um %r" % (lv,))
-    if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):
-        raise EntryRefused("LEVELS", "limit.levels_um %r" % (lv,))
-    # THE EXEMPTION (P10BC-R59, named for the page's next amendment): B gives box as float[3], and levels_um [] only for
-    # a CONVERTED entry; a NOT-BUILT entry of a model refused before any mesh has neither (box {lo: [], hi: []} when no
-    # domain was made, levels_um [] when nothing was meshed): accepted on a NOT-BUILT entry only.
-    lo, hi, nb = e["box"]["lo"], e["box"]["hi"], e["state"] == "NOT-BUILT"
-    if not (all(len(v) == 3 and all(type(x) is float for x in v) for v in (lo, hi)) or (nb and lo == [] and hi == [])):
-        raise EntryRefused("FIELD-TYPE", "box %r" % (e["box"],))
     if not lv and e["converted_from"] is None and not nb:
         raise EntryRefused("LEVELS", "limit.levels_um [] on a %s entry" % e["state"])
+    if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):
+        raise EntryRefused("LEVELS", "limit.levels_um %r" % (lv,))
     nested7(e)
 
 
@@ -160,7 +163,8 @@ def member_names(e):
     names = ["X", "T", "group", "sheet", "V"]
     if e["state"] == "BUILT":
         names += ["Q_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES]
-        names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]
+        names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES]
+        names += ["QX_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]   # F2 (P10BC-R62)
         names += ["seg_s%d" % i for i in range(e["owned_slots"])]
     return names
 
@@ -182,11 +186,12 @@ def read_npz(path, e):
         info = z.infolist()
         if any(i.compress_type != zipfile.ZIP_STORED for i in info):
             raise EntryRefused("DEFLATED", [i.filename for i in info if i.compress_type != zipfile.ZIP_STORED][0])
-        have = [i.filename[:-4] if i.filename.endswith(".npy") else i.filename for i in info]
-        if set(names) - set(have):
-            raise EntryRefused("MEMBER-MISSING", str(sorted(set(names) - set(have))))
-        if set(have) - set(names) or len(have) != len(set(have)):
-            raise EntryRefused("MEMBER-EXTRA", str(sorted(set(have) - set(names)) or "a repeated name"))
+        have = [i.filename for i in info]             # F1: member names '<array>.npy' exactly (a name without it keeps
+        want = [n + ".npy" for n in names]            # its full name: the page's Z5 (ddd))
+        if set(want) - set(have):
+            raise EntryRefused("MEMBER-MISSING", str(sorted(set(want) - set(have))))
+        if set(have) - set(want) or len(have) != len(set(have)):
+            raise EntryRefused("MEMBER-EXTRA", str(sorted(set(have) - set(want)) or "a repeated name"))
         raw = {n: z.read(n + ".npy") for n in names}
     for n in names:
         f = io.BytesIO(raw[n])
@@ -210,8 +215,8 @@ def shapes(e, A):
     rows, n = len(e["groups"]) - 1 + e["K"], len(A["X"])
     want = {"X": (n, 3), "T": (A["T"].shape[0], 3), "group": (n,), "sheet": (n,), "V": (rows, n)}
     for k, a in A.items():
-        w = (rows, rows) if k.startswith("Q_s") else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" else \
-            (max(a.shape[0], 1), 2, 3) if k.startswith("seg_s") else want[k]
+        w = (rows, rows) if k.startswith("Q_s") else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" or \
+            k.startswith("QX_s") else (max(a.shape[0], 1), 2, 3) if k.startswith("seg_s") else want[k]
         if a.shape != w:
             raise EntryRefused("CHECK-IN-Q" if k.startswith("Q_s") and a.shape == (rows + 2, rows + 2) else "SHAPE",
                                "%s %s, want %s" % (k, a.shape, w))
@@ -285,13 +290,14 @@ def geometry(e, A, R, field):
     if np.abs(M @ M.T - np.eye(2)).max() > 1e-12 or f["mirror"] != bool(np.linalg.det(M) < 0):
         raise EntryRefused("FRAME", str(f))
     g, T = A["group"], A["T"]
-    if g.min() < -1 or g.max() > G - 1 or T.min() < 0 or T.max() >= len(A["X"]):
+    if g.size and (g.min() < -1 or g.max() > G - 1) or T.size and (T.min() < 0 or T.max() >= len(A["X"])):
         raise EntryRefused("INDEX", "group or T out of range")
-    if np.any((g >= 0) != (A["sheet"] > 0)) or A["sheet"].max() > 2:
+    if np.any((g >= 0) != (A["sheet"] > 0)) or (A["sheet"].size and A["sheet"].max() > 2):
         raise EntryRefused("SHEET", "sheet against group")
     area = triangles(A["X"], T)[2]
-    if area.min() < 1e-14 * np.median(area):
-        raise EntryRefused("DEGENERATE", "%d" % int(np.sum(area < 1e-14 * np.median(area))))
+    if area.size == 0 or area.min() < 1e-14 * np.median(area):   # no triangle at all: DEGENERATE (the page's Z5 (ddd))
+        raise EntryRefused("DEGENERATE", "%d of %d" % (int(np.sum(area < 1e-14 * np.median(area))) if area.size else 0,
+                                                       area.size))
     topology(A)                                             # N6 (P7M-R19), after DEGENERATE
     kinds = [x["kind"] for x in e["groups"]]
     if [x["group"] for x in e["groups"]] != list(range(G)) or ("GROUND" in kinds and kinds[0] != "GROUND"):
@@ -311,6 +317,29 @@ def gram(Z, X, T):
     return S @ S.T + sum(p @ p.T for p in parts)
 
 
+def f4_weights(n, lifts=0):
+    """F4 AS AMENDED BY SCH-R49 (the page of record 7c3; the check's own reading, independent of devcut.drive.check_rows):
+    over the basis rows j = 0..n-1 of which the first LIFTS are lifts: a mode row c0[j] = (-1)^j (256 + 3 ((77 j + 3) mod
+    256)) / 1024, c1[j] = (-1)^floor(j/2) (256 + 3 ((141 j + 101) mod 256)) / 1024; a lift row (c0, c1) = (1, 1), (1, 0),
+    (0, 1) for j mod 3 = 0, 1, 2."""
+    j = np.arange(n, dtype=np.int64)
+    c0 = np.where(j % 2 == 0, 1, -1) * (256 + 3 * ((77 * j + 3) % 256))
+    c1 = np.where((j // 2) % 2 == 0, 1, -1) * (256 + 3 * ((141 * j + 101) % 256))
+    c0 = np.where(j < lifts, np.where(j % 3 != 2, 1024, 0), c0)
+    c1 = np.where(j < lifts, np.where(j % 3 != 1, 1024, 0), c1)
+    return np.array([c0, c1], dtype=np.float64) / 1024.0
+
+
+def slots(e):
+    """R9 SLOTS FROM entry.json ALONE (SCH-R45; with or without entry.npz): S1's counts (slots = owned_slots + 1, owned_slots
+    >= 1); a NOT-BUILT entry's 0 / 0 or S1's; cause OWNERSHIP (SCH-R46) and the entry with no box 0 / 0 only."""
+    n, o, nb = e["slots"], e["owned_slots"], e["state"] == "NOT-BUILT"
+    s1 = o >= 1 and n == o + 1
+    zero_only = nb and (e["not_built"]["cause"] == "OWNERSHIP" or e["box"]["lo"] == [])
+    if not ((n, o) == (0, 0) if zero_only else s1 or (nb and (n, o) == (0, 0))):
+        raise EntryRefused("SLOTS", "slots %d owned %d (%s%s)" % (n, o, e["state"], ", 0 / 0 only" if zero_only else ""))
+
+
 def basis(e, A):
     """R8 BASIS, ORTHONORMAL; R9 SYMMETRY, CHECK, SLOTS (S2: no segment twice)."""
     G, K, V, g = len(e["groups"]), e["K"], A["V"], A["group"]
@@ -323,15 +352,24 @@ def basis(e, A):
     if dev > 1e-10:
         raise EntryRefused("ORTHONORMAL", "%.2e" % dev)
     cells = [(i, t) for i in range(e["slots"]) for t in TYPES] if e["state"] == "BUILT" else []
+    if cells and G - 1 + K > CHECK_ROWS_MAX:          # F4's precondition (SCH-R47): no BUILT entry above it
+        raise EntryRefused("CHECK", "%d basis rows above F4's %d (stored NOT-BUILT, CHECK-ROWS)" % (G - 1 + K, CHECK_ROWS_MAX))
     for i, t in cells:
-        Q, QC = A["Q_s%d_%s" % (i, t)], A["QC_s%d_%s" % (i, t)]
+        Q = A["Q_s%d_%s" % (i, t)]
         if np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             raise EntryRefused("SYMMETRY", "Q_s%d_%s" % (i, t))
+    for i, t in cells:                                # R9 CHECK (F4, P10BC-R62): the checks, C, the cross terms
+        Q, QC, QX = A["Q_s%d_%s" % (i, t)], A["QC_s%d_%s" % (i, t)], A["QX_s%d_%s" % (i, t)]
         for c, qc in zip(A["C"], QC):
             if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
                 raise EntryRefused("CHECK", "slot %d %s: %.3e against %.3e" % (i, t, c @ Q @ c, qc))
-    if e["slots"] != e["owned_slots"] + 1 or e["owned_slots"] < 1:
-        raise EntryRefused("SLOTS", "slots %d owned %d" % (e["slots"], e["owned_slots"]))
+        if e["converted_from"] is None and A["C"].tobytes() != f4_weights(len(Q), len(e["groups"]) - 1).tobytes():
+            raise EntryRefused("CHECK", "C is not F4's two sequences as SCH-R49 amends them (bit for bit)")
+        over = np.abs(QX - A["C"] @ Q) - 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
+        if (over > 0).any():                          # F4's bar: 1e-9 sqrt(|QC[k]| |Q_jj|) per cross term
+            k, j = np.unravel_index(np.argmax(over), over.shape)
+            raise EntryRefused("CHECK", "slot %d %s: the cross term QX[%d, %d] beyond F4's bar" % (i, t, k, j))
+    slots(e)
     seen = set()
     for i in range(e["owned_slots"]) if cells else []:
         for p, q in A["seg_s%d" % i].tolist():
@@ -413,6 +451,8 @@ def check(d, field="electrostatic"):
         shapes(e, A)
         geometry(e, A, float(e["stamps"]["R_um"]), field)
         basis(e, A)
+    elif e["state"] == "NOT-BUILT":
+        slots(e)                                            # R9 SLOTS without entry.npz (SCH-R45)
     stamps(e)
     json7(e)
     return A

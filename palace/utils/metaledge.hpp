@@ -53,7 +53,7 @@ struct MetalBoundaryCondition
 // (Arcs[].MaxChordSagittaOverR, warning above the same 0.05 R), so a joint below it is a
 // chord joint of a curve the correction cannot resolve — one constant for the noise
 // threshold and the mesh-coarseness diagnostic; (ii) sub-nm mesh slivers (1-2 nm segments
-// on DS-SCT-002's flux lines whose roundoff directions turned by > 1 deg and fragmented
+// on DESIGN-B's flux lines whose roundoff directions turned by > 1 deg and fragmented
 // the stacks) are bounded by c / 2 whatever their turn, a U-turn included (tan(pi / 4) =
 // 1); (iii) spline steps of 1-6 deg on 1-5 um chords (0.5-2.6 R) imply 2-65 nm =
 // 0.001-0.034 R and read as the smooth curves they discretise (the alternative, the
@@ -217,7 +217,7 @@ struct MetalEdgeGeometry
   // boundary attribute numbering.
   int metal_components = 0;
 
-  // Root-level perimeter (decision 899, OI-CTX-ARC-ADAPT): the refinement-generated
+  // Root-level perimeter (decision 899, OI-DESIGN-L-ARC-ADAPT): the refinement-generated
   // perimeter vertices of a nonconforming mesh (NCMesh nodes with parents: the midpoints
   // the refinement created) merged out of the perimeter graph, each with the segment it
   // lies on (MetalSurfaceExtraction::root_level_perimeter). The segments are then the root

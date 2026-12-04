@@ -1439,7 +1439,7 @@ TEST_CASE("SurfaceResponseIdentificationPairsAtTheThreshold",
   // the 50 um bend) the interaction decision uses the separation of the fitted arcs — the
   // radius difference, exact — so exactly 2R and 2R + 1e-3 R are isolated edges at every
   // such discretisation (no cluster, no pair: the mid-chord dips of the inscribed chords
-  // below 2R, DS-SCT-001's 4 um gaps at 3.9998 that became 3 mm clusters, create no events)
+  // below 2R, DESIGN-A's 4 um gaps at 3.9998 that became 3 mm clusters, create no events)
   // and 2R - 1e-3 R is one DifferentConductorGap along the whole pair (straight-like: the
   // bends are 21 R and 121 R, with the bend annotation). The corner pairs across a
   // 2R - 1e-3 R gap are events (two clusters) in every case. Under the concyclicity rule
@@ -2410,7 +2410,7 @@ TEST_CASE("SurfaceResponseIdentificationDecision184Fixes",
   SECTION("near-parallel rigid runs: a mesh-noise tilt of one stack edge (E8-1)")
   {
     // ground | 2 | trace 2 | 2 | ground over 80 um; the lower ground's top edge is tilted
-    // by 2e-4 um over its 80 um (2.5e-6 rad: the DS-SCT-002 flux lines' 1.8e-4 um wobble
+    // by 2e-4 um over its 80 um (2.5e-6 rad: the DESIGN-B flux lines' 1.8e-4 um wobble
     // over 186 um), i.e. by more than the 1e-9 DirectionKey grid and less than the parallel
     // cosine tolerance (1.4e-4 rad). Before the one-class rule the translational stage put
     // it in another direction class and the bent-pair stage skipped it as "exactly
@@ -2464,7 +2464,7 @@ TEST_CASE("SurfaceResponseIdentificationDecision184Fixes",
     // joint rule, so one chain; exactly concyclic by mirror symmetry). Before the
     // every-point clause the four joints alone passed the concyclicity test: a bend of
     // radius ~4 mm bowing 7.8 um (4 R) off the metal toward the ground edge 10 um away ->
-    // false 2-edge clusters over most of the run (DS-OSC-003 3.9 mm, DS-SCT-002 2.1 mm).
+    // false 2-edge clusters over most of the run (DESIGN-E 3.9 mm, DESIGN-B 2.1 mm).
     // Rule: no arc; the edge and the ground edge are isolated (10 um > 2R apart).
     const double half = 250.0, piece = 12.0, deg = std::acos(-1.0) / 180.0;
     const Point2 m0 = {-half, 0.0}, m1 = {half, 0.0};
@@ -2506,7 +2506,7 @@ TEST_CASE("SurfaceResponseIdentificationDecision184Fixes",
     // chain of many runs, the chord readings step by < 5 % between consecutive runs (a slow
     // taper: constant within the pair tolerance). Before the amendment the 5 % steps linked
     // the lead's exact 2.0 um pieces to every taper piece and the link read the exact mean
-    // 2.0 um (ExactParameters true) over the whole strip up to 3.7 um (the DS-CTX-003
+    // 2.0 um (ExactParameters true) over the whole strip up to 3.7 um (the DESIGN-D
     // launcher strips keyed 2.0 um at 3.7 um). Rule: a strip feature's separation is the
     // length-weighted mean of the local width over its portions, and it is exact only where
     // the width is constant within the parameter tolerance.
@@ -2617,7 +2617,7 @@ TEST_CASE("SurfaceResponseIdentificationDecision184Fixes",
   SECTION("a straight lead next to a slow taper keeps its exact reading (184 (3) locality)")
   {
     // ground | 1 | trace 2 | 1 | ground, straight over 80 um (x < 0) and then one LINEAR
-    // taper run of 300 um to 2.5 / 3.5 / 2.5 um (the DS-CTX-003 launcher routes: 0.9-1.3 mm
+    // taper run of 300 um to 2.5 / 3.5 / 2.5 um (the DESIGN-D launcher routes: 0.9-1.3 mm
     // tapers from 1 / 2 / 1 um to ~4 um); every taper joint is noise (0.14-0.43 deg), so
     // every edge is one chain of two runs. Before the locality correction the curvature
     // rule's half-run spreading of the taper joint's turn made kappa > 0 over 40 um of the
@@ -3019,7 +3019,7 @@ TEST_CASE("SurfaceResponseIdentificationCollinearSubdivision",
   // collinear vertices on a chord is a geometric no-op, so the identification must read a
   // joint-only polyline and the same polyline with every chord subdivided (a thin window
   // mesh at LC 4 um, a second-order mid-edge node) identically, on the CURRENT arc / corner
-  // rule. The defect: a coarse round pad with a straight lead (DS-CTX-003 C4: r 23 um, 8
+  // rule. The defect: a coarse round pad with a straight lead (DESIGN-D C4: r 23 um, 8
   // chords of 43 deg, sagitta 0.86 R; the ground's r 36 hole, 9 chords of 33 deg) read a
   // Bend over its interior joints on the chip mesh (one mesh edge per chord: the
   // decision-122 coarse-chord exception) and sharp corners on the thin window mesh. The
@@ -6273,7 +6273,7 @@ TEST_CASE("SurfaceResponseIdentificationFaceCrossingTiltFrameOfRecord",
   // perpendiculars) by the lexicographically smallest key text, which starts with the
   // frame's "Box"; a rule acting inside every candidate's support would widen a candidate
   // and could make its box text sort below the frame of record's ("-10.3..." < "-3.59..."),
-  // renaming a key whose own frame reads no steep crossing (the OSC-003 Matched key
+  // renaming a key whose own frame reads no steep crossing (the DESIGN-E Matched key
   // 56e7d233c0a7 of the s7r2 census). The pad of the SpatialSupportContract fixture with a
   // lead tilted 20 deg from vertical (R = 2 um) has axis-aligned AND 70 / 160-deg candidate
   // frames; its frame of record is axis-aligned (x along device y) with the claims box

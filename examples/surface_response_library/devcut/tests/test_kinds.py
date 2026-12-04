@@ -93,10 +93,19 @@ class OwnConductor(unittest.TestCase):
 
     def test_own_pieces_on_no_metal_of_the_cut_are_a_conductors_number(self):
         P = synth.problem()
-        off = np.isin(P["lab"], (0, 1))[:, None] * np.array([100.0, 0.0])  # beyond the device's metal
+        bare = [r for r in synth.RECTS if r[:2] != (0, 1)]  # the device without the island: its pieces lie in the cut on no metal
+        with mock.patch.object(synth, "RECTS", bare):
+            k, refused = kinds_of(P)
+            self.assertNotIn("OWN", k.values())
+            self.assertRegex(refused or "", r"^CONDUCTORS: PIECE-NO-METAL: 6 of 17 edges")
+            self.assert_number(P)
+
+    def test_own_pieces_beyond_the_cut_are_not_probed_and_a_conductors_number(self):  # P10BC-R69: none of them in the cut
+        P = synth.problem()
+        off = np.isin(P["lab"], (0, 1))[:, None] * np.array([100.0, 0.0])  # beyond the cut's reach
         k, refused = kinds_of(dict(P, A=P["A"] + off, B=P["B"] + off))
         self.assertNotIn("OWN", k.values())
-        self.assertRegex(refused or "", r"^CONDUCTORS: PIECE-NO-METAL: 6 of 17 edges")
+        self.assertRegex(refused or "", r"^CONDUCTORS: OWN-COUNT: \[\]")
         self.assert_number(dict(P, A=P["A"] + off, B=P["B"] + off))
 
     def assert_number(self, P):

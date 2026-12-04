@@ -2052,7 +2052,7 @@ public:
     // off (one pass over the mesh per measurement when on).
     bool within_r_volume_energy = false;
 
-    // Diagnostics.UncoveredFeatureEnergy (diagnostic-only lane ctx002-miss, decision 1567
+    // Diagnostics.UncoveredFeatureEnergy (diagnostic-only lane designc-miss, decision 1567
     // (b); the Maxwell drivers only): the raw field's within-R energy of the uncovered
     // requirements (the rows of surface-response-uncovered-energy.csv) split per type by
     // the FEATURE whose portion holds the nearest perimeter foot, written to

@@ -4,7 +4,7 @@
 # P10b-3 rule BAND-ROUNDOFF (lane idv2-p10b3 FIX-NOTE s.3): the band collision backstop
 # (structured_band.jl check_band_collisions -> segments_touch) with the keyword
 # `collinear_roundoff`. The smallest set that shows the fault: two band triangles holding the
-# pair of edges that the device-cut builder's CTX-002 compound m198 reported as a collision at
+# pair of edges that the device-cut builder's DESIGN-C compound m198 reported as a collision at
 # its base attempt (their end points as the error printed them): the two edges lie on ONE line
 # and do not meet, and the four orientation determinants of segments_cross are round-off of
 # alternating sign. Without the keyword the backstop refuses the pair (today's behaviour, bit

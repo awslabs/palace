@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""P10c: the junction-gap class (5.1: S2.4's sentence on the cut OR a lumped port's square in it, of any R, L or C; M14) and the
+"""P10c: the junction-gap class (5.1: S2.4's sentence on the cut's metal alone; the port clause withdrawn, P10BC-R41) and the
 gapgrade retry's trigger bounded by the class (5.4; M15), on synthetic cuts: one plane, a ground strip and an island strip
-GAP um apart (R = 1.9 um), the facts' rays across that gap, a port square over it or not."""
+GAP um apart (R = 1.9 um), the facts' rays across that gap."""
 import json
 import os
 import sys
@@ -16,8 +16,8 @@ from devcut import build, jgap, mesh, recipe  # noqa: E402
 R = 1.9
 
 
-def cut(gap, port=True, wide=None):
-    """the polygon set, the facts and the port squares of a cut whose ground and island are GAP um apart (the rays at
+def cut(gap, wide=None):
+    """the polygon set and the facts of a cut whose ground and island are GAP um apart (the rays at
     x = 4.0, 5.0, 6.0), + a ray across a second gap WIDE um wide (to a third conductor) when given."""
     polys = [{"Conductor": "ground", "Outer": [[0, 0], [10, 0], [10, 4], [0, 4]], "Holes": []},
              {"Conductor": "island", "Outer": [[0, 4 + gap], [10, 4 + gap], [10, 8], [0, 8]], "Holes": []}]
@@ -25,10 +25,13 @@ def cut(gap, port=True, wide=None):
     if wide is not None:
         polys.append({"Conductor": "lead", "Outer": [[10 + wide, 0], [14, 0], [14, 4], [10 + wide, 4]], "Holes": []})
         rays.append({"width": wide, "ends": [[10.0, 2.0], [10.0 + wide, 2.0]]})
-    squares = [[[3.5, 4.0], [6.5, 4.0], [6.5, 4.0 + gap], [3.5, 4.0 + gap]]] if port else []
-    facts = {"planes": [{"name": "L1", "narrowest": {"gap": {"width": gap, "ends": rays[0]["ends"], "rays": rays}}}],
-             "port_squares": squares}
-    return {"Planes": [{"Name": "L1", "Polygons": polys}]}, facts, squares
+    facts = {"planes": [{"name": "L1", "narrowest": {"gap": {"width": gap, "ends": rays[0]["ends"], "rays": rays}}}]}
+    return {"Planes": [{"Name": "L1", "Polygons": polys}]}, facts
+
+
+def square(gap):
+    """a lumped port's square over the cut's gap (an old cut's facts 'port_squares' entry)."""
+    return [[3.5, 4.0], [6.5, 4.0], [6.5, 4.0 + gap], [3.5, 4.0 + gap]]
 
 
 G4_ONLY = {"pass": False, "failed": ["G4"], "G4": [{"plane": "L1", "pass": False}]}
@@ -37,67 +40,57 @@ G4_ONLY = {"pass": False, "failed": ["G4"], "G4": [{"plane": "L1", "pass": False
 class TestClass(unittest.TestCase):
     def test_the_sentence_on_the_cut(self):
         for gap, want in ((0.2 * R, True), (0.249 * R, True), (0.251 * R, False), (0.4 * R, False)):
-            pset, _, _ = cut(gap, port=False)
-            c = jgap.junction_gap_class(pset, [], R)
-            self.assertEqual((c["class"], c["by_sentence"], c["by_port"]), (want, want, False), gap)
+            pset, _ = cut(gap)
+            c = jgap.junction_gap_class(pset, R)
+            self.assertEqual((c["class"], c["by_sentence"]), (want, want), gap)
             self.assertAlmostEqual(c["planes"]["L1"]["over_R"], gap / R, places=12)
             self.assertEqual(c["planes"]["L1"]["pair"], ["ground", "island"])
 
-    def test_m14_a_port_square_of_0_40_R_takes_the_class_and_K_160_its_removal_does_not(self):
-        pset, _, squares = cut(0.4 * R)
-        c = jgap.junction_gap_class(pset, squares, R)
-        self.assertEqual((c["class"], c["by_sentence"], c["by_port"], c["port_squares"]), (True, False, True, 1))
+    def test_p10bc_r41_a_port_square_over_a_0_40_R_gap_no_longer_takes_the_class(self):
+        """M14 withdrawn (P10BC-R41): the record has no port field; an old cut's facts with a port square over the gap
+        give no gapgrade."""
+        pset, facts = cut(0.4 * R)
+        c = jgap.junction_gap_class(pset, R)
+        self.assertEqual((c["class"], c["by_sentence"]), (False, False))
+        self.assertFalse([k for k in c if "port" in k])
         self.assertEqual(recipe.JGAP_K, 160)
-        self.assertFalse(jgap.junction_gap_class(pset, [], R)["class"])
+        old = dict(facts, port_squares=[square(0.4 * R)])
+        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, old, pset, dict(c, **{"class": True}), R))
 
     def test_one_conductor_is_never_the_class_by_the_sentence(self):
-        pset, _, _ = cut(0.1 * R, port=False)
+        pset, _ = cut(0.1 * R)
         for q in pset["Planes"][0]["Polygons"]:
             q["Conductor"] = "ground"  # a notch of one conductor, 0.1 R wide: not two conductors
-        self.assertFalse(jgap.junction_gap_class(pset, [], R)["class"])
+        self.assertFalse(jgap.junction_gap_class(pset, R)["class"])
 
 
-def retry(gap, g=G4_ONLY, port=True, wide=None):
-    pset, facts, squares = cut(gap, port, wide)
-    c = jgap.junction_gap_class(pset, squares, R)
-    return recipe.retry_tag(g["failed"], jgap.gapgrade_trigger(g, facts, pset, squares, c, R))
+def retry(gap, g=G4_ONLY, wide=None):
+    pset, facts = cut(gap, wide)
+    c = jgap.junction_gap_class(pset, R)
+    return recipe.retry_tag(g["failed"], jgap.gapgrade_trigger(g, facts, pset, c, R))
 
 
 class TestTrigger(unittest.TestCase):
     def test_gapgrade_where_every_failing_ray_lies_in_a_gap_of_the_class(self):
-        self.assertEqual(retry(0.4 * R), "gapgrade")  # inside the port square (port_gap_only's clause)
-        self.assertEqual(retry(0.1 * R, port=False), "gapgrade")  # across two conductors < 0.25 R apart
+        self.assertEqual(retry(0.1 * R), "gapgrade")  # across two conductors < 0.25 R apart
         self.assertEqual(retry(0.1 * R, wide=0.2 * R), "gapgrade")  # the second gap is of the class too
 
     def test_m15_a_failing_ray_outside_every_gap_of_the_class_gives_no_gapgrade(self):
-        self.assertEqual(retry(0.1 * R, wide=0.4 * R), "half")  # 0.4 R to a third conductor, no port over it
-        self.assertEqual(retry(0.1 * R, port=False, wide=0.3 * R), "half")
+        self.assertEqual(retry(0.1 * R, wide=0.4 * R), "half")  # 0.4 R to a third conductor
+        self.assertEqual(retry(0.1 * R, wide=0.3 * R), "half")
 
     def test_a_same_conductor_slit_gives_no_gapgrade_in_a_model_of_the_class(self):  # MINOR-3 (a review survivor)
-        pset, facts, _ = cut(0.1 * R, port=False)
+        pset, facts = cut(0.1 * R)
         for q in pset["Planes"][0]["Polygons"]:
             q["Conductor"] = "ground"  # the 0.1-R gap is a slit of ONE conductor
-        far = [[[20.0, 20.0], [21.0, 20.0], [21.0, 21.0], [20.0, 21.0]]]  # of the class by a port square elsewhere
-        c = jgap.junction_gap_class(pset, far, R)
-        self.assertEqual((c["class"], c["by_sentence"]), (True, False))
-        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, far, c, R))
-
-    def test_a_ray_half_a_micron_outside_a_port_square_gives_no_gapgrade(self):  # MINOR-3 (a review survivor)
-        gap = 0.4 * R  # not of the class by the sentence
-        pset, facts, _ = cut(gap, port=False)
-        y = 4.0 + gap / 2 + 0.5  # the rays' midpoints lie 0.5 um below the square
-        near = [[[3.5, y], [6.5, y], [6.5, y + 1.0], [3.5, y + 1.0]]]
-        c = jgap.junction_gap_class(pset, near, R)
-        self.assertEqual((c["class"], c["by_port"]), (True, True))
-        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, near, c, R))
-        inside = [[[3.5, y - 1.0], [6.5, y - 1.0], [6.5, y + 1.0], [3.5, y + 1.0]]]  # the control: the midpoints inside
-        self.assertTrue(jgap.gapgrade_trigger(G4_ONLY, facts, pset, inside, jgap.junction_gap_class(pset, inside, R), R))
+        c = dict(jgap.junction_gap_class(pset, R), **{"class": True})  # of the class by the sentence elsewhere
+        self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, facts, pset, c, R))
 
     def test_no_gapgrade_outside_the_class_or_for_another_failure(self):
-        self.assertEqual(retry(0.4 * R, port=False), "half")  # G4 fails, the model is not of the class
+        self.assertEqual(retry(0.4 * R), "half")  # G4 fails, the model is not of the class
         for failed, want in ((["G7"], "half"), (["G4", "G7"], "half"), (["G4", "G6"], None), (["NO-MESH"], None)):
             g = dict(G4_ONLY, failed=failed)
-            self.assertEqual(retry(0.4 * R, g=g), want, failed)
+            self.assertEqual(retry(0.1 * R, g=g), want, failed)
         self.assertIsNone(recipe.retry_tag(["G6"], True))
 
     def test_the_gapgrade_recipe_is_the_base_numbers_with_rule_b11(self):
@@ -108,11 +101,12 @@ class TestTrigger(unittest.TestCase):
 
 class TestBuildRecord(unittest.TestCase):
     def test_m14_the_class_flags_K_160_and_d_jgap_1_on_every_built_model_of_the_class(self):
-        pset, _, squares = cut(0.4 * R)
-        for sq, built, want in ((squares, True, ["D-jgap-1"]), (squares, False, []), ([], True, [])):
-            base = {"junction_gap": jgap.junction_gap_class(pset, sq, R), "junction_gap_trigger": False}
+        for gap, built, want in ((0.1 * R, True, ["D-jgap-1"]), (0.1 * R, False, []), (0.4 * R, True, [])):
+            base = {"junction_gap": jgap.junction_gap_class(cut(gap)[0], R), "junction_gap_trigger": False}
             rec, dep = build.junction_gap_record(base, built)
-            self.assertEqual((rec["class"], rec["K_160_by_class"], dep), (bool(sq), bool(sq), want))
+            cls = gap < 0.25 * R
+            self.assertEqual((rec["class"], rec["K_160_by_class"], dep), (cls, cls, want))
+            self.assertNotIn("by_port", rec)  # P10BC-R41
         self.assertEqual(build.junction_gap_record(None, False), (None, []))  # no base record: no class read
 
 
@@ -151,7 +145,7 @@ def levels_of(level_failed, gap, a0_b11=False, helps=True):
             json.dump(dict(G4_ONLY, failed=failed, G4=[{"plane": "L1", "pass": "G4" not in failed}]), f)
         return {"tag": tag, "gates": {"pass": not failed, "failed": failed}}
     a0 = {"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5], "gap_stations": a0_b11, "gates": {"pass": True, "failed": []}}
-    pset, facts, _ = cut(gap, port=False)
+    pset, facts = cut(gap)
     with tempfile.TemporaryDirectory() as d, mock.patch.object(build.gates, "DeviceIndex"), \
             mock.patch.object(build.mesh, "Worker") as worker, mock.patch.object(build.window, "main"), \
             mock.patch.object(build.mesh, "base_and_retry", return_value={"final": "PASS", "final_tag": "base",

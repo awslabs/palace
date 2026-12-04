@@ -150,8 +150,8 @@ class TestPlan(unittest.TestCase):
         """ruling P10AE-R28's test: the same stations under 'p3b-stations-1' and
         'base13-sr1' plan to the same cover, member for member."""
         with tempfile.TemporaryDirectory() as tmp:
-            full = ST.fold(ST.read(TS.write(tmp, TS.synth()), R, 0.02), TS.PROCESS)
-            js, nz, keep = TS.b13(tmp)
+            full = ST.fold(TS.stations(tmp), TS.PROCESS)
+            js, nz, keep = TS.b13(tmp + "/b")
             b13 = ST.fold(ST.from_base13(js, nz))
         p = [PL.plan(f["smps"], f["shas"], f["weight"], T_R) for f in (full, b13)]
         self.assertEqual([r["sha"] for r in p[0]["reps"]], [r["sha"] for r in p[1]["reps"]])

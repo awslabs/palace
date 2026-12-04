@@ -14,6 +14,7 @@ from . import frame
 from . import localdev
 from . import shells
 from . import window
+from .gates import MOVE_TOL  # G6b's bar (1 nm): a piece lies on an owned span's line within it
 from .jsonio import write_json
 
 PAD_UM = 2.68                 # MODEL_CUT_R = 3 R + 2.68 um (= 4.41 R at R = 1.9 um) from the claim's box
@@ -41,10 +42,56 @@ def claim_row(S, z, reason, label):
             "station_max": 0.0, "claim_segments": [list(p0) + list(p1) for p0, p1 in segs], "member": label}
 
 
-def edge_conductors(loc, P, O, M):
-    """P10BC-R25 / R32: the conductors (loc's ids) of the metal just LEFT of the midpoint of each edge of the problem (a
-    piece has its metal on its left in the device's plan), on its sheet's plane (lab // 4: 0 = z0, 1 = the facing zf):
-    [(lab, cond, [ids])] for every edge longer than 1e-9 um."""
+def inside_part(a, b, O, rc):
+    """P10BC-R69: the parameter interval (s0, s1) of the part of the plan segment a -> b within rc of O (the local device's
+    reach: every metal triangle holding a point within rc is in the cut); None where no part lies within."""
+    d, f = b - a, a - O
+    A, B, C = d @ d, 2.0 * (f @ d), f @ f - rc * rc
+    disc = B * B - 4.0 * A * C
+    if A <= 0.0 or disc <= 0.0:
+        return None
+    s0, s1 = max(0.0, (-B - np.sqrt(disc)) / (2.0 * A)), min(1.0, (-B + np.sqrt(disc)) / (2.0 * A))
+    return (s0, s1) if s1 > s0 else None
+
+
+def covered_parts(a, b, spans, tol=MOVE_TOL):
+    """the parameter intervals of the plan segment a -> b covered by the SPANS (plan point pairs) lying on its line within tol."""
+    L = float(np.hypot(*(b - a)))
+    u, n = (b - a) / L, np.array([a[1] - b[1], b[0] - a[0]]) / L
+    out = []
+    for p, q in spans:
+        if abs((p - a) @ n) <= tol and abs((q - a) @ n) <= tol:
+            s0, s1 = sorted(((p - a) @ u / L, (q - a) @ u / L))
+            if min(s1, 1.0) > max(s0, 0.0):
+                out.append((max(s0, 0.0), min(s1, 1.0)))
+    return out
+
+
+def served_spans(P):
+    """the problem's owned slot-0 spans (the page's A 'owned': ownership-file rows [Group, Conductor, Slot, Role, Radius, X0,
+    Y0, Z0, X1, Y1, Z1] in the device frame) as plan point pairs; None where the problem gives none (a version-1 file)."""
+    rows = [r for r in (P.get("owned") or []) if int(r[2]) == 0]
+    return [(np.asarray(r[5:7], float), np.asarray(r[8:10], float)) for r in rows] or None
+
+
+def probe_mid(a, b, O, rc, spans=None):
+    """P10BC-R69: THE PROBE OF A PIECE IS TAKEN WHERE THE MODEL IS: at the midpoint of the part of a -> b within rc of O and,
+    where SPANS are given (a served piece's owned span, R60), of the longest part within them too; the whole piece's midpoint
+    (today's arithmetic) where the piece lies within; None where no part of it lies in the cut (nothing there to probe)."""
+    part = inside_part(a, b, O, rc)
+    if part is None:
+        return None
+    cand = [(max(s0, part[0]), min(s1, part[1])) for s0, s1 in covered_parts(a, b, spans)] if spans else []
+    cand = [c for c in cand if c[1] > c[0]]
+    s0, s1 = max(cand, key=lambda c: c[1] - c[0]) if cand else part
+    return 0.5 * (a + b) if (s0, s1) == (0.0, 1.0) else a + 0.5 * (s0 + s1) * (b - a)
+
+
+def edge_conductors(loc, P, O, M, rc):
+    """P10BC-R25 / R32 / R69: the conductors (loc's ids) of the metal just LEFT of each edge of the problem at its probe point
+    (probe_mid: where the model is; a piece has its metal on its left in the device's plan), on its sheet's plane (lab // 4:
+    0 = z0, 1 = the facing zf): ([(lab, cond, [ids])] for every edge longer than 1e-9 um with a part in the cut, the count of
+    the edges with none)."""
     X, T, C = loc["X"], loc["metal_tri"], loc["metal_comp"]
     zt = X[T][:, :, 2]
     flat = np.ptp(zt, axis=1) < 1e-9
@@ -52,16 +99,20 @@ def edge_conductors(loc, P, O, M):
     lab, cond = np.asarray(P["lab"]), np.asarray(P["cond"])
     a, b = np.asarray(P["A"], float)[:, :2], np.asarray(P["B"], float)[:, :2]
     keep = np.linalg.norm(b - a, axis=1) > 1e-9
-    t = (b - a)[keep] / np.linalg.norm(b - a, axis=1)[keep][:, None]
-    p = (0.5 * (a + b)[keep] + OWN_PROBE_R * float(P["R"]) * np.c_[-t[:, 1], t[:, 0]] - O) @ np.asarray(M, float).T
+    spans = served_spans(P)
+    mid = [probe_mid(x, y, O, rc, spans if int(lb) == 0 else None) for x, y, lb in zip(a[keep], b[keep], lab[keep])]
+    inn = np.array([m is not None for m in mid], bool)
+    t = (b - a)[keep][inn] / np.linalg.norm(b - a, axis=1)[keep][inn][:, None]
+    p = (np.array([m for m in mid if m is not None]).reshape(-1, 2) + OWN_PROBE_R * float(P["R"]) * np.c_[-t[:, 1], t[:, 0]]
+         - O) @ np.asarray(M, float).T
     out = []
-    for q, lb, cb in zip(p, lab[keep], cond[keep]):
+    for q, lb, cb in zip(p, lab[keep][inn], cond[keep][inn]):
         on = sheet.get(int(lb) // 4, np.zeros(len(T), bool))
         v = X[T[on]][:, :, :2] - q
         c = [v[:, i, 0] * v[:, (i + 1) % 3, 1] - v[:, i, 1] * v[:, (i + 1) % 3, 0] for i in range(3)]
         hit = ((c[0] >= 0) & (c[1] >= 0) & (c[2] >= 0)) | ((c[0] <= 0) & (c[1] <= 0) & (c[2] <= 0))
         out.append((int(lb), int(cb), sorted(set(C[on][hit].tolist()))))
-    return out
+    return out, int((~inn).sum())
 
 
 def label_partition(edges):
@@ -91,7 +142,7 @@ def label_partition(edges):
     return own, {c: d for c, d in home.items() if c != d}, split, None
 
 
-def conductor_kinds(loc, ren, P, dev, O, M):
+def conductor_kinds(loc, ren, P, dev, O, M, rc):
     """CONDUCTORS KINDED (note 3.3, C4; rulings P10BC-R25, R32, R33, R36): every conductor of the cut (its id after
     rename_conductors) gets its kind, GROUND (the cut's metal on the device's rule piece, ground_comp: the metal decides),
     OWN (label_partition's: the device's metal under the problem's own pieces; the ground too when it is own) or OTHER,
@@ -100,8 +151,11 @@ def conductor_kinds(loc, ren, P, dev, O, M):
     identity (R36): where it is not the rule piece's it is recorded; a problem that label_partition refuses is refused
     'CONDUCTORS: ...', which the build makes a NUMBER (devcut.build)."""
     ground, back = int(dev["ground_comp"]), {r: c for c, r in ren.items()}
-    own, lmap, split, why = label_partition([(lb, cb, [int(back[r]) for r in g]) for lb, cb, g in edge_conductors(loc, P, O, M)])
+    edges, outside = edge_conductors(loc, P, O, M, rc)
+    own, lmap, split, why = label_partition([(lb, cb, [int(back[r]) for r in g]) for lb, cb, g in edges])
     refused, extra = ("CONDUCTORS: " + why) if why else None, {}
+    if outside:  # P10BC-R69: edges with no part in the cut are not probed (no metal of the model there), counted
+        extra["edges_outside_cut"] = outside
     if sorted(int(g) for g in P["ground"]) != [ground]:
         extra["ground_mismatch"] = {"problem": sorted(int(g) for g in P["ground"]), "device": ground}
     for key, v in (("label_map", lmap), ("label_split", split)):
@@ -145,7 +199,7 @@ def cut_problem(dev, P, d, label):
     if sh is not None:
         np.savez(os.path.join(d, shells.SHELLS_FILE), **sh)
     write_json(os.path.join(d, "row.json"), {"source": label, "windows": [row]})
-    kinds, refused, extra = conductor_kinds(loc, ren, P, dev, O, M)
+    kinds, refused, extra = conductor_kinds(loc, ren, P, dev, O, M, rc)
     write_json(os.path.join(d, "kinds.json"), dict({"conductors": kinds}, **extra, **({"refused": refused} if refused else {})),
                indent=1)
     rec = dict(problem=label, O=O.tolist(), M=M.tolist(), frame=finfo, rc_um=float(rc), conductors=len(ren),

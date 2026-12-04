@@ -6,8 +6,8 @@ mesher's schema), the chip description of the thin mesher, and the facts the gat
 The box: the claim's box grown by MODEL_CUT_R (3 R + the pad) in plan, then its walls moved outward by rule B2r; in z, the
 planes within 3 R of the claim's plane, each keeping max(3 R, 10 R) + the pad of its own side. Inside it: every metal
 sheet of every plane cut from the device's metal triangles (union per conductor, clipped to the box), bump footprints,
-etched pockets (rule B6, from the device's volumes). NO LUMPED PORT IS DRAWN (rule F2, P10BC-R5): the port squares stay as
-records. Process stamp: film 0.1 um, overetch 0.05 um. R is an input (choice C2): no R is a constant of this module.
+etched pockets (rule B6, from the device's volumes). NO LUMPED PORT IS DRAWN (rule F2, P10BC-R5) AND NONE IS READ (P10BC-R41,
+decision 2493: no port square, gap axis or port note in the facts). Process stamp: film 0.1 um, overetch 0.05 um. R is an input (choice C2): no R is a constant of this module.
 """
 import json
 import os
@@ -40,7 +40,7 @@ Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of
 POCKET_SEARCH_UM = 100.0  # pockets(): a pocket's floor is searched this far below its plane (B1's deepest keep)
 # BUILDER RULE B14 (P10b-3 fix (vi), P10BC-R28): a union is kept when its pieces tile it within UNION_REL_TOL of their
 # sum (round-off <= 6.5e-16 on 1,392 sound unions of 549 cuts) or union_holds reads it sound at F1's SNAP_UM; else it is
-# redone on UNION_GRID_UM (1/1000 of SNAP_UM; CTX m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
+# redone on UNION_GRID_UM (1/1000 of SNAP_UM; DESIGN-L m799's pocket: off by 1.3e-11 at 1e-9 um, 9.1e-11 at 1e-8 um)
 UNION_REL_TOL, UNION_GRID_UM = 1e-10, 1e-9
 
 
@@ -58,7 +58,7 @@ def union_holds(u, pieces, total):
 
 def tiling_union(pieces, what):
     """BUILDER RULE B14: a union the builder makes must hold every one of its pieces and nothing else. GEOS 3.14.1's
-    union_all returned a valid set that dropped whole pieces (CTX m799, m949 pocket slices). The plain union is kept when
+    union_all returned a valid set that dropped whole pieces (DESIGN-L m799, m949 pocket slices). The plain union is kept when
     its pieces tile it (|sum of their areas - its area| <= UNION_REL_TOL x the sum) or when union_holds reads it sound;
     else the union on the UNION_GRID_UM grid is read the same way; a union that fails both raises UnionError."""
     u = shapely.union_all(pieces)
@@ -310,8 +310,8 @@ def pockets(dev, X, B, planes, spec):
     the union of the cross-sections of the device's vacuum tetrahedra with the plane POCKET_SLICE_UM below an up-facing
     plane's surface (inside the window); the depth is the plane's z minus the lowest z of the vacuum tetrahedra that reach
     below the plane in the window (within 100 um). Round 1 took the vacuum tetrahedra lying wholly below the plane: where
-    the pocket's vacuum runs on above the plane (no surface there: the CTX-002 pocket cut), it missed the pocket. A
-    designers' pocket need not carry a tagged face (SCT-002-D2's walls and floor are untagged). The thick and the thin
+    the pocket's vacuum runs on above the plane (no surface there: the DESIGN-C pocket cut), it missed the pocket. A
+    designers' pocket need not carry a tagged face (DESIGN-B2's walls and floor are untagged). The thick and the thin
     meshes model the pocket as this footprint's VERTICAL prism: a sloped device wall differs from it by its slope's run."""
     out = {}
     vac = spec.get("vacuum", [])
@@ -358,7 +358,7 @@ class DieError(RuntimeError):
 
 def die_slice(V, zs, B, deeper):
     """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
-    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: SCT m0's die in two parts, SCT
+    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: DESIGN-K m0's die in two parts, DESIGN-K
     m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
     slices). A zs within SNAP_UM of a node level moves to the midpoint between it and the next distinct level DEEPER in
     the substrate (deeper = -1 or +1 in z; the shallower one only at the last level): a plane through nodes cuts the
@@ -545,18 +545,6 @@ def main(dev_path, win_path, wid, outdir, pad, R):
     return finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi)
 
 
-def port_gap_axis(sides):
-    """P10b-3 (v), ruling P10BC-R40: THE GEOMETRIC AXIS of the gap between the two leads that touch a lumped-port square's
-    opposite sides, from the metal alone (SIDES: per model-frame axis 'x' | 'y', the conductors touching its low and its
-    high side): the one axis with exactly one lead on each of its sides and those leads from the low side to the high
-    side, else ('UNDETERMINED', []). Information only (facts.json port_gap_axes): no gate, stamp, key or mesh rule reads
-    it, and no port field of a run's configuration (R, L, C, Direction) enters it."""
-    axes = [ax for ax in ("x", "y") if all(len(s) == 1 for s in sides[ax])]
-    if len(axes) != 1:
-        return "UNDETERMINED", []
-    return axes[0], [sides[axes[0]][0][0], sides[axes[0]][1][0]]
-
-
 def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, spec, names, outdir, zlo, zhi):
     notes = []
     pname = {p["z"]: q["Name"] for p, q in zip(planes, out_planes)}
@@ -587,36 +575,8 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
                     bumps.append({"Conductor": lab or "ground", "Footprint": ring(orient(q, 1.0).exterior.coords)})
     if bumps:
         pset["Bumps"] = bumps
-    # the lumped-port squares inside the box (every LumpedPort of the device, whatever its R, L or C: P10BC-R23)
-    ports, thin_ports = [], []
-    pt, pa = dev["ports_tri"], dev["ports_attr"]
-    for a in sorted(set(pa.tolist())):
-        tri = pt[pa == a]
-        sq = shapely.simplify(union_tris(X, tri, "PORT %d" % a), 1e-9)
-        if not sq.intersects(B) or sq.intersection(B).area < 1e-9:
-            continue
-        z = float(X[tri[0][0], 2])
-        if sq.difference(B).area > 1e-9:
-            notes.append("PORT-CUT: port %d crosses the window wall (left out)" % a)
-            continue
-        corners = ring(orient(sq, 1.0).exterior.coords)
-        x = [c[0] for c in corners]; y = [c[1] for c in corners]
-        k = [i for i, p in enumerate(planes) if abs(p["z"] - z) < 1e-6][0]
-        def touching(e):
-            return [q["Conductor"] for q in out_planes[k]["Polygons"] if Polygon(q["Outer"], q["Holes"]).distance(e) < 1e-6]
-        sides = {ax: [touching(LineString(e)) for e in edges] for ax, edges in (
-            ("y", ([(min(x), min(y)), (max(x), min(y))], [(min(x), max(y)), (max(x), max(y))])),
-            ("x", ([(min(x), min(y)), (min(x), max(y))], [(max(x), min(y)), (max(x), max(y))])))}
-        # P10b-3 (v), ruling P10BC-R40: the square's gap axis and leads (port_gap_axis), information only
-        gap_axis, leads = port_gap_axis(sides)
-        ports.append({"Index": int(a), "Attribute": int(a), "Plane": out_planes[k]["Name"], "Outer": corners,
-                      "GapAxis": gap_axis, "Leads": leads})  # the record's unused 'Direction: +Y' removed (R40)
-        thin_ports.append((k, a, corners))
-        if len(sides["y"][0]) != 1 or len(sides["y"][1]) != 1:  # the note as before (P10b-1's facts unchanged)
-            notes.append("PORT-LEADS: port %d touches %s below and %s above" % (a, sides["y"][0], sides["y"][1]))
-    # bld-cut RULE F2: a lumped port is not part of the model problem and the electrostatic operator has no port term:
-    # no port is drawn (no thick Ports, no thin port sheet); the squares stay as records for batch.port_gap_only
-    pset["_port_records"], thin_ports = ports, []
+    # P10BC-R41 (decision 2493): the builders read no port: no lumped-port square enters the cut, its facts or a record
+    # bld-cut RULE F2: the model draws no port (no thick Ports, no thin port sheet; check_no_port)
     # etched pockets (B6: from the device's volumes)
     cav = []
     pk = pset.pop("_pockets", {})
@@ -646,25 +606,19 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
                     q["Conductor"] = "ground"
         for b in pset.get("Bumps", []):
             b["Conductor"] = "ground" if b["Conductor"] == alias else b["Conductor"]
-        for p_ in pset.get("_port_records", []):  # the gap's leads (R40) take the alias as the polygons do
-            p_["Leads"] = ["ground" if c == alias else c for c in p_["Leads"]]
         notes.append("GROUND-ALIAS: no device ground in the window; %s is named ground" % alias)
         pset["GroundAlias"] = alias
     terms = sorted({q["Conductor"] for pl in out_planes for q in pl["Polygons"]} - {"ground"})
     pset["Terminals"] = terms
-    return write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, notes, spec, outdir, zlo, zhi)
+    return write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, notes, spec, outdir, zlo, zhi)
 
 
-def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, notes, spec, outdir, zlo, zhi):
+def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, notes, spec, outdir, zlo, zhi):
     os.makedirs(outdir, exist_ok=True)
-    port_records = pset.pop("_port_records", [])
     canonical_polygons(pset)   # bld-cut rule F1: rings from their smallest vertex, polygons sorted (order-free)
-    # the thin polygon set: the same geometry; a port square is a sheet of its own (label port_<attr>), no pocket
+    # the thin polygon set: the same geometry, no pocket
     thin = json.loads(json.dumps(pset))
     thin.pop("Ports", None)  # the thin mesher of the round cuts the pockets (fix 3): Cavities stay
-    for k, a, corners in thin_ports:
-        thin["Planes"][k]["Polygons"].append({"Conductor": "port_%d" % a, "Outer": corners, "Holes": []})
-        thin["Terminals"].append("port_%d" % a)
     chip = {"Planes": [{"Name": q["Name"], "Attributes": [100 + k], "Gap": [200 + k]} for k, q in enumerate(out_planes)],
             "Bump": [300], "Exterior": [400], "Volumes": {"Substrate": [1 + k for k in range(len(out_planes))],
                                                          "Vacuum": 1 + len(out_planes)},
@@ -696,13 +650,10 @@ def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, thin_ports, 
          "polygons": len(q["Polygons"]), "metal_area": float(m.area), "narrowest": gaps[k]}
         for k, (q, m) in enumerate(zip(out_planes, metal_union))],
         "pieces_expected": pieces, "conductors": sorted({lab for _, _, lab in polys}), "bumps": len(pset.get("Bumps", [])),
-        "ports": [p["Attribute"] for p in port_records], "port_squares": [p["Outer"] for p in port_records], "cavities": len(pset.get("Cavities", [])),
+        "cavities": len(pset.get("Cavities", [])),
         "notes": notes, "ground_alias": pset.get("GroundAlias"), "claim_len": w["claim_len"], "claim_diam": w["claim_diam"], "content": w["content"],
         "side_x": B.bounds[2] - B.bounds[0], "side_y": B.bounds[3] - B.bounds[1],
         "claim_pts": claim[:, :3].tolist(), "class": w.get("class"), "wall_shifts": w.get("wall_shifts")}
-    if port_records:  # P10b-3 (v), P10BC-R40: each square's gap axis and leads (geometry; information only)
-        facts["port_gap_axes"] = [{"attribute": p["Attribute"], "gap_axis": p["GapAxis"], "leads": p["Leads"]}
-                                   for p in port_records]
     if w.get("B10"):  # B10 (round 3): the ring steps removed
         facts["B10"] = w["B10"]
     if w.get("wall_conflicts_left"):  # B2r (round 3): the conflicts a wall keeps after its moves, with their angles

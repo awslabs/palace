@@ -6,7 +6,7 @@
 """Window extracts of a version-2 identification manifest (lane W of decision 184).
 
     python3 -m surface_response_identification.window_extract \\
-        --manifest postpro/surface-response-requirements.json --chip sct002 \\
+        --manifest postpro/surface-response-requirements.json --chip designb \\
         --window S1p 290 765 -200 80 [--window ...] [--halo 60] --output-dir extracts/
 
 A chip manifest is 200-400 MB of JSON; every window tool reads it ONCE here (in the background) and works

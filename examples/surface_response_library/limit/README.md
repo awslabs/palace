@@ -64,7 +64,10 @@ Domain matrices are not extrapolated.
 clauses (i) and (ii)
 on the stored basis's drives each and on their sum (bars: 2D SA and MS 0.1 %, MA 1 %; 3D SA
 and MS 0.5 %, MA 1 %); both are recorded and the type's verdict is the summed form's (ruling
-P10AE-R8). It refuses nothing at build time.
+P10AE-R8). It refuses nothing at build time. With `two_term=exponents.two_term_rates(process)`
+MA's record is the TWO-TERM form (ruling NL-R8): E(h) = L + c1 h^(1/3) + c2 h^0.743 (the top
+corner and the triple line) solved through the three levels, and the stored two-level value's
+bias against that L REPORTED (state REPORTED, no verdict); SA and MS are unchanged.
 
 ## The convergence record (spec S2.12)
 

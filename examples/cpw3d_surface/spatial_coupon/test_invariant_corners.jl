@@ -132,7 +132,7 @@ const TEST_QUANTUM = PLAN_VIEW_QUANTUM_OVER_RADIUS * 1.9
     )
 end
 
-# The seven semantic corners of the SCT loop end 1b26671c9080 (sct002-S1p, Radius 1.9;
+# The seven semantic corners of the DESIGN-K loop end 1b26671c9080 (designb-S1p, Radius 1.9;
 # merge-preparation registration PBS 57005) with their two plan-view loop neighbours, as
 # the plan-view boundary CSV spells them: the two 135-degree corners, the box corner, a
 # rigidly ROTATED perpendicular corner (both sides tilted 9.5e-7 rad: (2.0000008, -0.0000019)

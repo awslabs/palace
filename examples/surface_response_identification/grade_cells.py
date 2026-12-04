@@ -136,7 +136,7 @@ _assert_coverage_marks()
 # with no band change, so the earlier writer's reports grade as before). The round-4 writer 6dec7256 is no longer allowed: it
 # gave a silently EMPTY ladder for a run-directory --ladder-run.
 ALLOWED_REPORT_WRITERS = {"0aae7cce91666be3bc3175aca448d92de811efc50e539e20797b0d47cbd3eed2": "3feaa623f05d459820000df67f706d393cad8053bf7ead1b96127c4eff8c0d53",
-                          "814be8763e4deec121eb1ae44368383f6fce158d70a22326020be703bcfc2066": "3feaa623f05d459820000df67f706d393cad8053bf7ead1b96127c4eff8c0d53"}
+                          "9c7486ce4245166ed8fa17146d18a57a879b3813d115a8ef633f567a6550e4c1": "3feaa623f05d459820000df67f706d393cad8053bf7ead1b96127c4eff8c0d53"}
 
 TYPES = ("SA", "MS", "MA_sharp", "C")
 D4 = {"SA": 5.0, "MS": 5.0, "MA_sharp": 5.0, "C": 0.5}

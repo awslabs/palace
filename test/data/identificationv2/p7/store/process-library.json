@@ -4,26 +4,29 @@
  "CurvatureTolerance": null,
  "Entries3D": [
   {
-   "entry_json_sha256": "f939c9488705cc464a0dd889e6e235c7f748939e82bbd4d30d58c5fc49feb678",
+   "entry_json_sha256": "78370b7b40516768e6e632ef280c1630a76c185297480223eb746841e4544582",
    "key": "130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5",
    "kind": "window-plain",
    "name": "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5/converted-e2e-r6/7cddf6691501a692/NONE/b0001",
+   "rank": 19961889,
    "served": false,
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "b326fc4b3c8fafda42a56689b52e2a7d4095b02370e79107484e096649770a39",
+   "entry_json_sha256": "316952b8ffe7292dc02ac7180e0be051c5829758f492044ae98c19a4e7506aa2",
    "key": "95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c",
    "kind": "window-plain",
    "name": "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c/converted-e2e-r6/7cddf6691501a692/NONE/b0001",
+   "rank": 156959026,
    "served": false,
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "05100ad2befc651f7c3e7e29f46c2bde4deb05314094dd083e4ef5873cc05536",
+   "entry_json_sha256": "aa6a9c04e975fb0cccc18e70607b366d61df5186b759fce2cb17f2d5f1626be9",
    "key": "c08d856368274104b509184ff86c126d2df56012d6aa14a65dc12913bb8cb979",
    "kind": "corner-unrecorded",
    "name": "3d/c08d856368274104b509184ff86c126d2df56012d6aa14a65dc12913bb8cb979/converted-e2e-r6/7cddf6691501a692/NONE/b0001",
+   "rank": 201906262,
    "served": false,
    "state": "BUILT"
   }
@@ -61,7 +64,7 @@
  "RuleVersion": "10a",
  "Sections": [
   {
-   "entry_json_sha256": "84403044c9394f15037b47376b4daaa5d70ffd7249328376f0dc9912b63525e2",
+   "entry_json_sha256": "98cbf795d99cf4d409e4c412617909edacb1c1e183b885dd15fc64f5a6e71c58",
    "key": "5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5",
    "name": "sections/5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5/converted-bld-section/7cddf6691501a692/NONE/b0001",
    "rank": 2,
@@ -69,7 +72,7 @@
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "85c02c120b245b8e949e69ea2a462534215a806b9cf4d735e3b4441e1a9f18b1",
+   "entry_json_sha256": "c68f13eec75a8f73b31e1bfb32b2c5b658ad6c3358cd8a79997372fdd10f3850",
    "key": "5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5",
    "name": "sections/5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5/converted-bld-section/7cddf6691501a692/NONE/b0002",
    "rank": 2,
@@ -77,7 +80,7 @@
    "state": "WALL"
   },
   {
-   "entry_json_sha256": "7ad802ac66f3b33e4925bec544a5b766a1cc81abed141619cecedb31421d91eb",
+   "entry_json_sha256": "5bd86122021a7013dc43fdae605e8611022a2e5e10fdf156ad6334f794a60667",
    "key": "5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5",
    "name": "sections/5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5/converted-bld-section/7cddf6691501a692/NONE/b0003",
    "rank": 2,

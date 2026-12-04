@@ -1221,7 +1221,7 @@ def _scan_arc_path(perimeter, path_edges, path_vertices, closed, normal, radius,
         joint rule on its shorter piece; the design chord of a coarse polyline, decision 122);
         a longer chord between two noise joints is a straight edge, not an arc chord (the false
         ~100 mm bends on long straight edges with concyclic noise end joints, E8-3 / E8-4; the
-        DS-CTX-003 loop-end fillets those false bends swallowed)."""
+        DESIGN-D loop-end fillets those false bends swallowed)."""
         count = len(indices)
         for q in range(count if cyclic else count - 1):
             j0, j1 = indices[q], indices[(q + 1) % count]
@@ -1391,7 +1391,7 @@ def rounded_runs(perimeter, radius):
     sub-threshold turns at both ends is an arc chord, a longer run is an arm; a maximal arc
     sequence bounded by two arms is a rounded corner when the tangent distances from the
     virtual corner are both below R and equal within 5 % and the fillet radius
-    (a + b) / 2 tan(turn / 2) lies in (0, R). DS-SCT-001: the previous reading split the
+    (a + b) / 2 tan(turn / 2) lies in (0, R). DESIGN-A: the previous reading split the
     arcs at collinear vertices and accepted one-chord arms (29 rounded runs against the
     classifier's 18 fillets)."""
     runs = []

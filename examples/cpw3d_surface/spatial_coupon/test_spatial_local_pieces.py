@@ -26,14 +26,16 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))  # examples/: lane_names
 import cluster_signature_geometry as G  # noqa: E402
 import device_coupons  # noqa: E402
 import prepare_surface_response_coupons as planner  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
 ASSESSMENT = Path(os.environ.get("COUPON_ASSESSMENT_ROOT", "/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913"))
 V3J = ASSESSMENT / "stage2-20261004/v3h/stretchfix/local/library/s2-r1p9-v3-j-local/process-library-local.json"
 CENSUS = ASSESSMENT / "readiness-20261029/idfix/probes/v3j_local_pieces_v1.out"
-S6_CONFIG = ASSESSMENT / "readiness-20261029/idfix/lane-B/local/dryrun-f8007abf2a/sct002-S6-thin-preflight-wi/lane/config.json"
+S6_CONFIG = ASSESSMENT / lane_name("readiness-20261029/idfix/lane-B/local/dryrun-f8007abf2a/designb-S6-thin-preflight-wi/lane/config.json")
 PALACE = os.environ.get("PALACE_EXECUTABLE")
 LOCK = Path("/tmp/idfix-heavy.lock")
 

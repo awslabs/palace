@@ -187,7 +187,7 @@ end
         vcat(fill(1, 6), fill(2, 6))
     )
     # The analytic regular-layer prism condition reproduces the stored S2p 3-edge build
-    # censuses (stage2-20261004/coupons-a/registration/sct002-S2p/build/spatial-3-edge-
+    # censuses (stage2-20261004/coupons-a/registration/designb-S2p/build/spatial-3-edge-
     # 2c54db92028f[-thin]: Prism.MaximumJacobianCondition at SpacingMaximum) to 1e-9: the
     # measured 589 / 73.5 of the design text are these frames.
     @test section_prism_condition(fab, 0.04998265841897798) ≈ 589.3294590097332 rtol =

@@ -798,7 +798,8 @@ function graded_sweep_elements(
     region_z_grading::Bool=false,
     vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3): see chain_far_row; NaN = off
     capped_cell_width::Bool=false,  # P10b-3 CAPPED-CELL-WIDTH: F3's capped pair measured by h_n alone
-    verbose::Bool=true
+    verbose::Bool=true,
+    row_law::Symbol=:today  # lane nested-levels: the band's row ends (band_heights)
 )
     isempty(plan.chains) &&
         error("Graded sweep needs the own structured band (band_mode own)")
@@ -833,7 +834,7 @@ function graded_sweep_elements(
     n_planes == 2 && push!(interfaces, midpoint)
     surface_distance =
         [minimum(abs(z - plane.surface_z) for plane in spec.planes) for z in zs]
-    heights = band_heights(radial_um, radial_growth, radial_layers)
+    heights = band_heights(radial_um, radial_growth, radial_layers; row_law=row_law)
     rows = radial_layers
     # The shared stacks (no range cap, the first plane's step: the levels do not depend on
     # the ranges) and the variants by plane set, built as the chains need them.

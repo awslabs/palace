@@ -1,0 +1,61 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE RECIPE'S NUMBERS PINNED (decision 2511's merge block: the vertex zone's size was held by no unit test; lane
+idv2-p10f item 8): the recipe record every build prints (devcut.recipe.constants) and the numbers of the cut and the window
+builder that shape a mesh (the cut's setback among them, named OPEN by ME-R23 (b)) are written out here. A changed number
+fails this test: the pin, the recipe's version and the CHANGELOG move with it, never silently."""
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from devcut import cut, recipe, vzone, window  # noqa: E402
+
+RECORD = {
+    "recipe_version": "p10b-recipe-3",
+    "profile": {"MetalThickness": 0.1, "OveretchDepth": 0.05, "SidewallAngle": 90.0, "TopRoundingRadius": 0.0,
+                "BottomRoundingRadius": 0.0},
+    "recipes": {"base": [0.01, 0.25, 0.25, 0.5], "half": [0.005, 0.125, 0.125, 0.25], "gapgrade": [0.01, 0.25, 0.25, 0.5],
+                "vzone": [0.01, 0.25, 0.25, 0.5], "capwidth": [0.01, 0.25, 0.25, 0.5]},
+    "retry_on": ["G4", "G7"], "retry_tag": "half", "gap_stations_tags": ["gapgrade"], "jgap_retry_tag": "gapgrade",
+    "jgap_K": 160, "jgap_departure": "D-jgap-1", "vzone_retry_tag": "vzone", "vzone_size_R": 0.85, "vzone_half_R": 2.0,
+    "vzone_min_turn_deg": 10.0, "capwidth_retry_tag": "capwidth", "levels": {"cr2": 2.0, "cr4": 4.0},
+    "vertex_column_z_ratio": 16.0, "b4_thin_divisor": 3.0, "row_law": "nested", "row_law_jgap": "today",
+    "vertex_ladder": "held at the passing attempt's r", "jgap_gap_options": ["scaled", "fixed"], "jgap_class_open": True}
+WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
+          "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,
+          "DIE_AREA_TOL": 1e-06, "DIE_SLICE_UM": 0.5, "DIE_SLOPE_UM": 0.001, "DIE_SNAP_UM": 2e-06, "FILM": 0.1,
+          "MAX_RAYS": 40, "OVERETCH": 0.05, "POCKET_SEARCH_UM": 100.0, "POCKET_SLICE_UM": 0.06, "RAY_FACTOR": 1.5,
+          "SLIVER_MIN_LENGTH": 0.5, "SLIVER_WIDTH": 0.05, "SNAP_UM": 1e-06, "UNION_GRID_UM": 1e-09,
+          "UNION_REL_TOL": 1e-10, "Z_KEEP_R": 10.0}
+CUT = {"CLAIM_STEP_UM": 0.1, "MOVE_TOL": 0.001, "OWN_PROBE_R": 0.001, "PAD_UM": 2.68, "WALL_MOVES_UM": 1.9}
+VZONE = {"WALL_TOL_UM": 1e-06}
+
+
+def numbers(mod):
+    """a module's numeric constants (its upper-case names bound to an int or a float)."""
+    return {k: getattr(mod, k) for k in dir(mod) if k.isupper() and type(getattr(mod, k)) in (int, float)}
+
+
+class RecipePin(unittest.TestCase):
+    def test_the_recipe_record_is_pinned(self):
+        self.assertEqual(recipe.constants(), RECORD)
+
+    def test_the_cut_and_window_numbers_are_pinned(self):
+        self.assertEqual((numbers(window), numbers(cut), numbers(vzone)), (WINDOW, CUT, VZONE))
+        self.assertAlmostEqual(cut.model_cut_um(1.9), 3.0 * 1.9 + 2.68, places=12)  # the setback (OPEN: ME-R23 (b))
+
+    def test_a_changed_number_moves_the_record(self):
+        """the vertex zone's size at 25 R (the number decision 2511 found unpinned), a level's divisor, a recipe's r."""
+        for name, value in (("VZONE_SIZE_R", 25.0), ("LEVELS", {"cr2": 2.0, "cr4": 5.0}),
+                            ("RECIPES", dict(recipe.RECIPES, base=(0.02, 0.25, 0.25, 0.5)))):
+            with mock.patch.object(recipe, name, value):
+                self.assertNotEqual(recipe.constants(), RECORD, name)
+
+    def test_the_setback_is_named_open_in_the_recipes_text(self):
+        self.assertIn("THE WINDOW SETBACK IS OPEN", " ".join(recipe.__doc__.split()))
+
+
+if __name__ == "__main__":
+    unittest.main()
