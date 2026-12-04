@@ -97,8 +97,9 @@ std::array<std::vector<double>, 2> CurveAt(const std::array<std::vector<double>,
 
 // The curve of turning atoms (ts, tt) at q [10ah:121-129]: from (0, 0) at the first break,
 // each piece between breaks (q and the atoms inside (a, b)) straight at the heading of the
-// atoms at or before its start (cumsum of tt in the order of ts; each prefix and each
-// column's prefix by the one sum rule, 10a_i:131, 135).
+// atoms at or before its start (cumsum of tt in the stable order of ts: tied atoms in
+// storage order, round 19i's e; each prefix and each column's prefix by the one sum rule,
+// 10a_i:131, 135).
 std::array<std::vector<double>, 2> AtomCurveAt(std::span<const double> ts,
                                                std::span<const double> tt, double a,
                                                double b, std::span<const double> q)

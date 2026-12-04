@@ -40,6 +40,8 @@ double FactorAtMaximum(const Guard &guard, GuardKind kind, std::span<const doubl
                        std::span<const double> F);
 double FactorAtMinimum(const Guard &guard, GuardKind kind, std::span<const double> keys,
                        std::span<const double> F);
+// groups = sort_by(10a:649:e, groups + iso, ...) and isV (round 19i's e), defined there.
+void JoinGroups(const Guard &guard, ReadingAtoms &atoms);
 
 }  // namespace palace::identv2
 
@@ -1003,5 +1005,30 @@ TEST_CASE("IdentificationV2 statement stage A keeps its discrete fields under in
     CHECK(shift == inputs.size());
     CHECK(mirrored == inputs.size());
     CHECK(reversed_folds == inputs.size());
+  }
+}
+
+// Round 19i's form e (items 10, 16; site 10a:649:e): stage A's vertex groups and isolated
+// sharp nodes are ordered by their start a; two whose a lie within the L guard of each
+// other are ordered by their stated keys (soft, b), not by a's last bits; farther apart, by
+// a.
+TEST_CASE("IdentificationV2 statement vertex groups tied in a read by their stated keys",
+          "[identificationv2][Serial]")
+{
+  const identv2::Guard guard(100.0);
+  const double g = guard.Of(identv2::GuardKind::kL);
+  for (const double d : {0.5 * g, 4.0 * g})
+  {
+    INFO("the groups' starts " << d / g << " guards apart");
+    identv2::ReadingAtoms atoms;
+    atoms.s = {0.0, 1.0, 2.0, 3.0};
+    atoms.groups = {{{2}, 1.0 + d, 1.5, 1.0, false}};
+    atoms.iso = {{{1}, 1.0, 1.2, 1.0, true}};
+    identv2::JoinGroups(guard, atoms);
+    REQUIRE(atoms.groups.size() == 2);
+    const bool tied = d < g;
+    CHECK(atoms.groups[0].soft == !tied);
+    CHECK(atoms.groups[1].soft == tied);
+    CHECK(atoms.isV == std::vector<std::uint8_t>{0, 1, 1, 0});
   }
 }

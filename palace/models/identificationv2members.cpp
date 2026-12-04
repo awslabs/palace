@@ -326,7 +326,8 @@ const ArcLengthTable &ArcLengths()
   return table;
 }
 
-// fillet_length [10ah:432-441] with kpk = 0.
+// fillet_length [10a_i:494-501] with kpk = 0 (joint_on_arc off): arc_length_of(L); its
+// curvature branch (round 19i's L2 test La > 0, R19I-R25) needs kpk > 0 and is not reached.
 double FilletLength(double, double L)
 {
   return ArcLengthOf(L);

@@ -757,13 +757,29 @@ void SJoin(const Guard &guard, const StatementDefaults &p, ReadingAtoms &atoms)
   }
 }
 
-// groups = sorted(groups + iso, key a), a stable sort, and the vertex nodes isV
-// [10ah:649-652].
-void JoinGroups(ReadingAtoms &atoms)
+}  // namespace
+
+// groups = sort_by(10a:649:e, groups + iso, key a, kind L, tie (soft, b)): round 19i's form
+// (outside the unit's own namespace: its unit case reads it)
+// e (items 10, 16): groups within the guard of each other's a ordered by their stated keys;
+// and the vertex nodes isV [10a_i:787-790].
+void JoinGroups(const Guard &guard, ReadingAtoms &atoms)
 {
-  atoms.groups.insert(atoms.groups.end(), atoms.iso.begin(), atoms.iso.end());
-  std::stable_sort(atoms.groups.begin(), atoms.groups.end(),
-                   [](const VertexGroup &x, const VertexGroup &y) { return x.a < y.a; });
+  std::vector<VertexGroup> all = std::move(atoms.groups);
+  all.insert(all.end(), atoms.iso.begin(), atoms.iso.end());
+  std::vector<double> keys(all.size());
+  for (std::size_t i = 0; i < all.size(); i++)
+  {
+    keys[i] = all[i].a;
+  }
+  const auto order = guard.SortBy(
+      k10a_649_e, keys, [&all](std::size_t i, std::size_t j)
+      { return std::pair(all[i].soft, all[i].b) < std::pair(all[j].soft, all[j].b); });
+  atoms.groups.clear();
+  for (const auto i : order)
+  {
+    atoms.groups.push_back(std::move(all[i]));
+  }
   atoms.isV.assign(atoms.s.size(), 0);
   for (const VertexGroup &gr : atoms.groups)
   {
@@ -773,6 +789,9 @@ void JoinGroups(ReadingAtoms &atoms)
     }
   }
 }
+
+namespace
+{
 
 // The record of a reading chord given back to each prepared chord inside it [10ah:943-945].
 ChordRecord RecordThrough(const ChordRecord &rec, std::span<const std::size_t> keep_map)
@@ -801,7 +820,7 @@ void ReadAtoms(const Guard &guard, const StatementDefaults &p, ReadingAtoms &ato
   atoms.st = StraightRunGrid(guard, atoms, p.ell * kRStatementUm);
   VertexGroups(guard, p, atoms);
   SharpNodes(guard, p, atoms);
-  JoinGroups(atoms);
+  JoinGroups(guard, atoms);
   atoms.isV_rec = RecordVertices(guard, atoms);
   atoms.phiD.resize(n);
   for (std::size_t i = 0; i < n; i++)
