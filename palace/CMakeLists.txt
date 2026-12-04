@@ -420,6 +420,8 @@ endif()
 # data (identificationv2walk.cpp: the rule points, the exact test) is listed.
 # Package P6's array core (identificationv2problems.cpp) IS listed: the lookup's distance
 # decides every comparison exactly, its filter's bounds assume unfused binary64 (a unit canary).
+# So are the sections at their stations' arrays (identificationv2stations.cpp); their mesh
+# side (identificationv2stationwalk.cpp) is compiled as the walk's unit.
 # The array core of package P4 (identificationv2ownercells.cpp, identificationv2ownercellscut.cpp,
 # identificationv2ownercellssubdivision.cpp, identificationv2ownercellsboxes.cpp) is one of them: its exact orientation sign and exact sums are error-free transformations of
 # unfused binary64, and its leaf cuts share their cut points bit for bit.
@@ -443,10 +445,27 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2walk.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellsboxes.cpp
+)
+# Package P3's sources (the value-provider map; every one an array unit) join the library and
+# the array units here.
+set(IDENTIFICATION_V2_PROVIDER_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2armtable.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2arms.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2provider.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2context.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2layers.cpp
+)
+target_sources(${LIB_TARGET_NAME} PRIVATE ${IDENTIFICATION_V2_PROVIDER_SOURCES})
+list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_PROVIDER_SOURCES})
+# Package P3's stage at the seam (its dump files and lines; the map's arithmetic is in the
+# array units above): a library source, not an array unit.
+target_sources(${LIB_TARGET_NAME} PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2providerstage.cpp
 )
 # Package P5's sources (the window split and the caps; every one an array unit) join the
 # library and the array units here.
@@ -482,6 +501,7 @@ set_property(
 # Generate embedded schema header from JSON schema files
 include(${CMAKE_SOURCE_DIR}/../cmake/EmbedSchema.cmake)
 include(${CMAKE_SOURCE_DIR}/../cmake/EmbedVerdictBars.cmake)
+include(${CMAKE_SOURCE_DIR}/../cmake/EmbedIdentificationV2Arms.cmake)
 
 # Add Git revision information (forces reconfigure when Git status changes). Builds without
 # usable Git metadata (e.g. Spack) can supply it via PALACE_GIT_COMMIT_ID, as a CMake variable

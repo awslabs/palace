@@ -164,7 +164,7 @@ def main(asset, outdir):
     sub, sta, dg = RT._chunk(RT.stretch_table(C))
     for k in "mwi":
         sta[k + "_off"] = np.r_[0, np.cumsum(sta.pop(k + "_n"))].astype(np.int64)
-    rec = dict(layout="synthetic (make_producer_fixture.py)", R=R, a=float(S.A_R * R), mesh=os.path.basename(mesh),
+    rec = dict(layout="synthetic (make_producer_synth.py)", R=R, a=float(S.A_R * R), mesh=os.path.basename(mesh),
                mesh_sha256=sha256(mesh), tiles_digest=hashlib.sha256(parts.tobytes()).hexdigest())
     sta["kR"], rec["kap_read"] = RT.statement_kR(sta["x"], sta["chain"], sta["s"], asset, BRIDGE, outdir.rstrip("/") + ".kr")
     rec["kap_source"] = dict(asset=os.path.basename(asset), asset_sha256=sha256(asset), bridge=os.path.basename(BRIDGE),

@@ -10,7 +10,10 @@
 #include <string>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
+#include "models/identificationv2armtable.hpp"
+#include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2provider.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
@@ -224,6 +227,62 @@ void AddStatementStageKeys(std::string &stage_json, const StatementStageResult &
   stage_json = run.dump(2) + "\n";
 }
 
+// A NAMED STOP BEFORE P2's STATEMENT (the fold page's FoldFormStop, package P3's needle;
+// rulings P2-R29 (1), P3-R25 (Q1)): when the root has one, P1's files (made before the
+// fold) are written in the pass's directory, as without package P2 (P2's stage has not
+// completed: ruling P2-R41), then every process stops with the root's text.
+void StopAfterEdgeStage(MPI_Comm comm, const IoData &iodata,
+                        const std::map<std::string, std::string> &files,
+                        const std::string &stop)
+{
+  int stopping = stop.empty() ? 0 : 1;
+  Mpi::Broadcast(1, &stopping, 0, comm);
+  if (!stopping)
+  {
+    return;
+  }
+  const fs::path dir = NextDumpDirectory(iodata);
+  EnsureDirectory(dir, comm);
+  if (Mpi::Root(comm))
+  {
+    WriteEdgeStageDump(dir, files);
+  }
+  StopOnRootText(comm, stop);
+}
+
+// PACKAGE P3's STAGE on the root (design note 12; rulings P3-R24 (C), P3-R25): the arm
+// table checked first (a stop: its text returned, the files untouched), then the map of
+// every chain the statement read (LayersOf on the rows P2's plane rule reads); its lines
+// printed, its files merged into the pass's. Returns the stop's text (empty: none).
+std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &statement,
+                                const EdgeClassification &c, const ChainSet &chains,
+                                std::span<const StatementDumpPoints> points,
+                                std::map<std::string, std::string> &files)
+{
+  const ArmTable *table = nullptr;
+  try
+  {
+    table = &StatementArmTable();
+  }
+  catch (const std::exception &err)
+  {
+    return err.what();
+  }
+  std::vector<std::vector<double>> raw;
+  for (const EdgeChain &ch : chains.chains)
+  {
+    raw.push_back(RawRows(c, ch, statement.scale));
+  }
+  const long before = memory_reporting::GetPeakMemory();
+  ProviderStageResult provider = RunProviderStage(statement, raw, points, *table);
+  provider.high_water_before = before;
+  provider.high_water_after = memory_reporting::GetPeakMemory();
+  Mpi::Print(comm, "{}\n{}\n{}\n", ArmTableStampLine(*table), LayerLine(provider.layers),
+             ProviderStageLine(provider));
+  files.merge(ProviderDumpFiles(provider, statement.X, *table));
+  return {};
+}
+
 }  // namespace
 
 std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage)
@@ -290,22 +349,49 @@ void RouteIdentification(
   StatementStageResult statement;
   StatementDump statement_dump;
   StatementStageCost cost;
+  ChainSet chains;
+  StatementStageInput input;
+  std::string stop;  // the root's named stop: the fold page's form (FoldFormStop), a needle
   if (Mpi::Root(comm))
   {
     files = EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds);
     cost.memory_before = memory_reporting::GetCurrentMemory();
     cost.high_water_before = memory_reporting::GetPeakMemory();
     const auto fold_at = std::chrono::steady_clock::now();
-    folds = DecideFolds(stage.classification, stage.X, stage.R);
-    const ChainSet chains = RebuildChainsAfterFolds(stage.classification, stage.X, stage.R);
+    try
+    {
+      folds = DecideFolds(stage.classification, stage.X, stage.R);
+      chains = RebuildChainsAfterFolds(stage.classification, stage.X, stage.R);
+    }
+    catch (const FoldFormStop &err)
+    {
+      stop = err.what();
+    }
     const auto read_at = std::chrono::steady_clock::now();
     cost.fold_seconds = std::chrono::duration<double>(read_at - fold_at).count();
-    statement = ClassifyChains(stage.classification, chains, stage.X, stage.R);
+    if (stop.empty())
+    {
+      // PACKAGE P3's NEEDLE CHECK (design note 8.2; ruling P3-R25 (Q1)) on P2's one input,
+      // between StatementInputOf and the reading: ClassifyChains split, no change.
+      input = StatementInputOf(stage.classification, chains, stage.X, stage.R);
+      statement.seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - read_at).count();
+      const auto needles = Needles(Guard(input.input.X), input.input.chains);
+      stop = needles.empty() ? std::string() : NeedleStopText(needles);
+    }
+  }
+  StopAfterEdgeStage(comm, iodata, files, stop);
+  std::vector<StatementDumpPoints> points;
+  if (Mpi::Root(comm))
+  {
+    const auto read_at = std::chrono::steady_clock::now();
+    const double input_seconds = statement.seconds;
+    statement = ClassifyStatementInput(std::move(input));
     const auto dump_at = std::chrono::steady_clock::now();
-    statement.seconds = std::chrono::duration<double>(dump_at - read_at).count();
-    statement_dump = StatementDumpArrays(
-        statement,
-        StatementDumpPointsOf(statement, stage.classification, chains, length_scale));
+    statement.seconds =
+        input_seconds + std::chrono::duration<double>(dump_at - read_at).count();
+    points = StatementDumpPointsOf(statement, stage.classification, chains, length_scale);
+    statement_dump = StatementDumpArrays(statement, points);
     fold_perimeter = FoldPerimeterFile(folds, stage.classification, chains, stage.X,
                                        stage.R, length_scale);
     cost.dump_seconds =
@@ -315,17 +401,26 @@ void RouteIdentification(
   }
   PrintFoldStage(comm, folds, length_scale, cost.fold_seconds);
   PrintStatementStage(comm, statement, statement_dump, cost);
-  // The dump for the bridge (design note 7): one directory per pass of the seam.
-  const fs::path dir = NextDumpDirectory(iodata);
-  EnsureDirectory(dir, comm);
+  // PACKAGE P3 (design note 12; ruling P3-R24 (C)): on the root, after P2's statement, the
+  // provider map of every chain read, its files with P1's and P2's once it has completed.
+  std::string table_stop;
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
     // directory, each written once by its producer; P2's keys in stage.json.
     files.merge(StatementDumpFiles(statement_dump, folds, fold_perimeter));
     AddStatementStageKeys(files.at("stage.json"), statement, cost, folds, fold_perimeter);
+    table_stop =
+        ProviderStageOnRoot(comm, statement, stage.classification, chains, points, files);
+  }
+  // The dump for the bridge (design note 7): one directory per pass of the seam.
+  const fs::path dir = NextDumpDirectory(iodata);
+  EnsureDirectory(dir, comm);
+  if (Mpi::Root(comm))
+  {
     WriteEdgeStageDump(dir, files);
   }
+  StopOnRootText(comm, table_stop);
 }
 
 void StopOnProfile(double R_um)
@@ -336,6 +431,19 @@ void StopOnProfile(double R_um)
                   << fmt::format("{:.17g}", R_um)
                   << " um (|R / 1.9 - 1| above 1e-12): the statement's windows at another "
                      "radius are a rule question (design note 2.2 (c)).");
+}
+
+void StopOnRootText(MPI_Comm comm, const std::string &root_text)
+{
+  std::string text = Mpi::Root(comm) ? root_text : std::string();
+  int n = static_cast<int>(text.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  text.resize(static_cast<std::size_t>(n));
+  if (n > 0)
+  {
+    Mpi::Broadcast(n, text.data(), 0, comm);
+  }
+  MFEM_VERIFY(text.empty(), text);
 }
 
 }  // namespace palace::identv2

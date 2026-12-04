@@ -184,6 +184,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
     A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
     placement read through a reflected reading frame is tested (ruling P7-R58).
+  - IDENTIFICATION v2, PACKAGE P7, THE SECTIONS AT THEIR STATIONS (commit p7-5; design note
+    7.1, 7.3, 7.4, 7.5, 19.6; rulings P7-R4, P7-R5, P7-R33, P7-R58; reached by unit tests
+    only): a section owner's stretch of a developer list (its build, the device's edge
+    polyline and its span, the metal and substrate sides, each stored group's reading points)
+    cut at the current mesh's nodes on it (read from the nodes), p + 1 Gauss-Legendre
+    stations on each sub-interval and p + 2 beside as the quadrature indicator; at each
+    station the stored 2D wall placed in the plane normal to the edge and cut into straight
+    sub-segments at its turns and contact-run ends; each sub-segment walked through the
+    device cells (the walk's mesh tables, moved unchanged into
+    `identificationv2walkmeshtables.hpp`) and clipped exactly on the walk's lattice (one
+    crossing value for the two cells of a face, a slave face on its master's plane, ties by
+    the perturbed sign); the field read at p + 1 points a piece and interpolated to the
+    Gauss points of every wall segment's part (exact for affine cells); the K-vector by the
+    array core's projection, the groups' potentials by position; the owner's station sums
+    over the stations not clipped (a station whose wall leaves the device by more than
+    DELTA_OUT is CLIPPED, counted, left out: ruling BR-R1 (2a)); a binary64 dump. Bit-equal
+    at every rank count and partition, with and without Nodes (`identificationv2stations.cpp`
+    contraction off; `identificationv2stationwalk.cpp` compiled as the walk's unit). Its
+    fixtures are two synthetic section entries made by the section builder of this tree
+    (`test/identificationv2/p7s/make_sections.py`).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
@@ -276,6 +296,81 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3 (in progress; decisions 2474, 2477), the value-provider
+    map's arm table, on no path yet: the rule lane's measured arm table (`arms_r18.json`)
+    is a repository file (`palace/models/identificationv2_arms_r18.json`) embedded at build
+    byte for byte (`cmake/EmbedIdentificationV2Arms.cmake`) and read into a typed table
+    (`identificationv2armtable.cpp`): the classes with their effective arms and tails, the
+    facing domain, the brackets, window classes, class edges and the mesh-dependent region,
+    as the pinned provider file reads them. Its sha256 is checked against the statement's
+    at first use (a named stop), and a table holding a rule that is not ported is refused by
+    name. Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's arms, cut, pieces and read, on no
+    path yet (`identificationv2arms.cpp`, `identificationv2provider.cpp`): the class of a
+    vertex or fillet, a member's arms and tails, the proportional cut between neighbours,
+    the loop model, the pieces of a chain and, per point, its provider, the provider's
+    corner, the pieces holding it, the own tail and the unmeasured arm, as the pinned
+    provider file computes them, every decision through the guard at its generated site
+    (`identificationv2sitesprovider.hpp`). The statement's three calls reach the map through
+    one interface. Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's risks, variants and bands, on
+    no path yet: a member's flip risks, the arms another mesh may give it, a merge pair's
+    union, the envelope (the longest variant arm provides), and the provider bands of a
+    merge pair, of a free concentration or vertex source where a member may appear, and of
+    the variants, with their sources, as the pinned provider file computes them (its builtin
+    sum and its iteration of a set of members as CPython takes them). Nothing calls it yet:
+    every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's context read, on no path yet:
+    the corner rows of a layer's chains on a grid, the context flag of a section point
+    facing another conductor's corner with its class, the facing model's provision inside
+    its proven domain, and the band where that provision moves (moved gaps and reaches, the
+    tangent turned, the uncertain corners, the domain's edge), as the pinned provider file
+    reads them; the grid compares only the corners that can flag a point. Nothing calls it
+    yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's offsets, mesh-dependent flag
+    and needle check, on no path yet: the own-section stretch beside a corner that faces
+    another conductor's corner is flagged and not served by the facing model, a member in
+    the table's mesh-dependent region is flagged and banded, and an input chain that turns
+    back on itself at a node is named for a stop, as the pinned provider file reads them;
+    only the corners that can pass the offset test are compared. Nothing calls it yet:
+    every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's spans, point status and
+    layers, on no path yet: the span each member provides beyond its corner, the status
+    letter of every point (plain, proven, bracketed, not yet proven, flagged, window) as
+    the proof programme's tools label it, and the map read per metal sheet of a flip chip:
+    a corner on the other sheet is not read, and a chain that leaves its sheet reads the
+    sheets it meets. Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's tests check the error factor
+    that widens each guarded decision: the guard's test record (shared commit S6) carries
+    each call's factor and compared value, and at every factor-taking place the map's
+    calls equal the pinned file's bit for bit. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's tests gain a canary of three
+    chains that a build with contracted floating-point arithmetic breaks, and a whole chip
+    is compared with its metal sheets found by the product's own layer rule from the
+    chains' nodes. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's tests reach the four
+    factor-taking decisions that no shipped table reaches (the mesh-dependent flag's single
+    form, a facing domain of a rounded corner) by hand tables at their raised bounds, with
+    the pinned file's answers. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's everyday tests gain two chains
+    of the bd set that meet the six factor-taking decisions only the full sets met before,
+    and a chip's metal sheets are compared as a partition of its chains, also for the chains
+    in a permuted order. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map runs at the seam behind the
+    developer switch `"IdentificationV2"`: after the class statement, on the root, it maps
+    every chain the statement read (in its metal sheet, with the statement's own functions
+    and frames), prints three lines and writes its 37 named files beside the statement's.
+    A chain that turns back on itself, and the fold page's own form checks, stop the run
+    by name on every process after the edge stage's files. With the switch off nothing
+    changes.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's everyday tests run the seam's
+    own stage (the statement's own functions, its sheets, its dump files) on the stored
+    samples and on two loops of one member each, against the reference map. Tests only:
+    every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's everyday tests pin the point
+    status at the ties of its label's two roundings (a 15-degree bin at 7.5, 22.5 and 37.5
+    degrees; a whole degree at 29.5, 30.5, 44.5 and 67.5 degrees) to the reference's
+    rounding, half to even. Tests only: every output is unchanged.
   - IDENTIFICATION v2, PACKAGE P6, THE SHARED FIRST COMMIT S0 (in progress; rulings P6-R40,
     R41; its errata E1, E2): THE ARRAY CORE OF THE LOOKUP
     (`palace/models/identificationv2problems.hpp` / `.cpp`, standard C++ only, compiled with
@@ -614,12 +709,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     yet: the sections' third-level check and the 3D one wire it in the builders' second
     follow-up (P10BC-R72). No Palace code, output or schema changes.
 
+  - THE BUILDERS' SECOND FOLLOW-UP, SECOND PART (P10BC-R80 to R82; lane idv2-p10i): THE SECTION
+    PLAN DECIDES WITHIN TOLERANCE THROUGH `keys/pairs.within2d` (decision 2513): the exact
+    duplicates' fold, every ball, a member's check and the run-time choice are the lookup's one
+    exact predicate (K4 in 2D, the curvature and wall clauses, the narrow-feature clause of
+    erratum E1 as coded there), with the role of `cover_ref.ROLE`; the plan's own float tests
+    are removed and its k-d tree is a prefilter. THE GAP CHECK LEG ON A SAMPLE (P10BC-R80 (2)):
+    the step `gapsample` plans the leg for the narrowest-gap class model of a chip and every
+    eighth class model in build order (`plan --gap-sample`); the others are stored with the
+    gap check's cause `NOT SAMPLED`; without a sample the leg stays planned. THE LEGS'
+    ESTIMATOR RUNS WITHOUT ITS MULTIGRID (EstimatorMG false, P10BC-R80 (3)); the recipe
+    version is `p10b-recipe-5`. A 3D ENTRY OF THE JUNCTION-GAP CLASS CARRIES THE FLAG
+    `JUNCTION-GAP` (page draft 7d, SCH-R53; a reader of page 7c3 refuses it until the readers
+    hold 7d). The review's minors of the first part (MINORS-OWED rows 19, 21, 22, 25, 26): the
+    node table's default named a copy of the harness's, a recipe comment without a chip
+    measurement, the gap check's record at its own box size, the producer fixture's generator
+    named once (re-made: 49 of 51 files byte-equal). No Palace code, output or schema changes.
+
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
     by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,
     its generator beside it) pins the relation, claim kind, flag and wall bits, the curvature
-    (finite and NaN), the metal law and the image rows against the layout, not against the
-    reader's constants. MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections' THEORY+CHECK build
+    (finite and NaN), the PEC metal law and the absence of image rows against the layout, not
+    against the reader's constants (the producer writes no Ls sheet and no image row: those
+    paths meet no producer file). MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections'
+    THEORY+CHECK build
     and the device-cut entry writer at three levels pass the profile's two lines to the
     third-level check and store its whole record in records/convergence.json
     (`third_level_check`; REPORTED, it fails no entry). THE JUNCTION-GAP CLASS'S RECIPE IS RULED
