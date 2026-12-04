@@ -251,6 +251,81 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3 (in progress; decisions 2474, 2477), the value-provider
+    map's arm table, on no path yet: the rule lane's measured arm table (`arms_r18.json`)
+    is a repository file (`palace/models/identificationv2_arms_r18.json`) embedded at build
+    byte for byte (`cmake/EmbedIdentificationV2Arms.cmake`) and read into a typed table
+    (`identificationv2armtable.cpp`): the classes with their effective arms and tails, the
+    facing domain, the brackets, window classes, class edges and the mesh-dependent region,
+    as the pinned provider file reads them. Its sha256 is checked against the statement's
+    at first use (a named stop), and a table holding a rule that is not ported is refused by
+    name. Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's arms, cut, pieces and read, on no
+    path yet (`identificationv2arms.cpp`, `identificationv2provider.cpp`): the class of a
+    vertex or fillet, a member's arms and tails, the proportional cut between neighbours,
+    the loop model, the pieces of a chain and, per point, its provider, the provider's
+    corner, the pieces holding it, the own tail and the unmeasured arm, as the pinned
+    provider file computes them, every decision through the guard at its generated site
+    (`identificationv2sitesprovider.hpp`). The statement's three calls reach the map through
+    one interface. Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's risks, variants and bands, on
+    no path yet: a member's flip risks, the arms another mesh may give it, a merge pair's
+    union, the envelope (the longest variant arm provides), and the provider bands of a
+    merge pair, of a free concentration or vertex source where a member may appear, and of
+    the variants, with their sources, as the pinned provider file computes them (its builtin
+    sum and its iteration of a set of members as CPython takes them). Nothing calls it yet:
+    every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's context read, on no path yet:
+    the corner rows of a layer's chains on a grid, the context flag of a section point
+    facing another conductor's corner with its class, the facing model's provision inside
+    its proven domain, and the band where that provision moves (moved gaps and reaches, the
+    tangent turned, the uncertain corners, the domain's edge), as the pinned provider file
+    reads them; the grid compares only the corners that can flag a point. Nothing calls it
+    yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's offsets, mesh-dependent flag
+    and needle check, on no path yet: the own-section stretch beside a corner that faces
+    another conductor's corner is flagged and not served by the facing model, a member in
+    the table's mesh-dependent region is flagged and banded, and an input chain that turns
+    back on itself at a node is named for a stop, as the pinned provider file reads them;
+    only the corners that can pass the offset test are compared. Nothing calls it yet:
+    every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's spans, point status and
+    layers, on no path yet: the span each member provides beyond its corner, the status
+    letter of every point (plain, proven, bracketed, not yet proven, flagged, window) as
+    the proof programme's tools label it, and the map read per metal sheet of a flip chip:
+    a corner on the other sheet is not read, and a chain that leaves its sheet reads the
+    sheets it meets. Nothing calls it yet: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's tests check the error factor
+    that widens each guarded decision: the guard's test record (shared commit S6) carries
+    each call's factor and compared value, and at every factor-taking place the map's
+    calls equal the pinned file's bit for bit. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's tests gain a canary of three
+    chains that a build with contracted floating-point arithmetic breaks, and a whole chip
+    is compared with its metal sheets found by the product's own layer rule from the
+    chains' nodes. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's tests reach the four
+    factor-taking decisions that no shipped table reaches (the mesh-dependent flag's single
+    form, a facing domain of a rounded corner) by hand tables at their raised bounds, with
+    the pinned file's answers. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's everyday tests gain two chains
+    of the bd set that meet the six factor-taking decisions only the full sets met before,
+    and a chip's metal sheets are compared as a partition of its chains, also for the chains
+    in a permuted order. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map runs at the seam behind the
+    developer switch `"IdentificationV2"`: after the class statement, on the root, it maps
+    every chain the statement read (in its metal sheet, with the statement's own functions
+    and frames), prints three lines and writes its 37 named files beside the statement's.
+    A chain that turns back on itself, and the fold page's own form checks, stop the run
+    by name on every process after the edge stage's files. With the switch off nothing
+    changes.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's everyday tests run the seam's
+    own stage (the statement's own functions, its sheets, its dump files) on the stored
+    samples and on two loops of one member each, against the reference map. Tests only:
+    every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P3, the value-provider map's everyday tests pin the point
+    status at the ties of its label's two roundings (a 15-degree bin at 7.5, 22.5 and 37.5
+    degrees; a whole degree at 29.5, 30.5, 44.5 and 67.5 degrees) to the reference's
+    rounding, half to even. Tests only: every output is unchanged.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

@@ -22,11 +22,8 @@
 namespace palace::identv2
 {
 
-namespace
-{
-
-// A chain's raw nodes as rows x, y, z in statement units (x scale): the plane rule's input
-// (base 13 planar_z reads the chain's own nodes).
+// A chain's raw nodes as rows x, y, z in statement units (declared in the statement header:
+// ruling P3-R25 (Q2)).
 std::vector<double> RawRows(const EdgeClassification &c, const EdgeChain &ch, double scale)
 {
   std::vector<double> xyz;
@@ -38,6 +35,9 @@ std::vector<double> RawRows(const EdgeClassification &c, const EdgeChain &ch, do
   }
   return xyz;
 }
+
+namespace
+{
 
 // The statement's metal_left of a chain in a plane z = const (design note 2.2 (d); base 12
 // curve.py metal_left and read_chain's oracle form): the metal to the left (u x n_metal . z
@@ -83,7 +83,7 @@ bool MetalLeftInFrame(const EdgeClassification &c, const EdgeChain &ch, const Po
 // The reading arclength of each kept node (statement um; the position map q <-> kept node,
 // design note 4.2; base 12 read_chain's qk): the running sum of its chords, as
 // PrepareGeometry sums them; a loop without its closing chord's end.
-std::vector<double> KeptArclength(std::span<const double> P, bool closed)
+std::vector<double> KeptArclength(std::span<const double> P)
 {
   const std::size_t n = P.size() / 2;
   std::vector<double> s(n ? 1 : 0, 0.0);
@@ -221,17 +221,18 @@ bool ProfileAccepted(double R_um)
   return std::abs(R_um / kRStatementUm - 1.0) <= kProfileUnitTolerance;
 }
 
-StatementStageResult ClassifyChains(const EdgeClassification &classification,
-                                    const ChainSet &chains, double X, double R)
+StatementStageInput StatementInputOf(const EdgeClassification &classification,
+                                     const ChainSet &chains, double X, double R)
 {
-  StatementStageResult out;
+  StatementStageInput stage;
+  StatementStageResult &out = stage.result;
   out.scale = kRStatementUm / R;
   out.X = X * out.scale;
   const Guard guard(out.X);
-  StatementInput input;  // every chain read, in P1's order
+  StatementInput &input = stage.input;  // every chain read, in P1's order
   input.X = out.X;
-  std::vector<std::size_t> read;  // their indices in P1's order
-  std::vector<double> zlo, zhi;   // the smallest and largest z of their raw nodes
+  std::vector<std::size_t> &read = stage.read;  // their indices in P1's order
+  std::vector<double> zlo, zhi;  // the smallest and largest z of their raw nodes
   out.chains.resize(chains.chains.size());
   for (std::size_t k = 0; k < chains.chains.size(); k++)
   {
@@ -272,7 +273,7 @@ StatementStageResult ClassifyChains(const EdgeClassification &classification,
       }
     }
     res.frame.z = z;
-    res.kept_s = KeptArclength(in.P, in.closed);
+    res.kept_s = KeptArclength(in.P);
     read.push_back(k);
     zlo.push_back(z);
     zhi.push_back(z_top);
@@ -338,12 +339,23 @@ StatementStageResult ClassifyChains(const EdgeClassification &classification,
     input.others[j] =
         OffPlaneContext(own, candidate, res.frame.e1, res.frame.e2, out.scale, reach);
   }
-  std::vector<ChainReading> readings = Classify(input);
-  for (std::size_t j = 0; j < read.size(); j++)
+  return stage;
+}
+
+StatementStageResult ClassifyStatementInput(StatementStageInput stage)
+{
+  std::vector<ChainReading> readings = Classify(stage.input);
+  for (std::size_t j = 0; j < stage.read.size(); j++)
   {
-    out.chains[read[j]].reading = std::move(readings[j]);
+    stage.result.chains[stage.read[j]].reading = std::move(readings[j]);
   }
-  return out;
+  return std::move(stage.result);
+}
+
+StatementStageResult ClassifyChains(const EdgeClassification &classification,
+                                    const ChainSet &chains, double X, double R)
+{
+  return ClassifyStatementInput(StatementInputOf(classification, chains, X, R));
 }
 
 }  // namespace palace::identv2
