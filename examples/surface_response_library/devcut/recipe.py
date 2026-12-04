@@ -11,7 +11,7 @@ walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-6"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+RECIPE_VERSION = "p10b-recipe-7"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
@@ -19,9 +19,10 @@ RECIPE_VERSION = "p10b-recipe-6"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CH
 # of the legs' configuration, measured to move no owned energy beyond 9.2e-13: named in the same version); 5 (the builders'
 # second follow-up, part 2; one raise for its merge): the gap check leg on a sample of the class (P10BC-R80 (2)) and the
 # legs' EstimatorMG false (P10BC-R80 (3)); 6 (part 2's item B3, P10BC-R85; one raise for its merge): the depth with its
-# ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise).
+# ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise); 7 (P10BC-R98, R100: the
+# mesh bytes move): the wall bound for both extents of every wall triangle, its cap ladder and the gate WALL-EXTENT.
 ENTRY_VERSION = 1   # the page's F6: the default entry_version of a build; 2 (page 7e's F8: the cell arrays) only on the supervisor's word
-RECIPE_VERSION_V2 = "p10b-recipe-7"   # I1: a version-2 build's recipe (p10b-recipe-6 + the legs' CellMatrix key and F8's arrays)
+RECIPE_VERSION_V2 = "p10b-recipe-8"   # I1: a version-2 build's recipe (p10b-recipe-7 + the legs' CellMatrix key and F8's arrays)
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
@@ -98,8 +99,23 @@ SWEEP_DEPTH_REFUSAL = "would end on a box face"   # graded_sweep.jl: a row range
 # um as WALL_DZ_MAX_R x R by the builder: one constant in R, never in mesh units). Basis: the model-error lane's session 12
 # (with the depth above: vertical wall edges at most 0.97 R, any wall edge at most 1.40 R on its model). P10BC-R91: THE
 # RULED THING IS THE OUTCOME (no wall triangle edge along z above the bound): the same keyword caps the graded sweep's
-# wall columns (window mesher), and the mesh gate WALL-Z (devcut.gates) reads it from every thick mesh.
+# wall columns (window mesher), and the mesh gate WALL-EXTENT (devcut.gates) reads it from every thick mesh.
 WALL_DZ_MAX_R = 1.0
+# P10BC-R98, R100: THE CAP LADDER. The one wall bound holds for BOTH extents of every wall triangle (along z: the z levels
+# above; in the wall's plane: here; the mesh gate WALL-EXTENT reads both). The region's plan size max of every thick mesh is
+# min(the mesher's REGION_MESH_SIZE_MAX_UM, c_k x WALL_DZ_MAX_R x R) with c_k = 2^(-k/2), k in WALL_CAP_LADDER_K (0.707,
+# 0.5, 0.354 of the bound); a build starts at the first rung (at the bound itself every measured model failed: Gmsh's sizes
+# overshoot the cap x1.17-1.29 on the top / bottom faces, lane-side reading R98 (a)) and goes to the next ONLY when the gate's
+# in-plane reading (axis_xy) fails; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT. Basis SEARCH: the
+# ladder's ratio and start change no answer (the gate decides). It nests inside the depth ladder. None: no cap (today's bytes).
+WALL_CAP_LADDER_K = (1, 2, 3)
+
+
+def wall_cap_um(k, R):
+    """P10BC-R100: the cap ladder's rung K in um: 2^(-k/2) x WALL_DZ_MAX_R x R."""
+    return 2.0 ** (-k / 2.0) * WALL_DZ_MAX_R * R
+
+
 # P10BC-R85 (4), R87, ME-R41 (4) as amended by ME-R43 (2): THE COUNT CHECK (3D models only: a section takes the one count
 # and no count check, P10BC-R87 (a)). A sampled model (devcut.buildlist.count_check_sample) is solved once more on level r's
 # mesh with a second drive set of COUNT_CHECK_K modes (twice the count; its own check drives); its record (convergence.json
@@ -169,6 +185,8 @@ def constants():
                                                              "bars": dict(GAP_CHECK_BARS), "words": GAP_CHECK_WORDS},
             "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL,
             "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R,
+            "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
+                                                                       "basis": "SEARCH"},
             "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS}}
 
 

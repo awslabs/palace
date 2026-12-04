@@ -174,7 +174,7 @@ def entry_version_of(mdir):
 
 
 def recipe_version_of(mdir):
-    """I1: the recipe version naming the model's entry (p10b-recipe-7 for a version-2 build, else today's)."""
+    """I1: the recipe version naming the model's entry (RECIPE_VERSION_V2 for a version-2 build, else today's)."""
     return recipe.RECIPE_VERSION_V2 if entry_version_of(mdir) == 2 else RECIPE_VERSION
 
 

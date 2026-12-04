@@ -128,6 +128,7 @@ class BaseRetry(unittest.TestCase):
 class RecordingWorker:
     """a fake mesh.Worker for the real build.level: records each job's keywords, meshes nothing (ends TIMEOUT)."""
     gmsh = {}
+    region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
 
     def __init__(self):
         self.jobs = []

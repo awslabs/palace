@@ -50,6 +50,7 @@ def line_of(**kw):
 
 class KeywordWorker:
     gmsh = {}
+    region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
 
     def __init__(self):
         self.calls = []

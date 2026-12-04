@@ -11,7 +11,9 @@
 # today, only after CW: ruling NL-R7's row law, the window mesher's keyword row_law; LADDER = the
 # vertex ladder's r in um, absent = NaN (the radial row), only after LAW: the ladder held at the
 # base level, the keyword vertex_ladder_um; GAP = the 13th (below); ZMAX = the 14th, absent = NaN, only after
-# GAP (NaN = none): ruling P10BC-R85 (2)'s wall bound in um, the window mesher's keyword z_interval_max_um). For each job:
+# GAP (NaN = none): ruling P10BC-R85 (2)'s wall bound in um, the window mesher's keyword z_interval_max_um; CAP = the
+# 15th, absent = NaN, only after ZMAX: ruling P10BC-R100's cap ladder, the region's plan size max in um, the window
+# mesher's keyword region_size_max_um, the thick leg only). For each job:
 #   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
 #          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
 #          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
@@ -94,7 +96,7 @@ function gap_level_boxes(boxes, r, gdiv; fixed=false)  # FIXED: GDIV is 1 (the s
 end
 
 function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
-               gdiv=NaN, gfix=false, zmax=NaN)
+               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -119,7 +121,8 @@ function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=fals
         collinear_roundoff=roundoff,
         capped_cell_width=cw,
         row_law=law,
-        z_interval_max_um=zmax
+        z_interval_max_um=zmax,
+        region_size_max_um=cap
     )
 end
 
@@ -140,7 +143,7 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in 8:14 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax
+    length(parts) in 8:15 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -150,7 +153,8 @@ for line in eachline(stdin)
     ladder = length(parts) >= 12 ? parse(Float64, parts[12]) : NaN
     gfix = length(parts) >= 13 && parts[13] == "fixed"  # the 13th: the junction-gap class's gap field, absent = none
     gdiv = length(parts) >= 13 && !gfix ? parse(Float64, parts[13]) : NaN  # "NaN": none
-    zmax = length(parts) == 14 ? parse(Float64, parts[14]) : NaN  # the 14th: P10BC-R85 (2)'s wall bound (um)
+    zmax = length(parts) >= 14 ? parse(Float64, parts[14]) : NaN  # the 14th: P10BC-R85 (2)'s wall bound (um)
+    cap = length(parts) == 15 ? parse(Float64, parts[15]) : NaN  # the 15th: P10BC-R100's region plan size max (um)
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -166,7 +170,8 @@ for line in eachline(stdin)
         "row_law" => string(law),
         "vertex_ladder_um" => isnan(ladder) ? nothing : ladder,
         "gap_field" => gfix ? "fixed" : isnan(gdiv) ? nothing : gdiv,
-        (isnan(zmax) ? () : ("z_interval_max_um" => zmax,))...
+        (isnan(zmax) ? () : ("z_interval_max_um" => zmax,))...,
+        (isnan(cap) ? () : ("region_size_max_um" => cap,))...
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -186,7 +191,8 @@ for line in eachline(stdin)
                     ladder=ladder,
                     gdiv=gdiv,
                     gfix=gfix,
-                    zmax=zmax
+                    zmax=zmax,
+                    cap=cap
                 )
             ) for p in planes
         )
@@ -221,7 +227,8 @@ for line in eachline(stdin)
                 ladder=ladder,
                 gdiv=gdiv,
                 gfix=gfix,
-                zmax=zmax
+                zmax=zmax,
+                cap=cap
             )
         )
     end

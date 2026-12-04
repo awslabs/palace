@@ -853,6 +853,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     installed tool); entries stay version 1 (K 160, cause UNDECIDED), which 7e reads as before.
     No Palace code or output changes.
 
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S IN-PLANE BOUND (P10BC-R98, R100): the one wall
+    bound (1 R) holds for BOTH extents of every wall triangle of a 3D model's thick mesh. The gate
+    `WALL-Z` is renamed `WALL-EXTENT` and reads along z and the larger extent along x or y (lateral
+    and top / bottom faces; `failed_extents` names the reading). THE CAP LADDER: every thick mesh's
+    region plan size max is min(30 um, c_k x the bound), c_k = 2^(-k/2), k = 1, 2, 3 (basis SEARCH),
+    the window mesher's new keyword `region_size_max_um` (NaN, the default: the mesh as before byte
+    for byte; the worker's 15th token); a build starts at k = 1 and goes to the next rung only when
+    the gate's in-plane reading fails, inside the depth ladder; build.json's `wall_cap` records the
+    rung, the three extents and the refused rungs; every rung refused: NOT-BUILT, MESH-GATE, cause
+    WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
+    (version 2); sections unchanged. No Palace code or output changes.
+
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
     by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,

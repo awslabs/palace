@@ -70,7 +70,7 @@ configuration. This directory holds the Python package `devcut/`:
     P10BC-R7 decides nothing), the inputs the wall reads (refused by name, never defaulted), and the
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
   - THE RECIPE OF A 3D MODEL (P10BC-R85, ME-R41, decision 2535; `recipe.py`, version
-    `p10b-recipe-6`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
+    `p10b-recipe-7`; a version-2 build `p10b-recipe-8`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
     at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
     that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
     ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
@@ -82,11 +82,16 @@ configuration. This directory holds the Python package `devcut/`:
     join of a two-plane model gives each cavity wall strip a polyline on the gap midpoint at the
     nodes of the side with more there (a tie: the lower; `strip_sides` in the join's record), keeps
     that side's half and re-triangulates the other (devcut/join.py `half_strip`; only when the
-    bound is given); the gate
-    `WALL-Z` reads the
-    longest wall edge along z from every thick mesh (above the bound, margin 1e-6 relative:
-    NOT-BUILT, MESH-GATE, cause WALL-Z) and build.json's `sizes` carry the wall's longest edges
-    along z and of any direction. THE ONE MODE COUNT: 160 for every 3D model and every
+    bound is given); THE CAP LADDER (P10BC-R98, R100): the bound holds for BOTH extents of
+    every wall triangle, so every thick mesh's region plan size max is c_k x the bound
+    (c_k = 2^(-k/2), k = 1, 2, 3: `WALL_CAP_LADDER_K`, basis SEARCH; the window mesher's keyword
+    `region_size_max_um`), from k = 1, the next rung only when the gate's in-plane reading fails,
+    inside the depth ladder (build.json's `wall_cap`: the rung, the three extents per mesh, the
+    rungs refused; all refused: NOT-BUILT, MESH-GATE, cause WALL-EXTENT); the gate
+    `WALL-EXTENT` reads from every thick mesh both extents of every wall triangle (along z, and
+    the larger along x or y; lateral and top / bottom faces; above the bound, margin 1e-6
+    relative: the attempt fails by that word) and build.json's `sizes` carry the three extents
+    (z, axis_xy, any direction) and the failed readings. THE ONE MODE COUNT: 160 for every 3D model and every
     section. Sections take the one count and NO count check (P10BC-R87 (a): twice the count sits
     near the rank of a section's wall; no truncation indicator for sections). THE COUNT CHECK
     (3D only; P10BC-R85 (4), R87): the step `countsample` over a chip's models in build order

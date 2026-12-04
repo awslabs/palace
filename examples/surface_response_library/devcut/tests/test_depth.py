@@ -155,7 +155,9 @@ class WallBoundAtADeeperRung(unittest.TestCase):   # P10BC-R97 (1), MAJOR-1: the
                     with open(os.path.join(wd, "facts.json")) as f:
                         nums = recipe.numbers(json.load(f), "base")
                     bound = recipe.WALL_DZ_MAX_R * P["R"]
-                    self.assertEqual(w.job(wd, "base", nums, mesh.JOB_TIMEOUT_S, z_interval_max_um=bound), "DONE")
+                    cap = recipe.wall_cap_um(recipe.WALL_CAP_LADDER_K[0], P["R"])   # P10BC-R100: the first cap rung
+                    self.assertEqual(w.job(wd, "base", nums, mesh.JOB_TIMEOUT_S, z_interval_max_um=bound,
+                                           region_size_max_um=cap), "DONE")
                     with open(os.path.join(wd, "mesh-base.json")) as f:
                         m = json.load(f)
                     if m["thick"].get("per_plane") and m["thick"]["ok"]:

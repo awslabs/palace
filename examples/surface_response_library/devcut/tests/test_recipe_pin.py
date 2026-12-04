@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from devcut import cut, recipe, vzone, window  # noqa: E402
 
 RECORD = {
-    "recipe_version": "p10b-recipe-6",
+    "recipe_version": "p10b-recipe-7",   # P10BC-R100: the wall bound for both extents, its cap ladder
     "profile": {"MetalThickness": 0.1, "OveretchDepth": 0.05, "SidewallAngle": 90.0, "TopRoundingRadius": 0.0,
                 "BottomRoundingRadius": 0.0},
     "recipes": {"base": [0.01, 0.25, 0.25, 0.5], "half": [0.005, 0.125, 0.125, 0.25], "gapgrade": [0.01, 0.25, 0.25, 0.5],
@@ -27,6 +27,7 @@ RECORD = {
     "jgap_ma_uncertainty": 0.07, "jgap_cap_level": "cr4",
     "depth_ladder_R": [3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0],   # P10BC-R85 (1)
     "sweep_depth_refusal": "would end on a box face", "wall_dz_max_R": 1.0,
+    "wall_cap_ladder": {"k": [1, 2, 3], "c_k": "2^(-k/2)", "basis": "SEARCH"},   # P10BC-R100
     "count_check": {"K": 320, "cause": "COUNT-CHECK", "words": "information, no bar"}}   # P10BC-R87
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
           "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,

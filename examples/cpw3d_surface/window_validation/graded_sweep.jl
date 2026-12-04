@@ -863,6 +863,7 @@ function graded_sweep_elements(
     vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3): see chain_far_row; NaN = off
     capped_cell_width::Bool=false,  # P10b-3 CAPPED-CELL-WIDTH: F3's capped pair measured by h_n alone
     wall_z_interval_max_um::Float64=NaN,  # P10BC-R91: no z interval of a wall column above it
+    region_size_max_um::Float64=REGION_MESH_SIZE_MAX_UM,  # P10BC-R100: the region's plan size max
     verbose::Bool=true,
     row_law::Symbol=:today  # lane nested-levels: the band's row ends (band_heights)
 )
@@ -910,12 +911,12 @@ function graded_sweep_elements(
         alpha,
         beta,
         step_faces[1],
-        REGION_MESH_SIZE_MAX_UM;
+        region_size_max_um;
         wall_bound=wall_z_interval_max_um
     )
     n_stacks = length(shared.levels)
     wall_added_levels = isnan(wall_z_interval_max_um) ? 0 : length(setdiff(shared.levels[rows + 1],
-        graded_stacks(zs, interfaces, heights, alpha, beta, step_faces[1], REGION_MESH_SIZE_MAX_UM).levels[rows + 1]))
+        graded_stacks(zs, interfaces, heights, alpha, beta, step_faces[1], region_size_max_um).levels[rows + 1]))
     lists = copy(shared.levels)
     variants = Dict{Tuple{Vector{Int}, Int}, SweepVariant}()
     variant_order = Tuple{Vector{Int}, Int}[]
@@ -938,7 +939,7 @@ function graded_sweep_elements(
                 alpha,
                 beta,
                 step,
-                REGION_MESH_SIZE_MAX_UM;
+                region_size_max_um;
                 range_cap=cap,
                 far_row=far,
                 wall_bound=wall_z_interval_max_um
@@ -1063,7 +1064,7 @@ function graded_sweep_elements(
             node_list[p] = z_graded_list
             continue
         end
-        size = min(node_size[p], REGION_MESH_SIZE_MAX_UM)
+        size = min(node_size[p], region_size_max_um)
         j =
             size > width_last ?
             floor(Int, log2(size / width_last) + LADDER_LOG2_TOLERANCE) : 0
@@ -1417,7 +1418,7 @@ function graded_sweep_elements(
         "gap_midpoint_z_um" => n_planes == 2 ? midpoint : nothing,
         "cross_sections" => cross_sections,
         "region_ladder_stacks" => ladder,
-        "region_size_max_um" => REGION_MESH_SIZE_MAX_UM,
+        "region_size_max_um" => region_size_max_um,
         "region_ring" => region_ring,
         "region_ring_plan_nodes" => ring_nodes,
         "region_z_grading" =>

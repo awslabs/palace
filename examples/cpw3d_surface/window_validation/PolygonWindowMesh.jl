@@ -54,7 +54,10 @@
 #     THE WALL BOUND: `z_interval_max_um` (`z_levels`: every master z interval longer than it cut
 #     into equal parts; and P10BC-R91: in the graded sweep a region node on the box wall takes
 #     a z list whose intervals are within it, graded_sweep.jl `bounded_superset`, interior
-#     columns keep their ladder; NaN = off, byte for byte).
+#     columns keep their ladder; NaN = off, byte for byte). P10BC-R100 THE CAP LADDER'S
+#     `region_size_max_um`: the region's plan size max (Gmsh `Mesh.MeshSizeMax`, the region
+#     size field's largest size, the graded sweep's plan size) is min(REGION_MESH_SIZE_MAX_UM,
+#     it), so that the wall's in-plane extent meets the builder's bound; NaN = off, byte for byte.
 #
 # Process geometry as the transmon reference: metal thickness 0.1 um with vertical sidewalls,
 # 50-nm overetch recess of the exposed substrate, metal volume excluded from the domain, the
@@ -1721,7 +1724,8 @@ function mesh_plan(
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
     gap_stations::Bool=false,
     collinear_roundoff::Bool=false,
-    row_law::Symbol=:today  # lane nested-levels: :today rows end at r (2^k - 1), :nested at r 2^(k-1)
+    row_law::Symbol=:today,  # lane nested-levels: :today rows end at r (2^k - 1), :nested at r 2^(k-1)
+    region_size_max_um::Float64=REGION_MESH_SIZE_MAX_UM  # P10BC-R100: the region's plan size max
 )
     band_cap in (:none, :partition, :curve) ||
         error("band_cap must be :none, :partition or :curve")
@@ -1796,7 +1800,7 @@ function mesh_plan(
     gmsh.option.set_number("Mesh.MeshSizeFromCurvature", 0)
     gmsh.option.set_number("Mesh.MeshSizeExtendFromBoundary", 0)
     gmsh.option.set_number("Mesh.MeshSizeMin", radial_um)
-    gmsh.option.set_number("Mesh.MeshSizeMax", REGION_MESH_SIZE_MAX_UM)
+    gmsh.option.set_number("Mesh.MeshSizeMax", region_size_max_um)
     gmsh.option.set_number("Mesh.BoundaryLayerFanElements", 7)
     gmsh.option.set_number("Mesh.Algorithm", 6)
     verbose && println(
@@ -1896,7 +1900,8 @@ function mesh_plan(
                     region_grading ? tangential_um : 0.0,
                     size_at_R_um,
                     matching_radius_um - radial_thickness,
-                    local_boxes
+                    local_boxes,
+                    region_size_max_um
                 );
                 collinear_roundoff=collinear_roundoff,
                 row_law=row_law
@@ -1955,10 +1960,10 @@ function mesh_plan(
                     region_grading ?
                     Dict{String, Any}(
                         "size_min_um" => tangential_um,
-                        "size_max_um" => REGION_MESH_SIZE_MAX_UM,
+                        "size_max_um" => region_size_max_um,
                         "slope" => REGION_GRADING_SLOPE,
                         "distance_max_um" =>
-                            (REGION_MESH_SIZE_MAX_UM - tangential_um) /
+                            (region_size_max_um - tangential_um) /
                             REGION_GRADING_SLOPE
                     ) : false,
                 "wall_end_columns" => statistics.wall_end_columns,
@@ -2450,10 +2455,16 @@ function mesh_polygon_window(
     gap_stations::Bool=false,
     collinear_roundoff::Bool=false,  # P10b-3 BAND-ROUNDOFF (structured_band.jl)
     row_law::Symbol=:today,  # lane nested-levels: :today | :nested (rows end at r 2^(k-1))
-    z_interval_max_um::Float64=NaN  # P10BC-R85 (2): the wall bound of z_levels; NaN = off
+    z_interval_max_um::Float64=NaN,  # P10BC-R85 (2): the wall bound of z_levels; NaN = off
+    region_size_max_um::Float64=NaN  # P10BC-R100: the cap ladder's region plan size max (um); NaN = off
 )
     output = abspath(output)
     row_law in (:today, :nested) || error("row_law must be :today or :nested")
+    isnan(region_size_max_um) || region_size_max_um > 0.0 ||
+        error("region_size_max_um must be positive")
+    size_max_um =
+        isnan(region_size_max_um) ? REGION_MESH_SIZE_MAX_UM :
+        min(REGION_MESH_SIZE_MAX_UM, region_size_max_um)
     sweep in (:tensor, :graded) || error("sweep must be :tensor or :graded")
     step_face_z_grading in STEP_FACE_Z_GRADINGS ||
         error("step_face_z_grading must be one of $(STEP_FACE_Z_GRADINGS)")
@@ -2507,7 +2518,8 @@ function mesh_polygon_window(
             local_boxes=local_boxes,
             gap_stations=gap_stations,
             collinear_roundoff=collinear_roundoff,
-            row_law=row_law
+            row_law=row_law,
+            region_size_max_um=size_max_um
         )
     finally
         gmsh.finalize()
@@ -2560,6 +2572,7 @@ function mesh_polygon_window(
         "radial_band_thickness_um" => radial_thickness,
         (isnan(size_at_R_um) ? () : ("size_at_R_um" => size_at_R_um,))...,
         (isnan(z_interval_max_um) ? () : ("z_interval_max_um" => z_interval_max_um,))...,
+        (isnan(region_size_max_um) ? () : ("region_size_max_um" => size_max_um,))...,
         (
             isempty(local_boxes) ? () :
             ("local_boxes" => [collect(b) for b in local_boxes],)
@@ -2650,6 +2663,7 @@ function mesh_polygon_window(
                 vertex_column_z_ratio=vertex_column_z_ratio,
                 capped_cell_width=capped_cell_width,
                 wall_z_interval_max_um=z_interval_max_um,  # P10BC-R91: the wall columns too
+                region_size_max_um=size_max_um,  # P10BC-R100
                 verbose=verbose,
                 row_law=row_law
             )

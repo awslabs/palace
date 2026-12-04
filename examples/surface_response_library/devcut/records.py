@@ -137,6 +137,8 @@ def job_keywords(step):
         kw.update(gap_field=step["gap_field"])
     if step.get("z_interval_max_um") is not None:   # P10BC-R85 (2): the wall bound the step was meshed with
         kw.update(z_interval_max_um=step["z_interval_max_um"])
+    if step.get("region_size_max_um") is not None:   # P10BC-R100: the cap ladder's rung the step was meshed with
+        kw.update(region_size_max_um=step["region_size_max_um"])
     return kw
 
 
