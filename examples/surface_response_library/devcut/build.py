@@ -50,7 +50,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
         with open(mp) as f:
             rec["mesh"] = json.load(f)
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = mesh.join(d, tag, w.gmsh)
+            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"])
         if rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"]):
             try:
                 g = gates.main(d, tag, dev, R)

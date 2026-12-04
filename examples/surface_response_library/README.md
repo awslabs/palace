@@ -78,7 +78,12 @@ configuration. This directory holds the Python package `devcut/`:
     triangle edge along z above `WALL_DZ_MAX_R` = 1 R): every thick mesh's master z levels are
     subdivided to at most the bound and, P10BC-R91, the graded sweep's WALL COLUMNS (the region
     nodes on the box wall) take a z list within it while the interior columns keep their ladder
-    (the window mesher's keyword `z_interval_max_um`, off by default); the gate `WALL-Z` reads the
+    (the window mesher's keyword `z_interval_max_um`, off by default), and, P10BC-R92 and R93, the
+    join of a two-plane model gives each cavity wall strip a polyline on the gap midpoint at the
+    nodes of the side with more there (a tie: the lower; `strip_sides` in the join's record), keeps
+    that side's half and re-triangulates the other (devcut/join.py `half_strip`; only when the
+    bound is given); the gate
+    `WALL-Z` reads the
     longest wall edge along z from every thick mesh (above the bound, margin 1e-6 relative:
     NOT-BUILT, MESH-GATE, cause WALL-Z) and build.json's `sizes` carry the wall's longest edges
     along z and of any direction. THE ONE MODE COUNT: 160 for every 3D model and every

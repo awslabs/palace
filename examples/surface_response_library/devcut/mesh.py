@@ -100,14 +100,16 @@ def sha16(path):
     return h.hexdigest()[:16]
 
 
-def join(d, tag, gmsh):
+def join(d, tag, gmsh, z_interval_max_um=None):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
     pinned Gmsh the worker reported; returns the record (or the JOIN error). The process runs in the package's directory,
-    so the model folder D is made absolute first (P10BC-R49: a relative folder failed)."""
+    so the model folder D is made absolute first (P10BC-R49: a relative folder failed). Z_INTERVAL_MAX_UM: the wall
+    bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before)."""
     d = os.path.abspath(d)
     env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
     pkg = os.path.dirname(HERE)
-    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag], cwd=pkg, env=env,
+    bound = [] if z_interval_max_um is None else [repr(float(z_interval_max_um))]
+    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound, cwd=pkg, env=env,
                        capture_output=True, text=True)
     path = os.path.join(d, "join-%s.json" % tag)
     if r.returncode != 0 or not os.path.exists(path):
@@ -146,7 +148,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         with open(mp) as f:
             rec["mesh"] = json.load(f)
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = join(d, tag, w.gmsh)
+            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"])
             rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
         for side in ("thick", "thin"):
             f = os.path.join(d, "%s-%s.msh2" % (side, tag))

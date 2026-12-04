@@ -734,7 +734,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     in build.json `depth` and counted by the `table` step. THE WALL BOUND: every thick mesh's master
     z levels subdivided to at most 1 R (the window mesher's new keyword `z_interval_max_um`, off by
     default: the mesh as before byte for byte) and, P10BC-R91, in the graded sweep's wall columns (the
-    region nodes on the box wall take a z list within the bound; interior columns keep their ladder),
+    region nodes on the box wall take a z list within the bound; interior columns keep their ladder)
+    and, P10BC-R92 and R93, in the JOIN of a two-plane model (each cavity wall strip at the gap
+    midpoint gets a polyline on z_m at the nodes of ONE side, the side with more there, a tie the
+    lower, recorded per facet in the join's `strip_sides`; that side's half is kept, the other half
+    re-triangulated between its own row and the polyline, in place of one triangulation that spanned
+    both intervals at z_m: 1.47 R on the first chip's two-plane models; the union of the two sides'
+    nodes, R92's first form, made needles of 3.6 nm and a tangled cavity; only when the bound is
+    given, else the join as before byte for byte),
     checked on every model by the new mesh gate `WALL-Z` (the longest wall edge along z read from the
     thick mesh; above the bound NOT-BUILT); the walls' longest edges recorded in build.json. ONE MODE
     COUNT, 160, for every 3D model and every
