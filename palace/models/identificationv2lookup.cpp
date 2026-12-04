@@ -81,9 +81,9 @@ void CheckDomain(const double *p)
     const double a = std::abs(p[k]);
     if (!(a == 0.0 || (a >= 0x1p-100 && a <= 0x1p100)))
     {
-      throw std::runtime_error("identification v2 lookup: a box corner coordinate " +
-                               std::to_string(p[k]) +
-                               " outside the exact predicates' input domain");
+      throw LookupInputError("identification v2 lookup: a box corner coordinate " +
+                             std::to_string(p[k]) +
+                             " outside the exact predicates' input domain");
     }
   }
 }
@@ -394,7 +394,18 @@ bool LibraryLookup::MapGroups(LookupCandidate &c, const LookupOwner3D &owner,
   auto read = contacts_read_.find(c.entry);
   if (read == contacts_read_.end())
   {
-    read = contacts_read_.emplace(c.entry, contacts_(entry)).first;
+    SheetContacts rows;
+    try
+    {
+      rows = contacts_(entry);
+    }
+    catch (const std::runtime_error &e)
+    {
+      // An archive that cannot be read: the candidate's refusal by R3's name, and the owner
+      // passes on to the next candidate in rank (P6-R24), as for the reader's own refusal.
+      rows = SheetContacts{StoreRefusal{"ZIP", e.what()}, {}};
+    }
+    read = contacts_read_.emplace(c.entry, std::move(rows)).first;
   }
   const auto &contacts = read->second;
   if (contacts.refusal)
@@ -462,8 +473,8 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
   const auto &p = owner.problem;
   if (const auto failed = CheckProblem3D(p); !failed.empty())
   {
-    throw std::runtime_error("identification v2 lookup: owner " +
-                             std::to_string(owner.owner) + "'s problem: " + failed);
+    throw LookupInputError("identification v2 lookup: owner " +
+                           std::to_string(owner.owner) + "'s problem: " + failed);
   }
   // M2 (7.3): the bucket, the finder's window (wider than its admission by the first
   // number: it only adds candidates), the admission, then the exact distance per pair.
@@ -619,8 +630,8 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
   }
   if (const auto failed = CheckSectionProblem(station.problem); !failed.empty())
   {
-    throw std::runtime_error("identification v2 lookup: station " +
-                             std::to_string(station.station) + "'s problem: " + failed);
+    throw LookupInputError("identification v2 lookup: station " +
+                           std::to_string(station.station) + "'s problem: " + failed);
   }
   std::vector<std::size_t> within;
   const auto bucket = buckets2d_.find(BucketKey2D(station.problem));

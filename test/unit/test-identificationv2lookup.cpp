@@ -697,6 +697,37 @@ TEST_CASE("IdentificationV2 lookup: a key published twice is answered by its ser
   CHECK(answered == 2);
 }
 
+TEST_CASE(
+    "IdentificationV2 lookup: an archive error of a candidate's contacts passes on to "
+    "the next candidate in rank; the input checks' own error type (P6-R24, R64)",
+    "[identificationv2][lookup][Serial]")
+{
+  const auto near = Straight(0.01);
+  const auto library = Planted({Entry3D("r3", 3, near), Entry3D("r4", 4, near)});
+  LibraryLookup lookup(library, {},
+                       [](const LibraryEntry &e)
+                       {
+                         if (e.build.row.name == "r3")
+                         {
+                           throw std::runtime_error("planted: entry.npz unreadable");
+                         }
+                         return OneContact(e);
+                       });
+  const auto a = lookup.Find3D(Owner(Straight(0.0)), OnConductor3);
+  CHECK(Names(library, a) == std::vector<std::string>{"r4"});
+  CHECK(LookupReasonCode(a.reason) == "SERVED");
+  CHECK(LookupReasonCode(a.fallback) == "STAMP");
+  CHECK(a.fallback_cause == "ZIP");
+  // The input checks throw the lookup's own type; any other error passes on as it is.
+  auto bad = Owner(Straight(0.0));
+  bad.problem.own.clear();
+  CHECK_THROWS_AS(lookup.Find3D(bad, OnConductor3), LookupInputError);
+  const PlaneMetalFunction failing = [](std::int64_t, int,
+                                        const std::array<double, 2> &) -> PlaneMetal
+  { throw std::logic_error("planted metal"); };
+  CHECK_THROWS_AS(lookup.Find3D(Owner(Straight(0.0)), failing), std::logic_error);
+}
+
 TEST_CASE("IdentificationV2 lookup: the exact turn sign",
           "[identificationv2][lookup][Serial]")
 {

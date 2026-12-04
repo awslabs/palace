@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -52,6 +53,15 @@ enum class LookupReason : std::uint8_t
   kInputRefused = 10
 };
 std::string_view LookupReasonCode(LookupReason reason);
+
+// THE LOOKUP'S OWN INPUT ERROR (rulings P6-R55, P6-R64): an owner's or a station's problem
+// failing its own checks, or a coordinate outside the exact predicates' input domain. The
+// hand-over catches it alone as INPUT-REFUSED; any other error passes on.
+class LookupInputError : public std::runtime_error
+{
+public:
+  using std::runtime_error::runtime_error;
+};
 
 // A 3D OWNER (a corner member or a window) as the lookup reads it: package P6a's arrays
 // (a1), planted in the tests (design note 23.4 (2)). `tier` is its OwnerList tier (P5;
@@ -164,8 +174,9 @@ struct LookupOptions
 // per section bucket (BucketKey2D) its representatives. An entry built for a box, one
 // without a rank and one whose problem is unreadable are in no bucket (never offered by M:
 // I4). Find3D and FindStation apply M to one owner; a candidate's contact rows are read
-// once by `contacts` and kept. Throws std::runtime_error naming an owner's problem that
-// fails its own checks (CheckProblem3D, CheckSectionProblem).
+// once by `contacts` and kept (a std::runtime_error of `contacts` is the candidate's
+// archive refusal ZIP: the next candidate in rank, P6-R24). Throws LookupInputError naming
+// an owner's problem that fails its own checks (CheckProblem3D, CheckSectionProblem).
 class LibraryLookup
 {
 public:
@@ -204,7 +215,7 @@ std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
                              const std::array<double, 8> &member);
 
 // |p - q|^2 against |r - s|^2 (plan points, x y) exactly: -1, 0 or +1 (a binary64 filter,
-// then expansion arithmetic). Throws std::runtime_error for a coordinate outside S0's input
+// then expansion arithmetic). Throws LookupInputError for a coordinate outside S0's input
 // domain (zero or of magnitude in [2^-100, 2^100]).
 int CompareSquaredDistances(const double *p, const double *q, const double *r,
                             const double *s);

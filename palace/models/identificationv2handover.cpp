@@ -194,7 +194,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     {
       found[o] = lookup.Find3D(owners[o], metal);
     }
-    catch (const std::runtime_error &e)
+    catch (const LookupInputError &e)
     {
       found[o] = InputRefused(e.what());
     }
@@ -219,7 +219,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     {
       answers[s] = lookup.FindStation(st);
     }
-    catch (const std::runtime_error &e)
+    catch (const LookupInputError &e)
     {
       answers[s] = InputRefused(e.what());
     }

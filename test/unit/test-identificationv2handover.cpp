@@ -313,6 +313,17 @@ TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4;
   request.geometry_failure_policy = ResponseCorrection::GeometryFailurePolicy::RECORD_RAW;
   CHECK(ReadHandOverPolicy(request, true).geometry ==
         ResponseCorrection::GeometryFailurePolicy::RECORD_RAW);
+  // Only the lookup's own input error is an owner's INPUT-REFUSED (P6-R64): another error
+  // of the root's lookup (here the metal function's) passes on as it is.
+  PlantedRun other;
+  LibraryLookup lookup(other.library, {}, [](const LibraryEntry &)
+                       { return SheetContacts{std::nullopt, {{0, {0.0, 1.0, 0.0}, 0}}}; });
+  const PlaneMetalFunction failing = [](std::int64_t, int,
+                                        const std::array<double, 2> &) -> PlaneMetal
+  { throw std::runtime_error("planted metal"); };
+  CHECK_THROWS_WITH(LookupRun(lookup, StoreRunKind::kElectrostatic, other.owners,
+                              other.spans, failing, other.stations, other.chains),
+                    "planted metal");
 }
 
 TEST_CASE("IdentificationV2 handover: the packed form reads back field for field (7.9)",
