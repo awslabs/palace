@@ -148,8 +148,13 @@ struct Decision
 // a sub-piece whose two ends lie within t of ONE partner is covered; an end at depth >= t
 // beyond t of every partner refuses; else halved, down to t / 64, constants row 7; a
 // sub-piece whose rounded midpoint equals an end cannot be halved: the pair is refused by
-// name, cause kInput, rulings P6-R42 and P6-R45). E1: no narrow-feature clause in 3D yet
-// (CLAUSE.md (c): g and w on a 3D key are not defined; a named limit).
+// name, cause kInput, rulings P6-R42 and P6-R45). LAST, THE NARROW-FEATURE CLAUSE ON A 3D
+// KEY (E1 closed; CLAUSE-3D version 3, rulings P6-R52, P6-R56): the two layouts compared on
+// the cut line through every test point of a served piece, both ways, between edges that
+// face each other within the width's angle (acos(176 / 177) a gap, acos(53 / 54) a strip):
+// a width below D = 176 t (53 t) agrees within 177 : 176 (54 : 53), or the pair is refused:
+// kNarrowContent (a width below D against none), kGapRel, kStripRel, the first met in that
+// order; a coordinate or t beyond 2^90 is refused as kInput (the clause's domain).
 enum class Cause3D : std::uint8_t
 {
   kWithin = 0,
@@ -159,7 +164,10 @@ enum class Cause3D : std::uint8_t
   kGroups = 4,
   kOccupancy = 5,
   kPiecesAtoB = 6,
-  kPiecesBtoA = 7
+  kPiecesBtoA = 7,
+  kNarrowContent = 8,
+  kGapRel = 9,
+  kStripRel = 10
 };
 Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
                   GroundRole role = GroundRole::kMerged);

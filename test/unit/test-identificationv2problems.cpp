@@ -312,9 +312,44 @@ const std::map<std::string, std::pair<int, int>> kPlanted3D = {
     {"metal beyond the reach", {0, 0}},
     {"domain's small end inside", {0, 0}},
     {"domain's small end outside", {1, 1}},
-    {"domain's large end inside", {0, 0}},
+    {"S0's domain end, beyond the 3D clause's", {1, 1}},
     {"domain's large end outside", {1, 1}},
+    {"the 3D clause's domain end inside", {0, 0}},
+    {"the 3D clause's domain end outside", {1, 1}},
     {"halving at the rounding's end", {1, 1}},
+    // THE NARROW-FEATURE CLAUSE ON A 3D KEY (keys/pairset.py narrow3d_fixed, narrow3d_at);
+    // a name's plane symmetry ' [gK]' has its base's answer.
+    {"gap 176:177", {0, 0}},
+    {"gap just beyond 176:177", {9, 9}},
+    {"taper moved within the bound", {0, 0}},
+    {"taper opened at its narrow end", {9, 9}},
+    {"taper beyond the gap's angle", {0, 0}},
+    {"strip 53:54", {0, 0}},
+    {"strip just beyond 53:54", {10, 10}},
+    {"slot behind a strip", {0, 0}},
+    {"a facing sheet is not read", {0, 0}},
+    {"gap against an overlap", {8, 8}},
+    {"gap against none", {6, 6}},
+    {"a convex corner's other arm, tilted either way", {0, 0}},
+    {"a concave corner's other arm, tilted either way", {0, 0}},
+    {"a convex corner's other arm, tilted by one and two units", {0, 0}},
+    {"a concave corner's other arm, tilted by one and two units", {0, 0}},
+    {"a rounded end beyond the served piece", {0, 0}},
+    {"edge at the gap's angle (binary64, faces)", {9, 9}},
+    {"edge at the gap's angle (binary64, the pair reversed, faces)", {9, 9}},
+    {"edge at the gap's angle (10 digits, does not face)", {0, 0}},
+    {"gap just under D (53-bit)", {9, 9}},
+    {"gap at or just over D (53-bit)", {0, 0}},
+    {"strip just under D (53-bit)", {10, 10}},
+    {"strip at or just over D (53-bit)", {0, 0}},
+    {"gap at 176:177, at (53-bit)", {0, 0}},
+    {"gap at 176:177, one float inside (53-bit)", {0, 0}},
+    {"gap at 176:177, one float beyond (53-bit)", {9, 9}},
+    {"strip at 53:54, at (53-bit)", {0, 0}},
+    {"strip at 53:54, one float inside (53-bit)", {0, 0}},
+    {"strip at 53:54, one float beyond (53-bit)", {10, 10}},
+    {"far point beyond the reach, D below it", {0, 0}},
+    {"far point beyond the reach, read", {9, 9}},
     {"interior tie exactly t (53-bit)", {7, 7}},
     {"interior tie one float beyond (53-bit)", {6, 6}},
     {"interior tie one float inside (53-bit)", {7, 7}},
@@ -365,8 +400,9 @@ void CheckPlanted(const Problems &P, const keysio::PairRows &rows, Decide decide
     if (rows.source[i] != 0)
       continue;
     planted++;
-    const auto cut = rows.name[i].find(" (t");
-    const auto it = intended.find(rows.name[i].substr(0, cut));
+    const std::string name = rows.name[i].substr(0, rows.name[i].rfind(" [g"));
+    const auto cut = name.find(" (t");
+    const auto it = intended.find(name.substr(0, cut));
     if (it == intended.end())
       continue;
     known++;
@@ -375,8 +411,7 @@ void CheckPlanted(const Problems &P, const keysio::PairRows &rows, Decide decide
     for (std::size_t k = 0; k < kTolerancesR.size(); k++)
     {
       const bool at_k = cut == std::string::npos ||
-                        std::stod(rows.name[i].substr(rows.name[i].find('=', cut) + 1)) ==
-                            kTolerancesR[k];
+                        std::stod(name.substr(name.find('=', cut) + 1)) == kTolerancesR[k];
       ok = ok && (!at_k || (c[k] == it->second.first && c[5 + k] == it->second.second));
     }
     as_intended += ok;

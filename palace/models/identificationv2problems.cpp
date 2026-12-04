@@ -481,6 +481,439 @@ std::array<bool, kProbeCount> ProbeDepths(const Problem3D &p, const Reading3D &r
   return deep;
 }
 
+// ---- THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D v3; rulings P6-R52, P6-R56) ----
+
+// THE CLAUSE'S EXACT PATH reads its inputs x 2^31 (a power of two: exact), so that its
+// signs (degree <= 8) are exact in the expansions: on the clause's domain (zero or [2^-100,
+// 2^90]) every component of a product of 8 differences is a multiple of 2^-968 and every
+// value lies below 2^1000. The filter's running bound holds there for the same reason (no
+// underflow).
+constexpr double kClauseMax = 0x1p90, kClauseScale = 0x1p31;
+constexpr std::array<int, 2> kGapC = {176, 177}, kStripC = {53, 54};  // TS-R6: c / eps
+
+template <class T>
+inline T Scaled(double x)
+{
+  return Lift<T>(x * kClauseScale);
+}
+
+template <class T>
+inline T Sgn(int s)
+{
+  return Lift<T>(static_cast<double>(s));
+}
+
+// The frame of A's served piece a -> b (u = b - a) at a test point E (x = xi(E)).
+struct Frame3D
+{
+  const double *a, *b, *E;
+};
+
+// (xi, eta) of X: ((X - a) . u, u x (X - a)), a similarity of factor |u| (degree 2).
+template <class T>
+std::array<T, 2> XiEta(const Frame3D &F, const double *X)
+{
+  const T ux = Scaled<T>(F.b[0]) - Scaled<T>(F.a[0]),
+          uy = Scaled<T>(F.b[1]) - Scaled<T>(F.a[1]);
+  const T dx = Scaled<T>(X[0]) - Scaled<T>(F.a[0]),
+          dy = Scaled<T>(X[1]) - Scaled<T>(F.a[1]);
+  return {dx * ux + dy * uy, ux * dy - uy * dx};
+}
+
+// A piece of either reading in the frame (C to D, v = D - C): its label and the signs of
+// its frame vector (dxi = u . v, deta = u x v); crossed at x on a side, the sign of its
+// height near x (its value's, else the side times its slope's).
+struct Crossing3D
+{
+  const double *C, *D;
+  int lab, dxi, deta, near;
+};
+
+// A crossing's height at x as a fraction: (eta_C (xi_D - x) + eta_D (x - xi_C), xi_D -
+// xi_C).
+template <class T>
+std::array<T, 2> Height(const Frame3D &F, const Crossing3D &c)
+{
+  const auto [xc, ec] = XiEta<T>(F, c.C);
+  const auto [xd, ed] = XiEta<T>(F, c.D);
+  const T x = XiEta<T>(F, F.E)[0];
+  return {ec * (xd - x) + ed * (x - xc), xd - xc};
+}
+
+// Its frame vector (u . v, u x v), degree 2.
+template <class T>
+std::array<T, 2> FrameVector(const Frame3D &F, const Crossing3D &c)
+{
+  const T ux = Scaled<T>(F.b[0]) - Scaled<T>(F.a[0]),
+          uy = Scaled<T>(F.b[1]) - Scaled<T>(F.a[1]);
+  const T vx = Scaled<T>(c.D[0]) - Scaled<T>(c.C[0]),
+          vy = Scaled<T>(c.D[1]) - Scaled<T>(c.C[1]);
+  return {ux * vx + uy * vy, ux * vy - uy * vx};
+}
+
+// The sign of a crossing's height at x; a value's sign near x on the side s.
+int HeightSign(const Frame3D &F, const Crossing3D &c)
+{
+  return c.dxi * ExactSign([&]<class T>() { return Height<T>(F, c)[0]; });
+}
+inline int NearSign(int value, int slope, int s)
+{
+  return value != 0 ? value : s * slope;
+}
+
+// THE ORDER ALONG l NEAR x ON THE SIDE s (pairs._dist_key): |height|, then the slope of
+// |height| away from x; 0: tied (one line on the sub-interval).
+int CompareDistance(const Frame3D &F, const Crossing3D &c1, const Crossing3D &c2, int s)
+{
+  const int d = c1.dxi * c2.dxi;
+  const int first =
+      d * ExactSign(
+              [&]<class T>()
+              {
+                const auto h1 = Height<T>(F, c1), h2 = Height<T>(F, c2);
+                return Sgn<T>(c1.near) * h1[0] * h2[1] - Sgn<T>(c2.near) * h2[0] * h1[1];
+              });
+  return first != 0
+             ? first
+             : s * d *
+                   ExactSign(
+                       [&]<class T>()
+                       {
+                         const auto v1 = FrameVector<T>(F, c1), v2 = FrameVector<T>(F, c2);
+                         return Sgn<T>(c1.near) * v1[1] * v2[0] -
+                                Sgn<T>(c2.near) * v2[1] * v1[0];
+                       });
+}
+
+// The crossings of least order (every tied one) by a three-way comparison.
+template <class Cmp>
+std::vector<Crossing3D> Nearest(const std::vector<Crossing3D> &xs, Cmp cmp)
+{
+  std::vector<Crossing3D> out;
+  for (const auto &c : xs)
+  {
+    const int d = out.empty() ? -1 : cmp(c, out.front());
+    if (d < 0)
+    {
+      out.assign(1, c);
+    }
+    else if (d == 0)
+    {
+      out.push_back(c);
+    }
+  }
+  return out;
+}
+
+// THE FACING RULE (CLAUSE-3D v3, 1): the piece faces along u (sense 1) or against it (sense
+// -1) within the width's angle acos(c0 / c1): c1^2 (u . v)^2 >= c0^2 |u|^2 |v|^2 (degree
+// 4).
+bool Faces(const Frame3D &F, const Crossing3D &c, const std::array<int, 2> &cc, int sense)
+{
+  return c.dxi == sense &&
+         ExactSign(
+             [&]<class T>()
+             {
+               const auto v = FrameVector<T>(F, c);
+               const T c0 = Sgn<T>(cc[0]), c1 = Sgn<T>(cc[1]);
+               return c1 * c1 * v[0] * v[0] - c0 * c0 * (v[0] * v[0] + v[1] * v[1]);
+             }) >= 0;
+}
+
+// The sign of height^2 - (k t)^2 |u|^2 (the foot's window k = 1, the D gate k = c0; degree
+// 8).
+int HeightAgainst(const Frame3D &F, const Crossing3D &c, double t, int k)
+{
+  return ExactSign(
+      [&]<class T>()
+      {
+        const auto h = Height<T>(F, c);
+        const T ux = Scaled<T>(F.b[0]) - Scaled<T>(F.a[0]),
+                uy = Scaled<T>(F.b[1]) - Scaled<T>(F.a[1]);
+        const T kt = Sgn<T>(k) * Scaled<T>(t);
+        return h[0] * h[0] - kt * kt * (ux * ux + uy * uy) * h[1] * h[1];
+      });
+}
+
+// The difference of two heights at x, h1 - h2 = W / (d1 d2): W (degree 6).
+template <class T>
+T HeightDifference(const Frame3D &F, const Crossing3D &c1, const Crossing3D &c2)
+{
+  const auto h1 = Height<T>(F, c1), h2 = Height<T>(F, c2);
+  return h1[0] * h2[1] - h2[0] * h1[1];
+}
+
+// The sign near x on the side s of h1 - h2 (its value's, else s times its slope's).
+int NearDifference(const Frame3D &F, const Crossing3D &c1, const Crossing3D &c2, int s)
+{
+  const int d = c1.dxi * c2.dxi;
+  const int value =
+      d * ExactSign([&]<class T>() { return HeightDifference<T>(F, c1, c2); });
+  const int slope = d * ExactSign(
+                            [&]<class T>()
+                            {
+                              const auto v1 = FrameVector<T>(F, c1),
+                                         v2 = FrameVector<T>(F, c2);
+                              return v1[1] * v2[0] - v2[1] * v1[0];
+                            });
+  return NearSign(value, slope, s);
+}
+
+// THE PARTNERS' ORDER (nearest A's far point): |h_c - h_f|, then the slope of |h_c - h_f|
+// away from x, for two partners c1, c2 of one far piece f (degree 8); 0: tied.
+int ComparePartners(const Frame3D &F, const Crossing3D &f, const Crossing3D &c1,
+                    const Crossing3D &c2, int s)
+{
+  const int n1 = NearDifference(F, c1, f, s), n2 = NearDifference(F, c2, f, s);
+  const int d = c1.dxi * c2.dxi * f.dxi;
+  const int first =
+      d * ExactSign(
+              [&]<class T>()
+              {
+                return Sgn<T>(n1) * HeightDifference<T>(F, c1, f) * Height<T>(F, c2)[1] -
+                       Sgn<T>(n2) * HeightDifference<T>(F, c2, f) * Height<T>(F, c1)[1];
+              });
+  return first != 0
+             ? first
+             : s * d *
+                   ExactSign(
+                       [&]<class T>()
+                       {
+                         const auto v1 = FrameVector<T>(F, c1), v2 = FrameVector<T>(F, c2);
+                         const auto vf = FrameVector<T>(F, f);
+                         return Sgn<T>(n1) * (v1[1] * vf[0] - vf[1] * v1[0]) * v2[0] -
+                                Sgn<T>(n2) * (v2[1] * vf[0] - vf[1] * v2[0]) * v1[0];
+                       });
+}
+
+// THE TEST (CLAUSE-3D v2, 6): c0 max(d_A, d_B) <= c1 min(d_A, d_B) at x, d_A = |h_f| and
+// d_B = |h_c - h_q| both multiplied by |d_f d_c d_q| (P for d_B, Q for d_A; degree 8); both
+// zero: it holds.
+bool RelativeWithin(const Frame3D &F, const Crossing3D &f, const Crossing3D &c,
+                    const Crossing3D &q, const std::array<int, 2> &cc)
+{
+  const int sw = ExactSign([&]<class T>() { return HeightDifference<T>(F, c, q); });
+  const int sf = ExactSign([&]<class T>() { return Height<T>(F, f)[0]; });
+  const auto at_most = [&](int k0, int k1)  // k0 P - k1 Q <= 0
+  {
+    return ExactSign(
+               [&]<class T>()
+               {
+                 const T P =
+                     Sgn<T>(sw * f.dxi) * HeightDifference<T>(F, c, q) * Height<T>(F, f)[1];
+                 const T Q = Sgn<T>(sf * c.dxi * q.dxi) * Height<T>(F, f)[0] *
+                             Height<T>(F, c)[1] * Height<T>(F, q)[1];
+                 return Sgn<T>(k0) * P - Sgn<T>(k1) * Q;
+               }) <= 0;
+  };
+  return at_most(cc[0], cc[1]) && at_most(-cc[1], -cc[0]);
+}
+
+// The sign of (b - a) x (d - c), exactly (an orientation for c = a).
+int CrossSign(const double *a, const double *b, const double *c, const double *d)
+{
+  return ExactSign(
+      [&]<class T>()
+      {
+        return (Lift<T>(b[0]) - Lift<T>(a[0])) * (Lift<T>(d[1]) - Lift<T>(c[1])) -
+               (Lift<T>(b[1]) - Lift<T>(a[1])) * (Lift<T>(d[0]) - Lift<T>(c[0]));
+      });
+}
+
+// d([a, b], [c, d]) <= t: a proper crossing, or an end within t of the other segment.
+bool SegmentsWithin(const double *a, const double *b, const double *c, const double *d,
+                    double t)
+{
+  if (CrossSign(a, b, a, c) * CrossSign(a, b, a, d) < 0 &&
+      CrossSign(c, d, c, a) * CrossSign(c, d, c, b) < 0)
+  {
+    return true;
+  }
+  return SegmentWithin(a, c, d, t, 0.0) || SegmentWithin(b, c, d, t, 0.0) ||
+         SegmentWithin(c, a, b, t, 0.0) || SegmentWithin(d, a, b, t, 0.0);
+}
+
+// The own-sheet pieces (label < 4) of reading r whose xi-range meets [0, |u|^2], u = b - a.
+std::vector<Crossing3D> FramePieces(const Problem3D &P, const Reading3D &r, const double *a,
+                                    const double *b)
+{
+  std::vector<Crossing3D> out;
+  for (std::size_t e = 0; e < P.lab.size(); e++)
+  {
+    const double *C = &r.a[2 * e], *D = &r.b[2 * e];
+    if (P.lab[e] < 4 && !(DotSign(a, C, a, b) < 0 && DotSign(a, D, a, b) < 0) &&
+        !(DotSign(b, C, a, b) > 0 && DotSign(b, D, a, b) > 0))
+    {
+      out.push_back({C, D, P.lab[e], DotSign(C, D, a, b), CrossSign(a, b, C, D), 0});
+    }
+  }
+  return out;
+}
+
+// The pieces crossed by the cut line at x = xi(E) on the side s (u . v != 0; s > 0: lo <= x
+// < hi, s < 0: lo < x <= hi, lo and hi the ends' xi), each with its height's sign near x.
+std::vector<Crossing3D> Crossings(const std::vector<Crossing3D> &pieces, const Frame3D &F,
+                                  int s)
+{
+  std::vector<Crossing3D> out;
+  for (const auto &p : pieces)
+  {
+    const double *lo = p.dxi > 0 ? p.C : p.D, *hi = p.dxi > 0 ? p.D : p.C;
+    const int l = DotSign(F.E, lo, F.a, F.b), h = DotSign(F.E, hi, F.a, F.b);
+    if (p.dxi != 0 && (s > 0 ? (l <= 0 && h > 0) : (l < 0 && h >= 0)))
+    {
+      out.push_back(p);
+      out.back().near = NearSign(HeightSign(F, p), p.deta * p.dxi, s);
+    }
+  }
+  return out;
+}
+
+// THE TEST AT x ON ITS SIDE s (pairs._narrow_at): per width (g: the out side, the gap's
+// constants, cause 9; w: the in side, the strip's, cause 10) B's foot, A's far pieces and
+// their partners, all facing within the width's angle; a failing cause sets its bit in
+// fails.
+void NarrowAt(const std::vector<Crossing3D> &PA, const std::vector<Crossing3D> &PB,
+              const Frame3D &F, double t, GroundRole role, int s, unsigned &fails)
+{
+  const auto XA = Crossings(PA, F, s), XB = Crossings(PB, F, s);
+  const auto order = [&](const Crossing3D &c1, const Crossing3D &c2)
+  { return CompareDistance(F, c1, c2, s); };
+  for (const auto &[side, cc, cause] :
+       {std::tuple{-1, kGapC, 9}, std::tuple{1, kStripC, 10}})
+  {
+    std::vector<Crossing3D> feet, far;
+    for (const auto &q : XB)
+    {
+      if (q.lab == kKindServed && Faces(F, q, cc, 1))
+      {
+        feet.push_back(q);
+      }
+    }
+    const auto foot = Nearest(feet, order);
+    if (foot.empty() || HeightAgainst(F, foot.front(), t, 1) > 0)
+    {
+      continue;
+    }
+    for (const auto &f : XA)
+    {
+      if (Faces(F, f, cc, -1) && f.near == side)
+      {
+        far.push_back(f);
+      }
+    }
+    for (const auto &f : Nearest(far, order))
+    {
+      if (HeightAgainst(F, f, t, cc[0]) >= 0)
+      {
+        continue;  // the D gate: a width at D or above is t's alone
+      }
+      std::vector<Crossing3D> partners;
+      for (const auto &c : XB)
+      {
+        if (Faces(F, c, cc, -1) && RoleLabel(c.lab, role) == RoleLabel(f.lab, role) &&
+            DotSign(f.C, f.D, c.C, c.D) > 0 && SegmentsWithin(f.C, f.D, c.C, c.D, t))
+        {
+          partners.push_back(c);
+        }
+      }
+      const auto nearer = [&](const Crossing3D &c1, const Crossing3D &c2)
+      { return ComparePartners(F, f, c1, c2, s); };
+      for (const auto &c : Nearest(partners, nearer))
+      {
+        for (const auto &q : foot)
+        {
+          if (NearDifference(F, c, q, s) == -side)
+          {
+            fails |= 1u << 8;  // B's partner behind its foot: a width below D against none
+          }
+          else if (!RelativeWithin(F, f, c, q, cc))
+          {
+            fails |= 1u << cause;
+          }
+        }
+      }
+    }
+  }
+}
+
+// ONE PASS (pairs._narrow_pass): every test point of every served piece of A of positive
+// length, both ends at depth >= t: x = 0, |u|^2 and every end's xi strictly between of an
+// own-sheet piece of A or B (one per xi), each side but outside [0, |u|^2].
+void NarrowPass(const Problem3D &A, const Reading3D &ra, const Problem3D &B,
+                const Reading3D &rb, double t, GroundRole role, unsigned &fails)
+{
+  for (std::size_t k = 0; k < A.lab.size(); k++)
+  {
+    const double *a = &ra.a[2 * k], *b = &ra.b[2 * k];
+    if (A.lab[k] != kKindServed || (a[0] == b[0] && a[1] == b[1]) ||
+        !DepthAtLeast(a, ra, A.cut_R, t) || !DepthAtLeast(b, ra, A.cut_R, t))
+    {
+      continue;
+    }
+    const auto PA = FramePieces(A, ra, a, b), PB = FramePieces(B, rb, a, b);
+    std::vector<const double *> xs = {a};
+    for (const auto *P : {&PA, &PB})
+    {
+      for (const auto &p : *P)
+      {
+        for (const double *E : {p.C, p.D})
+        {
+          if (DotSign(a, E, a, b) > 0 && DotSign(b, E, a, b) < 0)
+          {
+            xs.push_back(E);
+          }
+        }
+      }
+    }
+    const auto before = [&](const double *E1, const double *E2)
+    { return DotSign(E2, E1, a, b) < 0; };  // xi(E1) < xi(E2)
+    std::sort(xs.begin() + 1, xs.end(), before);
+    xs.erase(std::unique(xs.begin(), xs.end(), [&](const double *E1, const double *E2)
+                         { return !before(E1, E2) && !before(E2, E1); }),
+             xs.end());
+    xs.push_back(b);
+    for (std::size_t i = 0; i < xs.size(); i++)
+    {
+      for (const int s : {-1, 1})
+      {
+        if (s < 0 ? i > 0 : i + 1 < xs.size())
+        {
+          NarrowAt(PA, PB, Frame3D{a, b, xs[i]}, t, role, s, fails);
+        }
+      }
+    }
+  }
+}
+
+// THE NARROW-FEATURE CLAUSE ON A 3D KEY (pairs.narrow3d), both ways: kWithin when it holds;
+// kInput for a coordinate or t beyond the clause's domain; else the first of
+// kNarrowContent, kGapRel, kStripRel met anywhere in the pair.
+Cause3D NarrowClause3D(const Problem3D &A, const Reading3D &ra, const Problem3D &B,
+                       const Reading3D &rb, double t, GroundRole role)
+{
+  const auto beyond = [](const std::vector<double> &v)
+  {
+    return std::any_of(v.begin(), v.end(),
+                       [](double x) { return std::abs(x) > kClauseMax; });
+  };
+  if (!(t <= kClauseMax) || beyond(ra.a) || beyond(ra.b) || beyond(rb.a) || beyond(rb.b))
+  {
+    return Cause3D::kInput;
+  }
+  unsigned fails = 0;
+  NarrowPass(A, ra, B, rb, t, role, fails);
+  NarrowPass(B, rb, A, ra, t, role, fails);
+  for (const Cause3D c : {Cause3D::kNarrowContent, Cause3D::kGapRel, Cause3D::kStripRel})
+  {
+    if (fails & (1u << static_cast<int>(c)))
+    {
+      return c;
+    }
+  }
+  return Cause3D::kWithin;
+}
+
 }  // namespace
 
 std::array<double, 2> ProbePoint(int k)
@@ -639,7 +1072,8 @@ Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double
   {
     return refuse(ba == Coverage::kUndecidable ? Cause3D::kInput : Cause3D::kPiecesBtoA);
   }
-  return {true, static_cast<std::uint8_t>(Cause3D::kWithin)};
+  const Cause3D narrow = NarrowClause3D(A, ra, B, rb, t, role);  // last (E1)
+  return {narrow == Cause3D::kWithin, static_cast<std::uint8_t>(narrow)};
 }
 
 Decision Within3DAny(const Problem3D &A, const Problem3D &B, double t, GroundRole role)
