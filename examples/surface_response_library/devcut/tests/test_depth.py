@@ -134,5 +134,36 @@ class WallBound(unittest.TestCase):
         self.assertEqual(build.records.job_keywords({"row_law": "today"}), {})
 
 
+
+@unittest.skipUnless(__import__("shutil").which("julia"), "needs Julia and the window mesher's environment")
+class WallBoundAtADeeperRung(unittest.TestCase):   # P10BC-R97 (1), MAJOR-1: the band columns at the wall capped too
+    def test_the_metal_edges_across_the_wall_meet_the_bound_at_rung_4(self):
+        from devcut import gates, msh2
+        dev, P = synth.device(), synth.problem()
+        with tempfile.TemporaryDirectory() as root:
+            w = mesh.Worker(open(os.path.join(root, "worker.log"), "a", buffering=1))
+            try:
+                for zr in (3.0, 4.0):
+                    d = os.path.join(root, "z%g" % zr)
+                    cut.cut_problem(localdev.Device(dev), P, d, "wall")
+                    wd = os.path.join(d, "w")
+                    window.main(os.path.join(d, "device.npz"), os.path.join(d, "row.json"), 0, wd, cut.PAD_UM, P["R"], zr)
+                    with open(os.path.join(wd, "facts.json")) as f:
+                        nums = recipe.numbers(json.load(f), "base")
+                    bound = recipe.WALL_DZ_MAX_R * P["R"]
+                    self.assertEqual(w.job(wd, "base", nums, mesh.JOB_TIMEOUT_S, z_interval_max_um=bound), "DONE")
+                    with open(os.path.join(wd, "mesh-base.json")) as f:
+                        m = json.load(f)
+                    if m["thick"].get("per_plane") and m["thick"]["ok"]:
+                        self.assertTrue(mesh.join(wd, "base", w.gmsh, bound)["ok"], zr)   # the join on the same bound
+                    with open(os.path.join(wd, "thick-base.json")) as f:
+                        g = gates.wall_bound(msh2.read(os.path.join(wd, "thick-base.msh2")), json.load(f), P["R"],
+                                             recipe.WALL_DZ_MAX_R)
+                    with self.subTest(rung=zr):
+                        self.assertTrue(g["pass"] and g["triangles"] > 0, g)
+            finally:
+                w.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

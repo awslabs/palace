@@ -303,9 +303,26 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     for zr in recipe.DEPTH_LADDER_R:
         rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zr, refused)
         r = depth_refusal(rec)
-        if r is None or zr == recipe.DEPTH_LADDER_R[-1]:
+        if r is None:                                  # P10BC-R99 (3): the levels the wall bound added, by mesh record
+            rec["depth"]["wall_levels_added"] = wall_levels_added(os.path.join(mdir, "mesh", "w0000"))
+            records.write_json(os.path.join(mdir, "build.json"), rec)
+            return rec
+        if zr == recipe.DEPTH_LADDER_R[-1]:
             return rec
         refused.append(dict(r, z_keep_R=zr))
+
+
+def wall_levels_added(d):
+    """P10BC-R99 (3): the z levels the wall bound added to the band's stacks, per thick mesh record of the window D (the
+    mesher's graded_sweep 'wall_z_added_levels'; 0 where Z_K is within the bound, as at the first rung of today's models)."""
+    out = {}
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.startswith("thick-") and f.endswith(".json"):
+            with open(os.path.join(d, f)) as fh:
+                g = json.load(fh).get("graded_sweep") or {}
+            if "wall_z_added_levels" in g:
+                out[f] = int(g["wall_z_added_levels"])
+    return out
 
 
 def depth_ladder_count(recs):

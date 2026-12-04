@@ -215,7 +215,8 @@ function graded_stacks(
     step_faces::NTuple{2, Float64},
     region_size_max::Float64;
     range_cap::NTuple{2, Float64}=(-Inf, Inf),
-    far_row::Int=typemax(Int)  # bld-cut rule F3 (ADDENDUM 3): rows >= far_row span the box as row K does
+    far_row::Int=typemax(Int),  # bld-cut rule F3 (ADDENDUM 3): rows >= far_row span the box as row K does
+    wall_bound::Float64=NaN  # P10BC-R97 (1): Z_K within the wall bound (NaN: off, as before)
 )
     alpha > 0.0 || error("alpha must be positive")
     beta > 0.0 || error("beta must be positive")
@@ -266,6 +267,17 @@ function graded_stacks(
             "$(k - 1) and $k would both end on the gap midpoint); lower beta or the row count"
         )
         ranges[k] = (coarser[lo], coarser[hi])
+    end
+    # P10BC-R97 (1): THE BAND'S COLUMNS AT THE WALL WITHIN THE BOUND. Every column top carries Z_K
+    # beyond the rows' ranges and a chain's columns share one cross-section, so the bound is put on
+    # the stacks: the levels Z_K's bounded superset adds (only where an interval exceeds the bound)
+    # are added to every band stack Z_0..Z_K, so they stay nested (rows spanning the box too); the
+    # ladder and the ranges are made before, so they are unchanged and still nest. None added: as before.
+    if !isnan(wall_bound)
+        add = setdiff(bounded_superset(zs, levels[rows + 1], wall_bound), levels[rows + 1])
+        for k = 1:(rows + 1)
+            isempty(add) || (levels[k] = sort(union(levels[k], add)))
+        end
     end
     return GradedStacks(levels, spacings, rows, ranges)
 end
@@ -898,9 +910,12 @@ function graded_sweep_elements(
         alpha,
         beta,
         step_faces[1],
-        REGION_MESH_SIZE_MAX_UM
+        REGION_MESH_SIZE_MAX_UM;
+        wall_bound=wall_z_interval_max_um
     )
     n_stacks = length(shared.levels)
+    wall_added_levels = isnan(wall_z_interval_max_um) ? 0 : length(setdiff(shared.levels[rows + 1],
+        graded_stacks(zs, interfaces, heights, alpha, beta, step_faces[1], REGION_MESH_SIZE_MAX_UM).levels[rows + 1]))
     lists = copy(shared.levels)
     variants = Dict{Tuple{Vector{Int}, Int}, SweepVariant}()
     variant_order = Tuple{Vector{Int}, Int}[]
@@ -925,7 +940,8 @@ function graded_sweep_elements(
                 step,
                 REGION_MESH_SIZE_MAX_UM;
                 range_cap=cap,
-                far_row=far
+                far_row=far,
+                wall_bound=wall_z_interval_max_um
             )
             stacks.levels == shared.levels ||
                 error("Graded sweep: the stacks differ between cross-section variants")
@@ -1430,6 +1446,8 @@ function graded_sweep_elements(
     )
     # bld-cut rule F3 (ADDENDUM 3): recorded only when on (the recorded manifests stay as they were).
     isnan(wall_z_interval_max_um) || (record["wall_z_capped_plan_nodes"] = wall_nodes)
+    # P10BC-R99 (3): the price of the wall bound on the band's stacks, the levels it added to Z_K (0: as before)
+    isnan(wall_z_interval_max_um) || (record["wall_z_added_levels"] = wall_added_levels)
     isnan(vertex_column_z_ratio) || (
         record["vertex_column_z_ratio"] = Dict{String, Any}(
             "ratio" => vertex_column_z_ratio,
