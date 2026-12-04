@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <numeric>
 #include <set>
@@ -1240,4 +1241,92 @@ TEST_CASE(
                        CHECK(got == files);
                      }
                    });
+}
+
+TEST_CASE("IdentificationV2 stations: the per-piece form against the builder's projection",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Design note 7.4, 14.2 T-QUAD: two SYNTHETIC section entries built by the section
+  // builder of this tree and stored by its writer
+  // (test/identificationv2/p7s/make_sections.py; the README of
+  // test/data/identificationv2/p7s), read by the store reader as a product library
+  // (accepted, BUILT, SECTION); at the stations of one straight stretch (one sub-interval:
+  // the box has no node on it) the potential's K-vector by the per-piece form against the
+  // builder's own projection (drive.l2_project, then drive.drive_vector's gauge) recorded
+  // in binary64: within 1e-12 of the largest amplitude; the groups' potentials too; the
+  // same bits in every partition.
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7s";
+  json record;
+  {
+    std::ifstream in(dir / "builder-projection.json");
+    in >> record;
+  }
+  StoreReadOptions options;
+  const auto index = ReadStoreIndex(dir / "store", options);
+  REQUIRE(!index.refusal);
+  std::vector<std::string> names;
+  for (const auto &[label, name] : record.at("builds").items())
+  {
+    names.push_back(name.get<std::string>());
+  }
+  HeldEntries held;
+  HoldEntries(held, dir / "store", index, names, options);
+  const BoxSpec box;
+  auto whole_serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  double worst = 0.0;
+  for (const auto &[label, name] : record.at("builds").items())
+  {
+    CAPTURE(label);
+    const auto &b = held.builds.at(name.get<std::string>());
+    REQUIRE(!b.refusal);
+    REQUIRE(b.prepared.accepted);
+    CHECK(b.row.family == "SECTION");
+    const auto fixture = npy::ReadNpz(dir / ("builder-projection-" + label + ".npz"));
+    const auto want = npy::Float64Values(fixture.at("a")),
+               V = npy::Float64Values(fixture.at("V"));
+    std::vector<std::vector<double>> groups;
+    for (std::size_t k = 0; k < V.size(); k++)
+    {
+      groups.push_back(record.at("group_points")[k].get<std::vector<double>>());
+    }
+    std::vector<double> line;
+    for (const auto &p : record.at("polyline"))
+    {
+      const auto x = p.get<std::vector<double>>();
+      line.insert(line.end(), x.begin(), x.end());
+    }
+    const std::vector<SectionStretch> stretches = {
+        Stretch(0, name.get<std::string>(), line, 0.0, 20.0, 1, 1, groups)};
+    const auto run = RunStations(whole, stretches, held, Quadratic, 2);
+    const auto &app = run.apps.at(0);
+    REQUIRE(app.fallback.empty());
+    const auto &st = run.stations[0].stations;
+    const std::size_t R = want.size() / st.size();
+    REQUIRE(st.size() * R == want.size());
+    double scale = 0.0;
+    for (const double x : want)
+    {
+      scale = std::max(scale, std::abs(x));
+    }
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      CHECK(std::abs(st[j].xi - record.at("xi")[j].get<double>()) <= 1.0e-13);
+      const auto &a = app.stations[j].fields[0].amplitudes;
+      REQUIRE(a.size() == R);
+      for (std::size_t r = 0; r < R; r++)
+      {
+        worst = std::max(worst, std::abs(a[r] - want[j * R + r]) / scale);
+      }
+    }
+    for (std::size_t k = 0; k < V.size(); k++)
+    {
+      CHECK(std::abs(app.groups[0].potential[k] - V[k]) <= 1.0e-13);
+    }
+    ForEachPartition(
+        [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)
+        { CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2), run); });
+  }
+  CHECK(worst <= 1.0e-12);
+  Report("builder-projection-two-models", worst);
 }

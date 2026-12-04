@@ -1,0 +1,61 @@
+{
+ "Changes": [],
+ "CrackForm": "NONE",
+ "CurvatureTolerance": null,
+ "Entries3D": [],
+ "Fabrication": {
+  "BottomRoundingRadius": 0.0,
+  "InterfaceLayers": {
+   "MA": {
+    "Permittivity": 10.0,
+    "Thickness": 0.002
+   },
+   "MS": {
+    "Permittivity": 11.45,
+    "Thickness": 0.002
+   },
+   "SA": {
+    "Permittivity": 4.0,
+    "Thickness": 0.002
+   }
+  },
+  "LengthUnit": "um",
+  "MetalThickness": 0.1,
+  "OveretchDepth": 0.05,
+  "SidewallAngle": 90.0,
+  "SubstratePermittivity": 11.45,
+  "TopRoundingRadius": 0.0
+ },
+ "LimitForm": {
+  "exponents": {
+   "MA": 0.3333333333333335,
+   "MS": 0.743101748321553,
+   "SA": 0.44857099820968394
+  },
+  "form": "THEORY"
+ },
+ "MatchingRadius": 1.9,
+ "MatchingTolerance": 0.02,
+ "MetalLaw": "PEC",
+ "RuleVersion": "10a",
+ "Sections": [
+  {
+   "entry_json_sha256": "cf49bb7ffc1c01429bf2910866144aa8b4c51dd844de65d15bf770649bff1051",
+   "key": "c7a6bdad56241e368c44a1a320f1f187f3e8f2126fc32f12335f34d894839ed6",
+   "name": "sections/c7a6bdad56241e368c44a1a320f1f187f3e8f2126fc32f12335f34d894839ed6/p10a-2.0.0/7cddf6691501a692/THEORY/b0001",
+   "rank": 0,
+   "served": true,
+   "state": "BUILT"
+  },
+  {
+   "entry_json_sha256": "55fb630238292e157ea9edc3a4d067741de59e347eeb08cba9a336054d46b5c3",
+   "key": "880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6",
+   "name": "sections/880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6/p10a-2.0.0/7cddf6691501a692/THEORY/b0001",
+   "rank": 1,
+   "served": true,
+   "state": "BUILT"
+  }
+ ],
+ "Test": false,
+ "Version": 4
+}
