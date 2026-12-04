@@ -879,6 +879,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
     1 to 19 keep their content. No Palace code or output changes.
 
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S REVIEW FIXES (P10BC-R97, R99): the graded
+    sweep's band stacks take the levels the wall bound adds to the region's top stack, so the band's
+    wall columns meet the bound at the depth ladder's deeper rungs (rung 3.0: the mesh as before);
+    the build record names the levels added; a wall with no tagged triangle fails the wall gate;
+    every depth rung refused ends NOT-BUILT by DEPTH; a section built off the one count is refused
+    K-COUNT. No Palace code or output changes.
+
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B2: THE CELL ARRAYS AND THE VERSION-2 ENTRY (page
+    of record draft 7e's F8; P7-R55 to R57): behind `configure --entry-version 2` (the default stays
+    1: configurations and entries as before byte for byte) the corner-level legs carry the cut-cell
+    key `Solver.Electrostatic.CellMatrix` on their own ownership file, and the entry writer stores
+    the arrays of the finest stored level's leg (`devcut.cellread`: D, DC, DX, DB, VC, VM, EC), the
+    computed reference VR, MR (`devcut.cellref`), the cell stamp, the gate G-CELL, the K record's
+    box from the version-2 plan row (`keys.problem3d` under `--entry-version 2`) and K_cause
+    ONE-COUNT; a straight section of a version-2 library likewise (a curved one stays version 1).
+    Recipes `p10b-recipe-8` and `p10a-2.2.0`. No Palace code or output changes.
+
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
     by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,

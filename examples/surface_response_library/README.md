@@ -128,6 +128,22 @@ configuration. This directory holds the Python package `devcut/`:
     meshed levels; a model refused before any mesh keeps the empty forms (named for the page). An
     entry of the junction-gap class carries the flag `JUNCTION-GAP` (page draft 7d, SCH-R53; every
     other entry `[]`): a reader of page 7c3 refuses it (FIELD-TYPE) until the readers hold 7d.
+  - `cellread.py`, `cellref.py` (item B2; page 7e's F8; design note v2 with its errata E1-E11):
+    A VERSION-2 BUILD (`configure --entry-version 2`; `recipe.ENTRY_VERSION` stays 1, the default,
+    whose configurations and entries are as before byte for byte) keys its corner-level legs
+    (`CELL_KEY_LEVELS` all | finest; never a gap check or count check leg) with
+    `Solver.Electrostatic.CellMatrix` on the leg's own ownership file (group 1, every owned
+    sub-slot); the entry then holds F8's arrays of ONE LEG, the finest stored level (E11): D, DC,
+    DX, DB (|DC at rule level 3 - at level 2|), VC, VM from the leg's cell-response-matrix.csv and
+    cell-volume.csv (m^3 x 1e18 = um^3, m x 1e6 = um; a section's area x 1 um), EC from the same
+    leg's domain matrix, and VR, MR, THE COMPUTED REFERENCE (`cellref`: the routine's cell from the
+    Signature rows with the film removed, on a lattice of the entry's box, stratified at its last
+    level); the stamp `cell`; the K record's box from the plan row (`problem.frame_M`, `frame_O`,
+    `K_box`: keys/problem3d under `--entry-version 2`); K_cause ONE-COUNT. The gate G-CELL (an owned
+    row within R of the box: no array, the surface responses kept); the writer prints the state the
+    page's R12 gives (D-READ, D-ABSENT, D-REFUSED <cause>), never a refusal of the entry. Recipe
+    `p10b-recipe-8`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
+    a version-1 entry, `sections2d.build.CELL_ON_CURVED`).
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
     mesh's counts (gate G8's `thick_counts`), the smallest n with N m(n) / n <= 3/4 of a node
