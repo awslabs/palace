@@ -52,17 +52,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `examples/rcs_coated_sphere`. SchemaVer 6-5-0
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
   - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
-    `Permittivity` objects, which describe superconductors and other conductors by their
-    complex conductivity `σ(ω) = σ₁ - iσ₂`: the Mattis-Bardeen theory in the local limit,
-    with the weak-coupling BCS gap at the temperature, or tabulated `σ₁` and `σ₂`. They are
-    supported for driven simulations, with wave ports, adaptive frequency sweeps, and
-    circuit synthesis, and for boundary mode and eigenmode simulations, with the
-    conductivity continued to the complex eigenfrequencies to first order and a warning of
-    the eigenmodes outside a table or where the continuation is not accurate; their stored
-    energy is the kinetic energy of the carriers. Finite conductivity boundaries take an
-    optional `"Permittivity"` of the conductor, a number or a frequency-dependent
-    permittivity, so that superconducting films can be modeled by their surface impedance.
-    SchemaVer 6-7-0 [PR 1309](https://github.com/awslabs/palace/pull/1309).
+    `Permittivity` objects, for superconductors and other conductors with a complex
+    conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
+    and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
+    which models superconducting films by their surface impedance. SchemaVer 6-7-0
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Interface Changes
 
