@@ -91,7 +91,9 @@ SWEEP_DEPTH_REFUSAL = "would end on a box face"   # graded_sweep.jl: a row range
 # P10BC-R85 (2), ME-R41 (2) (ME-R38 (1): measured, the study's form): THE WALL BOUND: in every thick mesh the master z levels
 # are subdivided so that no interval exceeds WALL_DZ_MAX_R R (every column; the mesher's keyword z_interval_max_um, given in
 # um as WALL_DZ_MAX_R x R by the builder: one constant in R, never in mesh units). Basis: the model-error lane's session 12
-# (with the depth above: vertical wall edges at most 0.97 R, any wall edge at most 1.40 R on its model).
+# (with the depth above: vertical wall edges at most 0.97 R, any wall edge at most 1.40 R on its model). P10BC-R91: THE
+# RULED THING IS THE OUTCOME (no wall triangle edge along z above the bound): the same keyword caps the graded sweep's
+# wall columns (window mesher), and the mesh gate WALL-Z (devcut.gates) reads it from every thick mesh.
 WALL_DZ_MAX_R = 1.0
 # P10BC-R85 (4), R87, ME-R41 (4) as amended by ME-R43 (2): THE COUNT CHECK (3D models only: a section takes the one count
 # and no count check, P10BC-R87 (a)). A sampled model (devcut.buildlist.count_check_sample) is solved once more on level r's

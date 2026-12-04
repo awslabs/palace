@@ -140,6 +140,58 @@ function thin_levels(
     return kept
 end
 
+# P10BC-R91 (ME-R41 (2)): the z list of a WALL column whose ladder list is taller than the
+# bound: BASE (Z_K) with levels of ZS added greedily between its levels, each the farthest
+# within BOUND of the last kept (a superset of BASE, so it nests with the region lists below
+# it); refused where two adjacent levels of ZS are farther apart than BOUND.
+function bounded_superset(zs::Vector{Float64}, base::Vector{Int}, bound::Float64)
+    kept, inbase, tol = Int[base[1]], Set(base), bound + LEVEL_TOLERANCE_UM
+    while kept[end] < base[end]
+        i = kept[end]
+        nb = findfirst(j -> j > i && j in inbase, eachindex(zs))
+        j =
+            zs[nb] - zs[i] <= tol ? nb :
+            findlast(j -> i < j < nb && zs[j] - zs[i] <= tol, eachindex(zs))
+        j === nothing && error(
+            "Graded sweep: z levels $(zs[i]) and $(zs[i + 1]) um are farther apart " *
+            "than the wall bound $bound um"
+        )
+        push!(kept, j)
+    end
+    return kept
+end
+
+# P10BC-R91 (ME-R41 (2)): THE WALL BOUND IN THE WALL COLUMNS. A region node (node_row -1) on the
+# box wall (a node of an open plan edge) takes the coarsest list of its ladder at or below its
+# own (ids rows + 1 = Z_K .. its own) whose z intervals are all within BOUND, else the bounded
+# superset of Z_K (one list, appended to LISTS); every other node keeps its list. Returns the
+# number of nodes whose list changed.
+function cap_wall_lists!(node_list, lists, zs, rows, node_row, edge_incidence, bound)
+    tall(l) = maximum(diff(zs[l]); init=0.0) > bound + LEVEL_TOLERANCE_UM
+    on_wall = falses(length(node_list))
+    for ((a, b), owners) in edge_incidence
+        length(owners) == 1 && (on_wall[a] = on_wall[b] = true)
+    end
+    moved, wall_list = 0, 0
+    for p in eachindex(node_list)
+        (on_wall[p] && node_row[p] == -1) || continue
+        id = node_list[p]
+        while id > rows + 1 && tall(lists[id])
+            id -= 1
+        end
+        if tall(lists[id])
+            if wall_list == 0
+                push!(lists, bounded_superset(zs, lists[rows + 1], bound))
+                wall_list = length(lists)
+            end
+            id = wall_list
+        end
+        moved += id != node_list[p]
+        node_list[p] = id
+    end
+    return moved
+end
+
 """
     graded_stacks(zs, interfaces, heights, alpha, beta, step_faces, region_size_max;
                   range_cap=(-Inf, Inf)) -> GradedStacks
@@ -798,6 +850,7 @@ function graded_sweep_elements(
     region_z_grading::Bool=false,
     vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3): see chain_far_row; NaN = off
     capped_cell_width::Bool=false,  # P10b-3 CAPPED-CELL-WIDTH: F3's capped pair measured by h_n alone
+    wall_z_interval_max_um::Float64=NaN,  # P10BC-R91: no z interval of a wall column above it
     verbose::Bool=true,
     row_law::Symbol=:today  # lane nested-levels: the band's row ends (band_heights)
 )
@@ -1003,6 +1056,12 @@ function graded_sweep_elements(
             ring_nodes += 1
         end
         node_list[p] = rows + clamp(j, 0, ladder) + 1
+    end
+    wall_nodes = 0   # P10BC-R91 (ME-R41 (2)): THE WALL BOUND IN THE WALL COLUMNS
+    if !isnan(wall_z_interval_max_um)
+        region_z_grading && error("wall_z_interval_max_um with region_z_grading is not built")
+        wall_nodes = cap_wall_lists!(node_list, lists, zs, rows, node_row, topology.edge_incidence,
+                                     wall_z_interval_max_um)
     end
     nodes_by_list = [count(==(id), node_list) for id = 1:length(lists)]
 
@@ -1370,6 +1429,7 @@ function graded_sweep_elements(
         "expected_volume_um3" => expected_volume
     )
     # bld-cut rule F3 (ADDENDUM 3): recorded only when on (the recorded manifests stay as they were).
+    isnan(wall_z_interval_max_um) || (record["wall_z_capped_plan_nodes"] = wall_nodes)
     isnan(vertex_column_z_ratio) || (
         record["vertex_column_z_ratio"] = Dict{String, Any}(
             "ratio" => vertex_column_z_ratio,

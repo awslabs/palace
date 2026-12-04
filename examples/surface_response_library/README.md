@@ -74,9 +74,14 @@ configuration. This directory holds the Python package `devcut/`:
     at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
     that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
     ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
-    build.json's `depth`, their count in the `table` step. THE WALL BOUND: every thick mesh's
-    master z levels are subdivided to at most `WALL_DZ_MAX_R` = 1 R (the window mesher's keyword
-    `z_interval_max_um`, off by default). THE ONE MODE COUNT: 160 for every 3D model and every
+    build.json's `depth`, their count in the `table` step. THE WALL BOUND (the outcome: no wall
+    triangle edge along z above `WALL_DZ_MAX_R` = 1 R): every thick mesh's master z levels are
+    subdivided to at most the bound and, P10BC-R91, the graded sweep's WALL COLUMNS (the region
+    nodes on the box wall) take a z list within it while the interior columns keep their ladder
+    (the window mesher's keyword `z_interval_max_um`, off by default); the gate `WALL-Z` reads the
+    longest wall edge along z from every thick mesh (above the bound, margin 1e-6 relative:
+    NOT-BUILT, MESH-GATE, cause WALL-Z) and build.json's `sizes` carry the wall's longest edges
+    along z and of any direction. THE ONE MODE COUNT: 160 for every 3D model and every
     section. Sections take the one count and NO count check (P10BC-R87 (a): twice the count sits
     near the rank of a section's wall; no truncation indicator for sections). THE COUNT CHECK
     (3D only; P10BC-R85 (4), R87): the step `countsample` over a chip's models in build order

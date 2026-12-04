@@ -733,7 +733,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the model is meshed again at the next rung of a fixed ladder (3.0 to 10.0 R by 0.5 R), recorded
     in build.json `depth` and counted by the `table` step. THE WALL BOUND: every thick mesh's master
     z levels subdivided to at most 1 R (the window mesher's new keyword `z_interval_max_um`, off by
-    default: the mesh as before byte for byte). ONE MODE COUNT, 160, for every 3D model and every
+    default: the mesh as before byte for byte) and, P10BC-R91, in the graded sweep's wall columns (the
+    region nodes on the box wall take a z list within the bound; interior columns keep their ladder),
+    checked on every model by the new mesh gate `WALL-Z` (the longest wall edge along z read from the
+    thick mesh; above the bound NOT-BUILT); the walls' longest edges recorded in build.json. ONE MODE
+    COUNT, 160, for every 3D model and every
     section (`devcut.recipe.MODE_COUNT`; K_cause UNDECIDED, P6-R54); the K sentence leaves the
     decision path, and with it its tests (80 or 160 by its triggers, its re-read on recorded inputs,
     a record above a built 80, the store check's K-RECORD plant): they test a rule that decides

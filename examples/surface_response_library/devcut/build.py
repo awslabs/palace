@@ -140,7 +140,8 @@ def readings(d, tag):
     g8, g7 = g.get("G8") or {}, g.get("G7") or {}
     return {"tag": tag, "thick_tets": g8.get("thick_tets"), "thin_tets": g8.get("thin_tets"),
             "thick_counts": g8.get("thick_counts"),   # S-R6 (2): the node table's input (devcut.buildlist)
-            "g7_h_max_over_R": {k: v.get("h_max_over_R") for k, v in g7.items() if isinstance(v, dict)}}
+            "g7_h_max_over_R": {k: v.get("h_max_over_R") for k, v in g7.items() if isinstance(v, dict)},
+            "wall": {k: (g.get("WALL-Z") or {}).get(k) for k in ("longest_z_R", "longest_any_R")}}   # P10BC-R91
 
 
 def number(rec, kind):

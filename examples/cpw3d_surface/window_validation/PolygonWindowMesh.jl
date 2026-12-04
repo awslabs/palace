@@ -52,7 +52,9 @@
 #     P10b-3 CAPPED-CELL-WIDTH: `capped_cell_width` (F3's capped pair measured by its row height
 #     h_n alone, graded_sweep.jl `chain_far_row`; false = off, byte for byte). P10BC-R85 (2)
 #     THE WALL BOUND: `z_interval_max_um` (`z_levels`: every master z interval longer than it cut
-#     into equal parts; NaN = off, byte for byte).
+#     into equal parts; and P10BC-R91: in the graded sweep a region node on the box wall takes
+#     a z list whose intervals are within it, graded_sweep.jl `bounded_superset`, interior
+#     columns keep their ladder; NaN = off, byte for byte).
 #
 # Process geometry as the transmon reference: metal thickness 0.1 um with vertical sidewalls,
 # 50-nm overetch recess of the exposed substrate, metal volume excluded from the domain, the
@@ -2647,6 +2649,7 @@ function mesh_polygon_window(
                 region_z_grading=region_z_grading,
                 vertex_column_z_ratio=vertex_column_z_ratio,
                 capped_cell_width=capped_cell_width,
+                wall_z_interval_max_um=z_interval_max_um,  # P10BC-R91: the wall columns too
                 verbose=verbose,
                 row_law=row_law
             )
