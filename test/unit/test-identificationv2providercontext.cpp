@@ -97,7 +97,9 @@ TEST_CASE(
   // (bin/c4/ctx_answers.py, case A): flagged "CTX" at every g; inside the domain at 1.5
   // and 3.0 R and 1e-12 um beyond 3.0 R (within the guard: the tie reads g = 3.0 R),
   // outside at 1e-9 R beyond; the file's site counts in both forms (the corner within every
-  // point's prune).
+  // point's prune). Round 19i's guard (T0, R19I-R16): at 1e-12 um beyond, the gap's upper
+  // bound prov:305:73 flips too (the tie offset read as a side; the lane's
+  // bin/ctx_answers_19i.py).
   const double R = identv2::kRStatementUm;
   const std::map<std::string, std::array<long, 3>> base = {
       {"prov:117:16", {1, 3, 0}}, {"prov:285:8", {2, 6, 0}},  {"prov:288:20", {2, 6, 0}},
@@ -108,11 +110,11 @@ TEST_CASE(
   {
     double g;
     std::uint8_t dom;
-    long flips_285;
+    long flips_285, flips_305;
   };
-  for (const auto &[g, dom, f285] :
-       {Case{1.5 * R, 1, 0}, Case{3.0 * R, 1, 0}, Case{3.0 * R + 1e-12, 1, 6},
-        Case{3.0 * R + 1e-9 * R, 0, 0}})
+  for (const auto &[g, dom, f285, f305] :
+       {Case{1.5 * R, 1, 0, 0}, Case{3.0 * R, 1, 0, 0}, Case{3.0 * R + 1e-12, 1, 6, 3},
+        Case{3.0 * R + 1e-9 * R, 0, 0, 0}})
   {
     const auto rd = Straight(40.0);
     const auto layer = OneRow(20.0, -g);
@@ -129,7 +131,7 @@ TEST_CASE(
       CHECK(f.cls == std::vector<std::string>(3, "CTX"));
       CHECK(f.dom == std::vector<std::uint8_t>(3, dom));
       auto want = base;
-      want["prov:285:8"][2] = f285;
+      want["prov:285:8"][2] = f285, want["prov:305:73"][2] = f305;
       CHECK(sink.n == want);
     }
   }

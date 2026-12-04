@@ -102,6 +102,7 @@ RecordColumns LoadRecord(const fs::path &path)
 // the risks, variants, merge pairs, the appear bands); a call or a site under another stack
 // is a later commit's and is counted apart, never compared.
 const std::set<std::string> kPortedFrames = {"provider_map",
+                                             "_wm",  // round 19i: WM
                                              "<genexpr>",
                                              "<lambda>",
                                              "_split",
@@ -390,15 +391,20 @@ public:
 // more, the risks, variants, merge pairs, the free sources and the appear and variant
 // bands; commit 4: 28 more, the corner rows, the context read and its bands, the uncertain
 // corners: 110; commit 5: 22 more, mesh_dependent, the offset rule and the needle check:
-// 132, of which the needle's 3 are in no chain's record: needles() runs before any chain).
+// 132, of which the needle's 3 are in no chain's record: needles() runs before any chain;
+// round 19i: 150 rows: 11 new, 10 called (form b, c, e, SD, the status's st:1-3; not
+// prov:259:e, net_turn's), 3 no longer called (the appear grid's prov:583:8, 589:14 / 64:
+// AP) and 5 left (list item 28): 134).
 const std::set<std::string> kPortedSites = {
-    "prov:178:11", "prov:179:69", "prov:182:65", "prov:387:40", "prov:397:41",
-    "prov:399:51", "prov:407:47", "prov:424:16", "prov:450:74", "prov:456:53",
-    "prov:467:89", "prov:468:11", "prov:486:33", "prov:489:19", "prov:489:19b",
-    "prov:492:19", "prov:510:13", "prov:511:19", "prov:511:43", "prov:517:19",
-    "prov:520:14", "prov:521:19", "prov:521:37", "prov:544:15", "prov:556:15",
-    "prov:556:44", "prov:561:44", "prov:563:15", "prov:571:18", "prov:572:20",
-    "prov:572:37", "prov:581:7", "prov:583:8", "prov:589:14", "prov:589:64", "prov:724:19",
+    // round 19i's forms b, c, e, SD and the status's form A
+    "prov:724:b", "prov:643:c", "prov:840:c", "prov:799:e", "prov:802:e", "prov:773:SD",
+    "prov:773:SDc", "prov:st:1", "prov:st:2", "prov:st:3", "prov:178:11", "prov:179:69",
+    "prov:182:65", "prov:387:40", "prov:397:41", "prov:399:51", "prov:407:47",
+    "prov:424:16", "prov:450:74", "prov:456:53", "prov:467:89", "prov:468:11",
+    "prov:486:33", "prov:489:19", "prov:489:19b", "prov:492:19", "prov:510:13",
+    "prov:511:19", "prov:511:43", "prov:517:19", "prov:520:14", "prov:521:19",
+    "prov:521:37", "prov:544:15", "prov:556:15", "prov:556:44", "prov:561:44",
+    "prov:563:15", "prov:571:18", "prov:572:20", "prov:572:37", "prov:581:7", "prov:724:19",
     "prov:143:14", "prov:148:21", "prov:148:21b", "prov:148:54", "prov:151:15",
     "prov:152:31", "prov:152:53", "prov:155:15", "prov:157:11", "prov:160:11",
     "prov:168:11", "prov:171:58", "prov:171:58b", "prov:532:45", "prov:535:7",
@@ -1192,8 +1198,9 @@ void CompareStatus(Tally &t, const RecordColumns &s, std::size_t c,
            same;
   }
   t.span_differ += !same, t.status_chains++;
-  const auto st =
-      identv2::StatusOf(run.guard, rd, pm, q, o, identv2::StatementArmTable(), run.calls);
+  // form A's arm classes read arc_length_of: P2's own (the replay holds the map's calls)
+  const auto st = identv2::StatusOf(run.guard, rd, pm, q, o, identv2::StatementArmTable(),
+                                    RealStatementCalls());
   SameStatus(t, s, c, q, st);
   auto want = StatusSites(s, c), got = NewCounts(before, run.sink.counts);
   if (t.moved)  // moved positions: the flips reported, not compared
