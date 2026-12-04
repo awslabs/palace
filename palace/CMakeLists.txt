@@ -420,6 +420,8 @@ endif()
 # data (identificationv2walk.cpp: the rule points, the exact test) is listed.
 # Package P6's array core (identificationv2problems.cpp) IS listed: the lookup's distance
 # decides every comparison exactly, its filter's bounds assume unfused binary64 (a unit canary).
+# So are the sections at their stations' arrays (identificationv2stations.cpp); their mesh
+# side (identificationv2stationwalk.cpp) is compiled as the walk's unit.
 # The array core of package P4 (identificationv2ownercells.cpp, identificationv2ownercellscut.cpp,
 # identificationv2ownercellssubdivision.cpp, identificationv2ownercellsboxes.cpp) is one of them: its exact orientation sign and exact sums are error-free transformations of
 # unfused binary64, and its leaf cuts share their cut points bit for bit.
@@ -443,6 +445,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2walk.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellssubdivision.cpp
