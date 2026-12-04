@@ -503,22 +503,12 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   auto node_at = [&](int d) -> Node *
   { return (d < leaf_depth) ? &nodes[leaf_depth - 1 - d] : nullptr; };
 
-  // The node and leaf position of the rows of other processes in the entries.
+  // The node and leaf position of rows of other processes, asked of their processes (req,
+  // by process). Collective. First those of the rows of the entries.
   const std::size_t nnz = val.size();
   std::unordered_map<HYPRE_BigInt, RowInfo> remote;
+  auto learn = [&](std::vector<std::vector<HYPRE_BigInt>> req)
   {
-    std::vector<std::vector<HYPRE_BigInt>> req(nranks);
-    for (std::size_t e = 0; e < nnz; e++)
-    {
-      for (HYPRE_BigInt g : {HYPRE_BigInt(A.irn[e] - 1), HYPRE_BigInt(A.jcn[e] - 1)})
-      {
-        const int q = owner(g);
-        if (q != rank)
-        {
-          req[q].push_back(g);
-        }
-      }
-    }
     for (auto &r : req)
     {
       std::sort(r.begin(), r.end());
@@ -545,6 +535,21 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
         remote[g] = info[k++];
       }
     }
+  };
+  {
+    std::vector<std::vector<HYPRE_BigInt>> req(nranks);
+    for (std::size_t e = 0; e < nnz; e++)
+    {
+      for (HYPRE_BigInt g : {HYPRE_BigInt(A.irn[e] - 1), HYPRE_BigInt(A.jcn[e] - 1)})
+      {
+        const int q = owner(g);
+        if (q != rank)
+        {
+          req[q].push_back(g);
+        }
+      }
+    }
+    learn(std::move(req));
   }
   auto row_info = [&](HYPRE_BigInt g) -> RowInfo
   {
@@ -597,6 +602,23 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   }
   const auto got = Exchange(comm, std::move(out), &recv_cnt);
   held.insert(held.end(), got.begin(), got.end());
+  {
+    // An entry given by the process of neither of its rows, as of an extra unknown coupled
+    // to a row of the process that gives it, can bring this process a row it has not asked
+    // about: whether the row is of its leaf decides the leaf's boundary.
+    std::vector<std::vector<HYPRE_BigInt>> req(nranks);
+    for (const auto &h : got)
+    {
+      for (HYPRE_BigInt g : {h.i, h.j})
+      {
+        if (!local_row(g) && remote.find(g) == remote.end())
+        {
+          req[owner(g)].push_back(g);
+        }
+      }
+    }
+    learn(std::move(req));
+  }
   {
     // The first values of the held entries: this process's own, then those it received.
     std::vector<std::vector<T>> out_v(nranks);

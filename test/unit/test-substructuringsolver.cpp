@@ -8338,8 +8338,8 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
   // rows), as the environment's system is by its right-hand sides (a Schur variable) or by
   // a wave port's modal unknown (eliminated, at the root's separator): the Schur complement
   // of the hierarchical engine against MUMPS's, at the first values and refactored.
-  const bool extra_schur = GENERATE(true, false);
-  CAPTURE(extra_schur);
+  const bool extra_schur = GENERATE(true, false), merged = GENERATE(false, true);
+  CAPTURE(extra_schur, merged);
   auto pmesh = MakeSplitCube(4);
   mfem::ND_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
@@ -8405,8 +8405,11 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
     coo.val.push_back(extra_schur ? T(0.0) : T(10.0, 1.0));
   }
   const int n_loc = nt + (last_rank ? 1 : 0);
-  const auto tree = NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
-                                     *fes.Dof_TrueDof_Matrix(), schur_vars);
+  // Leaves of one process, or one leaf of all of them.
+  const auto tree = merged ? NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
+                                              *fes.Dof_TrueDof_Matrix(), schur_vars, n_glob)
+                           : NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
+                                              *fes.Dof_TrueDof_Matrix(), schur_vars);
   auto ref_coo = coo;
   // Each factorization prints the time of its stages once, and the first its setup too.
   auto count = [](const std::string &out, const std::string &line)
@@ -8429,6 +8432,10 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
   {
     CHECK(count(first, "Hierarchical condensation in ") == 1);
     CHECK(count(first, " set up in ") == 1);
+  }
+  if (merged && nranks > 1)
+  {
+    CHECK(engine->NumLeaves() < nranks);
   }
   ComplexMumpsSchurSolver mumps(comm, n_glob, n_loc, std::move(ref_coo), schur_vars, 0.0,
                                 true, false);
