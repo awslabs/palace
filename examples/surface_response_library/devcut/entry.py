@@ -473,6 +473,7 @@ def jgap_class(build):
 
 
 GAP_CHECK_PLAN, NOT_SAMPLED = "gap-check-plan.json", "NOT SAMPLED"   # P10BC-R80 (2): the plan step's decision, the cause
+JGAP_FLAG = "JUNCTION-GAP"   # page 7d (SCH-R53): a 3D entry's flag, set iff the builder's junction-gap class is true
 
 
 def gap_check_not_sampled(mdir):
@@ -716,7 +717,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     box = {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else (refused or {}).get(
         "box") or domain_box(mdir) or {"lo": [], "hi": []}   # R54: the refusal's box; R59: the window's; none: named
     e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
-         "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
+         "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT",
+         "flags": [JGAP_FLAG] if jgap_class(build) else [],   # page 7d's B (SCH-R53, P10BC-R75 (A)): iff the class
          "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in
                                                                                                    rows + check)),
                                                   "end_words": {r["leg"]: r["end_word"] for r in rows + check}},

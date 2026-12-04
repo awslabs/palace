@@ -54,8 +54,8 @@ class EntryWriter(unittest.TestCase):
     def test_a_built_entry_at_one_level_is_stored_in_the_page_form_and_never_replaced(self):
         word, name, sha = self.write()
         e, A = self.stored()
-        self.assertEqual((word, e["state"], e["limit"], e["convergence"]),
-                         ("STORED", "BUILT", {"form": "NONE", "levels_um": [0.01], "exponents": None}, None))
+        self.assertEqual((word, e["state"], e["limit"], e["convergence"], e["flags"]),
+                         ("STORED", "BUILT", {"form": "NONE", "levels_um": [0.01], "exponents": None}, None, []))
         self.assertEqual((name, e["build_serial"], sha), (os.path.relpath(self.target, os.path.join(self.tmp, "store")), 1,
                                                          entrycheck.sha256(os.path.join(self.target, "entry.npz"))))
         for (t, s), q in self.q["base"].items():                 # NONE: the level's Q itself; QC = c^T Q c
@@ -134,10 +134,21 @@ class EntryWriter(unittest.TestCase):
                          ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
 
     def test_the_class_is_one_boolean_of_build_json(self):
-        """P10BC-R75: the writer reads the class from build.json junction_gap_class alone (page 7d's flag: part 2); a
-        build.json without the boolean is refused by name; the flags stay [] under page 7c3."""
+        """P10BC-R75: the writer reads the class from build.json junction_gap_class alone; a build.json without the
+        boolean is refused by name; page 7d's flag (SCH-R53): [JUNCTION-GAP] iff the class (a plain entry: [])."""
         word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
-        self.assertEqual((word, self.stored()[0]["flags"], entry.jgap_class({"junction_gap_class": True})), ("STORED", [], True))
+        self.assertEqual((word, self.stored()[0]["flags"], entry.jgap_class({"junction_gap_class": True})),
+                         ("STORED", ["JUNCTION-GAP"], True))
+        entrycheck.check(self.target)                      # the package's own reader of the page reads the flag
+        for bad in (["CLIPPED-BOX"], ["JUNCTION-GAP", "JUNCTION-GAP"], ["OTHER"]):   # any other flag: FIELD-TYPE
+            t2 = self.target + "-plant"
+            shutil.rmtree(t2, ignore_errors=True)
+            shutil.copytree(self.target, t2)
+            with open(os.path.join(t2, "entry.json")) as f:
+                e = json.load(f)
+            se.dump(os.path.join(t2, "entry.json"), dict(e, flags=bad))
+            with self.assertRaisesRegex(entrycheck.EntryRefused, "FIELD-TYPE"):
+                entrycheck.check(t2)
         for bad in ({}, {"junction_gap_class": 1}, {"junction_gap_class": None}):
             with self.assertRaisesRegex(entry.InputRefused, "JGAP-CLASS"):
                 entry.jgap_class(bad)

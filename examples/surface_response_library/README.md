@@ -86,7 +86,9 @@ configuration. This directory holds the Python package `devcut/`:
     limit/, NOT-BUILT with one cause, read back by the page's checks before its rename; never
     replaces a stored entry; the index is the job driver's. A NOT-BUILT entry's box is the wall's,
     else the drive set refusal's, else the window's domain; its levels the legs', else build.json's
-    meshed levels; a model refused before any mesh keeps the empty forms (named for the page).
+    meshed levels; a model refused before any mesh keeps the empty forms (named for the page). An
+    entry of the junction-gap class carries the flag `JUNCTION-GAP` (page draft 7d, SCH-R53; every
+    other entry `[]`): a reader of page 7c3 refuses it (FIELD-TYPE) until the readers hold 7d.
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
     mesh's counts (gate G8's `thick_counts`), the smallest n with N m(n) / n <= 3/4 of a node
