@@ -414,6 +414,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `Error` stops after the lookup when an owner or station is RAW. `BroadcastHandOver`
     packs the answers once and broadcasts them, or tells every rank the root's stop; the
     dump's arrays are the same bytes at every process count.
+    THE FIX ROUND OF THE FIRST REVIEW (b1, b2): of a key with two builds only its served
+    build is read (pinned by the test library); an unsigned integer beyond 64 bits in a
+    problem's arrays and a 3D entry's frame not of the page's form (`FrameFormOk`, now the
+    reader's exported test) are refused FIELD-TYPE, the entry alone.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

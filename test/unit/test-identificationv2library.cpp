@@ -10,6 +10,7 @@
 #include "surfaceresponse-fixtures.hpp"
 #include "test-helpers.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 #include <mfem.hpp>
@@ -31,6 +33,7 @@
 #include "models/identificationv2.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/laplaceoperator.hpp"
+#include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponseoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
@@ -502,6 +505,65 @@ TEST_CASE("IdentificationV2 library: the served builds' key data of the syntheti
                                {"K-RECORD", 3}, {"STAMP", 2}, {"FIELD-TYPE", 2}});
   // K-RAISED (m32: a raised entry refused would be counted refused, not raised).
   CHECK(library.raised == 1);
+}
+
+TEST_CASE(
+    "IdentificationV2 library: a 3D entry's frame not of B's form is refused FIELD-TYPE "
+    "(review 1, MINOR-3)",
+    "[identificationv2][library][Serial]")
+{
+  // The synthetic store copied; c80's served build re-written with its frame edited and the
+  // index's sha made again: refused FIELD-TYPE by its frame, its problem kept (within t it
+  // is the candidate named STAMP), the other entries as before; unedited, it reads.
+  const auto expected = ReadJson(kP6Store / "expected.json");
+  const auto name = expected.at("c80").at("name").get<std::string>();
+  const auto dir = ProcessTempDir("palace-idv2-library-frame");
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  fs::copy(kP6Store / "store", dir / "store", fs::copy_options::recursive);
+  using Edit = std::function<void(json &)>;
+  const auto read = [&](const Edit &edit)
+  {
+    auto e = ReadJson(kP6Store / "store" / name / "entry.json");
+    edit(e.at("frame"));
+    const auto text = e.dump();
+    std::ofstream(dir / "store" / name / "entry.json") << text;
+    auto index = ReadJson(kP6Store / "store" / "process-library.json");
+    for (auto &row : index.at("Entries3D"))
+    {
+      if (row.at("name") == name)
+      {
+        row["entry_json_sha256"] = Sha256Hex(text);
+      }
+    }
+    std::ofstream(dir / "store" / "process-library.json") << index.dump();
+    const auto library = identv2::ReadLibrary(dir / "store", identv2::StoreReadOptions{});
+    REQUIRE(!library.index.refusal);
+    const auto it = std::find_if(library.entries.begin(), library.entries.end(),
+                                 [&](const auto &x) { return x.build.row.name == name; });
+    REQUIRE(it != library.entries.end());
+    REQUIRE(it->problem);
+    return std::make_pair(it->refusal, library.refused);
+  };
+  const auto [unedited, before] = read([](json &) {});
+  CHECK(!unedited);
+  for (const auto &[what, edit] :
+       std::vector<std::pair<std::string, Edit>>{
+           {"M two rows of four",
+            [](json &f) { f["M"] = {{1.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0}}; }},
+           {"M one row", [](json &f) { f["M"] = json::array({json::array({1.0, 0.0})}); }},
+           {"O three numbers", [](json &f) { f["O"] = {0.0, 0.0, 0.0}; }}})
+  {
+    CAPTURE(what);
+    const auto [refusal, refused] = read(edit);
+    REQUIRE(refusal);
+    CHECK(refusal->check == "FIELD-TYPE");
+    CHECK_THAT(refusal->what, ContainsSubstring("frame {"));
+    auto counted = before;
+    counted["FIELD-TYPE"]++;
+    CHECK(refused == counted);
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("IdentificationV2 library: the inner form's and the SMP's refusals by name (b2)",

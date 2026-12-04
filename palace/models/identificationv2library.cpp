@@ -622,6 +622,13 @@ Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &
       entry.record.w_um = record.at("K_grow").get<double>();
       entry.raised = e.at("K").get<std::int64_t>() > record.at("K").get<std::int64_t>();
     }
+    // Review 1, MINOR-3: a 3D entry's frame of B's form (the reader's FrameFormOk: R1 types
+    // its O and M as lists alone) before the lookup places a candidate by it (its z0).
+    if (!entry.refusal && !section &&
+        !FrameFormOk(e.at("frame").at("O"), e.at("frame").at("M")))
+    {
+      entry.refusal = StoreRefusal{"FIELD-TYPE", "frame " + e.at("frame").dump()};
+    }
     // A refused entry keeps its problem where the inner form reads: within t it is the
     // candidate named STAMP with its check (6.1 M4).
     if (e.is_object() && (!section || (e.contains("smp") && e.at("smp").is_object())))
