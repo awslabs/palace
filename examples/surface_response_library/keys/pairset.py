@@ -16,6 +16,7 @@ below) and is re-made by the cases gated on PALACE_IDV2_KEYS_CHIP_PAIRS. The pla
 pairs are made here, from nothing but this file.
 """
 
+import copy
 import math
 
 from . import pairs as PR
@@ -165,7 +166,7 @@ def planted3d_at(t):
         ):
             B = add_piece(plain3d(), (x, dy), (2.0 * x, dy), PR.OTHER, 7, CUT_R - 1.0)
             out.append((name, A, B))
-    out += near_ties3d(t)
+    out += near_ties3d(t) + narrow3d_at(t)
     return [("%s (t = %r R)" % (name, t), A, B) for name, A, B in out]
 
 
@@ -269,12 +270,20 @@ def planted3d_fixed():
         A = add_piece(plain3d(), (x, 3.0), (1.0, 3.0), PR.OTHER, 7, CUT_R - 4.0)
         out.append((name, A, A))
     for name, x in (
-        ("domain's large end inside", 2.0**100),
+        ("S0's domain end, beyond the 3D clause's", 2.0**100),
         ("domain's large end outside", 2.0**101),
+        ("the 3D clause's domain end inside", 2.0**90),
+        ("the 3D clause's domain end outside", math.nextafter(2.0**90, math.inf)),
     ):
         A = add_piece(plain3d(), (3.0, 6.0), (x, 6.0), PR.OTHER, 7, CUT_R)
         out.append((name, A, A))
     out.append(("halving at the rounding's end", *halving_at_rounding()))
+    out += narrow3d_fixed()
+    out += [
+        ("%s [g%d]" % (n, g), turned3d(A, g), turned3d(B, g))
+        for n, A, B in narrow3d_fixed()
+        for g in range(1, 8)
+    ]
     return out
 
 
@@ -299,6 +308,179 @@ def halving_at_rounding(X=2.0**48):
         pair.append(P)
     assert u > max(PR.TOLERANCES_R) and 0.5 * (X + (X + u)) == X
     return pair
+
+
+def narrow_base(y=0.0, dz=math.nan):
+    """THE CLAUSE'S PLANTED BASE (CLAUSE-3D version 3): plain3d's problem with S and its
+    SERVED piece on y (|x| <= 1, the metal above) and no OWN piece.
+    """
+    P = plain3d(dz)
+    r = P["readings"][0]
+    r["s"], r["a"], r["b"] = [[(-1.0, y), (1.0, y)]], [(-1.0, y)], [(1.0, y)]
+    P["lab"], P["cond"], P["maxdepth"] = [PR.SERVED], [1], [CUT_R]
+    return P
+
+
+def far_edge(P, p, q, lab=PR.OTHER, cond=7):
+    """A far edge from p to q (the metal on its left); its largest depth read on S."""
+    return add_piece(P, p, q, lab, cond, CUT_R - min(abs(p[1]), abs(q[1])))
+
+
+# THE EIGHT PLANE SYMMETRIES (m00, m01, m10, m11): turns by 0, 90, 180, 270 deg, mirrors.
+SYMMETRIES = ((1, 0, 0, 1), (0, -1, 1, 0), (-1, 0, 0, -1), (0, 1, -1, 0))
+SYMMETRIES += ((1, 0, 0, -1), (-1, 0, 0, 1), (0, 1, 1, 0), (0, -1, -1, 0))
+
+
+def turned3d(P, g):
+    """P's image under the plane symmetry g, exactly; a mirror reverses every piece and
+    polyline so that the metal stays on the left.
+    """
+    m00, m01, m10, m11 = SYMMETRIES[g]
+    Q, mirror = copy.deepcopy(P), m00 * m11 - m01 * m10 < 0
+    f = lambda p: (m00 * p[0] + m01 * p[1], m10 * p[0] + m11 * p[1])  # noqa: E731
+    for r in Q["readings"]:
+        a, b = [f(p) for p in r["a"]], [f(p) for p in r["b"]]
+        r["a"], r["b"] = (b, a) if mirror else (a, b)
+        r["s"] = [[f(p) for p in (poly[::-1] if mirror else poly)] for poly in r["s"]]
+    return Q
+
+
+def _gap(d, lab=PR.OTHER, cond=7, P=None):  # a gap of d under S (its far edge entered)
+    return far_edge(narrow_base() if P is None else P, (2.0, -d), (-2.0, -d), lab, cond)
+
+
+def _strip(w, P=None):  # a strip of w over S (its far edge left)
+    return far_edge(narrow_base() if P is None else P, (2.0, w), (-2.0, w), PR.OWN, 1)
+
+
+def _shifted(P, dy):  # every piece of P but the served one moved by dy
+    r = P["readings"][0]
+    for k in range(1, len(P["lab"])):
+        r["a"][k], r["b"][k] = [(x, y + dy) for x, y in (r["a"][k], r["b"][k])]
+    return P
+
+
+def _finger(sx, w=2.0**-5):
+    """A strip of w over S whose rounded end (six chords through Pythagorean points, its
+    x-extent scaled by sx) lies beyond the served piece's end.
+    """
+    P, r = _strip(w), w / 2
+    P["readings"][0]["a"][-1] = (1.0, w)  # the strip's far edge starts where the end does
+    sc = [(0, 5), (3, 4), (4, 3), (5, 0), (4, -3), (3, -4), (0, -5)]  # (sin, cos) x 5
+    pts = [(1.0 + sx * r * s / 5, r - r * c / 5) for s, c in sc]
+    for p, q in zip(pts, pts[1:]):
+        far_edge(P, p, q, PR.OWN, 1)
+    return P
+
+
+def narrow3d_fixed():
+    """THE CLAUSE'S HAND CASES (CLAUSE-3D version 3), one answer at every t: widths in the
+    ratio's bound and one float beyond, a taper opened at its narrow end, a taper beyond the
+    gap's angle, a slot behind a strip, a facing sheet, a gap against an overlap, a gap
+    against none, a corner's other arm (convex, concave) tilted either way, a rounded end.
+    """
+    j, k, up = 2.0**-11, 2.0**-10, lambda x: math.nextafter(x, math.inf)
+    taper = lambda: far_edge(narrow_base(), (2.0, -0.21484375), (-2.0, -0.04296875))  # noqa
+    wide = lambda: far_edge(narrow_base(), (2.0, -0.625), (-1.25, -0.015625))  # noqa: E731
+    out = [
+        ("gap 176:177", _gap(176 * j), _gap(177 * j)),
+        ("gap just beyond 176:177", _gap(176 * j), _gap(up(177 * j))),
+        ("taper moved within the bound", taper(), _shifted(taper(), -(2.0**-12))),
+        ("taper opened at its narrow end", taper(), _shifted(taper(), -(j + 2.0**-20))),
+        ("taper beyond the gap's angle", wide(), _shifted(wide(), -k)),
+        ("strip 53:54", _strip(53 * k), _strip(54 * k)),
+        ("strip just beyond 53:54", _strip(53 * k), _strip(up(54 * k))),
+    ]
+    w, s = 2.0**-5, 2.0**-5 + 2.0**-4  # a slot behind a strip: its far edge entered
+    slot = lambda y: far_edge(_strip(w), (-2.0, y), (2.0, y), PR.OWN, 1)  # noqa: E731
+    out.append(("slot behind a strip", slot(s), slot(s + j)))
+    face = lambda d: _gap(d, 7, 8, narrow_base(dz=0.5))  # noqa: E731  (facing OTHER)
+    out.append(("a facing sheet is not read", face(176 * j), face(up(177 * j + j))))
+    out.append(("gap against an overlap", _gap(2.0**-12), _gap(-(2.0**-12))))
+    out.append(("gap against none", _gap(176 * j, PR.OWN, 1), narrow_base()))
+    e = 2.0**-16
+    for name, y in (("convex", 1.0), ("concave", -1.0)):  # the arm leaves the corner b
+        arm = lambda x: far_edge(narrow_base(), (1.0, 0.0), (x, y), PR.OWN, 1)  # noqa
+        out.append(
+            ("a %s corner's other arm, tilted either way" % name, arm(1 - e), arm(1 + e))
+        )
+        out.append(
+            (
+                "a %s corner's other arm, tilted by one and two units" % name,
+                arm(1 - e),
+                arm(1 - 2 * e),
+            )
+        )
+    out.append(
+        ("a rounded end beyond the served piece", _finger(1.0), _finger(1 + 2.0**-6))
+    )
+    for how, digits in (("binary64", None), ("10 digits", 10)):  # ruling P6-R56 (4)
+        A, B, faces = _edge_at_angle(digits)
+        tag = "faces" if faces else "does not face"
+        out.append(("edge at the gap's angle (%s, %s)" % (how, tag), A, B))
+        if digits is None:
+            out.append(
+                ("edge at the gap's angle (%s, the pair reversed, %s)" % (how, tag), B, A)
+            )
+    return out
+
+
+def _edge_at_angle(digits=None):
+    """A's gap of 0.0625 R at x = -1 opening at THE GAP'S ANGLE acos(176 / 177) (tan =
+    sqrt(353) / 176: no rational edge lies on it), its ends in binary64 or to 10 digits; B's
+    served piece 2^-11 + 2^-20 higher (read, the narrow end fails). (A, B, faces?).
+    """
+    T = math.sqrt(353.0) / 176.0
+    p, q = (2.0, -(0.0625 + 3.0 * T)), (-1.5, -(0.0625 - 0.5 * T))
+    if digits:
+        p, q = [tuple(float("%.*g" % (digits, x)) for x in e) for e in (p, q)]
+    A = far_edge(narrow_base(), p, q)
+    B = far_edge(narrow_base(2.0**-11 + 2.0**-20), p, q)
+    vx, vy = PR.F(q[0]) - PR.F(p[0]), PR.F(q[1]) - PR.F(p[1])
+    return A, B, 177**2 * vx * vx >= 176**2 * (vx * vx + vy * vy)
+
+
+def _float_above(q):  # the least float > q (a Fraction), 0 when q < 0
+    if q < 0:
+        return 0.0
+    x = float(q)
+    return x if PR.F(x) > q else math.nextafter(x, math.inf)
+
+
+def narrow3d_at(t):
+    """The clause's near-ties at t (53-bit): A's width the floats just under and at or over
+    D = c t, B's wider by just under t (its foot moved by a residue: the test fails where
+    read); widths at the bound c + 1 : c exactly and one float either side.
+    """
+    F, out = PR.F, []
+    for w, c, cause in (("gap", 176, 9), ("strip", 53, 10)):
+        D, x = F(c) * F(t), float(F(c) * F(t))
+        for name, d in (
+            ("just under", x if F(x) < D else math.nextafter(x, 0.0)),
+            ("at or just over", x if F(x) >= D else math.nextafter(x, math.inf)),
+        ):
+            m = float(F(d) + F(t))
+            m = m if F(m) - F(d) <= F(t) else math.nextafter(m, 0.0)
+            r = _float_above(F(c + 1) / F(c) * F(d) - F(m))
+            A = _gap(d) if w == "gap" else _strip(d)
+            B = _gap(m, P=narrow_base(r)) if w == "gap" else _strip(m, narrow_base(-r))
+            out.append(("%s %s D (53-bit)" % (w, name), A, B))
+    e = 44 - math.floor(math.log2(0.5 * t))  # j: a 45-bit odd mantissa near t / 2
+    j = math.ldexp(int(0.5 * t * 2.0**e) | 1, -e)
+    for w, (c0, c1), make in (("gap", PR.GAP_C, _gap), ("strip", PR.STRIP_C, _strip)):
+        b = c1 * j  # exact: c0 j and c1 j have at most 53 bits
+        for name, x in (
+            ("at", b),
+            ("one float inside", math.nextafter(b, 0.0)),
+            ("one float beyond", math.nextafter(b, math.inf)),
+        ):
+            out.append(
+                ("%s at %d:%d, %s (53-bit)" % (w, c0, c1, name), make(c0 * j), make(x))
+            )
+    read = 176 * t > 5.04 and t >= 0.04  # its partner within t, its width below D
+    name = "far point beyond the reach, " + ("read" if read else "D below it")
+    out.append((name, _gap(5.0), _gap(5.04)))
+    return out
 
 
 def plain2d(R=2.0, a=4.0, facing=None, own=((0.0, None),)):
