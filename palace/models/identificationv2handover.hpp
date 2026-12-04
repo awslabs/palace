@@ -148,9 +148,11 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
 
 // THE DUMP's arrays (13.3; P0's npy form; written at the wiring through the checked
 // writer): file name -> .npy bytes. HandOverDumpFiles: the owners' tier (1, 3; 0 RAW),
-// reason, fallback and candidates (entry, i_r, i_m; CSR), the runs (claim kind, stretch,
-// s_lo, s_hi, reason, candidates), the WEDGE nodes, the counts and findings: the same bytes
-// on every rank and at every process count. ProblemDumpFiles (the root's): the problems'
+// reason, fallback, sub-causes (the cause and fallback cause's bytes) and candidates
+// (entry, i_r, i_m, s_z; CSR) with each candidate's placement (M_p, O_p, z_m, z0) and group
+// map, the runs (claim kind, stretch, s_lo, s_hi, reason, candidates), the WEDGE nodes, the
+// counts and findings: the same bytes on every rank and at every process count (the mapped
+// stretch of 7.8 is the wiring's). ProblemDumpFiles (the root's): the problems'
 // canonical bytes, each owner's record as Python's json.dumps writes it (its sha256 is the
 // Python reader's, never the product's).
 std::map<std::string, std::string> HandOverDumpFiles(const HandOver &handover);

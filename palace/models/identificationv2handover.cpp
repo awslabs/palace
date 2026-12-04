@@ -630,21 +630,37 @@ std::string Npy(const char *descr, std::vector<std::size_t> shape, const std::ve
   return npy::FormatNpy(a);
 }
 
-// The candidates of a list of answers as CSR: offsets, then (entry, i_r, i_m) rows.
+// The candidates of a list of answers as CSR: offsets, then (entry, i_r, i_m, s_z) rows,
+// each candidate's placement (M_p row-major, O_p, z_m, z0; um) and group map (its
+// offsets and conductors, CSR per candidate), and each answer's sub-causes (NOT-BUILT's
+// cause, STAMP's check: the cause and fallback cause's bytes, CSR).
 void Candidates(std::map<std::string, std::string> &files, const std::string &prefix,
                 const std::vector<const LookupAnswer *> &answers)
 {
-  std::vector<std::uint8_t> reason, fallback;
-  std::vector<std::int64_t> off = {0};
-  std::vector<std::int32_t> rows;
+  std::vector<std::uint8_t> reason, fallback, cause;
+  std::vector<std::int64_t> off = {0}, cause_off = {0}, goff_off = {0}, goff, gc_off = {0};
+  std::vector<std::int32_t> rows, gc;
+  std::vector<double> placed;
   for (const auto *a : answers)
   {
     reason.push_back(static_cast<std::uint8_t>(a->reason));
     fallback.push_back(static_cast<std::uint8_t>(a->fallback));
+    for (const auto *text : {&a->cause, &a->fallback_cause})
+    {
+      cause.insert(cause.end(), text->begin(), text->end());
+      cause_off.push_back(static_cast<std::int64_t>(cause.size()));
+    }
     for (const auto &c : a->candidates)
     {
       rows.insert(rows.end(), {static_cast<std::int32_t>(c.entry), c.reading.i_r,
                                c.reading.i_m, c.placed.s_z});
+      const auto &f = c.placed;
+      placed.insert(placed.end(), {f.frame[0], f.frame[1], f.frame[2], f.frame[3],
+                                   f.origin[0], f.origin[1], f.z_member, f.z0});
+      goff.insert(goff.end(), c.group_off.begin(), c.group_off.end());
+      goff_off.push_back(static_cast<std::int64_t>(goff.size()));
+      gc.insert(gc.end(), c.group_conductors.begin(), c.group_conductors.end());
+      gc_off.push_back(static_cast<std::int64_t>(gc.size()));
     }
     off.push_back(static_cast<std::int64_t>(a->candidates.size()) + off.back());
   }
@@ -652,6 +668,13 @@ void Candidates(std::map<std::string, std::string> &files, const std::string &pr
   files[prefix + "_fallback.npy"] = Npy("|u1", {fallback.size()}, fallback);
   files[prefix + "_candidate_off.npy"] = Npy("<i8", {off.size()}, off);
   files[prefix + "_candidates.npy"] = Npy("<i4", {rows.size() / 4, 4}, rows);
+  files[prefix + "_placed.npy"] = Npy("<f8", {placed.size() / 8, 8}, placed);
+  files[prefix + "_group_off_off.npy"] = Npy("<i8", {goff_off.size()}, goff_off);
+  files[prefix + "_group_off.npy"] = Npy("<i8", {goff.size()}, goff);
+  files[prefix + "_group_conductors_off.npy"] = Npy("<i8", {gc_off.size()}, gc_off);
+  files[prefix + "_group_conductors.npy"] = Npy("<i4", {gc.size()}, gc);
+  files[prefix + "_cause_off.npy"] = Npy("<i8", {cause_off.size()}, cause_off);
+  files[prefix + "_cause.npy"] = Npy("|u1", {cause.size()}, cause);
 }
 
 }  // namespace

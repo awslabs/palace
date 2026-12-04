@@ -125,7 +125,9 @@ using ContactsFunction = std::function<SheetContacts(const LibraryEntry &entry)>
 // group_conductors[group_off[g] .. group_off[g + 1]), the set under its unambiguous
 // contacts, 7.7), per declared box the entry built for it (-1: none; 7.10), and the
 // findings READING-NO-BOX (no box on either side: the first matched pair) and
-// READING-DIFFERS (the plan record holds another pair; the run's is kept).
+// READING-DIFFERS (the plan record holds another pair; the run's is kept). The served
+// stretch mapped into the entry's build frame (7.8) is not held here: the wiring maps it by
+// the placement handed (owed with P1's chains at a4).
 struct LookupCandidate
 {
   std::size_t entry = 0;

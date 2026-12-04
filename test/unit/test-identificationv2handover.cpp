@@ -405,6 +405,19 @@ TEST_CASE("IdentificationV2 handover: the packed form reads back field for field
   CHECK(npy::UInt8Values(npy::ParseNpy(files.at("run_claim_kind.npy"))) ==
         std::vector<std::uint8_t>{0, 1, 1});
   CHECK(back.runs.at(1).claim_kind == 1);
+  // The candidates' placement and group map, the answers' sub-causes (MINOR-6 of review 2).
+  const auto placed = npy::ParseNpy(files.at("owner_placed.npy"));
+  CHECK(placed.shape == std::vector<std::size_t>{1, 8});
+  const auto group_off = npy::ParseNpy(files.at("owner_group_off.npy"));
+  CHECK(group_off.descr == "<i8");
+  CHECK(group_off.shape == std::vector<std::size_t>{2});  // o0's one candidate: {0, 1}
+  CHECK(npy::Int32Values(npy::ParseNpy(files.at("owner_group_conductors.npy"))) ==
+        std::vector<std::int32_t>{2});
+  const auto cause_off = npy::ParseNpy(files.at("owner_cause_off.npy"));
+  const auto cause = npy::UInt8Values(npy::ParseNpy(files.at("owner_cause.npy")));
+  REQUIRE(cause_off.shape == std::vector<std::size_t>{9});  // two texts per owner
+  const std::string all(cause.begin(), cause.end());
+  CHECK_THAT(all, ContainsSubstring("own holds 1 or 2 conductors"));
   const auto problems = ProblemDumpFiles(planted.owners);
   const auto text = npy::UInt8Values(npy::ParseNpy(problems.at("problem_bytes.npy")));
   CHECK(std::string(text.begin(), text.begin() + 22) == "{\"owner\": 0, \"x\": 0.5}");
