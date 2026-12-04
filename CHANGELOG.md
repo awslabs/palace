@@ -443,6 +443,61 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     no model are refused by name. The reading among placements equal within the
     placement's own rounding bound is the canonical one (the smaller reading indices); the
     preflight reader refuses each form the plan cannot rely on at the read, by name.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6b, THE LIBRARY'S SEAM (in progress; design note
+    14.3, 10.2; rulings P6-R12, P6-R47): `identv2::RouteLibrary`, the second seam, is called
+    before `ReadProcessLibrary` by the check at load and the two- and three-dimensional
+    matching. WITH THE DEVELOPER SWITCH OFF IT READS NOTHING: every output is unchanged (a
+    Version-4 index is refused with today's words). With `"IdentificationV2": true` and a
+    Version-4 index (the store of identification v2) the check at load reads the index by
+    the store reader and adds four STOP rows by name (`MatchingTolerance` 0.02, the rule
+    version `10a`, `MetalLaw` PEC with `CrackForm` NONE, `CurvatureTolerance` null); the
+    two-dimensional matching refuses it by name, and the three-dimensional one stops by
+    name until its lookup is wired. `scripts/check-identificationv2-switch` checks the
+    second seam's place and count. THE LIBRARY (commit b2; on no path yet: unit cases only):
+    `identv2::ReadLibrary` reads, of every key a Version-4 index serves, its one served build
+    by the store reader's JSON-only read: the key data, the product's K record (a stored K
+    above it counted K-RAISED, never refused) and the representative's problem, a 3D entry's
+    in THE INNER FORM OF ITS READINGS fixed in `identificationv2library.hpp` (the schema
+    page's Z2 (3)), a section's from its SMP as `keys/pairs.py` reads it (its discrete part
+    in Python's own JSON bytes); a refused entry serves nobody and never stops the run. Its
+    test library `test/data/identificationv2/p6/` is synthetic (hand-made problems written
+    by the schema tool of record through `test/identificationv2/p6store/make_store.py`).
+    THE LOOKUP (commit b3; on no path yet: unit cases only): `identv2::LibraryLookup`
+    finds, for a 3D owner or a station, the served builds that serve it by the design
+    note's sentence M, in stored rank: within t by the pair predicate (through its
+    interface), BUILT and not refused, every group of a 3D candidate located at its placed
+    contacts on the plane they lie on, and the entry's recorded mode count at least the
+    product's one count (`kModeCount` 160, ruling ME-R41: vacuous when the library holds
+    it); each candidate with its reading (the placed box nearest the member's own, every
+    comparison exact; READING-NO-BOX without one), its placement and the entry built for
+    each declared box; else the reason by name (NO-MODEL, NOT-BUILT, STAMP, WALL, K-SHORT,
+    GROUP-UNMAPPED, SHEET-SIDE, TRUNC-COND, OWN-COUNT).
+    THE HAND-OVER (commit b4; on no path yet: unit cases only): `identv2::LookupRun` looks
+    every owner and station of a run up on the root, joins each stretch's adjacent cells of
+    equal answer into runs, hands every 3D owner its stations' runs and its WEDGE nodes
+    (convex kept nodes and chain ends of its span, decided exactly), counts owners and
+    length per family, kind and reason, and writes one summary line (the input refusals
+    printed even when none). Under the new identification `GeometryFailurePolicy` governs
+    the lookup's input refusals alone (ruling P6-R55: `RecordRaw` records each, the owner
+    RAW, INPUT-REFUSED; `FailClosed` one named stop after the lookup) and `UnmatchedPolicy`
+    `Error` stops after the lookup when an owner or station is RAW. `BroadcastHandOver`
+    packs the answers once and broadcasts them, or tells every rank the root's stop; the
+    dump's arrays are the same bytes at every process count.
+    THE FIX ROUND OF THE FIRST REVIEW (b1, b2): of a key with two builds only its served
+    build is read (pinned by the test library); an unsigned integer beyond 64 bits in a
+    problem's arrays and a 3D entry's frame not of the page's form (`FrameFormOk`, now the
+    reader's exported test) are refused FIELD-TYPE, the entry alone.
+    THE FIX ROUND OF THE SECOND REVIEW (b3, b4): each station carries its claim kind and
+    claim; the runs are keyed by (claim kind, stretch); a 3D owner's tier-3 runs are those of
+    its own claim-kind-1 stretches, and such a station is counted only when its owner is at
+    tier 3. The WEDGE test takes the chain's metal side (`ExactSideSign`); a kept chain node
+    outside the exact predicates' domain is an input refusal of its owner (the value printed
+    exactly); only `LookupInputError` is INPUT-REFUSED, a candidate's unreadable archive
+    passes on to the next candidate (ZIP); the could-change count stops at a station's first
+    WALL; the reading among placements within the certified rounding bound B of the nearest
+    takes the canonical first (P6-R63); the dump gains the placements, group maps and
+    sub-causes; the policy default is main's; a second synthetic store with BUILT and WALL
+    archives (hand-made walls) runs the library, the lookup and the hand-over in one case.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

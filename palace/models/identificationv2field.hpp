@@ -319,6 +319,11 @@ struct HeldEntries
 void HoldEntries(HeldEntries &held, const fs::path &store, const StoreIndex &index,
                  const std::vector<std::string> &names, const StoreReadOptions &options);
 
+// B's form of a frame (O, M): O two floats without -0.0, M two rows of two floats, each
+// entry canonical (C3), |M M^T - I| <= 1e-12 entrywise; R1 of problem.frames, and package
+// P6's library read of a 3D entry's frame (review 1 of lane P6b, MINOR-3).
+bool FrameFormOk(const nlohmann::json &O, const nlohmann::json &M);
+
 // THE PLACEMENT'S MAP of a stored 3D build at a member (page H2; N4): with (O_r, M_r) the
 // representative's reading i_r's frame (problem.frames[i_r]; a converted entry, whose
 // problem is null: O_r = 0, M_r = I and i_r 0 only) and (O_m, M_m) the member's,

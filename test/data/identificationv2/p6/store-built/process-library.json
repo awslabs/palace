@@ -1,0 +1,77 @@
+{
+ "Changes": [],
+ "CrackForm": "NONE",
+ "CurvatureTolerance": null,
+ "Entries3D": [
+  {
+   "entry_json_sha256": "5ee17272e8370dd81a657a79374e7988b3039daa56726e4ba13dae40d823ce57",
+   "key": "3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a",
+   "kind": "corner-single-vertex",
+   "name": "3d/3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 1,
+   "served": false,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "a198b0688ac158660eda3646c5f2769d10b3af855876fcf9f7a62a723a3909bb",
+   "key": "3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a",
+   "kind": "corner-single-vertex",
+   "name": "3d/3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a/p6b-test-1/7cddf6691501a692/NONE/b0002",
+   "rank": 1,
+   "served": true,
+   "state": "BUILT"
+  },
+  {
+   "entry_json_sha256": "3cd1a75261f8c6f2fc713c6b945a337574d545ca6dbef622c0f6999c4fda6e75",
+   "key": "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199",
+   "kind": "corner-single-vertex",
+   "name": "3d/1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 2,
+   "served": true,
+   "state": "BUILT"
+  }
+ ],
+ "Fabrication": {
+  "BottomRoundingRadius": 0.0,
+  "InterfaceLayers": {
+   "MA": {
+    "Permittivity": 10.0,
+    "Thickness": 0.002
+   },
+   "MS": {
+    "Permittivity": 11.45,
+    "Thickness": 0.002
+   },
+   "SA": {
+    "Permittivity": 4.0,
+    "Thickness": 0.002
+   }
+  },
+  "LengthUnit": "um",
+  "MetalThickness": 0.1,
+  "OveretchDepth": 0.05,
+  "SidewallAngle": 90.0,
+  "SubstratePermittivity": 11.45,
+  "TopRoundingRadius": 0.0
+ },
+ "LimitForm": {
+  "exponents": null,
+  "form": "NONE"
+ },
+ "MatchingRadius": 1.9,
+ "MatchingTolerance": 0.02,
+ "MetalLaw": "PEC",
+ "RuleVersion": "10a",
+ "Sections": [
+  {
+   "entry_json_sha256": "576d0181a798ccae15f35424c61724ef2c3c27ef55fc37151ec85b99df83b287",
+   "key": "8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d",
+   "name": "sections/8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 1,
+   "served": true,
+   "state": "WALL"
+  }
+ ],
+ "Test": false,
+ "Version": 4
+}

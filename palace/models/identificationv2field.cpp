@@ -744,6 +744,8 @@ void CheckFrameMatrix(const json &e, const std::array<double, 4> &M)
   }
 }
 
+}  // namespace
+
 // B's form of a reading frame (problem.frames; SCH-R36): O two floats without -0.0, M two
 // rows of two floats, each entry canonical (C3) and |M M^T - I| <= 1e-12 entrywise (H4).
 bool FrameFormOk(const json &O, const json &M)
@@ -767,6 +769,9 @@ bool FrameFormOk(const json &O, const json &M)
          !NegativeZero(O[0].get<double>()) && !NegativeZero(O[1].get<double>()) &&
          departure <= 1e-12;
 }
+
+namespace
+{
 
 // R1 on a 3D entry's problem record (B; P6-R8): its readings objects, its frames rows {O,
 // M} of B's form, as many as the readings; then the K record's domain (the problem's, a
