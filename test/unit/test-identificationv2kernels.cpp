@@ -440,3 +440,143 @@ TEST_CASE("IdentificationV2 statement run factor in numpy's order is _f_run's",
   CHECK(pairwise == 0);
   CHECK(sequential == 0);
 }
+
+namespace
+{
+
+// THE ONE SUM RULE (round 19i, R19I-R4): Python's math.fsum of drawn cases
+// (test/identificationv2/statement/gate_wrappers.py fsum; the values of lcg_values, a
+// cancel case appends the negatives of the first half).
+struct FsumCase
+{
+  int n, spread, cancel;
+  const char *sum;
+};
+// Python 3.13.12's math.fsum (gate_wrappers.py fsum); a plain sum differs on 34 of 66.
+const FsumCase kFsum[] = {
+    {1, 0, 0, "-0x1.af62ce37827eep-1"},     {2, 0, 0, "-0x1.f243c9a63f23cp-2"},
+    {3, 0, 0, "0x1.24689ef4dfb1cp-2"},      {5, 0, 0, "-0x1.94b0ddcb1e9b0p+0"},
+    {8, 0, 0, "0x1.1d84d3e172babp+0"},      {9, 0, 0, "0x1.0bdb02d240d14p+1"},
+    {16, 0, 0, "-0x1.de84386bfb7aap+0"},    {33, 0, 0, "0x1.a0301a6edc6c6p-1"},
+    {64, 0, 0, "0x1.ff6b65e5f2629p+1"},     {100, 0, 0, "0x1.edc4e444090fep+3"},
+    {400, 0, 0, "0x1.29a4ada95eb98p+3"},    {1, 0, 1, "-0x1.af62ce37827eep-1"},
+    {2, 0, 1, "0x1.6b734b2f8613cp-2"},      {3, 0, 1, "0x1.20444b0c5948cp+0"},
+    {5, 0, 1, "-0x1.5052a4dfc596bp+0"},     {8, 0, 1, "-0x1.d31bc69eca5b0p-4"},
+    {9, 0, 1, "0x1.7f05184aac41cp+0"},      {16, 0, 1, "0x1.649ef559dc528p-2"},
+    {33, 0, 1, "-0x1.19a727bbe9cd5p+1"},    {64, 0, 1, "0x1.62835ecd2faffp+0"},
+    {100, 0, 1, "0x1.4f4871338e67fp+3"},    {400, 0, 1, "0x1.e879d57701a30p+3"},
+    {1, 20, 0, "0x1.ea397ff06c38ep-18"},    {2, 20, 0, "0x1.eac0c62eb5c83p+3"},
+    {3, 20, 0, "0x1.303b698d57588p-5"},     {5, 20, 0, "0x1.51de4a227c9b9p+14"},
+    {8, 20, 0, "-0x1.1bf88fa8124fbp+16"},   {9, 20, 0, "0x1.976bc028fa813p+9"},
+    {16, 20, 0, "0x1.4e208c10546d3p+15"},   {33, 20, 0, "0x1.3177107837cd7p+17"},
+    {64, 20, 0, "-0x1.b43a986cf2e73p+20"},  {100, 20, 0, "-0x1.3dc02c8b6e1dfp+20"},
+    {400, 20, 0, "0x1.d47eb57e45effp+20"},  {1, 20, 1, "0x1.ea397ff06c38ep-18"},
+    {2, 20, 1, "0x1.38d4d61b75350p-20"},    {3, 20, 1, "0x1.301cb50cdebdcp-5"},
+    {5, 20, 1, "0x1.51de49f9295ddp+14"},    {8, 20, 1, "0x1.80710ce57ff69p+13"},
+    {9, 20, 1, "0x1.513d97994a215p+9"},     {16, 20, 1, "0x1.5b547e011101fp+15"},
+    {33, 20, 1, "0x1.04037dba0cd17p+14"},   {64, 20, 1, "-0x1.bb475150a0ceap+19"},
+    {100, 20, 1, "-0x1.3cc7a023cb0c2p+20"}, {400, 20, 1, "0x1.733cffb705177p+20"},
+    {1, 60, 0, "0x1.1d721c4049a84p-45"},    {2, 60, 0, "-0x1.ec46f5ca743f8p+53"},
+    {3, 60, 0, "-0x1.a26730ba4c7eep+1"},    {5, 60, 0, "0x1.228e32cbdd328p+13"},
+    {8, 60, 0, "0x1.211ed5a352b64p+48"},    {9, 60, 0, "0x1.07e4608078bfdp+57"},
+    {16, 60, 0, "-0x1.e8a42b8e11fc8p+52"},  {33, 60, 0, "-0x1.3200be885fa4ep+38"},
+    {64, 60, 0, "-0x1.4be65005e6837p+59"},  {100, 60, 0, "-0x1.ad60e6f5bf7d2p+57"},
+    {400, 60, 0, "0x1.ad5e1e56eb665p+58"},  {1, 60, 1, "0x1.1d721c4049a84p-45"},
+    {2, 60, 1, "-0x1.ec46f5ca743f8p+53"},   {3, 60, 1, "-0x1.a26730bb6aff8p+1"},
+    {5, 60, 1, "0x1.7f83b4ff3c119p+6"},     {8, 60, 1, "-0x1.a434128d395f7p-11"},
+    {9, 60, 1, "0x1.8fa6658c6e089p+54"},    {16, 60, 1, "-0x1.edc159264d108p+52"},
+    {33, 60, 1, "-0x1.237d3c41876e0p+38"},  {64, 60, 1, "-0x1.4aa73488d4899p+59"},
+    {100, 60, 1, "-0x1.23d7eb49e5396p+57"}, {400, 60, 1, "0x1.ddf3dfda87c93p+56"},
+};
+
+// gate_wrappers.py lcg_values: the case's binary64 values, exactly as Python draws them;
+// cancel appends the negatives of the first half (gate_wrappers.py fsum_case).
+std::vector<double> FsumValues(int n, int spread, bool cancel)
+{
+  std::uint64_t s =
+      static_cast<std::uint64_t>(n) * 1000 + static_cast<std::uint64_t>(spread);
+  std::vector<double> v;
+  for (int k = 0; k < n; k++)
+  {
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    const auto m = static_cast<std::int64_t>((s >> 11) & ((1ULL << 53) - 1)) - (1LL << 52);
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    const int e =
+        static_cast<int>((s >> 33) % static_cast<std::uint64_t>(2 * spread + 1)) - spread;
+    v.push_back(std::ldexp(static_cast<double>(m), e - 52));
+  }
+  for (int k = 0; cancel && k < n / 2; k++)
+  {
+    v.push_back(-v[k]);
+  }
+  return v;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 the one sum rule is correctly rounded",
+          "[identificationv2][Serial]")
+{
+  // Round 19i's one sum rule (R19I-R4; guard_r19i.fsum_np, cumsum_cr, matmul_cr,
+  // mean_cr): every case equals Python's math.fsum bit for bit in any order of its items;
+  // every prefix of the running sum is the sum of that prefix; a product's entry is the
+  // sum of its rounded products; a mean is the sum over the count. A plain left-to-right
+  // sum misses 34 of the 66 cases.
+  int plain_differs = 0;
+  for (const auto &c : kFsum)
+  {
+    INFO("n " << c.n << ", spread " << c.spread << ", cancel " << c.cancel);
+    auto v = FsumValues(c.n, c.spread, c.cancel != 0);
+    const double want = std::strtod(c.sum, nullptr);
+    CHECK(std::bit_cast<std::uint64_t>(identv2::Fsum(v)) ==
+          std::bit_cast<std::uint64_t>(want));
+    const auto prefix = identv2::CumsumCr(v);
+    for (std::size_t i = 0; i < v.size(); i++)
+    {
+      CHECK(prefix[i] == identv2::Fsum(std::span<const double>(v).first(i + 1)));
+    }
+    CHECK(identv2::MeanCr(v) == want / static_cast<double>(v.size()));
+    plain_differs += (std::accumulate(v.begin(), v.end(), 0.0) != want) ? 1 : 0;
+    std::reverse(v.begin(), v.end());
+    CHECK(identv2::Fsum(v) == want);
+    std::rotate(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 3), v.end());
+    CHECK(identv2::Fsum(v) == want);
+  }
+  CHECK(plain_differs == 34);
+  // a product: A (3 x 2) of drawn values times B (2 x 4); then the transpose's (2 x 3)(3 x
+  // 2)
+  const auto a = FsumValues(6, 20, false), b = FsumValues(8, 20, false);
+  const auto ab = identv2::MatmulCr(a, b, 3, 2, 4);
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    for (std::size_t j = 0; j < 4; j++)
+    {
+      const double p[2] = {a[2 * i] * b[j], a[2 * i + 1] * b[4 + j]};
+      CHECK(ab[4 * i + j] == identv2::Fsum(p));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 the sum rule's edge cases", "[identificationv2][Serial]")
+{
+  // guard_r19i's edge cases (test_guard_r19i.py): an exact zero is +0.0; items not all
+  // finite give the IEEE answer; cancellation is exact; half-even across partials
+  // (math.fsum([1e-16, 1, 1e16]) = 1e16 + 2); an empty sum is +0.0; a prefix after an
+  // infinite item is the sequential IEEE prefix (np.cumsum).
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  const double zeros[] = {-0.0, -0.0}, one_inf[] = {1.0, inf}, both[] = {inf, -inf};
+  CHECK(identv2::Fsum(zeros) == 0.0);
+  CHECK(!std::signbit(identv2::Fsum(zeros)));
+  CHECK(!std::signbit(identv2::CumsumCr(zeros)[0]));
+  CHECK(identv2::Fsum(one_inf) == inf);
+  CHECK(std::isnan(identv2::Fsum(both)));
+  const double cancel[] = {1e16, 1.0, -1e16}, even[] = {1e-16, 1.0, 1e16};
+  CHECK(identv2::Fsum(cancel) == 1.0);
+  CHECK(std::accumulate(std::begin(cancel), std::end(cancel), 0.0) != 1.0);
+  CHECK(identv2::Fsum(even) == 10000000000000002.0);
+  CHECK(identv2::Fsum({}) == 0.0);
+  CHECK(!std::signbit(identv2::Fsum({})));
+  const double tail[] = {1.0, inf, -2.0};
+  const auto c = identv2::CumsumCr(tail);
+  CHECK((c[0] == 1.0 && c[1] == inf && c[2] == inf));
+}

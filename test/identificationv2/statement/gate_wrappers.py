@@ -40,6 +40,8 @@ the raised guard only EQUAL, the largest raise within 1e-9 relative; the flips (
 but the two of FLIP_EXEMPT, whose counts are listed.
   python gate_wrappers.py pysum
 prints the unit case's table of Python's built-in sum() over its drawn cases (test-identificationv2members.cpp).
+  python gate_wrappers.py fsum
+prints the unit case's table of math.fsum over its drawn cases (round 19i's one sum rule; test-identificationv2kernels.cpp).
 Not run by CTest. REFUSES an interpreter other than CPython 3.12 or later (review MINOR-4, ruling P2-R19: the built-in
 sum() of floats is compensated from CPython 3.12 and plain before it, and the design points sum segment lengths with it,
 until round 19i states the sums); every file it makes names the interpreter (python, numpy)."""
@@ -229,6 +231,29 @@ def pysum_cases():
             plain += r != got
             rows.append('    {%d, %d, "%s"},' % (n, spread, got.hex()))
     print("// Python %s's built-in sum() (gate_wrappers.py pysum); a plain sum differs on %d of %d."
+          % (platform.python_version(), plain, len(rows)))
+    print("\n".join(rows))
+
+
+def fsum_cases():
+    """prints, as C++ for the unit case of THE ONE SUM RULE (round 19i, R19I-R4; test-identificationv2kernels.cpp), math.fsum
+    of each drawn case (sizes 1, 2, 3, 5, 8, 9, 16, 33, 64, 100, 400; spreads 0, 20, 60; a cancel case appends the negatives
+    of the first half of the drawn values) and how many a plain left-to-right sum misses."""
+    import math
+    import platform
+    rows, plain = [], 0
+    for spread in (0, 20, 60):
+        for cancel in (0, 1):
+            for n in (1, 2, 3, 5, 8, 9, 16, 33, 64, 100, 400):
+                v = lcg_values(n, spread)
+                v = v + [-x for x in v[: n // 2]] if cancel else v
+                r = 0.0
+                for x in v:
+                    r += x
+                got = math.fsum(v)
+                plain += r != got
+                rows.append('    {%d, %d, %d, "%s"},' % (n, spread, cancel, got.hex()))
+    print("// Python %s's math.fsum (gate_wrappers.py fsum); a plain sum differs on %d of %d."
           % (platform.python_version(), plain, len(rows)))
     print("\n".join(rows))
 
@@ -534,6 +559,8 @@ if __name__ == "__main__":
         sys.exit(g1(*arg, float(opt.get("--tau", "1e-7")), opt["--json"]))
     elif len(sys.argv) > 1 and sys.argv[1] == "pysum":
         pysum_cases()
+    elif len(sys.argv) > 1 and sys.argv[1] == "fsum":
+        fsum_cases()
     elif len(sys.argv) > 1 and sys.argv[1] == "record" and len(arg) == 3:
         record(*arg)
     elif len(sys.argv) > 1 and sys.argv[1] == "recsites" and len(arg) == 2:

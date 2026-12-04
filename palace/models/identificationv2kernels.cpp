@@ -8,6 +8,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 #include "models/identificationv2sites.hpp"
 #include "models/identificationv2sitesp2.hpp"
 
@@ -54,6 +55,87 @@ double PairwiseSum(const double *a, std::size_t n)
   return PairwiseSum(a, n2) + PairwiseSum(a + n2, n - n2);
 }
 
+// Shewchuk's grow-expansion, as Python's math.fsum: adds x to the exact expansion p (non-
+// overlapping partials of increasing magnitude); false when a partial overflows.
+bool GrowPartials(std::vector<double> &p, double x)
+{
+  std::size_t i = 0;
+  for (std::size_t j = 0; j < p.size(); j++)
+  {
+    double y = p[j];
+    if (std::abs(x) < std::abs(y))
+    {
+      std::swap(x, y);
+    }
+    const double hi = x + y;
+    const double lo = y - (hi - x);
+    if (lo != 0.0)
+    {
+      p[i++] = lo;
+    }
+    x = hi;
+  }
+  p.resize(i);
+  if (x != 0.0 && !std::isfinite(x))
+  {
+    return false;
+  }
+  if (x != 0.0)
+  {
+    p.push_back(x);
+  }
+  return true;
+}
+
+// The partials' exact sum rounded once, half to even (math.fsum's last step); +0.0 if none.
+double RoundPartials(const std::vector<double> &p)
+{
+  std::size_t n = p.size();
+  double hi = 0.0, lo = 0.0;
+  if (n == 0)
+  {
+    return hi;
+  }
+  hi = p[--n];
+  while (n > 0)
+  {
+    const double x = hi, y = p[--n];
+    hi = x + y;
+    lo = y - (hi - x);
+    if (lo != 0.0)
+    {
+      break;
+    }
+  }
+  if (n > 0 && ((lo < 0.0 && p[n - 1] < 0.0) || (lo > 0.0 && p[n - 1] > 0.0)))
+  {
+    const double y = lo * 2.0, x = hi + y;
+    hi = (y == x - hi) ? x : hi;
+  }
+  return hi;
+}
+
+// The IEEE answer of items not all finite (math.fsum's special sum; its one error, +inf
+// with -inf, is NaN in the file's np.sum fallback).
+double NonFiniteSum(std::span<const double> items)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  bool nan = false, pos = false, neg = false;
+  for (const double x : items)
+  {
+    nan = nan || std::isnan(x);
+    pos = pos || x == inf;
+    neg = neg || x == -inf;
+  }
+  return (nan || (pos && neg)) ? std::numeric_limits<double>::quiet_NaN()
+                               : (pos ? inf : -inf);
+}
+
+bool AllFinite(std::span<const double> items)
+{
+  return std::all_of(items.begin(), items.end(), [](double x) { return std::isfinite(x); });
+}
+
 }  // namespace
 
 // A sum of the values in the stated order, each from numpy's identity 0.0 (measured on
@@ -73,6 +155,62 @@ double Sum(std::span<const double> v, SumOrder order)
       return 0.0 + PairwiseSum(v.data(), v.size());
   }
   return 0.0;
+}
+
+double Fsum(std::span<const double> items)
+{
+  if (!AllFinite(items))
+  {
+    return NonFiniteSum(items);
+  }
+  std::vector<double> p;
+  for (const double x : items)
+  {
+    if (!GrowPartials(p, x))
+    {
+      return 0.0 + PairwiseSum(items.data(), items.size());
+    }
+  }
+  return RoundPartials(p);
+}
+
+std::vector<double> CumsumCr(std::span<const double> items)
+{
+  std::vector<double> out(items.size()), p;
+  bool exact = AllFinite(items);
+  for (std::size_t i = 0; exact && i < items.size(); i++)
+  {
+    exact = GrowPartials(p, items[i]);
+    out[i] = RoundPartials(p);
+  }
+  if (!exact)
+  {
+    std::partial_sum(items.begin(), items.end(), out.begin());
+  }
+  return out;
+}
+
+std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> B,
+                             std::size_t rows, std::size_t inner, std::size_t cols)
+{
+  std::vector<double> out(rows * cols), prod(inner);
+  for (std::size_t i = 0; i < rows; i++)
+  {
+    for (std::size_t j = 0; j < cols; j++)
+    {
+      for (std::size_t k = 0; k < inner; k++)
+      {
+        prod[k] = A[i * inner + k] * B[k * cols + j];
+      }
+      out[i * cols + j] = Fsum(prod);
+    }
+  }
+  return out;
+}
+
+double MeanCr(std::span<const double> items)
+{
+  return Fsum(items) / static_cast<double>(items.size());
 }
 
 double Cross(double ax, double ay, double bx, double by)

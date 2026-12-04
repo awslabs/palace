@@ -31,6 +31,27 @@ enum class SumOrder : std::uint8_t
 };
 double Sum(std::span<const double> v, SumOrder order);
 
+// THE ONE SUM RULE OF ROUND 19i (R19I-R4; guard_r19i.fsum_np, sum19i): a float sum of the
+// statement or of the provider map is the CORRECTLY ROUNDED sum of its items, in any order:
+// their exact sum held as non-overlapping partials (Shewchuk's expansion, as Python's
+// math.fsum) rounded once, half to even; an exact zero is +0.0. Items not all finite: the
+// IEEE answer (NaN, or the infinity of the one sign present); finite items whose partials
+// overflow: numpy's pairwise sum (the file's np.sum fallback).
+double Fsum(std::span<const double> items);
+
+// Every prefix of the running sum correctly rounded (guard_r19i.cumsum_cr): out[i] =
+// Fsum(items[0..i]); a sequence with an item that is not finite: np.cumsum's sequential
+// prefixes (so are finite items whose prefix overflows, where the file stops).
+std::vector<double> CumsumCr(std::span<const double> items);
+
+// A (rows x inner) times B (inner x cols), both row-major: each entry the Fsum of its
+// rounded products A[i][k] B[k][j] (guard_r19i.matmul_cr).
+std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> B,
+                             std::size_t rows, std::size_t inner, std::size_t cols);
+
+// Fsum(items) over their count (guard_r19i.mean_cr).
+double MeanCr(std::span<const double> items);
+
 // The arithmetic kernels the bit canary reads (plain binary64, no fused form): a node's
 // cross and dot of its unit chords (r6 _prep [r6h:56-60]), a chord's norm
 // (np.linalg.norm(E, axis=1): sqrt(dx dx + dy dy)), the turning atan2(cross, dot).
