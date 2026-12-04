@@ -122,6 +122,9 @@ class StrumpackSolverBase : public StrumpackSolverType
 private:
   MPI_Comm comm;
 
+  // Whether the column ordering is the default one, chosen from the matrix size.
+  bool default_reorder;
+
   // Cholesky factorization of the dense fronts (see StrumpackHasCholeskyFronts), whether
   // the fronts of a new factorization are yet to be counted after the next solve, and the
   // print level, at which the count is also said when no front fell back to LU.

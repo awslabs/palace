@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -206,9 +207,15 @@ int main(int argc, char *argv[])
   }
 
   // Initialize MPI.
-#if defined(MFEM_USE_STRUMPACK) && \
-    (defined(STRUMPACK_USE_PTSCOTCH) || defined(STRUMPACK_USE_SLATE_SCALAPACK))
+#if defined(MFEM_USE_STRUMPACK) && defined(STRUMPACK_USE_SLATE_SCALAPACK)
   Mpi::default_thread_required = MPI_THREAD_MULTIPLE;
+#endif
+#if defined(MFEM_USE_STRUMPACK) && defined(STRUMPACK_USE_PTSCOTCH)
+  // STRUMPACK calls PT-Scotch without a context (which does not need MPI_THREAD_MULTIPLE):
+  // unless set by the user, run it on one thread per process with deterministic orderings,
+  // whatever the Scotch build options.
+  setenv("SCOTCH_PTHREAD_NUMBER", "1", 0);
+  setenv("SCOTCH_DETERMINISTIC", "1", 0);
 #endif
   {
     // MPI_Init waits for all processes to start, which on many nodes can take much longer
