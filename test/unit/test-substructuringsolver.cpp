@@ -8053,8 +8053,12 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   // from the deepest to the root, against MUMPS's partial factorization of the same
   // entries, complex symmetric and real symmetric positive definite, at the first values
   // and refactored with new ones; its Schur complement on another grid; and no solves. From
-  // 3 processes, the tree has nodes below the root.
-  auto pmesh = MakeSplitCube(4);
+  // 3 processes, the tree has nodes below the root. On the finer cube, the fronts of the
+  // separators and of the face (above 1,024 rows) are on grids of several processes, which
+  // do not follow their subtrees' (see HierarchicalSchurSolverT::Layout).
+  const int nx = GENERATE(4, 12);
+  CAPTURE(nx);
+  auto pmesh = MakeSplitCube(nx);
   mfem::H1_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
   mfem::ParBilinearForm a(&fes);

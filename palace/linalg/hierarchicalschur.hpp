@@ -90,21 +90,45 @@ public:
 
 private:
   // A node of the tree with a dense front, above the leaf of this process (or the root's
-  // front alone, when the tree is one leaf): its processes (global ranks, ascending), its
-  // separator V and its boundary B (global rows; V ascending, B ascending but the root's,
-  // the Schur variables in their order), its front [V, B] on a grid of its processes, the
-  // entries assigned to it that this process holds (positions in the held values, and their
-  // rows in the front), and the rows in its parent's front of B.
+  // front alone, when the tree is one leaf): the processes of its subtree (global ranks,
+  // ascending), its separator V and its boundary B (global rows; V ascending, B ascending
+  // but the root's, the Schur variables in their order), the entries assigned to it that
+  // this process holds (positions in the held values, and their rows in its front), and the
+  // rows in its parent's front of B.
   struct Node
   {
     int id = 0, depth = 0;
     MPI_Comm comm = MPI_COMM_NULL;
     std::vector<int> ranks;
     std::vector<HYPRE_BigInt> V, B;
-    std::unique_ptr<BlockCyclicGrid> grid;
-    std::vector<T> front;
     std::vector<std::size_t> held;
     std::vector<std::array<int, 2>> ij;
+    std::vector<int> up;
+  };
+
+  // Where the front of a node lies: its separator's and boundary's sizes, its parent (-1
+  // for the root), and its processes, the global ranks [r0, r0 + np), on a grid of nprow x
+  // npcol of them (see BlockCyclicGrid). The nodes at a depth share all the processes in
+  // proportion to the flops of their fronts, so that each level, which waits for its
+  // slowest front, is balanced.
+  struct Layout
+  {
+    int depth = 0, nv = 0, nb = 0, parent = -1, r0 = 0, np = 0, nprow = 1, npcol = 1;
+    int Owner(int a, int b, int mb) const
+    {
+      return r0 + ((a / mb) % nprow) * npcol + (b / mb) % npcol;
+    }
+  };
+
+  // A front that this process takes part in, one at each depth: its node, its sizes, its
+  // grid (on its processes) and local part, and the rows in its parent's front of its
+  // boundary.
+  struct Front
+  {
+    int id = 0, depth = 0, nv = 0, nb = 0;
+    MPI_Comm comm = MPI_COMM_NULL;
+    std::unique_ptr<BlockCyclicGrid> grid;
+    std::vector<T> front;
     std::vector<int> up;
   };
 
@@ -113,7 +137,7 @@ private:
   void Factor(bool first);
 
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
-  int mb, nk, ns = 0, num_leaves = 1, levels = 0;
+  int mb, nk, ns = 0, num_leaves = 1, levels = 0, leaf_depth = 0;
   long long n_interior = 0;
 
   // The time of the leaves' analyses and first factorizations, on all the processes, and of
@@ -137,9 +161,13 @@ private:
   std::unique_ptr<BlockCyclicGrid> leaf_grid;
   std::unique_ptr<MumpsSchurSolverT<T>> leaf;
 
-  // The nodes with a front above the leaf, from the deepest to the root, whose last front's
-  // trailing block is the Schur complement.
+  // The nodes with a front above the leaf, from the deepest to the root; the layout of the
+  // front of every node of the tree, by its index plus one (the root's front alone, of a
+  // tree of one leaf, first); and the fronts this process takes part in, from the deepest
+  // to the root, whose last front's trailing block is the Schur complement.
   std::vector<Node> nodes;
+  std::vector<Layout> layout;
+  std::vector<Front> fronts;
 };
 
 using HierarchicalSchurSolver = HierarchicalSchurSolverT<double>;

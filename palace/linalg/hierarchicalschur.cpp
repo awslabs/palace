@@ -150,6 +150,72 @@ double Wall(MPI_Comm comm)
   return MPI_Wtime();
 }
 
+// The width of the column blocks of the update of a boundary of nb rows (a multiple of the
+// block size, about a sixteenth of the boundary; see EliminateFront).
+int UpdateWidth(int nb, int mb)
+{
+  return std::max(mb, (nb / 16 + mb - 1) / mb * mb);
+}
+
+// The multiply-adds of the elimination of a front of a separator of nv rows and a boundary
+// of nb (see EliminateFront): the LU of the separator's rows, the solve with the
+// boundary's, and the update of the boundary's lower triangle by column blocks.
+long double FrontMadds(int nv, int nb, int mb)
+{
+  const int w = UpdateWidth(nb, mb);
+  long double madds = static_cast<long double>(nv) * nv * nv / 3.0L +
+                      static_cast<long double>(nv) * nv * nb;
+  for (int j0 = 0; j0 < nb; j0 += w)
+  {
+    madds += static_cast<long double>(nb - j0) * std::min(w, nb - j0) * nv;
+  }
+  return madds;
+}
+
+// Shares of n processes in proportion to the weights, at least one each: the largest
+// remainders rounded up, then the shares most above their part reduced, to add up to n.
+std::vector<int> Proportional(const std::vector<long double> &w, int n)
+{
+  const int k = static_cast<int>(w.size());
+  MFEM_VERIFY(k <= n, "HierarchicalSchurSolver: more fronts at a depth than processes!");
+  long double total = 0.0L;
+  for (const auto x : w)
+  {
+    total += std::max(x, 1.0L);
+  }
+  std::vector<long double> part(k);
+  std::vector<int> share(k);
+  int used = 0;
+  for (int i = 0; i < k; i++)
+  {
+    part[i] = n * std::max(w[i], 1.0L) / total;
+    share[i] = std::max(1, static_cast<int>(part[i]));
+    used += share[i];
+  }
+  for (; used < n; used++)
+  {
+    int best = 0;
+    for (int i = 1; i < k; i++)
+    {
+      best = (part[i] - share[i] > part[best] - share[best]) ? i : best;
+    }
+    share[best]++;
+  }
+  for (; used > n; used--)
+  {
+    int best = -1;
+    for (int i = 0; i < k; i++)
+    {
+      if (share[i] > 1 && (best < 0 || share[i] - part[i] > share[best] - part[best]))
+      {
+        best = i;
+      }
+    }
+    share[best]--;
+  }
+  return share;
+}
+
 // The dense elimination of the first nv rows and columns of a front [V, B] on a grid (F,
 // the local part of this process): [F_VV F_VB] = P L [U_VV U_VB], pivoting within V, then
 // F_BB - F_BV U_VV^-1 U_VB, the Schur complement on B, in the lower triangle of the
@@ -163,15 +229,9 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
   const T one(1.0), minus(-1.0);
   int info = 0;
   // The update of the boundary is symmetric: only its lower triangle is computed, by column
-  // blocks of width w (a multiple of the block size, about a sixteenth of the boundary),
-  // each from its diagonal down. The blocks on the diagonal are computed whole.
-  const int w = std::max(mb, (nb / 16 + mb - 1) / mb * mb);
-  long double madds = static_cast<long double>(nv) * nv * nv / 3.0L +
-                      static_cast<long double>(nv) * nv * nb;  // the LU and the solve
-  for (int j0 = 0; j0 < nb; j0 += w)
-  {
-    madds += static_cast<long double>(nb - j0) * std::min(w, nb - j0) * nv;
-  }
+  // blocks of width w, each from its diagonal down. The blocks on the diagonal are computed
+  // whole.
+  const int w = UpdateWidth(nb, mb);
 #if defined(PALACE_WITH_SCALAPACK)
   BlacsContext blacs(grid);
   if (nv > 0 && grid.InGrid())
@@ -264,7 +324,7 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
   MFEM_VERIFY(info == 0,
               "HierarchicalSchurSolver: the elimination of a separator failed (info = "
                   << info << ")!");
-  return (real ? 2.0 : 8.0) * static_cast<double>(madds);
+  return (real ? 2.0 : 8.0) * static_cast<double>(FrontMadds(nv, nb, mb));
 }
 
 // A row's node in the tree (that of its separator or its leaf; the root's for an extra
@@ -363,7 +423,8 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     is_leaf[tree.parent[v]] = 0;
   }
   num_leaves = static_cast<int>(std::count(is_leaf.begin(), is_leaf.end(), 1));
-  const int my_leaf = tree.leaf[rank], leaf_depth = tree.depth[my_leaf];
+  const int my_leaf = tree.leaf[rank];
+  leaf_depth = tree.depth[my_leaf];
   std::vector<int> path(leaf_depth + 1);
   for (int v = my_leaf; v >= 0; v = tree.parent[v])
   {
@@ -672,10 +733,126 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     {
       up[k] = front_row(cb[k]);
     }
-    nd->grid = std::make_unique<BlockCyclicGrid>(
-        nd->comm, nvd + static_cast<int>(nd->B.size()), 0, mb);
   }
   ns = static_cast<int>(nodes.back().V.size());
+
+  // Where each front lies: every node's sizes, from the first process of its subtree, and
+  // the first process of each subtree. The nodes at each depth then share all the processes
+  // in proportion to the flops of their fronts, in contiguous ranges in the order of their
+  // subtrees: each level waits for its slowest front, and the leaves below are done by
+  // then.
+  layout.assign(nn + 1, Layout{});
+  std::vector<char> is_front(nn + 1, 0);
+  {
+    std::vector<int> mine;
+    for (const auto &node : nodes)
+    {
+      if (Mpi::Rank(node.comm) == 0)
+      {
+        mine.insert(mine.end(), {node.id, node.depth, static_cast<int>(node.V.size()),
+                                 static_cast<int>(node.B.size())});
+      }
+    }
+    const int n = static_cast<int>(mine.size());
+    std::vector<int> cnt(nranks), dsp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int q = 1; q < nranks; q++)
+    {
+      dsp[q] = dsp[q - 1] + cnt[q - 1];
+    }
+    std::vector<int> all(dsp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, MPI_INT, all.data(), cnt.data(), dsp.data(), MPI_INT,
+                   comm);
+    for (std::size_t k = 0; k < all.size(); k += 4)
+    {
+      auto &L = layout[all[k] + 1];
+      is_front[all[k] + 1] = 1;
+      L.depth = all[k + 1];
+      L.nv = all[k + 2];
+      L.nb = all[k + 3];
+      L.parent = (all[k] >= 0) ? tree.parent[all[k]] : -1;
+    }
+  }
+  std::vector<int> first(nn + 1, nranks);
+  first[0] = 0;
+  for (int q = 0; q < nranks; q++)
+  {
+    for (int v = tree.leaf[q]; v >= 0; v = tree.parent[v])
+    {
+      first[v + 1] = std::min(first[v + 1], q);
+    }
+  }
+  for (int d = max_depth - 1; d >= top; d--)
+  {
+    std::vector<int> at;
+    for (int v = -1; v < nn; v++)
+    {
+      if (is_front[v + 1] && layout[v + 1].depth == d)
+      {
+        at.push_back(v);
+      }
+    }
+    std::sort(at.begin(), at.end(),
+              [&first](int a, int b) { return first[a + 1] < first[b + 1]; });
+    std::vector<long double> work;
+    for (int v : at)
+    {
+      work.push_back(FrontMadds(layout[v + 1].nv, layout[v + 1].nb, mb));
+    }
+    const auto share = Proportional(work, nranks);
+    for (std::size_t i = 0, r0 = 0; i < at.size(); r0 += share[i++])
+    {
+      auto &L = layout[at[i] + 1];
+      L.r0 = static_cast<int>(r0);
+      L.np = share[i];
+      const auto shape = BlockCyclicGrid::Shape(L.np, L.nv + L.nb);
+      L.nprow = shape[0];
+      L.npcol = shape[1];
+    }
+
+    // The front of this process at this depth, on its own communicator.
+    int id = -2;
+    for (int v : at)
+    {
+      const auto &L = layout[v + 1];
+      id = (rank >= L.r0 && rank < L.r0 + L.np) ? v : id;
+    }
+    MFEM_VERIFY(id >= -1, "HierarchicalSchurSolver: a process off the fronts of a depth!");
+    const auto &L = layout[id + 1];
+    Front &fr = fronts.emplace_back();
+    fr.id = id;
+    fr.depth = d;
+    fr.nv = L.nv;
+    fr.nb = L.nb;
+    MPI_Comm_split(comm, id + 1, rank, &fr.comm);
+    fr.grid = std::make_unique<BlockCyclicGrid>(fr.comm, L.nv + L.nb, 0, mb);
+    MFEM_VERIFY(fr.grid->NumProcessRows() == L.nprow &&
+                    fr.grid->NumProcessCols() == L.npcol,
+                "HierarchicalSchurSolver: a front's grid is not of its layout!");
+  }
+
+  // The rows in its parent's front of each front's boundary, from the first process of the
+  // node's subtree, which has them, to the processes of its front.
+  for (auto &fr : fronts)
+  {
+    if (fr.depth == top)
+    {
+      continue;
+    }
+    std::vector<std::vector<int>> out(nranks);
+    const Node *nd = node_at(fr.depth);
+    if (nd && Mpi::Rank(nd->comm) == 0)
+    {
+      const auto &L = layout[nd->id + 1];
+      for (int q = L.r0; q < L.r0 + L.np; q++)
+      {
+        out[q] = nd->up;
+      }
+    }
+    fr.up = Exchange(comm, std::move(out));
+    MFEM_VERIFY(static_cast<int>(fr.up.size()) == fr.nb,
+                "HierarchicalSchurSolver: a front without the rows of its boundary!");
+  }
 
   // The leaf's system: its interior, numbered by its processes in order, then its
   // boundary, with its entries in that numbering (lower triangle, 1-based).
@@ -733,9 +910,9 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   double grow[4] = {static_cast<double>(peak1 - peak0), static_cast<double>(peak2 - peak1),
                     static_cast<double>(peak2), 0.0},
          grow_max[4] = {}, grow_sum[4] = {};
-  for (const auto &node : nodes)
+  for (const auto &fr : fronts)
   {
-    grow[3] = std::max(grow[3], static_cast<double>(node.V.size() + node.B.size()));
+    grow[3] = std::max(grow[3], static_cast<double>(fr.nv + fr.nb));
   }
   MPI_Reduce(grow, grow_max, 4, MPI_DOUBLE, MPI_MAX, 0, comm);
   MPI_Reduce(grow, grow_sum, 4, MPI_DOUBLE, MPI_SUM, 0, comm);
@@ -764,10 +941,17 @@ HierarchicalSchurSolverT<T>::~HierarchicalSchurSolverT()
   }
   for (auto &node : nodes)
   {
-    node.grid.reset();
     if (node.comm != MPI_COMM_NULL)
     {
       MPI_Comm_free(&node.comm);
+    }
+  }
+  for (auto &fr : fronts)
+  {
+    fr.grid.reset();
+    if (fr.comm != MPI_COMM_NULL)
+    {
+      MPI_Comm_free(&fr.comm);
     }
   }
 }
@@ -815,105 +999,94 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     t_leaf = t - t_values;
   }
 
-  // The fronts, from the deepest node to the root: each adds up its entries (both
-  // triangles) and its child's Schur complement on each path, then eliminates its
-  // separator. Every process takes part in the exchange at each depth.
-  const int depth0 = nodes.empty() ? 0 : nodes.front().depth;
-  int max_depth = depth0;
-  MPI_Allreduce(MPI_IN_PLACE, &max_depth, 1, MPI_INT, MPI_MAX, comm);
-  const int top = nodes.back().depth;
+  // The fronts, from the deepest to the root. At each depth, every process sends the
+  // entries it holds of its node there (both triangles), its leaf's Schur complement to its
+  // parent's front, and the front it took part in at the depth below to its parent's (its
+  // lower triangle, with the upper one by symmetry); then each front is added up and
+  // eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
-  for (int d = max_depth; d >= top; d--)
+  for (std::size_t l = 0; l < fronts.size(); l++)
   {
-    const int idx = depth0 - d;  // the node at depth d on this path, if any
-    Node *nd = (idx >= 0 && idx < static_cast<int>(nodes.size())) ? &nodes[idx] : nullptr;
+    Front &fr = fronts[l];
     std::vector<std::vector<GridEntry<T>>> out(nranks);
-    if (nd)
+    auto send = [&](const Layout &L, int a, int b, const T &v)
+    { out[L.Owner(a, b, mb)].push_back({a, b, v}); };
+    if (fr.depth < leaf_depth)
     {
-      auto send = [&](int a, int b, const T &v)
-      { out[nd->ranks[nd->grid->Owner(a, b)]].push_back({a, b, v}); };
-      for (std::size_t m = 0; m < nd->held.size(); m++)
+      const Node &nd = nodes[leaf_depth - 1 - fr.depth];
+      const Layout &L = layout[nd.id + 1];
+      for (std::size_t m = 0; m < nd.held.size(); m++)
       {
-        const auto [a, b] = nd->ij[m];
-        const T v = held_val[nd->held[m]];
-        send(a, b, v);
+        const auto [a, b] = nd.ij[m];
+        const T v = held_val[nd.held[m]];
+        send(L, a, b, v);
         if (a != b)
         {
-          send(b, a, v);
+          send(L, b, a, v);
         }
       }
-      // The child's Schur complement: the leaf's, or the trailing block of the front below.
-      if (idx == 0)
+    }
+    if (fr.depth == leaf_depth - 1 && leaf && leaf_grid->InGrid())
+    {
+      const Layout &L = layout[nodes.front().id + 1];
+      const auto &S = leaf->SchurBlocks();
+      const int ld = leaf_grid->LeadingDim();
+      for (int c = 0; c < leaf_grid->LocalCols(); c++)
       {
-        if (leaf && leaf_grid->InGrid())
+        const int b = boundary_up[leaf_grid->GlobalCol(c)];
+        for (int r = 0; r < leaf_grid->LocalRows(); r++)
         {
-          const auto &S = leaf->SchurBlocks();
-          const int ld = leaf_grid->LeadingDim();
-          for (int c = 0; c < leaf_grid->LocalCols(); c++)
-          {
-            const int b = boundary_up[leaf_grid->GlobalCol(c)];
-            for (int r = 0; r < leaf_grid->LocalRows(); r++)
-            {
-              send(boundary_up[leaf_grid->GlobalRow(r)], b,
-                   S[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]);
-            }
-          }
+          send(L, boundary_up[leaf_grid->GlobalRow(r)], b,
+               S[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]);
         }
       }
-      else
+    }
+    if (l > 0)
+    {
+      // The front below: its lower triangle (see EliminateFront), then released.
+      Front &ch = fronts[l - 1];
+      if (ch.grid->InGrid())
       {
-        Node &child = nodes[idx - 1];
-        const int cv = static_cast<int>(child.V.size());
-        if (child.grid->InGrid())
+        const Layout &L = layout[layout[ch.id + 1].parent + 1];
+        const int ld = ch.grid->LeadingDim();
+        for (int c = 0; c < ch.grid->LocalCols(); c++)
         {
-          // Its lower triangle (see EliminateFront), with the upper one by symmetry.
-          const int ld = child.grid->LeadingDim();
-          for (int c = 0; c < child.grid->LocalCols(); c++)
+          const int gc = ch.grid->GlobalCol(c) - ch.nv;
+          for (int r = 0; gc >= 0 && r < ch.grid->LocalRows(); r++)
           {
-            const int gc = child.grid->GlobalCol(c) - cv;
-            for (int r = 0; gc >= 0 && r < child.grid->LocalRows(); r++)
+            const int gr = ch.grid->GlobalRow(r) - ch.nv;
+            if (gr >= gc)
             {
-              const int gr = child.grid->GlobalRow(r) - cv;
-              if (gr >= gc)
+              const T &v =
+                  ch.front[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
+              send(L, ch.up[gr], ch.up[gc], v);
+              if (gr != gc)
               {
-                const T &v = child.front[static_cast<std::size_t>(r) +
-                                         static_cast<std::size_t>(c) * ld];
-                send(child.up[gr], child.up[gc], v);
-                if (gr != gc)
-                {
-                  send(child.up[gc], child.up[gr], v);
-                }
+                send(L, ch.up[gc], ch.up[gr], v);
               }
             }
           }
         }
       }
+      std::vector<T>().swap(ch.front);
     }
     {
       const auto in = Exchange(comm, std::move(out));
-      if (nd)
+      if (fr.grid->InGrid())
       {
-        if (idx > 0)
-        {
-          std::vector<T>().swap(nodes[idx - 1].front);  // the child's front, merged
-        }
-        nd->front.assign(nd->grid->LocalSize(), T(0.0));
+        fr.front.assign(fr.grid->LocalSize(), T(0.0));
         for (const auto &e : in)
         {
-          nd->front[nd->grid->LocalIndex(e.a, e.b)] += e.v;
+          fr.front[fr.grid->LocalIndex(e.a, e.b)] += e.v;
         }
       }
     }
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
-    double flops = 0.0, own = std::numeric_limits<double>::max();
-    if (nd)
-    {
-      flops = EliminateFront(*nd->grid, nd->front, static_cast<int>(nd->V.size()),
-                             static_cast<int>(nd->B.size()));
-      flops = (Mpi::Rank(nd->comm) == 0) ? flops : 0.0;  // once per node
-      own = MPI_Wtime() - t_assembled;
-    }
+    double flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb);
+    flops = (Mpi::Rank(fr.comm) == 0) ? flops : 0.0;  // once per front
+    const double own =
+        fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
     t = Wall(comm);
     level_seconds.push_back(t - t_assembled);
     level_flops.push_back(flops);
@@ -956,7 +1129,7 @@ std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclic
   MFEM_VERIFY(grid.Size() == nk, "HierarchicalSchurSolver: the grid is not of its size!");
   // The trailing block of the root's front, to the processes of the grid that hold it: its
   // lower triangle (see EliminateFront), with the upper one by symmetry.
-  const Node &root = nodes.back();
+  const Front &root = fronts.back();
   const int nranks = Mpi::Size(comm);
   std::vector<std::vector<GridEntry<T>>> out(nranks);
   if (root.grid->InGrid())

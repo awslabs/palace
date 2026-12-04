@@ -31,6 +31,10 @@ public:
 
   static constexpr int kMinLocal = 512;
 
+  // The process rows and columns of the grid of an n x n matrix on a communicator of nranks
+  // processes, as the constructor chooses them.
+  static std::array<int, 2> Shape(int nranks, int n, int nproc = 0);
+
   MPI_Comm GetComm() const { return comm; }
   int Size() const { return n; }
   int BlockSize() const { return mb; }

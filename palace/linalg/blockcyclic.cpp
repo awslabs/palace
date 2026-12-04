@@ -69,10 +69,8 @@ int BlockCyclicGrid::LocalCount(int n, int b, int p, int np)
   return (blocks / np) * b + ((p < extra) ? b : (p == extra) ? n % b : 0);
 }
 
-BlockCyclicGrid::BlockCyclicGrid(MPI_Comm comm, int n, int nproc, int mb)
-  : comm(comm), n(n), mb(mb)
+std::array<int, 2> BlockCyclicGrid::Shape(int nranks, int n, int nproc)
 {
-  const int nranks = Mpi::Size(comm), rank = Mpi::Rank(comm);
 #if defined(PALACE_WITH_SCALAPACK)
   if (nproc <= 0)
   {
@@ -81,10 +79,21 @@ BlockCyclicGrid::BlockCyclicGrid(MPI_Comm comm, int n, int nproc, int mb)
   }
   nproc = std::clamp(nproc, 1, nranks);
 #else
+  MFEM_CONTRACT_VAR(nranks);
+  MFEM_CONTRACT_VAR(n);
   nproc = 1;
 #endif
-  nprow = static_cast<int>(std::sqrt(static_cast<double>(nproc)));
-  npcol = nproc / nprow;
+  const int rows = static_cast<int>(std::sqrt(static_cast<double>(nproc)));
+  return {rows, nproc / rows};
+}
+
+BlockCyclicGrid::BlockCyclicGrid(MPI_Comm comm, int n, int nproc, int mb)
+  : comm(comm), n(n), mb(mb)
+{
+  const int rank = Mpi::Rank(comm);
+  const auto shape = Shape(Mpi::Size(comm), n, nproc);
+  nprow = shape[0];
+  npcol = shape[1];
   if (rank < nprow * npcol)
   {
     myrow = rank / npcol;
