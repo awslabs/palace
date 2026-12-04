@@ -144,7 +144,8 @@ struct EdgeChain
   std::vector<std::uint8_t> nearband;
   std::array<std::int8_t, 2> ends{kEndNone, kEndNone};
   // A loop's start rule: 0 = PROVISIONAL, its lexicographically smallest kept node (ruling
-  // P1-R5; the rule of record after reference round 13).
+  // P1-R5). The start is a labelling convention no reading depends on: the statement reads
+  // a loop periodically (W) and the map unrolls its members (WM) (ruling R19I-R42).
   std::int8_t start_rule = 0;
 };
 
