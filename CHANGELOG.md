@@ -184,6 +184,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
     A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
     placement read through a reflected reading frame is tested (ruling P7-R58).
+  - IDENTIFICATION v2, PACKAGE P7, THE SECTIONS AT THEIR STATIONS (commit p7-5; design note
+    7.1, 7.3, 7.4, 7.5, 19.6; rulings P7-R4, P7-R5, P7-R33, P7-R58; reached by unit tests
+    only): a section owner's stretch of a developer list (its build, the device's edge
+    polyline and its span, the metal and substrate sides, each stored group's reading points)
+    cut at the current mesh's nodes on it (read from the nodes), p + 1 Gauss-Legendre
+    stations on each sub-interval and p + 2 beside as the quadrature indicator; at each
+    station the stored 2D wall placed in the plane normal to the edge and cut into straight
+    sub-segments at its turns and contact-run ends; each sub-segment walked through the
+    device cells (the walk's mesh tables, moved unchanged into
+    `identificationv2walkmeshtables.hpp`) and clipped exactly on the walk's lattice (one
+    crossing value for the two cells of a face, a slave face on its master's plane, ties by
+    the perturbed sign); the field read at p + 1 points a piece and interpolated to the
+    Gauss points of every wall segment's part (exact for affine cells); the K-vector by the
+    array core's projection, the groups' potentials by position; the owner's station sums
+    over the stations not clipped (a station whose wall leaves the device by more than
+    DELTA_OUT is CLIPPED, counted, left out: ruling BR-R1 (2a)); a binary64 dump. Bit-equal
+    at every rank count and partition, with and without Nodes (`identificationv2stations.cpp`
+    contraction off; `identificationv2stationwalk.cpp` compiled as the walk's unit). Its
+    fixtures are two synthetic section entries made by the section builder of this tree
+    (`test/identificationv2/p7s/make_sections.py`).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
