@@ -122,6 +122,16 @@ std::vector<SectionStretch> ParseStretchList(const nlohmann::json &list)
       {
         StretchError(where + ": Polyline has a segment of zero length");
       }
+      // Every segment horizontal (the station frame takes n = e_z x t: design note 7.3):
+      // its z the first point's and its plan length above 0. Refused here, on every rank
+      // before any collective (a frame refused on the owner rank alone would leave the
+      // others waiting in the walk's exchange).
+      const double *a = &s.polyline[3 * (k - 1)], *b = &s.polyline[3 * k];
+      if (b[2] != s.polyline[2] || !(std::hypot(b[0] - a[0], b[1] - a[1]) > 0.0))
+      {
+        StretchError(where + ": Polyline: segment " + std::to_string(k - 1) +
+                     " is not horizontal");
+      }
     }
     const auto span = StretchNumbers(e.at("Span"), 2, where + ": Span");
     if (!(span[0] >= 0.0 && span[0] < span[1] && span[1] <= arclengths.back()))

@@ -532,10 +532,11 @@ namespace
 
 using Field = std::function<double(const mfem::Vector &)>;
 
-// One run of the sections at their stations on `mesh` (um; R = 1 um): the owner blocks on
-// the stretches' work, the stations of the current mesh, the field written into H1 of
-// `order` on closed uniform nodes (a polynomial of dyadic coefficients on the dyadic box is
-// then the same bits at every node of every partition), the application.
+// One run of the sections at their stations on `mesh` (its unit length_scale um; R = 1 um):
+// the owner blocks on the stretches' work, the stations of the current mesh, the field g
+// (of the point in um) written into H1 of `order` on closed uniform nodes (a polynomial of
+// dyadic coefficients on the dyadic box is then the same bits at every node of every
+// partition), the application.
 struct StationRun
 {
   std::vector<int> blocks;
@@ -543,29 +544,39 @@ struct StationRun
   std::vector<StretchApplication> apps;
 };
 StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
-                       const HeldEntries &held, const Field &g, int order)
+                       const HeldEntries &held, const Field &g, int order,
+                       double length_scale = 1.0)
 {
   StationRun run;
-  const double R = 1.0, tau = kInFaceToleranceOverR * R;
+  const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = length_scale;
   run.blocks = OwnerBlocks(StretchWork(stretches, R), Mpi::Size(mesh.GetComm()));
-  run.stations = StationsOnMesh(mesh, stretches, run.blocks, order, 1.0, tau);
+  run.stations = StationsOnMesh(mesh, stretches, run.blocks, order, ls, tau);
   mfem::H1_FECollection fec(order, 3, mfem::BasisType::ClosedUniform);
   mfem::ParFiniteElementSpace fes(&mesh, &fec);
   mfem::ParGridFunction u(&fes);
-  mfem::FunctionCoefficient c(g);
+  mfem::FunctionCoefficient c(
+      [&](const mfem::Vector &x)
+      {
+        mfem::Vector um(x);
+        um /= ls;
+        return g(um);
+      });
   u.ProjectCoefficient(c);
   const std::array<const mfem::ParGridFunction *, 1> fields = {&u};
   const std::array<double, 1> excitation = {1.0};
-  run.apps = ApplySectionsAtStations(mesh, stretches, run.blocks, run.stations, held,
-                                     fields, excitation, {tau, kDeltaOutOverR * R, 1.0});
+  run.apps =
+      ApplySectionsAtStations(mesh, stretches, run.blocks, run.stations, held, fields,
+                              excitation, {tau * ls, kDeltaOutOverR * R * ls, ls});
   return run;
 }
 
 // The closed form of one station's load (design note 4.1): b_i = the integral of phi_i g
 // over the placed wall, g evaluated directly, an 8-point rule a wall segment (exact to
-// degree 15).
+// degree 15). With `shear` set: over the wall's part inside the device's wall plane
+// y = 8 + shear z only.
 std::vector<double> ClosedFormLoad(const StoredBuild &b, const Station &st, int metal_side,
-                                   int s_z, const Field &g, double split_z = NAN)
+                                   int s_z, const Field &g, double split_z = NAN,
+                                   double shear = NAN)
 {
   const auto &xy = b.stored.X;
   const std::size_t n = xy.size() / 2;
@@ -585,8 +596,21 @@ std::vector<double> ClosedFormLoad(const StoredBuild &b, const Station &st, int 
     {
       cuts = {0.0, cut, 1.0};
     }
+    // The device's sheared wall: the crossing of y - shear z = 8 cuts the segment too.
+    const auto outside = [&](double lam)
+    { return p[1] + lam * (q[1] - p[1]) - shear * (p[2] + lam * (q[2] - p[2])) - 8.0; };
+    const double wall = outside(0.0) / (outside(0.0) - outside(1.0));
+    if (!std::isnan(shear) && wall > 0.0 && wall < 1.0)
+    {
+      cuts.push_back(wall);
+      std::sort(cuts.begin(), cuts.end());
+    }
     for (std::size_t part = 0; part + 1 < cuts.size(); part++)
     {
+      if (!std::isnan(shear) && outside(0.5 * (cuts[part] + cuts[part + 1])) > 0.0)
+      {
+        continue;
+      }
       const double width = cuts[part + 1] - cuts[part];
       for (std::size_t r = 0; r < rule.x.size(); r++)
       {
@@ -817,6 +841,103 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
   }
 }
 
+namespace
+{
+
+// A run on a mesh in another unit against the um run: the same stations (breakpoints within
+// `bar` of the span), every K-vector and energy and the sums within `bar` relative.
+void CompareUnits(const StationRun &run, const StationRun &reference, double bar)
+{
+  for (const auto &app : run.apps)
+  {
+    const auto &ref =
+        *std::find_if(reference.apps.begin(), reference.apps.end(),
+                      [&](const auto &r) { return r.stretch == app.stretch; });
+    CAPTURE(app.stretch);
+    const auto &bp = run.stations[app.stretch].breakpoints,
+               &bq = reference.stations[app.stretch].breakpoints;
+    REQUIRE(bp.size() == bq.size());
+    for (std::size_t k = 0; k < bp.size(); k++)
+    {
+      CHECK(std::abs(bp[k] - bq[k]) <= bar * (bq.back() - bq.front()));
+    }
+    CHECK(app.clipped == ref.clipped);
+    REQUIRE(app.stations.size() == ref.stations.size());
+    REQUIRE(app.sums.size() == ref.sums.size());
+    // The largest difference of x from y over y's largest magnitude (1 if all zero).
+    const auto off = [](const std::vector<double> &x, const std::vector<double> &y)
+    {
+      REQUIRE(x.size() == y.size());
+      double scale = 0.0, d = 0.0;
+      for (std::size_t k = 0; k < y.size(); k++)
+      {
+        scale = std::max(scale, std::abs(y[k]));
+        d = std::max(d, std::abs(x[k] - y[k]));
+      }
+      return d / ((scale > 0.0) ? scale : 1.0);
+    };
+    const auto energies = [](const std::vector<TypeEnergy> &e)
+    {
+      std::vector<double> v;
+      for (const auto &t : e)
+      {
+        v.push_back(t.energy);
+      }
+      return v;
+    };
+    for (std::size_t j = 0; j < app.stations.size(); j++)
+    {
+      const auto &a = app.stations[j], &r = ref.stations[j];
+      CHECK(a.clipped == r.clipped);
+      CHECK(std::abs(a.uncovered - r.uncovered) <= bar);
+      REQUIRE(a.fields.size() == r.fields.size());
+      for (std::size_t f = 0; f < a.fields.size(); f++)
+      {
+        CHECK(off(a.fields[f].amplitudes, r.fields[f].amplitudes) <= bar);
+        CHECK(off(energies(a.fields[f].energies), energies(r.fields[f].energies)) <= bar);
+      }
+    }
+    for (std::size_t f = 0; f < app.sums.size(); f++)
+    {
+      CHECK(off(app.groups[f].potential, ref.groups[f].potential) <= bar);
+      for (int set = 0; set < 2; set++)
+      {
+        CHECK(off(energies(app.sums[f][set]), energies(ref.sums[f][set])) <= bar);
+      }
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 stations: T-QUAD, the box in mm against the box in um",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The T-QUAD box and its first three stretches (p = 2) with the mesh written in mm
+  // (length_scale 1e-3; the stretches, the groups' points and the field stay in um): the
+  // same stations, every K-vector and energy and the sums of the um run within 1e-13, in
+  // every partition. The mesh's unit enters only the node search and the placement.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}}),
+      Stretch(3, "sec", {2, 1, 1, 18, 1, 1}, 0.5, 15.5, -1, -1, {{9, 4, 1}, {9, -2, 1}}),
+      Stretch(5, "sec", {4, -5, 2, 4, 5, 2}, 0.0, 10.0, 1, 1, {{7, 0, 2}, {1, 0, 2}})};
+  const BoxSpec box, mm = {box.n, box.h * 1.0e-3, {0.0, -8.0e-3, -8.0e-3}};
+  auto um_serial = Box(box, false), mm_serial = Box(mm, false);
+  mfem::ParMesh um_whole(MPI_COMM_SELF, um_serial), mm_whole(MPI_COMM_SELF, mm_serial);
+  const auto reference = RunStations(um_whole, stretches, held, Quadratic, 2);
+  CHECK(reference.stations[0].stations.size() == 10u * 7);
+  CompareUnits(RunStations(mm_whole, stretches, held, Quadratic, 2, 1.0e-3), reference,
+               1.0e-13);
+  ForEachPartition([&](bool renumbered) { return Box(mm, renumbered); },
+                   [&](mfem::ParMesh &mesh)
+                   {
+                     CompareUnits(RunStations(mesh, stretches, held, Quadratic, 2, 1.0e-3),
+                                  reference, 1.0e-13);
+                   });
+}
+
 TEST_CASE(
     "IdentificationV2 stations: T-QUAD, a field with a kink at a cell face in the wall",
     "[identificationv2][Serial][Parallel]")
@@ -918,6 +1039,54 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
   ForEachPartition(
       [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)
       { CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2), reference); });
+  // THE CLIP BAR ITSELF: the box sheared (y += z / 2: its wall y = 8 + z / 2) and two
+  // stretches along x at y0 = 3.5 + d: every station's square crosses the wall at its lower
+  // outer corner only, uncovered 3 d um (2 d of the outer side, d of the bottom one).
+  // d = 1/64: 0.047 um, between the bar 0.01 R and 0.1 R: CLIPPED; d = 1/512: 0.0059 um,
+  // below the bar: served, its load the closed form of its inside part within 1e-12.
+  const auto sheared = [&](bool renumbered)
+  { return Rebuilt(Box(box, false), renumbered, [](double *x) { x[1] += 0.5 * x[2]; }); };
+  const std::vector<SectionStretch> pokes = {
+      Stretch(4, "sec", {0, 3.515625, 0, 20, 3.515625, 0}, 1.0, 19.0, 1, 1,
+              {{10, -5, 0}, {10, 1, 0}}),
+      Stretch(7, "sec", {0, 3.501953125, 0, 20, 3.501953125, 0}, 1.0, 19.0, 1, 1,
+              {{10, -5, 0}, {10, 1, 0}})};
+  auto poke_serial = sheared(false);
+  mfem::ParMesh poke_whole(MPI_COMM_SELF, poke_serial);
+  const auto poked = RunStations(poke_whole, pokes, held, Quadratic, 2);
+  const auto &sec = held.builds.at("sec");
+  double load_off = 0.0, uncovered_off = 0.0;
+  for (std::size_t i = 0; i < 2; i++)
+  {
+    const double want = 3.0 * ((i == 0) ? 1.0 / 64 : 1.0 / 512);
+    const auto &pa = poked.apps.at(i);
+    const auto &ps = poked.stations.at(i).stations;
+    REQUIRE(pa.stations.size() == ps.size());
+    CHECK(pa.clipped[0] + pa.clipped[1] == ((i == 0) ? ps.size() : 0u));
+    for (std::size_t j = 0; j < ps.size(); j++)
+    {
+      uncovered_off = std::max(uncovered_off, std::abs(pa.stations[j].uncovered - want));
+      CHECK(pa.stations[j].clipped == (i == 0));
+      if (i == 1)
+      {
+        const auto want_load = ClosedFormLoad(sec, ps[j], 1, 1, Quadratic, NAN, 0.5);
+        const auto &got = pa.stations[j].fields.at(0).load;
+        REQUIRE(got.size() == want_load.size());
+        double scale = 0.0, d = 0.0;
+        for (std::size_t k = 0; k < got.size(); k++)
+        {
+          scale = std::max(scale, std::abs(want_load[k]));
+          d = std::max(d, std::abs(got[k] - want_load[k]));
+        }
+        load_off = std::max(load_off, d / scale);
+      }
+    }
+  }
+  CHECK(uncovered_off <= 1.0e-9);
+  CHECK(load_off <= 1.0e-12);
+  Report("clip-bar-served-load", load_off);
+  ForEachPartition(sheared, [&](mfem::ParMesh &mesh)
+                   { CompareRuns(RunStations(mesh, pokes, held, Quadratic, 2), poked); });
 }
 
 namespace
@@ -1224,6 +1393,42 @@ TEST_CASE("IdentificationV2 stations: the developer stretch list and its refusal
   json twice = good;
   twice["Stretches"].push_back(good["Stretches"][0]);
   CHECK_THROWS_WITH(ParseStretchList(twice), Catch::Matchers::ContainsSubstring("Owner"));
+}
+
+TEST_CASE("IdentificationV2 stations: a segment not horizontal stops the run on every rank",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A tilted polyline (its second segment climbs 1 um) and a vertical one (zero plan
+  // length), each spanned across that segment: the list is refused on every rank, by name,
+  // before any collective. Without it the owner rank alone would refuse the station's frame
+  // and the others would wait in the walk's exchange (a hang: the test's launch carries the
+  // time limit, not the product); the tilted one would be served with a wall not normal to
+  // the edge. Every rank counts its refusal by name; their sum is the rank count.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  json list = json::parse(R"({"Stretches": [{"Owner": 0, "Build": "sec", "Polyline": [],
+      "Span": [1.0, 12.0], "MetalSide": 1, "SubstrateSide": 1,
+      "GroupPoints": [[[10, -5, 0]], [[10, 5, 0]]]}]})");
+  for (const auto &polyline : {json::parse("[[0, 0, 0], [10, 0, 0], [20, 0, 1]]"),
+                               json::parse("[[0, 0, 0], [10, 0, 0], [10, 0, 4]]")})
+  {
+    list["Stretches"][0]["Polyline"] = polyline;
+    int named = 0;
+    try
+    {
+      const auto stretches = ParseStretchList(list);
+      auto serial = Box(BoxSpec{}, false);
+      mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+      RunStations(mesh, stretches, held, Quadratic, 2);
+    }
+    catch (const std::exception &e)
+    {
+      named = std::string(e.what()).find("Polyline: segment 1 is not horizontal") !=
+              std::string::npos;
+    }
+    Mpi::GlobalSum(1, &named, MPI_COMM_WORLD);
+    CHECK(named == Mpi::Size(MPI_COMM_WORLD));
+  }
 }
 
 TEST_CASE(

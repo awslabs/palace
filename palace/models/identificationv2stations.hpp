@@ -96,6 +96,11 @@ std::array<double, 3> PlacedKnot(const StationFrame &frame, const double *xy,
 // at the last, the projection between), its unit inward normal in the section frame (the
 // knots run counterclockwise: page N5). The same for every station. Throws on a wall with
 // no break, fewer than three knots or a segment of zero length.
+// kWallTurnBar's basis: it bounds the sine of a turn. Knots written along one straight side
+// turn by round-off only (a few 1e-16 in binary64, 1e3 times below the bar); the corners of
+// the stored section squares turn by 90 deg. A turn below the bar taken as straight moves a
+// knot off its run's line by at most 1e-12 of the segment's length: the load b moves by
+// that order relative, far below the model's accuracy.
 inline constexpr double kWallTurnBar = 1.0e-12;
 struct WallSubSegment
 {
@@ -243,6 +248,8 @@ struct StationRecord
 // and THE STATION SUMS U_T over the stations not clipped, of the p + 1 stations [0] and of
 // the p + 2 [1], each summed over the sub-intervals in order, a sub-interval's stations in
 // Gauss order: w_j E_T(j), J; the clipped stations' count and weight (um) per set.
+// On a clipped stretch the two sets leave out different lengths, so their difference is
+// no indicator until p7-7's fallback serves the clipped weights of both (owed to p7-7).
 struct StretchApplication
 {
   std::size_t stretch = 0;
