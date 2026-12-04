@@ -11,6 +11,7 @@
 #include <array>
 #include <complex>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include "linalg/blockcyclic.hpp"
 #include "linalg/mumpsschur.hpp"
@@ -29,14 +30,16 @@ namespace palace
 // the separators of its internal nodes; the extra unknowns that border the system join the
 // root's separator. Each leaf is condensed by MUMPS on its processes onto its boundary (the
 // rows of the separators above it and of the Schur variables that its entries couple to),
-// with its factors discarded. Each internal node, from the deepest to the root, adds up its
-// entries and its children's Schur complements into its front (its separator and its
-// boundary) on a grid of its processes, where ScaLAPACK eliminates the separator densely
-// (by LU, pivoting within it), which leaves its Schur complement on its boundary (computed
-// on its lower triangle, as it is symmetric). The root's boundary is the Schur variables,
-// so that its front leaves the Schur complement. With the factors discarded, it does no
-// solves. Each factorization prints the time of the leaves, of each level of fronts and of
-// the exchanges between them.
+// with its factors discarded: at first on the processes of its rows, then, where the
+// leaves' first factorizations took uneven times, on processes in proportion to them (see
+// BalancedLeafProcesses), each leaf's entries sent there. Each internal node, from the
+// deepest to the root, adds up its entries and its children's Schur complements into its
+// front (its separator and its boundary) on a grid of its processes, where ScaLAPACK
+// eliminates the separator densely (by LU, pivoting within it), which leaves its Schur
+// complement on its boundary (computed on its lower triangle, as it is symmetric). The
+// root's boundary is the Schur variables, so that its front leaves the Schur complement.
+// With the factors discarded, it does no solves. Each factorization prints the time of the
+// leaves, of each level of fronts and of the exchanges between them.
 //
 template <typename T>
 class HierarchicalSchurSolverT : public SchurFactorization<T>
@@ -79,14 +82,37 @@ public:
   void Expand(const std::vector<T> &u, const std::vector<VecType *> &X) override;
 
   // The rows of the root's separator, the number of leaves, the internal nodes above the
-  // leaf of this process, and the interior and boundary rows of its leaf.
+  // leaf of this process, and the processes of the leaf it factors.
   int SeparatorRows() const { return ns; }
   int NumLeaves() const { return num_leaves; }
   int NumAncestors() const { return static_cast<int>(nodes.size()); }
-  long long LeafInteriorRows() const { return n_interior; }
-  int LeafBoundaryRows() const { return static_cast<int>(boundary.size()); }
+  int LeafProcesses() const { return leaf_np[work_leaf]; }
+
+  // The processes of each leaf from the next factorization on, the leaves in the order of
+  // their first processes in the tree, each on a contiguous range of the processes in that
+  // order (the same on every process; at least one each, all of them in all).
+  void RebalanceLeaves(const std::vector<int> &processes);
+
+  // The processes of each leaf for the time its first factorization took on its processes
+  // (seconds) and the growth of their peak memory there (bytes, added up): in proportion to
+  // its share of the work (its time by its processes) or of the memory, the larger, as the
+  // fronts are placed. Empty unless the slowest leaf, of a second at least, would take a
+  // tenth less, at its work over its new processes.
+  static std::vector<int> BalancedLeafProcesses(const std::vector<double> &seconds,
+                                                const std::vector<int> &processes,
+                                                const std::vector<double> &memory,
+                                                int nranks);
 
 private:
+  // A row's node in the tree (that of its separator or its leaf; the root's for an extra
+  // unknown that borders the system), or kSchurNode for a Schur variable; and its position
+  // in its leaf's interior (or -1).
+  struct RowInfo
+  {
+    int node;
+    long long pos;
+  };
+
   // A node of the tree with a dense front, above the leaf of this process (or the root's
   // front alone, when the tree is one leaf): the processes of its subtree (global ranks,
   // ascending), its separator V and its boundary B (global rows; V ascending, B ascending
@@ -130,32 +156,76 @@ private:
     std::vector<int> up;
   };
 
-  // Factor the leaf (anew unless first), then add up and eliminate the fronts from the
-  // deepest node to the root, and print the time of the stages.
+  // Factor the leaf (anew unless first, on its new processes if it is rebalanced), then add
+  // up and eliminate the fronts from the deepest node to the root, and print the time of
+  // the stages.
   void Factor(bool first);
+
+  // The process of a row, and what this process knows of a row: its own, or one of another
+  // process in its entries.
+  int Owner(HYPRE_BigInt g) const;
+  RowInfo Row(HYPRE_BigInt g) const;
+
+  // The leaves' entries to the processes of their leaves (leaf_ranks): the leaf this
+  // process factors, on its communicator, the rows of the entries it gives MUMPS there, and
+  // the leaf's boundary. Collective.
+  void RouteLeaves();
+
+  // The values of the leaf entries that this process gives MUMPS, in their order.
+  // Collective.
+  std::vector<T> LeafValues() const;
+
+  // The partial factorization of the leaf that this process factors, at the current values,
+  // with the tree's order of its interior from the processes of its rows. Collective.
+  void MakeLeaf();
 
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
   int mb, nk, ns = 0, num_leaves = 1, levels = 0, leaf_depth = 0;
-  long long n_interior = 0;
+
+  // The rows: the first of each process (in rank order) and this process's, the node of
+  // each of these, its position in its leaf's interior (-1 if none) and in the tree's order
+  // of its leaf; and what this process knows of the rows of other processes in its entries.
+  std::vector<HYPRE_BigInt> row_start;
+  HYPRE_BigInt row0 = 0;
+  std::vector<int> row_node, tree_pos;
+  std::vector<long long> vpos;
+  std::unordered_map<HYPRE_BigInt, RowInfo> remote;
+
+  // The leaves, in the order of their first processes: each one's node, its parent (-1 for
+  // a tree of one leaf), its depth and its interior rows, and its processes (ascending;
+  // those of its rows at first, then contiguous ranges in the order of the leaves) and
+  // their number (pending: that of the next factorization, if it changes); and the index of
+  // the leaf of each node (-1 for an internal node). The leaf of this process's rows
+  // (home_leaf), of which the first process of these rows has the boundary's rows in the
+  // parent's front, and the leaf it factors (work_leaf).
+  std::vector<int> leaf_node, leaf_parent, leaf_depths, leaf_np, pending, leaf_of;
+  std::vector<std::vector<int>> leaf_ranks;
+  std::vector<long long> leaf_rows;
+  int home_leaf = 0, work_leaf = 0, home_first = 0;
 
   // The time of the leaves' analyses and first factorizations, on all the processes, and of
   // this process's leaf.
   double leaf_seconds = 0.0, leaf_own_seconds = 0.0;
 
-  // The values in the order of the input, and where each goes: the entries that this
-  // process holds itself (to_held), those it sends to the process that holds them
-  // (to_send, send_cnt per process), whose values it receives (recv_cnt per process), held
-  // in that order after its own (the held values).
+  // The entries in the order of the input (rows and columns, 1-based, and values), and
+  // where each goes. Those of the nodes with a front: the entries that this process holds
+  // itself (to_held), those it sends to the process that holds them (to_send, send_cnt per
+  // process), whose values it receives (recv_cnt per process), held in that order after its
+  // own (the held values). Those of the leaves, to the processes that give them to MUMPS
+  // (leaf_send, by process, leaf_send_cnt per process).
+  std::vector<int> irn, jcn;
   std::vector<T> val, held_val;
-  std::vector<std::size_t> to_held, to_send;
-  std::vector<int> send_cnt, recv_cnt;
+  std::vector<std::size_t> to_held, to_send, leaf_send;
+  std::vector<int> send_cnt, recv_cnt, leaf_send_cnt;
 
-  // The leaf: the positions in its entries of the held values assigned to it, its boundary
-  // (global rows, ascending) and their rows in its parent's front, the grid of its Schur
-  // complement and its partial factorization (none if it has no boundary).
-  std::vector<std::size_t> leaf_held, leaf_pos;
-  std::vector<HYPRE_BigInt> boundary;
-  std::vector<int> boundary_up;
+  // The leaf of this process's rows: its boundary (global rows, ascending) and their rows
+  // in its parent's front. The leaf that this process factors: the rows of the entries it
+  // gives MUMPS (positions in the interior, or -1 - g for a row g of the boundary; until it
+  // is factored), its boundary and their rows in its parent's front, the grid of its Schur
+  // complement and its partial factorization (none if it has no boundary or interior).
+  std::vector<HYPRE_BigInt> boundary, work_boundary;
+  std::vector<int> boundary_up, work_up;
+  std::vector<std::array<long long, 2>> leaf_keys;
   std::unique_ptr<BlockCyclicGrid> leaf_grid;
   std::unique_ptr<MumpsSchurSolverT<T>> leaf;
 

@@ -8337,9 +8337,14 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
   // coupled to the first DOF of each process (whose entries that process gives, off its
   // rows), as the environment's system is by its right-hand sides (a Schur variable) or by
   // a wave port's modal unknown (eliminated, at the root's separator): the Schur complement
-  // of the hierarchical engine against MUMPS's, at the first values and refactored.
-  const bool extra_schur = GENERATE(true, false), merged = GENERATE(false, true);
-  CAPTURE(extra_schur, merged);
+  // of the hierarchical engine against MUMPS's, at the first values and refactored twice.
+  // The tree's leaves are of one process, of about three processes' rows, or one of all of
+  // them. With two leaves or more, of several processes (from 4 processes, and at different
+  // depths from 6), the first refactor moves them to other processes (one each, but the
+  // last, with the rest), with their entries, as rebalanced leaves are.
+  const bool extra_schur = GENERATE(true, false);
+  const int leaf_procs = GENERATE(1, 3, 0);  // 0: all the processes
+  CAPTURE(extra_schur, leaf_procs);
   auto pmesh = MakeSplitCube(4);
   mfem::ND_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
@@ -8405,11 +8410,10 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
     coo.val.push_back(extra_schur ? T(0.0) : T(10.0, 1.0));
   }
   const int n_loc = nt + (last_rank ? 1 : 0);
-  // Leaves of one process, or one leaf of all of them.
-  const auto tree = merged ? NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
-                                              *fes.Dof_TrueDof_Matrix(), schur_vars, n_glob)
-                           : NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
-                                              *fes.Dof_TrueDof_Matrix(), schur_vars);
+  const long long leaf_rows =
+      (leaf_procs == 1) ? 0 : ((leaf_procs > 1) ? leaf_procs * n_glob / nranks : n_glob);
+  const auto tree = NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
+                                     *fes.Dof_TrueDof_Matrix(), schur_vars, leaf_rows);
   auto ref_coo = coo;
   // Each factorization prints the time of its stages once, and the first its setup too.
   auto count = [](const std::string &out, const std::string &line)
@@ -8433,13 +8437,14 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
     CHECK(count(first, "Hierarchical condensation in ") == 1);
     CHECK(count(first, " set up in ") == 1);
   }
-  if (merged && nranks > 1)
+  if (leaf_procs != 1 && nranks > 1)
   {
     CHECK(engine->NumLeaves() < nranks);
   }
   ComplexMumpsSchurSolver mumps(comm, n_glob, n_loc, std::move(ref_coo), schur_vars, 0.0,
                                 true, false);
-  for (int k = 0; k < 2; k++)
+  const int nl = engine->NumLeaves();
+  for (int k = 0; k < 3; k++)
   {
     const auto S = engine->ReleaseSchur(), R = mumps.ReleaseSchur();
     if (Mpi::Root(comm))
@@ -8453,6 +8458,12 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
       }
       CAPTURE(k, d, m);
       CHECK(d <= 1.0e-10 * m);
+    }
+    if (k == 0 && nl > 1)
+    {
+      std::vector<int> processes(nl, 1);
+      processes.back() = nranks - (nl - 1);
+      engine->RebalanceLeaves(processes);
     }
     for (auto &v : engine->Values())
     {
@@ -8468,8 +8479,35 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
       CHECK(count(again, "Hierarchical condensation in ") == 1);
       CHECK(count(again, " set up in ") == 0);
     }
+    if (nl > 1)
+    {
+      CHECK(engine->LeafProcesses() ==
+            ((Mpi::Rank(comm) < nl - 1) ? 1 : nranks - (nl - 1)));
+    }
     mumps.Refactor();
   }
+}
+
+TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
+          "[substructure][Serial]")
+{
+  // The processes of each leaf for its time on its processes and its memory: in proportion
+  // to the larger of its shares of the work (process-seconds) and of the memory, if the
+  // slowest leaf, of a second at least, gains a tenth.
+  using Solver = HierarchicalSchurSolver;
+  CHECK(Solver::BalancedLeafProcesses({10.0, 10.0}, {4, 4}, {1.0, 1.0}, 8).empty());
+  CHECK(Solver::BalancedLeafProcesses({0.9, 0.1}, {4, 4}, {1.0, 1.0}, 8).empty());
+  CHECK(Solver::BalancedLeafProcesses({10.0}, {8}, {1.0}, 8).empty());
+  // 50 and 40 process-seconds on 10 processes: 6 and 4, the second leaf then as slow.
+  CHECK(Solver::BalancedLeafProcesses({10.0, 8.0}, {5, 5}, {1.0, 1.0}, 10).empty());
+  // 40, 20, 20 and 8 process-seconds on 16 processes: by the work alone (the memory in
+  // proportion to it), then with even memory, whose share protects the last leaf.
+  CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
+                                      {40.0, 20.0, 20.0, 8.0},
+                                      16) == std::vector<int>{7, 4, 4, 1});
+  CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
+                                      {1.0, 1.0, 1.0, 1.0},
+                                      16) == std::vector<int>{6, 4, 3, 3});
 }
 #endif
 
