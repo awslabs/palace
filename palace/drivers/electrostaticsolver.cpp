@@ -12,6 +12,7 @@
 #include "linalg/errorestimator.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
+#include "models/cutcelloutput.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/postoperator.hpp"
 #include "models/surfaceparticipationtable.hpp"
@@ -1108,6 +1109,14 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   {
     Mpi::Print(laplace_op.GetComm(), "\n{}\n",
                ResponseArchiveSummary(response_archive_settings));
+  }
+  if (iodata.solver.electrostatic.cell_matrix)
+  {
+    // The cut-cell matrix rides the response matrix's own path; its cells are checked
+    // before the solve.
+    MFEM_VERIFY(!response_archive_settings.Active(),
+                "Electrostatic \"CellMatrix\" is not served in a response-archive mode!");
+    cutcell::ConfiguredCells(iodata, mesh.back()->Get());
   }
   const bool archive_reduce_only = response_archive_settings.reduce_only;
   decltype(laplace_op.GetStiffnessMatrix()) K;
@@ -4422,6 +4431,16 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   if (root)
   {
     domain_output.WriteFullTableTrunc();
+  }
+  if (iodata.solver.electrostatic.cell_matrix)
+  {
+    std::vector<const mfem::Vector *> fields;
+    for (const auto &v : V_local)
+    {
+      fields.push_back(&v);
+    }
+    cutcell::WriteCellMatrices(iodata, laplace_op.GetMaterialOp(), *V_gf.ParFESpace(),
+                               fields, basis_indices, post_dir);
   }
 }
 
