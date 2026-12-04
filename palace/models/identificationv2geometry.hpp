@@ -79,10 +79,11 @@ struct EdgeClassification
   // The welded nodes, in the lexicographic order of their positions (bits, x, then y, z).
   std::vector<Point3> node;
   // The sub-edges of the common subdivision of the merged boundary triangles (node ids
-  // a < b, increasing), their class, m(e), conductor (-1 for none) and n_metal.
+  // a < b, increasing), their class, m(e), metal attribute (the smallest metal attribute
+  // over the sub-edge's metal incidences, -1 for none; not a conductor: P5-R1) and n_metal.
   std::vector<std::array<std::int64_t, 2>> edge;
   std::vector<std::int8_t> edge_class, edge_m;
-  std::vector<int> conductor;
+  std::vector<int> metal_attribute;
   std::vector<Point3> n_metal;
   // The DIEL and DIEL-UNDECIDED edges of the interface surface's own subdivision, their
   // class and their m(e) on that surface.
@@ -169,9 +170,10 @@ PerimeterLengths EdgeLengths(const EdgeClassification &classification);
 // numbering. Per chain: CSR offsets of its raw nodes and of its kept raw indices, the
 // loop flag, the two end kinds, a loop's start as a raw index (-1 open) and its rule. Per
 // raw node: welded position, fixed, near-tolerance band. Per raw piece (n of a loop's n
-// nodes, n - 1 of an open chain's): class, conductor, n_metal. The classified edges but
-// INTERIOR and NONE (the metal ones S, P, C, W, UNDECIDED in sub-edge order, then DIEL and
-// DIEL-UNDECIDED with their surface's m): nodes into node_xyz, class, m, conductor. Per
+// nodes, n - 1 of an open chain's): class, metal attribute, n_metal. The classified edges
+// but INTERIOR and NONE (the metal ones S, P, C, W, UNDECIDED in sub-edge order, then DIEL
+// and DIEL-UNDECIDED with their surface's m): nodes into node_xyz, class, m, metal
+// attribute. Per
 // UNDECIDED or DIEL-UNDECIDED edge (its rank in that list): the midpoint and the unit
 // direction from its lexicographically smaller end; and (edge, chain, end) for every chain
 // end of kind END on an UNDECIDED edge's node (end 0 = the chain's first node).
@@ -180,7 +182,7 @@ struct EdgeStageDump
   std::vector<std::int64_t> chain_offsets, kept_offsets, kept, loop_start;
   std::vector<std::uint8_t> chain_loop, raw_fixed, raw_nearband;
   std::vector<std::int8_t> chain_ends, start_rule, piece_class, edge_class, edge_m;
-  std::vector<std::int32_t> piece_conductor, edge_conductor;
+  std::vector<std::int32_t> piece_metal_attribute, edge_metal_attribute;
   std::vector<double> raw_xyz, piece_nmetal, node_xyz, undecided_mid, undecided_dir;
   std::vector<std::int64_t> edge_nodes, undecided_edge, undecided_ends;
 };

@@ -93,7 +93,7 @@ TEST_CASE("IdentificationV2 edges: every metal class on hand-built triangles",
   const long w = EdgeIndex(e, {0, 0, 0}, {0, 2, 0});
   REQUIRE(w >= 0);
   CHECK(e.edge_m[w] == 3);
-  CHECK(e.conductor[w] == 3);
+  CHECK(e.metal_attribute[w] == 3);
   const long s = EdgeIndex(e, {0, 0, 0}, {2, 0, 0});
   REQUIRE(s >= 0);
   CHECK(e.n_metal[s] == Point3{0.0, 1.0, 0.0});
@@ -221,7 +221,7 @@ TEST_CASE("IdentificationV2 edges: the weld is the transitive closure at the sma
   CHECK((chains.chains.size() == 1 && chains.loops == 1 && chains.kept_nodes == 4));
 }
 
-TEST_CASE("IdentificationV2 edges: the conductor is the smallest attribute (C2)",
+TEST_CASE("IdentificationV2 edges: the metal attribute is the smallest attribute (C2)",
           "[identificationv2][Serial]")
 {
   for (const bool reversed : {false, true})
@@ -231,7 +231,7 @@ TEST_CASE("IdentificationV2 edges: the conductor is the smallest attribute (C2)"
     Add(t, {0, 0, 0, 1, 0, 0, 0, 1, 0}, reversed ? 5 : 7, identv2::kKindMetal);
     Add(t, {1, 0, 0, 0, 1, 0, 0, 0, 0}, reversed ? 7 : 5, identv2::kKindMetal);
     // Two non-coincident metal triangles on the same side of one edge (MINOR-2): one
-    // half-plane, conductor 3 = the smaller attribute, whichever incidence comes first.
+    // half-plane, metal attribute 3 = the smaller one, whichever incidence comes first.
     Add(t, {5, 0, 0, 6, 0, 0, 5.5, 1, 0}, reversed ? 3 : 4, identv2::kKindMetal);
     Add(t, {6, 0, 0, 5, 0, 0, 5.5, 0.5, 0}, reversed ? 4 : 3, identv2::kKindMetal);
     const EdgeClassification e = identv2::ClassifyBoundaryTriangles(t, 6.0, 1.9);
@@ -240,8 +240,9 @@ TEST_CASE("IdentificationV2 edges: the conductor is the smallest attribute (C2)"
     const long a = EdgeIndex(e, {0, 0, 0}, {1, 0, 0}),
                b = EdgeIndex(e, {5, 0, 0}, {6, 0, 0});
     REQUIRE((a >= 0 && b >= 0));
-    CHECK(e.conductor[a] == 5);
-    CHECK((e.conductor[b] == 3 && e.edge_m[b] == 1 && e.edge_class[b] == identv2::kClassS));
+    CHECK(e.metal_attribute[a] == 5);
+    CHECK((e.metal_attribute[b] == 3 && e.edge_m[b] == 1 &&
+           e.edge_class[b] == identv2::kClassS));
     CHECK(e.edge_attribute_differs == 1);
   }
 }
@@ -317,8 +318,8 @@ TEST_CASE("IdentificationV2 edges: base 12's nonconforming layouts equal P1's or
   // T7 (MAJOR-1): base 12's test_nonconforming layouts, each conforming and with hanging
   // nodes (tools/make_t7_arrays.py of lane idv2-p1), fed as arrays; the oracle = classify
   // without smooth_folds on the same arrays. Every sub-edge's end positions (bits), class
-  // and conductor equal, n_metal to 1e-12, the dielectric edges equal; then the test's own
-  // claim: the class lengths of the two meshes equal, and its expected lengths.
+  // and metal attribute equal, n_metal to 1e-12, the dielectric edges equal; then the
+  // test's own claim: the class lengths of the two meshes equal, and its expected lengths.
   int files = 0;
   for (const auto &entry : fs::directory_iterator(T7Dir()))
   {
@@ -336,14 +337,15 @@ TEST_CASE("IdentificationV2 edges: base 12's nonconforming layouts equal P1's or
       double X = 0.0, R = 0.0;
       const auto e = identv2::ClassifyBoundaryTriangles(FromArrays(a, tag, X, R), X, R);
       const auto cls = npy::Float64Values(a.at(tag + "__edge_class"));
-      const auto conductor = npy::Float64Values(a.at(tag + "__edge_conductor"));
+      const auto attribute =
+          npy::Float64Values(a.at(tag + "__edge_conductor"));  // stored name
       const auto n_metal = npy::Float64Values(a.at(tag + "__edge_nmetal"));
       REQUIRE(Rows(e, e.edge) == npy::Float64Values(a.at(tag + "__edge_xyz")));
       CHECK(Rows(e, e.diel_edge) == npy::Float64Values(a.at(tag + "__diel_xyz")));
       std::size_t bad = 0;
       for (std::size_t i = 0; i < e.edge.size(); i++)
       {
-        bad += (e.edge_class[i] != cls[i]) || (e.conductor[i] != conductor[i]);
+        bad += (e.edge_class[i] != cls[i]) || (e.metal_attribute[i] != attribute[i]);
         for (int c = 0; c < 3 && e.edge_m[i] == 1; c++)
         {
           bad += !(std::abs(e.n_metal[i][c] - n_metal[3 * i + c]) <= 1e-12);
@@ -398,7 +400,8 @@ TEST_CASE("IdentificationV2 edges: the output is free of the order and of the or
   const auto e = identv2::ClassifyBoundaryTriangles(t, X, R);
   const auto ep = identv2::ClassifyBoundaryTriangles(p, X, R);
   CHECK((ep.node == e.node && ep.edge == e.edge && ep.edge_class == e.edge_class));
-  CHECK((ep.edge_m == e.edge_m && ep.conductor == e.conductor && ep.n_metal == e.n_metal));
+  CHECK((ep.edge_m == e.edge_m && ep.metal_attribute == e.metal_attribute &&
+         ep.n_metal == e.n_metal));
   CHECK((ep.diel_edge == e.diel_edge && ep.diel_class == e.diel_class));
   const auto em = identv2::ClassifyBoundaryTriangles(m, X_moved, R);
   CHECK(em.edge == e.edge);

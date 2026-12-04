@@ -398,7 +398,8 @@ std::size_t EdgeEnd(const std::vector<Incidence> &inc, std::size_t i)
 }
 
 // The sub-edges of the merged boundary triangles with their classes (design note 1.3-1.5);
-// the conductor is the smallest attribute over the edge's metal incidences (C2, MINOR-2).
+// the metal attribute is the smallest attribute over the edge's metal incidences (C2,
+// MINOR-2; not a conductor: P5-R1).
 void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
                    EdgeClassification &out)
 {
@@ -437,7 +438,7 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
     out.edge.push_back({inc[i].lo, inc[i].hi});
     out.edge_class.push_back(EdgeClassOf(h, truncation, port));
     out.edge_m.push_back(static_cast<std::int8_t>(std::min(h.m, 127)));
-    out.conductor.push_back(lowest);
+    out.metal_attribute.push_back(lowest);
     out.n_metal.push_back(h.n_metal);
     out.edge_attribute_differs += (lowest != highest);
     out.edge_truncation.push_back(truncation);

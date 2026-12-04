@@ -159,13 +159,13 @@ void AddDumpArrays(const EdgeStageDump &d, std::map<std::string, std::string> &f
   files["loop_start.npy"] = NpyFile("<i8", {n}, d.loop_start);
   files["start_rule.npy"] = NpyFile("<i1", {n}, d.start_rule);
   files["piece_class.npy"] = NpyFile("<i1", {M}, d.piece_class);
-  files["piece_conductor.npy"] = NpyFile("<i4", {M}, d.piece_conductor);
+  files["piece_metal_attribute.npy"] = NpyFile("<i4", {M}, d.piece_metal_attribute);
   files["piece_nmetal.npy"] = NpyFile("<f8", {M, 3}, d.piece_nmetal);
   files["edge_nodes.npy"] = NpyFile("<i8", {E, 2}, d.edge_nodes);
   files["node_xyz.npy"] = NpyFile("<f8", {d.node_xyz.size() / 3, 3}, d.node_xyz);
   files["edge_class.npy"] = NpyFile("<i1", {E}, d.edge_class);
   files["edge_m.npy"] = NpyFile("<i1", {E}, d.edge_m);
-  files["edge_conductor.npy"] = NpyFile("<i4", {E}, d.edge_conductor);
+  files["edge_metal_attribute.npy"] = NpyFile("<i4", {E}, d.edge_metal_attribute);
   files["undecided_edge.npy"] = NpyFile("<i8", {U}, d.undecided_edge);
   files["undecided_mid.npy"] = NpyFile("<f8", {U, 3}, d.undecided_mid);
   files["undecided_dir.npy"] = NpyFile("<f8", {U, 3}, d.undecided_dir);

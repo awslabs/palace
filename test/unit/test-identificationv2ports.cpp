@@ -226,7 +226,7 @@ struct ChainRow
   std::vector<Point3> raw, kept;
   bool loop = false;
   std::array<int, 2> ends{0, 0};
-  int conductor = -1;
+  int metal_attribute = -1;
 };
 
 // The chains in the oracle's order (by their sorted raw positions).
@@ -235,7 +235,8 @@ std::vector<ChainRow> Rows(const EdgeClassification &c, const ChainSet &s)
   std::vector<ChainRow> rows;
   for (const auto &ch : s.chains)
   {
-    ChainRow r{{}, {}, ch.loop, {ch.ends[0], ch.ends[1]}, c.conductor[ch.piece.at(0)]};
+    ChainRow r{
+        {}, {}, ch.loop, {ch.ends[0], ch.ends[1]}, c.metal_attribute[ch.piece.at(0)]};
     for (const auto v : ch.node)
     {
       r.raw.push_back(c.node[v]);
@@ -267,8 +268,8 @@ std::vector<double> Flat(const std::vector<ChainRow> &rows, bool kept)
   return out;
 }
 
-// The edge rows (6 end positions, class, conductor) of the metal sub-edges, the n_metal
-// of those with one metal half-plane, and the dielectric edges' end positions.
+// The edge rows (6 end positions, class, metal attribute) of the metal sub-edges, the
+// n_metal of those with one metal half-plane, and the dielectric edges' end positions.
 std::vector<double> EdgeRows(const EdgeClassification &c, const std::vector<double> &oracle,
                              std::size_t &nmetal_bad)
 {
@@ -284,7 +285,7 @@ std::vector<double> EdgeRows(const EdgeClassification &c, const std::vector<doub
     {
       rows.insert(rows.end(), c.node[v].begin(), c.node[v].end());
     }
-    rows.insert(rows.end(), {double(c.edge_class[i]), double(c.conductor[i])});
+    rows.insert(rows.end(), {double(c.edge_class[i]), double(c.metal_attribute[i])});
     for (std::size_t d = 0; d < 3 && c.edge_m[i] == 1 && 11 * k + 10 < oracle.size(); d++)
     {
       nmetal_bad += !(std::abs(c.n_metal[i][d] - oracle[11 * k + 8 + d]) <= 1e-12);
@@ -294,7 +295,7 @@ std::vector<double> EdgeRows(const EdgeClassification &c, const std::vector<doub
 }
 
 // The product against P1's oracle on one variant: the class counts over every sub-edge;
-// the metal sub-edges' positions (bits), classes, conductors and n_metal (1e-12); the
+// the metal sub-edges' positions (bits), classes, metal attributes and n_metal (1e-12); the
 // dielectric edges; every chain's raw (or, light, its count and the node table) and kept
 // positions (bits), loop flag and ends. Returns the number of differences.
 std::size_t OracleDifferences(const Arrays &a, int v, const Variant &x)
@@ -434,8 +435,8 @@ bool SameOutput(const Variant &x, const EdgeClassification &c, const ChainSet &s
          a.raw_fixed == b.raw_fixed && a.raw_nearband == b.raw_nearband &&
          a.chain_ends == b.chain_ends && a.start_rule == b.start_rule &&
          a.piece_class == b.piece_class && a.edge_class == b.edge_class &&
-         a.edge_m == b.edge_m && a.piece_conductor == b.piece_conductor &&
-         a.edge_conductor == b.edge_conductor && a.raw_xyz == b.raw_xyz &&
+         a.edge_m == b.edge_m && a.piece_metal_attribute == b.piece_metal_attribute &&
+         a.edge_metal_attribute == b.edge_metal_attribute && a.raw_xyz == b.raw_xyz &&
          a.piece_nmetal == b.piece_nmetal && a.node_xyz == b.node_xyz &&
          a.undecided_mid == b.undecided_mid && a.undecided_dir == b.undecided_dir &&
          a.edge_nodes == b.edge_nodes && a.undecided_edge == b.undecided_edge &&
@@ -517,8 +518,8 @@ TEST_CASE("IdentificationV2 T7 ports: test_class_sets read as chain sets",
 {
   // base 12's tests/test_class_sets.py at P1 level (its window classes are P5's): its
   // layout's chain sets compared BY CONTENT (kept positions, loop, ends), not by count.
-  // Bars: the set against itself is equal; with one conductor removed, its chains are
-  // unmatched on one side only; with that conductor moved 10 tau off its plane, the counts
+  // Bars: the set against itself is equal; with one metal attribute removed, its chains are
+  // unmatched on one side only; with that attribute moved 10 tau off its plane, the counts
   // are equal and its chains unmatched on each side.
   const auto a = ReadPort("invariance");
   auto run = RunAll(a);
@@ -526,15 +527,16 @@ TEST_CASE("IdentificationV2 T7 ports: test_class_sets read as chain sets",
   const double tau = npy::Float64Values(a.at("tau")).at(0);
   CHECK(tau > 1e3 * FilterTolerance(x.info.X, x.info.R));
   const auto rows = Rows(x.c, x.s);
-  int conductor = -1;  // the largest conductor whose chains are all loops (an island)
+  int attribute = -1;  // the largest metal attribute whose chains are all loops (an island)
   for (const auto &r : rows)
   {
-    const bool island = std::all_of(rows.begin(), rows.end(), [&](const ChainRow &q)
-                                    { return q.conductor != r.conductor || q.loop; });
-    conductor = island ? std::max(conductor, r.conductor) : conductor;
+    const bool island =
+        std::all_of(rows.begin(), rows.end(), [&](const ChainRow &q)
+                    { return q.metal_attribute != r.metal_attribute || q.loop; });
+    attribute = island ? std::max(attribute, r.metal_attribute) : attribute;
   }
   const auto own = std::count_if(rows.begin(), rows.end(), [&](const ChainRow &r)
-                                 { return r.conductor == conductor; });
+                                 { return r.metal_attribute == attribute; });
   REQUIRE(own >= 1);
   Variant self = x;
   self.info.check = kCheckBits;
@@ -542,7 +544,7 @@ TEST_CASE("IdentificationV2 T7 ports: test_class_sets read as chain sets",
   BoundaryTriangles removed, moved = x.input;
   for (std::size_t k = 0; k < x.input.attribute.size(); k++)
   {
-    const bool on = x.input.attribute[k] == conductor && (x.input.kind[k] & kKindMetal);
+    const bool on = x.input.attribute[k] == attribute && (x.input.kind[k] & kKindMetal);
     for (std::size_t c = 0; c < 3 && on; c++)
     {
       moved.xyz[9 * k + 3 * c + 2] += 10 * tau;
@@ -647,7 +649,8 @@ TEST_CASE("IdentificationV2 T7 ports: test_loop_wrap's island is one loop in any
   CHECK(OracleDifferences(a, 0, x) == 0);
   const auto rows = Rows(x.c, x.s);
   REQUIRE(rows.size() == 2);
-  CHECK((rows[0].loop && rows[1].loop && rows[0].conductor != rows[1].conductor));
+  CHECK(
+      (rows[0].loop && rows[1].loop && rows[0].metal_attribute != rows[1].metal_attribute));
   CHECK(SameUnderOrder(x, ByTiles(x.input, 100.0, 0.0, 0.0)));
   CHECK(SameUnderOrder(x, Reordered(x.input, 3013, true)));
 }

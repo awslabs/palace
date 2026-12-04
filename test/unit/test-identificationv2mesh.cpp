@@ -132,7 +132,7 @@ void CheckSameClassification(const EdgeClassification &a, const EdgeClassificati
   CHECK(a.edge == b.edge);
   CHECK(a.edge_class == b.edge_class);
   CHECK(a.edge_m == b.edge_m);
-  CHECK(a.conductor == b.conductor);
+  CHECK(a.metal_attribute == b.metal_attribute);
   CHECK((a.n_metal.size() == b.n_metal.size() &&
          std::memcmp(a.n_metal.data(), b.n_metal.data(),
                      a.n_metal.size() * sizeof(Point3)) == 0));

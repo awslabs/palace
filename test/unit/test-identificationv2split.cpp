@@ -1108,7 +1108,7 @@ struct Device
       c.seg_subedge.push_back(static_cast<std::int64_t>(ec.edge.size()));
       ec.edge.push_back({n, n + 1});
       ec.edge_class.push_back(cls);
-      ec.conductor.push_back(attribute);
+      ec.metal_attribute.push_back(attribute);
       edge_layer.push_back(layer);
       dc.conductor_of_subedge.push_back(cond[k]);
     }

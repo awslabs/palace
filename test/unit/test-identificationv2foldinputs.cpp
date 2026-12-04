@@ -78,8 +78,8 @@ bool SameDump(const identv2::EdgeStageDump &a, const identv2::EdgeStageDump &b)
          a.raw_fixed == b.raw_fixed && a.raw_nearband == b.raw_nearband &&
          a.chain_ends == b.chain_ends && a.start_rule == b.start_rule &&
          a.piece_class == b.piece_class && a.edge_class == b.edge_class &&
-         a.edge_m == b.edge_m && a.piece_conductor == b.piece_conductor &&
-         a.edge_conductor == b.edge_conductor && a.raw_xyz == b.raw_xyz &&
+         a.edge_m == b.edge_m && a.piece_metal_attribute == b.piece_metal_attribute &&
+         a.edge_metal_attribute == b.edge_metal_attribute && a.raw_xyz == b.raw_xyz &&
          a.piece_nmetal == b.piece_nmetal && a.node_xyz == b.node_xyz &&
          a.undecided_mid == b.undecided_mid && a.undecided_dir == b.undecided_dir &&
          a.edge_nodes == b.edge_nodes && a.undecided_edge == b.undecided_edge &&

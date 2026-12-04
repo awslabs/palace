@@ -305,7 +305,7 @@ TEST_CASE("IdentificationV2 chains: the metal-side counter of ruling P1-R1",
     c.edge = {{0, 1}, {1, 2}, {2, 3}};
     c.edge_class = {kClassS, kClassS, kClassS};
     c.edge_m = {1, 1, 1};
-    c.conductor = {1, 1, 1};
+    c.metal_attribute = {1, 1, 1};
     c.n_metal = {n0, n1, n2};
     const auto set = BuildChains(c, 3.0, kR);
     REQUIRE(set.chains.size() == 1);
@@ -332,7 +332,7 @@ TEST_CASE("IdentificationV2 chains: the near-tolerance band of the load line",
     c.edge = {{0, 1}, {1, 2}};
     c.edge_class = {kClassS, kClassS};
     c.edge_m = {1, 1};
-    c.conductor = {1, 1};
+    c.metal_attribute = {1, 1};
     c.n_metal = {{0, 1, 0}, {0, 1, 0}};
     const auto set = BuildChains(c, 2.0, kR);
     REQUIRE(set.chains.size() == 1);
@@ -437,7 +437,8 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   CHECK((d.raw_xyz == std::vector<double>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
 
   // The 2 x 1 sheet with a port face under half its lower side: per raw node the fixed
-  // flags (the S | P change nodes), per raw piece the class and conductor, the kept set.
+  // flags (the S | P change nodes), per raw piece the class and metal attribute, the kept
+  // set.
   BoundaryTriangles s;
   Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
@@ -449,7 +450,7 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   CHECK(ds.raw_fixed == std::vector<std::uint8_t>{0, 1, 1, 0, 0, 0});
   CHECK(ds.piece_class ==
         std::vector<std::int8_t>{kClassS, kClassP, kClassS, kClassS, kClassS, kClassS});
-  CHECK(ds.piece_conductor == std::vector<std::int32_t>(6, 1));
+  CHECK(ds.piece_metal_attribute == std::vector<std::int32_t>(6, 1));
   CHECK((ds.kept == std::vector<std::int64_t>{0, 1, 2, 3, 5} &&
          ds.kept_offsets == std::vector<std::int64_t>{0, 5}));
 
@@ -471,7 +472,7 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
            df.undecided_edge.size() == 1));
   const auto u = df.undecided_edge[0];
   CHECK((df.edge_class[u] == kClassUndecided && df.edge_m[u] == 2 &&
-         df.edge_conductor[u] == 1));
+         df.edge_metal_attribute[u] == 1));
   const auto a = df.edge_nodes[2 * u], b = df.edge_nodes[2 * u + 1];
   CHECK(
       (std::vector<double>(df.node_xyz.begin() + 3 * a, df.node_xyz.begin() + 3 * a + 3) ==
@@ -484,7 +485,7 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   CHECK(df.undecided_ends == std::vector<std::int64_t>{0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1});
 
   // Two interface faces (materials 1 | 2) on one edge, not opposite: a DIEL-UNDECIDED row
-  // (no metal, no conductor, no chain end).
+  // (no metal, no metal attribute, no chain end).
   BoundaryTriangles g;
   g.xyz = {5, 0, 0, 6, 0, 0, 5.5, 1, 0, 5, 0, 0, 6, 0, 0, 5.5, 0, 1};
   g.attribute = {20, 20};
@@ -495,6 +496,6 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   REQUIRE(dg.undecided_edge.size() == 1);
   const auto v = dg.undecided_edge[0];
   CHECK((dg.edge_class[v] == kClassDielUndecided && dg.edge_m[v] == 2 &&
-         dg.edge_conductor[v] == -1));
+         dg.edge_metal_attribute[v] == -1));
   CHECK((dg.undecided_mid == std::vector<double>{5.5, 0, 0} && dg.undecided_ends.empty()));
 }
