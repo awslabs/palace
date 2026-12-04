@@ -45,7 +45,10 @@ configuration. This directory holds the Python package `devcut/`:
     the gap's size gap / 4 at every level, so the gap is meshed at most at gap / 4 (at a finer
     level the band may be finer; the gap's measured floor edge is recorded at each level); a gap
     below one cell at r refused `GAP-BAND`; THE GAP CHECK LEG (`gapcheck`: the base level, B11 on,
-    with the gap's size halved, solved once): its relative change a Type in records/convergence.json, SA or MS
+    with the gap's size halved, solved once; ON A SAMPLE, P10BC-R80 (2): the narrowest-gap class
+    model of each chip and every eighth class model in build order, the step `gapsample` over a
+    chip's models and the plan step's `--gap-sample`; the others carry the record with the cause
+    NOT SAMPLED): its relative change a Type in records/convergence.json, SA or MS
     beyond 0.5 % NOT-BUILT (CONVERGENCE), MA recorded (an indicator, not a bound); MA's named
     uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
@@ -83,7 +86,9 @@ configuration. This directory holds the Python package `devcut/`:
     limit/, NOT-BUILT with one cause, read back by the page's checks before its rename; never
     replaces a stored entry; the index is the job driver's. A NOT-BUILT entry's box is the wall's,
     else the drive set refusal's, else the window's domain; its levels the legs', else build.json's
-    meshed levels; a model refused before any mesh keeps the empty forms (named for the page).
+    meshed levels; a model refused before any mesh keeps the empty forms (named for the page). An
+    entry of the junction-gap class carries the flag `JUNCTION-GAP` (page draft 7d, SCH-R53; every
+    other entry `[]`): a reader of page 7c3 refuses it (FIELD-TYPE) until the readers hold 7d.
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
     mesh's counts (gate G8's `thick_counts`), the smallest n with N m(n) / n <= 3/4 of a node

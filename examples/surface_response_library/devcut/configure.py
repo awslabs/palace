@@ -18,8 +18,10 @@ from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal 
 
 ORDER = 4                                # S2.10: the thick legs at Order 4 ...
 LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 1.0, "EstimatorMaxIts": 5,
-          "EstimatorMG": True, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid level; EstimatorTol
-# 1.0 (P10BC-R76, the USER's decision 2521; was 0.5): the estimator's seconds halve, the owned energies unchanged (9.2e-13)
+          "EstimatorMG": False, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid level; EstimatorTol
+# 1.0 (P10BC-R76, the USER's decision 2521; was 0.5): the estimator's seconds halve, the owned energies unchanged (9.2e-13);
+# EstimatorMG false (P10BC-R80 (3); was true): the estimator's solve without its multigrid saves a further 3 to 4 % of a
+# leg's time, the answers within 9.8e-13 (the build-cost lane's checked row)
 INTERFACE_LAYERS = {"SA": (0.002, 4.0), "MS": (0.002, 11.45), "MA": (0.002, 10.0)}  # (Thickness um, Permittivity): the stamp
 LOSS_TAN = 0.001
 SUBSTRATE_PERMITTIVITY, VACUUM_PERMITTIVITY = 11.45, 1.0

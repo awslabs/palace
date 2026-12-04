@@ -689,12 +689,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     yet: the sections' third-level check and the 3D one wire it in the builders' second
     follow-up (P10BC-R72). No Palace code, output or schema changes.
 
+  - THE BUILDERS' SECOND FOLLOW-UP, SECOND PART (P10BC-R80 to R82; lane idv2-p10i): THE SECTION
+    PLAN DECIDES WITHIN TOLERANCE THROUGH `keys/pairs.within2d` (decision 2513): the exact
+    duplicates' fold, every ball, a member's check and the run-time choice are the lookup's one
+    exact predicate (K4 in 2D, the curvature and wall clauses, the narrow-feature clause of
+    erratum E1 as coded there), with the role of `cover_ref.ROLE`; the plan's own float tests
+    are removed and its k-d tree is a prefilter. THE GAP CHECK LEG ON A SAMPLE (P10BC-R80 (2)):
+    the step `gapsample` plans the leg for the narrowest-gap class model of a chip and every
+    eighth class model in build order (`plan --gap-sample`); the others are stored with the
+    gap check's cause `NOT SAMPLED`; without a sample the leg stays planned. THE LEGS'
+    ESTIMATOR RUNS WITHOUT ITS MULTIGRID (EstimatorMG false, P10BC-R80 (3)); the recipe
+    version is `p10b-recipe-5`. A 3D ENTRY OF THE JUNCTION-GAP CLASS CARRIES THE FLAG
+    `JUNCTION-GAP` (page draft 7d, SCH-R53; a reader of page 7c3 refuses it until the readers
+    hold 7d). The review's minors of the first part (MINORS-OWED rows 19, 21, 22, 25, 26): the
+    node table's default named a copy of the harness's, a recipe comment without a chip
+    measurement, the gap check's record at its own box size, the producer fixture's generator
+    named once (re-made: 49 of 51 files byte-equal). No Palace code, output or schema changes.
+
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
     by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,
     its generator beside it) pins the relation, claim kind, flag and wall bits, the curvature
-    (finite and NaN), the metal law and the image rows against the layout, not against the
-    reader's constants. MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections' THEORY+CHECK build
+    (finite and NaN), the PEC metal law and the absence of image rows against the layout, not
+    against the reader's constants (the producer writes no Ls sheet and no image row: those
+    paths meet no producer file). MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections'
+    THEORY+CHECK build
     and the device-cut entry writer at three levels pass the profile's two lines to the
     third-level check and store its whole record in records/convergence.json
     (`third_level_check`; REPORTED, it fails no entry). THE JUNCTION-GAP CLASS'S RECIPE IS RULED
