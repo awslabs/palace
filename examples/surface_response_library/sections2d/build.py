@@ -350,6 +350,17 @@ def convergence_record(mats, levels, order, nd, eps_conv):
     return LC.model_record(energies, order, fine, coarse, eps_conv)
 
 
+def third_level_check(proc, mats, levels, order, nd):
+    """S2.7's third-level check on the three stamped levels (limit.check, the 2D bars) of
+    the basis drives' energies; MA's by the two-term form of the profile's two lines
+    (NL-R8 (b), limit.exponents.two_term_rates): REPORTED, it fails nothing."""
+    e = [diag(mats, ("thick", h, order), nd) for h in levels]
+    energies = {t: [x[t] for x in e] for t in INTERFACE_TYPES}
+    return LK.check_model(
+        "2D", energies, LE.exponents(proc), two_term=LE.two_term_rates(proc)
+    )
+
+
 def serve_and_stamp(proc, mats, stamped, recipe, conv, nd, builder):
     """(the served Q per type under the library's form, the check or None, the stamps)."""
     rates, p = LE.exponents(proc), recipe.order
@@ -372,8 +383,7 @@ def serve_and_stamp(proc, mats, stamped, recipe, conv, nd, builder):
     )
     chk = None
     if recipe.limit_form == "THEORY+CHECK":
-        e = [diag(mats, ("thick", h, p), nd) for h in stamped]
-        chk = LK.check_model("2D", {t: [x[t] for x in e] for t in INTERFACE_TYPES}, rates)
+        chk = third_level_check(proc, mats, stamped, p, nd)
     stamps = LS.entry_stamps(
         proc,
         limit_form=recipe.limit_form,
@@ -516,6 +526,8 @@ def build(smp, out, recipe=None, palace=None, station=None):
     served, chk, rec["stamps"] = serve_and_stamp(
         S.process(smp), mats, stamped, recipe, attempts[-1]["convergence"], nd, builder
     )
+    if chk is not None:  # the check's whole record (MA's two-term bias) in records/convergence.json
+        attempts[-1]["convergence"]["third_level_check"] = chk
     rec.update(status="BUILT", levels_um=levels, stamped_levels_um=stamped)
     fill_arrays(arr, mats, served, nd)
     if recipe.devices:

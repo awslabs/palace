@@ -68,6 +68,10 @@ P10AE-R8). It refuses nothing at build time. With `two_term=exponents.two_term_r
 MA's record is the TWO-TERM form (ruling NL-R8): E(h) = L + c1 h^(1/3) + c2 h^0.743 (the top
 corner and the triple line) solved through the three levels, and the stored two-level value's
 bias against that L REPORTED (state REPORTED, no verdict); SA and MS are unchanged.
+Its two callers pass it (NL-R8 (b), P10BC-R72 item 7): the section builder's THEORY+CHECK
+build (`sections2d.build.third_level_check`) and the device-cut entry writer at three levels
+(`devcut.entry.third_level_check`: each drive's energy is Q's diagonal summed over the slots);
+both put the whole record in records/convergence.json as `third_level_check`.
 
 ## The convergence record (spec S2.12)
 

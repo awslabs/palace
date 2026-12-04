@@ -126,6 +126,11 @@ with a Palace binary: `SECTIONS2D_PALACE` (and `SECTIONS2D_LAUNCHER`, `SECTIONS2
 `SECTIONS2D_NP`); without it they are skipped. The fixtures under `tests/fixtures/` are
 small; `schema2_reference.py` is the byte copy of the schema lane's reference writer and
 reader (its sha256 in `tests/fixtures/README.md`), read by the tests only.
+`tests/test_producer_bytes.py` reads `tests/fixtures/producer-synth/`, THE PRODUCER'S OWN STATION FILE of a
+synthetic layout (package P3b's recorder, made by `tests/fixtures/make_producer_synth.py`): the relation, the claim
+kind, the flag and wall bits, the curvature (finite and NaN), the metal law and the image rows are pinned by the
+producer's bytes against the layout, not by this reader's constants (P10AE-R47). The producer writes no Ls sheet
+and no image row: those two paths meet no producer file yet.
 
 ## The large-asset gates (run by the code lane, not by the repository's tests)
 

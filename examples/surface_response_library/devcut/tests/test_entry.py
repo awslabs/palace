@@ -4,6 +4,7 @@
 devcut.entrycheck (its read of what it made) and devcut.traces on the stored archive, on a synthetic solved model whose every
 value is known (tests/synth_entry.py)."""
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -29,7 +30,7 @@ class EntryWriter(unittest.TestCase):
         mdir, prob, q = se.write_model(self.tmp, levels, **kw) if not os.path.isdir(os.path.join(self.tmp, "m")) else \
             (os.path.join(self.tmp, "m"), os.path.join(self.tmp, "problem.json"), getattr(self, "q", None))
         self.mdir, self.prob, self.q = mdir, prob, q
-        names = {"base": "thick-r", "cr2": "thick-r2"}
+        names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4", "gapcheck": "thick-gapcheck"}
         plan = dict(se.PLAN, legs=[{"name": "run-" + names[t], "config": os.path.join(mdir, "lib", names[t], "config.json"),
                                     "level": i} for i, t in enumerate(levels)], limit_form=form)
         legs = [{"leg": "run-" + names[t], "dir": os.path.join(self.tmp, "runs", names[t], "fetched"),
@@ -91,6 +92,62 @@ class EntryWriter(unittest.TestCase):
         for (t, s), q in self.q["base"].items():
             want = q if rates[t] is None else forms.extrapolate(q, self.q["cr2"][(t, s)], rates[t])
             self.assertTrue(np.array_equal(A["Q_s%d_%s" % (s, t)], want))
+
+    def test_three_levels_store_the_third_level_check_in_the_convergence_record(self):
+        """NL-R8 (b): THEORY+CHECK at three levels: records/convergence.json holds third_level_check, MA by the two-term
+        form (REPORTED, failing nothing); the entry is STORED; two levels hold none."""
+        word, _, _ = self.write(("base", "cr2", "cr4"), "THEORY+CHECK")
+        entry.read_records(os.path.join(self.target, "records"))         # the records as listed (I2)
+        p = os.path.join(self.target, "records", "convergence.json")
+        with open(p if os.path.isfile(p) else p + ".gz", "rb") as f:
+            raw = f.read()
+        rec = json.loads(raw if os.path.isfile(p) else gzip.decompress(raw))
+        ma = rec["third_level_check"]["MA"]
+        self.assertEqual((word, rec["state"], ma["form"], ma["state"], ma["pass"]), ("STORED", "NOT-MADE", "TWO-TERM",
+                                                                                    "REPORTED", None))
+
+    def convergence_json(self):
+        p = os.path.join(self.target, "records", "convergence.json")
+        with open(p if os.path.isfile(p) else p + ".gz", "rb") as f:
+            raw = f.read()
+        return json.loads(raw if os.path.isfile(p) else gzip.decompress(raw))
+
+    def test_the_junction_gap_class_stores_its_gap_check_and_mas_named_uncertainty(self):
+        """NL-R13, R14: the gap check leg's relative change a Type (summed, per slot, per drive) in records/convergence.json,
+        SA and MS within their 0.5 % bars PASS, MA RECORDED; the class's MA uncertainty; the check leg is no level."""
+        word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.002, "MS": 0.998, "MA": 1.03})
+        e, _ = self.stored()
+        g, c = self.convergence_json()["gap_check"], self.convergence_json()["junction_gap_class"]
+        self.assertEqual((word, e["limit"]["levels_um"], c["ma_uncertainty"], g["words"]), ("STORED", [0.01, 0.005], 0.07,
+                                                                                            "an indicator, not a bound"))
+        for t, d, v in (("SA", 0.002, "PASS"), ("MS", -0.002, "PASS"), ("MA", 0.03, "RECORDED")):
+            self.assertAlmostEqual(g["types"][t]["summed"], d, places=12)
+            self.assertEqual(g["types"][t]["verdict"], v)
+            np.testing.assert_allclose(g["types"][t]["per_drive"] + list(g["types"][t]["per_slot"].values()), d, atol=1e-12)
+        self.assertEqual(g["gap_measured"]["check"], [{"plane": "L1", "gap_um": 0.2, "median_floor_edge_um": 0.0125, "N2": 16.0}])
+
+    def test_the_gap_check_beyond_sas_bar_makes_the_entry_not_built_convergence(self):
+        word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.006, "MS": 1.0, "MA": 0.9})
+        e, _ = self.stored()
+        self.assertEqual((word, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["not_built"]["node_h"]),
+                         ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
+
+    def test_the_class_is_one_boolean_of_build_json(self):
+        """P10BC-R75: the writer reads the class from build.json junction_gap_class alone (page 7d's flag: part 2); a
+        build.json without the boolean is refused by name; the flags stay [] under page 7c3."""
+        word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
+        self.assertEqual((word, self.stored()[0]["flags"], entry.jgap_class({"junction_gap_class": True})), ("STORED", [], True))
+        for bad in ({}, {"junction_gap_class": 1}, {"junction_gap_class": None}):
+            with self.assertRaisesRegex(entry.InputRefused, "JGAP-CLASS"):
+                entry.jgap_class(bad)
+
+    def test_an_entry_of_the_class_without_its_gap_check_leg_is_refused(self):
+        self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
+        prob, plan, legs, b, t = self.args
+        keep = lambda xs, k: [x for x in xs if "gapcheck" not in x[k]]       # noqa: E731
+        with self.assertRaisesRegex(entry.InputRefused, "GAP-CHECK"):
+            entry.write_entry(prob, dict(plan, legs=keep(plan["legs"], "name")), keep(legs, "leg"), b,
+                              t.replace("/b0001", "/b0002"))
 
     def test_a_leg_that_ended_at_its_limit_makes_the_model_not_built_never_open(self):
         """M13 (P10BC-R14): a NUMBER with the end word and the node-h; the basis stored, no response."""
@@ -632,6 +689,24 @@ class EntryWriter(unittest.TestCase):
         buildlist.write(os.path.join(self.tmp, "build.tsv"), rows)
         with open(os.path.join(self.tmp, "build.tsv")) as f:
             self.assertEqual([len(l.rstrip("\n").split("\t")) for l in f], [17, 17])
+
+
+class ThirdLevelCheck(unittest.TestCase):
+    """NL-R8 (b), P10BC-R73 (4): the device-cut builder's limit step at three levels gives the third-level check, MA by
+    the two-term form (REPORTED), each drive's energy = Q's diagonal summed over the slots; none below three levels."""
+
+    def test_three_levels_summed_over_slots_and_two_term_ma(self):
+        from limit import check as lcheck, exponents
+        from limit.profile import PROCESS_OF_RECORD as P
+        levels, rng = [0.4, 0.2, 0.1], np.random.default_rng(5)
+        per = {h: {"Q": {(t, s): np.diag(rng.uniform(1, 2, 3)) for t in ("SA", "MS", "MA") for s in (0, 1)}} for h in levels}
+        got = entry.third_level_check(per, levels, P)
+        E = {t: [np.diag(per[h]["Q"][(t, 0)]) + np.diag(per[h]["Q"][(t, 1)]) for h in levels] for t in ("SA", "MS", "MA")}
+        want = lcheck.check_model("3D", E, exponents.exponents(P), two_term=exponents.two_term_rates(P))
+        self.assertEqual(got, entry.json_safe(want))
+        self.assertEqual((got["MA"]["form"], got["MA"]["state"], got["MA"]["pass"]), ("TWO-TERM", "REPORTED", None))
+        self.assertIsNone(entry.third_level_check(per, levels[:2], P))
+        json.dumps(got)                                   # records/convergence.json: plain JSON
 
 
 if __name__ == "__main__":
