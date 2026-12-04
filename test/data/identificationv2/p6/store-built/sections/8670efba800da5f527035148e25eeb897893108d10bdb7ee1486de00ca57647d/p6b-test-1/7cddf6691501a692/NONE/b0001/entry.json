@@ -1,0 +1,162 @@
+{
+ "K": 80,
+ "K_cause": "NONE",
+ "box": {
+  "hi": [
+   6.0,
+   2.0
+  ],
+  "lo": [
+   -6.0,
+   -2.0
+  ]
+ },
+ "box_of": null,
+ "build_serial": 1,
+ "convergence": null,
+ "converted_from": null,
+ "created_utc": "2026-12-04T00:00:00Z",
+ "entry_version": 1,
+ "family": "SECTION",
+ "flags": [],
+ "groups": [
+  {
+   "group": 0,
+   "kind": "GROUND",
+   "served": true,
+   "sheets": [
+    0
+   ]
+  }
+ ],
+ "key": "8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d",
+ "kind": "section",
+ "limit": {
+  "exponents": null,
+  "form": "NONE",
+  "levels_um": [
+   0.001
+  ]
+ },
+ "name": "sections/8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d/p6b-test-1/7cddf6691501a692/NONE/b0001",
+ "not_built": null,
+ "npz_sha256": "1a808dab3c686b19e3b8fd6ad4d8e051dd65b501c25de172f11680a05298f14e",
+ "owned_slots": 1,
+ "proof": {
+  "builder_source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "trace_manifest": {},
+  "trace_tool": "none (synthetic)"
+ },
+ "rank": 1,
+ "recorded": {
+  "image": "not recorded offline",
+  "inputs_sha256": {},
+  "mesh_sha256": {},
+  "metal_definition": "p3b-metal 1 (stand-in)",
+  "platform": "aarch64 AL2023",
+  "ranks": null,
+  "recipe_constants": {},
+  "threads": {
+   "OMP_NUM_THREADS": "1"
+  },
+  "tools": {
+   "numpy": "2.5.5",
+   "python": "3.13.12"
+  }
+ },
+ "rep_conductors": [
+  [
+   1
+  ]
+ ],
+ "slots": 1,
+ "smp": {
+  "K": 80,
+  "K_cause": "NONE",
+  "K_grow": 1.9,
+  "R": 1.9,
+  "a": 5.7,
+  "cell": [
+   -0.5,
+   1.0
+  ],
+  "eps_sub": 11.45,
+  "facing": null,
+  "groups": [
+   {
+    "id": 0,
+    "kind": "GROUND"
+   }
+  ],
+  "layers": {
+   "MA": [
+    0.002,
+    10.0
+   ],
+   "MS": [
+    0.002,
+    11.45
+   ],
+   "SA": [
+    0.002,
+    4.0
+   ]
+  },
+  "own": [
+   [
+    -5.7,
+    -0.75,
+    "OWN",
+    0
+   ],
+   [
+    0.0,
+    5.7,
+    "OWN",
+    0
+   ]
+  ],
+  "profile": {
+   "angle_deg": 90.0,
+   "oe": 0.05,
+   "r_bot": 0.0,
+   "r_top": 0.0,
+   "t": 0.1
+  },
+  "reference": 0,
+  "version": "smp-1"
+ },
+ "stamps": {
+  "R_um": 1.9,
+  "crack_form": "NONE",
+  "interface_layers": {
+   "MA": {
+    "Permittivity": 10.0,
+    "Thickness": 0.002
+   },
+   "MS": {
+    "Permittivity": 11.45,
+    "Thickness": 0.002
+   },
+   "SA": {
+    "Permittivity": 4.0,
+    "Thickness": 0.002
+   }
+  },
+  "length_unit": "um",
+  "metal_law": "PEC",
+  "profile": {
+   "BottomRoundingRadius": 0.0,
+   "MetalThickness": 0.1,
+   "OveretchDepth": 0.05,
+   "SidewallAngle": 90.0,
+   "TopRoundingRadius": 0.0
+  },
+  "rule_version": "10a",
+  "substrate_permittivity": 11.45,
+  "t_R": 0.02
+ },
+ "state": "WALL",
+ "substrate_side": -1,
+ "supersedes": null
+}

@@ -182,6 +182,162 @@ def expected2d(m):
     return {k: null(v) if not isinstance(v, list) else v for k, v in d.items()}
 
 
+# THE BUILT LIBRARY (review 2, MINOR-7; ruling P6-R64): a second PRODUCT library, store-built/, whose archives are made
+# here from HAND-MADE WALLS (faces of the box [-4, 4]^2 x [-2, 2] um; stand-in responses, not physics): key 'built' published
+# twice (b0001 NOT-BUILT CONTENT in the empty form, b0002 BUILT: SCH-R22 serves the BUILT), 'noshared' BUILT with two wall
+# components (group 0's SHEET contacts on face x-, group 1's alone on face x+: served in an electrostatic read, refused
+# NO-SHARED-GROUP in a Maxwell one), 'swall' a WALL section with its basis archive. Every build K 160 (the one count).
+K_ONE = 160
+NOT_MADE = {"state": "NOT-MADE", "reason": "a synthetic build of lane P6b's make_store.py: no convergence run"}
+
+
+def box_wall(faces, zstep):
+    """the named faces ('x-', 'x+', 'y-', 'y+', 'z-', 'z+') of the box [-4, 4]^2 x [-2, 2] um, each a grid of 1-um cells
+    (zstep um along z), two triangles a cell wound outward (N2); X (n, 3), T (m, 3)."""
+    lo, hi, step = np.array([-4.0, -4.0, -2.0]), np.array([4.0, 4.0, 2.0]), np.array([1.0, 1.0, zstep])
+    at, X, T = {}, [], []
+
+    def vid(p):
+        p = tuple(float(v) + 0.0 for v in p)
+        if p not in at:
+            at[p] = len(X)
+            X.append(p)
+        return at[p]
+
+    for f in faces:
+        a, side = "xyz".index(f[0]), f[1]
+        b, c = [k for k in range(3) if k != a]
+        out = np.zeros(3)
+        out[a] = -1.0 if side == "-" else 1.0
+
+        def point(i, j):
+            p = np.zeros(3)
+            p[a], p[b], p[c] = lo[a] if side == "-" else hi[a], lo[b] + i * step[b], lo[c] + j * step[c]
+            return vid(p)
+
+        for i in range(int((hi[b] - lo[b]) / step[b])):
+            for j in range(int((hi[c] - lo[c]) / step[c])):
+                q = [point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)]
+                for t in ((q[0], q[1], q[2]), (q[0], q[2], q[3])):
+                    n = np.cross(np.subtract(X[t[1]], X[t[0]]), np.subtract(X[t[2]], X[t[0]]))
+                    T.append(t if n @ out > 0 else (t[0], t[2], t[1]))
+    return np.array(X), np.array(T, dtype=np.int32)
+
+
+def modes(M, group, K):
+    """K modes 0 on every contact, orthonormal under the P1 mass M: the first K free vertices' indicators by the inverse
+    of their mass block's Cholesky factor (F2 ORTHONORMAL)."""
+    free = np.flatnonzero(group < 0)[:K]
+    Z = np.zeros((K, len(group)))
+    Z[:, free] = np.linalg.inv(np.linalg.cholesky(M[np.ix_(free, free)]))
+    return Z
+
+
+def mass3d(X, T):
+    """the wall's P1 mass (A / 12 (1 + delta_ij) a triangle; schema2.gram's form, formed here)."""
+    M = np.zeros((len(X), len(X)))
+    for t in T:
+        A = 0.5 * np.linalg.norm(np.cross(X[t[1]] - X[t[0]], X[t[2]] - X[t[0]]))
+        M[np.ix_(t, t)] += A / 12.0 * (np.ones((3, 3)) + np.eye(3))
+    return M
+
+
+def arrays3d(S, e, faces, zstep, contact):
+    """F2's members of a BUILT 3D build: the wall, its SHEET contacts (contact(x) -> group, on the sheet z = 0), the lifts
+    and modes, stand-in Q per slot and type (QC, QX and F4's C made by the tool's noconv), one owned segment."""
+    X, T = box_wall(faces, zstep)
+    group = np.array([contact(x) if x[2] == 0.0 else -1 for x in X], dtype=np.int32)
+    G, rows = len(e["groups"]), len(e["groups"]) - 1 + e["K"]
+    lifts = np.array([(group == k).astype(float) for k in range(1, G)]).reshape(G - 1, len(X))
+    A = {"X": X, "T": T, "group": group, "sheet": (group >= 0).astype(np.uint8),
+         "V": np.vstack([lifts, modes(mass3d(X, T), group, e["K"])]), "C": np.zeros((2, rows)),
+         "seg_s0": np.array([[[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]])}
+    for i in range(e["slots"]):
+        for k, t in enumerate(S.TYPES):
+            A["Q_s%d_%s" % (i, t)] = (1.0 + 0.5 * i + 0.25 * k) * np.eye(rows)
+    S.noconv(e, A)
+    return A
+
+
+def wall2d(e, contact_y):
+    """F2's basis members of a WALL section: the closed boundary of [-6, 6] x [-2, 2] um counterclockwise (0.25-um
+    segments: the normals outward), group 0 at its two points of y = contact_y on the sides, no lift, K modes
+    orthonormal under the segments' P1 mass (l / 6 (1 + delta_ij))."""
+    q = 0.25
+    xs = [-6.0 + q * i for i in range(48)]
+    ys = [-2.0 + q * i for i in range(16)]
+    xy = [(x, -2.0) for x in xs] + [(6.0, y) for y in ys] + [(-x, 2.0) for x in xs] + [(-6.0, -y) for y in ys]
+    xy = np.array(xy) + 0.0
+    group = np.array([0 if p[1] == contact_y and abs(p[0]) == 6.0 else -1 for p in xy], dtype=np.int32)
+    M = np.zeros((len(xy), len(xy)))
+    for i in range(len(xy)):
+        j = (i + 1) % len(xy)
+        M[np.ix_([i, j], [i, j])] += np.linalg.norm(xy[j] - xy[i]) / 6.0 * (np.ones((2, 2)) + np.eye(2))
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))])
+    return {"xy": xy, "s": s, "group": group, "L": np.zeros((0, len(xy))), "Z": modes(M, group, e["K"]),
+            "w": np.ones(e["K"])}
+
+
+def built_library(S, out, il):
+    """store-built/ and expected-built.json (the words the store-based case asserts)."""
+    global STORE
+    STORE = os.path.join(out, "store-built")
+    os.makedirs(STORE)
+    idx = S.new_index(il, 11.45, S.PROFILE_OF_RECORD)
+    idx["Test"] = False
+    exp = {}
+    for rank, (tag, groups, faces, zstep, contact) in enumerate([
+            ("built", [("GROUND", [1])], ("x-", "x+", "y-", "y+", "z-", "z+"), 1.0, lambda x: 0),
+            ("noshared", [("GROUND", [1]), ("OTHER", [2])], ("x-", "x+"), 0.25, lambda x: 0 if x[0] < 0 else 1)],
+            start=1):
+        P = problem3d(0.125 * rank)
+        names = product(S, idx, "3D", "corner-single-vertex", rank, K_ONE, "OTHER-PLANE-METAL", K_ONE,
+                        "OTHER-PLANE-METAL", P) if tag == "built" else []
+        readings, frames = inner(P)
+        e = S.load_json(os.path.join(STORE, names[0], "entry.json")) if names else None
+        if e is None:
+            e = S.entry_json("3D", "corner-single-vertex", "0" * 64, "p6b-test-1", S.PROFILE_OF_RECORD, il, 11.45,
+                             EMPTY["box"], [], [], K_ONE, "OTHER-PLANE-METAL", 0, 0, S.recorded_of([]),
+                             {"builder_source_sha256": "0" * 64, "trace_tool": "none (synthetic)", "trace_manifest": {}},
+                             None, substrate_side=-1, frame=FRAME,
+                             problem={"K": K_ONE, "K_cause": "OTHER-PLANE-METAL", "K_grow": 1.9, "readings": readings,
+                                      "frames": frames})
+            e["recorded"]["metal_definition"] = METAL
+            e["key"] = S.key_of(e)
+            e["name"] = "3d/%s/%s" % (e["key"], e["name"].split("/", 2)[2])
+        e.update(state="BUILT", not_built=None, created_utc=UTC, rank=rank, box={"lo": [-4.0, -4.0, -2.0],
+                 "hi": [4.0, 4.0, 2.0]}, groups=[{"group": g, "kind": k, "served": True, "sheets": [0]}
+                                                 for g, (k, _) in enumerate(groups)],
+                 rep_conductors=[c for _, c in groups], slots=2, owned_slots=1)
+        e["name"] = names[0] if names else e["name"]
+        A = arrays3d(S, e, faces, zstep, contact)
+        item = S.publish(STORE, idx, e, A, {"build.json": {"synthetic": "lane P6b make_store.py"},
+                                             "convergence.json": NOT_MADE})
+        idx["Entries3D"].append(item)
+        exp[tag] = {"name": item["name"], "superseded": names, "problem": expected3d(P, "corner-single-vertex")}
+    m = smp(S80, -0.75)
+    e = S.entry_json("SECTION", "section", "0" * 64, "p6b-test-1", S.PROFILE_OF_RECORD, il, 11.45,
+                     {"lo": [-6.0, -2.0], "hi": [6.0, 2.0]}, [{"group": 0, "kind": "GROUND", "served": True,
+                                                             "sheets": [0]}], [[1]], 80, "NONE", 1, 1,
+                     dict(S.recorded_of([]), metal_definition=METAL),
+                     {"builder_source_sha256": "0" * 64, "trace_tool": "none (synthetic)", "trace_manifest": {}},
+                     None, substrate_side=-1, smp=dict(m, K=80, K_cause="NONE", K_grow=1.9))
+    e.update(state="WALL", created_utc=UTC, rank=1, limit=dict(e["limit"], levels_um=[0.001]))
+    e["key"] = SMP.sha(m)
+    e["name"] = "sections/%s/%s" % (e["key"], e["name"].split("/", 2)[2])
+    item = S.publish(STORE, idx, e, wall2d(e, 0.0), {"build.json": {"synthetic": "lane P6b make_store.py"}})
+    idx["Sections"].append(item)
+    exp["swall"] = {"name": item["name"], "section": expected2d(m)}
+    S.write_index(STORE, idx)
+    words = S.read_library(STORE, developer=False)[1]
+    maxwell = S.read_library(STORE, developer=False, field="maxwell")[1]
+    for v in exp.values():
+        v.update(tool_word=words.get(v["name"]), tool_word_maxwell=maxwell.get(v["name"]))
+    with open(os.path.join(out, "expected-built.json"), "w") as f:
+        f.write(json.dumps(exp, sort_keys=True, indent=1, allow_nan=False) + "\n")
+    return sorted(set(words.values()) | set(maxwell.values()))
+
+
 def main(tool_path, out):
     global STORE
     if os.path.exists(out):
@@ -229,6 +385,8 @@ def main(tool_path, out):
             exp[tag + "-" + name[-5:]] = {"word": "NOT SERVED", "name": name, "tool_word": words.get(name)}
     with open(os.path.join(out, "expected.json"), "w") as f:
         f.write(json.dumps(exp, sort_keys=True, indent=1, allow_nan=False) + "\n")
+    built_words = built_library(S, out, {t: {"Thickness": 0.002, "Permittivity": p}
+                                         for t, p in zip(S.TYPES, (4.0, 11.45, 10.0))})
     rows = []
     for d, _, files in sorted(os.walk(out)):
         for name in sorted(files):
@@ -240,8 +398,8 @@ def main(tool_path, out):
             % (TOOL_SHA256, platform.python_version(), np.__version__)]
     with open(os.path.join(out, "MANIFEST.tsv"), "w") as f:
         f.write("\n".join(head + rows) + "\n")
-    print("%d files, %d bytes; the tool's words: %s" % (len(rows), sum(int(r.split("\t")[1]) for r in rows),
-                                                        sorted(set(words.values()))))
+    print("%d files, %d bytes; the tool's words: %s; the built library's: %s" % (
+        len(rows), sum(int(r.split("\t")[1]) for r in rows), sorted(set(words.values())), built_words))
 
 
 if __name__ == "__main__":

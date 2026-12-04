@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -514,4 +516,91 @@ TEST_CASE("IdentificationV2 handover: an exception of the root's lookup told to 
       comm, []() -> HandOver { throw std::logic_error("planted"); }, Policy(false, false));
   CHECK(text == "identification v2 lookup: planted");
   CHECK(SameOnEveryRank(comm, text));
+}
+
+TEST_CASE("IdentificationV2 handover: on a store of the tool of record, BUILT and WALL "
+          "archives, contact rows from the archives, a key built twice, NO-SHARED-GROUP "
+          "(review 2, MINOR-7)",
+          "[identificationv2][handover][Serial]")
+{
+  // test/identificationv2/p6store/make_store.py's store-built (hand-made walls): 'built'
+  // (b0001 NOT-BUILT, then b0002 BUILT), 'noshared' (BUILT, its two groups' SHEET contacts
+  // on two wall components), 'swall' (a WALL section). ReadLibrary, the lookup with the
+  // archives' contact rows, the hand-over; the answers against the table below.
+  namespace fs = std::filesystem;
+  const auto dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6";
+  const auto store = dir / "store-built";
+  json expected;
+  std::ifstream(dir / "expected-built.json") >> expected;
+  const auto library = ReadLibrary(store, StoreReadOptions{});
+  REQUIRE(!library.index.refusal);
+  REQUIRE(library.entries.size() == 3);  // one served build a key
+  CHECK(library.refused.empty());
+  std::map<std::string, std::size_t> at;
+  for (std::size_t i = 0; i < library.entries.size(); i++)
+  {
+    at[library.entries[i].build.row.name] = i;
+  }
+  const auto entry_of = [&](const char *tag) -> const LibraryEntry &
+  { return library.entries[at.at(expected[tag]["name"].get<std::string>())]; };
+  CHECK(at.count(expected["built"]["superseded"][0].get<std::string>()) == 0);
+  CHECK(entry_of("built").build.row.state == "BUILT");
+  std::vector<LookupOwner3D> owners;
+  for (const char *tag : {"built", "noshared"})
+  {
+    LookupOwner3D o;
+    o.owner = static_cast<std::int64_t>(owners.size());
+    o.tier = split::kTierCornerMember;
+    o.problem = *entry_of(tag).problem;
+    o.substrate_side = -1, o.sheet = "sheet A", o.length_pm = 1000;
+    owners.push_back(o);
+  }
+  LookupStations stations;
+  LookupStation st;
+  st.station = 0, st.problem = *entry_of("swall").section;
+  st.substrate_side = -1, st.sheet = "sheet A", st.length_pm = 250;
+  stations.problems = {st}, stations.claim_kind = {0}, stations.stretch = {3};
+  stations.claim = {3}, stations.s_lo = {0.0}, stations.s_hi = {1.0};
+  OwnerSpans spans;
+  spans.span_off = {0, 0, 0}, spans.flags = {0, 0}, spans.stretch_off = {0, 0, 0};
+  LibraryLookup lookup(library, {}, [&](const LibraryEntry &e)
+                       { return ReadCandidateContacts(store, e); });
+  // Every placed contact on the own sheet: conductor 4 where x < 0, 5 elsewhere.
+  const PlaneMetalFunction metal =
+      [](std::int64_t, int plane, const std::array<double, 2> &x)
+  { return PlaneMetal{(plane == 0) ? ((x[0] < 0.0) ? 4 : 5) : -1, 5.0}; };
+  const auto h =
+      LookupRun(lookup, StoreRunKind::kElectrostatic, owners, spans, metal, stations, {});
+  REQUIRE(h.owners.size() == 2);
+  for (std::size_t o = 0; o < 2; o++)
+  {
+    CHECK(LookupReasonCode(h.owners[o].reason) == "SERVED");
+    REQUIRE(h.owners[o].candidates.size() == 1);
+  }
+  const auto name_of = [&](std::size_t o)
+  { return library.entries[h.owners[o].candidates[0].entry].build.row.name; };
+  CHECK(name_of(0) == expected["built"]["name"].get<std::string>());  // b0002
+  CHECK(name_of(1) == expected["noshared"]["name"].get<std::string>());
+  CHECK(h.owners[0].candidates[0].group_off == std::vector<std::int64_t>{0, 2});
+  CHECK(h.owners[0].candidates[0].group_conductors == std::vector<std::int32_t>{4, 5});
+  CHECK(h.owners[1].candidates[0].group_off == std::vector<std::int64_t>{0, 1, 2});
+  CHECK(h.owners[1].candidates[0].group_conductors == std::vector<std::int32_t>{4, 5});
+  CHECK(h.owners[0].candidates[0].reading_no_box);  // no K-record box read from a store yet
+  REQUIRE(h.runs.size() == 1);
+  CHECK(LookupReasonCode(h.runs[0].answer.reason) == "WALL");
+  CHECK_THAT(h.summary, ContainsSubstring("3D owners 2 (served 2, tier 3 0, RAW 0); "
+                                          "stations 1 in 1 runs (served 0, RAW 1)"));
+  // P7's full read of the candidate (P6-R24): 'noshared' is refused NO-SHARED-GROUP in a
+  // Maxwell run (P7 passes on to the next candidate in rank) and read in an electrostatic
+  // one, as the tool of record's own read words it.
+  StoreReadOptions maxwell;
+  maxwell.run = StoreRunKind::kMaxwell;
+  const auto &row = entry_of("noshared").build.row;
+  const auto full = ReadStoredBuild(store, library.index, row, false, maxwell);
+  REQUIRE(full.refusal);
+  CHECK(full.refusal->check == "NO-SHARED-GROUP");
+  CHECK(!ReadStoredBuild(store, library.index, row, false, StoreReadOptions{}).refusal);
+  CHECK(expected["noshared"]["tool_word_maxwell"] == "REFUSED NO-SHARED-GROUP");
+  CHECK(!ReadStoredBuild(store, library.index, entry_of("built").build.row, false, maxwell)
+             .refusal);
 }
