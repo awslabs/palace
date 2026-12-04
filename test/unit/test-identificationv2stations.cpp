@@ -635,18 +635,22 @@ void CompareRuns(const StationRun &run, const StationRun &reference)
     for (std::size_t j = 0; j < app.stations.size(); j++)
     {
       const auto &a = app.stations[j], &r = ref.stations[j];
-      differing += (a.uncovered != r.uncovered || a.clipped != r.clipped);
-      for (std::size_t f = 0; f < a.fields.size(); f++)
+      differing += (a.uncovered != r.uncovered || a.clipped != r.clipped ||
+                    a.fields.size() != r.fields.size());
+      for (std::size_t f = 0; f < std::min(a.fields.size(), r.fields.size()); f++)
       {
         differing += (a.fields[f].load != r.fields[f].load ||
-                      a.fields[f].amplitudes != r.fields[f].amplitudes);
-        for (std::size_t t = 0; t < a.fields[f].energies.size(); t++)
+                      a.fields[f].amplitudes != r.fields[f].amplitudes ||
+                      a.fields[f].energies.size() != r.fields[f].energies.size());
+        for (std::size_t t = 0;
+             t < std::min(a.fields[f].energies.size(), r.fields[f].energies.size()); t++)
         {
           differing += (a.fields[f].energies[t].energy != r.fields[f].energies[t].energy);
         }
       }
     }
     CHECK(differing == 0);
+    REQUIRE(app.sums.size() == ref.sums.size());
     for (std::size_t f = 0; f < app.sums.size(); f++)
     {
       CHECK(app.groups[f].potential == ref.groups[f].potential);
@@ -735,6 +739,7 @@ double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> 
           b.stored, b.prepared, ClosedFormLoad(b, st[j], s.metal_side, s_z, g, split_z), V);
       const auto E = OwnedSlotEnergies(b.stored, a, std::vector<int>{0});
       const auto &got = app.stations[j].fields[0];
+      REQUIRE(got.amplitudes.size() == a.size());
       double scale = 1.0;
       for (const double x : a)
       {
@@ -752,6 +757,7 @@ double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> 
     }
     for (int set = 0; set < 2; set++)
     {
+      REQUIRE(app.sums[0][set].size() == sums[set].size());
       for (std::size_t t = 0; t < sums[set].size(); t++)
       {
         worst = std::max(worst, std::abs(app.sums[0][set][t].energy - sums[set][t]) /
