@@ -1043,7 +1043,9 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
   // stretches along x at y0 = 3.5 + d: every station's square crosses the wall at its lower
   // outer corner only, uncovered 3 d um (2 d of the outer side, d of the bottom one).
   // d = 1/64: 0.047 um, between the bar 0.01 R and 0.1 R: CLIPPED; d = 1/512: 0.0059 um,
-  // below the bar: served, its load the closed form of its inside part within 1e-12.
+  // below the bar: served, its load the closed form of its inside part within 1e-10: the
+  // walk clips on its lattice of 2^-40 of the mesh's extent (about 2e-11 um here), which
+  // moves the inside part's end and so the loads of its knots by that order.
   const auto sheared = [&](bool renumbered)
   { return Rebuilt(Box(box, false), renumbered, [](double *x) { x[1] += 0.5 * x[2]; }); };
   const std::vector<SectionStretch> pokes = {
@@ -1083,7 +1085,8 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
     }
   }
   CHECK(uncovered_off <= 1.0e-9);
-  CHECK(load_off <= 1.0e-12);
+  CHECK(load_off <= 1.0e-10);
+  Report("clip-bar-uncovered-error-um", uncovered_off);
   Report("clip-bar-served-load", load_off);
   ForEachPartition(sheared, [&](mfem::ParMesh &mesh)
                    { CompareRuns(RunStations(mesh, pokes, held, Quadratic, 2), poked); });
