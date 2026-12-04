@@ -9,6 +9,12 @@
 message(STATUS "================ Configuring METIS/ParMETIS dependencies ===============")
 include(ExternalMETIS)
 
+# Add Scotch (for the PT-Scotch column ordering of STRUMPACK)
+if(PALACE_WITH_STRUMPACK)
+  message(STATUS "==================== Configuring Scotch dependency =====================")
+  include(ExternalScotch)
+endif()
+
 # Add SuperLU_DIST
 if(PALACE_WITH_SUPERLU)
   message(STATUS "================= Configuring SuperLU_DIST dependency ==================")
