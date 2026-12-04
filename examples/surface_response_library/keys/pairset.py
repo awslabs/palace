@@ -380,7 +380,8 @@ def narrow3d_fixed():
     """THE CLAUSE'S HAND CASES (CLAUSE-3D version 3), one answer at every t: widths in the
     ratio's bound and one float beyond, a taper opened at its narrow end, a taper beyond the
     gap's angle, a slot behind a strip, a facing sheet, a gap against an overlap, a gap
-    against none, a corner's other arm (convex, concave) tilted either way, a rounded end.
+    against none, a corner's other arm (convex, concave) tilted either way, a rounded end;
+    then the closest approach's (approach3d_fixed) and the fresh review's (review3d_fixed).
     """
     j, k, up = 2.0**-11, 2.0**-10, lambda x: math.nextafter(x, math.inf)
     taper = lambda: far_edge(narrow_base(), (2.0, -0.21484375), (-2.0, -0.04296875))  # noqa
@@ -429,7 +430,7 @@ def narrow3d_fixed():
             out.append(
                 ("edge at the gap's angle (%s, the pair reversed, %s)" % (how, tag), B, A)
             )
-    return out + approach3d_fixed()
+    return out + approach3d_fixed() + review3d_fixed()
 
 
 def _edge_at_angle(digits=None):
@@ -454,10 +455,35 @@ def _float_above(q):  # the least float > q (a Fraction), 0 when q < 0
     return x if PR.F(x) > q else math.nextafter(x, math.inf)
 
 
+def _float_under(q):  # the greatest float <= q (a Fraction)
+    x = float(q)
+    return x if PR.F(x) <= q else math.nextafter(x, -math.inf)
+
+
+def _exactly_d(t, what, make):
+    """The fresh review's e1 / e2 at t (ruling P6-R69): A's width or approach (what, made by
+    make) EXACTLY D = 176 t and one float under, B's served piece exactly t from A's and
+    its far piece at most t beyond A's (B wider by just under 2 t: the test fails where
+    read). D is no binary64 at the five t: S lies on y = L and A's far piece at depth H,
+    H + L = 176 t exactly. Each pair also reversed.
+    """
+    F, out, D = PR.F, [], PR.F(176) * PR.F(t)
+    H = float(D)
+    L = float(D - F(H))
+    assert L != 0.0 and F(L) == D - F(H) and F(L + t) == F(L) + F(t)
+    for name, h in (("exactly D", H), ("one float under D", math.nextafter(H, 0.0))):
+        A = make(h, P=narrow_base(L))
+        B = make(_float_under(F(h) + F(t)), P=narrow_base(L + t))
+        s = "%s %s, B's foot exactly t away" % (what, name)
+        out += [(s + " (53-bit)", A, B), (s + ", the pair reversed (53-bit)", B, A)]
+    return out
+
+
 def narrow3d_at(t):
     """The clause's near-ties at t (53-bit): A's width the floats just under and at or over
     D = c t, B's wider by just under t (its foot moved by a residue: the test fails where
-    read); widths at the bound c + 1 : c exactly and one float either side.
+    read); widths at the bound c + 1 : c exactly and one float either side; a gap exactly D
+    and one float under, B's foot exactly t away (_exactly_d).
     """
     F, out = PR.F, []
     for w, c, cause in (("gap", 176, 9), ("strip", 53, 10)):
@@ -488,7 +514,7 @@ def narrow3d_at(t):
     read = 176 * t > 5.04 and t >= 0.04  # its partner within t, its width below D
     name = "far point beyond the reach, " + ("read" if read else "D below it")
     out.append((name, _gap(5.0), _gap(5.04)))
-    return out
+    return out + _exactly_d(t, "gap", _gap)
 
 
 def _end_on(d, P=None, x=0.0, cond=7):  # an OTHER piece pointing at S, its end d under x
@@ -542,7 +568,8 @@ def approach3d_at(t):
     reversed: A's approach the floats just under and at or over D = 176 t, B's farther by
     just under t and a residue (its served piece moved: the test fails where read); at the
     bound 176 : 177 exactly and one float either side; a piece at the cut (depth below t)
-    against one 0.05 R farther (the depth is not read).
+    against one 0.05 R farther (the depth is not read); an approach exactly D and one float
+    under, B's foot exactly t away (_exactly_d).
     """
     F, out, rev = PR.F, [], lambda s: s.replace(" (53-bit)", ", the pair reversed (53-bit)")
     D, x = F(176) * F(t), float(F(176) * F(t))
@@ -568,6 +595,272 @@ def approach3d_at(t):
     c = CUT_R - 2.0**-12
     s = "an approach at the cut against one beyond it, "
     out.append((s + ("read" if 176 * t > c else "beyond D"), _end_on(c), _end_on(c + 0.05)))
+    return out + _exactly_d(t, "approach", _end_on)
+
+
+# THE FRESH REVIEW'S PLANTED PAIRS (ruling P6-R69: its battery's edges e3-e11 and three of
+# its generated pairs, written out here): drawn as the review drew them, S on y = 0 (|x| <= 1,
+# the metal above), the own edge on to |x| = 3.5, t = 2^-6 its unit (D = 2.75 R); their
+# answers hold where t >= 2^-6 and are named at 0.0175 R (at 0.001 and 0.005 R K4's
+# distance decides them), the generated ones at their own t.
+REVIEW_X, REVIEW_T = 3.5, 0.0175
+REVIEW_COND = {PR.SERVED: 1, PR.OWN: 1, PR.GROUND: 5, PR.OTHER: 7}
+
+
+def _point_segment(p, a, b):  # binary64: the distance from p to the segment ab
+    L, w = (b[0] - a[0], b[1] - a[1]), (p[0] - a[0], p[1] - a[1])
+    LL = L[0] * L[0] + L[1] * L[1]
+    s = 0.0 if LL == 0 else max(0.0, min(1.0, (w[0] * L[0] + w[1] * L[1]) / LL))
+    x, y = w[0] - s * L[0], w[1] - s * L[1]
+    return math.sqrt(x * x + y * y)
+
+
+def _review3d(pieces, S, dz=math.nan):
+    """The review's problem: pieces (a, b, label), S one polyline, plain3d's frame and
+    probes, the conductors by label; a piece's largest depth MODEL_CUT_R less the least
+    distance between an end of it and a piece of S or an end of S's piece and it.
+    """
+    P, d = plain3d(dz), _point_segment
+    r = P["readings"][0]
+    r["a"], r["b"] = [tuple(p[0]) for p in pieces], [tuple(p[1]) for p in pieces]
+    r["s"] = [[tuple(p) for p in S]]
+    P["lab"], P["cond"] = [p[2] for p in pieces], [REVIEW_COND[p[2]] for p in pieces]
+    near = lambda a, b, c, e: min(d(a, c, e), d(b, c, e), d(c, a, b), d(e, a, b))  # noqa
+    P["maxdepth"] = [
+        CUT_R - min(near(a, b, c, e) for c, e in zip(S, S[1:])) for a, b, _ in pieces
+    ]
+    return P
+
+
+def _review_straight(g=None, extra=()):
+    """The review's straight layout: the SERVED piece on y = 0 (|x| <= 1), the own edge on
+    to |x| = 3.5, a GROUND gap edge g under it (None: none), the extra pieces.
+    """
+    X, S = REVIEW_X, [(-1.0, 0.0), (1.0, 0.0)]
+    pcs = [(S[0], S[1], PR.SERVED), ((-X, 0.0), S[0], PR.OWN), (S[1], (X, 0.0), PR.OWN)]
+    pcs += [] if g is None else [((X, -g), (-X, -g), PR.GROUND)]
+    return _review3d(pcs + list(extra), S)
+
+
+def review3d_edges():
+    """The review's edges e3-e11 (CLAUSE-3D v3 with its item 5''): a zero-length own piece
+    a test point only, a far piece parallel to the normal, a normal grazing a far piece's
+    end, two far pieces at one distance (B 0.3 % and 0.6 % wider), a partner for one far
+    point only, B's partner on its foot (B's width 0), a served piece whose ends lie at
+    depth below t, GROUND against another conductor's far edge with a closer approach held,
+    tied far pieces with the own one's partner 1 % apart.
+    """
+    X, P, st, O, G, OT = REVIEW_X, _review3d, _review_straight, PR.OWN, PR.GROUND, PR.OTHER
+    S0 = [(-1.0, 0.0), (1.0, 0.0)]
+    SV = [(S0[0], S0[1], PR.SERVED), ((-X, 0.0), S0[0], O), (S0[1], (X, 0.0), O)]
+    z, par = ((0.3, -4.4), (0.3, -4.4), O), lambda y: [((0.2, 0.3), (0.2, y), O)]  # noqa
+    graze = lambda y, x: P(SV + [((X, y), (x, y), O), ((x, y), (x, -1.5), O)], S0)  # noqa
+    dup = [((X, -0.4), (-X, -0.4), G)]
+    zz, x, k = [((X, -0.2), (0.0, -0.2), G)], 0.0, 0
+    while x > -X + 1e-9:
+        y0, y1 = (-0.2, -0.208) if k % 2 == 0 else (-0.208, -0.2)
+        zz.append(((x, y0), (x - 0.02, y1), G))
+        x, k = x - 0.02, k + 1
+    w, cB = 0.25 * 0.052407779283041196, st(None, [((0.45, 0.0), (0.2, 0.0), O)])
+    far = lambda y: P(SV + [((X, y), (-X, y), O)], [(-5.5, 0.0), (-5.4, 0.0)])  # noqa
+    near = ((1.3, 0.0), (1.3, -1.0), OT)
+    Bo = P(SV + [near, ((X, -0.505), (-X, -0.505), OT)], S0)
+    Bo["cond"][-1] = 8  # a second other conductor (GROUND counts as one when merged)
+    tied = lambda y: P(SV + [((X, -0.5), (-X, -0.5), G), ((X, y), (-X, y), O)], S0)  # noqa
+    return [
+        ("a zero-length own piece, a test point only", st(0.5, [z]), st(0.5)),
+        (
+            "a far piece parallel to the normal",
+            st(None, par(0.0001)),
+            st(None, par(0.00011)),
+        ),
+        ("a normal grazing a far piece's end", graze(-0.3, 1.0), graze(-0.303, 0.999)),
+        ("two far pieces at one distance, B 0.3 % wider", st(0.4, dup), st(0.4 * 1.003)),
+        ("two far pieces at one distance, B 0.6 % wider", st(0.4, dup), st(0.4 * 1.006)),
+        ("a partner for one far point only", st(0.2), P(SV + zz, S0)),
+        (
+            "B's partner on its foot, against a closing wedge",
+            st(None, [((0.45, -w), (0.2, 0.0), O)]),
+            cB,
+        ),
+        (
+            "B's partner on its foot, against a width of 0.004 R",
+            st(None, [((0.45, -0.004 - w), (0.2, -0.004), O)]),
+            cB,
+        ),
+        ("a served piece whose ends lie at depth below t", far(-0.3), far(-0.31)),
+        (
+            "GROUND against another conductor's far edge, 1 %, a closer approach held",
+            P(SV + [near, ((X, -0.5), (-X, -0.5), G)], S0),
+            Bo,
+        ),
+        ("tied far pieces, the own one's partner 1 % apart", tied(-0.5), tied(-0.505)),
+    ]
+
+
+# THE REVIEW'S THREE GENERATED PAIRS (its generator's seeds 1050, 20402 and 1191), written
+# out: per pair its name, t, A's pieces 'ax ay bx by label', S's points 'x y' and B's pieces
+# that differ from A's 'k ax ay bx by label'; both keys take the largest depths of the key
+# named (the generator's rule for two keys of one piece count, before it may exchange them).
+_REVIEW_GENERATED = (
+    (  # the review's generator, seed 1050: corner, t = 0.0175 R, role 1
+        "a generated corner, its strip facing within the strip's angle only (seed 1050)",
+        0.0175,
+        "A",
+        """
+    0.5 0.1562046660278637 0.5 0.75 0
+    0.4861589116475756 0.051071162250343694 0.5 0.1562046660278637 0
+    0.44557889388804 -0.04689766698606812 0.4861589116475756 0.051071162250343694 0
+    0.3810254078700555 -0.13102540787005557 0.44557889388804 -0.04689766698606812 0
+    0.2968976669860681 -0.19557889388804006 0.3810254078700555 -0.13102540787005557 0
+    0.19892883774965625 -0.23615891164757563 0.2968976669860681 -0.19557889388804006 0
+    0.0937953339721363 -0.25 0.19892883774965625 -0.23615891164757563 0
+    -0.5 -0.25000000000000006 0.0937953339721363 -0.25 0
+    0.5 0.75 0.5 3.25 1
+    -3.0 -0.2500000000000002 -0.5 -0.25000000000000006 1
+    0.4734613638816952 -0.22346136388169519 -3.0 -0.22346136388169538 1
+    0.4734613638816952 3.25 0.4734613638816952 -0.22346136388169519 1
+    1.8993344276456607 -1.6493344276456607 -3.0 -1.649334427645661 1
+    1.8993344276456607 3.25 1.8993344276456607 -1.6493344276456607 1
+""",
+        """
+    0.5 0.75
+    0.5 0.1562046660278637
+    0.4861589116475756 0.051071162250343694
+    0.44557889388804 -0.04689766698606812
+    0.3810254078700555 -0.13102540787005557
+    0.2968976669860681 -0.19557889388804006
+    0.19892883774965625 -0.23615891164757563
+    0.0937953339721363 -0.25
+    -0.5 -0.25000000000000006
+""",
+        """
+    10 0.4730605410121603 -0.22306054101216025 -3.0 -0.22306054101216047 1
+    11 0.4730605410121603 3.25 0.4730605410121603 -0.22306054101216025 1
+""",
+    ),
+    (  # the review's generator, seed 20402: taper, t = 0.02 R, role 1
+        "a generated taper, refused at a test point from B's ends (seed 20402)",
+        0.02,
+        "A",
+        """
+    -0.9230769230769231 -0.3846153846153846 0.9230769230769231 0.3846153846153846 0
+    -3.230769230769231 -1.346153846153846 -0.9230769230769231 -0.3846153846153846 1
+    0.9230769230769231 0.3846153846153846 3.230769230769231 1.346153846153846 1
+    2.9508489302953875 2.01796256729107 2.1028379029571336 1.4531890329028796 1
+    2.1028379029571336 1.4531890329028796 1.2548268756188794 0.8884154985146893 1
+    1.2548268756188794 0.8884154985146893 0.40681584828062545 0.3236419641264989 1
+    0.40681584828062545 0.3236419641264989 -0.4411951790576286 -0.24113157026169132 1
+    -0.4411951790576286 -0.24113157026169132 -1.2892062063958827 -0.8059051046498816 1
+    -1.2892062063958827 -0.8059051046498816 -2.137217233734137 -1.3706786390380719 1
+    -2.137217233734137 -1.3706786390380719 -2.9852282610723906 -1.9354521734262622 1
+    3.4091963143321693 0.9179288456027939 2.44503068955592 0.6319263450657925 1
+    2.44503068955592 0.6319263450657925 1.4808650647796704 0.34592384452879105 1
+    1.4808650647796704 0.34592384452879105 0.516699440003421 0.05992134399178953 1
+    0.516699440003421 0.05992134399178953 -0.4474661847728284 -0.22608115654521188 1
+    -0.4474661847728284 -0.22608115654521188 -1.4116318095490776 -0.5120836570822134 1
+    -1.4116318095490776 -0.5120836570822134 -2.375797434325327 -0.7980861576192149 1
+    -2.375797434325327 -0.7980861576192149 -3.3399630591015765 -1.0840886581562164 1
+""",
+        """
+    -0.9230769230769231 -0.3846153846153846
+    0.9230769230769231 0.3846153846153846
+""",
+        """
+    1 -3.2307692307692277 -1.3461538461538238 -0.9230769230769176 -0.3846153846153997 1
+    2 0.9230769230769154 0.3846153846153758 3.230769230769233 1.346153846153861 1
+    3 2.950848930295395 2.0179625672910753 2.1028379029571393 1.4531890329028943 1
+    4 2.1028379029571393 1.4531890329028943 1.2548268756188876 0.8884154985147041 1
+    5 1.2548268756188876 0.8884154985147041 0.40681584828061623 0.3236419641265078 1
+    6 0.40681584828061623 0.3236419641265078 -0.44119517905763045 -0.24113157026169418 1
+    7 -0.44119517905763045 -0.24113157026169418 -1.2892062063958927 -0.8059051046498791 1
+    8 -1.2892062063958927 -0.8059051046498791 -2.1372172337341313 -1.3706786390380665 1
+    9 -2.1372172337341313 -1.3706786390380665 -2.9852282610723777 -1.935452173426251 1
+    10 3.409196314332173 0.9179288456028087 2.445030689555928 0.631926345065788 1
+    11 2.445030689555928 0.631926345065788 1.4808650647796544 0.34592384452879554 1
+    12 1.4808650647796544 0.34592384452879554 0.5166994400034445 0.0599213439917789 1
+    13 0.5166994400034445 0.0599213439917789 -0.4474661847728392 -0.22608115654523295 1
+    14 -0.4474661847728392 -0.22608115654523295 -1.4116318095490867 -0.5120836570822204 1
+    15 -1.4116318095490867 -0.5120836570822204 -2.3757974343253188 -0.7980861576192303 1
+    16 -2.3757974343253188 -0.7980861576192303 -3.3399630591015605 -1.0840886581562161 1
+""",
+    ),
+    (  # the review's generator, seed 1191: taper, t = 0.02 R, role 1
+        "a generated taper, its closest approach to GROUND (seed 1191)",
+        0.02,
+        "B",
+        """
+    0.30769230769230776 -0.12820512820512822 0.9230769230769231 -0.3846153846153846 0
+    -0.30769230769230765 0.12820512820512817 0.30769230769230776 -0.12820512820512822 0
+    -0.9230769230769231 0.3846153846153846 -0.30769230769230765 0.12820512820512817 0
+    0.9228638835946394 -0.38472585699473644 3.229241570621893 -1.3449807551567594 1
+    -3.2306969919172634 1.3439677503461913 -0.9232923213703533 0.3841816999655107 1
+    -2.2290766865036584 1.1533009180511542 -3.142968212434357 1.5607389819317365 1
+    -1.3125758636071316 0.7490495433374194 -2.2290766865036584 1.1533009180511542 1
+    -0.3990618428253054 0.3466484283262312 -1.3125758636071316 0.7490495433374194 1
+    0.5199737372688766 -0.05691773965811969 -0.3990618428253054 0.3466484283262312 1
+    1.43046064907057 -0.4617326328512927 0.5199737372688766 -0.05691773965811969 1
+    2.3467432952759077 -0.8664466393810218 1.43046064907057 -0.4617326328512927 1
+    3.263344382558198 -1.2723604392160273 2.3467432952759077 -0.8664466393810218 1
+    -3.3219856563078105 -1.4720696044168695 -4.28739502749536 -1.1857521456983 2
+    -2.3572336538821412 -1.7578384420819075 -3.3219856563078105 -1.4720696044168695 2
+    -1.395046903615831 -2.044445796568236 -2.3572336538821412 -1.7578384420819075 2
+    -0.4302335342408842 -2.331268276873585 -1.395046903615831 -2.044445796568236 2
+    0.5337349537306633 -2.617632745524201 -0.4302335342408842 -2.331268276873585 2
+    1.4998369351801557 -2.903910543732918 0.5337349537306633 -2.617632745524201 2
+    2.4632244816520625 -3.1896765255999835 1.4998369351801557 -2.903910543732918 2
+""",
+        """
+    0.9230769230769231 -0.3846153846153846
+    -0.9230769230769231 0.3846153846153846
+""",
+        """
+    3 0.9230769230769231 -0.3846153846153846 3.230769230769231 -1.346153846153846 1
+    4 -3.230769230769231 1.346153846153846 -0.9230769230769231 0.3846153846153846 1
+    5 -2.2273171210220895 1.1544389095469854 -3.1422790286909343 1.5585303311417582 1
+    6 -1.3123552133532446 0.7503474879522127 -2.2273171210220895 1.1544389095469854 1
+    7 -0.3973933056844 0.3462560663574401 -1.3123552133532446 0.7503474879522127 1
+    8 0.5175686019844448 -0.057835355237332575 -0.3973933056844 0.3462560663574401 1
+    9 1.4325305096532894 -0.46192677683210526 0.5175686019844448 -0.057835355237332575 1
+    10 2.3474924173221345 -0.866018198426878 1.4325305096532894 -0.46192677683210526 1
+    11 3.262454324990979 -1.2701096200216506 2.3474924173221345 -0.866018198426878 1
+    12 -3.3169770140989385 -1.4607448338374531 -4.281112272469482 -1.1746694539267575 2
+    13 -2.352841755728395 -1.7468202137481488 -3.3169770140989385 -1.4607448338374531 2
+    14 -1.3887064973578518 -2.0328955936588446 -2.352841755728395 -1.7468202137481488 2
+    15 -0.4245712389873083 -2.31897097356954 -1.3887064973578518 -2.0328955936588446 2
+    16 0.5395640193832351 -2.605046353480236 -0.4245712389873083 -2.31897097356954 2
+    17 1.5036992777537788 -2.8911217333909316 0.5395640193832351 -2.605046353480236 2
+    18 2.467834536124322 -3.1771971133016272 1.5036992777537788 -2.8911217333909316 2
+""",
+    ),
+)
+
+
+def review3d_generated():
+    """The review's three generated pairs from _REVIEW_GENERATED: (name, t, A, B)."""
+    rows = lambda s: [w.split() for w in s.strip().split("\n")]  # noqa: E731
+    piece = lambda w: ((float(w[0]), float(w[1])), (float(w[2]), float(w[3])), int(w[4]))
+    out = []
+    for name, t, src, pa, ps, pb in _REVIEW_GENERATED:
+        S, A = [(float(x), float(y)) for x, y in rows(ps)], [piece(w) for w in rows(pa)]
+        B = list(A)
+        for w in rows(pb):
+            B[int(w[0])] = piece(w[1:])
+        A, B = _review3d(A, S), _review3d(B, S)
+        A["maxdepth"] = B["maxdepth"] = list((A if src == "A" else B)["maxdepth"])
+        out.append((name, t, A, B))
+    return out
+
+
+def review3d_fixed():
+    """The review's planted pairs (review3d_edges at REVIEW_T, review3d_generated at their
+    t), each also reversed, their t in the name: the answer is checked there.
+    """
+    rows = [(n, REVIEW_T, A, B) for n, A, B in review3d_edges()] + review3d_generated()
+    out = []
+    for n, t, A, B in rows:
+        out += [("%s (t = %r R)" % (n, t), A, B)]
+        out += [("%s, the pair reversed (t = %r R)" % (n, t), B, A)]
     return out
 
 

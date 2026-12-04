@@ -422,8 +422,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and 177 : 176 (`kApproachRel`). Every sign exact (the filter, then the expansions, on
     inputs x 2^31; a coordinate or t beyond 2^90 is refused as input). Its Python twin
     `keys/pairs.py` `narrow3d` (fractions), its planted pairs in `keys/pairset.py` (hand
-    cases with their eight plane-symmetric images, 53-bit near-ties at D and at the bound);
-    the 3D pair file re-made by the recipe (1,413 pairs).
+    cases with their eight plane-symmetric images, 53-bit near-ties at D and at the bound, a
+    width and an approach exactly D, the fresh review's edges and three of its generated
+    pairs, ruling P6-R69); the 3D pair file re-made by the recipe (1,677 pairs).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's

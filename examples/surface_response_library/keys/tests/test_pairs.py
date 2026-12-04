@@ -218,6 +218,35 @@ for _n, _c in (
     ("an approach at the cut against one beyond it, beyond D", 0),
 ):
     INTENDED3D[_n] = (_c, _c)
+# the fresh review's planted pairs (ruling P6-R69; keys/pairset.py _exactly_d at each t,
+# review3d_fixed at its t), each also reversed
+for _n, _c in (
+    ("gap exactly D, B's foot exactly t away", (0, 0)),
+    ("gap one float under D, B's foot exactly t away", (9, 9)),
+    ("approach exactly D, B's foot exactly t away", (0, 0)),
+    ("approach one float under D, B's foot exactly t away", (11, 11)),
+):
+    INTENDED3D[_n + " (53-bit)"] = INTENDED3D[_n + ", the pair reversed (53-bit)"] = _c
+for _n, _c in (
+    ("a zero-length own piece, a test point only", (0, 0)),
+    ("a far piece parallel to the normal", (0, 0)),
+    ("a normal grazing a far piece's end", (0, 0)),
+    ("two far pieces at one distance, B 0.3 % wider", (0, 0)),
+    ("two far pieces at one distance, B 0.6 % wider", (9, 9)),
+    ("a partner for one far point only", (0, 0)),
+    ("B's partner on its foot, against a closing wedge", (9, 9)),  # item 5'': width 0
+    ("B's partner on its foot, against a width of 0.004 R", (9, 9)),
+    ("a served piece whose ends lie at depth below t", (0, 0)),
+    ("GROUND against another conductor's far edge, 1 %, a closer approach held", (9, 4)),
+    ("tied far pieces, the own one's partner 1 % apart", (9, 9)),
+    (
+        "a generated corner, its strip facing within the strip's angle only (seed 1050)",
+        (10, 10),
+    ),
+    ("a generated taper, refused at a test point from B's ends (seed 20402)", (8, 8)),
+    ("a generated taper, its closest approach to GROUND (seed 1191)", (11, 11)),
+):
+    INTENDED3D[_n] = INTENDED3D[_n + ", the pair reversed"] = _c
 INTENDED2D = {
     "facing end exactly t": (0, 0),
     "facing end just beyond t": (7, 7),
@@ -257,7 +286,8 @@ def _base_name(name):
 
 class TestPlanted(unittest.TestCase):
     """L3: the planted pairs give their INTENDED first failing clause (merged, reference)
-    at their t (every t for the fixed ones), independently of the stored file.
+    at their t (every t for the fixed ones but the fresh review's, named at their t),
+    independently of the stored file.
     """
 
     def _check(self, rows, decide, intended):
