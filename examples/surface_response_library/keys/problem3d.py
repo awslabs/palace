@@ -44,6 +44,10 @@ K_SOURCES = ("PRODUCT", "K-ON-REACH", "ONE-COUNT", "BUILDER-BOX")
 PORT_KIND = PR.KINDS.index("window-port")  # no problem file has it (decision 2493)
 EPS_M = entrycheck.EPS_M  # a frame's canonical zero and unit (page C3, H4)
 TIE_QUANTUM_UM = 1e-6  # 6.4: the tie key's lengths in pm
+RULE_VERSION = "10a"  # the class statement of the problems (= devcut.entry.RULE_VERSION)
+SHA256_FORM = re.compile(r"[0-9a-f]{64}\Z")
+ONE_COUNT_K = 160  # ONE-COUNT: every record K 160, K_cause UNDECIDED (ME-R41, P6-R54)
+UNDECIDED = K_CAUSES.index("UNDECIDED")
 META = {
     "preflight_version": int,
     "mesh_sha256": str,
@@ -155,6 +159,13 @@ def read_meta(path):
             raise PreflightRefused("FIELD", "preflight.json sheet %r" % (s,))
     if not (m["R_um"] > 0.0 and m["t_R"] > 0.0):
         raise PreflightRefused("FIELD", "preflight.json R_um or t_R")
+    if m["rule_version"] != RULE_VERSION:
+        raise PreflightRefused("RULE-VERSION", "preflight.json %r" % m["rule_version"])
+    if not all(SHA256_FORM.match(m[k]) for k in ("mesh_sha256", "config_sha256")):
+        raise PreflightRefused("FIELD", "preflight.json mesh_sha256 or config_sha256")
+    c = m["counts"]
+    if sorted(c) != ["corners", "windows"] or any(type(v) is not int for v in c.values()):
+        raise PreflightRefused("COUNTS", "preflight.json counts %r" % (c,))
     return m, hashlib.sha256(raw).hexdigest()
 
 
@@ -206,6 +217,35 @@ def _sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def _form(P, z, p, meta, o, fam, sheet):
+    """The form of row p a plan and its files rely on (review MINOR-2), refused at the read
+    by name: KIND (a code beyond pairs.KINDS, or window-port: decision 2493), FAMILY (p_family
+    not its kind's), SHEET-SIDE (its sheet's substrate side undecided), SHEETS (z0 finite; zf
+    NaN exactly on one sheet, dz NaN), FRAME (a reading's r_O finite, r_M orthonormal),
+    ROWS (c_rows finite), OWNED (an owned stretch: a polyline of two finite nodes or more).
+    """
+    k = int(P["kind"])
+    if k >= len(PR.KINDS) or k == PORT_KIND:
+        raise PreflightRefused("KIND", "owner %d: kind %d" % (o, k))
+    if PR.KINDS[k].split("-")[0] != FAMILIES[fam]:
+        raise PreflightRefused("FAMILY", "owner %d: %s, family %d" % (o, PR.KINDS[k], fam))
+    if meta["sheets"][sheet]["substrate_side"] == 0:
+        raise PreflightRefused("SHEET-SIDE", "owner %d: its sheet's side undecided" % o)
+    z0, zf = float(z["p_z0"][p]), float(z["p_zf"][p])
+    if not math.isfinite(z0) or not (math.isfinite(zf) or math.isnan(zf)):
+        raise PreflightRefused("SHEETS", "owner %d: z0 %r, zf %r" % (o, z0, zf))
+    if math.isnan(zf) != math.isnan(P["dz"]):
+        raise PreflightRefused("SHEETS", "owner %d: zf %r with dz %r" % (o, zf, P["dz"]))
+    for r in P["readings"]:
+        if not (all(math.isfinite(v) for v in r["O"]) and _orthonormal(r["M"])):
+            raise PreflightRefused("FRAME", "owner %d: a reading's frame" % o)
+    if not np.all(np.isfinite(z["c_rows"][z["c_off"][p] : z["c_off"][p + 1]])):
+        raise PreflightRefused("ROWS", "owner %d: c_rows not finite" % o)
+    owned = _polylines(z["o_off"], z["o_node_off"], z["o_nodes"], p)
+    if not owned or any(len(s) < 2 or not np.all(np.isfinite(s)) for s in owned):
+        raise PreflightRefused("OWNED", "owner %d: no owned stretch" % o)
+
+
 def _extend(P, z, p, meta, tier):
     """pairs.py's dict P of row p gains the preflight's fields (refused by name where the
     form does not hold)."""
@@ -232,6 +272,7 @@ def _extend(P, z, p, meta, tier):
         raise PreflightRefused(
             "FIELD", "owner %d: weight %d, sheet %d" % (o, z["p_weight"][p], sheet)
         )
+    _form(P, z, p, meta, o, fam, sheet)
     ab = z["d_ab"][z["p_piece_off"][p] : z["p_piece_off"][p + 1]]
     P.update(
         owner=o,
@@ -269,8 +310,10 @@ def read_preflight(d):
     own = z["p_owner"]
     if len(set(own.tolist())) != len(own) or np.any(own < 0) or np.any(own >= len(tier)):
         raise PreflightRefused("OWNER", "p_owner: not distinct rows of owners.npz")
-    if meta["k_source"] == "ONE-COUNT" and len(set(z["p_K"].tolist())) > 1:
-        raise PreflightRefused("K-SOURCE", "ONE-COUNT with two mode counts")
+    one, undecided = meta["k_source"] == "ONE-COUNT", z["p_K_cause"] == UNDECIDED
+    if np.any(undecided != one) or (one and np.any(z["p_K"] != ONE_COUNT_K)):
+        raise PreflightRefused("K-SOURCE", "%s: the K records" % meta["k_source"])
+    fam = z["p_family"].tolist()
     problems, refused = [], []
     for p, P in enumerate(PR.unpack3d(z)):
         P = _extend(P, z, p, meta, tier)
@@ -279,6 +322,8 @@ def read_preflight(d):
             refused.append((P["owner"], why))
         else:
             problems.append(P)
+    if meta["counts"] != dict(corners=fam.count(0), windows=fam.count(1)):
+        raise PreflightRefused("COUNTS", "preflight.json counts against p_family")
     problems.sort(key=lambda P: P["owner"])
     shas = {k: _sha256(os.path.join(d, k)) for k in ("problems3d.npz", "owners.npz")}
     return dict(
@@ -641,8 +686,10 @@ def _savez(path, arrays):
 def write_preflight(d, meta, problems, tier):
     """The preflight form of directory d from meta (preflight.json's fields), problems (the
     dicts read_preflight returns, in any order) and tier (owners.npz's tier, uint8: a
-    stand-in owner list holds it alone)."""
+    stand-in owner list holds it alone); preflight.json's counts are the problems' own."""
     os.makedirs(d, exist_ok=True)
+    fams = [P["family"] for P in problems]
+    counts = dict(corners=fams.count("corner"), windows=fams.count("window"))
     z = PR.pack3d(problems)
     col = lambda k, t: np.array([P[k] for P in problems], t)  # noqa: E731
     S_off, S_node_off, S_nodes = _csr_polys([P["S"] for P in problems])
@@ -675,6 +722,6 @@ def write_preflight(d, meta, problems, tier):
         c_off=np.array([0] + list(np.cumsum([len(P["rows"]) for P in problems])), np.int64),
         c_rows=np.array(rows, np.float64).reshape(-1, 11),
     )
-    write_json(os.path.join(d, "preflight.json"), meta)
+    write_json(os.path.join(d, "preflight.json"), dict(meta, counts=counts))
     _savez(os.path.join(d, "problems3d.npz"), z)
     _savez(os.path.join(d, "owners.npz"), dict(tier=np.asarray(tier, np.uint8)))

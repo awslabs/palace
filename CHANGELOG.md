@@ -391,7 +391,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     version it is listed again at its rank, superseding it; a stored build short of the
     member's mode count, a store without the plan's recipe version and a member within t of
     no model are refused by name. The reading among placements equal within the
-    placement's own rounding bound is the canonical one (the smaller reading indices).
+    placement's own rounding bound is the canonical one (the smaller reading indices); the
+    preflight reader refuses each form the plan cannot rely on at the read, by name.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

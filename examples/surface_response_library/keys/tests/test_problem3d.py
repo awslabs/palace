@@ -125,6 +125,51 @@ class TestPreflightForm(unittest.TestCase):
         self.refused("K-RECORD", box_turned_off)
         self.refused("PROFILE", other_profile)
 
+    def refused_meta(self, code, edit):
+        """preflight.json edited after the writer (its counts are the problems' own)."""
+        self.write()
+        path = os.path.join(self.d, "preflight.json")
+        with open(path) as f:
+            m = json.load(f)
+        edit(m)
+        P3.write_json(path, m)
+        with self.assertRaises(P3.PreflightRefused) as c:
+            P3.read_preflight(self.d)
+        self.assertEqual(c.exception.code, code)
+
+    def test_refusals_of_the_form_at_the_read(self):  # review MINOR-2: each by its name
+        self.assertEqual(P3.RULE_VERSION, DE.RULE_VERSION)  # the builder's class statement
+        self.refused("RULE-VERSION", meta=SY.meta(rule_version="10b"))
+        self.refused("FIELD", meta=SY.meta(mesh_sha256="x"))
+        self.refused_meta("COUNTS", lambda m: m.update(counts={}))
+        self.refused_meta("COUNTS", lambda m: m.update(counts=dict(corners=99, windows=99)))
+        self.refused("K-SOURCE", meta=SY.meta(k_source="ONE-COUNT"))  # K 80 NONE
+        undecided = lambda z: (z["p_K"].fill(160), z["p_K_cause"].fill(4))  # noqa: E731
+        self.refused("K-SOURCE", undecided)  # UNDECIDED under K-ON-REACH
+        self.write(meta=SY.meta(k_source="ONE-COUNT"))
+        path = os.path.join(self.d, "problems3d.npz")
+        with np.load(path) as f:
+            z = {k: f[k] for k in f.files}
+        undecided(z)
+        np.savez(path, **z)
+        self.assertEqual(len(P3.read_preflight(self.d)["problems"]), 3)  # the one count
+        port, single = P3.PORT_KIND, PR.KINDS.index("corner-single-vertex")
+        window = lambda z: int(np.flatnonzero(z["p_family"] == 1)[0])  # noqa: E731
+        self.refused("KIND", lambda z: z["p_kind"].__setitem__(window(z), port))
+        self.refused("KIND", lambda z: z["p_kind"].__setitem__(0, 99))
+        self.refused("FAMILY", lambda z: z["p_kind"].__setitem__(window(z), single))
+        sheets = [dict(z=0.0, substrate_side=0), dict(z=4.8, substrate_side=1)]
+        self.refused("SHEET-SIDE", meta=SY.meta(sheets=sheets))
+        self.refused("SHEETS", lambda z: z["p_z0"].fill(np.nan))
+        self.refused("SHEETS", lambda z: z["p_zf"].fill(4.8))  # a one-sheet problem's zf
+        self.refused("FRAME", lambda z: z.update(r_M=2.0 * z["r_M"]))
+        rows = SY.place(PS.plain3d(), 0)
+        rows["rows"] = [[0, 1, 2, 3] + [math.nan] * 7]
+        self.refused("ROWS", problems=[rows])
+        bare = SY.place(PS.plain3d(), 0)
+        bare["owned"] = []
+        self.refused("OWNED", problems=[bare])
+
     def test_refusals_of_the_meta(self):
         self.refused("FIELD", meta=dict(SY.meta(), extra=1))
         self.refused("VERSION", meta=SY.meta(preflight_version=2))

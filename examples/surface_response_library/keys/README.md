@@ -27,12 +27,18 @@ DIR holds the preflight's three files:
   `substrate_side` -1 | +1 | 0 undecided}], `counts`.
 - `problems3d.npz` (uncompressed): every array of `pairs.pack3d` as it stands, plus per
   problem `p_owner` (its row in `owners.npz`: the identity; rows may come in any order),
-  `p_family` (0 corner, 1 window), `p_weight` (int64 > 0), `p_sheet`, `p_z0`, `p_zf` (um),
+  `p_family` (0 corner, 1 window), `p_weight` (int64 > 0), `p_sheet`, `p_z0`, `p_zf` (um;
+on one sheet `p_zf` is NaN and `p_z0` the own sheet's z),
   THE K RECORD (`p_K` 80 | 160, `p_K_cause` 0 NONE, 1 JUNCTION-GAP, 2 OTHER-PLANE-METAL,
   3 BOTH, 4 UNDECIDED; `p_box_M`, `p_box_O`, `p_box` x0, x1, y0, y1 in that frame, um,
   `p_box_w` um) and the device side (`d_ab`; `d_S_*` the stretch S; `o_*` the owned stretch;
   `c_off`, `c_rows` the page's owned rows). `problem3d.EXTRA3D` is the list of record.
 - `owners.npz`: the owner list; the plan reads its `tier` and its sha256.
+
+The reader refuses a form it cannot plan at the read, by name (`PreflightRefused.code`):
+`RULE-VERSION`, `COUNTS`, `K-SOURCE` (ONE-COUNT exactly when every cause is UNDECIDED, K
+160), `KIND`, `FAMILY`, `SHEET-SIDE`, `SHEETS`, `FRAME`, `ROWS`, `OWNED`, beside the
+arrays' and records' own codes.
 
 NEW_DIR receives `problems/<key>.problem.json` and `rows/<key>.plan-row.json` per new
 representative (read by `devcut.entry.read_problem` and `devcut.entry.plan_record`),
