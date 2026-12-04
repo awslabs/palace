@@ -81,7 +81,12 @@ configuration. This directory holds the Python package `devcut/`:
     replaces a stored entry; the index is the job driver's. A NOT-BUILT entry's box is the wall's,
     else the drive set refusal's, else the window's domain; its levels the legs', else build.json's
     meshed levels; a model refused before any mesh keeps the empty forms (named for the page).
-  - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate).
+  - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
+    leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
+    mesh's counts (gate G8's `thick_counts`), the smallest n with N m(n) / n <= 3/4 of a node
+    (m = 73, 73, 92 kB: one node to 16.4 M unknowns, two to 32.8 M, three to 39.0 M; above, a
+    MEASUREMENT-LEG on 4 nodes, a second REFUSED-TABLE); `NODE_TABLE` is the documented default and
+    the plan step's `--node-table FILE` (the run harness's table, the same form) replaces it.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window

@@ -36,6 +36,12 @@ def rows_q(n, seed, scale):
     return scale * 1e-24 * (a @ a.T + n * np.eye(n))
 
 
+def counts(k):
+    """a thick mesh's counts at level k (devcut.gates.mesh_counts' form; a tetrahedral mesh's usual ratios): 16,007,538
+    H1 unknowns at Order 4 at k = 0 (one node by S-R6's table), 32,015,076 at k = 1 (two nodes)."""
+    return {"V": 250000 * (1 + k), "E": 1750000 * (1 + k), "F": 3000000 * (1 + k), "T": 1507538 * (1 + k)}
+
+
 def write_model(root, levels=("base",), built=True, problem_version=2, staged=True, gap_scale=None):
     """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)}). STAGED: its
     traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it). A model of
@@ -69,7 +75,8 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
                                                                           "cause_chain": "r:G7 -> half:G7"},
                                             "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},
                                             "stamps": {"platform": {"machine": "test"}}, "recipe": {"version": "test"},
-                                            "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k)} for k, t in enumerate(levels)]})
+                                            "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k), "thick_counts": counts(k)}
+                                                      for k, t in enumerate(levels)]})
     if "gapcheck" in levels:                          # NL-R13: the class's record and its gap check leg (passing)
         with open(os.path.join(mdir, "build.json")) as f:
             b = json.load(f)

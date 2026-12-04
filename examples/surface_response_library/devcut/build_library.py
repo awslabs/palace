@@ -8,6 +8,7 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
     python -m devcut.build_library traces    --model DIR
     python -m devcut.build_library plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--supersedes NAME]
+                                             [--node-table FILE]
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
@@ -143,7 +144,10 @@ def step_plan(a):
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes)
+    table = entry.load(a.node_table) if a.node_table else None   # S-R6 (2): the harness's node table, else the default
+    if table is not None and sorted(table) != sorted(buildlist.NODE_TABLE):
+        raise StepRefused("the node table %s: keys %s, not %s" % (a.node_table, sorted(table), sorted(buildlist.NODE_TABLE)))
+    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
     n = sum(1 for r in rows if not r["name"].endswith("-" + GAP_CHECK_LEG))   # the levels (the gap check leg is none)
     from limit import forms
     if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
@@ -231,6 +235,8 @@ def parser():
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
+    sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
+                                     help="a JSON node table (devcut.buildlist.NODE_TABLE's form; default: that table)")
     t = sub.add_parser("table")
     t.add_argument("models", nargs="+")
     t.add_argument("--out", default=None)

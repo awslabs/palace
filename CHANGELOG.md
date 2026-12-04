@@ -502,8 +502,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     re-chosen device-aligned, the clip face carrying the device's own condition there (natural:
     attribute 11461; ground: 11462, in the legs' Ground; any other `CLIP-BC`, not built, stored as
     `MESH-GATE`), no trace, drive or edge on it, its pieces out of the ownership's last slot (the
-    member's cell keeps its wedge up to the wall); a cut inside the device is unchanged. No Palace
-    code, output or schema changes.
+    member's cell keeps its wedge up to the wall); a cut inside the device is unchanged. THE NODE
+    TABLE SETS A LEG'S NODES (S-R6 (2), S-R8): the build list counts a leg's H1 unknowns at Order
+    4 from its thick mesh (gate G8's `thick_counts`) and takes the smallest n with N m(n) / n <= 3/4
+    of a node (73, 73, 92 kB an unknown); `--node-table FILE` replaces the documented default.
+    No Palace code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the

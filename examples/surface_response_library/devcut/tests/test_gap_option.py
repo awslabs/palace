@@ -175,8 +175,8 @@ class ClassBuildList(unittest.TestCase):
                 json.dump({"legs": [{"name": n, "tag": t, "sources": 163} for n, t in
                                     (("thick-r", "base"), ("thick-r2", "cr2"), ("thick-gapcheck", "gapcheck"))]}, f)
             with open(os.path.join(d, "build.json"), "w") as f:
-                json.dump({"base": {"junction_gap": {"class": True}}, "sizes": [{"tag": t, "thick_tets": 1e6} for t in
-                                                                                  ("base", "cr2", "gapcheck")]}, f)
+                json.dump({"base": {"junction_gap": {"class": True}}, "sizes": [{"tag": t, "thick_tets": 1e6, "thick_counts": {
+                    "V": 170000, "E": 1200000, "F": 2000000, "T": 1000000}} for t in ("base", "cr2", "gapcheck")]}, f)
             rows = buildlist.model_rows(d, "p", "/p.json", "3d/k")
         self.assertEqual([(r["name"], r["level"]) for r in rows], [("p-thick-r", 0), ("p-thick-r2", 1), ("p-thick-gapcheck", 2)])
         self.assertFalse(hasattr(buildlist, "OpenClassRefused"))

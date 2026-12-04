@@ -465,7 +465,7 @@ def main(d, tag, dev_path, R):
     res["G6b"] = footprint(facts, pset, dev, mt, mn, man_t, man_n)
     res["G7"] = surface_size_at_R(facts, pset, {"thick": mt, "thin": mn}, R)
     res["G7_volume"] = size_at_R(facts, {"thick": (mt, None), "thin": (mn, None)}, Ls, R)  # printed, not gated
-    res["G8"] = dict(caps(len(mt.tet), len(mn.tet)),
+    res["G8"] = dict(caps(len(mt.tet), len(mn.tet)), thick_counts=mesh_counts(mt.tet),
                      edge_in_um=facts["edge_in_um"], edge_in_over_E_cap=facts["edge_in_um"] / (60 * R))
     failed = []
     for side in ("thick", "thin"):  # G1's floor: the share at the record's own minimum and at 1e-3 (printed)
@@ -483,6 +483,17 @@ def main(d, tag, dev_path, R):
     json.dump(res, open(os.path.join(d, "gates-%s.json" % tag), "w"), indent=1, default=float)
     print(json.dumps({"id": res["id"], "tag": tag, "pass": res["pass"], "failed": failed}))
     return res
+
+
+def mesh_counts(tet):
+    """THE NODE TABLE'S INPUT (S-R6 (2), S-R8; printed beside G8, not gated): the vertices, edges, faces and tetrahedra of
+    a thick mesh (devcut.buildlist.unknowns: a leg's H1 unknowns at its Order)."""
+    t = np.sort(np.asarray(tet, np.int64), axis=1)
+    n = int(t.max()) + 1 if len(t) else 1
+    e = t[:, [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]].reshape(-1, 2)
+    f = t[:, [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]].reshape(-1, 3)
+    nf = len(np.unique((f[:, 0] * n + f[:, 1]) * n + f[:, 2])) if n < 2 ** 20 else len(np.unique(f, axis=0))
+    return {"V": int(len(np.unique(t))), "E": int(len(np.unique(e[:, 0] * n + e[:, 1]))), "F": int(nf), "T": int(len(t))}
 
 
 def caps(thick_tets, thin_tets):
