@@ -190,6 +190,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("strumpack~shared", when="~shared")
         depends_on("strumpack+openmp", when="+openmp")
         depends_on("strumpack~openmp", when="~openmp")
+        # The parallel PT-Scotch column ordering (patch below)
+        depends_on("strumpack+scotch", when="@0.20:")
+        depends_on("scotch@7.0.7:+mpi~metis build_system=cmake", when="@0.20:")
+        depends_on("scotch+shared", when="@0.20:+shared")
+        depends_on("scotch~shared", when="@0.20:~shared")
+        depends_on("scotch+int64", when="@0.20:+int64")
+        depends_on("scotch~int64", when="@0.20:~int64")
 
     # The STRUMPACK version of the superbuild, with
     # https://github.com/pghysels/STRUMPACK/pull/163 for faster distributed solves, its
@@ -257,6 +264,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="9637614a092f57a708ca773a28f8271f8845662e03af5af45376c8ced3b95735",
                 when="@8.1.0",
             ),
+            # As extern/patch/STRUMPACK/patch_ptscotch_ordering.diff: parallel column
+            # ordering with PT-Scotch separators and METIS for the subgraph of each process
+            patch("strumpack-ptscotch-ordering.diff", when="@8.1.0+scotch"),
         ],
     )
 
