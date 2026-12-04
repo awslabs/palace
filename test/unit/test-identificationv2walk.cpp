@@ -721,15 +721,15 @@ double Quartic(const mfem::Vector &x)
   return 1.0 + u - 2.0 * v * v + u * v * w + 0.5 * u * u * w * w - v * v * v * v / 3.0 + w;
 }
 
-// THE CLOSED FORM of b for g: per placed triangle the integral of phi_k g by MFEM's
-// degree-10 triangle rule (independent of the 7-point rule; exact for phi_k g of degree 5).
-std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
+// THE CLOSED FORM of b for g: per triangle, its vertices placed by `place`, the integral of
+// phi_k g by MFEM's degree-10 triangle rule (independent of the 7-point rule; exact for
+// phi_k g of degree 5).
+std::vector<double> ClosedFormLoad(const StoredBuild &build,
+                                   const std::function<Point3(const double *)> &place,
                                    const std::function<double(const mfem::Vector &)> &g)
 {
   const auto &X = build.stored.X;
   const auto &T = build.stored.cells;
-  const auto placed = ComposePlacedFrame(p, p.reading, build);  // as the mesh side places
-  REQUIRE(placed);
   std::vector<double> b(X.size() / 3, 0.0);
   const auto &rule = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 10);
   for (std::size_t t = 0; t < T.size() / 3; t++)
@@ -737,7 +737,7 @@ std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
     std::array<Point3, 3> v;
     for (int k = 0; k < 3; k++)
     {
-      v[k] = PlacedPoint(*placed, X.data() + 3 * T[3 * t + k]);
+      v[k] = place(X.data() + 3 * T[3 * t + k]);
     }
     PlacedTriangle placed;
     placed.vertex = v;
@@ -759,6 +759,14 @@ std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
     }
   }
   return b;
+}
+// The same, the vertices placed as the mesh side places them (ComposePlacedFrame).
+std::vector<double> ClosedFormLoad(const StoredBuild &build, const Placement &p,
+                                   const std::function<double(const mfem::Vector &)> &g)
+{
+  const auto placed = ComposePlacedFrame(p, p.reading, build);
+  REQUIRE(placed);
+  return ClosedFormLoad(build, [&](const double *x) { return PlacedPoint(*placed, x); }, g);
 }
 
 // The settings of the cases: R = 1.9 um (tau 19 pm, DELTA_OUT 19 nm), no crack, no plane.
@@ -878,6 +886,58 @@ double Cubic(const mfem::Vector &x)
   return 0.7 - u + 0.4 * v * w + u * u * v - 0.3 * w * w * w + 0.2 * w;
 }
 
+// PAGE H2 COMPOSED HERE BY ITS OWN ARITHMETIC (ruling P7-R58; not by ComposePlacedFrame):
+// (O_r, M_r) = problem.frames[i_r] (problem null: O_r = 0, M_r = I), (O_m, M_m) the
+// member's; M_p = M_r^T M_m, O_p = O_m - O_r M_p; x_u = O_p + x M_p in plan, z_u = z_m +
+// s_z (z - z0) with s_z = +1 where the member's substrate side is the entry's, else -1; a
+// normal as a vector, n_u = (n_xy M_p, s_z n_z).
+struct PageFrame
+{
+  mfem::DenseMatrix M_p = mfem::DenseMatrix(2);
+  mfem::Vector O_p = mfem::Vector(2);
+  double z_m = 0.0, z0 = 0.0;
+  int s_z = 1;
+  Point3 Place(const double *x) const
+  {
+    return {O_p(0) + (x[0] * M_p(0, 0) + x[1] * M_p(1, 0)),
+            O_p(1) + (x[0] * M_p(0, 1) + x[1] * M_p(1, 1)), z_m + s_z * (x[2] - z0)};
+  }
+  Point3 Normal(const Point3 &n) const
+  {
+    return {n[0] * M_p(0, 0) + n[1] * M_p(1, 0), n[0] * M_p(0, 1) + n[1] * M_p(1, 1),
+            s_z * n[2]};
+  }
+};
+PageFrame PageH2(const StoredBuild &build, const Placement &p)
+{
+  const auto &problem = build.entry.at("problem");
+  const auto frame = problem.is_null()
+                         ? nlohmann::json()
+                         : problem.at("frames").at(static_cast<std::size_t>(p.reading[0]));
+  mfem::DenseMatrix M_r(2), M_m(2);
+  mfem::Vector O_r(2), O_m(2), O_r_M_p(2);
+  for (int i = 0; i < 2; i++)
+  {
+    O_r(i) = problem.is_null() ? 0.0 : frame.at("O").at(i).get<double>();
+    O_m(i) = p.origin[i];
+    for (int k = 0; k < 2; k++)
+    {
+      M_r(i, k) =
+          problem.is_null() ? double(i == k) : frame.at("M").at(i).at(k).get<double>();
+      M_m(i, k) = p.frame[2 * i + k];
+    }
+  }
+  PageFrame h;
+  mfem::MultAtB(M_r, M_m, h.M_p);
+  h.M_p.MultTranspose(O_r, O_r_M_p);  // the row vector O_r M_p
+  h.O_p = O_m;
+  h.O_p -= O_r_M_p;
+  h.z_m = p.z;
+  h.z0 = build.entry.at("frame").at("z0").get<double>();
+  h.s_z = (p.substrate_side == build.entry.at("substrate_side").get<int>()) ? 1 : -1;
+  return h;
+}
+
 }  // namespace
 
 TEST_CASE(
@@ -897,10 +957,43 @@ TEST_CASE(
   // The third placed with the other substrate side (page H2: s_z = -1, z mirrored about the
   // entry's z0 = 0): its triangles' normals turn over, so do the in-face holders.
   placements[2].substrate_side = -1;
-  std::vector<std::vector<double>> expected;
-  for (const auto &p : placements)
+  // MAJOR-1 of the re-review (ruling P7-R58): the in-face wall again from an entry whose
+  // problem frame 1 is a REFLECTION (M_r = [[0, 1], [1, 0]], O_r = (0.25, -0.5)), read by
+  // {1, 0}: placement 3 with M_m = I, 4 with M_m = diag(1, -1) (both reflect: M_p a
+  // rotation), 5 with M_m = I from the other substrate side; O_m = O_p + O_r M_p for the
+  // placed origin O_p = (0.75, -1.25) (page H2 read backwards, by hand).
+  auto read = all.builds.at("3d/in-plane");
+  read.row.name = "3d/in-plane-read";
+  const nlohmann::json identity = {{"O", {0.0, 0.0}}, {"M", {{1.0, 0.0}, {0.0, 1.0}}}};
+  const nlohmann::json reflection = {{"O", {0.25, -0.5}}, {"M", {{0.0, 1.0}, {1.0, 0.0}}}};
+  read.entry["problem"] = {{"frames", nlohmann::json::array({identity, reflection})}};
+  all.builds["3d/in-plane-read"] = read;
+  const std::array<std::array<double, 4>, 3> M_m = {
+      {{1.0, 0.0, 0.0, 1.0}, {1.0, 0.0, 0.0, -1.0}, {1.0, 0.0, 0.0, 1.0}}};
+  const std::array<std::array<double, 2>, 3> O_m = {
+      {{0.25, -1.0}, {0.25, -1.5}, {0.25, -1.0}}};
+  for (int i = 0; i < 3; i++)
   {
-    expected.push_back(ClosedFormLoad(all.builds.at(p.build), p, Cubic));
+    placements.push_back(PlaceAt(3 + i, "3d/in-plane-read", all, M_m[i]));
+    placements.back().origin = O_m[i];
+    placements.back().reading = {1, 0};
+    placements.back().substrate_side = (i == 2) ? -1 : 1;
+  }
+  std::vector<PageFrame> page;  // placements 3, 4, 5 by the page's composition made here
+  for (int i = 3; i < 6; i++)
+  {
+    page.push_back(PageH2(read, placements[i]));
+    CHECK(page.back().O_p(0) == 0.75);
+    CHECK(page.back().O_p(1) == -1.25);
+  }
+  std::vector<std::vector<double>> expected;
+  for (std::size_t i = 0; i < placements.size(); i++)
+  {
+    const auto &build = all.builds.at(placements[i].build);
+    expected.push_back(
+        (i < 3) ? ClosedFormLoad(build, placements[i], Cubic)
+                : ClosedFormLoad(
+                      build, [&](const double *x) { return page[i - 3].Place(x); }, Cubic));
   }
   auto whole_serial = Box(6, 60.0, false);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
@@ -916,6 +1009,33 @@ TEST_CASE(
     {
       CHECK((keys[kTriangleKeys * t + 5 + 3 * q + 2] > plane) == (t % 2 == 0));
       CHECK((turned[kTriangleKeys * t + 5 + 3 * q + 2] > plane) == (t % 2 == 1));
+    }
+  }
+  // The reflected readings' holders: on the side of the page's normal n_u (the stored
+  // normal +z for an even triangle, PlaneWall), and against the placed triangle's own
+  // winding (the right-hand normal of its vertices placed by the page): TURNED OVER where
+  // the reading frame reflects and the member frame does not (3), NOT where both reflect
+  // (4), not where the reflection and the other substrate side meet (5).
+  const auto &X = read.stored.X;
+  const auto &T = read.stored.cells;
+  for (int i = 0; i < 3; i++)
+  {
+    CAPTURE(i + 3);
+    const bool turns = (i == 0);
+    const auto &held_keys = reference.records[2 * (3 + i) + 1].vertex_values;
+    for (std::size_t t = 0; t < 40; t++)
+    {
+      const bool up = page[i].Normal({0.0, 0.0, (t % 2 == 0) ? 1.0 : -1.0})[2] > 0.0;
+      const auto a = page[i].Place(X.data() + 3 * T[3 * t]),
+                 b = page[i].Place(X.data() + 3 * T[3 * t + 1]),
+                 c = page[i].Place(X.data() + 3 * T[3 * t + 2]);
+      const double winding =
+          (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);  // its z
+      CHECK((winding > 0.0) == (up != turns));
+      for (int q = 0; q < kRulePoints; q++)
+      {
+        CHECK((held_keys[kTriangleKeys * t + 5 + 3 * q + 2] > plane) == up);
+      }
     }
   }
   ForEachPartition(
