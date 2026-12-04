@@ -33,7 +33,7 @@ from . import problem3d as P3
 
 MATCHING_TOLERANCE_R = 0.02  # t, the rule constant (decisions 2439, 2513; P6-R7)
 PLANNING_MARGIN = 8  # the balls at t - t / 8 (P6-R2: a convention; 0.0175 R at t = 0.02 R)
-PLAN_VERSION = 1
+PLAN_VERSION = 2  # 2: not_built, recipe_version, supersedes, the counts by cause (P6-R63)
 RECOVER_ROUNDS = 8  # a member is within t of itself: one round serves every member left
 COLUMNS = (
     "name",
@@ -124,32 +124,37 @@ def _assign(job):
     """M at t (6.1) for some members: per member the first representative in rank with the
     record's K at least its own (M3) and some reading pair within t by the distance (M2),
     then its reading among every matched pair (M6). K-short or not within: the scan goes
-    on (M4)."""
+    on (M4); a stored NOT-BUILT entry within t serves none and the scan goes on (P6-R4),
+    the first such one named for a member none serves."""
     t, role, which = job
     mem, reps, cand = _JOB["members"], _JOB["reps"], _JOB["cand"]
     out = []
     for m in which:
-        M, got = mem[m], None
+        M, got, nb = mem[m], None, None
         for r in sorted(cand.get(m, {}), key=lambda r: reps[r]["rank"]):
             R = reps[r]
-            if R["K"] < M["K"]:
+            if R["K"] < M["K"] or (nb is not None and R["state"] == "NOT-BUILT"):
                 continue
             pairs = [
                 (ir, im) for im, ir in cand[m][r] if PR.within3d(R, ir, M, im, t, role)[0]
             ]
-            if pairs:
+            if pairs and R["state"] == "NOT-BUILT":
+                nb = r
+            elif pairs:
                 (ir, im), nobox = reading(R, M, pairs)
                 got = (r, ir, im, nobox, len(pairs))
                 break
-        out.append((m, got))
+        out.append((m, got, None if got else nb))
     return out
 
 
 def assign(members, reps, t, nproc=1, role=PR.MERGED):
     """THE ASSIGNMENT BY M at t of every member (index into members) over the
-    representatives reps (dicts with rank, K and pairs.py's fields; the plan reads every
-    one as BUILT): {m: (r, i_r, i_m, no_box, matched pairs) or None}. The finder (cover3d)
-    gives the candidates; pairs.within3d decides; the answer is independent of nproc."""
+    representatives reps (dicts with rank, K, state and pairs.py's fields; the plan reads
+    every new one as BUILT): {m: (served, not_built)}: served (r, i_r, i_m, no_box, matched
+    pairs) or None, not_built the first stored NOT-BUILT r within t of a member none serves,
+    or None. The finder (cover3d) gives the candidates; pairs.within3d decides; the answer
+    is independent of nproc."""
     numbers_m, numbers_r = C.Numbers(members, role), C.Numbers(reps, role)
     A = C.Index(numbers_m, range(len(members)), t)
     B = C.Index(numbers_r, range(len(reps)), t)
@@ -168,7 +173,7 @@ def assign(members, reps, t, nproc=1, role=PR.MERGED):
             res = [_assign(j) for j in jobs]
     finally:
         _JOB.clear()
-    return dict(x for part in res for x in part)
+    return {m: (got, nb) for part in res for m, got, nb in part}
 
 
 def mapped_stretches(rep, member, ir, im):
@@ -202,30 +207,57 @@ class PlanRefused(Exception):
         self.code = code
 
 
-def _rep(P, rank, seed=None):
-    return dict(P, rank=rank, seed=seed)
+def _rep(P, rank, key, seed=None, state="NEW", supersedes=None):
+    return dict(P, rank=rank, key=key, seed=seed, state=state, supersedes=supersedes)
 
 
-def plan(pre, store=None, nproc=1, tie=None, role=PR.MERGED):
+def _new_rep(P, rank, stored, recipe):
+    """A representative the cover chose, its key MET AGAIN in the store (P6-R63 (1)): a
+    stored NOT-BUILT build of the plan's recipe version stands in its place at its stored
+    rank (not listed again: a model that failed is not re-made by the same recipe); of
+    another recipe version the key is listed again, a new build at the key's rank that
+    supersedes it (the page's served-build rule; nothing stored is replaced). A stored key
+    below the member's mode count cannot serve it: STORED-K-SHORT; a stored BUILT one
+    serves every member within t of its K or below: else the member is not within t of its
+    own key (UNSERVABLE)."""
+    key = P3.key_digest(P)
+    s = stored.get(key)
+    if s is None:
+        return _rep(P, rank, key)
+    if s["K"] < P["K"] or s["state"] == "BUILT":
+        code = "STORED-K-SHORT" if s["K"] < P["K"] else "UNSERVABLE"
+        raise PlanRefused(
+            code,
+            "owner %d (K %d) meets the stored %s %s (K %d)"
+            % (P["owner"], P["K"], s["state"], s["name"], s["K"]),
+        )
+    if s["recipe"] == recipe:
+        return _rep(dict(P, K=s["K"]), s["rank"], key, seed=s, state="NOT-BUILT")
+    return _rep(P, s["rank"], key, supersedes=s["name"])
+
+
+def plan(pre, store=None, nproc=1, tie=None, role=PR.MERGED, recipe=None):
     """THE PLAN, ONE PASS (9.2 (2) (a)) of a preflight pre (problem3d.read_preflight) with
-    the seeds of store (problem3d.read_store, or None). tie: {owner: key} (default: the
-    canonical tie key, 6.4). Returns {reps, rows, counts, recover, refused} (by owner and
-    key: the members' order and nproc change nothing)."""
+    the seeds of store (problem3d.read_store, or None), for builds of the recipe version
+    recipe (with a store, an input: none is RECIPE-VERSION). tie: {owner: key} (default:
+    the canonical tie key, 6.4). Returns {reps, rows, not_built, counts, recover, refused}
+    (by owner and key: the members' order and nproc change nothing)."""
     t = MATCHING_TOLERANCE_R
     tb = t - t / PLANNING_MARGIN
     if pre["meta"]["t_R"] != t or (store is not None and store["t_R"] != t):
         raise PlanRefused("TOLERANCE", "the preflight's or the store's t is not %r" % t)
+    if store is not None and not recipe:
+        raise PlanRefused("RECIPE-VERSION", "a plan on a store names its recipe version")
     members = pre["problems"]
     seeds = store["seeds"] if store else []
     ties = tie or {P["owner"]: P3.tie_key(P, pre["meta"]["R_um"]) for P in members}
-    stored_keys = {s["key"] for s in (store["seeds"] + store["other"])} if store else set()
-    used = [s["rank"] for s in seeds] + (
-        [o["rank"] for o in store["other"]] if store else []
-    )
-    nxt = rank0 = max(used, default=-1) + 1  # new ranks follow every stored one
-    R = [_rep(s["P"], s["rank"], seed=s) for s in seeds]  # every representative, by rank
+    stored = {s["key"]: dict(s, state="BUILT") for s in seeds}
+    stored.update({o["key"]: o for o in (store["other"] if store else [])})
+    # new ranks follow every stored one; R: every representative
+    nxt = rank0 = max((s["rank"] for s in stored.values()), default=-1) + 1
+    R = [_rep(s["P"], s["rank"], s["key"], seed=s, state="BUILT") for s in seeds]
     by_owner = {P["owner"]: k for k, P in enumerate(members)}
-    got, left, rounds, greedy_of = {}, list(range(len(members))), [], {}
+    got, nb, left, rounds, greedy_of = {}, {}, list(range(len(members))), [], {}
     for rnd in range(RECOVER_ROUNDS + 1):
         sub = [members[m] for m in left]
         res = C.cover(
@@ -240,25 +272,32 @@ def plan(pre, store=None, nproc=1, tie=None, role=PR.MERGED):
             greedy_of = res["served_by"]
         first = len(R)
         for o in res["reps"]:
-            R.append(_rep(members[by_owner[o]], nxt))
+            R.append(_new_rep(members[by_owner[o]], nxt, stored, recipe))
             nxt += 1
-        new = assign(sub, R if rnd == 0 else R[first:], t, nproc, role)
+        check = left + sorted(nb)  # a later model may serve a NOT-BUILT answer (P6-R4)
+        new = assign(
+            [members[m] for m in check], R if rnd == 0 else R[first:], t, nproc, role
+        )
         off = 0 if rnd == 0 else first
-        for k, a in new.items():
+        for k, (a, n) in new.items():
+            m = check[k]
             if a is not None:
-                got[left[k]] = (a[0] + off,) + a[1:]
+                got[m] = (a[0] + off,) + a[1:]
+                nb.pop(m, None)
+            elif n is not None and (m not in nb or R[n + off]["rank"] < R[nb[m]]["rank"]):
+                nb[m] = n + off
         rounds.append(dict(round=rnd, members=len(sub), representatives=len(R) - first))
-        left = [m for m in left if m not in got]
+        left = [m for m in left if m not in got and m not in nb]
+        own = sorted(
+            o for o in res["reps"] if by_owner[o] not in got and by_owner[o] not in nb
+        )
+        if own or (left and rnd == RECOVER_ROUNDS):
+            who = own or [members[m]["owner"] for m in left]
+            raise PlanRefused("UNSERVABLE", "owners %s: within t of no model" % who[:8])
         if not left:
             break
     keys = {}
     for k, r in enumerate(R):
-        r["key"] = r["seed"]["key"] if r["seed"] else P3.key_digest(r)
-        if r["seed"] is None and r["key"] in stored_keys:
-            raise PlanRefused(
-                "STORED-KEY",
-                "a new representative's key %s is a stored key" % r["key"][:16],
-            )
         if r["key"] in keys:
             raise PlanRefused(
                 "KEY-TWICE",
@@ -266,20 +305,28 @@ def plan(pre, store=None, nproc=1, tie=None, role=PR.MERGED):
                 % (r["key"][:16], R[keys[r["key"]]]["K"], r["K"]),
             )
         keys[r["key"]] = k
-    return _result(pre, R, members, got, left, rounds, greedy_of, rank0)
+    res = _result(pre, R, members, got, nb, rounds, greedy_of, rank0)
+    return dict(res, recipe_version=recipe)
 
 
-def _result(pre, R, members, got, left, rounds, greedy_of, nxt):
+def _result(pre, R, members, got, nb, rounds, greedy_of, nxt):
     """The plan by owner and key: a new representative M assigns no member is dropped
-    (EMPTY: no member's first match, so no answer moves) and the new ranks closed up."""
+    (EMPTY: no member's first match, so no answer moves) and the new ranks closed up (a
+    re-made key keeps its stored rank); a stored NOT-BUILT entry met again is no
+    representative: its members' answer NOT-BUILT is listed (not_built) by key and cause."""
     served = {}
     for m in sorted(got):
         served.setdefault(got[m][0], []).append(m)
-    keep = [k for k, r in enumerate(R) if r["seed"] is not None or k in served]
+    keep = [
+        k
+        for k, r in enumerate(R)
+        if r["state"] == "BUILT" or (r["state"] == "NEW" and k in served)
+    ]
     reps, rank = [], {}
     for k in keep:
         r = R[k]
-        if r["seed"] is None:
+        seed = r["state"] == "BUILT"
+        if not seed and r["supersedes"] is None:
             r["rank"], nxt = nxt, nxt + 1
         mem = [members[m] for m in served.get(k, [])]
         box = r.get("box")
@@ -287,10 +334,11 @@ def _result(pre, R, members, got, left, rounds, greedy_of, nxt):
             dict(
                 key=r["key"],
                 rank=r["rank"],
-                seed=r["seed"] is not None,
-                name=r["seed"]["name"] if r["seed"] else None,
-                owner=None if r["seed"] else r["owner"],
-                kind=PR.KINDS[r["kind"]] if r["seed"] else P3.page_kind(r),
+                seed=seed,
+                name=r["seed"]["name"] if seed else None,
+                owner=None if seed else r["owner"],
+                kind=PR.KINDS[r["kind"]] if seed else P3.page_kind(r),
+                supersedes=r["supersedes"],
                 K=int(r["K"]),
                 K_cause=r["K_cause"],
                 members=sorted(P["owner"] for P in mem),
@@ -303,12 +351,17 @@ def _result(pre, R, members, got, left, rounds, greedy_of, nxt):
         rank[k] = r["rank"]
     rows, nobox, differs = [], 0, 0
     for m in sorted(got, key=lambda m: members[m]["owner"]):
-        k, ir, im, nb, n = got[m]
+        k, ir, im, no_box, n = got[m]
         o = members[m]["owner"]
         rows.append(dict(member=o, reading=[R[k]["key"], ir, im], matched=n))
-        nobox += nb
-        mine = ("seed", k) if R[k]["seed"] is not None else ("member", R[k]["owner"])
+        nobox += no_box
+        mine = ("seed", k) if R[k]["state"] == "BUILT" else ("member", R[k]["owner"])
         differs += greedy_of.get(o) != mine
+    not_built = [
+        dict(member=members[m]["owner"], key=R[k]["key"], name=R[k]["seed"]["name"])
+        for m, k in sorted(nb.items(), key=lambda x: members[x[0]]["owner"])
+    ]
+    causes = [R[k]["seed"]["cause"] for k in nb.values()]
     fam = lambda xs, f: sum(1 for x in xs if x == f)  # noqa: E731
     new = [r for r in reps if not r["seed"]]
     counts = dict(
@@ -318,25 +371,29 @@ def _result(pre, R, members, got, left, rounds, greedy_of, nxt):
             f: fam([r["kind"].split("-")[0] for r in new], f) for f in P3.FAMILIES
         },
         new_by_K={str(K): fam([r["K"] for r in new], K) for K in (80, 160)},
-        cover_new={  # the cover's new representatives by family, before the EMPTY drop
-            f: fam([P3.page_kind(r).split("-")[0] for r in R if r["seed"] is None], f)
+        cover_new={  # the cover's choices by family, before the EMPTY drop
+            f: fam([P3.page_kind(r).split("-")[0] for r in R if r["state"] != "BUILT"], f)
             for f in P3.FAMILIES
         },
-        seeds=sum(1 for r in R if r["seed"] is not None),
+        seeds=sum(1 for r in R if r["state"] == "BUILT"),
         served_by_seeds=sum(
-            len(served.get(k, [])) for k, r in enumerate(R) if r["seed"] is not None
+            len(served.get(k, [])) for k, r in enumerate(R) if r["state"] == "BUILT"
         ),
         empty_dropped=sum(
-            1 for k, r in enumerate(R) if r["seed"] is None and k not in served
+            1 for k, r in enumerate(R) if r["state"] == "NEW" and k not in served
         ),
-        unservable=sorted(members[m]["owner"] for m in left),
+        not_built={c: causes.count(c) for c in sorted(set(causes))},
+        stored_not_built_met=sum(1 for r in R if r["state"] == "NOT-BUILT"),
+        remade=sum(1 for r in reps if r["supersedes"] is not None),
         reading_no_box=nobox,
         greedy_differs_from_M=differs,
     )
+    reps.sort(key=lambda r: r["rank"])
     problems = {r["key"]: r for r in R}  # not written: the representatives' problems
     return dict(
         reps=reps,
         rows=rows,
+        not_built=not_built,
         counts=counts,
         recover=rounds,
         refused=pre["refused"],
@@ -395,19 +452,19 @@ def write(res, pre, out, rule, run=None):
             kind=r["kind"],
             rank=r["rank"],
             box_of=None,
+            supersedes=r["supersedes"],
             problem=P3.problem_record(P),
         )
         P3.write_json(os.path.join(out, rf), prow)
-        vals = dict(
-            r, name="r%05d" % r["rank"], problem=pf, plan_row=rf, entry="", supersedes=""
-        )
+        vals = dict(r, name="r%05d" % r["rank"], problem=pf, plan_row=rf, entry="")
+        vals["supersedes"] = r["supersedes"] or ""
         vals["members"] = len(r["members"])
         lines.append("\t".join("" if vals[c] is None else str(vals[c]) for c in COLUMNS))
     tmp = os.path.join(out, "build-list.tsv.partial")
     with open(tmp, "w") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, os.path.join(out, "build-list.tsv"))
-    keep = ("counts", "recover", "refused", "reps", "rows")
+    keep = ("counts", "recover", "refused", "reps", "rows", "not_built", "recipe_version")
     record = dict(
         plan_version=PLAN_VERSION,
         rule=rule,
@@ -437,6 +494,11 @@ def main(argv=None):
     ap.add_argument(
         "--reference-ground", action="store_true", help="TEST ONLY: the reference's GROUND"
     )
+    ap.add_argument(
+        "--recipe-version",
+        default=None,
+        help="the builder's recipe version the listed models will be built by (with --store)",
+    )
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         print("PLAN3D REFUSED %s exists: a plan is written once" % a.out)
@@ -449,7 +511,7 @@ def main(argv=None):
         with open(a.tie) as f:
             tie = {int(k): v for k, v in json.load(f).items()}
     role = PR.REFERENCE if a.reference_ground else PR.MERGED
-    res = plan(pre, store, a.nproc, tie, role)
+    res = plan(pre, store, a.nproc, tie, role, a.recipe_version)
     t = MATCHING_TOLERANCE_R
     rule = dict(
         t_R=t,
@@ -470,8 +532,14 @@ def main(argv=None):
     rec = write(res, pre, a.out, rule, run)
     c = rec["counts"]
     print(
-        "PLAN3D OK %s new=%s seeds=%d unservable=%d wall=%.0fs"
-        % (a.out, c["representatives_new"], c["seeds"], len(c["unservable"]), run["wall_s"])
+        "PLAN3D OK %s new=%s seeds=%d not_built=%d wall=%.0fs"
+        % (
+            a.out,
+            c["representatives_new"],
+            c["seeds"],
+            len(rec["not_built"]),
+            run["wall_s"],
+        )
     )
     return 0
 

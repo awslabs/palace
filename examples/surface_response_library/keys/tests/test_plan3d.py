@@ -39,11 +39,12 @@ def four_readings(owner, O, base, box):
     return P
 
 
-def plan_of(problems, store=None, nproc=1, meta=None):
+def plan_of(problems, store=None, nproc=1, meta=None, recipe=SY.RECIPE):
     with tempfile.TemporaryDirectory() as d:
         P3.write_preflight(d, meta or SY.meta(), problems, SY.tiers(problems))
         pre = P3.read_preflight(d)
-    return pre, PL.plan(pre, P3.read_store(store) if store else None, nproc)
+    S = P3.read_store(store) if store else None
+    return pre, PL.plan(pre, S, nproc, recipe=recipe if store else None)
 
 
 def reading_of(res, owner):
@@ -161,6 +162,76 @@ class TestRuleM(unittest.TestCase):
         self.assertEqual(reading_of(res, 1)[0], res["reps"][1]["key"])
 
 
+class TestStoredKeyMetAgain(unittest.TestCase):  # P6-R63 (1), MINOR-3
+    def plan_with_not_built(self, recipe):
+        s_not = moved(8, 0.0)  # a stored NOT-BUILT model of recipe SY.RECIPE, rank 0
+        a, c = moved(1, 0.0, weight=10**6), moved(3, -0.01, weight=2)  # a: s_not's key
+        d, e = moved(4, 0.012, weight=1), moved(5, 0.024, weight=1)  # d within t of e
+        b = moved(2, 0.4)
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = SY.write_store(tmp, [(s_not, 0, "NOT-BUILT", True)])
+            pre, res = plan_of([a, b, c, d, e], store=idx, recipe=recipe)
+            store = P3.read_store(idx)
+            out = os.path.join(tmp, "plan")
+            PL.write(res, pre, out, rule={})
+            with open(os.path.join(out, "build-list.tsv")) as f:
+                rows = [dict(zip(PL.COLUMNS, x.rstrip("\n").split("\t"))) for x in f][1:]
+            plan_rows = []
+            for r in rows:
+                with open(os.path.join(out, r["plan_row"])) as f:
+                    plan_rows.append(json.load(f))
+        self.assertEqual(P3.key_digest(a), P3.key_digest(s_not))
+        return store["other"][0], res, rows, plan_rows
+
+    def test_the_same_recipe_lists_it_not_again_its_members_read_not_built(self):
+        s, res, rows, plan_rows = self.plan_with_not_built(SY.RECIPE)
+        self.assertEqual([x["member"] for x in res["not_built"]], [1, 3])
+        self.assertEqual({x["key"] for x in res["not_built"]}, {s["key"]})
+        self.assertEqual(res["counts"]["not_built"], {"MESH-GATE": 2})
+        self.assertNotIn(s["key"], [r["key"] for r in rows])  # not listed again
+        by = {r["owner"]: r for r in res["reps"]}
+        self.assertEqual(sorted(by), [2, 5])
+        self.assertEqual(by[5]["members"], [4, 5])  # NOT-BUILT does not block (P6-R4)
+        self.assertEqual([r["rank"] for r in res["reps"]], [1, 2])
+        self.assertEqual(res["counts"]["stored_not_built_met"], 1)
+        self.assertEqual(res["counts"]["cover_new"], {"corner": 3, "window": 0})
+        self.assertEqual(len(res["rows"]), 3)  # b, d, e served
+
+    def test_another_recipe_lists_it_again_superseding_at_its_rank(self):
+        s, res, rows, plan_rows = self.plan_with_not_built("p10b-recipe-next")
+        self.assertEqual(res["not_built"], [])
+        again = [r for r in res["reps"] if r["key"] == s["key"]]
+        self.assertEqual([(r["rank"], r["supersedes"]) for r in again], [(0, s["name"])])
+        self.assertEqual(again[0]["members"], [1, 3, 4])  # first in rank, read BUILT
+        self.assertEqual(res["counts"]["remade"], 1)
+        row = [r for r in rows if r["key"] == s["key"]][0]
+        self.assertEqual((row["rank"], row["supersedes"]), ("0", s["name"]))
+        prow = [p for p in plan_rows if p["key"] == s["key"]][0]
+        self.assertEqual(prow["supersedes"], s["name"])
+        self.assertEqual(DE.plan_record(prow, {"v1": True})[0], 0)
+        self.assertEqual(res["recipe_version"], "p10b-recipe-next")
+
+    def test_a_store_name_without_a_recipe_version_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = SY.write_store(tmp, [(moved(8, 0.0), 0, "NOT-BUILT", True, "P10B_X")])
+            with self.assertRaises(P3.PreflightRefused) as c:
+                P3.read_store(idx)
+        self.assertEqual(c.exception.code, "RECIPE-VERSION")
+
+    def test_a_member_not_within_t_of_itself_is_unservable(self):
+        real = PR.within3d
+
+        def not_itself(A, ia, B, ib, t, role=PR.MERGED):
+            if t == PL.MATCHING_TOLERANCE_R and A["owner"] == B["owner"] == 0:
+                return False, 6
+            return real(A, ia, B, ib, t, role)
+
+        with mock.patch.object(PR, "within3d", not_itself):
+            with self.assertRaises(PL.PlanRefused) as c:
+                plan_of([moved(0, 0.0, weight=100), moved(1, 0.3)])
+        self.assertEqual(c.exception.code, "UNSERVABLE")
+
+
 def population(seed=13, n=40):
     rnd = random.Random(seed)
     out = []
@@ -240,9 +311,10 @@ class TestFiles(unittest.TestCase):
         seed, hi = moved(9, 0.0), moved(1, 0.0, K=160)  # one description, K 80 stored
         with tempfile.TemporaryDirectory() as d:
             idx = SY.write_store(d, [(seed, 0, "BUILT", True)])
-            with self.assertRaises(PL.PlanRefused) as c:
-                plan_of([hi], store=idx)
-        self.assertEqual(c.exception.code, "STORED-KEY")
+            for recipe, code in ((SY.RECIPE, "STORED-K-SHORT"), (None, "RECIPE-VERSION")):
+                with self.assertRaises(PL.PlanRefused) as c:
+                    plan_of([hi], store=idx, recipe=recipe)
+                self.assertEqual(c.exception.code, code)
 
 
 if __name__ == "__main__":

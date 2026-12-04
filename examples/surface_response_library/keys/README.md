@@ -15,7 +15,8 @@ output changes with them. The tests are run by `scripts/check-identificationv2-b
 
 ## The plan
 
-    python -m keys.plan3d --preflight DIR [--store STORE/process-library.json] --out NEW_DIR [--nproc N]
+    python -m keys.plan3d --preflight DIR [--store STORE/process-library.json --recipe-version V]
+        --out NEW_DIR [--nproc N]
 
 DIR holds the preflight's three files:
 
@@ -40,3 +41,14 @@ two files, entry, supersedes, the size proxy `edge_length_R` and the box's sides
 `plan-record.json` (the rule, the input's digests, the counts, the representatives and per
 member its reading [key, i_r, i_m]: the same bytes for one input whatever the rows' order
 and N) and `plan-run.json` (time, memory).
+
+A STORE'S KEY MET AGAIN (ruling P6-R63 (1)). The seeds are the store's BUILT served builds
+in rank. When the cover chooses a representative whose key is a stored served build's: a
+NOT-BUILT build of the plan's recipe version V is not listed again (it stands in the rule M
+at its stored rank; its members, where no BUILT or new model is within t, read NOT-BUILT,
+listed in `not_built` and counted by cause); of another recipe version the key is listed
+again at its stored rank with `supersedes` its name (nothing stored is replaced); a stored
+build whose K is below the member's is refused (STORED-K-SHORT). A stored build's recipe
+version is its name's third part (the page's I1); V is the plan's input: a store without
+V, or a name without a recipe version, is refused (RECIPE-VERSION). A member within t of
+no model, its own included, is refused (UNSERVABLE).

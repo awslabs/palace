@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import os
+import re
 
 import numpy as np
 
@@ -486,6 +487,19 @@ def write_json(path, obj, indent=1):
 # ---- THE SEEDS: A STORE'S BUILT REPRESENTATIVES (the page's I3; P6-R4) ----
 
 SHARED = ("lab", "cond", "maxdepth", "own", "dz", "cut")  # equal in every reading (P6b 2.5)
+RECIPE_NAME = re.compile(r"[a-z0-9.-]+\Z")  # the page's I1: a recipe version's alphabet
+
+
+def recipe_of(e):
+    """THE RECIPE VERSION of a listed 3D build (P6-R63 (1)): its name's third part (the
+    page's I1: 3d/<key digest>/<recipe version>/<profile stamp>/<limit form>/b<NNNN>); a
+    name that carries none, or another key, is refused by name (RECIPE-VERSION)."""
+    parts = e["name"].split("/")
+    if len(parts) != 6 or parts[:2] != ["3d", e["key"]] or not RECIPE_NAME.match(parts[2]):
+        raise PreflightRefused(
+            "RECIPE-VERSION", "%s: no recipe version of its key (I1)" % e["name"]
+        )
+    return parts[2]
 
 
 def problem_from_record(rec, kind, profile):
@@ -531,12 +545,41 @@ def problem_from_record(rec, kind, profile):
     )
 
 
+def _entry(root, e):
+    """A listed build's entry.json against its index row: its sha256, its problem record
+    (devcut.entrycheck.problem_record), its readings' digest = its key; a NOT-BUILT one's
+    not_built cause one of the page's X2 causes. Returns the entry."""
+    path = os.path.join(root, e["name"], "entry.json")
+    if _sha256(path) != e["entry_json_sha256"]:
+        raise PreflightRefused(
+            "STORE", "%s: entry.json against its index sha256" % e["name"]
+        )
+    with open(path) as f:
+        ent = json.load(f)
+    try:
+        entrycheck.problem_record(ent.get("problem"))
+    except (entrycheck.EntryRefused, AttributeError, TypeError) as x:
+        raise PreflightRefused("STORE", "%s: %s" % (e["name"], x))
+    if entrycheck.canon_digest(ent["problem"]["readings"]) != e["key"]:
+        raise PreflightRefused(
+            "STORE", "%s: its readings' digest is not its key" % e["name"]
+        )
+    nb = ent.get("not_built")
+    if e["state"] == "NOT-BUILT" and not (
+        isinstance(nb, dict) and nb.get("cause") in entrycheck.CAUSES
+    ):
+        raise PreflightRefused("STORE", "%s: NOT-BUILT with no cause" % e["name"])
+    return ent
+
+
 def read_store(index_path):
     """The seeds of a plan from a store's index <store>/process-library.json (page I3):
-    every SERVED build of Entries3D; a BUILT one is a seed (its entry.json's sha256 against
-    the index, its 'problem' by devcut.entrycheck.problem_record, its readings' digest =
-    its key), in rank; a NOT-BUILT or WALL one is no seed (P6-R4) and is listed. Returns
-    {seeds [{rank, key, name, P}], other [{rank, key, name, state}], t_R}."""
+    every SERVED build of Entries3D, each entry.json checked against its row (_entry) and
+    its recipe version read from its name (recipe_of); a BUILT one is a seed in rank; a
+    NOT-BUILT one is no seed (P6-R4) and is listed with its cause, for the plan's rule on a
+    key met again (P6-R63 (1)); another state of a 3D build is refused (STORE). Returns
+    {seeds [{rank, key, name, recipe, K, P}], other [{rank, key, name, recipe, K, state,
+    cause}], t_R}."""
     with open(index_path) as f:
         idx = json.load(f)
     root, prof = os.path.dirname(index_path), [
@@ -546,36 +589,17 @@ def read_store(index_path):
     for e in idx["Entries3D"]:
         if not e["served"]:
             continue
-        if type(e["rank"]) is not int:
-            raise PreflightRefused("STORE", "%s: rank %r" % (e["name"], e["rank"]))
-        if e["state"] != "BUILT":
-            other.append(
-                dict(rank=e["rank"], key=e["key"], name=e["name"], state=e["state"])
-            )
-            continue
-        path = os.path.join(root, e["name"], "entry.json")
-        if _sha256(path) != e["entry_json_sha256"]:
+        if type(e["rank"]) is not int or e["state"] not in ("BUILT", "NOT-BUILT"):
             raise PreflightRefused(
-                "STORE", "%s: entry.json against its index sha256" % e["name"]
+                "STORE", "%s: rank %r, state %r" % (e["name"], e["rank"], e["state"])
             )
-        with open(path) as f:
-            rec = json.load(f)["problem"]
-        try:
-            entrycheck.problem_record(rec)
-        except entrycheck.EntryRefused as x:
-            raise PreflightRefused("STORE", "%s: %s" % (e["name"], x))
-        if entrycheck.canon_digest(rec["readings"]) != e["key"]:
-            raise PreflightRefused(
-                "STORE", "%s: its readings' digest is not its key" % e["name"]
-            )
-        seeds.append(
-            dict(
-                rank=e["rank"],
-                key=e["key"],
-                name=e["name"],
-                P=problem_from_record(rec, e["kind"], prof),
-            )
-        )
+        rec = _entry(root, e)
+        s = dict(rank=e["rank"], key=e["key"], name=e["name"], recipe=recipe_of(e))
+        s["K"] = int(rec["problem"]["K"])
+        if e["state"] == "BUILT":
+            seeds.append(dict(s, P=problem_from_record(rec["problem"], e["kind"], prof)))
+        else:
+            other.append(dict(s, state=e["state"], cause=rec["not_built"]["cause"]))
     seeds.sort(key=lambda s: (s["rank"], s["key"]))
     ranks = [s["rank"] for s in seeds] + [o["rank"] for o in other]
     if len(set(ranks)) != len(ranks):

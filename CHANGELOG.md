@@ -385,7 +385,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the members' order and of the number of processes; `plan3d.py` (`python -m
     keys.plan3d`) assigns every member by the matching rule at t (the first in rank),
     records its reading (the placed box nearest its own box, exactly) and writes the
-    problem files, the plan rows, `build-list.tsv` and `plan-record.json`.
+    problem files, the plan rows, `build-list.tsv` and `plan-record.json`. A store's key met
+    again (ruling P6-R63): a stored NOT-BUILT build of the plan's recipe version is not
+    listed again (its members answer NOT-BUILT, counted by cause); of another recipe
+    version it is listed again at its rank, superseding it; a stored build short of the
+    member's mode count, a store without the plan's recipe version and a member within t of
+    no model are refused by name.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -17,6 +17,7 @@ from keys import problem3d as P3
 
 R_UM = 1.9
 G_UM, W_UM = 3.0 * R_UM + 2.68, 1.9  # the builder's g and w (devcut/cut.py)
+RECIPE = "p10b-recipe-test"  # the synthetic store's recipe version (the page's I1)
 
 
 def meta(**kw):
@@ -106,14 +107,16 @@ def tiers(problems, n=None):
 
 def write_store(root, entries, t_R=0.02):
     """A synthetic store: process-library.json (the page's I3: the fields read_store reads)
-    and per entry (P, rank, state, served) an entry.json holding its 'problem' record."""
+    and per entry (P, rank, state, served[, recipe version]) an entry.json holding its
+    'problem' record and, NOT-BUILT, its not_built cause (MESH-GATE)."""
     rows = []
-    for P, rank, state, served in entries:
+    for P, rank, state, served, *recipe in entries:
         key = P3.key_digest(P)
-        name = "3d/%s/p10b-recipe-test/0000000000000000/NONE/b0001" % key
+        name = "3d/%s/%s/0000000000000000/NONE/b0001" % (key, (recipe or [RECIPE])[0])
         os.makedirs(os.path.join(root, name), exist_ok=True)
         path = os.path.join(root, name, "entry.json")
-        P3.write_json(path, dict(problem=P3.problem_record(P)))
+        nb = dict(cause="MESH-GATE") if state == "NOT-BUILT" else None
+        P3.write_json(path, dict(problem=P3.problem_record(P), not_built=nb))
         with open(path, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
         rows.append(
