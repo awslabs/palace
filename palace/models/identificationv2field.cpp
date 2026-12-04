@@ -273,11 +273,20 @@ const std::set<std::string> kNotBuiltCauses = {"MESH-GATE",   "CONTENT",  "CONDU
                                                "LEG",         "OWNERSHIP"};
 
 // B's K domain, the stored K's and its record's alike (SCH-R36): K 80 or 160, K_cause NONE
-// or one of the four causes, 160 exactly when the cause is not NONE.
-bool KDomainOk(std::int64_t K, const std::string &cause)
+// or one of the four causes, 160 exactly when the cause is not NONE. A version-2 entry
+// (draft 7e): K positive (its value against the index's ModeCount is MODE-COUNT's) and
+// K_cause ONE-COUNT, its only value.
+bool KDomainOk(const json &K, const std::string &cause, bool version2)
 {
   static const std::set<std::string> causes = {"NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL",
                                                "BOTH", "UNDECIDED"};
+  if (version2)
+  {
+    // A JSON integer above 2^63 - 1 is positive too (the tool's Python int).
+    return (K.is_number_unsigned() ? K.get<std::uint64_t>() > 0
+                                   : K.get<std::int64_t>() > 0) &&
+           cause == "ONE-COUNT";
+  }
   return (K == 80 || K == 160) && causes.count(cause) && (K == 160) == (cause != "NONE");
 }
 
@@ -323,13 +332,19 @@ void CheckNested(const json &e)
   }
   if (!section && !e.at("problem").is_null())
   {
-    Strict(e.at("problem"),
-           {{"readings", kList},
-            {"frames", kList},
-            {"K", kInt},
-            {"K_cause", kStr},
-            {"K_grow", kFloat}},
-           "problem");
+    FieldSpec problem = {{"readings", kList},
+                         {"frames", kList},
+                         {"K", kInt},
+                         {"K_cause", kStr},
+                         {"K_grow", kFloat}};
+    if (e.at("entry_version") == 2)
+    {
+      // Draft 7e (B): a version-2 3D entry's K record's box (S0's KRecord names; K_grow is
+      // its w): required there, FIELD-EXTRA in version 1.
+      problem.insert(problem.end(),
+                     {{"frame_M", kList}, {"frame_O", kList}, {"K_box", kList}});
+    }
+    Strict(e.at("problem"), problem, "problem");
   }
 }
 
@@ -829,12 +844,31 @@ void CheckProblemRecord(const json &e)
                                std::to_string(readings.size()) + " readings");
     }
   }
+  const bool version2 = e.at("entry_version") == 2;
   if (record.is_object() && record.contains("K") && record.at("K").is_number_integer() &&
       record.contains("K_cause") && record.at("K_cause").is_string() &&
-      !KDomainOk(record.at("K").get<std::int64_t>(), record.at("K_cause")))
+      !KDomainOk(record.at("K"), record.at("K_cause"), version2))
   {
     Refuse("FIELD-TYPE", "the K record: K " + record.at("K").dump() + ", K_cause " +
                              record.at("K_cause").dump());
+  }
+  // Draft 7e (B): the K record's box of a version-2 3D entry, its shapes: frame_M two rows
+  // of two floats, frame_O two floats, K_box four (its values are R10's K-BOX).
+  const auto floats = [](const json &list, std::size_t n)
+  {
+    return list.is_array() && list.size() == n &&
+           std::all_of(list.begin(), list.end(),
+                       [](const json &v) { return v.is_number_float(); });
+  };
+  if (!section && version2 && !record.is_null() &&
+      !(floats(record.at("frame_O"), 2) && floats(record.at("K_box"), 4) &&
+        record.at("frame_M").size() == 2 && floats(record.at("frame_M")[0], 2) &&
+        floats(record.at("frame_M")[1], 2)))
+  {
+    Refuse("FIELD-TYPE", "problem: the K record's box frame_M " +
+                             record.at("frame_M").dump() + " frame_O " +
+                             record.at("frame_O").dump() + " K_box " +
+                             record.at("K_box").dump());
   }
 }
 
@@ -1405,20 +1439,66 @@ const std::array<const char *, 5> kProfile = {"MetalThickness", "OveretchDepth",
                                               "SidewallAngle", "TopRoundingRadius",
                                               "BottomRoundingRadius"};
 
-// R10's last STAMP row (T1, B: the stored K's domain, KDomainOk), then K-RECORD (B; P6-R28:
-// the stored K at least its record's, the problem's or a section's smp's, holding an
-// integer K, a string K_cause and a float K_grow; a product entry without one; a converted
-// entry has none to hold), then STAMP-CLASS (the compared and recorded stamps' key sets
-// exact).
-void CheckModeCount(const json &e)
+// R10 K-BOX (draft 7e; tools/schema2.py check_k_box): a version-2 3D entry's K record's box
+// (problem.frame_M, frame_O, K_box, K_grow; B, each a float by R1): every number and the
+// four corners O + x e1 + y e2 finite, x0 < x1, y0 < y1, |M M^T - I| <= 1e-12 entrywise
+// (H4's bound) and K_grow > 0.
+void CheckKBox(const json &p)
+{
+  const auto &M = p.at("frame_M"), &O = p.at("frame_O"), &b = p.at("K_box");
+  const std::array<double, 4> m = {M[0][0].get<double>(), M[0][1].get<double>(),
+                                   M[1][0].get<double>(), M[1][1].get<double>()};
+  const std::array<double, 4> x = {b[0].get<double>(), b[1].get<double>(),
+                                   b[2].get<double>(), b[3].get<double>()};
+  const double o0 = O[0].get<double>(), o1 = O[1].get<double>(),
+               w = p.at("K_grow").get<double>();
+  std::vector<double> numbers = {m[0], m[1], m[2], m[3], o0, o1, x[0], x[1], x[2], x[3], w};
+  for (const double cx : {x[0], x[1]})
+  {
+    for (const double cy : {x[2], x[3]})
+    {
+      numbers.insert(numbers.end(),
+                     {o0 + (cx * m[0] + cy * m[2]), o1 + (cx * m[1] + cy * m[3])});
+    }
+  }
+  const double departure = std::max(
+      {std::abs(m[0] * m[0] + m[1] * m[1] - 1.0), std::abs(m[0] * m[2] + m[1] * m[3]),
+       std::abs(m[2] * m[0] + m[3] * m[1]), std::abs(m[2] * m[2] + m[3] * m[3] - 1.0)});
+  if (!AllFinite(numbers) || !(x[0] < x[1]) || !(x[2] < x[3]) || !(departure <= 1e-12) ||
+      !(w > 0.0))
+  {
+    Refuse("K-BOX", "frame_M " + M.dump() + " frame_O " + O.dump() + " K_box " + b.dump() +
+                        " K_grow " + p.at("K_grow").dump());
+  }
+}
+
+// R10's last STAMP row (T1, B: the stored K's domain, KDomainOk), then MODE-COUNT (draft
+// 7e, a version-2 entry), K-RECORD (B; P6-R28: the stored K at least its record's, the
+// problem's or a section's smp's, holding an integer K, a string K_cause and a float
+// K_grow; a product entry without one; a converted entry has none to hold), K-BOX (draft
+// 7e, a version-2 3D entry), then STAMP-CLASS (the compared and recorded stamps' key sets
+// exact): the page's fixed order (tools/schema2.py check_stamps).
+void CheckModeCount(const json &e, const json &index)
 {
   const auto K = e.at("K").get<std::int64_t>();
   const std::string cause = e.at("K_cause");
-  if (!KDomainOk(K, cause))
+  const bool version2 = e.at("entry_version") == 2;
+  if (!KDomainOk(e.at("K"), cause, version2))
   {
-    Refuse("STAMP", "K " + std::to_string(K) + " with K_cause " + cause);
+    Refuse("STAMP", "K " + e.at("K").dump() + " with K_cause " + cause);
   }
   const json &record = (e.at("family") == "SECTION") ? e.at("smp") : e.at("problem");
+  // MODE-COUNT (draft 7e, I3): a version-2 entry's K, and its record's (a converted entry
+  // has none), the index's ModeCount; an index without one serves no version-2 entry.
+  const json mode_count = index.contains("ModeCount") ? index.at("ModeCount") : json();
+  if (version2 &&
+      (mode_count.is_null() || e.at("K") != mode_count ||
+       (e.at("converted_from").is_null() && record.is_object() && record.contains("K") &&
+        record.at("K").is_number_integer() && record.at("K") != mode_count)))
+  {
+    Refuse("MODE-COUNT",
+           "K " + e.at("K").dump() + " against the index's ModeCount " + mode_count.dump());
+  }
   const bool recorded = record.is_object() && record.contains("K") &&
                         record.at("K").is_number_integer() && record.contains("K_cause") &&
                         record.at("K_cause").is_string() && record.contains("K_grow") &&
@@ -1427,6 +1507,10 @@ void CheckModeCount(const json &e)
       !(recorded && K >= record.at("K").get<std::int64_t>()))
   {
     Refuse("K-RECORD", "the stored K " + std::to_string(K) + " against its record");
+  }
+  if (version2 && e.at("family") == "3D" && record.is_object() && record.contains("K_box"))
+  {
+    CheckKBox(record);
   }
   const auto keys = [](const json &object)
   {
@@ -1478,7 +1562,7 @@ void CheckStamps(const json &e, const json &index)
   {
     Refuse("STAMP", "limit " + limit.dump() + " against " + index.at("LimitForm").dump());
   }
-  CheckModeCount(e);
+  CheckModeCount(e, index);
 }
 
 // I4's section condition (BOX): the interval two numbers inside the 2D box's x range, x0 <
@@ -1693,7 +1777,17 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     }
     auto e = ParseJson(*text, row.name + "/entry.json");  // R1
     const bool section = e.is_object() && e.contains("family") && e["family"] == "SECTION";
-    Strict(e, EntrySpec(section ? "SECTION" : "3D"), "entry.json", "entry_version", 1);
+    // F6 (drafts 7d, 7e): entry_version 1 or 2; version 2 alone holds the field cell (its
+    // interior is the full read's, F8), else FIELD-EXTRA; any other version VERSION.
+    const bool version2 = e.is_object() && e.contains("entry_version") &&
+                          e.at("entry_version").is_number_integer() &&
+                          e.at("entry_version") == 2;
+    auto spec = EntrySpec(section ? "SECTION" : "3D");
+    if (version2)
+    {
+      spec.push_back({"cell", kDict | kNull});
+    }
+    Strict(e, spec, "entry.json", "entry_version", version2 ? 2 : 1);
     if (e.at("family") != "3D" && !section)
     {
       Refuse("FIELD-TYPE", "family " + e.at("family").dump());
