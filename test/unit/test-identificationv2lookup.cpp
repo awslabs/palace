@@ -400,6 +400,15 @@ TEST_CASE("IdentificationV2 lookup: the exact comparison of squared distances an
   CHECK(NearestPlacedBox({off, own}, own, 1.0e-9) == 0);
   CHECK(NearestPlacedBox({half, own}, own, 1.0e-9) == 1);
   CHECK(NearestPlacedBox({half, own}, own, 0.5) == 0);  // d 0.5 = B: tied, exactly
+  // d_min > 0 (the rule's second test, A^2 <= 4 B^2 D_min): two boxes 0.5 off, the first
+  // 2^-40 farther (within 1e-9: tied, the canonical first) or 2^-20 farther (beyond).
+  const std::array<double, 8> near_tie = {10.5 + 0x1p-40, 10, 11.5 + 0x1p-40, 10,
+                                          11.5 + 0x1p-40, 11, 10.5 + 0x1p-40, 11},
+                              far_tie = {10.5 + 0x1p-20, 10, 11.5 + 0x1p-20, 10,
+                                         11.5 + 0x1p-20, 11, 10.5 + 0x1p-20, 11};
+  CHECK(NearestPlacedBox({near_tie, half}, own, 1.0e-9) == 0);
+  CHECK(NearestPlacedBox({far_tie, half}, own, 1.0e-9) == 1);
+  CHECK(NearestPlacedBox({near_tie, half}, own) == 1);
   CHECK(ReadingTieBound(8000.0, 34.4) == 2.0 * (0x1p-47 * 8000.0 + 0x1p-36 * 34.4));
   CHECK(ReadingTieBound(8000.0, 34.4) < 1.2e-9);  // the text's 2E on the chips' records
 }
