@@ -20,6 +20,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
@@ -27,6 +28,7 @@
 
 using namespace palace;
 using namespace palace::identv2;
+using json = nlohmann::json;
 
 TEST_CASE("IdentificationV2 stations: the Gauss-Legendre rule is exact to degree 2n - 1",
           "[identificationv2][Serial]")
@@ -561,7 +563,7 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
 // over the placed wall, g evaluated directly, an 8-point rule a wall segment (exact to
 // degree 15).
 std::vector<double> ClosedFormLoad(const StoredBuild &b, const Station &st, int metal_side,
-                                   int s_z, const Field &g)
+                                   int s_z, const Field &g, double split_z = NAN)
 {
   const auto &xy = b.stored.X;
   const std::size_t n = xy.size() / 2;
@@ -574,17 +576,28 @@ std::vector<double> ClosedFormLoad(const StoredBuild &b, const Station &st, int 
     const auto p = PlacedKnot(frame, &xy[2 * k], 1.0),
                q = PlacedKnot(frame, &xy[2 * j], 1.0);
     const double L = std::hypot(xy[2 * j] - xy[2 * k], xy[2 * j + 1] - xy[2 * k + 1]);
-    for (std::size_t r = 0; r < rule.x.size(); r++)
+    // A kink of g at the plane z = split_z: the segment's two parts integrated apart.
+    std::vector<double> cuts = {0.0, 1.0};
+    const double cut = (split_z - p[2]) / (q[2] - p[2]);
+    if (cut > 0.0 && cut < 1.0)
     {
-      const double lam = 0.5 * (rule.x[r] + 1.0);
-      mfem::Vector x(3);
-      for (int c = 0; c < 3; c++)
+      cuts = {0.0, cut, 1.0};
+    }
+    for (std::size_t part = 0; part + 1 < cuts.size(); part++)
+    {
+      const double width = cuts[part + 1] - cuts[part];
+      for (std::size_t r = 0; r < rule.x.size(); r++)
       {
-        x(c) = p[c] + lam * (q[c] - p[c]);
+        const double lam = cuts[part] + 0.5 * (rule.x[r] + 1.0) * width;
+        mfem::Vector x(3);
+        for (int c = 0; c < 3; c++)
+        {
+          x(c) = p[c] + lam * (q[c] - p[c]);
+        }
+        const double w = 0.5 * rule.w[r] * L * width * g(x);
+        load[k] += w * (1.0 - lam);
+        load[j] += w * lam;
       }
-      const double w = 0.5 * rule.w[r] * L * g(x);
-      load[k] += w * (1.0 - lam);
-      load[j] += w * lam;
     }
   }
   return load;
@@ -693,7 +706,7 @@ SectionStretch Stretch(std::int64_t owner, const std::string &build,
 // Each served station's K-vector and the owner's sums against the closed form; returns the
 // largest relative difference.
 double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> &stretches,
-                       const HeldEntries &held, const Field &g)
+                       const HeldEntries &held, const Field &g, double split_z = NAN)
 {
   double worst = 0.0;
   for (const auto &app : run.apps)
@@ -716,8 +729,8 @@ double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> 
     std::array<std::vector<double>, 2> sums;
     for (std::size_t j = 0; j < st.size(); j++)
     {
-      const auto a = ProjectWallLoad(b.stored, b.prepared,
-                                     ClosedFormLoad(b, st[j], s.metal_side, s_z, g), V);
+      const auto a = ProjectWallLoad(
+          b.stored, b.prepared, ClosedFormLoad(b, st[j], s.metal_side, s_z, g, split_z), V);
       const auto E = OwnedSlotEnergies(b.stored, a, std::vector<int>{0});
       const auto &got = app.stations[j].fields[0];
       double scale = 1.0;
@@ -789,4 +802,399 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
                      [&](mfem::ParMesh &mesh)
                      { CompareRuns(RunStations(mesh, stretches, held, g, p), reference); });
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: T-QUAD, a field with a kink at a cell face in the wall",
+    "[identificationv2][Serial][Parallel]")
+{
+  // g = max(0, z - 2) + x / 4 in P1: its kink lies on the box's face plane z = 2, which
+  // crosses the wall's two vertical sides INSIDE a wall segment (knots every 1.2 um from z
+  // = -3: none at 2). The per-piece form splits the segment at the face (two pieces, each
+  // exact); the closed form integrates the two parts apart: within 1e-13. A form that read
+  // one polynomial over the segment would be off by about 1e-3. Bit-equal in every
+  // partition.
+  HeldEntries held;
+  held.builds.emplace("kink", SectionBuild("kink", 3.0, 5, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "kink", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}})};
+  const Field g = [](const mfem::Vector &x)
+  { return std::max(0.0, x(2) - 2.0) + 0.25 * x(0); };
+  const BoxSpec box;
+  auto whole_serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunStations(whole, stretches, held, g, 1);
+  const double worst = CheckClosedForm(reference, stretches, held, g, 2.0);
+  CHECK(worst <= 1.0e-13);
+  Report("kink-closed-form", worst);
+  // The closed form that ignores the kink differs (the test sees the split).
+  const auto &b = held.builds.at("kink");
+  const auto &st = reference.stations[0].stations[0];
+  const auto split = ClosedFormLoad(b, st, 1, 1, g, 2.0),
+             whole_load = ClosedFormLoad(b, st, 1, 1, g);
+  double moved = 0.0;
+  for (std::size_t k = 0; k < split.size(); k++)
+  {
+    moved = std::max(moved, std::abs(split[k] - whole_load[k]));
+  }
+  CHECK(moved > 1.0e-5);
+  ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
+                   [&](mfem::ParMesh &mesh)
+                   { CompareRuns(RunStations(mesh, stretches, held, g, 1), reference); });
+}
+
+TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The stretch from (0, 0, 0) to (20, 7, 0), its span [2, length - 3]: its stations'
+  // squares
+  // (+-3 um, in the plane normal to it) reach y = y_j + 3 n_y beyond the box's wall y = 8
+  // near its end, and stay inside x in [0, 20] and |z| <= 8. A station's
+  // uncovered wall = its outer side whole (6 um) and the two horizontal sides beyond y = 8,
+  // (y_j + 3 n_y - 8) / n_y each: within 1e-9 um; it is CLIPPED iff that exceeds the clip
+  // bar delta_out = 0.01 um; the clipped are counted with their weight and left out of the
+  // sums (ruling BR-R1 (2a)). The same bits in every partition.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const double len = std::hypot(20.0, 7.0);
+  const std::vector<SectionStretch> stretches = {Stretch(
+      2, "sec", {0, 0, 0, 20, 7, 0}, 2.0, len - 3.0, 1, 1, {{6, -1, 0}, {6, 3, 0}})};
+  const BoxSpec box;
+  auto whole_serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunStations(whole, stretches, held, Quadratic, 2);
+  const auto &app = reference.apps.at(0);
+  const auto &st = reference.stations[0].stations;
+  const double ny = 20.0 / len;
+  std::size_t clipped = 0;
+  std::array<double, 2> weight = {0.0, 0.0};
+  double worst = 0.0;
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    const double reach = st[j].point[1] + 3.0 * ny - 8.0;
+    const double want = (reach > 0.0) ? 6.0 + 2.0 * reach / ny : 0.0;
+    worst = std::max(worst, std::abs(app.stations[j].uncovered - want));
+    CHECK(app.stations[j].clipped == (want > kDeltaOutOverR));
+    if (app.stations[j].clipped)
+    {
+      clipped++;
+      weight[st[j].set] += st[j].weight;
+    }
+  }
+  CHECK(worst <= 1.0e-9);
+  CHECK(clipped > 0);
+  CHECK(clipped < st.size());
+  CHECK(app.clipped[0] + app.clipped[1] == clipped);
+  CHECK(app.clipped_weight == weight);
+  Report("clip-stations", static_cast<double>(clipped));
+  Report("clip-uncovered-error-um", worst);
+  ForEachPartition(
+      [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)
+      { CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2), reference); });
+}
+
+namespace
+{
+
+// A quarter arc of radius r about the z axis from angle 0 to pi / 2 as `chords` chords.
+std::vector<double> ArcPolyline(double r, int chords)
+{
+  std::vector<double> p;
+  for (int k = 0; k <= chords; k++)
+  {
+    const double t = 0.5 * M_PI * k / chords;
+    p.insert(p.end(), {r * std::cos(t), r * std::sin(t), 0.0});
+  }
+  return p;
+}
+
+// The sum of a type over a run's served stations of set 0 (the owner's U_T), every app.
+double TypeSum(const StationRun &run, std::size_t type = 0)
+{
+  double u = 0.0;
+  for (const auto &app : run.apps)
+  {
+    u += app.sums.at(0)[0].at(type).energy;
+  }
+  return u;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 stations: a curved stretch against the limit of straight ones",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A quarter arc of radius 20 R (R = 1 um) in N chords, the metal toward its centre; each
+  // station's plane normal to its chord, its weight along the chords (a stored curved
+  // model's response is per unit length of the own edge). (a) The arc as one stretch equals
+  // its N chords as N straight stretches (no station lost or doubled at a joint) to 1e-13.
+  // (b) As N grows the sum tends to the straight ones' limit: the integral along the true
+  // arc of the closed-form station energy (the plane normal to the arc), by 64 Gauss
+  // points: the error falls by about 4 a doubling. (c) Bit-equal in every partition at N
+  // = 16.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const auto &b = held.builds.at("sec");
+  const BoxSpec box{{14, 14, 4}, 2.0, {-4.0, -4.0, -4.0}};
+  auto whole_serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const std::vector<std::vector<double>> groups = {{14, 14, 0}, {10, 10, 0}};
+  // The limit: the closed form on the true arc.
+  double limit = 0.0;
+  const auto rule = GaussLegendre(64);
+  for (std::size_t q = 0; q < rule.x.size(); q++)
+  {
+    const double t = 0.25 * M_PI * (rule.x[q] + 1.0);
+    Station st;
+    st.point = {20.0 * std::cos(t), 20.0 * std::sin(t), 0.0};
+    st.tangent = {-std::sin(t), std::cos(t), 0.0};
+    std::vector<double> V;
+    for (const auto &pts : groups)
+    {
+      V.push_back(GroupPointValue(Quadratic, pts, 0));
+    }
+    const auto a =
+        ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, 1, Quadratic), V);
+    limit += 0.25 * M_PI * rule.w[q] * 20.0 *
+             OwnedSlotEnergies(b.stored, a, std::vector<int>{0})[0].energy;
+  }
+  std::vector<double> error;
+  for (const int N : {8, 16, 32})
+  {
+    CAPTURE(N);
+    const auto arc = ArcPolyline(20.0, N);
+    const auto s = PolylineArclengths(arc);
+    const std::vector<SectionStretch> one = {
+        Stretch(0, "sec", arc, 0.0, s.back(), 1, 1, groups)};
+    std::vector<SectionStretch> chords;
+    for (int k = 0; k < N; k++)
+    {
+      chords.push_back(Stretch(
+          k, "sec", std::vector<double>(arc.begin() + 3 * k, arc.begin() + 3 * k + 6), 0.0,
+          s[k + 1] - s[k], 1, 1, groups));
+    }
+    const auto run = RunStations(whole, one, held, Quadratic, 2),
+               straight = RunStations(whole, chords, held, Quadratic, 2);
+    CHECK(run.stations[0].stations.size() == static_cast<std::size_t>(N) * 7);
+    CHECK(std::abs(TypeSum(run) - TypeSum(straight)) <= 1.0e-13 * std::abs(TypeSum(run)));
+    error.push_back(std::abs(TypeSum(run) - limit) / std::abs(limit));
+    if (N == 16)
+    {
+      ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
+                       [&](mfem::ParMesh &mesh)
+                       { CompareRuns(RunStations(mesh, one, held, Quadratic, 2), run); });
+    }
+  }
+  CHECK(error[1] < error[0] / 3.0);
+  CHECK(error[2] < error[1] / 3.0);
+  Report("curved-N8-relative-error", error[0]);
+  Report("curved-N32-relative-error", error[2]);
+}
+
+TEST_CASE("IdentificationV2 stations: no station served twice, none lost, at a box's cut",
+          "[identificationv2][Serial][Parallel]")
+{
+  // One edge polyline (0, 0, 0) -> (20, 0, 0), cut at a box's wall xi = 9.3 into two owners
+  // [1, 9.3] and [9.3, 19] (P4 / P5 make such spans): their stations are distinct, all
+  // inside their own span, the weights of each set sum to 18 um, and since a station's
+  // energy is a polynomial in xi of degree 2p for a degree-p field (integrated exactly by p
+  // + 1 points), the two owners' sums equal the one uncut owner's to 1e-13 though their
+  // sub-intervals differ at the cut.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<double> line = {0, 0, 0, 20, 0, 0};
+  const std::vector<std::vector<double>> groups = {{10, -5, 0}, {10, 5, 0}};
+  const std::vector<SectionStretch> cut = {Stretch(0, "sec", line, 1.0, 9.3, 1, 1, groups),
+                                           Stretch(1, "sec", line, 9.3, 19.0, 1, 1,
+                                                   groups)},
+                                    uncut = {
+                                        Stretch(0, "sec", line, 1.0, 19.0, 1, 1, groups)};
+  const BoxSpec box;
+  auto whole_serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto two = RunStations(whole, cut, held, Quadratic, 2),
+             one = RunStations(whole, uncut, held, Quadratic, 2);
+  std::vector<double> xi;
+  std::array<double, 2> weight = {0.0, 0.0};
+  for (std::size_t i = 0; i < 2; i++)
+  {
+    for (const auto &st : two.stations[i].stations)
+    {
+      CHECK((st.xi > cut[i].xi0 && st.xi < cut[i].xi1));
+      xi.push_back(st.xi);
+      weight[st.set] += st.weight;
+    }
+  }
+  std::sort(xi.begin(), xi.end());
+  CHECK(std::adjacent_find(xi.begin(), xi.end()) == xi.end());
+  CHECK(std::abs(weight[0] - 18.0) <= 1.0e-13);
+  CHECK(std::abs(weight[1] - 18.0) <= 1.0e-13);
+  CHECK(two.stations[0].breakpoints.back() == 9.3);
+  CHECK(two.stations[1].breakpoints.front() == 9.3);
+  for (std::size_t t = 0; t < 3; t++)
+  {
+    const double u1 = TypeSum(one, t), u2 = TypeSum(two, t);
+    CHECK(std::abs(u2 - u1) <= 1.0e-13 * std::abs(u1));
+  }
+  ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
+                   [&](mfem::ParMesh &mesh)
+                   { CompareRuns(RunStations(mesh, cut, held, Quadratic, 2), two); });
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: T-QUAD after a nonconforming refinement across the wall",
+    "[identificationv2][Serial][Parallel]")
+{
+  // The box made nonconforming and its cells with centre x < 9 refined once: the refinement
+  // interface (fine slave faces on coarse master faces) crosses every wall of the stations
+  // near x = 9; the fine cells read their master's plane. The quartic in H1 of order 4:
+  // every K-vector against the closed form within 1e-13; new mesh nodes on the edge every 1
+  // um where refined; bit-equal in every partition.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}})};
+  const BoxSpec box;
+  const auto make = [&](bool renumbered)
+  {
+    auto m = Box(box, renumbered);
+    m.EnsureNCMesh();
+    mfem::Array<int> marked;
+    for (int e = 0; e < m.GetNE(); e++)
+    {
+      mfem::Vector c(3);
+      m.GetElementCenter(e, c);
+      if (c(0) < 9.0)
+      {
+        marked.Append(e);
+      }
+    }
+    m.GeneralRefinement(marked, 1, 0);
+    return m;
+  };
+  auto whole_serial = make(false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunStations(whole, stretches, held, Quartic, 4);
+  // Nodes: 1, 2, ..., 8 refined (every 1 um), then 10, ..., 18 (coarse), the ends 1 and 19:
+  // 7 + 1 + 9 + 1 = 18 sub-intervals... counted from the breakpoints themselves.
+  const auto &bp = reference.stations[0].breakpoints;
+  CHECK(std::find(bp.begin(), bp.end(), 3.0) != bp.end());
+  CHECK(std::find(bp.begin(), bp.end(), 11.0) == bp.end());
+  CHECK(reference.stations[0].stations.size() == (bp.size() - 1) * 11);
+  const double worst = CheckClosedForm(reference, stretches, held, Quartic);
+  CHECK(worst <= 1.0e-13);
+  Report("nonconforming-closed-form", worst);
+  ForEachPartition(
+      make, [&](mfem::ParMesh &mesh)
+      { CompareRuns(RunStations(mesh, stretches, held, Quartic, 4), reference); });
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: the stations and the sum after an adaptive refinement",
+    "[identificationv2][Serial]")
+{
+  // Design note 7.5 (ruling P7-R5): the stations are the CURRENT mesh's. A smooth potential
+  // (not a polynomial) in H1 of order 2 on the box, then its cells near the edge (|y|, |z|
+  // < 4 um) refined once (nonconforming) and the potential written again: the stations move
+  // (the edge's new nodes every 1 um: more sub-intervals) and the owner's sum approaches
+  // the sum of the exact potential (the closed form integrated along the span by 36 x 8
+  // points).
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const auto &b = held.builds.at("sec");
+  const std::vector<std::vector<double>> groups = {{10, -5, 0}, {10, 5, 0}};
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, groups)};
+  const Field g = [](const mfem::Vector &x)
+  { return std::sin(0.3 * x(0) + 0.2 * x(2)) * std::exp(0.1 * x(1)); };
+  double exact = 0.0;
+  const auto rule = GaussLegendre(8);
+  std::vector<double> V;
+  for (const auto &pts : groups)
+  {
+    V.push_back(GroupPointValue(g, pts, 0));
+  }
+  for (int k = 0; k < 36; k++)
+  {
+    for (std::size_t q = 0; q < rule.x.size(); q++)
+    {
+      Station st;
+      st.point = {1.0 + 0.5 * k + 0.25 * (rule.x[q] + 1.0), 0.0, 0.0};
+      st.tangent = {1.0, 0.0, 0.0};
+      const auto a =
+          ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, 1, g), V);
+      exact +=
+          0.25 * rule.w[q] * OwnedSlotEnergies(b.stored, a, std::vector<int>{0})[0].energy;
+    }
+  }
+  auto coarse = Box(BoxSpec{}, false);
+  coarse.EnsureNCMesh();
+  mfem::ParMesh before(MPI_COMM_SELF, coarse);
+  const auto r0 = RunStations(before, stretches, held, g, 2);
+  mfem::Array<int> marked;
+  for (int e = 0; e < coarse.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    coarse.GetElementCenter(e, c);
+    if (std::abs(c(1)) < 4.0 && std::abs(c(2)) < 4.0)
+    {
+      marked.Append(e);
+    }
+  }
+  coarse.GeneralRefinement(marked, 1, 0);
+  mfem::ParMesh after(MPI_COMM_SELF, coarse);
+  const auto r1 = RunStations(after, stretches, held, g, 2);
+  const double e0 = std::abs(TypeSum(r0) - exact) / std::abs(exact),
+               e1 = std::abs(TypeSum(r1) - exact) / std::abs(exact);
+  CHECK(r1.stations[0].stations.size() > r0.stations[0].stations.size());
+  CHECK(e1 < 0.5 * e0);
+  Report("adapt-stations-before", static_cast<double>(r0.stations[0].stations.size()));
+  Report("adapt-stations-after", static_cast<double>(r1.stations[0].stations.size()));
+  Report("adapt-sum-before-J", TypeSum(r0));
+  Report("adapt-sum-after-J", TypeSum(r1));
+  Report("adapt-sum-exact-J", exact);
+  Report("adapt-relative-error-before", e0);
+  Report("adapt-relative-error-after", e1);
+}
+
+TEST_CASE("IdentificationV2 stations: the developer stretch list and its refusals",
+          "[identificationv2][Serial]")
+{
+  // The list's form (the lane's contract 1): a good list reads; each planted fault throws
+  // with its field named; the work a stretch is ceil(span / R), at least 1.
+  const json good = json::parse(R"({"Stretches": [
+      {"Owner": 3, "Build": "sections/k/b0001", "Polyline": [[0, 0, 0], [4, 0, 0], [4, 3, 0]],
+       "Span": [0.5, 6.5], "MetalSide": -1, "SubstrateSide": 1,
+       "GroupPoints": [[[1, 1, 0]], [[2, -1, 0], [3, -1, 0]]]}]})");
+  const auto s = ParseStretchList(good);
+  REQUIRE(s.size() == 1);
+  CHECK(s[0].owner == 3);
+  CHECK(s[0].polyline.size() == 9);
+  CHECK(s[0].group_points[1].size() == 6);
+  CHECK(StretchWork(s, 1.9) == std::vector<std::int64_t>{4});
+  CHECK(StretchWork(s, 100.0) == std::vector<std::int64_t>{1});
+  const auto refused =
+      [&](const std::function<void(json &)> &plant, const std::string &word)
+  {
+    json bad = good;
+    plant(bad["Stretches"][0]);
+    CAPTURE(word);
+    CHECK_THROWS_WITH(ParseStretchList(bad), Catch::Matchers::ContainsSubstring(word));
+  };
+  refused([](json &e) { e.erase("Span"); }, "not an object of the fields");
+  refused([](json &e) { e["Extra"] = 1; }, "not an object of the fields");
+  refused([](json &e) { e["Owner"] = -1; }, "Owner");
+  refused([](json &e) { e["Build"] = ""; }, "Build");
+  refused([](json &e) { e["Polyline"] = json::array({{0, 0, 0}}); }, "Polyline");
+  refused([](json &e) { e["Polyline"][1] = {0, 0, 0}; }, "zero length");
+  refused([](json &e) { e["Span"] = {6.5, 0.5}; }, "Span");
+  refused([](json &e) { e["Span"] = {0.5, 7.5}; }, "Span");
+  refused([](json &e) { e["MetalSide"] = 0; }, "MetalSide");
+  refused([](json &e) { e["SubstrateSide"] = 2; }, "SubstrateSide");
+  refused([](json &e) { e["GroupPoints"] = json::array(); }, "GroupPoints");
+  refused([](json &e) { e["GroupPoints"][0] = json::array(); }, "GroupPoints");
+  refused([](json &e) { e["Polyline"][0][2] = "z"; }, "finite number");
+  json twice = good;
+  twice["Stretches"].push_back(good["Stretches"][0]);
+  CHECK_THROWS_WITH(ParseStretchList(twice), Catch::Matchers::ContainsSubstring("Owner"));
 }
