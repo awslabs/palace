@@ -487,6 +487,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
 else()
   message(STATUS "Identification v2: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
 endif()
+# The prescribed potential trace search: its one evaluation routine and its bounds round
+# every operation (no fused multiply-add), so that the grid and the brute force choose the
+# same triangle bit for bit and the search's bound holds (models/tracetrianglesearch.cpp).
+set(TRACE_TRIANGLE_SEARCH_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/models/tracetrianglesearch.cpp)
+target_sources(${LIB_TARGET_NAME} PRIVATE ${TRACE_TRIANGLE_SEARCH_SOURCE})
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set_property(
+    SOURCE ${TRACE_TRIANGLE_SEARCH_SOURCE}
+    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+  )
+else()
+  message(STATUS "Trace triangle search: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
+endif()
 
 if(PALACE_WITH_CUDA)
   if (BUILD_SHARED_LIBS)

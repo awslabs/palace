@@ -1659,6 +1659,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE TRACE SEARCH of a prescribed-potential surface trace (`"DataFile"` with triangle
+    rows; lane leg-speed, ruling LP-R4): the potential at a wall point is still the one of
+    the trace triangle at the smallest computed distance, the lowest triangle index among
+    equal distances, but a uniform grid over the triangles' boxes (built once a source)
+    hands a query only the triangles that can reach that minimum, where every triangle was
+    evaluated for every wall point. The choice is defined by ONE out-of-line evaluation
+    routine compiled without floating-point contraction (the closest point clamped into the
+    triangle's vertex box, the identity in exact arithmetic), used by the grid and by the
+    brute force kept as the reference: the two choose the same triangle and value bit for
+    bit. Against the former build, a point where tied triangles meet may take another of
+    them (the former choice depended on how the compiler fused operations).
+
   - ONE PASS OVER THE INTERFACES in a run that makes the aggregated surface response matrix
     from prescribed-potential trace sources (`"ResponseMatrix"` and
     `"AggregateResponseMatrix"`, no `"ResponseCorrection"`, every `"Dielectric"` entry with
