@@ -442,7 +442,7 @@ def input_digests(pre):
     return dict({k: pre["sha256"][k] for k in keep}, problems=content)
 
 
-def write(res, pre, out, rule, run=None):
+def write(res, pre, out, rule, run=None, entry_version=1):
     """The plan's files in out: problems/<key>.problem.json and rows/<key>.plan-row.json of
     every NEW representative (the builder reads them: devcut.entry.read_problem,
     plan_record), build-list.tsv (one row a model to build), plan-record.json (per member
@@ -473,7 +473,7 @@ def write(res, pre, out, rule, run=None):
             rank=r["rank"],
             box_of=None,
             supersedes=r["supersedes"],
-            problem=P3.problem_record(P),
+            problem=P3.problem_record(P, entry_version),
         )
         P3.write_json(os.path.join(out, rf), prow)
         vals = dict(r, name="r%05d" % r["rank"], problem=pf, plan_row=rf, entry="")
@@ -519,6 +519,13 @@ def main(argv=None):
         default=None,
         help="the builder's recipe version the listed models will be built by (with --store)",
     )
+    ap.add_argument(
+        "--entry-version",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="2: the plan rows carry the K record's box (page 7e's B, P10BC-R96 Q1)",
+    )
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
         print("PLAN3D REFUSED %s exists: a plan is written once" % a.out)
@@ -539,6 +546,8 @@ def main(argv=None):
         tie="given" if tie else "canonical",
         ground="reference" if role else "merged",
     )
+    if a.entry_version == 2:  # recorded only off the default (version 1 byte-equal)
+        rule["entry_version"] = 2
     usage = [
         resource.getrusage(w).ru_maxrss
         for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
@@ -549,7 +558,7 @@ def main(argv=None):
         nproc=a.nproc,
         files_sha256=pre["sha256"],
     )
-    rec = write(res, pre, a.out, rule, run)
+    rec = write(res, pre, a.out, rule, run, a.entry_version)
     c = rec["counts"]
     print(
         "PLAN3D OK %s new=%s seeds=%d not_built=%d wall=%.0fs"
