@@ -124,6 +124,11 @@ public:
     mfem::DenseMatrix energy_inside_normal;
     mfem::DenseMatrix energy_total_tangential;
     mfem::DenseMatrix energy_inside_tangential;
+    // Only when asked (a run whose loop leaves its interface pass to this one): per basis
+    // field the diagonal energies of the loop's edge windows at this distance (outside it;
+    // the annulus to twice it), for surface-Q-edge.csv.
+    std::vector<double> energy_outside_diagonal;
+    std::vector<double> energy_annulus_diagonal;
   };
 
 private:
@@ -257,7 +262,8 @@ private:
   std::vector<InterfaceResponseMatrix> GetInterfaceElectricFieldEnergyMatricesImpl(
       const InterfaceDielectricData &data, const std::vector<const GridFunction *> &E,
       const std::vector<const GridFunction *> &D, int interface_index, int quadrature_extra,
-      std::vector<InterfaceQuadratureRule> *quadrature_rules) const;
+      std::vector<InterfaceQuadratureRule> *quadrature_rules,
+      bool edge_window_diagonals) const;
 
   // Linear map from the dofs of one element attached to a boundary element of an
   // interface to the interface energy amplitudes at the quadrature points of that boundary
@@ -783,7 +789,14 @@ public:
   GetInterfaceElectricFieldEnergyMatrices(
       const std::vector<const GridFunction *> &E,
       const std::vector<const GridFunction *> &D = {}, int quadrature_extra = 0,
-      std::vector<InterfaceQuadratureRule> *quadrature_rules = nullptr) const;
+      std::vector<InterfaceQuadratureRule> *quadrature_rules = nullptr,
+      bool edge_window_diagonals = false) const;
+
+  // Whether every interface entry's loop pass (the energy and the edge energies of
+  // GetInterfaceElectricFieldEnergyAndEdgeEnergies) is the diagonal of the matrices above
+  // with edge_window_diagonals: an ownership entry with its rule, localized, with edge
+  // distances, no saved local edge energies and no frequency-dependent substrate.
+  bool CanFillInterfaceTablesFromResponseMatrices() const;
 
   // Streaming one-pass assembly of the same matrices (the archive reduction): cache the
   // samples of every localized interface once (the default quadrature rule of the batched

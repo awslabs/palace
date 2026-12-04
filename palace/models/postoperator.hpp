@@ -394,6 +394,17 @@ protected:
 
   mutable Measurement measurement_cache;
 
+  // A run that makes the aggregated response matrix from trace sources (the electrostatic
+  // solver's decision): the loop's interface pass is not run; each source's row of
+  // surface-Q.csv and surface-Q-edge.csv waits here for the matrices' diagonal
+  // (PrintInterfaceTablesFromResponseMatrices).
+  bool interface_tables_from_response_matrices = false;
+  struct InterfaceTableRow
+  {
+    int print_idx, step;
+    std::optional<double> energy_normalization;
+  };
+  mutable std::vector<InterfaceTableRow> interface_table_rows;
   // Optional Maxwell surface response correction. The ordinary measurement cache,
   // surface-Q.csv, and primary E/D fields remain the raw thin-metal result.
   std::unique_ptr<SurfaceResponseOperator> surface_response_op;
@@ -1069,6 +1080,30 @@ public:
   GetInterfaceElectricFieldEnergyMatrices(const std::vector<Vector> &basis)
     requires(solver_t == ProblemType::DRIVEN);
 
+  // Called before the source loop of a run that makes the aggregated response matrix from
+  // trace sources, when every interface entry allows it
+  // (SurfacePostOperator::CanFillInterfaceTablesFromResponseMatrices): the loop's interface
+  // pass is not run; PrintInterfaceTablesFromResponseMatrices then writes each source's
+  // rows of surface-Q.csv and surface-Q-edge.csv from the diagonal of the matrices made
+  // with edge_window_diagonals (the same rows and columns).
+  bool CanFillInterfaceTablesFromResponseMatrices() const
+  {
+    return surf_post_op.CanFillInterfaceTablesFromResponseMatrices();
+  }
+  void FillInterfaceTablesFromResponseMatrices()
+    requires(solver_t == ProblemType::ELECTROSTATIC)
+  {
+    interface_tables_from_response_matrices = true;
+  }
+  bool FillsInterfaceTablesFromResponseMatrices() const
+  {
+    return interface_tables_from_response_matrices;
+  }
+  void PrintInterfaceTablesFromResponseMatrices(
+      const std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>
+          &matrices)
+    requires(solver_t == ProblemType::ELECTROSTATIC);
+
   std::optional<double> MeasureAndPrintAll(int step, const ComplexVector &e,
                                            const ComplexVector &b,
                                            std::complex<double> omega, double error_abs,
@@ -1343,7 +1378,8 @@ public:
   auto GetInterfaceElectricFieldEnergyMatrices(
       const std::vector<Vector> &e, const std::vector<Vector> *d = nullptr,
       int quadrature_extra = 0,
-      std::vector<SurfacePostOperator::InterfaceQuadratureRule> *quadrature_rules = nullptr)
+      std::vector<SurfacePostOperator::InterfaceQuadratureRule> *quadrature_rules = nullptr,
+      bool edge_window_diagonals = false)
       -> std::enable_if_t<
           U == ProblemType::ELECTROSTATIC,
           std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>>
@@ -1380,7 +1416,7 @@ public:
       }
     }
     return surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
-        e_ptr, d_ptr, quadrature_extra, quadrature_rules);
+        e_ptr, d_ptr, quadrature_extra, quadrature_rules, edge_window_diagonals);
   }
 
   // P3-16: a batched interface response (the two forms above and below) cannot represent

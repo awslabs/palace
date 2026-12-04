@@ -2769,6 +2769,12 @@ void PostOperator<solver_t>::MeasureInterfaceEFieldEnergy() const
   measurement_cache.interface_eps_i.clear();
   measurement_cache.interface_edge_i.clear();
   measurement_cache.interface_local_edge_i.clear();
+  if (interface_tables_from_response_matrices)
+  {
+    // The rows are filled from the response matrices' diagonal after the source loop
+    // (PrintInterfaceTablesFromResponseMatrices).
+    return;
+  }
   if constexpr (HasEGridFunction<solver_t>())
   {
     // Domain and port energies must have been measured first. E_cap returns zero if the
@@ -6192,6 +6198,13 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
   MeasureAllImpl();
 
   int print_idx = step + 1;
+  if (interface_tables_from_response_matrices)
+  {
+    // The source's normalization of its rows in surface-Q.csv and surface-Q-edge.csv,
+    // written after the loop (PrintInterfaceTablesFromResponseMatrices).
+    interface_table_rows.push_back(
+        {print_idx, step, measurement_cache.ElectricEnergyNormalization()});
+  }
   post_op_csv.PrintAllCSVData(*this, measurement_cache, print_idx, step);
   if (ShouldWriteParaviewFields(step))
   {
@@ -6206,6 +6219,48 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
     Mpi::Print(" Wrote fields to disk (grid function) for source {:d}\n", idx);
   }
   return measurement_cache.TotalFieldEnergy().value();
+}
+
+template <ProblemType solver_t>
+void PostOperator<solver_t>::PrintInterfaceTablesFromResponseMatrices(
+    const std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>
+        &matrices)
+  requires(solver_t == ProblemType::ELECTROSTATIC)
+{
+  // MeasureInterfaceEFieldEnergy's rows of each source i, from the diagonal: its energy is
+  // energy_total(i, i), its edge energies the edge windows' diagonal sums.
+  for (const auto &row : interface_table_rows)
+  {
+    Measurement cache;
+    for (const auto &[idx, data] : surf_post_op.eps_surfs)
+    {
+      const auto &entries = matrices.at(idx);
+      const int i = row.step;
+      if (!row.energy_normalization || entries.empty())
+      {
+        break;
+      }
+      const double normalization = *row.energy_normalization;
+      const double energy = entries.front().energy_total(i, i);
+      const double p = energy / normalization;
+      const double loss_tangent = surf_post_op.GetInterfaceLossTangent(idx);
+      const double q =
+          (p == 0.0 || loss_tangent == 0.0) ? mfem::infinity() : 1.0 / (loss_tangent * p);
+      cache.interface_eps_i.push_back({idx, energy, loss_tangent, p, q});
+      for (const auto &entry : entries)
+      {
+        MFEM_VERIFY(entry.energy_outside_diagonal.size() > std::size_t(i) &&
+                        entry.energy_annulus_diagonal.size() > std::size_t(i),
+                    "Response matrices without the edge windows' diagonal!");
+        const double outside = entry.energy_outside_diagonal[i];
+        const double annulus = entry.energy_annulus_diagonal[i];
+        cache.interface_edge_i.push_back({idx, entry.distance, outside,
+                                          outside / normalization, annulus,
+                                          annulus / normalization});
+      }
+    }
+    post_op_csv.PrintInterfaceTables(*this, cache, row.print_idx, row.step);
+  }
 }
 template <ProblemType solver_t>
 double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,

@@ -1335,6 +1335,17 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                                       !archive_stream_only
                                   ? n_step
                                   : 0);
+  // ONE PASS over the interfaces in a run that makes the aggregated response matrix from
+  // trace sources: the loop's interface pass feeds only surface-Q.csv and
+  // surface-Q-edge.csv there, whose rows are then written from the diagonal of the pass
+  // after the loop (same rows and columns). Every other run measures in the loop.
+  if (!iodata.boundaries.prescribed_potential.empty() &&
+      iodata.solver.electrostatic.response_matrix &&
+      iodata.solver.electrostatic.aggregate_response_matrix && !archive_stream_only &&
+      !response_config && post_op.CanFillInterfaceTablesFromResponseMatrices())
+  {
+    post_op.FillInterfaceTablesFromResponseMatrices();
+  }
   using EnergyData = PostOperator<ProblemType::ELECTROSTATIC>::ElectrostaticEnergyData;
   struct CorrectedResult
   {
@@ -4281,8 +4292,15 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
       E_basis[i] = 0.0;
       Grad.AddMult(V[i], E_basis[i], -1.0);
     }
-    const auto matrices =
-        post_op.GetInterfaceElectricFieldEnergyMatrices(E_basis, D.empty() ? nullptr : &D);
+    const bool interface_tables = post_op.FillsInterfaceTablesFromResponseMatrices();
+    const auto matrices = post_op.GetInterfaceElectricFieldEnergyMatrices(
+        E_basis, D.empty() ? nullptr : &D, 0, nullptr, interface_tables);
+    if (interface_tables)
+    {
+      // The rows of surface-Q.csv and surface-Q-edge.csv the source loop left to this
+      // pass: its diagonal.
+      post_op.PrintInterfaceTablesFromResponseMatrices(matrices);
+    }
     for (std::size_t i = 0; i < V.size(); i++)
     {
       for (std::size_t j = i; j < V.size(); j++)

@@ -2358,8 +2358,11 @@ void PostOperatorCSV<solver_t>::PrintAllCSVData(
 
   PrintDomainE();
   PrintSurfaceF();
-  PrintSurfaceQ();
-  PrintSurfaceQEdge();
+  if (!post_op.FillsInterfaceTablesFromResponseMatrices())
+  {
+    PrintSurfaceQ();
+    PrintSurfaceQEdge();
+  }
   PrintSurfaceQEdgeLocal();
 
 #if defined(MFEM_USE_GSLIB)
@@ -2407,6 +2410,22 @@ void PostOperatorCSV<solver_t>::PrintAllCSVData(
   }
 
   MaybeFlushDeferredTables();
+}
+
+template <ProblemType solver_t>
+void PostOperatorCSV<solver_t>::PrintInterfaceTables(
+    const PostOperator<solver_t> &post_op, const Measurement &nondim_measurement_cache,
+    double idx_value_dimensionful, int step)
+{
+  if (!Mpi::Root(post_op.fem_op->GetComm()))
+  {
+    return;
+  }
+  row_idx_v = idx_value_dimensionful;
+  row_i = step;
+  measurement_cache = Measurement::Dimensionalize(post_op.units, nondim_measurement_cache);
+  PrintSurfaceQ();
+  PrintSurfaceQEdge();
 }
 
 template <ProblemType solver_t>

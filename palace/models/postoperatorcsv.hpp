@@ -556,6 +556,13 @@ public:
                        const Measurement &nondim_measurement_cache,
                        double idx_value_dimensionful, int step);
 
+  // One source's rows of surface-Q.csv and surface-Q-edge.csv only, in a run whose loop
+  // left them to the response matrices' diagonal (PostOperator::
+  // PrintInterfaceTablesFromResponseMatrices; PrintAllCSVData skipped them).
+  void PrintInterfaceTables(const PostOperator<solver_t> &post_op,
+                            const Measurement &nondim_measurement_cache,
+                            double idx_value_dimensionful, int step);
+
   // Driven specific overload for specifying excitation index.
   void PrintAllCSVData(const PostOperator<solver_t> &post_op,
                        const Measurement &nondim_measurement_cache,

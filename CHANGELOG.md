@@ -1659,6 +1659,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - ONE PASS OVER THE INTERFACES in a run that makes the aggregated surface response matrix
+    from prescribed-potential trace sources (`"ResponseMatrix"` and
+    `"AggregateResponseMatrix"`, no `"ResponseCorrection"`, every `"Dielectric"` entry with
+    `"OwnershipDataFile"`, `"LocalizeEdgeEnergy"` and `"EdgeDistances"`, none with
+    `"SaveLocalEdgeEnergy"`; lane leg-speed, rulings LP-R4, LP-R5): the per-source interface
+    pass of the source loop is not run; `surface-Q.csv` and `surface-Q-edge.csv` are still
+    written, with the same rows and columns, from the diagonal of the pass after the loop
+    (the energy: its total matrix; the edge energies: the loop's own edge windows summed over
+    the amplitudes that pass already holds, made only in such a run).
+    `surface-response-matrix.csv` is unchanged to the bit; the two tables agree with the
+    loop's pass to round-off; every other run is unchanged. No key, no schema change.
+
   - The per-source ownership pass of an interface entry with `OwnershipDataFile`, every
     output unchanged to the bit (package P10d part B; rulings P10D-R1, R8, R9): the
     quadrature points the entry keeps (its slot and its `Region`), their physical weights,
