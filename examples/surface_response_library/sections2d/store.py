@@ -49,6 +49,8 @@ import numpy as np
 
 from limit import exponents as LE
 from limit import stamps as LS
+from devcut import cellread
+from devcut import recipe as DR
 from devcut.recipe import MODE_COUNT, MODE_COUNT_CAUSE   # P10BC-R85 (3): the one count and its one cause
 
 from . import build as B
@@ -61,6 +63,7 @@ from . import stations as STN
 PAGE_SHA256 = "177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5"  # 7e
 ENTRY_VERSION = 1
 RECIPE_VERSION = "p10a-2.1.0"  # F6: moves with F4 (the check drives, QC, QX and C); 2.1.0: the one mode count (P10BC-R85 (3))
+RECIPE_VERSION_V2 = "p10a-2.2.0"  # I1: a version-2 section (2.1.0 + the thick legs' CellMatrix key and F8's arrays)
 TYPES = ("SA", "MS", "MA")
 PROFILE_KEYS = (
     "MetalThickness",
@@ -306,6 +309,10 @@ def entry_arrays(arr, smp, order, nl, built):
             out["Q_s0_%s" % t] = np.ascontiguousarray(q[np.ix_(perm, perm)])
             out["QC_s0_%s" % t] = np.array([X[0, 0], X[1, 1]])
             out["QX_s0_%s" % t] = np.ascontiguousarray(X[:, 2 : 2 + nd][:, perm])
+    if built and "cell-D" in arr:  # F8: the cell form over the same stored rows as Q (build.cell_arrays)
+        out.update(D_s0=np.ascontiguousarray(arr["cell-D"][np.ix_(perm, perm)]),
+                   DX_s0=np.ascontiguousarray(arr["cell-DX"][:, perm]), EC=np.asarray(arr["cell-EC"], float))
+        out.update({"%s_s0" % k: np.asarray(arr["cell-" + k], float) for k in ("DC", "DB", "VC", "VM", "VR", "MR")})
     return out
 
 
@@ -420,6 +427,9 @@ def record_files(work, rec):
                         os.path.basename(rel),
                     )
                     out.append((name, data))
+    c = rec.get("cell") or {}
+    for L in c.get("levels", []):  # I2 (SCH-R52): each keyed level's cell record (information, no check)
+        out.append(("legs/%g/%s/cell.json" % (L["level_um"], L["leg"]), record_json(dict(L, VR=c["VR"], MR=c["MR"]))))
     return out
 
 
@@ -479,8 +489,9 @@ def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
         ):  # a device drive is a comparison, not part of the model
             with open(os.path.join(traces, f), "rb") as fh:
                 manifest[f] = sha256_of(fh.read())
+    version = entry_version_of(smp, library)
     e = {
-        "entry_version": ENTRY_VERSION,
+        "entry_version": version,
         "family": "SECTION",
         "kind": "section",
         "key": rec["sha"],
@@ -509,9 +520,24 @@ def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
     e["proof"].update(trace_tool="sections2d.store.make_traces " + RECIPE_VERSION)
     e["proof"]["trace_manifest"] = manifest
     rec_K = {k: station[k] for k in ("K", "K_cause", "K_grow")}
+    if version == 2:  # draft 7e's B: the one count, ONE-COUNT, its record's alike (P6-R54 (B)); the cell stamp (F8 (3))
+        if K != MODE_COUNT:
+            raise ValueError("MODE-COUNT: a version-2 section's K %r is not the one count %d" % (K, MODE_COUNT))
+        e.update(K=K, K_cause=DR.MODE_COUNT_CAUSE_V2, cell=cell_stamp(rec, state, e["stamps"]["R_um"]))
+        rec_K.update(K=K, K_cause=DR.MODE_COUNT_CAUSE_V2)
     e.update(smp=dict(S.identity(smp), **rec_K), rank=rank, box_of=None)
     e["created_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return e
+
+
+def cell_stamp(rec, state, R_um):
+    """F8 (3): a version-2 section's cell stamp from its build record's cell (build.cell_arrays; the gate G-CELL without an
+    array); null on a NOT-BUILT or WALL entry, or a BUILT one built without the key (D-ABSENT)."""
+    c = rec.get("cell") or {}
+    if state != "BUILT" or c.get("gate") not in ("PASS", "G-CELL"):
+        return None
+    return dict(cellread.STAMP_WORDS, R_um=R_um, quadrature=B.QUADRATURE_2D, gate=c["gate"],
+                routine_version=c.get("routine_version") or "not run (gate G-CELL)")
 
 
 @dataclass(frozen=True)
@@ -523,6 +549,18 @@ class Library:
     levels_um: tuple
     rule_version: str
     t_R: float = 0.02
+    entry_version: int = DR.ENTRY_VERSION   # F6: 2 stores F8's cell arrays (page 7e) where the section is straight
+
+
+def entry_version_of(smp, library):
+    """F6: a section's entry_version in LIBRARY: 2 in a version-2 library unless the section is curved (build.CELL_ON_CURVED,
+    P10BC-R96 Q2: such a section is a version-1 entry as today)."""
+    return 2 if library.entry_version == 2 and (B.CELL_ON_CURVED or not B.AX.curved(smp)) else 1
+
+
+def recipe_version_of(version):
+    """I1: the recipe version naming a section's entry (p10a-2.2.0 for a version-2 entry)."""
+    return RECIPE_VERSION_V2 if version == 2 else RECIPE_VERSION
 
 
 def recorded_field(rec, legs, work):
@@ -543,14 +581,15 @@ def recorded_field(rec, legs, work):
     }
 
 
-def member_names(state):
+def member_names(state, cell=False):
     """F2's members of a section entry: the basis, and of a BUILT build only the served Q,
     the checks' QC and QX and their weights C (F4; NOT-BUILT and WALL: the basis only, X1,
-    X4)."""
+    X4); CELL (a version-2 entry whose gate is PASS): F8's arrays of sub-slot 0 and EC."""
     names = ["xy", "s", "group", "L", "Z", "w"]
     if state != "BUILT":
         return names
-    return names + ["%s_s0_%s" % (a, t) for a in ("Q", "QC", "QX") for t in TYPES] + ["C"]
+    f8 = ["%s_s0" % a for a in ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")] + ["EC"] if cell else []
+    return names + ["%s_s0_%s" % (a, t) for a in ("Q", "QC", "QX") for t in TYPES] + ["C"] + f8
 
 
 def check_entry(e):
@@ -648,10 +687,10 @@ def next_serial(store, parent):
     return serial, ("%s/b%04d" % (parent, have[-1]) if have else None)
 
 
-def write_npz(part, A, state):
+def write_npz(part, A, state, cell=False):
     """F1: numpy.savez (every member stored) in F2's order and dtypes; its sha256."""
     dtype = lambda k: np.int32 if k == "group" else np.float64
-    members = {k: np.ascontiguousarray(A[k], dtype=dtype(k)) for k in member_names(state)}
+    members = {k: np.ascontiguousarray(A[k], dtype=dtype(k)) for k in member_names(state, cell)}
     buf = io.BytesIO()
     np.savez(buf, **members)
     return write_file(part, "entry.npz", buf.getvalue())[2]
@@ -682,11 +721,14 @@ def write_build(store, work, library, rank, station=None, box=None):
             raise ValueError("CLIPPED-BOX: " + why % (smp["a"], 1.0 / abs(smp["kappa"])))
         state, nb = state_of(rec, smp)
         e = entry_json(work, rec, smp, library, int(rank), state, nb, station)
+        rv = (rec.get("cell") or {}).get("entry_version", 1)
+        if state == "BUILT" and rv != e["entry_version"]:  # the build's key and the library's version agree (F6)
+            raise ValueError("VERSION: a build of entry_version %d in a library of %d" % (rv, e["entry_version"]))
     except ValueError as err:
         return "ENTRY REFUSED-INPUT - - (%s)" % err, None
     parent = "sections/%s/%s/%s/%s" % (
         rec["sha"],
-        RECIPE_VERSION,
+        recipe_version_of(e["entry_version"]),
         profile_stamp(smp),
         library.limit_form,
     )
@@ -713,8 +755,12 @@ def publish(part, target, work, rec, smp, e, state):
     if os.path.exists(path):
         arr = dict(np.load(path))
         A = entry_arrays(arr, smp, DV.group_order(smp), rec["n_lift"], state == "BUILT")
-        e["npz_sha256"] = write_npz(part, A, state)
+        cell = (e.get("cell") or {}).get("gate") == "PASS"
+        e["npz_sha256"] = write_npz(part, A, state, cell)
         problem = problem or check_arrays(A, e)
+        if e.get("cell") is not None:  # R12 as the reader will give it, in the build's records (never a refusal)
+            S0 = [{a: A["%s_s0" % a] for a in ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")}] if cell else []
+            rec["cell"]["state"] = cellread.cell_state(e["cell"], S0, A.get("EC"), A["C"], e["stamps"]["R_um"])[0]
     elif state == "BUILT":
         problem = "MEMBER-MISSING"
     items = record_files(work, rec)
@@ -749,7 +795,7 @@ def index_row(entry_dir):
 def parent_of(smp, library):
     return "sections/%s/%s/%s/%s" % (
         S.sha(smp),
-        RECIPE_VERSION,
+        recipe_version_of(entry_version_of(smp, library)),
         profile_stamp(smp),
         library.limit_form,
     )

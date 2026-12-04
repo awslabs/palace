@@ -103,8 +103,34 @@ def main(argv):
                 f.write("%d,%d,%.16e\n" % (i, j, 3.0 * (i == j) + 0.1))
     with open(os.path.join(out, "palace.json"), "w") as f:
         json.dump({"GitTag": "planted-fake"}, f)  # Palace's own record names its build
+    if cfg["Solver"]["Electrostatic"].get("CellMatrix") is not None:
+        write_cells(out, cfg["Solver"]["Electrostatic"]["CellMatrix"], Q1, n)
     print("fake Palace: %d sources, h %g um, order %d" % (n, h, cfg["Solver"]["Order"]))
     return 0
+
+
+def write_cells(out, key, Q1, n):
+    """the cut-cell key's two files, PLANTED: D = alpha x the planted form at both levels (F4's identities hold; alpha puts
+    the checks' cell energies at 0.3 of their domain energy 3.1, the planted domain matrix's diagonal); the cell's
+    area and centroid devcut.cellref's on the build's smp.json (the owned site among every site, the films removed) times
+    1 + 5e-4 and + 0.01 um in x."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from devcut import cellref
+    from sections2d import build
+    up = [os.path.join(d, "smp.json") for d in (os.path.dirname(out), os.path.dirname(os.path.dirname(out)))]
+    with open([p for p in up if os.path.isfile(p)][0]) as f:
+        smp = json.load(f)
+    a, s = float(smp["a"]), key["Sites"]
+    V, M, _ = cellref.reference_2d([q[:2] for q in s], [q[2] for q in s], 0, key["Radius"], [-a, -a], [a, a],
+                                   build.section_films(smp))
+    with open(os.path.join(out, "cell-response-matrix.csv"), "w") as f:
+        f.write("Slot,Level,basis_i,basis_j,D_ij (J)\n")
+        alpha = 0.3 * 3.1 / max(1.0, Q1[0, 0], Q1[1, 1])
+        f.write("".join("0,%d,%d,%d,%.12e\n" % (L, i, j, alpha * Q1[i - 1, j - 1]) for L in (2, 3) for i in range(1, n + 1)
+                        for j in range(i, n + 1)))
+    with open(os.path.join(out, "cell-volume.csv"), "w") as f:
+        f.write("Slot,Level,A (m^2),x (m),y (m)\n" + "".join("0,%d,%.12e,%.12e,%.12e\n" % (
+            L, V[0] * (1 + 5e-4) * 1e-12, (M[0] + 0.01) * 1e-6, M[1] * 1e-6) for L in (2, 3)))
 
 
 if __name__ == "__main__":
