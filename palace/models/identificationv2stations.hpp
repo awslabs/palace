@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -269,6 +270,18 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
     std::span<const double> excitation, const StationWalkSettings &settings);
+
+// THE BINARY64 DEVELOPER DUMP OF THE SECTIONS (design note 14, T18-a; ruling P7-R13; the 3D
+// form's OwnerDumpFiles, followed): one OwnerDumpRecord a served station and field (owner,
+// field, the build; no vertex values: a section's wall reads pieces, not vertices; the load
+// b, the group potentials with V_ref first, the amplitudes, the energies), in the order
+// (owner, field, station), gathered on the root; and stations.npy ('<f8', one row a record:
+// xi, weight, uncovered (um), clipped (0 or 1), set, sub-interval, Gauss index) in the same
+// order. The files on the root (empty elsewhere), for WriteOwnerDump. Collective.
+std::map<std::string, std::string>
+StationDumpFiles(const std::vector<StretchApplication> &apps,
+                 const std::vector<SectionStretch> &stretches,
+                 const std::vector<StretchStations> &stations, MPI_Comm comm);
 
 }  // namespace palace::identv2
 

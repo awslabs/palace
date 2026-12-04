@@ -25,6 +25,7 @@
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
 #include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace;
 using namespace palace::identv2;
@@ -1197,4 +1198,46 @@ TEST_CASE("IdentificationV2 stations: the developer stretch list and its refusal
   json twice = good;
   twice["Stretches"].push_back(good["Stretches"][0]);
   CHECK_THROWS_WITH(ParseStretchList(twice), Catch::Matchers::ContainsSubstring("Owner"));
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: the binary64 developer dump, the same bytes everywhere",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Design note 14 T18-a, ruling P7-R13 (the 3D form's dump followed): one record a station
+  // and field in (owner, field, station) order with stations.npy beside; the root's files
+  // are the same bytes at every rank count and partition as on one process; every number is
+  // the application's own (the amplitudes of the first record, the rows' xi and weight).
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}}),
+      Stretch(5, "sec", {4, -5, 2, 4, 5, 2}, 0.0, 10.0, 1, 1, {{7, 0, 2}, {1, 0, 2}})};
+  const BoxSpec box;
+  auto whole_serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunStations(whole, stretches, held, Quadratic, 2);
+  const auto files =
+      StationDumpFiles(reference.apps, stretches, reference.stations, MPI_COMM_SELF);
+  const auto rows = npy::ParseNpy(files.at("stations.npy"));
+  const std::size_t n0 = reference.stations[0].stations.size(),
+                    n1 = reference.stations[1].stations.size();
+  REQUIRE(rows.shape == std::vector<std::size_t>{n0 + n1, 7});
+  const auto row = npy::Float64Values(rows);
+  CHECK(row[0] == reference.stations[0].stations[0].xi);
+  CHECK(row[7 * n0 + 1] == reference.stations[1].stations[0].weight);
+  const auto amplitudes = npy::Float64Values(npy::ParseNpy(files.at("amplitudes.npy")));
+  const auto &a0 = reference.apps[0].stations[0].fields[0].amplitudes;
+  CHECK(std::vector<double>(amplitudes.begin(), amplitudes.begin() + a0.size()) == a0);
+  ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
+                   [&](mfem::ParMesh &mesh)
+                   {
+                     const auto run = RunStations(mesh, stretches, held, Quadratic, 2);
+                     const auto got = StationDumpFiles(run.apps, stretches, run.stations,
+                                                       mesh.GetComm());
+                     if (Mpi::Root(mesh.GetComm()))
+                     {
+                       CHECK(got == files);
+                     }
+                   });
 }

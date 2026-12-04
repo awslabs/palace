@@ -21,6 +21,7 @@
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
 
 namespace palace::identv2
 {
@@ -748,6 +749,67 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     }
   }
   return apps;
+}
+
+std::map<std::string, std::string>
+StationDumpFiles(const std::vector<StretchApplication> &apps,
+                 const std::vector<SectionStretch> &stretches,
+                 const std::vector<StretchStations> &stations, MPI_Comm comm)
+{
+  // This rank's records in (owner, field, station) order: its apps are its block's
+  // stretches in the list's (owner) order, and the blocks are contiguous in that order, so
+  // the gather in rank order keeps one order for the records and the rows.
+  constexpr int kRow = 7;
+  std::vector<OwnerDumpRecord> records;
+  std::vector<double> rows;
+  for (const auto &app : apps)
+  {
+    if (!app.fallback.empty())
+    {
+      continue;
+    }
+    const auto &s = stretches[app.stretch];
+    const auto &st = stations[app.stretch].stations;
+    for (std::size_t fi = 0; fi < app.groups.size(); fi++)
+    {
+      for (std::size_t j = 0; j < st.size(); j++)
+      {
+        const auto &f = app.stations[j].fields[fi];
+        records.push_back({s.owner,
+                           static_cast<int>(fi),
+                           s.build,
+                           {},
+                           f.load,
+                           app.groups[fi].potential,
+                           f.amplitudes,
+                           f.energies});
+        rows.insert(rows.end(), {st[j].xi, st[j].weight, app.stations[j].uncovered,
+                                 app.stations[j].clipped ? 1.0 : 0.0, double(st[j].set),
+                                 double(st[j].interval), double(st[j].gauss)});
+      }
+    }
+  }
+  auto gathered = GatherOwnerDumpRecords(records, comm);
+  const int size = Mpi::Size(comm);
+  int count = static_cast<int>(rows.size());
+  std::vector<int> counts(size, 0), offsets(size + 1, 0);
+  MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  for (int r = 0; r < size; r++)
+  {
+    offsets[r + 1] = offsets[r] + counts[r];
+  }
+  std::vector<double> all(Mpi::Root(comm) ? offsets[size] : 0);
+  MPI_Gatherv(rows.data(), count, MPI_DOUBLE, all.data(), counts.data(), offsets.data(),
+              MPI_DOUBLE, 0, comm);
+  if (!Mpi::Root(comm))
+  {
+    return {};
+  }
+  MFEM_VERIFY(all.size() == kRow * gathered.size(),
+              "The station dump's rows and records must be gathered alike!");
+  auto files = OwnerDumpFiles(gathered);
+  files["stations.npy"] = npy::FormatNpy(npy::Float64Array({gathered.size(), kRow}, all));
+  return files;
 }
 
 }  // namespace palace::identv2
