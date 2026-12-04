@@ -5,6 +5,7 @@
 names (key digest, tie key) and the builder's inputs read by the tool of record
 (devcut.entrycheck, devcut.entry). Synthetic owners only (keys/tests/synthetic3d.py)."""
 
+import copy
 import json
 import math
 import os
@@ -231,6 +232,22 @@ class TestNames(unittest.TestCase):
 
 
 class TestBuilderInputs(unittest.TestCase):
+    def test_the_key_digest_is_the_records_readings_in_their_order(self):  # review R8
+        P = SY.place(PS.plain3d(dz=2.5), 7)
+        r1 = copy.deepcopy(P["readings"][0])  # a second reading, distinct from the first
+        r0 = P["readings"][0]
+        r1["dn"] = [x - 1.0 for x in r0["dn"]]
+        r1["M"] = [-r0["M"][0], -r0["M"][1], r0["M"][2], r0["M"][3]]
+        P["readings"].append(r1)
+        recs = P3.problem_record(P)["readings"]
+        self.assertNotEqual(recs[0], recs[1])
+        self.assertEqual(P3.key_digest(P), EC.canon_digest(recs))
+        doc = P3.problem_file(P, SY.meta(), [("7", P["owned"][0])])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.problem.json")
+            P3.write_json(path, doc)
+            self.assertEqual(DE.read_problem(path)["key"], EC.canon_digest(recs))
+
     def test_problem_file_read_back_by_the_tool_of_record(self):
         P = SY.place(
             PS.plain3d(dz=2.5),

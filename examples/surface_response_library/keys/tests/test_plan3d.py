@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 from devcut import entry as DE
+from keys import cover3d as C
 from keys import pairs as PR
 from keys import pairset as PS
 from keys import plan3d as PL
@@ -122,6 +123,23 @@ class TestRuleM(unittest.TestCase):
         )
         self.assertEqual(res["counts"]["cover_new"], {"corner": 3, "window": 0})
         self.assertEqual([r["rank"] for r in res["reps"]], [0, 1])
+
+    def test_the_ball_holds_a_pair_at_its_edge_not_one_2_40_beyond(self):  # review R1
+        edge = 0.02 - 0.02 / 8 - 2.0 * C.EXACT_R  # t - t / 8 - 2e-6 R: the leaders' pairs
+        for y, n in ((edge, 1), (edge + 2.0**-40, 2)):
+            pre, res = plan_of([moved(0, 0.0, weight=100), moved(1, y, weight=1)])
+            self.assertEqual(res["counts"]["cover_new"], {"corner": n, "window": 0})
+            self.assertEqual(len(res["reps"]), 1)  # M at t: one model serves both
+
+    def test_a_built_seed_within_t_serves_before_a_new_model_within_the_ball(self):  # R6
+        s, m = moved(7, 0.0), moved(1, 0.019, weight=1)  # m: within t of s, not t - t / 8
+        n, q = moved(2, 0.029, weight=1000), moved(3, 0.04, weight=1000)  # n's ball: m, q
+        with tempfile.TemporaryDirectory() as d:
+            idx = SY.write_store(d, [(s, 0, "BUILT", True)])
+            pre, res = plan_of([m, n, q], store=idx)
+        self.assertEqual(reading_of(res, 1)[0], P3.key_digest(s))
+        new = [r for r in res["reps"] if not r["seed"]]
+        self.assertEqual([(r["owner"], r["members"]) for r in new], [(2, [2, 3])])
 
     def test_a_k160_member_never_by_a_k80_representative(self):
         hi, lo = moved(0, 0.0, K=160, weight=1), moved(1, 0.005, weight=1000)
@@ -229,6 +247,27 @@ class TestStoredKeyMetAgain(unittest.TestCase):  # P6-R63 (1), MINOR-3
         self.assertEqual(prow["supersedes"], s["name"])
         self.assertEqual(DE.plan_record(prow, {"v1": True})[0], 0)
         self.assertEqual(res["recipe_version"], "p10b-recipe-next")
+
+    def test_a_not_built_answer_a_later_round_serves_is_served(self):  # P6-R4
+        real = PR.within3d
+
+        def refuse(A, ia, B, ib, t, role=PR.MERGED):  # e beyond t of f's model at t
+            if t == PL.MATCHING_TOLERANCE_R and {A["owner"], B["owner"]} == {5, 6}:
+                return False, 6
+            return real(A, ia, B, ib, t, role)
+
+        a, c = moved(1, 0.0, weight=10**6), moved(3, -0.01, weight=1)  # a: the stored key
+        m, e = moved(4, 0.012, weight=1), moved(5, 0.031, weight=1)  # m within t of e
+        f, g = moved(6, 0.041, weight=1000), moved(7, 0.055, weight=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = SY.write_store(tmp, [(moved(8, 0.0), 0, "NOT-BUILT", True)])
+            with mock.patch.object(PR, "within3d", refuse):
+                pre, res = plan_of([a, c, m, e, f, g], store=idx)
+        self.assertEqual([x["round"] for x in res["recover"]], [0, 1])
+        self.assertEqual([x["member"] for x in res["not_built"]], [1, 3])  # m: e's model
+        self.assertEqual(
+            {r["owner"]: r["members"] for r in res["reps"]}, {6: [6, 7], 5: [4, 5]}
+        )
 
     def test_a_store_name_without_a_recipe_version_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
