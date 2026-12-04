@@ -1619,25 +1619,25 @@ namespace
 // moved by up to 1 um along each direction it is free in (on a face or an edge: along it),
 // a function of its position alone (the renumbered copy moves alike): a rank's average of a
 // vertex's copies over its cells is not the vertex.
+void JitterVertex(double *x)
+{
+  std::uint64_t key = 0;
+  for (int d = 0; d < 3; d++)
+  {
+    key = 31 * key + static_cast<std::uint64_t>(std::lround(x[d]));
+  }
+  std::mt19937_64 rng(key);
+  for (int d = 0; d < 3; d++)  // along the box's faces and edges too
+  {
+    const bool inside = x[d] > 0.0 && x[d] < 60.0;
+    x[d] += (inside ? Uniform(rng, -1.0, 1.0) : 0.0) - 30.0;
+  }
+}
 mfem::Mesh JitteredBox(bool renumbered)
 {
   const auto box =
       mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
-  return Rebuilt(box, renumbered,
-                 [](double *x)
-                 {
-                   std::uint64_t key = 0;
-                   for (int d = 0; d < 3; d++)
-                   {
-                     key = 31 * key + static_cast<std::uint64_t>(std::lround(x[d]));
-                   }
-                   std::mt19937_64 rng(key);
-                   for (int d = 0; d < 3; d++)  // along the box's faces and edges too
-                   {
-                     const bool inside = x[d] > 0.0 && x[d] < 60.0;
-                     x[d] += (inside ? Uniform(rng, -1.0, 1.0) : 0.0) - 30.0;
-                   }
-                 });
+  return Rebuilt(box, renumbered, JitterVertex);
 }
 
 // A wall of `count` separate triangles of a fixed seed, each within 4 um of a centre in
@@ -1713,6 +1713,123 @@ TEST_CASE("IdentificationV2 walk: the review's jittered box, with and without No
   CheckReference(reference, expected);
   ForEachPartition(
       JitteredBox, [&](mfem::ParMesh &mesh)
+      { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
+}
+
+namespace
+{
+
+// THE ROTATED BOX (the re-review's MINOR-1, ruling P7-R58): the jittered box turned by
+// Rz(0.23) Ry(0.61) Rx(0.37) and shifted by (0.31, -0.17, 0.23) um: every coordinate a full
+// mantissa, its six walls planes. Tilt()'s column d is the image of the axis d.
+using Matrix3 = std::array<std::array<double, 3>, 3>;
+Matrix3 Tilt()
+{
+  const auto turn = [](int axis, double angle)
+  {
+    Matrix3 m{};
+    const int i = (axis + 1) % 3, j = (axis + 2) % 3;
+    m[axis][axis] = 1.0;
+    m[i][i] = m[j][j] = std::cos(angle);
+    m[i][j] = -std::sin(angle);
+    m[j][i] = std::sin(angle);
+    return m;
+  };
+  const auto times = [](const Matrix3 &p, const Matrix3 &q)
+  {
+    Matrix3 r{};
+    for (int i = 0; i < 3; i++)
+    {
+      for (int j = 0; j < 3; j++)
+      {
+        for (int k = 0; k < 3; k++)
+        {
+          r[i][j] += p[i][k] * q[k][j];
+        }
+      }
+    }
+    return r;
+  };
+  return times(turn(2, 0.23), times(turn(1, 0.61), turn(0, 0.37)));
+}
+void RotatedVertex(double *x)
+{
+  JitterVertex(x);
+  const auto R = Tilt();
+  const Point3 y = {x[0], x[1], x[2]}, shift = {0.31, -0.17, 0.23};
+  for (int i = 0; i < 3; i++)
+  {
+    x[i] = shift[i] + (R[i][0] * y[0] + R[i][1] * y[1] + R[i][2] * y[2]);
+  }
+}
+mfem::Mesh RotatedBox(bool renumbered)
+{
+  const auto box =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+  return Rebuilt(box, renumbered, RotatedVertex);
+}
+// Over each vertex V inside one of the rotated box's six walls (25 a wall), two triangles
+// (both windings) in the plane 2e-3 R beyond V along the wall's outward normal (R = 1.9 um,
+// Settings), their centroid over V: the boundary faces met at V tie to round-off.
+StoredBuild RotatedTieWall(const std::string &name)
+{
+  const auto box =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+  const auto R = Tilt();
+  const double out = 2.0e-3 * 1.9;
+  std::vector<std::array<Point3, 3>> ties;
+  for (int v = 0; v < box.GetNV(); v++)
+  {
+    double V[3];
+    std::copy_n(box.GetVertex(v), 3, V);
+    const auto on = [&](int d) { return V[d] == 0.0 || V[d] == 60.0; };
+    if (on(0) + on(1) + on(2) != 1)
+    {
+      continue;
+    }
+    const int w = on(0) ? 0 : (on(1) ? 1 : 2), a = (w + 1) % 3, b = (w + 2) % 3;
+    const double side = (V[w] == 0.0) ? -1.0 : 1.0;
+    RotatedVertex(V);
+    const auto at = [&](double s, double t)
+    {
+      Point3 p;
+      for (int i = 0; i < 3; i++)
+      {
+        p[i] = V[i] + out * side * R[i][w] + s * R[i][a] + t * R[i][b];
+      }
+      return p;
+    };
+    const Point3 p = at(3.0, 0.0), q = at(-1.5, -2.0), r = at(-1.5, 2.0);
+    ties.push_back({p, q, r});
+    ties.push_back({p, r, q});
+  }
+  REQUIRE(ties.size() == 300);
+  return TriangleWall(name, ties);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 walk: nearest-face ties on a rotated box with Nodes",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The re-review's MINOR-1 (ruling P7-R58): 300 triangles 2e-3 R beyond the rotated box's
+  // walls, centred over every vertex inside a wall: the tie rule reads the faces' corners
+  // (their distance and keys), the walk's vertex read, the same bits on every rank; at
+  // every rank count and partition, with and without Nodes, bit-equal to the 1-process
+  // reference.
+  HeldEntries all;
+  all.builds["3d/rotated-tie"] = RotatedTieWall("3d/rotated-tie");
+  std::vector<Placement> placements = {PlaceAt(0, "3d/rotated-tie", all)};
+  placements[0].origin = {0.0, 0.0};
+  const std::vector<std::vector<double>> expected = {
+      ClosedFormLoad(all.builds.at("3d/rotated-tie"), placements[0], Cubic)};
+  auto whole_serial = RotatedBox(false);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = RunWalk(whole, placements, all, Settings(), Cubic, 3);
+  CHECK(reference.drive == std::vector<std::int64_t>{0});
+  CheckReference(reference, expected);
+  ForEachPartition(
+      RotatedBox, [&](mfem::ParMesh &mesh)
       { CompareWalk(RunWalk(mesh, placements, all, Settings(), Cubic, 3), reference); });
 }
 
