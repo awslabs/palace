@@ -347,6 +347,48 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     start; the conversion refuses a position outside its chain; the cut problem holds the
     factor to um, set at the seam. No output, key,
     schema or value changes with the switch on or off.
+  - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
+    cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
+    CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,
+    compiled with contraction off; reached by unit tests only: every output is unchanged):
+    the owner records read from P5's owner list (its flag bit WHOLE_LOOP), THE LOAD CHECK
+    of the owners' spans (bit-for-bit meetings, an exact length sum against the edge's
+    length: the named stop `OWNER-LIST-PARTITION`), the exact order-free accumulator (one
+    binary scale, integer limbs, rounded once), THE CANONICAL KEY in one function (free of
+    numbering; a full tie the named stop `CANONICAL-KEY-TIE`), the owner segments with
+    their candidate grid, the exact orientation sign of a kept node, and THE OWNER OF A
+    POINT with its foot (kind, stored arclength, turn sign) and the foot's station cell (a
+    kept node by its integer, a loop by the non-negative remainder). THE EXACT LEAF CUT AT
+    ONE SITE (`palace/models/identificationv2ownercellscut.hpp` / `.cpp`): a leaf of a flat
+    face split by a piece's owner walls or a node's wedge cells (one pass, shared cut
+    points; a leaf lying in a wall whole to its + side as a tie area) and by the edge
+    region's boundary (a strip, or a disk as its chord polygon plus circular segments),
+    and the piece rules handed in by the caller (a triangle rule of the density's degree;
+    a circular segment as its sector in polar coordinates minus a triangle). THE EXACT LEAF
+    CUT AT TWO SITES: both sites' walls first, then their medial wall (two points' bisector;
+    a node and its own piece at the piece's normal; two lines clipped by each line first,
+    then the bisector of their unsigned distances; a point and another line THE PARABOLA,
+    cut exactly as a chord polygon plus parabolic segments, or within the tolerance of the
+    line its degenerate form beyond the line's near end), a leaf in a medial plane whole to
+    the smaller owner as a tie area, the two sites in a fixed order. THE CERTIFIED
+    SUBDIVISION OF ONE ELEMENT (`palace/models/identificationv2ownercellssubdivision.hpp` /
+    `.cpp`): a flat triangle, or a flat quadrilateral's two triangles (a curved element is a
+    named stop), split into leaves at their edge midpoints until each is outside N, of one
+    owner, in a wall, cut exactly at its at most two active sites (the dominance rule) or at
+    a kept node's fan, or uncertified at the floor 1e-3 R (its area and the Bernstein bound
+    of its energy counted in no owner); the point owner's tie of a node lying on another
+    piece's line now follows the cut (rulings P4-R34..R38). A developer bridge mode,
+    `palace-idv2-bridge ownercells`. REGION VALUES AS RESTRICTIONS
+    (`palace/models/identificationv2ownercellsboxes.hpp` / `.cpp`): a box (an axis box and / or
+    segment cells, half-open) clips copies of the cut parts, each component exactly (chord
+    polygon, circular and parabolic segments), so that the whole is summed on unchanged parts
+    and boxes tiling a face sum to it; exact sums per box, owner and density; the straddling
+    owners and the length of owned edge near a box face; a section station's class against
+    each box face, its in-box fraction's linear pieces and the value from their moments; the
+    station list's load check (the named stop `STATION-CELL-SPAN`); a station's foot cell.
+    A face lying in a box's plane goes whole by the half-open rule, its curved segments with
+    its chord; the owned edge near a box face is read by the Euclidean distance to the
+    faces, a joint of two adjacent cells being no face (ruling P4-R40).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
