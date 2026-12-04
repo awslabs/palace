@@ -281,6 +281,13 @@ runs:
         spack -e . concretize -f --test root
         end_timer "Concretize"
 
+    # Palace develop builds the dependency versions of the superbuild. Lookahead builds newer
+    # ones on purpose: the develop versions of hypre and MFEM, or the tip of spack-packages.
+    - name: Check dependency versions
+      if: inputs.use-develop-deps != 'true' && inputs.spack-packages-commit != ''
+      shell: bash
+      run: ./scripts/check-spack-versions spack.lock
+
     # Spack looks in its source cache before downloading and checks the sha256,
     # but every runner starts with an empty one. Keep the URL patches across runs
     # so building a dependency from source does not need GitHub to serve them.
