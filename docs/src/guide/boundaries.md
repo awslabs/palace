@@ -737,7 +737,9 @@ for implementation details.
     `S[P<port>(<m>,<n>)<pol>][<exc>]` where `<port>` is the port index, `(<m>,<n>)` is
     the diffraction order, `<pol>` is the polarization (TE/TM or RHC/LHC for circular
     excitation), and `<exc>` is the excitation index. Values of `nan` are given to non-propagating
-    modes.
+    modes. For the excitation of a single
+    [plane wave](../features/planewave.md) instead of a port, the S-parameters are
+    normalized to the incident plane wave, which enters through one of the ports.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a

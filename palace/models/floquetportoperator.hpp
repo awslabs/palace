@@ -102,6 +102,8 @@ public:
 
   // Access the enumerated orders (for CSV column setup).
   const auto &GetOrders() const { return orders; }
+  // Unit normal of the port pointing out of the domain.
+  const mfem::Vector &GetOutwardNormal() const { return outward_normal; }
   // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
   // lossy port medium).
   std::complex<double> GetGamma0() const { return gamma0; }
@@ -198,8 +200,9 @@ private:
   // Bloch wave vector (BZ-wrapped, from MaterialOperator).
   mfem::Vector k_F;
 
-  // Port geometry.
-  mfem::Vector port_normal;
+  // Port geometry. The normal of the TE/TM basis is that of the mesh, outward_normal is
+  // oriented out of the domain.
+  mfem::Vector port_normal, outward_normal;
   double port_area;
 
   // Material properties at the port.
@@ -304,6 +307,11 @@ public:
 
   // Collect all boundary attributes from all Floquet ports.
   mfem::Array<int> GetAttrList() const;
+
+  // The index of the port through which a plane wave with the given propagation direction
+  // enters the domain: there must be exactly one, and the direction must not be tangential
+  // to any port.
+  int GetIlluminatedPort(const mfem::Vector &direction) const;
 };
 
 }  // namespace palace
