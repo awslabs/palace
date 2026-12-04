@@ -60,7 +60,7 @@ from . import stations as STN
 
 PAGE_SHA256 = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"  # 7c3
 ENTRY_VERSION = 1
-RECIPE_VERSION = "p10a-2.0.0"  # F6: moves with F4 (the check drives, QC, QX and C)
+RECIPE_VERSION = "p10a-2.1.0"  # F6: moves with F4 (the check drives, QC, QX and C); 2.1.0: the one mode count (P10BC-R85 (3))
 TYPES = ("SA", "MS", "MA")
 PROFILE_KEYS = (
     "MetalThickness",

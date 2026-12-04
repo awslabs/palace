@@ -707,6 +707,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     named once (re-made: 49 of 51 files byte-equal). No Palace code or output changes; class entries
     carry page draft 7d's flag, refused by 7c3 readers until they hold 7d.
 
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3: THE RECIPE OF A 3D MODEL (P10BC-R85 to R87,
+    decision 2535; lane idv2-p10i). THE DEPTH: every plane a model holds keeps 3 R + the pad beyond
+    it (4.41 R at R = 1.9 um) in place of 10 R + the pad; where the graded sweep refuses that depth
+    the model is meshed again at the next rung of a fixed ladder (3.0 to 10.0 R by 0.5 R), recorded
+    in build.json `depth` and counted by the `table` step. THE WALL BOUND: every thick mesh's master
+    z levels subdivided to at most 1 R (the window mesher's new keyword `z_interval_max_um`, off by
+    default: the mesh as before byte for byte). ONE MODE COUNT, 160, for every 3D model and every
+    section (`devcut.recipe.MODE_COUNT`; K_cause UNDECIDED, P6-R54); the K sentence leaves the
+    decision path, and with it its tests (80 or 160 by its triggers, its re-read on recorded inputs,
+    a record above a built 80, the store check's K-RECORD plant): they test a rule that decides
+    nothing now; the one count's tests replace them. The build list's 18th column is each leg's H1
+    unknowns (T16-R4 (3): the run harness's class plan reads it). The review's minors of part 2
+    (MINORS-OWED rows 37 to 41). Recipe versions `p10b-recipe-6` (3D) and `p10a-2.1.0` (sections).
+    No Palace code or output changes.
+
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
     by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,

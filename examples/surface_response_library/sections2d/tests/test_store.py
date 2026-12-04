@@ -187,7 +187,8 @@ class StoreTest(unittest.TestCase):
         np.testing.assert_array_equal(A["Q_s0_SA"], arr["SA@served"])
         np.testing.assert_array_equal(A["C"], DV.check_weights(1, 160))  # F4 (SCH-R49)
         self.assertEqual(A["QX_s0_SA"].shape, (2, 161))
-        self.assertEqual(e["name"].split("/")[2], ST.RECIPE_VERSION)  # F6: p10a-2.0.0
+        self.assertEqual(e["name"].split("/")[2], ST.RECIPE_VERSION)
+        self.assertEqual(ST.RECIPE_VERSION, "p10a-2.1.0")   # F6 pinned; 2.1.0: the one mode count (P10BC-R85 (3))
         self.assertEqual(
             e["limit"],
             {

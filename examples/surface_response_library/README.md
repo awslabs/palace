@@ -38,7 +38,7 @@ configuration. This directory holds the Python package `devcut/`:
     0.25 R apart, on the cut's metal alone: the port clause is withdrawn, P10BC-R41) and the
     trigger of the `gapgrade` retry (the base numbers + rule B11, the window mesher's
     `gap_stations`), bounded by the class: every failed gate is G4 and every ray of a failing
-    plane lies in a gap of the class. A model of the class is flagged K 160 and, once built,
+    plane lies in a gap of the class. A model of the class, once built,
     carries the departure `D-jgap-1` in its build record. THE CLASS'S ONE RECIPE (NL-R12 to
     R15, amended by P10BC-R78): today's rows WITH RULE B11 ON AT EVERY LEVEL (the band's stations
     graded from the B8 zones: without it the B8 sizes do not bind inside the band at level r) and
@@ -65,8 +65,20 @@ configuration. This directory holds the Python package `devcut/`:
     mesh (the mesh's own wall, wound out of the domain), the conductor groups numbered by the
     schema page's rule G2 from the cut's metal (never from a label or a number), a lift for every
     group but the reference, K wall modes (a fixed start vector and sign: a rebuild repeats them),
-    CHECK and CHECK2, the K sentence with its inputs (ruling P10BC-R7; never a default), and the
+    CHECK and CHECK2, K = THE ONE MODE COUNT (`recipe.MODE_COUNT` 160 for every 3D model and
+    every section, its cause `MODE_COUNT_CAUSE` UNDECIDED: P10BC-R85 (3), P6-R54; the K sentence of
+    P10BC-R7 decides nothing), the inputs the wall reads (refused by name, never defaulted), and the
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
+  - THE RECIPE OF A 3D MODEL (P10BC-R85, ME-R41, decision 2535; `recipe.py`, version
+    `p10b-recipe-6`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
+    at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
+    that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
+    ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
+    build.json's `depth`, their count in the `table` step. THE WALL BOUND: every thick mesh's
+    master z levels are subdivided to at most `WALL_DZ_MAX_R` = 1 R (the window mesher's keyword
+    `z_interval_max_um`, off by default). THE ONE MODE COUNT: 160 for every 3D model and every
+    section. Sections take the one count and NO count check (P10BC-R87 (a): twice the count sits
+    near the rank of a section's wall; no truncation indicator for sections).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
     and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
@@ -135,7 +147,7 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     table     DIR [DIR ...] [--out MODELS.tsv]
 
 `mesh`: the frame, the cut, the kinds, the mesh, the gates, the one retry, the levels. `configure`:
-the drive set (a lift a group but the reference, K wall modes, CHECK, CHECK2, the K sentence) and
+the drive set (a lift a group but the reference, the one count of wall modes, CHECK, CHECK2) and
 every passing leg's Palace configuration. `plan`: the build list (18 columns: the driver's 17 and,
 18th, the leg's H1 unknowns at its Order, which the run harness's class plan reads to give the leg
 its instance class; the layout column is the builder's own) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers

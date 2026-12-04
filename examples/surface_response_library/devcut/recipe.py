@@ -11,14 +11,15 @@ walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-5"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+RECIPE_VERSION = "p10b-recipe-6"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
 # one merge): the clip of a cut that leaves the device (P10BC-R43) and the legs' EstimatorTol 1.0 (P10BC-R76: a setting
 # of the legs' configuration, measured to move no owned energy beyond 9.2e-13: named in the same version); 5 (the builders'
 # second follow-up, part 2; one raise for its merge): the gap check leg on a sample of the class (P10BC-R80 (2)) and the
-# legs' EstimatorMG false (P10BC-R80 (3)).
+# legs' EstimatorMG false (P10BC-R80 (3)); 6 (part 2's item B3, P10BC-R85; one raise for its merge): the depth with its
+# ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise).
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
