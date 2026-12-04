@@ -1,0 +1,177 @@
+diff --git a/src/SparseSolverMPIDist.cpp b/src/SparseSolverMPIDist.cpp
+index 3299d414..274c1a8b 100644
+--- a/src/SparseSolverMPIDist.cpp
++++ b/src/SparseSolverMPIDist.cpp
+@@ -205,10 +205,60 @@ namespace strumpack {
+        (mat_mpi_->size(), comm_));
+   }
+ 
++  template<typename scalar_t,typename integer_t> ReturnCode
++  SparseSolverMPIDist<scalar_t,integer_t>::reorder_from
++  (SparseSolverMPIDist<typename RealType<scalar_t>::value_type,
++   integer_t>& other) {
++    nd_src_ = &other;
++    auto err = this->reorder();
++    nd_src_ = nullptr;
++    return err;
++  }
++
++  namespace {
++    // same row distribution and sparsity pattern (collective)
++    template<typename S1,typename S2,typename integer_t> bool same_pattern
++    (const CSRMatrixMPI<S1,integer_t>& A, const CSRMatrixMPI<S2,integer_t>& B,
++     const MPIComm& comm) {
++      int same = A.size() == B.size() && A.local_rows() == B.local_rows() &&
++        A.begin_row() == B.begin_row() && A.local_nnz() == B.local_nnz();
++      if (same) {
++        std::vector<integer_t> a, b;
++        for (integer_t r=0; r<A.local_rows() && same; r++) {
++          if (A.ptr(r) != B.ptr(r) || A.ptr(r+1) != B.ptr(r+1)) same = 0;
++          else {
++            a.assign(A.ind()+A.ptr(r), A.ind()+A.ptr(r+1));
++            b.assign(B.ind()+B.ptr(r), B.ind()+B.ptr(r+1));
++            std::sort(a.begin(), a.end());
++            std::sort(b.begin(), b.end());
++            if (a != b) same = 0;
++          }
++        }
++      }
++      return comm.all_reduce(same, MPI_MIN);
++    }
++  }
++
+   template<typename scalar_t,typename integer_t> int
+   SparseSolverMPIDist<scalar_t,integer_t>::compute_reordering
+   (const int* p, int base, int nx, int ny, int nz,
+    int components, int width) {
++    if (nd_src_) {
++      // take over the ordering of the other solver (reorder_from)
++      auto& o = *nd_src_;
++      int ok = !p && o.reordered_ && o.nd_mpi_ && o.mat_mpi_ &&
++        opts_.compression() == CompressionType::NONE &&
++        o.options().compression() == CompressionType::NONE &&
++        o.comm_.size() == comm_.size();
++      ok = comm_.all_reduce(ok, MPI_MIN);
++      if (ok && same_pattern(*mat_mpi_, *o.mat_mpi_, comm_)) {
++        o.tree_mpi_dist_.reset();
++        o.factored_ = o.reordered_ = false;
++        nd_mpi_->take(*o.nd_mpi_);
++        o.nd_mpi_.reset();
++        return 0;
++      }
++    }
+     if (p) return nd_mpi_->set_permutation(opts_, *mat_mpi_, p, base);
+     return nd_mpi_->nested_dissection
+       (opts_, *mat_mpi_, nx, ny, nz, components, width);
+diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
+index 73ae7a6e..6f9528f0 100644
+--- a/src/StrumpackOptions.hpp
++++ b/src/StrumpackOptions.hpp
+@@ -42,6 +42,7 @@
+ // #include "sparse/ordering/spectral/NDOptions.hpp"
+ 
+ #define STRUMPACK_HAS_SELECTIVE_INVERSION 1
++#define STRUMPACK_HAS_REORDER_FROM 1
+ 
+ namespace strumpack {
+ 
+diff --git a/src/StrumpackSparseSolverMPIDist.hpp b/src/StrumpackSparseSolverMPIDist.hpp
+index 0431bf9a..d5222a71 100644
+--- a/src/StrumpackSparseSolverMPIDist.hpp
++++ b/src/StrumpackSparseSolverMPIDist.hpp
+@@ -285,6 +285,28 @@ namespace strumpack {
+      */
+     MPI_Comm comm() const;
+ 
++    /**
++     * Compute the symbolic factorization with the fill-reducing
++     * ordering of another solver, of the same or of the corresponding
++     * real scalar type, instead of computing a new ordering. This is
++     * for a matrix with the same row distribution and sparsity
++     * pattern as the matrix of the other solver, for instance the
++     * complex-valued and a real-valued form of the same operator. The
++     * ordering is moved: the factors and the ordering of the other
++     * solver are deleted, and it needs a new matrix to be used
++     * again. If the other solver has no ordering, or the patterns
++     * differ, or compression is used, this is the same as reorder()
++     * and the other solver is not modified.
++     *
++     * \param other solver which has been reordered, on the same
++     * communicator
++     * \return error code
++     * \see reorder
++     */
++    ReturnCode reorder_from
++    (SparseSolverMPIDist<typename RealType<scalar_t>::value_type,
++     integer_t>& other);
++
+     /**
+      * Return the const MPIComm object associated with this solver.
+      * \return MPIComm object for this solver.
+@@ -292,9 +314,13 @@ namespace strumpack {
+     const MPIComm& Comm() const { return comm_; }
+ 
+   private:
++    template<typename S,typename I> friend class SparseSolverMPIDist;
+     using SparseSolverBase<scalar_t,integer_t>::is_root_;
+     using SparseSolverBase<scalar_t,integer_t>::opts_;
+     MPIComm comm_;
++    // solver whose ordering is taken over in reorder (see reorder_from)
++    SparseSolverMPIDist<typename RealType<scalar_t>::value_type,
++                        integer_t>* nd_src_ = nullptr;
+ 
+     SpMat_t* matrix() override { return mat_mpi_.get(); }
+     Reord_t* reordering() override;
+diff --git a/src/sparse/ordering/MatrixReordering.hpp b/src/sparse/ordering/MatrixReordering.hpp
+index 3d7ffa10..366aa55b 100644
+--- a/src/sparse/ordering/MatrixReordering.hpp
++++ b/src/sparse/ordering/MatrixReordering.hpp
+@@ -87,6 +87,8 @@ namespace strumpack {
+ 
+     SeparatorTree<integer_t> tree_;
+ 
++    template<typename S,typename I> friend class MatrixReorderingMPI;
++
+   private:
+     void
+     nested_dissection_print(const Opts_t& opts, integer_t nnz,
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.hpp b/src/sparse/ordering/MatrixReorderingMPI.hpp
+index 93d14023..aa93ed6d 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.hpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.hpp
+@@ -139,7 +139,35 @@ namespace strumpack {
+     const integer_t* iperm_data() const
+     { return shm_iperm_ ? shm_iperm_ : iperm_.data(); }
+ 
++    /**
++     * Take over the ordering computed for another matrix with the same
++     * row distribution and sparsity pattern, possibly of another scalar
++     * type; o is left without ordering.
++     */
++    template<typename scalar2_t> void
++    take(MatrixReorderingMPI<scalar2_t,integer_t>& o) {
++      free_shared_perm();
++      perm_ = std::move(o.perm_);
++      iperm_ = std::move(o.iperm_);
++      tree_ = std::move(o.tree_);
++      ltree_ = std::move(o.ltree_);
++      proc_dist_sep = std::move(o.proc_dist_sep);
++      my_sub_graph = std::move(o.my_sub_graph);
++      my_dist_sep = std::move(o.my_dist_sep);
++      sub_graph_ranges = std::move(o.sub_graph_ranges);
++      dist_sep_ranges = std::move(o.dist_sep_ranges);
++      sub_graph_range = o.sub_graph_range;
++      dist_sep_range = o.dist_sep_range;
++      dsep_leaf_ = o.dsep_leaf_;
++      std::swap(shm_comm_, o.shm_comm_);
++      std::swap(shm_leaders_, o.shm_leaders_);
++      std::swap(shm_win_, o.shm_win_);
++      std::swap(shm_perm_, o.shm_perm_);
++      std::swap(shm_iperm_, o.shm_iperm_);
++    }
++
+   private:
++    template<typename S,typename I> friend class MatrixReorderingMPI;
+     const MPIComm* comm_;
+     integer_t n_ = 0;
+     MPI_Comm shm_comm_ = MPI_COMM_NULL, shm_leaders_ = MPI_COMM_NULL;

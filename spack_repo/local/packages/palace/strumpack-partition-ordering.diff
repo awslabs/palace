@@ -1,0 +1,480 @@
+diff --git a/src/StrumpackOptions.cpp b/src/StrumpackOptions.cpp
+index e98d850b..d8312597 100644
+--- a/src/StrumpackOptions.cpp
++++ b/src/StrumpackOptions.cpp
+@@ -52,6 +52,7 @@ namespace strumpack {
+     case ReorderingStrategy::AND: return "AND";
+     case ReorderingStrategy::MLF: return "MLF";
+     case ReorderingStrategy::SPECTRAL: return "Spectral";
++    case ReorderingStrategy::PARTITION: return "Partition";
+     }
+     return "UNKNOWN";
+   }
+@@ -70,6 +71,7 @@ namespace strumpack {
+     case ReorderingStrategy::AND: return false;
+     case ReorderingStrategy::MLF: return false;
+     case ReorderingStrategy::SPECTRAL: return false;
++    case ReorderingStrategy::PARTITION: return true;
+     }
+     return false;
+   }
+@@ -254,9 +256,10 @@ namespace strumpack {
+         else if (s == "mlf") set_reordering_method(ReorderingStrategy::MLF);
+         else if (s == "and") set_reordering_method(ReorderingStrategy::AND);
+         else if (s == "spectral") set_reordering_method(ReorderingStrategy::SPECTRAL);
++        else if (s == "partition") set_reordering_method(ReorderingStrategy::PARTITION);
+         else std::cerr << "# WARNING: matrix reordering strategy not"
+                " recognized, use 'metis', 'parmetis', 'scotch', 'ptscotch',"
+-               " 'rcm', 'geometric', 'amd', 'mmd', 'mlf', 'and' or 'spectral'"
++               " 'rcm', 'geometric', 'amd', 'mmd', 'mlf', 'and', 'spectral' or 'partition'"
+                        << std::endl;
+       } break;
+       case 8: {
+@@ -482,7 +485,7 @@ namespace strumpack {
+               << std::endl;
+     std::cout << "#          Gram-Schmidt type for GMRES" << std::endl;
+     std::cout << "#   --sp_reordering_method [natural|metis|scotch|parmetis|"
+-              << "ptscotch|rcm|geometric|amd|mmd|mlf|and|spectral]" << std::endl;
++              << "ptscotch|rcm|geometric|amd|mmd|mlf|and|spectral|partition]" << std::endl;
+     std::cout << "#          Select a fill-reducing ordering algorithm." << std::endl;
+     std::cout << "#          Geometric only works on regular meshes and you"
+               << " need to provide the sizes." << std::endl;
+diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
+index 6f9528f0..e2ab53be 100644
+--- a/src/StrumpackOptions.hpp
++++ b/src/StrumpackOptions.hpp
+@@ -43,6 +43,7 @@
+ 
+ #define STRUMPACK_HAS_SELECTIVE_INVERSION 1
+ #define STRUMPACK_HAS_REORDER_FROM 1
++#define STRUMPACK_HAS_PARTITION_ORDERING 1
+ 
+ namespace strumpack {
+ 
+@@ -74,7 +75,14 @@ namespace strumpack {
+     MMD,        /*!< Multiple minimum degree                        */
+     AND,        /*!< Nested dissection                              */
+     MLF,        /*!< Minimum local fill                             */
+-    SPECTRAL    /*!< Spectral nested dissection                     */
++    SPECTRAL,   /*!< Spectral nested dissection                     */
++    PARTITION   /*!< Nested dissection given by the distribution of
++                  the rows over the processes (recursive bisection
++                  of the range of processes, METIS for the rows of
++                  each process), for distributed matrices whose row
++                  distribution is a partition of the mesh or graph
++                  in which consecutive processes hold neighboring
++                  parts                                             */
+   };
+ 
+   /**
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index a767002d..5aec6b42 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -910,22 +910,31 @@ namespace strumpack {
+    int P0, int P, int P0_sib, int P_sib, const MPIComm& fcomm, int level) {
+     auto owner = nd_.proc_dist_sep[dsep];
+     if (nd_.tree().is_leaf(dsep)) {
+-      // the owner splits the processes over the fronts of its tree as
+-      // prop_map_sub_graphs does, to send each process its fronts only
++      // With the partition ordering the subtree is sequential on its
++      // owner; the other processes of the parent hold its root front for
++      // the extend-add. The owner splits the processes over the fronts of
++      // its tree as prop_map_sub_graphs does, to send each process its
++      // fronts only.
++      const bool seq = !nd_.dsep_procs.empty();
++      const int Pt0 = seq ? int(owner) : P0, Pt = seq ? 1 : P;
+       std::unique_ptr<SubTreeSplit<integer_t>> split;
+       const auto& lt = nd_.ltree();
+       if (rank_ == owner && !lt.is_empty())
+         split.reset(new SubTreeSplit<integer_t>
+                     (lt.separators(), lt.root(), lt.lch, lt.rch,
+-                     local_subtree_work.data(), P,
++                     local_subtree_work.data(), Pt,
+                      prop_map_ != ProportionalMapping::PEAK_MEMORY));
+       RedistSubTree<integer_t> sub_tree
+         (lt, dsep, nd_.sub_graph_range.first,
+          local_upd, local_subtree_work,
+-         P0, P, P0_sib, P_sib, owner, comm_, P0, P,
++         P0, P, P0_sib, P_sib, owner, comm_, Pt0, Pt,
+          [&](integer_t chl, integer_t chr, int Pm) {
+           return (*split)(chl, chr, Pm); }, map_sends_);
+       if (!sub_tree.nr_sep) return nullptr;
++      if (seq)
++        return prop_map_sub_graphs
++          (opts, sub_tree, owner, 1, std::min(P0, P0_sib), P + P_sib,
++           fcomm, level);
+       return prop_map_sub_graphs
+         (opts, sub_tree, P0, P, P0_sib, P_sib, fcomm, level);
+     }
+@@ -964,6 +973,7 @@ namespace strumpack {
+     if (g_fdist && P >= 2 && P < g_fdist_ld)
+       Pl = pm_dp_choose(g_fdist->data() + chl * g_fdist_ld,
+                         g_fdist->data() + chr * g_fdist_ld, P, Pl);
++    if (!nd_.dsep_procs.empty()) Pl = nd_.dsep_procs[chl];
+     int Pr = std::max(1, P - Pl);
+     auto cl = fcomm.sub(0, Pl);
+     auto cr = fcomm.sub(P-Pr, Pr);
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index 858896e3..009fb2a3 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -46,6 +46,7 @@
+ #include "ParMetisReordering.hpp"
+ #endif
+ #include "GeometricReorderingMPI.hpp"
++#include "PartitionReordering.hpp"
+ #include "RCMReordering.hpp"
+ #include "ANDSparspak.hpp"
+ #include "minimum_degree/AMDReordering.hpp"
+@@ -227,8 +228,11 @@ namespace strumpack {
+       // once per node (share_perm), as for the sequential orderings, instead of
+       // on every process
+       const bool shared = use_shared_perm(opts) &&
+-        opts.reordering_method() == ReorderingStrategy::PTSCOTCH;
++        (opts.reordering_method() == ReorderingStrategy::PTSCOTCH ||
++         opts.reordering_method() == ReorderingStrategy::PARTITION);
+       if (!shared || !comm_->rank()) ensure_perm_alloc();
++      dsep_owner_.clear();
++      dsep_procs.clear();
+       switch (opts.reordering_method()) {
+       case ReorderingStrategy::GEOMETRIC: {
+         if (nx*ny*nz*components != A.size()) {
+@@ -275,6 +279,11 @@ namespace strumpack {
+ #endif
+         break;
+       }
++      case ReorderingStrategy::PARTITION: {
++        tree_ = partition_nested_dissection
++          (A, comm_->comm(), perm_, dsep_owner_, dsep_procs, shared);
++        break;
++      }
+       case ReorderingStrategy::SPECTRAL: {
+         std::cerr << "# ERROR: Parallel spectral ordering not yet implemented." << std::endl;
+         return 1;
+@@ -285,15 +294,16 @@ namespace strumpack {
+       if (shared) share_perm();
+       // ParMETIS and PT-Scotch: the local trees are built from the
+       // subgraphs assigned by get_local_graphs, which may spread them
+-      const bool local_trees =
+-        opts.reordering_method() == ReorderingStrategy::PARMETIS ||
+-        opts.reordering_method() == ReorderingStrategy::PTSCOTCH;
++      const bool metis_leaves =
++        opts.reordering_method() == ReorderingStrategy::PTSCOTCH ||
++        opts.reordering_method() == ReorderingStrategy::PARTITION;
++      const bool local_trees = metis_leaves ||
++        opts.reordering_method() == ReorderingStrategy::PARMETIS;
+       get_local_graphs(A, local_trees);
+       if (local_trees)
+-        // PT-Scotch only computes the distributed separators, the subgraphs
+-        // of the processes are ordered with METIS
+-        build_local_tree
+-          (opts, A, opts.reordering_method() == ReorderingStrategy::PTSCOTCH);
++        // PT-Scotch and the partition ordering only compute the distributed
++        // separators, the subgraphs of the processes are ordered with METIS
++        build_local_tree(opts, A, metis_leaves);
+       ltree_.check();
+     }
+     nested_dissection_print(opts, A.nnz());
+@@ -380,7 +390,7 @@ namespace strumpack {
+          sep<tree_.separators(); sep++) {
+       if (tree_.is_leaf(sep)) {
+         // sep is a leaf, so it is the local graph of proces p
+-        auto p = p_local++ * stride;
++        auto p = dsep_owner_.empty() ? p_local++ * stride : dsep_owner_[sep];
+         if (p == rank) dsep_leaf_ = sep;
+         sub_graph_ranges[p] =
+           std::make_pair(tree_.sizes[sep], tree_.sizes[sep+1]);
+@@ -388,7 +398,7 @@ namespace strumpack {
+       } else {
+         // sep was computed using distributed nested dissection,
+         // assign it to process p
+-        auto p = p_dist++ * stride;
++        auto p = dsep_owner_.empty() ? p_dist++ * stride : dsep_owner_[sep];
+         dist_sep_ranges[p] =
+           std::make_pair(tree_.sizes[sep], tree_.sizes[sep+1]);
+         proc_dist_sep[sep] = p;
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.hpp b/src/sparse/ordering/MatrixReorderingMPI.hpp
+index aa93ed6d..7dc2ef28 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.hpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.hpp
+@@ -133,6 +133,15 @@ namespace strumpack {
+ 
+     const SeparatorTree<integer_t>& ltree() const { return ltree_; }
+ 
++    /**
++     * Number of processes of each node of the distributed tree when the
++     * ordering prescribes it (ReorderingStrategy::PARTITION: the leaves are
++     * factored on the process holding them, proc_dist_sep, and the
++     * processes of a separator are those of its two parts), otherwise empty:
++     * the processes are then mapped in proportion to the work.
++     */
++    std::vector<int> dsep_procs;
++
+     /** Permutation and inverse (node-shared storage when available) */
+     const integer_t* perm_data() const
+     { return shm_perm_ ? shm_perm_ : perm_.data(); }
+@@ -158,6 +167,8 @@ namespace strumpack {
+       dist_sep_ranges = std::move(o.dist_sep_ranges);
+       sub_graph_range = o.sub_graph_range;
+       dist_sep_range = o.dist_sep_range;
++      dsep_procs = std::move(o.dsep_procs);
++      dsep_owner_ = std::move(o.dsep_owner_);
+       dsep_leaf_ = o.dsep_leaf_;
+       std::swap(shm_comm_, o.shm_comm_);
+       std::swap(shm_leaders_, o.shm_leaders_);
+@@ -180,6 +191,8 @@ namespace strumpack {
+     void share_perm();
+     void free_shared_perm();
+     SeparatorTree<integer_t> ltree_;
++    // process of each node of the distributed tree, if given by the ordering
++    std::vector<integer_t> dsep_owner_;
+ 
+     /**
+      * Number of the node in tree corresponding to the root of the
+diff --git a/src/sparse/ordering/PartitionReordering.hpp b/src/sparse/ordering/PartitionReordering.hpp
+new file mode 100644
+index 00000000..8df17888
+--- /dev/null
++++ b/src/sparse/ordering/PartitionReordering.hpp
+@@ -0,0 +1,240 @@
++/*
++ * STRUMPACK -- STRUctured Matrices PACKage, Copyright (c) 2014, The
++ * Regents of the University of California, through Lawrence Berkeley
++ * National Laboratory (subject to receipt of any required approvals
++ * from the U.S. Dept. of Energy).  All rights reserved.
++ *
++ * If you have questions about your rights to use or distribute this
++ * software, please contact Berkeley Lab's Technology Transfer
++ * Department at TTD@lbl.gov.
++ *
++ * NOTICE. This software is owned by the U.S. Department of Energy. As
++ * such, the U.S. Government has been granted for itself and others
++ * acting on its behalf a paid-up, nonexclusive, irrevocable,
++ * worldwide license in the Software to reproduce, prepare derivative
++ * works, and perform publicly and display publicly.  Beginning five
++ * (5) years after the date permission to assert copyright is obtained
++ * from the U.S. Department of Energy, and subject to any subsequent
++ * five (5) year renewals, the U.S. Government is granted for itself
++ * and others acting on its behalf a paid-up, nonexclusive,
++ * irrevocable, worldwide license in the Software to reproduce,
++ * prepare derivative works, distribute copies to the public, perform
++ * publicly and display publicly, and to permit others to do so.
++ */
++#ifndef PARTITION_REORDERING_HPP
++#define PARTITION_REORDERING_HPP
++
++#include <algorithm>
++#include <cstdlib>
++#include <functional>
++#include <vector>
++
++#include "sparse/CSRMatrixMPI.hpp"
++#include "sparse/SeparatorTree.hpp"
++#include "dense/DistributedMatrix.hpp"
++
++namespace strumpack {
++
++  /**
++   * Distributed part of a nested dissection ordering given by the
++   * distribution of the rows of A over the processes, for matrices
++   * whose row distribution is a partition of the underlying mesh or
++   * graph in which consecutive processes hold neighboring parts
++   * (recursive bisection, space-filling curves).
++   *
++   * The distributed separator tree is the recursive bisection of the
++   * range of processes [lo,hi) at lo+(hi-lo)/2. A row with a neighbor
++   * on a higher (or on a lower, whichever gives fewer rows) process
++   * belongs to the separator of the lowest tree node holding both
++   * processes; this is a vertex cover of the edges cut by each
++   * bisection, so the two parts of a node are not connected. The
++   * other rows of a process are the subgraph of its leaf, which is
++   * ordered afterwards on that process
++   * (MatrixReorderingMPI::build_local_tree). No graph is gathered or
++   * redistributed and the work is O(local nonzeros + P log P) per
++   * process.
++   *
++   * A node below the root is not split, and is a leaf held by one
++   * process, if it has no more than min_rows rows (by default the
++   * PBLAS block size: the separators below would be stored on one
++   * process anyway), or if one of its parts would be left without
++   * rows.
++   *
++   * \param perm output, new index of every row, on rank 0 (root_only)
++   * or on every process; must have size A.size() there
++   * \param owner output, process holding the graph of each tree node
++   * \param procs output, number of processes of each tree node
++   * \return the separator tree of the distributed part
++   */
++  template<typename scalar_t,typename integer_t>
++  SeparatorTree<integer_t>
++  partition_nested_dissection(const CSRMatrixMPI<scalar_t,integer_t>& A,
++                              MPI_Comm comm, std::vector<integer_t>& perm,
++                              std::vector<integer_t>& owner,
++                              std::vector<int>& procs, bool root_only) {
++    const int P = mpi_nprocs(comm), rank = mpi_rank(comm);
++    const integer_t lrows = A.local_rows(), brow = A.begin_row();
++    const auto& dist = A.dist();
++    const auto ptr = A.ptr();
++    const auto ind = A.ind();
++    integer_t min_rows = DistributedMatrix<scalar_t>::default_MB;
++    if (auto s = std::getenv("STRUMPACK_PARTITION_MIN_ROWS"))
++      if (*s) min_rows = std::atoll(s);
++    auto mid = [](int lo, int hi) { return lo + (hi - lo) / 2; };
++    // the root is always split: its front is on all the processes
++    auto base_leaf = [&](int lo, int hi) {
++      return hi - lo == 1 ||
++        (hi - lo < P && dist[hi] - dist[lo] <= min_rows);
++    };
++    // depth of the tree
++    int D = 0;
++    {
++      std::function<void(int,int,int)> f = [&](int lo, int hi, int d) {
++        D = std::max(D, d);
++        if (base_leaf(lo, hi)) return;
++        f(lo, mid(lo, hi), d+1);
++        f(mid(lo, hi), hi, d+1);
++      };
++      f(0, P, 0);
++    }
++    // lowest and highest process among the neighbors of each row
++    std::vector<int> pmin(lrows, rank), pmax(lrows, rank);
++    long long cnt[2] = {0, 0};
++    for (integer_t r=0; r<lrows; r++) {
++      for (auto j=ptr[r]; j<ptr[r+1]; j++) {
++        auto c = ind[j];
++        if (c >= brow && c < brow + lrows) continue;
++        int p = std::upper_bound(dist.begin(), dist.end(), c)
++          - dist.begin() - 1;
++        pmin[r] = std::min(pmin[r], p);
++        pmax[r] = std::max(pmax[r], p);
++      }
++      if (pmax[r] > rank) cnt[0]++;
++      if (pmin[r] < rank) cnt[1]++;
++    }
++    MPI_Allreduce(MPI_IN_PLACE, cnt, 2, MPI_LONG_LONG, MPI_SUM, comm);
++    const bool up = cnt[0] <= cnt[1];
++    // depth of the separator of each row (D: none, row of a leaf), and
++    // the number of rows per depth: T[(D+1)*p+d]
++    std::vector<int> lab(lrows);
++    std::vector<integer_t> T(std::size_t(D+1) * P, 0);
++    for (integer_t r=0; r<lrows; r++) {
++      const int a = up ? rank : pmin[r], b = up ? pmax[r] : rank;
++      int lo = 0, hi = P, d = 0;
++      while (a != b && !base_leaf(lo, hi)) {
++        const int m = mid(lo, hi);
++        if (b < m) hi = m;
++        else if (a >= m) lo = m;
++        else break;
++        d++;
++      }
++      lab[r] = (a == b || base_leaf(lo, hi)) ? D : d;
++      T[std::size_t(D+1)*rank+lab[r]]++;
++    }
++    std::vector<int>().swap(pmin);
++    std::vector<int>().swap(pmax);
++    MPI_Allgather(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, T.data(), D+1,
++                  mpi_type<integer_t>(), comm);
++    // rows of [lo,hi) at depth d or below
++    auto rows_below = [&](int lo, int hi, int d) {
++      integer_t s = 0;
++      for (int p=lo; p<hi; p++)
++        for (int k=d; k<=D; k++) s += T[std::size_t(D+1)*p+k];
++      return s;
++    };
++    // nodes which are not split: leaf[mid]. Returns the number of rows of a
++    // leaf, -1 for other nodes
++    std::vector<char> leaf(P, 0);
++    {
++      std::function<integer_t(int,int,int)> f = [&](int lo, int hi, int d) {
++        if (hi - lo == 1) return rows_below(lo, hi, d);
++        const int m = mid(lo, hi);
++        if (!base_leaf(lo, hi)) {
++          auto l = f(lo, m, d+1), r = f(m, hi, d+1);
++          if ((l != 0 && r != 0) || hi - lo == P) return integer_t(-1);
++        }
++        leaf[m] = 1;
++        return rows_below(lo, hi, d);
++      };
++      f(0, P, 0);
++    }
++    auto is_leaf = [&](int lo, int hi) {
++      return hi - lo == 1 || leaf[mid(lo, hi)];
++    };
++    // separator tree in postorder, new index of the first row of this process
++    // in its leaf (off[D]) and in the separators above it (off[depth])
++    integer_t nodes = 0;
++    {
++      std::function<void(int,int)> f = [&](int lo, int hi) {
++        nodes++;
++        if (is_leaf(lo, hi)) return;
++        f(lo, mid(lo, hi));
++        f(mid(lo, hi), hi);
++      };
++      f(0, P);
++    }
++    SeparatorTree<integer_t> tree(nodes);
++    owner.assign(nodes, 0);
++    procs.assign(nodes, 0);
++    std::vector<integer_t> off(D+1, 0);
++    int my_depth = D;
++    {
++      integer_t id = 0;
++      tree.sizes[0] = 0;
++      // right: the node is the right child of its parent. A leaf is held by
++      // the first process of the left part, or the last one of the right part,
++      // of its parent, which is where the fronts of a sequential subtree are
++      // expected.
++      std::function<integer_t(int,int,int,bool)> f =
++        [&](int lo, int hi, int d, bool right) {
++        const bool mine = lo <= rank && rank < hi;
++        integer_t l = -1, r = -1, n = 0, before = 0;
++        const bool lf = is_leaf(lo, hi);
++        if (lf) {
++          n = rows_below(lo, hi, d);
++          if (mine) { before = rows_below(lo, rank, d); my_depth = d; }
++        } else {
++          const int m = mid(lo, hi);
++          l = f(lo, m, d+1, false);
++          r = f(m, hi, d+1, true);
++          for (int p=lo; p<hi; p++) {
++            if (p == rank) before = n;
++            n += T[std::size_t(D+1)*p+d];
++          }
++        }
++        if (mine) off[lf ? D : d] = tree.sizes[id] + before;
++        tree.sizes[id+1] = tree.sizes[id] + n;
++        tree.lch[id] = l;
++        tree.rch[id] = r;
++        tree.parent[id] = -1;
++        if (!lf) tree.parent[l] = tree.parent[r] = id;
++        owner[id] = lf ? (right ? hi - 1 : lo) : mid(lo, hi);
++        procs[id] = hi - lo;
++        return id++;
++      };
++      f(0, P, 0, false);
++    }
++    // the rows of this process: those of its leaf in their order, then the
++    // separators
++    std::vector<integer_t> lperm(lrows);
++    for (integer_t r=0; r<lrows; r++)
++      lperm[r] = off[lab[r] >= my_depth ? D : lab[r]]++;
++    std::vector<int> rcnts(P), displs(P);
++    for (int p=0; p<P; p++) {
++      rcnts[p] = int(dist[p+1] - dist[p]);
++      displs[p] = int(dist[p]);
++    }
++    if (root_only)
++      MPI_Gatherv(lperm.data(), int(lrows), mpi_type<integer_t>(),
++                  perm.data(), rcnts.data(), displs.data(),
++                  mpi_type<integer_t>(), 0, comm);
++    else
++      MPI_Allgatherv(lperm.data(), int(lrows), mpi_type<integer_t>(),
++                     perm.data(), rcnts.data(), displs.data(),
++                     mpi_type<integer_t>(), comm);
++    return tree;
++  }
++
++} // end namespace strumpack
++
++#endif // PARTITION_REORDERING_HPP

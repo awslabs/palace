@@ -1,0 +1,59 @@
+diff --git a/mesh/ncmesh.cpp b/mesh/ncmesh.cpp
+index 82952b0d59..8b758493ad 100644
+--- a/mesh/ncmesh.cpp
++++ b/mesh/ncmesh.cpp
+@@ -2791,8 +2791,13 @@ void NCMesh::GetMeshComponents(Mesh &mesh) const
+    }
+    mesh.boundary.SetSize(0);
+ 
+-   // Save off boundary face vertices to make boundary elements later.
+-   std::map<int, mfem::Array<int>> unique_boundary_faces;
++   // Save off boundary face vertices to make boundary elements later. In
++   // parallel they are numbered in the order in which the faces are first met
++   // in the loop over the elements below, not by their face ids, which reflect
++   // the history of the mesh including the elements beyond the ghost layer of
++   // the process. A serial mesh keeps the order of the face ids.
++   std::map<int, int> boundary_face_position;
++   std::vector<std::pair<int, mfem::Array<int>>> unique_boundary_faces;
+ 
+    // create an mfem::Element for each leaf Element
+    for (int i = 0; i < NElements; i++)
+@@ -2843,19 +2848,33 @@ void NCMesh::GetMeshComponents(Mesh &mesh) const
+             {
+                // This face has no split faces below, it is conformal or a
+                // slave.
+-               unique_boundary_faces[id].SetSize(nfv);
++               const auto pos = boundary_face_position.emplace(
++                                   id, static_cast<int>(unique_boundary_faces.size()));
++               if (pos.second) { unique_boundary_faces.emplace_back(id, mfem::Array<int>()); }
++               mfem::Array<int> &bv = unique_boundary_faces[pos.first->second].second;
++               bv.SetSize(nfv);
+                for (int v = 0; v < nfv; ++v)
+                {
+-                  // Using a map overwrites if a face is visited twice. The
+-                  // nfv==2 is necessary because faces of 2D are storing the
+-                  // second index in the 2 slot, not the 1 slot.
+-                  unique_boundary_faces[id][v] = nodes[node[fv[(nfv==2) ? 2*v : v]]].vert_index;
++                  // A face visited twice is overwritten. The nfv==2 is
++                  // necessary because faces of 2D are storing the second
++                  // index in the 2 slot, not the 1 slot.
++                  bv[v] = nodes[node[fv[(nfv==2) ? 2*v : v]]].vert_index;
+                }
+             }
+          }
+       }
+    }
+ 
++#ifdef MFEM_USE_MPI
++   if (!dynamic_cast<const ParNCMesh*>(this))
++#endif
++   {
++      std::sort(unique_boundary_faces.begin(), unique_boundary_faces.end(),
++                [](const std::pair<int, mfem::Array<int>> &a,
++                   const std::pair<int, mfem::Array<int>> &b)
++      { return a.first < b.first; });
++   }
++
+    auto geom_from_nfv = [](int nfv)
+    {
+       switch (nfv)

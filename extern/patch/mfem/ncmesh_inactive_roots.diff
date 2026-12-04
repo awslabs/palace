@@ -1,0 +1,839 @@
+diff --git a/mesh/ncmesh.cpp b/mesh/ncmesh.cpp
+index 8b758493ad..bec748a71c 100644
+--- a/mesh/ncmesh.cpp
++++ b/mesh/ncmesh.cpp
+@@ -129,10 +129,16 @@ void NCMesh::GeomInfo::InitGeom(Geometry::Type geom)
+ 
+ NCMesh::NCMesh(const Mesh *mesh)
+    : shadow(1024, 2048)
++{
++   MyRank = 0;
++   InitFromMesh(mesh);
++   Update();
++}
++
++void NCMesh::InitFromMesh(const Mesh *mesh, const int *ranks)
+ {
+    Dim = mesh->Dimension();
+    spaceDim = mesh->SpaceDimension();
+-   MyRank = 0;
+    Iso = true;
+    Legacy = false;
+ 
+@@ -155,6 +161,7 @@ NCMesh::NCMesh(const Mesh *mesh)
+       int root_id = AddElement(geom, elem->GetAttribute());
+       MFEM_ASSERT(root_id == i, "");
+       Element &root_elem = elements[root_id];
++      if (ranks) { root_elem.rank = ranks[i]; }
+ 
+       const int *v = elem->GetVertices();
+       for (int j = 0; j < GI[geom].nv; j++)
+@@ -170,6 +177,7 @@ NCMesh::NCMesh(const Mesh *mesh)
+    // copy the hierarchy now
+    if (mesh->tmp_vertex_parents.Size())
+    {
++      MFEM_VERIFY(!ranks, "inactive root elements need a conforming mesh.");
+       for (const auto &triple : mesh->tmp_vertex_parents)
+       {
+          nodes.Reparent(triple.one, triple.two, triple.three);
+@@ -180,6 +188,8 @@ NCMesh::NCMesh(const Mesh *mesh)
+    nodes.UpdateUnused();
+    for (int i = 0; i < elements.Size(); i++)
+    {
++      if (ranks && ranks[i] < 0) { continue; }
++
+       // increase reference count of all nodes the element is using (NOTE: this
+       // will also create and reference all edge nodes and faces)
+       ReferenceElement(i);
+@@ -189,32 +199,80 @@ NCMesh::NCMesh(const Mesh *mesh)
+    }
+ 
+    // store boundary element attributes
+-   for (int i = 0; i < mesh->GetNBE(); i++)
++   auto boundary_face = [](HashTable<Face> &table, const mfem::Element *be,
++                           bool create)
+    {
+-      const mfem::Element *be = mesh->GetBdrElement(i);
+       const int *v = be->GetVertices();
+-
+-      Face* face = NULL;
+       switch (be->GetType())
+       {
+          case mfem::Element::QUADRILATERAL:
+-            face = faces.Find(v[0], v[1], v[2], v[3]);
+-            break;
++            return create ? table.GetId(v[0], v[1], v[2], v[3])
++                   /*  */ : table.FindId(v[0], v[1], v[2], v[3]);
+          case mfem::Element::TRIANGLE:
+-            face = faces.Find(v[0], v[1], v[2]);
+-            break;
++            return create ? table.GetId(v[0], v[1], v[2])
++                   /*  */ : table.FindId(v[0], v[1], v[2]);
+          case mfem::Element::SEGMENT:
+-            face = faces.Find(v[0], v[0], v[1], v[1]);
+-            break;
++            return create ? table.GetId(v[0], v[0], v[1], v[1])
++                   /*  */ : table.FindId(v[0], v[0], v[1], v[1]);
+          case mfem::Element::POINT:
+-            face = faces.Find(v[0], v[0], v[0], v[0]);
+-            break;
++            return create ? table.GetId(v[0], v[0], v[0], v[0])
++                   /*  */ : table.FindId(v[0], v[0], v[0], v[0]);
+          default:
+             MFEM_ABORT("Unsupported boundary element geometry.");
+       }
+-
+-      MFEM_VERIFY(face, "Boundary face not found.");
+-      face->attribute = be->GetAttribute();
++      return -1;
++   };
++   if (!ranks)
++   {
++      for (int i = 0; i < mesh->GetNBE(); i++)
++      {
++         const mfem::Element *be = mesh->GetBdrElement(i);
++         const int face = boundary_face(faces, be, false);
++         MFEM_VERIFY(face >= 0, "Boundary face not found.");
++         faces[face].attribute = be->GetAttribute();
++      }
++   }
++   else
++   {
++      // The boundary faces are collected in a table of their own, from which
++      // the active root elements set the attributes of their faces and the
++      // inactive ones keep the attributes of theirs: the face table of the
++      // mesh only ever holds the faces of the active root elements.
++      HashTable<Face> bdr_faces;
++      for (int i = 0; i < mesh->GetNBE(); i++)
++      {
++         const mfem::Element *be = mesh->GetBdrElement(i);
++         bdr_faces[boundary_face(bdr_faces, be, true)].attribute =
++            be->GetAttribute();
++      }
++      for (int i = 0; i < elements.Size(); i++)
++      {
++         Element &el = elements[i];
++         GeomInfo &gi = GI[el.Geom()];
++         std::array<int, MaxElemFaces> fattr;
++         fattr.fill(-1);
++         bool bdr = false;
++         for (int k = 0; k < gi.nf; k++)
++         {
++            const int* fv = gi.faces[k];
++            Face *bf = bdr_faces.Find(el.node[fv[0]], el.node[fv[1]],
++                                      el.node[fv[2]], el.node[fv[3]]);
++            if (!bf) { continue; }
++            bf->index = 0; // found
++            if (ranks[i] >= 0) { GetFace(el, k)->attribute = bf->attribute; }
++            else { fattr[k] = bf->attribute; bdr = true; }
++         }
++         if (ranks[i] < 0)
++         {
++            if (bdr) { inactive_face_attr[i] = fattr; }
++            el.index = -1;
++            el.parent = -3;
++         }
++      }
++      for (const auto &bf : bdr_faces)
++      {
++         MFEM_VERIFY(bf.index == 0, "Boundary face not found.");
++      }
+    }
+ 
+    // copy top-level vertex coordinates (leave empty if the mesh is curved)
+@@ -229,8 +287,17 @@ NCMesh::NCMesh(const Mesh *mesh)
+ 
+    InitRootState(mesh->GetNE());
+    InitGeomFlags();
++}
+ 
+-   Update();
++void NCMesh::InitActiveRoots()
++{
++   active_roots.SetSize(0);
++   active_roots.Reserve(root_state.Size());
++   for (int i = 0; i < root_state.Size(); i++)
++   {
++      if (!elements[i].Inactive()) { active_roots.Append(i); }
++   }
++   active_roots_sorted = true;
+ }
+ 
+ NCMesh::NCMesh(const NCMesh &other)
+@@ -247,6 +314,9 @@ NCMesh::NCMesh(const NCMesh &other)
+    , free_element_ids(other.free_element_ids)
+    , root_state(other.root_state)
+    , coordinates(other.coordinates)
++   , active_roots(other.active_roots)
++   , active_roots_sorted(other.active_roots_sorted)
++   , inactive_face_attr(other.inactive_face_attr)
+    , NEdges(other.NEdges)
+    , NFaces(other.NFaces)
+    , NGhostEdges(other.NGhostEdges)
+@@ -289,7 +359,7 @@ NCMesh::~NCMesh()
+    Array<int> elemFaces;
+    for (int i = 0; i < elements.Size(); i++)
+    {
+-      if (elements[i].IsLeaf())
++      if (elements[i].IsLeaf() && !elements[i].Inactive())
+       {
+          elemFaces.SetSize(0);
+          UnreferenceElement(i, elemFaces);
+@@ -468,6 +538,71 @@ void NCMesh::DeleteUnusedFaces(const Array<int> &elemFaces)
+    }
+ }
+ 
++void NCMesh::DeactivateRootElement(int elem)
++{
++   Element &el = elements[elem];
++   MFEM_ASSERT(el.parent == -1 && !el.ref_type, "not an active root leaf.");
++   GeomInfo &gi = GI[el.Geom()];
++
++   // The top-level nodes keep their ids for as long as the mesh exists: only
++   // root elements with top-level corners are deactivated, and these nodes are
++   // not deleted when their last element stops using them.
++   for (int i = 0; i < gi.nv; i++)
++   {
++      const Node &nd = nodes[el.node[i]];
++      if (nd.p1 != nd.p2) { return; }
++   }
++
++   std::array<int, MaxElemFaces> fattr;
++   fattr.fill(-1);
++   bool bdr = false;
++   for (int i = 0; i < gi.nf; i++)
++   {
++      fattr[i] = GetFace(el, i)->attribute;
++      bdr = bdr || (fattr[i] >= 0);
++   }
++   if (bdr) { inactive_face_attr[elem] = fattr; }
++
++   for (int i = 0; i < gi.nv; i++) { nodes[el.node[i]].vert_refc++; }
++
++   int buf[MaxElemFaces];
++   Array<int> elemFaces(buf, MaxElemFaces);
++   elemFaces.SetSize(0);
++   UnreferenceElement(elem, elemFaces);
++   DeleteUnusedFaces(elemFaces);
++
++   for (int i = 0; i < gi.nv; i++) { nodes[el.node[i]].vert_refc--; }
++
++   el.index = -1;
++   el.parent = -3;
++}
++
++void NCMesh::ActivateRootElement(int elem)
++{
++   Element &el = elements[elem];
++   MFEM_ASSERT(el.Inactive() && !el.ref_type, "not an inactive root element.");
++   el.parent = -1;
++   if (active_roots.Size() && active_roots.Last() > elem)
++   {
++      active_roots_sorted = false;
++   }
++   active_roots.Append(elem);
++
++   // NOTE: the attributes of all faces are set: a new face can reuse the
++   // storage of a deleted one, with its attribute
++   std::array<int, MaxElemFaces> fattr;
++   fattr.fill(-1);
++   const auto it = inactive_face_attr.find(elem);
++   if (it != inactive_face_attr.end())
++   {
++      fattr = it->second;
++      inactive_face_attr.erase(it);
++   }
++
++   ReferenceElement(elem);
++   RegisterFaces(elem, fattr.data());
++}
++
+ void NCMesh::Face::RegisterElement(int e)
+ {
+    if (elem[0] < 0) { elem[0] = e; }
+@@ -1161,6 +1296,8 @@ void NCMesh::RefineElement(const Refinement & ref)
+       return;
+    }
+ 
++   if (el.Inactive()) { ActivateRootElement(elem); }
++
+    /*mfem::out << "Refining element " << elem << " (" << el.node[0] << ", " <<
+              el.node[1] << ", " << el.node[2] << ", " << el.node[3] << ", " <<
+              el.node[4] << ", " << el.node[5] << ", " << el.node[6] << ", " <<
+@@ -2272,7 +2409,7 @@ const Table& NCMesh::GetDerefinementTable()
+    Array<Connection> list;
+    list.Reserve(leaf_elements.Size());
+ 
+-   for (int i = 0; i < root_state.Size(); i++)
++   for (int i : active_roots)
+    {
+       CollectDerefinements(i, list);
+    }
+@@ -2460,7 +2597,22 @@ void NCMesh::UpdateLeafElements()
+    // collect leaf elements in leaf_elements and ghosts elements in ghosts from
+    // all roots
+    leaf_elements.SetSize(0);
+-   for (int i = 0, counter = 0; i < root_state.Size(); i++)
++#ifdef MFEM_DEBUG
++   // an inactive root element is activated when it is given a rank (see
++   // ParNCMesh::RedistributeElements) or refined
++   for (int i = 0; i < root_state.Size(); i++)
++   {
++      MFEM_ASSERT(!elements[i].Inactive() || elements[i].rank < 0,
++                  "inactive root element " << i << " has a rank.");
++   }
++#endif
++   if (!active_roots_sorted)
++   {
++      active_roots.Sort();
++      active_roots_sorted = true;
++   }
++   int counter = 0;
++   for (int i : active_roots)
+    {
+       CollectLeafElements(i, root_state[i], ghosts, counter);
+    }
+@@ -2660,6 +2812,7 @@ void NCMesh::InitRootState(int root_count)
+ {
+    root_state.SetSize(root_count);
+    root_state = 0;
++   InitActiveRoots();
+ 
+    if (elements.Size() == 0) { return; }
+ 
+@@ -6174,7 +6327,7 @@ int NCMesh::GetElementDepth(int i) const
+ {
+    int elem = leaf_elements[i];
+    int depth = 0, parent;
+-   while ((parent = elements[elem].parent) != -1)
++   while ((parent = elements[elem].parent) >= 0)
+    {
+       elem = parent;
+       depth++;
+@@ -6186,7 +6339,7 @@ int NCMesh::GetElementSizeReduction(int i) const
+ {
+    int elem = leaf_elements[i];
+    int parent, reduction = 1;
+-   while ((parent = elements[elem].parent) != -1)
++   while ((parent = elements[elem].parent) >= 0)
+    {
+       if (elements[parent].ref_type & 1) { reduction *= 2; }
+       if (elements[parent].ref_type & 2) { reduction *= 2; }
+@@ -6673,14 +6826,24 @@ int NCMesh::PrintBoundary(std::ostream *os) const
+       {
+          const int* fv = gi.faces[k];
+          const int nfv = gi.nfv[k];
+-         const Face* face = faces.Find(el.node[fv[0]], el.node[fv[1]],
+-                                       el.node[fv[2]], el.node[fv[3]]);
+-         MFEM_ASSERT(face != NULL, "face not found");
+-         if (face->Boundary())
++         int attr = -1;
++         if (el.Inactive())
++         {
++            const auto it = inactive_face_attr.find(i);
++            if (it != inactive_face_attr.end()) { attr = it->second[k]; }
++         }
++         else
++         {
++            const Face* face = faces.Find(el.node[fv[0]], el.node[fv[1]],
++                                          el.node[fv[2]], el.node[fv[3]]);
++            MFEM_ASSERT(face != NULL, "face not found");
++            attr = face->attribute;
++         }
++         if (attr >= 0)
+          {
+             if (!os) { count++; continue; }
+ 
+-            (*os) << face->attribute << " " << nfv2geom[nfv];
++            (*os) << attr << " " << nfv2geom[nfv];
+             for (int j = 0; j < nfv; j++)
+             {
+                (*os) << " " << el.node[fv[j*deg]];
+@@ -6903,7 +7066,7 @@ void NCMesh::InitRootElements()
+    // count the root elements
+    int nroots = 0;
+    for (const auto &e : elements)
+-      if (e.parent == -1)
++      if (e.parent == -1 || e.Inactive())
+       {
+          ++nroots;
+       }
+@@ -6915,7 +7078,7 @@ void NCMesh::InitRootElements()
+    // check that only the first 'nroot' elements are roots (have no parent)
+    for (int i = nroots; i < elements.Size(); i++)
+    {
+-      MFEM_VERIFY(elements[i].parent != -1,
++      MFEM_VERIFY(elements[i].parent != -1 && !elements[i].Inactive(),
+                   "invalid mesh file: only the first M elements can be roots. "
+                   "Found element " << i << " with no parent.");
+    }
+@@ -6923,6 +7086,8 @@ void NCMesh::InitRootElements()
+    // default root state is zero
+    root_state.SetSize(nroots);
+    root_state = 0;
++
++   InitActiveRoots();
+ }
+ 
+ int NCMesh::CountTopLevelNodes() const
+@@ -7447,6 +7612,9 @@ long NCMesh::MemoryUsage() const
+           free_element_ids.MemoryUsage() +
+           root_state.MemoryUsage() +
+           coordinates.MemoryUsage() +
++          active_roots.MemoryUsage() +
++          inactive_face_attr.size() *
++          (sizeof(std::pair<int, std::array<int, MaxElemFaces>>) + 2*sizeof(void*)) +
+           leaf_elements.MemoryUsage() +
+           leaf_sfc_index.MemoryUsage() +
+           vertex_nodeId.MemoryUsage() +
+diff --git a/mesh/ncmesh.hpp b/mesh/ncmesh.hpp
+index 610f808b6d..84b0fb4b7b 100644
+--- a/mesh/ncmesh.hpp
++++ b/mesh/ncmesh.hpp
+@@ -21,6 +21,7 @@
+ #include "vertex.hpp"
+ #include "../fem/geom.hpp"
+ 
++#include <array>
+ #include <vector>
+ #include <map>
+ #include <iostream>
+@@ -693,11 +694,15 @@ protected: // implementation
+          int node[MaxElemNodes];  ///< element corners (if ref_type == 0)
+          int child[MaxElemChildren]; ///< 2-10 children (if ref_type != 0)
+       };
+-      int parent; ///< parent element, -1 if this is a root element, -2 if free'd
++      /** Parent element, -1 if this is a root element, -2 if free'd, -3 if
++          this is an inactive root element (see DeactivateRootElement()). */
++      int parent;
+       Element(Geometry::Type geom, int attr);
+ 
+       Geometry::Type Geom() const { return Geometry::Type(geom); }
+       bool IsLeaf() const { return !ref_type && (parent != -2); }
++      /// Return true for a root element which does not use its nodes and faces.
++      bool Inactive() const { return parent == -3; }
+       int GetAttribute() const { return attribute; }
+    };
+ 
+@@ -804,6 +809,40 @@ protected:
+        Mesh is curved (Nodes != NULL) and NCMesh is topology-only. */
+    Array<real_t> coordinates;
+ 
++   /** The root elements in use (all of them unless some are inactive, see
++       DeactivateRootElement()), in increasing order when @a active_roots_sorted:
++       the loops over the root elements at every mesh update only visit these. */
++   Array<int> active_roots;
++   bool active_roots_sorted = true;
++
++   /// Set @a active_roots from the root elements.
++   void InitActiveRoots();
++
++   /** Attributes of the boundary faces of the inactive root elements, by root
++       element and local face (see DeactivateRootElement()). */
++   std::unordered_map<int, std::array<int, MaxElemFaces>> inactive_face_attr;
++
++   /** @brief Stop using the nodes and faces of the unrefined root element
++       @a elem, which is beyond the ghost layer of a ParNCMesh.
++
++       An inactive root element keeps its Element (geometry, attribute and
++       corner nodes) but does not reference its edges and faces, so that the
++       node and face tables, and everything derived from them, hold only what is
++       used by the elements a process works with, instead of all root elements
++       of the mesh. Its boundary face attributes are kept in
++       @a inactive_face_attr. The element is used again (see
++       ActivateRootElement()) as soon as it is refined or its rank is known.
++       Does nothing if a corner of the element is not a top-level node. */
++   void DeactivateRootElement(int elem);
++
++   /// Start using the nodes and faces of the inactive root element @a elem.
++   void ActivateRootElement(int elem);
++
++   /** Create the root elements (inactive where @a ranks, if given, is negative
++       and assigned to the given ranks otherwise), top-level nodes, boundary
++       face attributes and coordinates from the conforming @a mesh. */
++   void InitFromMesh(const Mesh *mesh, const int *ranks = nullptr);
++
+    // secondary data
+    /** Apart from the primary data structure, which is the element/node/face
+        hierarchy, there is secondary data that is derived from the primary data
+diff --git a/mesh/pmesh.cpp b/mesh/pmesh.cpp
+index 52f20c13a1..9ddaee9ac5 100644
+--- a/mesh/pmesh.cpp
++++ b/mesh/pmesh.cpp
+@@ -105,7 +105,7 @@ ParMesh& ParMesh::operator=(ParMesh &&mesh)
+ }
+ 
+ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
+-                 int part_method)
++                 int part_method, bool nonconforming)
+    : glob_elem_offset(-1)
+    , glob_offset_sequence(-1)
+    , gtopo(comm)
+@@ -123,20 +123,30 @@ ParMesh::ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_,
+                            false);
+    }
+ 
+-   if (mesh.Nonconforming())
++   if (mesh.Nonconforming() || nonconforming)
+    {
+-      ncmesh = pncmesh = new ParNCMesh(comm, *mesh.ncmesh, partitioning_);
++      MFEM_VERIFY(mesh.Nonconforming() || !mesh.NURBSext,
++                  "not supported for NURBS meshes.");
++      if (mesh.Nonconforming())
++      {
++         ncmesh = pncmesh = new ParNCMesh(comm, *mesh.ncmesh, partitioning_);
++      }
++      else
++      {
++         // the elements beyond the ghost layer start out inactive
++         ncmesh = pncmesh = new ParNCMesh(comm, mesh, partitioning_);
++      }
+ 
+       if (!partitioning_)
+       {
+          partitioning.SetSize(mesh.GetNE());
+          for (int i = 0; i < mesh.GetNE(); i++)
+          {
+-            partitioning[i] = pncmesh->InitialPartition(i);
++            partitioning[i] = pncmesh->Partition(i, mesh.GetNE());
+          }
+       }
+ 
+-      pncmesh->Prune();
++      if (mesh.Nonconforming()) { pncmesh->Prune(); }
+ 
+       Mesh::InitFromNCMesh(*pncmesh);
+       pncmesh->OnMeshUpdated(this);
+diff --git a/mesh/pmesh.hpp b/mesh/pmesh.hpp
+index 193063a13c..dd04ff7d7b 100644
+--- a/mesh/pmesh.hpp
++++ b/mesh/pmesh.hpp
+@@ -342,9 +342,15 @@ public:
+        for element 'i'). Automatic partitioning uses METIS for conforming meshes
+        and quick space-filling curve equipartitioning for nonconforming meshes
+        (elements of nonconforming meshes should ideally be ordered as a sequence
+-       of face-neighbors). */
++       of face-neighbors).
++
++       With @a nonconforming, a conforming serial mesh gives the nonconforming
++       parallel mesh which it would give after Mesh::EnsureNCMesh(true), but the
++       NCMesh of the serial mesh is never built: each process only sets up the
++       edges and faces of its own elements and of their neighbors (see
++       ParNCMesh::ParNCMesh(MPI_Comm, const Mesh &, const int *)). */
+    ParMesh(MPI_Comm comm, Mesh &mesh, const int *partitioning_ = nullptr,
+-           int part_method = 1);
++           int part_method = 1, bool nonconforming = false);
+ 
+    /** Copy constructor. Performs a deep copy of (almost) all data, so that the
+        source mesh can be modified (e.g. deleted, refined) without affecting the
+diff --git a/mesh/pncmesh.cpp b/mesh/pncmesh.cpp
+index a55fdb94c1..f4d03ba19c 100644
+--- a/mesh/pncmesh.cpp
++++ b/mesh/pncmesh.cpp
+@@ -94,6 +94,50 @@ ParNCMesh::ParNCMesh(MPI_Comm comm, const NCMesh &ncmesh,
+    // branches that only contain someone else's leaves (see Prune())
+ }
+ 
++ParNCMesh::ParNCMesh(MPI_Comm comm, const Mesh &mesh, const int *partitioning)
++{
++   MFEM_VERIFY(mesh.Conforming(), "the serial mesh must be conforming.");
++
++   MyComm = comm;
++   MPI_Comm_size(MyComm, &NRanks);
++   MPI_Comm_rank(MyComm, &MyRank);
++
++   // The ghost layer of a conforming mesh is made of the elements which share
++   // a vertex with an element of this process: only these and the elements of
++   // the process use their nodes and faces, the others start out inactive, as
++   // ParNCMesh::Prune() leaves them.
++   const int ne = mesh.GetNE();
++   Array<int> ranks(ne);
++   Array<char> vmark(mesh.GetNV());
++   vmark = 0;
++   for (int i = 0; i < ne; i++)
++   {
++      ranks[i] = partitioning ? partitioning[i] : Partition(i, ne);
++      if (ranks[i] == MyRank)
++      {
++         const mfem::Element *el = mesh.GetElement(i);
++         const int *v = el->GetVertices();
++         for (int j = 0; j < el->GetNVertices(); j++) { vmark[v[j]] = 1; }
++      }
++   }
++   for (int i = 0; i < ne; i++)
++   {
++      if (ranks[i] == MyRank) { continue; }
++      const mfem::Element *el = mesh.GetElement(i);
++      const int *v = el->GetVertices();
++      bool ghost = false;
++      for (int j = 0; j < el->GetNVertices() && !ghost; j++)
++      {
++         ghost = vmark[v[j]];
++      }
++      if (!ghost) { ranks[i] = -1; }
++   }
++
++   InitFromMesh(&mesh, ranks);
++
++   Update();
++}
++
+ ParNCMesh::ParNCMesh(MPI_Comm comm, std::istream &input, int version,
+                      int &curved, int &is_nc)
+    : NCMesh(input, version, curved, is_nc)
+@@ -1633,11 +1677,20 @@ void ParNCMesh::Prune()
+       }
+    }
+ 
+-   // derefine subtrees whose leaves are all unneeded
+-   for (int i = 0; i < root_state.Size(); i++)
++   // derefine subtrees whose leaves are all unneeded; a root element without
++   // needed leaves stops using its nodes and faces
++   int nactive = 0;
++   for (int k = 0; k < active_roots.Size(); k++)
+    {
+-      if (PruneTree(i)) { DerefineElement(i); }
++      const int i = active_roots[k];
++      if (PruneTree(i))
++      {
++         DerefineElement(i);
++         DeactivateRootElement(i);
++      }
++      if (!elements[i].Inactive()) { active_roots[nactive++] = i; }
+    }
++   active_roots.SetSize(nactive);
+ 
+    Update();
+ }
+@@ -2427,6 +2480,10 @@ void ParNCMesh::Derefine(const Array<int> &derefs)
+             NCMesh::DerefineElement(elem);
+          }
+          elements[elem].rank = msg.values[i];
++         if (elements[elem].Inactive() && elements[elem].rank >= 0)
++         {
++            ActivateRootElement(elem);
++         }
+       }
+    }
+ 
+@@ -2922,6 +2979,8 @@ void ParNCMesh::RedistributeElements(Array<int> &new_ranks, int target_elements,
+          Element &el = elements[msg.elements[i]];
+          el.rank = value.rank;
+          el.attribute = value.attribute;
++         // a root element beyond the ghost layer comes into use
++         if (el.Inactive() && el.rank >= 0) { ActivateRootElement(msg.elements[i]); }
+       }
+ 
+       // save the ranks we received from, for later use in RecvRebalanceDofs
+diff --git a/mesh/pncmesh.hpp b/mesh/pncmesh.hpp
+index 7681268911..3c3a7a76ef 100644
+--- a/mesh/pncmesh.hpp
++++ b/mesh/pncmesh.hpp
+@@ -70,6 +70,14 @@ public:
+    ParNCMesh(MPI_Comm comm, const NCMesh& ncmesh,
+              const int *partitioning = nullptr);
+ 
++   /// Construct by partitioning a conforming serial Mesh.
++   /** The result is the same as that of the constructor from the NCMesh of the
++       serial mesh (see Mesh::EnsureNCMesh()), followed by Prune(), but the
++       root elements beyond the ghost layer of this process never use their
++       nodes and faces (see NCMesh::DeactivateRootElement()): the memory and
++       time needed do not include the edges and faces of the whole mesh. */
++   ParNCMesh(MPI_Comm comm, const Mesh &mesh, const int *partitioning = nullptr);
++
+    /** Load from a stream, parallel version. See the serial NCMesh::NCMesh
+        counterpart for a description of the parameters. */
+    ParNCMesh(MPI_Comm comm, std::istream &input,
+diff --git a/mesh/submesh/ncsubmesh.cpp b/mesh/submesh/ncsubmesh.cpp
+index aa1dee8554..c49ee4f304 100644
+--- a/mesh/submesh/ncsubmesh.cpp
++++ b/mesh/submesh/ncsubmesh.cpp
+@@ -52,7 +52,7 @@ NCSubMesh::NCSubMesh(SubMesh& submesh, const NCMesh &parent, From from,
+    nodes.UpdateUnused();
+    for (int i = 0; i < elements.Size(); i++)
+    {
+-      if (elements[i].IsLeaf())
++      if (elements[i].IsLeaf() && !elements[i].Inactive())
+       {
+          // Register all faces
+          RegisterFaces(i);
+diff --git a/mesh/submesh/ncsubmesh.hpp b/mesh/submesh/ncsubmesh.hpp
+index 6f761b9b1d..f7f01d331d 100644
+--- a/mesh/submesh/ncsubmesh.hpp
++++ b/mesh/submesh/ncsubmesh.hpp
+@@ -90,6 +90,11 @@ private:
+     * @return const HashTable<Face>&
+     */
+    const HashTable<Face> &ParentFaces() const { return parent_->faces; }
++
++   /// Accessor for the boundary face attributes of the inactive root elements
++   /// of the parent.
++   const std::unordered_map<int, std::array<int, MaxElemFaces>> &
++   ParentInactiveFaceAttr() const { return parent_->inactive_face_attr; }
+ };
+ 
+ } // namespace mfem
+diff --git a/mesh/submesh/pncsubmesh.cpp b/mesh/submesh/pncsubmesh.cpp
+index bbe059640e..7337dff516 100644
+--- a/mesh/submesh/pncsubmesh.cpp
++++ b/mesh/submesh/pncsubmesh.cpp
+@@ -64,7 +64,7 @@ ParNCSubMesh::ParNCSubMesh(ParSubMesh& submesh, const ParNCMesh &parent,
+    nodes.UpdateUnused();
+    for (int i = 0; i < elements.Size(); i++)
+    {
+-      if (elements[i].IsLeaf())
++      if (elements[i].IsLeaf() && !elements[i].Inactive())
+       {
+          // Register all faces
+          RegisterFaces(i);
+diff --git a/mesh/submesh/pncsubmesh.hpp b/mesh/submesh/pncsubmesh.hpp
+index 49288d6a19..63bd7f4c14 100644
+--- a/mesh/submesh/pncsubmesh.hpp
++++ b/mesh/submesh/pncsubmesh.hpp
+@@ -93,6 +93,11 @@ protected:
+     * @return const HashTable<Face>&
+     */
+    const HashTable<Face> &ParentFaces() const { return parent_->faces; }
++
++   /// Accessor for the boundary face attributes of the inactive root elements
++   /// of the parent.
++   const std::unordered_map<int, std::array<int, MaxElemFaces>> &
++   ParentInactiveFaceAttr() const { return parent_->inactive_face_attr; }
+ };
+ 
+ } // namespace mfem
+diff --git a/mesh/submesh/submesh_utils.cpp b/mesh/submesh/submesh_utils.cpp
+index 5447f94786..46ad1d3c49 100644
+--- a/mesh/submesh/submesh_utils.cpp
++++ b/mesh/submesh/submesh_utils.cpp
+@@ -574,6 +574,37 @@ void ConstructFaceTree(NCSubMeshT &submesh, const Array<int> &attributes)
+          new_elem_id = pelem->second;
+       }
+    }
++   // The boundary faces of the inactive root elements of the parent, which are
++   // not in its face table: all processes must hold the same root elements of
++   // the submesh, in the same order, so these faces are root elements of the
++   // submesh as well, inactive too (beyond the ghost layer of this process).
++   for (const auto &root_attr : submesh.ParentInactiveFaceAttr())
++   {
++      const auto &pe = parent.GetElement(root_attr.first);
++      const auto &pgi = submesh.GI[pe.Geom()];
++      for (int f = 0; f < pgi.nf; f++)
++      {
++         const int attr = root_attr.second[f];
++         if (attr < 0 || attributes.Find(attr) < 0) { continue; }
++         const int *fv = pgi.faces[f];
++         FaceNodes fn{{pe.node[fv[0]], pe.node[fv[1]], pe.node[fv[2]],
++                       (pgi.nfv[f] == 3) ? -1 : pe.node[fv[3]]}};
++         if (pnodes_new_elem.find(fn) != pnodes_new_elem.end()) { continue; }
++
++         const int new_elem_id =
++            submesh.AddElement(FaceGeomFromNodes(fn.nodes), attr);
++         auto &el = submesh.elements[new_elem_id];
++         el.rank = -1;
++         el.parent = -3;
++         pnodes_new_elem[fn] = new_elem_id;
++         parent_element_ids.Append(-1);
++         std::copy(fn.nodes.begin(), fn.nodes.end(), el.node);
++         for (auto x : fn.nodes)
++         {
++            if (x != -1) { new_nodes.insert(x); }
++         }
++      }
++   }
+    parent_element_ids.ShrinkToFit();
+    MFEM_ASSERT(parent_element_ids.Size() == submesh.elements.Size(),
+                parent_element_ids.Size() << ' ' << submesh.elements.Size());
+@@ -585,7 +616,7 @@ void ConstructFaceTree(NCSubMeshT &submesh, const Array<int> &attributes)
+    {
+       auto fn = fn_elem.first;
+       const auto &child_elem = submesh.elements[fn_elem.second];
+-      if (child_elem.parent == -1) { continue; }
++      if (child_elem.parent < 0) { continue; }
+       int child = submesh.parent_->ParentFaceNodes(fn.nodes);
+       MFEM_ASSERT(pnodes_new_elem[fn] == child_elem.parent,
+                   pnodes_new_elem[fn] << ' ' << child_elem.parent);
+@@ -634,7 +665,9 @@ void ConstructFaceTree(NCSubMeshT &submesh, const Array<int> &attributes)
+    {
+       const auto &elem_l = submesh.elements[l];
+       const auto &elem_r = submesh.elements[r];
+-      if (elem_l.parent == elem_r.parent)
++      const int parent_l = std::max(elem_l.parent, -1); // inactive roots are roots
++      const int parent_r = std::max(elem_r.parent, -1);
++      if (parent_l == parent_r)
+       {
+          const auto &fnl = new_elem_to_parent_face_nodes[l].nodes;
+          const auto &fnr = new_elem_to_parent_face_nodes[r].nodes;
+@@ -643,7 +676,7 @@ void ConstructFaceTree(NCSubMeshT &submesh, const Array<int> &attributes)
+       }
+       else
+       {
+-         return elem_l.parent < elem_r.parent;
++         return parent_l < parent_r;
+       }
+    };
+    Array<int> indices(submesh.elements.Size());
+@@ -692,14 +725,24 @@ void ConstructFaceTree(NCSubMeshT &submesh, const Array<int> &attributes)
+                elem.rank = std::min(elem.rank, submesh.elements[elem.child[c]].rank);
+             }
+          }
+-         elem.parent = elem.parent == -1 ? -1 : old_to_new[elem.parent];
++         elem.parent = elem.parent < 0 ? elem.parent : old_to_new[elem.parent];
+       }
+    }
+ 
+    // Apply new node ordering to relations, and sign in on edges/vertices
+    for (auto &elem : submesh.elements)
+    {
+-      if (elem.IsLeaf())
++      if (elem.Inactive())
++      {
++         // an inactive root element only has its corner nodes
++         auto &gi = submesh.GI[elem.Geom()];
++         gi.InitGeom(elem.Geom());
++         for (int n = 0; n < gi.nv; n++)
++         {
++            elem.node[n] = parent_to_submesh_node_ids[elem.node[n]];
++         }
++      }
++      else if (elem.IsLeaf())
+       {
+          bool new_id;
+          auto &gi = submesh.GI[elem.Geom()];
+@@ -771,6 +814,17 @@ void ConstructVolumeTree(NCSubMeshT &submesh, const Array<int> &attributes)
+       {
+          new_nodes.insert(el.node[n]);
+       }
++      if (pe.Inactive())
++      {
++         // an inactive root element of the parent is one of the submesh, with
++         // its corner nodes and the attributes of its boundary faces
++         const auto it = submesh.ParentInactiveFaceAttr().find(ipe);
++         if (it != submesh.ParentInactiveFaceAttr().end())
++         {
++            submesh.inactive_face_attr[elem_id] = it->second;
++         }
++         continue;
++      }
+       for (int e = 0; e < gi.ne; e++)
+       {
+          new_nodes.insert(submesh.ParentNodes().FindId(el.node[gi.edges[e][0]],
+@@ -794,7 +848,17 @@ void ConstructVolumeTree(NCSubMeshT &submesh, const Array<int> &attributes)
+    // first encounter).
+    for (auto &el : submesh.elements)
+    {
+-      if (el.IsLeaf())
++      if (el.Inactive())
++      {
++         const auto gi = submesh.GI[el.Geom()];
++         bool new_id = false;
++         for (int n = 0; n < gi.nv; n++)
++         {
++            el.node[n] = node_ids.Get(el.node[n], new_id);
++            MFEM_ASSERT(new_id == false, "Should not be new.");
++         }
++      }
++      else if (el.IsLeaf())
+       {
+          const auto gi = submesh.GI[el.Geom()];
+          bool new_id = false;

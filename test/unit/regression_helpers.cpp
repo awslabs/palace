@@ -382,7 +382,9 @@ private:
 std::string ResolveSolverOverride(SolverOverridePolicy policy,
                                   const std::string &global_override)
 {
-  return (policy == SolverOverridePolicy::ForceDefault) ? "Default" : global_override;
+  return (policy == SolverOverridePolicy::ForceDefault) ? "Default"
+         : (policy == SolverOverridePolicy::UseCase)    ? std::string()
+                                                        : global_override;
 }
 
 // Inject any override knobs and return a fully constructed IoData.
@@ -406,6 +408,13 @@ IoData LoadCaseIoData(nlohmann::json config, const RegressionOptions &opts)
       !eigen_solver.empty() && solver.contains("Eigenmode"))
   {
     solver["Eigenmode"]["Type"] = eigen_solver;
+  }
+
+  if (opts.always_error_estimation &&
+      !(solver.contains("Linear") &&
+        solver["Linear"].contains("AlwaysComputeErrorEstimation")))
+  {
+    solver["Linear"]["AlwaysComputeErrorEstimation"] = true;
   }
   return IoData(std::move(config), /*print=*/false);
 }
@@ -497,6 +506,7 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
   }
 
   IoData iodata = LoadCaseIoData(std::move(config), effective_opts);
+  const double estimator_tol = iodata.solver.linear.estimator_tol;
   MakeOutputFolder(iodata, comm);
   const int omp_threads = palace::utils::ConfigureOmp();
   // Wipe BlockTimer state so timings/peak-memory don't accumulate across cases.
@@ -567,6 +577,20 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
         continue;
       }
 
+      // The flux projections of the error estimator converge to EstimatorTol, and the
+      // relative error indicator depends on the process count at about that level: compare
+      // it at ten times the tolerance at least. The projection error also moves the
+      // indicators by up to about EstimatorTol in absolute terms, differently with each
+      // preconditioner of the projection (entity blocks on CPUs, Jacobi with OpenMP threads
+      // and on devices).
+      if (std::filesystem::path(rel).filename() == "error-indicators.csv")
+      {
+        RegressionOptions indicator_opts = effective_opts;
+        indicator_opts.rtol = std::max(indicator_opts.rtol, 10.0 * estimator_tol);
+        indicator_opts.atol = std::max(indicator_opts.atol, estimator_tol);
+        CompareCSVFiles(a, r, indicator_opts);
+        continue;
+      }
       CompareCSVFiles(a, r, effective_opts);
     }
   }

@@ -142,6 +142,13 @@ bool ComputeRootCrackSides(const mfem::ParMesh &mesh,
                            const mfem::Array<int> &bdr_attr_marker,
                            RootCrackSides &root_sides);
 
+// Root sides of a nonconforming mesh whose elements are its root elements (a mesh which has
+// not been refined), from the sides of its elements (see ComputeCrackSides): no mesh is
+// rebuilt on the root process. Returns false, leaving the root sides unusable, if the
+// elements of the mesh are not its root elements. Collective.
+bool DistributeRootCrackSides(const mfem::ParMesh &mesh, const CrackSides &sides,
+                              RootCrackSides &root_sides);
+
 // Interior boundary sides of the elements of a nonconforming mesh, inherited from those of
 // their root elements (see InheritCrackSides), with the side labels of the root elements.
 // Collective.

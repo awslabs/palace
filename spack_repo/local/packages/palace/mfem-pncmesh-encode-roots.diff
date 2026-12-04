@@ -1,0 +1,43 @@
+--- a/mesh/pncmesh.cpp
++++ b/mesh/pncmesh.cpp
+@@ -3107,18 +3107,32 @@
+ 
+ void ParNCMesh::ElementSet::Encode(const Array<int> &elements)
+ {
+-   FlagElements(elements, 1);
++   // Flag the elements of the set and their ancestors (as FlagElements), and
++   // collect the root elements of their refinement trees: every process holds
++   // all the root elements of the mesh, so a loop over them for each message
++   // costs O(global mesh size) per message on every process.
++   Array<int> roots;
++   for (int i = 0; i < elements.Size(); i++)
++   {
++      int elem = elements[i];
++      while (elem >= 0)
++      {
++         Element &el = ncmesh->elements[elem];
++         if (el.flag == 1) { break; }
++         el.flag = 1;
++         if (el.parent < 0) { roots.Append(elem); }
++         elem = el.parent;
++      }
++   }
++   roots.Sort();
+ 
+    // Each refinement tree that contains at least one element from the set
+    // is encoded as HEADER + TREE, where HEADER is the root element number and
+-   // TREE is the output of EncodeTree().
+-   for (int i = 0; i < ncmesh->root_state.Size(); i++)
++   // TREE is the output of EncodeTree(), in the order of the root elements.
++   for (int i = 0; i < roots.Size(); i++)
+    {
+-      if (ncmesh->elements[i].flag)
+-      {
+-         WriteInt(i);
+-         EncodeTree(i);
+-      }
++      WriteInt(roots[i]);
++      EncodeTree(roots[i]);
+    }
+    WriteInt(-1); // mark end of data
+ 

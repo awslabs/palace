@@ -88,21 +88,24 @@ public:
   void MultTranspose(const Vector &x, Vector &y) const override { Mult(x, y); }
 };
 
-// The tridiagonal [-1, 2 + shift i / n, -1] stencil on the n local rows of each process,
-// counting its applications. The Jacobi-scaled spectrum is dense near its maximum, so an
-// eigenvalue estimate from a random start needs many applications, and the eigenvectors
-// change with the shift.
+// The tridiagonal [-1, 2 - s + shift i / n, -1] stencil on the n local rows of each
+// process, counting its applications. The Jacobi-scaled spectrum is dense near its maximum,
+// so an eigenvalue estimate from a random start needs many applications, and the
+// eigenvectors change with the shift.
 class CountingLaplacianOperator : public Operator
 {
 private:
-  const double shift;
+  const double shift, s;
 
 public:
   mutable int applications = 0;
 
-  CountingLaplacianOperator(int n, double shift = 0.0) : Operator(n), shift(shift) {}
+  CountingLaplacianOperator(int n, double shift = 0.0, double s = 0.0)
+    : Operator(n), shift(shift), s(s)
+  {
+  }
 
-  double Diagonal(int i) const { return 2.0 + shift * i / height; }
+  double Diagonal(int i) const { return 2.0 - s + shift * i / height; }
 
   void AssembleDiagonal(Vector &diag) const override
   {
@@ -216,6 +219,22 @@ TEST_CASE("Smoother estimates use the Hermitian Jacobi similarity",
   // D⁻¹A is not symmetric, while D⁻¹ᐟ²AD⁻¹ᐟ² has eigenvalues 1 ± 1/√2.
   TestOperator A;
   CheckSmoothers(A, 1.0 + 1.0 / std::numbers::sqrt2);
+}
+
+TEST_CASE("Chebyshev estimates of complex operators use the Hermitian Jacobi similarity",
+          "[smoother][Serial][Parallel]")
+{
+  // For A = (1 + i) [100, 10; 10, 2], D⁻¹A = [1, 0.1; 5, 1] has the eigenvalues 1 ± 1/√2,
+  // the singular values of the symmetrically scaled operator, while ‖D⁻¹A‖₂ is √27.0007.
+  TestOperator A;
+  ComplexWrapperOperator Ac(&A, &A);
+  const double rho = 1.0 + 1.0 / std::numbers::sqrt2;
+  ChebyshevSmoother<ComplexOperator> chebyshev(Mpi::World(), 1, 2, 1.0);
+  chebyshev.SetOperator(Ac);
+  CHECK_THAT(chebyshev.GetMaxEigenvalue(), WithinRel(rho, 2.0e-3));
+  ChebyshevSmoother1stKind<ComplexOperator> chebyshev1(Mpi::World(), 1, 2, 1.0, 0.0);
+  chebyshev1.SetOperator(Ac);
+  CHECK_THAT(chebyshev1.GetMaxEigenvalue(), WithinRel(rho, 2.0e-3));
 }
 
 TEST_CASE("Smoother estimates support negative definite operators",
@@ -393,6 +412,61 @@ TEST_CASE("Chebyshev estimates start from the previous dominant vector",
         },
         o, o_near, A, A_near);
   }
+}
+
+TEST_CASE("Chebyshev order from the measured indefiniteness",
+          "[smoother][Serial][Parallel]")
+{
+  // The stencil [-1, 2 - s, -1] has the Jacobi-scaled spectrum (-s, 4 - s) / (2 - s): its
+  // indefiniteness is ρ = s / (4 - s). With the orders 4 to 8, the highest order is kept
+  // while the growth of the most negative eigenvalue over the two smoothing steps of a
+  // cycle, relative to the order 4, is below 72 / 20 (ρ < 2.2e-2), and the order 4 from
+  // ρ = 3 / 80 on, where no higher order is. The choice is the same for a complex-valued
+  // operator with this real part, and a smoother without a range keeps its order.
+  MPI_Comm comm = Mpi::World();
+  const int n = 400;
+  auto Start = [n]()
+  {
+    Vector v(n);
+    for (int i = 0; i < n; i++)
+    {
+      v(i) = (std::sin(13.0 * i * i) < 0.0) ? -1.0 : 1.0;
+    }
+    return v;
+  };
+  auto Order = [&](double s, int max_order, double *rho = nullptr)
+  {
+    CountingLaplacianOperator A(n, 0.0, s);
+    ComplexWrapperOperator Ac(&A, nullptr);
+    ChebyshevSmoother<Operator> smoother(comm, 1, 4, 1.0);
+    ChebyshevSmoother<ComplexOperator> smoother_c(comm, 1, 4, 1.0);
+    if (max_order > 0)
+    {
+      smoother.SetMaxOrder(max_order, Start());
+      smoother_c.SetMaxOrder(max_order, Start());
+    }
+    smoother.SetOperator(A);
+    smoother_c.SetOperator(Ac);
+    CHECK(smoother_c.GetOrder() == smoother.GetOrder());
+    if (rho)
+    {
+      *rho = smoother.GetIndefiniteness();
+    }
+    return smoother.GetOrder();
+  };
+  double rho = -1.0;
+  CHECK(Order(0.0, 8, &rho) == 8);
+  CHECK(rho == 0.0);
+  CHECK(Order(0.04, 8, &rho) == 8);
+  CHECK((rho > 0.0 && rho <= 0.04 / 3.96));
+  const int order = Order(0.11, 8, &rho);
+  CHECK((order > 4 && order < 8));
+  CHECK((rho > 2.2e-2 && rho <= 0.11 / 3.89));
+  CHECK(Order(0.4, 8, &rho) == 4);
+  CHECK(rho >= 3.0 / 80.0);
+  CHECK(Order(1.0, 16) == 4);
+  CHECK(Order(0.0, 0) == 4);
+  CHECK(Order(0.0, 2) == 4);
 }
 
 TEST_CASE("Smoother estimates reject singular Jacobi diagonals",

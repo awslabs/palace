@@ -1,0 +1,708 @@
+diff --git a/src/dense/BLACSGrid.hpp b/src/dense/BLACSGrid.hpp
+index fa735363..02cc6db6 100644
+--- a/src/dense/BLACSGrid.hpp
++++ b/src/dense/BLACSGrid.hpp
+@@ -105,6 +105,16 @@ namespace strumpack {
+      */
+     BLACSGrid(const MPIComm& comm, int P) : comm_(comm), P_(P) { setup(); }
+ 
++    /**
++     * As BLACSGrid(const MPIComm& comm, int P). If lazy is true, the
++     * BLACS contexts with all processes (ctxt_all) and for the
++     * transposed layout are only created when they are first used
++     * (ctxt_all(), transpose_inplace()), which must then happen on
++     * all processes of the grid. Each context costs 4 communicators.
++     */
++    BLACSGrid(const MPIComm& comm, int P, bool lazy)
++      : comm_(comm), P_(P), lazy_(lazy) { setup(); }
++
+     /**
+      * Construct a BLACSGrid from an MPIComm object. The MPIComm will
+      * be moved. The BLACS grid will be created. This operation is
+@@ -162,6 +172,7 @@ namespace strumpack {
+       //std::cout << "WARNING copying a BLACS grid is expensive!!" << std::endl;
+       comm_ = grid.Comm();
+       P_ = grid.P();
++      lazy_ = grid.lazy_;
+       setup();
+       return *this;
+     }
+@@ -174,7 +185,9 @@ namespace strumpack {
+      */
+     BLACSGrid& operator=(BLACSGrid&& grid) {
+       comm_ = std::move(grid.comm_);
++      active_comm_ = std::move(grid.active_comm_);
+       P_ = grid.P_;
++      lazy_ = grid.lazy_;
+       ctxt_ = grid.ctxt_;
+       ctxt_all_ = grid.ctxt_all_;
+       ctxt_T_ = grid.ctxt_T_;
+@@ -217,7 +230,13 @@ namespace strumpack {
+      *
+      * This can be used as the last argument for a call to P*DGEMR2d.
+      */
+-    int ctxt_all() const { return ctxt_all_; }
++    int ctxt_all() const {
++      if (ctxt_all_ == -1 && lazy_ && !comm_.is_null()) {
++        ctxt_all_ = scalapack::Csys2blacs_handle(comm_.comm());
++        scalapack::Cblacs_gridinit(&ctxt_all_, "R", 1, P_);
++      }
++      return ctxt_all_;
++    }
+ 
+     /**
+      * Number of processor rows in the grid, -1 if this rank is idle
+@@ -303,8 +322,9 @@ namespace strumpack {
+   private:
+     MPIComm comm_;
+     int P_ = -1;
++    bool lazy_ = false;
+     int ctxt_ = -1;
+-    int ctxt_all_ = -1;
++    mutable int ctxt_all_ = -1;
+     int ctxt_T_ = -1;
+     int nprows_ = -1;
+     int npcols_ = -1;
+@@ -324,23 +344,31 @@ namespace strumpack {
+           if (comm_.rank() < active_procs) {
+             ctxt_ = scalapack::Csys2blacs_handle(active_comm_->comm());
+             scalapack::Cblacs_gridinit(&ctxt_, "C", nprows_, npcols_);
+-            ctxt_T_ = scalapack::Csys2blacs_handle(active_comm_->comm());
+-            scalapack::Cblacs_gridinit(&ctxt_T_, "R", npcols_, nprows_);
+-          } else ctxt_ = ctxt_T_ = -1;
++          } else ctxt_ = -1;
+         } else {
+           ctxt_ = scalapack::Csys2blacs_handle(comm_.comm());
+           scalapack::Cblacs_gridinit(&ctxt_, "C", nprows_, npcols_);
+-          ctxt_T_ = scalapack::Csys2blacs_handle(comm_.comm());
+-          scalapack::Cblacs_gridinit(&ctxt_T_, "R", npcols_, nprows_);
+         }
+-        ctxt_all_ = scalapack::Csys2blacs_handle(comm_.comm());
+-        scalapack::Cblacs_gridinit(&ctxt_all_, "R", 1, P_);
++        ctxt_T_ = ctxt_all_ = -1;
++        if (!lazy_) {
++          setup_T();
++          ctxt_all_ = scalapack::Csys2blacs_handle(comm_.comm());
++          scalapack::Cblacs_gridinit(&ctxt_all_, "R", 1, P_);
++        }
+         int dummy1, dummy2;
+         scalapack::Cblacs_gridinfo(ctxt_, &dummy1, &dummy2, &prow_, &pcol_);
+       }
+     }
+ 
++    // context of the transposed layout, on the active processes
++    void setup_T() {
++      if (ctxt_ == -1 || ctxt_T_ != -1) return;
++      ctxt_T_ = scalapack::Csys2blacs_handle(Comm_active().comm());
++      scalapack::Cblacs_gridinit(&ctxt_T_, "R", npcols_, nprows_);
++    }
++
+     void transpose_inplace() {
++      if (lazy_) setup_T();
+       std::swap(ctxt_, ctxt_T_);
+       std::swap(nprows_, npcols_);
+       std::swap(prow_, pcol_);
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 11b135ce..a767002d 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -134,6 +134,27 @@ namespace strumpack {
+       for (int q : {q0, q1}) if (cost(q) < cost(Pl)) Pl = q;
+       return Pl;
+     }
++    // split of the processes of a front of a local tree over its two
++    // children: the proportional share, or for small process counts the
++    // split which minimizes the largest work per process (pm_dp_tree)
++    template<typename integer_t> struct SubTreeSplit {
++      const float* work;
++      int pmax = 0;
++      std::vector<float> fdp;
++      SubTreeSplit(integer_t nr_sep, integer_t root, const integer_t* lch,
++                   const integer_t* rch, const float* w, int P, bool dp)
++        : work(w), pmax(std::min(P, pm_dp_max())) {
++        if (dp && pmax >= 2)
++          pm_dp_tree<integer_t>(nr_sep, root, lch, rch, work, pmax + 1, fdp,
++                                [](integer_t, float*) {});
++      }
++      int operator()(integer_t chl, integer_t chr, int Pm) const {
++        int Pl = pm_split(Pm, work[chl], work[chr]);
++        if (fdp.empty() || Pm > pmax) return Pl;
++        return pm_dp_choose(fdp.data() + chl * (pmax + 1),
++                            fdp.data() + chr * (pmax + 1), Pm, Pl);
++      }
++    };
+   }
+ 
+   template<typename scalar_t,typename integer_t> MPI_Datatype
+@@ -207,6 +228,7 @@ namespace strumpack {
+     this->root_ = prop_map
+       (opts, lupd, ltree_work, dist_upd, dleaf_upd, dtree_work,
+        nd_.tree().root(), 0, P_, 0, 0, comm_, 0);
++    map_sends_.wait();
+     MPIComm::control_stop("proportional_mapping");
+     g_fdist = nullptr;
+     g_fdist_ld = 0;
+@@ -851,19 +873,19 @@ namespace strumpack {
+                 integer_t& dsep_begin, integer_t& dsep_end,
+                 std::vector<integer_t>& dupd_recv,
+                 int P0, int P, int P0_sib, int P_sib, int owner) {
+-    std::vector<integer_t> sbuf;
+-    std::vector<MPIRequest> sreq;
+     int dest0 = std::min(P0, P0_sib),
+       dest1 = std::max(P0+P, P0_sib+P_sib);
+     if (rank_ == owner) {
++      // not waited for here, see PendingSends
++      map_sends_.ibufs.emplace_back();
++      auto& sbuf = map_sends_.ibufs.back();
+       sbuf.reserve(2+dupd_send.size());
+       sbuf.push_back(dsep_begin);
+       sbuf.push_back(dsep_end);
+       sbuf.insert(sbuf.end(), dupd_send.begin(), dupd_send.end());
+-      sreq.reserve(dest1-dest0);
+       for (int dest=dest0; dest<dest1; dest++)
+         if (dest != rank_)
+-          sreq.emplace_back(comm_.isend(sbuf, dest, dsep));
++          map_sends_.reqs.emplace_back(comm_.isend(sbuf, dest, dsep));
+     }
+     if (rank_ >= dest0 && rank_ < dest1) {
+       if (rank_ == owner)
+@@ -875,7 +897,6 @@ namespace strumpack {
+         dupd_recv.assign(rbuf.begin()+2, rbuf.end());
+       }
+     }
+-    if (rank_ == owner) wait_all(sreq);
+   }
+ 
+ 
+@@ -889,10 +910,21 @@ namespace strumpack {
+    int P0, int P, int P0_sib, int P_sib, const MPIComm& fcomm, int level) {
+     auto owner = nd_.proc_dist_sep[dsep];
+     if (nd_.tree().is_leaf(dsep)) {
++      // the owner splits the processes over the fronts of its tree as
++      // prop_map_sub_graphs does, to send each process its fronts only
++      std::unique_ptr<SubTreeSplit<integer_t>> split;
++      const auto& lt = nd_.ltree();
++      if (rank_ == owner && !lt.is_empty())
++        split.reset(new SubTreeSplit<integer_t>
++                    (lt.separators(), lt.root(), lt.lch, lt.rch,
++                     local_subtree_work.data(), P,
++                     prop_map_ != ProportionalMapping::PEAK_MEMORY));
+       RedistSubTree<integer_t> sub_tree
+-        (nd_.ltree(), dsep, nd_.sub_graph_range.first,
++        (lt, dsep, nd_.sub_graph_range.first,
+          local_upd, local_subtree_work,
+-         P0, P, P0_sib, P_sib, owner, comm_);
++         P0, P, P0_sib, P_sib, owner, comm_, P0, P,
++         [&](integer_t chl, integer_t chr, int Pm) {
++          return (*split)(chl, chr, Pm); }, map_sends_);
+       if (!sub_tree.nr_sep) return nullptr;
+       return prop_map_sub_graphs
+         (opts, sub_tree, P0, P, P0_sib, P_sib, fcomm, level);
+@@ -973,16 +1005,11 @@ namespace strumpack {
+     // per-process work of subtree n on p processes (its own front split over
+     // the p processes), computed bottom-up for p <= pmax; a node with
+     // P <= pmax processes splits them as f prescribes.
+-    const int pmax = std::min(P, pm_dp_max());
+-    std::vector<float> fdp;
+-    if (pmax >= 2 && prop_map_ != ProportionalMapping::PEAK_MEMORY)
+-      pm_dp_tree<integer_t>(tree.nr_sep, tree.root, tree.lchild, tree.rchild,
+-                            tree.work, pmax + 1, fdp, [](integer_t, float*) {});
+-    auto dp_split = [&](integer_t chl, integer_t chr, int Pm, int Pl) {
+-      if (fdp.empty() || Pm > pmax) return Pl;
+-      return pm_dp_choose(fdp.data() + chl * (pmax + 1),
+-                          fdp.data() + chr * (pmax + 1), Pm, Pl);
+-    };
++    // (the owner of the tree splits them the same way to decide which
++    // fronts each process gets, see RedistSubTree)
++    SubTreeSplit<integer_t> split
++      (tree.nr_sep, tree.root, tree.lchild, tree.rchild, tree.work, P,
++       prop_map_ != ProportionalMapping::PEAK_MEMORY);
+     std::stack<MapData> fstack;
+     fstack.emplace
+       (MapData{tree.root, P0, P, P0_sib, P_sib,
+@@ -1026,9 +1053,7 @@ namespace strumpack {
+               (MapData{chr, m.P0, 1, m.P0, 1, pcomm, MPI_COMM_NULL,
+                        m.level+1, front.get(), false});
+           } else {
+-            auto wl = tree.work[chl];
+-            auto wr = tree.work[chr];
+-            int Pl = dp_split(chl, chr, m.P, pm_split(m.P, wl, wr));
++            int Pl = split(chl, chr, m.P);
+             int Pr = std::max(1, m.P - Pl);
+             fstack.emplace
+               (MapData{chl, m.P0, Pl, m.P0+m.P-Pr, Pr,
+diff --git a/src/sparse/EliminationTreeMPIDist.hpp b/src/sparse/EliminationTreeMPIDist.hpp
+index 6083e898..12f8cf81 100644
+--- a/src/sparse/EliminationTreeMPIDist.hpp
++++ b/src/sparse/EliminationTreeMPIDist.hpp
+@@ -209,6 +209,28 @@ namespace strumpack {
+                         int P0, int P, int P0_sib, int P_sib,
+                         const MPIComm& fcomm, int level);
+ 
++    /**
++     * Sends of the process mapping which their sender does not wait
++     * for: a process which holds the graph of a separator or of a
++     * leaf is in general not one of the processes working on it, and
++     * waiting for its messages to be received would stall the
++     * processes waiting for its next ones. The buffers are kept until
++     * wait(), at the end of the mapping.
++     */
++    struct PendingSends {
++      std::vector<std::vector<integer_t>> ibufs;
++      std::vector<std::vector<float>> fbufs;
++      std::vector<MPIRequest> reqs;
++      std::size_t size = 0;
++      void wait() {
++        wait_all(reqs);
++        reqs.clear();
++        ibufs.clear();
++        fbufs.clear();
++        size = 0;
++      }
++    };
++    PendingSends map_sends_;
+     void comm_dist_sep(integer_t dsep,
+                        const std::vector<integer_t>& dupd_send,
+                        integer_t& dsep_begin, integer_t& dsep_end,
+diff --git a/src/sparse/Redistribute.hpp b/src/sparse/Redistribute.hpp
+index 0f94b768..7eb341a3 100644
+--- a/src/sparse/Redistribute.hpp
++++ b/src/sparse/Redistribute.hpp
+@@ -37,6 +37,11 @@
+ #include "misc/MPIWrapper.hpp"
+ #include "misc/Triplet.hpp"
+ 
++#include <functional>
++#include <tuple>
++#include <limits>
++#include <iostream>
++
+ namespace strumpack {
+ 
+   /**
+@@ -148,72 +153,121 @@ namespace strumpack {
+     std::vector<integer_t*> upd;
+     float* work = nullptr;
+ 
+-    // send the symbolic info of the entire tree belonging to dist_sep
+-    // owned by owner to [P0,P0+P) send only the root of the sub tree
+-    // to [P0_sib,P0_sib+P_sib)
++    // Send the symbolic info of the tree belonging to dist_sep owned
++    // by owner to [P0,P0+P) and [P0_sib,P0_sib+P_sib). A process
++    // only gets the update indices of the fronts it stores (see
++    // EliminationTreeMPIDist::prop_map_sub_graphs): the root, and the
++    // children of the fronts it works on. The fronts of the tree are
++    // on processes [Pt0,Pt0+Pt), split over the children of a front
++    // on Pm > 1 processes as split(lchild, rchild, Pm) for the left
++    // one.
++    template<typename PendingSends_t>
+     RedistSubTree(const SeparatorTree<integer_t>& tree,
+                   integer_t dsep, integer_t sub_begin,
+                   const std::vector<std::vector<integer_t>>& _upd,
+                   const std::vector<float>& _work,
+                   integer_t P0, integer_t P,
+                   integer_t P0_sib, integer_t P_sib,
+-                  integer_t owner, const MPIComm& comm) {
++                  integer_t owner, const MPIComm& comm,
++                  int Pt0, int Pt,
++                  const std::function<int(integer_t,integer_t,int)>& split,
++                  PendingSends_t& pending) {
+       auto rank = comm.rank();
+       int dest0 = std::min(P0, P0_sib);
+       int dest1 = std::max(P0+P, P0_sib+P_sib);
+       std::vector<integer_t> sbufi;
+       std::vector<float> sbuff;
+-      std::vector<MPIRequest> sreq;
+       if (rank == owner) {
+         auto nbsep = tree.separators();
+-        std::size_t sbufi_size = 3 + 4*nbsep;
+-        for (integer_t i=0; i<nbsep; i++)
+-          sbufi_size += _upd[i].size();
+-        sbufi.reserve(sbufi_size);
+-        sbufi.push_back(nbsep);
+-        sbufi.insert(sbufi.end(), tree.lch, tree.lch+nbsep);
+-        sbufi.insert(sbufi.end(), tree.rch, tree.rch+nbsep);
+-        sbufi.push_back(tree.root());
++        // structure of the tree, for every process
++        std::vector<integer_t> head;
++        head.reserve(3 + 3*nbsep);
++        head.push_back(nbsep);
++        head.insert(head.end(), tree.lch, tree.lch+nbsep);
++        head.insert(head.end(), tree.rch, tree.rch+nbsep);
++        head.push_back(tree.root());
+         for (integer_t s=0; s<nbsep+1; s++)
+-          sbufi.push_back(tree.sizes[s] + sub_begin);
+-        for (integer_t i=0; i<nbsep; i++)
+-          sbufi.push_back(_upd[i].size());
+-        for (integer_t i=0; i<nbsep; i++)
+-          sbufi.insert(sbufi.end(), _upd[i].begin(), _upd[i].end());
+-        sbuff.reserve(_work.size());
+-        sbuff.insert(sbuff.end(), _work.begin(), _work.end());
+-        if (sbufi.size() >=
+-            static_cast<std::size_t>(std::numeric_limits<int>::max()))
+-          std::cerr << "ERROR: In " << __FILE__ << ", line "
+-                    << __LINE__ << ",\n"
+-                    << "\tmessage is more than "
+-                    << std::numeric_limits<int>::max() << " bytes."
+-                    << std::endl
+-                    << "\tPlease send this message to"
+-                    << " the STRUMPACK developers." << std::endl;
+-        sreq.reserve(2*(dest1-dest0));
+-        // TODO the sibling only needs the root of the tree!!
++          head.push_back(tree.sizes[s] + sub_begin);
++        sbuff.assign(_work.begin(), _work.end());
++        // processes [nlo,nhi) store front i: those of its parent
++        std::vector<int> nlo(nbsep, 0), nhi(nbsep, 0);
++        if (nbsep) {
++          std::vector<std::tuple<integer_t,int,int>> st;
++          nlo[tree.root()] = dest0;
++          nhi[tree.root()] = dest1;
++          st.emplace_back(tree.root(), Pt0, Pt);
++          while (!st.empty()) {
++            integer_t n; int p0, p;
++            std::tie(n, p0, p) = st.back();
++            st.pop_back();
++            auto l = tree.lch[n], r = tree.rch[n];
++            if (l == -1 || r == -1) continue;
++            nlo[l] = nlo[r] = p0;
++            nhi[l] = nhi[r] = p0 + p;
++            if (p == 1) {
++              st.emplace_back(l, p0, 1);
++              st.emplace_back(r, p0, 1);
++            } else {
++              int pl = split(l, r, p), pr = std::max(1, p - pl);
++              st.emplace_back(l, p0, pl);
++              st.emplace_back(r, p0+p-pr, pr);
++            }
++          }
++        }
++        // the message of process dest: structure, number of update
++        // indices of each front (-1: not stored there), update indices
++        auto message = [&](int dest, std::vector<integer_t>& buf) {
++          std::size_t size = head.size() + nbsep;
++          for (integer_t i=0; i<nbsep; i++)
++            if (dest == owner || (nlo[i] <= dest && dest < nhi[i]))
++              size += _upd[i].size();
++          buf.clear();
++          buf.reserve(size);
++          buf.insert(buf.end(), head.begin(), head.end());
++          for (integer_t i=0; i<nbsep; i++)
++            buf.push_back
++              ((dest == owner || (nlo[i] <= dest && dest < nhi[i])) ?
++               integer_t(_upd[i].size()) : integer_t(-1));
++          for (integer_t i=0; i<nbsep; i++)
++            if (dest == owner || (nlo[i] <= dest && dest < nhi[i]))
++              buf.insert(buf.end(), _upd[i].begin(), _upd[i].end());
++          if (buf.size() >=
++              static_cast<std::size_t>(std::numeric_limits<int>::max()))
++            std::cerr << "ERROR: In " << __FILE__ << ", line "
++                      << __LINE__ << ",\n"
++                      << "\tmessage is more than "
++                      << std::numeric_limits<int>::max() << " bytes."
++                      << std::endl
++                      << "\tPlease send this message to"
++                      << " the STRUMPACK developers." << std::endl;
++        };
++        // not waited for here (see EliminationTreeMPIDist::PendingSends),
++        // unless too much is pending
++        pending.fbufs.push_back(sbuff);
+         for (int dest=dest0; dest<dest1; dest++) {
+-          if (dest != owner) {
+-            sreq.emplace_back(comm.isend(sbufi, dest, dsep));
+-            sreq.emplace_back(comm.isend(sbuff, dest, 2*dsep));
++          if (dest == owner) continue;
++          pending.ibufs.emplace_back();
++          message(dest, pending.ibufs.back());
++          pending.size += pending.ibufs.back().size();
++          pending.reqs.emplace_back
++            (comm.isend(pending.ibufs.back(), dest, dsep));
++          pending.reqs.emplace_back
++            (comm.isend(pending.fbufs.back(), dest, 2*dsep));
++          if (pending.size > (std::size_t(1) << 26)) {
++            pending.wait();
++            pending.fbufs.push_back(sbuff); // for the next sends
+           }
+         }
++        if (owner >= dest0 && owner < dest1) message(owner, sbufi);
+       }
+       bool receiver = rank >= dest0 && rank < dest1;
+       if (receiver && rank != owner) {
+         rbufi = comm.template recv<integer_t>(owner, dsep);
+         rbuff = comm.template recv<float>(owner, 2*dsep);
+       }
+-      if (rank == owner) {
+-        wait_all(sreq);
+-        if (receiver) {
+-          rbufi = std::move(sbufi);
+-          rbuff = std::move(sbuff);
+-        } else {
+-          sbuff.clear(); sbuff.shrink_to_fit();
+-          sbufi.clear(); sbufi.shrink_to_fit();
+-        }
++      if (rank == owner && receiver) {
++        rbufi = std::move(sbufi);
++        rbuff = std::move(sbuff);
+       }
+       if (receiver) {
+         auto pi = rbufi.data();
+@@ -225,10 +279,9 @@ namespace strumpack {
+           sep_ptr = pi;  pi += nr_sep + 1;
+           dim_upd = pi;  pi += nr_sep;
+           upd = std::vector<integer_t*>(nr_sep);
+-          upd[0] = &*pi;   pi += dim_upd[0];
+-          for (integer_t sep=0; sep<nr_sep-1; sep++) {
+-            upd[sep+1] = upd[sep] + dim_upd[sep];
+-            pi += dim_upd[sep+1];
++          for (integer_t sep=0; sep<nr_sep; sep++) {
++            upd[sep] = pi;
++            if (dim_upd[sep] > 0) pi += dim_upd[sep];
+           }
+         }
+         work = rbuff.data();
+diff --git a/src/sparse/SeparatorTree.cpp b/src/sparse/SeparatorTree.cpp
+index 746159b4..5e325648 100644
+--- a/src/sparse/SeparatorTree.cpp
++++ b/src/sparse/SeparatorTree.cpp
+@@ -650,8 +650,9 @@ namespace strumpack {
+       if (subsize[node] < k) {
+         integer_t id = out.size();
+         out.emplace_back(0, pa_out, -1, -1);      // patched below
++        const integer_t cum0 = cum;
+         append_subtree(node);
+-        out[id].sep_end = cum;
++        out[id].sep_end = cum - cum0;             // size, see below
+         return id;
+       }
+       // Reserve this front; we fill its children and separator after we
+@@ -697,6 +698,7 @@ namespace strumpack {
+       // first so columns stay increasing/contiguous with the children).
+       std::sort(chain_nodes.begin(), chain_nodes.end(),
+                 [&off](integer_t a, integer_t b){ return off[a] < off[b]; });
++      const integer_t cum0 = cum;
+       for (integer_t cn : chain_nodes) append_cols(cn);
+       // Wire children: a front has 0 or 2 children; if >2, join with empty
+       // separators (left-deep) to preserve the invariant.
+@@ -705,7 +707,7 @@ namespace strumpack {
+         // single child: pair it with an empty leaf to keep 0-or-2.  Insert
+         // an empty leaf child before it in column order.
+         integer_t eid = out.size();
+-        out.emplace_back(cum, id, -1, -1);        // empty leaf (size 0)
++        out.emplace_back(0, id, -1, -1);          // empty leaf (size 0)
+         nl = eid; nr = kid_out[0];
+       } else if (kid_out.size() == 2) {
+         nl = kid_out[0]; nr = kid_out[1];
+@@ -713,7 +715,7 @@ namespace strumpack {
+         integer_t acc = kid_out[0];
+         for (std::size_t j=1; j+1<kid_out.size(); j++) {
+           integer_t jid = out.size();
+-          out.emplace_back(cum, id, acc, kid_out[j]); // empty joiner
++          out.emplace_back(0, id, acc, kid_out[j]); // empty joiner
+           out[acc].pa = jid; out[kid_out[j]].pa = jid;
+           acc = jid;
+         }
+@@ -722,27 +724,47 @@ namespace strumpack {
+       out[id].lch = nl; out[id].rch = nr;
+       if (nl != -1) out[nl].pa = id;
+       if (nr != -1) out[nr].pa = id;
+-      out[id].sep_end = cum;
++      out[id].sep_end = cum - cum0;               // size, see below
+       return id;
+     };
+     integer_t root_out = emit(root, -1);
+     out[root_out].pa = -1;
+ 
+     // The DFS reserves a parent front BEFORE its children, so front IDs are
+-    // in pre-order while columns/sep_end are already in postorder.  Renumber
+-    // fronts into postorder (children before parents) by sorting on sep_end.
++    // in pre-order, while the columns were appended in the postorder of the
++    // output tree (children left to right, then the front).  Renumber the
++    // fronts in that postorder and accumulate their sizes (held in sep_end
++    // so far).  Sorting on the end columns instead would be ambiguous for
++    // the empty fronts: a front without columns of its own (an empty
++    // joiner, or an empty separator of the input tree) would come before a
++    // child ending at the same column and take over its columns, and the
++    // update indices of the fronts below would then point outside their
++    // parent.
+     integer_t no = out.size();
+-    std::vector<integer_t> order(no);
+-    for (integer_t i=0; i<no; i++) order[i] = i;
+-    std::stable_sort(order.begin(), order.end(),
+-                     [&out](integer_t a, integer_t b){
+-                       return out[a].sep_end < out[b].sep_end; });
+-    std::vector<integer_t> nid(no);
+-    for (integer_t i=0; i<no; i++) nid[order[i]] = i;
++    std::vector<integer_t> nid(no), order;
++    order.reserve(no);
++    {
++      std::vector<std::pair<integer_t,int>> st;
++      st.emplace_back(root_out, 0);
++      while (!st.empty()) {
++        integer_t n = st.back().first;
++        int state = st.back().second++;
++        integer_t c = (state == 0) ? out[n].lch : (state == 1) ? out[n].rch : -1;
++        if (state < 2) {
++          if (c != -1) st.emplace_back(c, 0);
++        } else {
++          nid[n] = order.size();
++          order.push_back(n);
++          st.pop_back();
++        }
++      }
++    }
+     std::vector<Separator<integer_t>> res; res.reserve(no);
++    integer_t end = 0;
+     for (integer_t i=0; i<no; i++) {
+       auto& s = out[order[i]];
+-      res.emplace_back(s.sep_end,
++      end += s.sep_end;
++      res.emplace_back(end,
+                        s.pa  == -1 ? -1 : nid[s.pa],
+                        s.lch == -1 ? -1 : nid[s.lch],
+                        s.rch == -1 ? -1 : nid[s.rch]);
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 9c56a73e..5fd827a5 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -43,9 +43,9 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t>
+   FrontDenseMPI<scalar_t,integer_t>::FrontDenseMPI
+   (integer_t sep, integer_t sep_begin, integer_t sep_end,
+-   std::vector<integer_t>& upd, const MPIComm& comm, int P)
++   std::vector<integer_t>& upd, const MPIComm& comm, int P, bool lazy_grid)
+     : FrontMPI<scalar_t,integer_t>
+-    (sep, sep_begin, sep_end, upd, comm, P) {
++    (sep, sep_begin, sep_end, upd, comm, P, lazy_grid) {
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+diff --git a/src/sparse/fronts/FrontDenseMPI.hpp b/src/sparse/fronts/FrontDenseMPI.hpp
+index ca5fc033..de078032 100644
+--- a/src/sparse/fronts/FrontDenseMPI.hpp
++++ b/src/sparse/fronts/FrontDenseMPI.hpp
+@@ -62,7 +62,7 @@ namespace strumpack {
+     FrontDenseMPI(integer_t sep,
+                   integer_t sep_begin, integer_t sep_end,
+                   std::vector<integer_t>& upd,
+-                  const MPIComm& comm, int P);
++                  const MPIComm& comm, int P, bool lazy_grid=false);
+     FrontDenseMPI(const FDMPI_t&) = delete;
+     FrontDenseMPI& operator=(FDMPI_t const&) = delete;
+ 
+diff --git a/src/sparse/fronts/FrontFactory.cpp b/src/sparse/fronts/FrontFactory.cpp
+index 269e9ec2..30afd62a 100644
+--- a/src/sparse/fronts/FrontFactory.cpp
++++ b/src/sparse/fronts/FrontFactory.cpp
+@@ -286,8 +286,11 @@ namespace strumpack {
+     };
+     // (NONE, LOSSLESS, LOSSY or not compiled with HODLR)
+     if (!front) {
++      // without compression only the context of the front's own layout is
++      // used: the other two (4 communicators each) are created on demand
+       front = std::make_unique<FrontDenseMPI<scalar_t,integer_t>>
+-        (s, sbegin, send, upd, comm, P);
++        (s, sbegin, send, upd, comm, P,
++         opts.compression() == CompressionType::NONE);
+       if (root) fc.dense++;
+     }
+     return front;
+diff --git a/src/sparse/fronts/FrontMPI.cpp b/src/sparse/fronts/FrontMPI.cpp
+index 600779e5..bc332d71 100644
+--- a/src/sparse/fronts/FrontMPI.cpp
++++ b/src/sparse/fronts/FrontMPI.cpp
+@@ -36,9 +36,9 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t>
+   FrontMPI<scalar_t,integer_t>::FrontMPI
+   (integer_t sep, integer_t sep_begin, integer_t sep_end,
+-   std::vector<integer_t>& upd, const MPIComm& comm, int P)
++   std::vector<integer_t>& upd, const MPIComm& comm, int P, bool lazy_grid)
+     : F_t(nullptr, nullptr, sep, sep_begin, sep_end, upd),
+-      blacs_grid_(comm, P) {
++      blacs_grid_(comm, P, lazy_grid) {
+   }
+ 
+   template<typename scalar_t,typename integer_t> integer_t
+diff --git a/src/sparse/fronts/FrontMPI.hpp b/src/sparse/fronts/FrontMPI.hpp
+index 8f548d44..192274af 100644
+--- a/src/sparse/fronts/FrontMPI.hpp
++++ b/src/sparse/fronts/FrontMPI.hpp
+@@ -59,7 +59,7 @@ namespace strumpack {
+   public:
+     FrontMPI(integer_t sep, integer_t sep_begin,
+              integer_t sep_end, std::vector<integer_t>& upd,
+-             const MPIComm& comm, int P);
++             const MPIComm& comm, int P, bool lazy_grid=false);
+ 
+     FrontMPI(const FrontMPI&) = delete;
+     FrontMPI& operator=(FrontMPI const&) = delete;
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index 72ba04d7..858896e3 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -82,9 +82,11 @@ namespace strumpack {
+         MPI_Win_unlock_all(shm_win_);
+         MPI_Win_free(&shm_win_);
+         MPI_Comm_free(&shm_comm_);
++        if (shm_leaders_ != MPI_COMM_NULL) MPI_Comm_free(&shm_leaders_);
+       }
+       shm_win_ = MPI_WIN_NULL;
+       shm_comm_ = MPI_COMM_NULL;
++      shm_leaders_ = MPI_COMM_NULL;
+       shm_perm_ = shm_iperm_ = nullptr;
+     }
+   }
+@@ -102,7 +104,7 @@ namespace strumpack {
+     int rank = comm_->rank(), lrank;
+     MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &shm_comm_);
+     MPI_Comm_rank(shm_comm_, &lrank);
+-    MPI_Comm leaders;
++    MPI_Comm& leaders = shm_leaders_;
+     MPI_Comm_split(comm, lrank == 0 ? 0 : MPI_UNDEFINED, rank, &leaders);
+     MPI_Aint bytes = lrank == 0 ? MPI_Aint(2) * MPI_Aint(n_) * MPI_Aint(sizeof(integer_t)) : 0;
+     integer_t* base = nullptr;
+@@ -119,7 +121,6 @@ namespace strumpack {
+       for (integer_t off=0; off<n_; off+=chunk)
+         MPI_Bcast(shm_perm_+off, int(std::min(chunk, n_-off)), mpi_type<integer_t>(), 0, leaders);
+       for (integer_t i=0; i<n_; i++) shm_iperm_[shm_perm_[i]] = i;
+-      MPI_Comm_free(&leaders);
+     }
+     MPI_Win_sync(shm_win_);
+     MPI_Barrier(shm_comm_);
+@@ -487,10 +488,21 @@ namespace strumpack {
+           int(sub_graph_ranges[p].second - sub_graph_ranges[p].first) : 0;
+         displs[p] = (p == 0) ? 0 : displs[p-1] + rcnts[p-1];
+       }
+-      buf.resize(tot);
+-      MPI_Allgatherv
+-        (post.data(), rcnts[rank], mpi_type<integer_t>(), buf.data(),
+-         rcnts.data(), displs.data(), mpi_type<integer_t>(), comm_->comm());
++      if (writer) buf.resize(tot);
++      if (shared) {
++        // only the node leaders need the orderings: gathered on rank 0 and
++        // broadcast to them, instead of to every process
++        MPI_Gatherv
++          (post.data(), rcnts[rank], mpi_type<integer_t>(), buf.data(),
++           rcnts.data(), displs.data(), mpi_type<integer_t>(), 0,
++           comm_->comm());
++        if (writer)
++          MPI_Bcast(buf.data(), int(tot), mpi_type<integer_t>(), 0,
++                    shm_leaders_);
++      } else
++        MPI_Allgatherv
++          (post.data(), rcnts[rank], mpi_type<integer_t>(), buf.data(),
++           rcnts.data(), displs.data(), mpi_type<integer_t>(), comm_->comm());
+       if (writer)
+         for (int p=p0; p<p1; p++) {
+           auto plo = sub_graph_ranges[p].first;
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.hpp b/src/sparse/ordering/MatrixReorderingMPI.hpp
+index 9fbcb39d..93d14023 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.hpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.hpp
+@@ -142,7 +142,7 @@ namespace strumpack {
+   private:
+     const MPIComm* comm_;
+     integer_t n_ = 0;
+-    MPI_Comm shm_comm_ = MPI_COMM_NULL;
++    MPI_Comm shm_comm_ = MPI_COMM_NULL, shm_leaders_ = MPI_COMM_NULL;
+     MPI_Win shm_win_ = MPI_WIN_NULL;
+     integer_t *shm_perm_ = nullptr, *shm_iperm_ = nullptr;
+     void ensure_perm_alloc() {

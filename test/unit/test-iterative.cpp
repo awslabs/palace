@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -12,7 +13,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
+#include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
+#include "linalg/vector.hpp"
 #include "utils/communication.hpp"
 #include "utils/device.hpp"
 #include "utils/timer.hpp"
@@ -400,6 +403,132 @@ int SolveJacobiPcg(const std::type_identity_t<OperType> &op,
   return BlockTimer::GlobalTimer().Counts(Timer::KSP_PRECONDITIONER) - count;
 }
 
+// A diagonal preconditioner which amplifies the first local component by 1e20: GMRES with
+// left preconditioning reduces the preconditioned residual by 1e-20 in one iteration while
+// the true residual of the identity operator is not reduced (false convergence).
+class AmplifyingTestSolver : public Solver<Operator>
+{
+public:
+  void SetOperator(const Operator &op) override {}
+
+  void Mult(const Vector &x, Vector &y) const override
+  {
+    y.SetSize(x.Size());
+    const auto *X = x.HostRead();
+    auto *Y = y.HostWrite();
+    for (int i = 0; i < x.Size(); i++)
+    {
+      Y[i] = (i == 0) ? 1.0e20 * X[i] : X[i];
+    }
+  }
+};
+
+class IdentityTestOperator : public Operator
+{
+public:
+  IdentityTestOperator(int n) : Operator(n) {}
+
+  void Mult(const Vector &x, Vector &y) const override { y = x; }
+};
+
+// The Jacobi preconditioner of TridiagonalTestOperator (with its default stencil), with the
+// local component k amplified by amp: for large amp, GMRES with left preconditioning
+// reduces the preconditioned residual without reducing the true residual.
+class AmplifiedJacobiTestSolver : public Solver<Operator>
+{
+  const double amp;
+  const int k;
+
+public:
+  AmplifiedJacobiTestSolver(double amp, int k) : amp(amp), k(k) {}
+
+  void SetOperator(const Operator &op) override {}
+
+  void Mult(const Vector &x, Vector &y) const override
+  {
+    y.SetSize(x.Size());
+    const auto *X = x.HostRead();
+    auto *Y = y.HostWrite();
+    for (int i = 0; i < x.Size(); i++)
+    {
+      Y[i] = ((i == k) ? amp : 1.0) * X[i] / (4.0 + i % 7);
+    }
+  }
+};
+
+// A diagonal operator (or preconditioner) with the given local diagonal on each process.
+class DiagonalTestOperator : public Solver<Operator>
+{
+  const std::vector<double> d;
+
+public:
+  DiagonalTestOperator(std::vector<double> d) : d(std::move(d))
+  {
+    height = width = static_cast<int>(this->d.size());
+  }
+
+  void SetOperator(const Operator &op) override {}
+
+  void Mult(const Vector &x, Vector &y) const override
+  {
+    y.SetSize(x.Size());
+    const auto *X = x.HostRead();
+    auto *Y = y.HostWrite();
+    for (int i = 0; i < x.Size(); i++)
+    {
+      Y[i] = d[i] * X[i];
+    }
+  }
+};
+
+// The complex diagonal operator with entries 1 + 0.6 sin(g) + 0.1 i cos(g) on the global
+// rows g, except four entries close to zero (and one of them negative) on the first rows:
+// with the identity preconditioner, a cluster around 1 and four outliers which slow down
+// GMRES.
+class OutlierTestOperator : public ComplexOperator
+{
+  std::vector<std::complex<double>> d;
+
+public:
+  OutlierTestOperator(MPI_Comm comm, int n) : ComplexOperator(n), d(n)
+  {
+    int offset = 0;
+    MPI_Exscan(&n, &offset, 1, MPI_INT, MPI_SUM, comm);
+    if (Mpi::Root(comm))
+    {
+      offset = 0;
+    }
+    const std::complex<double> outliers[4] = {
+        {1.0e-3, 0.0}, {2.0e-3, 1.0e-4}, {-1.5e-3, 0.0}, {1.0e-3, 1.0e-3}};
+    for (int i = 0; i < n; i++)
+    {
+      const int g = offset + i;
+      d[i] = (g < 4) ? outliers[g]
+                     : std::complex<double>(1.0 + 0.6 * std::sin(g), 0.1 * std::cos(g));
+    }
+  }
+
+  void Mult(const ComplexVector &x, ComplexVector &y) const override
+  {
+    const auto *XR = x.Real().HostRead(), *XI = x.Imag().HostRead();
+    auto *YR = y.Real().HostWrite(), *YI = y.Imag().HostWrite();
+    for (std::size_t i = 0; i < d.size(); i++)
+    {
+      const std::complex<double> v = d[i] * std::complex<double>(XR[i], XI[i]);
+      YR[i] = v.real();
+      YI[i] = v.imag();
+    }
+  }
+};
+
+class IdentityComplexTestSolver : public Solver<ComplexOperator>
+{
+public:
+  void SetOperator(const ComplexOperator &op) override {}
+
+  void Mult(const ComplexVector &x, ComplexVector &y) const override { y = x; }
+};
+
 }  // namespace
 
 // A zero residual with eps = 0 used to fall through the strict convergence test and
@@ -486,6 +615,306 @@ TEST_CASE("GmresSolver zero residual", "[iterative][Serial][Parallel]")
   }
 }
 
+// An initial guess whose true residual is at least half that of zero (the bound of the
+// adaptive sweep HDM solves) is discarded: the solve is then the solve from zero, bitwise.
+// A better guess is kept, and its solve is not changed by the check.
+TEST_CASE("GmresSolver initial guess check", "[iterative][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  constexpr int n = 50;
+  OutlierTestOperator A(comm, n);
+  IdentityComplexTestSolver B;
+  auto Solve = [&](const ComplexVector &b, ComplexVector &x, bool guess, double tol)
+  {
+    GmresSolver<ComplexOperator> gmres(comm, 0);
+    gmres.SetRelTol(1.0e-10);
+    gmres.SetMaxIter(200);
+    gmres.SetRestartDim(200);
+    gmres.SetOperator(A);
+    gmres.SetPreconditioner(B);
+    gmres.SetInitialGuess(guess);
+    gmres.SetInitialGuessCheck(tol);
+    gmres.Mult(b, x);
+    CHECK(gmres.GetConverged());
+    return gmres.GetNumIterations();
+  };
+  ComplexVector b(n), x0(n), xz(n), x1(n), x2(n);
+  for (auto *v : {&b, &x0, &xz, &x1, &x2})
+  {
+    v->UseDevice(true);
+  }
+  linalg::SetRandom(comm, b, 1);
+  xz = 0.0;
+  const int its_zero = Solve(b, xz, false, 0.0);
+  auto Diff = [&](const ComplexVector &x, const ComplexVector &y)
+  {
+    x2 = x;
+    x2 -= y;
+    return linalg::Norml2(comm, x2);
+  };
+
+  SECTION("Guess no better than zero")
+  {
+    linalg::SetRandom(comm, x0, 2);
+    x0 *= 10.0;
+    x1 = x0;
+    CHECK(Solve(b, x1, true, 0.5) == its_zero);
+    CHECK(Diff(x1, xz) == 0.0);
+  }
+
+  SECTION("Guess with 0.7 times the residual of zero")
+  {
+    x0 = xz;
+    x0 *= 0.3;
+    x1 = x0;
+    CHECK(Solve(b, x1, true, 0.5) == its_zero);
+    CHECK(Diff(x1, xz) == 0.0);
+  }
+
+  SECTION("Guess better than zero")
+  {
+    x0 = xz;
+    x0 *= 0.9;
+    x1 = x0;
+    const int its1 = Solve(b, x1, true, 0.5);
+    ComplexVector x3(n);
+    x3.UseDevice(true);
+    x3 = x0;
+    const int its2 = Solve(b, x3, true, 0.0);
+    CHECK(its1 == its2);
+    CHECK(Diff(x1, x3) == 0.0);
+    CHECK(its1 <= its_zero);
+  }
+}
+
+TEST_CASE("GmresSolver false convergence", "[iterative][Serial][Parallel]")
+{
+  IdentityTestOperator A(3);
+  AmplifyingTestSolver B;
+  GmresSolver<Operator> ksp(Mpi::World(), 0);
+  ksp.SetOperator(A);
+  ksp.SetPreconditioner(B);
+  ksp.SetRelTol(1.0e-12);
+  ksp.SetMaxIter(10);
+  Vector b(3), x(3), r(3);
+  b = 1.0;
+  x = 0.0;
+
+  SECTION("Unchecked")
+  {
+    // Without the check (the default), the garbage solution is reported as converged.
+    ksp.Mult(b, x);
+    CHECK(ksp.GetNumIterations() == 1);
+    CHECK(ksp.GetConverged());
+    CHECK(!ksp.GetFalseConverged());
+    A.Mult(x, r);
+    r -= b;
+    CHECK(linalg::Norml2(Mpi::World(), r) > 0.5 * linalg::Norml2(Mpi::World(), b));
+  }
+
+  SECTION("Checked")
+  {
+    // The check fails after the first iteration. The continuation with right
+    // preconditioning reduces the true residual only far from the iterate (it changes the
+    // amplified component), so the solve is falsely converged and returns the iterate.
+    ksp.SetTrueResidualCheck(0.5);
+    ksp.Mult(b, x);
+    CHECK(ksp.GetNumIterations() > 1);
+    CHECK(!ksp.GetConverged());
+    CHECK(ksp.GetFalseConverged());
+    A.Mult(x, r);
+    r -= b;
+    CHECK(linalg::Norml2(Mpi::World(), r) > 0.5 * linalg::Norml2(Mpi::World(), b));
+  }
+
+  SECTION("Checked with a singular preconditioner")
+  {
+    // A preconditioner which annihilates a component of the residual: the right-
+    // preconditioned continuation cannot reduce the true residual and the solve is falsely
+    // converged.
+    DiagonalTestOperator B0({1.0, 1.0, 0.0});
+    ksp.SetPreconditioner(B0);
+    ksp.SetTrueResidualCheck(0.5);
+    ksp.Mult(b, x);
+    CHECK(!ksp.GetConverged());
+    CHECK(ksp.GetFalseConverged());
+  }
+
+  SECTION("Stiff error of the initial guess")
+  {
+    // A soft (resonant) component amplified 10⁶ times and a stiff one, with a good
+    // preconditioner: the initial guess has an error in the stiff component which the
+    // preconditioned residual does not see (1.5e-12 of norm(B b) after the first iteration)
+    // but whose true residual is about norm(b). GMRES with left preconditioning converges
+    // in one iteration, the check fails and the solve from zero passes it.
+    DiagonalTestOperator A2({1.0e-6, 1.0, 1.0, 1.0e6});
+    DiagonalTestOperator B2({1.1e6, 0.95, 1.02, 0.9e-6});
+    GmresSolver<Operator> ksp2(Mpi::World(), 0);
+    ksp2.SetOperator(A2);
+    ksp2.SetPreconditioner(B2);
+    ksp2.SetRelTol(1.0e-10);
+    ksp2.SetMaxIter(10);
+    ksp2.SetInitialGuess(true);
+    Vector b2(4), x2(4), r2(4);
+    b2 = 1.0;
+    b2[3] = 0.0;
+    x2[0] = 1.0e6 + 1.0e3;  // Exact solution (10⁶, 1, 1, 0) with soft and stiff errors
+    x2[1] = 1.0;
+    x2[2] = 1.0;
+    x2[3] = 1.0e-5;
+    Vector x3(x2);
+    ksp2.Mult(b2, x2);
+    CHECK(ksp2.GetNumIterations() == 1);
+    CHECK(ksp2.GetConverged());
+    A2.Mult(x2, r2);
+    r2 -= b2;
+    CHECK(linalg::Norml2(Mpi::World(), r2) > 0.5 * linalg::Norml2(Mpi::World(), b2));
+
+    ksp2.SetTrueResidualCheck(0.5);
+    ksp2.Mult(b2, x3);
+    CHECK(ksp2.GetNumIterations() > 1);
+    CHECK(ksp2.GetConverged());
+    CHECK(!ksp2.GetFalseConverged());
+    A2.Mult(x3, r2);
+    r2 -= b2;
+    CHECK(linalg::Norml2(Mpi::World(), r2) <= 1.0e-6 * linalg::Norml2(Mpi::World(), b2));
+    CHECK_THAT(x3[0], WithinRel(1.0e6, 1.0e-12));
+    CHECK_THAT(x3[3], WithinAbs(0.0, 1.0e-12));
+  }
+
+  SECTION("Accurate solution with a stiff residual")
+  {
+    // From zero, with a stiff component of the right-hand side whose residual the
+    // preconditioned residual does not see: GMRES with left preconditioning converges in
+    // one iteration to a solution accurate to 3e-10 relative, with a true residual of 0.8
+    // norm(b). One iteration with right preconditioning removes it, changing the solution
+    // by 3e-10 relative: the solution of the left-preconditioned solve is kept.
+    DiagonalTestOperator A4({1.0e-6, 1.0, 1.0, 1.0e6});
+    DiagonalTestOperator B4({1.0e6, 1.0, 1.0, 2.0e-7});
+    GmresSolver<Operator> ksp4(Mpi::World(), 0);
+    ksp4.SetOperator(A4);
+    ksp4.SetPreconditioner(B4);
+    ksp4.SetRelTol(1.0e-10);
+    ksp4.SetMaxIter(10);
+    ksp4.SetTrueResidualCheck(0.5);
+    Vector b4(4), x4(4), r4(4);
+    b4 = 1.0;
+    b4[3] = 400.0;  // Exact solution (10⁶, 1, 1, 4e-4)
+    x4 = 0.0;
+    ksp4.Mult(b4, x4);
+    CHECK(ksp4.GetNumIterations() == 2);
+    CHECK(ksp4.GetConverged());
+    CHECK(!ksp4.GetFalseConverged());
+    CHECK_THAT(x4[0], WithinRel(1.0e6, 1.0e-12));
+    CHECK_THAT(x4[3], WithinAbs(8.0e-5, 1.0e-12));
+    A4.Mult(x4, r4);
+    r4 -= b4;
+    CHECK(linalg::Norml2(Mpi::World(), r4) > 0.5 * linalg::Norml2(Mpi::World(), b4));
+  }
+
+  SECTION("Amplified Jacobi preconditioner")
+  {
+    // A well-conditioned system with a Jacobi preconditioner which amplifies one component:
+    // GMRES with left preconditioning converges at once without reducing the true residual.
+    // The continuation with right preconditioning reduces it by moving the solution by
+    // about its norm, so the solve is falsely converged; without amplification, the check
+    // passes.
+    const int n = 40;
+    TridiagonalTestOperator A5(n);
+    Vector xe(n), b5(n), x5(n);
+    {
+      auto *XE = xe.HostWrite();
+      for (int i = 0; i < n; i++)
+      {
+        XE[i] = 1.0 + 0.1 * i + 0.01 * (Mpi::Rank(Mpi::World()) + 1);
+      }
+    }
+    A5.Mult(xe, b5);
+    for (double amp : {1.0, 1.0e14, 1.0e20})
+    {
+      AmplifiedJacobiTestSolver B5(amp, 3);
+      GmresSolver<Operator> ksp5(Mpi::World(), 0);
+      ksp5.SetOperator(A5);
+      ksp5.SetPreconditioner(B5);
+      ksp5.SetRelTol(1.0e-12);
+      ksp5.SetMaxIter(200);
+      ksp5.SetStagnation(100, 1.0e-3);
+      ksp5.SetTrueResidualCheck(0.5);
+      x5 = 0.0;
+      ksp5.Mult(b5, x5);
+      if (amp == 1.0)
+      {
+        CHECK(ksp5.GetConverged());
+        CHECK(!ksp5.GetFalseConverged());
+        x5 -= xe;
+        CHECK(linalg::Norml2(Mpi::World(), x5) <=
+              1.0e-9 * linalg::Norml2(Mpi::World(), xe));
+      }
+      else
+      {
+        CHECK(!ksp5.GetConverged());
+        CHECK(ksp5.GetFalseConverged());
+      }
+    }
+  }
+
+  SECTION("Stable preconditioner")
+  {
+    // The check passes for a converged solve with a stable preconditioner.
+    SpdTestOperator A2;
+    TridiagonalTestSolver<Operator> B2;
+    GmresSolver<Operator> ksp2(Mpi::World(), 0);
+    ksp2.SetOperator(A2);
+    ksp2.SetPreconditioner(B2);
+    ksp2.SetRelTol(1.0e-12);
+    ksp2.SetMaxIter(10);
+    ksp2.SetTrueResidualCheck(0.5);
+    Vector b2(2), x2(2);
+    b2 = 1.0;
+    x2 = 0.0;
+    ksp2.Mult(b2, x2);
+    CHECK(ksp2.GetConverged());
+    CHECK(!ksp2.GetFalseConverged());
+  }
+}
+
+TEST_CASE("KspSolver allowed false convergence", "[iterative][Serial][Parallel]")
+{
+  // An allowed false convergence returns the invalid solution to the caller, which checks
+  // GetFalseConverged (the HDM solve of an adaptive sweep then solves again from zero). The
+  // preconditioner annihilates a component of the residual, which the right-preconditioned
+  // continuation of the solve cannot reduce.
+  IdentityTestOperator A(3);
+  auto gmres = std::make_unique<GmresSolver<Operator>>(Mpi::World(), 0);
+  gmres->SetRelTol(1.0e-12);
+  gmres->SetMaxIter(10);
+  gmres->SetTrueResidualCheck(0.5);
+  KspSolver ksp(std::move(gmres),
+                std::make_unique<DiagonalTestOperator>(std::vector<double>{1.0, 1.0, 0.0}),
+                "Test");
+  ksp.SetOperators(A, A);
+  ksp.SetAllowFalseConvergence(true);
+  Vector b(3), x(3);
+  b = 1.0;
+  x = 0.0;
+  ksp.Mult(b, x, false);
+  CHECK(ksp.GetFalseConverged());
+  CHECK(!ksp.GetConverged());
+
+  // A stable solve after it is not affected.
+  x = 0.0;
+  ksp.SetAllowFalseConvergence(false);
+  auto gmres2 = std::make_unique<GmresSolver<Operator>>(Mpi::World(), 0);
+  gmres2->SetRelTol(1.0e-12);
+  gmres2->SetMaxIter(10);
+  gmres2->SetTrueResidualCheck(0.5);
+  KspSolver ksp2(std::move(gmres2), nullptr, "Test");
+  ksp2.SetOperators(A, A);
+  ksp2.Mult(b, x);
+  CHECK(ksp2.GetConverged());
+  CHECK(!ksp2.GetFalseConverged());
+}
+
 TEST_CASE("FgmresSolver zero residual", "[iterative][Serial][Parallel]")
 {
   SpdTestOperator A;
@@ -529,6 +958,147 @@ TEST_CASE("CgSolver initial residual with initial guess", "[iterative][Serial][P
   ksp.Mult(b, x);
   const double b_norm = 5.0 * std::sqrt(Mpi::Size(Mpi::World()));
   CHECK_THAT(ksp.GetInitialRes(), WithinRel(b_norm, 1.0e-14));
+}
+
+// With the Jacobi stopping norm, CG stops at the first iterate whose residual r satisfies
+// √(D⁻¹ r, r) <= tol √(D⁻¹ b, b), whatever the preconditioner (here none, or Jacobi), with
+// or without an initial guess.
+TEST_CASE("CgSolver Jacobi stopping norm", "[iterative][Serial][Parallel]")
+{
+  constexpr int n = 100, max_it = 1000;
+  constexpr double tol = 1.0e-6;
+  MPI_Comm comm = Mpi::World();
+  TridiagonalTestOperator A(n);
+  ComplexWrapperOperator Ac(&A, nullptr);
+  Vector dinv;
+  A.AssembleDiagonal(dinv);
+  dinv.Reciprocal();
+
+  auto Check =
+      [&]<OperatorType OperType, typename VecType>(const OperType &op, const VecType &b)
+  {
+    auto JacobiNorm = [&](const VecType &v)
+    {
+      double s = 0.0;
+      for (int i = 0; i < n; i++)
+      {
+        if constexpr (std::is_same_v<VecType, ComplexVector>)
+        {
+          s += (v.Real()[i] * v.Real()[i] + v.Imag()[i] * v.Imag()[i]) * dinv[i];
+        }
+        else
+        {
+          s += v[i] * v[i] * dinv[i];
+        }
+      }
+      Mpi::GlobalSum(1, &s, comm);
+      return std::sqrt(s);
+    };
+    auto ResidualNorm = [&](const VecType &x)
+    {
+      VecType r(n);
+      op.Mult(x, r);
+      r -= b;
+      return JacobiNorm(r);
+    };
+    struct Result
+    {
+      int its;
+      double initial, final;
+      bool converged;
+    };
+    auto Solve = [&](const Solver<OperType> *B, bool jacobi_norm, int its, double rel_tol,
+                     VecType &x, bool guess = false)
+    {
+      CgSolver<OperType> ksp(comm, 0);
+      ksp.SetOperator(op);
+      if (B)
+      {
+        ksp.SetPreconditioner(*B);
+      }
+      ksp.SetJacobiStoppingNorm(jacobi_norm ? &dinv : nullptr);
+      ksp.SetRelTol(rel_tol);
+      ksp.SetAbsTol(0.0);
+      ksp.SetMaxIter(its);
+      ksp.SetInitialGuess(guess);
+      ksp.Mult(b, x);
+      return Result{ksp.GetNumIterations(), ksp.GetInitialRes(), ksp.GetFinalRes(),
+                    ksp.GetConverged()};
+    };
+    const double b_norm = JacobiNorm(b);
+    VecType x(n), y(n);
+    x = 0.0;
+    const auto res = Solve(nullptr, true, max_it, tol, x);
+    CHECK(res.converged);
+    CHECK_THAT(res.initial, WithinRel(b_norm, 1.0e-12));
+    CHECK(res.final <= tol * b_norm);
+    CHECK_THAT(res.final, WithinRel(ResidualNorm(x), 1.0e-6));
+
+    // The previous iterate does not satisfy the stopping test.
+    REQUIRE(res.its > 1);
+    y = 0.0;
+    Solve(nullptr, true, res.its - 1, 0.0, y);
+    CHECK(ResidualNorm(y) > tol * b_norm);
+
+    // The default norm differs.
+    y = 0.0;
+    CHECK(std::abs(Solve(nullptr, false, max_it, tol, y).initial - b_norm) > 0.1 * b_norm);
+
+    // With an initial guess, the tolerance stays relative to the norm of b.
+    for (int i = 0; i < n; i++)
+    {
+      if constexpr (std::is_same_v<VecType, ComplexVector>)
+      {
+        y.Real()[i] = 0.1 * std::cos(i);
+        y.Imag()[i] = -0.2 * std::sin(i);
+      }
+      else
+      {
+        y[i] = 0.1 * std::cos(i);
+      }
+    }
+    const double r0_norm = ResidualNorm(y);
+    REQUIRE(std::abs(r0_norm - b_norm) > 0.01 * b_norm);
+    const auto res_guess = Solve(nullptr, true, max_it, tol, y, true);
+    CHECK(res_guess.converged);
+    CHECK_THAT(res_guess.initial, WithinRel(b_norm, 1.0e-12));
+    CHECK(res_guess.final <= tol * b_norm);
+    CHECK_THAT(res_guess.final, WithinRel(ResidualNorm(y), 1.0e-6));
+
+    // With Jacobi preconditioning, the stopping test does not change.
+    JacobiSmoother<OperType> jacobi(comm);
+    jacobi.SetOperator(op);
+    x = 0.0;
+    y = 0.0;
+    const auto res_jacobi = Solve(&jacobi, true, max_it, tol, x);
+    const auto res_ref = Solve(&jacobi, false, max_it, tol, y);
+    CHECK(res_jacobi.its == res_ref.its);
+    CHECK_THAT(res_jacobi.initial, WithinRel(res_ref.initial, 1.0e-12));
+    CHECK_THAT(res_jacobi.final, WithinRel(res_ref.final, 1.0e-10));
+  };
+
+  // The same right-hand side on all processes, so that a missing reduction of the norm
+  // fails the checks rather than letting the processes disagree on convergence.
+  SECTION("Real")
+  {
+    Vector b(n);
+    for (int i = 0; i < n; i++)
+    {
+      b[i] = std::sin(1.0 + i);
+    }
+    Check(static_cast<const Operator &>(A), b);
+  }
+
+  SECTION("Complex")
+  {
+    ComplexVector b(n);
+    for (int i = 0; i < n; i++)
+    {
+      b.Real()[i] = std::sin(1.0 + i);
+      b.Imag()[i] = std::cos(2.0 * i);
+    }
+    Check(static_cast<const ComplexOperator &>(Ac), b);
+  }
 }
 
 TEST_CASE("CgSolver zero residual (complex)", "[iterative][Serial][Parallel]")
@@ -748,6 +1318,150 @@ TEST_CASE("CgSolver local sizes", "[iterative][Serial][Parallel]")
         }
       }
     }
+  }
+}
+
+// The upper bidiagonal stencil [a + r cos(θᵢ + t), s] on the local rows of each process,
+// with θᵢ = 2π frac(i φ) for the golden ratio φ: with the imaginary part r sin(θᵢ) (a = 0,
+// s = 0, t = -π/2), the eigenvalues fill the circle of radius r around a, and GMRES
+// converges at the rate r.
+class BidiagonalTestOperator : public Operator
+{
+  const double a, r, s, t;
+
+public:
+  BidiagonalTestOperator(int n, double a, double r, double s, double t = 0.0)
+    : Operator(n), a(a), r(r), s(s), t(t)
+  {
+  }
+
+  void AssembleDiagonal(Vector &diag) const override
+  {
+    diag.SetSize(height);
+    auto *D = diag.HostWrite();
+    for (int i = 0; i < height; i++)
+    {
+      D[i] = a + r * std::cos(2.0 * M_PI * std::fmod(0.6180339887498949 * i, 1.0) + t);
+    }
+  }
+
+  void Mult(const Vector &x, Vector &y) const override
+  {
+    y.SetSize(height);
+    const auto *X = x.HostRead();
+    auto *Y = y.HostWrite();
+    for (int i = 0; i < height; i++)
+    {
+      const double d =
+          a + r * std::cos(2.0 * M_PI * std::fmod(0.6180339887498949 * i, 1.0) + t);
+      Y[i] = d * X[i] + ((i < height - 1) ? s * X[i + 1] : 0.0);
+    }
+  }
+};
+
+// Solve with MGS, CGS and CGS2 (delayed reorthogonalization, one reduction per iteration):
+// CGS2 needs the same number of iterations as MGS and reaches the same solution.
+template <typename OperType>
+void CheckGmresOrthogonalization(const OperType &A, const Solver<OperType> *B,
+                                 bool flexible, PreconditionerSide side, int restart,
+                                 double tol)
+{
+  using VecType =
+      std::conditional_t<std::is_same_v<OperType, ComplexOperator>, ComplexVector, Vector>;
+  MPI_Comm comm = Mpi::World();
+  const int n = A.Height();
+  VecType b(n), r(n), Br(n), Bb(n);
+  b.UseDevice(true);
+  linalg::SetRandom(comm, b, 7);
+  const std::array<Orthogonalization, 3> types = {
+      Orthogonalization::MGS, Orthogonalization::CGS, Orthogonalization::CGS2};
+  std::array<int, 3> its = {};
+  std::array<VecType, 3> xs;
+  for (int k = 0; k < 3; k++)
+  {
+    CAPTURE(k, flexible, restart);
+    std::unique_ptr<GmresSolver<OperType>> ksp;
+    if (flexible)
+    {
+      ksp = std::make_unique<FgmresSolver<OperType>>(comm, 0);
+    }
+    else
+    {
+      ksp = std::make_unique<GmresSolver<OperType>>(comm, 0);
+      ksp->SetPreconditionerSide(side);
+    }
+    ksp->SetOperator(A);
+    if (B)
+    {
+      ksp->SetPreconditioner(*B);
+    }
+    ksp->SetOrthogonalization(types[k]);
+    ksp->SetRelTol(tol);
+    ksp->SetMaxIter(1000);
+    if (restart > 0)
+    {
+      ksp->SetRestartDim(restart);
+    }
+    xs[k].SetSize(n);
+    xs[k].UseDevice(true);
+    xs[k] = 0.0;
+    ksp->Mult(b, xs[k]);
+    CHECK(ksp->GetConverged());
+    its[k] = ksp->GetNumIterations();
+
+    // The true (preconditioned for left preconditioning) residual.
+    A.Mult(xs[k], r);
+    r -= b;
+    const bool left = (B && !flexible && side == PreconditionerSide::LEFT);
+    if (left)
+    {
+      B->Mult(r, Br);
+      B->Mult(b, Bb);
+    }
+    const double res =
+        linalg::Norml2(comm, left ? Br : r) / linalg::Norml2(comm, left ? Bb : b);
+    if (types[k] != Orthogonalization::CGS)  // CGS loses orthogonality at these tolerances
+    {
+      CHECK(res <= 10.0 * tol);
+    }
+  }
+  CAPTURE(its[0], its[1], its[2]);
+  CHECK(its[0] > 5);
+  CHECK(std::abs(its[2] - its[0]) <= 1);
+  VecType d(n);
+  d = xs[2];
+  d -= xs[0];
+  CHECK(linalg::Norml2(comm, d) <= 1.0e-6 * linalg::Norml2(comm, xs[0]));
+}
+
+TEST_CASE("GmresSolver orthogonalization", "[iterative][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int n = 400 + 37 * Mpi::Rank(comm);
+  BidiagonalTestOperator Ar(n, 1.0, 0.8, 0.3), Ai(n, 0.0, 0.8, 0.0, -0.5 * M_PI);
+  ComplexWrapperOperator A(&Ar, &Ai);
+  JacobiSmoother<Operator> jacobi(comm);
+  jacobi.SetOperator(Ar);
+  TridiagonalTestSolver<ComplexOperator> ctridiagonal;
+  for (double tol : {1.0e-10, 1.0e-12})
+  {
+    CAPTURE(tol);
+    CheckGmresOrthogonalization<Operator>(Ar, nullptr, false, PreconditionerSide::LEFT, 0,
+                                          tol);
+    CheckGmresOrthogonalization<Operator>(Ar, &jacobi, false, PreconditionerSide::LEFT, 0,
+                                          tol);
+    CheckGmresOrthogonalization<ComplexOperator>(A, nullptr, false,
+                                                 PreconditionerSide::LEFT, 0, tol);
+    CheckGmresOrthogonalization<ComplexOperator>(A, &ctridiagonal, false,
+                                                 PreconditionerSide::LEFT, 0, tol);
+    CheckGmresOrthogonalization<ComplexOperator>(A, &ctridiagonal, false,
+                                                 PreconditionerSide::RIGHT, 0, tol);
+    CheckGmresOrthogonalization<ComplexOperator>(A, &ctridiagonal, true,
+                                                 PreconditionerSide::RIGHT, 0, tol);
+    CheckGmresOrthogonalization<ComplexOperator>(A, &ctridiagonal, false,
+                                                 PreconditionerSide::LEFT, 25, tol);
+    CheckGmresOrthogonalization<ComplexOperator>(A, &ctridiagonal, true,
+                                                 PreconditionerSide::RIGHT, 25, tol);
   }
 }
 

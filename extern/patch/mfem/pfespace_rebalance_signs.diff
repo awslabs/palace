@@ -1,0 +1,368 @@
+diff --git a/fem/pfespace.cpp b/fem/pfespace.cpp
+index 5e6c80561b..fcf66ece24 100644
+--- a/fem/pfespace.cpp
++++ b/fem/pfespace.cpp
+@@ -4770,11 +4770,11 @@ ParFiniteElementSpace::RebalanceMatrix(int old_ndofs,
+    HYPRE_BigInt old_offset = HYPRE_AssumedPartitionCheck()
+                              ? old_dof_offsets[0] : old_dof_offsets[MyRank];
+ 
+-   // send old DOFs of elements we used to own
++   // send old DOFs (and face orientations) of elements we used to own
+    ParNCMesh* old_pncmesh = pmesh->pncmesh;
+-   old_pncmesh->SendRebalanceDofs(old_ndofs, *old_elem_dof, old_offset, this);
++   old_pncmesh->SendRebalanceDofs(old_ndofs, *old_elem_dof, old_offset, this,
++                                  old_elem_fos);
+ 
+-   Array<int> dofs;
+    int vsize = GetVSize();
+ 
+    const Array<int> &old_index = old_pncmesh->GetRebalanceOldIndex();
+@@ -4782,94 +4782,147 @@ ParFiniteElementSpace::RebalanceMatrix(int old_ndofs,
+                "Mesh::Rebalance was not called before "
+                "ParFiniteElementSpace::RebalanceMatrix");
+ 
+-   // prepare the local (diagonal) part of the matrix
+-   HYPRE_Int* i_diag = make_i_array<HYPRE_Int>(vsize);
+-   for (int i = 0; i < pmesh->GetNE(); i++)
+-   {
+-      if (old_index[i] >= 0) // we had this element before
++   // The values of an element are the same before and after: with its local
++   // DOFs u_loc = T^{-1} S u (S: signs of the element DOFs, T: DofTransformation
++   // for the orientations of its faces), the new DOFs are
++   //    u_new = S_new T_new T_old^{-1} S_old u_old.
++   // Each row of the matrix (a new DOF) is set from one element which has it:
++   // one we kept if there is any, else the last one received from another
++   // process.
++   Array<int> row_begin(vsize), row_end(vsize);
++   Array<char> row_local(vsize);
++   row_begin = -1;
++   row_local = 0;
++   std::vector<HYPRE_BigInt> cols;
++   std::vector<real_t> vals;
++   cols.reserve(vsize);
++   vals.reserve(vsize);
++
++   Array<int> dofs, old_fo;
++   Array<long> old_vdofs;
++   DofTransformation doftrans, old_doftrans;
++   DenseMatrix M;
++   Vector col;
++   auto add_element = [&](int elem, bool local)
++   {
++      GetElementDofs(elem, dofs, doftrans);
++      doftrans.SetVDim(1);
++      old_doftrans.SetVDim(1);
++      const int nd = dofs.Size();
++      bool transform = !doftrans.IsIdentity() && old_fo.Size() > 0;
++      if (transform)
++      {
++         const Array<int> &fo = doftrans.GetFaceOrientations();
++         MFEM_ASSERT(fo.Size() == old_fo.Size(), "");
++         transform = false;
++         for (int k = 0; k < fo.Size(); k++)
++         {
++            if (fo[k] != old_fo[k]) { transform = true; break; }
++         }
++      }
++      if (transform)
+       {
+-         const int* old_dofs = old_elem_dof->GetRow(old_index[i]);
+-         GetElementDofs(i, dofs);
+-
+-         for (int vd = 0; vd < vdim; vd++)
++         old_doftrans.SetDofTransformation(doftrans.GetDofTransformation());
++         old_doftrans.SetFaceOrientations(old_fo);
++         M.SetSize(nd);
++         col.SetSize(nd);
++         for (int j = 0; j < nd; j++)
+          {
+-            for (int j = 0; j < dofs.Size(); j++)
+-            {
+-               const int row = UnsignIndex(DofToVDof(dofs[j], vd));
+-               const int col = UnsignIndex(DofToVDof(old_dofs[j], vd,
+-                                                     old_ndofs));
+-               i_diag[row] = col;
+-            }
++            col = 0.0;
++            col(j) = 1.0;
++            old_doftrans.InvTransformPrimal(col);
++            doftrans.TransformPrimal(col);
++            M.SetCol(j, col);
+          }
+       }
+-   }
+-   HYPRE_Int* j_diag = make_j_array(i_diag, vsize);
+-
+-   // receive old DOFs for elements we obtained from others in Rebalance
+-   Array<int> new_elements;
+-   Array<long> old_remote_dofs;
+-   old_pncmesh->RecvRebalanceDofs(new_elements, old_remote_dofs);
+-
+-   // create the off-diagonal part of the matrix
+-   HYPRE_BigInt* i_offd = make_i_array<HYPRE_BigInt>(vsize);
+-   for (int i = 0, pos = 0; i < new_elements.Size(); i++)
+-   {
+-      GetElementDofs(new_elements[i], dofs);
+-      const long* old_dofs = &old_remote_dofs[pos];
+-      pos += dofs.Size() * vdim;
+-
+       for (int vd = 0; vd < vdim; vd++)
+       {
+-         for (int j = 0; j < dofs.Size(); j++)
++         for (int j = 0; j < nd; j++)
+          {
+-            const int row = UnsignIndex(DofToVDof(dofs[j], vd));
+-            if (i_diag[row] == i_diag[row+1]) // diag row empty?
++            int row = DofToVDof(dofs[j], vd);
++            const real_t row_sign = (row >= 0) ? 1.0 : -1.0;
++            row = UnsignIndex(row);
++            if (row_local[row]) { continue; }
++            row_local[row] = local;
++            row_begin[row] = static_cast<int>(cols.size());
++            for (int k = (transform ? 0 : j); k < (transform ? nd : j + 1); k++)
+             {
+-               i_offd[row] = old_dofs[j + vd * dofs.Size()];
++               const real_t m = transform ? M(j, k) : 1.0;
++               if (m == 0.0) { continue; }
++               const long old = old_vdofs[k + vd * nd];
++               cols.push_back((old >= 0) ? old : (-1 - old));
++               vals.push_back(row_sign * m * ((old >= 0) ? 1.0 : -1.0));
+             }
++            row_end[row] = static_cast<int>(cols.size());
+          }
+       }
+-   }
+-   HYPRE_BigInt* j_offd = make_j_array(i_offd, vsize);
+-
+-#ifndef HYPRE_MIXEDINT
+-   HYPRE_Int *i_offd_hi = i_offd;
+-#else
+-   // Copy of i_offd array as array of HYPRE_Int
+-   HYPRE_Int *i_offd_hi = Memory<HYPRE_Int>(vsize + 1);
+-   std::copy(i_offd, i_offd + vsize + 1, i_offd_hi);
+-   Memory<HYPRE_BigInt>(i_offd, vsize + 1, true).Delete();
+-#endif
+-
+-   // create the offd column map
+-   int offd_cols = i_offd_hi[vsize];
+-   Array<Pair<HYPRE_BigInt, int> > cmap_offd(offd_cols);
+-   for (int i = 0; i < offd_cols; i++)
+-   {
+-      cmap_offd[i].one = j_offd[i];
+-      cmap_offd[i].two = i;
+-   }
+-
+-#ifndef HYPRE_MIXEDINT
+-   HYPRE_Int *j_offd_hi = j_offd;
+-#else
+-   HYPRE_Int *j_offd_hi = Memory<HYPRE_Int>(offd_cols);
+-   Memory<HYPRE_BigInt>(j_offd, offd_cols, true).Delete();
+-#endif
+-
+-   SortPairs<HYPRE_BigInt, int>(cmap_offd, offd_cols);
++   };
+ 
+-   HYPRE_BigInt* cmap = Memory<HYPRE_BigInt>(offd_cols);
+-   for (int i = 0; i < offd_cols; i++)
++   // the local part: elements we had before
++   for (int i = 0; i < pmesh->GetNE(); i++)
+    {
+-      cmap[i] = cmap_offd[i].one;
+-      j_offd_hi[cmap_offd[i].two] = i;
++      if (old_index[i] < 0) { continue; }
++      const int* old_dofs = old_elem_dof->GetRow(old_index[i]);
++      const int nd = old_elem_dof->RowSize(old_index[i]);
++      old_vdofs.SetSize(nd * vdim);
++      for (int vd = 0; vd < vdim; vd++)
++      {
++         for (int j = 0; j < nd; j++)
++         {
++            const long old = DofToVDof(old_dofs[j], vd, old_ndofs);
++            old_vdofs[j + vd * nd] = (old >= 0) ? (old_offset + old)
++                                     /*      */ : (-1 - (old_offset + (-1 - old)));
++         }
++      }
++      if (old_elem_fos) { old_elem_fos->GetRow(old_index[i], old_fo); }
++      else { old_fo.SetSize(0); }
++      add_element(i, true);
+    }
+ 
+-   HypreParMatrix *M;
+-   M = new HypreParMatrix(MyComm, MyRank, NRanks, dof_offsets, old_dof_offsets,
+-                          i_diag, j_diag, i_offd_hi, j_offd_hi, cmap, offd_cols);
+-   return M;
++   // receive old DOFs for elements we obtained from others in Rebalance
++   Array<int> new_elements, old_remote_fos;
++   Array<long> old_remote_dofs;
++   old_pncmesh->RecvRebalanceDofs(new_elements, old_remote_dofs,
++                                  &old_remote_fos);
++
++   for (int i = 0, pos = 0, fpos = 0; i < new_elements.Size(); i++)
++   {
++      const int nd = elem_dof->RowSize(new_elements[i]);
++      old_vdofs.SetSize(nd * vdim);
++      for (int j = 0; j < nd * vdim; j++) { old_vdofs[j] = old_remote_dofs[pos + j]; }
++      pos += nd * vdim;
++      old_fo.SetSize(0);
++      if (old_remote_fos.Size() && elem_fos)
++      {
++         const int nf = elem_fos->RowSize(new_elements[i]);
++         old_fo.SetSize(nf);
++         for (int j = 0; j < nf; j++) { old_fo[j] = old_remote_fos[fpos + j]; }
++         fpos += nf;
++      }
++      add_element(new_elements[i], false);
++   }
++
++   // assemble the rows
++   Array<int> I(vsize + 1);
++   std::vector<HYPRE_BigInt> J;
++   std::vector<real_t> data;
++   J.reserve(cols.size());
++   data.reserve(cols.size());
++   for (int i = 0; i < vsize; i++)
++   {
++      I[i] = static_cast<int>(J.size());
++      if (row_begin[i] < 0) { continue; }
++      J.insert(J.end(), cols.begin() + row_begin[i], cols.begin() + row_end[i]);
++      data.insert(data.end(), vals.begin() + row_begin[i],
++                  vals.begin() + row_end[i]);
++   }
++   I[vsize] = static_cast<int>(J.size());
++
++   const int last = HYPRE_AssumedPartitionCheck() ? 2 : NRanks;
++   return new HypreParMatrix(MyComm, vsize, dof_offsets[last],
++                             old_dof_offsets[last], I.GetData(), J.data(),
++                             data.data(), dof_offsets.GetData(),
++                             old_dof_offsets.GetData());
+ }
+ 
+ HypreParMatrix*
+diff --git a/mesh/pncmesh.cpp b/mesh/pncmesh.cpp
+index f4d03ba19c..bf5b255e1f 100644
+--- a/mesh/pncmesh.cpp
++++ b/mesh/pncmesh.cpp
+@@ -3019,7 +3019,8 @@ void ParNCMesh::RedistributeElements(Array<int> &new_ranks, int target_elements,
+ void ParNCMesh::SendRebalanceDofs(int old_ndofs,
+                                   const Table &old_element_dofs,
+                                   long old_global_offset,
+-                                  FiniteElementSpace *space)
++                                  FiniteElementSpace *space,
++                                  const Table *old_element_fos)
+ {
+    Array<int> dofs;
+    int vdim = space->GetVDim();
+@@ -3030,6 +3031,7 @@ void ParNCMesh::SendRebalanceDofs(int old_ndofs,
+    {
+       RebalanceDofMessage &msg = it->second;
+       msg.dofs.clear();
++      msg.fos.clear();
+       int ne = static_cast<int>(msg.elem_ids.size());
+       if (ne)
+       {
+@@ -3040,6 +3042,12 @@ void ParNCMesh::SendRebalanceDofs(int old_ndofs,
+          old_element_dofs.GetRow(msg.elem_ids[i], dofs);
+          space->DofsToVDofs(dofs, old_ndofs);
+          msg.dofs.insert(msg.dofs.end(), dofs.begin(), dofs.end());
++         if (old_element_fos)
++         {
++            const int *fos = old_element_fos->GetRow(msg.elem_ids[i]);
++            msg.fos.insert(msg.fos.end(), fos,
++                           fos + old_element_fos->RowSize(msg.elem_ids[i]));
++         }
+       }
+       msg.dof_offset = old_global_offset;
+    }
+@@ -3049,7 +3057,8 @@ void ParNCMesh::SendRebalanceDofs(int old_ndofs,
+ }
+ 
+ 
+-void ParNCMesh::RecvRebalanceDofs(Array<int> &elements, Array<long> &dofs)
++void ParNCMesh::RecvRebalanceDofs(Array<int> &elements, Array<long> &dofs,
++                                  Array<int> *fos)
+ {
+    // receive from the same ranks as in last Rebalance()
+    RebalanceDofMessage::RecvAll(recv_rebalance_dofs, MyComm);
+@@ -3066,6 +3075,7 @@ void ParNCMesh::RecvRebalanceDofs(Array<int> &elements, Array<long> &dofs)
+ 
+    elements.SetSize(ne);
+    dofs.SetSize(nd);
++   if (fos) { fos->SetSize(0); }
+ 
+    // copy element indices and their DOFs
+    ne = nd = 0;
+@@ -3078,7 +3088,14 @@ void ParNCMesh::RecvRebalanceDofs(Array<int> &elements, Array<long> &dofs)
+       }
+       for (unsigned i = 0; i < msg.dofs.size(); i++)
+       {
+-         dofs[nd++] = msg.dof_offset + msg.dofs[i];
++         // the element DOFs are signed: -1-dof stands for dof with a minus sign
++         const long dof = msg.dofs[i];
++         dofs[nd++] = (dof >= 0) ? (msg.dof_offset + dof)
++                      /*      */ : (-1 - (msg.dof_offset + (-1 - dof)));
++      }
++      if (fos)
++      {
++         fos->Append(msg.fos.data(), static_cast<int>(msg.fos.size()));
+       }
+    }
+ 
+@@ -3723,6 +3740,7 @@ void ParNCMesh::RebalanceDofMessage::Encode(int)
+    eset.Dump(stream);
+    write<long>(stream, dof_offset);
+    write_dofs(stream, dofs);
++   write_dofs(stream, fos);
+ 
+    stream.str().swap(data);
+ }
+@@ -3734,6 +3752,7 @@ void ParNCMesh::RebalanceDofMessage::Decode(int)
+    eset.Load(stream);
+    dof_offset = read<long>(stream);
+    read_dofs(stream, dofs);
++   read_dofs(stream, fos);
+ 
+    data.clear();
+ 
+@@ -3792,7 +3811,7 @@ void ParNCMesh::Trim()
+ 
+ std::size_t ParNCMesh::RebalanceDofMessage::MemoryUsage() const
+ {
+-   return (elem_ids.capacity() + dofs.capacity()) * sizeof(int);
++   return (elem_ids.capacity() + dofs.capacity() + fos.capacity()) * sizeof(int);
+ }
+ 
+ template<typename K, typename V>
+diff --git a/mesh/pncmesh.hpp b/mesh/pncmesh.hpp
+index 3c3a7a76ef..fcb6ab5f8a 100644
+--- a/mesh/pncmesh.hpp
++++ b/mesh/pncmesh.hpp
+@@ -232,11 +232,18 @@ public:
+    bool IsParallel() const override { return NRanks > 1; }
+ 
+    /// Use the communication pattern from last Rebalance() to send element DOFs.
++   /** With @a old_element_fos, the face orientations of the elements (see
++       FiniteElementSpace::GetElementToFaceOrientationTable()) are sent too. */
+    void SendRebalanceDofs(int old_ndofs, const Table &old_element_dofs,
+-                          long old_global_offset, FiniteElementSpace* space);
++                          long old_global_offset, FiniteElementSpace* space,
++                          const Table *old_element_fos = nullptr);
+ 
+    /// Receive element DOFs sent by SendRebalanceDofs().
+-   void RecvRebalanceDofs(Array<int> &elements, Array<long> &dofs);
++   /** The global DOF indices keep the sign encoding of the element DOFs
++       (-1-dof for a DOF used with a negative sign). The face orientations of
++       the elements, if they were sent, are returned in @a fos. */
++   void RecvRebalanceDofs(Array<int> &elements, Array<long> &dofs,
++                          Array<int> *fos = nullptr);
+ 
+    /** Get previous indices (pre-Rebalance) of current elements. Index of -1
+        indicates that an element didn't exist in the mesh before. */
+@@ -581,7 +588,7 @@ protected: // implementation
+    class RebalanceDofMessage : public VarMessage<VarMessageTag::REBALANCE_DOF_VM>
+    {
+    public:
+-      std::vector<int> elem_ids, dofs;
++      std::vector<int> elem_ids, dofs, fos;
+       long dof_offset;
+ 
+       void SetElements(const Array<int> &elems, NCMesh *ncmesh);

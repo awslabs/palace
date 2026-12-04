@@ -42,9 +42,6 @@ MumpsSolver::MumpsSolver(MPI_Comm comm, MatrixSymmetry sym, SymbolicFactorizatio
     case SymbolicFactorization::METIS:
       SetReorderingStrategy(mfem::MUMPSSolver::METIS);
       break;
-    case SymbolicFactorization::PARMETIS:
-      SetReorderingStrategy(mfem::MUMPSSolver::PARMETIS);
-      break;
     case SymbolicFactorization::SCOTCH:
       SetReorderingStrategy(mfem::MUMPSSolver::SCOTCH);
       break;
@@ -58,6 +55,7 @@ MumpsSolver::MumpsSolver(MPI_Comm comm, MatrixSymmetry sym, SymbolicFactorizatio
     case SymbolicFactorization::RCM:
       SetReorderingStrategy(mfem::MUMPSSolver::AMD);
       break;
+    case SymbolicFactorization::PARTITION:
     case SymbolicFactorization::DEFAULT:
       SetReorderingStrategy(mfem::MUMPSSolver::AUTOMATIC);  // Should have good default
       break;

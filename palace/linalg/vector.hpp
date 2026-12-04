@@ -283,6 +283,43 @@ inline std::array<double, M> HostSums(int begin, int end, Function &&f)
   return sum;
 }
 
+// Fused kernels for Gram-Schmidt orthogonalization against the basis V[0], ..., V[m - 1]:
+// on the host, each call streams every basis vector once, by chunks, while the chunks of x
+// and y stay in cache.
+
+// Calculate the local inner products hx[j] = V[j]ᴴ x and, if y is given, hy[j] = V[j]ᴴ y
+// for j < m. If extra is given, also extra[0] = xᴴ x and, with y, extra[1] = xᴴ y and
+// extra[2] = yᴴ y.
+void LocalMultiDot(const std::vector<Vector> &V, int m, const Vector &x, const Vector *y,
+                   double *hx, double *hy, double *extra = nullptr);
+void LocalMultiDot(const std::vector<ComplexVector> &V, int m, const ComplexVector &x,
+                   const ComplexVector *y, std::complex<double> *hx,
+                   std::complex<double> *hy, std::complex<double> *extra = nullptr);
+
+// Calculate x = sx (x - Σⱼ hx[j] V[j]) (only the scaling if hx is null) and, if y is given,
+// y = sy (y - Σⱼ hy[j] V[j] - gy x) with the updated x. Returns the local squared norm of
+// the updated y, or of the updated x without y. For complex vectors with both x and y updated
+// from the basis, chunk > 0 is the chunk length (the default suits one updated vector).
+double MultiSubtract(const std::vector<Vector> &V, int m, Vector &x, const double *hx,
+                     double sx, Vector *y = nullptr, const double *hy = nullptr,
+                     double gy = 0.0, double sy = 1.0);
+double MultiSubtract(const std::vector<ComplexVector> &V, int m, ComplexVector &x,
+                     const std::complex<double> *hx, double sx, ComplexVector *y = nullptr,
+                     const std::complex<double> *hy = nullptr,
+                     std::complex<double> gy = 0.0, double sy = 1.0, int chunk = 0);
+
+// Calculate the local inner products h[j + m b] = V[j]ᴴ W[b] for j < m and every vector of
+// W and, if g is given, g[b] = W[0]ᴴ W[b]: on the host, one pass over the basis, by chunks,
+// for all the vectors of W together.
+void LocalBlockDot(const std::vector<ComplexVector> &V, int m,
+                   const std::vector<const ComplexVector *> &W, std::complex<double> *h,
+                   std::complex<double> *g = nullptr);
+
+// Replace V[i] by Σⱼ q[j + m i] V[j] (j < m) for i < r <= m: on the host, in place and by
+// chunks.
+void BasisTransform(std::vector<ComplexVector> &V, int m, int r,
+                    const std::complex<double> *q);
+
 // Calculate the parallel inner product yᴴ x or yᵀ x.
 template <typename VecType>
 inline auto Dot(MPI_Comm comm, const VecType &x, const VecType &y)

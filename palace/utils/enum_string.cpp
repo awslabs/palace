@@ -55,6 +55,7 @@ PALACE_ENUM_STRING_DEFINE(ProblemType, {{ProblemType::DRIVEN, "Driven"},
 // on either string still maps to the same underlying value as the alias.
 PALACE_ENUM_STRING_DEFINE(EigenSolverBackend, {{EigenSolverBackend::SLEPC, "SLEPc"},
                                                {EigenSolverBackend::ARPACK, "ARPACK"},
+                                               {EigenSolverBackend::DAVIDSON, "Davidson"},
                                                {EigenSolverBackend::DEFAULT, "Default"}})
 
 PALACE_ENUM_STRING_DEFINE(NonlinearEigenSolver, {{NonlinearEigenSolver::HYBRID, "Hybrid"},
@@ -112,6 +113,12 @@ PALACE_ENUM_STRING_DEFINE(MultigridCoarsening,
                           {{MultigridCoarsening::LINEAR, "Linear"},
                            {MultigridCoarsening::LOGARITHMIC, "Logarithmic"}})
 
+PALACE_ENUM_STRING_DEFINE(MultigridAuxiliaryResidual,
+                          {{MultigridAuxiliaryResidual::DEFAULT, "Default"},
+                           {MultigridAuxiliaryResidual::EXACT, "Exact"},
+                           {MultigridAuxiliaryResidual::UPDATED, "Updated"},
+                           {MultigridAuxiliaryResidual::LAGGED, "Lagged"}})
+
 PALACE_ENUM_STRING_DEFINE(PreconditionerSide, {{PreconditionerSide::DEFAULT, "Default"},
                                                {PreconditionerSide::RIGHT, "Right"},
                                                {PreconditionerSide::LEFT, "Left"}})
@@ -119,12 +126,13 @@ PALACE_ENUM_STRING_DEFINE(PreconditionerSide, {{PreconditionerSide::DEFAULT, "De
 PALACE_ENUM_STRING_DEFINE(SymbolicFactorization,
                           {{SymbolicFactorization::DEFAULT, "Default"},
                            {SymbolicFactorization::METIS, "METIS"},
-                           {SymbolicFactorization::PARMETIS, "ParMETIS"},
+                           {SymbolicFactorization::METIS, "ParMETIS"},  // Deprecated alias
                            {SymbolicFactorization::SCOTCH, "Scotch"},
                            {SymbolicFactorization::PTSCOTCH, "PTScotch"},
                            {SymbolicFactorization::PORD, "PORD"},
                            {SymbolicFactorization::AMD, "AMD"},
-                           {SymbolicFactorization::RCM, "RCM"}})
+                           {SymbolicFactorization::RCM, "RCM"},
+                           {SymbolicFactorization::PARTITION, "Partition"}})
 
 PALACE_ENUM_STRING_DEFINE(SparseCompression,
                           {{SparseCompression::NONE, "None"},

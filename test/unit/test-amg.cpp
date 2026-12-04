@@ -5,6 +5,7 @@
 #include <cmath>
 #include <memory>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -87,11 +88,11 @@ TEST_CASE("BoomerAMG zero initial guess", "[amg][Serial][Parallel]")
   b0.Randomize(1 + Mpi::Rank(comm));
 
   // One or several V-cycles and sweeps (the zero flag must not survive the first
-  // relaxation), with and without aggressive coarsening.
-  for (auto [cycle_it, smooth_it, agg_coarsen] :
-       {std::tuple{1, 1, true}, std::tuple{2, 2, true}, std::tuple{3, 1, false}})
+  // relaxation), with zero, one, or two levels of aggressive coarsening.
+  for (auto [cycle_it, smooth_it, agg_levels] :
+       {std::tuple{1, 1, 1}, std::tuple{2, 2, 1}, std::tuple{3, 1, 0}, std::tuple{1, 1, 2}})
   {
-    BoomerAmgSolver amg(cycle_it, smooth_it, agg_coarsen, 0);
+    BoomerAmgSolver amg(cycle_it, smooth_it, agg_levels, 0);
     amg.SetOperator(A);
     for (int rep = 0; rep < 2; rep++)
     {
@@ -135,10 +136,11 @@ TEST_CASE("BoomerAMG multiple right-hand sides", "[amg][Serial][Parallel]")
     }
     mfem::Vector z(n);
 
-    for (auto [cycle_it, smooth_it, agg_coarsen] :
-         {std::tuple{1, 1, true}, std::tuple{2, 2, true}, std::tuple{3, 1, false}})
+    for (auto [cycle_it, smooth_it, agg_levels] :
+         {std::tuple{1, 1, 1}, std::tuple{2, 2, 1}, std::tuple{3, 1, 0},
+          std::tuple{1, 1, 2}})
     {
-      BoomerAmgSolver amg(cycle_it, smooth_it, agg_coarsen, 0);
+      BoomerAmgSolver amg(cycle_it, smooth_it, agg_levels, 0);
       std::unique_ptr<LaplaceProblem> other;
       if (size > 0)
       {
@@ -188,7 +190,7 @@ TEST_CASE("BoomerAMG multiple right-hand sides", "[amg][Serial][Parallel]")
         CHECK(CommPkgComponents(A) == 1);
         amg.Mult(b[nv - 1], z);
         CHECK(RelMaxDiff(comm, z, x[nv - 1]) == 0.0);
-        BoomerAmgSolver amg2(cycle_it, smooth_it, agg_coarsen, 0);
+        BoomerAmgSolver amg2(cycle_it, smooth_it, agg_levels, 0);
         amg2.SetOperator(A);
         amg2.Mult(b[nv - 1], z);
         CHECK(RelMaxDiff(comm, z, x[nv - 1]) == 0.0);
@@ -236,6 +238,72 @@ TEST_CASE("AMS relaxation of a zero-flagged initial guess", "[amg][Serial][Paral
   hypre_ParVectorSetZeros(x);
   ams.Mult(b, x);
   CHECK(RelMaxDiff(comm, x, z) == 0.0);
+}
+
+TEST_CASE("BoomerAMG on groups of processes", "[amg][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  LaplaceProblem problem(comm, 10, 8, 6);
+  const auto &A = *problem.A;
+  const int n = A.Height();
+  mfem::Vector b0(n), b1(n), x0(n), x1(n), y0(n), y1(n);
+  b0.Randomize(1 + Mpi::Rank(comm));
+  b1.Randomize(101 + Mpi::Rank(comm));
+  mfem::Array<const mfem::Vector *> B(2);
+  mfem::Array<mfem::Vector *> X(2);
+  B[0] = &b0;
+  B[1] = &b1;
+
+  // With enough rows per process, or on a single node, each process is its own group: the
+  // plain solver.
+  for (auto [target, group_on_node] :
+       {std::pair{1, true}, std::pair{static_cast<int>(A.GetGlobalNumRows()), false}})
+  {
+    BoomerAmgSolver amg(1, 1, 1, 0);
+    amg.SetOperator(A);
+    amg.Mult(b0, x0);
+    AgglomeratedAmgSolver grouped(std::make_unique<BoomerAmgSolver>(1, 1, 1, 0), target,
+                                  group_on_node);
+    grouped.SetOperator(A);
+    grouped.Mult(b0, y0);
+    CHECK(RelMaxDiff(comm, y0, x0) == 0.0);
+  }
+
+  // All rows on the first process, or groups of two processes: the V-cycle of the gathered
+  // matrix, the same for one and for two right-hand sides, and a preconditioner with which
+  // conjugate gradients converge to the same solution as with the plain solver.
+  for (int target : {A.GetGlobalNumRows() + 1, 2 * A.GetGlobalNumRows() / Mpi::Size(comm)})
+  {
+    AgglomeratedAmgSolver grouped(std::make_unique<BoomerAmgSolver>(1, 1, 1, 0), target,
+                                  true);
+    grouped.SetOperator(A);
+    grouped.Mult(b0, x0);
+    grouped.Mult(b1, x1);
+    X[0] = &y0;
+    X[1] = &y1;
+    grouped.ArrayMult(B, X);
+    CHECK(RelMaxDiff(comm, y0, x0) < 1.0e-12);
+    CHECK(RelMaxDiff(comm, y1, x1) < 1.0e-12);
+
+    auto Solve = [&](mfem::Solver &pc, mfem::Vector &x)
+    {
+      mfem::CGSolver cg(comm);
+      cg.SetRelTol(1.0e-12);
+      cg.SetMaxIter(100);
+      cg.SetOperator(A);
+      cg.SetPreconditioner(pc);
+      x = 0.0;
+      cg.Mult(b0, x);
+      return cg.GetConverged() ? cg.GetNumIterations() : -1;
+    };
+    BoomerAmgSolver amg(1, 1, 1, 0);
+    amg.SetOperator(A);
+    const int its = Solve(amg, x0), grouped_its = Solve(grouped, y0);
+    CHECK(its > 0);
+    CHECK(grouped_its > 0);
+    CHECK(grouped_its <= its + 3);
+    CHECK(RelMaxDiff(comm, y0, x0) < 1.0e-9);
+  }
 }
 
 }  // namespace palace

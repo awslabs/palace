@@ -1081,7 +1081,73 @@ void UnpackSides(const std::int64_t *entry, CrackSides &sides, int e)
   sides.side[e] = entry[6];
 }
 
+// Contiguous blocks of root elements held by each process (see RootCrackSides).
+void SetRootOffsets(int num_roots, int num_procs, std::vector<int> &offsets)
+{
+  offsets.resize(num_procs + 1);
+  for (int p = 0; p <= num_procs; p++)
+  {
+    offsets[p] = static_cast<int>(static_cast<std::int64_t>(num_roots) * p / num_procs);
+  }
+}
+
 }  // namespace
+
+bool DistributeRootCrackSides(const mfem::ParMesh &mesh, const CrackSides &sides,
+                              RootCrackSides &root_sides)
+{
+  // Send the sides of each local element, with its root element, to the process holding
+  // the sides of that root element.
+  MPI_Comm comm = mesh.GetComm();
+  const int num_procs = Mpi::Size(comm), rank = Mpi::Rank(comm), ne = mesh.GetNE();
+  mfem::CoarseFineTransformations cf;
+  mesh.ncmesh->GetRootTransforms(cf);
+  SetRootOffsets(mesh.ncmesh->GetNumRootElements(), num_procs, root_sides.offsets);
+  constexpr int stride = sides_stride + 1;
+  std::vector<int> elems(ne), send_counts(num_procs, 0), recv_counts(num_procs);
+  std::iota(elems.begin(), elems.end(), 0);
+  std::sort(elems.begin(), elems.end(), [&cf](int a, int b)
+            { return cf.embeddings[a].parent < cf.embeddings[b].parent; });
+  std::vector<std::int64_t> send(stride * static_cast<std::size_t>(ne));
+  for (int i = 0; i < ne; i++)
+  {
+    const int e = elems[i], r = cf.embeddings[e].parent;
+    const auto it =
+        std::upper_bound(root_sides.offsets.begin(), root_sides.offsets.end(), r);
+    send_counts[std::distance(root_sides.offsets.begin(), it) - 1] += stride;
+    send[stride * static_cast<std::size_t>(i)] = r;
+    PackSides(sides, e, send.data() + stride * static_cast<std::size_t>(i) + 1);
+  }
+  MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT, comm);
+  std::vector<int> send_displs(num_procs, 0), recv_displs(num_procs, 0);
+  for (int p = 1; p < num_procs; p++)
+  {
+    send_displs[p] = send_displs[p - 1] + send_counts[p - 1];
+    recv_displs[p] = recv_displs[p - 1] + recv_counts[p - 1];
+  }
+  const int num_local = root_sides.offsets[rank + 1] - root_sides.offsets[rank];
+  std::vector<std::int64_t> recv(recv_displs.back() + recv_counts.back());
+
+  // Each root element must be an element of exactly one process (the caller checks the
+  // number of elements of the mesh, which can still be nonconforming without being its
+  // own coarsest mesh).
+  int ok = (recv.size() == stride * static_cast<std::size_t>(num_local));
+  Mpi::GlobalMin(1, &ok, comm);
+  if (!ok)
+  {
+    return false;
+  }
+  MPI_Alltoallv(send.data(), send_counts.data(), send_displs.data(), MPI_INT64_T,
+                recv.data(), recv_counts.data(), recv_displs.data(), MPI_INT64_T, comm);
+  root_sides.sides.Reset(num_local);
+  for (int i = 0; i < num_local; i++)
+  {
+    const std::int64_t *entry = recv.data() + stride * static_cast<std::size_t>(i);
+    UnpackSides(entry + 1, root_sides.sides,
+                static_cast<int>(entry[0]) - root_sides.offsets[rank]);
+  }
+  return true;
+}
 
 bool ComputeRootCrackSides(const mfem::ParMesh &cmesh,
                            const mfem::Array<int> &bdr_attr_marker,
@@ -1242,12 +1308,7 @@ bool ComputeRootCrackSides(const mfem::ParMesh &cmesh,
 
   // Distribute the sides of the root elements in contiguous blocks.
   const int num_procs = Mpi::Size(comm);
-  root_sides.offsets.resize(num_procs + 1);
-  for (int p = 0; p <= num_procs; p++)
-  {
-    root_sides.offsets[p] =
-        static_cast<int>(static_cast<std::int64_t>(num_roots) * p / num_procs);
-  }
+  SetRootOffsets(num_roots, num_procs, root_sides.offsets);
   std::vector<int> counts(num_procs), displs(num_procs);
   for (int p = 0; p < num_procs; p++)
   {

@@ -113,14 +113,17 @@ poles).
 
 !!! tip "ComplexCoarseSolve solver optimization"
 
-    This simulation benefits from the `"ComplexCoarseSolve"` option. This
-    setting uses a complex preconditioner of the form `P = [Ar, -Ai; Ai, Ar]` rather than
-    the default `P = Ar + Ai`, where `A` is the true system matrix with
-    real and imaginary  parts `Ar` and `Ai`. While the resulting system is four times larger, it
-    preserves the coupling between real and imaginary parts which can be significant
-    for problems with strong imaginary components. For this particular problem, this
-    approach accelerates convergence by several factors, though at the cost of increased
-    memory usage.
+    This simulation benefits from the `"ComplexCoarseSolve"` option. This setting
+    factorizes the complex-valued coarse matrix `Ar + i Ai` (in complex arithmetic with
+    STRUMPACK, as the real-valued matrix `P = [Ar, -Ai; Ai, Ar]` of twice the size with
+    the other sparse direct solvers) rather than the real-valued approximation
+    `P = Ar + Ai`, where `A` is the true system matrix with real and imaginary parts `Ar`
+    and `Ai`. It preserves the coupling between real and imaginary parts, which can be
+    significant for problems with strong imaginary components. For this particular
+    problem, this approach accelerates convergence by several factors, at the cost of
+    increased memory usage. When the option is omitted, *Palace* with STRUMPACK measures
+    the error of the real-valued approximation at setup and switches to the complex-valued
+    matrix by itself where the approximation is not a contraction.
 
 ## Analysis and Results
 

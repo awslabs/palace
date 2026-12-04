@@ -1,0 +1,11 @@
+--- a/general/mem_manager.cpp
++++ b/general/mem_manager.cpp
+@@ -1584,7 +1584,7 @@
+    void *alias_h_ptr = static_cast<char*>(mem->h_ptr) + alias.offset;
+    void *alias_d_ptr = static_cast<char*>(mem->d_ptr) + alias.offset;
+    MFEM_ASSERT(alias_h_ptr == ptr,  "internal error");
+-   mem->h_rw = false;
++   mem->d_rw = mem->h_rw = false;
+    ctrl->Host(h_mt)->AliasUnprotect(alias_h_ptr, bytes);
+    if (mem->d_ptr) { ctrl->Device(d_mt)->AliasUnprotect(alias_d_ptr, bytes); }
+    if (copy_data && mem->d_ptr)
