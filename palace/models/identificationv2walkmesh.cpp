@@ -24,6 +24,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2walk.hpp"
+#include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "models/surfaceresponsemirror.hpp"
@@ -78,11 +79,7 @@ std::vector<std::array<Point3, 4>> FaceNeighbourCorners(mfem::ParMesh &mesh)
   return corners;
 }
 
-namespace
-{
-
-// One all-to-all of double records: `to[r]` goes to rank r (each freed once packed);
-// returns what each rank sent here.
+// One all-to-all of double records (identificationv2walkmeshtables.hpp).
 std::vector<std::vector<double>> Exchange(std::vector<std::vector<double>> to,
                                           MPI_Comm comm)
 {
@@ -117,54 +114,13 @@ std::vector<std::vector<double>> Exchange(std::vector<std::vector<double>> to,
   return from;
 }
 
-// A face neighbour of a local cell: a local cell or a ghost cell (MFEM's face-neighbour
-// numbering).
-struct Neighbour
-{
-  bool ghost = false;
-  int index = -1;
-};
-
-// THE MESH'S TABLES FOR THE WALK (per mesh; design note 19.4 (2), 19.8 (2), (7)): the
-// lattice of the domain's box over every rank; per local cell its box, its face neighbours
-// (conforming local or shared, nonconforming slave -> master and master -> slaves), its
-// boundary faces (the domain's wall or a crack side: no neighbour) and, for a slave face,
-// its master face on the lattice; per ghost cell its box, rank and position in that rank's
-// face-neighbour list for this one.
-class WalkMesh
-{
-public:
-  explicit WalkMesh(mfem::ParMesh &mesh);
-  mfem::ParMesh &mesh;
-  Lattice lattice;
-  std::vector<Point3> low, high, ghost_low, ghost_high;
-  std::vector<std::array<Point3, 4>> ghost_corners;  // FaceNeighbourCorners
-  std::vector<int> ghost_rank, ghost_slot, offsets;
-  std::vector<Neighbour> neighbours;   // cell e's: [offsets[e], offsets[e + 1])
-  std::vector<std::uint8_t> boundary;  // per cell, bit k: face k (opposite corner k)
-
-  // The cell of the exact test (made on first use), the cell's key (its corners' sum on the
-  // lattice), a boundary face's vertices in canonical order, the local cell of a ghost
-  // position another rank names.
-  const LatticeCell &Cell(int e);
-  Lattice3 CellKey(int e) const;
-  std::array<Point3, 3> CanonicalVertices(int e, int k) const;
-  int LocalCellOf(int rank, int slot) const;
-
-private:
-  std::vector<LatticeCell> cells;
-  std::vector<bool> made;
-  std::vector<std::array<int, 4>> master_of;  // per cell and face: its master's index, -1
-  std::vector<LatticeFace> masters;
-  std::map<int, int> group_of_rank;
-  Lattice3 Corner(int v) const { return lattice.Quantise(Vertex(v)); }
-  Point3 Vertex(int v) const;
-};
-
 Point3 WalkMesh::Vertex(int v) const
 {
   return WalkVertex(mesh, v);
 }
+
+namespace
+{
 
 // The box of points (x y z each), and its extension by more.
 void BoxOf(const std::vector<Point3> &points, Point3 &low, Point3 &high)
@@ -180,6 +136,8 @@ void BoxOf(const std::vector<Point3> &points, Point3 &low, Point3 &high)
     }
   }
 }
+
+}  // namespace
 
 WalkMesh::WalkMesh(mfem::ParMesh &mesh_) : mesh(mesh_)
 {
@@ -371,6 +329,9 @@ int WalkMesh::LocalCellOf(int rank, int slot) const
               "A walked triangle names a face-neighbour cell this rank does not send!");
   return mesh.send_face_nbr_elements.GetRow(it->second)[slot];
 }
+
+namespace
+{
 
 double Distance(const Point3 &x, const std::array<Point3, 3> &face)
 {
