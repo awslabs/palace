@@ -22,7 +22,7 @@ RECORD = {
     "jgap_K": 160, "jgap_departure": "D-jgap-1", "vzone_retry_tag": "vzone", "vzone_size_R": 0.85, "vzone_half_R": 2.0,
     "vzone_min_turn_deg": 10.0, "capwidth_retry_tag": "capwidth", "levels": {"cr2": 2.0, "cr4": 4.0},
     "vertex_column_z_ratio": 16.0, "b4_thin_divisor": 3.0, "row_law": "nested", "row_law_jgap": "today",
-    "vertex_ladder": "held at the passing attempt's r", "jgap_gap_field": "fixed",
+    "vertex_ladder": "held at the passing attempt's r", "jgap_gap_field": "fixed", "jgap_gap_stations": True,
     "gap_check": {"tag": "gapcheck", "divisor": 2.0, "bars": {"SA": 0.005, "MS": 0.005}, "words": "an indicator, not a bound"},
     "jgap_ma_uncertainty": 0.07, "jgap_cap_level": "cr4"}
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,

@@ -484,6 +484,8 @@ def gap_check_record(build, check, r_row, drive, slots_n):
     rec, bad = {"leg": check["leg"], "tag": g["tag"], "mesh_sha256": msh[0] if msh else None,
                 "thick_tets": g.get("thick_tets"), "boxes": g.get("boxes"), "divisor": GAP_CHECK_DIVISOR,
                 "words": GAP_CHECK_WORDS, "types": {}}, []
+    a0 = next((a for a in (build.get("base") or {}).get("attempts", []) if a.get("tag") == build["base"].get("final_tag")), {})
+    rec["gap_measured"] = {"base": a0.get("gap_counts"), "check": g.get("gap_counts")}   # P10BC-R78: read from each mesh
     for t in legread.TYPES:
         d8, d4 = ({s: np.diag(q[(tq, s)]) for tq, s in q if tq == t} for q in (q8, q4))
         rel = lambda a, b: float(a / b - 1.0) if b != 0 else None                         # noqa: E731

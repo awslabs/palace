@@ -52,15 +52,20 @@ B4_THIN_DIVISOR = 3.0  # rule B4: the thin near-edge size <= the narrowest gap o
 # mesher's vertex_ladder_um = the passing attempt's r at every level), in every attempt and level of every kind but the
 # junction-gap class, which keeps today's rows (r (2^k - 1)): NL-R12 (the held finest level does not mesh on it).
 ROW_LAW, ROW_LAW_JGAP = "nested", "today"
-# NL-R12 THE JUNCTION-GAP CLASS'S ONE RECIPE: THE GAP'S MESH FIXED: the B8 boxes keep their size (gap / 4, the cut's) at
-# EVERY corner level (the mesher's gap field 'fixed'); a box whose size falls below the level's radial r is NOT-BUILT,
-# MESH-GATE, chain word GAP-BAND, before any mesh (JG-R18). NL-R13 THE GAP CHECK LEG on every entry of the class: one more
-# thick mesh at the BASE level with the B8 sizes halved (gap / 8: the mesher's divisor field GAP_CHECK_DIVISOR, the GAP-BAND
+# NL-R12 THE JUNCTION-GAP CLASS'S ONE RECIPE, AS P10BC-R78 AMENDS IT: TODAY'S ROWS WITH RULE B11 ON AT EVERY LEVEL (the band's
+# stations graded from the B8 zones: without it the B8 sizes do not bind inside the band at level r, measured on the first
+# chip's narrowest class window: the gap's tet-edge median 0.041 um at a box size of 0.031; the junction-gap builder's recipe
+# of decision 2447 was base + B11) and THE GAP'S SIZE gap / 4 (the cut's) at EVERY corner level (the mesher's gap field
+# 'fixed'): the gap is meshed AT MOST at gap / 4 at every level (binding at r; at a finer level the band may already be
+# finer: the gap's measured floor edge is recorded at each level, jgap.gap_counts); a box whose size falls below the level's
+# radial r is NOT-BUILT, MESH-GATE, chain word GAP-BAND, before any mesh (JG-R18). NL-R13 THE GAP CHECK LEG on every entry of the class: one more
+# thick mesh at the BASE level, B11 on, with the B8 sizes halved (gap / 8: the mesher's divisor field GAP_CHECK_DIVISOR, the GAP-BAND
 # refusal alike), solved once like the base leg; per Type the relative change v(gap / 8) / v(gap / 4) - 1 in the entry's
 # convergence record; beyond SA's or MS's bar the entry is NOT-BUILT, cause CONVERGENCE; MA's recorded, failing no entry.
 # It is an indicator, not a bound. NL-R14: MA of the class carries a named uncertainty of about 7 %. NL-R15: the class's
 # sampled third level (cr4) failing the cell cap G8 alone is not built: recorded null, reason CAP (the two levels stored).
 JGAP_GAP_FIELD = "fixed"
+JGAP_GAP_STATIONS = True   # P10BC-R78: rule B11 on in every attempt, level and the check leg of the class
 GAP_CHECK_TAG, GAP_CHECK_DIVISOR = "gapcheck", 2.0
 GAP_CHECK_BARS = {"SA": 5e-3, "MS": 5e-3}   # the Types' convergence bars (3D); MA: recorded only (NL-R8)
 GAP_CHECK_WORDS = "an indicator, not a bound"
@@ -121,7 +126,8 @@ def constants():
             "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG, "capwidth_retry_tag": CAPWIDTH_RETRY_TAG,
             "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR,
             "row_law": ROW_LAW, "row_law_jgap": ROW_LAW_JGAP, "vertex_ladder": "held at the passing attempt's r",
-            "jgap_gap_field": JGAP_GAP_FIELD, "gap_check": {"tag": GAP_CHECK_TAG, "divisor": GAP_CHECK_DIVISOR,
+            "jgap_gap_field": JGAP_GAP_FIELD, "jgap_gap_stations": JGAP_GAP_STATIONS,
+            "gap_check": {"tag": GAP_CHECK_TAG, "divisor": GAP_CHECK_DIVISOR,
                                                              "bars": dict(GAP_CHECK_BARS), "words": GAP_CHECK_WORDS},
             "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL}
 

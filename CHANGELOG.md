@@ -491,8 +491,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and the device-cut entry writer at three levels pass the profile's two lines to the
     third-level check and store its whole record in records/convergence.json
     (`third_level_check`; REPORTED, it fails no entry). THE JUNCTION-GAP CLASS'S RECIPE IS RULED
-    (NL-R12 to R16; recipe `p10b-recipe-4`): the gap's mesh fixed at gap / 4 at every level (the
-    `scaled` option removed), a gap check leg on every entry of the class (the base level with
+    (NL-R12 to R16, amended by P10BC-R78; recipe `p10b-recipe-4`): today's rows with rule B11 on at
+    every level (without it the gap boxes' sizes do not bind inside the band at level r) and the
+    gap's size gap / 4 at every level (the `scaled` option removed; the gap's measured floor edge
+    recorded at each level), a gap check leg on every entry of the class (the base level, B11 on, with
     the gap's size halved: its change a Type in records/convergence.json, SA or MS beyond 0.5 %
     NOT-BUILT, CONVERGENCE; MA recorded), MA's named uncertainty of about 7 %, the third level over
     the cell cap not built (CAP); the refusal `JGAP-OPEN` is lifted. The class is ONE boolean of

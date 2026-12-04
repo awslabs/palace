@@ -40,9 +40,12 @@ configuration. This directory holds the Python package `devcut/`:
     `gap_stations`), bounded by the class: every failed gate is G4 and every ray of a failing
     plane lies in a gap of the class. A model of the class is flagged K 160 and, once built,
     carries the departure `D-jgap-1` in its build record. THE CLASS'S ONE RECIPE (NL-R12 to
-    R15): the gap's mesh fixed at gap / 4 at every level (a gap below one cell at r refused
-    `GAP-BAND`), today's rows; THE GAP CHECK LEG (`gapcheck`: the base level with the gap's size
-    halved, solved once): its relative change a Type in records/convergence.json, SA or MS
+    R15, amended by P10BC-R78): today's rows WITH RULE B11 ON AT EVERY LEVEL (the band's stations
+    graded from the B8 zones: without it the B8 sizes do not bind inside the band at level r) and
+    the gap's size gap / 4 at every level, so the gap is meshed at most at gap / 4 (at a finer
+    level the band may be finer; the gap's measured floor edge is recorded at each level); a gap
+    below one cell at r refused `GAP-BAND`; THE GAP CHECK LEG (`gapcheck`: the base level, B11 on,
+    with the gap's size halved, solved once): its relative change a Type in records/convergence.json, SA or MS
     beyond 0.5 % NOT-BUILT (CONVERGENCE), MA recorded (an indicator, not a bound); MA's named
     uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window

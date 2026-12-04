@@ -182,5 +182,35 @@ class ClassBuildList(unittest.TestCase):
         self.assertFalse(hasattr(buildlist, "OpenClassRefused"))
 
 
+class B11ForTheClass(unittest.TestCase):
+    """P10BC-R78: the class's recipe is today's rows with rule B11 on at every level: an attempt of the class meshes with the
+    gap stations (the B8 sizes bind inside the band), its levels and its gap check leg inherit them; a cut not of the class
+    keeps B11 off unless its tag is P10c's gapgrade."""
+
+    def job_kw(self, tag, gap_field):
+        got = {}
+        w = mock.Mock()
+        w.job.side_effect = lambda d, t, numbers, timeout, gap_stations=False, **kw: got.update(b11=gap_stations, **kw) or "NO-MESH"
+        with tempfile.TemporaryDirectory() as d:
+            rec = mesh.attempt(w, None, d, tag, (0.01, 0.25, 0.25, 0.5), 1.9, gap_field=gap_field)
+        return got, rec["gap_stations"]
+
+    def test_the_attempts(self):
+        self.assertIs(recipe.JGAP_GAP_STATIONS, True)
+        self.assertEqual(recipe.constants()["jgap_gap_stations"], True)
+        for tag, gf, want in (("base", "fixed", True), ("half", "fixed", True), ("base", None, False), ("gapgrade", None, True)):
+            got, recorded = self.job_kw(tag, gf)
+            self.assertEqual((got["b11"], recorded, got.get("gap_field")), (want, want, gf), (tag, gf))
+
+    def test_the_levels_and_the_check_leg_inherit_b11(self):
+        seen = []
+        lv = lambda *a, **kw: seen.append((a[3], a[7], kw.get("gap_field"))) or {"gates": {"pass": True, "failed": []}}  # noqa: E731
+        a0 = {"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5], "gap_stations": True, "gap_field": "fixed"}
+        with mock.patch.object(build, "level", side_effect=lv):
+            build.passing_level(None, None, "/d", "cr2", (0.005,), a0, "base", 1.9, "fixed")
+            build.passing_level(None, None, "/d", "gapcheck", (0.01,), a0, "base", 1.9, recipe.GAP_CHECK_DIVISOR)
+        self.assertEqual(seen, [("cr2", True, "fixed"), ("gapcheck", True, 2.0)])
+
+
 if __name__ == "__main__":
     unittest.main()

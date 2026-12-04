@@ -113,11 +113,12 @@ def join(d, tag, gmsh):
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", gap_field=None):
     """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
-    recipe.GAP_STATIONS_TAGS; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG; CAPPED-CELL-WIDTH's
+    recipe.GAP_STATIONS_TAGS or the cut is of the junction-gap class, P10BC-R78; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG; CAPPED-CELL-WIDTH's
     keyword where it is recipe.CAPWIDTH_RETRY_TAG; ROW_LAW, NL-R7: 'nested' with the vertex ladder at this attempt's
     own r, the base level), a two-plane thick leg joined, the gates."""
     t0 = time.time()
     b11, vz, cw = tag in recipe.GAP_STATIONS_TAGS, tag == recipe.VZONE_RETRY_TAG, tag == recipe.CAPWIDTH_RETRY_TAG
+    b11 = b11 or (gap_field is not None and recipe.JGAP_GAP_STATIONS)   # P10BC-R78: B11 on for the class (its levels inherit)
     kw = dict(({"vertex_zones": True} if vz else {}), **({"capped_cell_width": True} if cw else {}))  # none: today's call
     ladder = float(numbers[0]) if row_law == "nested" else None  # NL-R7: the ladder held at the base level (this r)
     if row_law != "today":
