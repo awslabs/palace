@@ -43,9 +43,13 @@ double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, dou
   {
     throw std::invalid_argument("KeptOfReading: the reading and kept arclengths differ");
   }
+  const double L = q.back();
+  if (chain.loop ? (t < -L || t >= 2.0 * L) : (t < 0.0 || t > L))
+  {
+    throw std::invalid_argument("KeptOfReading: t outside the chain");
+  }
   if (chain.loop)
   {
-    const double L = q.back();
     t = (t < 0.0) ? t + L : ((t >= L) ? t - L : t);
   }
   const auto it = std::upper_bound(q.begin(), q.end(), t);

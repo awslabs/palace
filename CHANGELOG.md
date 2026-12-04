@@ -258,7 +258,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     section homes copied bit for bit; the split's owners and the raw TRUNC-COND runs with
     every end at a claim end taken as handed and every own end converted once to the kept
     arclength, so the spans partition every chain). The recorder adds the section homes and
-    the reference's cuts; the unit test equals them. No output, key,
+    the reference's cuts; the unit test equals them. The review's follow-up: the cut's cases
+    pin the gather's 0.1 R band for the junction gap and for W1, the facing layer alone for
+    W1 by area, the facing sheet gathered in plan, the corner cut's owner, the reasons of a
+    window across a loop's start and the owner list of a loop without anchors from every
+    start; the conversion refuses a position outside its chain; the cut problem holds the
+    factor to um, set at the seam. No output, key,
     schema or value changes with the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the

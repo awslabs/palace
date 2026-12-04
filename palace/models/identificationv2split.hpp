@@ -232,6 +232,9 @@ struct CutProblem
   std::int8_t reason = -1;  // C10: the smallest reason bit over the overlapping claims
   double ga = 0.0, gb = 0.0, arm_l = 0.0, arm_r = 0.0;  // CORNER: P3's hull and arms
   std::string cls;  // CORNER: P3's class name (empty: none)
+  // The factor from the identification's units to um (note 6.1; P6 writes um): set by the
+  // split's stage from the mesh's length unit; NaN until set.
+  double to_um = std::numeric_limits<double>::quiet_NaN();
 };
 
 // LIST OwnerList (note 7.1 (a); P5-R22; erratum E1 and P5-R28): THE ONE OWNER LIST of the
@@ -542,7 +545,8 @@ SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains
 // - x_k| summed in kept order; a loop's closing length appended, as SplitChain.q), and
 // conv(t) = xi_k + (t - q_k) (xi_{k+1} - xi_k) / (q_{k+1} - q_k), k the largest with q_k <=
 // t, a loop's t wrapped first into [0, L) by one addition (t < 0) or one subtraction (t >=
-// L) of its reading length; t == q_k gives xi_k exactly.
+// L) of its reading length; t == q_k gives xi_k exactly. A t outside the chain (an open
+// chain's [0, L], a loop's [-L, 2L)) throws std::invalid_argument.
 std::vector<double> KeptArclength(const SplitChain &chain);
 double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, double t);
 

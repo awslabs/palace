@@ -15,11 +15,13 @@
 #include <filesystem>
 #include <limits>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include "models/identificationv2split.hpp"
 #include "utils/npyarray.hpp"
 
@@ -1599,6 +1601,78 @@ TEST_CASE("IdentificationV2 split CutOf: the facing layer and W1 by edge and by 
   }
 }
 
+TEST_CASE("IdentificationV2 split CutOf: the gather's band, W1 by the facing layer, the "
+          "facing sheet gathered in plan (4.6, 5.3)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const SplitPiece s{0, {0.0}, {4.0}};
+  const auto cut_of = [&](const Device &d)
+  {
+    const MetalInBoxFunction scan = d.Scan();
+    const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+    return CutOf({s}, cut);
+  };
+  // JGAP only IN THE CUT (within MODEL_CUT_R R of S): two own-sheet chains of different
+  // conductors 0.2 R apart end to end, gathered in the band 4.45 R from S: no JGAP; at 4 R:
+  // JGAP.
+  for (const auto &[y, jgap] :
+       std::vector<std::pair<double, bool>>{{4.45, false}, {4.0, true}})
+  {
+    Device d;
+    d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0});
+    d.Chain({{0, y, 0}, {2, y, 0}}, false, 0, {1});
+    d.Chain({{2.2, y, 0}, {4, y, 0}}, false, 0, {2});
+    const CutProblem a = cut_of(d);
+    INFO("the pair at y " << y);
+    CHECK(a.lab.size() == 4);  // the own piece, the pair, the SERVED one
+    CHECK(a.jgap == jgap);
+  }
+  // W1 BY EDGE only in the cut: a facing chain of another conductor gathered in the band
+  // (4.45 R in plan from S), its metal on the far side from S: W1 none; at 4 R: by edge.
+  for (const auto &[y, w1] :
+       std::vector<std::pair<double, std::uint8_t>>{{4.45, kW1None}, {4.0, kW1ByEdge}})
+  {
+    Device d;
+    d.layer_z = {0.0, 2.0};
+    d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0});
+    d.Chain({{0, y, 2}, {4, y, 2}}, false, 1, {1});
+    d.Rectangle(0, 4, y, y + 2, 2.0, 1, 1);
+    const CutProblem a = cut_of(d);
+    INFO("the facing edge at y " << y);
+    CHECK(a.lab.size() == 3);  // gathered in plan (4.88 R from S in 3D at 4.45 R)
+    CHECK(a.lab[1] == kLabFacingSheet + kLabOther);
+    CHECK(a.w1 == w1);
+  }
+  {
+    // W1 BY AREA reads the facing layer only: an own-layer chain of another conductor in
+    // the cut with its metal, and facing metal of the own conductor only: W1 none.
+    Device d;
+    d.layer_z = {0.0, 2.0};
+    d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0});
+    d.Chain({{0, 2, 0}, {4, 2, 0}}, false, 0, {1});
+    d.Rectangle(0, 4, 2, 3, 0.0, 1, 0);
+    d.Rectangle(0, 4, -1, 1, 2.0, 0, 1);
+    const CutProblem a = cut_of(d);
+    CHECK(a.zf == 2.0);
+    CHECK(a.w1 == kW1None);
+  }
+  {
+    // THE GATHER IS IN PLAN: a facing piece 4.3 R in plan from S and 2 R above it (4.74 R
+    // in 3D) is gathered and in the cut: W1 by edge.
+    Device d;
+    d.layer_z = {0.0, 2.0};
+    d.Chain({{0, 0, 0}, {4, 0, 0}}, false, 0, {0});
+    d.Chain({{0, 4.3, 2}, {4, 4.3, 2}}, false, 1, {1});
+    const CutProblem a = cut_of(d);
+    REQUIRE(a.lab.size() == 3);
+    CHECK(a.lab[1] == kLabFacingSheet + kLabOther);
+    CHECK(a.B[1] == Point2{4.0, 4.3});
+    CHECK(a.cond[1] == 1);
+    CHECK(a.w1 == kW1ByEdge);
+  }
+}
+
 TEST_CASE("IdentificationV2 split CutOf: LEAVES-DEVICE with the outer class (U13, U16)",
           "[identificationv2][Serial]")
 {
@@ -1674,6 +1748,37 @@ TEST_CASE("IdentificationV2 split the corner cut: S with the class arms, E_in in
   CHECK(got[0].e_in == got[1].e_in);
 }
 
+TEST_CASE("IdentificationV2 split the corner cut's owner: its own member's T2 row (4.7, "
+          "7.1)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false, 0, {0, 0});
+  d.Chain({{0, 8, 0}, {20, 8, 0}}, false, 0, {1});
+  const MetalInBoxFunction scan = d.Scan();
+  const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+  // Three T2 rows: member 4 on chain 1 (row 0), members 3 and 5 on chain 0 (rows 1, 2),
+  // handed in SplitOutcome.t2's order 3, 5, 4; a corner member 9 without a T2 row.
+  SplitOutcome split;
+  split.t2 = {RegionTemplate{3}, RegionTemplate{5}, RegionTemplate{4}};
+  SplitOwners owners;
+  owners.t2_row = {1, 2, 0};
+  owners.list.span_off = {0, 1, 2, 3};
+  owners.list.span_chain = {1, 0, 0};
+  const std::vector<CornerMember> corners = {{0, 3, 2.0, 4.0, 1.0, 1.0, "V90", false},
+                                             {0, 5, 12.0, 14.0, 1.0, 1.0, "V90", false},
+                                             {1, 9, 2.0, 4.0, 1.0, 1.0, "", false}};
+  const std::vector<CutProblem> pb = CutProblems(owners, split, corners, ClaimSet{}, cut);
+  REQUIRE(pb.size() == 3);
+  CHECK(pb[0].member == 3);
+  CHECK(pb[0].owner == 1);
+  CHECK(pb[1].member == 5);
+  CHECK(pb[1].owner == 2);
+  CHECK(pb[2].member == 9);
+  CHECK(pb[2].owner == -1);
+}
+
 TEST_CASE("IdentificationV2 split the seam's conversion conv(t) (7.1 (c))",
           "[identificationv2][Serial]")
 {
@@ -1694,6 +1799,15 @@ TEST_CASE("IdentificationV2 split the seam's conversion conv(t) (7.1 (c))",
   CHECK(KeptOfReading(l, xl, -2.0) == 14.0);
   CHECK(KeptOfReading(l, xl, 18.0) == 2.0);
   CHECK(KeptOfReading(l, xl, 0.0) == 0.0);
+  // A t outside the chain throws (the review's MINOR-7): an open chain's [0, L], a loop's
+  // [-L, 2L); their ends are inside.
+  CHECK(KeptOfReading(c, xi, 0.0) == 0.0);
+  CHECK_THROWS_WITH(KeptOfReading(c, xi, -0.5), "KeptOfReading: t outside the chain");
+  CHECK_THROWS_AS(KeptOfReading(c, xi, 10.5), std::invalid_argument);
+  CHECK(KeptOfReading(l, xl, -16.0) == 0.0);
+  CHECK(KeptOfReading(l, xl, 31.0) == 15.0);
+  CHECK_THROWS_AS(KeptOfReading(l, xl, -16.5), std::invalid_argument);
+  CHECK_THROWS_AS(KeptOfReading(l, xl, 32.0), std::invalid_argument);
 }
 
 TEST_CASE("IdentificationV2 split THE OWNER LIST on an open chain: homes copied, own ends "
@@ -1860,6 +1974,94 @@ TEST_CASE(
       CHECK(o.span_xi0[0] == homes.span_xi0[0]);
     }
   }
+}
+
+TEST_CASE("IdentificationV2 split THE OWNER LIST on an anchor-free loop: ends in [L, 2L), "
+          "for every start of the walk (7.1 (c), U15)",
+          "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  std::size_t after_start = 0;
+  for (int r = 0; r < 4; r++)
+  {
+    INFO("walk from node " << r);
+    // ONE non-section claim round the whole loop: X3 cuts it from P2's A10 start, 6.5 R
+    // after node 0 (a10 > 0 from every start); from node 0 its inner end 18.5 lies in
+    // [L, 2L), from node 3 one lies below 0: each converted once, wrapped by one
+    // subtraction or addition.
+    auto [d, cl] = RotatedLoop(r, "N", {0, 16});
+    d.chains[0].a10 = std::fmod(6.5 - 4.0 * r + 16.0, 16.0);
+    const MetalInBoxFunction scan = d.Scan();
+    const SplitOutcome out =
+        Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+    const OwnerList o = MakeOwnerList(out, cl, SectionHomes{}, d.chains).list;
+    CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
+    const auto own = OwnEnds(out, d.chains);
+    for (const CappedGroup &g : out.groups)
+    {
+      for (const SplitPiece &s : g.spans)
+      {
+        for (const SplitEnd &x : {s.lo, s.hi})
+        {
+          after_start += x.claim < 0 && std::isnan(x.base) && x.t >= 16.0;
+        }
+      }
+    }
+    std::array<std::size_t, 2> ends{0, 0};
+    CHECK(CheckEnds(o, cl, SectionHomes{}, d.chains, own, ends) == "");
+    CHECK(ends[1] > 0);
+    for (const double x : o.span_xi0)
+    {
+      CHECK((x >= 0.0 && x < 16.0));
+    }
+  }
+  CHECK(after_start > 0);  // P5's own ends in [L, 2L), not moved by a turn, were converted
+}
+
+TEST_CASE(
+    "IdentificationV2 split a window across a loop's start: C10's reason and prov from "
+    "both sides (3.4, 7.1, W46)",
+    "[identificationv2][Serial]")
+{
+  const SplitParams p = MakeSplitParams(kR, kX);
+  // Claims meeting at the walk's start: [0, 2.5) of reason METAL_3D after it, [15, 16) of
+  // reason CURVED before it, BENT between. The short piece [15, 16] joins [0, 2.5] across
+  // the start (X4 (a)): the window's span runs from 15 to 18.5, in [L, 2L), and C10 reads
+  // the claim [0, 2.5) by the loop's shift.
+  auto [d, cl] = RotatedLoop(0, "NNNNN", {0, 2.5, 6.5, 11, 15, 16});
+  cl.reasons = {1 << kReasonMetal3D, 1 << kReasonBent, 1 << kReasonBent, 1 << kReasonBent,
+                1 << kReasonCurved};
+  const MetalInBoxFunction scan = d.Scan();
+  const SplitOutcome out =
+      Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+  const SplitOwners owners = MakeOwnerList(out, cl, SectionHomes{}, d.chains);
+  const OwnerList &o = owners.list;
+  CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
+  std::vector<std::int64_t> across;  // the windows whose one span wraps
+  for (std::size_t r = 0; r < o.tier.size(); r++)
+  {
+    const auto s = o.span_off[r];
+    if (o.tier[r] == kTierWindow && o.span_off[r + 1] - s == 1 &&
+        o.span_xi0[s] > o.span_xi1[s])
+    {
+      across.push_back(static_cast<std::int64_t>(r));
+    }
+  }
+  REQUIRE(across.size() == 1);
+  const std::int64_t w = across[0];
+  CHECK(o.span_xi0[o.span_off[w]] == 15.0);
+  CHECK(o.span_xi1[o.span_off[w]] == 2.5);
+  CHECK(o.reason[w] == kReasonMetal3D);
+  CHECK(std::vector<std::int32_t>(o.prov.begin() + o.prov_off[w],
+                                  o.prov.begin() + o.prov_off[w + 1]) ==
+        std::vector<std::int32_t>{0, 4});
+  // The window's problem carries the same reason.
+  const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+  const std::vector<CutProblem> pb = CutProblems(owners, out, {}, cl, cut);
+  const auto it =
+      std::find_if(pb.begin(), pb.end(), [w](const CutProblem &x) { return x.owner == w; });
+  REQUIRE(it != pb.end());
+  CHECK(it->reason == kReasonMetal3D);
 }
 
 // THE RECORDED LAYOUTS (note 13.0 (a)): base 13's split on test_caps' random layouts, as
