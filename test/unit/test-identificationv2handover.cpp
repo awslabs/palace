@@ -156,8 +156,10 @@ struct PlantedRun
     owners::KeptChain square, open;
     square.x = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
     square.xi = {0, 1, 2, 3}, square.length = 4, square.closed = true;
+    square.n_metal = {{0, 1, 0}, {-1, 0, 0}, {0, -1, 0}, {1, 0, 0}};  // inside: the left
     open.x = {{0, 0, 0}, {1, 0, 0}, {1, -1, 0}};
     open.xi = {0, 1, 2}, open.length = 2, open.closed = false;
+    open.n_metal = {{0, 1, 0}, {1, 0, 0}};  // the left
     chains = {square, open};
   }
   HandOver Run()
@@ -305,6 +307,30 @@ TEST_CASE("IdentificationV2 handover: a kept chain node outside the exact predic
   CHECK_THAT(HandOverStop(h, Policy(false, true)),
              ContainsSubstring("GEOMETRY: GeometryFailurePolicy FailClosed with 2 input "
                                "refusals of the lookup (the first: InputRefused, owner 1"));
+}
+
+TEST_CASE("IdentificationV2 handover: the WEDGE test takes the chain's metal side (8.1; "
+          "P6-R64)",
+          "[identificationv2][handover][Serial]")
+{
+  // The square clockwise with the metal inside (on the right): its four corners convex,
+  // as counterclockwise; the counterclockwise square with the metal outside: none.
+  PlantedRun planted;
+  auto &square = planted.chains[0];
+  square.x = {{0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 0}};
+  square.n_metal = {{1, 0, 0}, {0, -1, 0}, {-1, 0, 0}, {0, 1, 0}};
+  auto h = planted.Run();
+  CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 8, 8, 8});
+  CHECK(h.wedge.at(3).s == 3.0);
+  square.x = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+  square.n_metal = {{0, -1, 0}, {1, 0, 0}, {0, 1, 0}, {-1, 0, 0}};
+  h = planted.Run();
+  CHECK(h.wedge_off ==
+        std::vector<std::int64_t>{0, 0, 2, 2, 2});  // o1: the open chain's ends
+  // A piece's n_metal along it: its side undecided, an input refusal of the owner.
+  square.n_metal[0] = {1, 0, 0};
+  h = planted.Run();
+  CHECK(h.owners[0].reason == LookupReason::kInputRefused);
 }
 
 TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4; P6-R55)",

@@ -743,6 +743,12 @@ TEST_CASE("IdentificationV2 lookup: the exact turn sign",
   // One ulp off the line: decided exactly.
   const double off[2] = {2.0, 0x1p-60};
   CHECK(ExactTurnSign(a, b, off) == 1);
+  // The metal side of the piece a -> b (P6-R64): left, right, along.
+  const double left[2] = {0.0, 1.0}, right[2] = {0.0, -1.0}, along[2] = {1.0, 0.0};
+  CHECK(ExactSideSign(a, b, left) == 1);
+  CHECK(ExactSideSign(a, b, right) == -1);
+  CHECK(ExactSideSign(a, b, along) == 0);
+  CHECK(ExactSideSign(a, b, off) == 1);
 }
 
 TEST_CASE("IdentificationV2 lookup: the lookup timed on a chip's records (gated)",

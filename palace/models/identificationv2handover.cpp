@@ -72,8 +72,9 @@ bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
 
 // The WEDGE nodes of owner o (8.1): the kept nodes of its span pieces (closed intervals of
 // P1's kept arclength; a piece with xi0 > xi1 runs across a loop's start; a WHOLE_LOOP
-// owner holds its whole chain) that are a chain end or turn convexly (ExactTurnSign > 0
-// with the metal on the left).
+// owner holds its whole chain) that are a chain end or turn convexly: the exact turn sign
+// times the chain's metal side, read exactly from the incoming piece's n_metal, positive
+// (P6-R64: chains with the metal on their right exist).
 void AddWedgeNodes(HandOver &h, const OwnerSpans &spans, std::size_t o,
                    std::span<const owners::KeptChain> chains)
 {
@@ -91,8 +92,24 @@ void AddWedgeNodes(HandOver &h, const OwnerSpans &spans, std::size_t o,
       const bool in =
           whole || ((xi0 <= xi1) ? (xi0 <= xi && xi <= xi1) : (xi >= xi0 || xi <= xi1));
       const bool end = !chain.closed && (j == 0 || j + 1 == n);
-      if (in && (end || ExactTurnSign(chain.x[(j + n - 1) % n].data(), chain.x[j].data(),
-                                      chain.x[(j + 1) % n].data()) > 0))
+      if (!in || end)
+      {
+        if (in)
+        {
+          h.wedge.push_back({c, xi});
+        }
+        continue;
+      }
+      const std::size_t piece = (j + n - 1) % n;  // the incoming piece
+      const auto &p = chain.x[piece], &v = chain.x[j], &q = chain.x[(j + 1) % n];
+      const int side = ExactSideSign(p.data(), v.data(), chain.n_metal.at(piece).data());
+      if (side == 0)
+      {
+        throw LookupInputError("identification v2 lookup: chain " + std::to_string(c) +
+                               " piece " + std::to_string(piece) +
+                               ": n_metal along the piece, its metal side undecided");
+      }
+      if (ExactTurnSign(p.data(), v.data(), q.data()) * side > 0)
       {
         h.wedge.push_back({c, xi});
       }

@@ -90,8 +90,8 @@ struct StationRun
   LookupAnswer answer;
 };
 
-// A WEDGE NODE of a tier-3 owner (8.1; P6-R17, R29): a convexly turning kept node (the
-// metal on the left: the turn's exact sign positive) or a chain end, in its span.
+// A WEDGE NODE of a tier-3 owner (8.1; P6-R17, R29, R64): a convexly turning kept node (the
+// turn's exact sign times the chain's metal side positive) or a chain end, in its span.
 struct WedgeNode
 {
   std::int32_t chain = -1;

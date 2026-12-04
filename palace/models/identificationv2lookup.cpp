@@ -235,6 +235,32 @@ int ExactTurnSign(const double *a, const double *b, const double *c)
   return 0;
 }
 
+int ExactSideSign(const double *a, const double *b, const double *m)
+{
+  CheckDomain(a, "a kept chain node"), CheckDomain(b, "a kept chain node");
+  CheckDomain(m, "a kept piece's n_metal");
+  // (bx - ax) my - (by - ay) mx, every difference and product error-free.
+  std::vector<double> e;
+  for (int k = 0; k < 2; k++)
+  {
+    double dh, dl, x, y;
+    TwoSum(b[k], -a[k], dh, dl);
+    const double f = (k == 0) ? m[1] : -m[0];
+    TwoProduct(dh, f, x, y);
+    Grow(e, x), Grow(e, y);
+    TwoProduct(dl, f, x, y);
+    Grow(e, x), Grow(e, y);
+  }
+  for (auto it = e.rbegin(); it != e.rend(); ++it)
+  {
+    if (*it != 0.0)
+    {
+      return (*it > 0.0) ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
 void CountAnswer(LookupCounts &counts, bool section, int kind, std::int64_t length_pm,
                  const LookupAnswer &answer)
 {

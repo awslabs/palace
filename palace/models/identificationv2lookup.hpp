@@ -225,6 +225,11 @@ int CompareSquaredDistances(const double *p, const double *q, const double *r,
 // LookupInputError names a kept chain node: the WEDGE test's points).
 int ExactTurnSign(const double *a, const double *b, const double *c);
 
+// The exact sign of ((b - a) x m) . e_z for the plan piece a -> b and a plan vector m (the
+// piece's n_metal, into the metal): +1 the metal on the piece's left, -1 on its right, 0
+// along it; the same arithmetic and domain (m's refusal names a kept piece's n_metal).
+int ExactSideSign(const double *a, const double *b, const double *m);
+
 // THE COUNTS (8.3): owners and owned length (pm) per (section or 3D, the 3D kind code or
 // -1, reason), and the findings READING-NO-BOX and READING-DIFFERS per candidate handed.
 struct LookupCounts
