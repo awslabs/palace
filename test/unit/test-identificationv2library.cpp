@@ -414,8 +414,8 @@ TEST_CASE("IdentificationV2 library: the served builds' key data of the syntheti
   const auto library =
       identv2::ReadLibrary(kP6Store / "store", identv2::StoreReadOptions{});
   REQUIRE(!library.index.refusal);
-  // Review 1, MAJOR-1: the entries read are EXACTLY the index's served rows (SCH-R22), one a
-  // key; of the two keys published twice (c80, s80) the newest build b0002, never b0001.
+  // Review 1, MAJOR-1: the entries read are EXACTLY the index's served rows (SCH-R22), one
+  // a key; of the two keys published twice (c80, s80) the newest build b0002, never b0001.
   const auto index = ReadJson(kP6Store / "store" / "process-library.json");
   std::set<std::string> keys, served, read;
   for (const char *list : {"Entries3D", "Sections"})

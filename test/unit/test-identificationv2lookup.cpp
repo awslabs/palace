@@ -665,8 +665,9 @@ TEST_CASE("IdentificationV2 lookup: a key published twice is answered by its ser
           "[identificationv2][lookup][Serial]")
 {
   // The synthetic store of test/identificationv2/p6store/make_store.py: c80 (3D) and s80 (a
-  // section) hold b0001 (NOT-BUILT, CONDUCTORS: superseded) and b0002 (NOT-BUILT, MESH-GATE:
-  // served). A member equal to the served representative (within t) is answered by b0002.
+  // section) hold b0001 (NOT-BUILT, CONDUCTORS: superseded) and b0002 (NOT-BUILT,
+  // MESH-GATE: served). A member equal to the served representative (within t) is answered
+  // by b0002.
   const auto store = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6" / "store";
   const auto library = ReadLibrary(store, StoreReadOptions{});
   REQUIRE(!library.index.refusal);
