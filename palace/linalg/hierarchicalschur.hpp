@@ -108,7 +108,7 @@ private:
   // for the root), and its processes, the global ranks [r0, r0 + np), on a grid of nprow x
   // npcol of them (see BlockCyclicGrid). The nodes at a depth share all the processes in
   // proportion to the flops of their fronts, so that each level, which waits for its
-  // slowest front, is balanced.
+  // slowest front, is balanced, or to their memory, where that is the larger share.
   struct Layout
   {
     int depth = 0, nv = 0, nb = 0, parent = -1, r0 = 0, np = 0, nprow = 1, npcol = 1;

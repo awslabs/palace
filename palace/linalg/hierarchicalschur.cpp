@@ -172,8 +172,9 @@ long double FrontMadds(int nv, int nb, int mb)
   return madds;
 }
 
-// Shares of n processes in proportion to the weights, at least one each: the largest
-// remainders rounded up, then the shares most above their part reduced, to add up to n.
+// Shares of n processes in proportion to the (positive) weights, at least one each: the
+// largest remainders rounded up, then the shares most above their part reduced, to add up
+// to n.
 std::vector<int> Proportional(const std::vector<long double> &w, int n)
 {
   const int k = static_cast<int>(w.size());
@@ -181,14 +182,14 @@ std::vector<int> Proportional(const std::vector<long double> &w, int n)
   long double total = 0.0L;
   for (const auto x : w)
   {
-    total += std::max(x, 1.0L);
+    total += x;
   }
   std::vector<long double> part(k);
   std::vector<int> share(k);
   int used = 0;
   for (int i = 0; i < k; i++)
   {
-    part[i] = n * std::max(w[i], 1.0L) / total;
+    part[i] = n * w[i] / total;
     share[i] = std::max(1, static_cast<int>(part[i]));
     used += share[i];
   }
@@ -738,9 +739,9 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
 
   // Where each front lies: every node's sizes, from the first process of its subtree, and
   // the first process of each subtree. The nodes at each depth then share all the processes
-  // in proportion to the flops of their fronts, in contiguous ranges in the order of their
-  // subtrees: each level waits for its slowest front, and the leaves below are done by
-  // then.
+  // in proportion to the flops of their fronts, or to their memory where that is the larger
+  // share, in contiguous ranges in the order of their subtrees: each level waits for its
+  // slowest front, and the leaves below are done by then.
   layout.assign(nn + 1, Layout{});
   std::vector<char> is_front(nn + 1, 0);
   {
@@ -794,10 +795,23 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     }
     std::sort(at.begin(), at.end(),
               [&first](int a, int b) { return first[a + 1] < first[b + 1]; });
-    std::vector<long double> work;
+    // Each front's share: the larger of its shares of the level's flops and of its dense
+    // memory, so that a front of a small separator and a wide boundary, of few flops, still
+    // spreads its memory over its share of the processes.
+    std::vector<long double> flops, entries, work;
+    long double total_flops = 0.0L, total_entries = 0.0L;
     for (int v : at)
     {
-      work.push_back(FrontMadds(layout[v + 1].nv, layout[v + 1].nb, mb));
+      const auto &L = layout[v + 1];
+      flops.push_back(std::max(FrontMadds(L.nv, L.nb, mb), 1.0L));
+      entries.push_back(static_cast<long double>(L.nv + L.nb) * (L.nv + L.nb));
+      total_flops += flops.back();
+      total_entries += entries.back();
+    }
+    for (std::size_t i = 0; i < at.size(); i++)
+    {
+      work.push_back(
+          std::max(flops[i] / total_flops, entries[i] / std::max(total_entries, 1.0L)));
     }
     const auto share = Proportional(work, nranks);
     for (std::size_t i = 0, r0 = 0; i < at.size(); r0 += share[i++])
