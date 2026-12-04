@@ -25,6 +25,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "identificationv2keysio.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2lookup.hpp"
@@ -373,7 +374,10 @@ TEST_CASE("IdentificationV2 lookup: the exact comparison of squared distances an
   CHECK(CompareSquaredDistances(c, o, d, o) == -1);
   CHECK(CompareSquaredDistances(d, o, c, o) == 1);
   const double tiny[2] = {0x1p-120, 0.0};
-  CHECK_THROWS_AS(CompareSquaredDistances(tiny, o, p, o), std::runtime_error);
+  CHECK_THROWS_AS(CompareSquaredDistances(tiny, o, p, o), LookupInputError);
+  CHECK_THROWS_WITH(CompareSquaredDistances(tiny, o, p, o),
+                    "identification v2 lookup: a box corner coordinate 0x1p-120 outside "
+                    "the exact predicates' input domain");
   // Equal boxes: an exact tie keeps the earlier; a nearer later one is taken.
   const std::array<double, 8> m = {0, 0, 1, 0, 1, 1, 0, 1};
   const std::array<double, 8> turned = {1, 1, 0, 1, 0, 0, 1, 0},

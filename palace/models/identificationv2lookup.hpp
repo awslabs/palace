@@ -221,7 +221,8 @@ int CompareSquaredDistances(const double *p, const double *q, const double *r,
                             const double *s);
 
 // The exact sign of the turn at b of the plan path a, b, c (points x y): (b - a) x (c - b)
-// . e_z, -1, 0 or +1 (positive: a left turn), by the same arithmetic; the same domain.
+// . e_z, -1, 0 or +1 (positive: a left turn), by the same arithmetic; the same domain (its
+// LookupInputError names a kept chain node: the WEDGE test's points).
 int ExactTurnSign(const double *a, const double *b, const double *c);
 
 // THE COUNTS (8.3): owners and owned length (pm) per (section or 3D, the 3D kind code or

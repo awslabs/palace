@@ -200,7 +200,17 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     }
     if (!Raw3D(found[o].reason))
     {
-      AddWedgeNodes(h, spans, o, chains);  // a RAW owner has no tier 3
+      try
+      {
+        AddWedgeNodes(h, spans, o, chains);  // a RAW owner has no tier 3
+      }
+      catch (const LookupInputError &e)
+      {
+        // A kept chain node outside the exact predicates' domain: an input refusal of the
+        // owner (P6-R55, R64), RAW, its WEDGE nodes dropped; the policy decides the run.
+        h.wedge.resize(static_cast<std::size_t>(h.wedge_off.back()));
+        found[o] = InputRefused(e.what());
+      }
     }
     h.wedge_off.push_back(static_cast<std::int64_t>(h.wedge.size()));
     for (auto k = spans.stretch_off.at(o);

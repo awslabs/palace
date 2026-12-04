@@ -284,6 +284,29 @@ TEST_CASE("IdentificationV2 handover: the runs keyed by (claim kind, stretch); a
              ContainsSubstring("with 0 3D owners and 1 stations RAW"));
 }
 
+TEST_CASE("IdentificationV2 handover: a kept chain node outside the exact predicates' "
+          "domain is an input refusal of its owner (P6-R55, R64)",
+          "[identificationv2][handover][Serial]")
+{
+  // o1's open chain's middle node at y = 2^-101: its turn cannot be decided exactly.
+  PlantedRun planted;
+  planted.chains[1].x[1] = {1.0, 0x1p-101, 0.0};
+  const auto h = planted.Run();
+  CHECK(h.owners[1].reason == LookupReason::kInputRefused);
+  CHECK_THAT(h.owners[1].cause,
+             ContainsSubstring("a kept chain node coordinate 0x1p-101 outside the exact "
+                               "predicates' input domain"));
+  CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 4, 4, 4});
+  REQUIRE(h.records.size() == 2);
+  CHECK(h.records[0].owner == 1);
+  CHECK(h.records[1].owner == 3);
+  // RECORD_RAW: the run goes on; FAIL_CLOSED: the one GEOMETRY stop.
+  CHECK(HandOverStop(h, Policy(false, false)).empty());
+  CHECK_THAT(HandOverStop(h, Policy(false, true)),
+             ContainsSubstring("GEOMETRY: GeometryFailurePolicy FailClosed with 2 input "
+                               "refusals of the lookup (the first: InputRefused, owner 1"));
+}
+
 TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4; P6-R55)",
           "[identificationv2][handover][Serial]")
 {

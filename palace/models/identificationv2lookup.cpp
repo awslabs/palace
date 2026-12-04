@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -74,15 +75,19 @@ void AddSquaredDistance(std::vector<double> &e, const double *p, const double *q
   }
 }
 
-void CheckDomain(const double *p)
+// A point of `what` (its words in the refusal) inside S0's input domain: each coordinate
+// zero or of magnitude in [2^-100, 2^100]; else the lookup's input error, the value exact.
+void CheckDomain(const double *p, const char *what)
 {
   for (int k = 0; k < 2; k++)
   {
     const double a = std::abs(p[k]);
     if (!(a == 0.0 || (a >= 0x1p-100 && a <= 0x1p100)))
     {
-      throw LookupInputError("identification v2 lookup: a box corner coordinate " +
-                             std::to_string(p[k]) +
+      char value[40];
+      std::snprintf(value, sizeof(value), "%a", p[k]);
+      throw LookupInputError(std::string("identification v2 lookup: ") + what +
+                             " coordinate " + value +
                              " outside the exact predicates' input domain");
     }
   }
@@ -116,7 +121,7 @@ int CompareSquaredDistances(const double *p, const double *q, const double *r,
 {
   for (const double *x : {p, q, r, s})
   {
-    CheckDomain(x);
+    CheckDomain(x, "a box corner");
   }
   const auto rounded = [](const double *a, const double *b)
   {
@@ -197,7 +202,7 @@ int ExactTurnSign(const double *a, const double *b, const double *c)
 {
   for (const double *x : {a, b, c})
   {
-    CheckDomain(x);
+    CheckDomain(x, "a kept chain node");
   }
   // (u0 + u1) (v0 + v1) for each product, every difference and product error-free.
   const auto diff = [](double x, double y)
