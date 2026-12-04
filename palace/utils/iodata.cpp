@@ -477,6 +477,23 @@ void IoData::CheckConfiguration()
     };
     RefuseSurfaceResponseKeys(Refuse);
   }
+  // The same keys with a plane-wave excitation (#1212): the recovered flux and the
+  // corrected fields would be those of the scattered field, not of the total field, and the
+  // library knows no incident field; a configuration with a plane wave and none of these
+  // keys runs as Palace's (ruling SY10-R2; v1/PARKED.md).
+  if (!domains.plane_wave.empty())
+  {
+    auto Refuse = [](bool set, const std::string &key)
+    {
+      MFEM_VERIFY(!set, "\"" << key
+                             << "\" is not validated with plane-wave excitations in this "
+                                "version (the surface-participation correction and its "
+                                "interface post-processing): the configuration has "
+                                "\"Domains.PlaneWave[0]\"; remove \""
+                             << key << "\" or the plane wave!");
+    };
+    RefuseSurfaceResponseKeys(Refuse);
+  }
   MFEM_VERIFY(problem.type == ProblemType::ELECTROSTATIC ||
                   boundaries.prescribed_potential.empty(),
               "\"PrescribedPotential\" boundary conditions are only supported for "

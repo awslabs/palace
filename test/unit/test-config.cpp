@@ -1200,6 +1200,68 @@ TEST_CASE("Config refuses a PML with the surface-response keys", "[config][Seria
   }
 }
 
+TEST_CASE("Config refuses a plane wave with the surface-response keys", "[config][Serial]")
+{
+  // Ruling SY10-R2: with a plane-wave excitation (#1212) the recovered flux and the
+  // corrected fields of the product would be those of the scattered field, not of the total
+  // field, so a plane wave is refused with each key of the product, naming the plane wave
+  // and the key, as a PML is; without them the plane wave runs as upstream's (the
+  // electrostatic solver ignores it with a warning, the eigenmode solver refuses it later).
+  const auto type = GENERATE(std::string("Driven"), std::string("Eigenmode"),
+                             std::string("Electrostatic"));
+  CAPTURE(type);
+  auto MakeConfig = [&](const json &dielectric_keys)
+  {
+    json entry = {{"Index", 1},
+                  {"Attributes", {7}},
+                  {"Type", "MA"},
+                  {"Thickness", 1.0e-9},
+                  {"Permittivity", 4.0}};
+    entry.update(dielectric_keys);
+    json plane_wave = {
+        {"Index", 1}, {"Attributes", {2}}, {"Direction", "+Z"}, {"Polarization", "+X"}};
+    return json{
+        {"Problem", {{"Type", type}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains",
+         {{"Materials", {{{"Attributes", {1, 2}}}}}, {"PlaneWave", {plane_wave}}}},
+        {"Boundaries", {{"Postprocessing", {{"Dielectric", {entry}}}}}},
+        {"Solver",
+         {{"Driven",
+           {{"Samples", {{{"MinFreq", 1.0}, {"MaxFreq", 1.0}, {"FreqStep", 1.0}}}}}},
+          {"Eigenmode", {{"Target", 1.0}}}}}};
+  };
+  auto CheckRefused = [&](const json &config, const std::string &key)
+  {
+    CAPTURE(key);
+    CHECK_THROWS_WITH(IoData(config, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "\"" + key + "\" is not validated with plane-wave excitations") &&
+                          Catch::Matchers::ContainsSubstring("\"Domains.PlaneWave[0]\""));
+  };
+
+  // A plane wave and none of the keys: accepted (upstream's behaviour).
+  CHECK_NOTHROW(IoData(MakeConfig(json::object()), false));
+
+  // One edge key of an interface entry, then the correction itself.
+  CheckRefused(MakeConfig({{"EdgeAttributes", {5}}, {"EdgeDistances", {1.0e-6}}}),
+               "Dielectric[1].EdgeDistances");
+  const json correction = {{"Library", "fabrication-process.json"},
+                           {"TargetInterfaces", {1}},
+                           {"UnmatchedPolicy", "Error"}};
+  auto config = MakeConfig(json::object());
+  if (type != "Electrostatic")
+  {
+    config["Solver"]["SurfaceResponseCorrection"] = correction;
+    CheckRefused(config, "SurfaceResponseCorrection");
+  }
+  else
+  {
+    config["Solver"]["Electrostatic"] = {{"ResponseCorrection", correction}};
+    CheckRefused(config, "Electrostatic.ResponseCorrection");
+  }
+}
+
 TEST_CASE("Config electrostatic response matrix", "[config][Serial]")
 {
   json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
