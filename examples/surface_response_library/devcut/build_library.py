@@ -226,6 +226,9 @@ def no_hand_table(mdirs, out=None):
                 ended["%s %s" % (r[2], r[3])] = ended.get("%s %s" % (r[2], r[3]), 0) + 1
         lines.append("%-22s %6d %6d %8d  %s" % (kind, len(rs), len(ok), sum(r[4] != "-" for r in ok),
                                                  "; ".join("%s: %d" % kv for kv in sorted(ended.items())) or "-"))
+    recs = [entry.load(os.path.join(m, "build.json")) for m in mdirs if os.path.isfile(os.path.join(m, "build.json"))]
+    lines.append("depth %d of %d build records kept a deeper rung than the ladder's first (P10BC-R85 (1))" % (
+        build.depth_ladder_count(recs), len(recs)))
     return lines
 
 

@@ -185,7 +185,9 @@ class BuildLibrary(unittest.TestCase):
         rc, out = run(["table"] + ms + ["--out", os.path.join(t, "models.tsv")])
         self.assertEqual(rc, 0)
         rows = {line.split()[0]: line for line in out[1:-1]}
-        self.assertEqual(sorted(rows), ["all", "corner-compound", "corner-single-vertex", "window-plain", "window-port"])
+        self.assertEqual(sorted(rows), ["all", "corner-compound", "corner-single-vertex", "depth", "window-plain",
+                                        "window-port"])
+        self.assertEqual(rows["depth"].split()[1:4], ["0", "of", "7"])   # P10BC-R85 (1): no planted model left the first rung
         self.assertEqual(rows["corner-compound"].split()[1:4], ["3", "2", "0"])
         self.assertIn("CUT NOT-BUILT CONDUCTORS: 1", rows["corner-compound"])
         self.assertEqual(rows["window-port"].split()[1:4], ["2", "1", "1"])

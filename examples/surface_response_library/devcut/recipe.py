@@ -74,6 +74,19 @@ GAP_CHECK_BARS = {"SA": 5e-3, "MS": 5e-3}   # the Types' convergence bars (3D); 
 GAP_CHECK_WORDS = "an indicator, not a bound"
 JGAP_MA_UNCERTAINTY = 0.07
 JGAP_CAP_LEVEL = "cr4"
+# P10BC-R85 (1), ME-R41 (1), decision 2535: THE DEPTH OF A 3D MODEL: every plane a model holds keeps, beyond it, the model's
+# lateral cut (devcut.window's rule B1' with Z_KEEP 3 R in place of 10 R: 3 R + the pad = 4.41 R at R = 1.9 um; basis: the
+# model-error lane's session 12, its shallow bounded model). Where the graded sweep refuses that depth (its box-face refusal,
+# SWEEP_DEPTH_REFUSAL in a thick mesh's error), the model is meshed again from its window at the next rung of this FIXED
+# LADDER that it accepts (steps of 0.5 R up to today's 10 R: the ruling's numbers; basis of the step NONE); the depth kept
+# and the refused rungs are recorded in the build record (devcut.build), never a hand choice.
+DEPTH_LADDER_R = tuple(3.0 + 0.5 * k for k in range(15))
+SWEEP_DEPTH_REFUSAL = "would end on a box face"   # graded_sweep.jl: a row range reaching the box face
+# P10BC-R85 (2), ME-R41 (2) (ME-R38 (1): measured, the study's form): THE WALL BOUND: in every thick mesh the master z levels
+# are subdivided so that no interval exceeds WALL_DZ_MAX_R R (every column; the mesher's keyword z_interval_max_um, given in
+# um as WALL_DZ_MAX_R x R by the builder: one constant in R, never in mesh units). Basis: the model-error lane's session 12
+# (with the depth above: vertical wall edges at most 0.97 R, any wall edge at most 1.40 R on its model).
+WALL_DZ_MAX_R = 1.0
 
 
 class ProfileRefused(ValueError):
@@ -132,7 +145,8 @@ def constants():
             "jgap_gap_field": JGAP_GAP_FIELD, "jgap_gap_stations": JGAP_GAP_STATIONS,
             "gap_check": {"tag": GAP_CHECK_TAG, "divisor": GAP_CHECK_DIVISOR,
                                                              "bars": dict(GAP_CHECK_BARS), "words": GAP_CHECK_WORDS},
-            "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL}
+            "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL,
+            "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

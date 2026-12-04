@@ -145,7 +145,8 @@ class LevelForwarding(unittest.TestCase):
                 rec = build.level(w, None, d, "cr2", recipe.RECIPES["half"], "base", R, gs, vertex_zones=vz,
                                   capped_cell_width=cw)
             sent = dict({"gap_stations": gs}, **({"vertex_zones": True} if vz else {}),
-                        **({"capped_cell_width": True} if cw else {}))
+                        **({"capped_cell_width": True} if cw else {}),
+                        z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every level
             self.assertEqual(w.jobs, [sent])  # each keyword exactly when asked; none extra when off
             for k in ("gap_stations", "vertex_zones", "capped_cell_width"):
                 self.assertEqual(bool(rec.get(k)), bool(sent.get(k)), k)  # the record says what was sent

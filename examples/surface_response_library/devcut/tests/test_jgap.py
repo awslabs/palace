@@ -116,7 +116,7 @@ class FakeWorker:
     def __init__(self):
         self.flags, self.gmsh = [], {}
 
-    def job(self, d, tag, numbers, timeout, gap_stations=False):
+    def job(self, d, tag, numbers, timeout, gap_stations=False, z_interval_max_um=None):
         self.flags.append((tag, gap_stations))
         return "TIMEOUT"
 

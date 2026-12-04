@@ -135,6 +135,8 @@ def job_keywords(step):
         kw.update(row_law=step["row_law"], vertex_ladder_um=step.get("vertex_ladder_um"))
     if step.get("gap_field") is not None:
         kw.update(gap_field=step["gap_field"])
+    if step.get("z_interval_max_um") is not None:   # P10BC-R85 (2): the wall bound the step was meshed with
+        kw.update(z_interval_max_um=step["z_interval_max_um"])
     return kw
 
 

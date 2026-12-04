@@ -24,13 +24,15 @@ RECORD = {
     "vertex_column_z_ratio": 16.0, "b4_thin_divisor": 3.0, "row_law": "nested", "row_law_jgap": "today",
     "vertex_ladder": "held at the passing attempt's r", "jgap_gap_field": "fixed", "jgap_gap_stations": True,
     "gap_check": {"tag": "gapcheck", "divisor": 2.0, "bars": {"SA": 0.005, "MS": 0.005}, "words": "an indicator, not a bound"},
-    "jgap_ma_uncertainty": 0.07, "jgap_cap_level": "cr4"}
+    "jgap_ma_uncertainty": 0.07, "jgap_cap_level": "cr4",
+    "depth_ladder_R": [3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0],   # P10BC-R85 (1)
+    "sweep_depth_refusal": "would end on a box face", "wall_dz_max_R": 1.0}
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
           "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,
           "DIE_AREA_TOL": 1e-06, "DIE_SLICE_UM": 0.5, "DIE_SLOPE_UM": 0.001, "DIE_SNAP_UM": 2e-06, "FILM": 0.1,
           "MAX_RAYS": 40, "OVERETCH": 0.05, "POCKET_SEARCH_UM": 100.0, "POCKET_SLICE_UM": 0.06, "RAY_FACTOR": 1.5,
           "SLIVER_MIN_LENGTH": 0.5, "SLIVER_WIDTH": 0.05, "SNAP_UM": 1e-06, "UNION_GRID_UM": 1e-09,
-          "UNION_REL_TOL": 1e-10, "Z_KEEP_R": 10.0}
+          "UNION_REL_TOL": 1e-10}
 CUT = {"CLAIM_STEP_UM": 0.1, "MOVE_TOL": 0.001, "OWN_PROBE_R": 0.001, "PAD_UM": 2.68, "WALL_MOVES_UM": 1.9}
 VZONE = {"WALL_TOL_UM": 1e-06}
 

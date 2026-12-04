@@ -57,7 +57,7 @@ class Worker:
         self.done.set()
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
-            row_law="today", vertex_ladder_um=None, gap_field=None):
+            row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want = "DONE %s %s" % (d, tag)
@@ -70,6 +70,11 @@ class Worker:
                                    "NaN" if vertex_ladder_um is None else repr(float(vertex_ladder_um)))
         if gap_field is not None:  # NL-R12, R13: the 13th, the class's gap field ('fixed'; the check leg: its divisor)
             vz += " " + (gap_field if gap_field == "fixed" else repr(float(gap_field)))
+        if z_interval_max_um is not None:  # P10BC-R85 (2): the 14th, the wall bound (um); every token before it written
+            vz = " %d %d %s %s %s %r" % (int(bool(vertex_zones)), int(bool(capped_cell_width)), row_law,
+                                         "NaN" if vertex_ladder_um is None else repr(float(vertex_ladder_um)),
+                                         "NaN" if gap_field is None else gap_field if gap_field == "fixed" else
+                                         repr(float(gap_field)), float(z_interval_max_um))
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -125,9 +130,11 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         kw.update(row_law=row_law, vertex_ladder_um=ladder)
     if gap_field is not None:  # NL-R12: the junction-gap class's gap field (devcut.recipe.JGAP_GAP_FIELD)
         kw.update(gap_field=gap_field)
+    kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     st = w.job(d, tag, numbers, timeout, gap_stations=b11, **kw)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
-           "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder}
+           "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
+           "z_interval_max_um": kw["z_interval_max_um"]}
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vz:

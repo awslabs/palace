@@ -50,7 +50,9 @@
 #     (the band collision backstop reads no crossing from four round-off orientations, so
 #     two disjoint collinear band edges are no collision; false = off; it alters no band).
 #     P10b-3 CAPPED-CELL-WIDTH: `capped_cell_width` (F3's capped pair measured by its row height
-#     h_n alone, graded_sweep.jl `chain_far_row`; false = off, byte for byte).
+#     h_n alone, graded_sweep.jl `chain_far_row`; false = off, byte for byte). P10BC-R85 (2)
+#     THE WALL BOUND: `z_interval_max_um` (`z_levels`: every master z interval longer than it cut
+#     into equal parts; NaN = off, byte for byte).
 #
 # Process geometry as the transmon reference: metal thickness 0.1 um with vertical sidewalls,
 # 50-nm overetch recess of the exposed substrate, metal volume excluded from the domain, the
@@ -1240,13 +1242,17 @@ end
 
 The production z stack: the r-resolved trench and metal bands of every plane, the fixed
 substrate- and vacuum-side offsets, the backsides, the box ends and, with two planes, the gap
-midpoint; `step_face_levels` (`step_face_z_levels`) are merged in as plain levels.
+midpoint; `step_face_levels` (`step_face_z_levels`) are merged in as plain levels. THE WALL
+BOUND (ruling P10BC-R85 (2), ME-R41 (2); the model-error lane's study form): with
+`z_interval_max_um` set, every interval of the merged levels longer than it is cut into
+`ceil(length / z_interval_max_um)` equal parts (every column; NaN: off, the stack as before).
 """
 function z_levels(
     spec::PolygonSet,
     metal_layers::Int,
     trench_layers::Int;
-    step_face_levels::Vector{Float64}=Float64[]
+    step_face_levels::Vector{Float64}=Float64[],
+    z_interval_max_um::Float64=NaN
 )
     m, o = spec.metal_thickness, spec.overetch
     planes = spec.planes
@@ -1331,6 +1337,15 @@ function z_levels(
         length(inside) == length(slab) &&
         all(z -> any(w -> abs(z - w) <= 1.0e-9, slab), inside) ||
             error("Vacuum.SlabLevels: the slabs hold other levels than the graded ones")
+    end
+    if !isnan(z_interval_max_um)
+        z_interval_max_um > 0.0 || error("z_interval_max_um must be positive")
+        parts = (a, b) -> ceil(Int, (b - a) / z_interval_max_um)
+        cuts = [
+            a + (b - a) * k / parts(a, b) for
+            (a, b) in zip(merged[1:(end - 1)], merged[2:end]) for k = 1:(parts(a, b) - 1)
+        ]
+        merged = sort!(vcat(merged, cuts))
     end
     return ZStack(merged, z_bottom, z_top, backsides, midpoint)
 end
@@ -2432,7 +2447,8 @@ function mesh_polygon_window(
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
     gap_stations::Bool=false,
     collinear_roundoff::Bool=false,  # P10b-3 BAND-ROUNDOFF (structured_band.jl)
-    row_law::Symbol=:today  # lane nested-levels: :today | :nested (rows end at r 2^(k-1))
+    row_law::Symbol=:today,  # lane nested-levels: :today | :nested (rows end at r 2^(k-1))
+    z_interval_max_um::Float64=NaN  # P10BC-R85 (2): the wall bound of z_levels; NaN = off
 )
     output = abspath(output)
     row_law in (:today, :nested) || error("row_law must be :today or :nested")
@@ -2524,7 +2540,13 @@ function mesh_polygon_window(
     step_face_levels =
         step_face_z_grading == :mirrored ? step_face_z_levels(spec, radial_um; row_law=row_law) :
         Float64[]
-    stack = z_levels(spec, metal_layers, trench_layers; step_face_levels=step_face_levels)
+    stack = z_levels(
+        spec,
+        metal_layers,
+        trench_layers;
+        step_face_levels=step_face_levels,
+        z_interval_max_um=z_interval_max_um
+    )
     zs = stack.levels
     manifest = Dict{String, Any}(
         "mesh" => output,
@@ -2535,6 +2557,7 @@ function mesh_polygon_window(
         "radial_layers" => radial_layers,
         "radial_band_thickness_um" => radial_thickness,
         (isnan(size_at_R_um) ? () : ("size_at_R_um" => size_at_R_um,))...,
+        (isnan(z_interval_max_um) ? () : ("z_interval_max_um" => z_interval_max_um,))...,
         (
             isempty(local_boxes) ? () :
             ("local_boxes" => [collect(b) for b in local_boxes],)

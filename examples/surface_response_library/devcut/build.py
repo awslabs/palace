@@ -10,6 +10,7 @@ rule 3) and removed unless asked to keep them.
     build_model(MODEL_DIR, R, kind, levels)   (MODEL_DIR/device.npz, row.json; meshes in MODEL_DIR/mesh/w0000)"""
 import json
 import os
+import shutil
 import time
 import traceback
 
@@ -33,10 +34,11 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
         kw.update(row_law=row_law, vertex_ladder_um=vertex_ladder_um)
     if gap_field is not None:  # P10BC-R48 / NL-R9: the junction-gap class's gap field at the level
         kw.update(gap_field=gap_field)
+    kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
            "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law,
-           "vertex_ladder_um": vertex_ladder_um}  # NL-R7: the level record carries the law and the ladder
+           "vertex_ladder_um": vertex_ladder_um, "z_interval_max_um": kw["z_interval_max_um"]}   # NL-R7: the law, the ladder
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vertex_zones:
@@ -172,15 +174,47 @@ def junction_gap_record(base, built):
     return rec, [recipe.JGAP_DEPARTURE] if built and jg["class"] else []
 
 
-def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
-    """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe: the window builder's
-    inputs if not made, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
+def window_at(dev, mdir, d, R, zkeep_r):
+    """the window builder's inputs in D at the depth ladder's rung ZKEEP_R (P10BC-R85 (1)): made where absent; inputs made at
+    another rung (facts.json's z_keep_R) are removed first with every mesh of D (the worker's log stays); inputs that carry
+    no rung (planted before the ladder) are kept as they are."""
+    fp = os.path.join(d, "facts.json")
+    if os.path.exists(fp):
+        with open(fp) as f:
+            if json.load(f).get("z_keep_R", zkeep_r) == zkeep_r:
+                return
+        for n in sorted(set(os.listdir(d)) - {"worker.log"}):
+            p = os.path.join(d, n)
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+            else:
+                os.remove(p)
+    window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R, zkeep_r)
+
+
+def depth_refusal(rec):
+    """P10BC-R85 (1): the first mesh of a build record (an attempt, a level or its first try, the gap check leg) whose thick
+    leg the graded sweep refused at the box's depth (recipe.SWEEP_DEPTH_REFUSAL in its error): {tag, error}; else None."""
+    tried = (rec.get("base") or {}).get("attempts", []) + [x for L in rec.get("levels", []) + [
+        g for g in [rec.get("gap_check")] if g] for x in (L.get("first"), L) if x]
+    for a in tried:
+        err = ((a.get("mesh") or {}).get("thick") or {}).get("error") or ""
+        if recipe.SWEEP_DEPTH_REFUSAL in err:
+            return {"tag": a["tag"], "error": err[-400:]}
+    return None
+
+
+def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused):
+    """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
+    ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
+    builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
     check leg (NL-R13; its fixed gap in every mesh, NL-R12); returns and writes MODEL_DIR/build.json."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
            "R_um": R, "levels_asked": list(levels), "levels": [], "recipe": recipe.constants(), "gate_bars": gates.bars(),
-           "stamps": records.stamps(), "junction_gap_class": False}   # P10BC-R75: the class, ONE boolean (set below)
+           "stamps": records.stamps(), "junction_gap_class": False,   # P10BC-R75: the class, ONE boolean (set below)
+           "depth": {"z_keep_R": zkeep_r, "depth_um": max(3.0 * R, zkeep_r * R) + PAD_UM, "refused": list(refused)}}
     try:
         recipe.check_profile(profile)
     except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
@@ -212,8 +246,7 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
     w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1))
     try:
-        if not os.path.exists(os.path.join(d, "facts.json")):
-            window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R)
+        window_at(dev, mdir, d, R, zkeep_r)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
@@ -260,6 +293,25 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
         rec["joined_by_front"] = front
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
+
+
+def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
+    """THE MESHES OF ONE CUT MODEL WITH ITS DEPTH (P10BC-R85 (1)): build_at_depth at the first rung of recipe.DEPTH_LADDER_R,
+    then at each next rung while the graded sweep refuses the depth (depth_refusal), up to the ladder's top; the record kept is
+    the last rung's, with the refused rungs (rung, tag, error) in its depth record. Returns and writes MODEL_DIR/build.json."""
+    refused = []
+    for zr in recipe.DEPTH_LADDER_R:
+        rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zr, refused)
+        r = depth_refusal(rec)
+        if r is None or zr == recipe.DEPTH_LADDER_R[-1]:
+            return rec
+        refused.append(dict(r, z_keep_R=zr))
+
+
+def depth_ladder_count(recs):
+    """P10BC-R85 (1): how many build records of a build set kept a deeper rung than the ladder's first (the set builder
+    prints it beside its other counts)."""
+    return sum(1 for b in recs if (b.get("depth") or {}).get("refused"))
 
 
 def front_join_count(recs):
