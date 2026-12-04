@@ -154,8 +154,60 @@ int CompareSquaredDistances(const double *p, const double *q, const double *r,
   return 0;
 }
 
+namespace
+{
+
+// The sign of a nonoverlapping expansion: of its largest nonzero component.
+int ExpansionSign(const std::vector<double> &e)
+{
+  for (auto it = e.rbegin(); it != e.rend(); ++it)
+  {
+    if (*it != 0.0)
+    {
+      return (*it > 0.0) ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+// THE READING'S TIE (READING-TIE.md): d = |p - q| within b of d_min = |r - s|, exactly: A =
+// D - D_min - b^2 <= 0, or A^2 <= 4 b^2 D_min (every product error-free).
+bool WithinTieBound(const double *p, const double *q, const double *r, const double *s,
+                    double b)
+{
+  std::vector<double> A, e, D;
+  AddSquaredDistance(A, p, q, 1.0), AddSquaredDistance(A, r, s, -1.0);
+  double h, l, x, y;
+  TwoProduct(b, b, h, l);
+  Grow(A, -h), Grow(A, -l);
+  if (ExpansionSign(A) <= 0)
+  {
+    return true;
+  }
+  for (const double ai : A)
+  {
+    for (const double aj : A)
+    {
+      TwoProduct(ai, aj, x, y);
+      Grow(e, x), Grow(e, y);
+    }
+  }
+  AddSquaredDistance(D, r, s, 1.0);
+  for (const double d : D)
+  {
+    for (const double f : {h, l})
+    {
+      TwoProduct(4.0 * f, d, x, y);
+      Grow(e, -x), Grow(e, -y);
+    }
+  }
+  return ExpansionSign(e) <= 0;
+}
+
+}  // namespace
+
 std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
-                             const std::array<double, 8> &member)
+                             const std::array<double, 8> &member, double tie_bound)
 {
   if (placed.empty())
   {
@@ -185,18 +237,35 @@ std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
     }
     return best;
   };
-  std::size_t chosen = 0;
-  auto at = bottleneck(placed[0]);
-  for (std::size_t j = 1; j < placed.size(); j++)
+  // The nearest (an exact tie: the earlier), then THE TIE RULE (P6-R63 (2)): the first pair
+  // in canonical order whose distance lies within tie_bound of the nearest's.
+  std::vector<std::array<int, 2>> at;
+  std::size_t nearest = 0;
+  for (std::size_t j = 0; j < placed.size(); j++)
   {
-    const auto b = bottleneck(placed[j]);
-    if (CompareSquaredDistances(&placed[j][2 * b[0]], &member[2 * b[1]],
-                                &placed[chosen][2 * at[0]], &member[2 * at[1]]) < 0)
+    at.push_back(bottleneck(placed[j]));
+    if (j > 0 && CompareSquaredDistances(&placed[j][2 * at[j][0]], &member[2 * at[j][1]],
+                                         &placed[nearest][2 * at[nearest][0]],
+                                         &member[2 * at[nearest][1]]) < 0)
     {
-      chosen = j, at = b;  // strictly nearer; an exact tie keeps the earlier pair
+      nearest = j;
     }
   }
-  return chosen;
+  for (std::size_t j = 0; j < nearest; j++)
+  {
+    if (WithinTieBound(&placed[j][2 * at[j][0]], &member[2 * at[j][1]],
+                       &placed[nearest][2 * at[nearest][0]], &member[2 * at[nearest][1]],
+                       tie_bound))
+    {
+      return j;
+    }
+  }
+  return nearest;
+}
+
+double ReadingTieBound(double X, double W)
+{
+  return 2.0 * (0x1p-47 * X + 0x1p-36 * W);  // E = 2^6 u X + 2^17 u W, u = 2^-53
 }
 
 int ExactTurnSign(const double *a, const double *b, const double *c)
@@ -614,7 +683,27 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
           placed[k][2 * j] = u[0], placed[k][2 * j + 1] = u[1];
         }
       }
-      taken = NearestPlacedBox(placed, p.k.corners);
+      // THE TIE's magnitudes, as this twin holds them (READING-TIE.md): X of the pairs'
+      // member origins and the two K-record frame origins; W of both boxes and the pairs'
+      // stored (build-frame) representative origins O', |O'|_1.
+      double X = 0.0, W = 0.0;
+      for (const double v : {p.k.frame_O[0], p.k.frame_O[1], entry.record.frame_O[0],
+                             entry.record.frame_O[1]})
+      {
+        X = std::max(X, std::abs(v));
+      }
+      for (int j = 0; j < 4; j++)
+      {
+        W = std::max({W, std::abs(entry.record.box[j]), std::abs(p.k.box[j])});
+      }
+      for (const auto &rp : pairs)
+      {
+        const auto &O = p.readings[static_cast<std::size_t>(rp.i_m)].O;
+        X = std::max({X, std::abs(O[0]), std::abs(O[1])});
+        const auto &Or = entry.build.entry.at("problem").at("frames").at(rp.i_r).at("O");
+        W = std::max(W, std::abs(Or[0].get<double>()) + std::abs(Or[1].get<double>()));
+      }
+      taken = NearestPlacedBox(placed, p.k.corners, ReadingTieBound(X, W));
     }
     c.reading = pairs[taken];
     c.placed = frames[taken];

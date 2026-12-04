@@ -208,13 +208,20 @@ private:
                  const PlaneMetalFunction &metal, std::string &check);
 };
 
-// THE READING'S RULE (7.5; P6-R27, R30): of the matched pairs in canonical order,
+// THE READING'S RULE (7.5; P6-R27, R30, R63 (2)): of the matched pairs in canonical order,
 // `placed[k]` pair k's representative box corners placed in plan (x y per corner, um), the
-// index of the pair whose bottleneck distance to `member`'s four corners (the smallest over
-// the 24 pairings of the largest corner distance) is smallest; an exact tie: the earlier.
-// Every comparison exact (CompareSquaredDistances).
+// index of the first pair in canonical order whose bottleneck distance to `member`'s four
+// corners (the smallest over the 24 pairings of the largest corner distance) lies within
+// `tie_bound` (um; the placement's certified rounding bound B of the plan lane's
+// READING-TIE.md) of the smallest; tie_bound 0: the nearest, an exact tie the earlier.
+// Every comparison exact (CompareSquaredDistances; the tie by rationals).
 std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
-                             const std::array<double, 8> &member);
+                             const std::array<double, 8> &member, double tie_bound = 0.0);
+
+// THE READING'S TIE BOUND (READING-TIE.md, both twins): B = 2E, E = 2^-47 X + 2^-36 W um;
+// X the largest |coordinate| of the placement's device origins, W the largest |x0|, |x1|,
+// |y0|, |y1| of both boxes and the pairs' representative offsets (um).
+double ReadingTieBound(double X, double W);
 
 // |p - q|^2 against |r - s|^2 (plan points, x y) exactly: -1, 0 or +1 (a binary64 filter,
 // then expansion arithmetic). Throws LookupInputError for a coordinate outside S0's input

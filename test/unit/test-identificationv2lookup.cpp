@@ -328,6 +328,11 @@ TEST_CASE("IdentificationV2 lookup: the reading by the placed box nearest the me
   // (1, 1) at bottleneck 0, an exact tie: the canonical first, (0, 0).
   owner.problem.k.corners = corners(90.0, 130.0, 40.0, 60.0);
   CHECK(reading_of(owner) == std::array<int, 2>{0, 0});
+  // THE TIE (P6-R63 (2)): the member's reading 0 moved by one ulp: (0, 0) lies one ulp
+  // off, (1, 1) exactly on; physically equal placements within B: the canonical first.
+  auto moved = owner;
+  moved.problem.readings[0].O[0] = std::nextafter(100.0, 0.0);
+  CHECK(reading_of(moved) == std::array<int, 2>{0, 0});
   // The member's box mirrored: (0, 1) and (1, 0) at 0: (0, 1), which the first matched
   // pair would not take (m30).
   owner.problem.k.corners = corners(70.0, 110.0, 40.0, 60.0);
@@ -385,6 +390,18 @@ TEST_CASE("IdentificationV2 lookup: the exact comparison of squared distances an
   CHECK(NearestPlacedBox({turned, m}, m) == 0);
   CHECK(NearestPlacedBox({moved, turned}, m) == 1);
   CHECK(NearestPlacedBox({moved}, m) == 0);
+  // THE TIE RULE (READING-TIE.md): a box one ulp off the member's, then the member's own:
+  // bound 0 the nearer; within the bound the canonical first; beyond it the nearer.
+  const double s = 0x1p-49;  // one ulp at 10 and 11
+  const std::array<double, 8> own = {10, 10, 11, 10, 11, 11, 10, 11},
+                              off = {10 + s, 10, 11 + s, 10, 11 + s, 11, 10 + s, 11},
+                              half = {10.5, 10, 11.5, 10, 11.5, 11, 10.5, 11};
+  CHECK(NearestPlacedBox({off, own}, own) == 1);
+  CHECK(NearestPlacedBox({off, own}, own, 1.0e-9) == 0);
+  CHECK(NearestPlacedBox({half, own}, own, 1.0e-9) == 1);
+  CHECK(NearestPlacedBox({half, own}, own, 0.5) == 0);  // d 0.5 = B: tied, exactly
+  CHECK(ReadingTieBound(8000.0, 34.4) == 2.0 * (0x1p-47 * 8000.0 + 0x1p-36 * 34.4));
+  CHECK(ReadingTieBound(8000.0, 34.4) < 1.2e-9);  // the text's 2E on the chips' records
 }
 
 TEST_CASE("IdentificationV2 lookup: the group map by position, each group on its own "
