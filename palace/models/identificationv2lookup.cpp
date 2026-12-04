@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -307,22 +308,24 @@ std::vector<std::size_t> InRank(const Library &library, std::vector<std::size_t>
 
 // The refused pairs (ruling P6-R55): their count, and those that could change which entry
 // serves: the pair's entry matched by no other pair, BUILT, not refused, of the one count,
-// and before the answer's first candidate in rank (or the answer has none).
+// before the answer's first candidate in rank (or the answer has none) and, for a station,
+// not after its first WALL within t (`wall`: that entry; the scan ends there, M4).
 void CountRefused(const Library &library, const std::vector<std::size_t> &within,
-                  LookupAnswer &answer)
+                  std::optional<std::size_t> wall, LookupAnswer &answer)
 {
   answer.refused_pairs = static_cast<std::int64_t>(answer.refused.size());
+  const auto rank = [&](std::size_t i) { return *library.entries[i].build.row.rank; };
   for (const auto &pair : answer.refused)
   {
     const auto i = static_cast<std::size_t>(pair[0]);
     const auto &e = library.entries[i];
     if (std::find(within.begin(), within.end(), i) != within.end() ||
-        e.build.row.state != "BUILT" || e.refusal || e.record.K < kModeCount)
+        e.build.row.state != "BUILT" || e.refusal || e.record.K < kModeCount ||
+        (wall && rank(i) > rank(*wall)))
     {
       continue;
     }
-    if (answer.candidates.empty() ||
-        *e.build.row.rank < *library.entries[answer.candidates[0].entry].build.row.rank)
+    if (answer.candidates.empty() || rank(i) < rank(answer.candidates[0].entry))
     {
       answer.refused_serving++;
     }
@@ -642,7 +645,7 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
     }
     answer.candidates.push_back(std::move(c));
   }
-  CountRefused(library_, within, answer);
+  CountRefused(library_, within, std::nullopt, answer);
   if (!answer.candidates.empty())
   {
     answer.reason = LookupReason::kServed, answer.cause.clear();
@@ -681,6 +684,7 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
     }
   }
   bool failed = false;
+  std::optional<std::size_t> wall;  // the first WALL within t in rank
   for (const auto i : InRank(library_, within))
   {
     const auto &entry = library_.entries[i];
@@ -703,6 +707,7 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
       // after P7's read refuses every candidate before it.
       answer.reason = answer.fallback = LookupReason::kWall;
       answer.cause.clear(), answer.fallback_cause.clear();
+      wall = i;
       break;
     }
     if (state != "BUILT")
@@ -740,7 +745,7 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
     }
     answer.candidates.push_back(std::move(c));
   }
-  CountRefused(library_, within, answer);
+  CountRefused(library_, within, wall, answer);
   if (!answer.candidates.empty())
   {
     answer.reason = LookupReason::kServed, answer.cause.clear();

@@ -664,6 +664,23 @@ TEST_CASE(
   CHECK(a.refused_serving == 0);
 }
 
+TEST_CASE("IdentificationV2 lookup: a refused pair ranked after a station's first WALL "
+          "cannot change the serving entry (P6-R55, R64)",
+          "[identificationv2][lookup][Serial]")
+{
+  // Two BUILT sections the distance refuses as input (R outside S0's domain), ranked
+  // before (1) and after (5) the WALL (3): only the first could change the answer.
+  auto bad1 = EntrySection("bad1", 1, Section(0.0)),
+       bad5 = EntrySection("bad5", 5, Section(0.0));
+  bad1.section->R = 0x1p-200, bad5.section->R = 0x1p-200;
+  const auto library = Planted({EntrySection("w", 3, Section(0.0), "WALL"), bad1, bad5});
+  LibraryLookup lookup(library, {}, OneContact);
+  const auto a = lookup.FindStation(Station());
+  CHECK(LookupReasonCode(a.reason) == "WALL");
+  CHECK(a.refused_pairs == 2);
+  CHECK(a.refused_serving == 1);
+}
+
 TEST_CASE("IdentificationV2 lookup: a key published twice is answered by its served build "
           "(SCH-R22; review 1, MAJOR-1)",
           "[identificationv2][lookup][Serial]")
