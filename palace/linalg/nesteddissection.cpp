@@ -296,6 +296,7 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   NestedDissectionOrder order;
   order.parent = tree.parent;
   order.depth = tree.depth;
+  order.leaf = tree.leaf;
   order.node.assign(n_loc, -1);
   for (int i = 0; i < n_loc; i++)
   {

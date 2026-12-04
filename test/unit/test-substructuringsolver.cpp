@@ -46,6 +46,7 @@
 #include "linalg/blockcyclic.hpp"
 #include "linalg/directschur.hpp"
 #include "linalg/errorestimator.hpp"
+#include "linalg/hierarchicalschur.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "linalg/mumpsschur.hpp"
 #include "linalg/nesteddissection.hpp"
@@ -7993,6 +7994,223 @@ TEST_CASE("MumpsSchurSolver discards its factors for its Schur complement alone"
       CAPTURE(k, d, m);
       CHECK(d <= 1.0e-14 * m);
     }
+  }
+}
+
+TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
+          "[substructure][Serial][Parallel]")
+{
+  // The nested dissection over the processes, cut below its root: the two leaves condensed
+  // by MUMPS on their processes and the separator eliminated from the root's front, against
+  // MUMPS's partial factorization of the same entries, complex symmetric and real symmetric
+  // positive definite, at the first values and refactored with new ones; its Schur
+  // complement on another grid; and no solves.
+  auto pmesh = MakeSplitCube(4);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  a.AddDomainIntegrator(new mfem::MassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get()}, irn, jcn, vals, row_ptr);
+  for (int i = 0; i < nt; i++)
+  {
+    rows[i] = i;
+  }
+  const auto tree =
+      NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+  const int ns = static_cast<int>(schur_vars.size());
+
+  auto compare = [&](const auto &S, const auto &R, const char *what)
+  {
+    if (Mpi::Root(comm))
+    {
+      REQUIRE(S.size() == R.size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        m = std::max(m, std::abs(R[q]));
+      }
+      CAPTURE(what, d, m);
+      CHECK(d <= 1.0e-10 * m);
+    }
+  };
+  auto run = [&](auto scale, auto refactor_scale, bool spd)
+  {
+    using T = decltype(scale);
+    typename SchurFactorization<T>::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (double v : vals[0])
+    {
+      coo.val.push_back(scale * v);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolverT<T> engine(comm, A->GetGlobalNumRows(), nt, std::move(coo),
+                                       schur_vars, tree);
+    MumpsSchurSolverT<T> mumps(comm, A->GetGlobalNumRows(), nt, std::move(ref_coo),
+                               schur_vars, 0.0, true, spd);
+    CHECK(engine.NumLeaves() == ((nranks > 1) ? 2 : 1));
+    CHECK((engine.SeparatorRows() > 0) == (nranks > 1));
+    compare(engine.ReleaseSchur(), mumps.ReleaseSchur(), "first");
+    for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
+                    static_cast<SchurFactorization<T> *>(&mumps)})
+    {
+      for (auto &v : f->Values())
+      {
+        v *= refactor_scale;
+      }
+      f->Refactor();
+    }
+    const auto S = engine.ReleaseSchur();
+    compare(S, mumps.ReleaseSchur(), "refactored");
+    const BlockCyclicGrid grid(comm, ns, 0, 16);
+    compare(grid.GatherToRoot(engine.ReleaseSchurBlocks(grid)), S, "on a grid");
+    typename SchurFactorization<T>::VecType x(nt), y(nt);
+    x = 1.0;
+    CHECK_THROWS_WITH(engine.SolveInternal({&x}, {&y}),
+                      Catch::Matchers::ContainsSubstring("factors are discarded"));
+  };
+  run(std::complex<double>(1.0, 0.1), std::complex<double>(2.0, -0.5), false);
+  run(1.0, 3.0, true);
+}
+
+TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unknown",
+          "[substructure][Serial][Parallel]")
+{
+  // A complex second-order Nedelec system bordered by an extra unknown on the last process,
+  // coupled to the first DOF of each process (whose entries that process gives, off its
+  // rows), as the environment's system is by its right-hand sides (a Schur variable) or by
+  // a wave port's modal unknown (eliminated, at the root's separator): the Schur complement
+  // of the hierarchical engine against MUMPS's, at the first values and refactored.
+  const bool extra_schur = GENERATE(true, false);
+  CAPTURE(extra_schur);
+  auto pmesh = MakeSplitCube(4);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::CurlCurlIntegrator);
+  a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  const bool last_rank = Mpi::Rank(comm) == nranks - 1;
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  REQUIRE(!schur_vars.empty());
+  const HYPRE_BigInt n_glob = A->GetGlobalNumRows() + 1, extra = n_glob - 1;
+  if (extra_schur)
+  {
+    schur_vars.push_back(extra);
+  }
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({A.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  using T = std::complex<double>;
+  ComplexMumpsSchurSolver::Coo coo;
+  coo.irn = irn;
+  coo.jcn = jcn;
+  for (double v : vals[0])
+  {
+    coo.val.push_back(T(1.0, 0.1) * v);
+  }
+  if (nt > 0)
+  {
+    coo.irn.push_back(static_cast<int>(extra) + 1);
+    coo.jcn.push_back(static_cast<int>(fes.GetMyTDofOffset()) + 1);
+    coo.val.push_back(T(0.5, 0.2));
+  }
+  if (last_rank)
+  {
+    rows.push_back(-1);
+    coo.irn.push_back(static_cast<int>(extra) + 1);
+    coo.jcn.push_back(static_cast<int>(extra) + 1);
+    coo.val.push_back(extra_schur ? T(0.0) : T(10.0, 1.0));
+  }
+  const int n_loc = nt + (last_rank ? 1 : 0);
+  const auto tree = NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
+                                     *fes.Dof_TrueDof_Matrix(), schur_vars);
+  auto ref_coo = coo;
+  ComplexHierarchicalSchurSolver engine(comm, n_glob, n_loc, std::move(coo), schur_vars,
+                                        tree);
+  ComplexMumpsSchurSolver mumps(comm, n_glob, n_loc, std::move(ref_coo), schur_vars, 0.0,
+                                true, false);
+  for (int k = 0; k < 2; k++)
+  {
+    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      REQUIRE(S.size() == R.size());
+      double d = 0.0, m = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        m = std::max(m, std::abs(R[q]));
+      }
+      CAPTURE(k, d, m);
+      CHECK(d <= 1.0e-10 * m);
+    }
+    for (auto &v : engine.Values())
+    {
+      v *= T(2.0, -0.5);
+    }
+    for (auto &v : mumps.Values())
+    {
+      v *= T(2.0, -0.5);
+    }
+    engine.Refactor();
+    mumps.Refactor();
   }
 }
 #endif

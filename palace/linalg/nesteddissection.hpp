@@ -39,8 +39,9 @@ struct NestedDissectionOrder
   // PERM_IN (empty on the other processes).
   std::vector<int> perm;
   // The tree: the parent of each node (-1 at the root), its depth and its number of rows,
-  // and the node of each local row (-1 for an unknown with no true DOF or a last one).
-  std::vector<int> parent, depth, node;
+  // the node of each local row (-1 for an unknown with no true DOF or a last one), and the
+  // leaf of each process (replicated).
+  std::vector<int> parent, depth, node, leaf;
   std::vector<long long> size;
 };
 
