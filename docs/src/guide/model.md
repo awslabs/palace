@@ -180,14 +180,18 @@ usually with a `HighFrequencyLimit` of 1. They are supported for driven simulati
 including wave ports, adaptive frequency sweeps, and circuit synthesis, and for
 boundary-mode and eigenmode simulations. The conductivity is given at real frequencies,
 which must lie within a table: the simulated frequencies, or the range from `Target` to
-`TargetUpper` of an eigenmode simulation. At the complex frequencies of the eigenvalue
-problem, ``\sigma`` is continued from the real part of the frequency to first order,
+`TargetUpper` of an eigenmode simulation. *Palace* warns of an eigenmode which converges
+outside a table, where the conductivity is held constant. At the complex frequencies of the
+eigenvalue problem, ``\sigma`` is continued from the real part of the frequency to first
+order,
 ``\sigma(\mathrm{Re}\,\omega) + i\,\mathrm{Im}\,\omega\,\sigma'(\mathrm{Re}\,\omega)``,
 which is accurate to second order in ``\mathrm{Im}\,\omega/\mathrm{Re}\,\omega``, so to
 ``O(1/Q^2)`` for a mode of quality factor ``Q``, and less near the gap of a Mattis-Bardeen
-superconductor, where the conductivity changes on the scale of the frequency. Their stored
-energy is the kinetic energy of the carriers, ``\sigma_2/(\omega\epsilon_0)`` as a
-susceptibility, ``-\mathrm{Re}\,\chi``, as for a `Drude` term.
+superconductor, where the conductivity changes on the scale of the frequency. *Palace*
+warns of the eigenmodes with ``Q < 10`` or above the gap frequency ``2\Delta/h`` of a
+`MattisBardeen` term, where the continuation is not accurate. The stored energy of the
+conductor terms is the kinetic energy of the carriers, ``\sigma_2/(\omega\epsilon_0)`` as
+a susceptibility, ``-\mathrm{Re}\,\chi``, as for a `Drude` term.
 
 The object form requires scalar permittivity and cannot be combined with `LossTan`;
 ordinary `Conductivity` remains additive. The high-frequency value uses the ordinary

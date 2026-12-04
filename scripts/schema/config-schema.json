@@ -1043,7 +1043,7 @@
             "type": "number",
             "exclusiveMinimum": 0.0
           },
-          "description": "Strictly increasing frequencies, GHz. The simulated frequencies must lie within the table."
+          "description": "Strictly increasing frequencies, GHz. The simulated frequencies must lie within the table: the samples of a driven simulation, the frequency of a boundary mode, or the range from `Target` to `TargetUpper` of an eigenmode simulation, which warns of a mode outside the table."
         },
         "Sigma1": {
           "type": "array",

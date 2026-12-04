@@ -1032,6 +1032,44 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
     }
   }
+  // A mode may also converge outside the tables of the conductor terms, which hold the
+  // conductivity constant there, or where its first-order continuation to the complex
+  // frequency of the mode is inaccurate.
+  const auto conductor_terms =
+      permittivity::ConductorTerms(iodata.domains, iodata.boundaries);
+  std::vector<int> modes_table, modes_continuation;
+  for (int i = 0; i < num_report && !conductor_terms.empty(); i++)
+  {
+    switch (permittivity::GetConductorTermAccuracy(conductor_terms, eigenvalues[i] / 1i))
+    {
+      case permittivity::ConductorTermAccuracy::OUTSIDE_TABLE:
+        modes_table.push_back(i + 1);
+        break;
+      case permittivity::ConductorTermAccuracy::INACCURATE_CONTINUATION:
+        modes_continuation.push_back(i + 1);
+        break;
+      case permittivity::ConductorTermAccuracy::ACCURATE:
+        break;
+    }
+  }
+  if (!modes_table.empty())
+  {
+    const bool plural = modes_table.size() > 1;
+    Mpi::Warning("Eigenmode{} {} {} outside the frequencies of a TabulatedConductivity "
+                 "permittivity term, which holds its conductivity constant there, so that "
+                 "{} not accurate!\n",
+                 plural ? "s" : "", fmt::join(modes_table, ", "), plural ? "lie" : "lies",
+                 plural ? "they are" : "it is");
+  }
+  if (!modes_continuation.empty())
+  {
+    Mpi::Warning("The conductivity of the conductor permittivity terms is continued to the "
+                 "complex frequency of eigenmode{} {} from its real part to first order, "
+                 "which is not accurate at Q < 10 or above the gap frequency 2Δ/h of a "
+                 "MattisBardeen term!\n",
+                 (modes_continuation.size() > 1) ? "s" : "",
+                 fmt::join(modes_continuation, ", "));
+  }
 
   if (stage_eigenvectors)
   {

@@ -34,6 +34,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/permittivitymodel.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -782,6 +783,7 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     sweep_omega_min = *std::ranges::min_element(sample_f);
     sweep_omega_max = *std::ranges::max_element(sample_f);
   }
+  conductor_terms = permittivity::ConductorTerms(iodata.domains, iodata.boundaries);
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
     // The response of a wave port or absorbing boundary next to a frequency-dependent
@@ -4632,7 +4634,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
   res.UseDevice(true);
   const double freq_to_omega_nd =
       2.0 * std::numbers::pi * units.Nondimensionalize<Units::ValueType::FREQUENCY>(1.0);
-  std::string unavailable;
+  std::string unavailable, inaccurate;
   for (auto &est : estimates)
   {
     // Physical complex frequency f (GHz) → nondimensional complex angular frequency.
@@ -4657,6 +4659,18 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
       // Pure aux-state root: no basis content at all; flag with an O(1) sentinel since
       // the mode has no HDM representation.
       est.error_abs = est.error_bkwd = 1.0;
+      continue;
+    }
+
+    // Outside a table of the conductor terms, or where the first-order continuation of
+    // their conductivity is inaccurate, the residual does not measure the error.
+    if (permittivity::GetConductorTermAccuracy(conductor_terms, omega) !=
+        permittivity::ConductorTermAccuracy::ACCURATE)
+    {
+      est.errors_available = false;
+      est.error_abs = est.error_bkwd = std::numeric_limits<double>::quiet_NaN();
+      inaccurate +=
+          fmt::format("\n f = {:+.6e} {:+.6e}i GHz", est.freq_re_GHz, est.freq_im_GHz);
       continue;
     }
 
@@ -4697,6 +4711,16 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
                  "Errors of synthesized-system eigenvalue estimates not evaluated (NaN), "
                  "as a wave port mode did not converge at the complex frequency:{}\n",
                  unavailable);
+  }
+  if (!inaccurate.empty())
+  {
+    Mpi::Warning(comm,
+                 "Errors of synthesized-system eigenvalue estimates not evaluated (NaN), "
+                 "as the conductor permittivity terms are not accurate at the complex "
+                 "frequency: outside a TabulatedConductivity table, or at Q < 10 or above "
+                 "the gap frequency 2Δ/h of a MattisBardeen term, for the first-order "
+                 "continuation of the conductivity:{}\n",
+                 inaccurate);
   }
 }
 

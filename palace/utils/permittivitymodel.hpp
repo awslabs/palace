@@ -61,6 +61,25 @@ NonRationalTerms(const std::vector<config::PermittivityTermData> &terms);
 // Whether a term is a conductor term (MattisBardeen, TabulatedConductivity).
 bool IsConductorTerm(const config::PermittivityTermData &term);
 
+// The conductor terms of the materials and of the conductivity boundaries.
+std::vector<config::PermittivityTermData>
+ConductorTerms(const config::DomainData &domains, const config::BoundaryData &boundaries);
+
+// The accuracy of conductor terms at the frequency ω of a mode. A TabulatedConductivity
+// term holds σ constant outside its table, and the first-order continuation of σ from Re ω
+// to complex ω is inaccurate for a quality factor |Re ω| / (2|Im ω|) below 10, with a
+// relative error of the order of 1/(4Q²), and above the gap frequency 2Δ/h of a
+// MattisBardeen term.
+enum class ConductorTermAccuracy
+{
+  ACCURATE,
+  INACCURATE_CONTINUATION,
+  OUTSIDE_TABLE
+};
+ConductorTermAccuracy
+GetConductorTermAccuracy(const std::vector<config::PermittivityTermData> &terms,
+                         std::complex<double> omega);
+
 // Susceptibility χ(s) = Σₖ χₖ(s) at complex s.
 std::complex<double> Susceptibility(const std::vector<config::PermittivityTermData> &terms,
                                     std::complex<double> s);

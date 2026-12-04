@@ -508,7 +508,11 @@ object form of a [frequency-dependent permittivity](model.md#Frequency-dependent
 which adds its displacement and polarization currents to the conductivity in the surface
 impedance. With a `"MattisBardeen"` or `"TabulatedConductivity"` term, this models
 superconducting films without resolving the penetration depth in the mesh, when the film is
-wide compared to its thickness.
+wide compared to its thickness. The energy stored in the films, the kinetic energy of the
+carriers and the magnetic energy inside the films, is in none of the domain energies:
+participation ratios and other energy-based outputs miss it, and the magnetic energy of an
+eigenmode falls short of its electric energy by it (see
+[Limits of stored-energy accounting](postprocessing.md#Limits-of-stored-energy-accounting)).
 
 ## Interior boundaries
 

@@ -264,7 +264,7 @@ public:
   // The two parts of EvaluateFrequencyDependentPermittivityA2: the pole terms, with complex
   // poles expanded into conjugate pairs and each contributing r·s²/(s − p), at distinct
   // poles, and the remaining non-rational contribution (Djordjevic-Sarkar and conductor
-  // terms, the latter at real frequencies only).
+  // terms, the latter continued from real frequencies to first order).
   const std::vector<PermittivityPoleTerm> &
   GetPermittivityPoleTerms(std::size_t material_idx) const
   {

@@ -2267,18 +2267,30 @@ TEST_CASE("Config frequency-dependent permittivity support gates", "[config][Ser
     mode["Problem"]["Type"] = "BoundaryMode";
     mode["Solver"]["BoundaryMode"] = {{"Freq", 1.5}};
     CHECK_NOTHROW(IoData(mode, false));
+    mode["Solver"]["BoundaryMode"]["Freq"] = 2.5;
+    CHECK_THROWS_WITH(IoData(mode, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "Freq = 2.5 GHz lies outside a TabulatedConductivity"));
     auto eigen = config;
     eigen["Problem"]["Type"] = "Eigenmode";
     eigen["Solver"]["Eigenmode"] = {{"Target", 1.0}, {"TargetUpper", 2.0}};
     CHECK_NOTHROW(IoData(eigen, false));
+    eigen["Solver"]["Eigenmode"]["TargetUpper"] = 2.5;
+    CHECK_THROWS_WITH(IoData(eigen, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "TargetUpper = 2.5 GHz lies outside a TabulatedConductivity"));
     eigen["Solver"]["Eigenmode"].erase("TargetUpper");  // 3 Target
-    CHECK_THROWS_WITH(IoData(eigen, false), Catch::Matchers::ContainsSubstring(
-                                                "outside a TabulatedConductivity"));
+    CHECK_THROWS_WITH(IoData(eigen, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "TargetUpper = 3 GHz (3 × Target by default) lies outside a "
+                          "TabulatedConductivity"));
     auto outside = config;
     outside["Solver"]["Driven"]["Samples"] = {
         {{"MinFreq", 1.0}, {"MaxFreq", 3.0}, {"FreqStep", 1.0}}};
-    CHECK_THROWS_WITH(IoData(outside, false), Catch::Matchers::ContainsSubstring(
-                                                  "outside a TabulatedConductivity"));
+    CHECK_THROWS_WITH(
+        IoData(outside, false),
+        Catch::Matchers::ContainsSubstring(
+            "The frequency sample 3 GHz lies outside a TabulatedConductivity"));
   }
   SECTION("Only problems which use the permittivity warn about its defects")
   {

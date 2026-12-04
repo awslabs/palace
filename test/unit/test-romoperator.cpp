@@ -1534,6 +1534,31 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   CAPTURE(err, scale);
   REQUIRE(scale > 0.0);
   CHECK(err <= iodata.solver.driven.adaptive_tol * scale);
+
+  // The errors of the eigenvalue estimates are evaluated at 50 GHz and Q = 100, and not
+  // where the conductor terms are not accurate: at Q = 5, and at 700 GHz, above the gap and
+  // outside the table.
+  std::vector<RomOperatorTest::EigenvalueEstimate> estimates;
+  for (const auto &[f_re, f_im] :
+       {std::pair{50.0, 0.25}, std::pair{50.0, 5.0}, std::pair{700.0, 3.5}})
+  {
+    estimates.push_back({f_re, f_im, 0.5 * f_re / f_im, Eigen::VectorXcd::Ones(n_aug)});
+  }
+  const auto out = test::CaptureStdout(
+      [&] { prom_op.ComputeEigenvalueEstimateErrors(units, estimates); });
+  CHECK(estimates[0].errors_available);
+  CHECK(std::isfinite(estimates[0].error_bkwd));
+  for (std::size_t k = 1; k < estimates.size(); k++)
+  {
+    CHECK_FALSE(estimates[k].errors_available);
+    CHECK(std::isnan(estimates[k].error_bkwd));
+  }
+  if (Mpi::Root(comm))
+  {
+    CAPTURE(out);
+    CHECK(out.find("as the conductor permittivity terms are not accurate") !=
+          std::string::npos);
+  }
 }
 
 TEST_CASE_METHOD(palace::test::PerRankTempDir,

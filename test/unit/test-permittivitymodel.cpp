@@ -266,6 +266,41 @@ TEST_CASE("Permittivity model conductor terms", "[permittivitymodel][Serial]")
   CHECK_THROWS(permittivity::CheckTerms(1.0, {bad}));
 }
 
+TEST_CASE("Permittivity model conductor term accuracy", "[permittivitymodel][Serial]")
+{
+  // The conductor terms of a material and of a conductivity boundary: a table over
+  // ω ∈ [0.5, 8], which holds σ constant outside, and a Mattis-Bardeen term with the gap
+  // 2Δ/ħ = 4, above which, as for a quality factor below 10, the first-order continuation
+  // of σ to complex ω is inaccurate.
+  config::DomainData domains;
+  domains.materials.resize(2);
+  domains.materials[0].permittivity_terms = {
+      config::DrudeData{2.0, 0.1},
+      config::TabulatedConductivityData{{0.5, 8.0}, {0.3, 0.3}, {8.0, 0.5}}};
+  config::BoundaryData boundaries;
+  boundaries.conductivity.resize(2);
+  boundaries.conductivity[0].permittivity = config::PermittivityModelData{};
+  boundaries.conductivity[0].permittivity->terms = {
+      config::MattisBardeenData{5.0, 2.0, 0.05}};
+  const auto terms = permittivity::ConductorTerms(domains, boundaries);
+  REQUIRE(terms.size() == 2);
+  CHECK(std::holds_alternative<config::TabulatedConductivityData>(terms[0]));
+  CHECK(std::holds_alternative<config::MattisBardeenData>(terms[1]));
+
+  using Accuracy = permittivity::ConductorTermAccuracy;
+  auto Get = [&terms](std::complex<double> omega)
+  { return permittivity::GetConductorTermAccuracy(terms, omega); };
+  CHECK(Get(1.5) == Accuracy::ACCURATE);
+  CHECK(Get({1.5, 0.05}) == Accuracy::ACCURATE);  // Q = 15
+  CHECK(Get({-1.5, 0.05}) == Accuracy::ACCURATE);
+  CHECK(Get({1.5, 0.1}) == Accuracy::INACCURATE_CONTINUATION);  // Q = 7.5
+  CHECK(Get(5.0) == Accuracy::ACCURATE);
+  CHECK(Get({5.0, 0.01}) == Accuracy::INACCURATE_CONTINUATION);
+  CHECK(Get({9.0, 0.01}) == Accuracy::OUTSIDE_TABLE);
+  CHECK(Get(0.4) == Accuracy::OUTSIDE_TABLE);
+  CHECK(permittivity::GetConductorTermAccuracy({}, {1.5, 1.0}) == Accuracy::ACCURATE);
+}
+
 TEST_CASE("Permittivity model defects", "[permittivitymodel][Serial]")
 {
   SECTION("Typed models are passive")

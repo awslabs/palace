@@ -57,7 +57,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     with the weak-coupling BCS gap at the temperature, or tabulated `σ₁` and `σ₂`. They are
     supported for driven simulations, with wave ports, adaptive frequency sweeps, and
     circuit synthesis, and for boundary mode and eigenmode simulations, with the
-    conductivity continued to the complex eigenfrequencies to first order; their stored
+    conductivity continued to the complex eigenfrequencies to first order and a warning of
+    the eigenmodes outside a table or where the continuation is not accurate; their stored
     energy is the kinetic energy of the carriers. Finite conductivity boundaries take an
     optional `"Permittivity"` of the conductor, a number or a frequency-dependent
     permittivity, so that superconducting films can be modeled by their surface impedance.

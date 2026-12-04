@@ -294,6 +294,54 @@ bool IsConductorTerm(const config::PermittivityTermData &term)
          std::holds_alternative<config::TabulatedConductivityData>(term);
 }
 
+std::vector<config::PermittivityTermData>
+ConductorTerms(const config::DomainData &domains, const config::BoundaryData &boundaries)
+{
+  std::vector<config::PermittivityTermData> conductor_terms;
+  auto Add = [&conductor_terms](const std::vector<config::PermittivityTermData> &terms)
+  {
+    std::copy_if(terms.begin(), terms.end(), std::back_inserter(conductor_terms),
+                 IsConductorTerm);
+  };
+  for (const auto &material : domains.materials)
+  {
+    Add(material.permittivity_terms);
+  }
+  for (const auto &data : boundaries.conductivity)
+  {
+    if (data.permittivity)
+    {
+      Add(data.permittivity->terms);
+    }
+  }
+  return conductor_terms;
+}
+
+ConductorTermAccuracy
+GetConductorTermAccuracy(const std::vector<config::PermittivityTermData> &terms,
+                         std::complex<double> omega)
+{
+  constexpr double q_min = 10.0;
+  const double w = std::abs(omega.real());
+  auto accuracy = ConductorTermAccuracy::ACCURATE;
+  for (const auto &term : terms)
+  {
+    const auto *table = std::get_if<config::TabulatedConductivityData>(&term);
+    if (table && (w < table->omega.front() * (1.0 - 1.0e-9) ||
+                  w > table->omega.back() * (1.0 + 1.0e-9)))
+    {
+      return ConductorTermAccuracy::OUTSIDE_TABLE;
+    }
+    const auto *mb = std::get_if<config::MattisBardeenData>(&term);
+    if (omega.imag() != 0.0 && IsConductorTerm(term) &&
+        (2.0 * q_min * std::abs(omega.imag()) > w || (mb && w > 2.0 * mb->omega_gap)))
+    {
+      accuracy = ConductorTermAccuracy::INACCURATE_CONTINUATION;
+    }
+  }
+  return accuracy;
+}
+
 std::complex<double> Susceptibility(const std::vector<config::PermittivityTermData> &terms,
                                     std::complex<double> s)
 {

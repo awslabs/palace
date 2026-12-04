@@ -1033,7 +1033,9 @@ TEST_CASE_METHOD(test::SharedTempDir,
                                 {"Sigma2", sigma2}}})}}}};
   auto by_frequency = [](auto a, auto b) { return a.real() < b.real(); };
   auto f_exact = RunEigenmode(exact, temp_dir, "exact").f;
-  auto f_table = RunEigenmode(table, temp_dir, "table").f;
+  std::vector<std::complex<double>> f_table;
+  const auto out =
+      test::CaptureStdout([&] { f_table = RunEigenmode(table, temp_dir, "table").f; });
   std::ranges::sort(f_exact, by_frequency);
   std::ranges::sort(f_table, by_frequency);
   REQUIRE(f_exact.size() >= 2);
@@ -1044,6 +1046,62 @@ TEST_CASE_METHOD(test::SharedTempDir,
     CHECK(f_exact[k].imag() > 0.0);
     CHECK(std::abs(f_table[k] - f_exact[k]) <= 1.0e-8 * std::abs(f_exact[k]));
     CHECK(std::abs(f_table[k].imag() - f_exact[k].imag()) <= 1.0e-6 * f_exact[k].imag());
+  }
+  // Inside the table, at Q ≈ 6000, the conductor term is accurate.
+  CHECK(out.find("which holds its conductivity constant") == std::string::npos);
+  CHECK(out.find("from its real part to first order") == std::string::npos);
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Eigenmode driver: warnings of the conductor terms",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // The two-fluid slab of the previous test, whose modes lie at 8.07 and 10.8 GHz, as a
+  // table over 7 to 9 GHz, which contains Target to TargetUpper (8 to 9 GHz) but not the
+  // second mode, and the slab as a Mattis-Bardeen conductor with the gap 2Δ/h = 2 GHz,
+  // above which the first-order continuation of σ to the complex eigenfrequencies is
+  // inaccurate.
+  constexpr double lambda = 0.6, sigma_c = 1.0e-3, L0 = 1.0e-2;
+  const auto mesh = WriteSlabMesh(temp_dir);
+  auto Output = [&](const json &term, double target_upper, const std::string &name)
+  {
+    auto config = SlabConfig(mesh, 2, 8.0, "Default");
+    config["Solver"]["Eigenmode"]["TargetUpper"] = target_upper;
+    config["Domains"]["Materials"][1] = {
+        {"Attributes", {2}},
+        {"Permittivity",
+         {{"HighFrequencyLimit", slab_eps_inf}, {"Terms", json::array({term})}}}};
+    return test::CaptureStdout([&] { RunEigenmode(config, temp_dir, name); });
+  };
+  const double omega_sigma2 =
+      1.0 / (electromagnetics::mu0_ * (lambda * L0) * (lambda * L0));
+  const std::vector<double> frequency = {7.0, 9.0};  // GHz
+  json sigma1 = json::array(), sigma2 = json::array();
+  for (double f : frequency)
+  {
+    sigma1.push_back(sigma_c);
+    sigma2.push_back(omega_sigma2 / (2.0 * std::numbers::pi * 1.0e9 * f));
+  }
+  const auto table = Output({{"Type", "TabulatedConductivity"},
+                             {"Frequency", frequency},
+                             {"Sigma1", sigma1},
+                             {"Sigma2", sigma2}},
+                            9.0, "table");
+  const auto mb = Output({{"Type", "MattisBardeen"},
+                          {"NormalConductivity", sigma_c},
+                          {"Temperature", 0.005},
+                          {"Gap", 4.136e-6}},
+                         24.0, "mb");
+  if (Mpi::Root(Mpi::World()))
+  {
+    CAPTURE(table, mb);
+    CHECK(table.find("Eigenmode 2 lies outside the frequencies of a TabulatedConductivity "
+                     "permittivity term, which holds its conductivity constant there") !=
+          std::string::npos);
+    CHECK(table.find("from its real part to first order") == std::string::npos);
+    CHECK(
+        mb.find("The conductivity of the conductor permittivity terms is continued to the "
+                "complex frequency of eigenmodes 1, 2 from its real part to first order") !=
+        std::string::npos);
   }
 }
 
