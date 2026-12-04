@@ -8192,6 +8192,144 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   run(1.0, 3.0, true);
 }
 
+TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][Parallel]")
+{
+  // K - sigma M on the split cube (H1, order 2), with a face as the Schur variables and
+  // leaves of one process; sigma at the smallest eigenvalue of the first leaf's interior
+  // pencil (its boundary held fixed), times 1 + delta. The environment as a whole is not
+  // resonant there, so MUMPS's Schur complement of the same entries is the reference.
+  auto pmesh = MakeSplitCube(4);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  // Coefficients varying in every direction, so that no two parts of the partition are
+  // alike: a resonance of one leaf is then not one of the environment as a whole, as for a
+  // part and its mirror image, whose antisymmetric combination vanishes between them.
+  mfem::FunctionCoefficient kappa([](const mfem::Vector &x)
+                                  { return 1.0 + 0.5 * x(0) + 0.3 * x(1) * x(1); }),
+      rho([](const mfem::Vector &x) { return 1.0 + 0.4 * x(2) + 0.2 * x(0) * x(1); });
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator(kappa));
+  m.AddDomainIntegrator(new mfem::MassIntegrator(rho));
+  k.Assemble();
+  k.Finalize();
+  m.Assemble();
+  m.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> K(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  if (nranks < 2)
+  {
+    return;
+  }
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({K.get(), M.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const auto tree =
+      NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+
+  // The smallest eigenvalue of the first leaf's interior pencil, on its process.
+  double lambda = 0.0;
+  int ni = 0;
+  if (rank == 0)
+  {
+    const int leaf = tree.leaf[0];
+    std::vector<int> idx(nt, -1);
+    for (int i = 0; i < nt; i++)
+    {
+      idx[i] = (tree.node[i] == leaf) ? ni++ : -1;
+    }
+    Eigen::MatrixXd Kd = Eigen::MatrixXd::Zero(ni, ni), Md = Eigen::MatrixXd::Zero(ni, ni);
+    const auto r0 = static_cast<long long>(fes.GetMyTDofOffset());
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      const long long i = irn[q] - 1 - r0, j = jcn[q] - 1 - r0;
+      if (i < 0 || j < 0 || i >= nt || j >= nt || idx[i] < 0 || idx[j] < 0)
+      {
+        continue;
+      }
+      Kd(idx[i], idx[j]) += vals[0][q];
+      Md(idx[i], idx[j]) += vals[1][q];
+      if (i != j)
+      {
+        Kd(idx[j], idx[i]) += vals[0][q];
+        Md(idx[j], idx[i]) += vals[1][q];
+      }
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Kd, Md,
+                                                                 Eigen::EigenvaluesOnly);
+    lambda = es.eigenvalues()(0);
+  }
+  MPI_Bcast(&lambda, 1, MPI_DOUBLE, 0, comm);
+  MPI_Bcast(&ni, 1, MPI_INT, 0, comm);
+  REQUIRE(ni > 0);
+  REQUIRE(lambda > 0.0);
+  // Away from the resonance the engine condenses as MUMPS does. Near it, MUMPS's Schur
+  // complement stays bounded, and the engine's elimination of the leaf grows like 1/delta,
+  // so that its result loses accuracy in proportion: by at most about 2e-16 / delta on 2 to
+  // 5 processes (1.5e-8 at delta = 1e-8).
+  double bound = 0.0;
+  for (const double delta : {1.0e-2, 1.0e-8})
+  {
+    CAPTURE(delta);
+    const double sigma = lambda * (1.0 + delta);
+    HierarchicalSchurSolver::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      coo.val.push_back(vals[0][q] - sigma * vals[1][q]);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolver engine(comm, K->GetGlobalNumRows(), nt, std::move(coo),
+                                   schur_vars, tree);
+    MumpsSchurSolver mumps(comm, K->GetGlobalNumRows(), nt, std::move(ref_coo), schur_vars,
+                           0.0, false, false);
+    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      double d = 0.0, mr = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        mr = std::max(mr, std::abs(R[q]));
+      }
+      CAPTURE(d, mr);
+      if (delta == 1.0e-2)
+      {
+        bound = mr;
+        CHECK(d <= 1.0e-11 * mr);
+      }
+      else
+      {
+        CHECK(mr <= 10.0 * bound);
+        CHECK(d <= 1.0e-7 * mr);
+      }
+    }
+  }
+}
+
 TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unknown",
           "[substructure][Serial][Parallel]")
 {
