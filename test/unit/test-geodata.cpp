@@ -689,6 +689,30 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",
   CHECK(NumVertices({{"PEC", {{"Attributes", {7}}}}}, none) == nv);
   CHECK(NumVertices({{"PMC", {{"Attributes", {7}}}}}, none) == nv_cut);
 
+  // ExportPrerefinedMesh saves the mesh before cracking to the output directory, as an
+  // adapted mesh is saved.
+  {
+    const auto output = temp_dir / "postpro";
+    fs::create_directories(output);
+    json config = {
+        {"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}, {"Output", output.string()}}},
+        {"Model", {{"Mesh", mesh_path.string()}, {"ExportPrerefinedMesh", true}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+        {"Boundaries", {{"PMC", {{"Attributes", {7}}}}}},
+        {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
+    IoData iodata(config, false);
+    REQUIRE(mesh::Load(iodata, Mpi::World())->GetNV() == nv_cut);
+    const auto exported = mesh::PreprocessedMeshPath(iodata);
+#if defined(MFEM_USE_ZLIB)
+    CHECK(exported == output / "interior-sheet_preprocessed.meshgz");
+    std::ifstream raw(exported, std::ios::binary);
+    CHECK((raw.get() == 0x1f && raw.get() == 0x8b));  // gzip magic bytes
+#else
+    CHECK(exported == output / "interior-sheet_preprocessed.mesh");
+#endif
+    CHECK(mfem::Mesh(exported.string()).GetNV() == nv);
+  }
+
   // Deprecated global option. Disabling mesh cracking contradicts boundaries which request
   // it.
   CHECK(NumVertices({{"PEC", {{"Attributes", {7}}}}}, legacy) == nv_cut);
