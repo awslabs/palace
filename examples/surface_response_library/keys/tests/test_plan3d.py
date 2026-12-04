@@ -100,6 +100,7 @@ class TestRuleM(unittest.TestCase):
         self.assertEqual(
             (res["counts"]["empty_dropped"], res["counts"]["greedy_differs_from_M"]), (1, 1)
         )
+        self.assertEqual(res["counts"]["cover_new"], {"corner": 3, "window": 0})
         self.assertEqual([r["rank"] for r in res["reps"]], [0, 1])
 
     def test_a_k160_member_never_by_a_k80_representative(self):

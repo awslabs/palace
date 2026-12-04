@@ -318,6 +318,10 @@ def _result(pre, R, members, got, left, rounds, greedy_of, nxt):
             f: fam([r["kind"].split("-")[0] for r in new], f) for f in P3.FAMILIES
         },
         new_by_K={str(K): fam([r["K"] for r in new], K) for K in (80, 160)},
+        cover_new={  # the cover's new representatives by family, before the EMPTY drop
+            f: fam([P3.page_kind(r).split("-")[0] for r in R if r["seed"] is None], f)
+            for f in P3.FAMILIES
+        },
         seeds=sum(1 for r in R if r["seed"] is not None),
         served_by_seeds=sum(
             len(served.get(k, [])) for k, r in enumerate(R) if r["seed"] is not None
