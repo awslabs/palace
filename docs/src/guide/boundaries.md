@@ -837,8 +837,13 @@ driven simulations is a surface current excitation, specified under
 [`config["Boundaries"]["SurfaceCurrent"]`](../config/reference.md#config-boundaries-surfacecurrent).
 This is the excitation used for magnetostatic simulation types as well. This option
 prescribes a unit source surface current excitation on the given boundary in order to
-excite the model. It does does not prescribe any boundary condition to the model and only
-affects the source term on the right hand side.
+excite the model: a total current of ``\sqrt{1\text{ W}/Z_0} \approx 51.5`` mA, one unit of
+current in the non-dimensional unit system (see
+[Magnetostatic problems](problem.md#Magnetostatic-problems)), split equally between the
+elements of a multielement source. This is the peak current in driven simulations, and it
+is multiplied by the excitation waveform in transient simulations. It does not prescribe
+any boundary condition to the model and only affects the source term on the right hand
+side.
 
 ## Flux boundary
 
@@ -864,8 +869,12 @@ both port types. Every surface-current element must provide an oriented `"Apertu
 `"Attributes"` and a Cartesian `"Direction"`, and all current ports must be `"Open"` when
 inactive; see [Magnetostatic problems](problem.md#Magnetostatic-problems) for details. The
 `"FluxAmounts"` entries are nondimensional internal excitation amplitudes, analogous to
-unit-current excitations for current-driven magnetostatic solves. Palace reports
-`terminal-Phi.csv` in physical webers.
+unit-current excitations for current-driven magnetostatic solves. One unit of
+`"FluxAmounts"` is ``\mu_0 I_c L_c``, with ``I_c = \sqrt{1\text{ W}/Z_0} \approx 51.5`` mA
+and ``L_c`` the characteristic length in meters printed in the log (by default the extent
+of the mesh), so the same amounts impose a different fluxoid when the mesh extent or
+[`config["Model"]["Lc"]`](../config/reference.md#config-model-lc) changes (the inductances
+do not). Palace reports the imposed fluxoids in webers in `terminal-Phi.csv`.
 
 Each `"FluxLoop"` is its own excitation by default, so the loops are driven one at a time to
 assemble the inductance matrix. The `"Excitation"` keyword takes the same boolean or
