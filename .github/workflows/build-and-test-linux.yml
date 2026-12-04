@@ -47,17 +47,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        # x86 Intel stack.
-        - arch: x86
-          compiler: intel
-          mpi: intelmpi
-          math-libs: intelmkl
-          build-shared: shared
-          with-64bit-int: int64
-          with-openmp: openmp
-          with-eigensolver: slepc
-          with-solver: superlu
-        # x86 GCC / OpenBLAS open stack.
+        # TEMPORARY (ubuntu-26.04 investigation, round 2, not for merge): the latest GCC
+        # release of Ubuntu 26.04 (gcc-15), with its x86-64-v3 default, for the baseline
+        # x86-64 instruction set, and without floating-point contraction.
         - arch: x86
           compiler: gcc
           mpi: openmpi
@@ -67,31 +59,9 @@ jobs:
           with-openmp: openmp
           with-eigensolver: slepc
           with-solver: strumpack
-        # arm GCC / OpenBLAS and ARPACK.
-        - arch: arm
-          compiler: gcc
-          mpi: openmpi
-          math-libs: openblas
-          build-shared: static
-          with-64bit-int: int64
-          with-openmp: serial
-          with-eigensolver: arpack
-          with-solver: mumps
-        # Sanitizer build (ASan/UBSan), x86 Clang.
-        - arch: x86
-          compiler: clang
-          mpi: openmpi
-          math-libs: openblas
-          build-shared: shared
-          with-64bit-int: int32
-          with-openmp: serial
-          with-eigensolver: slepc
-          with-solver: superlu
-          with-sanitizers: true
-          with-enzyme: true
-        # Coverage build, x86 GCC.
         - arch: x86
           compiler: gcc
+          gcc-flags: -march=x86-64
           mpi: openmpi
           math-libs: openblas
           build-shared: shared
@@ -99,14 +69,9 @@ jobs:
           with-openmp: openmp
           with-eigensolver: slepc
           with-solver: strumpack
-          with-coverage: true
-        # TEMPORARY (ubuntu-26.04 investigation, not for merge): the GCC 16 development
-        # snapshot of Ubuntu 26.04 (gcc-16 16-20260322), for the baseline x86-64 instruction
-        # set instead of the x86-64-v3 default of the runner's amd64v3 packages.
         - arch: x86
           compiler: gcc
-          gcc-version: '16'
-          gcc-march: x86-64
+          gcc-flags: -ffp-contract=off
           mpi: openmpi
           math-libs: openblas
           build-shared: shared
@@ -169,10 +134,10 @@ jobs:
           sudo update-alternatives --set gcc $(which gcc-$GCC_VERSION)
 
           # TEMPORARY (ubuntu-26.04 investigation): compile everything, including the MPI
-          # wrappers' compiles, for the given instruction set.
-          if [[ -n '${{ matrix.gcc-march }}' ]]; then
+          # wrappers' compiles, with the given flags.
+          if [[ -n '${{ matrix.gcc-flags }}' ]]; then
             for t in gcc g++ gfortran; do
-              printf '#!/bin/sh\nexec /usr/bin/%s-%s -march=%s "$@"\n' $t $GCC_VERSION '${{ matrix.gcc-march }}' | \
+              printf '#!/bin/sh\nexec /usr/bin/%s-%s %s "$@"\n' $t $GCC_VERSION '${{ matrix.gcc-flags }}' | \
                 sudo tee /usr/local/bin/$t > /dev/null
               sudo chmod +x /usr/local/bin/$t
             done
@@ -470,6 +435,41 @@ jobs:
             -DLLVM_DIR="$LLVM_CMAKE_DIR"
 
           make -j$NUM_PROC_BUILD palace-tests
+
+      # TEMPORARY (ubuntu-26.04 investigation, not for merge): the failing tests with other
+      # libCEED backends and OpenBLAS settings.
+      - name: Diagnose failing tests
+        if: needs.filter.outputs.test == 'true'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set +e
+          export LD_LIBRARY_PATH=$(pwd)/palace-install/lib:$(pwd)/palace-install/lib64:$LD_LIBRARY_PATH
+          cd palace-build/palace-build/test/unit
+          export OMP_NUM_THREADS=2 OMPI_MCA_hwloc_base_binding_policy=none PRTE_MCA_hwloc_default_binding_policy=none
+          OPENBLAS_VERBOSE=2 ./palace-unit-tests "Eigenmode driver: partially filled Lorentz cavity, the modes nearest above the target" --list-tests 2>&1 | grep -i -m2 core
+          Run() {
+            local name=$1 envs=$2 args=$3
+            env $envs ./palace-unit-tests "$name" $args > out.txt 2>&1
+            local rc=$?
+            echo "rc=$rc [$envs $args] $name: $(grep -a -E 'All tests passed|^test cases:|^assertions:' out.txt | tr '\n' ' ')"
+          }
+          for t in "SpaceOperator extruded PML matches an MFEM coefficient reference" \
+                   "RomOperator-FrequencyDependentPML" \
+                   "SpaceOperator frequency-dependent PML at complex frequency" \
+                   "SpaceOperator PML blocks with static and frequency-dependent stretches" \
+                   "Driven system operator from the preconditioner"; do
+            for b in /cpu/self /cpu/self/opt/blocked /cpu/self/ref/serial; do
+              Run "$t" "OMP_NUM_THREADS=2" "--backend $b"
+            done
+          done
+          L="Eigenmode driver: partially filled Lorentz cavity, the modes nearest above the target"
+          for e in "OMP_NUM_THREADS=2" "OPENBLAS_CORETYPE=Haswell" "OPENBLAS_CORETYPE=SkylakeX" \
+                   "OPENBLAS_CORETYPE=Zen" "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1"; do
+            Run "$L" "$e" ""
+          done
+          Run "$L" "OMP_NUM_THREADS=2" "--backend /cpu/self/ref/serial"
+          true
 
       # Save a new entry when configure succeeded (palace-build/Makefile exists),
       # even if the build failed, and downloaded patches that the restored entry
