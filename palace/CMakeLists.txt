@@ -416,6 +416,8 @@ endif()
 # reference's unfused arithmetic; so is its mesh side (the store reader's at-load tests).
 # The mesh side's location unit (identificationv2placement.cpp) is NOT listed: it calls the
 # surface-response locator, whose inline bodies are compiled as in the operator's unit.
+# So is the ruled projection form's walk (identificationv2walkmesh.cpp); its arithmetic on
+# data (identificationv2walk.cpp: the rule points, the exact test) is listed.
 # The array core of package P4 (identificationv2ownercells.cpp, identificationv2ownercellscut.cpp,
 # identificationv2ownercellssubdivision.cpp, identificationv2ownercellsboxes.cpp) is one of them: its exact orientation sign and exact sums are error-free transformations of
 # unfused binary64, and its leaf cuts share their cut points bit for bit.
@@ -437,6 +439,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2statementstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2walk.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellssubdivision.cpp

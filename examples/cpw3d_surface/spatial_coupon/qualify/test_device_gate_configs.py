@@ -87,9 +87,9 @@ def chain_recipe_v2(base, lib, outdir):
 
 
 LIB = "/cluster/library/interim/process-library-abs.json"
-# The record: curved-clusters-20261005/b-batch1/cluster-mirror/preflight/ctx003-C2/c0-p3.json (sha256 67678bfdbd26c776...,
+# The record: curved-clusters-20261005/b-batch1/cluster-mirror/preflight/designd-C2/c0-p3.json (sha256 67678bfdbd26c776...,
 # 2026-10-07, written by the (F) chain's recipe; copied to testdata/).
-RECORD = Path(__file__).resolve().parent / "testdata" / "record-curved-clusters-b-batch1-ctx003-C2-c0-p3.json"
+RECORD = Path(__file__).resolve().parent / "testdata" / "record-curved-clusters-b-batch1-designd-C2-c0-p3.json"
 
 
 def es_base_v1():

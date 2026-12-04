@@ -11,13 +11,14 @@
    -5.7
   ]
  },
+ "box_of": null,
  "build_serial": 3,
  "convergence": null,
  "converted_from": {
-  "lane_path": "lanes/bld-section/runs/cover/build-ctx/models/rep002-F",
+  "lane_path": "lanes/bld-section/runs/cover/build-designl/models/rep002-F",
   "sha256": "6ffd65c6b68df402f769396980780427b639f23dd801f566e392197320e85097"
  },
- "created_utc": "2026-12-02T12:51:56Z",
+ "created_utc": "2026-12-03T07:48:45Z",
  "entry_version": 1,
  "family": "SECTION",
  "flags": [],
@@ -157,6 +158,7 @@
    "smp.json": "76570bbf041023ca2f473692ad04eb8291a5744aa35263d65d755633420076b3"
   },
   "mesh_sha256": {},
+  "metal_definition": null,
   "platform": "aarch64 AL2023",
   "ranks": null,
   "recipe_constants": {},
@@ -268,5 +270,6 @@
   "t_R": 0.02
  },
  "state": "NOT-BUILT",
+ "substrate_side": -1,
  "supersedes": "sections/5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5/converted-bld-section/7cddf6691501a692/NONE/b0002"
 }

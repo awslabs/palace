@@ -159,11 +159,58 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (rulings P7-R33, P7-R35), the entry CONDUCTORS above the 2 % spread; the owners' dump
     records gathered on the root (`identificationv2placement.cpp`, compiled as the operator's
     unit). Its tests (T-RANK (a), (c)) run at every rank count, partition and a renumbered mesh.
+  - IDENTIFICATION v2, PACKAGE P7, THE RULED PROJECTION FORM (commit p7-4b; rulings P7-R11,
+    P7-R12; design note 19.4, 19.8, 19.9; reached by unit tests only): the device field
+    projected onto a placed stored wall by one 7-point rule a stored triangle (the Maxwell
+    core's constants), each rule point held by exactly one device cell: the decision point
+    x + 2 tau n (tau = 1e-5 R) tested against each cell's faces by an exact orientation on a
+    2^-40 lattice in 128-bit integers, a tie decided by the symbolically perturbed point (n,
+    e1, e2), a nonconforming slave face read on its master's plane; the triangles walked from
+    their vertices' cells off a crack (a triangle lying in a crack from its centroid) through
+    conforming, ghost and nonconforming master / slave faces, never across a crack or the
+    domain's wall; a point in no cell evaluated by the nearest boundary cell within DELTA_OUT,
+    beyond a Natural truncation plane at its mirror image, else counted to DRIVE; one partial
+    a triangle and rank to the owner (its points' loads when it holds part of the triangle),
+    every point's load added in rule order: b in the vertex form of the array core,
+    bit-equal at every rank count given the same point values
+    (`identificationv2walk.cpp` contraction off; `identificationv2walkmesh.cpp` compiled as the
+    operator's unit). Its tests (T-QUAD (q1)-(q5), T-RANK (c), the mirror) run at every rank
+    count, partition and a renumbered mesh. Every vertex the walk reads (its cells, its crack
+    test, the extended reference) comes from the mesh's nodes where it has Nodes, as the
+    meshes Palace loads do (a local vertex by `mesh::GetVertexCoordinates`, a face-neighbour
+    cell's corners from the Nodes' exchanged face-neighbour data; ruling P7-R47): the same
+    bits on every rank; a walked item keeps neither its geometry nor a nearest-face record
+    (only a point beyond a boundary face has one) and is freed once its results are taken;
+    the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
+    A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
+    placement read through a reflected reading frame is tested (ruling P7-R58).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
     (`ReadSheetContacts`: index, x y z in the build frame and group of each SHEET contact, after
     the page's R3 to R5 on its archive).
+  - IDENTIFICATION v2, PACKAGE P7, THE READER ON THE SCHEMA PAGE OF RECORD (commit p7-4d;
+    draft 7c2, decision 2509; rulings P7-R38, SCH-R40, SCH-R48; reached by unit tests only):
+    the entry's rank (both families, null for an entry built for a box), substrate side,
+    problem record and its frames, the K record's domain, K-RECORD, a BUILT section's
+    convergence record, the NOT-BUILT forms of SCH-R45 (no box, no level, the slots from
+    `entry.json` alone) and OWNERSHIP; the cross terms `QX` (read, not used), a section's `C`
+    and `QC` (its CHECK), the moments of an OBLIQUE section entry built for a box (SYMMETRY);
+    TOPOLOGY; a group with far-face contacts only; BOX and RANK (R11, also in the JSON-only
+    read); the index's ranks by key. The product computes no key digest (SCH-R31). The test
+    stores are written by the page's reference tool (`test/identificationv2/p7store/`). The
+    placement (page H2): each owner's candidates in rank, the first BUILT one read whole and
+    not refused serving (a refused candidate passed over: P7-R36; none: NOT-BUILT or STAMP);
+    the frame composed from the reading pair (M_p = M_r^T M_m, O_p = O_m - O_r M_p), the
+    mirror in z by the two substrate sides, a normal carried as a vector. `palace::npy` gains
+    `ReadNpzMemberHeader` (one stored member's NPY header from the ZIP end record, the central
+    directory and its local header alone): an owner block's work reads T's headers only, not
+    every used archive whole (on 200 archives of 3.4 MB: 4.3 s to 0.005 s).
+    Its fix round (rulings P7-R45, P7-R46, P7-R50): both archive reads compare a member's local
+    header (its signature and name) with its central-directory entry (a disagreement: CRC, as
+    the reference tool); a candidate built for a box, or a row that is not its key's served
+    build, is passed over by name; ranks and reading indices are 64-bit integers (beyond:
+    FIELD-TYPE); the second pass reads a boundary face's vertices from the mesh nodes.
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried
@@ -453,8 +500,60 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     corrected solve's `"SolveTol"`); every output file of the
     surface-response product is written through *Palace*'s checked writers (a failed
     write aborts).
+  - Every internal design is written by a neutral design label (`DESIGN-A` to `DESIGN-M`,
+    compact `designa` and the like) in the contents and the paths of the tracked files;
+    no logic changes. The embedded verdict data's `"Provenance"` text changes with it, and
+    so the verdict block's `"Sha256"` in the outputs. The tests and tools that read records
+    kept outside the repository under a design's own name find it through the private pair
+    file named by `SPR_LANE_NAMES` (`examples/lane_names.py`).
 
 #### New Features
+
+  - THE DEVICE-CUT BUILDERS' FOLLOW-UP (ruling P10BC-R70; lane idv2-p10f): THE PROBE OF A
+    PIECE IS TAKEN WHERE THE MODEL IS (P10BC-R69): the metal of a problem's edge piece is
+    probed at the midpoint of its part inside the cut's local device (and, for a served piece,
+    inside the problem's owned span), never at the midpoint of a whole kept segment that leaves
+    the cut; a piece with no part in the cut is not probed and is counted in the cut's record.
+    All 64 junction-gap owner windows of both chips now pass the cut (9 before). THE ENTRY
+    WRITER AND ITS CHECK FOLLOW THE SCHEMA PAGE OF RECORD, DRAFT 7c3 (decision 2514; P10BC-R62, R67): the two
+    CHECK drives are F4's sequences over every basis row, a lift row weighed 0 or 1 (SCH-R49:
+    Palace holds a source's terminals at exactly 1 V; each check holds at 1 V the
+    lift groups it weighs 1) (a cut of more than 256 rows is
+    NOT-BUILT, chain `drive:CHECK-ROWS`); the cross terms `QX_s<i>_<T>` are read from each leg's
+    table and stored; the check reads C bit for bit and every cross term within F4's bar; an
+    OWNERSHIP refusal is stored as its NOT-BUILT record (slots 0 / 0, no basis); SLOTS is read
+    from `entry.json` alone; the recipe version is `p10b-recipe-2`. THE OWNED SLOT IS SPLIT AT ITS
+    MEMBERS' ENDS (P10BC-R60): the configure step maps the problem's owned slot 0 into the build
+    frame and writes one sub-slot per owner set of its members' mapped stretches, every sub-slot
+    under the partition check. THE BUILDERS READ NO PORT (P10BC-R41, decision 2493): the
+    junction-gap class, its retry trigger and K come from the cut's metal alone; no lumped-port
+    square, gap axis or port note enters the cut's facts or a record. K IS DECIDED ONCE BY THE
+    PRODUCT (P10BC-R42): the drive set is made with the problem record's K (the builder's own
+    sentence its check, the larger kept); a K the cut's wall cannot carry is refused by name
+    (NOT-BUILT, chain `drive:K-RECORD`), never cut down. THE RECIPE'S NUMBERS ARE PINNED by a
+    unit test (the vertex zone's size among them); the window setback is named OPEN (ME-R23),
+    unchanged. MA'S THIRD-LEVEL CHECK BY THE TWO-TERM FORM (NL-R8): with the profile's two
+    singular lines (the top corner, 1/3; the triple line) the limit package's check solves the
+    two-term limit through three levels and reports the stored two-level value's bias (never a
+    verdict); SA and MS unchanged. THE ROW LAW OF THE REBUILD (NL-R7): every attempt and corner
+    level of a cut outside the junction-gap class meshes NESTED ROWS (row ends at r 2^(k-1)) with
+    the vertex ladder held at the passing attempt's r (the window mesher's keywords `row_law` and
+    `vertex_ladder_um`, carried in the worker's job line and in every attempt and level record);
+    the junction-gap class keeps today's rows while its recipe is open; every other 3D mesh
+    changes; the recipe version is `p10b-recipe-3`. THE JUNCTION-GAP CLASS'S RECIPE IS OPEN
+    (NL-R9): its gap size field is an option of the recipe, `scaled` (P10BC-R48, JG-R15: gap / 4
+    at r, halved a level) or `fixed` (the level-r size at every level), neither the default; under
+    either a gap whose size at r falls below r is refused by name (NOT-BUILT, MESH-GATE,
+    `GAP-BAND`) and the ray-independent count across each gap is recorded; a build list of record
+    holding a model of the class is refused (`JGAP-OPEN`) until the class is ruled. The recheck
+    re-makes every mesh at all its recorded keywords (the row law and its ladder, the vertex zones,
+    the capped cell width, the gap field): before, it re-made them at today's law. THE FIX
+    SESSION (P10BC-R73): the partition check also refuses owned rows that overlap without being
+    identical (NOT-BUILT, OWNERSHIP; a reversed duplicate row is kept once, as an identical one);
+    the builders check runs the window mesher's Julia tests when julia is found and names them
+    as skipped when it is not. The two-term MA check is a library form with no product caller
+    yet: the sections' third-level check and the 3D one wire it in the builders' second
+    follow-up (P10BC-R72). No Palace code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the
@@ -710,7 +809,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every x_w within t); the station list's wall segments become steps with the pocket's
     side as their own field. THE NEAR RING IS SERVED (P10AE-R34): the comparison N1' (the
     2D wall section against the device's own cross-section at a near parallel rim, like
-    for like) passed on DS-CTX-002 and DS-SCT-002-D2 (SA and MS within 0.08 %, a rim moved
+    for like) passed on DESIGN-C and DESIGN-B2 (SA and MS within 0.08 %, a rim moved
     by 0.05 um missed by 4.4-9.7 %): a section whose every step lies at |x_w| < 2.7 R is
     built and served; a step in the far ring is refused `WALL` at build, stored as the
     state `WALL`, skipped by the plan (`smp.walls_served`). A station's step is served
@@ -722,6 +821,43 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     See `examples/surface_response_library/sections2d/README.md`.
     Palace's compiled code does not
     read these files: no output and no value changes.
+  - THE 2D SECTION BUILDER READS THE PRODUCER'S STATION FILES (identification v2, package
+    P10a, the sections follow-up; rulings P10AE-R41 (c), R42): `sections2d/stations.py` reads
+    LIST StationList and LIST SubStretches as package P3b writes them (its note 12.9 with the
+    errata E2, E5, E6, E7: the header listing every array with its dtype, shape and sha256,
+    one `<list>.<name>.npy` a field; the metal intervals of both sheets in one list, the rates
+    of every content end per sub-stretch, the dielectric traces of walls and floors with the
+    vacuum's side); a station on a TRUNC-COND claim or with a curved wall trace, or whose
+    trace side is undecided, is skipped by name (`TRUNC-COND`, `WALL-CURVED`, `WALL-SIDE`).
+    THE STATION RECORD (the own sheet's substrate side, K, K_cause, K_grow) is read beside the
+    station file by `stations.read_record` (the lookup stage's form; a station on a sheet of
+    no side refused `SHEET-SIDE`). Palace's compiled code does not read these files.
+  - THE 2D SECTION BUILDER'S CHECK DRIVES (the shared schema page of record, draft 7c2, with
+    ruling SCH-R49 on its F4): every build drives CHECK and CHECK2 as Palace's Index 1 and 2,
+    each one source combining every basis row by `drive.check_weights` (a mode row by the
+    page's two dense formulas, a lift row by 0 or 1, since Palace holds a source's terminals
+    at exactly 1 V); `entry.npz` of a BUILT section gains `QC_s0_<T>`, `QX_s0_<T>` (the
+    cross terms) and `C`, checked at write against c^T Q c and the bar 1e-9 sqrt(|QC| |Q_jj|)
+    (`CHECK`); a model of more than 256 basis rows is stored NOT-BUILT, cause `CONDUCTORS`,
+    chain word `drive:CHECK-ROWS`; the trace tool writes `check.csv`, `check2.csv` first; the
+    recipe version is `p10a-2.0.0`. Palace's compiled code does not read these files. The
+    tests read the stored entries, and every fault the writer refuses (by the same name), by
+    the schema's draft reference tool of round 7c3.
+  - THE 2D SECTION BUILDER'S WALL FORMS JUDGED ON THE DEVICE'S OWN CUT (ruling P10AE-R37):
+    a rim whose rate lies between tan 1 degree and 0.071, and a rim near 2.41 R, stay served;
+    a step on the facing sheet and an own step whose floor lies in the box stay held
+    (`WALL-FACING`, `WALL-FLOOR`). A section problem's record keeps its representative
+    station's substrate side (ruling P10AE-R45); a problem holding both sides is counted
+    (`both_sides`). The store pins the schema page of record at draft 7c3, whose tool of
+    record the tests read every stored entry with. Palace's compiled code does not read these
+    files.
+  - THE 2D SECTION BUILDER'S READER AFTER ITS REVIEW (ruling P10AE-R46): a station whose
+    `kap` and `kR` are NaN (the producer's mark of a station not read SECTION, erratum E12
+    (b)) is skipped by name, `NOT-SECTION`, counted with its length, instead of refused; any
+    other value not finite stays refused. A station whose frame's `n_z` is not +e_z is
+    refused by name, `FRAME-NZ` (heights are measured along `n_z`; the mirror by the sign of
+    `n_z` is not served). No station of the two chips read so far changes.
+    Palace's compiled code does not read these files.
   - Surface-response-corrected runs write `surface-participation.csv`: per adaptive level
     the raw and corrected participations with their verdicts and a convergence indicator.
     The optional `"Verdict"` member of the `Resolution.BarsFile` file replaces the built-in
@@ -853,7 +989,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     identification FEATURE into `surface-response-uncovered-feature-energy.csv` (the label's
     portions, length and bounding box, the energy per target interface; overlapping features
     of one type share a `+`-joined label), one quadrature pass per interface; per mode, type
-    and interface the rows sum to the uncovered table (lane ctx002-miss, decision 1567 (b)).
+    and interface the rows sum to the uncovered table (lane designc-miss, decision 1567 (b)).
 
   - Added `Solver.Electrostatic.ResponseArchive` (`Mode` `"None"` / `"Archive"` /
     `"Reduce"` / `"Estimate"`, `Directory`, `BlockSize`, `SourceTiming`,
@@ -1229,7 +1365,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     measurement evaluates the field once per kept point for the entry's energy and all its
     edge energies, where each of the 1 + 2n integrals walked every point of the attributes
     through the slot, region and edge-tree filters (the field evaluations were about 90 % of
-    that pass on a window and a corner model of DS-CTX-002 at Order 4). The same terms in
+    that pass on a window and a corner model of DESIGN-C at Order 4). The same terms in
     the same order with the same global sums; the cached path rounds the edge-distance
     weights and the local-edge products where the filtered loops round them. Shown on this
     host's compiler by a dual-path comparison (both routes on the same fields, memcmp per
@@ -1245,7 +1381,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on ranks 1 and 2 beside the root's own (on one rank as before). On the designers' flip
     chip (1.6 M patches, 192 ranks) the census comes after 36.5 minutes in `PreflightOnly`
     (114.0 before) and 32.8 minutes in the solve form (74.4), the identification of
-    `PreflightOnly` taking 2.3 minutes (54 before); on the CTX-002 chip the `PreflightOnly`
+    `PreflightOnly` taking 2.3 minutes (54 before); on the DESIGN-C chip the `PreflightOnly`
     census comes after 20.4 minutes (61.7). Of what remains on the flip chip, the mesh load
     is 15 minutes.
 

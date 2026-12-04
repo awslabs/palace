@@ -127,7 +127,7 @@ class FabricatedConfigTest(unittest.TestCase):
             fabricated_config(polygon_set, FABRICATED_MANIFEST, "m", "p")
 
     def test_single_up_plane_vacuum_above_has_no_backside(self):
-        # One `up` plane with Vacuum.Above > 0 and Below 0 (the OSC windows): the vacuum lies over
+        # One `up` plane with Vacuum.Above > 0 and Below 0 (the DESIGN-M windows): the vacuum lies over
         # the metal, the backside is the box wall -> no substrate_backside faces, accepted
         # (graded-sweep-mesher M1.5 item 5); Below > 0 on the same plane needs faces on 9.
         polygon_set = copy.deepcopy(POLYGON_SET)
@@ -330,19 +330,19 @@ class ResponseForms(unittest.TestCase):
         self.assertTrue(thin_config(POLYGON_SET, THIN_MANIFEST, "m", "lib", "T", "p", developer=True)["Model"]["CrackInternalBoundaryElements"])
 
     def test_developer_form_is_the_record(self):
-        # The record: stage2-20261004/l2-writer/configs/new-c9cca860/osc003-O1-thin-P4.json (sha256 930d8780889b45cf...,
-        # written 2026-10-04 by this writer from window-extraction-20261002/polygons/osc003-O1.json and
-        # final-e1-20261002/thinmesh/meshes/osc003-O1-thin.json, copied to testdata/). The recorded developer form is
+        # The record: stage2-20261004/l2-writer/configs/new-c9cca860/designe-O1-thin-P4.json (sha256 930d8780889b45cf...,
+        # written 2026-10-04 by this writer from window-extraction-20261002/polygons/designe-O1.json and
+        # final-e1-20261002/thinmesh/meshes/designe-O1-thin.json, copied to testdata/). The recorded developer form is
         # the record byte for byte plus the keys that state its behaviour on today's binary: Refinement.MaxSizePredicted
         # true (ruling 1637 (c): the writer states it since 2026-11-13), Model.CrackInternalBoundaryElements true (the
         # record's binary cracked an unset key; crack policy legacy, decision 1570) and "Developer": true.
-        with open(os.path.join(TESTDATA, "record-osc003-O1-thin-P4.json")) as source:
+        with open(os.path.join(TESTDATA, "record-designe-O1-thin-P4.json")) as source:
             text = source.read()
         record = json.loads(text)
         self.assertEqual(json.dumps(record, indent=2) + "\n", text)
-        with open(os.path.join(TESTDATA, "osc003-O1-polygon-set.json")) as source:
+        with open(os.path.join(TESTDATA, "designe-O1-polygon-set.json")) as source:
             polygon_set = json.load(source)
-        with open(os.path.join(TESTDATA, "osc003-O1-thin-manifest.json")) as source:
+        with open(os.path.join(TESTDATA, "designe-O1-thin-manifest.json")) as source:
             manifest = json.load(source)
         block = record["Solver"]["Electrostatic"]["ResponseCorrection"]
         config = thin_config(polygon_set, manifest, record["Model"]["Mesh"], block["Library"], "P4", record["Problem"]["Output"],

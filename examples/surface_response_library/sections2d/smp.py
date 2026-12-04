@@ -46,7 +46,9 @@ NEAR_RING_R = 2.7
 # GAMMA_MAX; a wall rim alike: a step is served only where every end's |rate| is at most it.
 GAMMA_MAX = 0.071
 WALL_RATE, WALL_NO_RATE = "WALL-RATE", "WALL-NO-RATE"  # the causes held by a rate
-WALL_FACING, WALL_FLOOR = "WALL-FACING", "WALL-FLOOR"  # forms not measured (P10AE-R37)
+WALL_FACING, WALL_FLOOR = "WALL-FACING", "WALL-FLOOR"  # held (P10AE-R37; N1'', lane p10g:
+# the facing step's site could not judge, both planted faults within the bar; no floor in
+# any box of the producer's files; the rate band and a rim near D passed: served)
 
 
 class SMPError(ValueError):

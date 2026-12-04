@@ -12,30 +12,22 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <set>
 #include <span>
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2walk.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
 
 namespace palace::identv2
 {
 
 namespace
 {
-
-// A stored vertex placed at a member (schema page H2): x_u = O_m + x M_m in plan (M_m's
-// rows e1 and e2), z_u = z + (z_m - z0); then um to the mesh's unit.
-std::array<double, 3> PlacedPoint(const Placement &p, double z0, const double *x,
-                                  double length_scale)
-{
-  const auto &M = p.frame;
-  return {(p.origin[0] + (x[0] * M[0] + x[1] * M[2])) * length_scale,
-          (p.origin[1] + (x[0] * M[1] + x[1] * M[3])) * length_scale,
-          (x[2] + (p.z - z0)) * length_scale};
-}
 
 // The second pass's answer a point (design note 19.8 (6)): the distance to the nearest
 // boundary face, that face's canonical vertices (x y z of the three, sorted by x, then y,
@@ -58,9 +50,12 @@ void NearestMin(void *in, void *inout, int *len, MPI_Datatype *)
   }
 }
 
+}  // namespace
+
 // The reference coordinates of `point` in `element`, the cell's map extended beyond it: a
 // straight-sided tetrahedron by its affine map (its vertices in the element's order), else
-// MFEM's Newton iteration without the projection onto the reference cell.
+// MFEM's Newton iteration without the projection onto the reference cell. (Declared in
+// identificationv2walk.hpp: the ruled form's walk evaluates its rule points by it.)
 mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
                                          const std::array<double, 3> &point)
 {
@@ -69,14 +64,20 @@ mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
       !mesh.GetNodes() || mesh.GetNodes()->FESpace()->GetMaxElementOrder() == 1;
   if (linear && mesh.GetElement(element)->GetGeometryType() == mfem::Geometry::TETRAHEDRON)
   {
+    // Its corners from the nodes (WalkVertex) hold for continuous Nodes only: on
+    // discontinuous (periodic) Nodes WalkVertex would read MFEM's vertex array.
+    MFEM_VERIFY(!mesh.GetNodes() || !mesh.GetNodes()->FESpace()->IsDGSpace(),
+                "ExtendedReference reads continuous Nodes only: a mesh with discontinuous "
+                "(periodic) Nodes is not extended (ruling P7-R58)!");
     const int *v = mesh.GetElement(element)->GetVertices();
-    const double *v0 = mesh.GetVertex(v[0]);
+    const auto v0 = WalkVertex(mesh, v[0]);  // the walk's vertex read (ruling P7-R47)
     std::array<std::array<double, 3>, 4> e;  // the three edges from v0, then the point
     for (int k = 0; k < 3; k++)
     {
+      const auto vk = WalkVertex(mesh, v[k + 1]);
       for (int d = 0; d < 3; d++)
       {
-        e[k][d] = mesh.GetVertex(v[k + 1])[d] - v0[d];
+        e[k][d] = vk[d] - v0[d];
       }
     }
     for (int d = 0; d < 3; d++)
@@ -101,6 +102,9 @@ mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
   inverse.Transform(x, ip);
   return ip;
 }
+
+namespace
+{
 
 // This rank's answer for one second-pass point: over the cells whose boxes expanded by
 // delta_out hold it, their faces on the mesh's boundary (the domain's wall or a crack side;
@@ -128,10 +132,13 @@ void LocalNearest(mfem::ParMesh &mesh, ElementPointLocator &cells,
       {
         continue;
       }
+      // The face's vertices from the nodes: one vertex, one value on every rank (the vertex
+      // array holds a rank's average over its local cells where the mesh has Nodes:
+      // P7-R48).
       std::array<std::array<double, 3>, 3> t;
       for (int k = 0; k < 3; k++)
       {
-        std::copy_n(mesh.GetVertex(vertices[k]), 3, t[k].begin());
+        t[k] = mesh::GetVertexCoordinates(mesh, vertices[k]);
       }
       std::sort(t.begin(), t.end());
       const auto q = ClosestPointOnTriangle(point, t[0], t[1], t[2]);
@@ -270,22 +277,30 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
   walls.offsets.push_back(0);
   for (const auto &p : block)
   {
-    const auto it = held.builds.find(p.build);
-    MFEM_VERIFY(it != held.builds.end(),
+    const auto it = p.build.empty() ? held.builds.end() : held.builds.find(p.build);
+    MFEM_VERIFY(p.build.empty() || it != held.builds.end(),
                 "A placement's build " << p.build << " is not held!");
-    const auto &b = it->second;
     // Only a BUILT build is placed (the page's R10 STATE): a NOT-BUILT or WALL build, one
-    // refused, without arrays or not a 3D wall is not, and its placement is the fallback's.
-    const bool placed = b.row.state == "BUILT" && b.has_arrays && !b.refusal &&
-                        b.stored.wall_dimension == 2;
-    walls.unplaced.push_back(!placed);
-    if (placed)
+    // refused, without arrays or not a 3D wall is not, nor one whose reading pair composes
+    // no frame (H2: READING), nor a placement no candidate serves; each is the fallback's.
+    std::optional<PlacedFrame> frame;
+    if (it != held.builds.end())
     {
-      const double z0 = b.entry.at("frame").at("z0").get<double>();
-      for (std::size_t v = 0; v < b.stored.X.size() / 3; v++)
+      const auto &b = it->second;
+      frame = (b.row.state == "BUILT" && b.has_arrays && !b.refusal &&
+               b.stored.wall_dimension == 2)
+                  ? ComposePlacedFrame(p, p.reading, b)
+                  : std::nullopt;
+    }
+    walls.unplaced.push_back(!frame);
+    if (frame)
+    {
+      const auto &X = it->second.stored.X;
+      for (std::size_t v = 0; v < X.size() / 3; v++)
       {
-        const auto u = PlacedPoint(p, z0, b.stored.X.data() + 3 * v, length_scale);
-        walls.points.insert(walls.points.end(), u.begin(), u.end());
+        const auto u = PlacedPoint(*frame, X.data() + 3 * v);  // um, then the mesh's unit
+        walls.points.insert(walls.points.end(), {u[0] * length_scale, u[1] * length_scale,
+                                                 u[2] * length_scale});
       }
     }
     walls.offsets.push_back(walls.points.size() / 3);

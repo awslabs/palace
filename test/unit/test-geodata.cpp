@@ -1699,7 +1699,7 @@ TEST_CASE("Automatic metal edge chains survive local refinement",
   }
 }
 
-// Root-level perimeter (decision 899, OI-CTX-ARC-ADAPT): on a nonconforming mesh the
+// Root-level perimeter (decision 899, OI-DESIGN-L-ARC-ADAPT): on a nonconforming mesh the
 // identification's extraction merges the refinement-generated perimeter vertices out, so
 // the segments, vertices and numbering are the root level's (the initial mesh of the run
 // that refined it), and the frame builders resolve a leaf mesh edge to the root segment
@@ -1856,7 +1856,7 @@ TEST_CASE("Root-level metal perimeter on a locally refined NC mesh",
   // The frame builders on the refined mesh with the root geometry: every physical segment
   // sees both crack copies (no ambiguous process side) and reads the unrefined mesh's
   // process normal and gap direction; the leaf geometry on the same mesh leaves the
-  // coarse copies' segments one-sided (the OI-CTX-ARC-ADAPT mechanism (A)).
+  // coarse copies' segments one-sided (the OI-DESIGN-L-ARC-ADAPT mechanism (A)).
   auto PhysicalSegments = [](const MetalEdgeGeometry &geometry)
   {
     std::vector<std::size_t> indices;

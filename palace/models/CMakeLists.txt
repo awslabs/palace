@@ -35,6 +35,8 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2placement.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2walk.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2walkmesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2ownercells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2ownercellssubdivision.cpp

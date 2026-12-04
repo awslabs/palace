@@ -312,8 +312,8 @@ class PerimeterTest(unittest.TestCase):
         # fillet of radius 1.0 um = R / 1.9 in two chords (points on the circle; its 22.5 /
         # 45 deg joints on 0.77 um chords are noise too) that follows the far noise joint is a rounded corner of its
         # own: before, the joints-only concyclicity read the straight edge and its noise
-        # joints as a false 4 mm bend (DS-OSC-003 / DS-SCT-002 false clusters) and, at the
-        # DS-CTX-003 loop ends, swallowed such a fillet into a false 26.6 R bend, so the audit
+        # joints as a false 4 mm bend (DESIGN-E / DESIGN-B false clusters) and, at the
+        # DESIGN-D loop ends, swallowed such a fillet into a false 26.6 R bend, so the audit
         # counted 8,486 rounded corners against the classifier's 8,490.
         R = 1.9
         half, piece, deg = 250.0, 12.0, math.pi / 180.0
@@ -412,7 +412,7 @@ class PerimeterTest(unittest.TestCase):
         # joint) is on the circle; subdivided at 4 um the mirror read the far end of the mesh
         # edge instead, 0.8 um off the circle, and the pads lost their bends (main: [] for the
         # r 23 / 36 / 80 pads). The reading is the <= 180 deg cutting of the current rule:
-        # r 23 um x 8 chords -> one 4-joint bend (DS-CTX-003 C4), the ground's r 36 x 9 -> two
+        # r 23 um x 8 chords -> one 4-joint bend (DESIGN-D C4), the ground's r 36 x 9 -> two
         # 4-joint bends; the finely chorded r 95.5 x 60 pad (tangent bends) is the control.
         R = 1.9
 
@@ -713,7 +713,7 @@ class IdentificationGateTest(AuditGateTest):
     def test_identification_raw_exclusion_keeps_the_length_partition(self):
         """Identification fix round (decisions 1065 Q3 / 1084 / 1085): a cross-section component the identification
         withdraws RAW (UnclusterableComponent) is PHYSICAL targeted perimeter for the mesh census; A1-length-partition
-        reads assigned = targeted - the recorded class length (CAT-002 t4_5: the deficit was exactly that length).
+        reads assigned = targeted - the recorded class length (DESIGN-F t4_5: the deficit was exactly that length).
         An unrecorded withdrawal (a segment excluded under an unknown class) still fails."""
         ident = self.identification()
         first = next(s for s in ident["Segments"] if "Portions" in s and len(s["Portions"]) == 1 and "ExcludedPortions" not in s
@@ -1100,7 +1100,7 @@ class FacingCheckTest(unittest.TestCase):
 
     def test_sub_tolerance_mesh_segment_of_a_long_isolated_edge_is_not_exempt(self):
         """A 1 nm mesh segment inside a long isolated edge (both run neighbours claimed by the same
-        feature) is an ordinary portion: it faces the cluster metal and is NOT exempt (DS-SCT-001
+        feature) is an ordinary portion: it faces the cluster metal and is NOT exempt (DESIGN-A
         at R 2.0 had 896 such segments; review fix-4 m-A)."""
         tiny = self.TINY
         segments = [self.segment(0.0, 4.0, 0.0, 0, [(0.0, 4.0, 0)]),

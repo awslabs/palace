@@ -549,6 +549,8 @@ class EntryWriter(unittest.TestCase):
             A["V"], A["C"] = np.vstack([np.zeros((1, A["V"].shape[1])), A["V"]]), np.hstack([np.zeros((2, 1)), A["C"]])
             for k in [k for k in A if k.startswith("Q_s")]:
                 A[k] = np.pad(A[k], ((1, 0), (1, 0)))
+            for k in [k for k in A if k.startswith("QX_s")]:      # F2 (P10BC-R62): the cross terms' rows too
+                A[k] = np.pad(A[k], ((0, 0), (1, 0)))
         cases = [("DEFLATED", dict(deflate=("V",))), ("DTYPE", dict(edit_a=lambda e, A: A.update(T=A["T"].astype("<i8")))),
                  ("FIELD-MISSING", dict(edit_e=lambda e, A: e.pop("K_cause"))),
                  ("VERSION", dict(edit_e=lambda e, A: e.update(entry_version=2))),

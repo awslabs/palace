@@ -253,7 +253,7 @@ def stress_suite():
     # bends of 50 and 250 um at three discretisations: the interaction decision uses the curve
     # separation, so every discretisation gives the straight-pair answer (exactly 2R and
     # 2R + 1e-3 R: isolated edges; 2R - 1e-3 R: a DifferentConductorGap). Mid-chord dips of
-    # the polylines below 2R must not create events (DS-SCT-001: 4 um CPW gaps at R = 2 um).
+    # the polylines below 2R must not create events (DESIGN-A: 4 um CPW gaps at R = 2 um).
     for radius, sweep in [(50.0, 45.0), (250.0, 15.0)]:
         for step in [1.0, 5.0, 15.0]:
             for gap_tag, gap in [("2R", 2.0 * RADIUS), ("2Rminus", 2.0 * RADIUS - 1.0e-3 * RADIUS), ("2Rplus", 2.0 * RADIUS + 1.0e-3 * RADIUS)]:
@@ -405,7 +405,7 @@ def fillet_suite(ratios=FILLET_RATIOS, turns=FILLET_TURNS, chords=FILLET_CHORDS,
     corners filleted at rho = ratio x R (45 / 90 / 135 deg), or a strip of width 2 rho ending in
     a semicircle (180 deg), each meshed with 2 / 4 / 8 / 16 chords per fillet plus a seeded
     node perturbation at 8 chords (perimeter nodes moved radially by <= the signature parameter
-    tolerance 1e-3 R, interior nodes by the Delaunay algorithm: decision 88(3)); and the DS-SCT-002
+    tolerance 1e-3 R, interior nodes by the Delaunay algorithm: decision 88(3)); and the DESIGN-B
     cross-shaped pattern (1 um fillets = 0.5 R with two 45 deg chords). Expectation per case:
     rho < R -> one rounded corner per fillet (total turn, rho / R), no CurvedEdge; R <= rho <
     10 R -> one CurvedEdge per fillet with RadiusOverR = rho / R exactly; rho >= 10 R ->
@@ -484,11 +484,11 @@ def fillet_suite(ratios=FILLET_RATIOS, turns=FILLET_TURNS, chords=FILLET_CHORDS,
                     lay["Algorithm"] = FILLET_PERTURBED_ALGORITHM
                 lay["Fillet"] = {"RatioOverR": q, "TurnDegrees": turn, "Chords": n, "Perturbed": bool(perturbation), "PerturbationOverR": (perturbation * rho / R) if perturbation else 0.0, "ChordOverR": fillet_chord_length(rho, turn, n) / R, "SagittaOverR": arc_sagitta(rho, turn, n) / R, "Coarse": arc_sagitta(rho, turn, n) >= P.SAGITTA_OVER_R * R, "Resolved": arc_chords_resolve(turn, n)}
                 layouts.append(lay)
-    # DS-SCT-002: a cross of 6 um arms with 1 um fillets meshed as two 45 deg chords.
+    # DESIGN-B: a cross of 6 um arms with 1 um fillets meshed as two 45 deg chords.
     cross = cross_shape(12.0, 6.0)["Points"]
     for n in (2, 4):
         poly = filleted_polygon(cross, 1.0, n)
-        layouts.append(layout(f"fillet-cross-sct002-c{n}", [sheet(GROUND, poly)], lc_fine=0.5, notes=f"DS-SCT-002 pattern: cross of 6 um arms, every corner a 1 um fillet (0.5 R) as {n} chords", expected={
+        layouts.append(layout(f"fillet-cross-designb-c{n}", [sheet(GROUND, poly)], lc_fine=0.5, notes=f"DESIGN-B pattern: cross of 6 um arms, every corner a 1 um fillet (0.5 R) as {n} chords", expected={
             # every rounded corner separates its arms: 12 rounded corners (0.5 R) and 12 straight edges
             # between them, of which the 4 arm-end edges (6 - 2 x 1 um) lie inside the two adjacent
             # corner windows (2 x R): 8 isolated-edge features of 9 - 2 - 4 = 3 um
@@ -564,7 +564,7 @@ def subdivision_suite():
     layouts meshed JOINT-ONLY (lc_fine above the longest chord, so every design chord is one
     mesh edge, as the chip meshes) whose reading depended on the chord subdivision before the
     fix. ``subdiv-pad-r*-c*``: a round pad of radius r with a 5 um lead attached through two
-    joints above the 50 deg cap (DS-CTX-003 C4: r 23 um in 8 chords of 43 deg, the ground's
+    joints above the 50 deg cap (DESIGN-D C4: r 23 um in 8 chords of 43 deg, the ground's
     r 36 hole in 9 chords): the interior joints are least-squares bends whose end arms are the
     first / last chords. ``subdiv-bar-tangent-r250``: an 8 um bar with 6 um tangent leads along
     a 250 um bend of six 5 deg chords (the loop's longest pieces: the closed-loop scan starts
@@ -819,7 +819,7 @@ def stack_suite():
     straight("k3-2-2", [(2.0, 0.0)], 2.0, None, [0.0, 1.0, 2.0], 2, "ground | 2 um gap | 2 um trace: a 3-edge stack at 0 / 1 / 2 R over the straight run, one corner cluster per trace end, the ground's far edge and its near edge beyond the clusters isolated; the trace strip recomposed next to the clusters", strips=1)
     straight("k3-1p5-3", [(3.0, 0.0)], 1.5, None, [0.0, 0.75, 2.25], 2, "ground | 1.5 um gap | 3 um trace: 3-edge stack at 0 / 0.75 / 2.25 R (asymmetric); the trace's bottom edge is 0.75 R from the ground's cluster cores (inside the end cluster over a shorter reach than the ground itself), its top edge 1.5 R from them: the top edge alone next to the clusters joins them (decision 85(2); was an isolated ClusterNeighbour); the trace strip recomposed between the two claim ends (0.677 um per end, continuing the 3-edge stack) is the stack-end recomposition piece of decision 230 (ii), absorbed by each end cluster (2 pieces, 1.354 um; was SameConductorStrip 1 before 2026-10-02)", strips=0)
     straight("k3-3-1", [(1.0, 0.0)], 3.0, None, [0.0, 1.5, 2.0], 2, "ground | 3 um gap | 1 um trace: 3-edge stack at 0 / 1.5 / 2 R", strips=1)
-    straight("k4-2-2-2", [(2.0, 0.0)], 2.0, 2.0, [0.0, 1.0, 2.0, 3.0], 4, "ground | 2 | trace 2 | 2 | ground (the DS-SCT-001 flux line): a 4-edge stack at 0 / 1 / 2 / 3 R; isolated: two far edges + the near edges beyond the end clusters", strips=1)
+    straight("k4-2-2-2", [(2.0, 0.0)], 2.0, 2.0, [0.0, 1.0, 2.0, 3.0], 4, "ground | 2 | trace 2 | 2 | ground (the DESIGN-A flux line): a 4-edge stack at 0 / 1 / 2 / 3 R; isolated: two far edges + the near edges beyond the end clusters", strips=1)
     straight("k4-1-1p5-3", [(1.5, 0.0)], 1.0, 3.0, [0.0, 0.5, 1.25, 2.75], 4, "ground | 1 | trace 1.5 | 3 | ground: asymmetric 4-edge stack at 0 / 0.5 / 1.25 / 2.75 R; stack ends (cluster claims of unequal reach: lower ground to 2 R + sqrt(15) um, trace bottom 0.5 R from its cores, upper ground to 2 R + sqrt(7) um): a 3-edge stack (trace | 3 | ground) then a DifferentConductorGap (trace top | ground), each continuing the larger cross-section toward the cluster: both are stack-end recomposition pieces of decision 230 (ii), absorbed by the end clusters (6 pieces, 2.990 um, longest 0.959 um; were ParallelEdgeCluster [0, 0.75, 2.25] + DifferentConductorGap 1 before 2026-10-02); the trace top alone beyond joins the cluster (decision 85(2))", strips=0)
     straight("k5-2-2-2-2", [(2.0, 2.0), (2.0, 0.0)], 2.0, None, [0.0, 1.0, 2.0, 3.0, 4.0], 2, "ground | 2 | trace 2 | 2 | trace 2: 5-edge stack at 0 .. 4 R; each trace's end edge makes events on the other trace's facing long edge (within 2R of it, not through-vertex), so the inner edges are cluster material to 2 R + sqrt(12) um while the outer edges (exactly R from the cores) join the clusters (decision 85(2); were isolated ClusterNeighbours): isolated = the ground's two edges", strips=0)
     straight("k6-2-2-2-2-2", [(2.0, 2.0), (2.0, 0.0)], 2.0, 2.0, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], 4, "ground | 2 | trace | 2 | trace | 2 | ground: 6-edge stack at 0 .. 5 R; the traces' inner edges and both grounds are cluster material at the ends, the traces' outer edges there join the clusters (decision 85(2)): isolated = the grounds' four edges", strips=0)
@@ -897,7 +897,7 @@ def stack_suite():
         "FeaturesSubset": {"ParallelEdgeCluster": 1, "SameConductorStrip": 1, "SpatialEdgeCluster": 1},
         "Offsets": {"ParallelEdgeCluster": [[0.0, 1.0, 2.0, 3.0]]}, "FacingGates": True}))
 
-    # Slow taper through 2R (the DS-CTX-003 flux-line launcher, decision 103 / review m11): a
+    # Slow taper through 2R (the DESIGN-D flux-line launcher, decision 103 / review m11): a
     # trace between two ground edges, every separation a slow linear taper (2 % per um = 4 % of
     # the separation per R window: locally constant, a pair everywhere it is below 2R). The
     # gaps cross 2R = 4 um at x = -10, the trace width at x = +10, so the strict rule gives a
@@ -917,11 +917,11 @@ def stack_suite():
     taper_trace = loop([(-half, -0.5 * taper_t(-half)), (half, -0.5 * taper_t(half)), (half, 0.5 * taper_t(half)), (-half, 0.5 * taper_t(-half))])
     taper_ground_lower = loop([(-half, -14.0), (half, -14.0), (half, -0.5 * taper_t(half) - taper_g(half)), (-half, -0.5 * taper_t(-half) - taper_g(-half))])
     taper_ground_upper = loop([(-half, 0.5 * taper_t(-half) + taper_g(-half)), (half, 0.5 * taper_t(half) + taper_g(half)), (half, 14.0), (-half, 14.0)])
-    layouts.append(layout("stack-taper-through-2R", [sheet(GROUND, taper_trace), sheet(GROUND, taper_ground_lower), sheet(GROUND, taper_ground_upper)], half_x=half, half_y=half, lc_fine=1.0, lc_far=6.0, notes="a trace between ground edges, every separation a 2 %/um linear taper: gaps 2R at x = -10, trace width 2R at x = +10 (DS-CTX-003 flux-line launcher): 4-edge stack for x < -10, the trace strip alone (ground edges isolated) for -10 < x < 10 (the strip must reach x ~ +9: the chord reading is the window maximum over R, so a pair ends R before the geometric 2R crossing), four isolated edges beyond; the six chain ends at the left truncation (1.4 R apart) form one small cluster", expected={
+    layouts.append(layout("stack-taper-through-2R", [sheet(GROUND, taper_trace), sheet(GROUND, taper_ground_lower), sheet(GROUND, taper_ground_upper)], half_x=half, half_y=half, lc_fine=1.0, lc_far=6.0, notes="a trace between ground edges, every separation a 2 %/um linear taper: gaps 2R at x = -10, trace width 2R at x = +10 (DESIGN-D flux-line launcher): 4-edge stack for x < -10, the trace strip alone (ground edges isolated) for -10 < x < 10 (the strip must reach x ~ +9: the chord reading is the window maximum over R, so a pair ends R before the geometric 2R crossing), four isolated edges beyond; the six chain ends at the left truncation (1.4 R apart) form one small cluster", expected={
         "FeaturesSubset": {"ParallelEdgeCluster": 1, "SameConductorStrip": 1, "SpatialEdgeCluster": 1},
         "MinimumLength": {"SameConductorStrip": 36.0}}))
 
-    # U-ring (the DS-SCT-001 / DS-SCT-002 flux-line end): a 2 um trace from the top truncation
+    # U-ring (the DESIGN-A / DESIGN-B flux-line end): a 2 um trace from the top truncation
     # into a rounded-rectangle ring (strip 2 um; hole 12 x 10 um with 1 um = 0.5 R corners, outer
     # corners 3 um), the ground 2 um outside (corners 5 um) and along the feed. Stacks: the feed
     # (4 edges at 0 / 1 / 2 / 3 R) and the ring's left / right / bottom sides (3 edges: ground |

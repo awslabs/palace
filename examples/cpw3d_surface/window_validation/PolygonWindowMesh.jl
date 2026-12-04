@@ -1199,7 +1199,7 @@ under the trench foot are r x 50 nm at every r and only p resolves the corner si
 there (the measured MA / SA under-read of the window references). The graded sweep thins
 these levels away from the edge like any level (they are not interfaces).
 """
-function step_face_z_levels(spec::PolygonSet, radial_um::Float64)
+function step_face_z_levels(spec::PolygonSet, radial_um::Float64; row_law::Symbol=:today)
     radial_um > 0.0 || error("step_face_z_levels needs a positive radial size")
     m, o = spec.metal_thickness, spec.overetch
     planes = spec.planes
@@ -1221,7 +1221,8 @@ function step_face_z_levels(spec::PolygonSet, radial_um::Float64)
         for (face, sign, room) in faces
             k = 1
             while true
-                offset = radial_um * (2.0^k - 1.0)
+                offset =
+                    row_law == :nested ? radial_um * 2.0^(k - 1) : radial_um * (2.0^k - 1.0)
                 offset < room - 1.0e-9 || break
                 z = face + sign * offset
                 # Two planes: the vacuum side stops at the gap midpoint like the fixed offsets.
@@ -1513,7 +1514,7 @@ const BAND_THICKNESS_MARGIN = 1.0e-6
 # ---------------------------------------------------------------------------------------------
 # Local band cap (supervisor decision on the S1p trial, 2026-10-01): Gmsh's 2D boundary-layer
 # extrusion fails ("Edge not recovered" on the layer front, or inverted quads) where the fronts
-# of two facing metal edges overlap — a 1-um slot at r10 with the 1.27-um band, the SCT junction
+# of two facing metal edges overlap — a 1-um slot at r10 with the 1.27-um band, the DESIGN-K junction
 # region (2-um fingers, L1 / L2 edges 0.75 um apart in plan). Resolution rule, not a failure
 # fallback: at every point of a metal edge the band thickness is at most BAND_CAP_FRACTION times
 # the local facing distance = the distance to the nearest NON-ADJACENT metal edge of any plane
@@ -1572,10 +1573,22 @@ function facing_distance(p::Point2, index::Int, curves::Vector{MetalCurve})
     return best
 end
 
-band_cap_rows(distance::Float64, radial_um::Float64, rows_max::Int) =
+band_cap_rows(distance::Float64, radial_um::Float64, rows_max::Int; row_law::Symbol=:today, growth::Float64=2.0) =
+    row_law == :nested ? nested_cap_rows(distance, radial_um, rows_max; growth=growth) :
     isfinite(distance) ?
     clamp(floor(Int, log2(1.0 + BAND_CAP_FRACTION * distance / radial_um)), 1, rows_max) :
     rows_max
+
+# The nested law's cap (lane nested-levels): the rows whose END r 2^(k-1) stays within the cap
+# fraction of the facing distance, at least one: halving r adds exactly one row below the same top.
+# (MINOR-3 of the review: the band's own radial growth, not a constant 2.0.)
+nested_cap_rows(distance::Float64, radial_um::Float64, rows_max::Int; growth::Float64=2.0) =
+    isfinite(distance) ?
+    clamp(
+        count(<=(BAND_CAP_FRACTION * distance), band_heights(radial_um, growth, rows_max; row_law=:nested)),
+        1,
+        rows_max
+    ) : rows_max
 
 """
     band_cap_rows_by_curve(metal_edge_curves, radial_um, rows_max) -> rows by curve signature
@@ -1585,7 +1598,13 @@ rule, then the minimum along every straight run (collinear curves joined at a po
 two), because Gmsh terminates a layer of one thickness only at a corner — the end column runs
 along the adjacent curve — so the row count may change at corners (fans) but not along a run.
 """
-function band_cap_rows_by_curve(metal_edge_curves, radial_um::Float64, rows_max::Int)
+function band_cap_rows_by_curve(
+    metal_edge_curves,
+    radial_um::Float64,
+    rows_max::Int;
+    row_law::Symbol=:today,
+    growth::Float64=2.0
+)
     curves = metal_curves(metal_edge_curves)
     rows = Int[]
     for (index, curve) in enumerate(curves)
@@ -1601,7 +1620,9 @@ function band_cap_rows_by_curve(metal_edge_curves, radial_um::Float64, rows_max:
                 band_cap_rows(
                     facing_distance(at(k / n), index, curves),
                     radial_um,
-                    rows_max
+                    rows_max;
+                    row_law=row_law,
+                    growth=growth
                 ) for k = 0:n
             )
         )
@@ -1682,7 +1703,8 @@ function mesh_plan(
     matching_radius_um::Float64=MATCHING_RADIUS_UM,
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
     gap_stations::Bool=false,
-    collinear_roundoff::Bool=false
+    collinear_roundoff::Bool=false,
+    row_law::Symbol=:today  # lane nested-levels: :today rows end at r (2^k - 1), :nested at r 2^(k-1)
 )
     band_cap in (:none, :partition, :curve) ||
         error("band_cap must be :none, :partition or :curve")
@@ -1703,18 +1725,22 @@ function mesh_plan(
     band_mode == :gmsh ||
         band_cap == :none ||
         error("band_cap applies to band_mode gmsh only (own mode always applies the rule)")
-    radial_layers = max(1, round(Int, log2(1.0 + radial_band_um / radial_um)))
+    radial_layers =
+        row_law == :nested ? max(1, 1 + round(Int, log2(radial_band_um / radial_um))) :
+        max(1, round(Int, log2(1.0 + radial_band_um / radial_um)))
     plan_model = gmsh.model.get_current()
     surfaces, class_by_surface, metal_edge_curves =
         plan_partitions(spec; port_quads=port_quads)
-    rows_by_signature = band_cap_rows_by_curve(metal_edge_curves, radial_um, radial_layers)
+    rows_by_signature =
+        band_cap_rows_by_curve(metal_edge_curves, radial_um, radial_layers; row_law=row_law, growth=radial_growth)
     metal_signatures = Set(curve_signature(1, tag) for tag in metal_edge_curves)
     class_list = unique(class_by_surface[s] for s in surfaces)
     class_index = Dict(class => i for (i, class) in enumerate(class_list))
 
     # Own mode: the band is exactly radial_layers rows of h_k = r (2^k - 1) by construction.
     band_thickness(rows) =
-        radial_um * (radial_growth^rows - 1.0) / (radial_growth - 1.0) *
+        (row_law == :nested ? radial_um * radial_growth^(rows - 1) :
+         radial_um * (radial_growth^rows - 1.0) / (radial_growth - 1.0)) *
         (exact_band_thickness || band_mode == :own ? 1.0 : 1.0 + BAND_THICKNESS_MARGIN)
     radial_thickness = band_thickness(radial_layers)
     # Band-cap record, PER STRAIGHT RUN (the minimum along collinear curves = what Gmsh's
@@ -1781,7 +1807,8 @@ function mesh_plan(
     partition_rows = fill(radial_layers, length(surfaces))
     band_record = Dict{String, Any}("mode" => string(band_mode))
     if band_mode == :own
-        heights = band_heights(radial_um, radial_growth, radial_layers)
+        heights = band_heights(radial_um, radial_growth, radial_layers; row_law=row_law)
+        row_law == :nested && (band_record["row_law"] = "nested: rows end at r 2^(k-1)")
         curves = plan_curves(surfaces, metal_edge_curves)
         0.0 <= vertex_grading_min_turn_deg < 180.0 ||
             error("vertex_grading_min_turn_deg must lie in [0, 180)")
@@ -1807,7 +1834,8 @@ function mesh_plan(
                     tangential_um,
                     isnan(vertex_ladder_um) ? radial_um : vertex_ladder_um,
                     phi_a,
-                    phi_b
+                    phi_b;
+                    row_law=row_law
                 )
                 ladder_stations += added
                 graded_curve_ends += !isnan(phi_a) + !isnan(phi_b)
@@ -1853,7 +1881,8 @@ function mesh_plan(
                     matching_radius_um - radial_thickness,
                     local_boxes
                 );
-                collinear_roundoff=collinear_roundoff
+                collinear_roundoff=collinear_roundoff,
+                row_law=row_law
             )
             append!(band_flags, trues(triangles))
             append!(band_flags, falses(length(raw_triangles) - length(band_flags)))
@@ -1935,7 +1964,9 @@ function mesh_plan(
                         "min_wedge_angle_deg" =>
                             isempty(vertex_angles) ? nothing :
                             rad2deg(minimum(values(vertex_angles))),
-                        "first_station_rule" => "s_1 = r (2^j - 1) >= 2 r / tan(phi / 2)"
+                        "first_station_rule" =>
+                            row_law == :nested ? "s_1 = r 2^(j-1) >= 2 r / tan(phi / 2)" :
+                            "s_1 = r (2^j - 1) >= 2 r / tan(phi / 2)"
                     ) : false,
                 "segments_below_2p5r" => statistics.segments_below_2p5r,
                 "quad_min_abs_sin" => statistics.quad_min_abs_sin,
@@ -2400,9 +2431,11 @@ function mesh_polygon_window(
     size_at_R_um::Float64=NaN,
     local_boxes::Vector{NTuple{5, Float64}}=NTuple{5, Float64}[],
     gap_stations::Bool=false,
-    collinear_roundoff::Bool=false  # P10b-3 BAND-ROUNDOFF (structured_band.jl)
+    collinear_roundoff::Bool=false,  # P10b-3 BAND-ROUNDOFF (structured_band.jl)
+    row_law::Symbol=:today  # lane nested-levels: :today | :nested (rows end at r 2^(k-1))
 )
     output = abspath(output)
+    row_law in (:today, :nested) || error("row_law must be :today or :nested")
     sweep in (:tensor, :graded) || error("sweep must be :tensor or :graded")
     step_face_z_grading in STEP_FACE_Z_GRADINGS ||
         error("step_face_z_grading must be one of $(STEP_FACE_Z_GRADINGS)")
@@ -2455,7 +2488,8 @@ function mesh_polygon_window(
             size_at_R_um=size_at_R_um,
             local_boxes=local_boxes,
             gap_stations=gap_stations,
-            collinear_roundoff=collinear_roundoff
+            collinear_roundoff=collinear_roundoff,
+            row_law=row_law
         )
     finally
         gmsh.finalize()
@@ -2488,7 +2522,8 @@ function mesh_polygon_window(
         components
     )
     step_face_levels =
-        step_face_z_grading == :mirrored ? step_face_z_levels(spec, radial_um) : Float64[]
+        step_face_z_grading == :mirrored ? step_face_z_levels(spec, radial_um; row_law=row_law) :
+        Float64[]
     stack = z_levels(spec, metal_layers, trench_layers; step_face_levels=step_face_levels)
     zs = stack.levels
     manifest = Dict{String, Any}(
@@ -2589,7 +2624,8 @@ function mesh_polygon_window(
                 region_z_grading=region_z_grading,
                 vertex_column_z_ratio=vertex_column_z_ratio,
                 capped_cell_width=capped_cell_width,
-                verbose=verbose
+                verbose=verbose,
+                row_law=row_law
             )
         manifest["graded_sweep"] = graded_record
     else

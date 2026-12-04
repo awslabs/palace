@@ -938,7 +938,7 @@ def conductor_table(loops, body_rows, box):
 def port_closed_loops(loops, loops_inside, body_kind):
     """Body-model convention (review of decision 195, m2): a lumped-port patch is not metal, so the metal edge along it is a
     ``Port`` segment; when it lies on a closed DIELECTRIC-inside loop, the metal beyond the port reads as the loop's
-    exterior body. That metal is either the ground itself (the ground-side edges of a JJ port: SCT loop 326 / CTX loops 39,
+    exterior body. That metal is either the ground itself (the ground-side edges of a JJ port: DESIGN-K loop 326 / DESIGN-L loops 39,
     91) or a port-terminated LINE fused with the ground by the port closing its gap loop (C4's XY drive line above pad 43,
     loop 42; S5's stub below the ROA_IN port, loop 22; both read as the unbounded ground -2) -- the body model cannot tell
     the two apart. Returns one record per such loop meeting the window: the loop, the body (and kind) the metal beyond the

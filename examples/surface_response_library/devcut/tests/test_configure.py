@@ -8,6 +8,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from devcut import configure, drive, gates
 
@@ -55,8 +56,10 @@ class TestOwnership(unittest.TestCase):
 MANIFEST = {n: {"attribute": a, "dimension": d} for n, a, d in (
     ("substrate", 1, 3), ("vacuum", 2, 3), ("exterior_boundary", 3, 2), ("ground_air", 4, 2), ("ground_substrate", 5, 2),
     ("substrate_air", 6, 2), ("c1_l1_x_air", 7, 2), ("c1_l1_x_substrate", 8, 2), ("substrate_backside", 9, 2))}
-DRIVE = {"rows": ["lift-001"] + ["mode-%03d" % j for j in range(80)],
+DRIVE = {"rows": ["lift-001"] + ["mode-%03d" % j for j in range(80)], "K": 80,
          "groups": [{"group": 0, "attributes": [4, 5]}, {"group": 1, "attributes": [7, 8]}]}
+DRIVE4 = {"rows": ["lift-%03d" % k for k in (1, 2, 3)] + ["mode-%03d" % j for j in range(80)], "K": 80,
+          "groups": [{"group": g, "attributes": a} for g, a in ((0, [4, 5]), (1, [7]), (2, [8]), (3, [10, 11]))]}
 
 
 class TestLegConfig(unittest.TestCase):
@@ -76,6 +79,22 @@ class TestLegConfig(unittest.TestCase):
                                                      {"Attributes": [2], "Permittivity": 1.0}])
         self.assertEqual((c["Solver"]["Order"], c["Solver"]["Linear"]["Type"], c["Solver"]["Linear"]["MGMaxLevels"]),
                          (4, "MUMPS", 1))
+    def test_sch_r49_each_check_holds_at_1_v_exactly_the_lift_groups_c_weighs_1(self):
+        """three lifts (j = 0, 1, 2): CHECK weighs (1, 1, 0), CHECK2 (1, 0, 1): their TerminalAttributes are the union of
+        those groups' attributes; every lift row holds its own group; the reference group is never held. A leg_config
+        that still held one lift per check (draft 7b's form) gives other terminals."""
+        have = set(range(3, 12))
+        terms = lambda c: [p.get("TerminalAttributes") for p in c["Boundaries"]["PrescribedPotential"][:6]]  # noqa: E731
+        args = (MANIFEST, have, "/m.msh2", "/t", "/o.csv", [0.0, 0.0, 1.0, 1.0], 0.0, 1.9, 2)
+        C = drive.check_rows(4, 80)
+        self.assertEqual(C[:, :3].tolist(), [[1.0, 1.0, 0.0], [1.0, 0.0, 1.0]])
+        want = [[7, 8], [7, 10, 11], [7], [8], [10, 11], None]
+        self.assertEqual(terms(configure.leg_config(DRIVE4, *args)), want)
+        old = C.copy()
+        old[:, :3] = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]   # the mutant: one lift per check
+        with mock.patch.object(configure, "check_rows", return_value=old):
+            self.assertNotEqual(terms(configure.leg_config(DRIVE4, *args)), want)
+
     def test_a_mesh_without_substrate_air_is_refused_never_configured(self):
         """P10BC-R39: no SA surface, no edge source (EdgeAttributes would be empty: Palace refuses that at load,
         palace/utils/configfile.cpp: EdgeDistances needs EdgeAttributes): NOT-BUILT, sub-cause NO-SA."""
@@ -131,6 +150,43 @@ class TestPartition(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(m, "lib")), ["legs.json"])   # no ownership file, no leg
             with open(os.path.join(m, "lib", "legs.json")) as f:
                 self.assertEqual(json.load(f)["refused"]["sub"], "OWNERSHIP")
+
+
+class TestOwnedTwice(unittest.TestCase):
+    """P10BC-R73 (the review's MINOR-2): owned rows that overlap without being identical are refused OWNERSHIP; a repeated or
+    reversed row is kept once; rows that only touch at an end are built."""
+    PSET15 = {"Planes": [{"SurfaceZ": 0.0, "Polygons": [{"Outer": [[0.0, 0.0], [15.0, 0.0], [15.0, -3.0], [0.0, -3.0]],
+                                                         "Holes": []}]}]}
+    BOX = [0.0, 1.5, 15.0, 10.0]
+
+    def check(self, owned):
+        claim = [s for slot in owned for s in slot]
+        configure.check_partition(self.PSET15, 0.0, owned, configure.other_pieces(self.PSET15, 0.0, claim, self.BOX, 1.9))
+
+    def test_rows_0_to_10_and_6_to_15_on_a_15_um_edge_are_refused_in_one_slot_or_two(self):
+        a, b = [0.0, 0.0, 0.0, 10.0, 0.0, 0.0], [6.0, 0.0, 0.0, 15.0, 0.0, 0.0]
+        for owned in ([[a, b]], [[a], [b]], [[b[3:] + b[:3]], [a]]):
+            with self.assertRaises(configure.ConfigRefused) as x:
+                self.check(owned)
+            self.assertEqual(x.exception.sub, "OWNERSHIP")
+            self.assertIn("0 um of the owned slots off them, 0 um of the last slot on an owned piece, 4 um owned twice",
+                          str(x.exception))
+
+    def test_a_reversed_duplicate_row_is_kept_once_and_built(self):
+        row = lambda g, p, q: [g, 1, 0, "Signature", 1.9] + p + [0.0] + q + [0.0]  # noqa: E731
+        rows = [row(g, p, q) for g in (1, 2, 3) for p, q in (([0.0, 0.0], [10.0, 0.0]), ([10.0, 0.0], [0.0, 0.0]),
+                                                              ([0.0, 0.0], [10.0, 0.0]))]
+        pieces, _ = configure.problem_owned({"owned": rows}, [0.0, 0.0], [[1.0, 0.0], [0.0, 1.0]], 0.0)
+        self.assertEqual(pieces, [[0.0, 0.0, 0.0, 10.0, 0.0, 0.0]])
+        self.check([pieces])
+        with self.assertRaises(configure.ConfigRefused) as x:              # not deduplicated: 10 um owned twice
+            self.check([pieces + [pieces[0][3:] + pieces[0][:3]]])
+        self.assertIn("10 um owned twice", str(x.exception))
+
+    def test_rows_that_only_touch_at_an_end_are_built(self):
+        self.check([[[0.0, 0.0, 0.0, 6.0, 0.0, 0.0], [6.0, 0.0, 0.0, 15.0, 0.0, 0.0]]])
+        self.check([[[0.0, 0.0, 0.0, 6.0, 0.0, 0.0]], [[15.0, 0.0, 0.0, 6.0, 0.0, 0.0]]])
+        self.check([[[0.0, 0.0, 0.0, 6.0 + 0.9e-3, 0.0, 0.0]], [[6.0, 0.0, 0.0, 15.0, 0.0, 0.0]]])   # within the bar: one
 
 
 if __name__ == "__main__":
