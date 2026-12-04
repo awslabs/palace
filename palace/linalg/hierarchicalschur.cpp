@@ -123,15 +123,136 @@ struct GridEntry
   T v;
 };
 
-// The class of a row: the leaf whose interior holds it (>= 0), the separator, or a Schur
-// variable; and its position in the leaf's numbering (interior rows).
-constexpr int kSeparator = -1, kSchur = -2;
+// The dense elimination of the first nv rows and columns of a front [V, B] on a grid (F,
+// the local part of this process): [F_VV F_VB] = P L [U_VV U_VB], pivoting within V, then
+// F_BB - F_BV U_VV^-1 U_VB, the Schur complement on B, in the trailing block. Collective on
+// the grid's communicator.
+template <typename T>
+void EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb)
+{
+  constexpr bool real = std::is_same_v<T, double>;
+  const int f = nv + nb, mb = grid.BlockSize();
+  const T one(1.0), minus(-1.0);
+  int info = 0;
+#if defined(PALACE_WITH_SCALAPACK)
+  BlacsContext blacs(grid);
+  if (nv > 0 && grid.InGrid())
+  {
+    const int lld = grid.LeadingDim(), izero = 0, ione = 1, ik = nv + 1,
+              ctxt = blacs.Context();
+    std::array<int, 9> desc{};
+    descinit_(desc.data(), &f, &f, &mb, &mb, &izero, &izero, &ctxt, &lld, &info);
+    std::vector<int> ipiv(grid.LocalRows() + mb, 0);
+    if (info == 0)
+    {
+      if constexpr (real)
+      {
+        pdgetrf_(&nv, &f, F.data(), &ione, &ione, desc.data(), ipiv.data(), &info);
+      }
+      else
+      {
+        pzgetrf_(&nv, &f, F.data(), &ione, &ione, desc.data(), ipiv.data(), &info);
+      }
+    }
+    if (info == 0 && nb > 0)
+    {
+      if constexpr (real)
+      {
+        pdtrsm_("R", "U", "N", "N", &nb, &nv, &one, F.data(), &ione, &ione, desc.data(),
+                F.data(), &ik, &ione, desc.data());
+        pdgemm_("N", "N", &nb, &nb, &nv, &minus, F.data(), &ik, &ione, desc.data(),
+                F.data(), &ione, &ik, desc.data(), &one, F.data(), &ik, &ik, desc.data());
+      }
+      else
+      {
+        pztrsm_("R", "U", "N", "N", &nb, &nv, &one, F.data(), &ione, &ione, desc.data(),
+                F.data(), &ik, &ione, desc.data());
+        pzgemm_("N", "N", &nb, &nb, &nv, &minus, F.data(), &ik, &ione, desc.data(),
+                F.data(), &ione, &ik, desc.data(), &one, F.data(), &ik, &ik, desc.data());
+      }
+    }
+  }
+#else
+  if (nv > 0 && grid.InGrid())
+  {
+    std::vector<int> ipiv(nv, 0);
+    if constexpr (real)
+    {
+      dgetrf_(&nv, &f, F.data(), &f, ipiv.data(), &info);
+    }
+    else
+    {
+      zgetrf_(&nv, &f, F.data(), &f, ipiv.data(), &info);
+    }
+    if (info == 0 && nb > 0)
+    {
+      T *Fbv = F.data() + nv, *Fvb = F.data() + static_cast<std::size_t>(nv) * f,
+        *Fbb = Fvb + nv;
+      if constexpr (real)
+      {
+        dtrsm_("R", "U", "N", "N", &nb, &nv, &one, F.data(), &f, Fbv, &f);
+        dgemm_("N", "N", &nb, &nb, &nv, &minus, Fbv, &f, Fvb, &f, &one, Fbb, &f);
+      }
+      else
+      {
+        ztrsm_("R", "U", "N", "N", &nb, &nv, &one, F.data(), &f, Fbv, &f);
+        zgemm_("N", "N", &nb, &nb, &nv, &minus, Fbv, &f, Fvb, &f, &one, Fbb, &f);
+      }
+    }
+  }
+#endif
+  info = Failure(info, grid.GetComm());
+  MFEM_VERIFY(info == 0,
+              "HierarchicalSchurSolver: the elimination of a separator failed (info = "
+                  << info << ")!");
+}
+
+// A row's node in the tree (that of its separator or its leaf; the root's for an extra
+// unknown that borders the system), or kSchurNode for a Schur variable; and its position in
+// its leaf's numbering (an interior row of a leaf). An entry among Schur variables goes to
+// the root's front (kRootKept).
+constexpr int kSchurNode = -2, kRootKept = -3;
 
 struct RowInfo
 {
-  int cls;
+  int node;
   long long pos;
 };
+
+// An entry sent to the process that holds it, with the node it is assigned to.
+struct Routed
+{
+  HYPRE_BigInt i, j;
+  int node;
+};
+
+// The union of the rows given by the processes of comm, ascending (replicated).
+std::vector<HYPRE_BigInt> Union(MPI_Comm comm, std::vector<HYPRE_BigInt> mine)
+{
+  std::sort(mine.begin(), mine.end());
+  mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
+  const int nranks = Mpi::Size(comm);
+  int n = static_cast<int>(mine.size());
+  std::vector<int> cnt(nranks), dsp(nranks, 0);
+  MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+  for (int q = 1; q < nranks; q++)
+  {
+    dsp[q] = dsp[q - 1] + cnt[q - 1];
+  }
+  std::vector<HYPRE_BigInt> all(dsp.back() + cnt.back());
+  MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, all.data(), cnt.data(), dsp.data(),
+                 HYPRE_MPI_BIG_INT, comm);
+  std::sort(all.begin(), all.end());
+  all.erase(std::unique(all.begin(), all.end()), all.end());
+  return all;
+}
+
+// The position of g in sorted rows, or -1.
+int Find(const std::vector<HYPRE_BigInt> &rows, HYPRE_BigInt g)
+{
+  auto it = std::lower_bound(rows.begin(), rows.end(), g);
+  return (it != rows.end() && *it == g) ? static_cast<int>(it - rows.begin()) : -1;
+}
 
 }  // namespace
 
@@ -169,22 +290,30 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
                             row_start.begin()) -
            1;
   };
+  auto local_row = [&](HYPRE_BigInt g) { return g >= row0 && g < row0 + n_loc; };
 
-  // The leaf of each node of the tree: the subtree of the root that holds it (-1 for the
-  // root). The nodes are numbered in pre-order, a parent before its children. A tree of
-  // one node is one leaf, with no separator.
+  // The tree: the leaves, the path of this process from its leaf to the root (the node at
+  // each depth), and the deepest leaf. A tree of one node is one leaf, whose Schur
+  // complement goes to a front of the Schur variables alone.
   const int nn = static_cast<int>(tree.parent.size());
-  std::vector<int> top(nn, -1);
-  num_leaves = 0;
+  std::vector<char> is_leaf(nn, 1);
   for (int v = 1; v < nn; v++)
   {
-    top[v] = (tree.parent[v] == 0) ? num_leaves++ : top[tree.parent[v]];
+    is_leaf[tree.parent[v]] = 0;
   }
-  num_leaves = std::max(num_leaves, 1);
-  const int my_leaf = (nn > 1) ? top[tree.leaf[rank]] : 0;
-  MFEM_VERIFY(my_leaf >= 0, "HierarchicalSchurSolver: a process outside the leaves!");
+  num_leaves = static_cast<int>(std::count(is_leaf.begin(), is_leaf.end(), 1));
+  const int my_leaf = tree.leaf[rank], leaf_depth = tree.depth[my_leaf];
+  std::vector<int> path(leaf_depth + 1);
+  for (int v = my_leaf; v >= 0; v = tree.parent[v])
+  {
+    path[tree.depth[v]] = v;
+  }
+  int max_depth = leaf_depth;
+  MPI_Allreduce(MPI_IN_PLACE, &max_depth, 1, MPI_INT, MPI_MAX, comm);
+  const int top = (nn > 1) ? 0 : -1;  // the depth of the root's front
+  levels = max_depth - top;
 
-  // The class of each local row.
+  // The node of each local row, and the numbering of the leaf's interior by its processes.
   std::vector<std::pair<HYPRE_BigInt, int>> spos(nk);
   for (int k = 0; k < nk; k++)
   {
@@ -196,26 +325,21 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     auto it = std::lower_bound(spos.begin(), spos.end(), std::make_pair(g, -1));
     return (it != spos.end() && it->first == g) ? it->second : -1;
   };
-  std::vector<int> row_class(n_loc);
+  std::vector<int> row_node(n_loc);
   std::vector<long long> vpos(n_loc, -1);
   long long nv = 0;
   for (int i = 0; i < n_loc; i++)
   {
     const int v = tree.node[i];
-    row_class[i] = (schur_pos(row0 + i) >= 0) ? kSchur
-                   : (nn == 1)                ? 0
-                   : (v <= 0)                 ? kSeparator
-                                              : top[v];
-    MFEM_VERIFY(row_class[i] < 0 || row_class[i] == my_leaf,
-                "HierarchicalSchurSolver: a row of another leaf on this process!");
-    if (row_class[i] >= 0)
+    row_node[i] = (schur_pos(row0 + i) >= 0) ? kSchurNode : std::max(v, 0);
+    MFEM_VERIFY(row_node[i] < 0 || (tree.depth[row_node[i]] <= leaf_depth &&
+                                    path[tree.depth[row_node[i]]] == row_node[i]),
+                "HierarchicalSchurSolver: a row of a node above another leaf!");
+    if (row_node[i] == my_leaf)
     {
       vpos[i] = nv++;
     }
   }
-
-  // The leaves' communicators, and the numbering of each leaf's interior by its
-  // processes in order.
   MPI_Comm_split(comm, my_leaf, rank, &leaf_comm);
   long long v0 = 0;
   MPI_Exscan(&nv, &v0, 1, MPI_LONG_LONG, MPI_SUM, leaf_comm);
@@ -229,43 +353,34 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   }
   MPI_Allreduce(&nv, &n_interior, 1, MPI_LONG_LONG, MPI_SUM, leaf_comm);
 
-  // The separator, ascending (replicated).
-  std::vector<HYPRE_BigInt> sep;
+  // The nodes with a front above the leaf, from the deepest to the root, on their
+  // communicators (every process splits at each depth above the deepest leaf).
+  for (int d = max_depth - 1; d >= top; d--)
   {
-    std::vector<HYPRE_BigInt> mine;
-    for (int i = 0; i < n_loc; i++)
+    const bool mine = d < leaf_depth;
+    MPI_Comm c = MPI_COMM_NULL;
+    if (d >= 0)
     {
-      if (row_class[i] == kSeparator)
-      {
-        mine.push_back(row0 + i);
-      }
+      MPI_Comm_split(comm, mine ? path[d] : MPI_UNDEFINED, rank, &c);
     }
-    int n = static_cast<int>(mine.size());
-    std::vector<int> cnt(nranks), dsp(nranks, 0);
-    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
-    for (int q = 1; q < nranks; q++)
+    else
     {
-      dsp[q] = dsp[q - 1] + cnt[q - 1];
+      MPI_Comm_dup(comm, &c);
     }
-    sep.resize(dsp.back() + cnt.back());
-    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, sep.data(), cnt.data(), dsp.data(),
-                   HYPRE_MPI_BIG_INT, comm);
+    if (mine)
+    {
+      Node &node = nodes.emplace_back();
+      node.id = (d >= 0) ? path[d] : -1;
+      node.depth = d;
+      node.comm = c;
+      node.ranks.resize(Mpi::Size(c));
+      MPI_Allgather(&rank, 1, MPI_INT, node.ranks.data(), 1, MPI_INT, c);
+    }
   }
-  ns = static_cast<int>(sep.size());
-  auto root_index = [&](HYPRE_BigInt g)
-  {
-    const int k = schur_pos(g);
-    if (k >= 0)
-    {
-      return ns + k;
-    }
-    auto it = std::lower_bound(sep.begin(), sep.end(), g);
-    MFEM_VERIFY(it != sep.end() && *it == g,
-                "HierarchicalSchurSolver: a row of the root's front is not in it!");
-    return static_cast<int>(it - sep.begin());
-  };
+  auto node_at = [&](int d) -> Node *
+  { return (d < leaf_depth) ? &nodes[leaf_depth - 1 - d] : nullptr; };
 
-  // The class and leaf position of the rows of other processes in the entries.
+  // The node and leaf position of the rows of other processes in the entries.
   const std::size_t nnz = val.size();
   std::unordered_map<HYPRE_BigInt, RowInfo> remote;
   {
@@ -295,7 +410,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
       for (int m = 0; m < cnt[q]; m++, k++)
       {
         const auto i = static_cast<std::size_t>(asked[k] - row0);
-        reply[q].push_back({row_class[i], vpos[i]});
+        reply[q].push_back({row_node[i], vpos[i]});
       }
     }
     const auto info = Exchange(comm, reply);
@@ -310,48 +425,45 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
   }
   auto row_info = [&](HYPRE_BigInt g) -> RowInfo
   {
-    if (g >= row0 && g < row0 + n_loc)
+    if (local_row(g))
     {
       const auto i = static_cast<std::size_t>(g - row0);
-      return {row_class[i], vpos[i]};
+      return {row_node[i], vpos[i]};
     }
     return remote.at(g);
   };
 
-  // Each entry goes to the leaf whose interior holds one of its rows, held by the process
-  // of that row, or to the root's front.
-  struct Pair
-  {
-    HYPRE_BigInt i, j;
-  };
-  std::vector<Pair> held;  // the entries of the leaf that stay here, at to_local
-  std::vector<std::vector<Pair>> out(nranks);
+  // Each entry goes to the node that eliminates the first of its rows, the deeper (one is
+  // an ancestor of the other), held by the process of that row; an entry among Schur
+  // variables goes to the root's front, held where it is.
+  std::vector<Routed> held;
+  std::vector<std::vector<Routed>> out(nranks);
   std::vector<std::vector<std::size_t>> out_e(nranks);
   for (std::size_t e = 0; e < nnz; e++)
   {
     const HYPRE_BigInt gi = A.irn[e] - 1, gj = A.jcn[e] - 1;
     const RowInfo a = row_info(gi), b = row_info(gj);
-    if (a.cls >= 0 || b.cls >= 0)
+    int node = kRootKept;
+    HYPRE_BigInt gv = gi;
+    if (a.node >= 0 && (b.node < 0 || tree.depth[a.node] >= tree.depth[b.node]))
     {
-      MFEM_VERIFY(a.cls < 0 || b.cls < 0 || a.cls == b.cls,
-                  "HierarchicalSchurSolver: an entry couples two leaves!");
-      const HYPRE_BigInt gv = (a.cls >= 0) ? gi : gj;
-      const int q = owner(gv);
-      if (q == rank)
-      {
-        held.push_back({gi, gj});
-        to_local.push_back(e);
-      }
-      else
-      {
-        out[q].push_back({gi, gj});
-        out_e[q].push_back(e);
-      }
+      node = a.node;
+    }
+    else if (b.node >= 0)
+    {
+      node = b.node;
+      gv = gj;
+    }
+    const int q = (node == kRootKept) ? rank : owner(gv);
+    if (q == rank)
+    {
+      held.push_back({gi, gj, node});
+      to_held.push_back(e);
     }
     else
     {
-      to_root.push_back(e);
-      root_ij.push_back({root_index(gi), root_index(gj)});
+      out[q].push_back({gi, gj, node});
+      out_e[q].push_back(e);
     }
   }
   send_cnt.resize(nranks);
@@ -361,95 +473,173 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     to_send.insert(to_send.end(), out_e[q].begin(), out_e[q].end());
   }
   const auto got = Exchange(comm, out, &recv_cnt);
-  std::vector<std::vector<T>> out_v(nranks);
-  for (int q = 0; q < nranks; q++)
+  held.insert(held.end(), got.begin(), got.end());
   {
-    for (std::size_t e : out_e[q])
+    // The first values of the held entries: this process's own, then those it received.
+    std::vector<std::vector<T>> out_v(nranks);
+    for (int q = 0; q < nranks; q++)
     {
-      out_v[q].push_back(val[e]);
+      for (std::size_t e : out_e[q])
+      {
+        out_v[q].push_back(val[e]);
+      }
     }
+    held_val.resize(to_held.size());
+    for (std::size_t k = 0; k < to_held.size(); k++)
+    {
+      held_val[k] = val[to_held[k]];
+    }
+    const auto got_v = Exchange(comm, out_v);
+    held_val.insert(held_val.end(), got_v.begin(), got_v.end());
   }
-  const auto got_v = Exchange(comm, out_v);
 
-  // The leaf's boundary: the rows of the separator and of the Schur variables in its
-  // entries, over its processes.
-  auto local_row = [&](HYPRE_BigInt g) { return g >= row0 && g < row0 + n_loc; };
+  // The held entries of the leaf and of the nodes with a front.
+  for (std::size_t k = 0; k < held.size(); k++)
+  {
+    const int node = held[k].node;
+    if (node == my_leaf)
+    {
+      leaf_held.push_back(k);
+      continue;
+    }
+    Node *nd = (node == kRootKept) ? &nodes.back() : nullptr;
+    for (std::size_t m = 0; !nd && m < nodes.size(); m++)
+    {
+      nd = (nodes[m].id == node) ? &nodes[m] : nullptr;
+    }
+    MFEM_VERIFY(nd, "HierarchicalSchurSolver: an entry of a node off this process's path!");
+    nd->held.push_back(k);
+  }
+
+  // The leaf's boundary: the rows of its entries that are not of its interior.
+  auto interior = [&](HYPRE_BigInt g)
+  {
+    if (local_row(g))
+    {
+      return vpos[static_cast<std::size_t>(g - row0)] >= 0;
+    }
+    auto it = remote.find(g);
+    return it != remote.end() && it->second.node == my_leaf;
+  };
   {
     std::vector<HYPRE_BigInt> mine;
-    for (const auto &p : held)
+    for (std::size_t k : leaf_held)
     {
-      for (HYPRE_BigInt g : {p.i, p.j})
+      for (HYPRE_BigInt g : {held[k].i, held[k].j})
       {
-        if (row_info(g).cls < 0)
+        if (!interior(g))
         {
           mine.push_back(g);
         }
       }
     }
-    for (const auto &p : got)
-    {
-      // A received entry has one row in this process's part of the interior, and the
-      // other on the boundary.
-      const bool i_here =
-          local_row(p.i) && row_class[static_cast<std::size_t>(p.i - row0)] >= 0;
-      mine.push_back(i_here ? p.j : p.i);
-    }
-    std::sort(mine.begin(), mine.end());
-    mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
-    int n = static_cast<int>(mine.size());
-    const int lranks = Mpi::Size(leaf_comm);
-    std::vector<int> cnt(lranks), dsp(lranks, 0);
-    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, leaf_comm);
-    for (int q = 1; q < lranks; q++)
-    {
-      dsp[q] = dsp[q - 1] + cnt[q - 1];
-    }
-    boundary.resize(dsp.back() + cnt.back());
-    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, boundary.data(), cnt.data(),
-                   dsp.data(), HYPRE_MPI_BIG_INT, leaf_comm);
-    std::sort(boundary.begin(), boundary.end());
-    boundary.erase(std::unique(boundary.begin(), boundary.end()), boundary.end());
-  }
-  boundary_root.resize(boundary.size());
-  for (std::size_t k = 0; k < boundary.size(); k++)
-  {
-    boundary_root[k] = root_index(boundary[k]);
+    boundary = Union(leaf_comm, std::move(mine));
   }
 
+  // The fronts' separators and boundaries, from the deepest node to the root: a node's
+  // boundary holds its child's on this path and the rows of its entries, but its own; the
+  // root's is the Schur variables, in their order.
+  for (int d = max_depth - 1; d >= top; d--)
+  {
+    Node *nd = node_at(d);
+    if (!nd)
+    {
+      continue;
+    }
+    {
+      std::vector<HYPRE_BigInt> mine;
+      for (int i = 0; d >= 0 && i < n_loc; i++)
+      {
+        if (row_node[i] == nd->id)
+        {
+          mine.push_back(row0 + i);
+        }
+      }
+      nd->V = Union(nd->comm, std::move(mine));
+    }
+    // The child on this path: the leaf, or the node below.
+    const bool child_leaf = (d + 1 == leaf_depth);
+    Node *child = child_leaf ? nullptr : node_at(d + 1);
+    if (d == top)
+    {
+      nd->B = schur_vars;
+    }
+    else
+    {
+      std::vector<HYPRE_BigInt> mine;
+      const bool first =
+          child_leaf ? Mpi::Rank(leaf_comm) == 0 : Mpi::Rank(child->comm) == 0;
+      if (first)
+      {
+        const auto &cb = child_leaf ? boundary : child->B;
+        mine.insert(mine.end(), cb.begin(), cb.end());
+      }
+      for (std::size_t k : nd->held)
+      {
+        mine.push_back(held[k].i);
+        mine.push_back(held[k].j);
+      }
+      auto all = Union(nd->comm, std::move(mine));
+      for (HYPRE_BigInt g : all)
+      {
+        if (Find(nd->V, g) < 0)
+        {
+          nd->B.push_back(g);
+        }
+      }
+    }
+    const int nvd = static_cast<int>(nd->V.size());
+    auto front_row = [&](HYPRE_BigInt g)
+    {
+      const int p = Find(nd->V, g);
+      if (p >= 0)
+      {
+        return p;
+      }
+      const int b = (d == top) ? schur_pos(g) : Find(nd->B, g);
+      MFEM_VERIFY(b >= 0, "HierarchicalSchurSolver: a row not in its node's front!");
+      return nvd + b;
+    };
+    for (std::size_t k : nd->held)
+    {
+      nd->ij.push_back({front_row(held[k].i), front_row(held[k].j)});
+    }
+    auto &up = child_leaf ? boundary_up : child->up;
+    const auto &cb = child_leaf ? boundary : child->B;
+    up.resize(cb.size());
+    for (std::size_t k = 0; k < cb.size(); k++)
+    {
+      up[k] = front_row(cb[k]);
+    }
+    nd->grid = std::make_unique<BlockCyclicGrid>(
+        nd->comm, nvd + static_cast<int>(nd->B.size()), 0, mb);
+  }
+  ns = static_cast<int>(nodes.back().V.size());
+
   // The leaf's system: its interior, numbered by its processes in order, then its
-  // boundary, with the entries in that numbering (lower triangle, 1-based).
+  // boundary, with its entries in that numbering (lower triangle, 1-based).
   const int nb = static_cast<int>(boundary.size());
   if (nb > 0 && n_interior > 0)
   {
-    // A boundary row, or one of the interior, which this process holds or asked about.
     auto leaf_index = [&](HYPRE_BigInt g) -> long long
     {
-      auto it = std::lower_bound(boundary.begin(), boundary.end(), g);
-      if (it != boundary.end() && *it == g)
+      const int b = Find(boundary, g);
+      if (b >= 0)
       {
-        return n_interior + (it - boundary.begin());
+        return n_interior + b;
       }
       const RowInfo r = row_info(g);
-      MFEM_VERIFY(r.cls >= 0, "HierarchicalSchurSolver: a row not in the leaf's system!");
+      MFEM_VERIFY(r.node == my_leaf, "HierarchicalSchurSolver: a row not in the leaf!");
       return r.pos;
     };
     Coo coo;
-    auto add = [&](HYPRE_BigInt gi, HYPRE_BigInt gj, const T &v)
+    for (std::size_t k : leaf_held)
     {
-      const long long a = leaf_index(gi), b = leaf_index(gj);
+      const long long a = leaf_index(held[k].i), b = leaf_index(held[k].j);
+      leaf_pos.push_back(coo.val.size());
       coo.irn.push_back(static_cast<int>(std::max(a, b) + 1));
       coo.jcn.push_back(static_cast<int>(std::min(a, b) + 1));
-      coo.val.push_back(v);
-    };
-    for (std::size_t k = 0; k < held.size(); k++)
-    {
-      local_pos.push_back(coo.val.size());
-      add(held[k].i, held[k].j, val[to_local[k]]);
-    }
-    for (std::size_t k = 0; k < got.size(); k++)
-    {
-      recv_pos.push_back(coo.val.size());
-      add(got[k].i, got[k].j, got_v[k]);
+      coo.val.push_back(T(0.0));
     }
     std::vector<HYPRE_BigInt> leaf_schur(nb);
     for (int k = 0; k < nb; k++)
@@ -459,13 +649,16 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     // The boundary rows on the last process of the leaf, the interior on their own.
     const bool last = Mpi::Rank(leaf_comm) == Mpi::Size(leaf_comm) - 1;
     const int nl = static_cast<int>(nv) + (last ? nb : 0);
+    for (std::size_t m = 0; m < leaf_held.size(); m++)
+    {
+      coo.val[leaf_pos[m]] = held_val[leaf_held[m]];
+    }
     leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
     leaf = std::make_unique<MumpsSchurSolverT<T>>(
         leaf_comm, n_interior + nb, nl, std::move(coo), leaf_schur, 0.0, true, false,
         std::vector<int>{}, SymbolicFactorization::DEFAULT, mb, leaf_grid->NumProcessRows(),
         leaf_grid->NumProcessCols(), true);
   }
-  root_grid = std::make_unique<BlockCyclicGrid>(comm, ns + nk, 0, mb);
   Factor(true);
 }
 
@@ -478,6 +671,14 @@ HierarchicalSchurSolverT<T>::~HierarchicalSchurSolverT()
   {
     MPI_Comm_free(&leaf_comm);
   }
+  for (auto &node : nodes)
+  {
+    node.grid.reset();
+    if (node.comm != MPI_COMM_NULL)
+    {
+      MPI_Comm_free(&node.comm);
+    }
+  }
 }
 
 template <typename T>
@@ -486,7 +687,8 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   const int nranks = Mpi::Size(comm);
   if (!first)
   {
-    // The new values to the leaves, along the paths of the first factorization.
+    // The new values to the processes that hold them, along the paths of the first
+    // factorization, and to the leaf.
     std::vector<std::vector<T>> out(nranks);
     std::size_t k = 0;
     for (int q = 0; q < nranks; q++)
@@ -496,140 +698,108 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         out[q].push_back(val[to_send[k]]);
       }
     }
+    for (std::size_t m = 0; m < to_held.size(); m++)
+    {
+      held_val[m] = val[to_held[m]];
+    }
     const auto got_v = Exchange(comm, out);
+    std::copy(got_v.begin(), got_v.end(),
+              held_val.begin() + static_cast<std::ptrdiff_t>(to_held.size()));
     if (leaf)
     {
       auto &lv = leaf->Values();
-      for (std::size_t m = 0; m < to_local.size(); m++)
+      for (std::size_t m = 0; m < leaf_held.size(); m++)
       {
-        lv[local_pos[m]] = val[to_local[m]];
-      }
-      for (std::size_t m = 0; m < got_v.size(); m++)
-      {
-        lv[recv_pos[m]] = got_v[m];
+        lv[leaf_pos[m]] = held_val[leaf_held[m]];
       }
       leaf->Refactor();
     }
   }
 
-  // The root's front: its own entries (both triangles), and the leaves' Schur complements.
-  std::vector<std::vector<GridEntry<T>>> out(nranks);
-  for (std::size_t k = 0; k < to_root.size(); k++)
+  // The fronts, from the deepest node to the root: each adds up its entries (both
+  // triangles) and its child's Schur complement on each path, then eliminates its
+  // separator. Every process takes part in the exchange at each depth.
+  const int depth0 = nodes.empty() ? 0 : nodes.front().depth;
+  int max_depth = depth0;
+  MPI_Allreduce(MPI_IN_PLACE, &max_depth, 1, MPI_INT, MPI_MAX, comm);
+  const int top = nodes.back().depth;
+  for (int d = max_depth; d >= top; d--)
   {
-    const auto [a, b] = root_ij[k];
-    const T v = val[to_root[k]];
-    out[root_grid->Owner(a, b)].push_back({a, b, v});
-    if (a != b)
+    const int idx = depth0 - d;  // the node at depth d on this path, if any
+    Node *nd = (idx >= 0 && idx < static_cast<int>(nodes.size())) ? &nodes[idx] : nullptr;
+    std::vector<std::vector<GridEntry<T>>> out(nranks);
+    if (nd)
     {
-      out[root_grid->Owner(b, a)].push_back({b, a, v});
-    }
-  }
-  if (leaf && leaf_grid->InGrid())
-  {
-    const auto &S = leaf->SchurBlocks();
-    const int ld = leaf_grid->LeadingDim();
-    for (int c = 0; c < leaf_grid->LocalCols(); c++)
-    {
-      const int b = boundary_root[leaf_grid->GlobalCol(c)];
-      for (int r = 0; r < leaf_grid->LocalRows(); r++)
+      auto send = [&](int a, int b, const T &v)
+      { out[nd->ranks[nd->grid->Owner(a, b)]].push_back({a, b, v}); };
+      for (std::size_t m = 0; m < nd->held.size(); m++)
       {
-        const int a = boundary_root[leaf_grid->GlobalRow(r)];
-        out[root_grid->Owner(a, b)].push_back(
-            {a, b, S[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]});
+        const auto [a, b] = nd->ij[m];
+        const T v = held_val[nd->held[m]];
+        send(a, b, v);
+        if (a != b)
+        {
+          send(b, a, v);
+        }
       }
-    }
-  }
-  const auto in = Exchange(comm, out);
-  front.assign(root_grid->LocalSize(), T(0.0));
-  for (const auto &e : in)
-  {
-    front[root_grid->LocalIndex(e.a, e.b)] += e.v;
-  }
-  EliminateSeparator();
-}
-
-template <typename T>
-void HierarchicalSchurSolverT<T>::EliminateSeparator()
-{
-  // F = [F_ss F_sk; F_ks F_kk]: the LU of the separator's rows [F_ss F_sk] = P L [U_ss
-  // U_sk] (pivoting within them), then F_kk - F_ks U_ss^-1 U_sk, the Schur complement.
-  constexpr bool real = std::is_same_v<T, double>;
-  const int f = ns + nk;
-  const T one(1.0), minus(-1.0);
-  int info = 0;
-#if defined(PALACE_WITH_SCALAPACK)
-  BlacsContext blacs(*root_grid);
-  if (ns > 0 && root_grid->InGrid())
-  {
-    const int lld = root_grid->LeadingDim(), izero = 0, ione = 1, ik = ns + 1,
-              ctxt = blacs.Context();
-    std::array<int, 9> desc{};
-    descinit_(desc.data(), &f, &f, &mb, &mb, &izero, &izero, &ctxt, &lld, &info);
-    std::vector<int> ipiv(root_grid->LocalRows() + mb, 0);
-    if (info == 0)
-    {
-      if constexpr (real)
+      // The child's Schur complement: the leaf's, or the trailing block of the front below.
+      if (idx == 0)
       {
-        pdgetrf_(&ns, &f, front.data(), &ione, &ione, desc.data(), ipiv.data(), &info);
+        if (leaf && leaf_grid->InGrid())
+        {
+          const auto &S = leaf->SchurBlocks();
+          const int ld = leaf_grid->LeadingDim();
+          for (int c = 0; c < leaf_grid->LocalCols(); c++)
+          {
+            const int b = boundary_up[leaf_grid->GlobalCol(c)];
+            for (int r = 0; r < leaf_grid->LocalRows(); r++)
+            {
+              send(boundary_up[leaf_grid->GlobalRow(r)], b,
+                   S[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]);
+            }
+          }
+        }
       }
       else
       {
-        pzgetrf_(&ns, &f, front.data(), &ione, &ione, desc.data(), ipiv.data(), &info);
+        Node &child = nodes[idx - 1];
+        const int cv = static_cast<int>(child.V.size());
+        if (child.grid->InGrid())
+        {
+          const int ld = child.grid->LeadingDim();
+          for (int c = 0; c < child.grid->LocalCols(); c++)
+          {
+            const int gc = child.grid->GlobalCol(c) - cv;
+            for (int r = 0; gc >= 0 && r < child.grid->LocalRows(); r++)
+            {
+              const int gr = child.grid->GlobalRow(r) - cv;
+              if (gr >= 0)
+              {
+                send(child.up[gr], child.up[gc],
+                     child.front[static_cast<std::size_t>(r) +
+                                 static_cast<std::size_t>(c) * ld]);
+              }
+            }
+          }
+        }
       }
     }
-    if (info == 0 && nk > 0)
+    const auto in = Exchange(comm, out);
+    if (nd)
     {
-      if constexpr (real)
+      if (idx > 0)
       {
-        pdtrsm_("R", "U", "N", "N", &nk, &ns, &one, front.data(), &ione, &ione, desc.data(),
-                front.data(), &ik, &ione, desc.data());
-        pdgemm_("N", "N", &nk, &nk, &ns, &minus, front.data(), &ik, &ione, desc.data(),
-                front.data(), &ione, &ik, desc.data(), &one, front.data(), &ik, &ik,
-                desc.data());
+        std::vector<T>().swap(nodes[idx - 1].front);  // the child's front, merged
       }
-      else
+      nd->front.assign(nd->grid->LocalSize(), T(0.0));
+      for (const auto &e : in)
       {
-        pztrsm_("R", "U", "N", "N", &nk, &ns, &one, front.data(), &ione, &ione, desc.data(),
-                front.data(), &ik, &ione, desc.data());
-        pzgemm_("N", "N", &nk, &nk, &ns, &minus, front.data(), &ik, &ione, desc.data(),
-                front.data(), &ione, &ik, desc.data(), &one, front.data(), &ik, &ik,
-                desc.data());
+        nd->front[nd->grid->LocalIndex(e.a, e.b)] += e.v;
       }
+      EliminateFront(*nd->grid, nd->front, static_cast<int>(nd->V.size()),
+                     static_cast<int>(nd->B.size()));
     }
   }
-#else
-  if (ns > 0 && root_grid->InGrid())
-  {
-    std::vector<int> ipiv(ns, 0);
-    if constexpr (real)
-    {
-      dgetrf_(&ns, &f, front.data(), &f, ipiv.data(), &info);
-    }
-    else
-    {
-      zgetrf_(&ns, &f, front.data(), &f, ipiv.data(), &info);
-    }
-    if (info == 0 && nk > 0)
-    {
-      T *Fks = front.data() + ns, *Fsk = front.data() + static_cast<std::size_t>(ns) * f,
-        *Fkk = Fsk + ns;
-      if constexpr (real)
-      {
-        dtrsm_("R", "U", "N", "N", &nk, &ns, &one, front.data(), &f, Fks, &f);
-        dgemm_("N", "N", &nk, &nk, &ns, &minus, Fks, &f, Fsk, &f, &one, Fkk, &f);
-      }
-      else
-      {
-        ztrsm_("R", "U", "N", "N", &nk, &ns, &one, front.data(), &f, Fks, &f);
-        zgemm_("N", "N", &nk, &nk, &ns, &minus, Fks, &f, Fsk, &f, &one, Fkk, &f);
-      }
-    }
-  }
-#endif
-  info = Failure(info, comm);
-  MFEM_VERIFY(info == 0, "HierarchicalSchurSolver: the elimination of the separator failed "
-                         "(info = "
-                             << info << ")!");
 }
 
 template <typename T>
@@ -643,22 +813,23 @@ std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclic
 {
   MFEM_VERIFY(grid.Size() == nk, "HierarchicalSchurSolver: the grid is not of its size!");
   // The trailing block of the root's front, to the processes of the grid that hold it.
+  const Node &root = nodes.back();
   const int nranks = Mpi::Size(comm);
   std::vector<std::vector<GridEntry<T>>> out(nranks);
-  if (root_grid->InGrid())
+  if (root.grid->InGrid())
   {
-    const int ld = root_grid->LeadingDim();
-    for (int c = 0; c < root_grid->LocalCols(); c++)
+    const int ld = root.grid->LeadingDim();
+    for (int c = 0; c < root.grid->LocalCols(); c++)
     {
-      const int b = root_grid->GlobalCol(c) - ns;
-      for (int r = 0; b >= 0 && r < root_grid->LocalRows(); r++)
+      const int b = root.grid->GlobalCol(c) - ns;
+      for (int r = 0; b >= 0 && r < root.grid->LocalRows(); r++)
       {
-        const int a = root_grid->GlobalRow(r) - ns;
+        const int a = root.grid->GlobalRow(r) - ns;
         if (a >= 0)
         {
           out[grid.Owner(a, b)].push_back(
               {a, b,
-               front[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]});
+               root.front[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]});
         }
       }
     }

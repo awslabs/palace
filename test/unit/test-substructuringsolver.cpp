@@ -8000,11 +8000,12 @@ TEST_CASE("MumpsSchurSolver discards its factors for its Schur complement alone"
 TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
           "[substructure][Serial][Parallel]")
 {
-  // The nested dissection over the processes, cut below its root: the two leaves condensed
-  // by MUMPS on their processes and the separator eliminated from the root's front, against
-  // MUMPS's partial factorization of the same entries, complex symmetric and real symmetric
-  // positive definite, at the first values and refactored with new ones; its Schur
-  // complement on another grid; and no solves.
+  // The nested dissection over the processes, with leaves of one process: the leaves
+  // condensed by MUMPS and the separators eliminated from the fronts of the tree's nodes,
+  // from the deepest to the root, against MUMPS's partial factorization of the same
+  // entries, complex symmetric and real symmetric positive definite, at the first values
+  // and refactored with new ones; its Schur complement on another grid; and no solves. From
+  // 3 processes, the tree has nodes below the root.
   auto pmesh = MakeSplitCube(4);
   mfem::H1_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
@@ -8079,8 +8080,11 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
                                        schur_vars, tree);
     MumpsSchurSolverT<T> mumps(comm, A->GetGlobalNumRows(), nt, std::move(ref_coo),
                                schur_vars, 0.0, true, spd);
-    CHECK(engine.NumLeaves() == ((nranks > 1) ? 2 : 1));
+    int ancestors = engine.NumAncestors();
+    MPI_Allreduce(MPI_IN_PLACE, &ancestors, 1, MPI_INT, MPI_MAX, comm);
+    CHECK(engine.NumLeaves() == nranks);
     CHECK((engine.SeparatorRows() > 0) == (nranks > 1));
+    CHECK((ancestors > 1) == (nranks > 2));
     compare(engine.ReleaseSchur(), mumps.ReleaseSchur(), "first");
     for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
                     static_cast<SchurFactorization<T> *>(&mumps)})

@@ -23,16 +23,18 @@ namespace palace
 //
 // The partial factorization of a symmetric matrix A for its Schur complement onto given
 // Schur variables, by nested dissection over groups of processes, so that no process
-// analyzes the whole matrix, as MUMPS's Schur complement option does on its host. The tree
-// of a nested dissection of the rows over the processes (see NestedDissection) is cut below
-// its root: each subtree of the root is a leaf, whose interior rows only its processes
-// hold, and the root's rows, with the extra unknowns that border the system, are the
-// separator. Each leaf is condensed by MUMPS on its processes onto its boundary (the rows
-// of the separator and of the Schur variables that its entries couple to), with its factors
-// discarded. The root's front, of the separator and the Schur variables, adds up the
-// entries among them and the leaves' Schur complements on a grid of all the processes,
-// where ScaLAPACK eliminates the separator densely (by LU, pivoting within it), which
-// leaves the Schur complement. With the factors discarded, it does no solves.
+// analyzes the whole matrix, as MUMPS's Schur complement option does on its host, or holds
+// arrays of its size. The tree of a nested dissection of the rows over the processes (see
+// NestedDissection) gives the leaves, whose interior rows only their processes hold, and
+// the separators of its internal nodes; the extra unknowns that border the system join the
+// root's separator. Each leaf is condensed by MUMPS on its processes onto its boundary (the
+// rows of the separators above it and of the Schur variables that its entries couple to),
+// with its factors discarded. Each internal node, from the deepest to the root, adds up its
+// entries and its children's Schur complements into its front (its separator and its
+// boundary) on a grid of its processes, where ScaLAPACK eliminates the separator densely
+// (by LU, pivoting within it), which leaves its Schur complement on its boundary. The
+// root's boundary is the Schur variables, so that its front leaves the Schur complement.
+// With the factors discarded, it does no solves.
 //
 template <typename T>
 class HierarchicalSchurSolverT : public SchurFactorization<T>
@@ -44,8 +46,8 @@ public:
   // From the lower-triangle entries of A on this process (1-based global indices; the rows
   // are distributed in rank order, n_loc on this process), schur_vars, the global (0-based)
   // rows of the Schur variables in their order in S (replicated), and the nested dissection
-  // of the rows, whose subtrees of the root are the leaves. block: the block size of the
-  // grids of the leaves' Schur complements and of the root's front. Collective.
+  // of the rows, whose leaves group the processes. block: the block size of the grids of
+  // the dense Schur complements and fronts. Collective.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
                            const NestedDissectionOrder &tree, int block = 64);
@@ -58,7 +60,7 @@ public:
   // The entries of the next Refactor, in the order of the input.
   std::vector<T> &Values() override { return val; }
 
-  // With the pattern, the leaves and the analyses of the first factorization.
+  // With the pattern, the tree and the leaves' analyses of the first factorization.
   void Refactor() override;
 
   std::vector<T> ReleaseSchur() override;
@@ -73,47 +75,62 @@ public:
   void Reduce(const std::vector<const VecType *> &B, std::vector<T> &red) override;
   void Expand(const std::vector<T> &u, const std::vector<VecType *> &X) override;
 
-  // The rows of the separator, the number of leaves, and the interior and boundary rows of
-  // the leaf of this process.
+  // The rows of the root's separator, the number of leaves, the internal nodes above the
+  // leaf of this process, and the interior and boundary rows of its leaf.
   int SeparatorRows() const { return ns; }
   int NumLeaves() const { return num_leaves; }
+  int NumAncestors() const { return static_cast<int>(nodes.size()); }
   long long LeafInteriorRows() const { return n_interior; }
   int LeafBoundaryRows() const { return static_cast<int>(boundary.size()); }
 
 private:
-  // Factor the leaves with the values (anew unless first), add up the root's front, and
-  // eliminate the separator from it.
+  // A node of the tree with a dense front, above the leaf of this process (or the root's
+  // front alone, when the tree is one leaf): its processes (global ranks, ascending), its
+  // separator V and its boundary B (global rows; V ascending, B ascending but the root's,
+  // the Schur variables in their order), its front [V, B] on a grid of its processes, the
+  // entries assigned to it that this process holds (positions in the held values, and their
+  // rows in the front), and the rows in its parent's front of B.
+  struct Node
+  {
+    int id = 0, depth = 0;
+    MPI_Comm comm = MPI_COMM_NULL;
+    std::vector<int> ranks;
+    std::vector<HYPRE_BigInt> V, B;
+    std::unique_ptr<BlockCyclicGrid> grid;
+    std::vector<T> front;
+    std::vector<std::size_t> held;
+    std::vector<std::array<int, 2>> ij;
+    std::vector<int> up;
+  };
+
+  // Factor the leaf (anew unless first), then add up and eliminate the fronts from the
+  // deepest node to the root.
   void Factor(bool first);
 
-  // The dense elimination of the separator from the root's front, in place.
-  void EliminateSeparator();
-
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
-  int mb, nk, ns = 0, num_leaves = 1;
+  int mb, nk, ns = 0, num_leaves = 1, levels = 0;
   long long n_interior = 0;
 
-  // The values in the order of the input, and where each goes: the entries of the leaf of
-  // this process that it holds (to_local, at local_pos of the leaf's entries), those it
-  // sends to the process of another leaf row (to_send, send_cnt per process), whose
-  // values it receives (recv_cnt per process, at recv_pos of the leaf's entries), and the
-  // entries of the root's front (to_root, at root_ij).
-  std::vector<T> val;
-  std::vector<std::size_t> to_local, local_pos, to_send, recv_pos, to_root;
+  // The values in the order of the input, and where each goes: the entries that this
+  // process holds itself (to_held), those it sends to the process that holds them
+  // (to_send, send_cnt per process), whose values it receives (recv_cnt per process), held
+  // in that order after its own (the held values).
+  std::vector<T> val, held_val;
+  std::vector<std::size_t> to_held, to_send;
   std::vector<int> send_cnt, recv_cnt;
-  std::vector<std::array<int, 2>> root_ij;
 
-  // The leaf: its boundary (global rows, ascending) and their rows in the root's front, the
-  // grid of its Schur complement and its partial factorization (none if it has no
-  // boundary).
+  // The leaf: the positions in its entries of the held values assigned to it, its boundary
+  // (global rows, ascending) and their rows in its parent's front, the grid of its Schur
+  // complement and its partial factorization (none if it has no boundary).
+  std::vector<std::size_t> leaf_held, leaf_pos;
   std::vector<HYPRE_BigInt> boundary;
-  std::vector<int> boundary_root;
+  std::vector<int> boundary_up;
   std::unique_ptr<BlockCyclicGrid> leaf_grid;
   std::unique_ptr<MumpsSchurSolverT<T>> leaf;
 
-  // The root's front (the separator, then the Schur variables) on its grid, whose trailing
-  // block is the Schur complement after the elimination.
-  std::unique_ptr<BlockCyclicGrid> root_grid;
-  std::vector<T> front;
+  // The nodes with a front above the leaf, from the deepest to the root, whose last front's
+  // trailing block is the Schur complement.
+  std::vector<Node> nodes;
 };
 
 using HierarchicalSchurSolver = HierarchicalSchurSolverT<double>;
