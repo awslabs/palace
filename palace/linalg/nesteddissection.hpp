@@ -43,6 +43,9 @@ struct NestedDissectionOrder
   // leaf of each process (replicated).
   std::vector<int> parent, depth, node, leaf;
   std::vector<long long> size;
+  // The position of each local row of a leaf in METIS's order of the leaf's rows (0-based;
+  // -1 for the other rows).
+  std::vector<int> leaf_pos;
 };
 
 // From the lower-triangle COO entries of the n_loc local rows (1-based global indices), the

@@ -553,7 +553,7 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
             comm, n_sys + ny, n_loc,
             ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                                 std::move(side.val)},
-            schur_vars, nd, ordering);
+            schur_vars, nd);
         return;
       }
 #endif

@@ -380,7 +380,7 @@ template <typename T>
 HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
     const std::vector<HYPRE_BigInt> &schur_vars, const NestedDissectionOrder &tree,
-    SymbolicFactorization ordering, int block)
+    int block)
   : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())), val(std::move(A.val))
 {
   const double t_setup = Wall(comm);
@@ -893,11 +893,62 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     {
       coo.val[leaf_pos[m]] = held_val[leaf_held[m]];
     }
+    // The leaf's pivot order, on its first process: its interior in the tree's order of the
+    // leaf (METIS's, see NestedDissection), which MUMPS's analysis need not compute again,
+    // with the rows the tree does not order (the extra unknowns of a tree of one leaf)
+    // after them, then its boundary, the Schur variables, last.
+    std::vector<MUMPS_INT> perm;
+    {
+      std::vector<long long> mine;
+      for (int i = 0; i < n_loc; i++)
+      {
+        if (vpos[i] >= 0)
+        {
+          mine.push_back(vpos[i]);
+          mine.push_back(tree.leaf_pos[i]);
+        }
+      }
+      const int n = static_cast<int>(mine.size()), lsize = Mpi::Size(leaf_comm);
+      std::vector<int> cnt(lsize), dsp(lsize, 0);
+      MPI_Gather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, leaf_comm);
+      std::vector<long long> all;
+      if (Mpi::Root(leaf_comm))
+      {
+        for (int q = 1; q < lsize; q++)
+        {
+          dsp[q] = dsp[q - 1] + cnt[q - 1];
+        }
+        all.resize(
+            std::max<std::size_t>(static_cast<std::size_t>(dsp.back()) + cnt.back(), 1));
+      }
+      MPI_Gatherv(mine.data(), n, MPI_LONG_LONG, all.data(), cnt.data(), dsp.data(),
+                  MPI_LONG_LONG, 0, leaf_comm);
+      if (Mpi::Root(leaf_comm))
+      {
+        long long next = 0;
+        for (std::size_t k = 0; k + 1 < all.size(); k += 2)
+        {
+          next += (all[k + 1] >= 0);
+        }
+        perm.assign(static_cast<std::size_t>(n_interior) + nb, 0);
+        for (std::size_t k = 0; k + 1 < all.size(); k += 2)
+        {
+          const long long p = (all[k + 1] >= 0) ? all[k + 1] : next++;
+          MFEM_VERIFY(p < n_interior,
+                      "HierarchicalSchurSolver: a row of a leaf off the tree's order!");
+          perm[all[k]] = static_cast<MUMPS_INT>(p + 1);
+        }
+        for (int k = 0; k < nb; k++)
+        {
+          perm[n_interior + k] = static_cast<MUMPS_INT>(n_interior + k + 1);
+        }
+      }
+    }
     leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
     leaf = std::make_unique<MumpsSchurSolverT<T>>(
         leaf_comm, n_interior + nb, nl, std::move(coo), leaf_schur, 0.0, true, false,
-        std::vector<int>{}, ordering, mb, leaf_grid->NumProcessRows(),
-        leaf_grid->NumProcessCols(), true, std::vector<MUMPS_INT>{}, false);
+        std::vector<int>{}, SymbolicFactorization::DEFAULT, mb, leaf_grid->NumProcessRows(),
+        leaf_grid->NumProcessCols(), true, std::move(perm), false);
   }
   const long peak1 = memory_reporting::GetPeakMemory();
   leaf_own_seconds = MPI_Wtime() - t_leaf;

@@ -48,14 +48,12 @@ public:
   // From the lower-triangle entries of A on this process (1-based global indices; the rows
   // are distributed in rank order, n_loc on this process), schur_vars, the global (0-based)
   // rows of the Schur variables in their order in S (replicated), and the nested dissection
-  // of the rows, whose leaves group the processes. ordering: the fill-reducing ordering of
-  // the leaves (see MumpsSchurSolverT). block: the block size of the grids of the dense
-  // Schur complements and fronts. Collective; the first factorization prints its memory.
+  // of the rows, whose leaves group the processes and give the order of the leaves' rows.
+  // block: the block size of the grids of the dense Schur complements and fronts.
+  // Collective; the first factorization prints its memory.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
-                           const NestedDissectionOrder &tree,
-                           SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
-                           int block = 64);
+                           const NestedDissectionOrder &tree, int block = 64);
 
   ~HierarchicalSchurSolverT() override;
 

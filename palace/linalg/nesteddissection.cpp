@@ -406,6 +406,14 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   MPI_Scatterv(pos_all.data(), row_cnt.data(), row_dsp.data(), MPI_INT, leaf_pos.data(),
                static_cast<int>(my_rows.size()), MPI_INT, 0, group);
   MPI_Comm_free(&group);
+  order.leaf_pos.assign(n_loc, -1);
+  for (int i = 0; i < n_loc; i++)
+  {
+    if (leaf_index[i] >= 0)
+    {
+      order.leaf_pos[i] = leaf_pos[leaf_index[i]];
+    }
+  }
 
   // The positions: the nodes in postorder (the extra unknowns after them, as a last node),
   // the rows of a node in rank order (the leaf's in METIS's order), the last rows at the

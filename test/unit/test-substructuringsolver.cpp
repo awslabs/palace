@@ -7735,7 +7735,7 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
                                    *fes.Dof_TrueDof_Matrix(), last, leaf_rows);
   const bool one_leaf = (nranks == 1 || leaf_part == 1), single = (leaf_part == 0);
   const auto nodes = gather(nd.node, false), ei = gather(irn, false),
-             ej = gather(jcn, false);
+             ej = gather(jcn, false), leaf_pos = gather(nd.leaf_pos, false);
   CHECK(nd.parent.size() == nd.size.size());
   if (one_leaf || single)
   {
@@ -7787,6 +7787,38 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
     {
       CHECK(one_leaf == (separated == 0));
     }
+
+    // The positions of each leaf's rows in its order are a permutation of them, and the
+    // other rows have none.
+    std::vector<char> leafy(nd.parent.size(), 1);
+    for (std::size_t v = 1; v < nd.parent.size(); v++)
+    {
+      leafy[nd.parent[v]] = 0;
+    }
+    std::vector<std::vector<int>> in_leaf(nd.parent.size());
+    int off_leaf = 0, wrong = 0;
+    for (std::size_t i = 0; i < nodes.size(); i++)
+    {
+      if (nodes[i] >= 0 && leafy[nodes[i]])
+      {
+        in_leaf[nodes[i]].push_back(leaf_pos[i]);
+      }
+      else
+      {
+        off_leaf += (leaf_pos[i] != -1);
+      }
+    }
+    for (auto &pos : in_leaf)
+    {
+      std::sort(pos.begin(), pos.end());
+      for (std::size_t k = 0; k < pos.size(); k++)
+      {
+        wrong += (pos[k] != static_cast<int>(k));
+      }
+    }
+    CAPTURE(off_leaf, wrong);
+    CHECK(off_leaf == 0);
+    CHECK(wrong == 0);
   }
 }
 
