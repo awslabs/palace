@@ -1,11 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Identification v2, package P2: THE THREE SITE TABLES FROM ONE DRIVER (ruling P2-R30 (3): the two generators joined).
-The statement's group (gen_sites.py over classify_r10a_i.py, classify_r6_i.py and DECISIONS.tsv), P2's group (gen_sites.py
-over plane_rule.py) and the fold's group (gen_fold_sites.py over foldpin.py), each with the arguments of record below.
-  python gen_all_sites.py check <identv2 rule lane> <fold-pin lane>   (re-generates all three in a temporary directory
+"""Identification v2, packages P2 and P3: THE FOUR SITE TABLES FROM ONE DRIVER (ruling P2-R30 (3): the two generators
+joined). The statement's group (gen_sites.py over classify_r10a_i.py, classify_r6_i.py and DECISIONS.tsv), P2's group
+(gen_sites.py over plane_rule.py), the fold's group (gen_fold_sites.py over foldpin.py) and the provider's group (P3's:
+gen_sites.py over provider_r16_i.py and DECISIONS-r19h.tsv), each with the arguments of record below.
+  python gen_all_sites.py check <identv2 rule lane> <fold-pin lane>   (re-generates all four in a temporary directory
       and compares each with palace/models/identificationv2sites*.hpp byte for byte; exit 1 when one differs)
-  python gen_all_sites.py write <identv2 rule lane> <fold-pin lane>   (writes the three tables into the tree)
+  python gen_all_sites.py write <identv2 rule lane> <fold-pin lane>   (writes the four tables into the tree)
 scripts/check-identificationv2-sites then checks every table it finds (each group's calls in its CALLED-IN sources).
 Not run by CTest; the standard library only."""
 import contextlib
@@ -21,6 +22,10 @@ import gen_fold_sites  # noqa: E402
 import gen_sites  # noqa: E402
 
 STATEMENT_CALLED_IN = ["kernels", "polyline", "reading", "members", "windows", "cells", "read"]
+PROVIDER_CALLED_IN = ["arms", "provider", "context"]
+# round 19i's new call strings of the provider (no DECISIONS-r19h.tsv id)
+PROVIDER_NO_ROW = ["prov:st:1", "prov:st:2", "prov:st:3", "prov:259:e", "prov:643:c", "prov:724:b", "prov:799:e",
+                   "prov:802:e", "prov:773:SD", "prov:773:SDc", "prov:840:c"]
 
 
 def arguments(identv2, foldpin, out):
@@ -41,6 +46,12 @@ def arguments(identv2, foldpin, out):
           "--called-in", "models/identificationv2kernels.cpp", "--out", os.path.join(out, "identificationv2sitesp2.hpp")]),
         ("identificationv2sitesfold.hpp", lambda argv: gen_fold_sites.main([""] + argv),
          ["write", os.path.join(foldpin, "foldpin.py"), os.path.join(out, "identificationv2sitesfold.hpp")]),
+        ("identificationv2sitesprovider.hpp", gen_sites.main,
+         ["write", "--group", "provider", "--source", "prov=" + os.path.join(proofs, "provider_r16_i.py"),
+          "--decisions", os.path.join(identv2, "rules19h", "DECISIONS-r19h.tsv")]
+         + sum((["--no-row", s] for s in PROVIDER_NO_ROW), [])
+         + sum((["--called-in", "models/identificationv2%s.cpp" % s] for s in PROVIDER_CALLED_IN), [])
+         + ["--out", os.path.join(out, "identificationv2sitesprovider.hpp")]),
     ]
 
 

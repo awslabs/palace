@@ -915,13 +915,9 @@ bool MeshDependent(const Guard &guard, const Member &cl, const ArmTable &table,
   {
     return PerAngleScope(guard, lim, subs, tot, F_tot, std::move(rad), F_rad);
   }
-  return !rad.empty() &&
-         guard.Cmp(S::kprov_208_25, PyMinOf(rad), CmpOp::kLe, lim.r_max_R[0], std::nullopt,
-                   0.0, F_rad) &&
-         (guard.Cmp(S::kprov_208_56, lim.deg_lo, CmpOp::kLe, tot, std::nullopt, 0.0,
-                    F_tot) &&
-          guard.Cmp(S::kprov_208_56b, tot, CmpOp::kLe, lim.deg_hi, std::nullopt, 0.0,
-                    F_tot));
+  // R19I-R31 Q5 (list item 28): the single form prov:208 is not of the pinned statement
+  throw TableUnsupported("a scope limit without its angle field 'deg' (r_max(theta)): the "
+                         "single form prov:208 is not of the pinned statement");
 }
 
 }  // namespace palace::identv2

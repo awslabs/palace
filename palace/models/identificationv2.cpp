@@ -278,7 +278,9 @@ void StopAfterEdgeStage(MPI_Comm comm, const IoData &iodata,
 // PACKAGE P3's STAGE on the root (design note 12; rulings P3-R24 (C), P3-R25): the arm
 // table checked first (a stop: its text returned, the files untouched), then the map of
 // every chain the statement read (LayersOf on the rows P2's plane rule reads); its lines
-// printed, its files merged into the pass's. Returns the stop's text (empty: none).
+// printed, its files merged into the pass's; a table form that no branch of the pinned
+// statement serves, once reached, stops by its name (TABLE-UNSUPPORTED, R19I-R31 Q5).
+// Returns the stop's text (empty: none).
 std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &statement,
                                 const EdgeClassification &c, const ChainSet &chains,
                                 std::span<const StatementDumpPoints> points,
@@ -299,7 +301,15 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
     raw.push_back(RawRows(c, ch, statement.scale));
   }
   const long before = memory_reporting::GetPeakMemory();
-  ProviderStageResult provider = RunProviderStage(statement, raw, points, *table);
+  ProviderStageResult provider;
+  try
+  {
+    provider = RunProviderStage(statement, raw, points, *table);
+  }
+  catch (const TableUnsupported &err)  // a table form no branch serves (R19I-R31 Q5)
+  {
+    return err.what();
+  }
   provider.high_water_before = before;
   provider.high_water_after = memory_reporting::GetPeakMemory();
   Mpi::Print(comm, "{}\n{}\n{}\n", ArmTableStampLine(*table), LayerLine(provider.layers),

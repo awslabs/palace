@@ -139,7 +139,7 @@ TEST_CASE("IdentificationV2 arm table reads as the pinned provider file reads it
   REQUIRE(t.facing.size() == 1);
   const FacingEntry &f = t.facing[0];
   CHECK((f.kind == "V" && f.deg == 90.0 && f.tol == 5.0 && f.convex && f.g_lo == 1.5 &&
-         f.g_hi == 3.0 && !f.r));
+         f.g_hi == 3.0));
   REQUIRE(t.window_classes.size() == 1);
   const WindowClass &w = t.window_classes[0];
   CHECK((w.kind == "V" && !w.convex && w.lo == 125.0 && w.hi == 360.0));
@@ -209,14 +209,13 @@ TEST_CASE("IdentificationV2 arm table refuses what the map does not implement",
   CHECK(RefusalOf(ojson::array({1})) == refused + "its text is not a json object");
   CHECK_THROWS_WITH(ParseArmTable("{"),
                     ContainsSubstring(refused + "its text is not json"));
-  // An entry without one of its fields (facing's r only for a kind other than V).
+  // An entry without one of its fields; an entry of kind F is read (its refusal is the
+  // map's, where in_facing_domain reaches it: R19I-R31 Q5).
   d = d0;
   d["facing"][0].erase("g_hi");
   CHECK(RefusalOf(d) == refused + "a 'facing' entry has no 'g_hi'");
   d = d0;
   d["facing"][0]["kind"] = "F";
-  CHECK(RefusalOf(d) == refused + "a 'facing' entry has no 'r'");
-  d["facing"][0]["r"] = 1.0;
   CHECK(RefusalOf(d) == "");
   d = d0;
   d["brackets"][3].erase("cls");
@@ -248,8 +247,8 @@ TEST_CASE("IdentificationV2 arm table refuses what the map does not implement",
   d["scope_limit_r16"]["r_max_R"] = ojson::array({1.927});
   CHECK(RefusalOf(d) == grid);
   d = d0;
-  d["scope_limit_r16"].erase("deg");
-  CHECK(RefusalOf(d) == refused + "the region scope_limit_r16's 'r_max_R' is not a number");
+  d["scope_limit_r16"].erase("deg");  // the single form: read, refused where it is reached
+  CHECK(RefusalOf(d) == "");          // (R19I-R31 Q5, list item 28)
 }
 
 TEST_CASE("IdentificationV2 arm table takes the file's defaults and forms",
@@ -263,7 +262,7 @@ TEST_CASE("IdentificationV2 arm table takes the file's defaults and forms",
   REQUIRE(t.facing.size() == 1);
   const FacingEntry &f = t.facing[0];
   CHECK((f.kind == "V" && f.deg == 90.0 && f.tol == 5.0 && f.convex && f.g_lo == 1.5 &&
-         f.g_hi == 3.0 && !f.r));
+         f.g_hi == 3.0));
   d["facing"] = ojson::array();
   CHECK(ParseArmTable(d.dump()).facing.empty());
   // brackets, window_classes, class_edges and compound_proven absent: none of each.
@@ -283,8 +282,7 @@ TEST_CASE("IdentificationV2 arm table takes the file's defaults and forms",
   t = ParseArmTable(d.dump());
   const ScopeLimit &s = t.scope_limit;
   CHECK(s.form == ScopeLimit::Form::kSingle);
-  CHECK((s.r_max_R == std::vector<double>{0.975} && s.deg_lo == 95.0 && s.deg_hi == 145.0 &&
-         !s.band && s.deg.empty()));
+  CHECK((s.r_max_R.empty() && !s.band && s.deg.empty()));  // refused where it is reached
   d.erase("scope_limit_r16");
   CHECK(ParseArmTable(d.dump()).scope_limit.form == ScopeLimit::Form::kSingle);
   d.erase("scope_limit_r10");

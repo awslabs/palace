@@ -16,6 +16,7 @@
 #include <tuple>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include "models/identificationv2armtable.hpp"
 #include "models/identificationv2provider.hpp"
 
@@ -292,37 +293,34 @@ TEST_CASE("IdentificationV2 provider context read's measured class and gap are t
   }
 }
 
-TEST_CASE("IdentificationV2 provider facing domain of a fillet entry raises by its factor",
+TEST_CASE("IdentificationV2 provider item 28's facing branch is refused by name",
           "[identificationv2][Serial]")
 {
-  // bin/c9/raised_answers.py, case FF (ruling P3-R22; no shipped table reaches the kind-F
-  // branch: its one entry is a vertex's): the shipped entry read as kind F of radius 1 R, a
-  // convex fillet row of radius 1 R 1.5 R off at 95 + 1e-5 deg: in the domain only with its
-  // factor 1e5 in column 7 (prov:303:87 and 336:12 flip: _fcc)
+  // The twin of test_provider_r16_i.py's test_item_28s_two_branches_are_refused_by_name
+  // (its prov:303 half; R19I-R31 Q5, list item 28): the shipped entry read as kind F meets
+  // a convex row 1.5 R off: TABLE-UNSUPPORTED with the field, under both prunes; as shipped
+  // (kind V) it is served. (Its prov:208 half: test-identificationv2provider.cpp.)
   const double R = identv2::kRStatementUm;
-  auto fac = identv2::StatementArmTable().facing;
-  REQUIRE(fac.size() == 1);
-  fac[0].kind = "F", fac[0].r = 1.0;
-  for (const double F : {1e5, 0.0})
+  const auto served = identv2::StatementArmTable().facing;
+  REQUIRE((served.size() == 1 && served[0].kind == "V"));
+  auto fac = served;
+  fac[0].kind = "F";
+  const auto rd = Straight(40.0);
+  const auto layer = OneRow(20.0, -1.5 * R, 95.00001, 0.0, 0.0, 1.0);
+  for (const auto prune : {kBox, kGrid})
   {
-    INFO("F " << F);
-    const long flips = F > 0.0 ? 1 : 0;
-    const auto rd = Straight(40.0);
-    const auto layer = OneRow(20.0, -1.5 * R, 95.00001, F, 0.0, 1.0);
-    for (const auto prune : {kBox, kGrid})
+    const identv2::Guard guard(40.0);
+    const auto read = [&](const std::vector<identv2::FacingEntry> &f)
     {
-      Sites sink;
-      const identv2::Guard guard(40.0, &sink);
-      const auto f = identv2::CtxRead(guard, rd, {&layer, 0, prune}, false,
-                                      std::vector{10.0, 20.0, 30.0},
-                                      std::vector<std::int8_t>(3, 0), fac, {});
-      CHECK(f.ctx == std::vector<std::uint8_t>(3, 1));
-      CHECK(f.cls == std::vector<std::string>(3, "UNMEASURED"));
-      CHECK(f.dom == std::vector<std::uint8_t>(3, static_cast<std::uint8_t>(flips)));
-      CHECK(sink.n.at("prov:303:40") == std::array<long, 3>{1, 1, 0});
-      CHECK(sink.n.at("prov:303:87") == std::array<long, 3>{1, 1, flips});
-      CHECK(sink.n.at("prov:336:12") == std::array<long, 3>{1, 1, flips});
-    }
+      return identv2::CtxRead(guard, rd, {&layer, 0, prune}, false,
+                              std::vector{10.0, 20.0, 30.0}, std::vector<std::int8_t>(3, 0),
+                              f, {});
+    };
+    CHECK_THROWS_MATCHES(read(fac), identv2::TableUnsupported,
+                         Catch::Matchers::Message(
+                             "identification v2: TABLE-UNSUPPORTED: a facing entry of kind "
+                             "'F' (field 'kind': only 'V' is served)"));
+    CHECK_NOTHROW(read(served));
   }
 }
 

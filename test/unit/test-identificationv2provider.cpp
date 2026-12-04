@@ -25,6 +25,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include "identificationv2fcalldigest.hpp"
 #include "identificationv2statementio.hpp"
 #include "models/identificationv2armtable.hpp"
@@ -408,16 +409,14 @@ const std::set<std::string> kPortedSites = {
     "prov:802:20",
     // commit 4: the corner rows, the context read and its bands, the uncertain corners
     "prov:103:18", "prov:106:16", "prov:270:15", "prov:273:37", "prov:277:54",
-    "prov:278:52", "prov:285:8", "prov:288:20", "prov:300:37", "prov:301:28", "prov:303:40",
-    "prov:303:87", "prov:305:33", "prov:305:73", "prov:336:12", "prov:344:15",
-    "prov:344:41", "prov:344:63", "prov:349:28", "prov:351:39", "prov:835:18",
-    "prov:931:28", "prov:939:47", "prov:939:47b", "prov:939:105", "prov:939:105b",
-    "prov:940:29", "prov:941:12",
+    "prov:278:52", "prov:285:8", "prov:288:20", "prov:300:37", "prov:301:28", "prov:305:33",
+    "prov:305:73", "prov:336:12", "prov:344:15", "prov:344:41", "prov:344:63",
+    "prov:349:28", "prov:351:39", "prov:835:18", "prov:931:28", "prov:939:47",
+    "prov:939:47b", "prov:939:105", "prov:939:105b", "prov:940:29", "prov:941:12",
     // commit 5: mesh_dependent, the offset rule (the needle's three: no chain's record)
     "prov:195:35", "prov:204:26", "prov:204:26b", "prov:206:24", "prov:207:20",
-    "prov:208:25", "prov:208:56", "prov:208:56b", "prov:966:7", "prov:968:12",
-    "prov:978:28", "prov:986:8", "prov:991:47", "prov:995:22", "prov:998:19",
-    "prov:1002:19", "prov:1005:23", "prov:1006:29", "prov:1007:19"};
+    "prov:966:7", "prov:968:12", "prov:978:28", "prov:986:8", "prov:991:47", "prov:995:22",
+    "prov:998:19", "prov:1002:19", "prov:1005:23", "prov:1006:29", "prov:1007:19"};
 
 // The record's site counts of one chain on the ported sites and stacks.
 std::map<std::string, std::array<long, 3>> RecordedSites(const RecordColumns &r,
@@ -2935,11 +2934,10 @@ TEST_CASE("IdentificationV2 provider mesh-dependent flag is mesh_dependent's",
   // um): a fillet of radius 1.7 / 1.8 R turning 100 deg (r_max 1.75 R there), two vertices
   // of 50 deg 1 um apart (the chorded radius), two of opposite signs, one vertex, a fillet
   // 1e-5 deg below the grid with F_theta 1e5 (inside the raised guard) and with none, and
-  // the table's r10 single form (0.975 R; the table without its 'scope_limit_r16'); the
-  // lane's bin/c9/raised_answers.py (ruling P3-R22), cases MD-J..L: the r10 form at r_max +
-  // 1e-6 R, deg_lo - 1e-5 and deg_hi + 1e-5 deg, inside the guard raised by F_rad
-  // (prov:208:25) and F_tot (208:56, 208:56b) with F_theta 1e5 only: no shipped table
-  // reaches these rows
+  // the table's r10 single form (the table without its 'scope_limit_r16'): REFUSED BY NAME
+  // where it is reached (R19I-R31 Q5, list item 28; the prov:208 half of the twin of
+  // test_provider_r16_i.py's test_item_28s_two_branches_are_refused_by_name: its cases
+  // MD-G, MD-J..L of round 19h moved by that ruling), the sign's one call made first
   const auto calls = StubCalls();
   const auto fil = [](double deg, double r, std::optional<double> F = std::nullopt)
   {
@@ -2959,7 +2957,7 @@ TEST_CASE("IdentificationV2 provider mesh-dependent flag is mesh_dependent's",
   const auto r10 = identv2::ParseArmTable(j.dump());
   using Counts = std::map<std::string, std::array<long, 3>>;
   const Counts one = {{"prov:195:35", {1, 1, 0}}};
-  Counts grid = one, two = one, raised = one, below = one, r10_in = one, r10_out = one;
+  Counts grid = one, two = one, raised = one, below = one;
   for (const char *s : {"prov:204:26", "prov:204:26b", "prov:206:24", "prov:207:20"})
   {
     grid[s] = {1, 1, 0};
@@ -2967,11 +2965,6 @@ TEST_CASE("IdentificationV2 provider mesh-dependent flag is mesh_dependent's",
   two = grid, two["prov:195:35"] = {2, 2, 0}, raised = grid;
   raised["prov:204:26"] = {1, 1, 1}, raised["prov:206:24"] = {1, 1, 1};
   below["prov:204:26"] = {1, 1, 0};
-  r10_in["prov:208:25"] = r10_in["prov:208:56"] = r10_in["prov:208:56b"] = {1, 1, 0};
-  r10_out["prov:208:25"] = {1, 1, 0};
-  auto j_in = r10_in, k_in = r10_in, l_in = r10_in, k_out = r10_out;
-  j_in["prov:208:25"] = {1, 1, 1}, k_in["prov:208:56"] = {1, 1, 1};
-  l_in["prov:208:56b"] = {1, 1, 1}, k_out["prov:208:56"] = {1, 1, 0};
   auto at_bound = grid;  // MD-I: 1e-6 R beyond r_max, inside the guard raised by F_rad
   at_bound["prov:207:20"] = {1, 1, 1};
   const auto &r16 = identv2::StatementArmTable();
@@ -2979,33 +2972,20 @@ TEST_CASE("IdentificationV2 provider mesh-dependent flag is mesh_dependent's",
   {
     const char *name;
     std::vector<identv2::SubCluster> subs;
-    const identv2::ArmTable *table;
     bool want;
     Counts sites;
   };
   const std::vector<Case> cases = {
-      {"MD-A", {fil(100.0, 1.7)}, &r16, true, grid},
-      {"MD-B", {fil(100.0, 1.8)}, &r16, false, grid},
-      {"MD-C", {vtx(50.0, 10.0), vtx(50.0, 11.0)}, &r16, true, two},
-      {"MD-D",
-       {vtx(60.0, 10.0), vtx(-60.0, 11.0)},
-       &r16,
-       false,
-       {{"prov:195:35", {2, 2, 0}}}},
-      {"MD-E", {vtx(100.0, 10.0)}, &r16, false, one},
-      {"MD-F F=1e5", {fil(95.0 - 1e-5, 1.0, 1e5)}, &r16, true, raised},
-      {"MD-F F=None", {fil(95.0 - 1e-5, 1.0)}, &r16, false, below},
-      {"MD-G r=0.9", {fil(100.0, 0.9)}, &r10, true, r10_in},
-      {"MD-G r=1.0", {fil(100.0, 1.0)}, &r10, false, r10_out},
-      {"MD-H", {fil(132.0, 1.3)}, &r16, true, grid},  // within the larger neighbour's bound
-      {"MD-I F=1e5", {fil(100.0, 1.75 + 1e-6, 1e5)}, &r16, true, at_bound},
-      {"MD-I F=None", {fil(100.0, 1.75 + 1e-6)}, &r16, false, grid},
-      {"MD-J F=1e5", {fil(100.0, 0.975 + 1e-6, 1e5)}, &r10, true, j_in},
-      {"MD-J F=None", {fil(100.0, 0.975 + 1e-6)}, &r10, false, r10_out},
-      {"MD-K F=1e5", {fil(95.0 - 1e-5, 0.9, 1e5)}, &r10, true, k_in},
-      {"MD-K F=None", {fil(95.0 - 1e-5, 0.9)}, &r10, false, k_out},
-      {"MD-L F=1e5", {fil(145.0 + 1e-5, 0.9, 1e5)}, &r10, true, l_in},
-      {"MD-L F=None", {fil(145.0 + 1e-5, 0.9)}, &r10, false, r10_in}};
+      {"MD-A", {fil(100.0, 1.7)}, true, grid},
+      {"MD-B", {fil(100.0, 1.8)}, false, grid},
+      {"MD-C", {vtx(50.0, 10.0), vtx(50.0, 11.0)}, true, two},
+      {"MD-D", {vtx(60.0, 10.0), vtx(-60.0, 11.0)}, false, {{"prov:195:35", {2, 2, 0}}}},
+      {"MD-E", {vtx(100.0, 10.0)}, false, one},
+      {"MD-F F=1e5", {fil(95.0 - 1e-5, 1.0, 1e5)}, true, raised},
+      {"MD-F F=None", {fil(95.0 - 1e-5, 1.0)}, false, below},
+      {"MD-H", {fil(132.0, 1.3)}, true, grid},  // within the larger neighbour's bound
+      {"MD-I F=1e5", {fil(100.0, 1.75 + 1e-6, 1e5)}, true, at_bound},
+      {"MD-I F=None", {fil(100.0, 1.75 + 1e-6)}, false, grid}};
   for (const auto &c : cases)
   {
     INFO(c.name);
@@ -3013,9 +2993,26 @@ TEST_CASE("IdentificationV2 provider mesh-dependent flag is mesh_dependent's",
     const identv2::Guard guard(40.0, &sink);
     identv2::Member cl;
     cl.subs = c.subs;
-    CHECK(identv2::MeshDependent(guard, cl, *c.table, calls) == c.want);
+    CHECK(identv2::MeshDependent(guard, cl, r16, calls) == c.want);
     CHECK(sink.counts == c.sites);
   }
+  for (const double r : {0.9, 1.0, 0.975 + 1e-6})
+  {
+    INFO("r10 form, r " << r);
+    SiteCounts sink;
+    const identv2::Guard guard(40.0, &sink);
+    identv2::Member cl;
+    cl.subs = {fil(100.0, r, 1e5)};
+    CHECK_THROWS_MATCHES(
+        identv2::MeshDependent(guard, cl, r10, calls), identv2::TableUnsupported,
+        Catch::Matchers::Message("identification v2: TABLE-UNSUPPORTED: a scope limit "
+                                 "without its angle field 'deg' (r_max(theta)): the single "
+                                 "form prov:208 is not of the pinned statement"));
+    CHECK(sink.counts == one);
+  }
+  identv2::Member mixed;  // opposite signs: no scope test is reached, nothing refused
+  mixed.subs = {vtx(60.0, 10.0), vtx(-60.0, 11.0)};
+  CHECK_FALSE(identv2::MeshDependent(identv2::Guard(40.0), mixed, r10, calls));
 }
 
 TEST_CASE("IdentificationV2 provider needles are needles'; a needle stops by name",
