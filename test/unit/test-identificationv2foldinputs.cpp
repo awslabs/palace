@@ -39,7 +39,7 @@ BoundaryTriangles Sheet()
   Add(t, {0, 0, 0, 2, 0, 0, 2, 2, 0}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 2, 2, 0, 0, 2, 0}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 2, 0, 0, 1, 0, -1}, 10, identv2::kKindTruncation);
-  Add(t, {2, 0, 0, 2, 2, 0, 2, 1, -1}, 11, identv2::kKindPort);
+  Add(t, {2, 0, 0, 2, 2, 0, 2, 1, -1}, 11, 0);  // a port face: no kind bit (decision 2493)
   Add(t, {0, 2, 0, 2, 2, 0, 1, 2, 1}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 0, 2, 0, -1, 1, 0}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 0, 2, 0, 0, 1, 1}, 3, identv2::kKindMetal);

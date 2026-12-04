@@ -27,11 +27,11 @@ namespace identv2
 
 // What one rank sends to the root (design note 1.1): every LOCAL boundary triangle (its
 // corners partition-free, in Palace's nondimensional coordinates; its attribute; its kind
-// bits: metal, port, and truncation = a face with one adjacent element that is no crack
+// bits: metal, and truncation = a face with one adjacent element that is no crack
 // face; the Domains.Materials index of its two adjacent elements, -1 for none) and every
 // local face between elements of two different materials that holds no local boundary
 // element (untagged, attribute 0). Quadrilateral faces are not sent: they are counted, as
-// metal, port or truncation faces or as other faces. Collective (neighbour data).
+// metal or truncation faces or as other faces. Collective (neighbour data).
 struct LocalTrianglePack
 {
   BoundaryTriangles triangles;
@@ -79,7 +79,7 @@ std::string CoordinateQuantumLine(int digits, double max_abs, double tolerance);
 // THE NAMED STOPS of version 2 with the switch on (design note 1.1, 1.6, 2.3), each on
 // every process alike (its argument is a global quantity): P1-R15 refuses a periodic mesh
 // (its nodes a discontinuous space: the corner positions of its boundary faces are those of
-// the identified copies); P1-R7 refuses a mesh whose metal, port or truncation boundary
+// the identified copies); P1-R7 refuses a mesh whose metal or truncation boundary
 // holds quadrilateral faces (the identification of record stays for both); P1-R8 stops
 // where the crack displacement bound reaches tol_G1 / 4 (the faces of a cracked sheet would
 // not weld); P1-R1 stops on a raw chain node where the metal's side flips (a choice that

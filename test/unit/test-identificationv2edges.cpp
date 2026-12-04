@@ -72,19 +72,20 @@ TEST_CASE("IdentificationV2 edges: every metal class on hand-built triangles",
           "[identificationv2][Serial]")
 {
   // A metal sheet [0, 2]^2 (attribute 3) whose sides meet: a truncation face (C), a port
-  // face (P), a vertical metal face (two metal half-planes, not opposite: UNDECIDED), a
-  // coplanar and a vertical metal face (three half-planes: W); the diagonal is INTERIOR.
+  // face (no kind bit: S, decision 2493), a vertical metal face (two metal half-planes, not
+  // opposite: UNDECIDED), a coplanar and a vertical metal face (three half-planes: W); the
+  // diagonal is INTERIOR.
   BoundaryTriangles t;
   Add(t, {0, 0, 0, 2, 0, 0, 2, 2, 0}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 2, 2, 0, 0, 2, 0}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 2, 0, 0, 1, 0, -1}, 10, identv2::kKindTruncation);
-  Add(t, {2, 0, 0, 2, 2, 0, 2, 1, -1}, 11, identv2::kKindPort);
+  Add(t, {2, 0, 0, 2, 2, 0, 2, 1, -1}, 11, 0);
   Add(t, {0, 2, 0, 2, 2, 0, 1, 2, 1}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 0, 2, 0, -1, 1, 0}, 3, identv2::kKindMetal);
   Add(t, {0, 0, 0, 0, 2, 0, 0, 1, 1}, 3, identv2::kKindMetal);
   const EdgeClassification e = identv2::ClassifyBoundaryTriangles(t, 2.0, 1.9);
   CHECK(ClassOf(e, {0, 0, 0}, {2, 0, 0}) == identv2::kClassC);
-  CHECK(ClassOf(e, {2, 0, 0}, {2, 2, 0}) == identv2::kClassP);
+  CHECK(ClassOf(e, {2, 0, 0}, {2, 2, 0}) == identv2::kClassS);
   CHECK(ClassOf(e, {0, 2, 0}, {2, 2, 0}) == identv2::kClassUndecided);
   CHECK(ClassOf(e, {0, 0, 0}, {0, 2, 0}) == identv2::kClassW);
   CHECK(ClassOf(e, {0, 0, 0}, {2, 2, 0}) == identv2::kClassInterior);

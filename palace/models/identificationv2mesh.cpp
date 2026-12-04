@@ -52,26 +52,6 @@ std::map<int, int> MaterialIndexByAttribute(const IoData &iodata)
   return material_index;
 }
 
-// The boundary attributes of lumped ports (every element) and wave ports.
-std::set<int> PortAttributes(const IoData &iodata)
-{
-  std::set<int> ports;
-  for (const auto &[index, port] : iodata.boundaries.lumpedport)
-  {
-    (void)index;
-    for (const auto &element : port.elements)
-    {
-      ports.insert(element.attributes.begin(), element.attributes.end());
-    }
-  }
-  for (const auto &[index, port] : iodata.boundaries.waveport)
-  {
-    (void)index;
-    ports.insert(port.attributes.begin(), port.attributes.end());
-  }
-  return ports;
-}
-
 // The domain attributes of the two elements beside a face, read as the metal-edge
 // extraction reads them (utils/metaledge.cpp): a neighbour on another rank through its
 // exchanged element attribute. Constructing it is collective.
@@ -180,7 +160,6 @@ LocalTrianglePack PackLocalTriangles(const IoData &iodata, const mfem::ParMesh &
   const FaceSideAttributes sides(mesh);
   const auto material_index = MaterialIndexByAttribute(iodata);
   const auto metal = MetalBoundaryConditionsByAttribute(iodata.boundaries);
-  const auto ports = PortAttributes(iodata);
   // Faces Palace cracked are one-sided now but no truncation: the reference reads the
   // uncracked file (design note 1.1, the review's MINOR-3).
   const auto &cracked = iodata.boundaries.cracked_attributes;
@@ -210,9 +189,8 @@ LocalTrianglePack PackLocalTriangles(const IoData &iodata, const mfem::ParMesh &
     has_boundary_element[face] = true;
     const bool truncation =
         mesh.GetFaceInformation(face).IsBoundary() && !cracked.contains(attribute);
-    const std::uint8_t kind = (metal.contains(attribute) ? kKindMetal : 0) |
-                              (truncation ? kKindTruncation : 0) |
-                              (ports.contains(attribute) ? kKindPort : 0);
+    const std::uint8_t kind =
+        (metal.contains(attribute) ? kKindMetal : 0) | (truncation ? kKindTruncation : 0);
     mesh.GetBdrElementVertices(be, vertices);
     if (vertices.Size() != 3)
     {
@@ -366,7 +344,7 @@ void StopOnQuadrilateralFaces(std::int64_t faces)
   MFEM_VERIFY(faces == 0,
               "IDENTIFICATION v2 REFUSED (ruling P1-R7): the mesh holds "
                   << faces
-                  << " quadrilateral metal, port or truncation faces; identification v2 "
+                  << " quadrilateral metal or truncation faces; identification v2 "
                      "reads triangles only. The identification of record serves this mesh: "
                      "turn the developer switch of identification v2 off.");
 }

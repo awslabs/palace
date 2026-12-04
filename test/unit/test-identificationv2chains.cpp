@@ -156,15 +156,15 @@ TEST_CASE("IdentificationV2 chains: a sheet's loop, its start, direction and fix
   CHECK((set.loops == 1 && set.raw_nodes == 4 && set.kept_nodes == 4));
   CHECK(set.metal_side_nodes == 0);
 
-  // A 2 x 1 sheet with a port face under half its lower side: the lower side is S | P, so
-  // its collinear middle node is FIXED and kept (a class change), the upper side's middle
-  // node is removed; the change nodes are fixed, nothing else.
+  // A 2 x 1 sheet with a truncation face under half its lower side: the lower side is S |
+  // C, so its collinear middle node is FIXED and kept (a class change), the upper side's
+  // middle node is removed; the change nodes are fixed, nothing else.
   BoundaryTriangles s;
   Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{1, 0, 0}, {2, 1, 0}, {1, 1, 0}}}, 1, kKindMetal);
-  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindPort);
+  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindTruncation);
   const auto cs = ClassifyBoundaryTriangles(s, 2.0, kR);
   const auto sp = BuildChains(cs, 2.0, kR);
   REQUIRE(sp.chains.size() == 1);
@@ -174,13 +174,14 @@ TEST_CASE("IdentificationV2 chains: a sheet's loop, its start, direction and fix
             {0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {2, 1, 0}, {1, 1, 0}, {0, 1, 0}});
   CHECK(lp.fixed == std::vector<std::uint8_t>{0, 1, 1, 0, 0, 0});
   CHECK(lp.kept == std::vector<std::size_t>{0, 1, 2, 3, 5});
-  CHECK(cs.edge_class[lp.piece[1]] == kClassP);
+  CHECK(cs.edge_class[lp.piece[1]] == kClassC);
 
-  // The square with a port face under its lower side: the change nodes are the loop's start
-  // and the next node, so the closing pair of pieces (the last and the first) fixes node 0.
+  // The square with a truncation face under its lower side: the change nodes are the loop's
+  // start and the next node, so the closing pair of pieces (the last and the first) fixes
+  // node 0.
   BoundaryTriangles q;
   Square(q);
-  Add(q, {{{0, 0, 0}, {1, 0, 0}, {0.5, 0, -1}}}, 2, kKindPort);
+  Add(q, {{{0, 0, 0}, {1, 0, 0}, {0.5, 0, -1}}}, 2, kKindTruncation);
   const auto cq = ClassifyBoundaryTriangles(q, 1.0, kR);
   const auto sq = BuildChains(cq, 1.0, kR);
   REQUIRE(sq.chains.size() == 1);
@@ -436,20 +437,20 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   CHECK((d.edge_class.size() == 4 && d.node_xyz.size() == 12 && d.undecided_edge.empty()));
   CHECK((d.raw_xyz == std::vector<double>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
 
-  // The 2 x 1 sheet with a port face under half its lower side: per raw node the fixed
-  // flags (the S | P change nodes), per raw piece the class and metal attribute, the kept
-  // set.
+  // The 2 x 1 sheet with a truncation face under half its lower side: per raw node the
+  // fixed flags (the S | C change nodes), per raw piece the class and metal attribute, the
+  // kept set.
   BoundaryTriangles s;
   Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{1, 0, 0}, {2, 1, 0}, {1, 1, 0}}}, 1, kKindMetal);
-  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindPort);
+  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindTruncation);
   const auto cs = ClassifyBoundaryTriangles(s, 2.0, kR);
   const auto ds = DumpArrays(cs, BuildChains(cs, 2.0, kR));
   CHECK(ds.raw_fixed == std::vector<std::uint8_t>{0, 1, 1, 0, 0, 0});
   CHECK(ds.piece_class ==
-        std::vector<std::int8_t>{kClassS, kClassP, kClassS, kClassS, kClassS, kClassS});
+        std::vector<std::int8_t>{kClassS, kClassC, kClassS, kClassS, kClassS, kClassS});
   CHECK(ds.piece_metal_attribute == std::vector<std::int32_t>(6, 1));
   CHECK((ds.kept == std::vector<std::int64_t>{0, 1, 2, 3, 5} &&
          ds.kept_offsets == std::vector<std::int64_t>{0, 5}));

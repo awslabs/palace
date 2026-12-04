@@ -371,14 +371,14 @@ void DropUntagged(std::vector<WeldedTriangle> &untagged,
 }
 
 // THE CLASSES (design note 1.5; SPEC S1.2), from m(e) and the non-metal incidences.
-std::int8_t EdgeClassOf(const HalfPlanes &h, bool truncation, bool port)
+std::int8_t EdgeClassOf(const HalfPlanes &h, bool truncation)
 {
   switch (h.m)
   {
     case 0:
       return kClassNone;
     case 1:
-      return truncation ? kClassC : (port ? kClassP : kClassS);
+      return truncation ? kClassC : kClassS;
     case 2:
       return h.opposite ? kClassInterior : kClassUndecided;
     default:
@@ -417,7 +417,7 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
       out.edge_tri.push_back(inc[k].tri);
     }
     out.edge_tri_offsets.push_back(static_cast<std::int64_t>(out.edge_tri.size()));
-    bool truncation = false, port = false;
+    bool truncation = false;
     int lowest = -1, highest = -1;
     w.clear();
     for (std::size_t k = i; k < j; k++)
@@ -426,7 +426,6 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
       if (!(t.kind & kKindMetal))
       {
         truncation |= (t.kind & kKindTruncation) != 0;
-        port |= (t.kind & kKindPort) != 0;
         continue;
       }
       w.push_back(FarPerpendicular(out.node, inc[k]));
@@ -436,7 +435,7 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
     const Point3 d = Unit(Minus(out.node[inc[i].hi], out.node[inc[i].lo]));
     const HalfPlanes h = CountHalfPlanes(w, d, tol);
     out.edge.push_back({inc[i].lo, inc[i].hi});
-    out.edge_class.push_back(EdgeClassOf(h, truncation, port));
+    out.edge_class.push_back(EdgeClassOf(h, truncation));
     out.edge_m.push_back(static_cast<std::int8_t>(std::min(h.m, 127)));
     out.metal_attribute.push_back(lowest);
     out.n_metal.push_back(h.n_metal);
@@ -458,7 +457,7 @@ void ClassifyDielectricEdges(const std::vector<WeldedTriangle> &boundary,
                              const std::vector<WeldedTriangle> &untagged, double tol,
                              EdgeClassification &out)
 {
-  constexpr std::uint8_t kinds = kKindMetal | kKindTruncation | kKindPort;
+  constexpr std::uint8_t kinds = kKindMetal | kKindTruncation;
   std::vector<Triangle> surface, exterior;
   for (const WeldedTriangle &t : boundary)
   {

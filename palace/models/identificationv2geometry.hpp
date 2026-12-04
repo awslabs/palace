@@ -39,10 +39,12 @@ double SegmentDistance(const Point3 &Q, const Point3 &A, const Point3 &B);
 std::vector<std::size_t> KeptNodes(std::span<const double> P, bool closed, double X,
                                    double R, std::span<const std::uint8_t> fixed = {});
 
-// The kind bits of a triangle sent to the root (design note 1.1): a metal, truncation or
-// port boundary triangle, or an untagged material-interface face (no boundary element).
-inline constexpr std::uint8_t kKindMetal = 1, kKindTruncation = 2, kKindPort = 4,
-                              kKindUntagged = 8;
+// The kind bits of a triangle sent to the root (design note 1.1): a metal or truncation
+// boundary triangle, or an untagged material-interface face (no boundary element). No port
+// bit: a chip is identified from its mesh and material surfaces alone (decision 2493,
+// P5-R7): a port's boundary element carries no kind bit of its own, as any boundary face
+// that is neither metal nor truncation.
+inline constexpr std::uint8_t kKindMetal = 1, kKindTruncation = 2, kKindUntagged = 8;
 
 // The triangles of every rank, gathered on the root: per triangle its three corner
 // positions (xyz, 9 values, the identification's units), attribute, kind bits and the
@@ -62,7 +64,8 @@ enum EdgeClass : std::int8_t
   kClassNone = 0,
   kClassInterior = 1,
   kClassS = 2,
-  kClassP = 3,
+  kClassP =
+      3,  // base 12's code of a port edge: no longer made (no port bit, decision 2493)
   kClassC = 4,
   kClassUndecided = 5,
   kClassW = 6,

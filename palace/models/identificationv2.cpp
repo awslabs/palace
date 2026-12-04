@@ -76,7 +76,7 @@ void PrintEdgeStage(MPI_Comm comm, const EdgeStageResult &stage, double seconds)
              "IDENTIFICATION v2: triangles dropped: {:d} degenerate, {:d} untagged faces "
              "equal to a boundary triangle; {:d} merged ({:d} of different attributes); "
              "{:d} edges whose metal faces differ in attribute; quadrilateral faces left "
-             "out: {:d} metal, port or truncation, {:d} other\n",
+             "out: {:d} metal or truncation, {:d} other\n",
              c.degenerate_dropped, c.untagged_dropped, c.merged,
              c.merged_different_attribute, c.edge_attribute_differs,
              stage.quadrilateral_boundary, stage.quadrilateral_other);
