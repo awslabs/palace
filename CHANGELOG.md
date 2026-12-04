@@ -411,6 +411,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ended before); 53-bit near-ties at exactly t and one float either side in the pair set;
     unit cases on the error-free product against the fused form and on the distance clause
     at those ties; the kind codes stated beside `Problem3D::kind` and in `pairs.KINDS`.
+  - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
+    half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
+    unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
+    3D problems in their one file form (`preflight.json`, `problems3d.npz` = the pair
+    files' arrays plus the owner, weight, sheet and THE K RECORD as an input, `owners.npz`)
+    and writes a representative's problem file and plan row; `cover3d.py` covers the owners
+    at t - t / 8 (the product's finder as necessary conditions, `pairs.within3d` deciding,
+    the mode count a one-sided relation, a store's BUILT representatives as seeds), free of
+    the members' order and of the number of processes; `plan3d.py` (`python -m
+    keys.plan3d`) assigns every member by the matching rule at t (the first in rank),
+    records its reading (the placed box nearest its own box, exactly) and writes the
+    problem files, the plan rows, `build-list.tsv` and `plan-record.json`. A store's key met
+    again (ruling P6-R63): a stored NOT-BUILT build of the plan's recipe version is not
+    listed again (its members answer NOT-BUILT, counted by cause); of another recipe
+    version it is listed again at its rank, superseding it; a stored build short of the
+    member's mode count, a store without the plan's recipe version and a member within t of
+    no model are refused by name. The reading among placements equal within the
+    placement's own rounding bound is the canonical one (the smaller reading indices); the
+    preflight reader refuses each form the plan cannot rely on at the read, by name.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
