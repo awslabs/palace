@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -16,14 +19,18 @@
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/vector.hpp"
+#include "models/cutcelloutput.hpp"
 #include "models/cutcellrule.hpp"
 #include "utils/communication.hpp"
+#include "utils/iodata.hpp"
 
 namespace palace
 {
@@ -1180,6 +1187,145 @@ TEST_CASE("CutCellRule pruned equals uniform on a curved mesh", "[CutCell][Seria
     INFO(dim << "D curved: pruned against uniform " << RelativeDifference(pruned, uniform));
     CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
     CHECK(pruned[1][0] > 1.0);
+  }
+}
+
+namespace
+{
+
+// An ownership file of the product's reader in the temporary directory, removed after use.
+class CellOwnershipFile
+{
+public:
+  std::string path;
+  explicit CellOwnershipFile(const std::string &rows)
+  {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    path = (std::filesystem::temp_directory_path() /
+            ("palace-cutcell-ownership-" + std::to_string(stamp) + ".csv"))
+               .string();
+    std::ofstream output(path);
+    output << "Group,Conductor,Slot,Role,Radius,X0,Y0,Z0,X1,Y1,Z1\n" << rows;
+  }
+  ~CellOwnershipFile() { std::filesystem::remove(path); }
+};
+
+// An electrostatic configuration with a response matrix and the CellMatrix key.
+nlohmann::json CellMatrixConfig(const nlohmann::json &cell_matrix)
+{
+  using json = nlohmann::json;
+  json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "unused"}}},
+                 {"Model", {{"Mesh", "unused.msh"}}},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries",
+                  {{"PrescribedPotential",
+                    {{{"Index", 1}, {"Attributes", {1}}, {"DataFile", "basis.csv"}}}}}},
+                 {"Solver", {{"Electrostatic", {{"ResponseMatrix", true}}}}}};
+  config["Boundaries"]["Postprocessing"]["Dielectric"] = {
+      {{"Index", 1},
+       {"Attributes", {2}},
+       {"Thickness", 2.0e-3},
+       {"Permittivity", 4.0},
+       {"EdgeAttributes", {1}},
+       {"EdgeDistances", {0.2}},
+       {"LocalizeEdgeEnergy", true},
+       {"EdgeFrameNormal", {0.0, 1.0, 0.0}}}};
+  config["Solver"]["Electrostatic"]["CellMatrix"] = cell_matrix;
+  return config;
+}
+
+// The cell moments of two indicators on one mesh, equal to the last bit.
+bool SameMoments(mfem::Mesh &mesh, const CellIndicator &a, const CellIndicator &b)
+{
+  return CellMoments(mesh, a) == CellMoments(mesh, b);
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule the configuration key and its cells", "[CutCell][Serial]")
+{
+  // Solver.Electrostatic.CellMatrix read by IoData and turned into cells by
+  // ConfiguredCells: 3D from the ownership file's Signature rows, 2D from the inline sites
+  // (ruling P7-R56); each cell equal to the last bit to the indicator built directly, the
+  // owned site the one whose slot OwnedSlots names; every refusal by name.
+  using Catch::Matchers::ContainsSubstring;
+  using json = nlohmann::json;
+  const double R = 1.0, pi = std::numbers::pi, tol = 1e-12;
+  {
+    // 3D: a straight tube along x through the cube [0, 4]^3: the cylinder 4 pi R^2.
+    CellOwnershipFile file("1,1,0,Signature,1,0,2,2,4,2,2\n"
+                           "2,1,0,Boundary,1,0,1,2,4,1,2\n2,1,0,Signature,1,0,2,2,4,2,2\n");
+    auto serial =
+        mfem::Mesh::MakeCartesian3D(8, 8, 8, mfem::Element::TETRAHEDRON, 4.0, 4.0, 4.0);
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    json key = {
+        {"OwnershipDataFile", file.path}, {"OwnershipGroup", 1}, {"OwnedSlots", {0}}};
+    const IoData iodata(CellMatrixConfig(key), false);
+    const auto cells = cutcell::ConfiguredCells(iodata, mesh);
+    REQUIRE(cells.size() == 1);
+    const CellIndicator direct({{0, {0.0, 2.0, 2.0}, {4.0, 0.0, 0.0}}}, R, tol, 0, 3);
+    CHECK(SameMoments(mesh, cells[0], direct));
+    CHECK(LevelErrors("key 3D tube", CellMoments(mesh, cells[0]), 4.0 * pi * R * R,
+                      {2.0, 2.0, 2.0}, R, 3) <= 1e-3);
+    key["OwnershipGroup"] = 2;
+    CHECK_THROWS_WITH(cutcell::ConfiguredCells(IoData(CellMatrixConfig(key), false), mesh),
+                      ContainsSubstring("has Boundary rows"));
+    key["OwnershipGroup"] = 1;
+    key["OwnedSlots"] = {1};
+    CHECK_THROWS_WITH(cutcell::ConfiguredCells(IoData(CellMatrixConfig(key), false), mesh),
+                      ContainsSubstring("owned slot 1 has no segment"));
+  }
+  {
+    // 2D: the film [0.5, 2] x [1.75, 2] unmeshed, metal ends at its corners (2, 2) (slot 0)
+    // and (0.5, 1.75) (slot 1), 1.52 R apart: OwnedSlots [0] gives slot 0's cell, [1]
+    // slot 1's; alone, the site (2, 2) gives the film corner's closed form (as above).
+    auto serial = SquareWithHole(0.25, {0.5, 1.75}, {2.0, 2.0});
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    const std::vector<Segment> sites = {{0, {2.0, 2.0, 0.0}, {0.0, 0.0, 0.0}},
+                                        {1, {0.5, 1.75, 0.0}, {0.0, 0.0, 0.0}}};
+    json key = {
+        {"Radius", R}, {"Sites", {{2.0, 2.0, 0}, {0.5, 1.75, 1}}}, {"OwnedSlots", {0, 1}}};
+    const auto cells = cutcell::ConfiguredCells(IoData(CellMatrixConfig(key), false), mesh);
+    REQUIRE(cells.size() == 2);
+    CHECK(SameMoments(mesh, cells[0], CellIndicator(sites, R, tol, 0, 2)));
+    CHECK(SameMoments(mesh, cells[1], CellIndicator(sites, R, tol, 1, 2)));
+    CHECK_FALSE(SameMoments(mesh, cells[0], cells[1]));
+    key["Sites"] = {{2.0, 2.0, 0}};
+    key["OwnedSlots"] = {0};
+    const auto alone = cutcell::ConfiguredCells(IoData(CellMatrixConfig(key), false), mesh);
+    REQUIRE(alone.size() == 1);
+    const double t = 0.25;
+    const double strip =
+        0.5 * t * std::sqrt(R * R - t * t) + 0.5 * R * R * std::asin(t / R);
+    const double area = pi * R * R - strip;
+    const double mx = -0.5 * (R * R * t - t * t * t / 3.0),
+                 my = -(R * R * R - std::pow(R * R - t * t, 1.5)) / 3.0;
+    CHECK(LevelErrors("key 2D film corner", CellMoments(mesh, alone[0]), area,
+                      {2.0 - mx / area, 2.0 - my / area, 0.0}, R, 2) <= 1e-3);
+    // A site 0.3 R inside the meshed domain: no boundary node within 1e-9 Radius.
+    key["Sites"] = {{2.0, 2.3, 0}};
+    CHECK_THROWS_WITH(cutcell::ConfiguredCells(IoData(CellMatrixConfig(key), false), mesh),
+                      ContainsSubstring("is not on the boundary of the meshed domain"));
+  }
+  {
+    // The key's refused forms, at load.
+    const json sites = {{"Radius", R}, {"Sites", {{2.0, 2.0, 0}}}, {"OwnedSlots", {0}}};
+    auto config = CellMatrixConfig(sites);
+    CHECK_NOTHROW(IoData(config, false));
+    config["Solver"]["Electrostatic"]["CellMatrix"].erase("OwnedSlots");
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("needs \"OwnedSlots\""));
+    config = CellMatrixConfig(sites);
+    config["Solver"]["Electrostatic"]["CellMatrix"]["OwnershipDataFile"] = "own.csv";
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("either an"));
+    config = CellMatrixConfig(sites);
+    config["Solver"]["Electrostatic"]["CellMatrix"]["Sites"] = {{2.0, 2.0}};
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("[x, y, slot]"));
+    config = CellMatrixConfig(sites);
+    config["Solver"]["Electrostatic"]["ResponseMatrix"] = false;
+    CHECK_THROWS(IoData(config, false));
+    config = CellMatrixConfig(sites);
+    config["Solver"]["Electrostatic"].erase("CellMatrix");
+    CHECK_FALSE(IoData(config, false).solver.electrostatic.cell_matrix.has_value());
   }
 }
 
