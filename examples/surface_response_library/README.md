@@ -20,7 +20,13 @@ configuration. This directory holds the Python package `devcut/`:
     the problem) and the conductor kinds (OWN, GROUND, OTHER per sheet). OWN is the device's
     metal under the problem's own pieces; a problem whose own conductor or ground disagrees
     with the device is refused (`kinds.json` 'refused'): the build makes it a NUMBER
-    (NOT-BUILT, cause CONDUCTORS), nothing meshed.
+    (NOT-BUILT, cause CONDUCTORS), nothing meshed. A cut whose box leaves the device is CLIPPED
+    at the device's plan box (P10BC-R43): the frame re-chosen device-aligned (`frame.clip_frame`),
+    the clip record in `frame.json` (each side's plane and the device's own condition there,
+    `device.side_conditions`: natural or ground, any other `CLIP-BC`: NOT-BUILT, nothing meshed).
+  - `clip.py`: the clip face after a passing gate: the thick mesh's triangles on a clipped side
+    re-tagged 11461 (natural) or 11462 (ground, joined to the legs' Ground) in place, ASCII or
+    binary; no trace, drive or edge there; its pieces leave the ownership's last slot.
   - `window.py`, `split_planes.py`: the polygon sets of the window mesher
     (`examples/cpw3d_surface/window_validation/`), pockets (rule B6), the port-local sizes
     (rule B8), the facts the gates compare against, the content measure; no lumped port is
@@ -29,13 +35,19 @@ configuration. This directory holds the Python package `devcut/`:
     B4, the one retry (the half recipe, only when every failed gate is G4 or G7; `gapgrade`
     in its place where P10c's trigger holds), the levels, another profile refused by name.
   - `jgap.py` (P10c): the junction-gap class of a cut (two conductors of one plane less than
-    0.25 R apart, or a lumped-port square inside the cut, whatever the port's R, L or C: a
-    port's kind belongs to the run's configuration, not to the model, ruling P10BC-R23) and
-    the trigger of the
-    `gapgrade` retry (the base numbers + rule B11, the window mesher's `gap_stations`), bounded
-    by the class: every failed gate is G4 and every ray of a failing plane lies in a gap of the
-    class. A model of the class is flagged K 160 and, once built, carries the departure
-    `D-jgap-1` in its build record.
+    0.25 R apart, on the cut's metal alone: the port clause is withdrawn, P10BC-R41) and the
+    trigger of the `gapgrade` retry (the base numbers + rule B11, the window mesher's
+    `gap_stations`), bounded by the class: every failed gate is G4 and every ray of a failing
+    plane lies in a gap of the class. A model of the class is flagged K 160 and, once built,
+    carries the departure `D-jgap-1` in its build record. THE CLASS'S ONE RECIPE (NL-R12 to
+    R15, amended by P10BC-R78): today's rows WITH RULE B11 ON AT EVERY LEVEL (the band's stations
+    graded from the B8 zones: without it the B8 sizes do not bind inside the band at level r) and
+    the gap's size gap / 4 at every level, so the gap is meshed at most at gap / 4 (at a finer
+    level the band may be finer; the gap's measured floor edge is recorded at each level); a gap
+    below one cell at r refused `GAP-BAND`; THE GAP CHECK LEG (`gapcheck`: the base level, B11 on,
+    with the gap's size halved, solved once): its relative change a Type in records/convergence.json, SA or MS
+    beyond 0.5 % NOT-BUILT (CONVERGENCE), MA recorded (an indicator, not a bound); MA's named
+    uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
     mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
     two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh.
@@ -72,7 +84,12 @@ configuration. This directory holds the Python package `devcut/`:
     replaces a stored entry; the index is the job driver's. A NOT-BUILT entry's box is the wall's,
     else the drive set refusal's, else the window's domain; its levels the legs', else build.json's
     meshed levels; a model refused before any mesh keeps the empty forms (named for the page).
-  - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate).
+  - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
+    leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
+    mesh's counts (gate G8's `thick_counts`), the smallest n with N m(n) / n <= 3/4 of a node
+    (m = 73, 73, 92 kB: one node to 16.4 M unknowns, two to 32.8 M, three to 39.0 M; above, a
+    MEASUREMENT-LEG on 4 nodes, a second REFUSED-TABLE); `NODE_TABLE` is the documented default and
+    the plan step's `--node-table FILE` (the run harness's table, the same form) replaces it.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window

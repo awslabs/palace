@@ -30,7 +30,8 @@ import numpy as np
 
 from . import entrycheck, legread, traces
 from .drive import k_of_inputs, wall_sha256
-from .recipe import PROFILE_NAMES, RECIPE_VERSION
+from .recipe import (GAP_CHECK_BARS, GAP_CHECK_DIVISOR, GAP_CHECK_TAG, GAP_CHECK_WORDS, JGAP_MA_UNCERTAINTY, PROFILE_NAMES,
+                     RECIPE_VERSION)
 
 METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a", "um"   # what this builder builds (T1)
 T_R_OF_RECORD = 0.02      # the matching tolerance (in R) of a version-1 problem, which does not carry it
@@ -157,7 +158,7 @@ def load(path):
 
 def level_of(build, tag):
     """a mesh tag's corner level in um: the first recipe number of its attempt or level (4.5)."""
-    for a in build["base"]["attempts"] + build.get("levels", []):
+    for a in build["base"]["attempts"] + build.get("levels", []) + [g for g in [build.get("gap_check")] if g]:
         if a["tag"] == tag:
             return float(a["recipe"][0])
     raise InputRefused("no attempt or level %r in build.json" % tag)
@@ -205,8 +206,9 @@ def leg_rows(mdir, plan_row, legs):
         out.append({"leg": x["leg"], "lib": lib, "tag": tags[lib], "level_um": level_of(build, tags[lib]), "dir": x["dir"],
                     "end_word": x["end_word"], "node_h": float(nh)})
     out.sort(key=lambda r: -r["level_um"])
-    if len({r["level_um"] for r in out}) != len(out):
-        raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in out])
+    lv = [r for r in out if r["tag"] != GAP_CHECK_TAG]   # NL-R13: the gap check leg is at the base level, no level of its own
+    if len({r["level_um"] for r in lv}) != len(lv):
+        raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in lv])
     return out
 
 
@@ -461,16 +463,64 @@ def leg_items(rows, mdir):
     return items
 
 
+def jgap_class(build):
+    """P10BC-R75: THE JUNCTION-GAP CLASS of a build, its ONE boolean build.json junction_gap_class (the builder's sentence,
+    devcut.jgap); page 7d's 3D flag JUNCTION-GAP is set from it alone (part 2). Another value: REFUSED-INPUT (JGAP-CLASS)."""
+    v = build.get("junction_gap_class")
+    if type(v) is not bool:
+        raise InputRefused("JGAP-CLASS: build.json junction_gap_class is %r, not a boolean" % (v,))
+    return v
+
+
+def gap_check_record(build, check, r_row, drive, slots_n):
+    """NL-R13 THE GAP CHECK of an entry of the junction-gap class (records/convergence.json gap_check): its mesh (sha256,
+    tets, the boxes at gap / 8 with size / r), per Type the relative change v(gap / 8) / v(gap / 4) - 1 of the base leg
+    R_ROW's value at the summed form (unit weights: Q's diagonal over the stored drives and the slots), per slot and per
+    drive; the verdict a Type (SA, MS: beyond recipe.GAP_CHECK_BARS FAILED; MA RECORDED); the words of the ruling.
+    Returns (the record, the Types beyond their bars)."""
+    g, R = build["gap_check"], drive_R([r_row])
+    q8, q4 = (legread.read_leg(x["dir"], drive["rows"], R, slots_n)["Q"] for x in (check, r_row))
+    msh = (build.get("meshes") or {}).get("thick-%s.msh2" % g["tag"])
+    rec, bad = {"leg": check["leg"], "tag": g["tag"], "mesh_sha256": msh[0] if msh else None,
+                "thick_tets": g.get("thick_tets"), "boxes": g.get("boxes"), "divisor": GAP_CHECK_DIVISOR,
+                "words": GAP_CHECK_WORDS, "types": {}}, []
+    a0 = next((a for a in (build.get("base") or {}).get("attempts", []) if a.get("tag") == build["base"].get("final_tag")), {})
+    rec["gap_measured"] = {"base": a0.get("gap_counts"), "check": g.get("gap_counts")}   # P10BC-R78: read from each mesh
+    for t in legread.TYPES:
+        d8, d4 = ({s: np.diag(q[(tq, s)]) for tq, s in q if tq == t} for q in (q8, q4))
+        rel = lambda a, b: float(a / b - 1.0) if b != 0 else None                         # noqa: E731
+        summed = rel(sum(v.sum() for v in d8.values()), sum(v.sum() for v in d4.values()))
+        bar = GAP_CHECK_BARS.get(t)
+        verdict = "RECORDED" if bar is None else "PASS" if summed is not None and abs(summed) <= bar else "FAILED"
+        rec["types"][t] = {"summed": summed, "per_slot": {str(s): rel(d8[s].sum(), d4[s].sum()) for s in sorted(d4)},
+                           "per_drive": [rel(a, b) for a, b in zip(sum(d8.values()), sum(d4.values()))], "bar": bar,
+                           "verdict": verdict}
+        bad += [t] if verdict == "FAILED" else []
+    return rec, bad
+
+
+def third_level_check(per, levels, process):
+    """NL-R8 (b), P10BC-R73 (4): THE THIRD-LEVEL CHECK of a model read at three corner levels (limit.check.check_model,
+    the 3D bars), MA's by the two-term form of the profile's two lines (limit.exponents.two_term_rates); a Type's
+    energies at a level: each stored drive's own energy over the whole model (Q's diagonal summed over the slots).
+    REPORTED in records/convergence.json (third_level_check): it fails no entry (S2.7). None below three levels."""
+    if len(levels) != 3:
+        return None
+    from limit import check as lcheck, exponents
+    E = {t: [sum(np.diag(q) for (tq, _), q in sorted(per[h]["Q"].items()) if tq == t) for h in levels] for t in legread.TYPES}
+    return json_safe(lcheck.check_model("3D", E, exponents.exponents(process), two_term=exponents.two_term_rates(process)))
+
+
 def arrays_of(basis, drive, rows, lib, form, problem):
     """F2: the basis arrays (X, T, group, sheet, V) and, for a BUILT entry, Q_s<i>_<T>, QC_s<i>_<T> and QX_s<i>_<T> at the
-    served form, C and seg_s<i>; returns (arrays, exponents)."""
+    served form, C and seg_s<i>; returns (arrays, exponents, the third-level check or None)."""
     from limit import stamps as lstamps
     with np.load(basis, allow_pickle=False) as z:
         A = {k: z[k] for k in ("X", "T", "group", "sheet", "V", "C")}
     bind_basis(A, drive)
     C = A.pop("C")
     if not rows:
-        return A, None
+        return A, None, None
     levels = [r["level_um"] for r in rows]
     per = {r["level_um"]: legread.read_leg(r["dir"], drive["rows"], drive_R(rows), lib["slots_n"]) for r in rows}
     fab = dict({k: problem["profile"][k] for k in PROFILE_NAMES}, SubstratePermittivity=float(lib["substrate"]))
@@ -480,7 +530,7 @@ def arrays_of(basis, drive, rows, lib, form, problem):
         A["Q_s%d_%s" % (s, t)], A["QC_s%d_%s" % (s, t)], A["QX_s%d_%s" % (s, t)] = q, qc, qx
     A["C"] = C
     A.update({"seg_s%d" % i: s for i, s in segments(os.path.join(lib["dir"], "ownership.csv"), lib["owned"]).items()})
-    return A, expo
+    return A, expo, third_level_check(per, levels, proc)
 
 
 def drive_R(rows):
@@ -579,13 +629,14 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     bind_problem(build, P, plan_row, mdir)            # P10BC-R58: the folder is the problem's, the plan row's legs the folder's
     drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
     rows = leg_rows(mdir, plan_row, legs) if legs else []
+    check, rows = [r for r in rows if r["tag"] == GAP_CHECK_TAG], [r for r in rows if r["tag"] != GAP_CHECK_TAG]
     manifest = trace_manifest(plan_row.get("trace_manifest") or os.path.join(mdir, "traces", "trace-manifest.tsv"))
     op = os.path.join(mdir, "lib", "ownership.csv")
     if rows and not manifest:                         # P10BC-R52 (c): a leg read traces: never an empty proof
         raise InputRefused("TRACE-MANIFEST: no trace manifest (the plan row's or traces/trace-manifest.tsv) for the legs")
-    for r in rows:                                    # P10BC-R52 (a): every leg bound to this model
+    for r in rows + check:                            # P10BC-R52 (a): every leg bound to this model
         bind_leg(r, build, manifest, entrycheck.sha256(op) if os.path.isfile(op) else None)
-    cause, chain = state_of(build, drive, basis, rows)
+    cause, chain = state_of(build, drive, basis, rows + check)
     conv, conv_rec = convergence_records(plan_row, rows, form)
     if cause is None and conv is not None and any(v["verdict"] == "REFUSED" for v in conv["types"].values()):
         cause, chain = "CONVERGENCE", ["%s:REFUSED" % t for t, v in sorted(conv["types"].items()) if v["verdict"] == "REFUSED"]
@@ -596,6 +647,18 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     lib = load(lp) if drive is not None and cause != "OWNERSHIP" else {"slots": [], "owned_slots": 0}   # SCH-R46: 0 / 0
     libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
             "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
+    if jgap_class(build):                             # NL-R13, R14: the class's gap check and MA's named uncertainty
+        if cause is None and not check:
+            raise InputRefused("GAP-CHECK: an entry of the junction-gap class without its gap check leg (NL-R13)")
+        if cause is None:
+            conv_rec["gap_check"], bad = gap_check_record(build, check[0], rows[0], drive, libd["slots_n"])
+            if bad:                                   # beyond SA's or MS's bar: NOT-BUILT, cause CONVERGENCE
+                cause, chain = "CONVERGENCE", ["gapcheck:%s:%+.4f%%" % (t, 100.0 * conv_rec["gap_check"]["types"][t]["summed"])
+                                               for t in bad]
+        conv_rec["junction_gap_class"] = {"ma_uncertainty": JGAP_MA_UNCERTAINTY, "ruling": "NL-R14: MA's two-level value "
+                                          "between two film walls is not a corner's; stored with this named uncertainty"}
+    if any(L.get("cap") for L in build.get("levels") or []):   # NL-R15: the third level over the cell cap, not built
+        conv_rec.update(third_level_check=None, third_level_reason="CAP")
     for r in rows if cause is None else []:           # EVERY Dielectric entry (one a Type and slot) at the stamp's layer
         ds = load(os.path.join(r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]
         bad = [d["Index"] for d in ds if st["interface_layers"].get(d["Type"]) != {"Thickness": d["Thickness"],
@@ -604,10 +667,12 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
             raise InputRefused("LAYERS: leg %s: its Dielectric entries %s are not at the stamp's interface layers" % (
                 r["leg"], bad or "(a Type missing)"))
     try:
-        A, expo = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive and cause != "OWNERSHIP" \
-            else ({}, None)                           # SCH-R46: an OWNERSHIP record stores no basis (no entry.npz)
+        A, expo, chk = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive and \
+            cause != "OWNERSHIP" else ({}, None, None)   # SCH-R46: an OWNERSHIP record stores no basis (no entry.npz)
     except legread.LegRefused as x:
         raise InputRefused(str(x))
+    if chk is not None:                               # NL-R8 (b): REPORTED beside the convergence record, failing nothing
+        conv_rec["third_level_check"] = chk
     wall = None
     try:                                              # SCH-R34: a wall failing the wall checks: stored without its basis
         entrycheck.wall_refusal(A, len(drive["groups"])) if drive and A else None
@@ -626,8 +691,9 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
         "box") or domain_box(mdir) or {"lo": [], "hi": []}   # R54: the refusal's box; R59: the window's; none: named
     e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
          "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
-         "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in rows)),
-                                                  "end_words": {r["leg"]: r["end_word"] for r in rows}},
+         "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in
+                                                                                                   rows + check)),
+                                                  "end_words": {r["leg"]: r["end_word"] for r in rows + check}},
          "converted_from": {"lane_path": os.path.abspath(problem), "sha256": hashlib.sha256(P["raw"]).hexdigest()} if P["v1"]
          else None, "npz_sha256": None, "rank": rank, "box_of": None, "problem": prec,
          "substrate_side": device_substrate_side(mdir, float(json.loads(P["raw"])["z0"])) if P["v1"] else P["substrate_side"],
@@ -638,7 +704,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
          "slots": libd["slots_n"], "owned_slots": libd["owned"],
          "limit": {"form": form, "levels_um": [r["level_um"] for r in rows] or meshed_levels(build),
                    "exponents": expo}, "convergence": conv,
-         "stamps": st, "recorded": dict(recorded_of(build, rows, {"problem": problem, "basis": basis, "device.npz": os.path.join(
+         "stamps": st, "recorded": dict(recorded_of(build, rows + check, {"problem": problem, "basis": basis, "device.npz": os.path.join(
              mdir, "device.npz")}), metal_definition=None if P["v1"] else METAL_DEFINITION),
          "proof": {"builder_source_sha256": tree_sha(os.path.dirname(HERE)), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
              os.path.join(HERE, "traces.py"))[:16], "trace_manifest": manifest},

@@ -82,9 +82,9 @@ end
 # COLLINEAR_ROUNDOFF, recorded in every attempt's mesh record (the collision backstop alters
 # no band that it passes).
 const COLLINEAR_ROUNDOFF = true
-# P10BC-R48 / NL-R9 (the nested-levels lane's copy, commits 2bec14c, d44812d): the B8 boxes' sizes (gap / 4, the cut's)
-# divided by GDIV ('scaled': 1 at r, 2 at r/2, 4 at r/4) or kept (FIXED); a size below the level's radial r is refused by
-# name (GAP-BAND; devcut.mesh refuses it at r before any mesh).
+# NL-R12, R13 (the nested-levels lane's copy, commits 2bec14c, d44812d): the B8 boxes' sizes (gap / 4, the cut's) kept
+# at every level (FIXED: the junction-gap class's one recipe) or divided by GDIV (the gap check leg only: 2 at the base
+# level, gap / 8; no per-level scaling); a size below the level's radial r is refused by name (GAP-BAND).
 function gap_level_boxes(boxes, r, gdiv; fixed=false)  # FIXED: GDIV is 1 (the sizes kept)
     out = [(b[1], b[2], b[3], b[4], b[5] / gdiv) for b in boxes]
     small = [b[5] for b in out if b[5] < r]

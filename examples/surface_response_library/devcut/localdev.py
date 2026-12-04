@@ -71,8 +71,8 @@ def rename_conductors(out, ground):
 
 
 def finish(dev, out, rc):
-    """the device's scalar records, its plan box made unbounded (the cut is not clipped: a cut leaving the device's domain is
-    found by bldcut.cut against the device's own box)."""
+    """the device's scalar records, its plan box made unbounded (a cut leaving the device's box is found by devcut.cut
+    against the device's own box and clipped there, P10BC-R43: cut.cut_problem then sets the plan box to the device's)."""
     for k in ("planes_json", "names_json", "spec_json"):
         out[k] = dev[k]
     out["lo"] = np.array([-1e9, -1e9, float(dev["lo"][2])])

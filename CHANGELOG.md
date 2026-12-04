@@ -296,6 +296,29 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P6, THE SHARED FIRST COMMIT S0 (in progress; rulings P6-R40,
+    R41; its errata E1, E2): THE ARRAY CORE OF THE LOOKUP
+    (`palace/models/identificationv2problems.hpp` / `.cpp`, standard C++ only, compiled with
+    contraction off; reached by unit tests only: every output is unchanged): the 3D model
+    problem and the section problem as arrays (the readings, the K record's fields, the
+    reading pair, the StationSMP columns), and THE DISTANCE between two of them, EVERY
+    COMPARISON DECIDED EXACTLY (a binary64 filter with its error bound, inside it exact
+    expansion arithmetic): K4 in 3D by subdivision with the finder's numbers, its 2D reading
+    with the section builder's curvature and wall clauses, the images' parities and last the
+    narrow-feature clause (decision 2513); GROUND merged into OTHER (the reference's role a
+    test-only setting). ITS PYTHON TWIN `examples/surface_response_library/keys/`
+    (`pairs.py`: the same distance decided exactly by fractions; `pairset.py`: the planted
+    pairs and the pair files; `key13b_arrays.py`: the reference's problems as arrays) and
+    THE SHARED PAIR SET `test/data/identificationv2/keys/pairs3d.npz`, `pairs2d.npz`
+    (planted ties, the reference's synthetic test pairs, the fifteen clause vectors,
+    synthetic layouts turned, mirrored and moved; no pair drawn from a chip: rulings
+    P6-R43, R44) that the unit test `test-identificationv2problems.cpp` and `keys/tests`
+    re-decide byte for byte (a chip-drawn set kept outside the tree is re-decided when
+    `PALACE_IDV2_KEYS_CHIP_PAIRS` names it). Its fix session (ruling P6-R45): a halving whose
+    rounded midpoint equals an end is refused by name as input in both twins (it never
+    ended before); 53-bit near-ties at exactly t and one float either side in the pair set;
+    unit cases on the error-free product against the fused form and on the distance clause
+    at those ties; the kind codes stated beside `Problem3D::kind` and in `pairs.KINDS`.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
@@ -568,6 +591,37 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     as skipped when it is not. The two-term MA check is a library form with no product caller
     yet: the sections' third-level check and the 3D one wire it in the builders' second
     follow-up (P10BC-R72). No Palace code, output or schema changes.
+
+  - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
+    READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written
+    by package P3b's recorder on a synthetic layout (`sections2d/tests/fixtures/producer-synth/`,
+    its generator beside it) pins the relation, claim kind, flag and wall bits, the curvature
+    (finite and NaN), the metal law and the image rows against the layout, not against the
+    reader's constants. MA'S TWO-TERM CHECK IS WIRED (NL-R8 (b)): the sections' THEORY+CHECK build
+    and the device-cut entry writer at three levels pass the profile's two lines to the
+    third-level check and store its whole record in records/convergence.json
+    (`third_level_check`; REPORTED, it fails no entry). THE JUNCTION-GAP CLASS'S RECIPE IS RULED
+    (NL-R12 to R16, amended by P10BC-R78; recipe `p10b-recipe-4`): today's rows with rule B11 on at
+    every level (without it the gap boxes' sizes do not bind inside the band at level r) and the
+    gap's size gap / 4 at every level (the `scaled` option removed; the gap's measured floor edge
+    recorded at each level), a gap check leg on every entry of the class (the base level, B11 on, with
+    the gap's size halved: its change a Type in records/convergence.json, SA or MS beyond 0.5 %
+    NOT-BUILT, CONVERGENCE; MA recorded), MA's named uncertainty of about 7 %, the third level over
+    the cell cap not built (CAP); the refusal `JGAP-OPEN` is lifted. The class is ONE boolean of
+    build.json (`junction_gap_class`), the entry writer's only reading of it (P10BC-R75: page 7d's
+    3D flag `JUNCTION-GAP` is set from it in the second part). A CUT THAT LEAVES THE DEVICE IS
+    CLIPPED AT THE DEVICE'S PLAN BOX (P10BC-R43, the blind-route lane's clip ported): the frame
+    re-chosen device-aligned, the clip face carrying the device's own condition there (natural:
+    attribute 11461; ground: 11462, in the legs' Ground; any other `CLIP-BC`, not built, stored as
+    `MESH-GATE`), no trace, drive or edge on it, its pieces out of the ownership's last slot (the
+    member's cell keeps its wedge up to the wall); a cut inside the device is unchanged. THE NODE
+    TABLE SETS A LEG'S NODES (S-R6 (2), S-R8): the build list counts a leg's H1 unknowns at Order
+    4 from its thick mesh (gate G8's `thick_counts`) and takes the smallest n with N m(n) / n <= 3/4
+    of a node (73, 73, 92 kB an unknown); `--node-table FILE` replaces the documented default.
+    THE LEGS' ESTIMATOR TOLERANCE IS 1.0 (P10BC-R76, decision 2521; was 0.5): the error estimator's
+    seconds halve and the owned energies stay within 9.2e-13 (the build-cost lane's three models);
+    EstimatorMaxIts and EstimatorMG as they were; the section builder's 2D legs already use 1.0.
+    No Palace code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
     fix is one stated rule, set on the models that failed and tested on held-out draws: the

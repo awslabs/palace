@@ -68,6 +68,25 @@ def spec_from_config(config, m, tol=1e-9):
 AREA_TIE_REL = 1e-9  # the two largest metal pieces' areas closer than this (relative): a tie, refused by name (P10BC-R36)
 
 
+def side_conditions(config, m, tol=1e-9):
+    """P10BC-R43 (a cut leaving the device is clipped at its plan box): the device's OWN condition on each side x0, x1, y0,
+    y1 of that box = the kinds of the boundary triangles lying on its plane: 'natural' (named by no boundary condition, or
+    by PMC / ZeroCharge: Palace's homogeneous Neumann), 'ground' (PEC / Ground: a perfect electric wall at 0 V),
+    'other:<attribute>' (any other condition); a side with no triangle has no kind (the clip refuses it)."""
+    b = config["Boundaries"]
+    blocks = {k: v for k, v in b.items() if k != "Postprocessing" and isinstance(v, (dict, list))}
+    ground = set(_attrs([blocks[k] for k in ("PEC", "Ground") if k in blocks]))
+    natural = set(_attrs([blocks[k] for k in ("PMC", "ZeroCharge") if k in blocks]))
+    named = {a for v in blocks.values() for a in _attrs(v)}
+    X, V = m.xyz, m.xyz[m.tri]
+    lo, hi, out = X.min(0), X.max(0), {}
+    for name, a, s in (("x0", 0, lo[0]), ("x1", 0, hi[0]), ("y0", 1, lo[1]), ("y1", 1, hi[1])):
+        on = np.all(np.abs(V[:, :, a] - s) <= tol * max(1.0, float(hi[a] - lo[a])), axis=1)
+        out[name] = sorted({"ground" if t in ground else "natural" if t in natural or t not in named else "other:%d" % t
+                            for t in np.unique(m.trit[on]).tolist()})
+    return out
+
+
 def ground_conductor(carea):
     """THE REFERENCE METAL (note 2.1 as ruled by P10BC-R36): the device's largest connected metal piece by area (bump
     columns join the planes: one piece), ONE RULE FOR EVERY CONFIGURATION (the Ground block is not an input: a model must
@@ -124,6 +143,7 @@ def read_device(mesh, config):
     res["planes_json"] = np.array(json.dumps(planes))
     res["names_json"] = np.array(json.dumps({str(k): v for k, v in names.items()}))
     res["spec_json"] = np.array(json.dumps(spec))
+    res["side_bc_json"] = np.array(json.dumps(side_conditions(config, m)))   # P10BC-R43: read by the clip alone
     res["ground_block_json"] = np.array(json.dumps({"pieces": ground_block_pieces(config, trit[metal], comp),
                                                    "rule_piece": ground}))   # information only (P10BC-R36)
     return res

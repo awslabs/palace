@@ -76,3 +76,13 @@ def choose_frame(A, B, lab, O, chord, R):
     return frames[j], {"phi_deg": None if phi is None else float(np.degrees(phi)),
                        "axis": "layout" if phi is not None else "chord", "mirror": bool(np.linalg.det(frames[j]) < 0),
                        "e1": frames[j][0].tolist(), "ties": int(sum(k == keys[j] for k in keys)) - 1}
+
+
+def clip_frame(M):
+    """P10BC-R43 (the blind-route lane's clipped cut, BR-R5): the frame of a cut that leaves the device = the signed
+    permutation of M's determinant nearest to M (largest Frobenius product; the first on a tie), so that each side of the
+    device's axis-aligned plan box the cut is clipped at is a plane of the model's box."""
+    c = [np.array(m, float) for m in ([[1, 0], [0, 1]], [[0, -1], [1, 0]], [[-1, 0], [0, -1]], [[0, 1], [-1, 0]])]
+    if np.linalg.det(M) < 0:
+        c = [m @ np.diag([1.0, -1.0]) for m in c]
+    return max(c, key=lambda m: float(np.sum(m * np.asarray(M, float))))
