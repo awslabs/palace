@@ -299,6 +299,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ended before); 53-bit near-ties at exactly t and one float either side in the pair set;
     unit cases on the error-free product against the fused form and on the distance clause
     at those ties; the kind codes stated beside `Problem3D::kind` and in `pairs.KINDS`.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6b, THE LIBRARY'S SEAM (in progress; design note
+    14.3, 10.2; rulings P6-R12, P6-R47): `identv2::RouteLibrary`, the second seam, is called
+    before `ReadProcessLibrary` by the check at load and the two- and three-dimensional
+    matching. WITH THE DEVELOPER SWITCH OFF IT READS NOTHING: every output is unchanged (a
+    Version-4 index is refused with today's words). With `"IdentificationV2": true` and a
+    Version-4 index (the store of identification v2) the check at load reads the index by
+    the store reader and adds four STOP rows by name (`MatchingTolerance` 0.02, the rule
+    version `10a`, `MetalLaw` PEC with `CrackForm` NONE, `CurvatureTolerance` null); the
+    two-dimensional matching refuses it by name, and the three-dimensional one stops by
+    name until its lookup is wired. `scripts/check-identificationv2-switch` checks the
+    second seam's place and count.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
