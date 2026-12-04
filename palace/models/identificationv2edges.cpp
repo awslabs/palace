@@ -326,21 +326,28 @@ struct WeldedTriangle
 
 // THE MERGE (design note 1.3 (c), C2): coincident triangles of the same kind bits count
 // once; the kept copy has the smallest attribute (then side materials), never the gather's
-// first.
+// first; the dropped copies' attributes are kept per kept triangle (P3B-R31).
 void MergeBoundaryTriangles(std::vector<WeldedTriangle> &tri, EdgeClassification &out)
 {
   std::sort(tri.begin(), tri.end());
   std::size_t kept = 0;
+  out.merged_attribute_offsets.clear();
+  out.merged_attributes.clear();
   for (std::size_t i = 0; i < tri.size(); i++)
   {
     if (kept > 0 && tri[kept - 1].v == tri[i].v && tri[kept - 1].kind == tri[i].kind)
     {
       out.merged++;
       out.merged_different_attribute += (tri[i].attribute != tri[kept - 1].attribute);
+      out.merged_attributes.push_back(tri[i].attribute);
       continue;
     }
+    out.merged_attribute_offsets.push_back(
+        static_cast<std::int64_t>(out.merged_attributes.size()));
     tri[kept++] = tri[i];
   }
+  out.merged_attribute_offsets.push_back(
+      static_cast<std::int64_t>(out.merged_attributes.size()));
   tri.resize(kept);
 }
 

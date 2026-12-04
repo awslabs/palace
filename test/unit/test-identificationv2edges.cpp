@@ -248,6 +248,37 @@ TEST_CASE("IdentificationV2 edges: the metal attribute is the smallest attribute
   }
 }
 
+TEST_CASE("IdentificationV2 edges: the merge keeps its dropped copies' attributes",
+          "[identificationv2][Serial]")
+{
+  // Ruling P3B-R31 (P1's owed small commit, item 6): one face carrying a PEC (attribute 5)
+  // and an Ls sheet (attribute 7), both metal, merges once and keeps 5; the dropped copy's
+  // attribute 7 stays with the kept triangle, in either gather order. A truncation copy of
+  // the same face is another kind (kept apart); a lone triangle drops nothing.
+  for (const bool reversed : {false, true})
+  {
+    BoundaryTriangles t;
+    Add(t, {0, 0, 0, 1, 0, 0, 0, 1, 0}, reversed ? 5 : 7, identv2::kKindMetal);
+    Add(t, {1, 0, 0, 0, 1, 0, 0, 0, 0}, reversed ? 7 : 5, identv2::kKindMetal);
+    Add(t, {0, 0, 0, 0, 1, 0, 1, 0, 0}, 9, identv2::kKindTruncation);
+    Add(t, {1, 0, 0, 1, 1, 0, 0, 1, 0}, 3, identv2::kKindMetal);
+    const EdgeClassification e = identv2::ClassifyBoundaryTriangles(t, 2.0, 1.9);
+    REQUIRE(e.triangle.size() == 3);
+    REQUIRE(e.merged_attribute_offsets.size() == 4);
+    CHECK(e.merged == 1);
+    for (std::size_t k = 0; k < e.triangle.size(); k++)
+    {
+      CAPTURE(reversed, k);
+      const auto lo = e.merged_attribute_offsets[k], hi = e.merged_attribute_offsets[k + 1];
+      const bool pec =
+          e.triangle_attribute[k] == 5 && e.triangle_kind[k] == identv2::kKindMetal;
+      CHECK(hi - lo == (pec ? 1 : 0));
+      CHECK((!pec || e.merged_attributes[lo] == 7));
+    }
+    CHECK(e.merged_attributes == std::vector<int>{7});
+  }
+}
+
 TEST_CASE("IdentificationV2 edges: a hanging node splits the coarse edge",
           "[identificationv2][Serial]")
 {

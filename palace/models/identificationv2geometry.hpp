@@ -95,6 +95,12 @@ struct EdgeClassification
   // The information rows of the perimeter table (design note 6).
   std::int64_t degenerate_dropped = 0, untagged_dropped = 0, merged = 0,
                merged_different_attribute = 0, edge_attribute_differs = 0;
+  // THE MERGE'S DROPPED COPIES (ruling P3B-R31): per kept boundary triangle (in the order
+  // of triangle), the attributes of the coincident copies of the same kind bits that the
+  // merge dropped, increasing, as one CSR (merged_attribute_offsets: one more entry than
+  // the kept triangles), so that a face carrying two metal attributes can be refused.
+  std::vector<std::int64_t> merged_attribute_offsets;
+  std::vector<int> merged_attributes;
   // PACKAGE P2's INPUTS (ruling P2-R1; P2 design note 2.2 (a)-(b), 4.3, 7.7; read by the
   // fold decision, never by P1's dump): the merged boundary triangles (welded node ids
   // increasing, kind bits, attribute) as ClassifyEdges indexes them; per sub-edge of edge,
