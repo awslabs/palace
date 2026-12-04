@@ -33,7 +33,8 @@ namespace palace::identv2
 // GeometryFailurePolicy governs the lookup's INPUT REFUSALS only: RECORD_RAW one record
 // each, the owner RAW (INPUT-REFUSED; a refused pair recorded, the owner answered from its
 // other pairs), the run goes on; FAIL_CLOSED the same records, then one named stop. Absent:
-// RECORD_RAW on a solve, FAIL_CLOSED on the preflight (today's defaults).
+// RECORD_RAW on a solve, FAIL_CLOSED on the preflight (today's defaults, by main's one
+// function ResolveGeometryFailurePolicy).
 using ResponseCorrection = config::ElectrostaticSolverData::ResponseCorrectionData;
 struct HandOverPolicy
 {

@@ -16,6 +16,7 @@
 #include <tuple>
 #include <utility>
 #include "models/identificationv2split.hpp"
+#include "models/surfaceresponseoperator.hpp"
 #include "utils/npyarray.hpp"
 
 namespace palace::identv2
@@ -25,9 +26,7 @@ HandOverPolicy ReadHandOverPolicy(const ResponseCorrection &request, bool prefli
 {
   HandOverPolicy policy;
   policy.unmatched = request.unmatched_policy;
-  policy.geometry = request.geometry_failure_policy.value_or(
-      preflight ? ResponseCorrection::GeometryFailurePolicy::FAIL_CLOSED
-                : ResponseCorrection::GeometryFailurePolicy::RECORD_RAW);
+  policy.geometry = ResolveGeometryFailurePolicy(request, preflight);  // main's one default
   return policy;
 }
 
