@@ -15,7 +15,8 @@ RECIPE_VERSION = "p10b-recipe-4"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CH
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
-# one merge): the clip of a cut that leaves the device (P10BC-R43).
+# one merge): the clip of a cut that leaves the device (P10BC-R43) and the legs' EstimatorTol 1.0 (P10BC-R76: a setting
+# of the legs' configuration, measured to move no owned energy beyond 9.2e-13: named in the same version).
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")

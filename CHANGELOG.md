@@ -506,6 +506,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     TABLE SETS A LEG'S NODES (S-R6 (2), S-R8): the build list counts a leg's H1 unknowns at Order
     4 from its thick mesh (gate G8's `thick_counts`) and takes the smallest n with N m(n) / n <= 3/4
     of a node (73, 73, 92 kB an unknown); `--node-table FILE` replaces the documented default.
+    THE LEGS' ESTIMATOR TOLERANCE IS 1.0 (P10BC-R76, decision 2521; was 0.5): the error estimator's
+    seconds halve and the owned energies stay within 9.2e-13 (the build-cost lane's three models);
+    EstimatorMaxIts and EstimatorMG as they were; the section builder's 2D legs already use 1.0.
     No Palace code, output or schema changes.
 
   - THE DEVICE-CUT BUILDER'S ROBUSTNESS (P10b-3, ruling P10BC-R20; lane idv2-p10b3): each
