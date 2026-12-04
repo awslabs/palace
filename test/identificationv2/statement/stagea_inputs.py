@@ -1,12 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P2, worker A (rulings P2-R14, P2-R18, P2-R19 MINOR-4, P2-R22): THE STAGE-A INPUTS AND
-THE STAGE-A GUARD RECORD of a gated set, made from the pinned statement (round 19h: classify_r10a_h through guard_r19h,
+THE STAGE-A GUARD RECORD of a gated set, made from the pinned statement (round 19i: classify_r10a_i through guard_r19i,
 GUARD19H_MODE=pin) as the harness builds the set, in the same run form and chain order as the dump tools beside it:
   - <out>-in.npz: per chain the chain classify_chain reads (P rows x, y after the harness's exact filter, as handed in),
     closed, metal_left and the guard's X (asset_layout's columns); <out>-in.index.json: per chain family, case tag, k,
     and a head (the interpreter, numpy, the pinned files' sha256, the selection);
-  - with --sites, <out>-sites.jsonl: per chain the guard's RECORD CALLS (guard_r19h._rec) made by STAGE A (classify_chain
+  - with --sites, <out>-sites.jsonl: per chain the guard's RECORD CALLS (guard_r19i._rec) made by STAGE A (classify_chain
     from its first line to the cut 'subs = []', and record()), per call string: [records, values, flips, inside, gsum] with
     values = the elements recorded, flips = those whose pinned answer differs from the plain one, inside = d <= g, gsum =
     the guard values g summed (the per-site guard of record, its first-order factor carried: R19H.A-2);
@@ -108,7 +108,7 @@ def make_fixture(out_dir):
 if FIXTURE_DIR is not None:
     make_fixture(FIXTURE_DIR)
     sys.exit(0)
-os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
+os.environ.update(SUITE_P2_FORM="r19i", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
                   SUITE_FAMILIES=FAMS[SET], GUARD19H_MODE="pin", PYTHONDONTWRITEBYTECODE="1")
 os.environ.pop("GUARD19H_RECORD", None)
 if SET == "bd":   # as the dump tools run it (the provider's caps; the statement does not read them)
@@ -130,7 +130,7 @@ if SELECT:   # --select=fixture: read_case reads only the cases fixture_case hol
 
 def head():
     """what made the file (ruling P2-R19 MINOR-4): the interpreter, numpy, the pinned files, the selection."""
-    pinned = ("proofs/classify_r10a_h.py", "proofs/guard_r19h.py", "proofs/classify_r6_h.py")
+    pinned = ("proofs/classify_r10a_i.py", "proofs/guard_r19i.py", "proofs/classify_r6_i.py")
     return dict(python=platform.python_version(), implementation=platform.python_implementation(),
                 numpy=np.__version__, select="fixture" if SELECT else "all", only=ONLY, ncases=NCASES,
                 pinned_sha256={f: hashlib.sha256(open(os.path.join(L, f), "rb").read()).hexdigest() for f in pinned})
@@ -154,7 +154,7 @@ INSIDE = [False]    # inside suite_read (the chains the asset holds)
 
 
 def main():
-    mod = H.load(L + "/proofs/classify_r10a_h.py")
+    mod = H.load(L + "/proofs/classify_r10a_i.py")
     G = mod._G
     cut = AL.cut_line(mod)
     cols, index, recs = AL.Columns(), [], []

@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P2 (S3; design note 10.2 G13): THE PER-CHAIN ASSET, dumped ONCE from the pinned statement
-(round 19h's classify_r10a_h through guard_r19h, GUARD19H_MODE=pin) on a gated set as the harness builds it
+(round 19i's classify_r10a_i through guard_r19i, GUARD19H_MODE=pin) on a gated set as the harness builds it
 (SUITE_INPUT_FILTER=exact-r19e, SUITE_INPUT_WRITE=full-r19f; every case of harness.cases(False), main readings,
 rm=False, as golden_arrays forms them): per chain every field of ChainReading that res holds (asset_layout.reading),
 full precision (binary64 as stored). With --stage-a (dump_stage_a.py) the STAGE-A ASSET instead: classify_chain's
@@ -29,7 +29,7 @@ ORDER = next((a[8:] for a in sys.argv[4:] if a.startswith("--order=")), "sorted"
 NCASES = next((int(a[9:]) for a in sys.argv[4:] if a.startswith("--ncases=")), None)     # and its first cases
 FAMS = dict(main="families", map="families_r12", att="families_r13", r15="families_r15", scan="families_r15scan",
             r16="families_r16", r17="families_r17", bd="families_r17bd", r18="families_r18", r19="families_r19")
-os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
+os.environ.update(SUITE_P2_FORM="r19i", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
                   SUITE_FAMILIES=FAMS[SET], GUARD19H_MODE="pin", PYTHONDONTWRITEBYTECODE="1")
 os.environ.pop("GUARD19H_RECORD", None)
 if SET == "bd":   # as rules19h/tools/read19h.py runs it (the provider's caps; the statement does not read them)
@@ -38,9 +38,9 @@ sys.path[:0] = [L + "/curve-suite", L + "/proofs", os.path.dirname(os.path.abspa
 import asset_layout as AL  # noqa: E402
 import harness as H  # noqa: E402
 
-PINNED = ("proofs/classify_r10a_h.py", "proofs/guard_r19h.py", "proofs/classify_r6_h.py")
+PINNED = ("proofs/classify_r10a_i.py", "proofs/guard_r19i.py", "proofs/classify_r6_i.py")
 def main():
-    mod = H.load(L + "/proofs/classify_r10a_h.py")
+    mod = H.load(L + "/proofs/classify_r10a_i.py")
     fam_cols, fam_index, cur = {}, {}, [None, None]   # per family: its chains in case order
     orig = mod.suite_read
     ref = repr({k: v for k, v in mod.P_DEFAULT.items() if k != "metal_left"})   # the asset stores no p

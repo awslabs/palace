@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P2: THE GUARD'S PER-SITE OUTCOMES ON THE RECORD'S VALUE SETS (design note 6.5 (c), 10.2 G9;
-the C++ guard's replay test reads them). Runs the pinned statement (round 19h: classify_r10a_h through guard_r19h,
+the C++ guard's replay test reads them). Runs the pinned statement (round 19i: classify_r10a_i through guard_r19i,
 GUARD19H_MODE=pin) on a gated set's families as the harness builds them (SUITE_INPUT_FILTER=exact-r19e,
 SUITE_INPUT_WRITE=full-r19f; main readings, rm=False), and records, per call string, guarded calls with their inputs,
 the guard's domain X and the pinned output; each call is also evaluated with the file's own comparisons (mode off), and
@@ -22,11 +22,11 @@ L, SET, OUT = ARGS[1:4]
 CAP = int(ARGS[4]) if len(ARGS) > 4 else 24
 SLICE = int(ARGS[5]) if len(ARGS) > 5 else 48
 FAMS = dict(main="families", map="families_r12", att="families_r13", r16="families_r16")
-os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
+os.environ.update(SUITE_P2_FORM="r19i", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
                   SUITE_FAMILIES=FAMS[SET], GUARD19H_MODE="pin", PYTHONDONTWRITEBYTECODE="1")
 os.environ.pop("GUARD19H_RECORD", None)
 sys.path[:0] = [L + "/curve-suite", L + "/proofs"]
-import guard_r19h as G  # noqa: E402
+import guard_r19i as G  # noqa: E402
 import harness as H  # noqa: E402
 
 KEPT, SEEN = {}, {}
@@ -127,7 +127,7 @@ for name, f in (("cmp", w_cmp), ("count", w_count), ("sign", w_sign), ("mod", w_
 
 
 def main():
-    mod = H.load(L + "/proofs/classify_r10a_h.py")
+    mod = H.load(L + "/proofs/classify_r10a_i.py")
     names = [n for n in sorted(H.FAM.families().keys()) if ONLY is None or n in ONLY]
     for name in names:
         fam = H.FAM.families()[name]
