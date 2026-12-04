@@ -521,9 +521,12 @@ TEST_CASE("IdentificationV2 problems: the StationSMP columns and the arrays' own
   std::size_t refused = 0, outside = 0;
   for (std::size_t i = 0; i < rows.a.size(); i++)
   {
-    outside += rows.name[i].find("end outside") != std::string::npos;
-    refused += rows.name[i].find("end outside") != std::string::npos &&
-               !CheckProblem3D(P[rows.a[i]]).empty();
+    // S0's two domain rows (the 3D clause's own domain row is refused by the clause,
+    // kInput)
+    const bool s0 = rows.name[i].rfind("domain's ", 0) == 0 &&
+                    rows.name[i].find("end outside") != std::string::npos;
+    outside += s0;
+    refused += s0 && !CheckProblem3D(P[rows.a[i]]).empty();
   }
   CHECK(outside == 2);
   CHECK(refused == 2);
