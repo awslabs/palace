@@ -249,6 +249,34 @@ TEST_CASE("CutCellRule 24 vertex orders agree", "[CutCell][Serial]")
   }
 }
 
+TEST_CASE("CutCellRule a tied diagonal splits by the smaller lower end",
+          "[CutCell][Serial]")
+{
+  // A Kuhn tetrahedron's octahedron has two equal shortest diagonals (M02-M13 and M03-M12)
+  // at every level; the rule splits along the one whose lower end is lexicographically
+  // smaller. The 24 vertex orders agree under either choice, so the choice is pinned by the
+  // level-3 volume of one cut Kuhn tetrahedron (exact binary coordinates: the tie is
+  // exact). The pinned value (level 3, p 4) is the rule's at the reviewed choice, which an
+  // independent red rule in physical coordinates matched within 6.6e-14 on 120 tied
+  // tetrahedra of a Kuhn lattice; the larger lower end gives 0.8957157 (-5.9e-4).
+  const Vertices X = {{{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {2.0, 2.0, 2.0}}};
+  const CellIndicator cell({{0, {1.4, 0.6, -1.0}, {0.3, 0.2, 4.0}}}, 0.7, 1e-12, 0, 3);
+  const double pinned = 8.96246937367479624e-01;
+  auto volume = [](const mfem::Vector &, mfem::Vector &f) { f(0) = 1.0; };
+  std::array<int, 4> order = {0, 1, 2, 3};
+  do
+  {
+    OneTet tet({X[order[0]], X[order[1]], X[order[2]], X[order[3]]});
+    const auto v = ElementIntegrals(tet.T, cell, 4, 1, volume);
+    if (order[0] == 0 && order[3] == 3 && order[1] == 1)
+    {
+      fmt::print("CutCellRule tied Kuhn tetrahedron: level 2 {:.17e}, level 3 {:.17e}\n",
+                 v[0][0], v[1][0]);
+    }
+    CHECK(std::abs(v[1][0] / pinned - 1.0) <= 1e-12);
+  } while (std::next_permutation(order.begin(), order.end()));
+}
+
 TEST_CASE("CutCellRule pruned equals uniform", "[CutCell][Serial]")
 {
   // Sub-tetrahedra proved wholly in or out are taken whole or dropped: on an affine element
@@ -1016,16 +1044,10 @@ TEST_CASE("CutCellRule cell matrix of the whole mesh is Palace's domain matrix",
 namespace
 {
 
-// E_dev of the planted cells for phi = |x - c|^2 / 2 projected on order-2 H1 (exact on an
-// affine mesh): [cell][level]. CellFromArrays: the ball about c and the fixture's owned
-// cell.
-std::vector<std::array<double, 2>> PlantedEnergies(mfem::ParMesh &mesh,
-                                                   const std::array<double, 3> &c)
+// phi = |x - c|^2 / 2 projected on phi's space (order 2 H1: exact on an affine mesh).
+void ProjectHalfR2(mfem::ParGridFunction &phi, const std::array<double, 3> &c)
 {
-  const int dim = mesh.SpaceDimension();
-  mfem::H1_FECollection fec(2, dim);
-  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
-  mfem::ParGridFunction phi(&fespace);
+  const int dim = phi.ParFESpace()->GetParMesh()->SpaceDimension();
   mfem::FunctionCoefficient f(
       [c, dim](const mfem::Vector &x)
       {
@@ -1037,11 +1059,50 @@ std::vector<std::array<double, 2>> PlantedEnergies(mfem::ParMesh &mesh,
         return 0.5 * r2;
       });
   phi.ProjectCoefficient(f);
-  std::vector<CellIndicator> cells = {
-      cutcell::CellFromArrays({0}, {c[0], c[1], c[2], c[0], c[1], c[2]}, 1.0, 1e-12, 0,
-                              dim),
-      FixtureCell(dim)};
-  return cutcell::CellEnergies(phi, FixturePermittivity, cells);
+}
+
+// The planted cells: the ball about c and the fixture's owned cell (CellFromArrays).
+std::vector<CellIndicator> PlantedCells(int dim, const std::array<double, 3> &c)
+{
+  return {cutcell::CellFromArrays({0}, {c[0], c[1], c[2], c[0], c[1], c[2]}, 1.0, 1e-12, 0,
+                                  dim),
+          FixtureCell(dim)};
+}
+
+// E_dev of the planted cells for phi = |x - c|^2 / 2: [cell][level].
+std::vector<std::array<double, 2>> PlantedEnergies(mfem::ParMesh &mesh,
+                                                   const std::array<double, 3> &c)
+{
+  const int dim = mesh.SpaceDimension();
+  mfem::H1_FECollection fec(2, dim);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction phi(&fespace);
+  ProjectHalfR2(phi, c);
+  return cutcell::CellEnergies(phi, FixturePermittivity, PlantedCells(dim, c));
+}
+
+// Caller 2 against caller 1 (AssembleCellMatrix) on the same field and cells: the largest
+// relative difference over the cells and levels, and the ball's level-3 E_dev.
+std::array<double, 2> CallersOnOneField(mfem::ParMesh &mesh, const std::array<double, 3> &c)
+{
+  const int dim = mesh.SpaceDimension();
+  mfem::H1_FECollection fec(2, dim);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction phi(&fespace);
+  ProjectHalfR2(phi, c);
+  const auto cells = PlantedCells(dim, c);
+  const auto energies = cutcell::CellEnergies(phi, FixturePermittivity, cells);
+  double worst = 0.0;
+  for (std::size_t k = 0; k < cells.size(); k++)
+  {
+    const auto M =
+        cutcell::AssembleCellMatrix(fespace, {&phi}, FixturePermittivity, cells[k]);
+    for (int l = 0; l < 2; l++)
+    {
+      worst = std::max(worst, std::abs(energies[k][l] / M.matrix[l](0, 0) - 1.0));
+    }
+  }
+  return {worst, energies[0][1]};
 }
 
 }  // namespace
@@ -1101,6 +1162,20 @@ TEST_CASE("CutCellRule device energies of planted cells", "[CutCell][Serial][Par
     CHECK(rule <= 1e-12);
     CHECK(std::abs(energies[0][1] / exact - 1.0) <= 1e-3);
     CHECK(std::abs(after[0][1] / exact - 1.0) <= 1e-3);
+    // Two materials (SetTwoAttributes: both cells cross x = 2): caller 2 equals caller 1 on
+    // the same field within 1e-12, and the permittivity is seen (the ball moves by > 10 %).
+    auto two = FixtureMesh(dim, 0);
+    SetTwoAttributes(two);
+    mfem::ParMesh two_materials(comm, two);
+    const auto callers = CallersOnOneField(two_materials, c);
+    if (Mpi::Root(comm))
+    {
+      fmt::print("CutCellRule device {}D, two materials: caller 2 against caller 1 {:.3e}; "
+                 "ball level 3 {:.12e} (one material {:.12e})\n",
+                 dim, callers[0], callers[1], energies[0][1]);
+    }
+    CHECK(callers[0] <= 1e-12);
+    CHECK(std::abs(callers[1] / energies[0][1] - 1.0) >= 0.1);
   }
 }
 
@@ -1187,6 +1262,135 @@ TEST_CASE("CutCellRule pruned equals uniform on a curved mesh", "[CutCell][Seria
     INFO(dim << "D curved: pruned against uniform " << RelativeDifference(pruned, uniform));
     CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
     CHECK(pruned[1][0] > 1.0);
+  }
+}
+
+namespace
+{
+
+// The edge (v0, v1) of the unit tetrahedron bulged to (0.5, -1.5, 0): y = x - 6 lambda0 x0
+// e_y (det J = 1 + 6 x0 > 0; quadratic, so Nodes of order >= 2 hold it exactly).
+void Bulge(const mfem::Vector &x, mfem::Vector &y)
+{
+  y = x;
+  y(1) -= 6.0 * (1.0 - x(0) - x(1) - x(2)) * x(0);
+}
+
+// An orthogonal map whose largest entry is 2/3: |J|_2 = 1, the largest |J_ij| 2/3.
+void Orthogonal(const mfem::Vector &x, mfem::Vector &y)
+{
+  const double Q[3][3] = {{2.0, 2.0, -1.0}, {-1.0, 2.0, 2.0}, {2.0, -1.0, 2.0}};
+  y.SetSize(3);
+  for (int i = 0; i < 3; i++)
+  {
+    y(i) = (Q[i][0] * x(0) + Q[i][1] * x(1) + Q[i][2] * x(2)) / 3.0;
+  }
+}
+
+// The largest distance from c of the element's mapped vertices and of its mapped points
+// on a lattice of the reference tetrahedron (40 steps an edge).
+std::array<double, 2> MappedReach(mfem::ElementTransformation &T, const mfem::Vector &c)
+{
+  std::array<double, 2> reach = {0.0, 0.0};
+  mfem::IntegrationPoint ip;
+  mfem::Vector x(3);
+  const int m = 40;
+  for (int i = 0; i <= m; i++)
+  {
+    for (int j = 0; i + j <= m; j++)
+    {
+      for (int k = 0; i + j + k <= m; k++)
+      {
+        ip.Set3(double(i) / m, double(j) / m, double(k) / m);
+        T.Transform(ip, x);
+        x -= c;
+        const bool vertex = (i == m || j == m || k == m || i + j + k == 0);
+        reach[0] = vertex ? std::max(reach[0], x.Norml2()) : reach[0];
+        reach[1] = std::max(reach[1], x.Norml2());
+      }
+    }
+  }
+  return reach;
+}
+
+// A 6^3 box of side 6 (interior vertices jittered by 0.15 h), order-2 Nodes, mapped by
+// Orthogonal: straight elements whose Jacobian is a rotation.
+mfem::Mesh RotatedBox()
+{
+  auto mesh =
+      mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 6.0, 6.0, 6.0);
+  std::mt19937 gen(3);
+  std::uniform_real_distribution<double> jitter(-0.15, 0.15);
+  for (int i = 0; i < mesh.GetNV(); i++)
+  {
+    double *p = mesh.GetVertex(i);
+    const bool boundary =
+        std::any_of(p, p + 3, [](double x) { return x < 1e-12 || x > 6.0 - 1e-12; });
+    for (int d = 0; d < 3 && !boundary; d++)
+    {
+      p[d] += jitter(gen);
+    }
+  }
+  mesh.SetCurvature(2);
+  mesh.Transform(Orthogonal);
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule pruned equals uniform on a bulged and on a rotated element",
+          "[CutCell][Serial]")
+{
+  // The curved radius (the reference radius times the largest Frobenius norm of J's
+  // Bernstein coefficients) is the bound that decides here: the bulged tetrahedron's edge
+  // reaches past its mapped vertices (a radius from the vertices drops cut points), and the
+  // rotated box has |J|_2 = 1 with entries of at most 2/3 (a bound from the largest entry
+  // undershoots by a third). Pruned equals uniform within 1e-11 (as ERRATA E8).
+  auto moments = [](const mfem::Vector &x, mfem::Vector &f)
+  {
+    f(0) = 1.0;
+    for (int d = 0; d < 3; d++)
+    {
+      f(d + 1) = x(d);
+    }
+  };
+  auto box = RotatedBox();
+  const CellIndicator ball({{0, {3.0, 3.0, 3.0}, {0.0, 0.0, 0.0}}}, 1.4, 1e-12, 0, 3);
+  for (const int p : {2, 4})
+  {
+    const auto pruned = cutcell::IntegrateDensity(box, ball, p, 4, moments);
+    const auto uniform = cutcell::IntegrateDensity(box, ball, p, 4, moments, Mode::UNIFORM);
+    INFO("rotated box p = " << p << ": " << RelativeDifference(pruned, uniform));
+    CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
+  }
+  for (const int nodes : {2, 3})
+  {
+    mfem::Mesh tet(3, 4, 1, 0, 3);
+    const double v[4][3] = {
+        {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (const auto &x : v)
+    {
+      tet.AddVertex(x);
+    }
+    tet.AddTet(0, 1, 2, 3, 1);
+    tet.FinalizeTetMesh(1, 0, true);
+    tet.SetCurvature(nodes);
+    tet.Transform(Bulge);
+    mfem::IsoparametricTransformation T;
+    tet.GetElementTransformation(0, &T);
+    mfem::IntegrationPoint ip;
+    ip.Set3(0.25, 0.25, 0.25);
+    mfem::Vector c(3);
+    T.Transform(ip, c);
+    const auto reach = MappedReach(T, c);  // [vertices, element]
+    REQUIRE(reach[1] > reach[0] + 0.1);
+    const CellIndicator cell({{0, {c(0), c(1), c(2)}, {0.0, 0.0, 0.0}}},
+                             0.5 * (reach[0] + reach[1]), 1e-12, 0, 3);
+    const auto pruned = cutcell::IntegrateDensity(tet, cell, 2, 4, moments);
+    const auto uniform = cutcell::IntegrateDensity(tet, cell, 2, 4, moments, Mode::UNIFORM);
+    INFO("bulged tet, Nodes of order " << nodes << ": "
+                                       << RelativeDifference(pruned, uniform));
+    CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
   }
 }
 
@@ -1306,6 +1510,29 @@ TEST_CASE("CutCellRule the configuration key and its cells", "[CutCell][Serial]"
     key["Sites"] = {{2.0, 2.3, 0}};
     CHECK_THROWS_WITH(cutcell::ConfiguredCells(IoData(CellMatrixConfig(key), false), mesh),
                       ContainsSubstring("is not on the boundary of the meshed domain"));
+  }
+  {
+    // A mesh length scale of 2 (Lc = 2 L0): Radius and Sites are in mesh units and the mesh
+    // in nondimensional coordinates, so the cell's radius is Radius / 2. The domain [0,
+    // 4]^2 mesh units, the site (2, 0) on its edge, Radius 0.9 (3.6 h): the half disk; its
+    // area within the level bar.
+    const double radius = 0.9, scale = 2.0, r = radius / scale;
+    json key = {{"Radius", radius}, {"Sites", {{2.0, 0.0, 0}}}, {"OwnedSlots", {0}}};
+    IoData iodata(CellMatrixConfig(key), false);
+    iodata.units = Units(1.0e-6, scale * 1.0e-6);
+    REQUIRE(iodata.units.GetMeshLengthRelativeScale() == scale);
+    auto serial = mfem::Mesh::MakeCartesian2D(16, 16, mfem::Element::TRIANGLE, true,
+                                              4.0 / scale, 4.0 / scale);
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    const auto cells = cutcell::ConfiguredCells(iodata, mesh);
+    REQUIRE(cells.size() == 1);
+    CHECK(std::abs(cells[0].Radius() - r) <= 1e-15);
+    const auto m = CellMoments(mesh, cells[0]);
+    const double area = 0.5 * pi * r * r;
+    LevelErrors("key 2D mesh length scale 2", m, area, {1.0, 4.0 * r / (3.0 * pi), 0.0}, r,
+                2);
+    CHECK(std::abs(m[1][0] / area - 1.0) <= std::abs(m[1][0] - m[0][0]) / area);
+    CHECK(std::abs(m[1][0] / area - 1.0) <= 2e-3);
   }
   {
     // The key's refused forms, at load.

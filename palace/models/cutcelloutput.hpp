@@ -21,7 +21,9 @@ namespace cutcell
 // The cells of Solver.Electrostatic.CellMatrix, one a slot of OwnedSlots, in the mesh's
 // nondimensional coordinates: 3D from the Signature rows of the ownership group (the
 // product's own reader, its radius and tie tolerance; a group with Boundary rows refused),
-// 2D from the inline sites (the reader's tie tolerance 1e-12 max(Radius, 1)). REFUSED BY
+// 2D from the inline sites (the reader's tie tolerance 1e-12 max(Radius, 1), in mesh units:
+// the 1 is one mesh unit, the reader's convention kept so that the 2D tie equals
+// SelectSlot's; basis NONE, roundoff, at most 5e-7 R even for a mesh in metres). REFUSED BY
 // NAME: an owned slot with no segment, and in 2D a site with no boundary node of the meshed
 // domain within 1e-9 Radius (the reader's own plane guard, relative to R; ruling P7-R56).
 std::vector<CellIndicator> ConfiguredCells(const IoData &iodata, mfem::ParMesh &mesh);
