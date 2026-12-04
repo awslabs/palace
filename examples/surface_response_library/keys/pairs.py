@@ -58,6 +58,10 @@ CAUSES3D = (
     "occupancy",
     "pieces A->B",
     "pieces B->A",
+    "narrow content",
+    "gap-rel",
+    "strip-rel",
+    "approach-rel",
 )
 CAUSES2D = (
     "within",
@@ -380,7 +384,8 @@ def within3d(A, ia, B, ib, t, role=MERGED):
     ba = covered(B, rb, A, ra, t, role)
     if ba is not True:
         return False, 1 if ba is None else 7
-    return True, 0
+    n = narrow3d(A, ra, B, rb, t, role)
+    return (True, 0) if n == 0 else (False, n)
 
 
 def within3d_any(A, B, t, role=MERGED):
@@ -392,6 +397,257 @@ def within3d_any(A, B, t, role=MERGED):
             if out[0] or out[1] == 1:
                 return out
     return out
+
+
+# ---- THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D v3; P6-R52, P6-R56, P6-R59) ----
+
+# The clause's domain: S0's expansions hold its signs (degree <= 8) on inputs x 2^31.
+CLAUSE3D_MAX = 2.0**90
+GAP_C, STRIP_C = (176, 177), (53, 54)  # TS-R6: c / eps; 1 + eps / c = 177 / 176, 54 / 53
+
+
+def _xe(a, u, X):
+    """(xi, eta) of X in the frame of a served piece (start a, vector u), exactly."""
+    dx, dy = F(X[0]) - F(a[0]), F(X[1]) - F(a[1])
+    return dx * u[0] + dy * u[1], u[0] * dy - u[1] * dx
+
+
+def _frame_pieces(r, lab, a, u, L2):
+    """The own-sheet pieces (label < 4) of reading r whose xi-range meets [0, |u|^2], in the
+    frame: (index, label, xi_C, eta_C, xi_D, eta_D).
+    """
+    out = []
+    for e, l in enumerate(lab):
+        if l >= 4:
+            continue
+        C, D = _xe(a, u, r["a"][e]), _xe(a, u, r["b"][e])
+        if min(C[0], D[0]) <= L2 and max(C[0], D[0]) >= 0:
+            out.append((e, l) + C + D)
+    return out
+
+
+def _side(v, sl, s):
+    """The sign near x, on the side s (+1 right, -1 left), of a value v at x of slope sl."""
+    return (v > 0) - (v < 0) or (s * sl > 0) - (s * sl < 0)
+
+
+def _dist_key(v, sl, s):
+    """|value| near x on the side s as an order: (|v|, the slope of |value| away from x)."""
+    return abs(v), s * _side(v, sl, s) * sl
+
+
+def _nearest(items):
+    """The objects of least key in [(key, object)] (all tied ones)."""
+    m = min((k for k, _ in items), default=None)
+    return [o for k, o in items if k == m]
+
+
+def _crossings(P, x, s):
+    """The pieces of P crossed by the cut line on the side s of x (u.v != 0): (piece, its
+    height's value at x, its slope).
+    """
+    out = []
+    for p in P:
+        lo, hi = min(p[2], p[4]), max(p[2], p[4])
+        if lo < hi and (lo <= x < hi if s > 0 else lo < x <= hi):
+            sl = (p[5] - p[3]) / (p[4] - p[2])
+            out.append((p, p[3] + (x - p[2]) * sl, sl))
+    return out
+
+
+def _orient(a, b, c):
+    """The sign of (b - a) x (c - a), exactly."""
+    p, q = (b[0] - a[0]) * (c[1] - a[1]), (b[1] - a[1]) * (c[0] - a[0])
+
+    def exact():
+        return (F(b[0]) - F(a[0])) * (F(c[1]) - F(a[1])) - (F(b[1]) - F(a[1])) * (
+            F(c[0]) - F(a[0])
+        )
+
+    return _sign(p - q, abs(p) + abs(q), 3, exact)
+
+
+def _segments_within(a, b, c, d, t):
+    """d([a, b], [c, d]) <= t, exactly: a proper crossing, or an end within t of the other
+    segment (S0's distance clause).
+    """
+    if _orient(a, b, c) * _orient(a, b, d) < 0 and _orient(c, d, a) * _orient(c, d, b) < 0:
+        return True
+    ends = ((a, c, d), (b, c, d), (c, a, b), (d, a, b))
+    return any(seg_within(p, q0, q1, t, 0.0) for p, q0, q1 in ends)
+
+
+def _faces(p, c, sense):
+    """THE FACING RULE (CLAUSE-3D v3, 1): the frame piece p faces along u (sense 1) or
+    against it (sense -1) within the width's angle acos(c0 / c1): sense u.v > 0 and
+    c1^2 (u.v)^2 >= c0^2 |u|^2 |v|^2, exactly (degree 4; u.v, u x v are p's dxi, deta).
+    """
+    (c0, c1), dxi, deta = c, p[4] - p[2], p[5] - p[3]
+    return sense * dxi > 0 and c1 * c1 * dxi * dxi >= c0 * c0 * (dxi * dxi + deta * deta)
+
+
+def _partners(f, vf, slf, XB, ra, rb, t, s, role, c):
+    """B's far partners of A's far piece f: the crossings of f's label facing against u,
+    less than 90 deg from f, whose segment is within t of f's, nearest the far point.
+    """
+    fa, fb, out = ra["a"][f[0]], ra["b"][f[0]], []
+    for p, v, sl in XB:
+        if _faces(p, c, -1) and role_label(p[1], role) == role_label(f[1], role):
+            ca, cb = rb["a"][p[0]], rb["b"][p[0]]
+            if sign_dot(fa, fb, ca, cb) > 0 and _segments_within(fa, fb, ca, cb, t):
+                out.append((_dist_key(v - vf, sl - slf, s), (v, sl)))
+    return _nearest(out)
+
+
+def _below_d(w2, c, t2):
+    """THE D GATE on a pass's own squared width w2 (CLAUSE-3D v2 6, v3 6; one helper for the
+    facing widths and the closest approach): w2 < (c0 t)^2 strictly (t2 = t^2 in w2's
+    units): a width at D or above is t's alone.
+    """
+    return w2 < c[0] * c[0] * t2
+
+
+def _rel_fails(wa2, wb2, c):
+    """THE RELATIVE TEST on squared widths (CLAUSE-3D v2 6, v3 6; one helper for the facing
+    widths and the closest approach): 176 max > 177 min (54 : 53 a strip); both zero: holds.
+    """
+    k0, k1 = c[0] * c[0], c[1] * c[1]
+    return k0 * wb2 > k1 * wa2 or k0 * wa2 > k1 * wb2
+
+
+def _narrow_at(PA, PB, ra, rb, t, role, x, s, tu2, fails):
+    """The test at the test point x on its side s (CLAUSE-3D v3: v2's 1.2-1.6 with the
+    facing rule, each width with its own angle); tu2 = t^2 |u|^2; the failing causes go to
+    fails.
+    """
+    XA, XB = _crossings(PA, x, s), _crossings(PB, x, s)
+    for side, c, cause in ((-1, GAP_C, 9), (1, STRIP_C, 10)):
+        foot = [
+            (_dist_key(v, sl, s), (v, sl))
+            for p, v, sl in XB
+            if p[1] == SERVED and _faces(p, c, 1)
+        ]
+        foot = _nearest(foot)
+        if not foot or foot[0][0] * foot[0][0] > tu2:
+            continue
+        far = [
+            (_dist_key(v, sl, s), (p, v, sl))
+            for p, v, sl in XA
+            if _faces(p, c, -1) and _side(v, sl, s) == side
+        ]
+        for f, vf, slf in _nearest(far):
+            if not _below_d(vf * vf, c, tu2):
+                continue
+            for vc, slc in _partners(f, vf, slf, XB, ra, rb, t, s, role, c):
+                for vq, slq in foot:
+                    dv = vc - vq
+                    if _side(dv, slc - slq, s) == -side:
+                        fails.add(8)
+                    elif _rel_fails(vf * vf, dv * dv, c):
+                        fails.add(cause)
+
+
+def _narrow_pass(A, ra, B, rb, t, role, fails):
+    """One pass (A's served pieces against B): every test point of every served piece of
+    positive length whose two ends are at depth >= t.
+    """
+    for k, lk in enumerate(A["lab"]):
+        a, b = ra["a"][k], ra["b"][k]
+        if lk != SERVED or (a[0] == b[0] and a[1] == b[1]):
+            continue
+        cut, S = A["cut"], ra["s"]
+        if not (depth_at_least(a, S, cut, t) and depth_at_least(b, S, cut, t)):
+            continue
+        u = (F(b[0]) - F(a[0]), F(b[1]) - F(a[1]))
+        L2 = u[0] * u[0] + u[1] * u[1]
+        PA = _frame_pieces(ra, A["lab"], a, u, L2)
+        PB = _frame_pieces(rb, B["lab"], a, u, L2)
+        xs = sorted({x for p in PA + PB for x in (p[2], p[4]) if 0 < x < L2} | {F(0), L2})
+        tu2 = F(t) * F(t) * L2
+        for i, x in enumerate(xs):
+            for s in (-1, 1)[i == 0 : 2 - (i == len(xs) - 1)]:
+                _narrow_at(PA, PB, ra, rb, t, role, x, s, tu2, fails)
+
+
+def _end_foot(p, a, b):
+    """The nearest point of [a, b] to p: (p, a, None) an end, (p, a, b) a foot inside."""
+    if (a[0] == b[0] and a[1] == b[1]) or sign_dot(a, p, a, b) <= 0:
+        return (p, a, None)
+    return (p, b, None) if sign_dot(b, p, a, b) >= 0 else (p, a, b)
+
+
+def _nm(x, conv=float):
+    """(N, M, |N|'s magnitude) of the squared distance N / M of _end_foot's x in conv's
+    arithmetic: |p - a|^2 / 1 to an end, ((b - a) x (p - a))^2 / |b - a|^2 to a foot.
+    """
+    p, a, b = x
+    wx, wy = conv(p[0]) - conv(a[0]), conv(p[1]) - conv(a[1])
+    if b is None:
+        n = wx * wx + wy * wy
+        return n, conv(1), n
+    ux, uy = conv(b[0]) - conv(a[0]), conv(b[1]) - conv(a[1])
+    return (ux * wy - uy * wx) ** 2, ux * ux + uy * uy, (abs(ux * wy) + abs(uy * wx)) ** 2
+
+
+def _closer(x, y):
+    """x's squared distance below y's, exactly (degree 6)."""
+    (nx, mx, ax), (ny, my, ay) = _nm(x), _nm(y)
+
+    def exact():
+        (ex, fx, _), (ey, fy, _) = _nm(x, F), _nm(y, F)
+        return ex * fy - ey * fx
+
+    return _sign(nx * my - ny * mx, ax * my + ay * mx, 6, exact) < 0
+
+
+def _approach(P, r):
+    """THE CLOSEST APPROACH (CLAUSE-3D v3 6): the least squared distance (a Fraction)
+    between reading r's served pieces and the own-sheet pieces of any other conductor
+    (GROUND, OTHER), 0 where two meet; None when the key has none of either.
+    """
+    S = [(r["a"][k], r["b"][k]) for k, l in enumerate(P["lab"]) if l == SERVED]
+    O = [(r["a"][k], r["b"][k]) for k, l in enumerate(P["lab"]) if l in (GROUND, OTHER)]
+    best = None
+    for a, b in S:
+        for c, d in O:
+            if _orient(a, b, c) * _orient(a, b, d) < 0 and (
+                _orient(c, d, a) * _orient(c, d, b) < 0
+            ):
+                return F(0)  # a proper crossing
+            for x in (
+                _end_foot(a, c, d),
+                _end_foot(b, c, d),
+                _end_foot(c, a, b),
+                _end_foot(d, a, b),
+            ):
+                if best is None or _closer(x, best):
+                    best = x
+    if best is None:
+        return None
+    n, m, _ = _nm(best, F)
+    return n / m
+
+
+def narrow3d(A, ra, B, rb, t, role=MERGED):
+    """THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D v3; rulings P6-R52, P6-R56, P6-R59):
+    the two layouts compared on the same cut line, both ways, between edges that face each
+    other within the width's angle (acos(176 / 177) a gap, acos(53 / 54) a strip). 0 when
+    it holds, else the cause index into CAUSES3D: 1 (a coordinate or t beyond the clause's
+    domain), then the first of 8 (narrow content), 9 (gap-rel), 10 (strip-rel), 11
+    (approach-rel: the closest approach to another conductor, v3 6) met in the pair.
+    """
+    xs = [x for r in (ra, rb) for v in (r["a"], r["b"]) for pt in v for x in pt]
+    if not t <= CLAUSE3D_MAX or any(abs(x) > CLAUSE3D_MAX for x in xs):
+        return 1
+    fails = set()
+    _narrow_pass(A, ra, B, rb, t, role, fails)
+    _narrow_pass(B, rb, A, ra, t, role, fails)
+    qa, qb = _approach(A, ra), _approach(B, rb)
+    if qa is not None and qb is not None:  # one key NONE: no test (K4's), as a partner's
+        for q0, q1 in ((qa, qb), (qb, qa)):  # each key's pass on its own approach
+            if _below_d(q0, GAP_C, F(t) * F(t)) and _rel_fails(q0, q1, GAP_C):
+                fails.add(11)
+    return min(fails, default=0)
 
 
 # ---- THE 2D READING (5.2 with E1, E2) ----

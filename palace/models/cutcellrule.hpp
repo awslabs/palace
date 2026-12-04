@@ -110,7 +110,10 @@ using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilo
 // CALLER 1, THE BUILDERS' LEGS: at levels 2 and 3, the cell matrix M_ij = 1/2 INTEGRAL over
 // the cell of eps grad phi_i . grad phi_j over the fields phi_i (local vectors of the H1
 // space, every source a leg holds), and the cell's volume and first moments [1, x, y, (z)]
-// (density 1), summed over the processes of the space.
+// (density 1), summed over the processes of the space. In an axisymmetric (r, z) run
+// (Mesh::IsAxisymmetric) every rule point carries the revolution measure 2 pi x, as
+// Palace's domain integrals: the matrix, the volume and the moments are the revolved
+// cell's.
 struct CellMatrix
 {
   std::array<mfem::DenseMatrix, 2> matrix;
@@ -118,13 +121,16 @@ struct CellMatrix
 };
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
-                              const Permittivity &epsilon, const CellIndicator &cell);
+                              const Permittivity &epsilon, const CellIndicator &cell,
+                              bool axisymmetric = false);
 
 // CALLER 2, THE DEVICE SIDE: E_dev(C) = 1/2 INTEGRAL over each cell of eps |grad phi|^2 of
-// a solved potential at levels 2 and 3, summed over the processes ([cell][level]).
+// a solved potential at levels 2 and 3, summed over the processes ([cell][level]); the same
+// revolution measure as caller 1 in an axisymmetric run.
 std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
                                                 const Permittivity &epsilon,
-                                                const std::vector<CellIndicator> &cells);
+                                                const std::vector<CellIndicator> &cells,
+                                                bool axisymmetric = false);
 
 }  // namespace palace::cutcell
 
