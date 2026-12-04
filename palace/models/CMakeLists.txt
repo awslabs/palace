@@ -34,6 +34,9 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2problems.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2library.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2lookup.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2handover.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2walk.cpp
@@ -77,4 +80,6 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/timeoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/waveportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/waveportreducedmodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/cutcellrule.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/cutcelloutput.cpp
 )
