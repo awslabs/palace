@@ -20,7 +20,7 @@ class LabelPartition(unittest.TestCase):
         same = [(lb, 52 if cb == 55 else cb, g) for lb, cb, g in RENUMBERED]
         self.assertEqual(cut.label_partition(same), ({52}, {}, {}, None))  # the identity: no map
 
-    def test_a_split_on_own_pieces_builds_with_two_own_conductors(self):  # R33: sct m28716, m28722's form
+    def test_a_split_on_own_pieces_builds_with_two_own_conductors(self):  # R33: designk m28716, m28722's form
         e = [(2, 0, [0]), (6, 0, [0]), (2, 36, [36]), (1, 0, [0]), (1, 0, [36]), (0, 0, [36])]
         self.assertEqual(cut.label_partition(e), ({0, 36}, {}, {0: [0, 36]}, None))
 

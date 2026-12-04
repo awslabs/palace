@@ -63,7 +63,7 @@ copy), the distinct faces by their sorted canonical vertex sets, the segments by
 pairs and the vertices by first appearance in segment order. The whole manifest apart from
 `Statistics` is therefore byte-identical at any rank count and for any gathered order of the
 crack copies (the first-encounter numbering had permuted 2,647 segment-table entries between
-np8 and np192 on DS-SCT-002). The metal faces are gathered on the root only, the perimeter and
+np8 and np192 on DESIGN-B). The metal faces are gathered on the root only, the perimeter and
 the identification are computed on the root and the compact results (segments, vertices; the
 feature list, segment and vertex tables, exclusions) are broadcast; every rank receives only
 its own retained facets. No rank other than the root holds the gathered faces, the global
@@ -118,7 +118,7 @@ smaller endpoint.
    the mesh-coarseness diagnostic at the same 0.05 R), so a sub-noise joint is a chord joint
    of a curve the correction cannot resolve — one constant for the noise threshold, the arc
    diagnostic, the extraction, the identification's end-joint test, the census and the
-   audit mirror; (ii) sub-nm mesh slivers (the 1-2 nm flux-line segments of DS-SCT-002 whose
+   audit mirror; (ii) sub-nm mesh slivers (the 1-2 nm flux-line segments of DESIGN-B whose
    roundoff directions turned by more than 1 deg and fragmented the stacks under the angular
    threshold, A8 2.1 mm) are bounded by c / 2 whatever their turn, a U-turn included
    (tan(pi / 4) = 1); (iii) spline steps of 1-6 deg on 1-5 um chords (0.5-2.6 R at R 1.9)
@@ -159,7 +159,7 @@ smaller endpoint.
    distance of an event core (distance from the vertex to a core < 2R: its radius-R window
    overlaps the core's radius-R ball) joins the cluster together with its own window
    (`VertexJoinsClusterOverR` = 2; decision 82(1), 2026-09-25: the former 3R join was the one
-   distance differing from 2R and joined the L2 junction regions of DS-SCT-002 to the L1
+   distance differing from 2R and joined the L2 junction regions of DESIGN-B to the L1
    flux-loop ends 2.4R below; an acute corner whose arms interact from 2R along the arms is
    now a corner feature next to a separate arm cluster, abutting at R along each arm).
    **Arc rule — the CONCYCLICITY form (USER decisions 121 / 122, 2026-09-28; amends the
@@ -173,7 +173,7 @@ smaller endpoint.
    `ArcFitToleranceOverR` = 1e-3 (the signature parameter tolerance)** — whatever the chord
    sagitta. "We do not want to artificially classify curves as corners": a coarsely meshed
    design curve is the curve it discretises (the transmon's 38.9 um CPW bends at 11-16 deg
-   per chord, sagitta 0.09-0.20 R, are bends again; DS-OSC-003's 4 / 6-chord meanders are
+   per chord, sagitta 0.09-0.20 R, are bends again; DESIGN-E's 4 / 6-chord meanders are
    bends), and its coarseness is REPORTED: the largest chord sagitta rho (1 - cos(central
    angle / 2)) of every arc is recorded (`Arcs[].MaxChordSagittaOverR`, on the 1e-6 R
    signature grid) and the manifest's `MeshCoarsenessWarning` lists the arcs whose recorded
@@ -207,7 +207,7 @@ smaller endpoint.
    neighbouring joint or the path end, the rigid-run joint — never the adjacent mesh
    segment: inserting collinear vertices on a chord is a geometric no-op and the reading must
    not depend on it. Until 2026-10-02 the test read the far end of the mesh segment, so a
-   coarse round pad whose lead attaches through joints above the turn cap (DS-CTX-003 C4:
+   coarse round pad whose lead attaches through joints above the turn cap (DESIGN-D C4:
    r 23 um, eight 43-deg chords, sagitta 0.86 R; the ground's r 36 hole) was a bend over
    its interior joints on the chip mesh (one mesh edge per design chord: the attach joint
    is on the circle) and sharp corners on the thin window mesh subdividing the same chords
@@ -260,12 +260,12 @@ smaller endpoint.
    edge and its range is no arc (`ChordsResolved`, applied to the tangent circle, the
    least-squares bend and the closed circle alike; the python audit mirror `perimeter.
    arc_groups` carries the same clause since 2026-10-02 — without it the audit's A1 vertex
-   census still fitted the false bends and, at the DS-CTX-003 loop ends, read a 2-chord
+   census still fitted the false bends and, at the DESIGN-D loop ends, read a 2-chord
    1.0 um fillet into one, 8,486 vs the classifier's 8,490 rounded corners): a 5,500 um straight trace edge whose
    ends carry two 1.2 / 2.4 deg joints on 12 um pieces — the first chords of the bends the
    run enters, exactly concyclic by mirror symmetry — read as a 132 mm bend bowing 15 R off
    the metal, and the arc-aware cluster geometry found that bow within 2R of the parallel
-   ground edge 16 um away (DS-OSC-003: 3.9 mm of false 2-edge clusters; DS-SCT-002: 2.1 mm).
+   ground edge 16 um away (DESIGN-E: 3.9 mm of false 2-edge clusters; DESIGN-B: 2.1 mm).
    For an inscribed polyline of equal chords the joint's implied sagitta and the chord
    sagitta are one quantity, so a uniformly chorded arc passes iff its joints are real or
    its chords are below the resolution: no new threshold enters. On a closed path the
@@ -292,7 +292,7 @@ smaller endpoint.
    **Sagitta form of USER decision 117(4) (2026-09-28, amended above):** membership required
    every chord's sagitta strictly below `SagittaOverR` R on the 1e-6 R grid and no joint-turn
    threshold; it read the transmon's CPW bends as 387 corners of 164-175 deg (no library
-   coupons), DS-OSC-003's meanders as 135 / 150 deg corners and, with its 1 deg angular noise
+   coupons), DESIGN-E's meanders as 135 / 150 deg corners and, with its 1 deg angular noise
    threshold, the chips' spline joints as 24k / 15k corners of 150-180 deg (840 / 763 distinct
    angles) and sub-nm slivers as stack-fragmenting corners (user-decisions-117-sagitta):
    the reason for decisions 121 / 122.
@@ -304,12 +304,12 @@ smaller endpoint.
    5 % of the radius) was an arc; a closed loop starts its scan after its longest piece
    (kept). **Amendments of decision 85(1) (2026-09-26):** (i) a piece of 2R or longer
    stopped the arc only when either of its joints was a corner-class turn (> 30 deg), a long
-   piece between sub-corner joints being a chord of a smooth polyline bend (DS-SCT-001's
+   piece between sub-corner joints being a chord of a smooth polyline bend (DESIGN-A's
    367 / 371 / 373 um route bends meshed with 4 um chords = exactly 2R at R = 2 um), and in
    that long-chord regime the scan stopped at the first failed fit — superseded by the
    sagitta cap; (ii) a BEND's circle (radius >= R) is the algebraic least-squares fit of its
    joint vertices where the arms are not tangent (0.5 % radius error and a 0.8 um centre
-   offset of the tangent construction on DS-SCT-001's 370 um bends), a rounded corner keeps
+   offset of the tangent construction on DESIGN-A's 370 um bends), a rounded corner keeps
    the tangent-length radius — kept, with the four-joint minimum and the end-joint rule
    above; (iii) a closed path whose joints all turn one way through 360 deg on one circle (a
    round pad, hole or via) is ONE arc of total turn 2 pi and a bend of exact radius whatever
@@ -327,7 +327,7 @@ smaller endpoint.
    serialisations {forward, backward} is orientation invariant (a mirrored or reversed path
    scanned the other way gives key(forward') = key(backward)) and the comparison picks the
    congruent set whatever the input orientation (restated, review fix-4 m-C); the
-   former serialisation of absolute centre coordinates was not, and on DS-SCT-001 mirrored
+   former serialisation of absolute centre coordinates was not, and on DESIGN-A mirrored
    it chose the other chopping of a spline route bend into exact-fit arcs, which moved a
    curved-class boundary by 0.036 um, a cluster core by 0.12 um and a cluster boundary by
    0.03 um (review fix-3 m2; fixed 2026-09-26, the mirrored manifest is now byte-identical
@@ -364,9 +364,9 @@ smaller endpoint.
    short chords, where it chopped exact 1 deg polylines: retired); a bend kept the
    tangent-length circle when every joint lay on it within 10x the parameter tolerance, else
    the least-squares circle (now: the tangent circle when the joints lie on it within the fit
-   tolerance itself, else the least-squares bend). Gates (`permute_msh2.py`): DS-SCT-001 and a synthetic stack
+   tolerance itself, else the least-squares bend). Gates (`permute_msh2.py`): DESIGN-A and a synthetic stack
    renumbered (seeded node / element permutation) give identical manifest content; mirrored
-   in x, DS-SCT-001 and the stack suite give identical content with every
+   in x, DESIGN-A and the stack suite give identical content with every
    `SpatialEdgeCluster` chirality negated (the mirror gate, decision 88); rotated by 37 deg
    about the plan-view normal (`--rotate-degrees`), the 42 closed filleted loops of the
    fillet gate give identical coordinate-free content and digest (the closed-loop rotation
@@ -447,7 +447,7 @@ smaller endpoint.
    hairpin whose strip is exactly 2R wide (`hairpin-rho1p5-g1`) reads a rounded corner plus a
    curved edge on every mesh (the concentric design circles are 2R apart: no event, the strict
    rule), where the inscribed chords used to dip below 2R and form a mesh-dependent cluster
-   (the recorded knife edge, resolved on the design geometry); DS-SCT-001's three CPW
+   (the recorded knife edge, resolved on the design geometry); DESIGN-A's three CPW
    termination clusters go from 337 / 337 / 379 chord edges (three hashes) to 29 / 29 / 33
    edges with 13-14 arc portions (two of them one hash: the same design box).
 4. **Vertex features.** A corner (2 chains, a joint that is not noise under the geometric
@@ -488,7 +488,7 @@ smaller endpoint.
    tolerance by construction, and no worse than the former 1e-6 R join. Why the tolerance
    and not the signature grid:
    the former rule joined only pieces at or below `SignatureLengthQuantumOverR` x R = 1e-6 R
-   (DS-SCT-001's three `CurvedSameConductorStrip` records of 1.6e-7 um in total), a knife-edge
+   (DESIGN-A's three `CurvedSameConductorStrip` records of 1.6e-7 um in total), a knife-edge
    the stage-1 S1p window missed by 2.3 %: its 4-edge flux-line stack's claim on two members
    started at s = 1.9435e-6 um = 2 um x the 9.7e-7 rad near-parallel tilt of the window set
    (the foot of the neighbour edge's cut end at the y = -200 truncation cut), the 1.0229e-6 R
@@ -496,7 +496,7 @@ smaller endpoint.
    sample placed on it pointed its lateral axis along the segment and the
    `ParallelEdgeCluster` placement failed closed, `LongitudinalCellOffsets` |cos| 0.0627) and
    its twin read as a 2e-6 um `IsolatedEdge`; the same class sat in the E1 windows S1 / S1p /
-   S4 and a 3.9e-4 um cluster portion of CTX C1. The tolerance is the length below which the
+   S4 and a 3.9e-4 um cluster portion of DESIGN-L C1. The tolerance is the length below which the
    signature contract already treats two readings as one ("Signature tolerance and library
    grouping" under item 7), so nothing a
    coupon could distinguish is merged; the placement's `MFEM_VERIFY` stays as the fail-closed
@@ -581,7 +581,7 @@ smaller endpoint.
      rule the translational stage grouped the runs on the 1e-9 grid while the two other
      stages skipped rigid pairs within the cosine tolerance, so runs tilted by between
      1e-9 and 1.4e-4 rad — a mesh-noise wobble of 1.8e-4 um over a 186 um chip edge next
-     to an exactly axis-aligned partner — were paired by NEITHER: the DS-SCT-002 flux
+     to an exactly axis-aligned partner — were paired by NEITHER: the DESIGN-B flux
      lines read as a 3-edge stack plus an isolated fourth edge facing it at 1.05 R over
      12 x 175.7 um (stage-0 E8-1)) are sampled over
      their candidate facing regions — the points within `PairCandidateReachOverR` = 2 (1 + 0.05)
@@ -614,7 +614,7 @@ smaller endpoint.
      USER decision 184 (3) as approved): the curvature rule spreads every joint's turn over
      its two half-runs, so a 0.1 deg taper kink between a 200 um lead and a 400 um taper run
      makes kappa > 0 over 100 um of the lead; the former "bends where kappa > 0" test with a
-     window of the whole run length read the taper from the lead (the DS-CTX-003 532 um
+     window of the whole run length read the taper from the lead (the DESIGN-D 532 um
      1 / 2 / 1 um stacks read 2.2 / 2.7 / 2.0 um once the sub-piece rule below stopped
      averaging the exact samples only; the straight leads of the re-mesh gate's 10 R curved
      stacks were mesh-dependent). The half-run spreading itself is unchanged: it is the
@@ -630,7 +630,7 @@ smaller endpoint.
      recorded discretisation ambiguity w (1 / cos(turn / 2) - 1) (4e-5 w at 1 deg per vertex,
      1e-3 w at 5 deg, 9e-3 w at 15 deg): a CPW gap of exactly 2R along a bend is isolated
      edges like a straight one, and a gap of 2R - 1e-3 R interacts only where the joint turn
-     is below 2 acos(1 - 5e-4) = 3.6 deg (DS-SCT-001's 4 um gaps at R = 2 um read 3.9998
+     is below 2 acos(1 - 5e-4) = 3.6 deg (DESIGN-A's 4 um gaps at R = 2 um read 3.9998
      mid-chord along its 250 um bends (1.1 deg joints) and had formed three clusters of
      874-1,184 edges claiming every strip; its pairs read 3.999-4.200 over the whole facing
      region because of the tee / port ends, which a global constancy test rejected). An interacting portion set claims both
@@ -663,7 +663,7 @@ smaller endpoint.
      interactions of a locally constant portion are never events, whether or not it
      interacts, so the concentric chords of a bend never form a spatial cluster and nothing
      is omitted as "nonparallel".
-   Phase 4 refinements found by the patch construction on DS-SCT-001 (2 um trace between
+   Phase 4 refinements found by the patch construction on DESIGN-A (2 um trace between
    2 um gaps: trace + gap = 2R): (i) "not beyond either end of the other chain" is local —
    past the end plane along the outward tangent AND within the reach of that end (the
    half-plane alone is right for a straight partner but past the end plane of a bent route
@@ -679,7 +679,7 @@ smaller endpoint.
    open (PENDING, supervisor): a bent CPW narrower than 2R is a multi-chain neighbourhood
    (ground - gap - trace - gap - ground within 2R) that the pairwise bent rule cannot
    express and the translational component rule only covers for straight runs; on
-   DS-SCT-001 this leaves knife-edge pieces at exactly 2R across the trace whose two sides
+   DESIGN-A this leaves knife-edge pieces at exactly 2R across the trace whose two sides
    read differently (unequal chords: 7.5 um ground chords against 4 um trace chords) — the
    patch construction refuses such a pair (its sides do not face each other at its
    separation within 10 %, twice the pair tolerance) and reports it — RESOLVED by the
@@ -729,7 +729,7 @@ smaller endpoint.
    decides by feature id (`Diagnostics.SamePriorityClaimOverlaps` = 0 is gated). The chord
    reading of a locally constant sample takes the window maximum over the locally CONSTANT
    samples only (the window of a full chord crossing a taper kink read 2.15 - 2.7 um for a
-   2 um gap on DS-SCT-001 and formed a separation group of its own). **Self-pairing:** a chain
+   2 um gap on DESIGN-A and formed a separation group of its own). **Self-pairing:** a chain
    folding back onto itself pairs with itself: every point of a run is a candidate and its
    partner is the closest point of the chain at least `SelfPairNeighbourhoodOverR` = pi R of
    arc length away (on the tightest bend, radius R, the chord reaches 2R after half a turn =
@@ -741,7 +741,7 @@ smaller endpoint.
    2R (legs closer than 2R have an inner fold below R = a rounded corner whose arms are
    distinct chains); the rule applies to non-circular folds of sub-noise joints (no arc
    fits) and to convergent legs. Tried and rejected (2026-09-25): making a rounded corner's
-   foreign concentric neighbour event-eligible turned each DS-SCT-001 flux-loop end into one
+   foreign concentric neighbour event-eligible turned each DESIGN-A flux-loop end into one
    160 um cluster (the event set of a chain facing an arc reaches sqrt(3) R past the tangent
    points, the R balls another R, and the cores merged with the trace-junction clusters 1.5 R
    away); a rounded corner stays a vertex whose concentric neighbour is a constant non-event,
@@ -755,7 +755,7 @@ smaller endpoint.
    its midpoint only, so it is a lower bound of the piece's true maximum separation, exact
    for a monotone taper (the recorded case) and for a constant pair: a slow taper's wider end
    is still facing — with the
-   mean alone DS-CTX-003's flux-line launchers, 1 -> 6 um over 560 um, lost the inner gap's
+   mean alone DESIGN-D's flux-line launchers, 1 -> 6 um over 560 um, lost the inner gap's
    pair where the outer links ended and read four isolated edges at 3.7 um, decision 103 /
    review m11; the synthetic `stack-taper-through-2R` is the reproducer); the assembly
    accepts a foot within the reach only along a link already decided interacting. **Facing gates (audit A8, `facing_check.py`):** the length of
@@ -769,7 +769,7 @@ smaller endpoint.
    tested, the own sides are the portions plus the member chains within the feature's
    reach, and the `ClusterNeighbour` / `VertexNeighbour` exemptions are gone). Gate on synthetic stacks (straight k = 3..6 symmetric / asymmetric / around
    2R / wide ground, curved k = 3..6 at rho / R = 3, 8, 30, taper, U-ring, hairpins, kinked
-   hairpin: 33 / 35 layouts, 2 meshes not loadable), DS-SCT-001 (three 4-edge stacks of 2.2 /
+   hairpin: 33 / 35 layouts, 2 meshes not loadable), DESIGN-A (three 4-edge stacks of 2.2 /
    1.2 / 3.2 mm, isolated facing 676 -> 0 um unexcluded), transmon, two-transmon chain.
    Limitations recorded: a taper faster than 5 % per 2R is events (a cluster), a slower one
    is a pair described by its mean separation (a slow taper crossing 2R is split at the
@@ -793,7 +793,7 @@ smaller endpoint.
    parameter tolerance (the centre offset bounds the error of the difference; two local
    circles of a spline fitted piecewise are not concentric). **Separation of a sub-piece and
    of a link (decision 85(1) as AMENDED by USER decision 184 (3), 2026-10-01; the stage-0
-   E8-7 finding: DS-CTX-003 launcher strips 3.68-3.79 um wide keyed as the 2.0 um strip,
+   E8-7 finding: DESIGN-D launcher strips 3.68-3.79 um wide keyed as the 2.0 um strip,
    `ExactParameters` true, over 36 x ~46 um).** A piece's separation reflects its OWN
    geometry. The straight reading (a) is exact at a sample only where the sample's foot is
    the perpendicular projection onto the partner run (closest-point distance = line
@@ -951,7 +951,7 @@ smaller endpoint.
    1e-3 R and the interior nodes placed by Gmsh's Delaunay algorithm, as the re-mesh gate's
    Delaunay variant; the former 1 %-of-chord vertex noise, 1.0-1.6e-2 R on the long chords
    of the q = 5-9 bends, was a different geometry under the exact-parameter contract) give the same
-   topology keys and parameters within the tolerance; DS-SCT-001's three identical 2 / 2 / 2
+   topology keys and parameters within the tolerance; DESIGN-A's three identical 2 / 2 / 2
    um routes give ONE key (0 / 1 / 2 / 3 R exactly, chirality 0; before: three keys 0.04-0.6 %
    apart).
    **Cluster extension (decision 85(2), 2026-09-26; review M4; the "across" wording ratified
@@ -1017,7 +1017,7 @@ smaller endpoint.
    5ed91f8890c0 (38 edges, 197.8757 um). Two broader forms were tried the same day and
    rejected: the two-sided class alone (left the stack-end piece inside the loop end's
    coupon volume, which the ownership record below lists) and the "ball only" form (any
-   stretch adjacent to a cluster and within its ball: it ate 10 identity cells — DS-SCT-001
+   stretch adjacent to a cluster and within its ball: it ate 10 identity cells — DESIGN-A
    +43.6 um of cluster, the arc bar of syn-arc-r5-step20, the gap middles of the
    syn-gap-different cells — and the bent-strip halves of the translational mortar strip
    test). A translational stretch the rule leaves inside a spatial coupon's volume is
@@ -1236,20 +1236,20 @@ smaller endpoint.
    (a sub-tolerance inconsistency of an exact-match cluster signature's last piece). The
    alternative — testing the closure before applying — was tried and rejected (2026-09-26):
    it left the sub-tolerance unclaimed remainder as isolated slivers facing the cluster metal
-   (DS-SCT-001: a 0.24 nm `IsolatedEdge` failing the A8 facing gate), and recomposing after
+   (DESIGN-A: a 0.24 nm `IsolatedEdge` failing the A8 facing gate), and recomposing after
    the last application re-creates such slivers at the moved cut images (the 1 nm slivers
-   of DS-SCT-002's passes 3-15). (DS-SCT-001: 2 passes, 127 portions, 44.7 um; transmon
+   of DESIGN-B's passes 3-15). (DESIGN-A: 2 passes, 127 portions, 44.7 um; transmon
    12.8 um; two-transmon chain 25.6 um — the former `ClusterNeighbour` lengths plus the
-   recomposed pair-side pieces; DS-SCT-002 at R 2.1: pass 1 absorbed everything, passes
+   recomposed pair-side pieces; DESIGN-B at R 2.1: pass 1 absorbed everything, passes
    3-15 had re-cut 1 nm slivers for 8 s each). The pair / stack claimed length satisfying
    the SAME across rule (within 2R of a cluster's claimed perimeter or a free vertex
    feature's window, faced across, outside the through-vertex zones of non-member vertices;
    `ExtendClusters` evaluated on the pair / stack claims without absorbing) is the
    *stack-end third body*, reported as `Diagnostics.StackEndThirdBodyLength`
-   (`Diagnostics.StackEndThirdBodyRule`; DS-SCT-001: 155 um) and sampled by the facing gate
+   (`Diagnostics.StackEndThirdBodyRule`; DESIGN-A: 155 um) and sampled by the facing gate
    as the pair-side class `StackEndThirdBody` (0.5 R samples, across = the facing direction
    within 60 deg of the sample normal, the through-vertex zones excluded first: the two
-   readings are one definition, review fix-3 m5). **Why the two readings differ on DS-SCT-001
+   readings are one definition, review fix-3 m5). **Why the two readings differ on DESIGN-A
    (reconciled interval by interval, review fix-4; `PALACE_IDENTIFICATION_DEBUG_EXTENSION`
    dumps the measured intervals, `facing_check --excluded-samples` every excluded sample):**
    every gate sample read as `StackEndThirdBody` or `ThroughVertex` lies INSIDE an analytic
@@ -1282,7 +1282,7 @@ smaller endpoint.
    and for pair / stack sides only `StackEndThirdBody` and `StackEndRecomposition` (facing
    another pair / stack that shares a member chain: the route's cross-section recomposed at a
    stack end or class boundary, the partner's foot across the cut; sub-chord lengths,
-   DS-SCT-001 2.1 um), each with its length. The `StackEndRecomposition` exemption is
+   DESIGN-A 2.1 um), each with its length. The `StackEndRecomposition` exemption is
    BOUNDED (review fix-3 m4): a recomposition is a sub-chord event, so one site (one ordered
    pair of features) may exempt at most `STACK_END_RECOMPOSITION_SITE_CAP_OVER_R` = 1 R and
    the manifest at most 1 R per pair / stack feature involved in total; beyond either cap
@@ -1291,19 +1291,19 @@ smaller endpoint.
    total and largest site are reported in R. The per-site cap is the OPERATIVE bound (review
    fix-4 m-D): with every site at most 1 R the per-feature total can only bind when one
    feature carries more than one site per involved feature, so the total is reported against
-   its cap but the site cap is what refuses a route-long recomposition (DS-SCT-001: 4 / 5
+   its cap but the site cap is what refuses a route-long recomposition (DESIGN-A: 4 / 5
    sites, largest 0.38 / 0.43 R, total 1.05 / 1.30 R at R 2.0 / 1.9). One further recorded
    exemption of the isolated gate (2026-09-26; NARROWED and ratified by decision 89):
    `SubToleranceFeature` — an isolated / curved PORTION shorter than the signature parameter
    tolerance 1e-3 R that is an unclaimed remainder, i.e. bounded on both sides along its run by
-   OTHER features' claims (DS-SCT-001 at R 1.9: one 0.18 nm `IsolatedEdge` piece between a
+   OTHER features' claims (DESIGN-A at R 1.9: one 0.18 nm `IsolatedEdge` piece between a
    `SameConductorGap` claim and a `SpatialEdgeCluster` claim on one segment, facing the
    neighbouring route at 2.0 um), or a WHOLE isolated / curved feature shorter than 1e-3 R; it
    has no resolvable parameter, the exemption is bounded to 1e-3 R per such portion and their
    count is reported. A sub-tolerance MESH SEGMENT inside a long isolated edge — its run
    neighbours claimed by the same feature — is an ordinary portion of that feature and is NOT
    exempt (the former per-segment predicate exempted 896 whole 1-2 nm segments of one 2,898 um
-   `IsolatedEdge` on DS-SCT-001 at R 2.0, none of them facing; under the narrowed rule 0 exempt
+   `IsolatedEdge` on DESIGN-A at R 2.0, none of them facing; under the narrowed rule 0 exempt
    portions at R 2.0 and 1 at R 1.9, both gates PASS). Since the sliver rule of item (b) 5
    (decision 222) such sub-tolerance remainders join their adjacent portion in the
    identification itself, so the exemption is expected to count 0 on every manifest of this
@@ -1331,7 +1331,7 @@ smaller endpoint.
    both recorded here as the two non-2R constants that remain, neither decides an
    interaction. Recorded taper residual: the chord reading is the window MAXIMUM over R (a
    full chord on a curved chain), so along a slow taper a pair ends where that maximum
-   reaches 2R — up to slope x window before the strict local crossing (DS-CTX-003 launchers:
+   reaches 2R — up to slope x window before the strict local crossing (DESIGN-D launchers:
    0.03-0.13 um = 4-16 um along the edge; audit A8 81.8 um at 5 sites after the fix, 529.5 um
    at 10 sites before); a rule question for the USER list, not a threshold to add here.
    **Port rule (decision 82(5)).** Ports are not metal: a one-sided perimeter segment
@@ -1382,7 +1382,7 @@ chirality; a rotated or translated copy yields the same signature and chirality.
 clusters tie between equivalent frames and produce the same string. Cost recorded (phase 3,
 PENDING): the frame search serialises the cluster once per distinct portion direction — O(directions x
 portions log portions) JSON serialisations — so a cluster of ~1,000 edges with ~1,000 distinct
-directions (DS-SCT-001 before the pair-along-bend fix) took ~290 s; chip-scale clusters need a bounded
+directions (DESIGN-A before the pair-along-bend fix) took ~290 s; chip-scale clusters need a bounded
 frame rule (e.g. candidates restricted to the frames minimising the first serialised entry, an exact
 pruning of the same lexicographic rule). This replaces the representative-event site
 (first closest pair in candidate order), the exhaustive spatial closure (4 x 2R merging) and the
@@ -1555,7 +1555,7 @@ lexicographically smallest key text with the support of each candidate), then on
 reading WITH the rule in that frame makes the record and the key — a rule acting inside every
 candidate would widen a candidate's box and could make its key text sort below the frame of
 record's ("-10.3..." before "-2.9..."), renaming a key whose own frame reads no steep crossing
-(the s7r2 census: a Matched OSC-003 key). Recorded ONLY where
+(the s7r2 census: a Matched DESIGN-E key). Recorded ONLY where
 the rule fired (`SpatialSupport.FaceCrossingTilt` = {`BoundDegrees`, `BoundSource`, `Widenings`
 [{`Pass` (the T2 pass whose clean box was read), `Face`, `P`, `TiltDegrees`, `ShortfallOverR`,
 `PaddingOverR`, `FaceLineOverR` [from, to]}]}; `Growth.Grown` true), so every other record is
@@ -1906,7 +1906,7 @@ ClaimsSignature with a Box / Context or without Portions. The generator's claim 
 (`normalize_geometry`) is half the case's recorded span cap (default 16 R -> 8 R,
 byte-identical). Measured on the stage-2 census (`curved-clusters-20261005/phase1/recensus`):
 with the loop end's allowance (20 R) and 005bec161f6d's (21 R) exactly the four Unboxable keys
-box (MatchedQuanta 0 / 0 / 1 / 1 / 1 on the five SCT windows), everything else unchanged; the
+box (MatchedQuanta 0 / 0 / 1 / 1 / 1 on the five DESIGN-K windows), everything else unchanged; the
 loop end boxes to two contract-3 keys of one topology (S1 / S1p 1b26671c9080, S2p / S3p / S4
 e52df843d197, 8 numbers one quantum apart) that one model resolves (Exact / QuantumNearMatch).
 The allowance VALUES are ratified by decision 317 / STAGE2-PLAN AMENDMENT 3 (the recorded
@@ -2039,7 +2039,7 @@ Consequences (recorded in the manifest under `Library.DecisionQuantization` and
   (< 2R), while the joint vertices lie on circles whose radii differ by g / cos(step / 2) =
   4.033 um at 15 deg and 4.002 um at 5 deg per vertex (> 2R; 3.99815 um at 1 deg, < 2R). The
   identification decides the pair from the fitted-circle separation (the curve reading, so
-  that mid-chord dips of a coarse polyline never create events — DS-SCT-001's 4 um CPW gaps at
+  that mid-chord dips of a coarse polyline never create events — DESIGN-A's 4 um CPW gaps at
   R = 2 um) and reads the 5 / 15 deg bends as isolated edges; the facing gate measures the
   chord distance 3.998 um < 2R and flags 79-139 um (A8 FAIL; the 1 deg variants and every
   2R / 2R + 1e-3 R variant pass, the exact-2R ones as `AtExactly2R`). The two readings of one
@@ -2055,7 +2055,7 @@ the default of the identification tools (`preflight_config.py`, seed
 `seeds/preflight_seed_r1p9.json`; the R 2.1 seed of decision 82(4) is kept for comparison
 runs) is R = 1.9 um — thresholds R 1.9, 2R 3.8, 10R 19 um; the 2D locality study
 (2026-09-26) found R = 1.9 / 2.0 / 2.1 um equivalent within 0.2 % at the knife edge and far,
-so the choice is one of cost: at 1.9 um the 4 um separations stay isolated edges (DS-SCT-002:
+so the choice is one of cost: at 1.9 um the 4 um separations stay isolated edges (DESIGN-B:
 895 um within 1 % of 2R = 3.8 um against 577.6 mm at R = 2.0 um and 7.0 mm at 2.1 um; 2
 stack coupons); the library's `MatchingRadius` stays authoritative and R = 2 um libraries are
 unchanged. So that any design can check its R, the
@@ -2069,7 +2069,7 @@ within 1 % of `ArcMaxJointTurnDegrees` (the arc rule's cap, `ArcMaxJointTurnDegr
 whose LONGER run, read as a chord at the joint's turn, has a sagitta within 1 % of
 `SagittaOverR` R (the mesh-coarseness diagnostic, `ArcSagittaOverR`), each split into the
 below / above sides (samples every 0.5 R); and (USER decision 184 (4), 2026-10-01; the
-stage-0 E6 finding: the DS-CTX-003 loop-end clusters went from 42 to 48 edges at R 1.85 while
+stage-0 E6 finding: the DESIGN-D loop-end clusters went from 42 to 48 edges at R 1.85 while
 every distance band stayed quiet) the **cluster-composition band**
 (`KnifeEdgeCensus.ClusterComposition`): a cluster's membership is the outcome of the whole
 cluster machinery (events, cores, joins, claims, the extension), not of one distance, so the
@@ -2082,7 +2082,7 @@ member vertices (corner / endpoint / junction mesh vertices). The claimed length
 changed clusters is reported on the Below / Above side (Total = both) with the counts
 `ClustersBelow` / `ClustersAbove` of `Clusters`, and in the identification log. Clusters
 that exist only at the other radius are not counted (their perimeter's interaction
-distances are the distance bands' business). DS-SCT-001 at R = 2 um: 7,247 um within 1 % of R
+distances are the distance bands' business). DESIGN-A at R = 2 um: 7,247 um within 1 % of R
 and 7,175 um within 1 % of 2R (the 2 / 2 / 2 um flux lines). The library continuity gate
 (`coupon_library.py continuity`, `qualification-gates.json` LibraryContinuity Version 3, USER
 decisions 117(3) and 2026-09-28 on the decision-117 review MAJOR-2: a pair / stack model
@@ -2114,7 +2114,7 @@ Patch per class (weights in mesh units; `CouponDepth` = the model's longitudinal
 |---|---|---|---|
 | `IsolatedEdge`, `CurvedEdge` | one per quadrature point of every portion (`2 x order` Gauss points) | u = gap direction, v = process normal of the segment | `(s1 - s0) x w_q / CouponDepth` |
 | pairs (`SameConductorGap`, `DifferentConductorGap`, `SameConductorStrip`, `Curved*`) | quadrature on **both** sides, side factor 1 / 2 (the longitudinal measure is the mean of the two sides: exact for a straight pair, the centreline for concentric arcs); at a sample p its foot q on the partner's portions | origin (e1 + e2) / 2, u from the model's first edge e1 toward e2, v = mean process normal; the first edge is the lower side along the feature's lateral axis `Frame.Axes[1]` (the higher one for `Chirality` -1: the canonical orientation is the mirror) | `(s1 - s0) x w_q x 1/2 / CouponDepth` |
-| `ParallelEdgeCluster` | quadrature on every side, side factor 1 / n; origin = the sample's foot on the canonical first side (the sample itself on that side); anchors = the feet on the first side of every conductor label | u = from the origin to its foot on the last side (the local lateral: a stack following straight-like bends turns with them — a feature-wide frame placed the meandering DS-SCT-001 flux-line stacks up to 49 deg off, found by the A10 placement audit), v = mean process normal | `(s1 - s0) x w_q / n / CouponDepth` |
+| `ParallelEdgeCluster` | quadrature on every side, side factor 1 / n; origin = the sample's foot on the canonical first side (the sample itself on that side); anchors = the feet on the first side of every conductor label | u = from the origin to its foot on the last side (the local lateral: a stack following straight-like bends turns with them — a feature-wide frame placed the meandering DESIGN-A flux-line stacks up to 49 deg off, found by the A10 placement audit), v = mean process normal | `(s1 - s0) x w_q / n / CouponDepth` |
 | `ConvexCorner`, `ConcaveCorner` (sharp or rounded), `Endpoint`, `Junction` | one patch at `Frame.Origin` (the vertex or the virtual corner of a fillet) | `Frame.Axes` (below; w = the site's own signed process normal, decision 266) | model weight (1) |
 | `SpatialEdgeCluster` | one patch | a model carrying its `Signature` is built in that Signature's canonical frame and is placed with the identity map (m maps to `F.origin + F.axes^T m`; `F.axes[2]` = the cluster's own signed process normal, decision 266, so the model's w > 0 is the feature's vacuum on a flipped plane too; its stored `Edges`, when present, are verified at library load to lie on the Signature's portions — straight portions as segments, arc portions on their circle — within the signature tolerance, each edge on ONE portion whose relabelled `Conductor` is the edge's and whose `Interfaces` set is the set mapped to the edge's `InterfaceSlot` (a mirror-symmetric geometry with asymmetric labels lands on the portions but is refused), `VerifySpatialEdgesInSignatureFrame`, fail closed); a legacy model without a `Signature` maps a model-frame point m to `F.origin + F.axes^T M.axes (m - M.origin)`, M from `CanonicalClusterSignature` of its stored straight edges | model weight (1) |
 

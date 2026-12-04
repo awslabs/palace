@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# mesher-v5 (E6 fix round): a POCKET THAT COVERS THE WHOLE WINDOW (the CTX-002 pocket cut's windows over its 20-um etched
+# mesher-v5 (E6 fix round): a POCKET THAT COVERS THE WHOLE WINDOW (the DESIGN-C pocket cut's windows over its 20-um etched
 # region) has a floor and no wall inside the box: meshed, with an empty wall group (mesher-v4 refused: "Physical surface
 # pocket_wall_L1 (attribute 11459) is empty"); a pocket inside the window keeps its wall.
 #     julia --project=. test_pocket_covers_window.jl

@@ -872,7 +872,7 @@ constexpr double kSignatureParameterToleranceOverRadius = 1.0e-3;
 constexpr double kSignatureAngleToleranceDegrees = 1.0e-2;
 // The GDS scatter band (identification fix round DESIGN section 4, decisions 1062 / 1075):
 // the corpus's database unit / fracturing grid is 1-5 nm, so a strip or gap width read on
-// one design scatters by several nm around its drawn value (CTX-002 t6_2: two 2.95-um
+// one design scatters by several nm around its drawn value (DESIGN-C t6_2: two 2.95-um
 // strips 6.6 nm apart). (i) A translational feature (SameConductorStrip / SameConductorGap
 // / DifferentConductorGap) with no model within the signature tolerance matches the
 // nearest model of its topology whose separation lies within max(the model's

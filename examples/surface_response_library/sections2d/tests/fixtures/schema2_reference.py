@@ -1306,7 +1306,7 @@ def build_r6(store, idx, W, kind, wid):
     return publish(store, idx, e, A, rec), turned
 
 
-def conv_bldcut(chip="ctx002", model="corner-compound-m1618", run="bldcut-f3-ctx-c-compound-m1618-thick-r"):
+def conv_bldcut(chip="designc", model="corner-compound-m1618", run="bldcut-f3-designl-c-compound-m1618-thick-r"):
     """O2: one corner cut of the device-cut lane (built in its frame F1: frame.json; X already local)."""
     mdir = os.path.join(BC, "runs", "models-f3", chip, model)
     lib = os.path.join(mdir, "lib")
@@ -1353,7 +1353,7 @@ def build_bldcut(store, idx):
 def build_section(store, idx, rep="rep002-F", state="BUILT", not_built=None):
     """O2: one stored section of the section lane (its finest level as the form NONE; THEORY's '@lim' is not this library's);
     state WALL (X4, SCH-R23) or NOT-BUILT (X1, with not_built): the same entry in X1's form, the basis only."""
-    d = os.path.join(BS, "runs", "cover", "build-ctx", "models", rep)
+    d = os.path.join(BS, "runs", "cover", "build-designl", "models", rep)
     Z0, smp, rec = np.load(os.path.join(d, "response.npz")), json.load(open(os.path.join(d, "smp.json"))), \
         json.load(open(os.path.join(d, "record.json")))
     ident = {k: v for k, v in smp.items() if k != "info"}

@@ -24,14 +24,16 @@ from pathlib import Path
 CPW2D = Path(__file__).resolve().parent
 sys.path.insert(0, str(CPW2D))
 sys.path.insert(0, str(CPW2D.parent / "surface_response_identification"))
+sys.path.insert(0, str(CPW2D.parent))  # examples/: lane_names
 import local_pieces as lp  # noqa: E402
 import generate_edge_cluster_response as CLUSTER  # noqa: E402
 import prepare_surface_response_coupons as PLANNER  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
 V3J = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/v3h/stretchfix/local/library/"
        "s2-r1p9-v3-j-local/process-library-local.json")
-S6_CONFIG = ("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/readiness-20261029/idfix/lane-B/local/"
-             "dryrun-f8007abf2a/sct002-S6-thin-preflight-wi/lane/config.json")
+S6_CONFIG = lane_name("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/readiness-20261029/idfix/lane-B/local/"
+                      "dryrun-f8007abf2a/designb-S6-thin-preflight-wi/lane/config.json")
 PALACE = os.environ.get("PALACE_EXECUTABLE")
 LOCK = Path("/tmp/idfix-heavy.lock")
 

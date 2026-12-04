@@ -44,7 +44,7 @@
 # fragment, the FACE GATE: the OCC area of every metal face must equal the polygon's net
 # area (outer minus holes); a hole outside its outer, nested holes, a self-intersecting ring
 # or a hole in the opposite orientation make gmsh build a malformed face silently (the
-# census CHR-012 set carried four ground rings declared as holes of an island). After the
+# census DESIGN-G set carried four ground rings declared as holes of an island). After the
 # fragment, the CONFORMITY GATE: every image of a metal sheet must be shared by exactly two
 # volumes (the substrate and the vacuum), except an image inside a bump footprint column,
 # which is one-sided by construction (the void column); a free or otherwise one-sided image

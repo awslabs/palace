@@ -565,7 +565,7 @@ struct EdgeSegment3D
 
 // Two legacy segments count as parallel up to a cosine deficit of 1e-8, i.e. an angle of
 // sqrt(2e-8) rad, so the overlap of the first projected back onto the second may overshoot
-// the second by that angle times the projected distances (DS-SCT-001: the two edges of a
+// the second by that angle times the projected distances (DESIGN-A: the two edges of a
 // CPW gap along a 250 um bend at 4 um chords differ by 3e-5 to 1e-4 rad); the callers clamp
 // the interval to the second segment. Anything beyond that bound is a genuine
 // inconsistency.
@@ -12022,7 +12022,7 @@ LongitudinalQuadratureCells(const mfem::IntegrationRule &quadrature)
 // threshold (the paired-edge topology's Dot(axis_u, direction) > 0.95 in the 2D and legacy
 // 3D groupings, ~18 deg); anything below it is not a translational frame: the features
 // placement excludes the cell under GeometryFailurePolicy (LongitudinalAxisOutOfTolerance,
-// decision 1419: a 18.9 deg launcher flare admitted as a pair on the CTX-002 production
+// decision 1419: a 18.9 deg launcher flare admitted as a pair on the DESIGN-C production
 // mesh), the Legacy comparison branch fails closed.
 constexpr double kLongitudinalAxisCosineTolerance = 0.95;
 
@@ -12612,7 +12612,7 @@ FeaturePatchSummary BuildFeaturePatches(
   // LongitudinalAxisOutOfTolerance (decision 1419; readiness hardening form, USER 1000 (b)
   // / 1001): the quadrature cells whose placed frame's AxisW lies beyond
   // kLongitudinalAxisCosineTolerance of the sample's own segment (a pair / cluster sample
-  // whose partner chord turns > ~18 deg from its side: the CTX-002 launcher flares), per
+  // whose partner chord turns > ~18 deg from its side: the DESIGN-C launcher flares), per
   // feature: the cells are NOT emitted (their own-edge pre-image joins
   // result.geometry_fallback_cell_portions: kept raw, measured for the share) and one
   // ledger entry per feature is recorded after the placement. Without a ledger the former
@@ -14068,7 +14068,7 @@ FeaturePatchSummary BuildFeaturePatches(
       // conductor. (A feature-wide frame — the first run's tangent and the canonical
       // lateral — placed every patch of a stack that turns, e.g. a flux line meandering
       // through straight-like bends of radius 98 R over 2 mm, with its lateral axis up to
-      // 49 deg off the local perpendicular; the placement audit A10 on DS-SCT-001 found it.
+      // 49 deg off the local perpendicular; the placement audit A10 on DESIGN-A found it.
       // On a straight stack the local frame is the feature frame.)
       const std::vector<FramedPortion> &first_side = *ordered.front().second;
       const std::vector<FramedPortion> &last_side = *ordered.back().second;
@@ -15029,7 +15029,7 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   // H10 / H11c (hardening-2 DESIGN): the former aborts of the extraction are recorded
   // conversions on the preflight and the solve alike (the ledger decides FailClosed).
   surface.record_fallbacks = true;
-  // Root-level perimeter (decision 899, OI-CTX-ARC-ADAPT): on a nonconforming mesh the
+  // Root-level perimeter (decision 899, OI-DESIGN-L-ARC-ADAPT): on a nonconforming mesh the
   // identification sees the root level's perimeter (the initial mesh of the run that
   // refined it), so a saved adapted mesh reproduces the producing run's identification;
   // without refinement-generated vertices nothing changes.
@@ -26321,7 +26321,7 @@ std::vector<SpatialSupportBounds> CollectSpatialSupports(
     // divides every local point by coordinate_scale: `config.matching_radius` is already
     // nondimensional (MatchingRadius / coordinate_scale at the library read), so the
     // corners are scaled back by coordinate_scale first (decision 627 (2): without it the
-    // placeholder's support was 1 / Lc too small, 1 / 1055 on the ctx003-C3 window, and
+    // placeholder's support was 1 / Lc too small, 1 / 1055 on the designd-C3 window, and
     // the continuation ownership read a cell through the frame origin as strictly
     // containing the box).
     std::vector<std::array<double, 3>> box_corners;
@@ -28746,7 +28746,7 @@ std::size_t DomainBoundaryContainmentBlockPoints(MPI_Comm comm)
   // Lane fix-response-memory (decision 1446, C3 / DESIGN s2.5 I-7): the containment
   // test's per-point lists are built for a block of candidates at a time, at most this
   // many points per block (~38 B per point: the 2^23-point block measured 0.32 GB per rank
-  // at QUO-023, PBS 104964). Results-neutral: every block size gives the same exclusions
+  // at DESIGN-H, PBS 104964). Results-neutral: every block size gives the same exclusions
   // (the per-point reductions are elementwise, the per-candidate decision reads its own
   // points). No job of record sets the variable. Round 2a T1 (decision 1475 (1)): the
   // default 2^23 -> 2^20 points (~0.04 GB per rank).
@@ -29073,7 +29073,7 @@ DomainBoundaryExclusions FindDomainBoundaryExclusions(
           points[BlockLocal(point)][1] * coordinate_scale,
           points[BlockLocal(point)][2] * coordinate_scale);
     };
-    // F-6 (readiness hardening-2, decision 1018 Q4; the census QUO-019 strip islands whose
+    // F-6 (readiness hardening-2, decision 1018 Q4; the census DESIGN-I strip islands whose
     // lower edge lies ON the tile wall): a reference neither located nor reflected whose
     // distance to the nearest element box is within the identification's own length
     // tolerance (kSignatureParameterToleranceOverRadius x R, 1.9 nm at R = 1.9 um; the

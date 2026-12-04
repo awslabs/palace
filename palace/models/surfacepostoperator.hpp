@@ -568,7 +568,7 @@ public:
   GetInterfacePartitionedEdgeEnergies(const std::set<int> &indices, const GridFunction &E,
                                       const GridFunction *D,
                                       PerimeterPortionView portions) const;
-  // Diagnostics.UncoveredFeatureEnergy (lane ctx002-miss, decision 1567 (b); diagnostic
+  // Diagnostics.UncoveredFeatureEnergy (lane designc-miss, decision 1567 (b); diagnostic
   // only): the uncovered within-R energy of GetInterfaceUncoveredEdgeEnergies split per
   // TYPE by FEATURE, keyed (type, label). Per type, the exact piece partition of that
   // type's portions (PartitionedEdgePieces, the PatchEnergy pieces) labels every piece by

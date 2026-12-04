@@ -162,7 +162,7 @@ end
     @test_throws r"DIE-METAL" run_thick(data, "bump-off")
 end
 
-# P10b-3 fix (i-a): the ground film runs to the die's edge (SCT corner single vertex m0's
+# P10b-3 fix (i-a): the ground film runs to the die's edge (DESIGN-K corner single vertex m0's
 # shape: L1 all ground, L2's metal = its die): no plane has bare substrate on its die, so
 # substrate_air is empty.
 metal(y1) = [Dict("Conductor" => "ground", "Outer" => rect(0, 80.0, 0, y1), "Holes" => [])]

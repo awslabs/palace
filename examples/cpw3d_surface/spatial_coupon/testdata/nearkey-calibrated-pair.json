@@ -4205,7 +4205,7 @@
    }
   },
   "CouponMesh": {
-   "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/sct002-S3p/build-override/spatial-19-edge-5163ddf143c2/identity.msh",
+   "Path": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/coupons-bc/registration/designb-S3p/build-override/spatial-19-edge-5163ddf143c2/identity.msh",
    "SHA256": "6a1f76055994d9b93147c5fbc0d6ecc0e386147a793ecfb90ab94c4b0fba9d25"
   },
   "BuildGateOverride": {

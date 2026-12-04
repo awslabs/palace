@@ -49,8 +49,8 @@ order of the set fix the Ground / Terminal boundaries and their order on both si
     python3 write_window_es_configs.py fabricated --polygon-set S1p.json --manifest S1p_r10nm_t5um.json \\
         --mesh /path/on/the/cluster/S1p_r10nm_t5um.msh2 --postpro /path/postpro --output ref-r10-p4.json [--order 4]
         [--estimator-cheap]   # the fixed-mesh reference never refines: loose estimator tolerance / few iterations
-    python3 write_window_es_configs.py thin --polygon-set S1p.json --manifest sct002-S1p-thin.json \\
-        --mesh /path/sct002-S1p-thin.msh2 --library /path/process-library.json --path T|P4|preflight \\
+    python3 write_window_es_configs.py thin --polygon-set S1p.json --manifest designb-S1p-thin.json \\
+        --mesh /path/designb-S1p-thin.msh2 --library /path/process-library.json --path T|P4|preflight \\
         --postpro /path/postpro --output thin-T.json
 """
 
@@ -137,7 +137,7 @@ def backside_against_vacuum(polygon_set):
     """Whether the mesher puts a substrate backside against vacuum (`substrate_backside` faces):
     with two planes when `Vacuum.Below` or `Vacuum.Above` > 0; with ONE plane only on the side
     opposite its facing (an `up` plane's `Vacuum.Above` is the vacuum over the metal, not a
-    backside; the OSC windows: `Above` 1000, `Below` 0 -> no backside), as `z_stack` in
+    backside; the DESIGN-M windows: `Above` 1000, `Below` 0 -> no backside), as `z_stack` in
     PolygonWindowMesh.jl decides."""
     vacuum = polygon_set.get("Vacuum", {"Below": 0.0, "Above": 0.0})
     below = vacuum.get("Below", 0.0) > 0.0

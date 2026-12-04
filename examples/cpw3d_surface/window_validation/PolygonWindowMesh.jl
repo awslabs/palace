@@ -1514,7 +1514,7 @@ const BAND_THICKNESS_MARGIN = 1.0e-6
 # ---------------------------------------------------------------------------------------------
 # Local band cap (supervisor decision on the S1p trial, 2026-10-01): Gmsh's 2D boundary-layer
 # extrusion fails ("Edge not recovered" on the layer front, or inverted quads) where the fronts
-# of two facing metal edges overlap — a 1-um slot at r10 with the 1.27-um band, the SCT junction
+# of two facing metal edges overlap — a 1-um slot at r10 with the 1.27-um band, the DESIGN-K junction
 # region (2-um fingers, L1 / L2 edges 0.75 um apart in plan). Resolution rule, not a failure
 # fallback: at every point of a metal edge the band thickness is at most BAND_CAP_FRACTION times
 # the local facing distance = the distance to the nearest NON-ADJACENT metal edge of any plane

@@ -2,7 +2,7 @@
  "fetched": 85,
  "check_ii": {
   "single vertex": {
-   "model": "ctx002/corner-single_vertex-m2774",
+   "model": "designc/corner-single_vertex-m2774",
    "state": "READ",
    "SA_R": {
     "d_rule": {
@@ -72,7 +72,7 @@
    }
   },
   "compound": {
-   "model": "ctx002/corner-compound-m38",
+   "model": "designc/corner-compound-m38",
    "state": "READ",
    "SA_R": {
     "d_rule": {
@@ -142,7 +142,7 @@
    }
   },
   "fillet": {
-   "model": "ctx002/corner-fillet-m360",
+   "model": "designc/corner-fillet-m360",
    "state": "READ",
    "SA_R": {
     "d_rule": {
@@ -212,7 +212,7 @@
    }
   },
   "window": {
-   "model": "ctx002/window-plain-m325",
+   "model": "designc/window-plain-m325",
    "state": "READ",
    "SA_R": {
     "d_rule": {
@@ -435,8 +435,8 @@
   }
  },
  "r4": {
-  "ctx002/single_vertex": {
-   "model": "ctx002/corner-single_vertex-m2774",
+  "designc/single_vertex": {
+   "model": "designc/corner-single_vertex-m2774",
    "state": "READ",
    "SA": {
     "i_worst": 0.00992473086831093,
@@ -520,8 +520,8 @@
     }
    }
   },
-  "ctx002/compound": {
-   "model": "ctx002/corner-compound-m38",
+  "designc/compound": {
+   "model": "designc/corner-compound-m38",
    "state": "READ",
    "SA": {
     "i_worst": 0.030109635575352692,
@@ -602,15 +602,15 @@
     }
    }
   },
-  "ctx002/fillet": {
-   "model": "ctx002/corner-fillet-m360",
+  "designc/fillet": {
+   "model": "designc/corner-fillet-m360",
    "state": "NOT-READ",
    "missing": [
-    "bldcut-f3-ctx-c-fillet-m360-thick-r4"
+    "bldcut-f3-designl-c-fillet-m360-thick-r4"
    ]
   },
-  "ctx002/plain": {
-   "model": "ctx002/window-plain-m325",
+  "designc/plain": {
+   "model": "designc/window-plain-m325",
    "state": "READ",
    "SA": {
     "i_worst": 0.004989481189370656,
@@ -691,31 +691,31 @@
     }
    }
   },
-  "ctx002/port": {
-   "model": "ctx002/window-port-m4088",
+  "designc/port": {
+   "model": "designc/window-port-m4088",
    "state": "NOT-READ",
    "missing": [
-    "bldcut-f3-ctx-w-port-m4088-thick-r",
-    "bldcut-f3-ctx-w-port-m4088-thick-r2",
-    "bldcut-f3-ctx-w-port-m4088-thick-r4"
+    "bldcut-f3-designl-w-port-m4088-thick-r",
+    "bldcut-f3-designl-w-port-m4088-thick-r2",
+    "bldcut-f3-designl-w-port-m4088-thick-r4"
    ]
   },
-  "ctx002/facing-other": {
-   "model": "ctx002/window-facing-other-m151",
+  "designc/facing-other": {
+   "model": "designc/window-facing-other-m151",
    "state": "NOT-READ",
    "missing": [
-    "bldcut-f3-ctx-w-facing-other-m151-thick-r4"
+    "bldcut-f3-designl-w-facing-other-m151-thick-r4"
    ]
   },
-  "sct002d2/single_vertex": {
-   "model": "sct002d2/corner-single_vertex-m1400",
+  "designb2/single_vertex": {
+   "model": "designb2/corner-single_vertex-m1400",
    "state": "NOT-READ",
    "missing": [
-    "bldcut-f3-sct-c-single_vertex-m1400-thick-r4"
+    "bldcut-f3-designk-c-single_vertex-m1400-thick-r4"
    ]
   },
-  "sct002d2/compound": {
-   "model": "sct002d2/corner-compound-m172",
+  "designb2/compound": {
+   "model": "designb2/corner-compound-m172",
    "state": "READ",
    "SA": {
     "i_worst": 0.0015030089943056629,
@@ -796,8 +796,8 @@
     }
    }
   },
-  "sct002d2/fillet": {
-   "model": "sct002d2/corner-fillet-m3595",
+  "designb2/fillet": {
+   "model": "designb2/corner-fillet-m3595",
    "state": "READ",
    "SA": {
     "i_worst": 0.006499726415891241,
@@ -878,8 +878,8 @@
     }
    }
   },
-  "sct002d2/plain": {
-   "model": "sct002d2/window-plain-m3093",
+  "designb2/plain": {
+   "model": "designb2/window-plain-m3093",
    "state": "READ",
    "SA": {
     "i_worst": 0.005218596906491498,
@@ -963,8 +963,8 @@
     }
    }
   },
-  "sct002d2/port": {
-   "model": "sct002d2/window-port-m25666",
+  "designb2/port": {
+   "model": "designb2/window-port-m25666",
    "state": "READ",
    "SA": {
     "i_worst": 0.008382840987105301,
@@ -1048,8 +1048,8 @@
     }
    }
   },
-  "sct002d2/facing-other": {
-   "model": "sct002d2/window-facing-other-m3490",
+  "designb2/facing-other": {
+   "model": "designb2/window-facing-other-m3490",
    "state": "READ",
    "SA": {
     "i_worst": 0.011642580904985282,
@@ -1132,7 +1132,7 @@
   }
  },
  "costs": {
-  "bldcut-f3-ctx-c-compound-m38-twice-x50-thick-r-repdrives": {
+  "bldcut-f3-designl-c-compound-m38-twice-x50-thick-r-repdrives": {
    "node_h": 0.5261,
    "wall_s": 1894.0,
    "state": "completed",
@@ -1141,7 +1141,7 @@
    "drives": 82,
    "peak_node_frac": 0.5626
   },
-  "bldcut-f3-ctx-c-compound-m38-thick-r": {
+  "bldcut-f3-designl-c-compound-m38-thick-r": {
    "node_h": 0.5219,
    "wall_s": 1879.0,
    "state": "completed",
@@ -1150,7 +1150,7 @@
    "drives": 82,
    "peak_node_frac": 0.5519
   },
-  "bldcut-f3-ctx-c-compound-m38-thick-r-oldmesh": {
+  "bldcut-f3-designl-c-compound-m38-thick-r-oldmesh": {
    "node_h": 0.5169,
    "wall_s": 1860.8,
    "state": "completed",
@@ -1159,7 +1159,7 @@
    "drives": 82,
    "peak_node_frac": 0.5324
   },
-  "bldcut-f3-ctx-c-single_vertex-m2774-thick-r": {
+  "bldcut-f3-designl-c-single_vertex-m2774-thick-r": {
    "node_h": 0.2448,
    "wall_s": 881.4,
    "state": "completed",
@@ -1168,7 +1168,7 @@
    "drives": 83,
    "peak_node_frac": 0.2416
   },
-  "bldcut-f3-ctx-c-single_vertex-m2774-thick-r-oldmesh": {
+  "bldcut-f3-designl-c-single_vertex-m2774-thick-r-oldmesh": {
    "node_h": 0.2451,
    "wall_s": 882.3,
    "state": "completed",
@@ -1177,7 +1177,7 @@
    "drives": 83,
    "peak_node_frac": 0.2417
   },
-  "bldcut-f3-ctx-w-plain-m325-thick-r": {
+  "bldcut-f3-designl-w-plain-m325-thick-r": {
    "node_h": 0.2901,
    "wall_s": 1044.2,
    "state": "completed",
@@ -1186,7 +1186,7 @@
    "drives": 82,
    "peak_node_frac": 0.2766
   },
-  "bldcut-f3-ctx-c-compound-m1618-thick-r": {
+  "bldcut-f3-designl-c-compound-m1618-thick-r": {
    "node_h": 0.2533,
    "wall_s": 911.9,
    "state": "completed",
@@ -1195,7 +1195,7 @@
    "drives": 82,
    "peak_node_frac": 0.2395
   },
-  "bldcut-f3-ctx-c-compound-m383-thick-r": {
+  "bldcut-f3-designl-c-compound-m383-thick-r": {
    "node_h": 0.9969,
    "wall_s": 1794.5,
    "state": "completed",
@@ -1204,7 +1204,7 @@
    "drives": 82,
    "peak_node_frac": 0.3881
   },
-  "bldcut-f3-ctx-c-compound-m495-thick-r": {
+  "bldcut-f3-designl-c-compound-m495-thick-r": {
    "node_h": 0.5906,
    "wall_s": 2126.2,
    "state": "completed",
@@ -1213,7 +1213,7 @@
    "drives": 163,
    "peak_node_frac": 0.3737
   },
-  "bldcut-f3-ctx-c-compound-m507-thick-r": {
+  "bldcut-f3-designl-c-compound-m507-thick-r": {
    "node_h": 0.1287,
    "wall_s": 463.2,
    "state": "completed",
@@ -1222,7 +1222,7 @@
    "drives": 82,
    "peak_node_frac": 0.1374
   },
-  "bldcut-f3-ctx-c-compound-m6060-thick-r": {
+  "bldcut-f3-designl-c-compound-m6060-thick-r": {
    "node_h": 0.5678,
    "wall_s": 2044.2,
    "state": "completed",
@@ -1231,7 +1231,7 @@
    "drives": 163,
    "peak_node_frac": 0.3271
   },
-  "bldcut-f3-ctx-c-compound-m798-thick-r": {
+  "bldcut-f3-designl-c-compound-m798-thick-r": {
    "node_h": 1.6645,
    "wall_s": 2996.2,
    "state": "completed",
@@ -1240,7 +1240,7 @@
    "drives": 163,
    "peak_node_frac": 0.453
   },
-  "bldcut-f3-ctx-c-compound-m824-thick-r": {
+  "bldcut-f3-designl-c-compound-m824-thick-r": {
    "node_h": 0.6099,
    "wall_s": 2195.6,
    "state": "completed",
@@ -1249,7 +1249,7 @@
    "drives": 83,
    "peak_node_frac": 0.6237
   },
-  "bldcut-f3-ctx-c-single_vertex-m252-thick-r": {
+  "bldcut-f3-designl-c-single_vertex-m252-thick-r": {
    "node_h": 0.1866,
    "wall_s": 671.9,
    "state": "completed",
@@ -1258,7 +1258,7 @@
    "drives": 82,
    "peak_node_frac": 0.194
   },
-  "bldcut-f3-ctx-c-single_vertex-m2764-thick-r": {
+  "bldcut-f3-designl-c-single_vertex-m2764-thick-r": {
    "node_h": 0.2033,
    "wall_s": 731.9,
    "state": "completed",
@@ -1267,7 +1267,7 @@
    "drives": 83,
    "peak_node_frac": 0.2067
   },
-  "bldcut-f3-ctx-c-single_vertex-m496-thick-r": {
+  "bldcut-f3-designl-c-single_vertex-m496-thick-r": {
    "node_h": 0.3648,
    "wall_s": 1313.1,
    "state": "completed",
@@ -1276,7 +1276,7 @@
    "drives": 163,
    "peak_node_frac": 0.2215
   },
-  "bldcut-f3-ctx-c-single_vertex-m978-thick-r": {
+  "bldcut-f3-designl-c-single_vertex-m978-thick-r": {
    "node_h": 0.0,
    "wall_s": 0.0,
    "state": "submission_failed (no PBS job; 0 node-h)",
@@ -1285,7 +1285,7 @@
    "drives": 82,
    "peak_node_frac": null
   },
-  "bldcut-f3-ctx-w-facing-other-m151-thick-r": {
+  "bldcut-f3-designl-w-facing-other-m151-thick-r": {
    "node_h": 0.0,
    "wall_s": 0.0,
    "state": "submission_failed (no PBS job; 0 node-h)",
@@ -1294,7 +1294,7 @@
    "drives": 163,
    "peak_node_frac": null
   },
-  "bldcut-f3-ctx-w-port-m4088-thick-r": {
+  "bldcut-f3-designl-w-port-m4088-thick-r": {
    "node_h": 0.0,
    "wall_s": 0.0,
    "state": "submission_failed (no PBS job; 0 node-h)",
@@ -1303,7 +1303,7 @@
    "drives": 163,
    "peak_node_frac": null
   },
-  "bldcut-f3-ctx-c-single_vertex-m978-thick-r-s2": {
+  "bldcut-f3-designl-c-single_vertex-m978-thick-r-s2": {
    "node_h": 0.1059,
    "wall_s": 381.1,
    "state": "completed",
@@ -1312,7 +1312,7 @@
    "drives": 82,
    "peak_node_frac": 0.1355
   },
-  "bldcut-f3-ctx-w-facing-other-m151-thick-r-s2": {
+  "bldcut-f3-designl-w-facing-other-m151-thick-r-s2": {
    "node_h": 0.7668,
    "wall_s": 2760.5,
    "state": "completed",
@@ -1321,7 +1321,7 @@
    "drives": 163,
    "peak_node_frac": 0.5461
   },
-  "bldcut-f3-ctx-w-port-m4088-thick-r-s2": {
+  "bldcut-f3-designl-w-port-m4088-thick-r-s2": {
    "node_h": 0.0,
    "wall_s": 0.0,
    "state": "submission_failed (no PBS job; 0 node-h)",
@@ -1330,7 +1330,7 @@
    "drives": 163,
    "peak_node_frac": null
   },
-  "bldcut-f3-sct-c-compound-m172-thick-r": {
+  "bldcut-f3-designk-c-compound-m172-thick-r": {
    "node_h": 0.5257,
    "wall_s": 1892.4,
    "state": "completed",
@@ -1339,7 +1339,7 @@
    "drives": 82,
    "peak_node_frac": 0.5561
   },
-  "bldcut-f3-sct-c-fillet-m3595-thick-r": {
+  "bldcut-f3-designk-c-fillet-m3595-thick-r": {
    "node_h": 0.3678,
    "wall_s": 1324.2,
    "state": "completed",
@@ -1348,7 +1348,7 @@
    "drives": 82,
    "peak_node_frac": 0.3594
   },
-  "bldcut-f3-sct-c-single_vertex-m1400-thick-r": {
+  "bldcut-f3-designk-c-single_vertex-m1400-thick-r": {
    "node_h": 0.6465,
    "wall_s": 2327.2,
    "state": "completed",
@@ -1357,7 +1357,7 @@
    "drives": 163,
    "peak_node_frac": 0.4125
   },
-  "bldcut-f3-sct-w-facing-other-m3490-thick-r": {
+  "bldcut-f3-designk-w-facing-other-m3490-thick-r": {
    "node_h": 0.1276,
    "wall_s": 459.5,
    "state": "completed",
@@ -1366,7 +1366,7 @@
    "drives": 82,
    "peak_node_frac": 0.1411
   },
-  "bldcut-f3-sct-w-plain-m3093-thick-r": {
+  "bldcut-f3-designk-w-plain-m3093-thick-r": {
    "node_h": 0.407,
    "wall_s": 1465.2,
    "state": "completed",
@@ -1375,7 +1375,7 @@
    "drives": 163,
    "peak_node_frac": 0.2807
   },
-  "bldcut-f3-sct-w-port-m25666-thick-r": {
+  "bldcut-f3-designk-w-port-m25666-thick-r": {
    "node_h": 0.6544,
    "wall_s": 2356.0,
    "state": "completed",
@@ -1384,7 +1384,7 @@
    "drives": 163,
    "peak_node_frac": 0.3506
   },
-  "bldcut-f3-ctx-c-fillet-m360-thick-r": {
+  "bldcut-f3-designl-c-fillet-m360-thick-r": {
    "node_h": 4.303,
    "wall_s": 5163.6,
    "state": "completed",
@@ -1393,7 +1393,7 @@
    "drives": 163,
    "peak_node_frac": 0.5423
   },
-  "bldcut-f3-ctx-c-fillet-m360-thick-r-oldmesh": {
+  "bldcut-f3-designl-c-fillet-m360-thick-r-oldmesh": {
    "node_h": 4.4634,
    "wall_s": 5356.1,
    "state": "completed",
@@ -1402,7 +1402,7 @@
    "drives": 163,
    "peak_node_frac": 0.5694
   },
-  "bldcut-f3-ctx-c-fillet-m360-twice-x8139-thick-r-repdrives": {
+  "bldcut-f3-designl-c-fillet-m360-twice-x8139-thick-r-repdrives": {
    "node_h": 4.1665,
    "wall_s": 4999.8,
    "state": "completed",
@@ -1411,7 +1411,7 @@
    "drives": 163,
    "peak_node_frac": 0.558
   },
-  "bldcut-f3-ctx-c-fillet-m13-thick-r": {
+  "bldcut-f3-designl-c-fillet-m13-thick-r": {
    "node_h": 0.297,
    "wall_s": 1069.1,
    "state": "completed",
@@ -1420,7 +1420,7 @@
    "drives": 82,
    "peak_node_frac": 0.2896
   },
-  "bldcut-f3-ctx-c-fillet-m3996-thick-r": {
+  "bldcut-f3-designl-c-fillet-m3996-thick-r": {
    "node_h": 0.4696,
    "wall_s": 1690.6,
    "state": "completed",
@@ -1429,7 +1429,7 @@
    "drives": 163,
    "peak_node_frac": 0.297
   },
-  "bldcut-f3-ctx-c-fillet-m485-thick-r": {
+  "bldcut-f3-designl-c-fillet-m485-thick-r": {
    "node_h": 0.9762,
    "wall_s": 1757.2,
    "state": "completed",
@@ -1438,7 +1438,7 @@
    "drives": 83,
    "peak_node_frac": 0.3917
   },
-  "bldcut-f3-ctx-w-facing-other-m3328-thick-r": {
+  "bldcut-f3-designl-w-facing-other-m3328-thick-r": {
    "node_h": 0.3305,
    "wall_s": 1189.8,
    "state": "completed",
@@ -1447,7 +1447,7 @@
    "drives": 163,
    "peak_node_frac": 0.21
   },
-  "bldcut-f3-ctx-w-facing-other-m5308-thick-r": {
+  "bldcut-f3-designl-w-facing-other-m5308-thick-r": {
    "node_h": 0.1123,
    "wall_s": 404.3,
    "state": "completed",
@@ -1456,7 +1456,7 @@
    "drives": 82,
    "peak_node_frac": 0.13
   },
-  "bldcut-f3-ctx-w-plain-m2418-thick-r": {
+  "bldcut-f3-designl-w-plain-m2418-thick-r": {
    "node_h": 0.1651,
    "wall_s": 594.2,
    "state": "completed",
@@ -1465,7 +1465,7 @@
    "drives": 82,
    "peak_node_frac": 0.1874
   },
-  "bldcut-f3-ctx-w-plain-m325-twice-x18881-thick-r-repdrives": {
+  "bldcut-f3-designl-w-plain-m325-twice-x18881-thick-r-repdrives": {
    "node_h": 0.2612,
    "wall_s": 940.4,
    "state": "completed",
@@ -1474,7 +1474,7 @@
    "drives": 82,
    "peak_node_frac": 0.2826
   },
-  "bldcut-f3-ctx-w-plain-m325-thick-r-oldmesh": {
+  "bldcut-f3-designl-w-plain-m325-thick-r-oldmesh": {
    "node_h": 0.291,
    "wall_s": 1047.6,
    "state": "completed",
@@ -1483,7 +1483,7 @@
    "drives": 82,
    "peak_node_frac": 0.3014
   },
-  "bldcut-f3-ctx-w-plain-m3634-thick-r": {
+  "bldcut-f3-designl-w-plain-m3634-thick-r": {
    "node_h": 0.1388,
    "wall_s": 499.7,
    "state": "completed",
@@ -1492,7 +1492,7 @@
    "drives": 82,
    "peak_node_frac": 0.1682
   },
-  "bldcut-f3-ctx-w-plain-m4757-thick-r": {
+  "bldcut-f3-designl-w-plain-m4757-thick-r": {
    "node_h": 0.1272,
    "wall_s": 457.9,
    "state": "completed",
@@ -1501,7 +1501,7 @@
    "drives": 83,
    "peak_node_frac": 0.1507
   },
-  "bldcut-f3-ctx-w-plain-m503-thick-r": {
+  "bldcut-f3-designl-w-plain-m503-thick-r": {
    "node_h": 0.2047,
    "wall_s": 737.1,
    "state": "completed",
@@ -1510,7 +1510,7 @@
    "drives": 82,
    "peak_node_frac": 0.2092
   },
-  "bldcut-f3-ctx-w-plain-m5684-thick-r": {
+  "bldcut-f3-designl-w-plain-m5684-thick-r": {
    "node_h": 0.1162,
    "wall_s": 418.3,
    "state": "completed",
@@ -1519,7 +1519,7 @@
    "drives": 83,
    "peak_node_frac": 0.1282
   },
-  "bldcut-f3-ctx-w-port-m108-thick-r": {
+  "bldcut-f3-designl-w-port-m108-thick-r": {
    "node_h": 0.3446,
    "wall_s": 1240.4,
    "state": "completed",
@@ -1528,7 +1528,7 @@
    "drives": 83,
    "peak_node_frac": 0.3759
   },
-  "bldcut-f3-ctx-w-port-m148-thick-r": {
+  "bldcut-f3-designl-w-port-m148-thick-r": {
    "node_h": 0.6391,
    "wall_s": 2300.7,
    "state": "completed",
@@ -1537,7 +1537,7 @@
    "drives": 163,
    "peak_node_frac": 0.4432
   },
-  "bldcut-f3-ctx-w-port-m3287-thick-r": {
+  "bldcut-f3-designl-w-port-m3287-thick-r": {
    "node_h": 0.5093,
    "wall_s": 1833.4,
    "state": "completed",
@@ -1546,7 +1546,7 @@
    "drives": 163,
    "peak_node_frac": 0.3387
   },
-  "bldcut-f3-sct-c-compound-m1461-thick-r": {
+  "bldcut-f3-designk-c-compound-m1461-thick-r": {
    "node_h": 0.414,
    "wall_s": 1490.5,
    "state": "completed",
@@ -1555,7 +1555,7 @@
    "drives": 83,
    "peak_node_frac": 0.412
   },
-  "bldcut-f3-sct-c-compound-m1472-thick-r": {
+  "bldcut-f3-designk-c-compound-m1472-thick-r": {
    "node_h": 1.0311,
    "wall_s": 1855.9,
    "state": "completed",
@@ -1564,7 +1564,7 @@
    "drives": 82,
    "peak_node_frac": 0.3934
   },
-  "bldcut-f3-sct-c-compound-m426-thick-r": {
+  "bldcut-f3-designk-c-compound-m426-thick-r": {
    "node_h": 0.6726,
    "wall_s": 2421.2,
    "state": "completed",
@@ -1573,7 +1573,7 @@
    "drives": 163,
    "peak_node_frac": 0.4253
   },
-  "bldcut-f3-sct-c-compound-m8145-thick-r": {
+  "bldcut-f3-designk-c-compound-m8145-thick-r": {
    "node_h": 0.3123,
    "wall_s": 1124.3,
    "state": "completed",
@@ -1582,7 +1582,7 @@
    "drives": 82,
    "peak_node_frac": 0.2926
   },
-  "bldcut-f3-sct-c-compound-m840-thick-r": {
+  "bldcut-f3-designk-c-compound-m840-thick-r": {
    "node_h": 0.9973,
    "wall_s": 1795.1,
    "state": "completed",
@@ -1591,7 +1591,7 @@
    "drives": 83,
    "peak_node_frac": 0.4068
   },
-  "bldcut-f3-sct-c-compound-m87-thick-r": {
+  "bldcut-f3-designk-c-compound-m87-thick-r": {
    "node_h": 0.3603,
    "wall_s": 1297.0,
    "state": "completed",
@@ -1600,7 +1600,7 @@
    "drives": 83,
    "peak_node_frac": 0.267
   },
-  "bldcut-f3-sct-c-compound-m9402-thick-r": {
+  "bldcut-f3-designk-c-compound-m9402-thick-r": {
    "node_h": 0.3991,
    "wall_s": 1436.6,
    "state": "completed",
@@ -1609,7 +1609,7 @@
    "drives": 82,
    "peak_node_frac": 0.3424
   },
-  "bldcut-f3-sct-c-fillet-m3595-twice-x5840-thick-r-repdrives": {
+  "bldcut-f3-designk-c-fillet-m3595-twice-x5840-thick-r-repdrives": {
    "node_h": 0.407,
    "wall_s": 1465.3,
    "state": "completed",
@@ -1618,7 +1618,7 @@
    "drives": 82,
    "peak_node_frac": 0.3551
   },
-  "bldcut-f3-sct-c-single_vertex-m307-thick-r": {
+  "bldcut-f3-designk-c-single_vertex-m307-thick-r": {
    "node_h": 0.5169,
    "wall_s": 1860.8,
    "state": "completed",
@@ -1627,7 +1627,7 @@
    "drives": 163,
    "peak_node_frac": 0.3076
   },
-  "bldcut-f3-sct-c-single_vertex-m3128-thick-r": {
+  "bldcut-f3-designk-c-single_vertex-m3128-thick-r": {
    "node_h": 0.3556,
    "wall_s": 1280.1,
    "state": "completed",
@@ -1636,7 +1636,7 @@
    "drives": 82,
    "peak_node_frac": 0.3147
   },
-  "bldcut-f3-sct-w-plain-m3093-twice-x11260-thick-r-repdrives": {
+  "bldcut-f3-designk-w-plain-m3093-twice-x11260-thick-r-repdrives": {
    "node_h": 0.4081,
    "wall_s": 1469.0,
    "state": "completed",
@@ -1645,7 +1645,7 @@
    "drives": 163,
    "peak_node_frac": 0.2551
   },
-  "bldcut-f3-sct-c-fillet-m3686-thick-r": {
+  "bldcut-f3-designk-c-fillet-m3686-thick-r": {
    "node_h": 0.2839,
    "wall_s": 1022.1,
    "state": "completed",
@@ -1654,7 +1654,7 @@
    "drives": 82,
    "peak_node_frac": 0.2741
   },
-  "bldcut-f3-sct-c-fillet-m4738-thick-r": {
+  "bldcut-f3-designk-c-fillet-m4738-thick-r": {
    "node_h": 0.1621,
    "wall_s": 583.6,
    "state": "completed",
@@ -1663,7 +1663,7 @@
    "drives": 83,
    "peak_node_frac": 0.1569
   },
-  "bldcut-f3-sct-c-fillet-m8165-thick-r": {
+  "bldcut-f3-designk-c-fillet-m8165-thick-r": {
    "node_h": 0.2122,
    "wall_s": 763.9,
    "state": "completed",
@@ -1672,7 +1672,7 @@
    "drives": 83,
    "peak_node_frac": 0.2032
   },
-  "bldcut-f3-sct-w-facing-other-m15761-thick-r": {
+  "bldcut-f3-designk-w-facing-other-m15761-thick-r": {
    "node_h": 0.2727,
    "wall_s": 981.8,
    "state": "completed",
@@ -1681,7 +1681,7 @@
    "drives": 82,
    "peak_node_frac": 0.2569
   },
-  "bldcut-f3-sct-w-facing-other-m4204-thick-r": {
+  "bldcut-f3-designk-w-facing-other-m4204-thick-r": {
    "node_h": 0.309,
    "wall_s": 1112.5,
    "state": "completed",
@@ -1690,7 +1690,7 @@
    "drives": 163,
    "peak_node_frac": 0.1976
   },
-  "bldcut-f3-sct-w-facing-other-m545-thick-r": {
+  "bldcut-f3-designk-w-facing-other-m545-thick-r": {
    "node_h": 0.1238,
    "wall_s": 445.6,
    "state": "completed",
@@ -1699,7 +1699,7 @@
    "drives": 82,
    "peak_node_frac": 0.1365
   },
-  "bldcut-f3-sct-w-plain-m1315-thick-r": {
+  "bldcut-f3-designk-w-plain-m1315-thick-r": {
    "node_h": 0.136,
    "wall_s": 489.6,
    "state": "completed",
@@ -1708,7 +1708,7 @@
    "drives": 83,
    "peak_node_frac": 0.1583
   },
-  "bldcut-f3-sct-w-plain-m3227-thick-r": {
+  "bldcut-f3-designk-w-plain-m3227-thick-r": {
    "node_h": 0.2235,
    "wall_s": 804.8,
    "state": "completed",
@@ -1717,7 +1717,7 @@
    "drives": 82,
    "peak_node_frac": 0.2322
   },
-  "bldcut-f3-sct-w-plain-m3857-thick-r": {
+  "bldcut-f3-designk-w-plain-m3857-thick-r": {
    "node_h": 0.1957,
    "wall_s": 704.3,
    "state": "completed",
@@ -1726,7 +1726,7 @@
    "drives": 82,
    "peak_node_frac": 0.1983
   },
-  "bldcut-f3-sct-w-plain-m4149-thick-r": {
+  "bldcut-f3-designk-w-plain-m4149-thick-r": {
    "node_h": 0.1576,
    "wall_s": 567.3,
    "state": "completed",
@@ -1735,7 +1735,7 @@
    "drives": 82,
    "peak_node_frac": 0.1805
   },
-  "bldcut-f3-sct-w-plain-m8424-thick-r": {
+  "bldcut-f3-designk-w-plain-m8424-thick-r": {
    "node_h": 0.1176,
    "wall_s": 423.3,
    "state": "completed",
@@ -1744,7 +1744,7 @@
    "drives": 83,
    "peak_node_frac": 0.1481
   },
-  "bldcut-f3-sct-w-port-m12786-thick-r": {
+  "bldcut-f3-designk-w-port-m12786-thick-r": {
    "node_h": 0.5422,
    "wall_s": 1951.7,
    "state": "completed",
@@ -1753,7 +1753,7 @@
    "drives": 163,
    "peak_node_frac": 0.3524
   },
-  "bldcut-f3-sct-w-port-m3273-thick-r": {
+  "bldcut-f3-designk-w-port-m3273-thick-r": {
    "node_h": 0.0,
    "wall_s": 0.0,
    "state": "submission_failed (no PBS job; 0 node-h)",
@@ -1762,7 +1762,7 @@
    "drives": 83,
    "peak_node_frac": null
   },
-  "bldcut-f3-sct-w-facing-other-m3490-thick-r2": {
+  "bldcut-f3-designk-w-facing-other-m3490-thick-r2": {
    "node_h": 0.0,
    "wall_s": 0.0,
    "state": "submission_failed (no PBS job; 0 node-h)",
@@ -1771,7 +1771,7 @@
    "drives": 82,
    "peak_node_frac": null
   },
-  "bldcut-f3-sct-w-facing-other-m3490-thick-r4": {
+  "bldcut-f3-designk-w-facing-other-m3490-thick-r4": {
    "node_h": 0.2655,
    "wall_s": 955.8,
    "state": "completed",
@@ -1780,7 +1780,7 @@
    "drives": 82,
    "peak_node_frac": 0.245
   },
-  "bldcut-f3-sct-w-plain-m3093-thick-r2": {
+  "bldcut-f3-designk-w-plain-m3093-thick-r2": {
    "node_h": 0.6236,
    "wall_s": 2244.8,
    "state": "completed",
@@ -1789,7 +1789,7 @@
    "drives": 163,
    "peak_node_frac": 0.371
   },
-  "bldcut-f3-ctx-c-single_vertex-m2774-thick-r2": {
+  "bldcut-f3-designl-c-single_vertex-m2774-thick-r2": {
    "node_h": 0.376,
    "wall_s": 1353.6,
    "state": "completed",
@@ -1798,7 +1798,7 @@
    "drives": 83,
    "peak_node_frac": 0.317
   },
-  "bldcut-f3-ctx-w-plain-m325-thick-r2": {
+  "bldcut-f3-designl-w-plain-m325-thick-r2": {
    "node_h": 0.3844,
    "wall_s": 1383.7,
    "state": "completed",
@@ -1807,7 +1807,7 @@
    "drives": 82,
    "peak_node_frac": 0.3593
   },
-  "bldcut-f3-sct-w-port-m25666-thick-r2": {
+  "bldcut-f3-designk-w-port-m25666-thick-r2": {
    "node_h": 0.9786,
    "wall_s": 3523.1,
    "state": "completed",
@@ -1816,7 +1816,7 @@
    "drives": 163,
    "peak_node_frac": 0.5154
   },
-  "bldcut-f3-sct-w-plain-m3093-thick-r4": {
+  "bldcut-f3-designk-w-plain-m3093-thick-r4": {
    "node_h": 0.9893,
    "wall_s": 3561.3,
    "state": "completed",
@@ -1825,7 +1825,7 @@
    "drives": 163,
    "peak_node_frac": 0.5433
   },
-  "bldcut-f3-ctx-c-single_vertex-m2774-thick-r4": {
+  "bldcut-f3-designl-c-single_vertex-m2774-thick-r4": {
    "node_h": 0.539,
    "wall_s": 1940.4,
    "state": "completed",
@@ -1834,7 +1834,7 @@
    "drives": 83,
    "peak_node_frac": 0.4672
   },
-  "bldcut-f3-sct-c-fillet-m3595-thick-r2": {
+  "bldcut-f3-designk-c-fillet-m3595-thick-r2": {
    "node_h": 0.5373,
    "wall_s": 1934.4,
    "state": "completed",
@@ -1843,7 +1843,7 @@
    "drives": 82,
    "peak_node_frac": 0.4639
   },
-  "bldcut-f3-ctx-w-plain-m325-thick-r4": {
+  "bldcut-f3-designl-w-plain-m325-thick-r4": {
    "node_h": 0.604,
    "wall_s": 2174.4,
    "state": "completed",
@@ -1852,7 +1852,7 @@
    "drives": 82,
    "peak_node_frac": 0.5489
   },
-  "bldcut-f3-sct-c-single_vertex-m1400-thick-r2": {
+  "bldcut-f3-designk-c-single_vertex-m1400-thick-r2": {
    "node_h": 0.9485,
    "wall_s": 3414.8,
    "state": "completed",
@@ -1861,7 +1861,7 @@
    "drives": 163,
    "peak_node_frac": 0.5742
   },
-  "bldcut-f3-ctx-w-facing-other-m151-thick-r2": {
+  "bldcut-f3-designl-w-facing-other-m151-thick-r2": {
    "node_h": 1.9472,
    "wall_s": 3504.9,
    "state": "completed",
@@ -1870,7 +1870,7 @@
    "drives": 163,
    "peak_node_frac": 0.4993
   },
-  "bldcut-f3-sct-c-fillet-m3595-thick-r4": {
+  "bldcut-f3-designk-c-fillet-m3595-thick-r4": {
    "node_h": 1.2018,
    "wall_s": 2163.2,
    "state": "completed",
@@ -1879,7 +1879,7 @@
    "drives": 82,
    "peak_node_frac": 0.4205
   },
-  "bldcut-f3-sct-w-port-m25666-thick-r4": {
+  "bldcut-f3-designk-w-port-m25666-thick-r4": {
    "node_h": 2.2665,
    "wall_s": 4079.8,
    "state": "completed",
@@ -1888,7 +1888,7 @@
    "drives": 163,
    "peak_node_frac": 0.4768
   },
-  "bldcut-f3-sct-c-compound-m172-thick-r2": {
+  "bldcut-f3-designk-c-compound-m172-thick-r2": {
    "node_h": 1.2102,
    "wall_s": 2178.4,
    "state": "completed",
@@ -1897,7 +1897,7 @@
    "drives": 82,
    "peak_node_frac": 0.4879
   },
-  "bldcut-f3-ctx-c-compound-m38-thick-r2": {
+  "bldcut-f3-designl-c-compound-m38-thick-r2": {
    "node_h": 1.168,
    "wall_s": 2102.5,
    "state": "completed",
@@ -1906,7 +1906,7 @@
    "drives": 82,
    "peak_node_frac": 0.477
   },
-  "bldcut-f3-sct-c-compound-m172-thick-r4": {
+  "bldcut-f3-designk-c-compound-m172-thick-r4": {
    "node_h": 2.8737,
    "wall_s": 3448.4,
    "state": "completed",
@@ -1915,7 +1915,7 @@
    "drives": 82,
    "peak_node_frac": 0.5679
   },
-  "bldcut-f3-ctx-c-compound-m38-thick-r4": {
+  "bldcut-f3-designl-c-compound-m38-thick-r4": {
    "node_h": 2.78,
    "wall_s": 3336.0,
    "state": "completed",
@@ -1924,7 +1924,7 @@
    "drives": 82,
    "peak_node_frac": 0.575
   },
-  "bldcut-f3-ctx-c-fillet-m360-thick-r2": {
+  "bldcut-f3-designl-c-fillet-m360-thick-r2": {
    "node_h": 7.3051,
    "wall_s": 6574.6,
    "state": "completed",
@@ -1933,7 +1933,7 @@
    "drives": 163,
    "peak_node_frac": 0.594
   },
-  "bldcut-f3-sct-w-port-m3273-thick-r-s2": {
+  "bldcut-f3-designk-w-port-m3273-thick-r-s2": {
    "node_h": 0.2587,
    "wall_s": 931.3,
    "state": "completed",
@@ -1942,7 +1942,7 @@
    "drives": 83,
    "peak_node_frac": 0.2813
   },
-  "bldcut-f3-sct-w-facing-other-m3490-thick-r2-s2": {
+  "bldcut-f3-designk-w-facing-other-m3490-thick-r2-s2": {
    "node_h": 0.1825,
    "wall_s": 657.1,
    "state": "completed",
