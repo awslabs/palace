@@ -2451,7 +2451,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
 #endif
 }
 
-// Diagnostics.UncoveredFeatureEnergy (lane ctx002-miss, decision 1567 (b)): on the lead
+// Diagnostics.UncoveredFeatureEnergy (lane designc-miss, decision 1567 (b)): on the lead
 // fixture above (one isolated-edge model; two Missing convex corners, 4 portions of total
 // length 2 R each) the eigenmode PostOperator fed E = -grad V writes
 // surface-response-uncovered-feature-energy.csv: (a) the per-(type, feature) energies of

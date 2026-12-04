@@ -3862,7 +3862,7 @@ FE6_LINKS = [
     {"ChainA": 9, "ChainB": 10, "MaxOverR": 1.648232649033465, "MeanOverR": 1.3774433284248642, "MinOverR": 1.105236372461749},
     {"ChainA": 10, "ChainB": 11, "MaxOverR": 0.9883964815993282, "MeanOverR": 0.8263936130716772, "MinOverR": 0.6631963869399218},
 ]
-# ctx003-C1 feature 1 (04b96becaa33): the CPW flare whose gap and strip scale differently (decision 1291's discovery).
+# designd-C1 feature 1 (04b96becaa33): the CPW flare whose gap and strip scale differently (decision 1291's discovery).
 C1_FLARE_LINKS = [
     {"MinOverR": 0.552, "MeanOverR": 1.278, "MaxOverR": 1.999},
     {"MinOverR": 1.104, "MeanOverR": 1.552, "MaxOverR": 2.0},

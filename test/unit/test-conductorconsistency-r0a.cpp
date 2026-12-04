@@ -591,7 +591,7 @@ TEST_CASE("LocalPiecesOfParallelEdges groups a cross-section's edges into metal 
           "[surfaceresponseoperator][conductorconsistency][pieces][Serial]")
 {
   // A CPW (ground-left / strip / ground-right): the record's 2 / 2 / 2 um stack and the
-  // CHR-012 3 / 3 / 3 um key a670c49a86d8 (idfix DESIGN 0.4) have the same pattern.
+  // DESIGN-G 3 / 3 / 3 um key a670c49a86d8 (idfix DESIGN 0.4) have the same pattern.
   CHECK(LocalPiecesOfParallelEdges({0.0, 2.0, 4.0, 6.0}, {1, -1, 1, -1}) ==
         std::vector<int>{1, 2, 2, 3});
   CHECK(LocalPiecesOfParallelEdges({0.0, 3.0, 6.0, 9.0}, {1, -1, 1, -1}) ==

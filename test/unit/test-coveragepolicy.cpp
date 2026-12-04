@@ -11,8 +11,8 @@
 
 // Lane L4 (decision 1829; DESIGN-L4-v2 s2; PREREG-L4-IMPL s2): the mark-not-applied
 // policy's marked set, the measurement marks, the run metadata and banner, the
-// terminal-matrix marks (ERRATUM-1829 E-1) and the CTX-002 replay cells (prereg P9) through
-// the C++ status rule.
+// terminal-matrix marks (ERRATUM-1829 E-1) and the DESIGN-C replay cells (prereg P9)
+// through the C++ status rule.
 
 namespace palace
 {
@@ -307,7 +307,7 @@ TEST_CASE("Coverage policy terminal matrix marks", "[CoveragePolicy][Serial]")
   CHECK(one.inverse == std::vector<std::vector<bool>>(2, std::vector<bool>(2, true)));
 }
 
-TEST_CASE("Coverage policy CTX-002 replay cells", "[CoveragePolicy][Serial]")
+TEST_CASE("Coverage policy DESIGN-C replay cells", "[CoveragePolicy][Serial]")
 {
   // PREREG-L4-IMPL P9 (ERRATUM-1829 m-2): the 33 cells of PBS 111274 (W, U, Missing,
   // pending per mode x Type from the frozen-reader reports on the tables of record; U on

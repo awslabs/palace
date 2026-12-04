@@ -23,7 +23,7 @@
        1.7
       ]
      },
-     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/designc/corner-single_vertex-m2774/lib/ownership.csv",
      "OwnershipGroup": 1,
      "OwnershipSlot": 0,
      "OwnershipQuadratureOrder": 8,
@@ -66,7 +66,7 @@
        1.7
       ]
      },
-     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/designc/corner-single_vertex-m2774/lib/ownership.csv",
      "OwnershipGroup": 1,
      "OwnershipSlot": 1,
      "OwnershipQuadratureOrder": 8,
@@ -110,7 +110,7 @@
        1.7
       ]
      },
-     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/designc/corner-single_vertex-m2774/lib/ownership.csv",
      "OwnershipGroup": 2,
      "OwnershipSlot": 0,
      "OwnershipQuadratureOrder": 8,
@@ -154,7 +154,7 @@
        1.7
       ]
      },
-     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/designc/corner-single_vertex-m2774/lib/ownership.csv",
      "OwnershipGroup": 2,
      "OwnershipSlot": 1,
      "OwnershipQuadratureOrder": 8,
@@ -198,7 +198,7 @@
        1.7
       ]
      },
-     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/designc/corner-single_vertex-m2774/lib/ownership.csv",
      "OwnershipGroup": 3,
      "OwnershipSlot": 0,
      "OwnershipQuadratureOrder": 8,
@@ -242,7 +242,7 @@
        1.7
       ]
      },
-     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/ctx002/corner-single_vertex-m2774/lib/ownership.csv",
+     "OwnershipDataFile": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-cut/runs/models-f3/designc/corner-single_vertex-m2774/lib/ownership.csv",
      "OwnershipGroup": 3,
      "OwnershipSlot": 1,
      "OwnershipQuadratureOrder": 8,

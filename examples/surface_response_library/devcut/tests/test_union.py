@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """BUILDER RULE B14 (P10b-3 fix (vi), ruling P10BC-R28): every union of tiling pieces holds them all. The fixture is
-the 73 cross-sections of CTX-002 model m799's pocket slice (devcut.window.pockets), whose plain union under
+the 73 cross-sections of DESIGN-C model m799's pocket slice (devcut.window.pockets), whose plain union under
 shapely 2.2.0 / GEOS 3.14.1 drops one piece of 5.10 um2."""
 import json
 import os

@@ -49,7 +49,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("repo", type=Path)
     parser.add_argument("out_root", type=Path)
-    parser.add_argument("--name", required=True, help="freeze directory / tarball name, e.g. source-freeze-sct002")
+    parser.add_argument("--name", required=True, help="freeze directory / tarball name, e.g. source-freeze-designb")
     args = parser.parse_args()
     repo = args.repo.resolve()
     out = args.out_root.resolve() / args.name

@@ -1,5 +1,5 @@
 {
- "smp": "/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-section/runs/cover/build-ctx/models/rep009-F/smp.json",
+ "smp": "/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1/lanes/bld-section/runs/cover/build-designl/models/rep009-F/smp.json",
  "K": 160,
  "n_lift": 0,
  "nproc": 4,
