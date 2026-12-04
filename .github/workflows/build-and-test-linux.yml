@@ -47,11 +47,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        # TEMPORARY (ubuntu-26.04 investigation, round 2, not for merge): the latest GCC
-        # release of Ubuntu 26.04 (gcc-15), with its x86-64-v3 default, for the baseline
-        # x86-64 instruction set, and without floating-point contraction.
+        # TEMPORARY (ubuntu-26.04 investigation, round 3, not for merge): GCC 15 without
+        # floating-point contraction in Palace, in its tests, or in its dependencies only, and
+        # with the reference BLAS and LAPACK.
         - arch: x86
           compiler: gcc
+          fp-off-match: /palace/palace/palace/
           mpi: openmpi
           math-libs: openblas
           build-shared: shared
@@ -61,7 +62,7 @@ jobs:
           with-solver: strumpack
         - arch: x86
           compiler: gcc
-          gcc-flags: -march=x86-64
+          fp-off-match: /palace/palace/test/
           mpi: openmpi
           math-libs: openblas
           build-shared: shared
@@ -71,6 +72,26 @@ jobs:
           with-solver: strumpack
         - arch: x86
           compiler: gcc
+          fp-off-match: /palace-build/extern/
+          mpi: openmpi
+          math-libs: openblas
+          build-shared: shared
+          with-64bit-int: int64
+          with-openmp: openmp
+          with-eigensolver: slepc
+          with-solver: strumpack
+        - arch: x86
+          compiler: gcc
+          mpi: openmpi
+          math-libs: netlib
+          build-shared: shared
+          with-64bit-int: int64
+          with-openmp: openmp
+          with-eigensolver: slepc
+          with-solver: strumpack
+        - arch: x86
+          compiler: gcc
+          gcc-version: '16'
           gcc-flags: -ffp-contract=off
           mpi: openmpi
           math-libs: openblas
@@ -134,14 +155,25 @@ jobs:
           sudo update-alternatives --set gcc $(which gcc-$GCC_VERSION)
 
           # TEMPORARY (ubuntu-26.04 investigation): compile everything, including the MPI
-          # wrappers' compiles, with the given flags.
-          if [[ -n '${{ matrix.gcc-flags }}' ]]; then
+          # wrappers' compiles, with the given flags, and the sources whose path contains
+          # fp-off-match without floating-point contraction.
+          if [[ -n '${{ matrix.gcc-flags }}${{ matrix.fp-off-match }}' ]]; then
             for t in gcc g++ gfortran; do
-              printf '#!/bin/sh\nexec /usr/bin/%s-%s %s "$@"\n' $t $GCC_VERSION '${{ matrix.gcc-flags }}' | \
-                sudo tee /usr/local/bin/$t > /dev/null
+              cat << EOF | sudo tee /usr/local/bin/$t > /dev/null
+          #!/bin/bash
+          extra=()
+          for a in "\$@"; do
+            case "\$a" in
+              *.c|*.cc|*.cpp|*.cxx|*.C|*.f|*.F|*.f90|*.F90)
+                [[ -n "${{ matrix.fp-off-match }}" && "\$a" == *"${{ matrix.fp-off-match }}"* ]] && extra=(-ffp-contract=off) ;;
+            esac
+          done
+          exec /usr/bin/$t-$GCC_VERSION ${{ matrix.gcc-flags }} "\${extra[@]}" "\$@"
+          EOF
               sudo chmod +x /usr/local/bin/$t
             done
             hash -r
+            cat /usr/local/bin/g++
           fi
 
           gfortran --version
@@ -199,6 +231,15 @@ jobs:
           else
             sudo apt-get install -y libopenblas-serial-dev
           fi
+      - name: Install math libraries (netlib)
+        if: needs.filter.outputs.test == 'true' && matrix.math-libs == 'netlib'
+        run: |
+          sudo apt-get install -y libblas-dev liblapack-dev
+          sudo update-alternatives --set libblas.so.3-x86_64-linux-gnu /usr/lib/x86_64-linux-gnu/blas/libblas.so.3 || true
+          sudo update-alternatives --set liblapack.so.3-x86_64-linux-gnu /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3 || true
+          sudo update-alternatives --set libblas.so-x86_64-linux-gnu /usr/lib/x86_64-linux-gnu/blas/libblas.so || true
+          sudo update-alternatives --set liblapack.so-x86_64-linux-gnu /usr/lib/x86_64-linux-gnu/lapack/liblapack.so || true
+          ls -la /usr/lib/x86_64-linux-gnu/libblas.so* /usr/lib/x86_64-linux-gnu/liblapack.so* || true
       - name: Install GCC OpenMP runtime
         if: needs.filter.outputs.test == 'true' && matrix.with-openmp == 'openmp'
         run: |
@@ -432,7 +473,8 @@ jobs:
             -DPALACE_BUILD_WITH_SANITIZERS=$WITH_SANITIZERS \
             -DPALACE_BUILD_WITH_COVERAGE=$WITH_COVERAGE \
             -DPALACE_WITH_ENZYME=$WITH_ENZYME \
-            -DLLVM_DIR="$LLVM_CMAKE_DIR"
+            -DLLVM_DIR="$LLVM_CMAKE_DIR" \
+            $([[ "${{ matrix.math-libs }}" == 'netlib' ]] && echo -DBLA_VENDOR=Generic)
 
           make -j$NUM_PROC_BUILD palace-tests
 
@@ -469,6 +511,20 @@ jobs:
             Run "$L" "$e" ""
           done
           Run "$L" "OMP_NUM_THREADS=2" "--backend /cpu/self/ref/serial"
+
+          # The same with the baseline (x86-64) builds of the system libraries instead of their
+          # amd64v3 variants.
+          PKGS=$(ldd ./palace-unit-tests | awk '/=>/ {print $3}' | xargs -r readlink -f | sort -u | \
+                 xargs -r dpkg -S 2> /dev/null | cut -d: -f1 | sort -u | tr '\n' ' ')
+          echo "Runtime packages: $PKGS"
+          sudo apt-get -o APT::Architecture-Variants= update -qq > /dev/null
+          sudo apt-get -o APT::Architecture-Variants= install --reinstall -y $PKGS > reinstall.log 2>&1
+          grep -c -E '_amd64v3\.deb' reinstall.log; grep -E '^(Get|Preparing to unpack)' reinstall.log | head -5
+          awk '/^Package: /{p=$2} /^Architecture-Variant: /{v[p]=$2} END {for (k in v) print k, v[k]}' /var/lib/dpkg/status | sort | head -50
+          for t in "SpaceOperator extruded PML matches an MFEM coefficient reference" "RomOperator-FrequencyDependentPML"; do
+            Run "$t" "OMP_NUM_THREADS=2" ""
+          done
+          Run "$L" "OMP_NUM_THREADS=2" ""
           true
 
       # Save a new entry when configure succeeded (palace-build/Makefile exists),
