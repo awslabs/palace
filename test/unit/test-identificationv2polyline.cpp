@@ -7,6 +7,7 @@
 // A (test_classify_r10a_h.py, design note G2) and round 19h's ruling R19H-R1.
 
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -69,7 +70,15 @@ TEST_CASE("IdentificationV2 statement prepares a chain as r6's _prep",
     const auto P =
         identv2::PrepareChain(guard, Hexes(c.at("P_in")), name == "loop", 1e-4 * 1.9);
     CHECK(P.P == Hexes(c.at("P")));
-    CHECK(P.s == Hexes(c.at("s")));
+    // s by the one sum rule of round 19i (each prefix correctly rounded): within 4 ulps of
+    // the 19h file's running sum, the data's (R19I-R4)
+    const auto s19h = Hexes(c.at("s"));
+    REQUIRE(P.s.size() == s19h.size());
+    for (std::size_t i = 0; i < s19h.size(); i++)
+    {
+      CHECK(std::abs(P.s[i] - s19h[i]) <=
+            4 * std::numeric_limits<double>::epsilon() * s19h[i]);
+    }
     CHECK(P.c == Hexes(c.at("c")));
     CHECK(P.phi == Hexes(c.at("phi")));
   }

@@ -151,13 +151,14 @@ struct ReadingAtoms
 // conc_sum(s, a, w, h, closed, T) [10ah:578-599]: sum_i a_i (K_h * cell_i)(x), a node with
 // w_i > 0 (guarded at 10a:491:10) a uniform density of mass a_i on s_i +- w_i, any other a
 // point (HatSum bit for bit where no node is spread). Stage A reads k1 = ConcSum(.., ell)
-// and k2 = ConcSum(.., 2 ell) for C; stage B rebuilds k2 from the atoms (s, phiD, wA).
+// and k2 = ConcSum(.., 2 ell) for C; stage B rebuilds k2 from the atoms (s, phiD, wA). The
+// spread nodes are added to the point nodes' HatSum in turn, as the pinned file adds them
+// (10a_i conc_sum: a running sum, not a sum of the one sum rule).
 class ConcSum
 {
 public:
   ConcSum(const Guard &guard, std::span<const double> s, std::span<const double> a,
-          std::span<const double> w, double h, bool closed, double T,
-          SumOrder order = SumOrder::kSequential);
+          std::span<const double> w, double h, bool closed, double T);
   std::vector<double> operator()(std::span<const double> q) const;
 
 private:
@@ -170,7 +171,7 @@ private:
   static Spread Boxes(const Guard &guard, std::span<const double> a,
                       std::span<const double> w);
   ConcSum(Spread spread, std::span<const double> s, std::span<const double> a,
-          std::span<const double> w, double h, bool closed, double T, SumOrder order);
+          std::span<const double> w, double h, bool closed, double T);
   HatSum base_;
   std::vector<double> xs_, xa_, xw_;
   double st_;

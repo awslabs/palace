@@ -545,8 +545,7 @@ StageASets(const char *dir, const std::string &prefix = "")
 // is compiled with contraction on: its one product feeding a sum (j T) is exact here.
 std::vector<double> ConcSumFull(const identv2::Guard &guard, std::span<const double> s,
                                 std::span<const double> a, std::span<const double> w,
-                                double h, bool closed, double T, identv2::SumOrder order,
-                                std::span<const double> q)
+                                double h, bool closed, double T, std::span<const double> q)
 {
   const auto box = guard.Cmp(identv2::sites_statement::k10a_491_10, identv2::Operand(w),
                              identv2::CmpOp::kGt, 0.0);
@@ -557,7 +556,7 @@ std::vector<double> ConcSumFull(const identv2::Guard &guard, std::span<const dou
     point_a[i] = box[i] ? 0.0 : a[i];
     wmax = box[i] ? std::max(wmax, w[i]) : wmax;
   }
-  std::vector<double> out = identv2::HatSum(s, point_a, h, closed, T, order)(q);
+  std::vector<double> out = identv2::HatSum(s, point_a, h, closed, T)(q);
   const double st = h / std::sqrt(2.0);
   const long k = closed ? static_cast<long>(std::ceil((2 * st + wmax) / T)) + 1 : 0;
   REQUIRE(k <= 2);
@@ -600,15 +599,11 @@ TEST_CASE("IdentificationV2 statement concentration sum is conc_sum's",
     const auto s = Hexes(c.at("s")), phi = Hexes(c.at("phi")), w = Hexes(c.at("w"));
     const auto q = Hexes(c.at("q")), want = Hexes(c.at("conc"));
     const auto got = identv2::ConcSum(guard, s, phi, w, 2 * 1.9, name == "loop", T)(q);
-    const auto pairwise = identv2::ConcSum(guard, s, phi, w, 2 * 1.9, name == "loop", T,
-                                           identv2::SumOrder::kPairwise)(q);
     REQUIRE(got.size() == want.size());
     for (std::size_t k = 0; k < q.size(); k++)
     {
+      // the one sum rule of round 19i within 1e-14 of the 19h file's numpy-order value
       CHECK(std::abs(got[k] - want[k]) <= 1e-14 * (1.0 + std::abs(want[k])));
-      // numpy's order (shared commit S4): conc_sum's own value bit for bit at h = 2 R.
-      CHECK(std::bit_cast<std::uint64_t>(pairwise[k]) ==
-            std::bit_cast<std::uint64_t>(want[k]));
     }
   }
 }
@@ -642,10 +637,9 @@ TEST_CASE(
                        const std::vector<double> &a, const std::vector<double> &w,
                        bool closed, double T, const std::vector<double> &q)
   {
-    for (const auto order : {identv2::SumOrder::kSequential, identv2::SumOrder::kPairwise})
     {
-      const auto got = identv2::ConcSum(guard, s, a, w, 2 * 1.9, closed, T, order)(q);
-      const auto want = ConcSumFull(guard, s, a, w, 2 * 1.9, closed, T, order, q);
+      const auto got = identv2::ConcSum(guard, s, a, w, 2 * 1.9, closed, T)(q);
+      const auto want = ConcSumFull(guard, s, a, w, 2 * 1.9, closed, T, q);
       REQUIRE(got.size() == want.size());
       std::size_t differ = 0;
       for (std::size_t m = 0; m < q.size(); m++)

@@ -176,71 +176,56 @@ double NumpyClip(double x, double lo, double hi)
   return (hi < y) ? hi : y;
 }
 
-double PythonSum(std::span<const double> v)
-{
-  if (v.empty())
-  {
-    return 0.0;
-  }
-  double f = 0.0 + v[0], c = 0.0;
-  for (std::size_t i = 1; i < v.size(); i++)
-  {
-    const double x = v[i], t = f + x;
-    c += (std::abs(f) >= std::abs(x)) ? (f - t) + x : (x - t) + f;
-    f = t;
-  }
-  return (c != 0.0 && std::isfinite(c)) ? f + c : f;
-}
-
 namespace
 {
 
-// _fine_L_of_arc(La, hL) [10ah:407-420]: numpy's np.sum of K's rows, of K and of the two
-// moments (the shared Sum in its pairwise order: numpy's since the shared S4, ruling
-// P2-R10), its cumsum (the first value, then running).
+// _fine_L_of_arc(La, hL) [10ah:407-420; 10a_i:470-480]: the sums of K's rows, of K and of
+// the two moments and the cumsum of pw, each by the one sum rule.
 double FineLOfArc(double La, double hL)
 {
   const double st = hL / std::sqrt(2.0);
   const double dx = std::min(st, std::max(La, st)) / 64.0;
   const auto x = NumpyArange(-2.0 * st - dx, La + 2.0 * st + dx, dx);
   const auto t = (La > 0) ? NumpyArange(0.0, La + dx / 2, dx) : std::vector<double>{0.0};
-  std::vector<double> K(x.size()), row(t.size()), m1(x.size()), m0(x.size());
+  std::vector<double> K(x.size()), row(t.size()), m1(x.size()), m0(x.size()), pw(x.size());
   for (std::size_t i = 0; i < x.size(); i++)
   {
     for (std::size_t j = 0; j < t.size(); j++)
     {
       row[j] = BSplineWeight(std::abs(x[i] - t[j]) / st);
     }
-    K[i] = Sum(row, SumOrder::kPairwise);
+    K[i] = Fsum(row);
   }
-  const double Ks = Sum(K, SumOrder::kPairwise);
-  double o = 0.0;
+  const double Ks = Fsum(K);
   for (std::size_t i = 0; i < x.size(); i++)
   {
-    const double pw = K[i] / Ks, pos = x[i] - x[0];
-    o = (i == 0) ? pw : o + pw;
-    m1[i] = pw * pos * (o - 0.5 * pw);
-    m0[i] = pw * pos;
+    pw[i] = K[i] / Ks;
   }
-  return 12.0 * Sum(m1, SumOrder::kPairwise) - 6.0 * Sum(m0, SumOrder::kPairwise);
+  const auto o = CumsumCr(pw);
+  for (std::size_t i = 0; i < x.size(); i++)
+  {
+    const double pos = x[i] - x[0];
+    m1[i] = pw[i] * pos * (o[i] - 0.5 * pw[i]);
+    m0[i] = pw[i] * pos;
+  }
+  return 12.0 * Fsum(m1) - 6.0 * Fsum(m0);
 }
 
-// sub_keys' Gini reading [10ah:479-481]: o = cumsum(pw) / Pm, L, cen.
+// sub_keys' Gini reading [10ah:479-481; 10a_i:555-557]: o = cumsum(pw) / Pm, L, cen (each
+// sum and prefix by the one sum rule).
 void SubKeysGini(SubKeyValues &out, std::span<const double> pw, std::span<const double> pos,
                  std::span<const double> qs, double Pm)
 {
   std::vector<double> t1(pw.size()), t2(pw.size()), t3(pw.size());
-  double cs = 0.0;
+  const auto cs = CumsumCr(pw);
   for (std::size_t i = 0; i < pw.size(); i++)
   {
-    cs = (i == 0) ? pw[i] : cs + pw[i];
-    t1[i] = pw[i] * pos[i] * (cs / Pm - 0.5 * pw[i] / Pm);
+    t1[i] = pw[i] * pos[i] * (cs[i] / Pm - 0.5 * pw[i] / Pm);
     t2[i] = pw[i] * pos[i];
     t3[i] = pw[i] * qs[i];
   }
-  out.L = 12.0 * Sum(t1, SumOrder::kSequential) / Pm -
-          6.0 * Sum(t2, SumOrder::kSequential) / Pm;
-  out.cen = Sum(t3, SumOrder::kSequential) / Pm;
+  out.L = 12.0 * Fsum(t1) / Pm - 6.0 * Fsum(t2) / Pm;
+  out.cen = Fsum(t3) / Pm;
 }
 
 // sub_keys' mix and F_mix (PQ17) [10ah:484-486]; L = max(L, 0).
@@ -257,9 +242,8 @@ SubKeyValues SubKeysMix(SubKeyValues out, std::span<const double> dens,
     }
   }
   const double den = std::max(sa, 1e-300);
-  out.mix = Sum(neg, SumOrder::kSequential) / den;
-  out.F_mix =
-      (Sum(Fn, SumOrder::kSequential) + out.mix * Sum(F_d, SumOrder::kSequential)) / den;
+  out.mix = Fsum(neg) / den;
+  out.F_mix = (Fsum(Fn) + out.mix * Fsum(F_d)) / den;
   out.L = std::max(out.L, 0.0);
   return out;
 }
@@ -282,10 +266,10 @@ SubKeyValues SubKeysTail(const Guard &guard, SubKeyValues out, std::span<const d
     adens[i] = std::abs(dens[i]);
     neg[i] = NumpyMaximum(0.0, -sg * dens[i]);
   }
-  const double Pm = Sum(pw, SumOrder::kSequential), sa = Sum(adens, SumOrder::kSequential);
+  const double Pm = Fsum(pw), sa = Fsum(adens);
   CmpExtra extra;
   extra.scale = Operand(sa);
-  extra.F = Operand(Sum(F_d, SumOrder::kSequential));
+  extra.F = Operand(Fsum(F_d));
   out.L = 0.0;
   out.cen = 0.5 * (a + b);
   if (guard.Cmp(k10a_388_7, Operand(Pm), CmpOp::kGt, Operand(0.0), extra)[0])
@@ -384,7 +368,7 @@ SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bo
   }
   const HatSum kf(s, wphi, hL, closed, T);
   SubKeyValues out;
-  out.Th = Sum(wphi, SumOrder::kSequential);
+  out.Th = Fsum(wphi);
   const double count =
       guard.Count(k10a_382_55, (b - a + ell / 2) / (ell / 64), ell / 64, CountHow::kInt);
   const auto qs = Linspace(a - ell / 4, b + ell / 4,
@@ -538,14 +522,21 @@ void ShareWeights(const PassContext &cx, std::vector<WorkSub> &subs,
 {
   const auto &at = cx.at;
   const std::size_t n = at.s.size();
-  std::vector<double> wtot(n, 0.0);
+  std::vector<double> wtot(n), w(subs.size());
   for (std::size_t k = 0; k < subs.size(); k++)
   {
     for (std::size_t i = 0; i < n; i++)
     {
       subs[k].w[i] = anyh[i] ? static_cast<double>(IH[k][i]) : subs[k].w[i];
-      wtot[i] = wtot[i] + subs[k].w[i];
     }
+  }
+  for (std::size_t i = 0; i < n; i++)
+  {
+    for (std::size_t k = 0; k < subs.size(); k++)
+    {
+      w[k] = subs[k].w[i];
+    }
+    wtot[i] = Fsum(w);  // by the one sum rule (10a_i:891)
   }
   for (auto &sb : subs)
   {

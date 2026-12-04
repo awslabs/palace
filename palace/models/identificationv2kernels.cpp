@@ -138,25 +138,6 @@ bool AllFinite(std::span<const double> items)
 
 }  // namespace
 
-// A sum of the values in the stated order, each from numpy's identity 0.0 (measured on
-// numpy 2.5.5, shared commit S4: np.sum([]) and np.sum([-0.0]) are +0.0; a start from the
-// first value differs from numpy on an all-negative-zero input only). kPairwise is numpy's
-// np.sum of a contiguous line: 0.0 + pairwise_sum over all n (0 of 414 sizes off in 7 data
-// sets; its leaf's own -0.0 start is not observable after the 0.0).
-double Sum(std::span<const double> v, SumOrder order)
-{
-  switch (order)
-  {
-    case SumOrder::kSequential:
-      return std::accumulate(v.begin(), v.end(), 0.0);
-    case SumOrder::kReversed:
-      return std::accumulate(v.rbegin(), v.rend(), 0.0);
-    case SumOrder::kPairwise:
-      return 0.0 + PairwiseSum(v.data(), v.size());
-  }
-  return 0.0;
-}
-
 double Fsum(std::span<const double> items)
 {
   if (!AllFinite(items))
@@ -220,7 +201,8 @@ double Cross(double ax, double ay, double bx, double by)
 
 double Dot(double ax, double ay, double bx, double by)
 {
-  return ax * bx + ay * by;
+  // fsum_np of the two products [r6_i:62-65]: their one addition, a zero +0.0 (round 19i)
+  return (ax * bx + ay * by) + 0.0;
 }
 
 double ChordNorm(double dx, double dy)
@@ -338,8 +320,8 @@ UnrolledNodes Unroll(std::span<const double> s, double h, bool closed, double T)
 }
 
 HatSum::HatSum(std::span<const double> s, std::span<const double> a, double h, bool closed,
-               double T, SumOrder order)
-  : st_(h / std::sqrt(2.0)), order_(order)
+               double T)
+  : st_(h / std::sqrt(2.0))
 {
   const UnrolledNodes u = Unroll(s, h, closed, T);
   x_ = u.x;
@@ -350,7 +332,7 @@ HatSum::HatSum(std::span<const double> s, std::span<const double> a, double h, b
 }
 
 // HatSum.__call__ [r6h:77-92]: per q the nodes in [q - 2 st, q + 2 st], read over the
-// widest support's M columns (the masked ones 0.0), summed in the stated order, / st.
+// widest support's M columns (the masked ones 0.0), summed by the one sum rule, / st.
 std::vector<double> HatSum::operator()(std::span<const double> q) const
 {
   const std::size_t n = x_.size();
@@ -375,7 +357,7 @@ std::vector<double> HatSum::operator()(std::span<const double> q) const
       const double w = BSplineWeight(std::abs(q[j] - x_[i]) / st_);
       terms[m] = (lo[j] + m < hi[j]) ? w * a_[i] : 0.0;
     }
-    out[j] = Sum(terms, order_) / st_;
+    out[j] = Fsum(terms) / st_;
   }
   return out;
 }

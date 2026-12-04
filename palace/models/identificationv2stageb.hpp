@@ -63,13 +63,6 @@ double Interp(double x, std::span<const double> xp, std::span<const double> fp);
 // zeros).
 double NumpyClip(double x, double lo, double hi);
 
-// Python's built-in sum() of Python floats from its start 0 [10ah:933, 1141]:
-// CPython 3.13's builtin_sum_impl (Python/bltinmodule.c, read at v3.13.12): 0 + the first
-// value, then Neumaier's compensated sum, the compensation added at the end when it is
-// finite and not zero. (Its items at 10ah:918 and 1141's |theta| are numpy scalars: a plain
-// sum there.)
-double PythonSum(std::span<const double> v);
-
 // _LA, _LR [10ah:421-422]: the arc lengths La (um; 0 then np.geomspace(0.01, 12, 60) x R)
 // and the fine reading L of a uniform arc of each (_fine_L_of_arc at 0.125 R
 // [10ah:407-420], numpy's pairwise sums), computed once at first use.

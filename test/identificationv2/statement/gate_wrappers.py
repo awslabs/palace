@@ -38,8 +38,6 @@ the pinned file's own GUARD19H_RECORD of the gates' reading (suite_read and each
 reads off) and its per-site compare with the C++ tally of the same set: calls, values, values inside the guard and inside
 the raised guard only EQUAL, the largest raise within 1e-9 relative; the flips (plain against pinned) EQUAL at every site
 but the two of FLIP_EXEMPT, whose counts are listed.
-  python gate_wrappers.py pysum
-prints the unit case's table of Python's built-in sum() over its drawn cases (test-identificationv2members.cpp).
   python gate_wrappers.py fsum
 prints the unit case's table of math.fsum over its drawn cases (round 19i's one sum rule; test-identificationv2kernels.cpp).
 Not run by CTest. REFUSES an interpreter other than CPython 3.12 or later (review MINOR-4, ruling P2-R19: the built-in
@@ -203,7 +201,7 @@ def recsites(REC_DIR, tally, sources, out_json):
 
 
 def lcg_values(n, spread):
-    """the test values of Python's built-in sum (test-identificationv2members.cpp draws the same): binary64 exactly,
+    """the test values of the one sum rule's table (test-identificationv2kernels.cpp draws the same): binary64 exactly,
     mantissa m in [-2^52, 2^52) times 2^(e - 52), e in [-spread, spread], from a 64-bit LCG seeded n 1000 + spread."""
     import math
     s, out, M = n * 1000 + spread, [], (1 << 64) - 1
@@ -214,25 +212,6 @@ def lcg_values(n, spread):
         e = (s >> 33) % (2 * spread + 1) - spread
         out.append(math.ldexp(float(m), e - 52))
     return out
-
-
-def pysum_cases():
-    """prints, as C++ for the unit case, Python's built-in sum() of each drawn case (sizes 1..64, 100, 128, 200, 333, 400;
-    spreads 0, 20, 60) and how many a plain left-to-right sum misses."""
-    import platform
-    rows, plain = [], 0
-    for spread in (0, 20, 60):
-        for n in list(range(1, 65)) + [100, 128, 200, 333, 400]:
-            v = lcg_values(n, spread)
-            r = 0.0
-            for x in v:
-                r += x
-            got = sum(v)
-            plain += r != got
-            rows.append('    {%d, %d, "%s"},' % (n, spread, got.hex()))
-    print("// Python %s's built-in sum() (gate_wrappers.py pysum); a plain sum differs on %d of %d."
-          % (platform.python_version(), plain, len(rows)))
-    print("\n".join(rows))
 
 
 def fsum_cases():
@@ -557,8 +536,6 @@ if __name__ == "__main__":
         sys.exit(layout(*arg))
     elif len(sys.argv) > 1 and sys.argv[1] == "g1" and len(arg) == 3 and opt.get("--json"):
         sys.exit(g1(*arg, float(opt.get("--tau", "1e-7")), opt["--json"]))
-    elif len(sys.argv) > 1 and sys.argv[1] == "pysum":
-        pysum_cases()
     elif len(sys.argv) > 1 and sys.argv[1] == "fsum":
         fsum_cases()
     elif len(sys.argv) > 1 and sys.argv[1] == "record" and len(arg) == 3:

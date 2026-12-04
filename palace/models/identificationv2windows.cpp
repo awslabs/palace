@@ -95,12 +95,13 @@ std::array<std::vector<double>, 2> CurveAt(const std::array<std::vector<double>,
 
 // The curve of turning atoms (ts, tt) at q [10ah:121-129]: from (0, 0) at the first break,
 // each piece between breaks (q and the atoms inside (a, b)) straight at the heading of the
-// atoms at or before its start (cumsum of tt in the order of ts).
+// atoms at or before its start (cumsum of tt in the order of ts; each prefix and each
+// column's prefix by the one sum rule, 10a_i:131, 135).
 std::array<std::vector<double>, 2> AtomCurveAt(std::span<const double> ts,
                                                std::span<const double> tt, double a,
                                                double b, std::span<const double> q)
 {
-  std::vector<double> brk(q.begin(), q.end()), tso(ts.begin(), ts.end()), cs;
+  std::vector<double> brk(q.begin(), q.end()), tso(ts.begin(), ts.end()), tto;
   for (const double t : ts)
   {
     if (t > a && t < b)
@@ -116,47 +117,50 @@ std::array<std::vector<double>, 2> AtomCurveAt(std::span<const double> ts,
                    [&ts](std::size_t i, std::size_t j) { return ts[i] < ts[j]; });
   for (const auto i : o)
   {
-    cs.push_back(cs.empty() ? tt[i] : cs.back() + tt[i]);
+    tto.push_back(tt[i]);
   }
+  const auto cs = CumsumCr(tto);
   std::sort(tso.begin(), tso.end());
-  std::array<std::vector<double>, 2> Y{std::vector<double>{0.0}, std::vector<double>{0.0}};
+  std::vector<double> dx, dy;
   for (std::size_t j = 0; j + 1 < brk.size(); j++)
   {
     const auto k = std::upper_bound(tso.begin(), tso.end(), brk[j]) - tso.begin();
     const double head = (k > 0) ? cs[static_cast<std::size_t>(k - 1)] : 0.0;
     const double d = brk[j + 1] - brk[j];
-    // np.cumsum along axis 0: the first value, then running (after the leading (0, 0) row)
-    Y[0].push_back(j == 0 ? d * std::cos(head) : Y[0].back() + d * std::cos(head));
-    Y[1].push_back(j == 0 ? d * std::sin(head) : Y[1].back() + d * std::sin(head));
+    dx.push_back(d * std::cos(head));
+    dy.push_back(d * std::sin(head));
+  }
+  std::array<std::vector<double>, 2> Y{std::vector<double>{0.0}, std::vector<double>{0.0}};
+  for (int c = 0; c < 2; c++)
+  {
+    const auto col = CumsumCr(c == 0 ? dx : dy);
+    Y[c].insert(Y[c].end(), col.begin(), col.end());
   }
   return CurveAt(Y, brk, q);
 }
 
 // The largest distance between X and Y after the least-squares proper rigid fit of Y to X
-// [10ah:130-133]: the means, H = (Y - my)^T (X - mx) and the rotation by atan2(H01 - H10,
-// H00 + H11) (the optimum numpy's SVD form (u diag(1, d) vt)^T reaches; written closed
-// form: a numerical form, named in the lane's REPORT; H = 0 reads the identity).
+// [10ah:130-133; 10a_i:137-142, form (l)]: the means, H = (Y - my)^T (X - mx) (each by the
+// one sum rule), the rotation by th = atan2(H01 - H10, H00 + H11) as cos th, sin th (H = 0
+// reads the identity).
 double RigidFitDev(const std::array<std::vector<double>, 2> &X,
                    const std::array<std::vector<double>, 2> &Y)
 {
   const std::size_t m = X[0].size();
-  const double md = static_cast<double>(m);
-  const double mx0 = Sum(X[0], SumOrder::kSequential) / md;
-  const double mx1 = Sum(X[1], SumOrder::kSequential) / md;
-  const double my0 = Sum(Y[0], SumOrder::kSequential) / md;
-  const double my1 = Sum(Y[1], SumOrder::kSequential) / md;
-  double H00 = 0.0, H01 = 0.0, H10 = 0.0, H11 = 0.0;
+  const double mx0 = MeanCr(X[0]), mx1 = MeanCr(X[1]), my0 = MeanCr(Y[0]),
+               my1 = MeanCr(Y[1]);
+  std::vector<double> h00(m), h01(m), h10(m), h11(m);
   for (std::size_t i = 0; i < m; i++)
   {
     const double y0 = Y[0][i] - my0, y1 = Y[1][i] - my1;
     const double x0 = X[0][i] - mx0, x1 = X[1][i] - mx1;
-    H00 = H00 + y0 * x0;
-    H01 = H01 + y0 * x1;
-    H10 = H10 + y1 * x0;
-    H11 = H11 + y1 * x1;
+    h00[i] = y0 * x0;
+    h01[i] = y0 * x1;
+    h10[i] = y1 * x0;
+    h11[i] = y1 * x1;
   }
-  const double cs = H00 + H11, sn = H01 - H10, r = std::hypot(cs, sn);
-  const double c = (r > 0) ? cs / r : 1.0, s = (r > 0) ? sn / r : 0.0;
+  const double th = std::atan2(Fsum(h01) - Fsum(h10), Fsum(h00) + Fsum(h11));
+  const double c = std::cos(th), s = std::sin(th);
   double dev = 0.0;
   for (std::size_t i = 0; i < m; i++)
   {
@@ -189,13 +193,14 @@ void SpareTurning(const Guard &guard, std::span<const double> phi,
   ex.F = Operand(Ffrac);
   const auto mk = guard.Cmp(k10a_437_13, Operand(fr.f), CmpOp::kGt, Operand(0.0), ex);
   const auto whole = guard.Cmp(k10a_439_25, Operand(fr.f), CmpOp::kGe, Operand(1.0), ex);
+  std::vector<double> w(subs.size());
   for (std::size_t i = 0; i < n; i++)
   {
-    double sw = 0.0;
     for (std::size_t k = 0; k < subs.size(); k++)
     {
-      sw = sw + subs[k].w[i];
+      w[k] = subs[k].w[i];
     }
+    const double sw = Fsum(w);  // the subs' weights by the one sum rule (10a_i:655)
     if (mk[i])
     {
       res_t.push_back((fr.f[i] - sw) * phi[i]);
@@ -258,7 +263,7 @@ double SpreadPiece(const Guard &guard, std::span<const double> res_t,
       sel.push_back(res_t[i]);
     }
   }
-  const double tot = Sum(sel, SumOrder::kSequential), h8 = kRStatementUm / 8;
+  const double tot = Fsum(sel), h8 = kRStatementUm / 8;
   const double c = guard.Count(k10a_446_24, (hi - lo) / h8, h8, CountHow::kCeil);
   const std::size_t nn = std::max<std::size_t>(2, static_cast<std::size_t>(c));
   for (std::size_t k = 0; k < nn; k++)
@@ -418,7 +423,8 @@ std::vector<std::string> NearNames(const Guard &guard, const std::vector<SubClus
 }
 
 // A member's numbers from its keys and template [10ah:918-920]: dev, b_dev = s_dev dev and
-// per type, theta (the keys' sum, deg), L (R: the one key's, else NaN), n_merged, mnear.
+// per type, theta (the keys' sum by the one sum rule, deg; 10a_i:1069), L (R: the one
+// key's, else NaN), n_merged, mnear.
 void MemberValues(Member &mb, double dev, const StatementDefaults &p)
 {
   mb.dev = dev;
@@ -427,13 +433,14 @@ void MemberValues(Member &mb, double dev, const StatementDefaults &p)
   {
     mb.b_dev_type[k] = p.s_dev_type[k] * dev;
   }
-  mb.theta = 0.0;
+  std::vector<double> theta;
   mb.mnear = false;
   for (const auto &k : mb.subs)
   {
-    mb.theta = mb.theta + k.theta;
+    theta.push_back(k.theta);
     mb.mnear = mb.mnear || k.mnear;
   }
+  mb.theta = Fsum(theta);
   mb.L = (mb.subs.size() == 1) ? mb.subs[0].L : std::numeric_limits<double>::quiet_NaN();
   mb.n_merged = static_cast<int>(mb.subs.size());
 }
@@ -496,7 +503,7 @@ void SectionAndCons(const Guard &guard, const ReadingAtoms &at,
       outside[i] = outside[i] && !om.mask[i];
     }
     ext.push_back({o.a, o.b});
-    tt_sums.push_back(Sum(o.tt, SumOrder::kSequential));
+    tt_sums.push_back(Fsum(o.tt));
   }
   const double h = p.ell_S * kRStatementUm;
   double sec_own = 0.0;
@@ -512,7 +519,7 @@ void SectionAndCons(const Guard &guard, const ReadingAtoms &at,
         own.push_back(at.phi[i]);
       }
     }
-    sec_own = Sum(own, SumOrder::kSequential);
+    sec_own = Fsum(own);
   }
   else
   {
@@ -520,10 +527,9 @@ void SectionAndCons(const Guard &guard, const ReadingAtoms &at,
                                        at.T, mp.cw);
     sec_own = res.ks.own_total;
   }
-  // the members' template turning: Python's built-in sum() of the float of each np.sum
-  // [10ah:933]
-  const double tts = stageb::PythonSum(tt_sums);
-  res.cons = Degrees(std::abs(Sum(at.phi, SumOrder::kSequential) - tts - sec_own));
+  // the members' template turning: the sum of each member's sum [10ah:933; 10a_i:1085]
+  const double tts = Fsum(tt_sums);
+  res.cons = Degrees(std::abs(Fsum(at.phi) - tts - sec_own));
 }
 
 // LOOP_WINDOW and loop_band [10ah:934-940] (sites 10a:830:41 on Python's round(T / R, 6)

@@ -54,8 +54,8 @@ TailCode CodeOfName(std::string_view name)
 // ratio factor, PQ23) at least 2 R (10a:1017:20) and its whole turning at most 100 deg.
 TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
 {
-  std::vector<double> neg(keys.size()), Fr(keys.size()), Fth(keys.size());
-  double r_min = 0.0, th_sum = 0.0;
+  std::vector<double> neg(keys.size()), Fr(keys.size()), Fth(keys.size()), ath(keys.size());
+  double r_min = 0.0;
   for (std::size_t i = 0; i < keys.size(); i++)
   {
     const SubCluster &k = keys[i];
@@ -63,12 +63,11 @@ TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
     r_min = (i == 0 || r < r_min) ? r : r_min;
     neg[i] = -r;
     Fr[i] = r * (1.0 / PyMax(k.L * kRStatementUm, 1e-300) + k.F_theta.value_or(0.0) / ang);
-    th_sum = (i == 0) ? 0.0 + std::abs(k.theta) : th_sum + std::abs(k.theta);
+    ath[i] = std::abs(k.theta);
     Fth[i] = k.F_theta.value_or(0.0);
   }
-  // [10ah:1141]: the sum of |theta| adds numpy scalars (a plain sum from 0); the sum of the
-  // factors adds Python floats: Python's built-in, compensated sum
-  const double F_sum = stageb::PythonSum(Fth);
+  // [10ah:1141; 10a_i:1293]: both sums by the one sum rule (sum19i)
+  const double th_sum = Fsum(ath), F_sum = Fsum(Fth);
   const bool wide =
       guard.Cmp(k10a_1017_20, r_min, CmpOp::kGe, 2.0 - 1e-9, 2.0, -1e-9, FAtMax(neg, Fr));
   return (wide &&

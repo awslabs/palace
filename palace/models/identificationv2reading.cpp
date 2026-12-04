@@ -264,7 +264,7 @@ SharpGroup LowGroup(const Guard &guard, const ReadingAtoms &atoms,
       phis.push_back(atoms.phi[i]);
     }
   }
-  q.tot = std::abs(Sum(phis, SumOrder::kSequential));
+  q.tot = std::abs(Fsum(phis));
   for (const std::size_t k : q.idx)
   {
     vs.push_back(v[k]);
@@ -550,7 +550,7 @@ std::vector<std::uint8_t> RecordVertices(const Guard &guard, const ReadingAtoms 
     {
       ph.push_back(atoms.phi[k]);
     }
-    const double tg = std::abs(Sum(ph, SumOrder::kSequential));
+    const double tg = std::abs(Fsum(ph));
     const double Ftg = FRun(gr.idx, atoms.Fi, atoms.Fo, atoms.closed);
     bool drop = false;
     for (const std::ptrdiff_t k : {static_cast<std::ptrdiff_t>(gr.idx.front()) - 1,
@@ -833,14 +833,14 @@ ConcSum::Spread ConcSum::Boxes(const Guard &guard, std::span<const double> a,
 
 // conc_sum(s, a, w, h, closed, T) [10ah:578-599].
 ConcSum::ConcSum(const Guard &guard, std::span<const double> s, std::span<const double> a,
-                 std::span<const double> w, double h, bool closed, double T, SumOrder order)
-  : ConcSum(Boxes(guard, a, w), s, a, w, h, closed, T, order)
+                 std::span<const double> w, double h, bool closed, double T)
+  : ConcSum(Boxes(guard, a, w), s, a, w, h, closed, T)
 {
 }
 
 ConcSum::ConcSum(Spread spread, std::span<const double> s, std::span<const double> a,
-                 std::span<const double> w, double h, bool closed, double T, SumOrder order)
-  : base_(s, spread.point_a, h, closed, T, order), st_(h / std::sqrt(2.0))
+                 std::span<const double> w, double h, bool closed, double T)
+  : base_(s, spread.point_a, h, closed, T), st_(h / std::sqrt(2.0))
 {
   double wmax = 0.0;
   bool any = false;

@@ -72,22 +72,22 @@ std::vector<T> Shifted(std::span<const T> v, std::ptrdiff_t k, bool closed, T fi
 }
 
 // _prep's second half [r6h:46-61]: chords E, c = |E|, s = [0, cumsum(c)] (a loop drops the
-// last), T, the unit chords t = E / c and each inner node's turning atan2(cross, dot).
+// last; each prefix by the one sum rule of round 19i), T, the unit chords t = E / c and
+// each inner node's turning atan2(cross, dot).
 void PrepareGeometry(PreparedChain &out, bool closed)
 {
   const std::size_t n = out.P.size() / 2, m = closed ? n : (n ? n - 1 : 0);
   std::vector<double> ex(m), ey(m);
-  double sum = 0.0;
-  out.s.assign(1, 0.0);
   for (std::size_t k = 0; k < m; k++)
   {
     const std::size_t b = (k + 1) % n;
     ex[k] = out.P[2 * b] - out.P[2 * k];
     ey[k] = out.P[2 * b + 1] - out.P[2 * k + 1];
     out.c.push_back(ChordNorm(ex[k], ey[k]));
-    sum += out.c.back();
-    out.s.push_back(sum);
   }
+  const auto prefix = CumsumCr(out.c);
+  out.s.assign(1, 0.0);
+  out.s.insert(out.s.end(), prefix.begin(), prefix.end());
   out.T = out.s.back();
   if (closed)
   {
@@ -681,13 +681,13 @@ void CollapseRun(const Guard &guard, const PreparedChain &prep, bool closed, dou
 {
   const auto m = static_cast<std::ptrdiff_t>(prep.c.size());
   const ShortRun r = RunOf(prep, j0, j1);
-  const double path = Sum(r.ch, SumOrder::kSequential);
+  const double path = Fsum(r.ch);
   if (!closed && (j0 - 1 < 0 || j1 + 1 >= m))
   {
     return;
   }
   const double Fw = 1.0 / prep.c[r.cin] + 1.0 / prep.c[r.cout];  // PQ2 [10ah:248]
-  const double raw = Sum(r.phis, SumOrder::kSequential);
+  const double raw = Fsum(r.phis);
   const double dir = NumpyMod(st.ang[r.cout] - st.ang[r.cin] + kPi, 2 * kPi) - kPi;
   const double wrapped = guard.HalfTurn(k10a_177_18, k10a_177_18r, dir, raw, Fw, r.phis);
   st.F.out[r.head] = 1.0 / prep.c[r.cout];  // PQ3 [10ah:251]

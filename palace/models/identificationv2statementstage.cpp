@@ -82,17 +82,19 @@ bool MetalLeftInFrame(const EdgeClassification &c, const EdgeChain &ch, const Po
 
 // The reading arclength of each kept node (statement um; the position map q <-> kept node,
 // design note 4.2; base 12 read_chain's qk): the running sum of its chords, as
-// PrepareGeometry sums them; a loop without its closing chord's end.
+// PrepareGeometry sums them (each prefix by the one sum rule); a loop without its closing
+// chord's end.
 std::vector<double> KeptArclength(std::span<const double> P)
 {
   const std::size_t n = P.size() / 2;
-  std::vector<double> s(n ? 1 : 0, 0.0);
-  double sum = 0.0;
+  std::vector<double> c;
   for (std::size_t k = 1; k < n; k++)
   {
-    sum += ChordNorm(P[2 * k] - P[2 * k - 2], P[2 * k + 1] - P[2 * k - 1]);
-    s.push_back(sum);
+    c.push_back(ChordNorm(P[2 * k] - P[2 * k - 2], P[2 * k + 1] - P[2 * k - 1]));
   }
+  std::vector<double> s(n ? 1 : 0, 0.0);
+  const auto prefix = CumsumCr(c);
+  s.insert(s.end(), prefix.begin(), prefix.end());
   return s;
 }
 
