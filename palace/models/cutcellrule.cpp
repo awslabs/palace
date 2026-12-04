@@ -367,7 +367,7 @@ void Refine(const SubElement &s, ElementMap &map, std::vector<SubElement> &child
   int best = -1;
   for (int d = 0; d < 3; d++)
   {
-    if (length_squared[d] <= shortest * (1.0 + 1e-9) &&
+    if (std::sqrt(length_squared[d]) <= std::sqrt(shortest) + tol &&
         (best < 0 || LexLess(lower[d], lower[best], tol)))
     {
       best = d;
