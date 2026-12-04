@@ -418,7 +418,8 @@ endif()
 # surface-response locator, whose inline bodies are compiled as in the operator's unit.
 # So is the ruled projection form's walk (identificationv2walkmesh.cpp); its arithmetic on
 # data (identificationv2walk.cpp: the rule points, the exact test) is listed. So are the
-# sections at their stations' arrays (identificationv2stations.cpp).
+# sections at their stations' arrays (identificationv2stations.cpp); their mesh side
+# (identificationv2stationwalk.cpp) is compiled as the walk's unit.
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
