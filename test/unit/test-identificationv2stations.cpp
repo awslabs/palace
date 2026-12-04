@@ -777,10 +777,15 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
   HeldEntries held;
   held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
   REQUIRE(held.builds.at("sec").prepared.accepted);
+  // A wall of half-width 2 um: its four sides lie IN the box's face planes y, z = +-2 (the
+  // exactly-once rule of a sub-segment in a face: one cell holds it, never two or none).
+  held.builds.emplace("in-face", SectionBuild("in-face", 2.0, 4, 6));
   const std::vector<SectionStretch> stretches = {
       Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}}),
       Stretch(3, "sec", {2, 1, 1, 18, 1, 1}, 0.5, 15.5, -1, -1, {{9, 4, 1}, {9, -2, 1}}),
-      Stretch(5, "sec", {4, -5, 2, 4, 5, 2}, 0.0, 10.0, 1, 1, {{7, 0, 2}, {1, 0, 2}})};
+      Stretch(5, "sec", {4, -5, 2, 4, 5, 2}, 0.0, 10.0, 1, 1, {{7, 0, 2}, {1, 0, 2}}),
+      Stretch(6, "in-face", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1,
+              {{10, -5, 0}, {10, 5, 0}})};
   const BoxSpec box;
   for (const int p : {2, 4})
   {
@@ -888,6 +893,19 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
   CHECK(clipped < st.size());
   CHECK(app.clipped[0] + app.clipped[1] == clipped);
   CHECK(app.clipped_weight == weight);
+  // The sums hold the stations not clipped, and only those (in their order).
+  for (int set = 0; set < 2; set++)
+  {
+    double u = 0.0;
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      if (st[j].set == set && !app.stations[j].clipped)
+      {
+        u += st[j].weight * app.stations[j].fields[0].energies[0].energy;
+      }
+    }
+    CHECK(app.sums[0][set][0].energy == u);
+  }
   Report("clip-stations", static_cast<double>(clipped));
   Report("clip-uncovered-error-um", worst);
   ForEachPartition(
