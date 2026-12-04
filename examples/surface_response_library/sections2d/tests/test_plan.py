@@ -182,6 +182,24 @@ class TestPlan(unittest.TestCase):
             self.assertEqual(len(got["reps"]), want, (nb0, nb1))
             self.assertEqual(PL.serve([ms[0]], ms[1], T_R), 0 if want == 1 else None)
 
+    def test_the_fold_and_the_role_are_the_plans_distance(self):
+        """the exact duplicates' fold decides by the plan's distance: a gap end one quantum inside the box wall against none
+        (cover_ref's K4 folds them at EXACT_R; the clause's content does not): two models; the role is cover_ref.ROLE
+        ('k4' = the predicate's REFERENCE): a GROUND neighbour against an OTHER one, the rest equal: two models.
+        """
+        a, w = 3 * R, np.ones(2, np.int64)
+        ms = [
+            section(nb=(-a - 1.0, -a + SM.QUANTUM_UM)),
+            section(nb=(-a - 1.0, -a - SM.QUANTUM_UM)),
+        ]
+        sh = [SM.sha(m) for m in ms]
+        self.assertEqual(CR.fold_exact([CR.prep(m) for m in ms], sh).tolist(), [0, 0])
+        got = PL.plan(ms, sh, w, T_R)
+        self.assertEqual((len(got["reps"]), got["record"]["members_beyond"]), (2, 0))
+        ms = [section(own="g"), section(own="s")]  # the neighbour OTHER ('s'), GROUND ('g')
+        self.assertEqual(len(PL.plan(ms, [SM.sha(m) for m in ms], w, T_R)["reps"]), 2)
+        self.assertTrue(PL.within(*[PL.section(m) for m in ms], T_R, role="k4") is False)
+
 
 if __name__ == "__main__":
     unittest.main()
