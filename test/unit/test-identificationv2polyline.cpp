@@ -538,3 +538,15 @@ TEST_CASE("IdentificationV2 statement a loop reads alike from every start",
   CHECK(same(ReadAt(Reversed(P), true, qr, false)));
   CHECK(std::count(o0.code.begin(), o0.code.end(), 1) > 0);
 }
+
+TEST_CASE("IdentificationV2 statement counts the chords below R / 32",
+          "[identificationv2][Serial]")
+{
+  // The named limit L-FOLD (R19I-R39 (2)): stage A carries the count of the chords below
+  // h = R / 32 that the collapse reads (after the exact node filter and NTN): the two 5-nm
+  // chords of a needle on an edge; none on the plain edge.
+  const auto P = Needle("edge", {kOffX, kOffY}, 0.0);
+  CHECK(identv2::StageA(identv2::Guard(MaxAbs(P)), {P, false, true}).short_chords == 2);
+  const auto Q = Moved(Poly({{-15 * kR, 0.0}, {15 * kR, 0.0}}, false), kOffX, kOffY);
+  CHECK(identv2::StageA(identv2::Guard(MaxAbs(Q)), {Q, false, true}).short_chords == 0);
+}

@@ -125,6 +125,9 @@ struct ReadingAtoms
   bool closed = false;
   std::optional<std::vector<std::size_t>> keep_map;  // prepared chord -> reading chord
   std::vector<double> folds;                         // S-FOLD positions on s [10ah:258]
+  // the named limit L-FOLD (R19I-R39 (2)): the chords below h = R / 32 that the collapse
+  // reads (10a:144:12's reading), counted after the exact node filter and NTN
+  std::size_t short_chords = 0;
   std::vector<double> Fi, Fo, Fn;  // PQ4 (Fk_i, Fk_o) and PQ5 Fn = Fi + Fo [10ah:613-615]
   std::vector<double> st;          // the straight-run station grid [10ah:616-643]
   std::vector<VertexGroup>

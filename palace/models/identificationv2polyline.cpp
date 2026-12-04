@@ -818,6 +818,7 @@ void Collapse(const Guard &guard, const PreparedChain &prep, bool closed, double
   const std::size_t n = prep.s.size(), m = prep.c.size();
   const auto shrt = guard.Cmp(k10a_144_12, Operand(prep.c), CmpOp::kLt, Operand(h));
   const auto n_long = static_cast<std::size_t>(std::count(shrt.begin(), shrt.end(), 0));
+  atoms.short_chords = m - n_long;  // L-FOLD's count (R19I-R39 (2))
   CollapseState st{prep.P,
                    prep.s,
                    {},
