@@ -234,6 +234,13 @@ struct ProviderReading
 // radius_arc(Th, L) [PRh:95-97]: a rounded sub-cluster's radius (um) = arc_length_of(L) /
 // |Th| (0: a sharp vertex).
 double RadiusArc(double th_rad, double L_um, const StatementCalls &calls);
+// _f_radius(th, L, F_L, F_th) [PRi:106-113] (19i v2 (F), R19I-R10): the factor (um per um)
+// of radius_arc = La(L) / |th|: F_La / |th| + La F_th / th^2 (F_La: FArcLength, the
+// table's one-sided slope x F_L); none when L carries no factor. The coded factors of
+// prov:273:37 and prov:489:19b (R19I-R28, R36 (1)).
+std::optional<double> FRadius(const Guard &guard, double th_rad, double L_um,
+                              std::optional<double> F_L, std::optional<double> F_th,
+                              const StatementCalls &calls);
 
 // arm_class(sb, p, tab) [PRh:152-181] (sites prov:143-160) and _window_class(sb, p)
 // [PRh:184-190] (sites prov:168-171), with metal_left the chain's key.

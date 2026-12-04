@@ -127,8 +127,14 @@ CornerRows CtxCorners(const Guard &guard, const ChainReading &reading, const Ctx
       }
       const double ra =
           sb.kind == 'F' ? RadiusArc(Radians(th), sb.L * kR, calls) / kR : 0.0;
-      if (sb.kind == 'F' && guard.Cmp(S::kprov_273_37, ra, CmpOp::kGt,
-                                      cp.fillet_max_R + 1e-12, cp.fillet_max_R, 1e-12))
+      const auto Fra =
+          sb.kind == 'F'  // 19i v2 (F): the radius's coded factor
+              ? FRadius(guard, Radians(th), sb.L * kR, sb.F_L, sb.F_theta, calls)
+              : std::nullopt;
+      if (sb.kind == 'F' &&
+          guard.Cmp(S::kprov_273_37, ra, CmpOp::kGt, cp.fillet_max_R + 1e-12,
+                    cp.fillet_max_R, 1e-12,
+                    Fra ? std::optional<double>(*Fra / kR) : std::nullopt))
       {
         continue;
       }

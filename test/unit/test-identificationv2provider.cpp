@@ -3239,3 +3239,176 @@ TEST_CASE("IdentificationV2 provider one stated side at an exact piece boundary"
   const auto b = ReadPoly(ProvidePoly(Qr, false, false), back).prov;
   CHECK(a == b);
 }
+
+namespace
+{
+
+// The calls of round 19i's two coded sites as the guard records them: per call |a - t| and
+// the factor F handed (NaN: none).
+class CodedSites : public identv2::GuardSink
+{
+public:
+  void OnCall(const identv2::GuardCall &call) override
+  {
+    const std::string site(call.site.Info().call);
+    if (site == "prov:273:37" || site == "prov:489:19b")
+    {
+      for (std::size_t i = 0; i < call.d.size(); i++)
+      {
+        calls[site].push_back({call.d[i], call.F.empty() ? std::nan("") : call.F[i]});
+      }
+    }
+  }
+  void OnHalfTurn(const identv2::HalfTurnCall &) override {}
+  std::map<std::string, std::vector<std::pair<double, double>>> calls;
+};
+
+// The provider's classify of one open chain as far as the two coded sites (ctx_corners,
+// then the map): their calls.
+std::map<std::string, std::vector<std::pair<double, double>>>
+CodedCalls(const std::vector<double> &P)
+{
+  double X = 0.0;
+  for (const double x : P)
+  {
+    X = std::max(X, std::abs(x));
+  }
+  const auto rd = identv2::Classify({{{P, false, true}}, {}, 0.0}).front();
+  CodedSites sink;
+  const identv2::Guard guard(X, &sink);
+  const auto calls = RealStatementCalls();
+  identv2::CtxCorners(guard, rd, {}, calls);
+  identv2::BuildProviderMap(guard, rd, identv2::StatementArmTable(), calls);
+  return sink.calls;
+}
+
+// rvp_grad's bend() [test_classify_r10a_i.py _focus208]: an arm of L R along +x, a left
+// fillet of radius r R turning phi (deg) in n chords (y stretched by ex, chord angles
+// graded by gr), an arm of L R; one open chain at (35, 22) um.
+std::vector<double> Bend(double phi, double r, int n, double ex, double gr, double L)
+{
+  const double R = identv2::kRStatementUm, ph = phi * (std::numbers::pi / 180.0),
+               rr = r * R;
+  std::vector<double> w(n), c = {0.0};
+  for (int k = 0; k < n; k++)
+  {
+    w[k] = std::pow(gr, static_cast<double>(k));
+    c.push_back(c.back() + w[k]);  // np.cumsum
+  }
+  double sw = 0.0;  // np.sum: numpy's pairwise sum (n <= 8: one block of eight)
+  if (n == 8)
+  {
+    sw = ((w[0] + w[1]) + (w[2] + w[3])) + ((w[4] + w[5]) + (w[6] + w[7]));
+  }
+  else
+  {
+    for (const double x : w)
+    {
+      sw += x;
+    }
+  }
+  std::vector<double> P;
+  const auto line = [&](double x0, double y0, double ux, double uy, int from)
+  {
+    for (int i = from; i < 4; i++)  // np.linspace(0, L R, 4)
+    {
+      const double l = i == 3 ? L * R : i * (L * R / 3.0);
+      P.insert(P.end(), {x0 + l * ux + 35.0, y0 + l * uy + 22.0});
+    }
+  };
+  for (int i = 0; i < 4; i++)  // np.linspace(-L R, 0, 4), y = 0
+  {
+    P.insert(P.end(), {(i == 3 ? 0.0 : i * (L * R / 3.0) + -L * R) + 35.0, 0.0 + 22.0});
+  }
+  const double t0 = -std::numbers::pi / 2 + ph * c[0] / sw;
+  const double fx0 = rr * std::cos(t0), fy0 = rr + ex * rr * std::sin(t0);
+  double fx = 0.0, fy = 0.0;
+  for (int k = 1; k <= n; k++)
+  {
+    const double t = -std::numbers::pi / 2 + ph * c[k] / sw;
+    fx = rr * std::cos(t) - fx0, fy = (rr + ex * rr * std::sin(t)) - fy0;
+    P.insert(P.end(), {fx + 35.0, fy + 22.0});
+  }
+  line(fx, fy, std::cos(ph), std::sin(ph), 1);
+  return P;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 provider the coded factors on the focus 208 fillet",
+          "[identificationv2][Serial]")
+{
+  // Proof case 12 (test_classify_r10a_i.py test_the_coded_factors_on_the_focus_208_fillet_
+  // cover_the_direct_move; R19I-R40 (1), the delta's two shapes; ERRATA-19I E8): (a) the
+  // factors the coded sites hand, to relative 1e-6; (b) every node moved at once by gL / 4
+  // along its own gradient (central differences, d = gL / 32), both signs: |dq| <= gL / 4 F
+  // (q = |a - t| as the guard records it: no call here lies within the moves of 0).
+  struct Shape
+  {
+    const char *name;
+    std::vector<double> P;
+    std::map<std::string, std::vector<double>> F;
+  };
+  const std::vector<Shape> shapes = {
+      {"focus 208",
+       Bend(97.9916780709637, 6.098274752517286, 8, 1.99000417014062, 1.487355954743983,
+            13.99422257738088),
+       {{"prov:489:19b", {98.41557959564516, 7.41342059169179}},
+        {"prov:273:37", {55.36539532305625}}}},
+      {"hairpin",
+       Bend(178.7, 0.674, 4, 1.0, 1.0, 10.0),
+       {{"prov:273:37", {25.363092171274513}}}}};
+  for (const auto &sh : shapes)
+  {
+    INFO(sh.name << ", " << sh.P.size() / 2 << " nodes");
+    const auto base = CodedCalls(sh.P);
+    double X = 0.0;
+    for (const double x : sh.P)
+    {
+      X = std::max(X, std::abs(x));
+    }
+    const double gL = identv2::Guard(X).gL(), d = gL / 32;
+    for (const auto &[site, Fh] : sh.F)
+    {
+      INFO(site);
+      REQUIRE(base.count(site) == 1);
+      const auto &q0 = base.at(site);
+      REQUIRE(q0.size() == Fh.size());
+      std::vector<std::vector<double>> grad(q0.size(), std::vector<double>(sh.P.size()));
+      for (std::size_t c = 0; c < q0.size(); c++)
+      {
+        CHECK(std::abs(q0[c].second - Fh[c]) <= 1e-6 * std::abs(Fh[c]));
+        CHECK(q0[c].first > gL);
+      }
+      for (std::size_t j = 0; j < sh.P.size(); j++)
+      {
+        auto Pp = sh.P, Pm = sh.P;
+        Pp[j] += d, Pm[j] -= d;
+        const auto qp = CodedCalls(Pp).at(site), qm = CodedCalls(Pm).at(site);
+        for (std::size_t c = 0; c < q0.size(); c++)
+        {
+          grad[c][j] = (qp.at(c).first - qm.at(c).first) / (2 * d);
+        }
+      }
+      for (std::size_t c = 0; c < q0.size(); c++)
+      {
+        for (const double sg : {1.0, -1.0})
+        {
+          auto P1 = sh.P;
+          for (std::size_t i = 0; i < P1.size();
+               i += 2)  // each node along its own gradient
+          {
+            const double gx = grad[c][i], gy = grad[c][i + 1],
+                         nn = std::sqrt(gx * gx + gy * gy);
+            P1[i] += sg * gL / 4 * (gx / (nn > 0 ? nn : 1.0));
+            P1[i + 1] += sg * gL / 4 * (gy / (nn > 0 ? nn : 1.0));
+          }
+          const double ratio = std::abs(CodedCalls(P1).at(site).at(c).first - q0[c].first) /
+                               (gL / 4 * q0[c].second);
+          INFO("call " << c << ", sign " << sg << ": measured / derived " << ratio);
+          CHECK(ratio <= 1.0);
+        }
+      }
+    }
+  }
+}

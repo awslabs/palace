@@ -383,6 +383,13 @@ SpanMask Owned(const Guard &guard, std::span<const double> s, double T, bool clo
 // arc_length_of(L) [10ah:426-430] (identificationv2members.cpp): the fine arc length of a
 // fillet of read length L (um) by the table _LA / _LR [10ah:421-423] (61 rows, made once).
 double ArcLengthOf(double L_um);
+// _f_la(th, L, kpk = 0, F_L, F_th) [10a_i:504-517] (19i v2 (F), R19I-R23 (i)): the factor
+// (um per um) of fillet_length's La for the provider's coded factors (kpk = 0: the arc's
+// own curvature branch is not reached): none when L carries no factor; 0 when L + gL F_L
+// <= L0; else the ONE-SIDED slope, the largest |slope| of the table's segments that
+// [L - gL F_L, L + gL F_L] meets, times F_L.
+std::optional<double> FArcLength(const Guard &guard, double L_um,
+                                 std::optional<double> F_L);
 
 // r6 _near(p, L, th, mix, F_th, F_mix) [r6h:306-315] (identificationv2windows.cpp): the
 // seams a sub-cluster key lies near: S-LMAX (|L - L_max| within band x L_max, r6:304:7),

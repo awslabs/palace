@@ -49,6 +49,19 @@ double RadiusArc(double th_rad, double L_um, const StatementCalls &calls)
   return calls.arc_length_of(L_um) / PyMax(std::abs(th_rad), 1e-300);
 }
 
+std::optional<double> FRadius(const Guard &guard, double th_rad, double L_um,
+                              std::optional<double> F_L, std::optional<double> F_th,
+                              const StatementCalls &calls)
+{
+  const auto FLa = FArcLength(guard, L_um, F_L);
+  if (!FLa)
+  {
+    return std::nullopt;
+  }
+  const double a = PyMax(std::abs(th_rad), 1e-300);
+  return *FLa / a + calls.arc_length_of(L_um) * OrZero(F_th) / (a * a);  // a ** 2: a factor
+}
+
 namespace
 {
 
@@ -335,12 +348,18 @@ bool FilletClassRisk(const Guard &guard, const SubCluster &sb,
     const double sg = k == 0 ? -1.0 : 1.0;
     r[k] = RadiusArc(th, PyMax(sb.L + sg * dL, 0.0) * kR, calls) / kR;
   }
+  // 19i v2 (F): r_hi's coded factor, L + dL carrying 1.1 F_L (prov:489:19b; 489:19 keeps
+  // round 19h's guard, FOFF)
+  const auto F_hi = sb.F_L ? FRadius(guard, th, PyMax(sb.L + 1.0 * dL, 0.0) * kR,
+                                     (1.0 + 0.1 * 1.0) * *sb.F_L, sb.F_theta, calls)
+                           : std::nullopt;
+  const auto F_hi_R = F_hi ? std::optional<double>(*F_hi / kR) : std::nullopt;
   const bool crosses = std::any_of(
       radii.begin(), radii.end(),
       [&](double x)
       {
         return guard.Cmp(S::kprov_489_19, x, CmpOp::kGe, r[0] - 1e-9, r[0], -1e-9) &&
-               guard.Cmp(S::kprov_489_19b, x, CmpOp::kLe, r[1] + 1e-9, r[1], 1e-9);
+               guard.Cmp(S::kprov_489_19b, x, CmpOp::kLe, r[1] + 1e-9, r[1], 1e-9, F_hi_R);
       });
   const bool fu = std::any_of(
       kFuEdgesDeg.begin(), kFuEdgesDeg.end(),

@@ -1128,4 +1128,31 @@ double ArcLengthOf(double L_um)
   return (L_um > t.LR[0]) ? stageb::Interp(L_um, t.LR, t.LA) : 0.0;
 }
 
+std::optional<double> FArcLength(const Guard &guard, double L_um, std::optional<double> F_L)
+{
+  if (!F_L)
+  {
+    return std::nullopt;
+  }
+  const auto &t = stageb::ArcLengths();
+  const double e = guard.gL() * *F_L;
+  if (L_um + e <= t.LR[0])
+  {
+    return 0.0;
+  }
+  const auto at = [&](double x)  // int(np.clip(np.searchsorted(_LR, x), 1, len(_LR) - 1))
+  {
+    const auto i = std::lower_bound(t.LR.begin(), t.LR.end(), x) - t.LR.begin();
+    return std::clamp<std::ptrdiff_t>(i, 1, std::ssize(t.LR) - 1);
+  };
+  double slope = 0.0;  // max(...) of the segments' |slopes|: Python's, the first largest
+  const auto k0 = at(L_um - e), k1 = at(L_um + e);
+  for (auto k = k0; k <= k1; k++)
+  {
+    const double v = std::abs((t.LA[k] - t.LA[k - 1]) / (t.LR[k] - t.LR[k - 1]));
+    slope = (k == k0 || v > slope) ? v : slope;
+  }
+  return slope * *F_L;
+}
+
 }  // namespace palace::identv2
