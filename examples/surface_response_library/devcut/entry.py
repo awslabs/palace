@@ -472,6 +472,14 @@ def jgap_class(build):
     return v
 
 
+def check_gap_rows(g):
+    """the gap check mesh's measured rows (jgap.gap_counts) with each row's size_um the CHECK's box size (the record's
+    boxes, recipe.gap_boxes at GAP_CHECK_DIVISOR: gap / 8), not the polygon set's gap / 4 that gap_counts repeats
+    (MINORS-OWED row 26); a row with no box of its plane and gap: KeyError."""
+    size = {(b["plane"], b["gap_um"]): b["size_um"] for b in g.get("boxes") or []}
+    return [dict(c, size_um=size[(c["plane"], c["gap_um"])]) for c in g.get("gap_counts") or []]
+
+
 def gap_check_record(build, check, r_row, drive, slots_n):
     """NL-R13 THE GAP CHECK of an entry of the junction-gap class (records/convergence.json gap_check): its mesh (sha256,
     tets, the boxes at gap / 8 with size / r), per Type the relative change v(gap / 8) / v(gap / 4) - 1 of the base leg
@@ -485,7 +493,7 @@ def gap_check_record(build, check, r_row, drive, slots_n):
                 "thick_tets": g.get("thick_tets"), "boxes": g.get("boxes"), "divisor": GAP_CHECK_DIVISOR,
                 "words": GAP_CHECK_WORDS, "types": {}}, []
     a0 = next((a for a in (build.get("base") or {}).get("attempts", []) if a.get("tag") == build["base"].get("final_tag")), {})
-    rec["gap_measured"] = {"base": a0.get("gap_counts"), "check": g.get("gap_counts")}   # P10BC-R78: read from each mesh
+    rec["gap_measured"] = {"base": a0.get("gap_counts"), "check": check_gap_rows(g)}   # P10BC-R78: read from each mesh
     for t in legread.TYPES:
         d8, d4 = ({s: np.diag(q[(tq, s)]) for tq, s in q if tq == t} for q in (q8, q4))
         rel = lambda a, b: float(a / b - 1.0) if b != 0 else None                         # noqa: E731

@@ -20,8 +20,10 @@ INSTANCE, RANKS = "r8g.48xlarge", 192   # the legs' node (the offline lanes' lay
 # m(n) = the bytes an unknown of a leg on n nodes (kB = 1,000 B; the largest measured, rounded up); a leg of N unknowns runs
 # on the smallest n with N m(n) / n <= 3/4 of a node (r8g.48xlarge, 1,594.7 GB; the watch stops at 0.85): one node to
 # 16,383,904 unknowns, two to 32,767,808, three to 39,000,815; above, a MEASUREMENT-LEG alone on 4 nodes, a second one of
-# the build REFUSED-TABLE until a ruling extends the table. The run harness holds the same rule (sprrun.build.leg_nodes):
-# the plan step's --node-table FILE (this dict's form) replaces the default, so the harness's table reaches the builder.
+# the build REFUSED-TABLE until a ruling extends the table. THIS DEFAULT IS A COPY of the run harness's table and rule
+# (sprrun.build.leg_nodes), guarded against drift by the harness's own test (MINORS-OWED row 19: it imports this module and
+# compares the two on every boundary); the plan step's --node-table FILE (this dict's form) replaces it, and the rebuild's
+# plan passes the harness's table there.
 NODE_TABLE = {"bytes_per_unknown": [73000, 73000, 92000], "node_bytes": 1594700000000, "share": [3, 4],
               "measurement_nodes": 4}
 MIN_PER_MTET_SOURCE = 1879.0 / 60.0 / 1.507538 / 83.0    # one node; the measured leg above

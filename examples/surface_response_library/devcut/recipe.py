@@ -53,8 +53,8 @@ B4_THIN_DIVISOR = 3.0  # rule B4: the thin near-edge size <= the narrowest gap o
 # junction-gap class, which keeps today's rows (r (2^k - 1)): NL-R12 (the held finest level does not mesh on it).
 ROW_LAW, ROW_LAW_JGAP = "nested", "today"
 # NL-R12 THE JUNCTION-GAP CLASS'S ONE RECIPE, AS P10BC-R78 AMENDS IT: TODAY'S ROWS WITH RULE B11 ON AT EVERY LEVEL (the band's
-# stations graded from the B8 zones: without it the B8 sizes do not bind inside the band at level r, measured on the first
-# chip's narrowest class window: the gap's tet-edge median 0.041 um at a box size of 0.031; the junction-gap builder's recipe
+# stations graded from the B8 zones: without B11 the B8 boxes' sizes do not bind inside the structured band, whose stations
+# are then not graded from the gap zones (P10BC-R78); the junction-gap builder's recipe
 # of decision 2447 was base + B11) and THE GAP'S SIZE gap / 4 (the cut's) at EVERY corner level (the mesher's gap field
 # 'fixed'): the gap is meshed AT MOST at gap / 4 at every level (binding at r; at a finer level the band may already be
 # finer: the gap's measured floor edge is recorded at each level, jgap.gap_counts); a box whose size falls below the level's

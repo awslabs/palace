@@ -124,7 +124,8 @@ class EntryWriter(unittest.TestCase):
             self.assertAlmostEqual(g["types"][t]["summed"], d, places=12)
             self.assertEqual(g["types"][t]["verdict"], v)
             np.testing.assert_allclose(g["types"][t]["per_drive"] + list(g["types"][t]["per_slot"].values()), d, atol=1e-12)
-        self.assertEqual(g["gap_measured"]["check"], [{"plane": "L1", "gap_um": 0.2, "median_floor_edge_um": 0.0125, "N2": 16.0}])
+        self.assertEqual(g["gap_measured"]["check"], [{"plane": "L1", "gap_um": 0.2, "size_um": 0.025, "floor_triangles": 40,
+                                                        "median_floor_edge_um": 0.0125, "N2": 16.0}])   # gap / 8 (row 26)
 
     def test_the_gap_check_beyond_sas_bar_makes_the_entry_not_built_convergence(self):
         word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.006, "MS": 1.0, "MA": 0.9})

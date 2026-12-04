@@ -236,7 +236,8 @@ def parser():
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
     sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
-                                     help="a JSON node table (devcut.buildlist.NODE_TABLE's form; default: that table)")
+                                     help="a JSON node table (devcut.buildlist.NODE_TABLE's form; default: that table, a "
+                                          "copy of the run harness's; the rebuild passes the harness's table)")
     t = sub.add_parser("table")
     t.add_argument("models", nargs="+")
     t.add_argument("--out", default=None)
