@@ -84,6 +84,15 @@ std::vector<LibraryCheckRow> Version4IndexRows(const StoreIndex &index,
                            "null (the section builder's curvature clause)",
                            curvature.dump() + " (CurvatureTolerance)"));
   }
+  // The index's ModeCount (draft 7e, I3; ruling P6-R67): a version-2 library's one mode
+  // count. The product is built for one count (kModeCount): a library of another count
+  // stops the run; an index without one is a version-1 library, read as before (no row).
+  if (idx.contains("ModeCount") && idx.at("ModeCount").get<std::int64_t>() != kModeCount)
+  {
+    rows.push_back(StopRow("mode count", library,
+                           fmt::format("the product's {} (one mode count)", kModeCount),
+                           idx.at("ModeCount").dump() + " (ModeCount)"));
+  }
   return rows;
 }
 

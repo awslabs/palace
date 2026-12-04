@@ -58,18 +58,44 @@ std::optional<std::string> FileBytes(const fs::path &path)
 }
 
 // C2: a file that is not JSON, or holds NaN or Infinity (not JSON to this parser), is
-// refused FIELD-TYPE.
+// refused FIELD-TYPE; so is a key twice in one object at any depth (C2, SCH-R59: the tool
+// of record's no_duplicate_keys), which the parser alone would read as its last value.
 json ParseJson(const std::string &text, const std::string &where)
 {
+  std::vector<std::set<std::string>> open;  // the keys of each open object, innermost last
+  std::string twice;
+  const json::parser_callback_t once = [&](int, json::parse_event_t event, json &parsed)
+  {
+    if (event == json::parse_event_t::object_start)
+    {
+      open.emplace_back();
+    }
+    else if (event == json::parse_event_t::object_end)
+    {
+      open.pop_back();
+    }
+    else if (event == json::parse_event_t::key &&
+             !open.back().insert(parsed.get<std::string>()).second && twice.empty())
+    {
+      twice = parsed.get<std::string>();
+    }
+    return true;
+  };
+  json d;
   try
   {
-    return json::parse(text);
+    d = json::parse(text, once);
   }
   catch (const json::exception &e)
   {
     Refuse("FIELD-TYPE",
            where + ": not JSON (" + std::string(e.what()).substr(0, 60) + ")");
   }
+  if (!twice.empty())
+  {
+    Refuse("FIELD-TYPE", where + ": duplicate key " + json(twice).dump());
+  }
+  return d;
 }
 
 bool AllFinite(const std::vector<double> &values)
@@ -1801,7 +1827,23 @@ StoreIndex ReadStoreIndex(const fs::path &store, const StoreReadOptions &options
       Refuse("FIELD-TYPE", (store / "process-library.json").string() + " cannot be read");
     }
     auto idx = ParseJson(*text, "process-library.json");
-    Strict(idx, kIndexSpec, "index", "Version", 4);
+    // I3 (draft 7e): ModeCount, the library's one mode count, an integer from 1 to 255 (the
+    // product's KRecord holds K in eight bits); absent: a version-1 library, read as
+    // before.
+    const bool mode_count = idx.is_object() && idx.contains("ModeCount");
+    auto spec = kIndexSpec;
+    if (mode_count)
+    {
+      spec.push_back({"ModeCount", kInt});
+    }
+    Strict(idx, spec, "index", "Version", 4);
+    if (mode_count &&
+        (BeyondInt64(idx.at("ModeCount")) || idx.at("ModeCount").get<std::int64_t>() < 1 ||
+         idx.at("ModeCount").get<std::int64_t>() > 255))
+    {
+      Refuse("FIELD-TYPE",
+             "index ModeCount " + idx.at("ModeCount").dump() + " (an int from 1 to 255)");
+    }
     if (idx.at("Test").get<bool>() && !options.developer)
     {
       Refuse("TEST-LIBRARY",

@@ -58,8 +58,9 @@ inline constexpr std::string_view kStoreIndexFileName = "process-library.json";
 // Package P6's rows of the check at load (design note 10.2; the schema page's T1 "NEW rows
 // of P6: exact"; ruling P6-R47 Q3), each a STOP row at any difference, by name: the index's
 // MatchingTolerance against kMatchingToleranceR, RuleVersion against kRuleVersion, MetalLaw
-// and CrackForm against the one law and form, and CurvatureTolerance null (the product
-// decides a section's curvature by the section builder's clause alone, ERRATA-v4b E2 (a)).
+// and CrackForm against the one law and form, CurvatureTolerance null (the product
+// decides a section's curvature by the section builder's clause alone, ERRATA-v4b E2 (a)),
+// and ModeCount, where the index holds one, against kModeCount (draft 7e; ruling P6-R67).
 // `library` names the configured Library in each row. A refused index has no rows here: its
 // refusal is the check's 'library file' row.
 std::vector<LibraryCheckRow> Version4IndexRows(const StoreIndex &index,
