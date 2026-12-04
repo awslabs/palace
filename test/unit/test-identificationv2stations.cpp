@@ -910,6 +910,7 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
         u += st[j].weight * app.stations[j].fields[0].energies[0].energy;
       }
     }
+    REQUIRE(app.sums[0][set].size() == 3);
     CHECK(app.sums[0][set][0].energy == u);
   }
   Report("clip-stations", static_cast<double>(clipped));
