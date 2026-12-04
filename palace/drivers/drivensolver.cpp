@@ -358,7 +358,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
       // Solve linear system.
       space_op.GetExcitationVector(excitation_idx, omega, RHS);
-      space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *A, RHS);
+      space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *system_op.A, RHS);
       if (E_prev.Size() > 1)
       {
         BlockTimer bt(Timer::KSP_INITIAL_GUESS);
