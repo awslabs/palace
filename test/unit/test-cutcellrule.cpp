@@ -1613,13 +1613,14 @@ void CheckRevolved(const std::string &name, const cutcell::CellMatrix &cell, dou
       for (int j = 0; j < 2; j++)
       {
         const double exact = 0.5 * eps(i, j) * cell.moments[l][0];
-        worst = std::max(worst, std::abs(cell.matrix[l](i, j) - exact) / cell.moments[l][0]);
+        worst =
+            std::max(worst, std::abs(cell.matrix[l](i, j) - exact) / cell.moments[l][0]);
       }
     }
   }
   // Roundoff of the order-4 gradient of r and z (measured <= 5e-13 of V).
-  fmt::print("CutCellRule {}: the fields r and z: matrix - eps V / 2 at most {:.2e} V\n", name,
-             worst);
+  fmt::print("CutCellRule {}: the fields r and z: matrix - eps V / 2 at most {:.2e} V\n",
+             name, worst);
   CHECK(worst <= 1e-11);
 }
 
