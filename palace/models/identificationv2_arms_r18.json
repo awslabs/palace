@@ -1,0 +1,4088 @@
+{
+ "brackets": [
+  {
+   "arm": 4.5,
+   "cls": "V30c",
+   "convex": false,
+   "hi": 30.0,
+   "kind": "V",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c15",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.7420992420807293,
+     0.6884621722295092
+    ],
+    "MS": [
+     0.2848366507562705,
+     0.6292139982526201
+    ],
+    "SA": [
+     0.23665959404379766,
+     0.39979113996204685
+    ]
+   }
+  },
+  {
+   "arm": 4.5,
+   "cls": "V30x",
+   "convex": true,
+   "hi": 30.0,
+   "kind": "V",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_x15",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.8135529366540828,
+     0.7446327855445856
+    ],
+    "MS": [
+     0.3627768754970395,
+     0.6304401587246655
+    ],
+    "SA": [
+     0.22565756836347983,
+     0.4653001560332659
+    ]
+   }
+  },
+  {
+   "arm": 5.5,
+   "cls": "V45c",
+   "convex": false,
+   "hi": 45.0,
+   "kind": "V",
+   "lo": 30.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c37",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.5336864333498337,
+     0.8800989851974972
+    ],
+    "MS": [
+     0.2780238641548971,
+     0.844816400365378
+    ],
+    "SA": [
+     0.31799816108479817,
+     0.7926883102854054
+    ]
+   }
+  },
+  {
+   "arm": 8.5,
+   "cls": "V90x",
+   "convex": true,
+   "hi": 90.0,
+   "kind": "V",
+   "lo": 60.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_x75",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.6191199350327636,
+     1.0666595059195316
+    ],
+    "MS": [
+     0.2980013203182308,
+     0.7650084891699493
+    ],
+    "SA": [
+     0.32371238829083104,
+     0.7361815712121689
+    ]
+   }
+  },
+  {
+   "arm": 10.5,
+   "cls": "V135x",
+   "convex": true,
+   "hi": 135.0,
+   "kind": "V",
+   "lo": 90.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_x112",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.9173141718572753,
+     1.176140918997448
+    ],
+    "MS": [
+     0.3597947182793826,
+     0.830761663359314
+    ],
+    "SA": [
+     0.3019737103316489,
+     0.6693829668889872
+    ]
+   }
+  },
+  {
+   "arm": 8.0,
+   "cls": "F05x",
+   "convex": true,
+   "hi": 95.0,
+   "kind": "F",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_f45r05",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.6334557308006028,
+     1.0235982973803126
+    ],
+    "MS": [
+     0.2728153924386634,
+     0.5178907852948833
+    ],
+    "SA": [
+     0.2577811230267013,
+     0.4638114120121273
+    ]
+   }
+  },
+  {
+   "arm": 7.5,
+   "cls": "F1x",
+   "convex": true,
+   "hi": 95.0,
+   "kind": "F",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_f45r1",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.7906112821526756,
+     0.6704404073125891
+    ],
+    "MS": [
+     0.2994695100191791,
+     0.5910167241891306
+    ],
+    "SA": [
+     0.2609050108806299,
+     0.5859762021679593
+    ]
+   }
+  },
+  {
+   "arm": 7.0,
+   "cls": "F2x",
+   "convex": true,
+   "hi": 95.0,
+   "kind": "F",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_f45r2",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.5541695852973594,
+     0.9329402735580139
+    ],
+    "MS": [
+     0.38456065635013026,
+     0.5760024924029938
+    ],
+    "SA": [
+     0.27851647289138803,
+     0.5501287775035002
+    ]
+   }
+  },
+  {
+   "arm": 6.5,
+   "cls": "V90c",
+   "convex": false,
+   "hi": 90.0,
+   "kind": "V",
+   "lo": 67.5,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c79",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.6191355555739686,
+     1.3048702813124757
+    ],
+    "MS": [
+     0.30808677085998326,
+     0.7967339199141055
+    ],
+    "SA": [
+     0.2947145559959674,
+     0.7675536518658932
+    ]
+   }
+  },
+  {
+   "arm": 4.5,
+   "cls": "V120c",
+   "convex": false,
+   "hi": 120.0,
+   "kind": "V",
+   "lo": 90.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "provisional": "with V120c (R15.C-2)",
+   "r14_row": "MID_c105_w33 (built with 10.5 R: R15.M-3)",
+   "row": "MID_c105_w43 / MID_c105_w53",
+   "status": "BRACKETED"
+  }
+ ],
+ "brackets_all": [
+  {
+   "arm": 4.5,
+   "cls": "V30c",
+   "convex": false,
+   "hi": 30.0,
+   "kind": "V",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c15",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.7420992420807293,
+     0.6884621722295092
+    ],
+    "MS": [
+     0.2848366507562705,
+     0.6292139982526201
+    ],
+    "SA": [
+     0.23665959404379766,
+     0.39979113996204685
+    ]
+   }
+  },
+  {
+   "arm": 4.5,
+   "cls": "V30x",
+   "convex": true,
+   "hi": 30.0,
+   "kind": "V",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_x15",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.8135529366540828,
+     0.7446327855445856
+    ],
+    "MS": [
+     0.3627768754970395,
+     0.6304401587246655
+    ],
+    "SA": [
+     0.22565756836347983,
+     0.4653001560332659
+    ]
+   }
+  },
+  {
+   "arm": 5.5,
+   "cls": "V45c",
+   "convex": false,
+   "hi": 45.0,
+   "kind": "V",
+   "lo": 30.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c37",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.5336864333498337,
+     0.8800989851974972
+    ],
+    "MS": [
+     0.2780238641548971,
+     0.844816400365378
+    ],
+    "SA": [
+     0.31799816108479817,
+     0.7926883102854054
+    ]
+   }
+  },
+  {
+   "arm": 8.5,
+   "cls": "V90x",
+   "convex": true,
+   "hi": 90.0,
+   "kind": "V",
+   "lo": 60.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_x75",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.6191199350327636,
+     1.0666595059195316
+    ],
+    "MS": [
+     0.2980013203182308,
+     0.7650084891699493
+    ],
+    "SA": [
+     0.32371238829083104,
+     0.7361815712121689
+    ]
+   }
+  },
+  {
+   "arm": 10.5,
+   "cls": "V135x",
+   "convex": true,
+   "hi": 135.0,
+   "kind": "V",
+   "lo": 90.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_x112",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.9173141718572753,
+     1.176140918997448
+    ],
+    "MS": [
+     0.3597947182793826,
+     0.830761663359314
+    ],
+    "SA": [
+     0.3019737103316489,
+     0.6693829668889872
+    ]
+   }
+  },
+  {
+   "arm": 8.0,
+   "cls": "F05x",
+   "convex": true,
+   "hi": 95.0,
+   "kind": "F",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_f45r05",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.6334557308006028,
+     1.0235982973803126
+    ],
+    "MS": [
+     0.2728153924386634,
+     0.5178907852948833
+    ],
+    "SA": [
+     0.2577811230267013,
+     0.4638114120121273
+    ]
+   }
+  },
+  {
+   "arm": 7.5,
+   "cls": "F1x",
+   "convex": true,
+   "hi": 95.0,
+   "kind": "F",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_f45r1",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.7906112821526756,
+     0.6704404073125891
+    ],
+    "MS": [
+     0.2994695100191791,
+     0.5910167241891306
+    ],
+    "SA": [
+     0.2609050108806299,
+     0.5859762021679593
+    ]
+   }
+  },
+  {
+   "arm": 7.0,
+   "cls": "F2x",
+   "convex": true,
+   "hi": 95.0,
+   "kind": "F",
+   "lo": 0.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_f45r2",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.5541695852973594,
+     0.9329402735580139
+    ],
+    "MS": [
+     0.38456065635013026,
+     0.5760024924029938
+    ],
+    "SA": [
+     0.27851647289138803,
+     0.5501287775035002
+    ]
+   }
+  },
+  {
+   "arm": 6.5,
+   "cls": "V90c",
+   "convex": false,
+   "hi": 90.0,
+   "kind": "V",
+   "lo": 67.5,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c79",
+   "status": "BRACKETED",
+   "worst": {
+    "MA": [
+     0.6191355555739686,
+     1.3048702813124757
+    ],
+    "MS": [
+     0.30808677085998326,
+     0.7967339199141055
+    ],
+    "SA": [
+     0.2947145559959674,
+     0.7675536518658932
+    ]
+   }
+  },
+  {
+   "arm": 11.0,
+   "cls": "V120c",
+   "convex": false,
+   "hi": 120.0,
+   "kind": "V",
+   "lo": 90.0,
+   "mid_passes": true,
+   "neighbours_proven": true,
+   "row": "MID_c105_w33",
+   "status": "BRACKETED"
+  }
+ ],
+ "class_edges": [
+  {
+   "band_deg": 2.0,
+   "convex": false,
+   "deg": 95.0,
+   "kind": "V",
+   "why": "R15.A-1: V90c (eff. 6.5 R) / bracket (90, 120) by V120c (11.0 R)"
+  },
+  {
+   "band_deg": 2.0,
+   "convex": false,
+   "deg": 125.0,
+   "kind": "V",
+   "why": "R15.A-1: V120c (11.0 R) / the window class (R14.B-5)"
+  }
+ ],
+ "classes": {
+  "F05x": {
+   "MA": "OWED",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9583731727303424
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9831338496343656
+    ]
+   },
+   "arm": 8.0,
+   "arm_upper": 9.5,
+   "convex": true,
+   "kind": "F",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 0.5,
+   "proofs": [
+    {
+     "A": 2.0,
+     "recipe": "R",
+     "row": "F05x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.7019860750939744,
+       6.785225855592037
+      ],
+      "MS": [
+       1.0166378105990304,
+       6.940412687439423
+      ],
+      "SA": [
+       0.2015800906319587,
+       6.1447272935818305
+      ]
+     }
+    },
+    {
+     "A": 9.0,
+     "recipe": "R",
+     "row": "F05x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.2331841672961086,
+       1.0939355636477965
+      ],
+      "MS": [
+       0.3113335545598561,
+       0.815553317808082
+      ],
+      "SA": [
+       0.2512024631099674,
+       0.709595932293039
+      ]
+     }
+    },
+    {
+     "A": 8.0,
+     "recipe": "R",
+     "row": "F05x_far_e",
+     "unres": {
+      "MA": [
+       19,
+       1
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.8646678132619323,
+       0.9583731727303424
+      ],
+      "MS": [
+       0.2955976484454226,
+       0.915402669915466
+      ],
+      "SA": [
+       0.287996424222281,
+       0.8502334757715668
+      ]
+     }
+    },
+    {
+     "A": 9.5,
+     "recipe": "R",
+     "row": "F05x_far_e",
+     "unres": {
+      "MA": [
+       16,
+       2
+      ],
+      "MS": [
+       1,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6973910884476076,
+       0.9831338496343656
+      ],
+      "MS": [
+       0.3280954505462619,
+       0.7322151786024911
+      ],
+      "SA": [
+       0.26599247539860205,
+       0.6610844258690296
+      ]
+     }
+    }
+   ],
+   "reading": 8.0,
+   "readings": {
+    "MA": [
+     {
+      "d": 9.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F05x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 9.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F05x_far_e",
+      "tmpl_id": null,
+      "truth_id": 0.841
+     }
+    ],
+    "MS": [
+     {
+      "d": 8.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F05x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 8.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "F05x_far_e",
+      "tmpl_id": 0.216,
+      "truth_id": 0.232
+     }
+    ],
+    "SA": [
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F05x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "F05x_far_e",
+      "tmpl_id": 0.125,
+      "truth_id": 0.136
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 8.0,
+    "SA": 7.0
+   },
+   "status": "PROVEN",
+   "tail": 12.5
+  },
+  "F1x": {
+   "MA": "OWED",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9409462495816312
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9843197555994387
+    ]
+   },
+   "arm": 7.5,
+   "arm_upper": 10.0,
+   "convex": true,
+   "kind": "F",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 1.0,
+   "proofs": [
+    {
+     "A": 2.0,
+     "recipe": "R",
+     "row": "F1x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6458580351222265,
+       5.903262190031777
+      ],
+      "MS": [
+       1.0545165531844924,
+       5.716653036570518
+      ],
+      "SA": [
+       0.21670406875893278,
+       5.152719932840633
+      ]
+     }
+    },
+    {
+     "A": 9.0,
+     "recipe": "R",
+     "row": "F1x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.8191310230415425,
+       1.0198296153927755
+      ],
+      "MS": [
+       0.8746886632133188,
+       0.6915250621269853
+      ],
+      "SA": [
+       0.2898675398791406,
+       0.6463669263940042
+      ]
+     }
+    },
+    {
+     "A": 7.5,
+     "recipe": "R",
+     "row": "F1x_far_e",
+     "unres": {
+      "MA": [
+       12,
+       4
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.5497076241405385,
+       0.9409462495816312
+      ],
+      "MS": [
+       0.8560684992763745,
+       0.9624894202705625
+      ],
+      "SA": [
+       0.2600803726702239,
+       0.8567070019193324
+      ]
+     }
+    },
+    {
+     "A": 10.0,
+     "recipe": "R",
+     "row": "F1x_far_e",
+     "unres": {
+      "MA": [
+       20,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.7220362051721163,
+       0.9843197555994387
+      ],
+      "MS": [
+       0.9160100850505115,
+       0.5719924601016779
+      ],
+      "SA": [
+       0.2877007719481739,
+       0.5866210698065477
+      ]
+     }
+    }
+   ],
+   "reading": 7.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 10.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F1x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 10.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F1x_far_e",
+      "tmpl_id": null,
+      "truth_id": 0.768
+     }
+    ],
+    "MS": [
+     {
+      "d": 7.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F1x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 7.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "F1x_far_e",
+      "tmpl_id": 0.203,
+      "truth_id": 0.21
+     }
+    ],
+    "SA": [
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F1x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "F1x_far_e",
+      "tmpl_id": 0.12,
+      "truth_id": 0.117
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 7.5,
+    "SA": 7.0
+   },
+   "status": "PROVEN",
+   "tail": 11.5
+  },
+  "F2x": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.2131603198380136
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.6536773957373954
+    ]
+   },
+   "arm": 7.0,
+   "arm_upper": 11.0,
+   "convex": true,
+   "kind": "F",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 2.0,
+   "proofs": [
+    {
+     "A": 2.0,
+     "recipe": "R",
+     "row": "F2x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6385530040610155,
+       4.197568090443782
+      ],
+      "MS": [
+       0.30753529527394186,
+       4.213826147393629
+      ],
+      "SA": [
+       0.16409172090083857,
+       3.846191498138918
+      ]
+     }
+    },
+    {
+     "A": 9.0,
+     "recipe": "R",
+     "row": "F2x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.329500481780932,
+       1.0778654016081468
+      ],
+      "MS": [
+       0.33385889033707983,
+       0.6518246648021808
+      ],
+      "SA": [
+       0.2657297243213508,
+       0.5863162630827756
+      ]
+     }
+    },
+    {
+     "A": 7.0,
+     "recipe": "R",
+     "row": "F2x_far_e",
+     "unres": {
+      "MA": [
+       13,
+       1
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6922177314272915,
+       1.2131603198380136
+      ],
+      "MS": [
+       0.2856578899175455,
+       0.8655889733696798
+      ],
+      "SA": [
+       0.24140184447818402,
+       0.8241444075261062
+      ]
+     }
+    },
+    {
+     "A": 11.0,
+     "recipe": "R",
+     "row": "F2x_far_e",
+     "unres": {
+      "MA": [
+       17,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6863282593943532,
+       0.6536773957373954
+      ],
+      "MS": [
+       0.31416699992696806,
+       0.4585422319859589
+      ],
+      "SA": [
+       0.2998611314305011,
+       0.4575831049997703
+      ]
+     }
+    }
+   ],
+   "reading": 7.0,
+   "readings": {
+    "MA": [
+     {
+      "d": 11.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F2x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 11.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F2x_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.161
+     }
+    ],
+    "MS": [
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F2x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "F2x_far_e",
+      "tmpl_id": 0.174,
+      "truth_id": 0.196
+     }
+    ],
+    "SA": [
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "F2x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "F2x_far_e",
+      "tmpl_id": 0.194,
+      "truth_id": 0.136
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 7.0,
+    "SA": 6.0
+   },
+   "status": "PROVEN",
+   "tail": 11.0
+  },
+  "U2x": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.1259110789030635
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.8376654081834523
+    ]
+   },
+   "arm": 5.5,
+   "arm_upper": 7.5,
+   "convex": true,
+   "kind": "U",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 2.0,
+   "proofs": [
+    {
+     "A": 5.5,
+     "recipe": "R",
+     "row": "U2x_e",
+     "unres": {
+      "MA": [
+       10,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.49320219599930937,
+       1.1259110789030635
+      ],
+      "MS": [
+       0.44879370597648016,
+       0.917299947157646
+      ],
+      "SA": [
+       0.2691725752484997,
+       0.8384313621680906
+      ]
+     }
+    },
+    {
+     "A": 7.5,
+     "recipe": "R",
+     "row": "U2x_e",
+     "unres": {
+      "MA": [
+       15,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.5668514604579955,
+       0.8376654081834523
+      ],
+      "MS": [
+       0.4205070377887754,
+       0.4954968440738394
+      ],
+      "SA": [
+       0.29802278786503766,
+       0.4045103013993079
+      ]
+     }
+    }
+   ],
+   "reading": 5.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 7.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "U2x",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 7.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "U2x_e",
+      "tmpl_id": null,
+      "truth_id": 1.196
+     }
+    ],
+    "MS": [
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "U2x",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "U2x_e",
+      "tmpl_id": 0.142,
+      "truth_id": 0.283
+     }
+    ],
+    "SA": [
+     {
+      "d": 5.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "U2x",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "U2x_e",
+      "tmpl_id": 0.102,
+      "truth_id": 0.126
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 5.5,
+    "SA": 5.0
+   },
+   "status": "PROVEN",
+   "tail": 7.5
+  },
+  "V120c": {
+   "MA": "OWED",
+   "MA_at": null,
+   "arm": 5.0,
+   "arm_r16": 4.5,
+   "arm_upper": 8.5,
+   "convex": false,
+   "kind": "V",
+   "marks": [
+    "MA OWED",
+    "FAR GEOMETRY NOT CONFIRMED (R15.C-1 (b): 40-43 / 50-53 um read SA 3.5 / 4.0, MS 3.5 / 4.5 R)",
+    "R18 PART I (rules17-recheck MINOR-1): arm 4.5 -> 5.0 R, fold15 rule at the 60-63-um ground (SA / MS 5.0 / 5.0 R); the 4.5-5.0-R bin reads 1.08 / 1.11 % SA / MS there"
+   ],
+   "par": 120.0,
+   "proofs": [
+    {
+     "A": "6.5",
+     "row": "V120c_w33",
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "FAIL"
+      ]
+     }
+    },
+    {
+     "A": "9",
+     "row": "V120c_w33",
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "FAIL"
+      ]
+     }
+    },
+    {
+     "A": "11",
+     "row": "V120c_w33b",
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     }
+    },
+    {
+     "A": 6.5,
+     "row": "V120c_w43",
+     "verdict": "C-1 PASS on SA and MS"
+    },
+    {
+     "A": 6.5,
+     "row": "V120c_w53",
+     "verdict": "C-1 PASS on SA and MS"
+    }
+   ],
+   "r14_arm": 11.0,
+   "r14_row": "V120c_w33 (30-33 um: the row's far geometry, R15.C-1)",
+   "reading": 4.5,
+   "readings": {
+    "arm_both": [
+     [
+      10.5,
+      2.5,
+      13.0
+     ],
+     [
+      10.5,
+      2.5,
+      13.0
+     ]
+    ],
+    "rows": [
+     "V120c_w33",
+     "V120c_w33b"
+    ]
+   },
+   "resolved": {
+    "MA": false,
+    "MS": true,
+    "SA": true
+   },
+   "status": "PROVISIONAL",
+   "tail": null
+  },
+  "V135x": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.252909231579813
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.7492877861729585
+    ]
+   },
+   "arm": 10.5,
+   "arm_upper": 15.5,
+   "convex": true,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 135.0,
+   "proofs": [
+    {
+     "A": 11.0,
+     "recipe": "R",
+     "row": "V135x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.6087719541800438,
+       1.3340585640187141
+      ],
+      "MS": [
+       2.6074342628120473,
+       0.9095114233581558
+      ],
+      "SA": [
+       0.33879127495799466,
+       0.868102071968746
+      ]
+     }
+    },
+    {
+     "A": 10.5,
+     "recipe": "F1",
+     "row": "V135x_far_e_F1",
+     "unres": {
+      "MA": [
+       5,
+       0
+      ],
+      "MS": [
+       4,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.4492155155869204,
+       1.252909231579813
+      ],
+      "MS": [
+       0.7641984728686824,
+       0.9849341742265927
+      ],
+      "SA": [
+       0.38828413069791345,
+       0.8928086591289741
+      ]
+     }
+    },
+    {
+     "A": 15.5,
+     "recipe": "F1",
+     "row": "V135x_far_e_F1",
+     "unres": {
+      "MA": [
+       6,
+       1
+      ],
+      "MS": [
+       4,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6702523838431507,
+       0.7492877861729585
+      ],
+      "MS": [
+       0.9667493306317443,
+       0.501148096866666
+      ],
+      "SA": [
+       0.38720846017308297,
+       0.46434078488951647
+      ]
+     }
+    }
+   ],
+   "reading": 10.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 15.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V135x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 12.5,
+      "recipe": "F1",
+      "resolved": false,
+      "row": "V135x_far_e_F1",
+      "tmpl_id": 0.63,
+      "truth_id": 0.506
+     }
+    ],
+    "MS": [
+     {
+      "d": 10.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V135x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 10.5,
+      "recipe": "F1",
+      "resolved": true,
+      "row": "V135x_far_e_F1",
+      "tmpl_id": 0.138,
+      "truth_id": 0.069
+     }
+    ],
+    "SA": [
+     {
+      "d": 10.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V135x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 10.0,
+      "recipe": "F1",
+      "resolved": true,
+      "row": "V135x_far_e_F1",
+      "tmpl_id": 0.045,
+      "truth_id": 0.063
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 10.5,
+    "SA": 10.0
+   },
+   "status": "PROVEN",
+   "tail": 15.5
+  },
+  "V30c": {
+   "MA": "PROVEN (V30c_far_e_F2, template 6.0 R)",
+   "MA_F2": {
+    "arm_both": [
+     4.5,
+     4.5,
+     4.5
+    ],
+    "resolved": {
+     "MA": true,
+     "MS": true,
+     "SA": true
+    }
+   },
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.7479552831134884
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "NOT-RESOLVED",
+     0.5094070704765086
+    ]
+   },
+   "arm": 4.5,
+   "arm_upper": 4.5,
+   "convex": false,
+   "kind": "V",
+   "marks": [],
+   "par": 30.0,
+   "proofs": [
+    {
+     "A": 4.5,
+     "recipe": "R",
+     "row": "V30c_far_e",
+     "unres": {
+      "MA": [
+       10,
+       3
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.5279039353894843,
+       0.7479552831134884
+      ],
+      "MS": [
+       0.4155964581266991,
+       0.9385310093950938
+      ],
+      "SA": [
+       0.28809490612737854,
+       0.8427596343558053
+      ]
+     }
+    },
+    {
+     "A": 6.0,
+     "recipe": "R",
+     "row": "V30c_far_e",
+     "unres": {
+      "MA": [
+       11,
+       5
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "NOT-RESOLVED"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6618438978479801,
+       0.5094070704765086
+      ],
+      "MS": [
+       0.339967756327364,
+       0.5328593303297158
+      ],
+      "SA": [
+       0.27775749063274624,
+       0.5673310914354079
+      ]
+     }
+    }
+   ],
+   "reading": 4.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30c_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.357
+     }
+    ],
+    "MS": [
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V30c_far_e",
+      "tmpl_id": 0.21,
+      "truth_id": 0.201
+     }
+    ],
+    "SA": [
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V30c_far_e",
+      "tmpl_id": 0.08,
+      "truth_id": 0.112
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 4.5,
+    "SA": 4.5
+   },
+   "status": "PROVEN",
+   "tail": 6.5
+  },
+  "V30x": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.0395704432118236
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.7115722906719357
+    ]
+   },
+   "arm": 4.5,
+   "arm_upper": 6.5,
+   "convex": true,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 30.0,
+   "proofs": [
+    {
+     "A": 2.0,
+     "recipe": "R",
+     "row": "V30x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.7701598804784604,
+       3.2631243942481847
+      ],
+      "MS": [
+       0.17782864610307314,
+       3.0978201449393117
+      ],
+      "SA": [
+       0.25508783922170153,
+       2.898209982631861
+      ]
+     }
+    },
+    {
+     "A": 6.5,
+     "recipe": "R",
+     "row": "V30x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.3542562029940974,
+       0.7366120743601212
+      ],
+      "MS": [
+       0.53904957164711,
+       0.5430425429453822
+      ],
+      "SA": [
+       0.2783127668565477,
+       0.5083016700676013
+      ]
+     }
+    },
+    {
+     "A": 4.5,
+     "recipe": "R",
+     "row": "V30x_far_e",
+     "unres": {
+      "MA": [
+       8,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.76915951095331,
+       1.0395704432118236
+      ],
+      "MS": [
+       0.2859440521166601,
+       0.9866881262089233
+      ],
+      "SA": [
+       0.22890919779079422,
+       0.8751233823467319
+      ]
+     }
+    },
+    {
+     "A": 6.5,
+     "recipe": "R",
+     "row": "V30x_far_e",
+     "unres": {
+      "MA": [
+       12,
+       3
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6326620136896555,
+       0.7115722906719357
+      ],
+      "MS": [
+       0.23981619842590174,
+       0.5430425523170745
+      ],
+      "SA": [
+       0.27831276698508933,
+       0.508301678424139
+      ]
+     }
+    }
+   ],
+   "reading": 4.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 6.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 6.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30x_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.415
+     }
+    ],
+    "MS": [
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V30x_far_e",
+      "tmpl_id": 0.113,
+      "truth_id": 0.251
+     }
+    ],
+    "SA": [
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V30x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 4.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V30x_far_e",
+      "tmpl_id": 0.066,
+      "truth_id": 0.14
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 4.5,
+    "SA": 4.5
+   },
+   "status": "PROVEN",
+   "tail": 7.0
+  },
+  "V45c": {
+   "MA": "OWED",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9358092006103824
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9358092006103824
+    ]
+   },
+   "arm": 5.5,
+   "arm_upper": 6.0,
+   "convex": false,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 45.0,
+   "proofs": [
+    {
+     "A": 5.5,
+     "recipe": "R",
+     "row": "V45c_far_e",
+     "unres": {
+      "MA": [
+       10,
+       3
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.4291609457109935,
+       0.9358092006103824
+      ],
+      "MS": [
+       0.2768782963071148,
+       0.9839075795166519
+      ],
+      "SA": [
+       0.24165575029344577,
+       0.9225926525416428
+      ]
+     }
+    },
+    {
+     "A": 6.0,
+     "recipe": "R",
+     "row": "V45c_far_e",
+     "unres": {
+      "MA": [
+       15,
+       1
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.2820705344829033,
+       0.9358092006103824
+      ],
+      "MS": [
+       0.3364123174671052,
+       0.8015515511913485
+      ],
+      "SA": [
+       0.24778206158346805,
+       0.8156229192378461
+      ]
+     }
+    }
+   ],
+   "reading": 5.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45c_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.054
+     }
+    ],
+    "MS": [
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V45c_far_e",
+      "tmpl_id": 0.153,
+      "truth_id": 0.181
+     }
+    ],
+    "SA": [
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V45c_far_e",
+      "tmpl_id": 0.078,
+      "truth_id": 0.14
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 5.5,
+    "SA": 5.5
+   },
+   "status": "PROVEN",
+   "tail": 9.5
+  },
+  "V45x": {
+   "MA": "OWED",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.952699791318179
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.5394036896118504
+    ]
+   },
+   "arm": 6.0,
+   "arm_upper": 12.5,
+   "convex": true,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 45.0,
+   "proofs": [
+    {
+     "A": 2.0,
+     "recipe": "R",
+     "row": "V45x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.1699181703760164,
+       4.213209556546548
+      ],
+      "MS": [
+       1.218536987349439,
+       4.594878414747683
+      ],
+      "SA": [
+       0.16028146007642796,
+       4.226042756083725
+      ]
+     }
+    },
+    {
+     "A": 7.0,
+     "recipe": "R",
+     "row": "V45x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.023583698352415,
+       0.8483009621471416
+      ],
+      "MS": [
+       1.231880474777447,
+       0.7330767688201068
+      ],
+      "SA": [
+       0.2248062094634573,
+       0.5771691701996096
+      ]
+     }
+    },
+    {
+     "A": 6.0,
+     "recipe": "R",
+     "row": "V45x_far_e",
+     "unres": {
+      "MA": [
+       11,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.7332883029118387,
+       0.952699791318179
+      ],
+      "MS": [
+       0.2811514405755666,
+       0.9296500995675028
+      ],
+      "SA": [
+       0.23466167292922613,
+       0.8494991743955183
+      ]
+     }
+    },
+    {
+     "A": 12.5,
+     "recipe": "R",
+     "row": "V45x_far_e",
+     "unres": {
+      "MA": [
+       28,
+       4
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.8482766743759917,
+       0.5394036896118504
+      ],
+      "MS": [
+       0.26440747204015125,
+       0.31437050783004183
+      ],
+      "SA": [
+       0.2892123922141776,
+       0.2801937271449506
+      ]
+     }
+    }
+   ],
+   "reading": 6.0,
+   "readings": {
+    "MA": [
+     {
+      "d": 12.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 12.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45x_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.178
+     }
+    ],
+    "MS": [
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 6.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V45x_far_e",
+      "tmpl_id": 0.132,
+      "truth_id": 0.116
+     }
+    ],
+    "SA": [
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V45x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V45x_far_e",
+      "tmpl_id": 0.126,
+      "truth_id": 0.11
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 6.0,
+    "SA": 5.5
+   },
+   "status": "PROVEN",
+   "tail": 9.0
+  },
+  "V60x": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.5131079679030046
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.7364596267517176
+    ]
+   },
+   "arm": 7.0,
+   "arm_upper": 9.0,
+   "convex": true,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 60.0,
+   "proofs": [
+    {
+     "A": 2.0,
+     "recipe": "R",
+     "row": "V60x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.354767612569352,
+       5.9763922279243324
+      ],
+      "MS": [
+       0.9667707617888377,
+       6.130520079085122
+      ],
+      "SA": [
+       0.22553908916556065,
+       5.460589284169737
+      ]
+     }
+    },
+    {
+     "A": 7.0,
+     "recipe": "R",
+     "row": "V60x_far",
+     "unres": {
+      "MA": [
+       null,
+       null
+      ],
+      "MS": [
+       null,
+       null
+      ],
+      "SA": [
+       null,
+       null
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "MS": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ],
+      "SA": [
+       "NO-TRUTH",
+       "NO-TRUTH"
+      ]
+     },
+     "worst": {
+      "MA": [
+       1.687793746805888,
+       1.5131079656977464
+      ],
+      "MS": [
+       0.8507061343430156,
+       0.9230085155316758
+      ],
+      "SA": [
+       0.23200550639639328,
+       0.8634615804667289
+      ]
+     }
+    },
+    {
+     "A": 7.0,
+     "recipe": "R",
+     "row": "V60x_far_e",
+     "unres": {
+      "MA": [
+       16,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6271362079287801,
+       1.5131079679030046
+      ],
+      "MS": [
+       0.2908038303260252,
+       0.9230085144909417
+      ],
+      "SA": [
+       0.23200550596524927,
+       0.8634615794065881
+      ]
+     }
+    },
+    {
+     "A": 9.0,
+     "recipe": "R",
+     "row": "V60x_far_e",
+     "unres": {
+      "MA": [
+       20,
+       4
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.7773665005662234,
+       0.7364596267517176
+      ],
+      "MS": [
+       0.3196832723675991,
+       0.5960255092371636
+      ],
+      "SA": [
+       0.30332636439474037,
+       0.5879338824315572
+      ]
+     }
+    }
+   ],
+   "reading": 7.0,
+   "readings": {
+    "MA": [
+     {
+      "d": 9.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V60x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 9.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V60x_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.133
+     }
+    ],
+    "MS": [
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V60x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 7.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V60x_far_e",
+      "tmpl_id": 0.182,
+      "truth_id": 0.189
+     }
+    ],
+    "SA": [
+     {
+      "d": 6.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V60x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 6.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V60x_far_e",
+      "tmpl_id": 0.158,
+      "truth_id": 0.109
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 7.0,
+    "SA": 6.5
+   },
+   "status": "PROVEN",
+   "tail": 10.5
+  },
+  "V67c": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.0359312539541143
+    ]
+   },
+   "arm": 6.5,
+   "arm_upper": 16.0,
+   "convex": false,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 67.5,
+   "proofs": [
+    {
+     "A": 5.5,
+     "recipe": "R",
+     "row": "MID_c67",
+     "unres": {
+      "MA": [
+       9,
+       1
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "FAIL"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6525035768359277,
+       1.6685079329056718
+      ],
+      "MS": [
+       0.3628273356963918,
+       1.124383438294041
+      ],
+      "SA": [
+       0.30017370892505557,
+       0.9891997227854388
+      ]
+     }
+    },
+    {
+     "A": 12.5,
+     "recipe": "R",
+     "row": "MID_c67",
+     "unres": {
+      "MA": [
+       20,
+       5
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "NOT-RESOLVED"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.8358265979532487,
+       0.6467396652857671
+      ],
+      "MS": [
+       0.2960039795126157,
+       0.586829592320881
+      ],
+      "SA": [
+       0.2807538534306486,
+       0.5364959896828392
+      ]
+     }
+    },
+    {
+     "A": 6.5,
+     "recipe": "R",
+     "row": "V67c_e",
+     "unres": {
+      "MA": [
+       9,
+       1
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.79642473209518,
+       1.0359312539541143
+      ],
+      "MS": [
+       0.338959851704268,
+       0.8487297437644203
+      ],
+      "SA": [
+       0.3102247277340098,
+       0.7517225728220556
+      ]
+     }
+    }
+   ],
+   "reading": 6.5,
+   "readings": {
+    "MA": [
+     {
+      "d": null,
+      "recipe": "R",
+      "resolved": false,
+      "row": "MID_c67",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": null,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V67c_e",
+      "tmpl_id": null,
+      "truth_id": null
+     }
+    ],
+    "MS": [
+     {
+      "d": 6.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "MID_c67",
+      "tmpl_id": 0.114,
+      "truth_id": 0.147
+     },
+     {
+      "d": 6.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V67c_e",
+      "tmpl_id": null,
+      "truth_id": 0.147
+     }
+    ],
+    "SA": [
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "MID_c67",
+      "tmpl_id": 0.081,
+      "truth_id": 0.117
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V67c_e",
+      "tmpl_id": 0.151,
+      "truth_id": 0.117
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 6.5,
+    "SA": 5.5
+   },
+   "status": "PROVEN",
+   "tail": null
+  },
+  "V90c": {
+   "MA": "OWED (FAILS (ii) at the arm)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.2689740255943827
+    ],
+    "upper": [
+     "NOT-RESOLVED",
+     "PASS",
+     0.9056359342345166
+    ]
+   },
+   "arm": 5.5,
+   "arm_upper": 12.5,
+   "convex": false,
+   "kind": "V",
+   "marks": [
+    "MA OWED"
+   ],
+   "par": 90.0,
+   "proofs": [
+    {
+     "A": 6.5,
+     "recipe": "R",
+     "row": "V90c_far_e",
+     "unres": {
+      "MA": [
+       18,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6777533389835888,
+       1.0780958942238072
+      ],
+      "MS": [
+       0.3824899294694095,
+       0.6810395572418582
+      ],
+      "SA": [
+       0.294809740920976,
+       0.5120961318770823
+      ]
+     }
+    },
+    {
+     "A": 5.5,
+     "recipe": "R",
+     "row": "V90c_far_e2",
+     "unres": {
+      "MA": [
+       14,
+       2
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.3483677996449108,
+       1.2689740255943827
+      ],
+      "MS": [
+       0.3574142425991855,
+       0.9155100228685376
+      ],
+      "SA": [
+       0.3303471367819055,
+       0.7166263540880902
+      ]
+     }
+    },
+    {
+     "A": 12.5,
+     "recipe": "R",
+     "row": "V90c_far_e2",
+     "unres": {
+      "MA": [
+       26,
+       4
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.769730652581635,
+       0.9056359342345166
+      ],
+      "MS": [
+       0.31448380642873364,
+       0.6412520864266025
+      ],
+      "SA": [
+       0.3123521102466942,
+       0.5565542951966318
+      ]
+     }
+    },
+    {
+     "A": 6.5,
+     "recipe": "F1",
+     "row": "V90c_far_e_F1",
+     "unres": {
+      "MA": [
+       1,
+       0
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "PASS",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.5121561691558085,
+       0.6474031330742536
+      ],
+      "MS": [
+       0.27989876995573315,
+       0.6064628612131084
+      ],
+      "SA": [
+       0.4617158794500753,
+       0.5148717868451502
+      ]
+     }
+    }
+   ],
+   "reading": 5.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 12.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 12.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90c_far_e",
+      "tmpl_id": null,
+      "truth_id": 0.794
+     },
+     {
+      "d": 12.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90c_far_e2",
+      "tmpl_id": null,
+      "truth_id": 0.794
+     },
+     {
+      "d": 5.5,
+      "recipe": "F1",
+      "resolved": false,
+      "row": "V90c_far_e_F1",
+      "tmpl_id": 0.329,
+      "truth_id": 0.721
+     }
+    ],
+    "MS": [
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V90c_far_e",
+      "tmpl_id": 0.212,
+      "truth_id": 0.128
+     },
+     {
+      "d": 5.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V90c_far_e2",
+      "tmpl_id": 0.185,
+      "truth_id": 0.128
+     },
+     {
+      "d": 5.5,
+      "recipe": "F1",
+      "resolved": true,
+      "row": "V90c_far_e_F1",
+      "tmpl_id": 0.104,
+      "truth_id": 0.089
+     }
+    ],
+    "SA": [
+     {
+      "d": 5.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90c_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 5.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V90c_far_e",
+      "tmpl_id": 0.074,
+      "truth_id": 0.144
+     },
+     {
+      "d": 5.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V90c_far_e2",
+      "tmpl_id": 0.116,
+      "truth_id": 0.144
+     },
+     {
+      "d": 5.0,
+      "recipe": "F1",
+      "resolved": true,
+      "row": "V90c_far_e_F1",
+      "tmpl_id": 0.061,
+      "truth_id": 0.051
+     }
+    ]
+   },
+   "resolved": {
+    "MA": null,
+    "MS": 5.5,
+    "SA": 5.0
+   },
+   "status": "PROVEN",
+   "tail": null
+  },
+  "V90x": {
+   "MA": "PROVEN (V90x_far_e_F2, template 10.5 R)",
+   "MA_at": {
+    "arm": [
+     "NOT-RESOLVED",
+     "FAIL",
+     1.217146798870239
+    ]
+   },
+   "arm": 8.5,
+   "arm_upper": 8.5,
+   "convex": true,
+   "kind": "V",
+   "marks": [],
+   "par": 90.0,
+   "proofs": [
+    {
+     "A": 8.5,
+     "recipe": "R",
+     "row": "V90x_far_e",
+     "unres": {
+      "MA": [
+       17,
+       3
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "FAIL"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.6716646393103876,
+       1.217146798870239
+      ],
+      "MS": [
+       0.3097913999173141,
+       0.907648048397991
+      ],
+      "SA": [
+       0.2843298432672281,
+       0.8420824012362327
+      ]
+     }
+    },
+    {
+     "A": 11.0,
+     "recipe": "R",
+     "row": "V90x_far_e",
+     "unres": {
+      "MA": [
+       26,
+       3
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.7980993384326895,
+       0.8379613704723954
+      ],
+      "MS": [
+       0.29754620348176886,
+       0.5827603315217256
+      ],
+      "SA": [
+       0.2815555493916433,
+       0.5710229678743795
+      ]
+     }
+    },
+    {
+     "A": 11.0,
+     "recipe": "F1",
+     "row": "V90x_far_e_F1",
+     "unres": {
+      "MA": [
+       6,
+       0
+      ],
+      "MS": [
+       1,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "NOT-RESOLVED",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.5302721344404349,
+       0.7318309545467083
+      ],
+      "MS": [
+       0.3928166156763613,
+       0.5836821262015124
+      ],
+      "SA": [
+       0.2558418929256012,
+       0.5763807939299648
+      ]
+     }
+    },
+    {
+     "A": 10.5,
+     "recipe": "F2",
+     "row": "V90x_far_e_F2",
+     "unres": {
+      "MA": [
+       0,
+       0
+      ],
+      "MS": [
+       0,
+       0
+      ],
+      "SA": [
+       0,
+       0
+      ]
+     },
+     "verdict": {
+      "MA": [
+       "PASS",
+       "PASS"
+      ],
+      "MS": [
+       "PASS",
+       "PASS"
+      ],
+      "SA": [
+       "PASS",
+       "PASS"
+      ]
+     },
+     "worst": {
+      "MA": [
+       0.4088038546924633,
+       0.7290936346065036
+      ],
+      "MS": [
+       0.661606341486265,
+       0.6299528792475972
+      ],
+      "SA": [
+       0.24033658699860183,
+       0.62462482702762
+      ]
+     }
+    }
+   ],
+   "reading": 8.5,
+   "readings": {
+    "MA": [
+     {
+      "d": 11.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 11.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90x_far_e",
+      "tmpl_id": null,
+      "truth_id": 1.041
+     },
+     {
+      "d": 10.5,
+      "recipe": "F1",
+      "resolved": false,
+      "row": "V90x_far_e_F1",
+      "tmpl_id": 0.709,
+      "truth_id": 0.61
+     },
+     {
+      "d": 8.0,
+      "recipe": "F2",
+      "resolved": true,
+      "row": "V90x_far_e_F2",
+      "tmpl_id": 0.321,
+      "truth_id": 0.23
+     }
+    ],
+    "MS": [
+     {
+      "d": 8.5,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 8.5,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V90x_far_e",
+      "tmpl_id": 0.115,
+      "truth_id": 0.198
+     },
+     {
+      "d": 8.0,
+      "recipe": "F1",
+      "resolved": true,
+      "row": "V90x_far_e_F1",
+      "tmpl_id": 0.118,
+      "truth_id": 0.092
+     },
+     {
+      "d": 8.5,
+      "recipe": "F2",
+      "resolved": true,
+      "row": "V90x_far_e_F2",
+      "tmpl_id": 0.233,
+      "truth_id": 0.252
+     }
+    ],
+    "SA": [
+     {
+      "d": 8.0,
+      "recipe": "R",
+      "resolved": false,
+      "row": "V90x_far",
+      "tmpl_id": null,
+      "truth_id": null
+     },
+     {
+      "d": 8.0,
+      "recipe": "R",
+      "resolved": true,
+      "row": "V90x_far_e",
+      "tmpl_id": 0.101,
+      "truth_id": 0.13
+     },
+     {
+      "d": 8.0,
+      "recipe": "F1",
+      "resolved": true,
+      "row": "V90x_far_e_F1",
+      "tmpl_id": 0.096,
+      "truth_id": 0.094
+     },
+     {
+      "d": 8.0,
+      "recipe": "F2",
+      "resolved": true,
+      "row": "V90x_far_e_F2",
+      "tmpl_id": 0.079,
+      "truth_id": 0.048
+     }
+    ]
+   },
+   "resolved": {
+    "MA": 8.0,
+    "MS": 8.5,
+    "SA": 8.0
+   },
+   "status": "PROVEN",
+   "tail": 14.0
+  }
+ },
+ "compound_proven": [
+  "V30c+V30x"
+ ],
+ "compound_rows": {
+  "COMP_jog30": {
+   "shape": "V30c+V30x",
+   "status": "PROVEN",
+   "verdicts": {
+    "MA": [
+     "NOT-RESOLVED",
+     "FAIL"
+    ],
+    "MS": [
+     "PASS",
+     "PASS"
+    ],
+    "SA": [
+     "PASS",
+     "PASS"
+    ]
+   }
+  },
+  "COMP_stripend": {
+   "shape": "V15x+V45x+V15x+V15x+V45x+V15x",
+   "status": "FAILS",
+   "verdicts": {
+    "MA": [
+     "NOT-RESOLVED",
+     "FAIL"
+    ],
+    "MS": [
+     "PASS",
+     "FAIL"
+    ],
+    "SA": [
+     "PASS",
+     "FAIL"
+    ]
+   }
+  }
+ },
+ "facing": [
+  {
+   "convex": true,
+   "deg": 90.0,
+   "failed": [
+    "ctxr_g1"
+   ],
+   "g_hi": 3.0,
+   "g_hi_proven": 5.0,
+   "g_lo": 1.5,
+   "kind": "V",
+   "rows": [
+    "ctxr_g1.5",
+    "ctxr_g3",
+    "ctxr_g5"
+   ],
+   "tol": 5.0
+  }
+ ],
+ "rows15": "m15a (seam3d/runs/m15a.jsonl, fold15.json): R15.C-2 applied by arms15.py --rows",
+ "rule": "R13.A-3 / C-1b / C-2 / C-3 (AMENDMENTS PART R13) + R14.B-4 / -5, R14.C-1 (PART R14): arms14.py | r15: arms15.py over arms_r14.json 70b1134b (AMENDMENTS PART R15) | r18: arms_r16.json + V120c arm 5.0 R (PART I, MINOR-1); nothing else changed",
+ "scope_limit_r10": {
+  "convex": "both",
+  "deg_hi": 145.0,
+  "deg_lo": 95.0,
+  "flag": "MESH-DEPENDENT",
+  "r_max_R": 0.975,
+  "why": "R15.B-2: a rounded corner below about R chorded so that a node turns > ~45 deg reads fillet / vertex + shorter fillet (window) by the mesh; mapped at 0.3-1.2 R x 80-140 deg"
+ },
+ "scope_limit_r16": {
+  "analytic": [
+   1.927,
+   1.75,
+   1.597,
+   1.466,
+   1.351,
+   1.25,
+   1.161,
+   1.082,
+   1.012,
+   0.95,
+   0.894,
+   0.843
+  ],
+  "band": true,
+  "convex": "both",
+  "deg": [
+   95,
+   100,
+   105,
+   110,
+   115,
+   120,
+   125,
+   130,
+   135,
+   140,
+   145,
+   150
+  ],
+  "flag": "MESH-DEPENDENT",
+  "largest_failing": [
+   0.0,
+   1.2,
+   1.2,
+   1.4,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.6,
+   1.2,
+   1.4,
+   1.2
+  ],
+  "r_max_R": [
+   1.927,
+   1.75,
+   1.597,
+   1.466,
+   1.351,
+   1.25,
+   1.161,
+   1.082,
+   1.6,
+   1.2,
+   1.4,
+   1.2
+  ],
+  "why": "R16.B (the r16 map curve-suite/logs/suite-r16-s16map-*: 240 families, 95-150 deg x 0.6-3 R, both signs, every check of revision 10 and P1-P3): a one-signed member holding a fillet of radius <= r_max(theta) (the largest failing radius of the map at theta, at least 1.25 x the one-chord bound 0.5 / (1 - cos(theta / 2)) R; between grid angles the larger of the two neighbours), its summed turning in [95, 150] deg: its reading follows the mesh: a PROVIDER BAND over its owned extent and arms"
+ },
+ "window_classes": [
+  {
+   "convex": false,
+   "hi": 360.0,
+   "kind": "V",
+   "lo": 125.0,
+   "provisional": "R15.C-2: V135c at 40-43 / 50-53 um reads SA 3.0 / 4.0, MS 3.0 / 3.5 R (pair not within 0.5 R); its 6.5-R template passes C-1 at both",
+   "why": "V135c_w33: no arm <= 16 R (R14.B-5)"
+  }
+ ]
+}

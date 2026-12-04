@@ -448,6 +448,22 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellsboxes.cpp
 )
+# Package P3's sources (the value-provider map; every one an array unit) join the library and
+# the array units here.
+set(IDENTIFICATION_V2_PROVIDER_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2armtable.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2arms.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2provider.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2context.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2layers.cpp
+)
+target_sources(${LIB_TARGET_NAME} PRIVATE ${IDENTIFICATION_V2_PROVIDER_SOURCES})
+list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_PROVIDER_SOURCES})
+# Package P3's stage at the seam (its dump files and lines; the map's arithmetic is in the
+# array units above): a library source, not an array unit.
+target_sources(${LIB_TARGET_NAME} PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2providerstage.cpp
+)
 # Package P5's sources (the window split and the caps; every one an array unit) join the
 # library and the array units here.
 set(IDENTIFICATION_V2_SPLIT_SOURCES
@@ -482,6 +498,7 @@ set_property(
 # Generate embedded schema header from JSON schema files
 include(${CMAKE_SOURCE_DIR}/../cmake/EmbedSchema.cmake)
 include(${CMAKE_SOURCE_DIR}/../cmake/EmbedVerdictBars.cmake)
+include(${CMAKE_SOURCE_DIR}/../cmake/EmbedIdentificationV2Arms.cmake)
 
 # Add Git revision information (forces reconfigure when Git status changes). Builds without
 # usable Git metadata (e.g. Spack) can supply it via PALACE_GIT_COMMIT_ID, as a CMake variable

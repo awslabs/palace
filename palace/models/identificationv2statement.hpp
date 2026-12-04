@@ -520,6 +520,28 @@ std::map<std::string, std::string> StatementDumpFiles(const StatementDump &dump,
                                                       const FoldDecision &folds,
                                                       const std::string &fold_perimeter);
 
+// A chain's raw nodes as rows x, y, z in statement units (x scale): the plane rule's input
+// (base 13 planar_z reads the chain's own nodes). ClassifyChains decides each chain's
+// plane, layer and met layers on these rows; package P3's stage forms its layers from the
+// same rows (ruling P3-R25 (Q2): one rule on one input).
+std::vector<double> RawRows(const EdgeClassification &c, const EdgeChain &ch, double scale);
+
+// THE STATEMENT'S INPUT (ruling P3-R25 (Q1): ClassifyChains split, no change of behaviour):
+// the stage's result before the reading (scale, X, every chain's frame, kept nodes and
+// their arclengths, the chains off the z planes), the statement's input of every chain read
+// and their indices in P1's order. ClassifyStatementInput reads the input (Classify) into
+// the result; ClassifyChains is StatementInputOf, then ClassifyStatementInput. The seam
+// runs package P3's needle check on the input between the two.
+struct StatementStageInput
+{
+  StatementStageResult result;
+  StatementInput input;
+  std::vector<std::size_t> read;
+};
+StatementStageInput StatementInputOf(const EdgeClassification &classification,
+                                     const ChainSet &chains, double X, double R);
+StatementStageResult ClassifyStatementInput(StatementStageInput stage);
+
 // THE STATEMENT ON P1's CHAINS (ClassifyChains; design note 1.1 (c), 2.3, 8.1): each kept
 // chain scaled, put in its frame, its context the other planar chains' kept nodes of its
 // layer within D R + gL (a k-d tree per layer, identificationv2kdtree.hpp; the guarded
