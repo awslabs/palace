@@ -6,7 +6,7 @@
 #if defined(MFEM_USE_MUMPS)
 
 #include <algorithm>
-#include <cstring>
+#include <limits>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -62,47 +62,64 @@ namespace palace
 namespace
 {
 
-// Of plain records E grouped by destination process (out[q] for process q): those this
-// process receives, in the order of the processes, and how many from each. Collective.
+// Of plain records E grouped by destination process (out[q] for process q, released as
+// they are sent): those this process receives, in the order of the processes, and how many
+// from each. The counts are of records, of an MPI type of their size, so that more than 2
+// GB pass between two processes or to one. Collective.
 template <typename E>
-std::vector<E> Exchange(MPI_Comm comm, const std::vector<std::vector<E>> &out,
+std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
                         std::vector<int> *count = nullptr)
 {
   static_assert(std::is_trivially_copyable_v<E>);
   const int nranks = Mpi::Size(comm);
+  constexpr auto int_max = static_cast<std::size_t>(std::numeric_limits<int>::max());
+  auto check = [comm](bool fits)
+  {
+    int big = !fits;
+    MPI_Allreduce(MPI_IN_PLACE, &big, 1, MPI_INT, MPI_MAX, comm);
+    MFEM_VERIFY(!big, "HierarchicalSchurSolver: more than 2^31 entries to exchange on a "
+                      "process!");
+  };
+  std::size_t ns = 0, nr = 0;
+  for (const auto &o : out)
+  {
+    ns += o.size();
+  }
+  check(ns <= int_max);
   std::vector<int> scnt(nranks), rcnt(nranks), sdsp(nranks, 0), rdsp(nranks, 0);
   for (int q = 0; q < nranks; q++)
   {
-    scnt[q] = static_cast<int>(out[q].size() * sizeof(E));
+    scnt[q] = static_cast<int>(out[q].size());
   }
   MPI_Alltoall(scnt.data(), 1, MPI_INT, rcnt.data(), 1, MPI_INT, comm);
+  for (int q = 0; q < nranks; q++)
+  {
+    nr += static_cast<std::size_t>(rcnt[q]);
+  }
+  check(nr <= int_max);
   for (int q = 1; q < nranks; q++)
   {
     sdsp[q] = sdsp[q - 1] + scnt[q - 1];
     rdsp[q] = rdsp[q - 1] + rcnt[q - 1];
   }
-  std::vector<char> sbuf(sdsp.back() + scnt.back()), rbuf(rdsp.back() + rcnt.back());
-  for (int q = 0; q < nranks; q++)
+  // The records to send, the buckets released as they are copied, then those to receive.
+  std::vector<E> sbuf;
+  sbuf.reserve(ns);
+  for (auto &o : out)
   {
-    if (!out[q].empty())
-    {
-      std::memcpy(sbuf.data() + sdsp[q], out[q].data(), scnt[q]);
-    }
+    sbuf.insert(sbuf.end(), o.begin(), o.end());
+    std::vector<E>().swap(o);
   }
-  MPI_Alltoallv(sbuf.data(), scnt.data(), sdsp.data(), MPI_BYTE, rbuf.data(), rcnt.data(),
-                rdsp.data(), MPI_BYTE, comm);
-  std::vector<E> in(rbuf.size() / sizeof(E));
-  if (!in.empty())
-  {
-    std::memcpy(in.data(), rbuf.data(), rbuf.size());
-  }
+  std::vector<E> in(nr);
+  MPI_Datatype type;
+  MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
+  MPI_Type_commit(&type);
+  MPI_Alltoallv(sbuf.data(), scnt.data(), sdsp.data(), type, in.data(), rcnt.data(),
+                rdsp.data(), type, comm);
+  MPI_Type_free(&type);
   if (count)
   {
-    count->resize(nranks);
-    for (int q = 0; q < nranks; q++)
-    {
-      (*count)[q] = rcnt[q] / static_cast<int>(sizeof(E));
-    }
+    *count = std::move(rcnt);
   }
   return in;
 }
@@ -414,7 +431,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
         reply[q].push_back({row_node[i], vpos[i]});
       }
     }
-    const auto info = Exchange(comm, reply);
+    const auto info = Exchange(comm, std::move(reply));
     k = 0;
     for (int q = 0; q < nranks; q++)
     {
@@ -473,7 +490,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     send_cnt[q] = static_cast<int>(out_e[q].size());
     to_send.insert(to_send.end(), out_e[q].begin(), out_e[q].end());
   }
-  const auto got = Exchange(comm, out, &recv_cnt);
+  const auto got = Exchange(comm, std::move(out), &recv_cnt);
   held.insert(held.end(), got.begin(), got.end());
   {
     // The first values of the held entries: this process's own, then those it received.
@@ -490,7 +507,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     {
       held_val[k] = val[to_held[k]];
     }
-    const auto got_v = Exchange(comm, out_v);
+    const auto got_v = Exchange(comm, std::move(out_v));
     held_val.insert(held_val.end(), got_v.begin(), got_v.end());
   }
 
@@ -730,7 +747,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     {
       held_val[m] = val[to_held[m]];
     }
-    const auto got_v = Exchange(comm, out);
+    const auto got_v = Exchange(comm, std::move(out));
     std::copy(got_v.begin(), got_v.end(),
               held_val.begin() + static_cast<std::ptrdiff_t>(to_held.size()));
     if (leaf)
@@ -812,7 +829,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         }
       }
     }
-    const auto in = Exchange(comm, out);
+    const auto in = Exchange(comm, std::move(out));
     if (nd)
     {
       if (idx > 0)
@@ -862,7 +879,7 @@ std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclic
       }
     }
   }
-  const auto in = Exchange(comm, out);
+  const auto in = Exchange(comm, std::move(out));
   std::vector<T> local(grid.LocalSize(), T(0.0));
   for (const auto &e : in)
   {
