@@ -176,10 +176,13 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
 
 `mesh`: the frame, the cut, the kinds, the mesh, the gates, the one retry, the levels. `configure`:
 the drive set (a lift a group but the reference, the one count of wall modes, CHECK, CHECK2) and
-every passing leg's Palace configuration. `plan`: the build list (18 columns: the driver's 17 and,
+every passing leg's Palace configuration. `plan`: the build list (20 columns: the driver's 17 and,
 18th, the leg's H1 unknowns at its Order, which the run harness's class plan reads to give the leg
-its instance class; the layout column is the builder's own; a count check leg's row adds the 19th,
-the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c)) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+its instance class; the layout column is the builder's own; the 19th, on a count check leg's row
+only (empty on the others), the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c); the 20th,
+`sample` (P10BC-R102), one word a row: `count` the count check's leg, `gap` the gap check's leg,
+`-` every other row, each corner level a third one included; `order`, an element-order leg, on no
+row of a 3D build; the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
 

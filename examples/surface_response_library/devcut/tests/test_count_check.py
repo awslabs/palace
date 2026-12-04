@@ -106,9 +106,10 @@ class CountSample(unittest.TestCase):
         self.assertEqual(rc, 0, out)                                  # the count check leg is no level: two levels, THEORY
         with open(os.path.join(mdir, "build-list.tsv")) as f:
             rows = [r.rstrip("\n").split("\t") for r in f]
-        self.assertEqual([(r[0], len(r)) for r in rows], [("x-thick-r", 18), ("x-thick-r2", 18), ("x-thick-countcheck", 19)])
+        self.assertEqual([(r[0], len(r)) for r in rows], [("x-thick-r", 20), ("x-thick-r2", 20), ("x-thick-countcheck", 20)])
         self.assertEqual((rows[2][2], rows[2][4], rows[2][17], rows[2][18]), ("r8g.48xlarge:1:192", "640.3", "8003769",
                                                                             "r8g.48xlarge:1:192"))
+        self.assertEqual([(r[18], r[19]) for r in rows], [("", "-"), ("", "-"), ("r8g.48xlarge:1:192", "count")])   # R102
         os.remove(os.path.join(mdir, "build-list.tsv"))
         b = entry.load(os.path.join(mdir, "build.json"))
         set_build(mdir, sizes=[dict(s, thick_counts=se.counts(k)) for k, s in enumerate(b["sizes"])])   # 16,007,538

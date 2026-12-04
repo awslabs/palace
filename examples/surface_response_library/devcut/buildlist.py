@@ -89,6 +89,7 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
             tets[leg["tag"]], leg["sources"], n_unk, node_table, *(() if cc else (measured,)))
         measured += word == "MEASUREMENT-LEG"
         rows.append({"name": "%s-%s" % (prefix, leg["name"]), "config": os.path.join(mdir, "lib", leg["name"], "config.json"),
+                     "sample": sample_word(leg["name"]),   # column 20 (P10BC-R102)
                      "layout": "%s:%d:%d" % (INSTANCE, nodes, RANKS), "limit_min": limit, "peak_gb": peak,
                      "expected_gb": EXPECTED_GB, "largest_gb": LARGEST_GB, "expect": "", "fetch": FETCH, "est_min": minutes,
                      "model": model, "level": level, "kind": KIND, "basis": os.path.join(mdir, "drive", "basis.npz"),
@@ -100,10 +101,11 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
 
 
 def write(path, rows):
-    """the build list as the driver reads it (tab-separated, no header, the columns above; a count check leg's row adds
-    COLUMN 19, its forced instance class, the run harness's 'class': P10BC-R87 (c), one node only)."""
+    """the build list as the driver reads it (tab-separated, no header, the columns above; COLUMN 19 the forced instance
+    class, the run harness's 'class', on a count check leg's row only (P10BC-R87 (c), one node), empty on the others;
+    COLUMN 20 the row's 'sample' word, P10BC-R102: sample_word)."""
     with open(path, "w") as f:
-        f.write("".join("\t".join(str(r[c]) for c in COLUMNS + (("class",) if r.get("class") else ())) + "\n" for r in rows))
+        f.write("".join("\t".join([str(r[c]) for c in COLUMNS] + [r.get("class", ""), r["sample"]]) + "\n" for r in rows))
 
 
 # P10BC-R80 (2): THE GAP CHECK LEG ON A SAMPLE of the junction-gap class (the recipe, B11 with gap / 4 at every level and the
@@ -138,6 +140,17 @@ COUNT_CHECK_ROW = {"bytes_per_unknown": 80000, "nodes": 1, "provisional": True,
 COUNT_CHECK_CLASS = "%s:1:%d" % (INSTANCE, RANKS)   # the leg's forced class (the run harness's 19th column): one node
 COUNT_CHECK_LEG = "thick-countcheck"   # the leg (lib/<leg>/config.json) on level r's mesh at twice the count
 COUNT_CHECK_DRIVE, COUNT_CHECK_TRACES = "drive-countcheck", "traces-countcheck"   # its drive set and traces in a model folder
+GAP_CHECK_LEG = "thick-gapcheck"       # NL-R13: the junction-gap class's gap check leg (no level; devcut.build_library's)
+# P10BC-R102: THE BUILD LIST'S 20th COLUMN 'sample', one word a leg row, read by the run harness (a model with any row whose
+# word is not '-' keeps its full records whole): 'count' (the count check's leg), 'gap' (the gap check's leg), 'order' (an
+# element-order leg: a 3D build holds none, P10BC-R38, so this builder writes it on no row), '-' (any other row: every corner
+# level of the stored limit, a sampled model's third level among them).
+SAMPLE_WORDS = {COUNT_CHECK_LEG: "count", GAP_CHECK_LEG: "gap"}
+
+
+def sample_word(leg):
+    """P10BC-R102: the 20th column's word of the leg named LEG (lib/<leg>)."""
+    return SAMPLE_WORDS.get(leg, "-")
 
 
 def count_check_sample(kinds):

@@ -722,8 +722,9 @@ class EntryWriter(unittest.TestCase):
         buildlist.write(os.path.join(self.tmp, "build.tsv"), rows)
         with open(os.path.join(self.tmp, "build.tsv")) as f:
             fields = [l.rstrip("\n").split("\t") for l in f]
-        self.assertEqual([len(x) for x in fields], [18, 18])   # T16-R4 (3): column 18 = the leg's H1 unknowns at its Order
-        self.assertEqual([x[-1] for x in fields], [str(r["unknowns"]) for r in rows])
+        self.assertEqual([len(x) for x in fields], [20, 20])   # T16-R4 (3): column 18 = the leg's H1 unknowns at its Order
+        self.assertEqual([x[17] for x in fields], [str(r["unknowns"]) for r in rows])
+        self.assertEqual([x[18:] for x in fields], [["", "-"], ["", "-"]])   # P10BC-R102: no class; two corner levels
         self.assertEqual(buildlist.COLUMNS[-1], "unknowns")
 
 
