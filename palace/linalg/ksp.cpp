@@ -3,6 +3,9 @@
 
 #include "ksp.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include <mfem.hpp>
 #include "fem/fespace.hpp"
 #include "linalg/amg.hpp"
@@ -16,6 +19,7 @@
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -23,6 +27,24 @@ namespace palace
 
 namespace
 {
+
+// Forwards to a preconditioner, recording an inclusive tally.
+template <OperatorType OperType>
+class TalliedSolver : public Solver<OperType>
+{
+  using VecType = typename Solver<OperType>::VecType;
+  const Solver<OperType> &pc;
+  const int id;
+
+public:
+  TalliedSolver(const Solver<OperType> &pc, int id) : pc(pc), id(id) {}
+  void SetOperator(const OperType &) override {}
+  void Mult(const VecType &x, VecType &y) const override
+  {
+    perf::ScopedTally t(id);
+    pc.Mult(x, y);
+  }
+};
 
 template <OperatorType OperType>
 std::unique_ptr<IterativeSolver<OperType>>
@@ -94,6 +116,7 @@ ConfigureKrylovSolver(const config::LinearSolverData &linear, int verbose, MPI_C
     // Because FGMRES inherits from GMRES, this is OK.
     auto *gmres = static_cast<GmresSolver<OperType> *>(ksp.get());
     gmres->SetOrthogonalization(linear.gs_orthog);
+    gmres->SetStagnation(linear.stagnation_it, linear.stagnation_tol);
   }
 
   // Configure timing for the primary linear solver.
@@ -148,7 +171,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
                                 "and auxiliary spaces for construction!");
       pc = MakeWrapperSolver<OperType, HypreAmsSolver>(
           linear, fespaces.GetFESpaceAtLevel(0), aux_fespaces->GetFESpaceAtLevel(0),
-          coarse_solver ? linear.ams_max_it : linear.mg_cycle_it, linear.mg_smooth_it,
+          coarse_solver ? linear.ams_max_it : linear.mg_cycle_it,
+          coarse_solver ? linear.ams_smooth_it : linear.mg_smooth_it,
           linear.ams_vector_interp, linear.ams_singular_op, linear.amg_agg_coarsen, print);
       break;
     case LinearSolver::BOOMER_AMG:
@@ -168,7 +192,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
       pc = MakeWrapperSolver<OperType, StrumpackSolver>(
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-          linear.strumpack_lossy_precision, linear.reorder_reuse, print);
+          linear.strumpack_lossy_precision, linear.reorder_reuse,
+          linear.strumpack_selective_inversion > 0, print);
 #endif
       break;
     case LinearSolver::STRUMPACK_MP:
@@ -176,7 +201,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
       pc = MakeWrapperSolver<OperType, StrumpackMixedPrecisionSolver>(
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-          linear.strumpack_lossy_precision, linear.reorder_reuse, print);
+          linear.strumpack_lossy_precision, linear.reorder_reuse,
+          linear.strumpack_selective_inversion > 0, print);
 #endif
       break;
     case LinearSolver::MUMPS:
@@ -220,14 +246,16 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
         return std::make_unique<GeometricMultigridSolver<OperType>>(
             comm, std::move(pc), fespaces.GetProlongationOperators(), &G,
             linear.mg_cycle_it, linear.mg_smooth_it, linear.mg_smooth_order,
-            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th);
+            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th,
+            linear.mg_smooth_order_max);
       }
       else
       {
         return std::make_unique<GeometricMultigridSolver<OperType>>(
             comm, std::move(pc), fespaces.GetProlongationOperators(), nullptr,
             linear.mg_cycle_it, linear.mg_smooth_it, linear.mg_smooth_order,
-            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th);
+            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th,
+            linear.mg_smooth_order_max);
       }
     }();
     gmg->EnableTimer();  // Enable timing for primary geometric multigrid solver
@@ -235,8 +263,31 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
   }
   else
   {
+    // Single-level preconditioner: report its setup (on first application) separately.
+    if (auto *wrapper = dynamic_cast<MfemWrapperSolver<OperType> *>(pc.get()))
+    {
+      wrapper->EnableTimer(true);
+    }
     return pc;
   }
+}
+
+// Exclusive timer row containing the untimed solves of a given role.
+Timer::Index RoleParent(std::string_view role)
+{
+  if (role == "DivFree")
+  {
+    return Timer::DIV_FREE;
+  }
+  if (role == "Estimator")
+  {
+    return Timer::SOLVE_ESTIMATOR;
+  }
+  if (role == "Mass")
+  {
+    return Timer::TS;
+  }
+  return Timer::TOTAL;
 }
 
 }  // namespace
@@ -283,27 +334,65 @@ BaseKspSolver<OperType>::BaseKspSolver(const IoData &iodata,
 
 template <OperatorType OperType>
 BaseKspSolver<OperType>::BaseKspSolver(std::unique_ptr<IterativeSolver<OperType>> &&ksp,
-                                       std::unique_ptr<Solver<OperType>> &&pc)
-  : ksp(std::move(ksp)), pc(std::move(pc)), ksp_mult(0), ksp_mult_it(0), use_timer(false)
+                                       std::unique_ptr<Solver<OperType>> &&pc,
+                                       std::string_view role)
+  : ksp(std::move(ksp)), pc(std::move(pc)), ksp_mult(0), ksp_mult_it(0), use_timer(false),
+    role(role.empty() ? perf::CurrentRole() : role),
+    perf_solve_tally(
+        perf::RegisterTally(fmt::format("{}/LinearSolve", this->role), Timer::KSP)),
+    perf_setup_tally(perf::RegisterTally(fmt::format("{}/LinearSolverSetup", this->role),
+                                         Timer::KSP_SETUP)),
+    perf_basis(perf::RegisterCounter("Memory/KrylovBasis/" + this->role + "/Megabytes",
+                                     perf::Reduce::STATS, perf::Accumulate::MAX)),
+    perf_stats(this->role)
 {
   if (this->pc)
   {
-    this->ksp->SetPreconditioner(*this->pc);
+    // Nested solvers run without exclusive timers: tally their preconditioner and coarse
+    // solve instead (not on GPUs, where these points do not synchronize).
+    if (this->role != "Main" && !mfem::Device::Allows(mfem::Backend::DEVICE_MASK))
+    {
+      const auto parent = perf::RoleParent(this->role);
+      if (auto *gmg = dynamic_cast<GeometricMultigridSolver<OperType> *>(this->pc.get()))
+      {
+        gmg->SetCoarseTally(perf::RegisterTally(this->role + "/MG/Coarse", parent));
+      }
+      pc_tally = std::make_unique<TalliedSolver<OperType>>(
+          *this->pc, perf::RegisterTally(this->role + "/Preconditioner", parent));
+      this->ksp->SetPreconditioner(*pc_tally);
+    }
+    else
+    {
+      this->ksp->SetPreconditioner(*this->pc);
+    }
+  }
+  const bool main = (this->role == "Main");
+  const auto parent = main ? Timer::KSP : RoleParent(this->role);
+  this->ksp->SetPerfTallies(this->role + "/Krylov", parent);
+  if (this->pc)
+  {
+    this->pc->SetPerfTallies(this->role, main ? Timer::KSP_PRECONDITIONER : parent);
   }
 }
 
 template <OperatorType OperType>
-void BaseKspSolver<OperType>::SetOperators(const OperType &op, const OperType &pc_op)
+void BaseKspSolver<OperType>::SetOperators(const OperType &op, const OperType &pc_op,
+                                           bool reuse_coarse)
 {
   BlockTimer bt(Timer::KSP_SETUP, use_timer);
+  perf::ScopedTally st(perf_setup_tally);
   ksp->SetOperator(op);
   if (pc)
   {
     const auto *mg_op = dynamic_cast<const BaseMultigridOperator<OperType> *>(&pc_op);
-    const auto *mg_pc = dynamic_cast<const GeometricMultigridSolver<OperType> *>(pc.get());
+    auto *mg_pc = dynamic_cast<GeometricMultigridSolver<OperType> *>(pc.get());
     if (mg_op && !mg_pc)
     {
       pc->SetOperator(mg_op->GetFinestOperator());
+    }
+    else if (mg_pc)
+    {
+      mg_pc->SetOperator(pc_op, reuse_coarse);
     }
     else
     {
@@ -313,11 +402,21 @@ void BaseKspSolver<OperType>::SetOperators(const OperType &op, const OperType &p
 }
 
 template <OperatorType OperType>
-void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
+bool BaseKspSolver<OperType>::HasMultigridPreconditioner() const
+{
+  return dynamic_cast<const GeometricMultigridSolver<OperType> *>(pc.get()) != nullptr;
+}
+
+template <OperatorType OperType>
+void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y,
+                                   bool warn_unconverged) const
 {
   BlockTimer bt(Timer::KSP, use_timer);
-  ksp->Mult(x, y);
-  if (!ksp->GetConverged())
+  {
+    perf::ScopedTally st(perf_solve_tally);
+    ksp->Mult(x, y);
+  }
+  if (!ksp->GetConverged() && warn_unconverged)
   {
     Mpi::Warning(
         ksp->GetComm(),
@@ -326,9 +425,52 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
   }
   ksp_mult++;
   ksp_mult_it += ksp->GetNumIterations();
+  if (const auto bytes = ksp->GetBasisBytes())
+  {
+    perf::SetMax(perf_basis, static_cast<double>(bytes) / (1024.0 * 1024.0));
+  }
+  perf_stats.Record(ksp->GetNumIterations(), ksp->GetConverged(), ksp->GetNumRestarts(),
+                    ksp->GetInitialRes(), ksp->GetFinalRes());
 }
 
 template class BaseKspSolver<Operator>;
 template class BaseKspSolver<ComplexOperator>;
+
+void CoarseReuse::Solve(ComplexKspSolver &ksp, const ComplexOperator &A,
+                        const ComplexOperator &P, double omega, const ComplexVector &b,
+                        ComplexVector &x, bool initial_guess)
+{
+  // Only a multigrid preconditioner has a coarse level to keep: other preconditioners are
+  // set up at every frequency, and their solves are not limited.
+  const bool reuse = (tol > 0.0 && valid && ksp.HasMultigridPreconditioner() &&
+                      std::abs(omega - omega_ref) <= tol * std::abs(omega_ref));
+  ksp.SetOperators(A, P, reuse);
+  const int it0 = ksp.NumTotalMultIterations();
+  if (!reuse)
+  {
+    ksp.Mult(b, x);
+    omega_ref = omega;
+    its_ref = std::max(its_ref, ksp.NumTotalMultIterations() - it0);
+    valid = true;
+    return;
+  }
+  const int max_it = ksp.GetMaxIter();
+  const int max_it_reuse =
+      std::min(max_it, std::max(its_ref + 10, static_cast<int>((1.0 + growth) * its_ref)));
+  ksp.SetMaxIter(max_it_reuse);
+  ksp.Mult(b, x, false);
+  ksp.SetMaxIter(max_it);
+  if (!ksp.GetConverged())
+  {
+    Mpi::Print(" Reused coarse factorization did not converge in {:d} iterations, "
+               "factoring at this frequency\n",
+               max_it_reuse);
+    ksp.SetOperators(A, P, false);
+    ksp.SetInitialGuess(true);
+    ksp.Mult(b, x);
+    ksp.SetInitialGuess(initial_guess);
+    omega_ref = omega;
+  }
+}
 
 }  // namespace palace

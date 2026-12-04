@@ -168,8 +168,9 @@ protected:
   // - Excitation / drive: = iω RHS1 + RHS2(ω).
   // - Vector r is internal vector workspace of size RHS
   // - The non-quadratic in ω operators A2(ω), F(ω), and RHS2(ω) are built on the fly.
-  // - A2 stores the sparse part only (for PROM projection); the full frequency-dependent
-  //   operator (A2 + F) is built locally in SolveHDM via GetExtraSystemOperator.
+  // - A2 stores the sparse part only (for PROM projection); the HDM system operator is
+  //   built locally in SolveHDM via SpaceOperator::GetSystemOperator, or from K, C, M and
+  //   GetExtraSystemOperator when the preconditioner cannot apply it.
   // - RHS1 is recomputed as the adaptive basis grows, then all final reduced RHS1 vectors
   //   are cached before frequency-major online evaluation.
   std::unique_ptr<ComplexOperator> K, M, C, A2;
@@ -265,8 +266,13 @@ protected:
   bool has_RHS1 = true;
   bool has_RHS2 = true;
 
-  // HDM linear system solver and preconditioner.
+  // HDM linear system solver and preconditioner, and whether it uses the given solution
+  // vector as initial guess.
   std::unique_ptr<ComplexKspSolver> ksp;
+  bool initial_guess = false;
+
+  // Reuse of the coarse factorization of the preconditioner across HDM solves.
+  CoarseReuse coarse_reuse;
 
   // PROM matrices and vectors. Projected matrices are Mr = Vᴴ M V where V is the reduced
   // order basis defined below.
@@ -535,7 +541,10 @@ public:
   // repeating HDM-scale projections.
   void PrepareOnlineExcitations();
 
-  // Assemble and solve the HDM at the specified frequency.
+  // Assemble and solve the HDM at the specified frequency. With initial guesses enabled, u
+  // is the initial guess. If the solver returns a nonzero initial guess unchanged (it
+  // already meets the tolerance), the system is solved again from zero, so that the
+  // solution adds a new direction to the PROM basis.
   void SolveHDM(int excitation_idx, double omega, ComplexVector &u);
 
   // Add port fields to PROM for circuit synthesis to connect to the outside world. Requires

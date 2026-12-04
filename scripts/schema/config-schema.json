@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:4-2-0",
+  "$id": "urn:palace:schema:5-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2346,7 +2346,8 @@
         },
         {
           "const": "ParMETIS",
-          "description": "Use ParMETIS column ordering."
+          "description": "Deprecated: same as `\"METIS\"`, since *Palace* no longer depends on ParMETIS.",
+          "x-palace-deprecated": true
         },
         {
           "const": "Scotch",
@@ -2613,6 +2614,11 @@
           "description": "Number of consecutive samples satisfying the error tolerance required to declare convergence of the adaptive sampling algorithm.",
           "exclusiveMinimum": 0,
           "default": 2
+        },
+        "CoarseReuseTol": {
+          "type": "number",
+          "description": "Relative frequency distance within which the linear solver of a frequency sweep reuses the coarse-level sparse direct factorization of the multigrid preconditioner computed at an earlier frequency, instead of factoring the coarse level again. A solve with a reused factorization still converges to [`/Linear/Tol`](@ref config-solver-linear-tol); when it needs 50% more iterations than the solve at the factored frequency, the coarse level is factored again and the solve continues. Only used when the preconditioner is geometric multigrid with more than one level (see [`/Linear/MGMaxLevels`](@ref config-solver-linear-mgmaxlevels)). An explicit value applies to both uniform and adaptive sweeps, and `0.0` disables reuse. If omitted, Palace uses `0.05` for uniform sweeps and `0.0` for adaptive sweeps ([`\"AdaptiveTol\"`](@ref config-solver-driven-adaptivetol) > 0), whose samples are rarely that close and whose choice of samples a different coarse solve can change.",
+          "minimum": 0.0
         },
         "AdaptiveGSOrthogonalization": {
           "$ref": "#/$defs/Orthogonalization",
@@ -2972,9 +2978,23 @@
           "description": "Maximum Krylov space size for GMRES/FGMRES. If omitted, Palace uses [`MaxIts`](@ref config-solver-linear-maxits).",
           "exclusiveMinimum": 0
         },
+        "StagnationIts": {
+          "type": "integer",
+          "description": "GMRES/FGMRES stop when the residual norm decreased by less than the relative fraction [`StagnationTol`](@ref config-solver-linear-stagnationtol) over the last `StagnationIts` iterations: the solve has reached the accuracy attainable for the preconditioned system, and further iterations would not change the solution. `0` disables the test.",
+          "minimum": 0,
+          "default": 100,
+          "x-palace-advanced": true
+        },
+        "StagnationTol": {
+          "type": "number",
+          "description": "Relative residual decrease over [`StagnationIts`](@ref config-solver-linear-stagnationits) iterations below which GMRES/FGMRES stop.",
+          "minimum": 0.0,
+          "default": 1.0e-3,
+          "x-palace-advanced": true
+        },
         "InitialGuess": {
           "type": "boolean",
-          "description": "Use the previous solution as an initial guess for the iterative solver. If omitted, Palace enables this for driven simulations without adaptive frequency sweep, transient simulations, electrostatics, and magnetostatics, and disables it otherwise.",
+          "description": "Use the previous solution as an initial guess for the iterative solver. For adaptive frequency sweeps, the initial guess of each sampled solve is the reduced-order model solution at that frequency. If omitted, Palace enables this for driven simulations, transient simulations, electrostatics, and magnetostatics, and disables it otherwise.",
           "x-palace-advanced": true
         },
         "MGMaxLevels": {
@@ -3010,7 +3030,7 @@
         },
         "MGSmoothOrder": {
           "type": "integer",
-          "description": "Polynomial smoothing order for geometric multigrid. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
+          "description": "Polynomial smoothing order for geometric multigrid. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`, except when [`/Problem/Type`](@ref config-problem-type) is `\"Eigenmode\"` and the solution order is 2: then, order 8 is used on multigrid levels whose shifted operator is estimated at setup to be nearly positive semi-definite.",
           "exclusiveMinimum": 0
         },
         "MGSmoothEigScaleMax": {
@@ -3093,6 +3113,11 @@
           "default": 1,
           "x-palace-advanced": true
         },
+        "STRUMPACKSelectiveInversion": {
+          "type": "boolean",
+          "description": "Store the inverses of the separator blocks of the distributed fronts of STRUMPACK (selective inversion), so that the solves with a factorization use matrix products instead of distributed triangular solves; blocks with a 1-norm condition number above 9e10 keep their triangular solves. The inverses add about 10-30% to the time of each factorization and pay off only over many solves with it. If omitted, Palace enables this for eigenmode, boundary mode, and transient simulations, and disables it for driven, electrostatic, and magnetostatic simulations, where each factorization serves the Krylov solve of one frequency or of the sources. Has an effect only with a STRUMPACK built with Palace's selective inversion patch (superbuild or Spack), and none with `\"STRUMPACK-MP\"`, which never applies the selective inversion.",
+          "x-palace-advanced": true
+        },
         "SuperLU3DCommunicator": {
           "type": "boolean",
           "description": "Use a 3D process grid communicator for SuperLU_DIST.",
@@ -3126,6 +3151,11 @@
           "description": "Number of AMS iterations per preconditioner application when geometric multigrid is enabled (`\"MGMaxLevels\"` > 1). If omitted, Palace uses [`/Solver/Order`](@ref config-solver-order).",
           "exclusiveMinimum": 0
         },
+        "AMSSmoothIts": {
+          "type": "integer",
+          "description": "Number of smoothing sweeps on the Nédélec space in each AMS iteration when AMS is the coarse solver of geometric multigrid (`\"MGMaxLevels\"` > 1). If omitted, Palace uses 8 when [`\"AMSSingularOperator\"`](@ref config-solver-linear-amssingularoperator) is enabled (by default, magnetostatic simulations without superconductor boundaries) and [`\"MGSmoothIts\"`](@ref config-solver-linear-mgsmoothits) otherwise.",
+          "exclusiveMinimum": 0
+        },
         "DivFreeTol": {
           "type": "number",
           "description": "Relative tolerance for divergence-free cleaning used in the eigenmode simulation type. Ignored when a nonzero Floquet wave vector is specified or when a nonzero [LondonDepth](@ref config-domains-materials-londondepth) is used.",
@@ -3153,6 +3183,11 @@
         "EstimatorMG": {
           "type": "boolean",
           "description": "When `true`, uses a multigrid preconditioner with AMG coarse solve for the error estimator linear solver instead of Jacobi. The flux recovery on meshes with uncracked interior boundaries with boundary conditions, which is discontinuous across them, always uses Jacobi.",
+          "default": false
+        },
+        "AlwaysComputeErrorEstimation": {
+          "type": "boolean",
+          "description": "When `true`, computes the flux-recovery error indicator after each solve even without adaptive mesh refinement, and writes it to `error-indicators.csv` and to the `Indicator` (ParaView) or `indicator` (grid function) field of the final output. Adaptive mesh refinement ([`/Model/Refinement/MaxIts`](@ref config-model-refinement-maxits) > 0, except for transient simulations, which do not support it) computes it for every solve except the one after the last refinement allowed by `MaxIts`, which ends the adaptation whatever its value; `true` computes it there as well, so that the final mesh is checked against [`/Model/Refinement/Tol`](@ref config-model-refinement-tol).",
           "default": false
         },
         "GSOrthogonalization": {

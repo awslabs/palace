@@ -67,13 +67,14 @@ void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
                 {"Tol", linear.tol},
                 {"MaxIts", linear.max_it},
                 {"MaxSize", linear.max_size},
+                {"StagnationIts", linear.stagnation_it},
+                {"StagnationTol", linear.stagnation_tol},
                 {"InitialGuess", static_cast<bool>(linear.initial_guess)},
                 {"MGMaxLevels", linear.mg_max_levels},
                 {"MGCoarsenType", ToString(linear.mg_coarsening)},
                 {"MGUseMesh", linear.mg_use_mesh},
                 {"MGCycleIts", linear.mg_cycle_it},
                 {"MGSmoothIts", linear.mg_smooth_it},
-                {"MGSmoothOrder", linear.mg_smooth_order},
                 {"MGSmoothEigScaleMax", linear.mg_smooth_sf_max},
                 {"MGSmoothEigScaleMin", linear.mg_smooth_sf_min},
                 {"MGSmoothChebyshev4th", linear.mg_smooth_cheby_4th},
@@ -89,18 +90,27 @@ void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
                 {"STRUMPACKCompressionTol", linear.strumpack_lr_tol},
                 {"STRUMPACKLossyPrecision", linear.strumpack_lossy_precision},
                 {"STRUMPACKButterflyLevels", linear.strumpack_butterfly_l},
+                {"STRUMPACKSelectiveInversion",
+                 static_cast<bool>(linear.strumpack_selective_inversion)},
                 {"SuperLU3DCommunicator", linear.superlu_3d},
                 {"AMSVectorInterpolation", linear.ams_vector_interp},
                 {"AMSSingularOperator", static_cast<bool>(linear.ams_singular_op)},
                 {"LondonPCShift", linear.london_pc_shift},
                 {"AMGAggressiveCoarsening", static_cast<bool>(linear.amg_agg_coarsen)},
                 {"AMSMaxIts", linear.ams_max_it},
+                {"AMSSmoothIts", linear.ams_smooth_it},
                 {"DivFreeTol", linear.divfree_tol},
                 {"DivFreeMaxIts", linear.divfree_max_it},
                 {"EstimatorTol", linear.estimator_tol},
                 {"EstimatorMaxIts", linear.estimator_max_it},
                 {"EstimatorMG", linear.estimator_mg},
+                {"AlwaysComputeErrorEstimation", linear.always_error_estimation},
                 {"GSOrthogonalization", ToString(linear.gs_orthog)}});
+  if (linear.mg_smooth_order_max == linear.mg_smooth_order)
+  {
+    // Otherwise, the order is chosen at runtime and stays unspecified.
+    ApplyEntries(j_linear, {{"MGSmoothOrder", linear.mg_smooth_order}});
+  }
 }
 
 void ConcretizeEigenmode(const config::EigenSolverData &eigenmode, json &j_eigen)
@@ -155,6 +165,7 @@ void ConcretizeDriven(const config::DrivenSolverData &driven, json &j_driven)
                           {"AdaptiveTol", driven.adaptive_tol},
                           {"AdaptiveMaxSamples", driven.adaptive_max_size},
                           {"AdaptiveConvergenceMemory", driven.adaptive_memory},
+                          {"CoarseReuseTol", driven.coarse_reuse_tol},
                           {"AdaptiveGSOrthogonalization",
                            ToString(driven.adaptive_solver_gs_orthog_type)},
                           {"AdaptiveCircuitSynthesis", driven.adaptive_circuit_synthesis},

@@ -57,6 +57,17 @@ model within the frequency band of interest. This is particularly useful for
 fine-resolution sweeps containing many sample points, where it can yield a significant
 speedup over the default strategy.
 
+With a geometric multigrid preconditioner, the linear solver of a uniform sweep reuses the
+sparse direct factorization of the coarse level for the frequencies within 5% of the
+frequency where it was computed, instead of factoring the coarse level again for every
+frequency
+([`config["Solver"]["Driven"]["CoarseReuseTol"]`](../config/reference.md#config-solver-driven-coarsereusetol)).
+The solves still converge to the linear solver tolerance. Adaptive sweeps factor the coarse
+level for every sample unless `"CoarseReuseTol"` is set: their samples are rarely that close
+to each other, and a different coarse solve can change which samples the adaptive sampling
+selects. An explicit value applies to both kinds of sweeps, so `"CoarseReuseTol": 0.0` turns
+the reuse off for uniform sweeps too.
+
 Port scattering parameters, or S-parameters, are postprocessed for the column of the
 scattering matrix corresponding to the driven port index automatically for this simulation
 type and stored in an ASCII file named `port-S.csv`, in the directory specified by

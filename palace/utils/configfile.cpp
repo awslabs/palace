@@ -1344,6 +1344,9 @@ DrivenSolverData::DrivenSolverData(const json &driven)
   adaptive_tol = driven.value("AdaptiveTol", adaptive_tol);
   adaptive_max_size = driven.value("AdaptiveMaxSamples", adaptive_max_size);
   adaptive_memory = driven.value("AdaptiveConvergenceMemory", adaptive_memory);
+  coarse_reuse_tol = driven.value("CoarseReuseTol", coarse_reuse_tol);
+  MFEM_VERIFY(!driven.contains("CoarseReuseTol") || coarse_reuse_tol >= 0.0,
+              "\"CoarseReuseTol\" must be nonnegative!");
   adaptive_solver_gs_orthog_type =
       driven.value("AdaptiveGSOrthogonalization", adaptive_solver_gs_orthog_type);
   adaptive_circuit_synthesis =
@@ -1610,6 +1613,8 @@ LinearSolverData::LinearSolverData(const json &linear)
   abs_tol = linear.value("AbsTol", abs_tol);
   max_it = linear.value("MaxIts", max_it);
   max_size = linear.value("MaxSize", max_size);
+  stagnation_it = linear.value("StagnationIts", stagnation_it);
+  stagnation_tol = linear.value("StagnationTol", stagnation_tol);
   initial_guess = linear.value("InitialGuess", initial_guess);
 
   // Options related to multigrid.
@@ -1638,12 +1643,15 @@ LinearSolverData::LinearSolverData(const json &linear)
   strumpack_lossy_precision =
       linear.value("STRUMPACKLossyPrecision", strumpack_lossy_precision);
   strumpack_butterfly_l = linear.value("STRUMPACKButterflyLevels", strumpack_butterfly_l);
+  strumpack_selective_inversion =
+      linear.value("STRUMPACKSelectiveInversion", strumpack_selective_inversion);
   superlu_3d = linear.value("SuperLU3DCommunicator", superlu_3d);
   ams_vector_interp = linear.value("AMSVectorInterpolation", ams_vector_interp);
   ams_singular_op = linear.value("AMSSingularOperator", ams_singular_op);
   london_pc_shift = linear.value("LondonPCShift", london_pc_shift);
   amg_agg_coarsen = linear.value("AMGAggressiveCoarsening", amg_agg_coarsen);
   ams_max_it = linear.value("AMSMaxIts", ams_max_it);
+  ams_smooth_it = linear.value("AMSSmoothIts", ams_smooth_it);
 
   // Other linear solver options.
   divfree_tol = linear.value("DivFreeTol", divfree_tol);
@@ -1651,6 +1659,8 @@ LinearSolverData::LinearSolverData(const json &linear)
   estimator_tol = linear.value("EstimatorTol", estimator_tol);
   estimator_max_it = linear.value("EstimatorMaxIts", estimator_max_it);
   estimator_mg = linear.value("EstimatorMG", estimator_mg);
+  always_error_estimation =
+      linear.value("AlwaysComputeErrorEstimation", always_error_estimation);
   gs_orthog = linear.value("GSOrthogonalization", gs_orthog);
 }
 

@@ -154,7 +154,7 @@ TEST_CASE("StrumpackSolver unsymmetric sparsity pattern", "[strumpack][Serial][P
   A.Mult(x_ex, b);
 
   StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                            0.0, 0, 0, false, 0);
+                            0.0, 0, 0, false, true, 0);
   strumpack.SetOperator(A);
   x = 0.0;
   strumpack.Mult(b, x);

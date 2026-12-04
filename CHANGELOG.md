@@ -17,13 +17,95 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 ## In progress
 
+#### New Features
+
+  - Added `Solver.Linear.AMSSmoothIts`, the number of smoothing sweeps on the Nédélec space
+    in each AMS iteration when AMS is the coarse solver of geometric multigrid. It defaults
+    to 8 when `Solver.Linear.AMSSingularOperator` is enabled (by default, magnetostatic
+    simulations without superconductor boundaries), which reduces the number of linear
+    solver iterations, and to `Solver.Linear.MGSmoothIts` otherwise, as before.
+    [PR 1159](https://github.com/awslabs/palace/pull/1159).
+  - Added `config["Solver"]["Driven"]["CoarseReuseTol"]`: frequency sweeps can reuse the
+    coarse-level sparse direct factorization of the multigrid preconditioner for frequencies
+    within this relative distance of the frequency where it was computed, instead of
+    factoring the coarse level for every frequency. Solves still converge to the linear
+    solver tolerance; a solve which needs 50% more iterations than with new factorizations
+    factors the coarse level again and continues. If the option is omitted, uniform sweeps
+    reuse factorizations within `0.05` and adaptive sweeps do not (`0.0`): their samples are
+    rarely that close, and a different coarse solve can change which samples the greedy
+    selection picks. An explicit value applies to both sweep types, and `0.0` disables
+    reuse. Preconditioners other than geometric multigrid are not affected. [PR TBD].
+
 #### Interface Changes
 
+  - Reworked the performance report in `palace.json` (new `SchemaVersion` 2). Every
+    `iterationX/palace.json` of an adaptive run now describes that iteration alone, as if it
+    were a separate simulation (times, counts and peak memory restart at each iteration, and
+    the work between iterations is charged to the iteration using the new mesh), and a
+    `Cumulative` block holds the totals over all iterations so far. `ElapsedTime` keys are
+    now the timer names (for example `KSP_COARSE_SOLVE` instead of `CoarseSolve`, which made
+    `Setup`, `Solve` and `Construction` ambiguous); `Durations` holds the average over MPI
+    processes instead of the root process's value, with `Min`, `Max` and `MaxRank` maps next
+    to it. `LinearSolver/TotalSolves` and `TotalIts` now count all main linear solves of the
+    iteration rather than those of the last solver object, and other solvers (for example
+    the divergence-free projection and the error estimator) are reported under
+    `LinearSolver/<Role>`. New rows `Startup`, `Coarse Setup` (coarse solver setup and
+    factorization, previously part of `Coarse Solve`, or of `Setup` for MUMPS) and
+    `Adapted Mesh Output` (previously part of `Rebalancing`) appear in the log and in
+    `palace.json`, together with inclusive tallies (multigrid levels, smoothers, Krylov
+    operator and orthogonalization, halo exchanges, reductions and waits), solver counters,
+    resolved solver choices and memory attribution. The log tables keep their layout. An
+    opt-in check of the coarse solve residual is enabled with
+    `config["Problem"]["Verbose"] >= 2` or the `PALACE_PERF_VERIFY` environment variable.
   - When `Solver.Linear.Type` is `"Default"` (or omitted) for frequency domain problems,
     and for the wave port and boundary mode eigenvalue solves, *Palace* now prefers
     STRUMPACK over SuperLU_DIST, then MUMPS, as the sparse direct solver when built with
     several of them. Set `"Type": "SuperLU"` to keep using SuperLU_DIST. SchemaVer 4-2-0
     [PR 1148](https://github.com/awslabs/palace/pull/1148).
+  - The `"ParMETIS"` option of `config["Solver"]["Linear"]["ColumnOrdering"]` is now a
+    deprecated alias for `"METIS"`, since *Palace* no longer depends on ParMETIS.
+    SchemaVer 5-0-0 [PR 1130](https://github.com/awslabs/palace/pull/1130).
+  - The flux-recovery error estimator now only runs by default when adaptive mesh refinement
+    uses it (`Model.Refinement.MaxIts` > 0, except for transient simulations). Simulations
+    without AMR no longer write `error-indicators.csv` or the `Indicator` field, and skip
+    the estimator setup and the per-solve flux projections, which took a large fraction of
+    the run time and memory of some simulations. Set the new
+    `Solver.Linear.AlwaysComputeErrorEstimation` to `true` to compute the error indicator
+    without AMR. [PR 1128](https://github.com/awslabs/palace/pull/1128).
+  - The error estimator also no longer runs after the last refinement allowed by
+    `Model.Refinement.MaxIts`, whose error indicator marked nothing: the final iteration of
+    such a simulation does not write `error-indicators.csv` or the `Indicator` field, and
+    the AMR summary reports its indicator norm as not computed, followed by the last
+    computed one (of the mesh before the last refinement). Whether the final mesh satisfies
+    `Model.Refinement.Tol` is then not checked; `Solver.Linear.AlwaysComputeErrorEstimation`
+    computes the indicator of the final mesh and writes its `error-indicators.csv` as
+    before. [PR TBD].
+  - Adaptive frequency sweeps now start the HDM solve at each sampled frequency from the
+    PROM solution there (with `"InitialGuess": true`, they used to start from the solution
+    at the previous sample), and `config["Solver"]["Linear"]["InitialGuess"]` now defaults
+    to `true` for all driven simulations. This reduces the linear solver iterations of the
+    offline phase. The results of adaptive sweeps change, and so can the number and the
+    frequencies of the samples: with an `"AdaptiveTol"` tighter than the accuracy of the
+    linear solves, a sweep can now converge instead of sampling up to
+    `"AdaptiveMaxSamples"`. Set `"InitialGuess": false` to restore the previous behavior.
+    [PR 1126](https://github.com/awslabs/palace/pull/1126).
+  - Driven simulations apply the system matrix through the finest level of the multigrid
+    preconditioner and no longer assemble it separately for uniform sweeps, reducing CPU
+    time by 1–5% and peak memory by up to 6%.
+    [PR 980](https://github.com/awslabs/palace/pull/980).
+  - GMRES and FGMRES now stop when the residual norm decreased by less than 0.1% over the
+    last 100 iterations, instead of iterating to `config["Solver"]["Linear"]["MaxIts"]`: the
+    solve has then reached the accuracy attainable for the preconditioned system (for
+    example near high-Q resonances of driven simulations, or with a tolerance near the
+    round-off floor), and further iterations would not change the solution. The new
+    `config["Solver"]["Linear"]["StagnationIts"]` (`0` disables the test) and
+    `"StagnationTol"` control the test. [PR TBD].
+  - Without `config["Solver"]["Linear"]["MGSmoothOrder"]`, eigenmode simulations of solution
+    order 2 use Chebyshev smoothers of order 8 instead of 4 on the multigrid levels whose
+    shifted operator is nearly positive semi-definite, as estimated at setup by a few
+    Lanczos iterations on the Jacobi-scaled real part. Higher orders reduce the linear
+    solver iterations of nearly definite problems but not of strongly indefinite ones, which
+    keep order 4. [PR TBD].
 
 #### Performance Improvements
 
@@ -77,6 +159,79 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The Floquet port DtN correction and the wave-port modal correction now use a single MPI
     reduction per operator application instead of four per rank-one term, and only touch
     the port degrees of freedom instead of full-length vectors.
+  - Nonconforming meshes are now rebalanced with a PT-Scotch partition of the element
+    adjacency graph, instead of MFEM's split of the refinement tree leaves into equal
+    chunks, which fragmented the subdomains over the AMR iterations. Processes have fewer
+    neighbors, more of them on the same node, and exchange less data after a rebalance.
+    [PR 1130](https://github.com/awslabs/palace/pull/1130).
+  - Adapted meshes saved with `config["Model"]["Refinement"]["SaveAdaptMesh"]` are
+    compressed with the fastest zlib level, for slightly larger files, and written in a
+    background thread when a CPU of the root process's node is idle. [PR TBD].
+  - The root process writes an adapted nonconforming simplex mesh with linear nodes from the
+    gathered refinement tree, instead of building the serial parallel mesh and its nodal
+    space, for the same file. With nonconforming adaptive mesh refinement, the processes
+    which read the serial mesh, one per node, read it at the same time instead of after the
+    root. [PR TBD].
+  - Complex operators also apply the libCEED operators of their real or imaginary part
+    without a partner in the other part, and the H1 diffusion operators, in one packed pass
+    for both parts, so that the fine and auxiliary space operators of the multigrid
+    preconditioners of driven and eigenmode simulations use the packed fast path. [PR TBD].
+  - On CPUs, small libCEED operators on simplices (single-component H1 and boundary
+    operators, and real square operators) are applied through dense element matrices instead
+    of partial assembly when this moves fewer bytes. The element matrices are assembled on a
+    copy of the operator, and again after in-place updates of its inputs. [PR TBD].
+  - On affine simplices with elementwise constant coefficients, H(curl) and H(div) operators
+    use an exact quadrature rule with fewer points, the dimension of the polynomial space,
+    with the basis represented in an orthonormal polynomial basis, and the geometry factors
+    of affine elements are computed once per element. The exactness is verified at setup;
+    otherwise the default rule is used. [PR TBD].
+  - Products with HypreParMatrix prolongations on the host apply their identity rows as
+    copies, their transpose through a gathered copy, and the real and imaginary parts of
+    complex vectors in one pass with one halo exchange, with the same results as hypre, and
+    complex operators apply the prolongation of conforming spaces to their real and
+    imaginary parts with one halo exchange. [PR TBD].
+  - Faster STRUMPACK solve phase, which is applied once per Krylov iteration when STRUMPACK
+    is the coarse or the only solver: the elimination tree is mapped to processes by factor
+    memory instead of factorization flops, which balances the solve; added STRUMPACK patches
+    that store the inverses of the separator blocks of the distributed fronts so their
+    triangular solves become matrix products (selective inversion, only for blocks with a
+    1-norm condition number below 9e10: the nearly singular blocks of driven problems at low
+    frequency keep the backward stable triangular solves), stream the local factors once for
+    a few right-hand sides, and use a PBLAS block size of 128 in the superbuild. Results
+    change at round-off level. The environment variables `STRUMPACK_SI_MAX_COND` and
+    `STRUMPACK_SI_VERBOSE` set the condition number limit of the inversion and report its
+    decisions. [PR TBD].
+  - Added `config["Solver"]["Linear"]["STRUMPACKSelectiveInversion"]` for the selective
+    inversion above, which adds to the time of each factorization and saves time in each
+    solve: by default it is used for eigenmode, boundary mode, and transient simulations,
+    whose factorizations serve many solves, and not for driven, electrostatic, and
+    magnetostatic simulations, where a factorization serves the Krylov solve of one
+    frequency or of the sources (driven sweeps were slightly faster without it, also when
+    the coarse factorization is reused across frequencies). [PR TBD].
+  - Added a hypre patch, a prototype for
+    [hypre-space/hypre#1654](https://github.com/hypre-space/hypre/issues/1654), with which
+    AMS gathers the coarse levels of its auxiliary space BoomerAMG hierarchies onto fewer
+    processes during the solve and runs the additive Pi-space corrections concurrently.
+    These levels have few rows per process and are latency bound at high process counts. The
+    AMS preconditioner also flags a zero initial guess as zero. Results agree up to the
+    summation order. [PR 1154](https://github.com/awslabs/palace/pull/1154).
+  - Used two levels of aggressive coarsening in the BoomerAMG coarse solver of the multigrid
+    preconditioner of the divergence-free projection, instead of one. Its V-cycle is latency
+    bound at high process counts, and the shorter hierarchy makes it faster.
+    [PR 1149](https://github.com/awslabs/palace/pull/1149).
+  - Added SuperLU_DIST patches for
+    [xiaoyeli/superlu_dist#250](https://github.com/xiaoyeli/superlu_dist/pull/250),
+    [xiaoyeli/superlu_dist#251](https://github.com/xiaoyeli/superlu_dist/pull/251),
+    [xiaoyeli/superlu_dist#252](https://github.com/xiaoyeli/superlu_dist/pull/252) and
+    [xiaoyeli/superlu_dist#253](https://github.com/xiaoyeli/superlu_dist/pull/253), which
+    lower the communication cost of SuperLU_DIST as the coarse solver at high process
+    counts: point-to-point exchanges of only the nonempty messages instead of dense
+    all-to-all collectives in the symbolic factorization and in the final permutation of the
+    solution, a static schedule reused by refactorizations with the same sparsity pattern,
+    cached row indices for the redistributions of the right-hand side, which on several
+    nodes go through one process per node, the matrix values for MC64 gathered on one
+    process only, and fewer barriers in the triangular solves. Results are unchanged.
+    [PR 1162](https://github.com/awslabs/palace/pull/1162).
 
 #### Bug Fixes
 
@@ -122,13 +277,38 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     tables (rounded to their printed precision) were compared exactly with the recomputed
     ones.
     [PR 1088](https://github.com/awslabs/palace/pull/1088).
+  - Adaptive frequency sweeps no longer abort with
+    `Linearly dependent vector added to PROM basis` when the real or imaginary part of an
+    HDM solution started from the PROM solution is already in the span of the reduced basis
+    to round-off, for example the small imaginary part of a nearly lossless problem: only
+    the independent part is added to the basis, with a warning. A sample which adds no
+    direction still aborts. [PR TBD].
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#164](https://github.com/pghysels/STRUMPACK/pull/164), which fixes
+    the solves after the matrix values change when STRUMPACK compression is enabled
+    (`Solver.Linear.STRUMPACKCompressionType` other than `"None"`) and the reordering is
+    reused (`Solver.Linear.ReorderingReuse`, the default). With the STRUMPACK patch of
+    [PR 1143](https://github.com/awslabs/palace/pull/1143), these solves could abort with an
+    MPI error at high process counts, or give a poor preconditioner which needs more linear
+    solver iterations. [PR 1164](https://github.com/awslabs/palace/pull/1164).
 
 #### Build system
 
-  - The superbuild now always builds ParMETIS, which *Palace* links directly. Previously
-    it was built only with SuperLU_DIST, STRUMPACK, or MUMPS, so configuring with cuDSS as
-    the only sparse direct solver failed.
+  - The superbuild now always builds the dependencies which *Palace* links directly.
+    Previously, configuring with cuDSS as the only sparse direct solver failed.
     [PR 1133](https://github.com/awslabs/palace/pull/1133).
+  - *Palace* no longer depends on ParMETIS, and depends on PT-Scotch instead. The superbuild
+    builds PT-Scotch 7.0.18, and builds SuperLU_DIST, STRUMPACK, and MUMPS with METIS alone.
+    SuperLU_DIST is patched to keep its METIS column ordering, also its default ordering,
+    without ParMETIS. From version 0.20, the Spack package depends on `scotch` instead of
+    `parmetis`, and leaves the use of ParMETIS by the sparse direct solvers to their own
+    variants. *Palace* links ParMETIS only for sparse direct solvers built with it, given
+    `PARMETIS_DIR`. The containers are built without ParMETIS.
+    [PR 1130](https://github.com/awslabs/palace/pull/1130).
+  - The Spack package of `palace@develop` applies the dependency patches of the superbuild,
+    in its order, and requires the versions of the dependencies which these patches are made
+    against where they are not upstream, so that a later version cannot build without them:
+    hypre 3.2.0 or 3.2.1. [PR TBD].
 
 ## [0.19.0] - 2026-11-02
 

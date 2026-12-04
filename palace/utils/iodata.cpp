@@ -609,19 +609,35 @@ void IoData::CheckConfiguration()
   }
   if (solver.linear.initial_guess < 0)
   {
-    if ((problem.type == ProblemType::DRIVEN && solver.driven.adaptive_tol <= 0.0) ||
-        problem.type == ProblemType::TRANSIENT ||
+    if (problem.type == ProblemType::DRIVEN || problem.type == ProblemType::TRANSIENT ||
         problem.type == ProblemType::ELECTROSTATIC ||
         problem.type == ProblemType::MAGNETOSTATIC)
     {
-      // Default true only driven simulations without adaptive frequency sweep, transient
-      // simulations, electrostatics, or magnetostatics.
+      // Default true for driven (adaptive frequency sweeps start each HDM solve from the
+      // PROM solution), transient, electrostatic, and magnetostatic simulations.
       solver.linear.initial_guess = 1;
     }
     else
     {
       solver.linear.initial_guess = 0;
     }
+  }
+  if (solver.driven.coarse_reuse_tol < 0.0)
+  {
+    // Default 0.05 for uniform frequency sweeps, and no reuse for adaptive sweeps: their
+    // samples are rarely that close, and a different coarse solve can change which
+    // samples the greedy selection picks.
+    solver.driven.coarse_reuse_tol = (solver.driven.adaptive_tol > 0.0) ? 0.0 : 0.05;
+  }
+  if (solver.linear.strumpack_selective_inversion < 0)
+  {
+    // The inverses add to the cost of each factorization and pay off only over many solves
+    // with it: eigenvalue solves and time steps, not the Krylov solve of one frequency or
+    // source.
+    solver.linear.strumpack_selective_inversion =
+        (problem.type == ProblemType::EIGENMODE ||
+         problem.type == ProblemType::BOUNDARYMODE ||
+         problem.type == ProblemType::TRANSIENT);
   }
   if (solver.linear.mg_max_levels < 0)
   {
@@ -681,7 +697,17 @@ void IoData::CheckConfiguration()
   if (solver.linear.mg_smooth_order < 0)
   {
     solver.linear.mg_smooth_order = std::max(2 * solver.order, 4);
+
+    // For second-order eigenmode problems, use a higher smoothing order on multigrid
+    // levels where the shifted operator turns out to be nearly positive semi-definite.
+    if (solver.order == 2 && solver.linear.mg_smooth_cheby_4th &&
+        problem.type == ProblemType::EIGENMODE)
+    {
+      solver.linear.mg_smooth_order_max = 8;
+    }
   }
+  solver.linear.mg_smooth_order_max =
+      std::max(solver.linear.mg_smooth_order_max, solver.linear.mg_smooth_order);
   // A FilmAttributes boundary not declared a Superconductor is the λ→0 London limit:
   // register it as a sheet with small effective L_ksq = λ⊥ = pec_lperp. The sheet
   // inductance is L_ksq = λ·coth(d/λ); take λ = pec_lperp in its thick-film limit d ≫ λ
@@ -727,6 +753,14 @@ void IoData::CheckConfiguration()
   if (solver.linear.ams_max_it < 0)
   {
     solver.linear.ams_max_it = solver.order;
+  }
+  if (solver.linear.ams_smooth_it < 0)
+  {
+    // For singular curl-curl operators, the outer iteration count depends strongly on the
+    // smoothing on the coarse Nedelec space, which is cheap compared to the auxiliary
+    // space corrections.
+    solver.linear.ams_smooth_it =
+        solver.linear.ams_singular_op ? 8 : solver.linear.mg_smooth_it;
   }
   if (solver.linear.mg_cycle_it < 0)
   {

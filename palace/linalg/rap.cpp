@@ -4,15 +4,70 @@
 #include "rap.hpp"
 
 #include <array>
+#include <typeinfo>
 
 #include "fem/bilinearform.hpp"
 #include "linalg/hypre.hpp"
+#include "utils/perfprobes.hpp"
+#include "utils/perfstats.hpp"
 
 namespace palace
 {
 
 namespace
 {
+
+// Inclusive tallies for the parallel prolongation P and its transpose in forward operator
+// applications (local work plus the halo exchange inside them).
+int HaloTallyP()
+{
+  static const int id = perf::RegisterPhaseTally("Halo/P");
+  return id;
+}
+
+int HaloTallyPT()
+{
+  static const int id = perf::RegisterPhaseTally("Halo/PT");
+  return id;
+}
+
+// Apply the prolongation (or its transpose) of a space to the real and imaginary parts of a
+// complex vector, at once when possible.
+void ProlongationMult(const FiniteElementSpace &fespace, const Vector &xr, const Vector &xi,
+                      Vector &yr, Vector &yi)
+{
+  const Operator *P = fespace.GetProlongationMatrix();
+  if (const auto *fP = dynamic_cast<const hypre::HypreProlongation *>(P))
+  {
+    fP->Mult(xr, xi, yr, yi);
+    return;
+  }
+  if (const auto *cP = dynamic_cast<const ConformingProlongation *>(P))
+  {
+    cP->Mult(xr, xi, yr, yi);
+    return;
+  }
+  P->Mult(xr, yr);
+  P->Mult(xi, yi);
+}
+
+void ProlongationMultTranspose(const FiniteElementSpace &fespace, const Vector &xr,
+                               const Vector &xi, Vector &yr, Vector &yi)
+{
+  const Operator *P = fespace.GetProlongationMatrix();
+  if (const auto *fP = dynamic_cast<const hypre::HypreProlongation *>(P))
+  {
+    fP->MultTranspose(xr, xi, yr, yi);
+    return;
+  }
+  if (const auto *cP = dynamic_cast<const ConformingProlongation *>(P))
+  {
+    cP->MultTranspose(xr, xi, yr, yi);
+    return;
+  }
+  P->MultTranspose(xr, yr);
+  P->MultTranspose(xi, yi);
+}
 
 // A += B for an assembled square operator, keeping the diagonal entry first in each row.
 void AddToAssembled(std::unique_ptr<mfem::HypreParMatrix> &A, const mfem::HypreParMatrix &B)
@@ -33,6 +88,17 @@ ParOperator::ParOperator(std::unique_ptr<Operator> &&dA, const Operator *pA,
     diag_policy(DiagonalPolicy::DIAG_ONE), RAP(nullptr)
 {
   MFEM_VERIFY(A, "Cannot construct ParOperator from an empty matrix!");
+  // Owned square libCEED operators may apply small simplex leaves through their element
+  // matrices (CPU only, decided by the operator).
+  if (auto *ceed_A = dynamic_cast<ceed::Operator *>(data_A.get()))
+  {
+    if (&trial_fespace == &test_fespace &&
+        (typeid(*ceed_A) == typeid(ceed::Operator) ||
+         typeid(*ceed_A) == typeid(ceed::SymmetricOperator)))
+    {
+      ceed_A->UseElementAssembly();
+    }
+  }
 }
 
 ParOperator::ParOperator(std::unique_ptr<Operator> &&A,
@@ -118,6 +184,7 @@ mfem::HypreParMatrix &ParOperator::ParallelAssemble(bool skip_zeros) const
   {
     return *RAP;
   }
+  perf::ScopedTally t(perf::AssemblyTally(perf::AssemblyKind::PARALLEL));
 
   // Build the square or rectangular assembled HypreParMatrix.
   const auto *sA = dynamic_cast<const hypre::HypreCSRMatrix *>(A);
@@ -215,7 +282,12 @@ void ParOperator::AssembleDiagonal(Vector &diag) const
 
   // Parallel assemble and eliminate essential true dofs.
   const Operator *P = test_fespace.GetProlongationMatrix();
-  if (const auto *hP = dynamic_cast<const mfem::HypreParMatrix *>(P))
+  const auto *hP = dynamic_cast<const mfem::HypreParMatrix *>(P);
+  if (const auto *fP = dynamic_cast<const hypre::HypreProlongation *>(P))
+  {
+    hP = &fP->GetMatrix();
+  }
+  if (hP)
   {
     hP->AbsMultTranspose(1.0, lx, 0.0, diag);
   }
@@ -257,22 +329,28 @@ void ParOperator::Mult(const Vector &x, Vector &y) const
 
   auto &lx = trial_fespace.GetLVector<Vector>();
   auto &ly = GetTestLVector();
-  if (dbc_tdof_list.Size())
   {
-    auto &tx = trial_fespace.GetTVector<Vector>();
-    tx = x;
-    linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
-    trial_fespace.GetProlongationMatrix()->Mult(tx, lx);
-  }
-  else
-  {
-    trial_fespace.GetProlongationMatrix()->Mult(x, lx);
+    perf::ScopedTally t(HaloTallyP());
+    if (dbc_tdof_list.Size())
+    {
+      auto &tx = trial_fespace.GetTVector<Vector>();
+      tx = x;
+      linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
+      trial_fespace.GetProlongationMatrix()->Mult(tx, lx);
+    }
+    else
+    {
+      trial_fespace.GetProlongationMatrix()->Mult(x, lx);
+    }
   }
 
   // Apply the operator on the L-vector.
   A->Mult(lx, ly);
 
-  RestrictionMatrixMult(ly, y);
+  {
+    perf::ScopedTally t(HaloTallyPT());
+    RestrictionMatrixMult(ly, y);
+  }
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == DiagonalPolicy::DIAG_ONE)
@@ -347,23 +425,29 @@ void ParOperator::AddMult(const Vector &x, Vector &y, const double a) const
 
   auto &lx = trial_fespace.GetLVector<Vector>();
   auto &ly = GetTestLVector();
-  if (dbc_tdof_list.Size())
   {
-    auto &tx = trial_fespace.GetTVector<Vector>();
-    tx = x;
-    linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
-    trial_fespace.GetProlongationMatrix()->Mult(tx, lx);
-  }
-  else
-  {
-    trial_fespace.GetProlongationMatrix()->Mult(x, lx);
+    perf::ScopedTally t(HaloTallyP());
+    if (dbc_tdof_list.Size())
+    {
+      auto &tx = trial_fespace.GetTVector<Vector>();
+      tx = x;
+      linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
+      trial_fespace.GetProlongationMatrix()->Mult(tx, lx);
+    }
+    else
+    {
+      trial_fespace.GetProlongationMatrix()->Mult(x, lx);
+    }
   }
 
   // Apply the operator on the L-vector.
   A->Mult(lx, ly);
 
   auto &ty = test_fespace.GetTVector<Vector>();
-  RestrictionMatrixMult(ly, ty);
+  {
+    perf::ScopedTally t(HaloTallyPT());
+    RestrictionMatrixMult(ly, ty);
+  }
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == DiagonalPolicy::DIAG_ONE)
@@ -554,24 +638,28 @@ void ComplexParOperator::Mult(const ComplexVector &x, ComplexVector &y) const
 
   auto &lx = trial_fespace.GetLVector<ComplexVector>();
   auto &ly = GetTestLVector();
-  if (dbc_tdof_list.Size())
   {
-    auto &tx = trial_fespace.GetTVector<ComplexVector>();
-    tx = x;
-    linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
-    trial_fespace.GetProlongationMatrix()->Mult(tx.Real(), lx.Real());
-    trial_fespace.GetProlongationMatrix()->Mult(tx.Imag(), lx.Imag());
-  }
-  else
-  {
-    trial_fespace.GetProlongationMatrix()->Mult(x.Real(), lx.Real());
-    trial_fespace.GetProlongationMatrix()->Mult(x.Imag(), lx.Imag());
+    perf::ScopedTally t(HaloTallyP());
+    if (dbc_tdof_list.Size())
+    {
+      auto &tx = trial_fespace.GetTVector<ComplexVector>();
+      tx = x;
+      linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
+      ProlongationMult(trial_fespace, tx.Real(), tx.Imag(), lx.Real(), lx.Imag());
+    }
+    else
+    {
+      ProlongationMult(trial_fespace, x.Real(), x.Imag(), lx.Real(), lx.Imag());
+    }
   }
 
   // Apply the operator on the L-vector.
   A->Mult(lx, ly);
 
-  RestrictionMatrixMult(ly, y);
+  {
+    perf::ScopedTally t(HaloTallyPT());
+    RestrictionMatrixMult(ly, y);
+  }
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == Operator::DiagonalPolicy::DIAG_ONE)
@@ -607,8 +695,7 @@ void ComplexParOperator::MultTranspose(const ComplexVector &x, ComplexVector &y)
   // Apply the operator on the L-vector.
   A->MultTranspose(ly, lx);
 
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Real(), y.Real());
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Imag(), y.Imag());
+  ProlongationMultTranspose(trial_fespace, lx.Real(), lx.Imag(), y.Real(), y.Imag());
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == Operator::DiagonalPolicy::DIAG_ONE)
@@ -645,8 +732,7 @@ void ComplexParOperator::MultHermitianTranspose(const ComplexVector &x,
   // Apply the operator on the L-vector.
   A->MultHermitianTranspose(ly, lx);
 
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Real(), y.Real());
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Imag(), y.Imag());
+  ProlongationMultTranspose(trial_fespace, lx.Real(), lx.Imag(), y.Real(), y.Imag());
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == Operator::DiagonalPolicy::DIAG_ONE)
@@ -668,25 +754,29 @@ void ComplexParOperator::AddMult(const ComplexVector &x, ComplexVector &y,
 
   auto &lx = trial_fespace.GetLVector<ComplexVector>();
   auto &ly = GetTestLVector();
-  if (dbc_tdof_list.Size())
   {
-    auto &tx = trial_fespace.GetTVector<ComplexVector>();
-    tx = x;
-    linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
-    trial_fespace.GetProlongationMatrix()->Mult(tx.Real(), lx.Real());
-    trial_fespace.GetProlongationMatrix()->Mult(tx.Imag(), lx.Imag());
-  }
-  else
-  {
-    trial_fespace.GetProlongationMatrix()->Mult(x.Real(), lx.Real());
-    trial_fespace.GetProlongationMatrix()->Mult(x.Imag(), lx.Imag());
+    perf::ScopedTally t(HaloTallyP());
+    if (dbc_tdof_list.Size())
+    {
+      auto &tx = trial_fespace.GetTVector<ComplexVector>();
+      tx = x;
+      linalg::SetSubVector(tx, dbc_tdof_list, 0.0);
+      ProlongationMult(trial_fespace, tx.Real(), tx.Imag(), lx.Real(), lx.Imag());
+    }
+    else
+    {
+      ProlongationMult(trial_fespace, x.Real(), x.Imag(), lx.Real(), lx.Imag());
+    }
   }
 
   // Apply the operator on the L-vector.
   A->Mult(lx, ly);
 
   auto &ty = test_fespace.GetTVector<ComplexVector>();
-  RestrictionMatrixMult(ly, ty);
+  {
+    perf::ScopedTally t(HaloTallyPT());
+    RestrictionMatrixMult(ly, ty);
+  }
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == Operator::DiagonalPolicy::DIAG_ONE)
@@ -725,8 +815,7 @@ void ComplexParOperator::AddMultTranspose(const ComplexVector &x, ComplexVector 
   A->MultTranspose(ly, lx);
 
   auto &tx = trial_fespace.GetTVector<ComplexVector>();
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Real(), tx.Real());
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Imag(), tx.Imag());
+  ProlongationMultTranspose(trial_fespace, lx.Real(), lx.Imag(), tx.Real(), tx.Imag());
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == Operator::DiagonalPolicy::DIAG_ONE)
@@ -765,8 +854,7 @@ void ComplexParOperator::AddMultHermitianTranspose(const ComplexVector &x, Compl
   A->MultHermitianTranspose(ly, lx);
 
   auto &tx = trial_fespace.GetTVector<ComplexVector>();
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Real(), tx.Real());
-  trial_fespace.GetProlongationMatrix()->MultTranspose(lx.Imag(), tx.Imag());
+  ProlongationMultTranspose(trial_fespace, lx.Real(), lx.Imag(), tx.Real(), tx.Imag());
   if (dbc_tdof_list.Size())
   {
     if (diag_policy == Operator::DiagonalPolicy::DIAG_ONE)
@@ -786,8 +874,7 @@ void ComplexParOperator::RestrictionMatrixMult(const ComplexVector &ly,
 {
   if (!use_R)
   {
-    test_fespace.GetProlongationMatrix()->MultTranspose(ly.Real(), ty.Real());
-    test_fespace.GetProlongationMatrix()->MultTranspose(ly.Imag(), ty.Imag());
+    ProlongationMultTranspose(test_fespace, ly.Real(), ly.Imag(), ty.Real(), ty.Imag());
   }
   else
   {
@@ -801,8 +888,7 @@ void ComplexParOperator::RestrictionMatrixMultTranspose(const ComplexVector &ty,
 {
   if (!use_R)
   {
-    test_fespace.GetProlongationMatrix()->Mult(ty.Real(), ly.Real());
-    test_fespace.GetProlongationMatrix()->Mult(ty.Imag(), ly.Imag());
+    ProlongationMult(test_fespace, ty.Real(), ty.Imag(), ly.Real(), ly.Imag());
   }
   else
   {
