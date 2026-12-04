@@ -3230,13 +3230,24 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
   if (Mpi::Root(comm))
   {
     LibraryCheckLibrary inputs;
+    std::vector<LibraryCheckRow> version4_rows;  // identification v2's own rows
     try
     {
-      inputs = LibraryCheckInputs(
-          ReadProcessLibrary(request->library, iodata.units,
-                             iodata.InputsNondimensionalized(), preflight, preflight,
-                             request->magnetic_leaves),
-          request->library, iodata.boundaries, iodata.units.GetMeshLengthRelativeScale());
+      if (identv2::RouteLibrary(*request) == identv2::LibraryRoute::kVersion4)
+      {
+        auto check = identv2::ReadVersion4LoadCheck(
+            *request, iodata.units.GetMeshLengthRelativeScale());
+        inputs = std::move(check.library);
+        version4_rows = std::move(check.rows);
+      }
+      else
+      {
+        inputs = LibraryCheckInputs(
+            ReadProcessLibrary(request->library, iodata.units,
+                               iodata.InputsNondimensionalized(), preflight, preflight,
+                               request->magnetic_leaves),
+            request->library, iodata.boundaries, iodata.units.GetMeshLengthRelativeScale());
+      }
     }
     catch (const std::exception &e)
     {
@@ -3246,6 +3257,7 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     }
     const auto targets = LibraryCheckTargets(iodata, *request);
     auto rows = FindLibraryLoadRows(iodata, *request, targets, inputs);
+    rows.insert(rows.end(), version4_rows.begin(), version4_rows.end());
     LibrarySubstrateLine substrate_line;
     if (inputs.refusal.empty())
     {
@@ -6648,6 +6660,9 @@ ResponseCorrectionData BuildAutomaticResponseData2D(
   // R / rho_inner; both are corrected by the curvature family interpolated at kappa.
   const bool axisymmetric = mat_op.GetMesh().IsAxisymmetric();
   const double coordinate_scale = iodata.units.GetMeshLengthRelativeScale();
+  // Identification v2's library seam: a Version-4 library is refused here by name.
+  MFEM_VERIFY(identv2::RouteLibrary(request) != identv2::LibraryRoute::kVersion4,
+              identv2::kVersion4TwoDimensionalRefusal);
   const auto library = ReadProcessLibrary(
       request.library, iodata.units, iodata.InputsNondimensionalized(),
       requirements != nullptr, requirements != nullptr, request.magnetic_leaves);
@@ -14985,6 +15000,10 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
               "Automatic three-dimensional fabrication-process response matching "
               "requires a three-dimensional mesh!");
   const double coordinate_scale = iodata.units.GetMeshLengthRelativeScale();
+  // Identification v2's library seam: a Version-4 library stops here by name until its
+  // lookup and application are wired into the run (ruling P6-R47 Q2).
+  MFEM_VERIFY(identv2::RouteLibrary(request) != identv2::LibraryRoute::kVersion4,
+              identv2::kVersion4NotWiredStop);
   const auto library = ReadProcessLibrary(
       request.library, iodata.units, iodata.InputsNondimensionalized(),
       requirements != nullptr, requirements != nullptr, request.magnetic_leaves);

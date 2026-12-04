@@ -8,18 +8,23 @@ help()
     echo "Usage: check-identificationv2-switch [OPTIONS] [SOURCE_DIR]
 
 Check that the developer switch of identification v2 is read in one place and that its
-one seam sits where the identification of record runs. In the code of SOURCE_DIR (the
-comments removed, the string literals kept) each token occurs exactly as often as below,
-and in no other file (SwitchOn and RouteIdentification counted as whole identifiers, so a
-call, a pointer or a reference to them counts alike; kSwitchOnLine is none of them):
+two seams sit where the identification and the library of record are read. In the code of
+SOURCE_DIR (the comments removed, the string literals kept) each token occurs exactly as
+often as below, and in no other file (SwitchOn, RouteIdentification and RouteLibrary
+counted as whole identifiers, so a call, a pointer or a reference to them counts alike;
+kSwitchOnLine is none of them):
   IdentificationV2       utils/configfile.cpp 3 (the parser), models/identificationv2.hpp 1
   identification_v2      utils/configfile.hpp 1, utils/configfile.cpp 2,
                          models/identificationv2.cpp 1 (identv2::SwitchOn, the one reader)
-  SwitchOn               models/identificationv2.hpp 1, models/identificationv2.cpp 2
+  SwitchOn               models/identificationv2.hpp 1, models/identificationv2.cpp 3
   RouteIdentification    models/identificationv2.hpp 1, models/identificationv2.cpp 1,
                          models/surfaceresponseoperator.cpp 1 (the seam)
+  RouteLibrary           models/identificationv2.hpp 1, models/identificationv2.cpp 1,
+                         models/surfaceresponseoperator.cpp 3 (the library's seam)
 and the seam's call lies in BuildAutomaticResponseData3D, as the statement just before
-the call of RunGeometryIdentification.
+the call of RunGeometryIdentification; the library's seam is called once in each of
+CheckResponseLibraryAtLoad, BuildAutomaticResponseData2D and BuildAutomaticResponseData3D,
+each before that function's call of ReadProcessLibrary.
 
 Options:
   -h, --help                       Show this help message and exit
@@ -62,28 +67,35 @@ identification_v2 utils/configfile.hpp 1
 identification_v2 utils/configfile.cpp 2
 identification_v2 models/identificationv2.cpp 1
 SwitchOn models/identificationv2.hpp 1
-SwitchOn models/identificationv2.cpp 2
+SwitchOn models/identificationv2.cpp 3
 RouteIdentification models/identificationv2.hpp 1
 RouteIdentification models/identificationv2.cpp 1
 RouteIdentification models/surfaceresponseoperator.cpp 1
+RouteLibrary models/identificationv2.hpp 1
+RouteLibrary models/identificationv2.cpp 1
+RouteLibrary models/surfaceresponseoperator.cpp 3
 TABLE
 )
 SEAM_FILE="models/surfaceresponseoperator.cpp"
 SEAM_FUNCTION="BuildAutomaticResponseData3D"
+# The library seam's callers, each with its call before its ReadProcessLibrary (sorted).
+LIBRARY_SEAMS="BuildAutomaticResponseData2D
+BuildAutomaticResponseData3D
+CheckResponseLibraryAtLoad"
 
 # The files that hold a token anywhere (comments included); only these are read in code.
 FILES=()
 while IFS= read -r -d '' file; do
     FILES+=("$file")
 done < <(grep -rlE --null --include='*.cpp' --include='*.hpp' --include='*.h' \
-    'IdentificationV2|identification_v2|SwitchOn|RouteIdentification' "$SOURCE_DIR")
+    'IdentificationV2|identification_v2|SwitchOn|RouteIdentification|RouteLibrary' "$SOURCE_DIR")
 
 # code_of(line): the line in code. A comment becomes one space; string and character
 # literals (raw ones included) stay; a block comment or raw literal carries over lines.
 PROGRAM='
 BEGIN {
-    ntokens = split("IdentificationV2 identification_v2 SwitchOn RouteIdentification", token, " ")
-    whole["SwitchOn"] = whole["RouteIdentification"] = 1
+    ntokens = split("IdentificationV2 identification_v2 SwitchOn RouteIdentification RouteLibrary", token, " ")
+    whole["SwitchOn"] = whole["RouteIdentification"] = whole["RouteLibrary"] = 1
     literal["\""] = "^([^\"\\\\]|\\\\.)*\""
     literal["\047"] = "^([^\047\\\\]|\\\\.)*\047"
 }
@@ -121,7 +133,7 @@ function code_of(line,    out, pre, c, at) {
 }
 # Per line in code: the tokens counted, the last definition begun at column 0 kept, and in
 # the seam file the seam call, its enclosing definition and the next statement reported.
-FNR == 1 { state = ""; file = substr(FILENAME, length(prefix) + 1); definition = ""; seam = 0 }
+FNR == 1 { state = ""; file = substr(FILENAME, length(prefix) + 1); definition = ""; seam = 0; library = "" }
 {
     text = code_of($0)
     # A token of whole[] counts only as a whole identifier (no letter, digit or underscore
@@ -143,6 +155,11 @@ FNR == 1 { state = ""; file = substr(FILENAME, length(prefix) + 1); definition =
     if (file == seam_file && index(text, "RouteIdentification(")) {
         seam = 1; print "SEAM " file ":" FNR " in " definition
     }
+    # The library seam: its caller, then the definition holding the next ReadProcessLibrary.
+    if (file == seam_file && index(text, "RouteLibrary(")) library = definition
+    if (file == seam_file && library != "" && index(text, "ReadProcessLibrary(")) {
+        print "LIBRARY " library " " definition; library = ""
+    }
     if (seam == 1 && index(text, ";")) { seam = 2; next }
     if (seam == 2 && text ~ /[^ \t]/) {
         seam = 3
@@ -159,6 +176,8 @@ fi
 FOUND=$(echo "$REPORT" | sed -n 's/^COUNT //p' | LC_ALL=C sort)
 SEAM=$(echo "$REPORT" | sed -n 's/^SEAM //p')
 NEXT=$(echo "$REPORT" | sed -n 's/^NEXT //p')
+LIBRARY=$(echo "$REPORT" | sed -n 's/^LIBRARY //p')
+LIBRARY_OK=$(echo "$LIBRARY" | awk '$1 == $2 { print $1 }' | LC_ALL=C sort)
 
 STATUS=0
 if [[ "$FOUND" != "$EXPECTED" ]]; then
@@ -172,6 +191,11 @@ if [[ "$SEAM" != *" in $SEAM_FUNCTION" ]]; then
 fi
 if [[ "$NEXT" != *" RunGeometryIdentification" ]]; then
     echo "Error: the seam is not the statement just before RunGeometryIdentification: ${NEXT:-none}"
+    STATUS=1
+fi
+if [[ "$LIBRARY_OK" != "$LIBRARY_SEAMS" || $(echo "$LIBRARY" | grep -c .) -ne 3 ]]; then
+    echo "Error: the library seam is not called before ReadProcessLibrary in each of its" \
+        "callers: ${LIBRARY:-none}"
     STATUS=1
 fi
 if [[ $STATUS -eq 0 ]]; then

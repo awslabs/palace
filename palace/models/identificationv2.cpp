@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <map>
 #include <string>
 #include <fmt/format.h>
@@ -298,6 +299,22 @@ std::int64_t StatementChainsMetalOnRight(const StatementStageResult &stage)
 bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &request)
 {
   return request.identification_v2;
+}
+
+LibraryRoute
+RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &request)
+{
+  if (!SwitchOn(request))
+  {
+    return LibraryRoute::kRecord;
+  }
+  // The Version alone (design note 14.3, MINOR-11): nothing else is read or checked here.
+  std::ifstream input(request.library);
+  const auto data = nlohmann::json::parse(input, nullptr, false);
+  const bool version4 = data.is_object() && data.contains("Version") &&
+                        data.at("Version").is_number_integer() &&
+                        data.at("Version").get<std::int64_t>() == 4;
+  return version4 ? LibraryRoute::kVersion4 : LibraryRoute::kRecord;
 }
 
 void RouteIdentification(

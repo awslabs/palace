@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "models/identificationv2library.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 
@@ -46,9 +47,9 @@ inline constexpr std::string_view kSwitchOnLine =
 inline constexpr double kMatchingRadiusWithoutLibraryMeters = 1.9e-6;
 
 // THE ONE PLACE the switch is read: true when the block sets "IdentificationV2": true (the
-// parser has already refused it without "Developer": true). Called only by
-// RouteIdentification, so that every stage of identification v2 and every named setting of
-// it is reached through the one seam.
+// parser has already refused it without "Developer": true). Called only by the two seams,
+// RouteIdentification and RouteLibrary, so that every stage of identification v2 and every
+// named setting of it is reached through them.
 bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &request);
 
 // The seam of identification v2: called once per three-dimensional identification pass, by
@@ -59,6 +60,33 @@ bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &req
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     const IoData &iodata, const mfem::ParMesh &mesh, double matching_radius);
+
+// THE SECOND SEAM, OF THE LIBRARY (package P6, design note 14.3; rulings P6-R12, P6-R47):
+// called by the three readers of the response library that serve a run (the check at load
+// and the two- and three-dimensional matching) as the statement before their
+// ReadProcessLibrary. With the switch off it returns kRecord at once and reads nothing.
+// With it on it reads ONLY the library file's top-level "Version": the integer 4 (the store
+// index of identification v2, the schema page's I3) is kVersion4; any other value, or a
+// file it cannot read, is kRecord, and ReadProcessLibrary serves or refuses it as it does
+// today.
+enum class LibraryRoute : std::uint8_t
+{
+  kRecord,
+  kVersion4
+};
+LibraryRoute
+RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &request);
+
+// The words of the Version-4 route where it ends (P6-R25 Q19: version 1 serves
+// three-dimensional meshes; P6-R47 Q2: the three-dimensional route stops by name until the
+// lookup and the application are wired into a run).
+inline constexpr std::string_view kVersion4TwoDimensionalRefusal =
+    "IDENTIFICATION v2: a Version-4 library (the store of identification v2) is refused on "
+    "a two-dimensional mesh: identification v2 serves three-dimensional meshes only.";
+inline constexpr std::string_view kVersion4NotWiredStop =
+    "IDENTIFICATION v2: a Version-4 library (the store of identification v2) cannot serve "
+    "this run yet: its lookup and the application of its stored models are not wired into "
+    "a run; a named stop of version 2 ends the run.";
 
 // THE SEAM's NAMED STOP of package P2 (P1's form: on every process alike, its argument a
 // global quantity). PERMANENT in version 1 (ruling P2-R2; design note 8.4): the class

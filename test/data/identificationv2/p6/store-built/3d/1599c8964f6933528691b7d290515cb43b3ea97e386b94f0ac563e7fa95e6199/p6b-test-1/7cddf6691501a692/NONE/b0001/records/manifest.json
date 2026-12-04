@@ -1,0 +1,19 @@
+{
+ "records": [
+  {
+   "bytes": 42,
+   "name": "build.json",
+   "sha256": "cb61676fb7e7605c8102351caebfbb563280ef133614a57413e597ae83a86471",
+   "stored_bytes": 42,
+   "stored_sha256": "cb61676fb7e7605c8102351caebfbb563280ef133614a57413e597ae83a86471"
+  },
+  {
+   "bytes": 104,
+   "name": "convergence.json",
+   "sha256": "08677ea5842784551f70f218894a71746486091ec66afba14055d79c83b897ce",
+   "stored_bytes": 104,
+   "stored_sha256": "08677ea5842784551f70f218894a71746486091ec66afba14055d79c83b897ce"
+  }
+ ],
+ "records_version": 1
+}
