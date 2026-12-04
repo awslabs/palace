@@ -236,6 +236,8 @@ struct Member
   int n_merged = 0;
   bool mnear = false;
   std::vector<std::string> near;
+  bool ring =
+      false;  // W (R19I-R8): the loop's one member read periodically (no end, no origin)
 };
 
 // One section stretch of the 'cut' density (SectionDensity [10ah:1176-1233]): (lo, hi) on

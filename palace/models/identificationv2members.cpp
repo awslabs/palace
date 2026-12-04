@@ -711,6 +711,92 @@ int Closing(const PassContext &cx, std::vector<std::vector<WorkSub>> &comps)
   return n_closing;
 }
 
+// _loop_comp's crossed boundaries [10a_i:605-614]: every pair x = gr[o[i]] -> y = gr[o[j]]
+// forward from x (the gap y.a - x.b the forward way on the circular order) below its reach
+// crosses the boundaries after o[i] .. o[j - 1]; every pair read (the site's record).
+std::vector<std::uint8_t> LoopCrossings(const PassContext &cx,
+                                        const std::vector<WorkSub> &gr,
+                                        std::span<const double> A,
+                                        std::span<const std::size_t> o)
+{
+  const std::size_t n = gr.size();
+  std::vector<std::uint8_t> cross(n, 0);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const WorkSub &x = gr[o[i]];
+    for (std::size_t d = 1; d < n; d++)
+    {
+      const std::size_t j = (i + d) % n;
+      const WorkSub &y = gr[o[j]];
+      const double g = A[o[j]] + ((j <= i) ? cx.at.T : 0.0) - (A[o[i]] + (x.b - x.a));
+      if (cx.guard.Cmp(k10a_W_1, g, CmpOp::kLt, Reach(cx, x, y)))
+      {
+        for (std::size_t k = i; k < i + d; k++)
+        {
+          cross[k % n] = 1;
+        }
+      }
+    }
+  }
+  return cross;
+}
+
+// _loop_comp's answer [10a_i:615-627]: the ring (every boundary crossed: gr kept) or the
+// arc beginning after the first boundary left uncrossed, each sub re-based by q = round((A
+// - (T past the walk's origin) - a) / T) whole periods (Python's round: half to even).
+bool LoopRebase(std::vector<WorkSub> &gr, std::span<const double> A,
+                std::span<const std::size_t> o, std::span<const std::uint8_t> cross,
+                double T)
+{
+  const std::size_t n = gr.size();
+  const auto first = std::find(cross.begin(), cross.end(), 0);
+  if (first == cross.end())
+  {
+    return true;
+  }
+  const std::size_t k0 = (static_cast<std::size_t>(first - cross.begin()) + 1) % n;
+  std::vector<WorkSub> out;
+  out.reserve(n);
+  for (std::size_t m = 0; m < n; m++)
+  {
+    const std::size_t i = (k0 + m) % n;
+    WorkSub x = std::move(gr[o[i]]);
+    const double q = std::nearbyint((A[o[i]] - ((k0 > 0 && i >= k0) ? T : 0.0) - x.a) / T);
+    if (q != 0.0)
+    {
+      x.a = x.a + q * T;
+      x.b = x.b + q * T;
+      x.cen = x.cen + q * T;
+    }
+    out.push_back(std::move(x));
+  }
+  gr = std::move(out);
+  return false;
+}
+
+// _loop_comp [10a_i:596-627] (W, R19I-R8; site 10a:W:1): one component of a loop read
+// periodically, its subs in circular order (by a mod T, then length). The boundary after
+// each sub is crossed when some pair x -> y, forward from x, has its gap below reach(x, y);
+// no boundary left uncrossed: THE RING (true; gr as it was); one left: the arc beginning
+// after it, its subs re-based by whole periods to run in walk order from there.
+bool LoopComp(const PassContext &cx, std::vector<WorkSub> &gr)
+{
+  const std::size_t n = gr.size();
+  const double T = cx.at.T;
+  std::vector<double> A(n);
+  std::vector<std::size_t> o(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    A[i] = NumpyMod(gr[i].a, T);
+    o[i] = i;
+  }
+  std::stable_sort(
+      o.begin(), o.end(), [&](std::size_t i, std::size_t j)
+      { return std::pair(A[i], gr[i].b - gr[i].a) < std::pair(A[j], gr[j].b - gr[j].a); });
+  const std::vector<std::uint8_t> cross = LoopCrossings(cx, gr, A, o);
+  return LoopRebase(gr, A, o, cross, T);
+}
+
 // merge_near(x, y, g) [10ah:819-822] (sites 10a:719:16, 719:44, 720:44): a gap within +-25
 // % of the pair's reach, or two fillets inside 1.25 g_strong whose stronger one turns
 // within
@@ -774,6 +860,14 @@ void MergeBand(const PassContext &cx, std::vector<std::vector<WorkSub>> &comps)
         pairs.push_back({&gr[i], &gr[j], gr[j].a - gr[i].b});
       }
     }
+    for (std::size_t i = 0; cx.at.closed && nc == 1 && i < gr.size(); i++)
+    {
+      for (std::size_t j = i + 1; j < gr.size(); j++)
+      {
+        // W [10a_i:969-970]: one component on a loop read the other way round too
+        pairs.push_back({&gr[j], &gr[i], gr[i].a + cx.at.T - gr[j].b});
+      }
+    }
     for (std::size_t j = 0; j < nbd; j++)
     {
       if (j == k || (j + 1) % std::max<std::size_t>(nc, 1) == k)
@@ -795,13 +889,18 @@ void MergeBand(const PassContext &cx, std::vector<std::vector<WorkSub>> &comps)
   }
 }
 
-// all_loop [10ah:832-833] (site 10a:731:20): a loop read whole by one run, or one member
-// whose hull + 2 ell reaches T - g_merge R.
-bool AllLoop(const PassContext &cx, const std::vector<std::vector<WorkSub>> &comps)
+// all_loop [10a_i:975-976] (site 10a:731:20): a loop read whole by one run, or THE RING
+// (W), or one member whose hull + 2 ell reaches T - g_merge R.
+bool AllLoop(const PassContext &cx, const std::vector<std::vector<WorkSub>> &comps,
+             bool ring)
 {
   if (!cx.at.closed)
   {
     return false;
+  }
+  if (ring)
+  {
+    return true;
   }
   for (const auto &r : cx.at.runs)
   {
@@ -827,6 +926,10 @@ void OwnedExtents(const PassContext &cx, MemberPassResult &out)
   for (const auto &gr : comps)
   {
     out.ext.push_back({HullA(gr) - mg, HullB(gr) + mg});
+  }
+  if (out.ring)
+  {
+    out.ext[0][1] = out.ext[0][0] + T;  // W [10a_i:982-983]: the ring owns the whole loop
   }
   out.open_end.assign(nc, 0);
   for (std::size_t k = 0; nc >= 2 && k < nc - (cx.at.closed ? 0 : 1); k++)
@@ -935,8 +1038,11 @@ MemberPassResult MemberPass(const Guard &guard, const ReadingAtoms &atoms,
   WeighSubs(cx, subs);
   out.comps = Compound(cx, std::move(subs));
   out.n_closing = Closing(cx, out.comps);
+  // W [10a_i:948-950]: one component on a loop is the ring or one arc, read periodically
+  out.ring = cx.at.closed && out.comps.size() == 1 && out.comps[0].size() > 1 &&
+             LoopComp(cx, out.comps[0]);
   MergeBand(cx, out.comps);
-  out.all_loop = AllLoop(cx, out.comps);
+  out.all_loop = AllLoop(cx, out.comps, out.ring);
   OwnedExtents(cx, out);
   CutKeys(cx, out);
   return out;

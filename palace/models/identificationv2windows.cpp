@@ -308,16 +308,12 @@ MemberTemplateValues MemberTemplate(const Guard &guard, const ReadingAtoms &at,
   return out;
 }
 
-// The corners of a member [10ah:892-896] (site 10a:792:15): its subs' hulls sorted, a new
-// corner where a hull starts past the end of those before it.
-int Corners(const Guard &guard, const std::vector<stageb::WorkSub> &gr)
+// The corners of a member [10a_i:1040-1047] (sites 10a:792:15, W:2): its subs' hulls hs
+// (sorted), a new corner where a hull starts past the end of those before it; on the ring
+// (W) the first hull and the last one overlapping across the origin are one corner.
+int Corners(const Guard &guard, const std::vector<std::array<double, 2>> &hs, bool ring,
+            double T)
 {
-  std::vector<std::array<double, 2>> hs;
-  for (const auto &sb : gr)
-  {
-    hs.push_back({sb.a, sb.b});
-  }
-  std::sort(hs.begin(), hs.end());
   int ncorner = 0;
   double end = -std::numeric_limits<double>::infinity();
   for (const auto &h : hs)
@@ -328,14 +324,49 @@ int Corners(const Guard &guard, const std::vector<stageb::WorkSub> &gr)
     }
     end = std::max(end, h[1]);
   }
+  if (ring && ncorner > 1 &&
+      guard.Cmp(k10a_W_2, hs[0][0] + T, CmpOp::kLe, end + 1e-9, end, 1e-9))
+  {
+    ncorner--;
+  }
   return ncorner;
+}
+
+// A member's subs' hulls (a, b), sorted [10a_i:1040].
+std::vector<std::array<double, 2>> SortedHulls(const std::vector<stageb::WorkSub> &gr)
+{
+  std::vector<std::array<double, 2>> hs;
+  for (const auto &sb : gr)
+  {
+    hs.push_back({sb.a, sb.b});
+  }
+  std::sort(hs.begin(), hs.end());
+  return hs;
+}
+
+// The ring's hull [10a_i:1050-1051] (W): the loop less its largest gap between the sorted
+// hulls hs (each gap from the farthest end so far to the next start, the last across the
+// origin; Python's max, the first largest).
+double RingHull(const std::vector<std::array<double, 2>> &hs, double T)
+{
+  const std::size_t n = hs.size();
+  double bmax = 0.0, gap = 0.0;
+  for (std::size_t k = 0; k < n; k++)
+  {
+    bmax = (k == 0 || hs[k][1] > bmax) ? hs[k][1] : bmax;
+    const double d = hs[(k + 1) % n][0] + ((k == n - 1) ? T : 0.0) - bmax;
+    const double v = (d > 0.0) ? d : 0.0;
+    gap = (k == 0 || v > gap) ? v : gap;
+  }
+  return T - gap;
 }
 
 // A member's first reason [10ah:888-907] (sites 10a:781:15, 783:17, 785:17, 792:15, 797:11,
 // 799:11): per sub S-LMAX, else S-THMAX, else S-MIX; S-NSUB (more than n_sub_max CORNERS:
-// subs whose hulls overlap are one), S-LCAP (the hull span), S-DEV (the template).
+// subs whose hulls overlap are one), S-LCAP (the hull span; the ring's: the loop less its
+// largest gap), S-DEV (the template).
 std::string FirstReason(const Guard &guard, const std::vector<stageb::WorkSub> &gr,
-                        double dev, const StatementDefaults &p)
+                        double dev, const StatementDefaults &p, bool ring, double T)
 {
   const double R = kRStatementUm;
   std::string why;
@@ -357,12 +388,13 @@ std::string FirstReason(const Guard &guard, const std::vector<stageb::WorkSub> &
       first("S-MIX");
     }
   }
-  if (Corners(guard, gr) > p.n_sub_max)
+  const auto hs = SortedHulls(gr);
+  if (Corners(guard, hs, ring, T) > p.n_sub_max)
   {
     first("S-NSUB");
   }
-  if (guard.Cmp(k10a_797_11, (stageb::HullB(gr) - stageb::HullA(gr)) / R, CmpOp::kGt,
-                p.L_cap))
+  const double hull = ring ? RingHull(hs, T) : stageb::HullB(gr) - stageb::HullA(gr);
+  if (guard.Cmp(k10a_797_11, hull / R, CmpOp::kGt, p.L_cap))
   {
     first("S-LCAP");
   }
@@ -453,7 +485,7 @@ void MemberValues(Member &mb, double dev, const StatementDefaults &p)
 Member BuildMember(const Guard &guard, const ReadingAtoms &at,
                    std::span<const double> others, const std::vector<stageb::WorkSub> &gr,
                    const std::array<double, 2> &e, bool oe, const CellFraction &fr,
-                   const std::array<std::vector<double>, 2> &cw, bool metal_left,
+                   const std::array<std::vector<double>, 2> &cw, bool metal_left, bool ring,
                    const StatementDefaults &p)
 {
   const double R = kRStatementUm;
@@ -464,12 +496,18 @@ Member BuildMember(const Guard &guard, const ReadingAtoms &at,
     Ffrac[i] = (wd > 0) ? (1.0 + fr.f[i]) / NumpyMaximum(wd, 1e-300) : 0.0;
   }
   auto tm = MemberTemplate(guard, at, gr, e[0], e[1], oe, fr, Ffrac);
+  if (ring)
+  {
+    tm.dev =
+        0.0;  // W [10a_i:1025-1026]: the ring's template, cut at no origin, is not read
+  }
   Member mb;
+  mb.ring = ring;
   for (const auto &sb : gr)
   {
     mb.subs.push_back(stageb::PublicKey(sb));
   }
-  mb.why = FirstReason(guard, gr, tm.dev, p);
+  mb.why = FirstReason(guard, gr, tm.dev, p, ring, at.T);
   const double ctx = MemberContext(guard, at, others, e[0], e[1]);
   mb.near = NearNames(guard, mb.subs, tm.dev, p);
   mb.tail = TailClass(guard, mb.subs, metal_left, p);
@@ -603,7 +641,8 @@ ChainReading StageB(const Guard &guard, ReadingAtoms atoms, std::span<const doub
   for (std::size_t k = 0; k < mp.comps.size(); k++)
   {
     res.clusters.push_back(BuildMember(guard, atoms, others, mp.comps[k], mp.ext[k],
-                                       mp.open_end[k], mp.fr[k], mp.cw, metal_left, p));
+                                       mp.open_end[k], mp.fr[k], mp.cw, metal_left, mp.ring,
+                                       p));
   }
   SectionAndCons(guard, atoms, mp, p, res);
   LoopWindow(guard, atoms, mp, p, res);

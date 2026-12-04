@@ -148,6 +148,7 @@ struct MemberPassResult
   std::vector<double> wsum;
   int n_closing = 0;
   bool all_loop = false;
+  bool ring = false;  // W: the loop's one component is the ring (no end, no origin)
 };
 MemberPassResult MemberPass(const Guard &guard, const ReadingAtoms &atoms,
                             const StatementDefaults &p);

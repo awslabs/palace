@@ -8,6 +8,7 @@
 // round 19i's proof cases of test_classify_r10a_i.py that read the collapse, NTN and the
 // loop's reading (with their shapes: Poly, Needle, Rrect).
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -370,11 +371,11 @@ std::vector<double> Stations(std::span<const double> P, bool closed)
   return q;
 }
 
-// suite_read's at(q) of one chain (metal left).
+// suite_read's at(q) of one chain.
 identv2::PointReading ReadAt(const std::vector<double> &P, bool closed,
-                             std::span<const double> q)
+                             std::span<const double> q, bool metal_left = true)
 {
-  const auto readings = identv2::Classify({{{P, closed, true}}, {}, 0.0});
+  const auto readings = identv2::Classify({{{P, closed, metal_left}}, {}, 0.0});
   return identv2::Read(identv2::Guard(MaxAbs(P)), readings.front(), q);
 }
 
@@ -479,4 +480,61 @@ TEST_CASE("IdentificationV2 statement a node inserted on a chord changes nothing
       CHECK(o.mask == o0.mask);
     }
   }
+}
+
+TEST_CASE("IdentificationV2 statement a loop reads alike from every start",
+          "[identificationv2][Serial]")
+{
+  // Proof case 8, test_classify_r10a_i.py
+  // test_a_loop_reads_alike_from_every_start_mirrored_and_reversed (round 19i's W,
+  // R19I-R8): an L-shaped loop read from four other starts, mirrored and reversed gives the
+  // same code and sub count at every station outside the bands of either reading.
+  const auto P = Moved(Poly({{0.0, 0.0},
+                             {12 * kR, 0.0},
+                             {12 * kR, 4 * kR},
+                             {5 * kR, 4 * kR},
+                             {5 * kR, 10 * kR},
+                             {0.0, 10 * kR}},
+                            true),
+                       kOffX, kOffY);
+  const std::size_t n = P.size() / 2;
+  std::vector<double> s(n, 0.0);
+  for (std::size_t i = 1; i < n; i++)
+  {
+    s[i] = s[i - 1] + std::hypot(P[2 * i] - P[2 * i - 2], P[2 * i + 1] - P[2 * i - 1]);
+  }
+  const double T = s[n - 1] + std::hypot(P[0] - P[2 * n - 2], P[1] - P[2 * n - 1]);
+  const auto q = Stations(P, true);
+  const auto o0 = ReadAt(P, true, q);
+  const auto same = [&o0](const identv2::PointReading &o)
+  {
+    for (std::size_t i = 0; i < o0.code.size(); i++)
+    {
+      if (!o0.band[i] && !o.band[i] && (o.code[i] != o0.code[i] || o.nsub[i] != o0.nsub[i]))
+      {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto modT = [T](double x) { return x - std::floor(x / T) * T; };
+  for (const std::size_t k : {std::size_t(3), std::size_t(7), std::size_t(11), n / 2})
+  {
+    INFO("start " << k);
+    std::vector<double> Q(P.begin() + 2 * k, P.end()), qk;
+    Q.insert(Q.end(), P.begin(), P.begin() + 2 * k);
+    for (const double x : q)
+    {
+      qk.push_back(modT(x - s[k]));
+    }
+    CHECK(same(ReadAt(Q, true, qk)));
+  }
+  CHECK(same(ReadAt(MirroredX(P), true, q, false)));
+  std::vector<double> qr;
+  for (const double x : q)
+  {
+    qr.push_back(modT(s[n - 1] - x));
+  }
+  CHECK(same(ReadAt(Reversed(P), true, qr, false)));
+  CHECK(std::count(o0.code.begin(), o0.code.end(), 1) > 0);
 }
