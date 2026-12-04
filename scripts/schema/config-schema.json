@@ -3326,7 +3326,7 @@
       "oneOf": [
         {
           "const": "Default",
-          "description": "Use the sparse direct solver's default column ordering."
+          "description": "Use the parallel PT-Scotch ordering for `\"STRUMPACK\"` built with PT-Scotch and matrices of at least 50000 rows on more than one process (distributed separators on at most 256 processes, METIS for the subgraph of each process), and the sparse direct solver's default column ordering otherwise."
         },
         {
           "const": "METIS",
@@ -4863,12 +4863,12 @@
         },
         "ColumnOrdering": {
           "$ref": "#/$defs/SymbolicFactorization",
-          "description": "Column ordering algorithm for sparse direct solvers. If omitted, Palace uses the sparse direct solver's default ordering.",
+          "description": "Column ordering algorithm for sparse direct solvers. If omitted, Palace orders `\"STRUMPACK\"` problems of at least 50000 rows in parallel when STRUMPACK is built with PT-Scotch (PT-Scotch separators on at most 256 processes, METIS for the subgraph of each process) and otherwise uses the sparse direct solver's default ordering. `\"STRUMPACK-MP\"` ignores it and always orders with METIS.",
           "x-palace-advanced": true
         },
         "STRUMPACKCompressionType": {
           "$ref": "#/$defs/SparseCompression",
-          "description": "STRUMPACK compression type.",
+          "description": "STRUMPACK compression type. `\"STRUMPACK-MP\"` ignores it and does not compress.",
           "x-palace-advanced": true
         },
         "STRUMPACKCompressionTol": {
