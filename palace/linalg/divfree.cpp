@@ -128,8 +128,11 @@ DivFreeSolver<VecType>::DivFreeSolver(
     {
       MaterialPropertyCoefficient epsilon_imag_func(mat_op.GetAttributeToMaterial(),
                                                     mat_op.GetPermittivityImag());
-      constexpr bool skip_zeros = false;
+      // The imaginary parts are only applied, so they are assembled on the elements with a
+      // loss tangent only (see BilinearForm::SkipZeroCoefficientElements).
+      constexpr bool skip_zeros = true;
       BilinearForm m(h1_fespaces.GetFinestFESpace());
+      m.SkipZeroCoefficientElements();
       m.AddDomainIntegrator<DiffusionIntegrator>(epsilon_imag_func);
       auto Mi = std::make_unique<ParOperator>(m.Assemble(skip_zeros),
                                               h1_fespaces.GetFinestFESpace());
@@ -137,6 +140,7 @@ DivFreeSolver<VecType>::DivFreeSolver(
                                Operator::DiagonalPolicy::DIAG_ZERO);
       MImag = std::move(Mi);
       BilinearForm weakdiv(nd_fespace, h1_fespaces.GetFinestFESpace());
+      weakdiv.SkipZeroCoefficientElements();
       weakdiv.AddDomainIntegrator<MixedVectorWeakDivergenceIntegrator>(epsilon_imag_func);
       WeakDivImag = std::make_unique<ParOperator>(weakdiv.PartialAssemble(), nd_fespace,
                                                   h1_fespaces.GetFinestFESpace(), false);
