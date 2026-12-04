@@ -102,6 +102,9 @@ class StrumpackSolverBase : public StrumpackSolverType
 private:
   MPI_Comm comm;
 
+  // Whether the column ordering is the default one, chosen from the matrix size.
+  bool default_reorder;
+
 public:
   StrumpackSolverBase(MPI_Comm comm, SymbolicFactorization reorder,
                       SparseCompression compression, double lr_tol, int butterfly_l,
