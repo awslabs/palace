@@ -222,12 +222,12 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec.update(cause="PROFILE", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
-    kp, refused = os.path.join(mdir, "kinds.json"), None
+    kp, kinds_refused = os.path.join(mdir, "kinds.json"), None
     if os.path.exists(kp):
         with open(kp) as f:
-            refused = json.load(f).get("refused")
-    if refused:  # P10BC-R25: the cut's conductors refused (devcut.cut.conductor_kinds): NOT-BUILT, nothing meshed
-        n = {"reason": "NOT-BUILT", "word": "CONDUCTORS", "kind": kind, "cause": "CONDUCTORS", "cause_chain": refused,
+            kinds_refused = json.load(f).get("refused")
+    if kinds_refused:  # P10BC-R25: the cut's conductors refused (devcut.cut.conductor_kinds): NOT-BUILT, nothing meshed
+        n = {"reason": "NOT-BUILT", "word": "CONDUCTORS", "kind": kind, "cause": "CONDUCTORS", "cause_chain": kinds_refused,
              "sizes": []}
         rec.update(cause="CONDUCTORS", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
@@ -307,9 +307,15 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False):
             rec["depth"]["wall_levels_added"] = wall_levels_added(os.path.join(mdir, "mesh", "w0000"))
             records.write_json(os.path.join(mdir, "build.json"), rec)
             return rec
-        if zr == recipe.DEPTH_LADDER_R[-1]:
-            return rec
         refused.append(dict(r, z_keep_R=zr))
+    # P10BC-R97 (3), MINOR-2: every rung refused: the top rung's refusal recorded too, no rung kept, NOT-BUILT by DEPTH
+    rec["depth"].update(z_keep_R=None, refused=list(refused))
+    rec.update(built=False, cause="DEPTH", number={"reason": "MESH-GATE", "word": "DEPTH", "kind": kind, "cause": "DEPTH",
+                                                   "cause_chain": "depth: the %d rungs refused, the top %g R" % (
+                                                       len(refused), refused[-1]["z_keep_R"]),
+                                                   "sizes": (rec.get("number") or {}).get("sizes", [])})
+    records.write_json(os.path.join(mdir, "build.json"), rec)
+    return rec
 
 
 def wall_levels_added(d):
@@ -328,7 +334,7 @@ def wall_levels_added(d):
 def depth_ladder_count(recs):
     """P10BC-R85 (1): how many build records of a build set kept a deeper rung than the ladder's first (the set builder
     prints it beside its other counts)."""
-    return sum(1 for b in recs if (b.get("depth") or {}).get("refused"))
+    return sum(1 for b in recs if b.get("built") and (b.get("depth") or {}).get("refused"))   # MINOR-2: built ones only
 
 
 def front_join_count(recs):

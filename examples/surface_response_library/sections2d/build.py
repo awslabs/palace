@@ -683,7 +683,7 @@ def main(argv=None):
     ap.add_argument("--thin", default="meshed", choices=LS.THIN_LEG_OPTIONS)
     ap.add_argument("--eps-conv", type=float, default=LC.EPS_CONV)
     ap.add_argument(
-        "--K", type=int, default=None, help="wall modes (default: S1.60's rule)"
+        "--K", type=int, default=None, help="wall modes (default: the one count, devcut.recipe.MODE_COUNT)"
     )
     ap.add_argument("--keep-mesh", action="store_true")
     ap.add_argument("--without-facing", action="store_true", help="drop the facing sheet")

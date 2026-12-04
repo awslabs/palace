@@ -96,10 +96,15 @@ class Depth(unittest.TestCase):
         rec, asked = ladder([g7])
         self.assertEqual((asked, rec["depth"]["refused"], rec["built"]), ([3.0], [], False))
 
-    def test_a_refusal_at_the_top_rung_ends_the_model_as_before(self):
+    def test_a_refusal_at_the_top_rung_ends_the_model_not_built_by_depth(self):   # P10BC-R97 (3), MINOR-2
         rec, asked = ladder([refusal("base")])
         self.assertEqual(asked, list(recipe.DEPTH_LADDER_R))
-        self.assertEqual((rec["depth"]["z_keep_R"], len(rec["depth"]["refused"]), rec["built"]), (10.0, 14, False))
+        self.assertEqual((rec["depth"]["z_keep_R"], len(rec["depth"]["refused"]), rec["built"]), (None, 15, False))
+        self.assertEqual(rec["depth"]["refused"][-1]["z_keep_R"], recipe.DEPTH_LADDER_R[-1])   # the top rung's own refusal
+        self.assertEqual((rec["cause"], rec["number"]["word"], rec["number"]["cause"]), ("DEPTH", "DEPTH", "DEPTH"))
+        self.assertEqual(build.depth_ladder_count([rec]), 0)                                 # no rung kept: not counted
+        from devcut import entry
+        self.assertEqual(entry.build_cause(rec)[0], "MESH-GATE")                            # X2's cause; the chain names DEPTH
 
     def test_a_refusal_at_a_level_is_read(self):
         rec = {"base": {"attempts": [PASS]}, "levels": [dict(PASS, tag="cr2", first=refusal("cr2"))]}
@@ -132,7 +137,6 @@ class WallBound(unittest.TestCase):
         self.assertEqual(build.records.job_keywords({"z_interval_max_um": 1.9, "row_law": "today"}),
                          {"z_interval_max_um": 1.9})
         self.assertEqual(build.records.job_keywords({"row_law": "today"}), {})
-
 
 
 @unittest.skipUnless(__import__("shutil").which("julia"), "needs Julia and the window mesher's environment")

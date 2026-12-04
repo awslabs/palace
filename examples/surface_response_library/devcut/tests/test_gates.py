@@ -117,6 +117,13 @@ class TestWallZ(unittest.TestCase):
         off = gates.wall_bound(self.mesh(5.0), self.MAN, self.R, float("nan"))
         self.assertEqual((off["pass"], off["bound_R"]), (True, None))
 
+    def test_a_wall_with_no_tagged_triangle_fails_the_bound(self):   # P10BC-R97 (3), MINOR-1
+        none = {"attributes": {"exterior_boundary": {"attribute": 7}, "metal_air": {"attribute": 9}}}
+        g = gates.wall_bound(self.mesh(1.0), none, self.R, 1.0)
+        self.assertEqual((g["pass"], g["cause"], g["triangles"]), (False, "no wall triangles", 0))
+        self.assertTrue(gates.wall_bound(self.mesh(1.0), none, self.R, float("nan"))["pass"])   # off: nothing read
+        self.assertNotIn("cause", gates.wall_bound(self.mesh(1.0), self.MAN, self.R, 1.0))        # a passing record as before
+
     def test_the_gate_ends_an_attempt_by_its_word(self):
         self.assertEqual(gates.GATE_NAMES[-1], "WALL-Z")
         self.assertEqual((gates.WALL_Z_MARGIN, gates.WALL_NAMES), (1e-6, ("exterior_boundary", "substrate_backside")))

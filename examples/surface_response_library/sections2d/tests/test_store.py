@@ -285,6 +285,19 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual((row, "sections" in os.listdir(store)), (None, False))
 
+    def test_a_build_off_the_one_count_is_refused_k_count(self):   # P10BC-R97 (3), MINOR-3
+        work = os.path.join(self.tmp, "k80")
+        shutil.copytree(self.built, work)
+        p = os.path.join(work, "build-record.json")
+        with open(p) as f:
+            rec = json.load(f)
+        with open(p, "w") as f:
+            json.dump(dict(rec, K=80), f)                # a recipe's explicit 80: no entry's count any more
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, 0, REC)
+        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT") and "(K-COUNT" in line, line)
+        self.assertEqual((row, os.path.exists(store) and os.listdir(store)), (None, False))
+
     def test_a_record_K_at_the_one_count_is_built_and_checked_AGREE(self):
         """P10BC-R42 for sections (P10AE-R32) under the one count (P10BC-R85 (3)): a record's
         K 160 (UNDECIDED) = the builder's own: built with 160, stored K 160 UNDECIDED, K_check
@@ -483,16 +496,16 @@ class StoreTest(unittest.TestCase):
             shutil.rmtree(work)
 
     def test_a_mode_count_off_the_rule_is_refused_input(self):
-        """K 81: above the record's 80 (K-RECORD passes) and off the page's rule (B):
-        refused by the rule, nothing stored (a K below the record's is K-RECORD: tested
-        above)."""
+        """K 81: above the record's 80 (K-RECORD passes) and off the one count: refused
+        K-COUNT (P10BC-R97 (3), MINOR-3; before it the page's rule, 80 or 160), nothing
+        stored (a K below the record's is K-RECORD: tested above)."""
         work = os.path.join(self.tmp, "k81")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
         B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=81), palace)
         store = self.store()
         line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
         self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
-        self.assertIn("REFUSED-INPUT K 81: the page stores 80 or 160", line)
+        self.assertIn("(K-COUNT: the build's K 81 is not the one count 160)", line)
         self.assertIsNone(row)
         self.assertFalse(os.path.exists(os.path.join(store, "sections")))
 

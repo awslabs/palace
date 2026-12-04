@@ -501,9 +501,12 @@ def wall_bound(m, man, R, bound_R):
     ez = float(np.abs(E[..., 2]).max()) if len(X) else 0.0
     ea = float(np.linalg.norm(E, axis=2).max()) if len(X) else 0.0
     off = bool(np.isnan(bound_R))
-    return {"longest_z_R": ez / R, "longest_any_R": ea / R, "bound_R": None if off else float(bound_R),
-            "margin": WALL_Z_MARGIN, "triangles": int(len(X)),
-            "pass": off or ez <= float(bound_R) * R * (1.0 + WALL_Z_MARGIN)}
+    rec = {"longest_z_R": ez / R, "longest_any_R": ea / R, "bound_R": None if off else float(bound_R),
+           "margin": WALL_Z_MARGIN, "triangles": int(len(X)),
+           "pass": off or ez <= float(bound_R) * R * (1.0 + WALL_Z_MARGIN)}
+    if not off and not len(X):                        # P10BC-R97 (3), MINOR-1: no wall to read is no bound met
+        rec.update({"pass": False, "cause": "no wall triangles"})
+    return rec
 
 
 def mesh_counts(tet):

@@ -655,7 +655,8 @@ def k_of(drive, refused, P):
     if src is None:
         if prod is None:
             raise InputRefused("NO-K: no K computed before the refusal and none recorded in the problem")
-        return prod[0], prod[1], None
+        one = (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE)   # P10BC-R97 (3), MINOR-3: never below the one count
+        return (prod if prod[0] >= one[0] else one) + (None,)
     chk = src.get("K_check")
     b = (chk["builder"]["K"], chk["builder"]["K_cause"]) if chk else (src["K"], src["K_cause"])
     if b != (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE):

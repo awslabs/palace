@@ -14,7 +14,7 @@ import unittest
 
 import numpy as np
 
-from devcut import drive, entry, entrycheck, traces
+from devcut import drive, entry, entrycheck, recipe, traces
 from devcut.tests import synth_entry as se
 
 
@@ -743,6 +743,15 @@ class ThirdLevelCheck(unittest.TestCase):
         self.assertEqual((got["MA"]["form"], got["MA"]["state"], got["MA"]["pass"]), ("TWO-TERM", "REPORTED", None))
         self.assertIsNone(entry.third_level_check(per, levels[:2], P))
         json.dumps(got)                                   # records/convergence.json: plain JSON
+
+
+class KOfTheRefusedDriveSet(unittest.TestCase):   # P10BC-R97 (3), MINOR-3
+    def test_a_drive_set_refused_before_its_k_never_stores_a_count_below_the_one_count(self):
+        one = (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, None)
+        self.assertEqual(entry.k_of(None, {"sub": "NO-CONTACT"}, {"K": 80, "K_cause": "NONE"}), one)
+        self.assertEqual(entry.k_of(None, None, {"K": 160, "K_cause": "JUNCTION-GAP"}), (160, "JUNCTION-GAP", None))  # a tie: the record's
+        with self.assertRaises(entry.InputRefused):
+            entry.k_of(None, None, {"K": None, "K_cause": None})
 
 
 if __name__ == "__main__":

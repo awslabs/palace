@@ -276,6 +276,8 @@ def station_record(station, rec, smp):
     builder = {"K": own, "K_cause": k_cause(smp, own)}
     product = {"K": station["K"], "K_cause": station["K_cause"]}
     K = rec.get("K", own)
+    if K != MODE_COUNT:  # P10BC-R97 (3), MINOR-3: a section stores the one count only (a recipe's explicit K is no entry's)
+        raise ValueError("K-COUNT: the build's K %r is not the one count %d" % (K, MODE_COUNT))
     if K < station["K"]:
         raise ValueError(
             "K-RECORD: the stored K %d below its record's %d" % (K, station["K"])
