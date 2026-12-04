@@ -240,7 +240,7 @@ std::vector<double> HatSlope(const HatSum &kf, std::span<const double> q)
                                  : ((u <= 2) ? -0.5 * ((2 - u) * (2 - u)) : 0.0);
       terms[m] = (lo[j] + m < hi[j]) ? dB * NumpySign(d) * a[i] : 0.0;
     }
-    out[j] = Fsum(terms) / (st * st);
+    out[j] = Fsum(terms) / ScalarSquare(st);  // st ** 2 (a numpy float64 scalar)
   }
   return out;
 }

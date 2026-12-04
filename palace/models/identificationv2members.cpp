@@ -271,7 +271,7 @@ GiniGradients(std::span<const double> pw, std::span<const double> pos, double L,
     pwpos[i] = pw[i] * pos[i];
   }
   const auto cw = CumsumCr(pw), cwp = CumsumCr(pwpos);
-  const double P2 = Pm * Pm;  // the file's Pm ** 2 (an F: gated to 1e-9 relative)
+  const double P2 = ScalarSquare(Pm);  // the file's Pm ** 2 (a numpy float64 scalar)
   for (std::size_t i = 0; i < m; i++)
   {
     const double gj =

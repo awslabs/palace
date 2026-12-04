@@ -41,6 +41,12 @@ std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> 
 // Fsum(items) over their count (guard_r19i.mean_cr).
 double MeanCr(std::span<const double> items);
 
+// A scalar's square as the pinned files write it (x ** 2 of a Python float or of a numpy
+// float64 scalar): libm's pow(x, 2), which differs from x * x in the last bit on about
+// 0.08 % of doubles; its exponent is read from a volatile, so that the compiler does not
+// fold the call into x * x. (An array's ** 2 is numpy's x * x.)
+double ScalarSquare(double x);
+
 // The arithmetic kernels the bit canary reads (plain binary64, no fused form): a node's
 // cross and dot of its unit chords (r6 _prep [r6h:56-60]), a chord's norm
 // (np.linalg.norm(E, axis=1): sqrt(dx dx + dy dy)), the turning atan2(cross, dot).

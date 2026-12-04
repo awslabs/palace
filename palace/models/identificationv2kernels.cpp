@@ -194,6 +194,12 @@ double MeanCr(std::span<const double> items)
   return Fsum(items) / static_cast<double>(items.size());
 }
 
+double ScalarSquare(double x)
+{
+  volatile double two = 2.0;
+  return std::pow(x, two);
+}
+
 double Cross(double ax, double ay, double bx, double by)
 {
   return ax * by - ay * bx;

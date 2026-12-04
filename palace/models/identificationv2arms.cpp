@@ -59,7 +59,7 @@ std::optional<double> FRadius(const Guard &guard, double th_rad, double L_um,
     return std::nullopt;
   }
   const double a = PyMax(std::abs(th_rad), 1e-300);
-  return *FLa / a + calls.arc_length_of(L_um) * OrZero(F_th) / (a * a);  // a ** 2: a factor
+  return *FLa / a + calls.arc_length_of(L_um) * OrZero(F_th) / ScalarSquare(a);  // a ** 2
 }
 
 namespace

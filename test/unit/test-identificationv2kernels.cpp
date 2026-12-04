@@ -570,3 +570,17 @@ TEST_CASE("IdentificationV2 the sum rule's edge cases", "[identificationv2][Seri
   const auto c = identv2::CumsumCr(tail);
   CHECK((c[0] == 1.0 && c[1] == inf && c[2] == inf));
 }
+
+TEST_CASE("IdentificationV2 a scalar's square is libm's pow as the pinned files write it",
+          "[identificationv2][Serial]")
+{
+  // The pinned files' x ** 2 of a Python float or a numpy float64 scalar (provider_r16_i.py
+  // _f_radius's a ** 2; classify_r10a_i.py's Pm ** 2 and _hat_slope's st ** 2) is libm's
+  // pow(x, 2): at x = 0x1.9a985b7202552p+6 (102.64878633631932) Python and numpy give
+  // 10536.773336319335, one ulp below x * x (10536.773336319337; math.pow, numpy 2.5.5).
+  volatile double x = 0x1.9a985b7202552p+6;
+  CHECK(identv2::ScalarSquare(x) == 10536.773336319335);
+  CHECK(x * x == 10536.773336319337);
+  CHECK(identv2::ScalarSquare(3.0) == 9.0);
+  CHECK(identv2::ScalarSquare(-0.5) == 0.25);
+}
