@@ -276,6 +276,29 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P6, THE SHARED FIRST COMMIT S0 (in progress; rulings P6-R40,
+    R41; its errata E1, E2): THE ARRAY CORE OF THE LOOKUP
+    (`palace/models/identificationv2problems.hpp` / `.cpp`, standard C++ only, compiled with
+    contraction off; reached by unit tests only: every output is unchanged): the 3D model
+    problem and the section problem as arrays (the readings, the K record's fields, the
+    reading pair, the StationSMP columns), and THE DISTANCE between two of them, EVERY
+    COMPARISON DECIDED EXACTLY (a binary64 filter with its error bound, inside it exact
+    expansion arithmetic): K4 in 3D by subdivision with the finder's numbers, its 2D reading
+    with the section builder's curvature and wall clauses, the images' parities and last the
+    narrow-feature clause (decision 2513); GROUND merged into OTHER (the reference's role a
+    test-only setting). ITS PYTHON TWIN `examples/surface_response_library/keys/`
+    (`pairs.py`: the same distance decided exactly by fractions; `pairset.py`: the planted
+    pairs and the pair files; `key13b_arrays.py`: the reference's problems as arrays) and
+    THE SHARED PAIR SET `test/data/identificationv2/keys/pairs3d.npz`, `pairs2d.npz`
+    (planted ties, the reference's synthetic test pairs, the fifteen clause vectors,
+    synthetic layouts turned, mirrored and moved; no pair drawn from a chip: rulings
+    P6-R43, R44) that the unit test `test-identificationv2problems.cpp` and `keys/tests`
+    re-decide byte for byte (a chip-drawn set kept outside the tree is re-decided when
+    `PALACE_IDV2_KEYS_CHIP_PAIRS` names it). Its fix session (ruling P6-R45): a halving whose
+    rounded midpoint equals an end is refused by name as input in both twins (it never
+    ended before); 53-bit near-ties at exactly t and one float either side in the pair set;
+    unit cases on the error-free product against the fused form and on the distance clause
+    at those ties; the kind codes stated beside `Problem3D::kind` and in `pairs.KINDS`.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
