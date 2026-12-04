@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from devcut import cut, recipe, vzone, window  # noqa: E402
 
 RECORD = {
-    "recipe_version": "p10b-recipe-4",
+    "recipe_version": "p10b-recipe-5",
     "profile": {"MetalThickness": 0.1, "OveretchDepth": 0.05, "SidewallAngle": 90.0, "TopRoundingRadius": 0.0,
                 "BottomRoundingRadius": 0.0},
     "recipes": {"base": [0.01, 0.25, 0.25, 0.5], "half": [0.005, 0.125, 0.125, 0.25], "gapgrade": [0.01, 0.25, 0.25, 0.5],

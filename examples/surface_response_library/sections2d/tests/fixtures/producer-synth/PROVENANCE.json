@@ -17,10 +17,10 @@
   "files": {
    "curve-suite/families.py": "f84952503619e23cc683e9b8f13854d827e93a2f418d32d67d0d26836bf83741",
    "curve-suite/geom.py": "c251b798c5a5a6b7d4552edda2c75465781c986b5f9df625a0ddf850d0221818",
-   "curve-suite/harness.py": "7ebc94bb46c310415ed04d18ccb4bc01ad350205ccfa635f5c0dff7e2b610728"
+   "curve-suite/harness.py": "270129b6195f71c2c10bc1e739ffab49a2df3253d38014d758e1b98d307a47a8"
   }
  },
- "generator_sha256": "ba0bca5f9191a7e7abc1d91592c8fddcce9bd018251dc189c72d5c96c99c6de8",
+ "generator_sha256": "92ea6447b58e4f69139e39a4dfb7bff54bb5aa999732126df245afd16c02692a",
  "producer": {
   "branch": "idv2-p3b",
   "commit": "bb731d1652e044d2bf0e01fa68b9f68e07ae4821",

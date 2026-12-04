@@ -20,31 +20,34 @@ from sections2d.tests.test_cover_ref import T, T_R, section
 R = SM.R_UM
 
 
-def population(n=24, seed=5):
+def population(n=24, seed=5, gap_um=1.0):
     """section problems whose neighbour's two ends and the facing gap move in steps of 0.3 t
-    (many balls overlap), with random weights."""
+    (many balls overlap), with random weights; the neighbour's near end gap_um from the own
+    edge (the narrow gap of the clause: 1 um binds it at every step, 5 um at three)."""
     rng = np.random.default_rng(seed)
     ms, seen = [], set()
     while len(ms) < n:
         a, b, c = rng.integers(0, 6, 3)
-        m = section(nb=(-3.0 + 0.3 * T * a, -1.0 - 0.3 * T * b), g=4.8 + 0.3 * T * c)
+        m = section(nb=(-5.6 + 0.3 * T * a, -gap_um - 0.3 * T * b), g=4.8 + 0.3 * T * c)
         if SM.sha(m) not in seen:
             seen.add(SM.sha(m)), ms.append(m)
     return ms, [SM.sha(m) for m in ms], rng.integers(1, 40, n).astype(np.int64)
 
 
 def eager(ms, sh, w, r_R):
-    """the cover of record: exact duplicates folded, every ball held, round 13's greedy."""
-    P = [CR.prep(m) for m in ms]
-    lead = CR.fold_exact(P, sh)
+    """the cover of record under the plan's distance (keys/pairs.within2d): exact
+    duplicates folded, every ball held, round 13's greedy."""
+    P, S = [CR.prep(m) for m in ms], [PL.section(m) for m in ms]
+    lead = CR.fold_exact(P, sh, within=lambda x, i: PL.within(S[x], S[i], CR.EXACT_R))
     L = np.flatnonzero(lead == np.arange(len(ms)))
     pos = {int(x): k for k, x in enumerate(L)}
     wl = np.zeros(len(L), np.int64)
     np.add.at(wl, [pos[int(x)] for x in lead], w)
-    nb = CR.balls([P[i] for i in L], r_R)
-    reps, _ = CR.greedy_cover(
-        wl, [sh[i] for i in L], lambda i: [j for j in nb[i] if j != i]
-    )
+    nb = [
+        [j for j in range(len(L)) if j != i and PL.within(S[L[i]], S[L[j]], r_R)]
+        for i in range(len(L))
+    ]
+    reps, _ = CR.greedy_cover(wl, [sh[i] for i in L], lambda i: nb[i])
     return [sh[L[r]] for r in reps]  # in the order of choice: the rank
 
 
@@ -109,7 +112,7 @@ class TestPlan(unittest.TestCase):
         """T-K4: a planted failure of one representative gives a new one inside its ball and
         no member to the fallback; three failures of a member's representatives: fallback.
         """
-        ms, sh, w = population()
+        ms, sh, w = population(gap_um=5.0)  # neighbours along the gap too (the clause)
         p = PL.plan(ms, sh, w, T_R)
         bad = p["reps"][0]["sha"]
         members = [i for i, r in enumerate(p["rep_of"]) if r == bad]
@@ -159,6 +162,43 @@ class TestPlan(unittest.TestCase):
             a, b = full["problem_of"][k], b13["problem_of"][j]
             if a >= 0:
                 self.assertEqual(p[0]["rep_of"][a], p[1]["rep_of"][b])
+
+    def test_the_narrow_clause_decides(self):
+        """decision 2513 through keys/pairs.within2d (P10BC-R82 (1)): a 1-um gap moved 0.9 / 1.1
+        of its relative bound (eps / c_gap of the gap, far inside t): one model / two; a gap
+        end just inside the box wall against one just beyond it (a width on one side only,
+        P6-R44 (2)): two. cover_ref's K4 alone (the distance before) holds each pair within t.
+        """
+        a, bound = 3 * R, 0.01 / 1.76 * 1.0
+        cases = [
+            ((-3.0, -1.0), (-3.0, -1.0 - 0.9 * bound), 1),
+            ((-3.0, -1.0), (-3.0, -1.0 - 1.1 * bound), 2),
+            ((-a - 1.0, -a + 0.3 * T), (-a - 1.0, -a - 0.3 * T), 2),
+        ]
+        for nb0, nb1, want in cases:
+            ms = [section(nb=nb0), section(nb=nb1)]
+            self.assertTrue(CR.within2d(CR.prep(ms[0]), CR.prep(ms[1]), T_R)[0])
+            got = PL.plan(ms, [SM.sha(m) for m in ms], np.ones(2, np.int64), T_R)
+            self.assertEqual(len(got["reps"]), want, (nb0, nb1))
+            self.assertEqual(PL.serve([ms[0]], ms[1], T_R), 0 if want == 1 else None)
+
+    def test_the_fold_and_the_role_are_the_plans_distance(self):
+        """the exact duplicates' fold decides by the plan's distance: a gap end one quantum inside the box wall against none
+        (cover_ref's K4 folds them at EXACT_R; the clause's content does not): two models; the role is cover_ref.ROLE
+        ('k4' = the predicate's REFERENCE): a GROUND neighbour against an OTHER one, the rest equal: two models.
+        """
+        a, w = 3 * R, np.ones(2, np.int64)
+        ms = [
+            section(nb=(-a - 1.0, -a + SM.QUANTUM_UM)),
+            section(nb=(-a - 1.0, -a - SM.QUANTUM_UM)),
+        ]
+        sh = [SM.sha(m) for m in ms]
+        self.assertEqual(CR.fold_exact([CR.prep(m) for m in ms], sh).tolist(), [0, 0])
+        got = PL.plan(ms, sh, w, T_R)
+        self.assertEqual((len(got["reps"]), got["record"]["members_beyond"]), (2, 0))
+        ms = [section(own="g"), section(own="s")]  # the neighbour OTHER ('s'), GROUND ('g')
+        self.assertEqual(len(PL.plan(ms, [SM.sha(m) for m in ms], w, T_R)["reps"]), 2)
+        self.assertTrue(PL.within(*[PL.section(m) for m in ms], T_R, role="k4") is False)
 
 
 if __name__ == "__main__":
