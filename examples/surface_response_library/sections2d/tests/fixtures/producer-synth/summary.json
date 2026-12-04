@@ -1,5 +1,5 @@
 {
- "layout": "synthetic (make_producer_fixture.py)",
+ "layout": "synthetic (make_producer_synth.py)",
  "R": 1.9,
  "a": 5.699999999999999,
  "mesh": "synth-wall.msh2",
