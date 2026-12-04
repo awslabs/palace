@@ -64,11 +64,12 @@ TEST_CASE("Divergence-free projection with a complex permittivity",
   wall.Cs = 1.0;  // Nondimensional, as the other properties
   Units units(1.0, 1.0);
   SpaceOperator space_op(solver, domains, boundaries, ProblemType::EIGENMODE, units, mesh);
-  DivFreeSolver<ComplexVector> divfree(space_op.GetMaterialOp(), space_op.GetNDSpace(),
-                                       space_op.GetH1Spaces(),
-                                       space_op.GetAuxBdrTDofLists(), 1.0e-14, 1000, 0);
   auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
   REQUIRE(M);
+  REQUIRE(M->Imag());
+  DivFreeSolver<ComplexVector> divfree(space_op.GetMaterialOp(), space_op.GetNDSpace(),
+                                       space_op.GetH1Spaces(),
+                                       space_op.GetAuxBdrTDofLists(), *M, 1.0e-14, 1000, 0);
 
   const int size = space_op.GetNDSpace().GetTrueVSize();
   ComplexVector x(size), y(size), My(size);
