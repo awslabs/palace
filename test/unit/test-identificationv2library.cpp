@@ -780,7 +780,7 @@ TEST_CASE(
                                     std::pair{"store-built", "expected-built.json"}})
   {
     const auto &r12 = exp.at("v1").at(store).at("words");
-    const auto r10 = ReadJson(kP6Store / file);  // held: items() of a temporary would dangle
+    const auto r10 = ReadJson(kP6Store / file);  // held: items() of a temporary dangles
     for (const auto &[tag, x] : r10.items())
     {
       CAPTURE(store, tag);
