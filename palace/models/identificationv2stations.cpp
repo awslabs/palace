@@ -38,6 +38,25 @@ double Dot(const std::array<double, 3> &a, const std::array<double, 3> &b)
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+__extension__ typedef __int128 Wide;
+
+// N . (q - a), N = (b - a) x (c - a), exactly (the walk's bounds: below 2^125 on the
+// lattice).
+Wide FaceValue(const LatticeFace &f, const Lattice3 &q)
+{
+  const Wide u[3] = {f[1][0] - f[0][0], f[1][1] - f[0][1], f[1][2] - f[0][2]};
+  const Wide w[3] = {f[2][0] - f[0][0], f[2][1] - f[0][1], f[2][2] - f[0][2]};
+  const Wide N[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+                     u[0] * w[1] - u[1] * w[0]};
+  return N[0] * Wide(q[0] - f[0][0]) + N[1] * Wide(q[1] - f[0][1]) +
+         N[2] * Wide(q[2] - f[0][2]);
+}
+
+int SignOf(Wide s)
+{
+  return (s > 0) - (s < 0);
+}
+
 }  // namespace
 
 GaussLegendreRule GaussLegendre(int n)
@@ -308,6 +327,152 @@ std::array<std::array<double, 3>, 2> SubSegmentSeeds(const std::array<double, 3>
     seeds[1][c] = p1[c] + 2.0 * tau * (-d[c] + inward[c]);
   }
   return seeds;
+}
+
+SegmentPiece ClipSegment(const LatticeCell &cell, const Lattice3 &q0, const Lattice3 &q1,
+                         const std::array<Lattice3, 3> &frame)
+{
+  SegmentPiece piece;
+  const auto far = [](const Lattice3 &q)
+  {
+    return std::any_of(q.begin(), q.end(), [](std::int64_t s)
+                       { return s > kLatticeReach || s < -kLatticeReach; });
+  };
+  if (cell.degenerate || far(q0) || far(q1))
+  {
+    return piece;
+  }
+  for (int k = 0; k < 4; k++)
+  {
+    const auto &f = cell.face[k];
+    const int in = cell.inside[k];
+    const Wide v0 = FaceValue(f, q0), v1 = FaceValue(f, q1);
+    const int s0 = SignOf(v0) * in, s1 = SignOf(v1) * in;
+    if (s0 == 0 && s1 == 0)
+    {
+      if (PerturbedSign(f[0], f[1], f[2], frame) != in)
+      {
+        return piece;
+      }
+      continue;
+    }
+    if (s0 >= 0 && s1 >= 0)
+    {
+      continue;
+    }
+    if (s0 <= 0 && s1 <= 0)
+    {
+      return piece;
+    }
+    const double d0 = static_cast<double>(v0), d1 = static_cast<double>(v1);
+    const double t = d0 / (d0 - d1);
+    if (s0 < 0)
+    {
+      piece.t0 = std::max(piece.t0, t);
+    }
+    else
+    {
+      piece.t1 = std::min(piece.t1, t);
+    }
+  }
+  piece.held = piece.t0 < piece.t1;
+  return piece;
+}
+
+namespace
+{
+
+constexpr double kPi = 3.14159265358979323846;
+
+double ChebyshevNode(int k, int m)
+{
+  return std::cos((2.0 * k + 1.0) * kPi / (2.0 * m));
+}
+
+}  // namespace
+
+std::vector<double> PieceParameters(double t0, double t1, int order)
+{
+  const int m = order + 1;
+  const double mid = 0.5 * (t0 + t1), half = 0.5 * (t1 - t0);
+  std::vector<double> t(m);
+  for (int k = 0; k < m; k++)
+  {
+    t[k] = mid + half * ChebyshevNode(k, m);
+  }
+  return t;
+}
+
+double InterpolatePiece(std::span<const double> values, double t0, double t1, double u)
+{
+  const int m = static_cast<int>(values.size());
+  const double mid = 0.5 * (t0 + t1), half = 0.5 * (t1 - t0);
+  const double x = (u - mid) / half;
+  double num = 0.0, den = 0.0;
+  for (int k = 0; k < m; k++)
+  {
+    const double c = ChebyshevNode(k, m);
+    if (x == c)
+    {
+      return values[k];
+    }
+    const double w =
+        ((k % 2 == 0) ? 1.0 : -1.0) * std::sin((2.0 * k + 1.0) * kPi / (2.0 * m));
+    num += w * values[k] / (x - c);
+    den += w / (x - c);
+  }
+  return num / den;
+}
+
+void AddSubSegmentLoad(const WallSubSegment &sub, std::size_t knots, double length,
+                       std::span<const PieceValues> pieces, int order,
+                       std::vector<double> &b)
+{
+  const auto rule = GaussLegendre((order + 3) / 2);
+  std::size_t start = 0;
+  for (std::size_t j = 0; j < sub.segments; j++)
+  {
+    const double ta = sub.t[j], tb = sub.t[j + 1];
+    const std::size_t ka = (sub.first + j) % knots, kb = (sub.first + j + 1) % knots;
+    while (start < pieces.size() && pieces[start].t1 <= ta)
+    {
+      start++;
+    }
+    for (std::size_t i = start; i < pieces.size() && pieces[i].t0 < tb; i++)
+    {
+      const auto &p = pieces[i];
+      const double lo = std::max(ta, p.t0), hi = std::min(tb, p.t1);
+      if (!(lo < hi))
+      {
+        continue;
+      }
+      const double mid = 0.5 * (lo + hi), half = 0.5 * (hi - lo);
+      for (std::size_t g = 0; g < rule.x.size(); g++)
+      {
+        const double u = mid + half * rule.x[g];
+        const double value = InterpolatePiece(p.values, p.t0, p.t1, u);
+        const double lambda = (u - ta) / (tb - ta);
+        const double w = half * rule.w[g] * length;
+        b[ka] += w * value * (1.0 - lambda);
+        b[kb] += w * value * lambda;
+      }
+    }
+  }
+}
+
+double UncoveredFraction(std::span<const PieceValues> pieces)
+{
+  double covered = 0.0, reach = 0.0;
+  for (const auto &p : pieces)
+  {
+    const double lo = std::max({p.t0, reach, 0.0}), hi = std::min(p.t1, 1.0);
+    if (hi > lo)
+    {
+      covered += hi - lo;
+      reach = hi;
+    }
+  }
+  return std::max(0.0, 1.0 - covered);
 }
 
 }  // namespace palace::identv2

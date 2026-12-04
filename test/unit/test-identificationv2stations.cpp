@@ -217,3 +217,100 @@ TEST_CASE("IdentificationV2 stations: a section wall's sub-segments and seeds",
   CHECK_THROWS(WallSubSegments(std::vector<double>{0, 0, 1, 0, 1, 0, 0, 1},
                                std::vector<int>{-1, -1, -1, -1}));
 }
+
+TEST_CASE(
+    "IdentificationV2 stations: the exact clip of a sub-segment by two cells of a face",
+    "[identificationv2][Serial]")
+{
+  // Two tetrahedra sharing the face {(0,0,0), (8,0,0), (0,8,0)} (z = 0) on the lattice; a
+  // segment from (1, 1, -4) to (1, 1, 4) crosses it at t = 1/2: the lower cell holds [t,
+  // ...] up to its own top, the upper from the same t: THE SAME BITS; a segment in the
+  // shared face's plane is held by exactly one of them (the perturbed sign along the
+  // frame).
+  const Lattice3 a = {0, 0, 0}, b = {8, 0, 0}, c = {0, 8, 0}, up = {0, 0, 8},
+                 dn = {0, 0, -8};
+  const LatticeCell lower =
+      LatticeCellOf({a, b, c, dn}, {nullptr, nullptr, nullptr, nullptr});
+  const LatticeCell upper =
+      LatticeCellOf({a, b, c, up}, {nullptr, nullptr, nullptr, nullptr});
+  const Lattice3 q0 = {1, 1, -4}, q1 = {1, 1, 4};
+  const std::array<Lattice3, 3> frame = {Lattice3{0, 0, 1}, Lattice3{1, 0, 0},
+                                         Lattice3{0, 1, 0}};
+  const auto lo = ClipSegment(lower, q0, q1, frame), hi = ClipSegment(upper, q0, q1, frame);
+  REQUIRE(lo.held);
+  REQUIRE(hi.held);
+  CHECK(lo.t1 == hi.t0);
+  CHECK(lo.t1 == 0.5);
+  CHECK(lo.t0 == 0.0);  // (1, 1, -4) lies inside the lower cell: no cut there
+  CHECK(hi.t1 == 1.0);  // nor (1, 1, 4) in the upper
+  // In the plane z = 0: the frame's +z decides for the upper cell, -z for the lower.
+  const Lattice3 f0 = {1, 1, 0}, f1 = {5, 1, 0};
+  CHECK(ClipSegment(upper, f0, f1, frame).held);
+  CHECK(!ClipSegment(lower, f0, f1, frame).held);
+  const std::array<Lattice3, 3> down = {Lattice3{0, 0, -1}, Lattice3{1, 0, 0},
+                                        Lattice3{0, 1, 0}};
+  CHECK(!ClipSegment(upper, f0, f1, down).held);
+  CHECK(ClipSegment(lower, f0, f1, down).held);
+  // A segment that only touches the cell at an end point is held by none.
+  CHECK(!ClipSegment(upper, Lattice3{1, 1, -4}, Lattice3{1, 1, 0}, frame).held);
+  // A degenerate cell (four coplanar corners) holds nothing.
+  const LatticeCell flat =
+      LatticeCellOf({a, b, c, Lattice3{8, 8, 0}}, {nullptr, nullptr, nullptr, nullptr});
+  CHECK(!ClipSegment(flat, f0, f1, frame).held);
+}
+
+TEST_CASE("IdentificationV2 stations: the per-piece form is exact for a degree-p trace",
+          "[identificationv2][Serial]")
+{
+  // A sub-segment of 6 um with knots at t = 0, 0.2, 0.5, 1 (three wall segments) and two
+  // pieces [0, 0.35], [0.35, 1]; g(t) = a degree-p polynomial: the load against its closed
+  // form (the exact integrals of the hats times g, by an 8-point rule a segment) to 1e-14;
+  // the p + 1 parameters lie strictly inside the piece; the interpolant reproduces g.
+  WallSubSegment sub;
+  sub.first = 3;
+  sub.segments = 3;
+  sub.t = {0.0, 0.2, 0.5, 1.0};
+  const std::size_t knots = 5;
+  const double length = 6.0;
+  for (int p = 1; p <= 5; p++)
+  {
+    const auto g = [p](double t) { return std::pow(t - 0.3, p) + 0.5 * t - 2.0; };
+    std::vector<PieceValues> pieces;
+    for (const auto &[t0, t1] : {std::pair{0.0, 0.35}, std::pair{0.35, 1.0}})
+    {
+      PieceValues v{t0, t1, {}};
+      for (const double t : PieceParameters(t0, t1, p))
+      {
+        CHECK((t > t0 && t < t1));
+        v.values.push_back(g(t));
+      }
+      CHECK(std::abs(InterpolatePiece(v.values, t0, t1, 0.9 * t0 + 0.1 * t1) -
+                     g(0.9 * t0 + 0.1 * t1)) <= 1.0e-14);
+      pieces.push_back(v);
+    }
+    std::vector<double> b(knots, 0.0), want(knots, 0.0);
+    AddSubSegmentLoad(sub, knots, length, pieces, p, b);
+    const auto rule = GaussLegendre(8);
+    for (std::size_t j = 0; j < 3; j++)
+    {
+      const double ta = sub.t[j], tb = sub.t[j + 1], mid = 0.5 * (ta + tb),
+                   half = 0.5 * (tb - ta);
+      for (std::size_t q = 0; q < rule.x.size(); q++)
+      {
+        const double t = mid + half * rule.x[q], lam = (t - ta) / (tb - ta);
+        want[(3 + j) % knots] += half * rule.w[q] * length * g(t) * (1.0 - lam);
+        want[(4 + j) % knots] += half * rule.w[q] * length * g(t) * lam;
+      }
+    }
+    for (std::size_t k = 0; k < knots; k++)
+    {
+      CHECK(std::abs(b[k] - want[k]) <= 1.0e-14 * 6.0);
+    }
+    CHECK(UncoveredFraction(pieces) <= 1.0e-16);
+  }
+  // A gap of 0.1 between pieces is uncovered; overlapping pieces count once.
+  const std::vector<PieceValues> gap = {{0.0, 0.4, {}}, {0.5, 1.0, {}}},
+                                 overlap = {{0.0, 0.6, {}}, {0.5, 1.0, {}}};
+  CHECK(std::abs(UncoveredFraction(gap) - 0.1) <= 1.0e-15);
+  CHECK(UncoveredFraction(overlap) == 0.0);
+}
