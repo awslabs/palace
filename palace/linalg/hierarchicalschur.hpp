@@ -32,9 +32,11 @@ namespace palace
 // with its factors discarded. Each internal node, from the deepest to the root, adds up its
 // entries and its children's Schur complements into its front (its separator and its
 // boundary) on a grid of its processes, where ScaLAPACK eliminates the separator densely
-// (by LU, pivoting within it), which leaves its Schur complement on its boundary. The
-// root's boundary is the Schur variables, so that its front leaves the Schur complement.
-// With the factors discarded, it does no solves.
+// (by LU, pivoting within it), which leaves its Schur complement on its boundary (computed
+// on its lower triangle, as it is symmetric). The root's boundary is the Schur variables,
+// so that its front leaves the Schur complement. With the factors discarded, it does no
+// solves. Each factorization prints the time of the leaves, of each level of fronts and of
+// the exchanges between them.
 //
 template <typename T>
 class HierarchicalSchurSolverT : public SchurFactorization<T>
@@ -107,12 +109,16 @@ private:
   };
 
   // Factor the leaf (anew unless first), then add up and eliminate the fronts from the
-  // deepest node to the root.
+  // deepest node to the root, and print the time of the stages.
   void Factor(bool first);
 
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
   int mb, nk, ns = 0, num_leaves = 1, levels = 0;
   long long n_interior = 0;
+
+  // The time of the leaves' analyses and first factorizations, on all the processes, and of
+  // this process's leaf.
+  double leaf_seconds = 0.0, leaf_own_seconds = 0.0;
 
   // The values in the order of the input, and where each goes: the entries that this
   // process holds itself (to_held), those it sends to the process that holds them

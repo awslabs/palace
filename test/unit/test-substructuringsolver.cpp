@@ -8234,13 +8234,33 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
   const auto tree = NestedDissection(comm, n_loc, coo.irn, coo.jcn, rows,
                                      *fes.Dof_TrueDof_Matrix(), schur_vars);
   auto ref_coo = coo;
-  ComplexHierarchicalSchurSolver engine(comm, n_glob, n_loc, std::move(coo), schur_vars,
-                                        tree);
+  // Each factorization prints the time of its stages once, and the first its setup too.
+  auto count = [](const std::string &out, const std::string &line)
+  {
+    std::size_t n = 0;
+    for (auto q = out.find(line); q != std::string::npos; q = out.find(line, q + 1))
+    {
+      n++;
+    }
+    return n;
+  };
+  std::unique_ptr<ComplexHierarchicalSchurSolver> engine;
+  const auto first = CaptureStdout(
+      [&]()
+      {
+        engine = std::make_unique<ComplexHierarchicalSchurSolver>(
+            comm, n_glob, n_loc, std::move(coo), schur_vars, tree);
+      });
+  if (Mpi::Root(comm))
+  {
+    CHECK(count(first, "Hierarchical condensation in ") == 1);
+    CHECK(count(first, " set up in ") == 1);
+  }
   ComplexMumpsSchurSolver mumps(comm, n_glob, n_loc, std::move(ref_coo), schur_vars, 0.0,
                                 true, false);
   for (int k = 0; k < 2; k++)
   {
-    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    const auto S = engine->ReleaseSchur(), R = mumps.ReleaseSchur();
     if (Mpi::Root(comm))
     {
       REQUIRE(S.size() == R.size());
@@ -8253,7 +8273,7 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
       CAPTURE(k, d, m);
       CHECK(d <= 1.0e-10 * m);
     }
-    for (auto &v : engine.Values())
+    for (auto &v : engine->Values())
     {
       v *= T(2.0, -0.5);
     }
@@ -8261,7 +8281,12 @@ TEST_CASE("HierarchicalSchurSolver condenses a system bordered by an extra unkno
     {
       v *= T(2.0, -0.5);
     }
-    engine.Refactor();
+    const auto again = CaptureStdout([&]() { engine->Refactor(); });
+    if (Mpi::Root(comm))
+    {
+      CHECK(count(again, "Hierarchical condensation in ") == 1);
+      CHECK(count(again, " set up in ") == 0);
+    }
     mumps.Refactor();
   }
 }
