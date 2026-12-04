@@ -184,6 +184,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
     A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
     placement read through a reflected reading frame is tested (ruling P7-R58).
+  - IDENTIFICATION v2, PACKAGE P7, THE SECTIONS AT THEIR STATIONS (commit p7-5; design note
+    7.1, 7.5, 19.6; rulings P7-R4, P7-R5; reached by unit tests only): a section owner's
+    stretch on the device's edge polyline cut at the current mesh's nodes on it, p + 1
+    Gauss-Legendre stations on each sub-interval and p + 2 beside as the quadrature
+    indicator (`identificationv2stations.cpp`, contraction off).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows

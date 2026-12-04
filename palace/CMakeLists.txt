@@ -417,7 +417,8 @@ endif()
 # The mesh side's location unit (identificationv2placement.cpp) is NOT listed: it calls the
 # surface-response locator, whose inline bodies are compiled as in the operator's unit.
 # So is the ruled projection form's walk (identificationv2walkmesh.cpp); its arithmetic on
-# data (identificationv2walk.cpp: the rule points, the exact test) is listed.
+# data (identificationv2walk.cpp: the rule points, the exact test) is listed. So are the
+# sections at their stations' arrays (identificationv2stations.cpp).
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
@@ -437,6 +438,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2windows.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2walk.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stations.cpp
 )
 # Package P5's sources (the window split and the caps; every one an array unit) join the
 # library and the array units here.
