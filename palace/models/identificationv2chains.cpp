@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 #include "identificationv2geometry.hpp"
+#include "identificationv2statement.hpp"
 
 namespace palace::identv2
 {
@@ -157,18 +158,18 @@ void Rotate(EdgeChain &ch, std::size_t s)
   std::sort(ch.kept.begin(), ch.kept.end());
 }
 
-// The reference's direction (design note 2.4; base 12 chains.py:108-125): on a chain in one
-// plane z = const, -1 (reverse) when fewer than half of its raw pieces have the metal on
-// the left, +1 when more; 0 at exactly half or off one plane (C4 decides then).
-int MajorityDirection(const EdgeClassification &c, const EdgeChain &ch)
+// The reference's direction (design note 2.4; base 12 chains.py:108-125), its plane by THE
+// ONE PLANE RULE (round 19i item 25, P2-R31): on a chain that P2's plane rule reads as
+// planar (PlanarChain on RawRows at the statement's scale and guard, as P2's stage reads
+// it), -1 (reverse) when fewer than half of its raw pieces have the metal on the left, +1
+// when more; 0 at exactly half or off the plane (C4 decides then).
+int MajorityDirection(const EdgeClassification &c, const EdgeChain &ch, double X, double R)
 {
   const std::size_t n = ch.node.size();
-  for (std::size_t k = 1; k < n; k++)
+  const double scale = kRStatementUm / R;
+  if (!PlanarChain(Guard(X * scale), RawRows(c, ch, scale)))
   {
-    if (c.node[ch.node[k]][2] != c.node[ch.node[0]][2])
-    {
-      return 0;
-    }
+    return 0;
   }
   std::size_t left = 0;
   for (std::size_t k = 0; k < ch.piece.size(); k++)
@@ -272,7 +273,7 @@ EdgeChain FinishChain(const EdgeClassification &c, const std::vector<char> &cont
     ch.ends = {contact[ch.node.front()] ? kEndEnd : kEndJunction,
                contact[ch.node.back()] ? kEndEnd : kEndJunction};
   }
-  const int direction = MajorityDirection(c, ch);
+  const int direction = MajorityDirection(c, ch, X, R);
   if (direction < 0 || (direction == 0 && C4Reverses(ch)))
   {
     Reverse(ch);

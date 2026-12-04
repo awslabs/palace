@@ -293,6 +293,27 @@ TEST_CASE("IdentificationV2 chains: a loop off one plane takes C4's sense",
   }
 }
 
+TEST_CASE("IdentificationV2 chains: the direction takes its plane from P2's plane rule",
+          "[identificationv2][Serial]")
+{
+  // Round 19i item 25 (P2-R31): a chain P2's plane rule reads as planar (PlanarChain on the
+  // rows P2 reads, at its guard) is walked with the metal on its left, also where its z
+  // values differ by round-off (the exact z test left it to C4, which walks this square
+  // clockwise: the metal on the right); a node far off the plane leaves it to C4.
+  for (const double dz : {0.0, 1e-15, -3e-16})
+  {
+    CAPTURE(dz);
+    BoundaryTriangles s;
+    Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, dz}}}, 1, kKindMetal);
+    Add(s, {{{0, 0, 0}, {1, 1, dz}, {0, 1, 0}}}, 1, kKindMetal);
+    const auto c = ClassifyBoundaryTriangles(s, 1.0, kR);
+    const auto set = BuildChains(c, 1.0, kR);
+    REQUIRE(set.chains.size() == 1);
+    CHECK(Walk(c, set.chains[0]) ==
+          std::vector<Point3>{{0, 0, 0}, {1, 0, 0}, {1, 1, dz}, {0, 1, 0}});
+  }
+}
+
 TEST_CASE("IdentificationV2 chains: the metal-side counter of ruling P1-R1",
           "[identificationv2][Serial]")
 {
