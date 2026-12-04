@@ -30,7 +30,7 @@ inputs:
   spack-packages-commit:
     description: 'spack-packages commit used by the builtin Spack repository'
     required: false
-    default: 'fd6c02f892f5b1b4564f3f26a12214fe304ac615'
+    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
   test-cases:
     description: 'Test cases: "default", "long", or space-separated list'
     required: false

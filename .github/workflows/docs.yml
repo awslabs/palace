@@ -29,7 +29,7 @@ concurrency:
 env:
   # Must match the sole buildcache writer configured in palace-ci/action.yml.
   SPACK_VERSION: releases/v1.2
-  SPACK_PACKAGES_COMMIT: fd6c02f892f5b1b4564f3f26a12214fe304ac615
+  SPACK_PACKAGES_COMMIT: 83a7913e7f6e0f46b403dca3f1bba7598d3d188e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -156,6 +156,8 @@ jobs:
           #   - python : often distributed python isn't feature complete / not all dependencies get detected
           #   - OpenSSL / OpenSSH : since they are in /usr, spack struggles. It's common to rebuild these
           #   - ncurses / bzip2 / xz / curl : caused build issues. We pull these from GHCR cache after first build
+          #   - zlib : the external at /usr has no libz.so in /usr/lib{,64}, so Spack searches all of /usr
+          #     and also finds the Android NDK copies on the runner; MFEM then links the NDK libc
           spack -e . external find --all \
             --exclude openssl \
             --exclude openssh \
@@ -163,6 +165,7 @@ jobs:
             --exclude ncurses \
             --exclude bzip2 \
             --exclude xz \
+            --exclude zlib \
             --exclude curl
 
       - name: Configure Compilers for Spack
