@@ -1,0 +1,41 @@
+# keys/: the keys of identification v2 at build time (package P6)
+
+Python only (numpy, scipy); Palace's compiled code does not read these files, and no Palace
+output changes with them. The tests are run by `scripts/check-identificationv2-builders`
+(this subpackage is found by its own discovery).
+
+| module | what it is |
+|---|---|
+| `pairs.py` | THE DISTANCE: K4 in 3D (`within3d`) and its 2D reading (`within2d`), every comparison decided exactly; the twin of `palace/models/identificationv2problems` |
+| `pairset.py` | the shared pair set's planted pairs and its files |
+| `key13b_arrays.py` | the reference's problems as the pair set's arrays |
+| `problem3d.py` | THE PREFLIGHT'S 3D PROBLEMS: the reader of their file form, the key digest, the tie key, a representative's problem file (the schema page's A) and plan row (B's rank and problem), a store's BUILT representatives as seeds |
+| `cover3d.py` | THE COVER at t - t / 8: the finder (necessary conditions only), the fold of exact duplicates, the decisions by `pairs.within3d`, the lazy greedy with the mode-count relation |
+| `plan3d.py` | THE 3D PLAN, one pass: the cover, every member's assignment by the matching rule at t, its reading, the files the builder reads |
+
+## The plan
+
+    python -m keys.plan3d --preflight DIR [--store STORE/process-library.json] --out NEW_DIR [--nproc N]
+
+DIR holds the preflight's three files:
+
+- `preflight.json`: `preflight_version` 1, `mesh_sha256`, `config_sha256`, `R_um`, `t_R`
+  (the rule's 0.02), `rule_version`, `k_source` (where the K record comes from:
+  `PRODUCT`, `K-ON-REACH` or `ONE-COUNT`), `profile` (the five), `sheets` [{`z`,
+  `substrate_side` -1 | +1 | 0 undecided}], `counts`.
+- `problems3d.npz` (uncompressed): every array of `pairs.pack3d` as it stands, plus per
+  problem `p_owner` (its row in `owners.npz`: the identity; rows may come in any order),
+  `p_family` (0 corner, 1 window), `p_weight` (int64 > 0), `p_sheet`, `p_z0`, `p_zf` (um),
+  THE K RECORD (`p_K` 80 | 160, `p_K_cause` 0 NONE, 1 JUNCTION-GAP, 2 OTHER-PLANE-METAL,
+  3 BOTH, 4 UNDECIDED; `p_box_M`, `p_box_O`, `p_box` x0, x1, y0, y1 in that frame, um,
+  `p_box_w` um) and the device side (`d_ab`; `d_S_*` the stretch S; `o_*` the owned stretch;
+  `c_off`, `c_rows` the page's owned rows). `problem3d.EXTRA3D` is the list of record.
+- `owners.npz`: the owner list; the plan reads its `tier` and its sha256.
+
+NEW_DIR receives `problems/<key>.problem.json` and `rows/<key>.plan-row.json` per new
+representative (read by `devcut.entry.read_problem` and `devcut.entry.plan_record`),
+`build-list.tsv` (one row a model: name, kind, K, K_cause, rank, key, members, weight, the
+two files, entry, supersedes, the size proxy `edge_length_R` and the box's sides),
+`plan-record.json` (the rule, the input's digests, the counts, the representatives and per
+member its reading [key, i_r, i_m]: the same bytes for one input whatever the rows' order
+and N) and `plan-run.json` (time, memory).
