@@ -11,10 +11,14 @@
 #include "test-helpers.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
@@ -292,6 +296,300 @@ TEST_CASE_METHOD(
       Refusal([&] { DescribeMagneticLeaves(index_path.string(), units_of.units, false); }),
       ContainsSubstring("has unsupported version!"));
 #endif
+}
+
+namespace
+{
+
+// The synthetic test library of test/identificationv2/p6store/make_store.py (written by the
+// schema tool of record from hand-made problems) and what keys/pairs.py makes of it.
+const fs::path kP6Store = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6";
+
+json ReadJson(const fs::path &path)
+{
+  std::ifstream input(path);
+  return json::parse(input);
+}
+
+double Null(const json &v, double null_value)
+{
+  return v.is_null() ? null_value : v.get<double>();
+}
+
+// What a pairs.py problem dict holds, against the C++ arrays (every number exactly).
+void CheckProblem(const identv2::Problem3D &p, const json &x)
+{
+  CHECK(p.kind == x.at("kind").get<int>());
+  for (std::size_t i = 0; i < 5; i++)
+  {
+    CHECK(p.profile[i] == x.at("profile")[i].get<double>());
+  }
+  CHECK((std::isnan(p.dz) ? json(nullptr) : json(p.dz)) == x.at("dz"));
+  CHECK(p.cut_R == x.at("cut").get<double>());
+  CHECK(json(p.lab) == x.at("lab"));
+  CHECK(json(p.cond) == x.at("cond"));
+  CHECK(json(p.maxdepth) == x.at("maxdepth"));
+  CHECK(json(p.own) == x.at("own"));
+  CHECK(p.ground.empty());
+  REQUIRE(p.readings.size() == x.at("readings").size());
+  for (std::size_t j = 0; j < p.readings.size(); j++)
+  {
+    const auto &r = p.readings[j];
+    const auto &q = x.at("readings")[j];
+    CHECK(json(r.O) == q.at("O"));
+    CHECK(json(r.M) == q.at("M"));
+    std::vector<double> a, b, s;
+    std::vector<std::int64_t> s_off = {0};
+    for (const auto &pt : q.at("a"))
+    {
+      a.insert(a.end(), {pt[0].get<double>(), pt[1].get<double>()});
+    }
+    for (const auto &pt : q.at("b"))
+    {
+      b.insert(b.end(), {pt[0].get<double>(), pt[1].get<double>()});
+    }
+    for (const auto &poly : q.at("s"))
+    {
+      for (const auto &pt : poly)
+      {
+        s.insert(s.end(), {pt[0].get<double>(), pt[1].get<double>()});
+      }
+      s_off.push_back(static_cast<std::int64_t>(s.size() / 2));
+    }
+    CHECK(r.a == a);
+    CHECK(r.b == b);
+    CHECK(r.s == s);
+    CHECK(r.s_off == s_off);
+    for (std::size_t k = 0; k < r.occ.size(); k++)
+    {
+      CHECK(r.occ[k] == q.at("occ")[k].get<int>());
+      CHECK(r.dn[k] == Null(q.at("dn")[k], std::numeric_limits<double>::infinity()));
+      CHECK(r.oc[k] == q.at("oc")[k].get<int>());
+    }
+  }
+}
+
+// What pairs.py section_from_smp makes, against the C++ section problem.
+void CheckSection(const identv2::SectionProblem &p, const json &x)
+{
+  CHECK(p.disc == x.at("disc").get<std::string>());
+  CHECK(p.R == x.at("R").get<double>());
+  CHECK(p.a == x.at("a").get<double>());
+  CHECK(p.facing == x.at("facing").get<bool>());
+  CHECK((std::isnan(p.g) ? json(nullptr) : json(p.g)) == x.at("g"));
+  for (int j = 0; j < 2; j++)
+  {
+    CHECK(json(p.x0[j]) == x.at("x0")[j]);
+    CHECK(json(p.x1[j]) == x.at("x1")[j]);
+    CHECK(json(p.kind[j]) == x.at("kind")[j]);
+    CHECK(json(p.group[j]) == x.at("group")[j]);
+  }
+  CHECK(p.own_group == x.at("own_group").get<int>());
+  CHECK(p.kappa == x.at("kappa").get<double>());
+  REQUIRE(p.wall_x.size() == x.at("walls").size());
+  for (std::size_t w = 0; w < p.wall_x.size(); w++)
+  {
+    const auto &q = x.at("walls")[w];
+    CHECK(p.wall_sheet[w] == q[0].get<int>());
+    CHECK(p.wall_x[w] == q[1].get<double>());
+    CHECK(p.wall_side[w] == q[2].get<int>());
+    CHECK(p.wall_depth[w] == q[3].get<double>());
+  }
+  CHECK(p.image_x.empty());
+  CHECK(x.at("images").empty());
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 library: the served builds' key data of the synthetic library "
+          "(b2)",
+          "[identificationv2][library][Serial]")
+{
+  const auto expected = ReadJson(kP6Store / "expected.json");
+  const auto library =
+      identv2::ReadLibrary(kP6Store / "store", identv2::StoreReadOptions{});
+  REQUIRE(!library.index.refusal);
+  REQUIRE(library.entries.size() == expected.size());
+  std::map<std::string, std::string> tag_of;
+  for (const auto &[tag, x] : expected.items())
+  {
+    tag_of[x.at("name").get<std::string>()] = tag;
+  }
+  for (const auto &entry : library.entries)
+  {
+    const auto &x = expected.at(tag_of.at(entry.build.row.name));
+    CAPTURE(entry.build.row.name, x.at("word").dump());
+    // Every refusal of an entry is the entry's alone, by its check's name (m22: a
+    // JSON-level refusal that stops the run would end this read).
+    const std::string word = entry.refusal ? "REFUSED " + entry.refusal->check : "READ";
+    CHECK(word == x.at("word").get<std::string>());
+    if (entry.refusal)
+    {
+      CHECK(!entry.problem);
+      CHECK(!entry.section);
+      continue;
+    }
+    CHECK(json::array({entry.record.K, entry.record_cause, entry.record.w_um}) ==
+          x.at("record"));
+    CHECK(!entry.record_box);
+    CHECK(entry.raised == x.at("raised").get<bool>());
+    if (entry.build.row.family == "3D")
+    {
+      REQUIRE(entry.problem);
+      CHECK(!entry.section);
+      CheckProblem(*entry.problem, x.at("problem"));
+      // Both readings of the stored problem against each other and themselves (the parsed
+      // arrays are the problem's: a reading is within t of itself).
+      CHECK(identv2::Within3D(*entry.problem, 0, *entry.problem, 0, 0.02).within);
+      CHECK(identv2::Within3DAny(*entry.problem, *entry.problem, 0.02).within);
+    }
+    else
+    {
+      REQUIRE(entry.section);
+      CheckSection(*entry.section, x.at("section"));
+      CHECK(identv2::Within2D(*entry.section, *entry.section, 0.02).within);
+    }
+  }
+  CHECK(library.refused == std::map<std::string, std::int64_t>{
+                               {"K-RECORD", 3}, {"STAMP", 2}, {"FIELD-TYPE", 2}});
+  // K-RAISED (m32: a raised entry refused would be counted refused, not raised).
+  CHECK(library.raised == 1);
+}
+
+TEST_CASE("IdentificationV2 library: the inner form's and the SMP's refusals by name (b2)",
+          "[identificationv2][library][Serial]")
+{
+  const auto expected = ReadJson(kP6Store / "expected.json");
+  const auto entry_of = [&](const char *tag)
+  {
+    return ReadJson(kP6Store / "store" / expected.at(tag).at("name").get<std::string>() /
+                    "entry.json");
+  };
+  const auto word = [](const std::optional<identv2::StoreRefusal> &r)
+  { return r ? r->check + ": " + r->what : std::string("READ"); };
+  const json good = entry_of("j160");
+  identv2::Problem3D problem;
+  REQUIRE(word(identv2::ReadEntryProblem3D(good, problem)) == "READ");
+  const auto refused = [&](const std::function<void(json &)> &edit, const char *what)
+  {
+    json e = good;
+    edit(e);
+    identv2::Problem3D p;
+    const auto r = identv2::ReadEntryProblem3D(e, p);
+    CAPTURE(what);
+    REQUIRE(r);
+    CHECK(r->check == "FIELD-TYPE");
+    CHECK_THAT(r->what, ContainsSubstring(what));
+  };
+  const auto readings = [](json &e) -> json & { return e["problem"]["readings"]; };
+  refused(
+      [&](json &e)
+      {
+        readings(e)[1]["dn2"] = readings(e)[1]["dn"];
+        readings(e)[1].erase("dn");
+      },
+      "dn missing");
+  refused([&](json &e) { readings(e)[0]["tag"] = 1; }, "twelve fields");
+  refused([&](json &e) { readings(e)[0]["dn"].erase(0); }, "2 x 25");
+  // The shared fields are read from EVERY reading (a mutant that reads reading 0's alone
+  // serves a problem whose second reading describes other conductors).
+  refused([&](json &e) { readings(e)[1]["own"] = {7}; }, "own differs");
+  refused([&](json &e) { readings(e)[1]["dz"] = nullptr; }, "dz differs");
+  refused(
+      [&](json &e)
+      {
+        for (auto &r : readings(e))
+        {
+          r["cond"][0] = std::int64_t(1) << 40;
+        }
+      },
+      "beyond 32 bits");
+  refused(
+      [&](json &e)
+      {
+        for (auto &r : readings(e))
+        {
+          r["lab"][0] = 9;
+        }
+      },
+      "label above 7");
+  refused([&](json &e) { e["kind"] = "section"; }, "not a 3D model kind");
+  refused([&](json &e) { e["problem"]["frames"].erase(1); }, "one frame a reading");
+  refused([&](json &e) { e["problem"]["frames"][0]["M"] = {1.0, 0.0}; }, "two numbers");
+  refused([&](json &e) { e["stamps"]["profile"].erase("SidewallAngle"); }, "SidewallAngle");
+
+  const json smp = entry_of("s160").at("smp");
+  identv2::SectionProblem section;
+  REQUIRE(word(identv2::ReadSmpSectionProblem(smp, section)) == "READ");
+  const auto smp_refused = [&](const std::function<void(json &)> &edit, const char *what)
+  {
+    json m = smp;
+    edit(m);
+    identv2::SectionProblem q;
+    const auto r = identv2::ReadSmpSectionProblem(m, q);
+    CAPTURE(what);
+    REQUIRE(r);
+    CHECK_THAT(r->what, ContainsSubstring(what));
+  };
+  smp_refused([](json &m) { m["own"][1][0] = 0.5; }, "no OWN interval at x0 = 0");
+  smp_refused([](json &m) { m["facing"]["intervals"][0][2] = "GROUND"; },
+              "not its group's");
+  smp_refused([](json &m) { m["walls"][0][2] = 0; }, "side not -1 or +1");
+  smp_refused([](json &m) { m["walls"][0][0] = "top"; }, "a step");
+}
+
+TEST_CASE("IdentificationV2 library: Python's json.dumps written by the C++ (b2)",
+          "[identificationv2][library][Serial]")
+{
+  const json value = json::array(
+      {0.1, 1e-05, 0.0001, 1e16, 9999999999999998.0, 123456789012345678.0, 2.5, -0.0, 0.0,
+       3, -7, 1.9, 5e-324, 1.7976931348623157e308, "a\xc3\xa9\x7f\"\\\n",
+       json{{"b", 1}, {"a", json::array({true, nullptr})}},
+       std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()});
+  // The bytes of the reference Python 3.13's json.dumps(value, sort_keys=True).
+  CHECK(identv2::PythonJsonDumps(value) ==
+        R"([0.1, 1e-05, 0.0001, 1e+16, 9999999999999998.0, 1.2345678901234568e+17, 2.5, )"
+        R"(-0.0, 0.0, 3, -7, 1.9, 5e-324, 1.7976931348623157e+308, "a\u00e9\u007f\"\\\n", )"
+        R"({"a": [true, null], "b": 1}, NaN, Infinity])");
+}
+
+TEST_CASE(
+    "IdentificationV2 library: a candidate's contact rows and the stand-in problems of "
+    "the store reader's product test store (b2)",
+    "[identificationv2][library][Serial]")
+{
+  // The store reader's own product test store
+  // (test/identificationv2/p7store/make_store.py): its 3D problems are STAND-INS ({S, tag}
+  // readings), so the inner form refuses them by name; its sections are read; the archive
+  // of a 3D build gives its SHEET contacts.
+  const fs::path store =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store-product";
+  const auto library = identv2::ReadLibrary(store, identv2::StoreReadOptions{});
+  REQUIRE(!library.index.refusal);
+  REQUIRE(library.entries.size() == 4);
+  int sections = 0;
+  for (const auto &entry : library.entries)
+  {
+    CAPTURE(entry.build.row.name);
+    CHECK(!entry.build.refusal);
+    if (entry.build.row.family == "3D")
+    {
+      REQUIRE(entry.refusal);
+      CHECK(entry.refusal->check == "FIELD-TYPE");
+      CHECK_THAT(entry.refusal->what, ContainsSubstring("twelve fields"));
+      const auto contacts = identv2::ReadCandidateContacts(store, entry);
+      CHECK(!contacts.refusal);
+      CHECK(!contacts.rows.empty());
+    }
+    else
+    {
+      CHECK(!entry.refusal);
+      CHECK(entry.section);
+      sections++;
+    }
+  }
+  CHECK(sections == 2);
+  CHECK(library.refused == std::map<std::string, std::int64_t>{{"FIELD-TYPE", 2}});
 }
 
 }  // namespace palace

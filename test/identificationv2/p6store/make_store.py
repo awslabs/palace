@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Identification v2, package P6, lane P6b (commit b2): THE SYNTHETIC TEST LIBRARY of the library's unit cases
+(test-identificationv2library.cpp), in the form of the shared schema page of record (v1/lanes/idv2-schema/SCHEMA.md, draft
+7c3, sha256 9cfe931f84fce46c...). EVERY PUBLISHED BUILD IS WRITTEN BY THE SCHEMA LANE'S REFERENCE TOOL OF RECORD
+tools/schema2.py (sha256 01ec95b5da2ea56c..., checked here; its functions called unchanged, never edited), FROM HAND-MADE
+PROBLEMS ONLY: the 3D problems are keys/pairset.py's planted problems (plain3d), the sections hand-written SMPs; no number
+of a chip. A PRODUCT library (Test false, one served build a key):
+  3D builds, NOT-BUILT in the page's EMPTY FORM (X1: no box, no archive), each with its representative's problem in the
+  inner form of identificationv2library.hpp: c80 (K 80), j160 (K 160 JUNCTION-GAP, a facing sheet), raised (stored K 160
+  above its record's 80: K-RAISED, served);
+  section builds, NOT-BUILT in the empty form: s80 (no facing sheet), s160 (a facing sheet, a wall step, kappa);
+  PLANTED REFUSALS, each a published build re-written in place by this script (its entry.json edited, the index re-made by
+  the tool's index writer so that its sha matches): kbelow (stored K 80 below its record's 160: K-RECORD), norecord (a
+  null problem: K-RECORD), ulp (a profile stamp one float off: STAMP), k160none (K 160 with K_cause NONE: STAMP), cutdiffers
+  (reading 1's cut differs from reading 0's: FIELD-TYPE, the inner form), nooc (a reading without oc: FIELD-TYPE), skbelow
+  (a section's stored K below its smp's record: K-RECORD).
+  expected.json   per build its word (READ or REFUSED <check>) and, read, its problem as keys/pairs.py holds it
+                  (check_problem3d's dict; section_from_smp's dict), NaN and +inf written null.
+  MANIFEST.tsv    the tool's sha256, python and numpy, then every file's bytes and sha256.
+usage: make_store.py TOOL OUT     (TOOL: a byte copy of tools/schema2.py; OUT must not exist)"""
+import copy
+import hashlib
+import importlib.util
+import json
+import math
+import os
+import platform
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "examples", "surface_response_library"))
+from keys import pairs as PR  # noqa: E402
+from keys import pairset as PS  # noqa: E402
+from sections2d import smp as SMP  # noqa: E402
+
+TOOL_SHA256 = "01ec95b5da2ea56c4e4275ccf33d0b44fca0b0a74fd188be146d1f1da8fdb52d"
+UTC = "2026-12-04T00:00:00Z"   # every build's created_utc: the store is re-made byte for byte
+METAL = "p3b-metal 1 (stand-in)"
+EMPTY = {"box": {"lo": [], "hi": []}, "groups": [], "rep_conductors": [], "slots": 0, "owned_slots": 0,
+         "state": "NOT-BUILT", "converted_from": None, "created_utc": UTC,
+         "not_built": {"cause": "CONDUCTORS", "chain": ["cut:CONDUCTORS"], "end_words": {}, "node_h": 0.0}}
+FRAME = {"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]], "mirror": False, "z0": 0.0}
+SHARED = ("lab", "cond", "maxdepth", "own", "dz", "cut")
+
+
+def tool(path):
+    """the reference tool of record, its sha256 checked."""
+    with open(path, "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != TOOL_SHA256:
+            raise SystemExit("REFUSED: %s is not the tool of record (sha256 %s...)" % (path, TOOL_SHA256[:16]))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
+    spec = importlib.util.spec_from_file_location("schema2", path)
+    S = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(S)
+    return S
+
+
+def null(x):
+    """NaN and +inf written null (the inner form: JSON holds neither)."""
+    return None if isinstance(x, float) and (math.isnan(x) or math.isinf(x)) else x
+
+
+def inner(P):
+    """the problem dict of keys/pairset.py as the inner form of entry.json's problem: per reading its arrays and the
+    problem's shared fields; the frames (each reading's O, M) beside."""
+    shared = {k: [null(v) for v in P[k]] if isinstance(P[k], list) else null(P[k]) for k in SHARED}
+    readings = [dict(shared, a=[list(p) for p in r["a"]], b=[list(p) for p in r["b"]],
+                     s=[[list(p) for p in poly] for poly in r["s"]], occ=list(r["occ"]),
+                     dn=[null(d) for d in r["dn"]], oc=list(r["oc"])) for r in P["readings"]]
+    frames = [{"O": list(r["O"]), "M": [r["M"][0:2], r["M"][2:4]]} for r in P["readings"]]
+    return readings, frames
+
+
+def mirrored(P):
+    """P with a second reading: its mirror in y (the reading frame reflected, the pieces' ends swapped so that the
+    metal stays on the left), as the product's C++ forms the readings of a symmetric corner."""
+    Q = copy.deepcopy(P)
+    r = copy.deepcopy(P["readings"][0])
+    r["M"] = [1.0, 0.0, 0.0, -1.0]
+    flip = lambda pts: [(x, -y + 0.0) for x, y in pts]          # noqa: E731  (+ 0.0: the canonical zero, C3)
+    r["a"], r["b"] = flip(P["readings"][0]["b"]), flip(P["readings"][0]["a"])
+    r["s"] = [flip(poly) for poly in P["readings"][0]["s"]]
+    at = {p: k for k, p in enumerate(PR.PROBES)}
+    for k, (x, y) in enumerate(PR.PROBES):                     # probe k reads what probe (x, -y) read
+        for j in (0, 1):
+            for f in ("occ", "dn", "oc"):
+                r[f][2 * k + j] = P["readings"][0][f][2 * at[(x, -y)] + j]
+    Q["readings"].append(r)
+    return Q
+
+
+PROFILE_SMP = {"angle_deg": 90.0, "oe": 0.05, "r_bot": 0.0, "r_top": 0.0, "t": 0.1}
+LAYERS_SMP = {"MA": [0.002, 10.0], "MS": [0.002, 11.45], "SA": [0.002, 4.0]}
+S80 = {"R": 1.9, "a": 5.7, "cell": [-0.5, 1.0], "eps_sub": 11.45, "facing": None,
+       "groups": [{"id": 0, "kind": "GROUND"}], "layers": LAYERS_SMP,
+       "own": [[-5.7, -1.0, "OWN", 0], [0.0, 5.7, "OWN", 0]], "profile": PROFILE_SMP, "reference": 0,
+       "version": "smp-1"}
+S160 = {"R": 1.9, "a": 5.7, "cell": [-0.5, 1.0], "eps_sub": 11.45,
+        "facing": {"g": 4.8, "intervals": [[0.5, 2.5, "OTHER", 1]]},
+        "groups": [{"id": 0, "kind": "GROUND"}, {"id": 1, "kind": "OTHER"}], "kappa": 0.01, "layers": LAYERS_SMP,
+        "own": [[-5.7, -1.5, "OTHER", 1], [0.0, 3.0, "OWN", 0]], "profile": PROFILE_SMP, "reference": 0,
+        "version": "smp-2", "walls": [["own", -3.0, -1, 0.5]]}
+
+
+def product(S, idx, fam, kind, rank, K, Kc, record_K, record_Kc, owner):
+    """a NOT-BUILT product build in the page's empty form (X1), its record the product's K, K_cause, K_grow."""
+    il = {t: {"Thickness": 0.002, "Permittivity": p} for t, p in zip(S.TYPES, (4.0, 11.45, 10.0))}
+    rec = {"K": record_K, "K_cause": record_Kc, "K_grow": 1.9}
+    proof = {"builder_source_sha256": "0" * 64, "trace_tool": "none (synthetic)", "trace_manifest": {}}
+    recorded = S.recorded_of([])
+    recorded["metal_definition"] = METAL
+    if fam == "3D":
+        readings, frames = inner(owner)
+        extra = {"frame": FRAME, "problem": dict(rec, readings=readings, frames=frames)}
+    else:
+        extra = {"smp": dict(owner, **rec)}
+    e = S.entry_json(fam, kind, "0" * 64, "p6b-test-1", S.PROFILE_OF_RECORD, il, 11.45, EMPTY["box"], [], [], K, Kc,
+                     0, 0, recorded, proof, None, substrate_side=-1, **extra)
+    e.update(copy.deepcopy(EMPTY), rank=rank)
+    e["key"] = S.key_of(e) if fam == "3D" else SMP.sha(owner)
+    e["name"] = "%s/%s/%s" % ("3d" if fam == "3D" else "sections", e["key"], e["name"].split("/", 2)[2])
+    item = S.publish(STORE, idx, e, None, {"build.json": {"synthetic": "lane P6b make_store.py"}})
+    idx["Entries3D" if fam == "3D" else "Sections"].append(item)
+    return item["name"]
+
+
+def plant(S, idx, name, edit):
+    """a published build re-written in place (a planted refusal), its index row's sha made again."""
+    p = os.path.join(STORE, name, "entry.json")
+    e = S.load_json(p)
+    edit(e)
+    with open(p, "w") as f:
+        f.write(S.dumps(e))
+    for row in idx["Entries3D"] + idx["Sections"]:
+        if row["name"] == name:
+            row["entry_json_sha256"] = S.sha256(p)
+
+
+def problem3d(y, dz=math.nan):
+    """keys/pairset.py's plain problem, its OWN piece moved to y (a distinct key each), with its mirror reading."""
+    return mirrored(PS._moved_own(PS.plain3d(dz), y))
+
+
+def smp(base, x):
+    """a hand-written SMP, its first own interval ending at x (a distinct key each)."""
+    m = copy.deepcopy(base)
+    m["own"][0][1] = x
+    return m
+
+
+def expected3d(P, kind):
+    """the problem as keys/pairs.py holds it (the product reads GROUND merged: no ground list), NaN and +inf null."""
+    if PR.check_problem3d(P):
+        raise SystemExit("REFUSED: a planted problem fails check_problem3d: %s" % PR.check_problem3d(P))
+    out = {k: [null(v) for v in P[k]] if isinstance(P[k], list) else null(P[k]) for k in SHARED}
+    out.update(kind=PR.KINDS.index(kind), profile=list(P["profile"]))
+    out["readings"] = [{"O": list(r["O"]), "M": list(r["M"]), "a": [list(p) for p in r["a"]],
+                        "b": [list(p) for p in r["b"]], "s": [[list(p) for p in q] for q in r["s"]],
+                        "occ": list(r["occ"]), "dn": [null(d) for d in r["dn"]], "oc": list(r["oc"])}
+                       for r in P["readings"]]
+    return out
+
+
+def expected2d(m):
+    d = PR.section_from_smp(m)
+    return {k: null(v) if not isinstance(v, list) else v for k, v in d.items()}
+
+
+def main(tool_path, out):
+    global STORE
+    if os.path.exists(out):
+        raise SystemExit("REFUSED-EXISTS " + out)
+    S = tool(tool_path)
+    STORE = os.path.join(out, "store")
+    os.makedirs(STORE)
+    idx = S.new_index({t: {"Thickness": 0.002, "Permittivity": p} for t, p in zip(S.TYPES, (4.0, 11.45, 10.0))},
+                      11.45, S.PROFILE_OF_RECORD)
+    idx["Test"] = False
+    exp, names = {}, {}
+    plan3d = [("c80", "corner-single-vertex", 80, "NONE", 80, "NONE", problem3d(0.0)),
+              ("j160", "window-junction-gap", 160, "JUNCTION-GAP", 160, "JUNCTION-GAP", problem3d(0.25, 2.0)),
+              ("raised", "corner-compound", 160, "OTHER-PLANE-METAL", 80, "NONE", problem3d(0.5)),
+              ("kbelow", "corner-fillet", 160, "BOTH", 160, "BOTH", problem3d(0.75)),
+              ("norecord", "window-plain", 80, "NONE", 80, "NONE", problem3d(1.0)),
+              ("ulp", "window-plain", 80, "NONE", 80, "NONE", problem3d(1.25)),
+              ("k160none", "window-facing-other", 80, "NONE", 80, "NONE", problem3d(1.5)),
+              ("cutdiffers", "corner-single-vertex", 80, "NONE", 80, "NONE", problem3d(1.75)),
+              ("nooc", "corner-single-vertex", 80, "NONE", 80, "NONE", problem3d(2.0))]
+    for rank, (tag, kind, K, Kc, rK, rKc, P) in enumerate(plan3d, start=1):
+        names[tag] = product(S, idx, "3D", kind, rank, K, Kc, rK, rKc, P)
+        exp[tag] = {"word": "READ", "problem": expected3d(P, kind), "raised": K > rK, "record": [rK, rKc, 1.9]}
+    for rank, (tag, K, Kc, rK, rKc, m) in enumerate(
+            [("s80", 80, "NONE", 80, "NONE", smp(S80, -1.0)), ("s160", 160, "JUNCTION-GAP", 160, "JUNCTION-GAP",
+              smp(S160, -1.5)), ("skbelow", 160, "JUNCTION-GAP", 160, "JUNCTION-GAP", smp(S80, -1.25))], start=1):
+        names[tag] = product(S, idx, "SECTION", "section", rank, K, Kc, rK, rKc, m)
+        exp[tag] = {"word": "READ", "section": expected2d(m), "raised": K > rK, "record": [rK, rKc, 1.9]}
+    for tag, word, edit in [
+            ("kbelow", "K-RECORD", lambda e: e.update(K=80, K_cause="NONE")),
+            ("skbelow", "K-RECORD", lambda e: e.update(K=80, K_cause="NONE")),
+            ("norecord", "K-RECORD", lambda e: e.update(problem=None)),
+            ("ulp", "STAMP", lambda e: e["stamps"]["profile"].update(MetalThickness=float(np.nextafter(0.1, 1.0)))),
+            ("k160none", "STAMP", lambda e: e.update(K=160)),
+            ("cutdiffers", "FIELD-TYPE", lambda e: e["problem"]["readings"][1].update(cut=4.0)),
+            ("nooc", "FIELD-TYPE", lambda e: e["problem"]["readings"][0].pop("oc"))]:
+        plant(S, idx, names[tag], edit)
+        exp[tag] = {"word": "REFUSED " + word}
+    S.write_index(STORE, idx)
+    words = S.read_library(STORE, developer=False)[1]
+    for tag, name in names.items():
+        exp[tag].update(name=name, tool_word=words.get(name))
+    with open(os.path.join(out, "expected.json"), "w") as f:
+        f.write(json.dumps(exp, sort_keys=True, indent=1, allow_nan=False) + "\n")
+    rows = []
+    for d, _, files in sorted(os.walk(out)):
+        for name in sorted(files):
+            p = os.path.join(d, name)
+            rows.append("%s\t%d\t%s" % (os.path.relpath(p, out), os.path.getsize(p), S.sha256(p)))
+    head = ["# Identification v2, package P6, lane P6b (commit b2): the synthetic test library of",
+            "# test/identificationv2/p6store/make_store.py, written by the schema lane's reference tool of record",
+            "# tools/schema2.py, sha256 %s, python %s, numpy %s. file\tbytes\tsha256"
+            % (TOOL_SHA256, platform.python_version(), np.__version__)]
+    with open(os.path.join(out, "MANIFEST.tsv"), "w") as f:
+        f.write("\n".join(head + rows) + "\n")
+    print("%d files, %d bytes; the tool's words: %s" % (len(rows), sum(int(r.split("\t")[1]) for r in rows),
+                                                        sorted(set(words.values()))))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])

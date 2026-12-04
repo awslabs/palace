@@ -309,7 +309,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     version `10a`, `MetalLaw` PEC with `CrackForm` NONE, `CurvatureTolerance` null); the
     two-dimensional matching refuses it by name, and the three-dimensional one stops by
     name until its lookup is wired. `scripts/check-identificationv2-switch` checks the
-    second seam's place and count.
+    second seam's place and count. THE LIBRARY (commit b2; on no path yet: unit cases only):
+    `identv2::ReadLibrary` reads, of every key a Version-4 index serves, its one served build
+    by the store reader's JSON-only read: the key data, the product's K record (a stored K
+    above it counted K-RAISED, never refused) and the representative's problem, a 3D entry's
+    in THE INNER FORM OF ITS READINGS fixed in `identificationv2library.hpp` (the schema
+    page's Z2 (3)), a section's from its SMP as `keys/pairs.py` reads it (its discrete part
+    in Python's own JSON bytes); a refused entry serves nobody and never stops the run. Its
+    test library `test/data/identificationv2/p6/` is synthetic (hand-made problems written
+    by the schema tool of record through `test/identificationv2/p6store/make_store.py`).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
