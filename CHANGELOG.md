@@ -276,6 +276,42 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`identificationv2foldframe.hpp`); the fold's own site table, generated from the pinned
     file. The seam calls them with the developer switch on (the entry above); with it off
     every output is unchanged.
+  - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
+    version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
+    in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
+    package's typed lists (the recorded form of P3b's claims, conductors, kept device, items,
+    section homes and its one metal query; the cut problem; THE ONE OWNER LIST with the bit
+    WHOLE_LOOP) and its constants; `identificationv2split.cpp` (an array unit, contraction
+    off) the stretches and the TRUNC_COND runs, the regions within one layer, and the capped
+    cut of a stretch at its claim bounds and P2's A10 start, slivers never dropped; the joins
+    of short pieces under the caps with the order-free rule for short - long - short (the
+    shorter joins, within tau neither) and the one-round merge of a region's units by unique
+    mutual nearness; the region template test (a region that is one TURN member of P2's
+    reading with nothing but its context within 3 R: no END, C, F, W or dielectric edge, no
+    truncation patch, no face but a parallel metal plane, whose gap it reads); the content
+    cap (the metal edge length within 3 R of a group in 3D, each sub-edge counted once; a
+    group over 60 R has each piece's zero claim measured, then ONE halving and re-merge, and
+    what stays over is served raw by its content) and the split of the non-section claims
+    from the stretches to the capped groups. The split's recorder (base 13's frozen reference
+    on 30 random dense layouts of its caps test, no port declared) and its fixtures: the unit
+    test reads them through the npy bridge and equals the reference's non-section owners;
+    the split bridge serves the C++ owners to the reference's own caps test.
+    `identificationv2cut.cpp` (an array unit, contraction off): the cut of a window and of
+    a corner member at MODEL_CUT_R by one call of the metal query (the kept edges of the own
+    and the facing sheet, each named by the device conductor of the metal under it; OWN of
+    one or two conductors, three refused; the junction gap of two conductors of one sheet
+    closer than 0.25 R; other-conductor metal of the facing sheet by an edge or by area; the
+    outer faces in the cut with their class, LEAVES-DEVICE) and THE ONE OWNER LIST (the
+    section homes copied bit for bit; the split's owners and the raw TRUNC-COND runs with
+    every end at a claim end taken as handed and every own end converted once to the kept
+    arclength, so the spans partition every chain). The recorder adds the section homes and
+    the reference's cuts; the unit test equals them. The review's follow-up: the cut's cases
+    pin the gather's 0.1 R band for the junction gap and for W1, the facing layer alone for
+    W1 by area, the facing sheet gathered in plan, the corner cut's owner, the reasons of a
+    window across a loop's start and the owner list of a loop without anchors from every
+    start; the conversion refuses a position outside its chain; the cut problem holds the
+    factor to um, set at the seam. No output, key,
+    schema or value changes with the switch on or off.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
