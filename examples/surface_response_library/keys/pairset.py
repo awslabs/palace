@@ -465,6 +465,7 @@ def narrow3d_at(t):
             A = _gap(d) if w == "gap" else _strip(d)
             B = _gap(m, P=narrow_base(r)) if w == "gap" else _strip(m, narrow_base(-r))
             out.append(("%s %s D (53-bit)" % (w, name), A, B))
+            out.append(("%s %s D, the pair reversed (53-bit)" % (w, name), B, A))
     e = 44 - math.floor(math.log2(0.5 * t))  # j: a 45-bit odd mantissa near t / 2
     j = math.ldexp(int(0.5 * t * 2.0**e) | 1, -e)
     for w, (c0, c1), make in (("gap", PR.GAP_C, _gap), ("strip", PR.STRIP_C, _strip)):
