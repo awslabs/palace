@@ -195,6 +195,30 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SaveIteration leaves the exported mesh and resolved configuration",
+                 "[basesolver][Serial]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+
+  // With a mesh exported by a previous run as the input mesh, the adapted mesh also ends
+  // with "_preprocessed" and is archived: only the mesh exported by this run stays.
+  const auto exported = temp_dir / "model_preprocessed_preprocessed.meshgz";
+  const auto adapted = temp_dir / "model_preprocessed.meshgz";
+  const auto resolved = temp_dir / "config_resolved.json";
+  for (const auto &path : {exported, adapted, resolved})
+  {
+    CreateFile(path);
+  }
+  auto iter_dir = SaveIteration(comm, temp_dir, 1, 1, exported);
+  for (const auto &path : {exported, resolved})
+  {
+    CHECK(fs::is_regular_file(fs::symlink_status(path)));
+    CHECK_FALSE(fs::exists(iter_dir / path.filename()));
+  }
+  CHECK(fs::is_symlink(adapted));
+}
+
 TEST_CASE_METHOD(palace::test::SharedTempDir, "SaveIteration handles directories",
                  "[basesolver][Serial]")
 {

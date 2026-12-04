@@ -72,6 +72,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boundary condition, as the other simulation types do, instead of adding the terms of
     each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - `config["Model"]["ExportPrerefinedMesh"]` now saves the mesh to the output directory, as
+    an adapted mesh is saved (`<mesh>_preprocessed.meshgz`, or `.mesh` without `zlib`),
+    instead of next to the input mesh, where the write could fail or replace the mesh
+    exported by another simulation. `SaveAdaptIterations` leaves it in the top-level output
+    directory. SchemaVer 6-6-2 [PR 1344](https://github.com/awslabs/palace/pull/1344).
 
 #### Performance Improvements
 
