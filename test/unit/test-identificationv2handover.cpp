@@ -245,6 +245,14 @@ TEST_CASE("IdentificationV2 handover: the run's answers, runs, tier-3 answers an
   CHECK_THAT(h.summary, ContainsSubstring("WEDGE 4 nodes of 1 tier-3 owners"));
   planted.owners[3].problem.own = {0};
   CHECK_THAT(planted.Run().summary, ContainsSubstring("input refusals 0 (reading pairs 0"));
+  // Two cells of equal answer one ulp apart are two runs (12.6: s_hi equal to the next
+  // s_lo bit for bit; P6-R64).
+  planted.stations.s_lo[1] = std::nextafter(1.0, 2.0);
+  const auto gap = planted.Run();
+  REQUIRE(gap.runs.size() == 4);
+  CHECK(gap.runs[1].s_hi == 1.0);
+  CHECK(gap.runs[2].s_lo == std::nextafter(1.0, 2.0));
+  CHECK(gap.runs[2].answer.reason == LookupReason::kServed);
 }
 
 TEST_CASE("IdentificationV2 handover: the runs keyed by (claim kind, stretch); a tier-1 "

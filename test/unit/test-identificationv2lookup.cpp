@@ -664,6 +664,24 @@ TEST_CASE(
   CHECK(a.refused_serving == 0);
 }
 
+TEST_CASE(
+    "IdentificationV2 lookup: a pair the finder admits but the distance puts beyond t "
+    "is no candidate (M2; P6-R64)",
+    "[identificationv2][lookup][Serial]")
+{
+  const double t = kMatchingToleranceR;
+  const auto rep = Straight(t + 1.0e-7), member = Straight(0.0);
+  REQUIRE(BucketKey3D(rep, t) == BucketKey3D(member, t));
+  REQUIRE(FinderAdmits3D(FinderNumbers3D(rep, 0), FinderNumbers3D(member, 0), t));
+  REQUIRE(!Within3D(member, 0, rep, 0, t).within);
+  const auto library = Planted({Entry3D("r1", 1, rep)});
+  LibraryLookup lookup(library, {}, OneContact);
+  const auto a = lookup.Find3D(Owner(member), OnConductor3);
+  CHECK(LookupReasonCode(a.reason) == "NO-MODEL");
+  CHECK(a.candidates.empty());
+  CHECK(a.refused.empty());
+}
+
 TEST_CASE("IdentificationV2 lookup: a refused pair ranked after a station's first WALL "
           "cannot change the serving entry (P6-R55, R64)",
           "[identificationv2][lookup][Serial]")
