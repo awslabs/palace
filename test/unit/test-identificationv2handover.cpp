@@ -341,6 +341,14 @@ TEST_CASE("IdentificationV2 handover: the WEDGE test takes the chain's metal sid
   square.n_metal[0] = {1, 0, 0};
   h = planted.Run();
   CHECK(h.owners[0].reason == LookupReason::kInputRefused);
+  // A repeated node (a zero-length piece): no turn, its side never read, nothing refused.
+  PlantedRun repeated;
+  auto &open = repeated.chains[1];
+  open.x = {{0, 0, 0}, {1, 0, 0}, {1, 0, 0}, {1, -1, 0}};
+  open.xi = {0, 1, 1, 2}, open.n_metal = {{0, 1, 0}, {0, 0, 0}, {1, 0, 0}};
+  h = repeated.Run();
+  CHECK(h.owners[1].reason == LookupReason::kNoModel);
+  CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 8, 8, 8});
 }
 
 TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4; P6-R55)",

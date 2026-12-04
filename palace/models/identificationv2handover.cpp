@@ -101,6 +101,11 @@ void AddWedgeNodes(HandOver &h, const OwnerSpans &spans, std::size_t o,
       }
       const std::size_t piece = (j + n - 1) % n;  // the incoming piece
       const auto &p = chain.x[piece], &v = chain.x[j], &q = chain.x[(j + 1) % n];
+      const int turn = ExactTurnSign(p.data(), v.data(), q.data());
+      if (turn == 0)
+      {
+        continue;  // straight, or a repeated node: never convex, its side not read
+      }
       const int side = ExactSideSign(p.data(), v.data(), chain.n_metal.at(piece).data());
       if (side == 0)
       {
@@ -108,7 +113,7 @@ void AddWedgeNodes(HandOver &h, const OwnerSpans &spans, std::size_t o,
                                " piece " + std::to_string(piece) +
                                ": n_metal along the piece, its metal side undecided");
       }
-      if (ExactTurnSign(p.data(), v.data(), q.data()) * side > 0)
+      if (turn * side > 0)
       {
         h.wedge.push_back({c, xi});
       }
