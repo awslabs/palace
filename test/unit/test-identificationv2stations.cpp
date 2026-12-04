@@ -111,3 +111,109 @@ TEST_CASE("IdentificationV2 stations: p + 1 and p + 2 stations tile every sub-in
     }
   }
 }
+
+namespace
+{
+// A closed square wall of half-width a in the section frame as the builder draws it
+// (sections2d drive.perimeter_xy: counterclockwise from (-a, -a)), its knots at perimeter
+// coordinates `s` (ascending in [0, 8a)), each knot's group: `contacts` = (s0, s1, group).
+struct SectionWall
+{
+  std::vector<double> xy;
+  std::vector<int> group;
+};
+std::array<double, 2> PerimeterPoint(double a, double s)
+{
+  s = std::fmod(s, 8.0 * a);
+  if (s < 2.0 * a)
+  {
+    return {-a + s, -a};
+  }
+  if (s < 4.0 * a)
+  {
+    return {a, -a + (s - 2.0 * a)};
+  }
+  if (s < 6.0 * a)
+  {
+    return {a - (s - 4.0 * a), a};
+  }
+  return {-a, a - (s - 6.0 * a)};
+}
+SectionWall SquareWall(double a, int per_side,
+                       const std::vector<std::array<double, 3>> &contacts)
+{
+  std::set<double> s;
+  for (int k = 0; k < 4 * per_side; k++)
+  {
+    s.insert(2.0 * a * k / per_side);
+  }
+  for (const auto &c : contacts)
+  {
+    s.insert(c[0]);
+    s.insert(c[1]);
+  }
+  SectionWall w;
+  for (const double x : s)
+  {
+    const auto p = PerimeterPoint(a, x);
+    w.xy.insert(w.xy.end(), p.begin(), p.end());
+    int g = -1;
+    for (const auto &c : contacts)
+    {
+      g = (x >= c[0] && x <= c[1]) ? static_cast<int>(c[2]) : g;
+    }
+    w.group.push_back(g);
+  }
+  return w;
+}
+}  // namespace
+
+TEST_CASE("IdentificationV2 stations: a section wall's sub-segments and seeds",
+          "[identificationv2][Serial]")
+{
+  // a = 3 um, 6 knots a side; the own film on the right side (y in [0, 0.1]: s in [9, 9.1],
+  // group 1) and a ground film on the left side (s in [20.9, 21], group 0). Breaks: the 4
+  // corners and the 4 ends of the 2 contact runs: 8 sub-segments, each straight, t from 0
+  // to 1 ascending, its inward normal toward the square's inside.
+  const double a = 3.0;
+  const auto w = SquareWall(a, 6, {{9.0, 9.1, 1.0}, {20.9, 21.0, 0.0}});
+  const auto subs = WallSubSegments(w.xy, w.group);
+  REQUIRE(subs.size() == 8);
+  const std::size_t n = w.group.size();
+  std::size_t total = 0;
+  for (const auto &s : subs)
+  {
+    total += s.segments;
+    REQUIRE(s.t.size() == s.segments + 1);
+    CHECK(s.t.front() == 0.0);
+    CHECK(s.t.back() == 1.0);
+    for (std::size_t j = 1; j < s.t.size(); j++)
+    {
+      CHECK(s.t[j] > s.t[j - 1]);
+    }
+    const std::size_t first = s.first, last = (s.first + s.segments) % n;
+    const double mx = 0.5 * (w.xy[2 * first] + w.xy[2 * last]),
+                 my = 0.5 * (w.xy[2 * first + 1] + w.xy[2 * last + 1]);
+    CHECK(s.inward[0] * (0.0 - mx) + s.inward[1] * (0.0 - my) > 0.0);
+    CHECK(std::abs(std::hypot(s.inward[0], s.inward[1]) - 1.0) <= 1.0e-15);
+  }
+  CHECK(total == n);
+  // The placement (design note 7.3): a station at (5, 2, 0.5) with tangent +x, the metal on
+  // its left (n = +y), s_z = -1 (a mirrored substrate side): the knot (x, y) goes to (5, 2
+  // + x, 0.5 - y) x 2 (the length scale).
+  Station st;
+  st.point = {5.0, 2.0, 0.5};
+  st.tangent = {1.0, 0.0, 0.0};
+  const auto f = FrameOfStation(st, 1, -1);
+  const double knot[2] = {1.5, -0.25};
+  CHECK(PlacedKnot(f, knot, 2.0) == std::array<double, 3>{10.0, 7.0, 1.5});
+  CHECK(FrameOfStation(st, -1, 1).normal == std::array<double, 3>{-0.0, -1.0, 0.0});
+  CHECK_THROWS(FrameOfStation(st, 0, 1));
+  const auto seeds = SubSegmentSeeds({0, 0, 0}, {4, 0, 0}, {0, 1, 0}, 0.5);
+  CHECK(seeds[0] == std::array<double, 3>{1.0, 1.0, 0.0});
+  CHECK(seeds[1] == std::array<double, 3>{3.0, 1.0, 0.0});
+  // A wall with a zero-length segment or under three knots is refused.
+  CHECK_THROWS(WallSubSegments(std::vector<double>{0, 0, 1, 0}, std::vector<int>{-1, -1}));
+  CHECK_THROWS(WallSubSegments(std::vector<double>{0, 0, 1, 0, 1, 0, 0, 1},
+                               std::vector<int>{-1, -1, -1, -1}));
+}

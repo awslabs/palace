@@ -69,6 +69,47 @@ std::vector<Station> MakeStations(std::span<const double> polyline,
                                   std::span<const double> arclengths,
                                   std::span<const double> breakpoints, int order);
 
+// A STATION'S FRAME (design note 7.3): its point p_j, n = MetalSide (e_z x t) / |e_z x t|
+// (in plan, toward the key's metal side: own metal at x > 0 in the section frame) and up =
+// s_z e_z (s_z = +1 where the owner's sheet's substrate side is the entry's, page B, H2;
+// P6-R33). A knot (x, y) is placed at (p_j + x n + y up) x length_scale (um to the mesh's
+// unit).
+struct StationFrame
+{
+  std::array<double, 3> origin{}, normal{}, up{};
+};
+StationFrame FrameOfStation(const Station &station, int metal_side, int s_z);
+std::array<double, 3> PlacedKnot(const StationFrame &frame, const double *xy,
+                                 double length_scale);
+
+// THE WALL'S SUB-SEGMENTS (design note 7.3, 7.4 (1)): the closed wall (segment k: knot k ->
+// k + 1 mod n) cut into maximal straight runs of segments, broken at every knot where the
+// direction turns (|d_a x d_b| > kWallTurnBar |d_a| |d_b| or d_a . d_b <= 0) and at both
+// ends of every contact run (a knot of group >= 0 whose neighbour is of another group:
+// where a cracked sheet can cross the wall, which the walk never crosses). Per sub-segment:
+// its first knot and segment count, each of its knots' parameter t on it (0 at the first, 1
+// at the last, the projection between), its unit inward normal in the section frame (the
+// knots run counterclockwise: page N5). The same for every station. Throws on a wall with
+// no break, fewer than three knots or a segment of zero length.
+inline constexpr double kWallTurnBar = 1.0e-12;
+struct WallSubSegment
+{
+  std::size_t first = 0, segments = 0;
+  std::vector<double> t;
+  std::array<double, 2> inward{};
+};
+std::vector<WallSubSegment> WallSubSegments(std::span<const double> xy,
+                                            std::span<const int> group);
+
+// THE SEEDS OF A PLACED SUB-SEGMENT P0 -> P1 (mesh units; design note 19.4 in 1D): the
+// points P0 + 2 tau (d + m) and P1 + 2 tau (-d + m), d = (P1 - P0) / |P1 - P0| and m the
+// placed inward normal: each 2 tau inside the sub-segment and toward the wall's inside, so
+// that it is located off the crack or face the sub-segment ends on or lies in.
+std::array<std::array<double, 3>, 2> SubSegmentSeeds(const std::array<double, 3> &p0,
+                                                     const std::array<double, 3> &p1,
+                                                     const std::array<double, 3> &inward,
+                                                     double tau);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_STATIONS_HPP

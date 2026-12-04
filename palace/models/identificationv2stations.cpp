@@ -206,4 +206,108 @@ std::vector<Station> MakeStations(std::span<const double> polyline,
   return out;
 }
 
+StationFrame FrameOfStation(const Station &station, int metal_side, int s_z)
+{
+  const auto &t = station.tangent;
+  const double c = std::sqrt(t[0] * t[0] + t[1] * t[1]);
+  if (!(c > 0.0) || (metal_side != 1 && metal_side != -1) || (s_z != 1 && s_z != -1))
+  {
+    throw std::invalid_argument("FrameOfStation: a tangent in plan, sides of +1 or -1");
+  }
+  StationFrame f;
+  f.origin = station.point;
+  f.normal = {-metal_side * t[1] / c, metal_side * t[0] / c, 0.0};
+  f.up = {0.0, 0.0, static_cast<double>(s_z)};
+  return f;
+}
+
+std::array<double, 3> PlacedKnot(const StationFrame &frame, const double *xy,
+                                 double length_scale)
+{
+  std::array<double, 3> x;
+  for (int c = 0; c < 3; c++)
+  {
+    x[c] = (frame.origin[c] + xy[0] * frame.normal[c] + xy[1] * frame.up[c]) * length_scale;
+  }
+  return x;
+}
+
+std::vector<WallSubSegment> WallSubSegments(std::span<const double> xy,
+                                            std::span<const int> group)
+{
+  const std::size_t n = xy.size() / 2;
+  if (n < 3 || group.size() != n)
+  {
+    throw std::invalid_argument("WallSubSegments: three knots or more, a group each");
+  }
+  const auto dir = [&](std::size_t k) -> std::array<double, 2>
+  {
+    const std::size_t j = (k + 1) % n;
+    return {xy[2 * j] - xy[2 * k], xy[2 * j + 1] - xy[2 * k + 1]};
+  };
+  std::vector<std::size_t> breaks;
+  for (std::size_t k = 0; k < n; k++)
+  {
+    const auto a = dir((k + n - 1) % n), b = dir(k);
+    const double la = std::hypot(a[0], a[1]), lb = std::hypot(b[0], b[1]);
+    if (!(la > 0.0) || !(lb > 0.0))
+    {
+      throw std::invalid_argument("WallSubSegments: a wall segment of zero length");
+    }
+    const bool turn = std::abs(a[0] * b[1] - a[1] * b[0]) > kWallTurnBar * la * lb ||
+                      a[0] * b[0] + a[1] * b[1] <= 0.0;
+    const int g = group[k];
+    const bool contact = g >= 0 && (group[(k + n - 1) % n] != g || group[(k + 1) % n] != g);
+    if (turn || contact)
+    {
+      breaks.push_back(k);
+    }
+  }
+  if (breaks.empty())
+  {
+    throw std::invalid_argument("WallSubSegments: a wall with no break");
+  }
+  std::vector<WallSubSegment> out;
+  for (std::size_t i = 0; i < breaks.size(); i++)
+  {
+    WallSubSegment s;
+    s.first = breaks[i];
+    const std::size_t next = breaks[(i + 1) % breaks.size()];
+    s.segments = (next + n - s.first) % n;
+    s.segments = (s.segments == 0) ? n : s.segments;
+    const std::size_t last = (s.first + s.segments) % n;
+    const double ax = xy[2 * s.first], ay = xy[2 * s.first + 1];
+    const double dx = xy[2 * last] - ax, dy = xy[2 * last + 1] - ay;
+    const double d2 = dx * dx + dy * dy, length = std::sqrt(d2);
+    for (std::size_t j = 0; j <= s.segments; j++)
+    {
+      const std::size_t k = (s.first + j) % n;
+      s.t.push_back((j == 0) ? 0.0
+                    : (j == s.segments)
+                        ? 1.0
+                        : ((xy[2 * k] - ax) * dx + (xy[2 * k + 1] - ay) * dy) / d2);
+    }
+    s.inward = {-dy / length, dx / length};
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+std::array<std::array<double, 3>, 2> SubSegmentSeeds(const std::array<double, 3> &p0,
+                                                     const std::array<double, 3> &p1,
+                                                     const std::array<double, 3> &inward,
+                                                     double tau)
+{
+  std::array<double, 3> d = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+  const double length = std::sqrt(Dot(d, d));
+  std::array<std::array<double, 3>, 2> seeds;
+  for (int c = 0; c < 3; c++)
+  {
+    d[c] /= length;
+    seeds[0][c] = p0[c] + 2.0 * tau * (d[c] + inward[c]);
+    seeds[1][c] = p1[c] + 2.0 * tau * (-d[c] + inward[c]);
+  }
+  return seeds;
+}
+
 }  // namespace palace::identv2
