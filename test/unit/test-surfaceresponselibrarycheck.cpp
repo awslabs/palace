@@ -1147,4 +1147,46 @@ TEST_CASE_METHOD(
 #endif
 }
 
+TEST_CASE("Library load check names a sheet Palace applies in magnetostatic runs only",
+          "[surfaceresponselibrarycheck][Serial]")
+{
+  // Ruling SC-R1: a boundary listed as Superconductor (or as a FluxLoop film) and not
+  // metal in the run is applied by Palace in magnetostatic runs only: in an electrostatic,
+  // eigenmode or driven run the load check names it once per attribute; a note only.
+  auto Config = [](ProblemType type)
+  {
+    IoData iodata(Units(1.0, 1.0));
+    iodata.problem.type = type;
+    iodata.boundaries.superconductor.resize(1);
+    iodata.boundaries.superconductor[0].attributes = {7};
+    return iodata;
+  };
+  const std::string tail = ": applied by Palace in magnetostatic runs only: not metal in "
+                           "this run: declare an Impedance with Ls or a perfect conductor "
+                           "(Ground or Terminal in an electrostatic run)";
+  SECTION("a Superconductor-only sheet in an electrostatic run")
+  {
+    const auto lines = MagnetostaticOnlySheetLines(Config(ProblemType::ELECTROSTATIC));
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "  Superconductor boundary attribute 7" + tail);
+  }
+  SECTION("a Superconductor-only sheet in an eigenmode run")
+  {
+    auto iodata = Config(ProblemType::EIGENMODE);
+    iodata.boundaries.fluxloop[1].film_attributes = {7, 9};  // once per attribute
+    const auto lines = MagnetostaticOnlySheetLines(iodata);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "  Superconductor and FluxLoop film boundary attribute 7" + tail);
+    CHECK(lines[1] == "  FluxLoop film boundary attribute 9" + tail);
+  }
+  SECTION("no line for a metal sheet or a magnetostatic run")
+  {
+    auto metal = Config(ProblemType::DRIVEN);
+    metal.boundaries.pec.attributes = {7};
+    CHECK(MagnetostaticOnlySheetLines(metal).empty());
+    CHECK(MagnetostaticOnlySheetLines(Config(ProblemType::MAGNETOSTATIC)).empty());
+    CHECK(MagnetostaticOnlySheetLines(Config(ProblemType::DRIVEN)).size() == 1);
+  }
+}
+
 }  // namespace palace

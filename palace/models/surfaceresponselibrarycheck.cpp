@@ -14,6 +14,7 @@
 #include "models/surfaceparticipationtable.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
+#include "utils/metaledge.hpp"
 
 namespace palace
 {
@@ -818,6 +819,50 @@ std::string LibraryCheckMessage(const LibraryCheckReport &report,
     message += "  -> WARNING: the run goes on unverified" + unless + "\n";
   }
   return message;
+}
+
+std::vector<std::string> MagnetostaticOnlySheetLines(const IoData &iodata)
+{
+  const auto type = iodata.problem.type;
+  if (type != ProblemType::ELECTROSTATIC && type != ProblemType::EIGENMODE &&
+      type != ProblemType::DRIVEN)
+  {
+    return {};
+  }
+  const auto metal = MetalBoundaryConditionsByAttribute(iodata.boundaries);
+  std::map<int, std::vector<std::string>> kinds;  // per attribute, sorted
+  auto Add = [&](const std::vector<int> &attributes, const char *kind)
+  {
+    for (const int attribute : attributes)
+    {
+      auto &k = kinds[attribute];
+      if (!metal.contains(attribute) && std::find(k.begin(), k.end(), kind) == k.end())
+      {
+        k.emplace_back(kind);
+      }
+    }
+  };
+  for (const auto &sheet : iodata.boundaries.superconductor)
+  {
+    Add(sheet.attributes, "Superconductor");
+  }
+  for (const auto &entry : iodata.boundaries.fluxloop)
+  {
+    Add(entry.second.film_attributes, "FluxLoop film");
+  }
+  std::vector<std::string> lines;
+  for (const auto &[attribute, k] : kinds)
+  {
+    if (!k.empty())
+    {
+      lines.push_back(fmt::format(
+          "  {} boundary attribute {}: applied by Palace in magnetostatic runs only: not "
+          "metal in this run: declare an Impedance with Ls or a perfect conductor (Ground "
+          "or Terminal in an electrostatic run)",
+          fmt::join(k, " and "), attribute));
+    }
+  }
+  return lines;
 }
 
 void RecordLibraryMismatch(

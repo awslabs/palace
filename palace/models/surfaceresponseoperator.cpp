@@ -3258,6 +3258,10 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     const auto report = JudgeLibraryRows(std::move(rows), targets);
     message =
         LibraryCheckMessage(report, inputs, "at load (before the mesh)", substrate_line);
+    for (const auto &line : MagnetostaticOnlySheetLines(iodata))  // SC-R1: a note
+    {
+      message += line + "\n";
+    }
     // A conditional verdict (a material that stops the run after the mesh if it touches
     // the corrected metal) is a warning too.
     level = report.stop ? 2 : report.Empty() && substrate_line.conditional.empty() ? 0 : 1;
