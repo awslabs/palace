@@ -156,6 +156,10 @@ PALACE_ENUM_STRING_DEFINE(Device, {{Device::CPU, "CPU"},
 PALACE_ENUM_STRING_DEFINE(InactivePortMode, {{InactivePortMode::OPEN, "Open"},
                                              {InactivePortMode::SHORT, "Short"}})
 
+PALACE_ENUM_STRING_DEFINE(EnvironmentCondensation,
+                          {{EnvironmentCondensation::MONOLITHIC, "Monolithic"},
+                           {EnvironmentCondensation::HIERARCHICAL, "Hierarchical"}})
+
 #undef PALACE_ENUM_STRING_DEFINE
 
 }  // namespace palace

@@ -674,6 +674,8 @@ json IoData::ConcretizeDefaults(const IoData &iodata, json config)
       j_sub["Environment"]["Attributes"] = sub.environment_attributes;
     }
     Concretize(j_sub, "SaveModel", sub.save_model);
+    Concretize(j_sub, "Condensation", ToString(sub.condensation));
+    Concretize(j_sub, "LeafSize", sub.leaf_size);
   }
 
   if (config.contains("Domains"))

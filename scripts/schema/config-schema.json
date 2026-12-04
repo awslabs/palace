@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-2-1",
+  "$id": "urn:palace:schema:6-2-2",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2461,6 +2461,20 @@
         }
       ]
     },
+    "EnvironmentCondensation": {
+      "type": "string",
+      "description": "How an offline driven substructuring condenses its environment onto the interface.",
+      "oneOf": [
+        {
+          "const": "Monolithic",
+          "description": "One partial factorization of the whole environment by the sparse direct solver. MUMPS analyzes it on one process, which holds the structure of the whole environment."
+        },
+        {
+          "const": "Hierarchical",
+          "description": "Over the tree of a nested dissection of the partition of the environment over the processes: each group of processes of at most \"LeafSize\" unknowns is condensed by MUMPS onto its boundary, and the separators above them are eliminated densely, level by level (by ScaLAPACK), so that no process analyzes the whole environment or holds arrays of its size. It needs MUMPS, and keeps no factors of the environment, so it is for adaptive sweeps ([`/Solver/Driven/AdaptiveTol`](@ref config-solver-driven-adaptivetol))."
+        }
+      ]
+    },
     "InactivePortMode": {
       "type": "string",
       "description": "Boundary condition applied to an inactive surface current port during the magnetostatic inductance matrix sweep.",
@@ -3477,6 +3491,17 @@
           "type": "boolean",
           "description": "Whether an offline run, without \"ModelFile\", saves its model of the environment for online runs.",
           "default": true
+        },
+        "Condensation": {
+          "$ref": "#/$defs/EnvironmentCondensation",
+          "description": "How an offline driven run condenses the environment.",
+          "default": "Monolithic"
+        },
+        "LeafSize": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "The largest number of unknowns of a group of processes in the nested dissection of the environment of a driven run, with \"Condensation\": \"Hierarchical\", or for MUMPS with a parallel [`/Solver/Linear/ColumnOrdering`](@ref config-solver-linear-columnordering): the bisection of the processes stops at a group of at most this many unknowns, or at a single process, which may hold more.",
+          "default": 5000000
         }
       }
     },

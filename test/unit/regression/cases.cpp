@@ -3333,6 +3333,40 @@ TEST_CASE("substructuring_driven_box_region_order3", "[Serial][Parallel][Regress
                                   "online_region_order3", opts);
 }
 
+// substructuring_driven_adaptive with the environment condensed hierarchically, over the
+// tree of a nested dissection of its partition with leaves of one process: the online run
+// against the same references.
+TEST_CASE("substructuring_driven_adaptive_hierarchical", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_adaptive_hierarchical";
+  opts.setup_config = "driven_offline_adaptive_hierarchical.json";
+  palace::test::RunRegressionCase("substructuring_driven", "driven_online_adaptive.json",
+                                  "online_adaptive", opts);
+}
+
+// substructuring_driven_wave_online against a rational model of the environment, which
+// holds the wave port, condensed hierarchically (the modal unknowns of the port in the
+// root's separator), with leaves of one process: the online run against the same
+// references.
+TEST_CASE("substructuring_driven_wave_online_hierarchical",
+          "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-22;
+  opts.linear_solver_policy = force_default_solver;
+  opts.paraview_fields = false;
+  opts.stage = "online_hierarchical";
+  opts.setup_config = "driven_wave_offline_adaptive_hierarchical.json";
+  palace::test::RunRegressionCase("substructuring_driven_wave", "driven_wave_online.json",
+                                  "online", opts);
+}
+
 #endif
 
 #endif

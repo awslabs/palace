@@ -192,9 +192,9 @@ avoids oversubscribing cores. Driven runs follow the same `"ColumnOrdering"`, wi
 solvers of [Driven problems](#Driven-problems), except that with `"ParMETIS"` or `"PTScotch"` MUMPS
 is given the environment ordered by *Palace*, in parallel (also when *Palace* is built without
 them): by nested dissection of the partition of the environment over the processes, groups of
-processes (of at most 5 million unknowns) ordering jointly with METIS the unknowns they alone hold,
-so that MUMPS's host does not order the whole environment (its analysis is sequential, with a Schur
-complement).
+processes (of at most `"LeafSize"` unknowns, 5 million by default) ordering jointly with METIS the
+unknowns they alone hold, so that MUMPS's host does not order the whole environment (its analysis is
+sequential, with a Schur complement).
 
 ## Magnetostatics
 
@@ -244,11 +244,16 @@ the condensed voltages of the environment's lumped ports and wave port overlaps 
 factored system, so that its Schur complement holds them all, and an adaptive sweep, which needs no
 more of it, lets MUMPS discard its factors as it factors (about half of its memory). MUMPS factors
 the environment at full rank: block low-rank compression at round-off would save little of its
-factors, and would take memory on every process in proportion to the whole environment. The region
-is then solved against them, factored once per frequency for all excitations. Lumped ports,
-impedance, absorbing and conductivity boundaries, and lossy materials may lie in the region, in the
-environment, or on both sides, and wave ports inside either side, away from the interface (the modal
-terms of the environment's border its factorization).
+factors, and would take memory on every process in proportion to the whole environment. With
+`"Condensation": "Hierarchical"`, an adaptive sweep condenses the environment over the tree of that
+nested dissection instead (see [Solvers](#Solvers)): MUMPS condenses each group of processes onto
+its boundary, discarding the factors, and the separators above them are eliminated densely (by
+ScaLAPACK), level by level, each on the processes below it, so that no process analyzes the whole
+environment or holds arrays of its size, as MUMPS does for one partial factorization of the whole.
+The region is then solved against the condensed environment, factored once per frequency for all
+excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and lossy materials may
+lie in the region, in the environment, or on both sides, and wave ports inside either side, away
+from the interface (the modal terms of the environment's border its factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be

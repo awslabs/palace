@@ -1506,6 +1506,13 @@ public:
   // Palace in parallel, which takes METIS alone (see NestedDissection).
   bool parallel_ordering = false;
 
+  // How an offline driven run condenses the environment: by one partial factorization of
+  // the whole, or hierarchically, over the tree of a nested dissection of its partition
+  // over the processes (see HierarchicalSchurSolver). The tree's groups of processes hold
+  // at most leaf_size unknowns, or are single processes (see kNestedDissectionLeafRows).
+  EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
+  long long leaf_size = 5000000;
+
   SubstructuringData() = default;
   SubstructuringData(const json &substructuring);
 };

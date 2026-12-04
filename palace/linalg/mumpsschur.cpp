@@ -34,12 +34,12 @@ MumpsSchurSolverT<T>::MumpsSchurSolverT(
     MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol, bool refactor, bool spd,
     std::vector<int> rows, SymbolicFactorization ordering, int block, int grid_rows,
-    int grid_cols, bool discard, std::vector<MUMPS_INT> perm_in)
-  : comm(comm), refactor(refactor), spd(spd), discard(discard), ordering(ordering),
-    n_glob(n_glob), n_loc(n_loc), n_schur(static_cast<int>(schur_vars.size())),
-    nprow(grid_rows), npcol(grid_cols), mb(block), rows(std::move(rows)),
-    irn(std::move(A.irn)), jcn(std::move(A.jcn)), perm(std::move(perm_in)),
-    val(std::move(A.val)), blr_tol(blr_tol)
+    int grid_cols, bool discard, std::vector<MUMPS_INT> perm_in, bool print)
+  : comm(comm), refactor(refactor), spd(spd), discard(discard), print(print),
+    ordering(ordering), n_glob(n_glob), n_loc(n_loc),
+    n_schur(static_cast<int>(schur_vars.size())), nprow(grid_rows), npcol(grid_cols),
+    mb(block), rows(std::move(rows)), irn(std::move(A.irn)), jcn(std::move(A.jcn)),
+    perm(std::move(perm_in)), val(std::move(A.val)), blr_tol(blr_tol)
 {
   // Parent vectors if any rank gives rows (a rank with no local rows gives none).
   int mine = !this->rows.empty();
@@ -284,7 +284,7 @@ void MumpsSchurSolverT<T>::Factor()
       v *= scale;  // Schur(A / s) = S / s
     }
   }
-  if (!factored)
+  if (!factored && print)
   {
     // INFOG(21/22), (18/19), (16/17): memory used, allocated and estimated, max per rank /
     // total (MB); INFOG(29/35): theoretical / effective factor entries (BLR).

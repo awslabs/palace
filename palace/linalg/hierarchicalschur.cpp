@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 extern "C"
 {
@@ -260,7 +261,7 @@ template <typename T>
 HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
     const std::vector<HYPRE_BigInt> &schur_vars, const NestedDissectionOrder &tree,
-    int block)
+    SymbolicFactorization ordering, int block)
   : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())), val(std::move(A.val))
 {
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
@@ -618,6 +619,7 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
 
   // The leaf's system: its interior, numbered by its processes in order, then its
   // boundary, with its entries in that numbering (lower triangle, 1-based).
+  const long peak0 = memory_reporting::GetPeakMemory();
   const int nb = static_cast<int>(boundary.size());
   if (nb > 0 && n_interior > 0)
   {
@@ -656,10 +658,36 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
     leaf = std::make_unique<MumpsSchurSolverT<T>>(
         leaf_comm, n_interior + nb, nl, std::move(coo), leaf_schur, 0.0, true, false,
-        std::vector<int>{}, SymbolicFactorization::DEFAULT, mb, leaf_grid->NumProcessRows(),
-        leaf_grid->NumProcessCols(), true);
+        std::vector<int>{}, ordering, mb, leaf_grid->NumProcessRows(),
+        leaf_grid->NumProcessCols(), true, std::vector<MUMPS_INT>{}, false);
   }
+  const long peak1 = memory_reporting::GetPeakMemory();
   Factor(true);
+
+  // The growth of the peak memory of the processes in the leaves' analyses and first
+  // factorizations, and in the first eliminations of the fronts, with the largest front.
+  const long peak2 = memory_reporting::GetPeakMemory();
+  double grow[4] = {static_cast<double>(peak1 - peak0), static_cast<double>(peak2 - peak1),
+                    static_cast<double>(peak2), 0.0},
+         grow_max[4] = {}, grow_sum[4] = {};
+  for (const auto &node : nodes)
+  {
+    grow[3] = std::max(grow[3], static_cast<double>(node.V.size() + node.B.size()));
+  }
+  MPI_Reduce(grow, grow_max, 4, MPI_DOUBLE, MPI_MAX, 0, comm);
+  MPI_Reduce(grow, grow_sum, 4, MPI_DOUBLE, MPI_SUM, 0, comm);
+  using memory_reporting::FormatBytes;
+  const int np = Mpi::Size(comm);
+  Mpi::Print(
+      comm,
+      " Hierarchical condensation: {:d} {}, fronts in {:d} level{} of up to {:d} rows; "
+      "peak memory per rank: leaves +{} max, +{} avg; fronts +{} max, +{} avg (to {} "
+      "max, {} avg)\n",
+      num_leaves, (num_leaves > 1) ? "leaves" : "leaf", levels, (levels > 1) ? "s" : "",
+      static_cast<long long>(grow_max[3]), FormatBytes(grow_max[0]),
+      FormatBytes(grow_sum[0] / np), FormatBytes(grow_max[1]),
+      FormatBytes(grow_sum[1] / np), FormatBytes(grow_max[2]),
+      FormatBytes(grow_sum[2] / np));
 }
 
 template <typename T>

@@ -65,6 +65,7 @@ PALACE_JSON_SERIALIZE_ENUM(Orthogonalization)
 PALACE_JSON_SERIALIZE_ENUM(DomainOrthogonalizationWeight)
 PALACE_JSON_SERIALIZE_ENUM(Device)
 PALACE_JSON_SERIALIZE_ENUM(InactivePortMode)
+PALACE_JSON_SERIALIZE_ENUM(EnvironmentCondensation)
 }  // namespace palace
 
 namespace palace::config
@@ -2047,6 +2048,8 @@ SubstructuringData::SubstructuringData(const json &substructuring)
   }
   model_file = substructuring.value("ModelFile", model_file);
   save_model = substructuring.value("SaveModel", save_model);
+  condensation = substructuring.value("Condensation", condensation);
+  leaf_size = substructuring.value("LeafSize", leaf_size);
 }
 
 SolverData::SolverData(const json &solver)

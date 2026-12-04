@@ -154,10 +154,12 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
 {
   // An exact sweep expands the environment's part of its solutions, an adaptive one needs
   // only the records: the environment's factors are discarded. A parallel ordering orders
-  // the environment by nested dissection of its partition.
+  // the environment by nested dissection of its partition, over whose tree a hierarchical
+  // condensation condenses it.
   ds = std::make_unique<DrivenSubstructure>(
       space_op, sub.region_attributes, sub.environment_attributes, sub.direct_solver,
-      iodata.solver.linear.sym_factorization, !adaptive_sweep, sub.parallel_ordering);
+      iodata.solver.linear.sym_factorization, !adaptive_sweep, sub.parallel_ordering,
+      sub.condensation, sub.leaf_size);
   nG = ds->GetInterface().size;
   MFEM_VERIFY(nG > 0, "The substructuring interface holds no unknowns, as of a region "
                       "enclosed by PEC: the region does not couple to the environment, so "

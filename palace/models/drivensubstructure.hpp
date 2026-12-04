@@ -15,6 +15,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
+#include "linalg/nesteddissection.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
 #include "linalg/vector.hpp"
@@ -211,12 +212,18 @@ public:
   // ExpandEnvironment; without, Condense needs only its Schur complement, so MUMPS discards
   // them during the factorization. With nested_dissection, MUMPS is given the environment
   // ordered in parallel, by nested dissection of its partition over the processes (see
-  // NestedDissection), in place of ordering it on its host alone.
-  DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
-                     const std::vector<int> &environment_attributes,
-                     LinearSolver solver = LinearSolver::DEFAULT,
-                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
-                     bool expand = true, bool nested_dissection = false);
+  // NestedDissection), in place of ordering it on its host alone. With a hierarchical
+  // condensation, the environment is condensed over the tree of that nested dissection
+  // instead (see HierarchicalSchurSolver), by MUMPS on its leaves, without expand. The
+  // tree's groups of processes hold at most leaf_rows rows, or are single processes.
+  DrivenSubstructure(
+      SpaceOperator &space_op, const std::vector<int> &region_attributes,
+      const std::vector<int> &environment_attributes,
+      LinearSolver solver = LinearSolver::DEFAULT,
+      SymbolicFactorization ordering = SymbolicFactorization::DEFAULT, bool expand = true,
+      bool nested_dissection = false,
+      EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT,
+      long long leaf_rows = kNestedDissectionLeafRows);
 
   // Online, against a model of the environment (saved, or sampled in this run): its
   // fingerprint centers, and on the mesh of the region (region_mesh) Γ is the set of the
@@ -312,6 +319,8 @@ private:
   LinearSolver solver;
   SymbolicFactorization ordering;
   bool online, expand = true, nested_dissection = false, region_only = false;
+  EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
+  long long leaf_rows = kNestedDissectionLeafRows;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
 
@@ -319,7 +328,8 @@ private:
                      const std::vector<int> &environment_attributes,
                      const DrivenSubstructureModel *model, bool region_mesh,
                      LinearSolver solver, SymbolicFactorization ordering, bool expand,
-                     bool nested_dissection);
+                     bool nested_dissection, EnvironmentCondensation condensation,
+                     long long leaf_rows);
 
   // The operator K + iω C - ω² M + A2(ω) of the environment, factored on its interior and
   // Γ: the lower-triangle pattern and the entries of the

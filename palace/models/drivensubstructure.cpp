@@ -19,6 +19,7 @@
 #include "fem/substructure.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
+#include "linalg/hierarchicalschur.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/orthog.hpp"
@@ -64,9 +65,11 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        const std::vector<int> &region_attributes,
                                        const std::vector<int> &environment_attributes,
                                        LinearSolver solver, SymbolicFactorization ordering,
-                                       bool expand, bool nested_dissection)
+                                       bool expand, bool nested_dissection,
+                                       EnvironmentCondensation condensation,
+                                       long long leaf_rows)
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, nullptr, false,
-                       solver, ordering, expand, nested_dissection)
+                       solver, ordering, expand, nested_dissection, condensation, leaf_rows)
 {
 }
 
@@ -77,20 +80,28 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        bool region_mesh)
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, &model,
                        region_mesh, LinearSolver::DEFAULT, SymbolicFactorization::DEFAULT,
-                       false, false)
+                       false, false, EnvironmentCondensation::DEFAULT,
+                       kNestedDissectionLeafRows)
 {
 }
 
-DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
-                                       const std::vector<int> &region_attributes,
-                                       const std::vector<int> &environment_attributes,
-                                       const DrivenSubstructureModel *saved,
-                                       bool region_mesh, LinearSolver solver,
-                                       SymbolicFactorization ordering, bool expand,
-                                       bool nested_dissection)
+DrivenSubstructure::DrivenSubstructure(
+    SpaceOperator &space_op, const std::vector<int> &region_attributes,
+    const std::vector<int> &environment_attributes, const DrivenSubstructureModel *saved,
+    bool region_mesh, LinearSolver solver, SymbolicFactorization ordering, bool expand,
+    bool nested_dissection, EnvironmentCondensation condensation, long long leaf_rows)
   : space_op(space_op), solver(solver), ordering(ordering), online(saved != nullptr),
-    expand(expand), nested_dissection(nested_dissection), region_attrs(region_attributes)
+    expand(expand), nested_dissection(nested_dissection), condensation(condensation),
+    leaf_rows(leaf_rows), region_attrs(region_attributes)
 {
+  // The hierarchical condensation condenses the leaves with MUMPS, discarding the factors.
+  if (!online && condensation == EnvironmentCondensation::HIERARCHICAL)
+  {
+    MFEM_VERIFY(SchurSolverFor(solver, SchurKind::ENVIRONMENT) == LinearSolver::MUMPS,
+                "The hierarchical condensation of the environment needs MUMPS!");
+    MFEM_VERIFY(!expand, "The hierarchical condensation of the environment keeps no "
+                         "factors to expand the environment's field with!");
+  }
   env.attrs = environment_attributes;
   const auto &fes = space_op.GetNDSpace().Get();
   const auto &mesh = *fes.GetParMesh();
@@ -511,14 +522,16 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     // MUMPS analyzes a matrix with a Schur complement sequentially, its host gathering the
     // structure of the whole matrix and ordering it: with nested_dissection, the system is
     // ordered in parallel instead, by nested dissection of its partition over the
-    // processes, and MUMPS is given the order.
+    // processes, and MUMPS is given the order. A hierarchical condensation condenses the
+    // system over the tree of that nested dissection instead.
     const auto type = SchurSolverFor(solver, SchurKind::ENVIRONMENT);
+    const bool hierarchical = (condensation == EnvironmentCondensation::HIERARCHICAL);
     std::vector<int> perm;
-    if (type == LinearSolver::MUMPS && nested_dissection)
+    if (type == LinearSolver::MUMPS && (nested_dissection || hierarchical))
     {
       auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
                                  *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
-                                 schur_vars, kNestedDissectionLeafRows);
+                                 schur_vars, leaf_rows);
       long long leaves = 0, separators = 0, largest = 0;
       for (std::size_t k = 0; k < nd.size.size(); k++)
       {
@@ -533,6 +546,17 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
                  "root {:d})\n",
                  Mpi::Size(comm), leaves, separators, largest,
                  nd.size.empty() ? 0 : nd.size[0]);
+#if defined(MFEM_USE_MUMPS)
+      if (hierarchical)
+      {
+        side.schur = std::make_unique<ComplexHierarchicalSchurSolver>(
+            comm, n_sys + ny, n_loc,
+            ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
+                                                std::move(side.val)},
+            schur_vars, nd, ordering);
+        return;
+      }
+#endif
       perm = std::move(nd.perm);
     }
     // Full rank: BLR at round-off compresses the fronts of an environment little (its

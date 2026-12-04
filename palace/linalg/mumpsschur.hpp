@@ -54,13 +54,15 @@ public:
   // which then holds only its active fronts: the Schur complement alone is used, and no
   // solves. perm_in, on rank 0, is a pivot order given to the analysis in place of
   // computing one (ICNTL(7) = 1): the position of each global row (1-based), the Schur
-  // variables last in their order (see NestedDissection).
+  // variables last in their order (see NestedDissection). With print, the first
+  // factorization prints its memory.
   MumpsSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                     const std::vector<HYPRE_BigInt> &schur_vars, double blr_tol = 0.0,
                     bool refactor = false, bool spd = true, std::vector<int> rows = {},
                     SymbolicFactorization ordering = SymbolicFactorization::DEFAULT,
                     int block = 64, int grid_rows = 0, int grid_cols = 0,
-                    bool discard = false, std::vector<MUMPS_INT> perm_in = {});
+                    bool discard = false, std::vector<MUMPS_INT> perm_in = {},
+                    bool print = true);
 
   ~MumpsSchurSolverT() override;
 
@@ -121,7 +123,7 @@ private:
 
   MPI_Comm comm;
   int rank = 0;
-  bool refactor = false, spd = true, factored = false, discard = false;
+  bool refactor = false, spd = true, factored = false, discard = false, print = true;
   SymbolicFactorization ordering = SymbolicFactorization::DEFAULT;
   HYPRE_BigInt n_glob;
   int n_loc, n_schur;

@@ -229,6 +229,15 @@ enum class InactivePortMode : char
   DEFAULT = OPEN
 };
 
+// How an offline driven substructuring condenses its environment: by one partial
+// factorization of the whole, or over the tree of a nested dissection of its partition.
+enum class EnvironmentCondensation : char
+{
+  MONOLITHIC,
+  HIERARCHICAL,
+  DEFAULT = MONOLITHIC
+};
+
 }  // namespace palace
 
 #endif  // PALACE_UTILS_LABELS_HPP

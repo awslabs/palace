@@ -5155,6 +5155,45 @@ TEST_CASE_METHOD(
                     Catch::Matchers::ContainsSubstring("in their indices or attributes"));
 }
 
+#if defined(MFEM_USE_MUMPS)
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Driven substructuring condenses the environment hierarchically",
+                 "[substructure][Serial][Parallel]")
+{
+  // An offline adaptive sweep with "Condensation": "Hierarchical" condenses the environment
+  // over the tree of the nested dissection of its partition, whose groups of processes hold
+  // at most "LeafSize" unknowns: a leaf per process with a "LeafSize" of 1, and one leaf of
+  // all the processes by default (the environment holds about 2000 unknowns).
+  auto offline = [this](const json &options)
+  {
+    return CaptureStdout(
+        [&]()
+        {
+          RunDrivenSheetSquare(temp_dir, "Offline",
+                               [&](json &config)
+                               {
+                                 config["Solver"]["Driven"]["FreqStep"] = 250.0;
+                                 config["Solver"]["Driven"]["AdaptiveTol"] = 1.0e-6;
+                                 auto &sub = config["Solver"]["Substructuring"];
+                                 sub["SaveModel"] = false;
+                                 sub["Condensation"] = "Hierarchical";
+                                 sub.update(options);
+                               });
+        });
+  };
+  const int nranks = Mpi::Size(Mpi::World());
+  const auto per_process = offline({{"LeafSize", 1}}), whole = offline(json::object());
+  if (Mpi::Root(Mpi::World()))
+  {
+    using Catch::Matchers::ContainsSubstring;
+    CHECK_THAT(per_process,
+               ContainsSubstring(fmt::format("Hierarchical condensation: {:d} {},", nranks,
+                                             (nranks > 1) ? "leaves" : "leaf")));
+    CHECK_THAT(whole, ContainsSubstring("Hierarchical condensation: 1 leaf,"));
+  }
+}
+#endif
+
 #if defined(MFEM_USE_GSLIB)
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Driven substructuring writes the probes it interpolates in the region",
@@ -6338,9 +6377,11 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   // and a functional of the environment interior (as of a port voltage).
   std::vector<ComplexVector> b(3, ComplexVector(nt));
   auto take = [&b](int k, ComplexVector &y) { y = b[k]; };
-  // A substructure that does not expand, whose factors MUMPS discards, and one ordered by
-  // the nested dissection of its partition (for a parallel ordering).
-  std::unique_ptr<DrivenSubstructure> twin, ordered;
+  // A substructure that does not expand, whose factors MUMPS discards, one ordered by the
+  // nested dissection of its partition (for a parallel ordering), and one condensed over
+  // the tree of that nested dissection, with leaves of one process, which cannot expand.
+  std::unique_ptr<DrivenSubstructure> twin, ordered, hierarchical;
+  using Catch::Matchers::ContainsSubstring;
   if (type == LinearSolver::MUMPS)
   {
     twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
@@ -6349,7 +6390,48 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     ordered = std::make_unique<DrivenSubstructure>(
         space_op, std::vector<int>{1}, std::vector<int>{2}, type,
         SymbolicFactorization::DEFAULT, true, true);
+    hierarchical = std::make_unique<DrivenSubstructure>(
+        space_op, std::vector<int>{1}, std::vector<int>{2}, type,
+        SymbolicFactorization::DEFAULT, false, false, EnvironmentCondensation::HIERARCHICAL,
+        1);
+    CHECK_THROWS_WITH(DrivenSubstructure(space_op, {1}, {2}, type,
+                                         SymbolicFactorization::DEFAULT, true, false,
+                                         EnvironmentCondensation::HIERARCHICAL),
+                      ContainsSubstring("keeps no factors"));
   }
+  if (type == LinearSolver::STRUMPACK)
+  {
+    CHECK_THROWS_WITH(DrivenSubstructure(space_op, {1}, {2}, type,
+                                         SymbolicFactorization::DEFAULT, false, false,
+                                         EnvironmentCondensation::HIERARCHICAL),
+                      ContainsSubstring("needs MUMPS"));
+  }
+  // Another substructure's condensation at omega against that of ds: its shares of S_E,
+  // and on rank 0 the condensations and pairings of the vectors, to tol.
+  auto check_same = [&](DrivenSubstructure &other, double omega,
+                        const std::vector<std::complex<double>> &share,
+                        const std::vector<std::complex<double>> &red,
+                        const std::vector<std::complex<double>> &pairings, double tol)
+  {
+    other.Condense(omega, 3, take);
+    const auto share_o = other.TakeSchur();
+    const auto [red_o, pairings_o] = other.TakeBorder();
+    REQUIRE(share_o.size() == share.size());
+    double d[2] = {0.0, 0.0};
+    for (std::size_t q = 0; q < share.size(); q++)
+    {
+      d[0] = std::max(d[0], std::abs(share_o[q] - share[q]));
+      d[1] = std::max(d[1], std::abs(share[q]));
+    }
+    Mpi::GlobalMax(2, d, comm);
+    CAPTURE(d[0], d[1]);
+    CHECK(d[0] <= tol * d[1]);
+    if (root)
+    {
+      CHECK(rel_diff(red_o.data(), red) <= tol);
+      CHECK(rel_diff(pairings_o.data(), pairings) <= tol);
+    }
+  };
   for (const double omega : {1.3, 0.7})
   {
     CAPTURE(omega);
@@ -6428,53 +6510,19 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       CHECK(d_pair <= exact_tol);
     }
 
-    // Without its factors, the twin condenses alike, and expands nothing.
+    // Without its factors, the twin condenses alike, and expands nothing; in another order,
+    // and over the tree of the nested dissection, the same to rounding.
     if (twin)
     {
-      twin->Condense(omega, 3, take);
-      const auto share_d = twin->TakeSchur();
-      const auto [red_d, pairings_d] = twin->TakeBorder();
-      REQUIRE(share_d.size() == share.size());
-      double d[2] = {0.0, 0.0};
-      for (std::size_t q = 0; q < share.size(); q++)
-      {
-        d[0] = std::max(d[0], std::abs(share_d[q] - share[q]));
-        d[1] = std::max(d[1], std::abs(share[q]));
-      }
-      Mpi::GlobalMax(2, d, comm);
-      CAPTURE(d[0], d[1]);
-      CHECK(d[0] <= 1.0e-14 * d[1]);
-      if (root)
-      {
-        CHECK(rel_diff(red_d.data(), red) <= 1.0e-14);
-        CHECK(rel_diff(pairings_d.data(), pairings) <= 1.0e-14);
-      }
+      check_same(*twin, omega, share, red, pairings, 1.0e-14);
+      check_same(*ordered, omega, share, red, pairings, exact_tol);
+      check_same(*hierarchical, omega, share, red, pairings, exact_tol);
       ComplexVector E(nt);
       E = 0.0;
-      CHECK_THROWS_WITH(twin->ExpandEnvironment(b[0], E),
-                        Catch::Matchers::ContainsSubstring("kept with expand"));
-    }
-
-    // In another order, the same to rounding.
-    if (ordered)
-    {
-      ordered->Condense(omega, 3, take);
-      const auto share_o = ordered->TakeSchur();
-      const auto [red_o, pairings_o] = ordered->TakeBorder();
-      REQUIRE(share_o.size() == share.size());
-      double d[2] = {0.0, 0.0};
-      for (std::size_t q = 0; q < share.size(); q++)
+      for (auto *other : {twin.get(), hierarchical.get()})
       {
-        d[0] = std::max(d[0], std::abs(share_o[q] - share[q]));
-        d[1] = std::max(d[1], std::abs(share[q]));
-      }
-      Mpi::GlobalMax(2, d, comm);
-      CAPTURE(d[0], d[1]);
-      CHECK(d[0] <= exact_tol * d[1]);
-      if (root)
-      {
-        CHECK(rel_diff(red_o.data(), red) <= exact_tol);
-        CHECK(rel_diff(pairings_o.data(), pairings) <= exact_tol);
+        CHECK_THROWS_WITH(other->ExpandEnvironment(b[0], E),
+                          ContainsSubstring("kept with expand"));
       }
     }
   }
