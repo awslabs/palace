@@ -196,8 +196,9 @@ every passing leg's Palace configuration. `plan`: the build list (20 columns: th
 18th, the leg's H1 unknowns at its Order, which the run harness's class plan reads to give the leg
 its instance class; the layout column is the builder's own; the 19th, on a count check leg's row
 only (empty on the others), the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c); the 20th,
-`sample` (P10BC-R102), one word a row: `count` the count check's leg, `gap` the gap check's leg,
-`-` every other row, each corner level a third one included; `order`, an element-order leg, on no
+`sample` (P10BC-R102, R104 (1)), one word a row: `count` the count check's leg, `gap` the gap check's
+leg, `level3` every row of the third corner level's leg (`thick-r4`), `-` the corner levels r and
+r / 2; `order`, an element-order leg, on no
 row of a 3D build; the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.

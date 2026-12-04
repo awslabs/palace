@@ -28,7 +28,7 @@ import numpy as np
 from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
 
 R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
-LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
+LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": buildlist.THIRD_LEVEL_LEG}   # the leg of a corner level (the r leg: thick-r)
 GAP_CHECK_LEG = buildlist.GAP_CHECK_LEG                 # NL-R13: the junction-gap class's gap check leg (no level)
 
 

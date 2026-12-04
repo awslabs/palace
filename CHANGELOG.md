@@ -872,11 +872,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
     (version 2); sections unchanged. No Palace code or output changes.
 
-  - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102): one word a leg row of the device-cut
+  - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
-    whole): `count` the count check's leg, `gap` the gap check's leg, `-` every other row (each corner
-    level of the stored limit, a sampled model's third level included); `order` (an element-order
-    leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
+    whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
+    corner level's leg (`thick-r4`), `-` the corner levels r and r / 2 of the stored limit; `order` (an
+    element-order leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
     1 to 19 keep their content. No Palace code or output changes.
 
   - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S REVIEW FIXES (P10BC-R97, R99): the graded

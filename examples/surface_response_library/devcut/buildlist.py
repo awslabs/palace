@@ -141,15 +141,16 @@ COUNT_CHECK_CLASS = "%s:1:%d" % (INSTANCE, RANKS)   # the leg's forced class (th
 COUNT_CHECK_LEG = "thick-countcheck"   # the leg (lib/<leg>/config.json) on level r's mesh at twice the count
 COUNT_CHECK_DRIVE, COUNT_CHECK_TRACES = "drive-countcheck", "traces-countcheck"   # its drive set and traces in a model folder
 GAP_CHECK_LEG = "thick-gapcheck"       # NL-R13: the junction-gap class's gap check leg (no level; devcut.build_library's)
-# P10BC-R102: THE BUILD LIST'S 20th COLUMN 'sample', one word a leg row, read by the run harness (a model with any row whose
-# word is not '-' keeps its full records whole): 'count' (the count check's leg), 'gap' (the gap check's leg), 'order' (an
-# element-order leg: a 3D build holds none, P10BC-R38, so this builder writes it on no row), '-' (any other row: every corner
-# level of the stored limit, a sampled model's third level among them).
-SAMPLE_WORDS = {COUNT_CHECK_LEG: "count", GAP_CHECK_LEG: "gap"}
+THIRD_LEVEL_LEG = "thick-r4"          # the leg of the third corner level cr4 (built on a sample or for a sampled class model)
+# P10BC-R102, R104 (1): THE BUILD LIST'S 20th COLUMN 'sample', one word a leg row, read by the run harness (a model with any
+# row whose word is not '-' keeps its full records whole): 'count' (the count check's leg), 'gap' (the gap check's leg),
+# 'level3' (every row of the third corner level's leg), 'order' (an element-order leg: a 3D build holds none, P10BC-R38, so
+# this builder writes it on no row), '-' (any other row: the corner levels r and r / 2 of the stored limit).
+SAMPLE_WORDS = {COUNT_CHECK_LEG: "count", GAP_CHECK_LEG: "gap", THIRD_LEVEL_LEG: "level3"}
 
 
 def sample_word(leg):
-    """P10BC-R102: the 20th column's word of the leg named LEG (lib/<leg>)."""
+    """P10BC-R102, R104 (1): the 20th column's word of the leg named LEG (lib/<leg>)."""
     return SAMPLE_WORDS.get(leg, "-")
 
 
