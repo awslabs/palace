@@ -5,28 +5,36 @@
 // (design note 6.1, 7.3-7.8, 7.10, 8.2; ruling ME-R41: one mode count). Every problem here
 // is hand-made (no chip data): a straight own edge, moved or turned.
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "identificationv2keysio.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2lookup.hpp"
 #include "models/identificationv2split.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace;
 using namespace palace::identv2;
 using json = nlohmann::json;
+namespace fs = std::filesystem;
 
 namespace
 {
@@ -509,6 +517,7 @@ TEST_CASE("IdentificationV2 lookup: a station's scan in rank ends at its first W
   CHECK(a.reason == LookupReason::kServed);
   CHECK(a.fallback == LookupReason::kWall);  // P7 refusing s2: the scan reaches the WALL
   CHECK(a.clipped);
+  REQUIRE(a.candidates.size() == 1);
   CHECK(a.candidates[0].placed.s_z == 1);
   std::tie(names, a) = answer_of({all[0], all[3], all[4]}, Station());
   CHECK(LookupReasonCode(a.reason) == "WALL");
@@ -662,4 +671,69 @@ TEST_CASE("IdentificationV2 lookup: the exact turn sign",
   // One ulp off the line: decided exactly.
   const double off[2] = {2.0, 0x1p-60};
   CHECK(ExactTurnSign(a, b, off) == 1);
+}
+
+TEST_CASE("IdentificationV2 lookup: the lookup timed on a chip's records (gated)",
+          "[identificationv2][lookup][Serial]")
+{
+  // THE TIMING GATE (design note 12.3: at most 30 s a chip for its 3D owners): every
+  // problem of each record file of the directory looked up in the library of the record's
+  // representatives (rep, in its order: the stored rank), with one contact and one
+  // conductor (the group map's cost with real contacts is not timed here). The records are
+  // drawn from chips: they never enter the tree.
+  const char *dir = std::getenv("PALACE_IDV2_LOOKUP_CHIP_RECORDS");
+  if (!dir || !*dir)
+  {
+    SKIP("Set PALACE_IDV2_LOOKUP_CHIP_RECORDS to a directory holding chip record files");
+  }
+  std::map<std::string, std::vector<fs::path>> chips;  // chip-<x>-<kind>.npz by chip
+  for (const auto &file : fs::directory_iterator(dir))
+  {
+    const auto name = file.path().filename().string();
+    if (name.rfind("chip-", 0) == 0 && file.path().extension() == ".npz")
+    {
+      chips[name.substr(0, 6)].push_back(file.path());
+    }
+  }
+  REQUIRE(!chips.empty());
+  for (auto &[chip, files] : chips)
+  {
+    std::sort(files.begin(), files.end());
+    double seconds = 0.0;
+    std::int64_t owners = 0;
+    std::map<std::string_view, std::int64_t> reasons;
+    for (const auto &path : files)
+    {
+      const auto z = npy::ReadNpz(path);
+      const auto problems = keysio::Problems3D(z);
+      const auto rep = keysio::Values<std::int64_t>(z, "rep", "<i8");
+      std::vector<LibraryEntry> entries;
+      for (std::size_t k = 0; k < rep.size(); k++)
+      {
+        entries.push_back(Entry3D("rep" + std::to_string(k), static_cast<std::int64_t>(k),
+                                  problems.at(static_cast<std::size_t>(rep[k]))));
+      }
+      const auto library = Planted(std::move(entries));
+      const auto t0 = std::chrono::steady_clock::now();
+      LibraryLookup lookup(library, {}, OneContact);
+      for (std::size_t o = 0; o < problems.size(); o++)
+      {
+        auto owner = Owner(problems[o]);
+        owner.owner = static_cast<std::int64_t>(o);
+        reasons[LookupReasonCode(lookup.Find3D(owner, OnConductor3).reason)]++;
+      }
+      seconds +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      owners += static_cast<std::int64_t>(problems.size());
+      UNSCOPED_INFO(path.filename().string() << ": " << problems.size() << " owners, "
+                                             << rep.size() << " representatives");
+    }
+    for (const auto &[code, n] : reasons)
+    {
+      WARN(chip << " " << code << " " << n);
+    }
+    WARN(chip << ": " << owners << " 3D owners looked up in " << seconds << " s");
+    CHECK(reasons["SERVED"] == owners);  // every member within t of its representative
+    CHECK(seconds <= 30.0);
+  }
 }
