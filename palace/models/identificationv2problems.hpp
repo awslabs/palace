@@ -156,8 +156,8 @@ struct Decision
 // kNarrowContent (a width below D against none), kGapRel, kStripRel, then kApproachRel
 // (CLAUSE-3D v3 6, ruling P6-R59: the least squared distance between the served pieces
 // and another conductor's own-sheet pieces, one a key, by the same D and 177 : 176), the
-// first met in that
-// order; a coordinate or t beyond 2^90 is refused as kInput (the clause's domain).
+// first met in that order; a coordinate or t beyond 2^90 is refused as kInput (the clause's
+// domain).
 enum class Cause3D : std::uint8_t
 {
   kWithin = 0,
