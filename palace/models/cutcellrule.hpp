@@ -1,0 +1,131 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_CUT_CELL_RULE_HPP
+#define PALACE_MODELS_CUT_CELL_RULE_HPP
+
+#include <array>
+#include <functional>
+#include <vector>
+#include <mfem.hpp>
+
+namespace palace::cutcell
+{
+
+// The cut-cell rule of the energy-consistent total (design note v2 (e2) (i) with its
+// errata E1 and E6): the integral over a cell C (the points within R of the Signature
+// segments whose foot belongs to one owned slot) of a field's density, by red sub-elements,
+// the field's own order-q rule on every sub-element and the cell's indicator at the rule's
+// points, at levels 2 and 3 (the value is level 3's, the bar |X(3) - X(2)|).
+
+// The levels of the rule (ERRATA E1): the rule's value and its bar.
+inline constexpr std::array<int, 2> kLevels = {2, 3};
+
+// One segment of a cell's Signature: its slot and the segment from first to first +
+// direction, in the mesh's nondimensional coordinates. A zero direction is a point site
+// (a section's edge in 2D).
+struct Segment
+{
+  int slot;
+  std::array<double, 3> first, direction;
+};
+
+// The indicator of the cell of one owned slot: chi(x) = 1 iff the nearest segment is within
+// radius and its slot, ties within tie_tolerance taken by the smaller slot, is the owned
+// one: InterfaceOwnershipPartition::SelectSlot's distance and tie. Distances are taken in
+// the mesh's dimension (2 or 3).
+class CellIndicator
+{
+  std::vector<Segment> segments;
+  std::vector<double> length_squared;
+  double radius, tie_tolerance;
+  int slot, dimension;
+
+public:
+  CellIndicator(std::vector<Segment> segments, double radius, double tie_tolerance,
+                int slot, int dimension);
+
+  double Radius() const { return radius; }
+  int Slot() const { return slot; }
+  int Dimension() const { return dimension; }
+  bool Empty() const { return segments.empty(); }
+
+  // The indicator at a physical point.
+  bool Contains(const double *x) const;
+
+  // A ball (center c, radius r) proved wholly in the cell (+1), wholly out (-1), or
+  // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
+  int Classify(const double *c, double r) const;
+
+  // The same cell with only the segments within radius + 2 r of c: exact for the
+  // indicator and the classification inside the ball (c, r).
+  CellIndicator Near(const double *c, double r) const;
+
+  // The distance of a point to one segment (the ownership reader's formula).
+  double Distance(const double *x, std::size_t k) const;
+};
+
+// The rules of one element at levels 2 and 3: points in the element's reference element,
+// weights = the reference weight x the indicator (the caller multiplies by |J|).
+struct ElementRules
+{
+  std::array<mfem::IntegrationRule, 2> level;
+};
+
+// PRUNED is the product's rule; UNIFORM samples every sub-element (a test's reference).
+enum class Mode
+{
+  PRUNED,
+  UNIFORM
+};
+
+// The field's rule order on a sub-element for a field of order p: 2p - 2 on an affine
+// element, plus the order of |J| on a curved one (as Palace's own rule adds it).
+int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T);
+
+// THE ROUTINE: the rules of one simplex element (tetrahedron or triangle) at levels 2 and 3
+// for the cell. Returns false (and empty rules) when the element does not meet the cell.
+// Nothing is cached: the rule is a function of the element's geometry and the cell only.
+bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
+                       int rule_order, ElementRules &rules, Mode mode = Mode::PRUNED);
+
+// A density f(x) -> values (nc) at a physical point.
+using Density = std::function<void(const mfem::Vector &x, mfem::Vector &values)>;
+
+// The local (this process's elements) integrals of a density over the cell at levels 2 and
+// 3: [level][component]. A caller sums them over the processes.
+std::array<std::vector<double>, 2>
+IntegrateDensity(mfem::Mesh &mesh, const CellIndicator &cell, int field_order, int nc,
+                 const Density &density, Mode mode = Mode::PRUNED);
+
+// A cell handed as arrays (the device side): the slot of each segment, its two end points
+// (n x 6: x0, y0, z0, x1, y1, z1), the radius, the tie tolerance and the owned slot.
+CellIndicator CellFromArrays(const std::vector<int> &slots,
+                             const std::vector<double> &points, double radius,
+                             double tie_tolerance, int slot, int dimension);
+
+// The permittivity of an element by its attribute (a dim x dim matrix).
+using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilon)>;
+
+// CALLER 1, THE BUILDERS' LEGS: at levels 2 and 3, the cell matrix M_ij = 1/2 INTEGRAL over
+// the cell of eps grad phi_i . grad phi_j over the fields phi_i (local vectors of the H1
+// space, every source a leg holds), and the cell's volume and first moments [1, x, y, (z)]
+// (density 1), summed over the processes of the space.
+struct CellMatrix
+{
+  std::array<mfem::DenseMatrix, 2> matrix;
+  std::array<std::vector<double>, 2> moments;
+};
+CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
+                              const std::vector<const mfem::Vector *> &fields,
+                              const Permittivity &epsilon, const CellIndicator &cell);
+
+// CALLER 2, THE DEVICE SIDE: E_dev(C) = 1/2 INTEGRAL over each cell of eps |grad phi|^2 of
+// a solved potential at levels 2 and 3, summed over the processes ([cell][level]).
+std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
+                                                const Permittivity &epsilon,
+                                                const std::vector<CellIndicator> &cells);
+
+}  // namespace palace::cutcell
+
+#endif  // PALACE_MODELS_CUT_CELL_RULE_HPP

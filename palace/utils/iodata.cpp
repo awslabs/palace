@@ -487,6 +487,8 @@ void IoData::CheckConfiguration()
   MFEM_VERIFY(!solver.electrostatic.aggregate_response_matrix ||
                   solver.electrostatic.response_matrix,
               "Electrostatic \"AggregateResponseMatrix\" requires \"ResponseMatrix\"!");
+  MFEM_VERIFY(!solver.electrostatic.cell_matrix || solver.electrostatic.response_matrix,
+              "Electrostatic \"CellMatrix\" requires \"ResponseMatrix\"!");
   MFEM_VERIFY(
       !solver.electrostatic.response_matrix ||
           std::any_of(boundaries.postpro.dielectric.begin(),

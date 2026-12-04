@@ -171,6 +171,30 @@ public:
 
   const std::set<int> &Slots() const { return slots; }
 
+  // The group as the cut-cell rule reads it (palace/models/cutcellrule.hpp): the Signature
+  // rows (slot, first point, direction) in SelectSlot's coordinates, the radius, the tie
+  // tolerance, and whether Boundary rows select a conductor first.
+  struct SignatureRow
+  {
+    int slot;
+    std::array<double, 3> first, direction;
+  };
+  std::vector<SignatureRow> SignatureRows() const
+  {
+    std::vector<SignatureRow> rows;
+    for (const auto &segment : segments)
+    {
+      if (!segment.boundary)
+      {
+        rows.push_back({segment.slot, segment.first, segment.direction});
+      }
+    }
+    return rows;
+  }
+  double Radius() const { return radius; }
+  double SignatureTolerance() const { return signature_tolerance; }
+  bool Hierarchical() const { return hierarchical; }
+
   int SelectSlot(const mfem::Vector &point) const
   {
     MFEM_VERIFY(point.Size() == 3 && std::all_of(point.begin(), point.end(),
