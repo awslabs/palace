@@ -83,7 +83,8 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
         b.update(junction_gap={"class": True, "by_sentence": True}, gap_check={"tag": "gapcheck", "recipe": [0.01, 0.25, 0.25, 0.5],
                  "thick_tets": 1507538, "boxes": [{"plane": "L1", "gap_um": 0.2, "size_um": 0.025, "ratio": 2.5}],
                  "gates": {"pass": True, "failed": []},
-                 "gap_counts": [{"plane": "L1", "gap_um": 0.2, "median_floor_edge_um": 0.0125, "N2": 16.0}]})
+                 "gap_counts": [{"plane": "L1", "gap_um": 0.2, "size_um": 0.05, "floor_triangles": 40,
+                                 "median_floor_edge_um": 0.0125, "N2": 16.0}]})   # size_um: gap / 4, as jgap.gap_counts
         dump(os.path.join(mdir, "build.json"), b)
     dump(os.path.join(mdir, "kinds.json"), {"conductors": {"0": {"kind": "GROUND"}, "1": {"kind": "OWN"}}})
     dump(os.path.join(mdir, "frame.json"), {"O": [12.5, -3.25], "M": [[0.0, 1.0], [-1.0, 0.0]]})

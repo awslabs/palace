@@ -54,8 +54,8 @@ class EntryWriter(unittest.TestCase):
     def test_a_built_entry_at_one_level_is_stored_in_the_page_form_and_never_replaced(self):
         word, name, sha = self.write()
         e, A = self.stored()
-        self.assertEqual((word, e["state"], e["limit"], e["convergence"]),
-                         ("STORED", "BUILT", {"form": "NONE", "levels_um": [0.01], "exponents": None}, None))
+        self.assertEqual((word, e["state"], e["limit"], e["convergence"], e["flags"]),
+                         ("STORED", "BUILT", {"form": "NONE", "levels_um": [0.01], "exponents": None}, None, []))
         self.assertEqual((name, e["build_serial"], sha), (os.path.relpath(self.target, os.path.join(self.tmp, "store")), 1,
                                                          entrycheck.sha256(os.path.join(self.target, "entry.npz"))))
         for (t, s), q in self.q["base"].items():                 # NONE: the level's Q itself; QC = c^T Q c
@@ -124,7 +124,8 @@ class EntryWriter(unittest.TestCase):
             self.assertAlmostEqual(g["types"][t]["summed"], d, places=12)
             self.assertEqual(g["types"][t]["verdict"], v)
             np.testing.assert_allclose(g["types"][t]["per_drive"] + list(g["types"][t]["per_slot"].values()), d, atol=1e-12)
-        self.assertEqual(g["gap_measured"]["check"], [{"plane": "L1", "gap_um": 0.2, "median_floor_edge_um": 0.0125, "N2": 16.0}])
+        self.assertEqual(g["gap_measured"]["check"], [{"plane": "L1", "gap_um": 0.2, "size_um": 0.025, "floor_triangles": 40,
+                                                        "median_floor_edge_um": 0.0125, "N2": 16.0}])   # gap / 8 (row 26)
 
     def test_the_gap_check_beyond_sas_bar_makes_the_entry_not_built_convergence(self):
         word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.006, "MS": 1.0, "MA": 0.9})
@@ -133,10 +134,21 @@ class EntryWriter(unittest.TestCase):
                          ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
 
     def test_the_class_is_one_boolean_of_build_json(self):
-        """P10BC-R75: the writer reads the class from build.json junction_gap_class alone (page 7d's flag: part 2); a
-        build.json without the boolean is refused by name; the flags stay [] under page 7c3."""
+        """P10BC-R75: the writer reads the class from build.json junction_gap_class alone; a build.json without the
+        boolean is refused by name; page 7d's flag (SCH-R53): [JUNCTION-GAP] iff the class (a plain entry: [])."""
         word, _, _ = self.write(("base", "cr2", "gapcheck"), "THEORY", gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
-        self.assertEqual((word, self.stored()[0]["flags"], entry.jgap_class({"junction_gap_class": True})), ("STORED", [], True))
+        self.assertEqual((word, self.stored()[0]["flags"], entry.jgap_class({"junction_gap_class": True})),
+                         ("STORED", ["JUNCTION-GAP"], True))
+        entrycheck.check(self.target)                      # the package's own reader of the page reads the flag
+        for bad in (["CLIPPED-BOX"], ["JUNCTION-GAP", "JUNCTION-GAP"], ["OTHER"]):   # any other flag: FIELD-TYPE
+            t2 = self.target + "-plant"
+            shutil.rmtree(t2, ignore_errors=True)
+            shutil.copytree(self.target, t2)
+            with open(os.path.join(t2, "entry.json")) as f:
+                e = json.load(f)
+            se.dump(os.path.join(t2, "entry.json"), dict(e, flags=bad))
+            with self.assertRaisesRegex(entrycheck.EntryRefused, "FIELD-TYPE"):
+                entrycheck.check(t2)
         for bad in ({}, {"junction_gap_class": 1}, {"junction_gap_class": None}):
             with self.assertRaisesRegex(entry.InputRefused, "JGAP-CLASS"):
                 entry.jgap_class(bad)
@@ -148,6 +160,21 @@ class EntryWriter(unittest.TestCase):
         with self.assertRaisesRegex(entry.InputRefused, "GAP-CHECK"):
             entry.write_entry(prob, dict(plan, legs=keep(plan["legs"], "name")), keep(legs, "leg"), b,
                               t.replace("/b0001", "/b0002"))
+
+    def test_a_class_entry_whose_leg_the_sample_did_not_plan_is_stored_not_sampled(self):
+        """P10BC-R80 (2): the plan step's record (cause NOT SAMPLED) lets the class's entry be stored without its gap
+        check leg, the record in records/convergence.json gap_check; a record that says SAMPLED does not."""
+        se.write_model(self.tmp, ("base", "cr2", "gapcheck"), gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
+        rec = {"model": "m", "order": 3, "gap_um": 0.2, "sampled": True, "rule": "r", "sample": "s.json",
+               "sample_sha256": "5" * 64, "cause": None}
+        se.dump(os.path.join(self.tmp, "m", entry.GAP_CHECK_PLAN), rec)
+        with self.assertRaisesRegex(entry.InputRefused, "GAP-CHECK"):
+            self.write(("base", "cr2"), "THEORY", raw=True)
+        se.dump(os.path.join(self.tmp, "m", entry.GAP_CHECK_PLAN), dict(rec, sampled=False, cause="NOT SAMPLED"))
+        word, _, _ = self.write(("base", "cr2"), "THEORY")
+        self.assertEqual((word, self.convergence_json()["gap_check"]), ("STORED", {
+            "cause": "NOT SAMPLED", "rule": "r", "order": 3, "gap_um": 0.2, "sample_sha256": "5" * 64,
+            "words": "an indicator, not a bound", "types": {}}))
 
     def test_a_leg_that_ended_at_its_limit_makes_the_model_not_built_never_open(self):
         """M13 (P10BC-R14): a NUMBER with the end word and the node-h; the basis stored, no response."""

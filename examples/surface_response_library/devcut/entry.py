@@ -472,6 +472,30 @@ def jgap_class(build):
     return v
 
 
+GAP_CHECK_PLAN, NOT_SAMPLED = "gap-check-plan.json", "NOT SAMPLED"   # P10BC-R80 (2): the plan step's decision, the cause
+JGAP_FLAG = "JUNCTION-GAP"   # page 7d (SCH-R53): a 3D entry's flag, set iff the builder's junction-gap class is true
+
+
+def gap_check_not_sampled(mdir):
+    """P10BC-R80 (2): the gap check record of a class model whose leg the chip's sample did not plan (the plan step's
+    MODEL_DIR/GAP_CHECK_PLAN with cause NOT SAMPLED): cause, rule, the model's place and gap in the sample, the sample
+    file's sha256; None where the plan recorded no such decision (then a missing leg is refused, NL-R13)."""
+    p = os.path.join(mdir, GAP_CHECK_PLAN)
+    d = load(p) if os.path.isfile(p) else {}
+    if d.get("cause") != NOT_SAMPLED or d.get("sampled") is not False:
+        return None
+    return {"cause": NOT_SAMPLED, "rule": d["rule"], "order": d["order"], "gap_um": d["gap_um"],
+            "sample_sha256": d["sample_sha256"], "words": GAP_CHECK_WORDS, "types": {}}
+
+
+def check_gap_rows(g):
+    """the gap check mesh's measured rows (jgap.gap_counts) with each row's size_um the CHECK's box size (the record's
+    boxes, recipe.gap_boxes at GAP_CHECK_DIVISOR: gap / 8), not the polygon set's gap / 4 that gap_counts repeats
+    (MINORS-OWED row 26); a row with no box of its plane and gap: KeyError."""
+    size = {(b["plane"], b["gap_um"]): b["size_um"] for b in g.get("boxes") or []}
+    return [dict(c, size_um=size[(c["plane"], c["gap_um"])]) for c in g.get("gap_counts") or []]
+
+
 def gap_check_record(build, check, r_row, drive, slots_n):
     """NL-R13 THE GAP CHECK of an entry of the junction-gap class (records/convergence.json gap_check): its mesh (sha256,
     tets, the boxes at gap / 8 with size / r), per Type the relative change v(gap / 8) / v(gap / 4) - 1 of the base leg
@@ -485,7 +509,7 @@ def gap_check_record(build, check, r_row, drive, slots_n):
                 "thick_tets": g.get("thick_tets"), "boxes": g.get("boxes"), "divisor": GAP_CHECK_DIVISOR,
                 "words": GAP_CHECK_WORDS, "types": {}}, []
     a0 = next((a for a in (build.get("base") or {}).get("attempts", []) if a.get("tag") == build["base"].get("final_tag")), {})
-    rec["gap_measured"] = {"base": a0.get("gap_counts"), "check": g.get("gap_counts")}   # P10BC-R78: read from each mesh
+    rec["gap_measured"] = {"base": a0.get("gap_counts"), "check": check_gap_rows(g)}   # P10BC-R78: read from each mesh
     for t in legread.TYPES:
         d8, d4 = ({s: np.diag(q[(tq, s)]) for tq, s in q if tq == t} for q in (q8, q4))
         rel = lambda a, b: float(a / b - 1.0) if b != 0 else None                         # noqa: E731
@@ -648,9 +672,12 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
             "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
     if jgap_class(build):                             # NL-R13, R14: the class's gap check and MA's named uncertainty
-        if cause is None and not check:
+        unsampled = gap_check_not_sampled(mdir) if not check else None   # P10BC-R80 (2): the leg on a sample
+        if cause is None and not check and unsampled is None:
             raise InputRefused("GAP-CHECK: an entry of the junction-gap class without its gap check leg (NL-R13)")
-        if cause is None:
+        if cause is None and unsampled is not None:
+            conv_rec["gap_check"] = unsampled
+        elif cause is None:
             conv_rec["gap_check"], bad = gap_check_record(build, check[0], rows[0], drive, libd["slots_n"])
             if bad:                                   # beyond SA's or MS's bar: NOT-BUILT, cause CONVERGENCE
                 cause, chain = "CONVERGENCE", ["gapcheck:%s:%+.4f%%" % (t, 100.0 * conv_rec["gap_check"]["types"][t]["summed"])
@@ -690,7 +717,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     box = {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else (refused or {}).get(
         "box") or domain_box(mdir) or {"lo": [], "hi": []}   # R54: the refusal's box; R59: the window's; none: named
     e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
-         "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT", "flags": [],
+         "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT",
+         "flags": [JGAP_FLAG] if jgap_class(build) else [],   # page 7d's B (SCH-R53, P10BC-R75 (A)): iff the class
          "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in
                                                                                                    rows + check)),
                                                   "end_words": {r["leg"]: r["end_word"] for r in rows + check}},

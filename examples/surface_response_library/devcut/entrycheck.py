@@ -93,7 +93,7 @@ def fields(e):
         strict(g, {"group": int, "kind": str, "served": bool, "sheets": list}, "groups[%d]" % i)
         if g["kind"] not in ("GROUND", "OWN", "OTHER"):
             raise EntryRefused("FIELD-TYPE", "groups[%d].kind %r" % (i, g["kind"]))
-    if e["family"] != "3D" or e["state"] not in ("BUILT", "NOT-BUILT") or e["flags"]:
+    if e["family"] != "3D" or e["state"] not in ("BUILT", "NOT-BUILT") or e["flags"] not in ([], ["JUNCTION-GAP"]):   # 7d
         raise EntryRefused("FIELD-TYPE", "family %r state %r flags %r" % (e["family"], e["state"], e["flags"]))
     if (e["state"] == "NOT-BUILT") != (e["not_built"] is not None):
         raise EntryRefused("FIELD-TYPE", "state %r not_built %r" % (e["state"], e["not_built"]))
