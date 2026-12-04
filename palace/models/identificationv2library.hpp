@@ -39,6 +39,15 @@ inline constexpr double kMatchingToleranceR = 0.02;
 // The one named constant: the rules round that changes the statement moves it together with
 // the tool and the builders' index. A Version-4 index of another RuleVersion stops the run.
 inline constexpr std::string_view kRuleVersion = "10a";
+// The rules of kRuleVersion: the pinned Python sources the site tables
+// identificationv2sites*.hpp are written from when the version was set (sha256, file; read
+// by scripts/check-identificationv2-ruleversion: rules that change without the version,
+// outside a recorded exception, fail that check; ruling R19I-R43):
+//   06b42f95a2e1f855f2ad5aa77bf9205b47143b11fc6a62bbdf52dd5c5ff5a929 classify_r10a_h.py
+//   bf0902381cd4d56d3199a775c2dc4667bbf3ace9c401edabc9539f6a5aecfced classify_r6_h.py
+//   a37b0af06236d983b6dfc5c373eed7f7d17a783af3bdc52489a39d82dd0f7eb5 provider_r16_h.py
+//   6ef7425b6c9fb2bfadbd552d4e96a8ef8e0709a193cdfb62af5a4ea26b350b80 foldpin.py
+//   3d563969ad720269f6eb2b6441b4c988e177e5d4bf742f493a2cf475f1ba615c plane_rule.py
 
 // THE ONE MODE COUNT of every stored model, 3D and section (ruling ME-R41 (3), decision
 // 2535: the K sentence is withdrawn): the member's count K(o) that the matching clause M3
