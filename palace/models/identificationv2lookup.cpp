@@ -105,9 +105,9 @@ std::vector<std::array<int, 4>> Pairings()
 
 std::string_view LookupReasonCode(LookupReason reason)
 {
-  static constexpr std::array<std::string_view, 10> codes = {
-      "SERVED",  "NO-MODEL",       "NOT-BUILT",  "STAMP",      "WALL",
-      "K-SHORT", "GROUP-UNMAPPED", "SHEET-SIDE", "TRUNC-COND", "OWN-COUNT"};
+  static constexpr std::array<std::string_view, 11> codes = {
+      "SERVED",         "NO-MODEL",   "NOT-BUILT",  "STAMP",     "WALL",         "K-SHORT",
+      "GROUP-UNMAPPED", "SHEET-SIDE", "TRUNC-COND", "OWN-COUNT", "INPUT-REFUSED"};
   return codes.at(static_cast<std::size_t>(reason));
 }
 
@@ -193,6 +193,43 @@ std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
   return chosen;
 }
 
+int ExactTurnSign(const double *a, const double *b, const double *c)
+{
+  for (const double *x : {a, b, c})
+  {
+    CheckDomain(x);
+  }
+  // (u0 + u1) (v0 + v1) for each product, every difference and product error-free.
+  const auto diff = [](double x, double y)
+  {
+    std::array<double, 2> d;
+    TwoSum(x, -y, d[0], d[1]);
+    return d;
+  };
+  const auto ux = diff(b[0], a[0]), uy = diff(b[1], a[1]), vx = diff(c[0], b[0]),
+             vy = diff(c[1], b[1]);
+  std::vector<double> e;
+  for (int i = 0; i < 2; i++)
+  {
+    for (int j = 0; j < 2; j++)
+    {
+      double x, y;
+      TwoProduct(ux[i], vy[j], x, y);
+      Grow(e, x), Grow(e, y);
+      TwoProduct(uy[i], vx[j], x, y);
+      Grow(e, -x), Grow(e, -y);
+    }
+  }
+  for (auto it = e.rbegin(); it != e.rend(); ++it)
+  {
+    if (*it != 0.0)
+    {
+      return (*it > 0.0) ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
 void CountAnswer(LookupCounts &counts, bool section, int kind, std::int64_t length_pm,
                  const LookupAnswer &answer)
 {
@@ -235,6 +272,30 @@ std::vector<std::size_t> InRank(const Library &library, std::vector<std::size_t>
       within.begin(), within.end(), [&](std::size_t a, std::size_t b)
       { return *library.entries[a].build.row.rank < *library.entries[b].build.row.rank; });
   return within;
+}
+
+// The refused pairs (ruling P6-R55): their count, and those that could change which entry
+// serves: the pair's entry matched by no other pair, BUILT, not refused, of the one count,
+// and before the answer's first candidate in rank (or the answer has none).
+void CountRefused(const Library &library, const std::vector<std::size_t> &within,
+                  LookupAnswer &answer)
+{
+  answer.refused_pairs = static_cast<std::int64_t>(answer.refused.size());
+  for (const auto &pair : answer.refused)
+  {
+    const auto i = static_cast<std::size_t>(pair[0]);
+    const auto &e = library.entries[i];
+    if (std::find(within.begin(), within.end(), i) != within.end() ||
+        e.build.row.state != "BUILT" || e.refusal || e.record.K < kModeCount)
+    {
+      continue;
+    }
+    if (answer.candidates.empty() ||
+        *e.build.row.rank < *library.entries[answer.candidates[0].entry].build.row.rank)
+    {
+      answer.refused_serving++;
+    }
+  }
 }
 
 // The representative's builder's box in its build frame: the K record's box (x0, x1, y0,
@@ -429,7 +490,8 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
       }
       else if (d.cause == static_cast<std::uint8_t>(Cause3D::kInput))
       {
-        answer.refused_pairs++;
+        answer.refused.push_back({static_cast<std::int64_t>(it->entry), it->reading,
+                                  static_cast<std::int64_t>(im)});
       }
     }
   }
@@ -538,6 +600,7 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
     }
     answer.candidates.push_back(std::move(c));
   }
+  CountRefused(library_, within, answer);
   if (!answer.candidates.empty())
   {
     answer.reason = LookupReason::kServed, answer.cause.clear();
@@ -572,7 +635,7 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
     }
     else if (d.cause == static_cast<std::uint8_t>(Cause2D::kInput))
     {
-      answer.refused_pairs++;
+      answer.refused.push_back({static_cast<std::int64_t>(i), 0, 0});
     }
   }
   bool failed = false;
@@ -635,6 +698,7 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
     }
     answer.candidates.push_back(std::move(c));
   }
+  CountRefused(library_, within, answer);
   if (!answer.candidates.empty())
   {
     answer.reason = LookupReason::kServed, answer.cause.clear();

@@ -106,6 +106,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2library.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookup.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handover.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2split.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2walk.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp

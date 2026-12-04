@@ -403,6 +403,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     comparison exact; READING-NO-BOX without one), its placement and the entry built for
     each declared box; else the reason by name (NO-MODEL, NOT-BUILT, STAMP, WALL, K-SHORT,
     GROUP-UNMAPPED, SHEET-SIDE, TRUNC-COND, OWN-COUNT).
+    THE HAND-OVER (commit b4; on no path yet: unit cases only): `identv2::LookupRun` looks
+    every owner and station of a run up on the root, joins each stretch's adjacent cells of
+    equal answer into runs, hands every 3D owner its stations' runs and its WEDGE nodes
+    (convex kept nodes and chain ends of its span, decided exactly), counts owners and
+    length per family, kind and reason, and writes one summary line (the input refusals
+    printed even when none). Under the new identification `GeometryFailurePolicy` governs
+    the lookup's input refusals alone (ruling P6-R55: `RecordRaw` records each, the owner
+    RAW, INPUT-REFUSED; `FailClosed` one named stop after the lookup) and `UnmatchedPolicy`
+    `Error` stops after the lookup when an owner or station is RAW. `BroadcastHandOver`
+    packs the answers once and broadcasts them, or tells every rank the root's stop; the
+    dump's arrays are the same bytes at every process count.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

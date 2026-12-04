@@ -1,0 +1,387 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P6, lane P6b, commit b4: THE HAND-OVER on planted arrays
+// (design note 7.9, 8.1, 8.4, 12.6, 13.3; rulings P6-R17, R29, R55). Hand-made problems
+// and chains only (no chip data).
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <mpi.h>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "models/identificationv2handover.hpp"
+#include "models/identificationv2split.hpp"
+#include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+using json = nlohmann::json;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
+using Codes = std::vector<std::string_view>;
+
+// A straight own edge along y = shift (R), one reading (as the lookup's cases).
+Problem3D Edge(double shift)
+{
+  Problem3D p;
+  p.profile = {0.2, 0.1, 90.0, 0.0, 0.0};
+  p.cut_R = 4.0;
+  p.lab = {0}, p.cond = {0}, p.maxdepth = {4.0}, p.own = {0};
+  Reading3D r;
+  r.a = {-6.0, shift}, r.b = {6.0, shift};
+  r.s_off = {0, 2}, r.s = {-6.0, shift, 6.0, shift};
+  for (int k = 0; k < kProbeCount; k++)
+  {
+    const auto x = ProbePoint(k);
+    r.occ[2 * k] = (x[1] > shift) ? kKindOwn : kOccupancySubstrate;
+    r.dn[2 * k] = std::abs(x[1] - shift), r.oc[2 * k] = (x[1] > shift) ? 0 : -1;
+    r.occ[2 * k + 1] = kOccupancyUnread, r.dn[2 * k + 1] = kInf, r.oc[2 * k + 1] = -1;
+  }
+  p.readings.push_back(r);
+  return p;
+}
+
+SectionProblem Section(double kappa)
+{
+  SectionProblem s;
+  s.disc = "[\"planted section\"]";
+  s.R = 10.0, s.a = 30.0;
+  s.x0[0] = {0.0}, s.x1[0] = {30.0}, s.kind[0] = {kKindOwn}, s.group[0] = {0};
+  s.own_group = 0, s.kappa = kappa;
+  return s;
+}
+
+LibraryEntry Entry(const std::string &name, bool section)
+{
+  LibraryEntry e;
+  e.build.row = {section ? "SECTION" : "3D", "key-" + name, "", name, "", "BUILT", true, 1};
+  e.build.entry = json::object(
+      {{"problem",
+        json::object({{"frames", json::array({json::object(
+                                     {{"O", json::array({0.0, 0.0})},
+                                      {"M", json::array({json::array({1.0, 0.0}),
+                                                         json::array({0.0, 1.0})})}})})}})},
+       {"smp", json::object()},
+       {"frame", json::object({{"z0", 0.0}})},
+       {"substrate_side", 1},
+       {"groups", json::array({json::object()})},
+       {"flags", json::array()},
+       {"box_of", nullptr},
+       {"not_built", nullptr}});
+  e.record.K = static_cast<std::uint8_t>(kModeCount);
+  if (section)
+  {
+    e.section = Section(0.0);
+  }
+  else
+  {
+    e.problem = Edge(0.01);
+  }
+  return e;
+}
+
+// THE PLANTED RUN: four 3D owners (o0 served; o1 NO-MODEL, its stations on stretch 5; o2
+// TRUNC-COND; o3 an owner's problem refused by its own checks), stations on stretch 5 (two
+// served cells, then one beyond t) and stretch 9 (its sheet undecided), and two chains: a
+// counterclockwise unit square (metal inside, on the left: four convex corners) and an
+// open chain turning right (concave) at its middle node.
+struct PlantedRun
+{
+  Library library;
+  std::vector<LookupOwner3D> owners;
+  OwnerSpans spans;
+  LookupStations stations;
+  std::vector<owners::KeptChain> chains;
+  PlantedRun()
+  {
+    library.index.matching_radius = 10.0;
+    library.entries = {Entry("rep", false), Entry("sec", true)};
+    const std::array<double, 4> shifts = {0.0, 1.0, 0.0, 0.0};
+    for (std::size_t o = 0; o < 4; o++)
+    {
+      LookupOwner3D owner;
+      owner.owner = static_cast<std::int64_t>(o);
+      owner.tier = (o == 2) ? split::kTierRawTruncCond : split::kTierCornerMember;
+      owner.problem = Edge(shifts[o]);
+      owner.substrate_side = 1;
+      owner.length_pm = 1000 * static_cast<std::int64_t>(o + 1);
+      owner.record = json::object({{"owner", o}, {"x", 0.5}});
+      owners.push_back(owner);
+    }
+    owners[3].problem.own.clear();
+    // o0 the whole square; o1 the open chain and the square across its start (xi 2.5 to
+    // 0.5: its nodes at 0 and 3); o2 the square (TRUNC-COND: RAW, no WEDGE node); o3 none.
+    spans.span_off = {0, 1, 3, 4, 4};
+    spans.span_chain = {0, 1, 0, 0};
+    spans.span_xi0 = {0.0, 0.0, 2.5, 0.0};
+    spans.span_xi1 = {0.0, 2.0, 0.5, 3.0};
+    spans.flags = {split::kOwnerWholeLoop, 0, 0, 0};
+    spans.stretch_off = {0, 0, 1, 1, 1};
+    spans.stretch = {5};
+    const std::array<double, 4> kappa = {0.0, 0.0, 0.001, 0.0};
+    const std::array<std::int32_t, 4> stretch = {5, 5, 5, 9};
+    for (std::size_t s = 0; s < 4; s++)
+    {
+      LookupStation st;
+      st.station = static_cast<std::int64_t>(s);
+      st.problem = Section(kappa[s]);
+      st.substrate_side = (s == 3) ? 0 : 1;
+      st.sheet = "sheet B";
+      st.length_pm = 250;
+      stations.problems.push_back(st);
+      stations.stretch.push_back(stretch[s]);
+      stations.s_lo.push_back((s == 3) ? 0.0 : static_cast<double>(s));
+      stations.s_hi.push_back((s == 3) ? 4.0 : static_cast<double>(s + 1));
+    }
+    owners::KeptChain square, open;
+    square.x = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    square.xi = {0, 1, 2, 3}, square.length = 4, square.closed = true;
+    open.x = {{0, 0, 0}, {1, 0, 0}, {1, -1, 0}};
+    open.xi = {0, 1, 2}, open.length = 2, open.closed = false;
+    chains = {square, open};
+  }
+  HandOver Run()
+  {
+    LibraryLookup lookup(
+        library, {}, [](const LibraryEntry &)
+        { return SheetContacts{std::nullopt, {{0, {0.0, 1.0, 0.0}, 0}}}; });
+    return LookupRun(
+        lookup, StoreRunKind::kElectrostatic, owners, spans,
+        [](std::int64_t, int, const std::array<double, 2> &) { return PlaneMetal{2, 5.0}; },
+        stations, chains);
+  }
+};
+
+HandOverPolicy Policy(bool error, bool fail_closed)
+{
+  HandOverPolicy p;
+  p.unmatched = error ? ResponseCorrection::UnmatchedPolicy::ERROR
+                      : ResponseCorrection::UnmatchedPolicy::WARN;
+  p.geometry = fail_closed ? ResponseCorrection::GeometryFailurePolicy::FAIL_CLOSED
+                           : ResponseCorrection::GeometryFailurePolicy::RECORD_RAW;
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 handover: the run's answers, runs, tier-3 answers and WEDGE "
+          "nodes (7.9, 8.1, 12.6)",
+          "[identificationv2][handover][Serial]")
+{
+  PlantedRun planted;
+  const auto h = planted.Run();
+  REQUIRE(h.owners.size() == 4);
+  Codes reasons;
+  for (const auto &a : h.owners)
+  {
+    reasons.push_back(LookupReasonCode(a.reason));
+  }
+  CHECK(reasons == Codes{"SERVED", "NO-MODEL", "TRUNC-COND", "INPUT-REFUSED"});
+  CHECK_THAT(h.owners[3].cause, ContainsSubstring("own holds 1 or 2 conductors"));
+  // Stretch 5: two served cells then one beyond t (two runs); stretch 9 SHEET-SIDE.
+  REQUIRE(h.runs.size() == 3);
+  CHECK(h.runs[0].stretch == 5);
+  CHECK(h.runs[0].s_lo == 0.0);
+  CHECK(h.runs[0].s_hi == 2.0);
+  CHECK(h.runs[0].answer.reason == LookupReason::kServed);
+  CHECK(h.runs[1].s_lo == 2.0);
+  CHECK(h.runs[1].answer.reason == LookupReason::kNoModel);
+  CHECK(h.runs[2].stretch == 9);
+  CHECK(h.runs[2].answer.reason == LookupReason::kSheetSide);
+  CHECK(h.runs[2].answer.cause == "sheet B");
+  // o1's tier-3 answer: the runs of its stretch 5.
+  CHECK(h.owner_runs_off == std::vector<std::int64_t>{0, 0, 2, 2, 2});
+  CHECK(h.owner_runs == std::vector<std::int64_t>{0, 1});
+  // WEDGE: o0 the square's four convex corners; o1 the open chain's two ends (its right
+  // turn is concave, m34) and the square's nodes at 0 and 3; RAW owners none (m26).
+  CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 8, 8, 8});
+  std::vector<std::pair<std::int32_t, double>> nodes;
+  for (const auto &n : h.wedge)
+  {
+    nodes.emplace_back(n.chain, n.s);
+  }
+  CHECK(nodes == std::vector<std::pair<std::int32_t, double>>{
+                     {0, 0}, {0, 1}, {0, 2}, {0, 3}, {1, 0}, {1, 2}, {0, 0}, {0, 3}});
+  // The records (P6-R55): the one input refusal; the counts by family, kind and reason.
+  REQUIRE(h.records.size() == 1);
+  CHECK(h.records[0].cls == "InputRefused");
+  CHECK(h.records[0].owner == 3);
+  CHECK(h.counts.answers.at({false, 0, LookupReason::kServed}) ==
+        std::array<std::int64_t, 2>{1, 1000});
+  CHECK(h.counts.answers.at({true, -1, LookupReason::kServed}) ==
+        std::array<std::int64_t, 2>{2, 500});
+  CHECK(h.counts.answers.at({true, -1, LookupReason::kSheetSide})[0] == 1);
+  // THE SUMMARY LINE prints the input refusals, zero or not (P6-R55).
+  CHECK_THAT(h.summary, ContainsSubstring("3D owners 4 (served 1, tier 3 1, RAW 2)"));
+  CHECK_THAT(h.summary, ContainsSubstring("stations 4 in 3 runs (served 2, RAW 2)"));
+  CHECK_THAT(h.summary,
+             ContainsSubstring("input refusals 1 (reading pairs 0, of which could "
+                               "change the serving entry 0)"));
+  CHECK_THAT(h.summary, ContainsSubstring("WEDGE 4 nodes of 1 tier-3 owners"));
+  planted.owners[3].problem.own = {0};
+  CHECK_THAT(planted.Run().summary, ContainsSubstring("input refusals 0 (reading pairs 0"));
+}
+
+TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4; P6-R55)",
+          "[identificationv2][handover][Serial]")
+{
+  PlantedRun planted;
+  const auto h = planted.Run();
+  CHECK(HandOverStop(h, Policy(false, false)).empty());
+  CHECK_THAT(HandOverStop(h, Policy(true, false)),
+             ContainsSubstring("UNMATCHED: UnmatchedPolicy Error with 2 3D owners and 2 "
+                               "stations RAW"));
+  CHECK_THAT(HandOverStop(h, Policy(false, true)),
+             ContainsSubstring("GEOMETRY: GeometryFailurePolicy FailClosed with 1 input "
+                               "refusals of the lookup (the first: InputRefused, owner 3"));
+  // Served and tier-3 owners and served stations alone: no stop under ERROR.
+  planted.owners.resize(2), planted.spans.span_off.resize(3), planted.spans.flags.resize(2);
+  planted.spans.stretch_off.resize(3);
+  planted.stations.problems.resize(2), planted.stations.stretch.resize(2);
+  planted.stations.s_lo.resize(2), planted.stations.s_hi.resize(2);
+  const auto ok = planted.Run();
+  CHECK(HandOverStop(ok, Policy(true, true)).empty());
+  // The defaults: absent = RECORD_RAW on a solve, FAIL_CLOSED on the preflight.
+  ResponseCorrection request;
+  CHECK(ReadHandOverPolicy(request, false).geometry ==
+        ResponseCorrection::GeometryFailurePolicy::RECORD_RAW);
+  CHECK(ReadHandOverPolicy(request, true).geometry ==
+        ResponseCorrection::GeometryFailurePolicy::FAIL_CLOSED);
+  request.geometry_failure_policy = ResponseCorrection::GeometryFailurePolicy::RECORD_RAW;
+  CHECK(ReadHandOverPolicy(request, true).geometry ==
+        ResponseCorrection::GeometryFailurePolicy::RECORD_RAW);
+}
+
+TEST_CASE("IdentificationV2 handover: the packed form reads back field for field (7.9)",
+          "[identificationv2][handover][Serial]")
+{
+  PlantedRun planted;
+  const auto h = planted.Run();
+  const auto bytes = PackHandOver(h);
+  const auto back = UnpackHandOver(bytes);
+  CHECK(PackHandOver(back) == bytes);
+  CHECK(HandOverDumpFiles(back) == HandOverDumpFiles(h));
+  CHECK(back.summary == h.summary);
+  CHECK(back.wedge.size() == 8);
+  CHECK(back.owners[0].candidates.at(0).group_conductors == std::vector<std::int32_t>{2});
+  CHECK_THROWS_AS(UnpackHandOver(std::string_view(bytes).substr(0, bytes.size() - 1)),
+                  std::runtime_error);
+  CHECK_THROWS_AS(UnpackHandOver(bytes + "x"), std::runtime_error);
+  // The dump: the owners' tier (1, 3; 0 RAW) and the problems' canonical bytes.
+  const auto files = HandOverDumpFiles(h);
+  const auto tier = npy::UInt8Values(npy::ParseNpy(files.at("owner_tier.npy")));
+  CHECK(tier == std::vector<std::uint8_t>{1, 3, 0, 0});
+  const auto problems = ProblemDumpFiles(planted.owners);
+  const auto text = npy::UInt8Values(npy::ParseNpy(problems.at("problem_bytes.npy")));
+  CHECK(std::string(text.begin(), text.begin() + 22) == "{\"owner\": 0, \"x\": 0.5}");
+}
+
+namespace
+{
+
+// Every rank's bytes against the root's (one broadcast of the root's, compared on each).
+bool SameOnEveryRank(MPI_Comm comm, const std::string &mine)
+{
+  std::int64_t n = static_cast<std::int64_t>(mine.size());
+  MPI_Bcast(&n, 1, MPI_INT64_T, 0, comm);
+  std::string root = mine;
+  root.resize(static_cast<std::size_t>(n));
+  MPI_Bcast(root.data(), static_cast<int>(n), MPI_CHAR, 0, comm);
+  int same = (root == mine) ? 1 : 0, all = 0;
+  MPI_Allreduce(&same, &all, 1, MPI_INT, MPI_MIN, comm);
+  return all == 1;
+}
+
+std::string Joined(const std::map<std::string, std::string> &files)
+{
+  std::string out;
+  for (const auto &[name, bytes] : files)
+  {
+    out += name + "\n" + bytes;
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 handover: the broadcast, every rank the same answers "
+          "(UnmatchedPolicy WARN, GeometryFailurePolicy RECORD_RAW; L8 on arrays)",
+          "[identificationv2][handover][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const auto work = []() { return PlantedRun().Run(); };
+  const auto h = BroadcastHandOver(comm, work, Policy(false, false));
+  const auto dump = Joined(HandOverDumpFiles(h));
+  CHECK(SameOnEveryRank(comm, dump));
+  // The same bytes as the lookup made on one process (each rank's own serial run).
+  CHECK(dump == Joined(HandOverDumpFiles(work())));
+  CHECK(h.records.size() == 1);  // RECORD_RAW: recorded, the run goes on
+  CHECK(h.owners.at(3).reason == LookupReason::kInputRefused);
+}
+
+namespace
+{
+
+std::string StopText(MPI_Comm comm, const std::function<HandOver()> &work,
+                     const HandOverPolicy &policy)
+{
+  try
+  {
+    BroadcastHandOver(comm, work, policy);
+  }
+  catch (const std::runtime_error &e)
+  {
+    return e.what();
+  }
+  return {};
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 handover: UnmatchedPolicy ERROR stops every rank alike",
+          "[identificationv2][handover][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const auto text =
+      StopText(comm, []() { return PlantedRun().Run(); }, Policy(true, false));
+  CHECK_THAT(text, ContainsSubstring("UNMATCHED: UnmatchedPolicy Error"));
+  CHECK(SameOnEveryRank(comm, text));
+}
+
+TEST_CASE("IdentificationV2 handover: GeometryFailurePolicy FAIL_CLOSED stops every rank "
+          "alike",
+          "[identificationv2][handover][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const auto text =
+      StopText(comm, []() { return PlantedRun().Run(); }, Policy(false, true));
+  CHECK_THAT(text, ContainsSubstring("GEOMETRY: GeometryFailurePolicy FailClosed with 1"));
+  CHECK(SameOnEveryRank(comm, text));
+}
+
+TEST_CASE("IdentificationV2 handover: an exception of the root's lookup told to every rank",
+          "[identificationv2][handover][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const auto text = StopText(
+      comm, []() -> HandOver { throw std::logic_error("planted"); }, Policy(false, false));
+  CHECK(text == "identification v2 lookup: planted");
+  CHECK(SameOnEveryRank(comm, text));
+}

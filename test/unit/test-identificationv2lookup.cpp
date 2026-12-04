@@ -589,3 +589,77 @@ TEST_CASE(
     CHECK(a.candidates[0].box_entry == std::vector<std::int64_t>{0, -1});
   }
 }
+
+TEST_CASE(
+    "IdentificationV2 lookup: a reading pair the distance refuses by name, and whether "
+    "it could change the serving entry (P6-R55)",
+    "[identificationv2][lookup][Serial]")
+{
+  // The owner holds a piece one ulp long at x = X = 2^42 R (an ulp there, 2^-10 R, is
+  // longer than the subdivision's t / 64) between two pieces of the representative that
+  // each hold one of its ends within t and not the other: its midpoint rounds to an end
+  // (cause kInput). The owner also holds the two pieces. The ends are placed in binary128
+  // (long double on this platform).
+  const double T = kMatchingToleranceR, X = 0x1p42, q = X + 0x1p-10;
+  double e1 = static_cast<double>(static_cast<long double>(X) - T);
+  if (static_cast<long double>(e1) < static_cast<long double>(X) - T)
+  {
+    e1 = std::nextafter(e1, 2.0 * X);
+  }
+  double e2 = static_cast<double>(static_cast<long double>(q) + T);
+  if (static_cast<long double>(e2) > static_cast<long double>(q) + T)
+  {
+    e2 = std::nextafter(e2, 0.0);
+  }
+  REQUIRE(static_cast<long double>(q) - e1 > T);
+  REQUIRE(static_cast<long double>(e2) - X > T);
+  const auto with = [&](bool tiny)
+  {
+    auto p = Straight(0.0);
+    auto &r = p.readings[0];
+    r.s = {X - 6.0, 0.0, X + 6.0, 0.0};
+    r.a = {X - 5.0, 0.0, e2, 0.0}, r.b = {e1, 0.0, X + 5.0, 0.0};
+    p.lab = {0, 0}, p.cond = {0, 0}, p.maxdepth = {4.0, 4.0};
+    if (tiny)
+    {
+      r.a.insert(r.a.end(), {X, 0.0}), r.b.insert(r.b.end(), {q, 0.0});
+      p.lab.push_back(0), p.cond.push_back(0), p.maxdepth.push_back(4.0);
+    }
+    return p;
+  };
+  const auto owner = Owner(with(true));
+  REQUIRE(Within3D(owner.problem, 0, with(false), 0, T).cause ==
+          static_cast<std::uint8_t>(Cause3D::kInput));
+  // Alone: refused, no candidate: it could change the serving entry.
+  auto library = Planted({Entry3D("gap", 1, with(false))});
+  LibraryLookup alone(library, {}, OneContact);
+  auto a = alone.Find3D(owner, OnConductor3);
+  CHECK(a.reason == LookupReason::kNoModel);
+  CHECK(a.refused == std::vector<std::array<std::int64_t, 3>>{{0, 0, 0}});
+  CHECK(a.refused_pairs == 1);
+  CHECK(a.refused_serving == 1);
+  // Before a served entry in rank: it could; after it: it could not.
+  library = Planted({Entry3D("gap", 1, with(false)), Entry3D("same", 2, with(true))});
+  LibraryLookup before(library, {}, OneContact);
+  a = before.Find3D(owner, OnConductor3);
+  CHECK(Names(library, a) == std::vector<std::string>{"same"});
+  CHECK(a.refused_serving == 1);
+  library = Planted({Entry3D("gap", 3, with(false)), Entry3D("same", 2, with(true))});
+  LibraryLookup after(library, {}, OneContact);
+  a = after.Find3D(owner, OnConductor3);
+  CHECK(a.refused_pairs == 1);
+  CHECK(a.refused_serving == 0);
+}
+
+TEST_CASE("IdentificationV2 lookup: the exact turn sign",
+          "[identificationv2][lookup][Serial]")
+{
+  const double a[2] = {0.0, 0.0}, b[2] = {1.0, 0.0}, up[2] = {1.0, 1.0},
+               down[2] = {1.0, -1.0}, on[2] = {2.0, 0.0};
+  CHECK(ExactTurnSign(a, b, up) == 1);
+  CHECK(ExactTurnSign(a, b, down) == -1);
+  CHECK(ExactTurnSign(a, b, on) == 0);
+  // One ulp off the line: decided exactly.
+  const double off[2] = {2.0, 0x1p-60};
+  CHECK(ExactTurnSign(a, b, off) == 1);
+}

@@ -35,7 +35,8 @@ namespace palace::identv2
 // (STAMP, with the check), a station's WALL, K-SHORT (its record's K below the member's),
 // GROUP-UNMAPPED (a group with no conductor under its unambiguous contacts); and decided
 // before any search: SHEET-SIDE (its sheet's substrate side undecided), TRUNC-COND and
-// OWN-COUNT (P5's owner list hands it RAW or CONDUCTORS).
+// OWN-COUNT (P5's owner list hands it RAW or CONDUCTORS); and INPUT-REFUSED (ruling P6-R55:
+// the owner's input refused by its own checks, set by the hand-over's policy, RAW).
 enum class LookupReason : std::uint8_t
 {
   kServed = 0,
@@ -47,7 +48,8 @@ enum class LookupReason : std::uint8_t
   kGroupUnmapped = 6,
   kSheetSide = 7,
   kTruncCond = 8,
-  kOwnCount = 9
+  kOwnCount = 9,
+  kInputRefused = 10
 };
 std::string_view LookupReasonCode(LookupReason reason);
 
@@ -131,8 +133,11 @@ struct LookupCandidate
 // in `cause`: NOT-BUILT's cause, STAMP's check). `fallback` and `fallback_cause`: M's
 // answer when P7's read refuses every candidate (a station's WALL after them; else the
 // first failure in rank, the refused candidates' STAMP among them). `clipped`: the first
-// candidate is flagged CLIPPED-BOX (a section: served, flagged). `refused_pairs`: the
-// reading pairs the distance refuses by name (cause kInput: never within, counted).
+// candidate is flagged CLIPPED-BOX (a section: served, flagged). `refused`: the reading
+// pairs the distance refuses by name (entry, i_r, i_m; cause kInput: never within;
+// `refused_pairs` their count); `refused_serving` those that could change which entry
+// serves (ruling P6-R55: the pair's entry matched by no other pair, BUILT and not refused,
+// before the first candidate in rank or with none).
 struct LookupAnswer
 {
   LookupReason reason = LookupReason::kNoModel;
@@ -141,7 +146,8 @@ struct LookupAnswer
   LookupReason fallback = LookupReason::kNoModel;
   std::string fallback_cause;
   bool clipped = false;
-  std::int64_t refused_pairs = 0;
+  std::int64_t refused_pairs = 0, refused_serving = 0;
+  std::vector<std::array<std::int64_t, 3>> refused;
 };
 
 // The run's settings: the FIELD KIND (counted; the archive's refusals by field kind are
@@ -166,6 +172,7 @@ public:
   LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
   LookupAnswer FindStation(const LookupStation &station) const;
+  const Library &library() const { return library_; }
 
 private:
   struct Reading3DRow
@@ -201,6 +208,10 @@ std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
 // domain (zero or of magnitude in [2^-100, 2^100]).
 int CompareSquaredDistances(const double *p, const double *q, const double *r,
                             const double *s);
+
+// The exact sign of the turn at b of the plan path a, b, c (points x y): (b - a) x (c - b)
+// . e_z, -1, 0 or +1 (positive: a left turn), by the same arithmetic; the same domain.
+int ExactTurnSign(const double *a, const double *b, const double *c);
 
 // THE COUNTS (8.3): owners and owned length (pm) per (section or 3D, the 3D kind code or
 // -1, reason), and the findings READING-NO-BOX and READING-DIFFERS per candidate handed.
