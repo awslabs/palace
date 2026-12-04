@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -1313,14 +1314,13 @@ std::array<double, 2> MappedReach(mfem::ElementTransformation &T, const mfem::Ve
   return reach;
 }
 
-// A 6^3 box of side 6 (interior vertices jittered by 0.15 h), order-2 Nodes, mapped by
-// Orthogonal: straight elements whose Jacobian is a rotation.
+// A 6^3 box of side 6 (interior vertices jittered by up to 0.15 h, std::rand from seed 3),
+// order-2 Nodes, mapped by Orthogonal: straight elements whose Jacobian is a rotation.
 mfem::Mesh RotatedBox()
 {
   auto mesh =
       mfem::Mesh::MakeCartesian3D(6, 6, 6, mfem::Element::TETRAHEDRON, 6.0, 6.0, 6.0);
-  std::mt19937 gen(3);
-  std::uniform_real_distribution<double> jitter(-0.15, 0.15);
+  std::srand(3);
   for (int i = 0; i < mesh.GetNV(); i++)
   {
     double *p = mesh.GetVertex(i);
@@ -1328,7 +1328,7 @@ mfem::Mesh RotatedBox()
         std::any_of(p, p + 3, [](double x) { return x < 1e-12 || x > 6.0 - 1e-12; });
     for (int d = 0; d < 3 && !boundary; d++)
     {
-      p[d] += jitter(gen);
+      p[d] += 0.15 * (2.0 * std::rand() / RAND_MAX - 1.0);
     }
   }
   mesh.SetCurvature(2);
@@ -1355,13 +1355,20 @@ TEST_CASE("CutCellRule pruned equals uniform on a bulged and on a rotated elemen
     }
   };
   auto box = RotatedBox();
-  const CellIndicator ball({{0, {3.0, 3.0, 3.0}, {0.0, 0.0, 0.0}}}, 1.4, 1e-12, 0, 3);
-  for (const int p : {2, 4})
+  const double balls[3][4] = {
+      {3.0, 3.0, 3.0, 1.4}, {2.7, 3.2, 2.9, 1.1}, {3.3, 2.8, 3.1, 1.7}};
+  for (const auto &b : balls)
   {
-    const auto pruned = cutcell::IntegrateDensity(box, ball, p, 4, moments);
-    const auto uniform = cutcell::IntegrateDensity(box, ball, p, 4, moments, Mode::UNIFORM);
-    INFO("rotated box p = " << p << ": " << RelativeDifference(pruned, uniform));
-    CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
+    const CellIndicator ball({{0, {b[0], b[1], b[2]}, {0.0, 0.0, 0.0}}}, b[3], 1e-12, 0, 3);
+    for (const int p : {2, 4})
+    {
+      const auto pruned = cutcell::IntegrateDensity(box, ball, p, 4, moments);
+      const auto uniform =
+          cutcell::IntegrateDensity(box, ball, p, 4, moments, Mode::UNIFORM);
+      INFO("rotated box, ball R " << b[3] << ", p = " << p << ": "
+                                  << RelativeDifference(pruned, uniform));
+      CHECK(RelativeDifference(pruned, uniform) <= 1e-11);
+    }
   }
   for (const int nodes : {2, 3})
   {
