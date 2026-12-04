@@ -27,6 +27,7 @@
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2provider.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponseoperator.hpp"
@@ -176,7 +177,8 @@ TEST_CASE_METHOD(
         CaptureStdout(temp_dir / "on.log",
                       [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
     // The pass's dump (package P1, design note 7; package P2, ruling P2-R29): one new
-    // iteration<k> holding EXACTLY P1's files and P2's (kStatementDumpFileNames) by name,
+    // iteration<k> holding EXACTLY P1's files, P2's (kStatementDumpFileNames) and P3's
+    // (kProviderDumpFileNames) by name,
     // here of no chain; a file of neither list, or a listed file absent, fails with its
     // name (a later package appends its own list in one line).
     const fs::path dumps = temp_dir / "postpro" / "diagnostics" / "identification-v2";
@@ -202,6 +204,10 @@ TEST_CASE_METHOD(
       names[std::string(name)] |= 1;
     }
     for (const auto name : identv2::kStatementDumpFileNames)
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kProviderDumpFileNames)  // package P3 (P2-R29 (1))
     {
       names[std::string(name)] |= 1;
     }
@@ -241,6 +247,12 @@ TEST_CASE_METHOD(
     CHECK(log.find("IDENTIFICATION v2: edge stage: 12 triangles") != std::string::npos);
     CHECK(log.starts_with(
         "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on"));
+    // Package P3's lines after P2's: the arm table's stamp, the layers, the map's line.
+    CHECK(log.find("identification v2: arm table arms_r18 sha256 ecf0ffc12b726950") !=
+          std::string::npos);
+    CHECK(log.find("identification v2: layers: 0, planar chains 0") != std::string::npos);
+    CHECK(log.find("identification v2: provider map: 0 chains, 0 points") !=
+          std::string::npos);
   }
 }
 
