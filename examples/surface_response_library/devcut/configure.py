@@ -12,13 +12,16 @@ import os
 
 import numpy as np
 
-from . import msh2
+from . import clip, msh2
 from .drive import WALL_NAMES, check_rows
 from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
 ORDER = 4                                # S2.10: the thick legs at Order 4 ...
-LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 0.5, "EstimatorMaxIts": 5,
-          "EstimatorMG": True, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid level
+LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 1.0, "EstimatorMaxIts": 5,
+          "EstimatorMG": False, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid level; EstimatorTol
+# 1.0 (P10BC-R76, the USER's decision 2521; was 0.5): the estimator's seconds halve, the owned energies unchanged (9.2e-13);
+# EstimatorMG false (P10BC-R80 (3); was true): the estimator's solve without its multigrid saves a further 3 to 4 % of a
+# leg's time, the answers within 9.8e-13 (the build-cost lane's checked row)
 INTERFACE_LAYERS = {"SA": (0.002, 4.0), "MS": (0.002, 11.45), "MA": (0.002, 10.0)}  # (Thickness um, Permittivity): the stamp
 LOSS_TAN = 0.001
 SUBSTRATE_PERMITTIVITY, VACUUM_PERMITTIVITY = 11.45, 1.0
@@ -59,9 +62,10 @@ def remainder(a, b, C, tol):
     return out
 
 
-def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL):
+def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL, clip_planes=()):
     """the last slot (S1): every edge piece of the claim plane's polygons within the cut box grown by R, the parts on the
-    claim (within G6b's bar) removed; rows [x0, y0, z, x1, y1, z]."""
+    claim (within G6b's bar) removed; rows [x0, y0, z, x1, y1, z]. P10BC-R43 (BR-R20's third defect): a piece on a clip
+    plane (axis, plane) is the device's wall, not an edge: dropped, so that the member's cell keeps the wedge up to it."""
     x0, y0, x1, y1 = box[0] - R, box[1] - R, box[2] + R, box[3] + R
     C = [(np.array(s[:2]), np.array(s[3:5])) for s in claim]
     out = []
@@ -73,6 +77,8 @@ def other_pieces(pset, zc, claim, box, R, tol=MOVE_TOL):
                 P = np.asarray(ring, float)
                 for a, b in zip(P, np.roll(P, -1, axis=0)):
                     if max(a[0], b[0]) < x0 or min(a[0], b[0]) > x1 or max(a[1], b[1]) < y0 or min(a[1], b[1]) > y1:
+                        continue
+                    if any(abs(a[ax] - v) <= tol and abs(b[ax] - v) <= tol for ax, v in clip_planes):
                         continue
                     out += [(a + t0 * (b - a), a + t1 * (b - a)) for t0, t1 in remainder(a, b, C, tol)]
     return [[p[0], p[1], zc, q[0], q[1], zc] for p, q in out]
@@ -211,6 +217,7 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
     leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
     reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots."""
     by, vols, walls = interface_attributes(manifest, have)
+    clips = sorted(a for a in clip.CLIP_ATTR.values() if a in have)   # P10BC-R43: no edge on a clip face (no trace there)
     if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
         raise ConfigRefused("NO-SA", "the leg's mesh holds no substrate-air surface (the edges are its perimeter)")
     grp = {g["group"]: sorted(a for a in g["attributes"] if a in have) for g in drive["groups"]}
@@ -232,11 +239,12 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
                        "OutputFormats": {"Paraview": False, "GridFunction": False}},
            "Model": {"Mesh": mesh, "L0": 1e-06}, "Domains": {"Materials": [m for m in mats if m["Attributes"]]},
            "Boundaries": {"PrescribedPotential": pp,
-                          "Postprocessing": {"Dielectric": dielectric_entries(by, walls, box, zc, R, n_slots, ownership)}},
+                          "Postprocessing": {"Dielectric": dielectric_entries(by, sorted(walls + clips), box, zc, R, n_slots,
+                                                                              ownership)}},
            "Solver": {"Order": ORDER, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
                       "Linear": dict(LINEAR)}}
-    if grp[0]:
-        cfg["Boundaries"]["Ground"] = {"Attributes": grp[0]}
+    if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
+        cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}
     return cfg
 
 
@@ -262,7 +270,11 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None):
     zc, claim = float(W["z"]), W["claim_segments"]
     owned = owned if owned is not None else [claim]
     os.makedirs(out, exist_ok=True)
-    other = other_pieces(pset, zc, [s for slot in owned for s in slot], box, R)
+    fp, cp = os.path.join(mdir, "frame.json"), ()
+    if os.path.exists(fp):   # P10BC-R43: the clip planes of a clipped cut (devcut.cut)
+        with open(fp) as f:
+            cp = [(s["axis"], s["plane"]) for s in (json.load(f).get("clip") or {"sides": {}})["sides"].values()]
+    other = other_pieces(pset, zc, [s for slot in owned for s in slot], box, R, clip_planes=cp)
     try:                                   # P10BC-R57: no ownership file whose slots do not partition the edges
         check_partition(pset, zc, owned, other)
     except ConfigRefused as r:

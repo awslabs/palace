@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include "models/identificationv2geometry.hpp"
@@ -144,6 +145,16 @@ struct FoldDecision
 // becomes INTERIOR with edge_facet, FOLD becomes kClassF (F_box in edge_fbox); a
 // DIEL-UNDECIDED edge read FOLD becomes DIEL, SMOOTH is dropped.
 FoldDecision DecideFolds(EdgeClassification &classification, double X, double R);
+
+// A NAMED STOP OF THE FOLD PAGE's FORM (FOLD-PIN S2c (3), S2d; foldpin.FormStop): an
+// internal assertion of the page (FP-POLY, FP-DUP-BITS, I1, I2), never a class, that
+// DecideFolds throws on the root; the seam catches it and stops every process alike by name
+// (P1's form: ruling P2-R29 (1); P2's ERRATA E12; P3-R24 (C)).
+class FoldFormStop : public std::logic_error
+{
+public:
+  using std::logic_error::logic_error;
+};
 
 // THE CHAIN JOINS (R16; design note 7.6): the chains rebuilt by P1's BuildChains from the
 // reclassified edges (a chain end on an edge now SMOOTH joins; one on a FOLD stays an end),

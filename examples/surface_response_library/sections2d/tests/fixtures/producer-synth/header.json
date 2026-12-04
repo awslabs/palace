@@ -1,0 +1,511 @@
+{
+ "schema": "p3b-stations-1",
+ "R": 1.9,
+ "t_R": 0.02,
+ "a_R": 2.9999999999999996,
+ "delta": 0.00475,
+ "delta_R": 0.0025,
+ "units": "mesh units (um); kap 1 / mesh unit",
+ "mesh": "synth-wall.msh2",
+ "mesh_sha256": "d25912d06d888e5c8af58645ff2431b0edefa0eba11696d636f24e0e5791a263",
+ "identification_digest": "d7602ffc33a9c5ece141c9a1ac11b07bff245c5fcbac6926770cbe6ede041ffe",
+ "n_stations": 153,
+ "n_sub": 10,
+ "n_conductors": 4,
+ "arrays": [
+  {
+   "list": "StationList",
+   "name": "claim_kind",
+   "file": "StationList.claim_kind.npy",
+   "dtype": "|u1",
+   "shape": [
+    153
+   ],
+   "sha256": "0e861c2d014b55a726b7c2e053153067bd20cf31a6731b15dc90ce6e457c060c"
+  },
+  {
+   "list": "StationList",
+   "name": "stretch",
+   "file": "StationList.stretch.npy",
+   "dtype": "<i4",
+   "shape": [
+    153
+   ],
+   "sha256": "1e90d181175038a91f002e5302ae032e0de776dc844edb5f1f61ae2a531fd295"
+  },
+  {
+   "list": "StationList",
+   "name": "claim",
+   "file": "StationList.claim.npy",
+   "dtype": "<i4",
+   "shape": [
+    153
+   ],
+   "sha256": "79bd399776933997614878aa0a29cfbf2015dfcad70755f07a135f14edad37b9"
+  },
+  {
+   "list": "StationList",
+   "name": "chain",
+   "file": "StationList.chain.npy",
+   "dtype": "<i4",
+   "shape": [
+    153
+   ],
+   "sha256": "6735a52e400ed39f89315baafd0e3e85c30b8789a463db177a8f3ab94369cb9a"
+  },
+  {
+   "list": "StationList",
+   "name": "s",
+   "file": "StationList.s.npy",
+   "dtype": "<f8",
+   "shape": [
+    153
+   ],
+   "sha256": "8903cb02d7b4a375ccec084b8103a12f6c8adb3086119af6f47c77179d00407a"
+  },
+  {
+   "list": "StationList",
+   "name": "s_lo",
+   "file": "StationList.s_lo.npy",
+   "dtype": "<f8",
+   "shape": [
+    153
+   ],
+   "sha256": "d8038e6cb5f61f6eecae57948c20168a4b3d9b26f36b31b55486c12aaacd7169"
+  },
+  {
+   "list": "StationList",
+   "name": "s_hi",
+   "file": "StationList.s_hi.npy",
+   "dtype": "<f8",
+   "shape": [
+    153
+   ],
+   "sha256": "bbc3bdacd3abd70fff50424c0c064f374af38d91fa22d74fb8a64e99e1efd1d3"
+  },
+  {
+   "list": "StationList",
+   "name": "sub_stretch",
+   "file": "StationList.sub_stretch.npy",
+   "dtype": "<i4",
+   "shape": [
+    153
+   ],
+   "sha256": "65a88d2480040c9e1e8608a67949ba625ef53e34e08a26e147f1d984c08d286d"
+  },
+  {
+   "list": "StationList",
+   "name": "x",
+   "file": "StationList.x.npy",
+   "dtype": "<f8",
+   "shape": [
+    153,
+    3
+   ],
+   "sha256": "5ad687e4d20aa1ce1f14fbf913ca821aa04e9fb13f5363fbe8c97afe8530d8b4"
+  },
+  {
+   "list": "StationList",
+   "name": "u",
+   "file": "StationList.u.npy",
+   "dtype": "<f8",
+   "shape": [
+    153,
+    3
+   ],
+   "sha256": "bfa07b8d73466c4d2971086613ce4bb63820a384f37454050ab1847eebaa3569"
+  },
+  {
+   "list": "StationList",
+   "name": "n_m",
+   "file": "StationList.n_m.npy",
+   "dtype": "<f8",
+   "shape": [
+    153,
+    3
+   ],
+   "sha256": "889de5a8c95d7fc9249f226ce150c5dace9dfda6b45662c015933f9564a7fc44"
+  },
+  {
+   "list": "StationList",
+   "name": "n_z",
+   "file": "StationList.n_z.npy",
+   "dtype": "<f8",
+   "shape": [
+    153,
+    3
+   ],
+   "sha256": "40e6ab091f52404860e6287655e3ef1ffd0a06c0b0e81a8e592a4d699412980f"
+  },
+  {
+   "list": "StationList",
+   "name": "kap",
+   "file": "StationList.kap.npy",
+   "dtype": "<f8",
+   "shape": [
+    153
+   ],
+   "sha256": "677cf40d2b80115adf6a098a350a65393b9dc90f741dc554de84345c79701c3a"
+  },
+  {
+   "list": "StationList",
+   "name": "kR",
+   "file": "StationList.kR.npy",
+   "dtype": "<f8",
+   "shape": [
+    153
+   ],
+   "sha256": "73674dd9335625dde54272a28a0e15fbebbe2eb07d467ca74f7788182be25270"
+  },
+  {
+   "list": "StationList",
+   "name": "m_off",
+   "file": "StationList.m_off.npy",
+   "dtype": "<i8",
+   "shape": [
+    154
+   ],
+   "sha256": "8bbece8ffff1a3d5426cf6479c45e04c6b96cc15ce9510f27f913faba8cc987c"
+  },
+  {
+   "list": "StationList",
+   "name": "m_sheet",
+   "file": "StationList.m_sheet.npy",
+   "dtype": "|u1",
+   "shape": [
+    290
+   ],
+   "sha256": "3793417b49b668e7bf59a75bce4724d492e6ca7d4e2f0f8f207dbeed52b1c494"
+  },
+  {
+   "list": "StationList",
+   "name": "m_x_lo",
+   "file": "StationList.m_x_lo.npy",
+   "dtype": "<f8",
+   "shape": [
+    290
+   ],
+   "sha256": "ba9d956f8e2905fed44221208079b75ba32c723918405811593008ed1c719504"
+  },
+  {
+   "list": "StationList",
+   "name": "m_x_hi",
+   "file": "StationList.m_x_hi.npy",
+   "dtype": "<f8",
+   "shape": [
+    290
+   ],
+   "sha256": "5b7503867af11cf3c8f47e64680d77076cec1a2de0ac913736c7edd1dc1d8600"
+  },
+  {
+   "list": "StationList",
+   "name": "m_conductor",
+   "file": "StationList.m_conductor.npy",
+   "dtype": "<i4",
+   "shape": [
+    290
+   ],
+   "sha256": "6523668a19a102823ffa5bfe8c6ddae7a17fa113192db6362d5c30ad3325663b"
+  },
+  {
+   "list": "StationList",
+   "name": "m_relation",
+   "file": "StationList.m_relation.npy",
+   "dtype": "|u1",
+   "shape": [
+    290
+   ],
+   "sha256": "cdf3f639bd94ab216466efc8a0926191708369ad1de40628099a93bd5c112ea4"
+  },
+  {
+   "list": "StationList",
+   "name": "m_law",
+   "file": "StationList.m_law.npy",
+   "dtype": "|u1",
+   "shape": [
+    290
+   ],
+   "sha256": "90558d1e3a0ecb9febbb4d7abe8e9281bef8ad0e2a42fee83d3d837eb74b7f3a"
+  },
+  {
+   "list": "StationList",
+   "name": "h_facing",
+   "file": "StationList.h_facing.npy",
+   "dtype": "<f8",
+   "shape": [
+    153
+   ],
+   "sha256": "bfb21c3842bd4052d558f1bab7abeb4d215e99be71447482388ab3da4c09671b"
+  },
+  {
+   "list": "StationList",
+   "name": "w_off",
+   "file": "StationList.w_off.npy",
+   "dtype": "<i8",
+   "shape": [
+    154
+   ],
+   "sha256": "c072203d1b0341c5225d64338ebf25181a44ac2e190b2bf977b73de34291998e"
+  },
+  {
+   "list": "StationList",
+   "name": "w_seg",
+   "file": "StationList.w_seg.npy",
+   "dtype": "<f8",
+   "shape": [
+    14,
+    4
+   ],
+   "sha256": "a54e1ac5aeec5efb36ff354c0f0c27ab9ceb8607c40e7486a0ef301b600a9cbf"
+  },
+  {
+   "list": "StationList",
+   "name": "w_flags",
+   "file": "StationList.w_flags.npy",
+   "dtype": "|u1",
+   "shape": [
+    14
+   ],
+   "sha256": "ea3ced18d8c9f5ed3017afbc235db40d7af1a0d3ad50c4d49f7c1549322266c3"
+  },
+  {
+   "list": "StationList",
+   "name": "w_side",
+   "file": "StationList.w_side.npy",
+   "dtype": "|i1",
+   "shape": [
+    14
+   ],
+   "sha256": "11939d7141c2104f892abbe49df3293b3b1cacc6f0e4f6ef9f79cc41d08d0097"
+  },
+  {
+   "list": "StationList",
+   "name": "i_off",
+   "file": "StationList.i_off.npy",
+   "dtype": "<i8",
+   "shape": [
+    154
+   ],
+   "sha256": "0abe90866c4fbc89ae5b4512dde9df1c441a2f5923ee3e7932cf34532a6bf773"
+  },
+  {
+   "list": "StationList",
+   "name": "i_x",
+   "file": "StationList.i_x.npy",
+   "dtype": "<f8",
+   "shape": [
+    0
+   ],
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "list": "StationList",
+   "name": "i_h",
+   "file": "StationList.i_h.npy",
+   "dtype": "<f8",
+   "shape": [
+    0
+   ],
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "list": "StationList",
+   "name": "i_parity",
+   "file": "StationList.i_parity.npy",
+   "dtype": "|i1",
+   "shape": [
+    0
+   ],
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "list": "StationList",
+   "name": "flags",
+   "file": "StationList.flags.npy",
+   "dtype": "|u1",
+   "shape": [
+    153
+   ],
+   "sha256": "fd71e67057f921c401566378759e6045284a4e07c6e216c2b0db28a5e973dc50"
+  },
+  {
+   "list": "SubStretches",
+   "name": "chain",
+   "file": "SubStretches.chain.npy",
+   "dtype": "<i4",
+   "shape": [
+    10
+   ],
+   "sha256": "145916758acb87a29ea3334fa19134ad4bb78b659bc7e0b42c0bb404684d5669"
+  },
+  {
+   "list": "SubStretches",
+   "name": "claim_kind",
+   "file": "SubStretches.claim_kind.npy",
+   "dtype": "|u1",
+   "shape": [
+    10
+   ],
+   "sha256": "f2c98686cbba1c3e2e1f35e0d80c12015dab68e83500145e79f4d9b64a29e4a4"
+  },
+  {
+   "list": "SubStretches",
+   "name": "stretch",
+   "file": "SubStretches.stretch.npy",
+   "dtype": "<i4",
+   "shape": [
+    10
+   ],
+   "sha256": "dad53f273acf12649c0977ee2d84e4df0505990e2f2944e42d2e159d217f6d2c"
+  },
+  {
+   "list": "SubStretches",
+   "name": "s_ev0",
+   "file": "SubStretches.s_ev0.npy",
+   "dtype": "<f8",
+   "shape": [
+    10
+   ],
+   "sha256": "79e2fd69a195d869548bf69de7daf619a35b0f49990881989fd2a495b446b9fb"
+  },
+  {
+   "list": "SubStretches",
+   "name": "s_ev1",
+   "file": "SubStretches.s_ev1.npy",
+   "dtype": "<f8",
+   "shape": [
+    10
+   ],
+   "sha256": "c3fe7170fac5a3ff1be51e17df50f9bb4ee5bf42e102cec34caaeb6e3a28e4e7"
+  },
+  {
+   "list": "SubStretches",
+   "name": "ev_kind0",
+   "file": "SubStretches.ev_kind0.npy",
+   "dtype": "|u1",
+   "shape": [
+    10
+   ],
+   "sha256": "955ec1cf240f42350af3e44e24a2f583d65b2d18e3de3e5f42d2d8fc6468c98c"
+  },
+  {
+   "list": "SubStretches",
+   "name": "ev_kind1",
+   "file": "SubStretches.ev_kind1.npy",
+   "dtype": "|u1",
+   "shape": [
+    10
+   ],
+   "sha256": "e675244ac76f645fe9258dcfbf24f061d1cfe63fe2a81c16360f643d2028910b"
+  },
+  {
+   "list": "SubStretches",
+   "name": "ev_node0",
+   "file": "SubStretches.ev_node0.npy",
+   "dtype": "<i4",
+   "shape": [
+    10
+   ],
+   "sha256": "3b953e8f65bbba2255b2a0c224d9f6d9b643950d9b72a7e6853d74f277c7e405"
+  },
+  {
+   "list": "SubStretches",
+   "name": "ev_node1",
+   "file": "SubStretches.ev_node1.npy",
+   "dtype": "<i4",
+   "shape": [
+    10
+   ],
+   "sha256": "86867e24567a4118339e317ace72395c0a21362909aa12a8368736299db16bdb"
+  },
+  {
+   "list": "SubStretches",
+   "name": "n_m",
+   "file": "SubStretches.n_m.npy",
+   "dtype": "<f8",
+   "shape": [
+    10,
+    3
+   ],
+   "sha256": "e27c0349e3cd72a22e44181c1981e34f7f18b2bac36691faff42063c48caba61"
+  },
+  {
+   "list": "SubStretches",
+   "name": "r_off",
+   "file": "SubStretches.r_off.npy",
+   "dtype": "<i8",
+   "shape": [
+    11
+   ],
+   "sha256": "1bfacc28007bc4c46c75297c1e833e96c14f558d07142b2c8960aaed58653257"
+  },
+  {
+   "list": "SubStretches",
+   "name": "rate",
+   "file": "SubStretches.rate.npy",
+   "dtype": "<f8",
+   "shape": [
+    40
+   ],
+   "sha256": "19c0f14f7722cced1972efb04d393eaaabbbf0d09291b6c67054e55cab9600cf"
+  },
+  {
+   "list": "SubStretches",
+   "name": "v",
+   "file": "SubStretches.v.npy",
+   "dtype": "<f8",
+   "shape": [
+    10
+   ],
+   "sha256": "f9b4be10f5b3a27edea3d1a670bfa58bc546d0134262515861f78e85b5cd4f6b"
+  },
+  {
+   "list": "SubStretches",
+   "name": "n_cells",
+   "file": "SubStretches.n_cells.npy",
+   "dtype": "<i4",
+   "shape": [
+    10
+   ],
+   "sha256": "ca89ae78e7717fcd86a7982279f45aa73986b75d374e309adef48df03e37a8f0"
+  },
+  {
+   "list": "SubStretches",
+   "name": "wall",
+   "file": "SubStretches.wall.npy",
+   "dtype": "|u1",
+   "shape": [
+    10
+   ],
+   "sha256": "3c481e187f680b80eb2836ca769214fd1fdbe5b89a1babca3458b532d98da9d7"
+  },
+  {
+   "list": "SubStretches",
+   "name": "station0",
+   "file": "SubStretches.station0.npy",
+   "dtype": "<i8",
+   "shape": [
+    10
+   ],
+   "sha256": "4dae6a8bec3111d9531a78f9bf63de60903f96b0d764e078b2aeb6225e445a9e"
+  }
+ ],
+ "recorder": {
+  "claim": "ClaimSet id = the claim part's row in all parts of the tile records sorted by (chain, t0) (W-c0-2: a claim cut by a core boundary is two parts); a station's claim = the part holding its point s (W-c0-4)",
+  "stretch": "claim_kind 0: the row of the maximal run of section claims on a chain (sorted by chain, start), the SectionHomes stand-in (runs are not split where touching homes differ in content); claim_kind 1: the claim id",
+  "frame": "u along base 13's chain direction; n_m = +-(the piece's left normal) by the sign of base 13's nmetal (erratum E1)",
+  "m_conductor": "the layout's conductor label (base 13's metal13 naming), not 12.4's ids; m_law 0 (PEC) everywhere",
+  "kap": "kR = the reference's round-19h statement reading at the station's coordinate (its projection, within KAP_REACH, on the statement's input chain: P2's Read on the reference's stage-A asset, kap_source; W-fix-1) where it reads SECTION (code 0), signed by the chain's metal side (kap > 0 where the metal is convex); kap = kR / R; NaN where it reads TURN or WINDOW or no chain is found (erratum E12, P3B-R41 (1)); never 0 by default (0 = a straight section)",
+  "walls": "w_seg = the merged traces of the dielectric interface faces not in a sheet plane (P3B-R29), from the mesh's tetrahedra (bin/diel_faces.py); w_side the lower permittivity's side along n_m; w_flags bit 1 = a face on the faces' plan outline (station13's rule)",
+  "flags": "bit 5 (32) WALL_CURVED (erratum E7; P3B-R30: a trace end not linear between two events only); bits 2-4 from the claim's tile record row",
+  "images": "i_off all 0: no truncation item lies within the halo of metal on the chips (nearest 2,907.9 R; RULINGS v2)",
+  "files": "<list>.<field>.npy (W-c0-5: StationList and SubStretches share the names chain, claim_kind, stretch, n_m)"
+ },
+ "kap_source": {
+  "asset": "circle-a.npz",
+  "asset_sha256": "c136fce40b269ec4f70f19e88c9075f808b3ff63e0f11de7a6b88a55ec3884c0",
+  "bridge": "palace-idv2-bridge",
+  "bridge_sha256": "5a41feb8abba84110152d35c0bc777fdf3c0aaa81f8bac749b2cea135c02172c"
+ },
+ "sha256_of": "the array's C-order little-endian bytes (numpy tobytes)"
+}

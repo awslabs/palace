@@ -66,6 +66,12 @@ void RouteIdentification(
 // off the z planes is read in its own plane's frame: ruling P2-R27 (2).)
 void StopOnProfile(double R_um);
 
+// A NAMED STOP DECIDED ON THE ROOT, on every process alike (ruling P2-R29 (1), P1's form;
+// P3-R24 (C), P3-R25 (Q1)): the root's text (empty: no stop) is broadcast and every
+// process stops with it by MFEM_VERIFY. The seam reaches it with the fold page's
+// FoldFormStop and package P3's needle check, P1's files written first.
+void StopOnRootText(MPI_Comm comm, const std::string &root_text);
+
 struct EdgeClassification;
 struct ChainSet;
 struct StatementStageResult;

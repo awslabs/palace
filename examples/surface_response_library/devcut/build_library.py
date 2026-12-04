@@ -8,6 +8,7 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
     python -m devcut.build_library traces    --model DIR
     python -m devcut.build_library plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--supersedes NAME]
+                                             [--node-table FILE]
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
@@ -28,6 +29,7 @@ from . import build, buildlist, configure, cut, device, drive, entry, localdev, 
 
 R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
 LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
+GAP_CHECK_LEG = "thick-gapcheck"                        # NL-R13: the junction-gap class's gap check leg (no level)
 
 
 class StepRefused(Exception):
@@ -116,6 +118,8 @@ def step_configure(a):
         records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
+    if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
+        legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
     rd = os.path.abspath(a.run_dir or mdir)
     run = {"mesh": {t: os.path.join(md, "thick-%s.msh2" % t) for _, t in legs}, "traces": os.path.join(rd, "traces"),
@@ -140,15 +144,34 @@ def step_plan(a):
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    try:
-        rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, of_record=not a.test)
-    except buildlist.OpenClassRefused as x:
-        raise StepRefused(str(x))
+    table = entry.load(a.node_table) if a.node_table else None   # S-R6 (2): the harness's node table, else the default
+    if table is not None and sorted(table) != sorted(buildlist.NODE_TABLE):
+        raise StepRefused("the node table %s: keys %s, not %s" % (a.node_table, sorted(table), sorted(buildlist.NODE_TABLE)))
+    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
+    rows = gap_sampled(a, rows)
+    n = sum(1 for r in rows if not r["name"].endswith("-" + GAP_CHECK_LEG))   # the levels (the gap check leg is none)
     from limit import forms
-    if a.form not in forms.FORMS or len(rows) not in forms.LEVEL_COUNTS[a.form] or (len(rows) == 1 and a.form != "NONE"):
-        raise StepRefused("form %s with %d legs: one level is NONE, two or three a form limit/ offers" % (a.form, len(rows)))
+    if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
+        raise StepRefused("form %s with %d levels: one level is NONE, two or three a form limit/ offers" % (a.form, n))
     buildlist.write(out, rows)
     return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
+
+
+def gap_sampled(a, rows):
+    """P10BC-R80 (2): a class model's gap check row stays iff the chip's sample (--gap-sample, step gapsample) holds it
+    sampled (no sample given: it stays); with a sample the decision is recorded in MODEL_DIR/entry.GAP_CHECK_PLAN, which
+    the entry writer reads (cause NOT SAMPLED). A class model the sample does not hold exactly once: refused."""
+    chk = [r for r in rows if r["name"].endswith("-" + GAP_CHECK_LEG)]
+    if not chk or not a.gap_sample:
+        return rows
+    s = entry.load(a.gap_sample)
+    me = [m for m in s["models"] if m["model"] == os.path.abspath(a.model)]
+    if len(me) != 1:
+        raise StepRefused("GAP-SAMPLE: %s holds this class model %d times, not once" % (a.gap_sample, len(me)))
+    records.write_json(os.path.join(a.model, entry.GAP_CHECK_PLAN), dict(
+        me[0], rule=s["rule"], sample=a.gap_sample, sample_sha256=entry.entrycheck.sha256(a.gap_sample),
+        cause=None if me[0]["sampled"] else entry.NOT_SAMPLED))
+    return rows if me[0]["sampled"] else [r for r in rows if r not in chk]
 
 
 def step_recheck(a):
@@ -212,6 +235,23 @@ def step_table(a):
     return "TABLE", "OK", "-", "models=%d" % len(a.models)
 
 
+def step_gapsample(a):
+    """P10BC-R80 (2): THE GAP CHECK SAMPLE of ONE chip (buildlist.gap_check_sample) from its MODELS IN BUILD ORDER (after
+    the mesh step): a class model is one with a gap check mesh (build.json gap_check), its gap the narrowest of the check's
+    boxes; the plan step's --gap-sample reads it."""
+    refuse_existing(a.out, "a gap sample")
+    rows = []
+    for m in a.models:
+        g = entry.load(os.path.join(m, "build.json")).get("gap_check")
+        if g is not None:
+            rows.append({"model": os.path.abspath(m), "order": len(rows), "gap_um": min(b["gap_um"] for b in g["boxes"])})
+    pick = buildlist.gap_check_sample([r["gap_um"] for r in rows])
+    for r in rows:
+        r["sampled"] = r["order"] in pick
+    records.write_json(a.out, {"rule": buildlist.GAP_SAMPLE_RULE, "every": buildlist.GAP_SAMPLE_EVERY, "models": rows})
+    return "GAPSAMPLE", "OK", "-", "class=%d sampled=%d of models=%d" % (len(rows), len(pick), len(a.models))
+
+
 def parser():
     ap = argparse.ArgumentParser(prog="python -m devcut.build_library", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="step", required=True)
@@ -230,14 +270,22 @@ def parser():
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
+    sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
+                                     help="a JSON node table (devcut.buildlist.NODE_TABLE's form; default: that table, a "
+                                          "copy of the run harness's; the rebuild passes the harness's table)")
     t = sub.add_parser("table")
     t.add_argument("models", nargs="+")
     t.add_argument("--out", default=None)
+    g = sub.add_parser("gapsample", help="the gap check sample of one chip (its models in build order)")
+    g.add_argument("models", nargs="+", type=os.path.abspath)
+    g.add_argument("--out", required=True, type=os.path.abspath)
+    sub.choices["plan"].add_argument("--gap-sample", default=None, type=os.path.abspath,
+                                     help="the chip's gap check sample (step gapsample; default: the leg planned)")
     return ap
 
 
 STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, "traces": step_traces, "plan": step_plan,
-         "recheck": step_recheck, "table": step_table}
+         "recheck": step_recheck, "table": step_table, "gapsample": step_gapsample}
 
 
 def main(argv):

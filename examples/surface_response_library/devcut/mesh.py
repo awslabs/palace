@@ -18,7 +18,7 @@ import threading
 import time
 import traceback
 
-from . import capwidth, gates, jgap, recipe, records, vzone
+from . import capwidth, clip, gates, jgap, recipe, records, vzone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -68,7 +68,7 @@ class Worker:
         if row_law != "today" or vertex_ladder_um is not None or gap_field is not None:  # NL-R7: the 11th (the row law),
             vz = " %d %d %s %s" % (int(bool(vertex_zones)), int(bool(capped_cell_width)), row_law,  # 12th (the ladder's r)
                                    "NaN" if vertex_ladder_um is None else repr(float(vertex_ladder_um)))
-        if gap_field is not None:  # P10BC-R48 / NL-R9: the 13th, the junction-gap class's gap field ('fixed' or a divisor)
+        if gap_field is not None:  # NL-R12, R13: the 13th, the class's gap field ('fixed'; the check leg: its divisor)
             vz += " " + (gap_field if gap_field == "fixed" else repr(float(gap_field)))
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
@@ -113,16 +113,17 @@ def join(d, tag, gmsh):
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", gap_field=None):
     """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
-    recipe.GAP_STATIONS_TAGS; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG; CAPPED-CELL-WIDTH's
+    recipe.GAP_STATIONS_TAGS or the cut is of the junction-gap class, P10BC-R78; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG; CAPPED-CELL-WIDTH's
     keyword where it is recipe.CAPWIDTH_RETRY_TAG; ROW_LAW, NL-R7: 'nested' with the vertex ladder at this attempt's
     own r, the base level), a two-plane thick leg joined, the gates."""
     t0 = time.time()
     b11, vz, cw = tag in recipe.GAP_STATIONS_TAGS, tag == recipe.VZONE_RETRY_TAG, tag == recipe.CAPWIDTH_RETRY_TAG
+    b11 = b11 or (gap_field is not None and recipe.JGAP_GAP_STATIONS)   # P10BC-R78: B11 on for the class (its levels inherit)
     kw = dict(({"vertex_zones": True} if vz else {}), **({"capped_cell_width": True} if cw else {}))  # none: today's call
     ladder = float(numbers[0]) if row_law == "nested" else None  # NL-R7: the ladder held at the base level (this r)
     if row_law != "today":
         kw.update(row_law=row_law, vertex_ladder_um=ladder)
-    if gap_field is not None:  # P10BC-R48 / NL-R9: the junction-gap class's gap option (devcut.recipe.gap_field)
+    if gap_field is not None:  # NL-R12: the junction-gap class's gap field (devcut.recipe.JGAP_GAP_FIELD)
         kw.update(gap_field=gap_field)
     st = w.job(d, tag, numbers, timeout, gap_stations=b11, **kw)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
@@ -155,6 +156,12 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
             rec["gates"] = {"pass": g["pass"], "failed": g["failed"]}
         except Exception:  # noqa: BLE001  (recorded, never repaired)
             rec["gates"] = {"pass": False, "failed": ["GATE-ERROR"], "error": traceback.format_exc()[-600:]}
+        if rec["gates"]["pass"] and "clip_json" in dev:   # P10BC-R43: the clip face re-tagged after a passing gate
+            try:
+                rec["clip"] = clip.apply(dev, d, tag)
+                rec["mesh"]["thick"]["sha16"] = sha16(os.path.join(d, "thick-%s.msh2" % tag))
+            except ValueError as e:  # CLIP-NO-FACE: recorded, never repaired
+                rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-600:]}
         if gap_field is not None:  # JG-R15 / H2: the ray-independent count N2 of every B8 gap, beside G4
             rec["gap_counts"] = jgap.gap_counts(d, tag)
     rec["gate_wall_s"] = round(time.time() - t1, 2)
@@ -173,22 +180,21 @@ def gapgrade_fires(d, tag, R):
     return jgap.gapgrade_trigger(g, facts, pset, jgap.junction_gap_class(pset, R), R)
 
 
-def base_and_retry(w, dev, d, R, gap_option=None):
+def base_and_retry(w, dev, d, R):
     """the base attempt and, by rule, THE ONE RETRY (4.4; P10c 5.3-5.4): the cut's junction-gap class (devcut.jgap), the
     gapgrade retry where the class-bounded trigger holds, else the half by 4.4; the record of the builders' batch
-    (attempts, final, the passing tag) with the class, the trigger and the row law (NL-R7). GAP_OPTION (a cut of the class
-    only; devcut.recipe.JGAP_GAP_OPTIONS): the gap field of every attempt, a box below r refused GAP-BAND before any mesh."""
+    (attempts, final, the passing tag) with the class, the trigger and the row law (NL-R7). A cut of the class takes its
+    one recipe's gap field (NL-R12: devcut.recipe.JGAP_GAP_FIELD) in every attempt; a box below r refused GAP-BAND first."""
     t0 = time.time()
     with open(os.path.join(d, "facts.json")) as f:
         facts = json.load(f)
     with open(os.path.join(d, "pset-thick.json")) as f:
         pset = json.load(f)
     cls = jgap.junction_gap_class(pset, R)
-    law = recipe.row_law(cls["class"])  # NL-R7 (the junction-gap class: open, NL-R9)
+    law = recipe.row_law(cls["class"])  # NL-R7 (the junction-gap class: today's rows, NL-R12)
     rec = {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "facts": {k: v for k, v in facts.items() if k != "claim_pts"}, "junction_gap": cls, "row_law": law}
-    gf = recipe.gap_field(gap_option, "base") if cls["class"] else None
-    rec["gap_option"] = gap_option if cls["class"] else None
+    gf = rec["gap_field"] = recipe.JGAP_GAP_FIELD if cls["class"] else None
     n0 = recipe.numbers(facts, "base")
     band = recipe.gap_band(pset.get("LocalSizes", []), n0[0]) if gf is not None else []
     if band:  # JG-R18: NOT-BUILT, MESH-GATE, chain word GAP-BAND, with the gap widths; nothing meshed

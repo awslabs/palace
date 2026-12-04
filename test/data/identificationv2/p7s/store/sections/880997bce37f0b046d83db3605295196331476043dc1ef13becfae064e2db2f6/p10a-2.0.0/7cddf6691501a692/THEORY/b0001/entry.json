@@ -1,0 +1,329 @@
+{
+ "K": 80,
+ "K_cause": "NONE",
+ "box": {
+  "hi": [
+   5.7,
+   5.7
+  ],
+  "lo": [
+   -5.7,
+   -5.7
+  ]
+ },
+ "box_of": null,
+ "build_serial": 1,
+ "convergence": {
+  "eps_conv": 0.01,
+  "r_bar": 0.8,
+  "types": {
+   "MA": {
+    "b_conv": 0.02663633957457337,
+    "delta": 0.009702789219145434,
+    "graded": false,
+    "r": 0.7329933451562946,
+    "verdict": "NOT-CONVERGED"
+   },
+   "MS": {
+    "b_conv": 0.0006138216341573217,
+    "delta": 0.0003660903406889161,
+    "graded": true,
+    "r": 0.6264048709616382,
+    "verdict": "PASS"
+   },
+   "SA": {
+    "b_conv": 0.005593378424464853,
+    "delta": 0.0027735543862359596,
+    "graded": true,
+    "r": 0.6685100204594989,
+    "verdict": "PASS"
+   }
+  }
+ },
+ "converted_from": null,
+ "created_utc": "2026-12-04T05:55:04Z",
+ "entry_version": 1,
+ "family": "SECTION",
+ "flags": [],
+ "groups": [
+  {
+   "group": 0,
+   "kind": "GROUND",
+   "served": false,
+   "sheets": [
+    0
+   ]
+  },
+  {
+   "group": 1,
+   "kind": "OWN",
+   "served": true,
+   "sheets": [
+    0
+   ]
+  }
+ ],
+ "key": "880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6",
+ "kind": "section",
+ "limit": {
+  "exponents": {
+   "MA": 0.3333333333333335,
+   "MS": 0.743101748321553,
+   "SA": 0.44857099820968394
+  },
+  "form": "THEORY",
+  "levels_um": [
+   0.008,
+   0.004
+  ]
+ },
+ "name": "sections/880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6/p10a-2.0.0/7cddf6691501a692/THEORY/b0001",
+ "not_built": null,
+ "npz_sha256": "26a9a3824177005f2b17945a9ea5ed0a7c412379ceb36d18147f0d211f5e6216",
+ "owned_slots": 1,
+ "proof": {
+  "builder_source_sha256": "48c766b30316175c7fa88a8e833c4c6f97093cc71743da5920992f0e847e8962",
+  "trace_manifest": {
+   "check.csv": "25559e8e6e42ff2b0eb71b4805fce8276865d9c3415bb375f45b47bac28ae809",
+   "check2.csv": "a964a0356d905e303aec152377e06c89b6b033e7245b5d916668246be011290b",
+   "lift01.csv": "b006781fd7439f8bedfe1b9bdedbef9aeb09ebb45ce24c05e791cbfa53557185",
+   "mode000.csv": "c3f8b032ebd577bf8273e444e61c6ec6a67e0e18172ea60544d30dd1d8280e37",
+   "mode001.csv": "8e6aad008f241d4d85448178d709e17ecb00388ed867dc9dce0ee00ab32342cb",
+   "mode002.csv": "44296f04358a663f12b62b570b56b97e3c2c382c6890af4cba2ccc7647b757e7",
+   "mode003.csv": "10b34cc79254c6ef55623dea80b23c585d6b6fc563d38fd42b8e9fb24396ab12",
+   "mode004.csv": "ac3298e9eddb363129048c4c5397739f54d4813eacd5b5dfec2eec949a87ad8a",
+   "mode005.csv": "635d8b7804a7d20a1ac05f94454fb03acd7dff97b73e4b94aa62aa5896683fb5",
+   "mode006.csv": "fda9cd091e760428a0066dc506e4277fcda76c221f19cb1afc94f2d2a1330df5",
+   "mode007.csv": "ff3b664e9ed90bf69b8fa497746e1f20567b23115527049406c3b7008dbb6372",
+   "mode008.csv": "519e03d48cf356bbaeada0bd644910ce784c5aa5be170db55fed46cb8d882774",
+   "mode009.csv": "97f5d0252f1603fcf94ba9d974d191028f2cde0c0926f70a453b01d92f74ad7f",
+   "mode010.csv": "383ab25cd3aac51ed31a3ee6c8e71bb6639728aff80ea80eaed6c2b2fb9f1d86",
+   "mode011.csv": "b400416b194a9f93d242b561ef88debde13fec638af86602dbdc62071ac8e246",
+   "mode012.csv": "e4209b51ca31b9f68a9d407b31c27493755738a1b5aee73a09bceb58b28e272c",
+   "mode013.csv": "973f3c4f9bacf8bbd280b1721a92af485690bdec9ebc8a45442f4b0614023755",
+   "mode014.csv": "a5e060128af76a5b2cc6543a5797f3612757e99cba11d19e9d2af35c93812097",
+   "mode015.csv": "58fbe800b0f000cbb601834c9c722f8ab81a84ae884d873cc5cfc5538dcb782b",
+   "mode016.csv": "bae4e716b73a7b353b654ca61e07338bec5d3d9e1eb6653cca557dfffee3db5c",
+   "mode017.csv": "4a2916b6bf86443820732acc2d4c7064367a921bcbf343a2b89db109e8ad93b8",
+   "mode018.csv": "aeb146117b9698fe3a10dcc23c295a8cb4517432183a55f6436cea1bc32fa04c",
+   "mode019.csv": "cd9bc789de43429743b927bfcd0d8ec8444091427445a138a3a86750df04766d",
+   "mode020.csv": "f19ce72976cbd7b9aaa07219564cf4266e2800a454311c669ea2daf6eaddf191",
+   "mode021.csv": "20821b77ffec0d62c04242c47cce429d4383e4608055013adf721f64c9fc7752",
+   "mode022.csv": "ec70295b04af2457b7a1d3343141afcfaa435ce93cf6e6bf7b430d4349a45d98",
+   "mode023.csv": "100ec41d96fe1a4e8565c650f20d1284a9b533f00fbe99197960017b9239adc2",
+   "mode024.csv": "5769ed1630d55ddc97b9384cdaa0bbbdf15ddccaecd0ad6f4e46854ec05aefbd",
+   "mode025.csv": "e39f4c9639ef0db0f9c65d514c16c28d00d275b9bf285f145d1f118479ce75d3",
+   "mode026.csv": "97e1cf6798469281784ccdd90bc3f05e7964148d8d4d1f914ae32a01fd1ee39c",
+   "mode027.csv": "ab7fb7a3251e4de3cbebafaa246b9b84798fb0289af5a9247abfa50b1b205d10",
+   "mode028.csv": "e965a4c0e6e9713f635e71e75a6dcd32d20b75c9d359a353a491d1ba5680b0ac",
+   "mode029.csv": "630e1e67504f9c93d779183f547858436fdabf51073af22a6c0f0c9df5cd695b",
+   "mode030.csv": "aeadecdc8eac78cac8450b713d825eaa1ee87b8c0766b013b58cd2b2280f1ce2",
+   "mode031.csv": "4b3e525fe2fc4495dc7fad3ab10408f632a6caf17bf22d21b8bef2d4bf1d5892",
+   "mode032.csv": "e13275d9eb78575b702a0dfe33b603334c6c74097b0e78d699d1b94c99cd05a0",
+   "mode033.csv": "f037ceb27c4adb1c6e72020f76db5ae645b9c6b1b0f4f07879e52d7a5d529f80",
+   "mode034.csv": "bbdfd4d1a3fdc6dbb73dbd327168cfd42e04adc06968e990e5eda1fa73e5b5b6",
+   "mode035.csv": "a41dcd5038d65baa5e09838b640624372b13af4ebd353a3b45221721b619e99a",
+   "mode036.csv": "7bf9b6c13a0ba1b1826a5046351dcfd07260f91556e92a11a9e8681b524bd072",
+   "mode037.csv": "033da40c91cce4c5755f65479f3976896174c8281e368df94a60b8c8d5aa4b56",
+   "mode038.csv": "adc4641f0dfbdda1bfc2355c0279ab166137f008948f5113356381718d240062",
+   "mode039.csv": "e7a60528bdee702adcd3f1d238298957534329a3bed395abf1fa60d2dedea116",
+   "mode040.csv": "e7535aa31f66684a37b2301d7b4fa7c4874f344aafc7a62a9a6a4baabc8167c4",
+   "mode041.csv": "333585b16987e35452d5bb57fccd0e5af952925cf77108791e38ea02f3fbcccb",
+   "mode042.csv": "6e8fee4d8da5440e7b670b90925b39750aa065d1f4d781c5e9a5d41930f7d149",
+   "mode043.csv": "0affb82156cdf77e858df60ee83ea79ee368344dc7f43eb6c0168b6dc1664b88",
+   "mode044.csv": "2d148886c22f8ebddd33b86ca679df7d15355068891373314e33b941c80a2d9f",
+   "mode045.csv": "7630082d2b72a10df5bbdfe2972df0690647f056f0a5c7420b80592d837dc3ee",
+   "mode046.csv": "4e0f5f2f977127d3b01c568592d0ec7af5dab3844ce4ec37a71c9e73f56ac7e8",
+   "mode047.csv": "aafa48c9b548076477c81e6a5f810d1c8d776f97cb4021616f8efe6addd7f39c",
+   "mode048.csv": "6a604f62e9515ed775e05403015aaadb4f55a99009a21c2bc1e546373ce94d4e",
+   "mode049.csv": "ad33bd728ae96b67e51e8613c089b12f6285ef4e7758432d0752a65c55e6df69",
+   "mode050.csv": "755556eb00403f8b1a931c7ffb9330e5c402ffd86083ddc2caaf20c796787cbe",
+   "mode051.csv": "c0dbbf86eb56d1f1c0ddfc3fa42a5d955991dc4b663937f58cc9efe4aefb27f2",
+   "mode052.csv": "e87dc84adfd10f12e6fb114203a5bb8b6357fb86014a11abe86c9404fe85aae9",
+   "mode053.csv": "1f92db594fcb932897ac3420a38072783800b579fa944e9aec24ba4c94619043",
+   "mode054.csv": "4e13f2e597aad59b6dfeec1536d7fa07507bdab6068126e8341e52eaeb0cf541",
+   "mode055.csv": "36e4ea36c05ff44f0964d5a8b9c72aee5a8b6d92c2f3e525a1590d7d5a6c0bc6",
+   "mode056.csv": "cc70fcab17e1275e6a04451b1ef74269b67e8697b19dc3810b3f15284d03af01",
+   "mode057.csv": "49becd89943d1f5da5489aad8c3758654f9b7ba08d5450624360911f2e84578c",
+   "mode058.csv": "717528148ab70ea7c2dc467f03171b11929f2fd37f59cfec11ac768bbfac21c5",
+   "mode059.csv": "76337d1cf231cc49a4a1a27e40f255fd520c538a3f0762808dd99f07569e9982",
+   "mode060.csv": "b45876294155284dd8def1b82eae8e475dd103302ce404f8984122c179f4b2bd",
+   "mode061.csv": "bfa7feeb7d5cd675f0468688458fb20774bd83799a39e95eff4904fbf9480d3c",
+   "mode062.csv": "18f5dca26fae2a5450cee94c0e370ed8e6e797eb1762efb7c37415771ba99d63",
+   "mode063.csv": "a710a491a3461376a4db07c7218133a73b7d8594ffb33c857fb5fd6f0a255fc5",
+   "mode064.csv": "4f720161aa60272a39cb272d43ec39e4b5d34bbbbf5e594856f4c63befa0e6ff",
+   "mode065.csv": "acc5b3ac9627a41b47951e5a1c339fe1c31f6f704fa55a884fe10b9588c35ae8",
+   "mode066.csv": "59d07cdc4ec67c32e661f658286282911aec4f2075dc56a52a24bbf4835fb7c4",
+   "mode067.csv": "86446c52f057a041eb09779dbdc3ffdf634a6c81deb5760c927944fbca712387",
+   "mode068.csv": "e02dcef1939b709bf19681e67228246e1970cc7faab2362c9327726ec3985f2e",
+   "mode069.csv": "74e1d3ebe3e0358bf105962511189b187456672e851735e081bc5ea1c9cbc234",
+   "mode070.csv": "4d379b42e745f6888fb1e7cd2fb0edff21770befd47b134675e04183b74a4342",
+   "mode071.csv": "4bdfd677533ca40c0116f50c815cb56c30e2f3f83ca4a9aadb615297e3de04c0",
+   "mode072.csv": "4ebb6cf393442e9bf1e0a6e14a020a8fa6f041b5bbe4cae67790260bdd2608b8",
+   "mode073.csv": "b4eb5f257452319ab9dddd3c2ca27e7d8dc396b358e560b7a70f97b85c60e0fe",
+   "mode074.csv": "bd9e9c5c1638b71767c21ed0396caede57a93ef040a6db59fd054e38b13c2d66",
+   "mode075.csv": "f29d23bfa937034565d823a2e3ea55b51e2e669d54bc0f00246e71c599824316",
+   "mode076.csv": "56c9307fabe9dfdbd48a814922a1a2cb948583705b1d7e46e094497e5c978382",
+   "mode077.csv": "3284406660c67d6cf00e3a2b12d4e2a941514380b1c7fce840c21c8db5caf441",
+   "mode078.csv": "0b85e2be80325f9ff3664962f8b508fa688b379bf8ec1a6b6ecb6ace9fc80bd3",
+   "mode079.csv": "4750272cd50b27d086c978b4a5480c14557c1da2f8b14915ec2d5200951d48ed"
+  },
+  "trace_tool": "sections2d.store.make_traces p10a-2.0.0"
+ },
+ "rank": 1,
+ "recorded": {
+  "image": {
+   "GitTag": "upsync/pin/ours-2057-g867e7ffb53-dirty",
+   "binary": "/Users/simlap/bedrock-tests/palace2-p7s/build-cd/bin/palace-arm64.bin",
+   "sha256": "ee4b9ff94889d8a4bceb5488d110a39fbe9d1647386b2741bb03e701c2995482"
+  },
+  "inputs_sha256": {
+   "smp.json": "d4dc056c7d0f0fcb15a435bfefdbe3dad66099a1198384af4413e8084f500040"
+  },
+  "mesh_sha256": {
+   "thick-4nm": "47ee22dc111c3e0d8a873e2aa7641de75331dba4a25781c4cf9700a1207a6cf3",
+   "thick-8nm": "0b6d45bbfde6e82e29cf3f9c68e591b0c5f1100b375e056e9bd3580aa6b23a91",
+   "thin-8nm": "cead9a26eb4667d15a2f5926b266b2d1d4b2656f63ef809bb3d49fd82bd985c9"
+  },
+  "metal_definition": "hand-made test problem",
+  "platform": "Linux-6.12.115-140.213.amzn2023.aarch64-aarch64-with-glibc2.34",
+  "ranks": 4,
+  "recipe_constants": {
+   "box_a_R": 3.0,
+   "gates": [
+    0.0001,
+    2.0,
+    2.0,
+    2.5,
+    1.0,
+    5200000.0
+   ],
+   "order": 4,
+   "quantum_um": 1e-06,
+   "recipe_version": "p10a-2.0.0",
+   "size_rule": [
+    0.1,
+    0.1,
+    10.0,
+    8.0
+   ],
+   "trace": [
+    40.0,
+    4.0,
+    4.0
+   ]
+  },
+  "threads": {
+   "OMP_NUM_THREADS": "1",
+   "gmsh": 1
+  },
+  "tools": {
+   "gmsh": "4.15.2",
+   "numpy": "2.5.5",
+   "python": "3.13.12",
+   "scipy": "1.18.1"
+  }
+ },
+ "rep_conductors": [
+  [
+   0
+  ],
+  [
+   1
+  ]
+ ],
+ "slots": 1,
+ "smp": {
+  "K": 80,
+  "K_cause": "NONE",
+  "K_grow": 0.0,
+  "R": 1.9,
+  "a": 5.7,
+  "cell": [
+   -0.75,
+   null
+  ],
+  "eps_sub": 11.45,
+  "facing": null,
+  "groups": [
+   {
+    "id": 0,
+    "kind": "GROUND"
+   },
+   {
+    "id": 1,
+    "kind": "OWN"
+   }
+  ],
+  "layers": {
+   "MA": [
+    0.002,
+    10.0
+   ],
+   "MS": [
+    0.002,
+    11.45
+   ],
+   "SA": [
+    0.002,
+    4.0
+   ]
+  },
+  "own": [
+   [
+    -5.7,
+    -1.5,
+    "GROUND",
+    0
+   ],
+   [
+    0.0,
+    5.7,
+    "OWN",
+    1
+   ]
+  ],
+  "profile": {
+   "angle_deg": 90.0,
+   "oe": 0.05,
+   "r_bot": 0.0,
+   "r_top": 0.0,
+   "t": 0.1
+  },
+  "reference": 0,
+  "version": "smp-1"
+ },
+ "stamps": {
+  "R_um": 1.9,
+  "crack_form": "NONE",
+  "interface_layers": {
+   "MA": {
+    "Permittivity": 10.0,
+    "Thickness": 0.002
+   },
+   "MS": {
+    "Permittivity": 11.45,
+    "Thickness": 0.002
+   },
+   "SA": {
+    "Permittivity": 4.0,
+    "Thickness": 0.002
+   }
+  },
+  "length_unit": "um",
+  "metal_law": "PEC",
+  "profile": {
+   "BottomRoundingRadius": 0.0,
+   "MetalThickness": 0.1,
+   "OveretchDepth": 0.05,
+   "SidewallAngle": 90.0,
+   "TopRoundingRadius": 0.0
+  },
+  "rule_version": "10a",
+  "substrate_permittivity": 11.45,
+  "t_R": 0.02
+ },
+ "state": "BUILT",
+ "substrate_side": 1,
+ "supersedes": null
+}

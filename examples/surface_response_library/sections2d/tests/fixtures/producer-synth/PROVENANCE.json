@@ -1,0 +1,33 @@
+{
+ "asset_sha256": "c136fce40b269ec4f70f19e88c9075f808b3ff63e0f11de7a6b88a55ec3884c0",
+ "base13": {
+  "identv2/problem.py": "dbc6841e1ac462b7bd513abc4a8c471c79698c99973d1cd9f53fa395bedbbabc",
+  "tools/sec13.py": "987618f38a7b0060059de22307f932f4365da22839185f5a54b2b182845aae5d",
+  "tools/sr1_13.py": "7c4d98d72c935f062db2043f03c2dcafaf5c5386bd781fc2da26a51a9c6e5644",
+  "tools/station13.py": "0b83d6b65cdf42878cb97a55d01d94155b0d91224d417626ef24a8d42d994236"
+ },
+ "bridge_sha256": "5a41feb8abba84110152d35c0bc777fdf3c0aaa81f8bac749b2cea135c02172c",
+ "check_stations": {
+  "findings": [],
+  "rc": 0
+ },
+ "curve_suite": {
+  "case": "nq8-even-n0-free-hNone",
+  "family": "circle_r10",
+  "files": {
+   "curve-suite/families.py": "f84952503619e23cc683e9b8f13854d827e93a2f418d32d67d0d26836bf83741",
+   "curve-suite/geom.py": "c251b798c5a5a6b7d4552edda2c75465781c986b5f9df625a0ddf850d0221818",
+   "curve-suite/harness.py": "270129b6195f71c2c10bc1e739ffab49a2df3253d38014d758e1b98d307a47a8"
+  }
+ },
+ "generator_sha256": "92ea6447b58e4f69139e39a4dfb7bff54bb5aa999732126df245afd16c02692a",
+ "producer": {
+  "branch": "idv2-p3b",
+  "commit": "bb731d1652e044d2bf0e01fa68b9f68e07ae4821",
+  "files": {
+   "check_stations.py": "d0d0ada8875c601ecdfad1c73681110779eca7fc91d7dced13e3b6da5c176cb4",
+   "record_sections.py": "e7a3da9107ae2a83417a73afe49c2e68971cc832e013d56c0a47eed92c8d1c33",
+   "record_stations.py": "c4632ec784d32cf2e97d2d6026c49b5cfbebbc9f1379294abe66b1855455389c"
+  }
+ }
+}
