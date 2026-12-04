@@ -641,7 +641,7 @@ class EntryWriter(unittest.TestCase):
                 A[k] = np.pad(A[k], ((0, 0), (1, 0)))
         cases = [("DEFLATED", dict(deflate=("V",))), ("DTYPE", dict(edit_a=lambda e, A: A.update(T=A["T"].astype("<i8")))),
                  ("FIELD-MISSING", dict(edit_e=lambda e, A: e.pop("K_cause"))),
-                 ("VERSION", dict(edit_e=lambda e, A: e.update(entry_version=2))),
+                 ("VERSION", dict(edit_e=lambda e, A: e.update(entry_version=3))),   # page 7e (F6): 1 and 2 read
                  ("NORMAL-INWARD", dict(edit_a=lambda e, A: A["T"].__setitem__(0, A["T"][0][[0, 2, 1]]))),
                  ("ZERO", dict(edit_a=first_wall_z0)),
                  ("NO-CONTACT", dict(edit_e=pad_group)),

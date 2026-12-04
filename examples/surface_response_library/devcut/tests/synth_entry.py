@@ -16,6 +16,32 @@ from devcut.tests import synth_wall as sw
 R, K, KC, TYPES = 1.9, recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, ("SA", "MS", "MA")   # P10BC-R85 (3): the one count
 LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025, "gapcheck": 0.01}   # gapcheck: NL-R13
 K_INPUTS = {"own": [1], "planes_z": [0.0], "box": [0.0, 0.0, 10.0, 10.0]}   # the drive set's inputs (drive.wall_inputs)
+CELL_OWNED, CELL_OTHER = [5.0, 3.0, 0.0, 5.0, 7.0, 0.0], [[5.0, 0.5, 0.0, 5.0, 3.0, 0.0], [5.0, 7.0, 0.0, 5.0, 9.5, 0.0]]
+CELL_T = 0.1
+CELL_PSET = {"Process": {"MetalThickness": CELL_T, "Overetch": 0.05}, "Planes": [{"Name": "L1", "SurfaceZ": 0.0, "Facing": "up",
+             "Polygons": [{"Conductor": 1, "Outer": [[5.0, 0.0], [10.0, 0.0], [10.0, 10.0], [5.0, 10.0]], "Holes": []}]}]}
+
+
+def cell_exact():
+    """(VR um^3, MR um) of the synthetic version-2 model's owned cell in closed form: a tube of length 4 about x = 5, z = 0 cut
+    flat at its collinear neighbours, the film x >= 5, z in [0, T] removed."""
+    s = np.sqrt(R * R - CELL_T ** 2)
+    A = (CELL_T * s + R * R * np.arcsin(CELL_T / R)) / 2.0
+    area = np.pi * R * R - A
+    return 4.0 * area, np.array([5.0 - (R * R * CELL_T - CELL_T ** 3 / 3.0) / 2.0 / area, 5.0, -(R ** 3 - s ** 3) / 3.0 / area])
+
+
+def write_cells(fetched, C, k):
+    """a keyed leg's cell files at level index K (devcut.tests.synth_cell: one field set, the checks C @ the rows): VC 2e-4 and
+    1e-4 k above the closed form, level 2 2e-4 below level 3, VM 0.01 + 0.005 k um off MR; palace.json's GitTag."""
+    from devcut.tests import synth_cell
+    G = np.random.RandomState(11).standard_normal((C.shape[1], 3)) * 1e5
+    V, M = cell_exact()
+    v3 = V * (1.0 + 2e-4 + 1e-4 * k) * 1e-18
+    c = (M + [0.01 + 0.005 * k, 0.0, 0.0]) * 1e-6
+    synth_cell.write_leg(os.path.join(fetched, "postpro"), np.vstack([C @ G, G]), {(0, 2): v3 * (1.0 - 2e-4), (0, 3): v3},
+                         {(0, 2): c, (0, 3): c}, domain=1e-15)
+    dump(os.path.join(fetched, "postpro", "palace.json"), {"GitTag": "synthetic-routine"})
 
 
 def basis():
@@ -41,10 +67,12 @@ def counts(k):
     return {"V": 250000 * (1 + k), "E": 1750000 * (1 + k), "F": 3000000 * (1 + k), "T": 1507538 * (1 + k)}
 
 
-def write_model(root, levels=("base",), built=True, problem_version=2, staged=True, gap_scale=None):
+def write_model(root, levels=("base",), built=True, problem_version=2, staged=True, gap_scale=None, cell=False):
     """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)}). STAGED: its
     traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it). A model of
-    the junction-gap class holds 'gapcheck' in LEVELS: its gap check leg's Q = the base leg's x GAP_SCALE[Type]."""
+    the junction-gap class holds 'gapcheck' in LEVELS: its gap check leg's Q = the base leg's x GAP_SCALE[Type]. CELL: a
+    version-2 build (page 7e's F8): the owned edge x = 5, y 3..7 between collinear pieces of the other slot (its cell a tube
+    cut flat, devcut.tests.synth_cell's closed form), every level's leg keyed, its metal x >= 5, z in [0, T] (write_cells)."""
     mdir = os.path.join(root, "m")
     os.makedirs(os.path.join(mdir, "drive"))
     X, T, g, sh, V, C, lam = basis()
@@ -90,10 +118,12 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     lib = os.path.join(mdir, "lib")
     os.makedirs(lib)
     n = configure.write_ownership(os.path.join(lib, "ownership.csv"), [[[10.0, 3.0, 0.0, 10.0, 7.0, 0.0]]],
-                                  [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R)
+                                  [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R) if not cell else configure.write_ownership(
+        os.path.join(lib, "ownership.csv"), [[CELL_OWNED]], CELL_OTHER, R)
     names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4", "gapcheck": "thick-gapcheck"}
-    dump(os.path.join(lib, "legs.json"), {"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
-                                                                                  for t in levels]})
+    dump(os.path.join(lib, "legs.json"), dict({"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
+                                                                                       for t in levels]}, **({"cell": {
+        "entry_version": 2, "group": 1, "legs": sorted(names[t] for t in levels if t != "gapcheck"), "key_levels": "all"}} if cell else {})))
     q = {}
     for k, t in enumerate(levels):
         os.makedirs(os.path.join(lib, names[t]))
@@ -102,6 +132,11 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
             key: v * gap_scale[key[0]] for key, v in q["base"].items()}
         write_leg(os.path.join(root, "runs", names[t], "fetched"), rows, q[t], C, len(n))
         write_inputs(os.path.join(root, "runs", names[t]), "%064x" % k, dict(man), os.path.join(lib, "ownership.csv"))
+        if cell and t != "gapcheck":
+            write_cells(os.path.join(root, "runs", names[t], "fetched"), C, k)
+    if cell:
+        os.makedirs(os.path.join(mdir, "mesh", "w0000"), exist_ok=True)
+        dump(os.path.join(mdir, "mesh", "w0000", "pset-thick.json"), CELL_PSET)
     p = os.path.join(root, "problem.json")
     prob = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
             "R": R} if problem_version == 1 else page_problem()
