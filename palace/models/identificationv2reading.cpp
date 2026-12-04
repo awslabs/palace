@@ -24,6 +24,8 @@ using namespace sites_statement;
 // two units are one stage and one owner).
 void Collapse(const Guard &guard, const PreparedChain &prep, bool closed, double theta_max,
               ReadingAtoms &atoms, double h = kCollapseH);
+std::optional<std::vector<std::size_t>> Turnless(const Guard &guard, PreparedChain &prep,
+                                                 bool closed, double tau);
 std::vector<double> StraightRunGrid(const Guard &guard, const ReadingAtoms &atoms,
                                     double ell);
 ChordRecord Record(const Guard &guard, std::span<const double> phi,
@@ -931,7 +933,19 @@ ReadingAtoms StageA(const Guard &guard, const StatementChain &chain,
     return atoms;
   }
   atoms.T = prep.T;
+  // NTN before the collapse; a raw chord's record: its NTN chord's, then that chord's
+  // reading chord [10a_i:748-751]
+  const auto ntn_map = Turnless(guard, prep, chain.closed, p.tau_id * kRStatementUm);
   Collapse(guard, prep, chain.closed, p.Theta_max, atoms);
+  if (ntn_map)
+  {
+    std::vector<std::size_t> composed(ntn_map->size());
+    for (std::size_t j = 0; j < composed.size(); j++)
+    {
+      composed[j] = atoms.keep_map ? (*atoms.keep_map)[(*ntn_map)[j]] : (*ntn_map)[j];
+    }
+    atoms.keep_map = std::move(composed);
+  }
   ReadAtoms(guard, p, atoms);
   return atoms;
 }

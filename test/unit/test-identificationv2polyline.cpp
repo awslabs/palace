@@ -4,7 +4,9 @@
 // Identification v2, package P2, stage A's polyline: r6 _prep (PrepareChain) against the
 // pinned file's own (kernel-cases.json, dump_constants.py); the collapse with its guarded
 // half turn, the null chain and the MC1 record: the pinned file's own tests that read stage
-// A (test_classify_r10a_h.py, design note G2) and round 19h's ruling R19H-R1.
+// A (test_classify_r10a_h.py, design note G2) and round 19h's ruling R19H-R1; the twins of
+// round 19i's proof cases of test_classify_r10a_i.py that read the collapse, NTN and the
+// loop's reading (with their shapes: Poly, Needle, Rrect).
 
 #include <array>
 #include <cmath>
@@ -322,6 +324,60 @@ std::vector<double> MirroredX(std::vector<double> P)
   return P;
 }
 
+std::vector<double> Moved(std::vector<double> P, double dx, double dy)
+{
+  for (std::size_t i = 0; i < P.size(); i += 2)
+  {
+    P[i] += dx;
+    P[i + 1] += dy;
+  }
+  return P;
+}
+
+// test_classify_r10a_i.py rrect(w, h, r, nf): a rounded rectangle w x h (um) with corner
+// fillets of radius r in nf chords, its sides cut into chords of at most R / 2.
+std::vector<double> Rrect(double w, double h, double r, int nf)
+{
+  std::vector<Corner> pts;
+  const std::array<std::array<double, 3>, 4> fillets = {
+      {{w - r, r, -90.0}, {w - r, h - r, 0.0}, {r, h - r, 90.0}, {r, r, 180.0}}};
+  for (const auto &[cx, cy, a0] : fillets)
+  {
+    for (int k = 0; k <= nf; k++)
+    {
+      const double t = (a0 + 90.0 * k / nf) * (std::numbers::pi / 180.0);
+      pts.push_back({cx + r * std::cos(t), cy + r * std::sin(t)});
+    }
+  }
+  return Poly(pts, true);
+}
+
+// The arclength stations q = 0.037 R, + 0.1 R, ... below T of a polyline (the test's cum).
+std::vector<double> Stations(std::span<const double> P, bool closed)
+{
+  const std::size_t n = P.size() / 2;
+  double T = 0.0;
+  for (std::size_t i = 0; i + (closed ? 0 : 1) < n; i++)
+  {
+    const std::size_t j = (i + 1) % n;
+    T += std::hypot(P[2 * j] - P[2 * i], P[2 * j + 1] - P[2 * i + 1]);
+  }
+  std::vector<double> q;
+  for (std::size_t i = 0; 0.037 * kR + i * (0.1 * kR) < T - 1e-9; i++)
+  {
+    q.push_back(0.037 * kR + i * (0.1 * kR));
+  }
+  return q;
+}
+
+// suite_read's at(q) of one chain (metal left).
+identv2::PointReading ReadAt(const std::vector<double> &P, bool closed,
+                             std::span<const double> q)
+{
+  const auto readings = identv2::Classify({{{P, closed, true}}, {}, 0.0});
+  return identv2::Read(identv2::Guard(MaxAbs(P)), readings.front(), q);
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 statement needles do not fold", "[identificationv2][Serial]")
@@ -380,6 +436,47 @@ TEST_CASE("IdentificationV2 statement strip ends of 50 to 1 nm do not fold",
       INFO("w " << w << " um, metal left " << ml);
       const identv2::Guard guard(MaxAbs(Q));
       CHECK(identv2::StageA(guard, {Q, false, ml}).folds.empty());
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 statement a node inserted on a chord changes nothing",
+          "[identificationv2][Serial]")
+{
+  // Proof case 9, test_classify_r10a_i.py test_a_node_inserted_on_a_chord_changes_nothing
+  // (round 19i's NTN, R19I-R29): a node at a chord's midpoint of a 45-deg open bend, a
+  // rectangle and a rounded rectangle (19h moved 128-134 points of its fillet chords)
+  // changes no code, band, sub count, coarse flag or mask at any station.
+  const double t = 45.0 * (std::numbers::pi / 180.0);
+  const std::array<std::pair<std::vector<double>, bool>, 3> chains = {
+      {{Moved(Poly({{-15 * kR, 0.0},
+                    {0.0, 0.0},
+                    {15 * kR * std::cos(t), 15 * kR * std::sin(t)}},
+                   false),
+              kOffX, kOffY),
+        false},
+       {Moved(Poly({{0.0, 0.0}, {12 * kR, 0.0}, {12 * kR, 4 * kR}, {0.0, 4 * kR}}, true),
+              kOffX, kOffY),
+        true},
+       {Moved(Rrect(12 * kR, 6 * kR, 0.8 * kR, 4), kOffX, kOffY), true}}};
+  for (const auto &[P, closed] : chains)
+  {
+    const std::size_t n = P.size() / 2;
+    const auto q = Stations(P, closed);
+    const auto o0 = ReadAt(P, closed, q);
+    for (const std::size_t j : {std::size_t(0), std::size_t(2), n / 3, n - 3})
+    {
+      INFO("closed " << closed << " node inserted after " << j);
+      std::vector<double> Q(P.begin(), P.begin() + 2 * (j + 1));
+      Q.insert(Q.end(),
+               {0.5 * (P[2 * j] + P[2 * j + 2]), 0.5 * (P[2 * j + 1] + P[2 * j + 3])});
+      Q.insert(Q.end(), P.begin() + 2 * (j + 1), P.end());
+      const auto o = ReadAt(Q, closed, q);
+      CHECK(o.code == o0.code);
+      CHECK(o.band == o0.band);
+      CHECK(o.nsub == o0.nsub);
+      CHECK(o.coarse == o0.coarse);
+      CHECK(o.mask == o0.mask);
     }
   }
 }

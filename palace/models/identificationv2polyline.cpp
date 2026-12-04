@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include "models/identificationv2sites.hpp"
@@ -731,6 +732,47 @@ void CollapseRun(const Guard &guard, const PreparedChain &prep, bool closed, dou
   }
 }
 
+// _turnless19i's reduced chain [10a_i:348-357]: r6's _prep on the kept positions Pk (its
+// turnings; never met: a kept pair within tau leaves the chain whole), the mesh's
+// arclengths of the kept nodes kk and their chords; each prepared chord's owner.
+std::optional<std::vector<std::size_t>> ReduceTo(const Guard &guard, PreparedChain &prep,
+                                                 bool closed, double tau,
+                                                 std::span<const std::size_t> kk,
+                                                 std::vector<double> &Pk)
+{
+  PreparedChain red = PrepareChain(guard, Pk, closed, tau);
+  if (red.P.size() != Pk.size())
+  {
+    return std::nullopt;
+  }
+  std::vector<double> sn, cn;
+  for (const std::size_t k : kk)
+  {
+    sn.push_back(prep.s[k]);
+  }
+  for (std::size_t i = 0; i + 1 < sn.size(); i++)
+  {
+    cn.push_back(sn[i + 1] - sn[i]);
+  }
+  if (closed)
+  {
+    cn.push_back(prep.T - sn.back() + sn.front());
+  }
+  const auto nk = static_cast<std::ptrdiff_t>(kk.size());
+  const auto nc = static_cast<std::ptrdiff_t>(cn.size());
+  std::vector<std::size_t> own(prep.c.size());
+  for (std::size_t j = 0; j < own.size(); j++)
+  {
+    const std::ptrdiff_t o = (std::upper_bound(kk.begin(), kk.end(), j) - kk.begin()) - 1;
+    own[j] = static_cast<std::size_t>(closed ? (o < 0 ? nk - 1 : o) : std::min(o, nc - 1));
+  }
+  prep.P = std::move(Pk);
+  prep.s = std::move(sn);
+  prep.c = std::move(cn);
+  prep.phi = std::move(red.phi);
+  return own;
+}
+
 }  // namespace
 
 // _prep [r6h:39-62].
@@ -830,6 +872,46 @@ void Collapse(const Guard &guard, const PreparedChain &prep, bool closed, double
   MergeNilHeads(closed, NilHeads(closed, runs, st, keep), keep, atoms.phi, atoms.Fi,
                 atoms.Fo);
   SetKept(prep, closed, keep, st.P, st.s, atoms);
+}
+
+// _turnless19i [10a_i:335-357] (NTN, R19I-R29, R34 (1)), read on the prepared chain BEFORE
+// collapse: a node whose turning is within its angle guard of 0 (10a:NTN:1, F = Fi + Fo) is
+// not a node of the reading (an open chain's ends stay): prep becomes the chain without it,
+// the kept nodes' turnings r6's _prep's on the kept positions, their arclengths the mesh's.
+// Returns each prepared chord's reduced chord; nothing when no node leaves.
+std::optional<std::vector<std::size_t>> Turnless(const Guard &guard, PreparedChain &prep,
+                                                 bool closed, double tau)
+{
+  const std::size_t n = prep.s.size();
+  const NodeFactors F = FIo(prep.c, closed, n);
+  std::vector<double> aphi(n), Fn(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    aphi[i] = std::abs(prep.phi[i]);
+    Fn[i] = F.in[i] + F.out[i];
+  }
+  CmpExtra x;
+  x.F = Operand(Fn);
+  auto nul = guard.Cmp(k10a_NTN_1, Operand(aphi), CmpOp::kLe, Operand(0.0), x);
+  if (!closed && n > 0)
+  {
+    nul.front() = nul.back() = 0;
+  }
+  std::vector<std::size_t> kk;
+  std::vector<double> Pk;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    if (!nul[i])
+    {
+      kk.push_back(i);
+      Pk.insert(Pk.end(), {prep.P[2 * i], prep.P[2 * i + 1]});
+    }
+  }
+  if (kk.size() == n || kk.size() < (closed ? 3u : 2u))
+  {
+    return std::nullopt;
+  }
+  return ReduceTo(guard, prep, closed, tau, kk, Pk);
 }
 
 // The straight-run grid of the concentration [10ah:616-643] (st_uniform, the one option
