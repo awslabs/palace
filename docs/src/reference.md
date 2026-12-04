@@ -1863,8 +1863,8 @@ thickness add, and of the substrate the largest one is added (a value is a sum o
 each on one substrate); the 1 % applies to that sum. A layer's permittivity and thickness
 have the factor 1 on their own type (the error is at most the mismatch: the library-served
 share of the value times it). The substrate's permittivity changes the field itself; its
-factor was measured on two electrostatic windows of two designs, the CTX-002 flat window
-(Order 3, three terminals, six target interfaces) and the CTX-003 window C2 (Order 4, one
+factor was measured on two electrostatic windows of two designs, the DESIGN-C flat window
+(Order 3, three terminals, six target interfaces) and the DESIGN-D window C2 (Order 4, one
 terminal, five target interfaces, one fixed mesh), the substrate moved by +0.175 % and +1 %
 with the library unchanged, as the move of the corrected value minus the move of the raw
 value (the largest over the window's values, per unit mismatch): `MA` 0.157 and 0.230,

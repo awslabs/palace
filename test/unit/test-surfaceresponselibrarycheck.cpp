@@ -116,7 +116,7 @@ TEST_CASE("LibraryMismatchFactor: a layer acts on its own Type, the substrate on
   CHECK(LibraryMismatchFactor(Q::LAYER_PERMITTIVITY, T::MS, T::SA) == 0.0);
   CHECK(LibraryMismatchFactor(Q::LAYER_THICKNESS, T::MS, T::MS) == 1.0);
   CHECK(LibraryMismatchFactor(Q::LAYER_THICKNESS, T::MA, T::MS) == 0.0);
-  // The larger of two windows' readings (CTX-002, CTX-003), rounded up to one decimal.
+  // The larger of two windows' readings (DESIGN-C, DESIGN-D), rounded up to one decimal.
   CHECK(LibraryMismatchFactor(Q::SUBSTRATE_PERMITTIVITY, T::DEFAULT, T::MS) == 1.9);
   CHECK(LibraryMismatchFactor(Q::SUBSTRATE_PERMITTIVITY, T::DEFAULT, T::MA) == 0.3);
   CHECK(LibraryMismatchFactor(Q::SUBSTRATE_PERMITTIVITY, T::DEFAULT, T::SA) == 0.2);

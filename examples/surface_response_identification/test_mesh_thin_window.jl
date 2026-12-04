@@ -316,7 +316,7 @@ end
 
     @testset "a hole outside its outer is a malformed face: refused" begin
         mktempdir() do directory
-            # the island's single "hole" lies in the ground metal, as in the census CHR-012
+            # the island's single "hole" lies in the ground metal, as in the census DESIGN-G
             # set
             window = ring_island_window()
             window["Planes"][1]["Polygons"][2]["Holes"] =

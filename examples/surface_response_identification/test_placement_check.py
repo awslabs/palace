@@ -16,7 +16,7 @@ if __package__ in (None, ""):
 from . import placement_check as PC  # noqa: E402
 
 R = 2.0
-# The PRODUCTION placement record of the rerun-3b J1-e osc003-O3 thin preflight: feature 90 =
+# The PRODUCTION placement record of the rerun-3b J1-e designe-O3 thin preflight: feature 90 =
 # the mirror-formed cluster d7c875318447 placed on its REAL half (decision 557 (4)), whose IMAGE
 # edges / context ends beyond the mirror plane x = -830 failed the not-mirror-aware A10 by
 # construction (J1-E10 / F-R3b-4; decision 616 MINOR-8; v3-f E-4).
@@ -26,9 +26,9 @@ LAW = '{"Type":"PEC"}'
 # placement records, each a fixture written by the lane tool make_placement_fixtures_v3g.py from
 # the inputs of record with main d73e7f7459's reading (PlacementOfRecord) beside.
 TESTDATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata")
-FIXTURE_0C94 = os.path.join(TESTDATA, "chord-vs-arc-placement-ctx003-c3-0c94ec951e10.json")
-FIXTURE_A596 = os.path.join(TESTDATA, "chord-vs-arc-placement-ctx003-c1-a596f5a4c303.json")
-FIXTURE_5339 = os.path.join(TESTDATA, "chord-vs-arc-placement-ctx003-c1-533962c48056-placeholder.json")
+FIXTURE_0C94 = os.path.join(TESTDATA, "chord-vs-arc-placement-designd-c3-0c94ec951e10.json")
+FIXTURE_A596 = os.path.join(TESTDATA, "chord-vs-arc-placement-designd-c1-a596f5a4c303.json")
+FIXTURE_5339 = os.path.join(TESTDATA, "chord-vs-arc-placement-designd-c1-533962c48056-placeholder.json")
 
 
 def frame(origin, angle_degrees, mirror=False):

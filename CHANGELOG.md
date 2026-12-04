@@ -159,6 +159,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (rulings P7-R33, P7-R35), the entry CONDUCTORS above the 2 % spread; the owners' dump
     records gathered on the root (`identificationv2placement.cpp`, compiled as the operator's
     unit). Its tests (T-RANK (a), (c)) run at every rank count, partition and a renumbered mesh.
+  - IDENTIFICATION v2, PACKAGE P7, THE RULED PROJECTION FORM (commit p7-4b; rulings P7-R11,
+    P7-R12; design note 19.4, 19.8, 19.9; reached by unit tests only): the device field
+    projected onto a placed stored wall by one 7-point rule a stored triangle (the Maxwell
+    core's constants), each rule point held by exactly one device cell: the decision point
+    x + 2 tau n (tau = 1e-5 R) tested against each cell's faces by an exact orientation on a
+    2^-40 lattice in 128-bit integers, a tie decided by the symbolically perturbed point (n,
+    e1, e2), a nonconforming slave face read on its master's plane; the triangles walked from
+    their vertices' cells off a crack (a triangle lying in a crack from its centroid) through
+    conforming, ghost and nonconforming master / slave faces, never across a crack or the
+    domain's wall; a point in no cell evaluated by the nearest boundary cell within DELTA_OUT,
+    beyond a Natural truncation plane at its mirror image, else counted to DRIVE; one partial
+    a triangle and rank to the owner (its points' loads when it holds part of the triangle),
+    every point's load added in rule order: b in the vertex form of the array core,
+    bit-equal at every rank count given the same point values
+    (`identificationv2walk.cpp` contraction off; `identificationv2walkmesh.cpp` compiled as the
+    operator's unit). Its tests (T-QUAD (q1)-(q5), T-RANK (c), the mirror) run at every rank
+    count, partition and a renumbered mesh. Every vertex the walk reads (its cells, its crack
+    test, the extended reference) comes from the mesh's nodes where it has Nodes, as the
+    meshes Palace loads do (a local vertex by `mesh::GetVertexCoordinates`, a face-neighbour
+    cell's corners from the Nodes' exchanged face-neighbour data; ruling P7-R47): the same
+    bits on every rank; a walked item keeps neither its geometry nor a nearest-face record
+    (only a point beyond a boundary face has one) and is freed once its results are taken;
+    the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
+    A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
+    placement read through a reflected reading frame is tested (ruling P7-R58).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
@@ -433,6 +458,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     corrected solve's `"SolveTol"`); every output file of the
     surface-response product is written through *Palace*'s checked writers (a failed
     write aborts).
+  - Every internal design is written by a neutral design label (`DESIGN-A` to `DESIGN-M`,
+    compact `designa` and the like) in the contents and the paths of the tracked files;
+    no logic changes. The embedded verdict data's `"Provenance"` text changes with it, and
+    so the verdict block's `"Sha256"` in the outputs. The tests and tools that read records
+    kept outside the repository under a design's own name find it through the private pair
+    file named by `SPR_LANE_NAMES` (`examples/lane_names.py`).
 
 #### New Features
 
@@ -767,7 +798,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every x_w within t); the station list's wall segments become steps with the pocket's
     side as their own field. THE NEAR RING IS SERVED (P10AE-R34): the comparison N1' (the
     2D wall section against the device's own cross-section at a near parallel rim, like
-    for like) passed on DS-CTX-002 and DS-SCT-002-D2 (SA and MS within 0.08 %, a rim moved
+    for like) passed on DESIGN-C and DESIGN-B2 (SA and MS within 0.08 %, a rim moved
     by 0.05 um missed by 4.4-9.7 %): a section whose every step lies at |x_w| < 2.7 R is
     built and served; a step in the far ring is refused `WALL` at build, stored as the
     state `WALL`, skipped by the plan (`smp.walls_served`). A station's step is served
@@ -947,7 +978,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     identification FEATURE into `surface-response-uncovered-feature-energy.csv` (the label's
     portions, length and bounding box, the energy per target interface; overlapping features
     of one type share a `+`-joined label), one quadrature pass per interface; per mode, type
-    and interface the rows sum to the uncovered table (lane ctx002-miss, decision 1567 (b)).
+    and interface the rows sum to the uncovered table (lane designc-miss, decision 1567 (b)).
 
   - Added `Solver.Electrostatic.ResponseArchive` (`Mode` `"None"` / `"Archive"` /
     `"Reduce"` / `"Estimate"`, `Directory`, `BlockSize`, `SourceTiming`,
@@ -1323,7 +1354,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     measurement evaluates the field once per kept point for the entry's energy and all its
     edge energies, where each of the 1 + 2n integrals walked every point of the attributes
     through the slot, region and edge-tree filters (the field evaluations were about 90 % of
-    that pass on a window and a corner model of DS-CTX-002 at Order 4). The same terms in
+    that pass on a window and a corner model of DESIGN-C at Order 4). The same terms in
     the same order with the same global sums; the cached path rounds the edge-distance
     weights and the local-edge products where the filtered loops round them. Shown on this
     host's compiler by a dual-path comparison (both routes on the same fields, memcmp per
@@ -1339,7 +1370,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on ranks 1 and 2 beside the root's own (on one rank as before). On the designers' flip
     chip (1.6 M patches, 192 ranks) the census comes after 36.5 minutes in `PreflightOnly`
     (114.0 before) and 32.8 minutes in the solve form (74.4), the identification of
-    `PreflightOnly` taking 2.3 minutes (54 before); on the CTX-002 chip the `PreflightOnly`
+    `PreflightOnly` taking 2.3 minutes (54 before); on the DESIGN-C chip the `PreflightOnly`
     census comes after 20.4 minutes (61.7). Of what remains on the flip chip, the mesh load
     is 15 minutes.
 

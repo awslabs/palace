@@ -12,13 +12,15 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))  # examples/: lane_names
 import nearkey_window_report as report  # noqa: E402
+from lane_names import lane_name  # noqa: E402
 
 S2 = Path("/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004")
 DEMO_LIBRARY = S2 / "nearkey-reuse-impl" / "work" / "demo" / "s2-r1p9-v3-b1-nearkey-demo.json"
 DERIVED = S2 / "nearkey-sensitivity" / "derived-sens.json"
 RUNS = S2 / "nearkey-sensitivity" / "runs"
-DESIGN_BUDGETS = {"sct002-S3p": (0.057, 0.034, 0.113), "sct002-S4": (0.257, 0.170, 0.346), "ctx003-C3": (0.794, 0.539, 0.717)}
+DESIGN_BUDGETS = {lane_name(w): b for w, b in {"designb-S3p": (0.057, 0.034, 0.113), "designb-S4": (0.257, 0.170, 0.346), "designd-C3": (0.794, 0.539, 0.717)}.items()}
 
 
 def write_run(postpro, energies, classes):

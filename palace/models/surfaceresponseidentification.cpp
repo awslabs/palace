@@ -60,7 +60,7 @@ constexpr double kClusterBallOverRadius = 1.0;
 // the 3D distance strictly below 2R on the quantized grid — events, through-vertex zones,
 // core merging, site-site cores and the vertex-site join (a site within 2R of a core: its
 // radius-R window overlaps the core's radius-R ball; was 3R, which joined the L2 junction
-// regions of DS-SCT-002 to the L1 loop ends 2.4R below). The cluster ball (R) is the claim
+// regions of DESIGN-B to the L1 loop ends 2.4R below). The cluster ball (R) is the claim
 // radius of the region (union of radius-R balls), not an interaction decision.
 constexpr double kVertexJoinsClusterOverRadius = 2.0;
 constexpr double kVertexWindowOverRadius = 1.0;
@@ -151,7 +151,7 @@ constexpr double kClusterArcChordMaxLengthOverRadius = 0.25;
 // BOTH readings are below 2R on the quantized grid — the same strict-less decision as a
 // straight parallel pair at that separation, taken on the non-interacting side of the
 // recorded ambiguity w (1 / cos(turn / 2) - 1) (below 1e-4 w for joints under 1.6 deg; a
-// CPW gap of exactly 2R along a bend is isolated edges like a straight one; DS-SCT-001's 4
+// CPW gap of exactly 2R along a bend is isolated edges like a straight one; DESIGN-A's 4
 // um gaps at R = 2 um read 3.9998 mid-chord and became 3 mm clusters). The pair feature's
 // separation is the mean chord reading over its samples; the cross-chord interactions of a
 // locally constant portion are never event cores, whether or not it interacts.
@@ -168,7 +168,7 @@ constexpr int kPairSeparationSamplesPerInterval = 16;
 // instead of R. The windowed curvature is NOT this test: the curvature rule spreads every
 // joint's turn over its two half-runs, so a 0.1 deg taper kink between a 200 um lead and a
 // 400 um taper run made kappa > 0 over 100 um of the lead, and the former window of a full
-// run length (200 um) read the taper from the lead: the DS-CTX-003 532 um 1 / 2 / 1 um
+// run length (200 um) read the taper from the lead: the DESIGN-D 532 um 1 / 2 / 1 um
 // stacks read 2.2 / 2.7 / 2.0 um, the straight leads of the re-mesh gate's 10 R curved
 // stacks mesh-dependent. The cap keeps the window of a coarse chord (beyond 2R: chord
 // readings anyway) from reaching the neighbouring piece.
@@ -197,15 +197,15 @@ constexpr double kSelfPairNeighbourhoodOverRadius = 3.14159265358979323846;
 // stack (the chip's widest stack has 12 edges) and only bounds a runaway traversal through
 // inconsistent links; every hit is counted under Diagnostics.StackCompositionCapHits.
 constexpr std::size_t kStackCompositionCap = 64;
-// Stack-end images (decision 93, DS-CTX-003 defect 1): the foot of a breakpoint on a
+// Stack-end images (decision 93, DESIGN-D defect 1): the foot of a breakpoint on a
 // partner chain within this distance (units of R) of an existing breakpoint of that chain
 // is the same cut and creates no new breakpoint; the signature parameter tolerance, below
 // which the contract resolves no parameter.
 constexpr double kStackImageToleranceOverRadius = kSignatureParameterToleranceOverRadius;
-// Cluster extension closure (decision 93, DS-CTX-003 defect 2): the extension / stack
+// Cluster extension closure (decision 93, DESIGN-D defect 2): the extension / stack
 // recomposition loop stops after this many passes, or when a pass repeats the previous one
 // (the same absorbed length and portion count: the recomposed stacks re-cut the same
-// slivers at the moved cut images, DS-CTX-003 80 nm / 16 portions in passes 2-5); the last
+// slivers at the moved cut images, DESIGN-D 80 nm / 16 portions in passes 2-5); the last
 // pass is applied without a further recomposition, as for a sub-tolerance pass.
 constexpr std::size_t kClusterExtensionMaxPasses = 12;
 // Knife-edge census (decision 82(4), 2026-09-25): every rule of the identification is a
@@ -4761,7 +4761,7 @@ void Identifier::ClassifyPlanes()
 // (|cos| > 1 - kParallelCosineTolerance: 1.4e-4 rad, the tolerance every other parallel
 // test of the identification uses; dimensionless, so independent of the length unit and
 // of R). The classes are the connected components of that relation per metal plane
-// (single linkage on the run tangents: a mesh-noise tilt of a straight edge (DS-SCT-002:
+// (single linkage on the run tangents: a mesh-noise tilt of a straight edge (DESIGN-B:
 // 1.8e-4 um over 186 um, 9e-7 rad) leaves it in the class of its exactly axis-aligned
 // partner). Before this rule the translational stage grouped the runs on the 1e-9
 // DirectionKey grid while the bent-pair and event stages skipped rigid pairs within the
@@ -5290,7 +5290,7 @@ void Identifier::DetectArcs()
       // more than the resolution between two NOISE joints is a straight edge: a 5,500 um
       // straight trace edge whose ends carry two 1.2 / 2.4 deg joints on 12 um pieces
       // (exactly concyclic by mirror symmetry) read as a 132 mm bend bowing 15 R off the
-      // metal (DS-OSC-003 E8-3: false 2-edge clusters over 3.9 mm; DS-SCT-002 E8-4). For an
+      // metal (DESIGN-E E8-3: false 2-edge clusters over 3.9 mm; DESIGN-B E8-4). For an
       // inscribed polyline of equal chords the joint's implied sagitta and the chord
       // sagitta are the same quantity, so a uniformly chorded arc passes iff its joints
       // pass the noise rule as real joints or its chords are below the resolution — no
@@ -5441,7 +5441,7 @@ void Identifier::DetectArcs()
           return fit;
         }
         // Arms not tangent to the circle (a route bend preceded by a spline piece,
-        // DS-SCT-001: 0.5 % radius error and a 0.8 um centre offset of the tangent
+        // DESIGN-A: 0.5 % radius error and a 0.8 um centre offset of the tangent
         // construction on a 370 um bend): the least-squares circle of the joints, exact for
         // an inscribed polyline and a set function of the joints, whose radius is at least
         // R — a bend inside its chain. A rounded corner (radius below R) keeps the tangent
@@ -5725,7 +5725,7 @@ void Identifier::DetectArcs()
     // so the comparison below picks the congruent arc set whatever the input orientation
     // (verified by the mirror gate and mesh-level mirror / rotation checks; review fix-4
     // m-C). The former serialisation of absolute centre coordinates made the choice between
-    // two equally absorbing arc sets depend on the input orientation: DS-SCT-001 mirrored
+    // two equally absorbing arc sets depend on the input orientation: DESIGN-A mirrored
     // read another chopping of a spline bend into exact-fit arcs, moved a curved boundary
     // 0.036 um and a cluster boundary 0.03 um (review fix-3 m2). On a CLOSED path both
     // scans start at the joint after the longest piece (ties: the first such joint from the
@@ -7126,7 +7126,7 @@ void Identifier::BuildBentPairs()
       {
         // Beyond either end of B: past the end along its outward tangent AND within the
         // reach of that end (the half-plane alone is right for a straight B, but past the
-        // end plane of a bent route it covers points that face B's interior: DS-SCT-001's
+        // end plane of a bent route it covers points that face B's interior: DESIGN-A's
         // ground-side edges lost their whole facing region to the trace's end planes and
         // the pairs were described on one side only).
         for (const bool at_end : {false, true})
@@ -7319,7 +7319,7 @@ void Identifier::BuildBentPairs()
     // with a constancy mask only the locally constant samples count (the chord reading of
     // a constant sample must not reach into a diverging neighbour: the last chord before a
     // taper kink, whose window of a full chord crosses the kink, read 2.15 - 2.7 um for a
-    // 2 um gap on DS-SCT-001 and formed a separation group, a sliver pair and a hole in the
+    // 2 um gap on DESIGN-A and formed a separation group, a sliver pair and a hole in the
     // stack).
     auto WindowMax = [&](const std::vector<const Sample *> &list,
                          const std::vector<char> *mask, double x, double half,
@@ -8147,7 +8147,7 @@ void Identifier::BuildBentPairs()
       // with it (a constant facing piece) is no event either — like the arms of a sharp
       // corner nested at the same separations, whose arms face the foreign arms at exactly
       // the separation and never closer. (Tried and rejected, 2026-09-25: keeping the
-      // arc's foreign facing pieces event-eligible made the DS-SCT-001 flux-loop ends one
+      // arc's foreign facing pieces event-eligible made the DESIGN-A flux-loop ends one
       // 160 um cluster each: the event set of a chain facing an arc reaches sqrt(3) R past
       // the tangent points, the R-balls another R, and the cores merged with the trace
       // junction clusters 1.5 R away.) The member the corner turns away is recomposed out
@@ -9171,7 +9171,7 @@ void Identifier::AssembleStack(const std::vector<std::size_t> &link_items,
     return true;
   };
   // An IMAGE (the foot of a breakpoint on a partner chain) within the signature parameter
-  // tolerance of an existing breakpoint is the same cut (decision 93, DS-CTX-003 defect 1):
+  // tolerance of an existing breakpoint is the same cut (decision 93, DESIGN-D defect 1):
   // on bent partner chains that are not concentric the foot of a foot drifts away from its
   // source by less than the tolerance per hop, and under the 1e-6 R grid every hop
   // multiplied the breakpoints (10 seeds -> 10^6 per chain, 744 s per pass) into pm-long
@@ -9385,7 +9385,7 @@ void Identifier::AssembleStack(const std::vector<std::size_t> &link_items,
         {
           // The partner is cluster / window metal: not a member, but it stands between the
           // members on either side of it (a 2 um strip inside a cluster between two edges 4
-          // um apart must not leave those two as a "pair" across it: DS-SCT-002's 60
+          // um apart must not leave those two as a "pair" across it: DESIGN-B's 60
           // UnclassifiedParallelPair of 144 um at R = 2.1 um).
           const Point3D q = runs[foot.run].At(foot.s);
           composition.taken_positions.push_back(Dot(Sub(q, p), composition.lateral));
@@ -9600,7 +9600,7 @@ void Identifier::AssembleStack(const std::vector<std::size_t> &link_items,
         // composition as part of an UnclusterableComponent (RAW, recorded) instead of a
         // truncated stack — the former emission decomposed a periodic finger array
         // position-dependently into pairs and isolated edges 2 um from their neighbours
-        // (DS-CAT-002 t4_5: 12,123 cap hits).
+        // (DESIGN-F t4_5: 12,123 cap hits).
         cap_hits++;
         unclusterable_on_chain.push_back({chain, x0, x1});
         continue;
@@ -10599,7 +10599,7 @@ void Identifier::BuildClusters()
 // overlaps them and the partition holds; the stack cut images on the other members are then
 // consistent with the final claims to within the tolerance, below the resolution of every
 // parameter; NOT applying it would leave sub-tolerance unclaimed slivers as isolated
-// features facing the cluster metal, e.g. a 0.24 nm IsolatedEdge on DS-SCT-001 — review
+// features facing the cluster metal, e.g. a 0.24 nm IsolatedEdge on DESIGN-A — review
 // fix-3 m8, stated). With measure_joint_claims the SAME across rule is evaluated on the
 // pair / stack claims (priority 2) instead of the single-edge remainder and nothing is
 // absorbed: the returned length is Diagnostics.StackEndThirdBodyLength (decision 85(2)),
@@ -11143,7 +11143,7 @@ double Identifier::ExtendClusters(bool measure_joint_claims)
   // boxes), never a stretch whose far end is free, a bend or a smaller cross-section:
   // strips and gaps alongside a cluster, bent-strip halves and the gap between two pad-end
   // clusters are genuine translational features the 2D models describe (the broader "ball
-  // only" form tried the same day ate them: 10 identity cells, DS-SCT-001 +43.6 um of
+  // only" form tried the same day ate them: 10 identity cells, DESIGN-A +43.6 um of
   // cluster). Applied per pass like the single-edge absorptions (the next pass recomposes
   // the stacks around the enlarged claims); the stretch is cut into its runs' intervals.
   // Diagnostics.ClusterExtension.TranslationalPiecesAbsorbed. A translational stretch the
@@ -14668,7 +14668,7 @@ nlohmann::json Identifier::KnifeEdgeCensus() const
 }
 
 // Cluster-composition band of the knife-edge census (USER decision 184 (4), 2026-10-01;
-// the E6 finding of stage 0: the DS-CTX-003 loop-end clusters went from 42 to 48 edges at
+// the E6 finding of stage 0: the DESIGN-D loop-end clusters went from 42 to 48 edges at
 // R 1.85 while every distance band stayed quiet). A cluster's membership is the outcome of
 // the whole cluster machinery (events, cores, joins, claims, the extension), not of one
 // distance, so the band is measured the way the stage-0 study measured it: the same
@@ -15041,7 +15041,7 @@ void Identifier::Assign(IdentificationResult &result)
 
   // A pair / parallel cluster whose claim on one of its sides was lost entirely to an
   // earlier claim of the same priority (a chain facing two partners within 2R along a bend:
-  // DS-SCT-001's 2 um gaps next to 2 um strips, a case the bent-pair rule describes per
+  // DESIGN-A's 2 um gaps next to 2 um strips, a case the bent-pair rule describes per
   // chain pair) is not a pair: its surviving pieces return to their runs and are handed to
   // the chain's isolated / curved edge below (recorded as a claim-resolution rule; the
   // multi-partner bent neighbourhood itself is a PENDING rule item).
@@ -15053,7 +15053,7 @@ void Identifier::Assign(IdentificationResult &result)
     // piece (its ends and midpoint to the partner chain), never below the feature's mean:
     // a slow taper's wider end is still facing (the pair rule admitted it on its local
     // reading below 2R), while the mean alone cut every pair whose separation grows by more
-    // than the tolerance along its length (DS-CTX-003's flux-line launcher, 1 -> 6 um over
+    // than the tolerance along its length (DESIGN-D's flux-line launcher, 1 -> 6 um over
     // 560 um: the inner gap's pair vanished where the outer links ended and the four edges
     // read isolated at 3.7 um; review m11). A constant pair reads its mean everywhere.
     // Recorded as claim resolution: both sides of a pair are then mutual.
@@ -15375,7 +15375,7 @@ void Identifier::Assign(IdentificationResult &result)
   // within the tolerance) and no coupon models: it joins its adjacent portion on the chain,
   // the LONGER of its two neighbours (ties: the one before it along the chain), taking that
   // neighbour's feature and side. The former rule joined only pieces at or below the
-  // signature grid (1e-6 R), a knife-edge the S1p piece missed by 2.3 % (DS-SCT-001's
+  // signature grid (1e-6 R), a knife-edge the S1p piece missed by 2.3 % (DESIGN-A's
   // three 1.6e-7 um CurvedSameConductorStrip pieces are the same class). A stretch with no
   // adjacent portion on its chain (a whole chain, or a piece between two CrossLayer zones,
   // shorter than the tolerance) has nothing to join and stays, counted. Deterministic and
@@ -16285,7 +16285,7 @@ IdentificationResult Identifier::Identify()
                 std::to_string(extension_portions) + " portions so far, " +
                 std::to_string(cluster_claimed.size()) + " clusters");
       // Closure: a pass absorbing at most the signature parameter tolerance (1e-3 R) in
-      // total moves no parameter and no gate (DS-SCT-002 at R 2.1: pass 1 absorbed the
+      // total moves no parameter and no gate (DESIGN-B at R 2.1: pass 1 absorbed the
       // neighbours, passes 3-15 re-cut 1 nm slivers at the new breakpoints for 8 s each).
       // Its absorptions are applied (they come from the unclaimed remainder: no pair /
       // stack claim overlaps them) and the pairs / stacks are not recomposed again: their
@@ -16295,10 +16295,10 @@ IdentificationResult Identifier::Identify()
       {
         break;
       }
-      // Decision 93 (DS-CTX-003 defect 2): a pass that repeats the previous one (the same
+      // Decision 93 (DESIGN-D defect 2): a pass that repeats the previous one (the same
       // absorbed length within the signature parameter tolerance and the same portion
       // count: the recomposed stacks re-cut the same slivers at the moved cut images;
-      // DS-CTX-003 absorbed 80 nm in 9 portions on every pass from the 3rd, each pass's
+      // DESIGN-D absorbed 80 nm in 9 portions on every pass from the 3rd, each pass's
       // total differing from the last by picometres) or the pass cap ends the loop the same
       // way (applied, not recomposed; reported under Diagnostics).
       if (previous_absorbed >= 0.0 &&

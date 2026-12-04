@@ -10,7 +10,7 @@ asks the geometry directly, with a uniform grid over the perimeter segments (chi
 * `IsolatedEdge` / `CurvedEdge` portions: the length whose sample points face another
   (non-excluded) perimeter edge within 2R — closest point q of a segment with |q - p| < 2R and
   ACROSS the chain (|cos(q - p, tangent)| < 0.5). An isolated edge with metal across within the
-  interaction radius is not isolated (the narrow-CPW misclassification of DS-SCT-001).
+  interaction radius is not isolated (the narrow-CPW misclassification of DESIGN-A).
 * Pair and stack portions (`SameConductorGap`, `DifferentConductorGap`, `SameConductorStrip`,
   `ParallelEdgeCluster`, the curved classes): the length whose sample points face a THIRD edge
   within 2R — a segment that belongs to none of the feature's sides. A pair with a third edge in
@@ -48,10 +48,10 @@ exclusions, each reported with its length:
   never failed the total cap;
 * `SubToleranceFeature` (isolated / curved only; the narrowed rule ratified by decision 89): the
   sample's PORTION is shorter than the signature parameter tolerance 1e-3 R AND is an unclaimed
-  remainder — bounded on both sides along its run by OTHER features' claims (DS-SCT-001 at
+  remainder — bounded on both sides along its run by OTHER features' claims (DESIGN-A at
   R 1.9: a 0.18 nm `IsolatedEdge` portion between a `SameConductorGap` claim and a
   `SpatialEdgeCluster` claim on one segment) — or the WHOLE isolated / curved feature is
-  shorter than 1e-3 R. A sub-tolerance MESH SEGMENT inside a long isolated edge (DS-SCT-001 at
+  shorter than 1e-3 R. A sub-tolerance MESH SEGMENT inside a long isolated edge (DESIGN-A at
   R 2.0: 896 segments of 1-2 nm on one 2,898 um `IsolatedEdge`, their run neighbours claimed by
   the same feature) is an ordinary portion of that feature and is NOT exempt. No resolvable
   parameter; bounded to 1e-3 R per such portion, count reported. Since the identification's
@@ -95,7 +95,7 @@ EXCLUSION_CLASSES = ("AtExactly2R", "ThroughVertex", "SelfNeighbourhood", "Stack
 # An isolated / curved PORTION shorter than the signature parameter tolerance (Identification.
 # Conventions SignatureParameterToleranceOverR = 1e-3 R) that is an unclaimed remainder between
 # two OTHER features' claims along its run (a cluster claim end and a stack cut image, 0.2 nm on
-# DS-SCT-001), or a whole isolated / curved feature shorter than the tolerance, is roundoff: it
+# DESIGN-A), or a whole isolated / curved feature shorter than the tolerance, is roundoff: it
 # has no resolvable parameter and its facing length is exempt as `SubToleranceFeature`, bounded
 # by definition to 1e-3 R per such portion (count and length reported; decision 89).
 SIGNATURE_PARAMETER_TOLERANCE_OVER_R = 1.0e-3
@@ -180,7 +180,7 @@ def load(manifest_path):
 
 # The classifier's decision grid (Identification.Conventions LengthQuantumOverR): an edge
 # interacts iff its distance is below 2R on the quantized grid, strict less — a CPW gap or
-# trace of exactly 2R (DS-SCT-001 / DS-SCT-002: 4 um at R = 2 um) does not interact and is
+# trace of exactly 2R (DESIGN-A / DESIGN-B: 4 um at R = 2 um) does not interact and is
 # not a defect; its length is reported separately (AtExactly2R).
 LENGTH_QUANTUM_OVER_R = 1.0e-8
 

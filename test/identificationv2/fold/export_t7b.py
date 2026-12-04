@@ -8,7 +8,7 @@ reading for the chips), written as one .npz of float64 arrays for test-identific
   the reference's tri_trunc); d__excl (a candidate on a metal or exterior edge); and, where the mesh has no volume
   elements, bt__xyz, bt__attr, bt__kind, bt__material: the array core's input (P1's path; material -1).
   python export_t7b.py <fold-pin lane> <set> <out.npz> [--stored]     (set: a golden set of goldens/v2 or v2nc, an
-      offset of goldens/v2nc-fp-g7, ctx002 or sct002d2)
+      offset of goldens/v2nc-fp-g7, designc or designb2)
   python export_t7b.py <fold-pin lane> --fixture <out dir>     (the in-tree fixture: foldpin-fixture-*, stored)
 Refuses a foldpin.py that is not the pinned one and an interpreter other than CPython 3.12 or later. Not run by CTest."""
 import hashlib
@@ -21,7 +21,9 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "statement"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "examples"))
 from asset_layout import save  # noqa: E402  (the shared writer: members sorted, one fixed date)
+from lane_names import lane_name  # noqa: E402  (the chips' directories keep their names: SPR_LANE_NAMES)
 
 PINNED = "6ef7425b6c9fb2bf"  # foldpin.py, FOLD-PIN.md version 2.1 (fold-pin ruling FP-R20)
 METAL, TRUNC, PORT = 1, 2, 4  # the array core's kind bits (identificationv2geometry.hpp)
@@ -62,7 +64,7 @@ def chip(foldpin, name):
     """a chip's prepared mesh as the fold-pin lane's chipcap.py reads it (base 6's cache, read-only)."""
     from identv2.mesh import MeshData
     from identv2.params import Params
-    cache = os.path.join(foldpin.V1, "identv2-ref", "base6", "runs", "chips", name, "cache.npz")
+    cache = os.path.join(foldpin.V1, "identv2-ref", "base6", "runs", "chips", lane_name(name), "cache.npz")
     z = np.load(cache)
     st = pickle.load(open(cache + ".setup.pkl", "rb"))
     md = MeshData(X=z["X"], tri=z["tri"], tri_ho=z["tri"], tri_attr=z["tri_attr"], tet=np.zeros((0, 4), np.int64),
@@ -74,7 +76,7 @@ def chip(foldpin, name):
 def export(lane, name):
     """the set's arrays (module docstring)."""
     sets, foldpin = setup(lane)
-    md, st, ext, p = chip(foldpin, name) if name in ("ctx002", "sct002d2") else sets.mesh(name)
+    md, st, ext, p = chip(foldpin, name) if name in ("designc", "designb2") else sets.mesh(name)
     ec, calls = foldpin.capture(md, st, p, ext)
     f = {"meta": [p.extent, p.R], "X": np.asarray(ec.X, float)}
     for c in calls:

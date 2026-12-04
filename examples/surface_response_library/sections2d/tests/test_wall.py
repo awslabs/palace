@@ -211,9 +211,9 @@ class WallRefusedTest(unittest.TestCase):
 
     def test_the_forms_the_n1_sites_judged(self):
         """N1'' (P10AE-R37; the device's own cut at one drawn site a form, both planted
-        faults missing): a rim whose rate lies in (tan 1 deg, GAMMA_MAX] (CTX-002 station
+        faults missing): a rim whose rate lies in (tan 1 deg, GAMMA_MAX] (DESIGN-C station
         2,940,295) and a rim near D (station 1,843,395, 2.508 R) passed: served. The facing
-        step's site (SCT-002-D2 station 3,143,017) could not judge (both faults within the
+        step's site (DESIGN-B2 station 3,143,017) could not judge (both faults within the
         bar): held."""
         band = [["own", -5.004573619515458, -1, A]], [[-0.060488856060593885, 0.0] * 2]
         near = [["own", -4.765198368052873, -1, A]], [[0.0036832805031923287, 0.0] * 2]

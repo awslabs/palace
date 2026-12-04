@@ -102,7 +102,7 @@ def perimeter_census(perimeter, radius, targets):
         if v.physical_kind in ("CORNER", "ENDPOINT", "JUNCTION"):
             # Every incident edge is an excluded class (embedded / non-planar metal, or a
             # PHYSICAL edge without a target interface: the classifier's Untargeted exclusion,
-            # whose runs carry no site — the joints of DS-OSC-003's PCB-face outline above the
+            # whose runs carry no site — the joints of DESIGN-E's PCB-face outline above the
             # 1 deg noise threshold) or the vertex lies within 2R of off-plane metal: an
             # excluded vertex of the manifest (listed with the corners for the geometric
             # comparison, not a feature vertex).
@@ -423,7 +423,7 @@ def identification_gates(identification, perimeter, census, radius, targets, com
     # Corner angles compared on a 1e-3 deg grid: the classifier reads the arm directions from
     # maximal collinear RUNS (segments collinear within DirectionQuantum 1e-12 on the cosine,
     # i.e. 8e-5 deg), the audit from the two incident segments, so the two readings of one
-    # corner differ by up to ~1e-4 deg (DS-SCT-002: 17 of 10,020 corners at 89.99993-89.99994
+    # corner differ by up to ~1e-4 deg (DESIGN-B: 17 of 10,020 corners at 89.99993-89.99994
     # vs 90.0), far below the 1e-2 deg signature angle tolerance.
     manifest_angles = Counter()
     for v in manifest_vertices:
@@ -472,7 +472,7 @@ def identification_gates(identification, perimeter, census, radius, targets, com
     # CrossLayer is an analytic zone of the TARGETED planar edges (the classifier never sees
     # an untargeted edge, which it records whole as Untargeted): the audit's CROSS_LAYER
     # length is summed over every physical edge, so the comparison takes the targeted part
-    # (decision 93: DS-OSC-003's 16.2 mm of CrossLayer lay on 1,185 untargeted PCB-face edges
+    # (decision 93: DESIGN-E's 16.2 mm of CrossLayer lay on 1,185 untargeted PCB-face edges
     # and failed the gate although the manifest was right).
     audit_by_class["CrossLayer"] = float(census.get("TargetedCrossLayerLength", audit_by_class.get("CrossLayer", 0.0)))
     for cls, audit_length in sorted(audit_by_class.items()):

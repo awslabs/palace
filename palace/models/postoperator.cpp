@@ -4552,7 +4552,7 @@ template <ProblemType solver_t>
 void PostOperator<solver_t>::PrintSurfaceResponseUncoveredFeatureEnergies(
     double output_index, int excitation) const
 {
-  // Diagnostics.UncoveredFeatureEnergy (lane ctx002-miss, decision 1567 (b); diagnostic
+  // Diagnostics.UncoveredFeatureEnergy (lane designc-miss, decision 1567 (b); diagnostic
   // only). Root only (the caller returns on the other ranks). A plain text table (the type
   // and features columns are text): rows = the Maxwell key (f (GHz) / m), exc, the
   // uncovered requirement's type, its feature label (an identification feature id, or the
