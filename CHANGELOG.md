@@ -704,7 +704,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     hold 7d). The review's minors of the first part (MINORS-OWED rows 19, 21, 22, 25, 26): the
     node table's default named a copy of the harness's, a recipe comment without a chip
     measurement, the gap check's record at its own box size, the producer fixture's generator
-    named once (re-made: 49 of 51 files byte-equal). No Palace code, output or schema changes.
+    named once (re-made: 49 of 51 files byte-equal). No Palace code or output changes; class entries
+    carry page draft 7d's flag, refused by 7c3 readers until they hold 7d.
 
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written

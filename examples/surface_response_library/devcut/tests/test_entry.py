@@ -132,6 +132,7 @@ class EntryWriter(unittest.TestCase):
         e, _ = self.stored()
         self.assertEqual((word, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["not_built"]["node_h"]),
                          ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
+        self.assertEqual(e["flags"], ["JUNCTION-GAP"])   # MINOR-5 (P10BC-R86): a NOT-BUILT class entry is flagged too
 
     def test_the_class_is_one_boolean_of_build_json(self):
         """P10BC-R75: the writer reads the class from build.json junction_gap_class alone; a build.json without the

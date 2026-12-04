@@ -38,6 +38,8 @@ from . import cover_ref as CR
 
 ATTEMPTS = 3  # a representative that did not build: its ball re-covered at most this often
 PAIRS_ROLE = {"k4": PR.REFERENCE}  # cover_ref's role -> the pair predicate's (no other)
+# P10BC-R82 (1): REFERENCE kept (called by tests only in keys/pairs.py); stricter than the product's MERGED (a REFERENCE pair
+# is a MERGED pair)
 
 
 def peak_gb():
