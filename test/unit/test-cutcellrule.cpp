@@ -742,6 +742,56 @@ std::unique_ptr<mfem::ParMesh> RefineAndRebalance(mfem::ParMesh &mesh,
 
 }  // namespace
 
+TEST_CASE("CutCellRule 24 vertex orders agree on a structured mesh's tetrahedra",
+          "[CutCell][Serial]")
+{
+  // The tetrahedra of a Cartesian split hold EXACT diagonal ties at every level, broken by
+  // the coordinates: each element of the rank fixtures' mesh that meets the 90 deg turn's
+  // cell, in its 24 vertex orders (a partition reorders vertices), the same integrals
+  // within 1e-13 of the element's own volume integral.
+  auto mesh = FixtureMesh(3, 0);
+  const auto cell = FixtureCell(3);
+  double worst = 0.0;
+  int met = 0;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Array<int> v;
+    mesh.GetElementVertices(e, v);
+    Vertices X;
+    for (int k = 0; k < 4; k++)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        X[k][d] = mesh.GetVertex(v[k])[d];
+      }
+    }
+    OneTet base(X);
+    const auto ref = ElementIntegrals(base.T, cell, 6, 5, PrototypeDensity);
+    if (ref[1][0] <= 0.0)
+    {
+      continue;
+    }
+    met++;
+    std::array<int, 4> order = {0, 1, 2, 3};
+    while (std::next_permutation(order.begin(), order.end()))
+    {
+      OneTet tet({X[order[0]], X[order[1]], X[order[2]], X[order[3]]});
+      const auto sums = ElementIntegrals(tet.T, cell, 6, 5, PrototypeDensity);
+      for (int l = 0; l < 2; l++)
+      {
+        for (int c = 0; c < 5; c++)
+        {
+          const double scale = std::max(std::abs(ref[l][c]), std::abs(ref[l][0]));
+          worst = std::max(worst, std::abs(sums[l][c] - ref[l][c]) / scale);
+        }
+      }
+    }
+  }
+  INFO(met << " elements meet the cell; the 24 orders' largest spread " << worst);
+  CHECK(met > 100);
+  CHECK(worst <= 1e-13);
+}
+
 TEST_CASE("CutCellRule equal at every rank count and partition",
           "[CutCell][Serial][Parallel]")
 {
@@ -814,6 +864,7 @@ TEST_CASE("CutCellRule after one adaptive round with rebalancing",
       auto rebalanced = RefineAndRebalance(mesh, c, R, nonconforming);
       auto &refined = rebalanced ? *rebalanced : mesh;
       const auto after = GlobalIntegrals(refined, ball, dim + 2, MomentDensity);
+      const long long ne1 = refined.GetGlobalNE();  // collective: on every process
       double worst = 0.0, move = 0.0;
       for (int l = 0; l < 2; l++)
       {
@@ -830,10 +881,10 @@ TEST_CASE("CutCellRule after one adaptive round with rebalancing",
       {
         fmt::print("CutCellRule adaptive round {}D {}: elements {:d} -> {:d}, largest move "
                    "{:.3e}, volume bars {:.3e} -> {:.3e}, worst error {:.3e}\n",
-                   dim, nonconforming ? "nonconforming" : "conforming", ne0,
-                   refined.GetGlobalNE(), move, bar0, bar1, worst);
+                   dim, nonconforming ? "nonconforming" : "conforming", ne0, ne1, move,
+                   bar0, bar1, worst);
       }
-      CHECK(refined.GetGlobalNE() > ne0);
+      CHECK(ne1 > ne0);
       CHECK(worst <= 1e-3);
     }
   }

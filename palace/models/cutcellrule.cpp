@@ -421,6 +421,23 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
   }
 }
 
+// The totals over elements, compensated for their roundoff (Neumaier): a partition changes
+// only the order in which the elements' sums are added, and a plain running sum of millions
+// of rule points carries that order's roundoff (measured 1.9e-11 relative at 2 processes in
+// 3D) above the 1e-13 a partition may move a cell integral (ERRATA E6 (6)).
+struct CompensatedSum
+{
+  double sum = 0.0, compensation = 0.0;
+  void Add(double value)
+  {
+    const double t = sum + value;
+    compensation +=
+        (std::abs(sum) >= std::abs(value)) ? (sum - t) + value : (value - t) + sum;
+    sum = t;
+  }
+  double Value() const { return sum + compensation; }
+};
+
 }  // namespace
 
 int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T)
@@ -486,11 +503,11 @@ std::array<std::vector<double>, 2> IntegrateDensity(mfem::Mesh &mesh,
                                                     int field_order, int nc,
                                                     const Density &density, Mode mode)
 {
-  std::array<std::vector<double>, 2> sums = {std::vector<double>(nc, 0.0),
-                                             std::vector<double>(nc, 0.0)};
+  std::array<std::vector<CompensatedSum>, 2> totals = {std::vector<CompensatedSum>(nc),
+                                                       std::vector<CompensatedSum>(nc)};
   mfem::IsoparametricTransformation T;
   ElementRules rules;
-  mfem::Vector x(mesh.SpaceDimension()), values(nc);
+  mfem::Vector x(mesh.SpaceDimension()), values(nc), element(nc);
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     mesh.GetElementTransformation(e, &T);
@@ -500,18 +517,27 @@ std::array<std::vector<double>, 2> IntegrateDensity(mfem::Mesh &mesh,
     }
     for (int l = 0; l < 2; l++)
     {
+      element = 0.0;
       for (int i = 0; i < rules.level[l].GetNPoints(); i++)
       {
         const auto &ip = rules.level[l].IntPoint(i);
         T.SetIntPoint(&ip);
         T.Transform(ip, x);
         density(x, values);
-        const double w = ip.weight * T.Weight();
-        for (int c = 0; c < nc; c++)
-        {
-          sums[l][c] += w * values(c);
-        }
+        element.Add(ip.weight * T.Weight(), values);
       }
+      for (int c = 0; c < nc; c++)
+      {
+        totals[l][c].Add(element(c));
+      }
+    }
+  }
+  std::array<std::vector<double>, 2> sums;
+  for (int l = 0; l < 2; l++)
+  {
+    for (const auto &total : totals[l])
+    {
+      sums[l].push_back(total.Value());
     }
   }
   return sums;
@@ -549,11 +575,18 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
     result.matrix[l] = 0.0;
     result.moments[l].assign(dim + 1, 0.0);
   }
+  // Each element's contribution is summed whole into compensated totals (CompensatedSum).
+  std::array<std::vector<CompensatedSum>, 2> matrix, moments;
+  for (int l = 0; l < 2; l++)
+  {
+    matrix[l].resize(n * n);
+    moments[l].resize(dim + 1);
+  }
   mfem::IsoparametricTransformation T;
   ElementRules rules;
   mfem::Array<int> vdofs;
-  mfem::DenseMatrix values, dshape, scaled, K, KV, eps(dim);
-  mfem::Vector column, x(dim);
+  mfem::DenseMatrix values, dshape, scaled, K, KV, contribution(n), eps(dim);
+  mfem::Vector column, x(dim), element(dim + 1);
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const mfem::FiniteElement &fe = *fespace.GetFE(e);
@@ -579,6 +612,7 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
       // K = sum over the rule's points of w |J| (grad N) eps (grad N)^T; M += 1/2 V^T K V.
       K.SetSize(ndof);
       K = 0.0;
+      element = 0.0;
       for (int i = 0; i < rules.level[l].GetNPoints(); i++)
       {
         const auto &ip = rules.level[l].IntPoint(i);
@@ -588,19 +622,35 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
         mfem::Mult(dshape, eps, scaled);
         mfem::AddMult_a_ABt(w, scaled, dshape, K);
         T.Transform(ip, x);
-        result.moments[l][0] += w;
+        element(0) += w;
         for (int d = 0; d < dim; d++)
         {
-          result.moments[l][d + 1] += w * x(d);
+          element(d + 1) += w * x(d);
         }
       }
       KV.SetSize(ndof, n);
       mfem::Mult(K, values, KV);
-      mfem::AddMult_a_AtB(0.5, values, KV, result.matrix[l]);
+      mfem::MultAtB(values, KV, contribution);
+      for (int k = 0; k < n * n; k++)
+      {
+        matrix[l][k].Add(0.5 * contribution.GetData()[k]);
+      }
+      for (int d = 0; d <= dim; d++)
+      {
+        moments[l][d].Add(element(d));
+      }
     }
   }
   for (int l = 0; l < 2; l++)
   {
+    for (int k = 0; k < n * n; k++)
+    {
+      result.matrix[l].GetData()[k] = matrix[l][k].Value();
+    }
+    for (int d = 0; d <= dim; d++)
+    {
+      result.moments[l][d] = moments[l][d].Value();
+    }
     Mpi::GlobalSum(n * n, result.matrix[l].GetData(), mesh.GetComm());
     Mpi::GlobalSum(dim + 1, result.moments[l].data(), mesh.GetComm());
   }
@@ -614,7 +664,7 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
   const auto &fespace = *phi.ParFESpace();
   auto &mesh = *fespace.GetParMesh();
   const int dim = mesh.SpaceDimension();
-  std::vector<std::array<double, 2>> energies(cells.size(), {0.0, 0.0});
+  std::vector<std::array<CompensatedSum, 2>> totals(cells.size());
   mfem::IsoparametricTransformation T;
   ElementRules rules;
   mfem::DenseMatrix eps(dim);
@@ -637,16 +687,23 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
       }
       for (int l = 0; l < 2; l++)
       {
+        double element = 0.0;
         for (int i = 0; i < rules.level[l].GetNPoints(); i++)
         {
           const auto &ip = rules.level[l].IntPoint(i);
           T.SetIntPoint(&ip);
           phi.GetGradient(T, grad);
           eps.Mult(grad, flux);
-          energies[k][l] += 0.5 * ip.weight * T.Weight() * (grad * flux);
+          element += 0.5 * ip.weight * T.Weight() * (grad * flux);
         }
+        totals[k][l].Add(element);
       }
     }
+  }
+  std::vector<std::array<double, 2>> energies(cells.size());
+  for (std::size_t k = 0; k < cells.size(); k++)
+  {
+    energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
   }
   Mpi::GlobalSum(static_cast<int>(2 * cells.size()), energies.data()->data(),
                  mesh.GetComm());
