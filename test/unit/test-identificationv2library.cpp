@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <unistd.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -104,13 +105,20 @@ config::ElectrostaticSolverData::ResponseCorrectionData Request(const fs::path &
   return request;
 }
 
+// A temporary directory of this process alone (review 1, MINOR-4: unit streams run at once
+// on one host share temp_directory_path()).
+fs::path ProcessTempDir(const std::string &name)
+{
+  return fs::temp_directory_path() / (name + "-" + std::to_string(::getpid()));
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 library: the library's seam reads the Version alone, switch on "
           "only (L16)",
           "[identificationv2][library][Serial]")
 {
-  const auto dir = fs::temp_directory_path() / "palace-idv2-library-seam";
+  const auto dir = ProcessTempDir("palace-idv2-library-seam");
   fs::create_directories(dir);
   const auto path = dir / "process-library.json";
   const auto route = [&](const std::string &text, bool switch_on)
