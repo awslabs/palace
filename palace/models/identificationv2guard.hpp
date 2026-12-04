@@ -222,7 +222,9 @@ public:
   // read in degrees; a NaN propagates); no F: g0.
   double Raised(GuardKind kind, double g0, std::optional<double> F) const;
 
-  // cmp(site, a, op, b, kind, t=, eps=, F=) of two scalars [Gh:118-131 _cmp1].
+  // cmp(site, a, op, b, kind, t=, eps=, F=) of two scalars [Gh:118-131 _cmp1]. With a
+  // designed value t (round 19i, T0, R19I-R16) b is read as t and eps only by its sign: a
+  // within the guard of t reads (0 op eps).
   bool Cmp(SiteRef site, double a, CmpOp op, double b,
            std::optional<double> t = std::nullopt, double eps = 0.0,
            std::optional<double> F = std::nullopt) const;
