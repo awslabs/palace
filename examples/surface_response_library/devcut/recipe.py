@@ -20,6 +20,10 @@ RECIPE_VERSION = "p10b-recipe-6"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CH
 # second follow-up, part 2; one raise for its merge): the gap check leg on a sample of the class (P10BC-R80 (2)) and the
 # legs' EstimatorMG false (P10BC-R80 (3)); 6 (part 2's item B3, P10BC-R85; one raise for its merge): the depth with its
 # ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise).
+ENTRY_VERSION = 1   # the page's F6: the default entry_version of a build; 2 (page 7e's F8: the cell arrays) only on the supervisor's word
+RECIPE_VERSION_V2 = "p10b-recipe-7"   # I1: a version-2 build's recipe (p10b-recipe-6 + the legs' CellMatrix key and F8's arrays)
+CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
+CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -51,6 +55,7 @@ CAPWIDTH_RETRY_TAG = "capwidth"
 # ruled depth and wall bound at 160 modes: truncation 0.20 / 0.22 / 0.19 %, every family within 0.22 %; 0.3 % bar).
 MODE_COUNT = 160
 MODE_COUNT_CAUSE = "UNDECIDED"   # P6-R54 (A): the one count's K_cause until the page's install round (then ONE-COUNT)
+MODE_COUNT_CAUSE_V2 = "ONE-COUNT"   # page 7e's B (P6-R54 (B)): the only K_cause of a version-2 entry and of its record
 JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of every model of the class that builds
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
 VERTEX_COLUMN_Z_RATIO = 16.0  # rule F3 in every thick mesh (the measured sliver law; bld-cut RESULT l.54-67)

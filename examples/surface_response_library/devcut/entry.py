@@ -157,6 +157,23 @@ def load(path):
         return json.load(f)
 
 
+def cell_record(mdir):
+    """lib/legs.json's 'cell' of the model MDIR (devcut.configure.write_legs: a version-2 build's keyed legs), or None."""
+    p = os.path.join(mdir, "lib", "legs.json")
+    return load(p).get("cell") if os.path.isfile(p) else None
+
+
+def entry_version_of(mdir):
+    """The page's entry_version of the model's entry (F6): 2 where its configure step keyed its legs, else 1."""
+    c = cell_record(mdir)
+    return 1 if c is None else int(c["entry_version"])
+
+
+def recipe_version_of(mdir):
+    """I1: the recipe version naming the model's entry (p10b-recipe-7 for a version-2 build, else today's)."""
+    return recipe.RECIPE_VERSION_V2 if entry_version_of(mdir) == 2 else RECIPE_VERSION
+
+
 def level_of(build, tag):
     """a mesh tag's corner level in um: the first recipe number of its attempt or level (4.5)."""
     for a in build["base"]["attempts"] + build.get("levels", []) + [g for g in [build.get("gap_check")] if g]:

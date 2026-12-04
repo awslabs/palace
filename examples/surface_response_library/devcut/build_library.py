@@ -101,6 +101,20 @@ def owned_sub_slots(mdir, P):
     return configure.sub_slots(pieces, members, float(P["t_R"]) * float(P["R"]))
 
 
+def cell_keyed(level_legs, entry_version):
+    """THE LEGS THAT CARRY THE CUT-CELL KEY (page 7e's F8; P10BC-R96): none in a version-1 build; in a version-2 build every
+    corner-level leg of LEVEL_LEGS (recipe.CELL_KEY_LEVELS 'all') or the finest level's only ('finest': the one leg the page
+    stores, E11); never the gap check's or the count check's leg (no level of the stored limit)."""
+    if entry_version == 1:
+        return []
+    if entry_version != 2 or recipe.CELL_KEY_LEVELS not in ("all", "finest"):
+        raise StepRefused("entry version %r, key levels %r: 1 or 2, all or finest" % (entry_version, recipe.CELL_KEY_LEVELS))
+    names = [n for n, _ in level_legs]
+    if recipe.CELL_KEY_LEVELS == "all":
+        return names
+    return [max(level_legs, key=lambda leg: recipe.LEVELS.get(leg[1], 1.0))[0]]   # the largest divisor of r: the finest
+
+
 def step_configure(a):
     """DRIVE (step 8, its first half): the drive set on the passing r mesh (devcut.drive) and the Palace configuration of
     every leg built (the r leg and each passing level), with the paths the run reads: the meshes in RUN_MESH_DIR, the
@@ -119,6 +133,7 @@ def step_configure(a):
         records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
+    cell_legs = cell_keyed(legs, a.entry_version)        # page 7e's F8: the corner-level legs that carry the cut-cell key
     if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
         legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
@@ -132,7 +147,8 @@ def step_configure(a):
     run = {"mesh": {leg[1]: os.path.join(md, "thick-%s.msh2" % leg[1]) for leg in legs}, "traces": os.path.join(rd, "traces"),
            "ownership": os.path.join(rd, "lib", "ownership.csv")}
     try:
-        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P))
+        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P),
+                             cell_legs=cell_legs)
     except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57, R67): NOT-BUILT by name, its record stored 0 / 0 (SCH-R46)
         return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
     return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(leg[0] for leg in legs))
@@ -153,7 +169,7 @@ def step_plan(a):
     out = os.path.join(a.model, "build-list.tsv")
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
-    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
+    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.recipe_version_of(a.model), entry.profile_stamp(pe["profile"]), a.form)
     table = node_table(a)
     rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
     rows = gap_sampled(a, rows)
@@ -331,6 +347,8 @@ def parser():
     sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
+    sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=recipe.ENTRY_VERSION,
+                                          help="2: the corner-level legs carry the cut-cell key (page 7e's F8)")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
     sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
