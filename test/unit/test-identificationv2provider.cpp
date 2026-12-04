@@ -102,7 +102,8 @@ RecordColumns LoadRecord(const fs::path &path)
 // the risks, variants, merge pairs, the appear bands); a call or a site under another stack
 // is a later commit's and is counted apart, never compared.
 const std::set<std::string> kPortedFrames = {"provider_map",
-                                             "_wm",  // round 19i: WM
+                                             "_wm",        // round 19i: WM
+                                             "_f_radius",  // round 19i: the coded factors
                                              "<genexpr>",
                                              "<lambda>",
                                              "_split",
