@@ -23,8 +23,108 @@ constexpr double kEps = 0x1p-53;  // the unit round-off of binary64
 // terms, nonoverlapping and increasing in magnitude, zeros eliminated. Every operation is
 // error-free under round-to-nearest with no fused multiply-add (contraction is off in this
 // unit) and no underflow or overflow (the input domain of the header). Used only where a
-// filter cannot decide a sign, so its plain vectors cost nothing on the common path.
-using Expansion = std::vector<double>;
+// filter cannot decide a sign (ExactSign).
+//
+// THE TERMS IN PLACE (package S-A): an expansion keeps up to kInlineTerms terms inside
+// itself, and the next term moves all of them to the heap, where the arithmetic goes on: no
+// length is ever cut. THE LENGTH BOUND (Shewchuk's rules for the routines below: a Lift has
+// at most 1 term; e + f and e - f at most |e| + |f|; e x b at most 2 |e|; e x f at most
+// 2 |e| |f|; -e |e|; every intermediate within its result's bound): a sign of degree <= 2
+// in the differences (at most three products of two) has at most 24 terms and fits;
+// SegmentWithin's degree-4 sign may reach 1,280 terms and the clause's degree-8 signs more
+// than 10^4 (its domain caps a nonoverlapping expansion at 1,969), so those may pass the
+// capacity and take the heap. The longest measured on the chips' cover pairs: 42 terms.
+constexpr std::size_t kInlineTerms = 64;
+
+// The terms: in in_ while heap_ is empty, else all of them in heap_ (heap_.size() == n_).
+class Expansion
+{
+public:
+  Expansion() = default;
+  explicit Expansion(double x) : n_(1) { in_[0] = x; }
+  Expansion(const Expansion &o) : n_(o.n_), heap_(o.heap_) { CopyInline(o); }
+  Expansion(Expansion &&o) noexcept : n_(o.n_), heap_(std::move(o.heap_))
+  {
+    CopyInline(o);
+    o.Clear();
+  }
+  Expansion &operator=(const Expansion &o)
+  {
+    if (this != &o)
+    {
+      n_ = o.n_;
+      heap_ = o.heap_;
+      CopyInline(o);
+    }
+    return *this;
+  }
+  Expansion &operator=(Expansion &&o) noexcept
+  {
+    if (this != &o)
+    {
+      n_ = o.n_;
+      heap_ = std::move(o.heap_);
+      CopyInline(o);
+      o.Clear();
+    }
+    return *this;
+  }
+
+  std::size_t size() const { return n_; }
+  bool empty() const { return n_ == 0; }
+  bool OnHeap() const { return !heap_.empty(); }
+  const double *begin() const { return heap_.empty() ? in_ : heap_.data(); }
+  const double *end() const { return begin() + n_; }
+  double *begin() { return heap_.empty() ? in_ : heap_.data(); }
+  double *end() { return begin() + n_; }
+  double back() const { return begin()[n_ - 1]; }
+  double &operator[](std::size_t i) { return begin()[i]; }
+  double operator[](std::size_t i) const { return begin()[i]; }
+
+  // One more term; the (kInlineTerms + 1)-th moves every term to the heap.
+  void push_back(double x)
+  {
+    if (heap_.empty() && n_ < kInlineTerms)
+    {
+      in_[n_++] = x;
+      return;
+    }
+    if (heap_.empty())
+    {
+      heap_.assign(in_, in_ + n_);
+    }
+    heap_.push_back(x);
+    n_++;
+  }
+
+  // Keeps the first k <= size() terms (the in-place grow's count of kept terms).
+  void KeepFirst(std::size_t k)
+  {
+    if (!heap_.empty())
+    {
+      heap_.resize(k);
+    }
+    n_ = k;
+  }
+
+private:
+  void CopyInline(const Expansion &o)
+  {
+    if (heap_.empty())
+    {
+      std::copy_n(o.in_, n_, in_);
+    }
+  }
+  void Clear()
+  {
+    n_ = 0;
+    heap_.clear();
+  }
+
+  std::size_t n_ = 0;
+  double in_[kInlineTerms];
+  std::vector<double> heap_;
+};
 
 inline void TwoSum(double a, double b, double &x, double &y)
 {
@@ -49,31 +149,38 @@ inline void TwoProduct(double a, double b, double &x, double &y)
   y = al * bl - (((x - ah * bh) - al * bh) - ah * bl);
 }
 
-// e + f (both expansions), zeros eliminated: each term of f grown into e (Shewchuk's
-// grow_expansion_zeroelim, repeated).
-Expansion Add(const Expansion &e, const Expansion &f)
+// h + f in place, zeros eliminated: each term of f grown into h (Shewchuk's
+// grow_expansion_zeroelim, repeated); the k-th kept term overwrites a term already read (f
+// is never h itself).
+void GrowInto(Expansion &h, const Expansion &f)
 {
-  Expansion h = e;
   for (const double b : f)
   {
-    Expansion g;
     double q = b;
-    for (const double ei : h)
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < h.size(); i++)
     {
       double s, r;
-      TwoSum(q, ei, s, r);
+      TwoSum(q, h[i], s, r);
       q = s;
       if (r != 0.0)
       {
-        g.push_back(r);
+        h[k++] = r;
       }
     }
+    h.KeepFirst(k);
     if (q != 0.0)
     {
-      g.push_back(q);
+      h.push_back(q);
     }
-    h = std::move(g);
   }
+}
+
+// e + f (both expansions).
+Expansion Add(const Expansion &e, const Expansion &f)
+{
+  Expansion h = e;
+  GrowInto(h, f);
   return h;
 }
 
@@ -119,7 +226,7 @@ Expansion Mul(const Expansion &e, const Expansion &f)
   Expansion h;
   for (const double b : f)
   {
-    h = Add(h, Scale(e, b));
+    GrowInto(h, Scale(e, b));
   }
   return h;
 }
@@ -1832,6 +1939,44 @@ bool SegmentWithinExactly(const std::array<double, 2> &p, const std::array<doubl
                           const std::array<double, 2> &b, double r)
 {
   return SegmentWithin(p.data(), a.data(), b.data(), r, 0.0);
+}
+
+ExpansionTerms ExpansionKernel(ExpansionOp op, const std::vector<double> &e,
+                               const std::vector<double> &f)
+{
+  const auto taken = [](const std::vector<double> &v)
+  {
+    Expansion x;
+    for (const double t : v)
+    {
+      x.push_back(t);
+    }
+    return x;
+  };
+  const Expansion E = taken(e), F = taken(f);
+  const Expansion h = [&]
+  {
+    switch (op)
+    {
+      case ExpansionOp::kSum:
+        return Add(E, F);
+      case ExpansionOp::kDifference:
+        return Add(E, Neg(F));
+      case ExpansionOp::kScale:
+        return Scale(E, f.empty() ? 0.0 : f[0]);
+      case ExpansionOp::kProduct:
+        return Mul(E, F);
+      case ExpansionOp::kNegation:
+        break;
+    }
+    return Neg(E);
+  }();
+  return {std::vector<double>(h.begin(), h.end()), h.OnHeap()};
+}
+
+std::size_t ExpansionInlineTerms()
+{
+  return kInlineTerms;
 }
 
 }  // namespace palace::identv2
