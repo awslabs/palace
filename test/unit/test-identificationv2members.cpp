@@ -4,11 +4,13 @@
 // Identification v2, package P2, stage B's plateau, in_span and owned against the
 // pinned file's own (kernel-cases.json, dump_constants.py).
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <span>
 #include <string>
 #include <vector>
@@ -289,4 +291,119 @@ TEST_CASE("IdentificationV2 statement clip is numpy's with its signed zero",
   CHECK(std::isnan(NumpyClip(std::nan(""), 0.0, 1.0)));
   CHECK((NumpyClip(-1.0, 0.0, 1.0) == 0.0 && NumpyClip(2.0, 0.0, 1.0) == 1.0));
   CHECK(NumpyClip(0.25, 0.0, 1.0) == 0.25);
+}
+
+TEST_CASE("IdentificationV2 statement the grid count at an integer does not jump",
+          "[identificationv2][Serial]")
+{
+  // Proof case 11, test_classify_r10a_i.py test_the_grid_count_at_an_integer_does_not_jump
+  // (10a:382:55's guarded count): two hull ends b, b2 one apart across the integer 140 of
+  // the grid count read the same sub length to 1e-12 R.
+  const double R = identv2::kRStatementUm;
+  const identv2::Guard guard(5123.4567);
+  const auto &p = identv2::kStatementDefaults;
+  const double ell = p.ell * R, a = 17.3;
+  std::vector<double> s, phi, w;
+  for (std::size_t i = 0; static_cast<double>(i) * (0.25 * R) < 40.0; i++)
+  {
+    s.push_back(static_cast<double>(i) * (0.25 * R));
+    phi.push_back(std::abs(s.back() - 20.0) < 1.0 ? 0.05 : 0.0);
+    w.push_back(1.0);
+  }
+  std::vector<double> c(s.size() - 1);
+  for (std::size_t i = 0; i + 1 < s.size(); i++)
+  {
+    c[i] = s[i + 1] - s[i];
+  }
+  const auto F = identv2::FIo(c, false, s.size());
+  const auto arg = [&](double x)
+  { return static_cast<long>((x - a + ell / 2) / (ell / 64)); };
+  double b = a + (140 * (ell / 64) - ell / 2);
+  while (arg(b) != 139)
+  {
+    b = std::nextafter(b, -1e300);
+  }
+  double b2 = b;
+  while (arg(b2) != 140)
+  {
+    b2 = std::nextafter(b2, 1e300);
+  }
+  const auto k1 =
+      identv2::stageb::SubKeys(guard, s, 40.0, false, w, phi, p, a, b, F.in, F.out);
+  const auto k2 =
+      identv2::stageb::SubKeys(guard, s, 40.0, false, w, phi, p, a, b2, F.in, F.out);
+  CHECK(std::abs(k1.L - k2.L) < 1e-12 * R);
+}
+
+namespace
+{
+
+// test_classify_r10a_i.py _focus208() (rvp_grad's FOCUS j = 208; the delta's gate shape):
+// an arm of 13.994 R along +x, a left fillet of radius 6.098 R turning 97.99 deg in 8
+// chords (y stretched by 1.990, chord angles graded by 1.487), an arm; one open chain of 15
+// nodes at (35, 22) um.
+std::vector<double> Focus208()
+{
+  const double R = identv2::kRStatementUm, pi = std::numbers::pi;
+  const double ph = 97.9916780709637 * (pi / 180.0), rr = 6.098274752517286 * R;
+  const double ex = 1.99000417014062, gr = 1.487355954743983, L = 13.99422257738088 * R;
+  std::vector<double> cw = {0.0};
+  for (int k = 0; k < 8; k++)
+  {
+    cw.push_back(cw.back() + std::pow(gr, k));
+  }
+  std::vector<std::array<double, 2>> f;
+  for (const double x : cw)
+  {
+    const double t = -pi / 2 + ph * x / cw.back();
+    f.push_back({rr * std::cos(t), rr + ex * rr * std::sin(t)});
+  }
+  for (auto it = f.rbegin(); it != f.rend(); ++it)
+  {
+    (*it)[0] -= f[0][0];
+    (*it)[1] -= f[0][1];
+  }
+  std::vector<double> P;
+  P.reserve(30);
+  for (int k = 0; k < 4; k++)
+  {
+    P.push_back(-L + L * k / 3 + 35.0);
+    P.push_back(22.0);
+  }
+  for (std::size_t k = 1; k < f.size(); k++)
+  {
+    P.push_back(f[k][0] + 35.0);
+    P.push_back(f[k][1] + 22.0);
+  }
+  for (int k = 1; k < 4; k++)
+  {
+    P.push_back(f.back()[0] + L * k / 3 * std::cos(ph) + 35.0);
+    P.push_back(f.back()[1] + L * k / 3 * std::sin(ph) + 22.0);
+  }
+  return P;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 statement the focus 208 fillet's factor of L",
+          "[identificationv2][Serial]")
+{
+  // Round 19i's F_L (R19I-R10; FIX ROUND, ERRATA-19I E8; the port's cross-check R19I-R40
+  // (1)): the three subs of the focus-208 fillet carry the pinned file's F_L (um per um)
+  // to relative 1e-6 (classify_r10a_i.py's classify_chain on test_classify_r10a_i.py's
+  // _focus208(), computed in the lane); the grid's placement term 2 (|A_a| + |A_b|) in it.
+  const auto P = Focus208();
+  REQUIRE(P.size() == 30);
+  const auto readings = identv2::Classify({{{P, false, true}}, {}, 0.0});
+  REQUIRE(readings.front().clusters.size() == 1);
+  const auto &subs = readings.front().clusters.front().subs;
+  REQUIRE(subs.size() == 3);
+  const std::array<double, 3> want = {93.03310355299267, 42.15681985362788,
+                                      2.3399944662646037};
+  for (std::size_t k = 0; k < 3; k++)
+  {
+    INFO("sub " << k);
+    REQUIRE(subs[k].F_L.has_value());
+    CHECK(std::abs(*subs[k].F_L - want[k]) <= 1e-6 * want[k]);
+  }
 }

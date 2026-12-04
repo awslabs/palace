@@ -41,7 +41,7 @@ struct WorkSub
   std::vector<std::size_t> idx;
   std::vector<double> w;
   double Th = 0.0, L = 0.0, mix = 0.0, cen = 0.0, strength = 0.0;
-  double F_Th = 0.0, F_mix = 0.0;
+  double F_Th = 0.0, F_mix = 0.0, F_L = 0.0;
 };
 
 // THE ONE CONVERSION to the public key [10ah:878-880]: theta = np.degrees(Th), L = L / R,
@@ -89,6 +89,7 @@ TurningAtoms FilletAtoms(const Guard &guard, double c, double th, double L);
 struct SubKeyValues
 {
   double Th = 0.0, L = 0.0, mix = 0.0, cen = 0.0, F_Th = 0.0, F_mix = 0.0;
+  double F_L = 0.0;  // the factor of L (um per um; round 19i's F_L, R19I-R10, E8)
 };
 SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bool closed,
                      std::span<const double> w, std::span<const double> phi,

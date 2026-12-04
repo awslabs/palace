@@ -64,6 +64,11 @@ double FRun(std::span<const std::size_t> sel, std::span<const double> Fi,
 double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
                 std::span<const double> Fo, bool closed);
 
+// _hat_slope(kf, q) [10a_i:180-192] (R19I-R36 (1), ERRATA-19I E8): d/dq of the HatSum kf at
+// each q by its kernel's own derivative over the nodes in its support as HatSum reads them
+// (a loop unrolled): sum_i a_i B'(|q - x_i| / st) sign(q - x_i) / st^2 (the one sum rule).
+std::vector<double> HatSlope(const HatSum &kf, std::span<const double> q);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_FIRST_ORDER_HPP

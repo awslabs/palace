@@ -248,11 +248,74 @@ SubKeyValues SubKeysMix(SubKeyValues out, std::span<const double> dens,
   return out;
 }
 
-// sub_keys' reading of its density on the grid qs [10ah:472-486] (sites 10a:384:16,
-// 388:7): L (Gini) and cen, mix and F_mix (PQ17).
+// What sub_keys' factor of L reads beyond its density on the grid [10a_i:566-581]: the
+// sub's HatSum kf (of w phi at ell_L), the nodes s with |phi|, w, the weights' slope du,
+// the chords' factors Fi, Fo, and the grid qm as the density was read (a loop's: mod T).
+struct FLInputs
+{
+  const HatSum &kf;
+  std::span<const double> s, aphi, w, du, Fi, Fo, qm;
+  double hL, T;
+  bool closed;
+};
+
+// The Gini form's gradients of L at each grid point [10a_i:567-575]: dL / dpw (dLw) and the
+// grid's own term (dLx), from cw = cumsum(pw), cwp = cumsum(pw pos) by the one sum rule.
+std::array<std::vector<double>, 2>
+GiniGradients(std::span<const double> pw, std::span<const double> pos, double L, double Pm)
+{
+  const std::size_t m = pw.size();
+  std::vector<double> pwpos(m), dLw(m), dLx(m);
+  for (std::size_t i = 0; i < m; i++)
+  {
+    pwpos[i] = pw[i] * pos[i];
+  }
+  const auto cw = CumsumCr(pw), cwp = CumsumCr(pwpos);
+  const double P2 = Pm * Pm;  // the file's Pm ** 2 (an F: gated to 1e-9 relative)
+  for (std::size_t i = 0; i < m; i++)
+  {
+    const double gj =
+        pos[i] * cw[i] - cwp[i] + (cwp[m - 1] - cwp[i]) - pos[i] * (Pm - cw[i]);
+    dLw[i] = 6.0 * (gj - L * Pm / 3.0) / P2;
+    dLx[i] = 6.0 * pw[i] * (2.0 * cw[i] - pw[i] - Pm) / P2;
+  }
+  return {dLw, dLx};
+}
+
+// sub_keys' factor of L [10a_i:566-581] (R19I-R10; FIX ROUND, ERRATA-19I E8): sum |dL /
+// dpw| F_d3 (F_d3: _f_hat with 3 x the weights' slope, the plateau's edges) + 2 (|A_a| +
+// |A_b|) (the grid's placement through the kernel's own slope). F_cen is not ported (read
+// by none).
+double SubKeysFL(const FLInputs &in, std::span<const double> pw,
+                 std::span<const double> pos, double L, double Pm, double sg)
+{
+  const std::size_t m = pw.size();
+  const auto [dLw, dLx] = GiniGradients(pw, pos, L, Pm);
+  std::vector<double> du3(in.du.size());
+  for (std::size_t i = 0; i < du3.size(); i++)
+  {
+    du3[i] = 3.0 * in.du[i];
+  }
+  const auto F_d3 =
+      FHat(in.s, in.aphi, in.w, du3, in.Fi, in.Fo, in.hL, in.closed, in.T, in.qm);
+  const auto slope = HatSlope(in.kf, in.qm);
+  const auto t = Linspace(0.0, 1.0, m);
+  std::vector<double> e(m), Aa(m), Ab(m);
+  for (std::size_t i = 0; i < m; i++)
+  {
+    const double dd = sg * slope[i] * ((pw[i] > 0) ? 1.0 : 0.0);
+    e[i] = std::abs(dLw[i]) * F_d3[i];
+    Ab[i] = t[i] * (dLw[i] * dd + dLx[i]);
+    Aa[i] = (1.0 - t[i]) * dLw[i] * dd - t[i] * dLx[i];
+  }
+  return Fsum(e) + 2.0 * (std::abs(Fsum(Aa)) + std::abs(Fsum(Ab)));
+}
+
+// sub_keys' reading of its density on the grid qs [10a_i:549-581] (sites 10a:384:16,
+// 388:7): L (Gini) and cen, mix and F_mix (PQ17), and F_L where Pm > 0 and L > 0.
 SubKeyValues SubKeysTail(const Guard &guard, SubKeyValues out, std::span<const double> qs,
                          std::span<const double> dens, std::span<const double> F_d,
-                         double a, double b)
+                         double a, double b, const FLInputs &fl)
 {
   const std::size_t m = qs.size();
   const double sg =
@@ -276,7 +339,12 @@ SubKeyValues SubKeysTail(const Guard &guard, SubKeyValues out, std::span<const d
   {
     SubKeysGini(out, pw, pos, qs, Pm);
   }
-  return SubKeysMix(out, dens, neg, F_d, sg, sa);
+  out = SubKeysMix(out, dens, neg, F_d, sg, sa);
+  if (Pm > 0 && out.L > 0)
+  {
+    out.F_L = SubKeysFL(fl, pw, pos, out.L, Pm, sg);
+  }
+  return out;
 }
 
 }  // namespace
@@ -298,6 +366,7 @@ SubCluster PublicKey(const WorkSub &sb)
   k.F_theta = sb.F_Th;
   k.F_mix = sb.F_mix;
   k.F_cmax = sb.F_cmax;
+  k.F_L = sb.F_L;
   return k;
 }
 
@@ -352,7 +421,7 @@ TurningAtoms FilletAtoms(const Guard &guard, double c, double th, double L)
   return out;
 }
 
-// sub_keys [10ah:458-486].
+// sub_keys [10a_i:536-582].
 SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bool closed,
                      std::span<const double> w, std::span<const double> phi,
                      const StatementDefaults &p, double a, double b,
@@ -382,7 +451,8 @@ SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bo
   const auto dens = kf(qm);
   out.F_Th = FLin(w, aphi, Fi, Fo, closed, Operand(du));
   const auto F_d = FHat(s, aphi, w, du, Fi, Fo, hL, closed, T, qm);
-  return SubKeysTail(guard, out, qs, dens, F_d, a, b);
+  return SubKeysTail(guard, out, qs, dens, F_d, a, b,
+                     FLInputs{kf, s, aphi, w, du, Fi, Fo, qm, hL, T, closed});
 }
 
 namespace
@@ -513,6 +583,7 @@ void ReKey(const PassContext &cx, WorkSub &sb)
   sb.strength = std::abs(k.Th);
   sb.F_Th = k.F_Th;
   sb.F_mix = k.F_mix;
+  sb.F_L = k.F_L;
 }
 
 // The shares and the keys [10ah:752-760]: np.where(anyh, ih, w), / np.maximum(1, wtot) (the

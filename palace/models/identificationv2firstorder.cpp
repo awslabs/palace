@@ -210,4 +210,39 @@ double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
   return FRun(k, Fi, Fo, closed);
 }
 
+// _hat_slope [10a_i:180-192]: the support [q - 2 st, q + 2 st] by HatSum's searchsorted;
+// B'(x) = -2 x + 1.5 x^2 (x <= 1), -0.5 (2 - x)^2 (x <= 2), else 0.
+std::vector<double> HatSlope(const HatSum &kf, std::span<const double> q)
+{
+  const auto x = kf.Nodes(), a = kf.Weights();
+  const double st = kf.Step();
+  const std::size_t n = x.size();
+  std::vector<std::size_t> lo(q.size()), hi(q.size());
+  std::size_t M = 1;
+  for (std::size_t j = 0; j < q.size(); j++)
+  {
+    lo[j] = std::partition_point(x.begin(), x.end(),
+                                 [&](double v) { return NumpyLess(v, q[j] - 2 * st); }) -
+            x.begin();
+    hi[j] = std::partition_point(x.begin(), x.end(),
+                                 [&](double v) { return !NumpyLess(q[j] + 2 * st, v); }) -
+            x.begin();
+    M = std::max(M, hi[j] > lo[j] ? hi[j] - lo[j] : 0);
+  }
+  std::vector<double> out(q.size(), 0.0), terms(M);
+  for (std::size_t j = 0; j < q.size() && n; j++)
+  {
+    for (std::size_t m = 0; m < M; m++)
+    {
+      const std::size_t i = std::min(lo[j] + m, n - 1);
+      const double d = q[j] - x[i], u = std::abs(d) / st;
+      const double dB = (u <= 1) ? -2.0 * u + 1.5 * (u * u)
+                                 : ((u <= 2) ? -0.5 * ((2 - u) * (2 - u)) : 0.0);
+      terms[m] = (lo[j] + m < hi[j]) ? dB * NumpySign(d) * a[i] : 0.0;
+    }
+    out[j] = Fsum(terms) / (st * st);
+  }
+  return out;
+}
+
 }  // namespace palace::identv2

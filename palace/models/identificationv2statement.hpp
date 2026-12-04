@@ -191,6 +191,8 @@ struct SubCluster
   int n_hull = 1;
   std::optional<double> F_theta, F_mix;
   double F_cmax = 0.0;
+  std::optional<double>
+      F_L;  // the factor of L (um per um; round 19i's F_L): P3's coded factors
 };
 
 // The code of a tail class of S-VTX-TAIL (tail_class [10ah:1119-1141]; P_DEFAULT['tail']):
