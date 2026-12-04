@@ -36,6 +36,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     Requires `"ResponseMatrix"`; refused in a response-archive mode, for a group with
     Boundary rows, and for a 2D site with no boundary node within 1e-9 of the radius.
     SchemaVer 8-3-0
+  - THE CUT-CELL MATRIX IN AN AXISYMMETRIC RUN (ruling P7-R62; part A2): with
+    `"Model"`/`"Axisymmetric"` every point of the cut-cell rule carries the revolution
+    measure 2 pi r, as Palace's own domain integrals, in the builders' output and in the
+    device-side energies: `cell-response-matrix.csv` is then in J of the whole revolution
+    (the cell holding the whole mesh gives `domain-response-matrix.csv`), `cell-volume.csv`
+    holds the revolved cell's volume (m^3) and its mean (r, z). Planar 2D and 3D runs are
+    unchanged.
   - A CURVED MESH UNDER ADAPTIVE ROUNDS IS NAMED AT LOAD (spec S1.76, decision 2426 (b)):
     when the mesh geometry is curved (nodes of order 2 or higher, `"Model"`/
     `"RemoveCurvature"` not set), the surface-response correction of an electrostatic,
