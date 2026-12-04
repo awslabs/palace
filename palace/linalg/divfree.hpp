@@ -28,7 +28,9 @@ class MaterialOperator;
 //
 // This solver implements a projection onto a divergence-free space satisfying Gᵀ M x = 0,
 // where G represents the discrete gradient matrix with columns spanning the nullspace of
-// the curl-curl operator.
+// the curl-curl operator, and M the mass matrix of the problem, with the imaginary part of
+// a loss tangent for complex vectors, for the potentials which are not zero on the given
+// boundary true dofs.
 //
 template <typename VecType>
 class DivFreeSolver
@@ -37,10 +39,14 @@ class DivFreeSolver
       std::conditional_t<std::is_same_v<VecType, ComplexVector>, ComplexOperator, Operator>;
 
 private:
-  // Operators for the divergence-free projection.
-  std::unique_ptr<OperType> M;
-  std::unique_ptr<Operator> WeakDiv;
+  // The mass matrix of the problem and the discrete gradient.
+  const OperType *Mass;
   const Operator *Grad;
+
+  // Operators on the potentials: Gᵀ M G for the real part of the permittivity on each level
+  // of the hierarchy, which preconditions the solve, and, with an imaginary part of M,
+  // Gᵀ M G on the finest level.
+  std::unique_ptr<OperType> M, A;
   const mfem::Array<int> *bdr_tdof_list_M;
 
   // Optional storage for homogeneous Dirichlet boundary condition on a single true dof,
@@ -48,17 +54,18 @@ private:
   // from being singular.
   std::vector<mfem::Array<int>> aux_tdof_lists;
 
-  // Linear solver for the projected linear system (Gᵀ M G) y = x.
+  // Linear solver for the projected linear system (Gᵀ M G) y = x, preconditioned with the
+  // real part.
   std::unique_ptr<BaseKspSolver<OperType>> ksp;
 
   // Workspace objects for solver application.
-  mutable VecType psi, rhs;
+  mutable VecType psi, rhs, My;
 
 public:
   DivFreeSolver(const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
                 FiniteElementSpaceHierarchy &h1_fespaces,
-                const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists, double tol,
-                int max_it, int print);
+                const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists,
+                const OperType &mass, double tol, int max_it, int print);
 
   // Given a vector of Nedelec dofs for an arbitrary vector field, compute the Nedelec dofs
   // of the irrotational portion of this vector field. The resulting vector will satisfy
