@@ -2512,6 +2512,25 @@ public:
   // Whether to sum response-matrix entries over physical edges before writing them.
   bool aggregate_response_matrix = false;
 
+  // The cut-cell matrix of the energy-consistent total (Solver.Electrostatic.CellMatrix,
+  // absent by default): the cells of the owned slots, from the Signature rows of an
+  // ownership file's group (3D) or from inline point sites with their radius (2D), written
+  // beside domain-response-matrix.csv (palace/models/cutcellrule.hpp).
+  struct CellMatrixData
+  {
+    struct Site
+    {
+      double x, y;
+      int slot;
+    };
+    std::string ownership_data_file;
+    int ownership_group = -1;
+    double radius = 0.0;
+    std::vector<Site> sites;
+    std::vector<int> owned_slots;
+  };
+  std::optional<CellMatrixData> cell_matrix;
+
   // The response-archive run mode of coupon generation (Solver.Electrostatic.
   // ResponseArchive). Every field is optional: an absent key leaves its PALACE_RESPONSE_*
   // alias variable in charge (ResolveResponseArchive, drivers/electrostaticsolver.hpp).

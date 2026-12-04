@@ -2255,6 +2255,27 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
   response_matrix = electrostatic.value("ResponseMatrix", response_matrix);
   aggregate_response_matrix =
       electrostatic.value("AggregateResponseMatrix", aggregate_response_matrix);
+  if (auto it = electrostatic.find("CellMatrix"); it != electrostatic.end())
+  {
+    MFEM_VERIFY(it->is_object(), "Electrostatic \"CellMatrix\" must be an object!");
+    CellMatrixData data;
+    data.ownership_data_file = it->value("OwnershipDataFile", data.ownership_data_file);
+    data.ownership_group = it->value("OwnershipGroup", data.ownership_group);
+    data.radius = it->value("Radius", data.radius);
+    for (const auto &site : it->value("Sites", json::array()))
+    {
+      MFEM_VERIFY(site.is_array() && site.size() == 3 && site[2].is_number_integer(),
+                  "Electrostatic \"CellMatrix\" sites must be [x, y, slot]!");
+      data.sites.push_back(
+          {site[0].get<double>(), site[1].get<double>(), site[2].get<int>()});
+    }
+    data.owned_slots = it->value("OwnedSlots", data.owned_slots);
+    MFEM_VERIFY(!data.owned_slots.empty() &&
+                    data.ownership_data_file.empty() != data.sites.empty(),
+                "Electrostatic \"CellMatrix\" needs \"OwnedSlots\" and either an "
+                "\"OwnershipDataFile\" (3D) or \"Sites\" (2D)!");
+    cell_matrix = std::move(data);
+  }
   if (auto it = electrostatic.find("ResponseArchive"); it != electrostatic.end())
   {
     const auto &archive = *it;
