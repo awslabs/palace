@@ -71,6 +71,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmodedriver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-energybalance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-errorestimator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-floquetport.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-frequencydependentpostpro.cpp
@@ -140,6 +141,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-outputdir.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-permittivitymodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-planewaveoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml-extrude.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator.cpp

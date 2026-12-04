@@ -65,6 +65,7 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
     mat_op(domains.materials, boundaries.periodic, problem_type, *mesh.back(), domains.pml,
            solver.order),
     current_dipole_op(domains.current_dipole, units, *mesh.back()),
+    plane_wave_op(domains.plane_wave, units, *mesh.back()),
     surface_terms(boundaries, problem_type, units, mat_op, *mesh.back()),
     lumped_port_op(boundaries.lumpedport, units, mat_op, *mesh.back()),
     wave_port_op(boundaries, domains, solver, problem_type, units, mat_op, GetNDSpace(),
@@ -73,7 +74,7 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
                     mat_op, GetNDSpace().Get()),
     surf_j_op(boundaries.current, *mesh.back()),
     port_excitation_helper(lumped_port_op, wave_port_op, floquet_port_op, surf_j_op,
-                           current_dipole_op)
+                           current_dipole_op, plane_wave_op)
 {
   // The PML is only available in 3D. MaterialOperator treats PML regions as regular
   // materials on 2D meshes (as is required for the wave port cross-section submeshes), and
@@ -92,6 +93,13 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   // Floquet wave vectors.
   surface_terms.GetFarfieldOp().CheckFloquetPassivity(solver, problem_type, units,
                                                       *mesh.back());
+
+  // The incident field of a plane wave is that of the background material around its
+  // total-field region.
+  plane_wave_op.SetUpBackground(mat_op, GetNDSpace());
+  plane_wave_op.CheckPeriodicity(boundaries.periodic, solver.driven.sample_f,
+                                 mesh.back()->Get());
+  plane_wave_op.CheckBoundaries(boundaries, GetNDSpace());
 
   // In 2D, curl maps H(curl) → L2 (scalar), so we need an L2 FE space for B = curl E.
   // Must use INTEGRAL map type so the discrete interpolator recognizes this as the curl
@@ -481,6 +489,8 @@ void SpaceOperator::CheckExcitations(ProblemType problem_type) const
   }
   else if (problem_type == ProblemType::TRANSIENT)
   {
+    MFEM_VERIFY(plane_wave_op.Empty(),
+                "Plane wave excitations are only supported for driven problems!");
     MFEM_VERIFY(
         port_excitation_helper.Size() == 1,
         "Transient problems currently only support a single excitation per simulation!");
@@ -1536,6 +1546,43 @@ SpaceOperator::GetExtraSystemPMLMatrix(std::complex<double> omega,
                              diag_policy);
 }
 
+std::unique_ptr<ComplexOperator>
+SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit qs,
+                                    Operator::DiagonalPolicy diag_policy)
+{
+  // ω → 0 limit of A2(ω) for the screened quasistatic anchor solves, assembled as for the
+  // complex-ω overload; see the quasistatic AddExtraSystemBdrCoefficients overload.
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
+      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
+      fpbi(mat_op.MaxCeedBdrAttribute());
+  AddExtraSystemBdrCoefficients(qs, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr, &fpbi);
+  int empty[2] = {AreExactlyZero(dfbr, fbr, frbr, fpbr),
+                  AreExactlyZero(dfbi, fbi, frbi, fpbi)};
+  Mpi::GlobalMin(2, empty, GetComm());
+  if (empty[0] && empty[1])
+  {
+    return {};
+  }
+  constexpr bool skip_zeros = false;
+  std::unique_ptr<Operator> ar, ai;
+  if (!empty[0])
+  {
+    ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr,
+                          &fpbr, skip_zeros);
+  }
+  if (!empty[1])
+  {
+    ai = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbi, &fbi, nullptr, &frbi,
+                          &fpbi, skip_zeros);
+  }
+  auto A = std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), GetNDSpace());
+  A->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
+  return A;
+}
+
 template <OperatorType OperType>
 std::unique_ptr<OperType>
 SpaceOperator::GetWavePortBoundaryMassMatrix(int port_idx,
@@ -2184,9 +2231,14 @@ void SpaceOperator::AssemblePreconditioner(
   // and |a_k| to the flipped -a_k). The other levels keep a_k, as the system matrix does.
   MaterialPropertyCoefficient dfbr_flip_add(mat_op.MaxCeedBdrAttribute()),
       dfbi_flip_add(mat_op.MaxCeedBdrAttribute());
-  if (pc_coarse_real)
+  if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
   {
-    surface_terms.AddFlippedPreconditionerBdrCoefficients(a3, dfbr_flip_add, dfbi_flip_add);
+    // The quasistatic limit has no second-order absorbing terms.
+    if (pc_coarse_real)
+    {
+      surface_terms.AddFlippedPreconditionerBdrCoefficients(a3, dfbr_flip_add,
+                                                            dfbi_flip_add);
+    }
   }
   if (mat_op.HasFloquetFrequencyScaling())
   {
@@ -2220,9 +2272,17 @@ void SpaceOperator::AssemblePreconditioner(
   std::vector<PMLIntegrator> pml_re, pml_im, aux_pml_re, aux_pml_im;
   AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op, PMLFilter::STATIC, 0.0,
                   {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2});
-  AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op,
-                  PMLFilter::FREQUENCY_DEPENDENT, a3,
-                  ExtraSystemPMLPencil(a3, pc_mat_shifted));
+  if constexpr (std::is_same_v<A3Type, QuasistaticLimit>)
+  {
+    // The quasistatic limit has no PML stretch (see IoData::CheckConfiguration).
+    MFEM_VERIFY(!mat_op.HasPML(), "The quasistatic limit does not support PML regions!");
+  }
+  else
+  {
+    AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op,
+                    PMLFilter::FREQUENCY_DEPENDENT, a3,
+                    ExtraSystemPMLPencil(a3, pc_mat_shifted));
+  }
 
   // A real-valued coarse solve factors the sum Ar + Ai of the real and imaginary parts of
   // the coarse-level operator of a multigrid hierarchy (see ComplexCoarseSolve), which is a
@@ -2239,9 +2299,12 @@ void SpaceOperator::AssemblePreconditioner(
     auto &[coarse_re, coarse_im] = coarse_pml.emplace();
     AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
                     {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2}, true);
-    AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op,
-                    PMLFilter::FREQUENCY_DEPENDENT, a3,
-                    ExtraSystemPMLPencil(a3, pc_mat_shifted), true);
+    if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
+    {
+      AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op,
+                      PMLFilter::FREQUENCY_DEPENDENT, a3,
+                      ExtraSystemPMLPencil(a3, pc_mat_shifted), true);
+    }
   }
 
   int empty[2] = {
@@ -2323,8 +2386,16 @@ void SpaceOperator::AssemblePreconditioner(
   std::vector<PMLIntegrator> pml, aux_pml;
   AppendPMLPencil(pml, nullptr, &aux_pml, nullptr, mat_op, PMLFilter::STATIC, 0.0,
                   {a0.real(), 0.0, a2_pc, a2_pc});
-  AppendPMLPencil(pml, nullptr, &aux_pml, nullptr, mat_op, PMLFilter::FREQUENCY_DEPENDENT,
-                  a3, ExtraSystemPMLPencil(a3, pc_mat_shifted, pc_mat_shifted));
+  if constexpr (std::is_same_v<A3Type, QuasistaticLimit>)
+  {
+    // The quasistatic limit has no PML stretch (see IoData::CheckConfiguration).
+    MFEM_VERIFY(!mat_op.HasPML(), "The quasistatic limit does not support PML regions!");
+  }
+  else
+  {
+    AppendPMLPencil(pml, nullptr, &aux_pml, nullptr, mat_op, PMLFilter::FREQUENCY_DEPENDENT,
+                    a3, ExtraSystemPMLPencil(a3, pc_mat_shifted, pc_mat_shifted));
+  }
 
   int empty = (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty() && frbr.empty() &&
                pml.empty());
@@ -2578,13 +2649,16 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
     if (pml_block)
     {
       // The PML regions are the subdomain of the subdomain correction of the multigrid
-      // preconditioner (see PMLSubdomainSolver).
-      SelectPMLTrueDofs(a3);
-      B->SetSubdomain(std::vector<int>(pml_subdomain_tdofs), std::move(pml_block));
-      if (!pml_smoother_masks.empty())
+      // preconditioner (see PMLSubdomainSolver), which the quasistatic limit does not have.
+      if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
       {
-        B->SetSmootherMasks(std::vector<std::vector<int>>(pml_smoother_masks),
-                            std::vector<std::vector<int>>(pml_aux_smoother_masks));
+        SelectPMLTrueDofs(a3);
+        B->SetSubdomain(std::vector<int>(pml_subdomain_tdofs), std::move(pml_block));
+        if (!pml_smoother_masks.empty())
+        {
+          B->SetSmootherMasks(std::vector<std::vector<int>>(pml_smoother_masks),
+                              std::vector<std::vector<int>>(pml_aux_smoother_masks));
+        }
       }
     }
   }
@@ -2823,6 +2897,47 @@ bool SpaceOperator::HasExtraSystemBdrTerms() const
          surface_terms.GetNumExtraSystemBdrMassTerms() > 0 || wave_port_op.Size() > 0;
 }
 
+void SpaceOperator::AddExtraSystemBdrCoefficients(
+    QuasistaticLimit qs, MaterialPropertyCoefficient &dfbr,
+    MaterialPropertyCoefficient &dfbi, MaterialPropertyCoefficient &fbr,
+    MaterialPropertyCoefficient &fbi, MaterialPropertyCoefficient &frbr,
+    MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
+    MaterialPropertyCoefficient *fpbi)
+{
+  // The ω → 0 limit of the frequency-dependent boundary terms, defining the static system
+  // stiffness K + A2(0) of the quasistatic (inductive-limit) anchor solves. As for the
+  // damping matrix (whose iω·C term also vanishes), a boundary term contributes only if it
+  // stays finite and nonzero at DC, but for the finite conductivity terms, which vanish at
+  // DC and enter at the screening frequency s = ν, where they are real and positive and a
+  // good conductor is nearly PEC:
+  //  - Surface boundary terms: only an inductive rational surface impedance (Zs ~ s·L),
+  //    which carries DC current, keeps a Robin term, to which the capacitive (s²) term of
+  //    the polynomial part of the Robin coefficient of a rational surface impedance is
+  //    added at the screening frequency s = ν, as circuit synthesis puts it in the
+  //    capacitance matrix with the mass matrix; the second-order farfield pole at ω = 0,
+  //    which has no static limit (circuit synthesis realizes this pole by auxiliary states,
+  //    not in L⁻¹), is left out, so the farfield boundary takes the same natural condition
+  //    at DC as the first-order absorbing boundary (see
+  //    SurfaceTerms::AddStaticExtraSystemBdrMassCoefficients).
+  //  - Wave ports: no port mode is solved at ω = 0, and their terms are left out. This is
+  //    their DC limit for a TEM or quasi-TEM mode, whose terms vanish (k_n ∝ ω, and the
+  //    modal correction W ∝ ω), but not for other modes, whose stamped −Im(k_n)·M_p tends
+  //    to k_c·M_p below cutoff.
+  //  - Floquet ports and Floquet wave vectors are not supported with circuit synthesis, and
+  //    the Floquet terms of second-order farfield boundaries (frb, fpb) are omitted with
+  //    the farfield term.
+  surface_terms.AddStaticExtraSystemBdrMassCoefficients(fbr, qs.nu2);
+}
+
+void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
+    QuasistaticLimit qs, MaterialPropertyCoefficient &dfb, MaterialPropertyCoefficient &fb,
+    MaterialPropertyCoefficient &frb)
+{
+  // The static terms of the system (see the quasistatic AddExtraSystemBdrCoefficients) are
+  // real.
+  surface_terms.AddStaticExtraSystemBdrMassCoefficients(fb, qs.nu2);
+}
+
 void SpaceOperator::AddRealPeriodicCoefficients(double coeff,
                                                 MaterialPropertyCoefficient &f)
 {
@@ -2884,6 +2999,19 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
   return nnz1 || nnz2;
+}
+
+bool SpaceOperator::AddPlaneWaveExcitationVector(int excitation_idx, double omega,
+                                                 const ComplexOperator &A,
+                                                 ComplexVector &RHS)
+{
+  int nnz = plane_wave_op.AddExcitationVector(excitation_idx, omega, A, GetNDSpace(), RHS);
+  Mpi::GlobalMax(1, &nnz, GetComm());
+  if (nnz)
+  {
+    linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
+  }
+  return nnz;
 }
 
 void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
@@ -3117,22 +3245,19 @@ bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, double omeg
   MFEM_VERIFY(marker.Size() > 0,
               "No excited wave port found for excitation index " << excitation_idx << "!");
   {
-    mfem::LinearForm rhs2(&GetNDSpace().Get());
-    rhs2.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), marker);
-    rhs2.UseFastAssembly(false);
-    rhs2.UseDevice(false);
-    rhs2.Assemble();
-    rhs2.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs2, RHS2.Real());
-  }
-  {
-    mfem::LinearForm rhs2(&GetNDSpace().Get());
-    rhs2.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
-    rhs2.UseFastAssembly(false);
-    rhs2.UseDevice(false);
-    rhs2.Assemble();
-    rhs2.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs2, RHS2.Imag());
+    mfem::LinearForm rhs2r(&GetNDSpace().Get()), rhs2i(&GetNDSpace().Get());
+    rhs2r.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), marker);
+    rhs2i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
+    wave_port_op.AddExcitationEdgeIntegrators(excitation_idx, omega, rhs2r, rhs2i, marker);
+    for (auto [rhs2, v] :
+         {std::pair{&rhs2r, &RHS2.Real()}, std::pair{&rhs2i, &RHS2.Imag()}})
+    {
+      rhs2->UseFastAssembly(false);
+      rhs2->UseDevice(false);
+      rhs2->Assemble();
+      rhs2->UseDevice(true);
+      GetNDSpace().GetProlongationMatrix()->AddMultTranspose(*rhs2, *v);
+    }
   }
   return true;
 }
@@ -3219,5 +3344,10 @@ template std::unique_ptr<ComplexOperator>
                                                                  std::complex<double>,
                                                                  std::complex<double>,
                                                                  std::complex<double>);
+template std::unique_ptr<ComplexOperator>
+    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<double>,
+                                           SpaceOperator::QuasistaticLimit>(
+        std::complex<double>, std::complex<double>, std::complex<double>,
+        SpaceOperator::QuasistaticLimit);
 
 }  // namespace palace
