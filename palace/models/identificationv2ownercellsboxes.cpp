@@ -342,6 +342,15 @@ std::array<BoxPlane, 4> CellPlanes(const Box &box, const BoxCell &cell)
 PartSplit SplitPart(const FaceFrame &f, const CutPart &part, const BoxPlane &plane)
 {
   const FaceLine L = PlaneTrace(f, plane.q, plane.nu);
+  PartSplit r;
+  if (L.m[0] == 0.0 && L.m[1] == 0.0)
+  {
+    // A degenerate trace (the face parallel to the plane): the whole part, its chord and
+    // its curved segments alike, on the side of the plane's constant; a face IN the plane
+    // by the half-open rule (P4-R40).
+    ((L.c > 0.0 || (L.c == 0.0 && plane.closed)) ? r.inside : r.outside).push_back(part);
+    return r;
+  }
   std::vector<ConvexRegion> in, out;
   SplitChord(part.region.chord, L, plane.closed, in, out);
   for (const auto &cs : part.region.circular)
@@ -352,7 +361,6 @@ PartSplit SplitPart(const FaceFrame &f, const CutPart &part, const BoxPlane &pla
   {
     SplitParabolic(ps, L, in, out);
   }
-  PartSplit r;
   if (out.empty() || in.empty())
   {
     // Wholly on one side: the part itself is its one copy.
@@ -546,37 +554,189 @@ std::vector<std::int32_t> Straddling(const BoxCrossing &crossing)
   return owners;
 }
 
+namespace
+{
+
+// THE CROSSING LINE'S GEOMETRY (6.5; information, not a value: plain binary64, a run's ends
+// not decided half-open). [lo, hi] narrowed to h0 + tau h1 >= 0.
+void KeepNonNegative(double h0, double h1, double &lo, double &hi)
+{
+  (h1 == 0.0) ? ((h0 < 0.0) ? void(hi = -1.0) : void())
+              : ((h1 > 0.0) ? void(lo = std::max(lo, -h0 / h1))
+                            : void(hi = std::min(hi, -h0 / h1)));
+}
+
+// [lo, hi] narrowed to A tau^2 + B tau + C < 0 (A >= 0 up to round-off; the stable roots).
+void KeepBelowQuadratic(double A, double B, double C, double &lo, double &hi)
+{
+  const double disc = B * B - 4.0 * A * C;
+  if (A <= 0.0 || !(disc > 0.0))
+  {
+    (A <= 0.0 && (B != 0.0 || C < 0.0)) ? KeepNonNegative(-C, -B, lo, hi) : void(hi = -1.0);
+    return;
+  }
+  const double q = -0.5 * (B + std::copysign(std::sqrt(disc), B)), r0 = q / A, r1 = C / q;
+  lo = std::max(lo, std::min(r0, r1));
+  hi = std::min(hi, std::max(r0, r1));
+}
+
+// The runs of the segment a + tau d (tau in [0, 1]) within R of the edge [p0, p1]: the
+// balls at its ends (the foot's parameter at or beyond the end) and the cylinder about it.
+void EdgeRuns(const Point3 &a, const Point3 &d, const Point3 &p0, const Point3 &p1,
+              double R, std::vector<std::pair<double, double>> &runs)
+{
+  const Point3 e = Sub3(p1, p0);
+  const double ee = Dot3(e, e), de = Dot3(d, e), dd = Dot3(d, d);
+  for (int end = 0; end < 3; end++)
+  {
+    const Point3 w = Sub3(a, (end == 1) ? p1 : p0);
+    const double we = Dot3(w, e), wd = Dot3(w, d), ww = Dot3(w, w);
+    double lo = 0.0, hi = 1.0;
+    (end == 0)   ? KeepNonNegative(-we, -de, lo, hi)
+    : (end == 1) ? KeepNonNegative(we, de, lo, hi)
+                 : (KeepNonNegative(we, de, lo, hi), KeepNonNegative(ee - we, -de, lo, hi));
+    (end < 2)    ? KeepBelowQuadratic(dd, 2.0 * wd, ww - R * R, lo, hi)
+    : (ee > 0.0) ? KeepBelowQuadratic(dd - de * de / ee, 2.0 * (wd - we * de / ee),
+                                      ww - we * we / ee - R * R, lo, hi)
+                 : void(hi = -1.0);
+    (hi > lo) ? void(runs.emplace_back(lo, hi)) : void();
+  }
+}
+
+// The face of plane j of a bounded convex piece (`piece`: indices into `planes`, unit
+// normals): the square of half-size S about the projection of c onto the plane, which holds
+// the face, clipped by every other plane of the piece (values >= 0 kept).
+std::vector<Point3> FacePolygon(const std::vector<BoxPlane> &planes,
+                                const std::vector<std::size_t> &piece, std::size_t j,
+                                const Point3 &c, double S)
+{
+  const Point3 &nu = planes[j].nu;
+  const int k =
+      (std::fabs(nu[0]) <= std::fabs(nu[1]) && std::fabs(nu[0]) <= std::fabs(nu[2]))
+          ? 0
+          : ((std::fabs(nu[1]) <= std::fabs(nu[2])) ? 1 : 2);
+  Point3 e1 = Scale3(-nu[k], nu);
+  e1[k] += 1.0;
+  e1 = Scale3(1.0 / std::sqrt(Dot3(e1, e1)), e1);
+  const Point3 e2{nu[1] * e1[2] - nu[2] * e1[1], nu[2] * e1[0] - nu[0] * e1[2],
+                  nu[0] * e1[1] - nu[1] * e1[0]};
+  const Point3 o = Sub3(c, Scale3(Dot3(nu, Sub3(c, planes[j].q)), nu));
+  std::vector<Point3> P;
+  for (const auto &s :
+       {std::array{-S, -S}, std::array{S, -S}, std::array{S, S}, std::array{-S, S}})
+  {
+    P.push_back(Add3(o, Add3(Scale3(s[0], e1), Scale3(s[1], e2))));
+  }
+  for (const auto i : piece)
+  {
+    std::vector<Point3> Q;
+    for (std::size_t v = 0; i != j && v < P.size(); v++)
+    {
+      const Point3 &p = P[v], &q = P[(v + 1) % P.size()];
+      const double vp = Dot3(planes[i].nu, Sub3(p, planes[i].q)),
+                   vq = Dot3(planes[i].nu, Sub3(q, planes[i].q));
+      (vp >= 0.0) ? Q.push_back(p) : void();
+      ((vp > 0.0 && vq < 0.0) || (vp < 0.0 && vq > 0.0))
+          ? Q.push_back(Add3(p, Scale3(vp / (vp - vq), Sub3(q, p))))
+          : void();
+    }
+    (i != j) ? void(P = std::move(Q)) : void();
+  }
+  return P;
+}
+
+// The runs of the segment a + tau d within R of the face of plane j of a bounded piece (its
+// Euclidean distance to the face, 6.5): where its projection onto the plane lies inside
+// every other plane of the piece and its height is below R; and within R of each edge of
+// the face.
+void FaceRuns(const Point3 &a, const Point3 &d, const std::vector<BoxPlane> &planes,
+              const std::vector<std::size_t> &piece, std::size_t j, const Point3 &c,
+              double S, double R, std::vector<std::pair<double, double>> &runs)
+{
+  const BoxPlane &pj = planes[j];
+  const double h0 = Dot3(pj.nu, Sub3(a, pj.q)), h1 = Dot3(pj.nu, d);
+  double lo = 0.0, hi = 1.0;
+  KeepNonNegative(R - h0, -h1, lo, hi);
+  KeepNonNegative(R + h0, h1, lo, hi);
+  (h1 == 0.0 && std::fabs(h0) >= R) ? void(hi = -1.0) : void();
+  for (const auto k : piece)
+  {
+    const double cos_kj = Dot3(planes[k].nu, pj.nu);
+    (k != j) ? KeepNonNegative(Dot3(planes[k].nu, Sub3(a, planes[k].q)) - cos_kj * h0,
+                               Dot3(planes[k].nu, d) - cos_kj * h1, lo, hi)
+             : void();
+  }
+  (hi > lo) ? void(runs.emplace_back(lo, hi)) : void();
+  const auto F = FacePolygon(planes, piece, j, c, S);
+  for (std::size_t v = 0; F.size() >= 3 && v < F.size(); v++)
+  {
+    EdgeRuns(a, d, F[v], F[(v + 1) % F.size()], R, runs);
+  }
+}
+
+// The joints of a box's cells (not faces, 6.5): a cell's end plane where another cell
+// starts at its second end bit for bit with the same direction (one cross-section), and
+// that cell's start plane (AllPlanes' indices: n_axis + 4 cell, then + 1 its end).
+std::vector<bool> CellJoints(const Box &box, std::size_t n_axis, std::size_t n_planes)
+{
+  std::vector<bool> joint(n_planes, false);
+  for (std::size_t k = 0; k < box.cells.size(); k++)
+  {
+    for (std::size_t l = 0; l < box.cells.size(); l++)
+    {
+      const bool meet = box.cells[k].second == box.cells[l].first &&
+                        box.cells[k].direction == box.cells[l].direction;
+      meet ? void((joint[n_axis + 4 * k + 1] = true, joint[n_axis + 4 * l] = true))
+           : void();
+    }
+  }
+  return joint;
+}
+
+}  // namespace
+
 std::vector<double> GammaNearBoxFaces(const OwnerGeometry &g, const Box &box)
 {
   std::vector<std::vector<std::size_t>> pieces;
-  const auto planes = AllPlanes(box, pieces);
+  auto planes = AllPlanes(box, pieces);
+  const std::size_t n_axis = AxisBoxPlanes(box).size(), n_box = planes.size();
+  const auto joint = CellJoints(box, n_axis, n_box);
+  const Point3 &n = box.normal;
   std::vector<std::vector<double>> terms(g.keys.size());
   for (const auto &s : g.segments)
   {
     const Point3 d = Sub3(s.b, s.a);
+    // Without an axis box a cell is unbounded along the normal: it is cut at the segment's
+    // extent along n widened by R (a point of a face beyond that is at least R from every
+    // point of the segment).
+    const double n0 = std::min(Dot3(n, s.a), Dot3(n, s.b)) - g.R,
+                 n1 = std::max(Dot3(n, s.a), Dot3(n, s.b)) + g.R;
+    planes.resize(n_box);
+    planes.push_back({Scale3(n0, n), n, true});
+    planes.push_back({Scale3(n1, n), Scale3(-1.0, n), true});
     std::vector<std::pair<double, double>> runs;
-    for (const auto &piece : pieces)
+    for (std::size_t p = 0; p < pieces.size() && (box.axis_box || p < box.cells.size());
+         p++)
     {
-      for (const auto i : piece)
+      // The piece's bound: the axis box's centre and diagonal, or the cell cut along n.
+      auto piece = pieces[p];
+      const Point3 span = Sub3(box.hi, box.lo);
+      Point3 c = Scale3(0.5, Add3(box.lo, box.hi));
+      double S = std::sqrt(Dot3(span, span));
+      if (!box.axis_box)
       {
-        // Each condition h0 + tau h1 > 0 on the segment's parameter tau in [0, 1].
-        double lo = 0.0, hi = 1.0;
-        auto keep = [&lo, &hi](double h0, double h1)
-        {
-          (h1 == 0.0) ? ((h0 <= 0.0) ? void(hi = -1.0) : void())
-                      : ((h1 > 0.0) ? void(lo = std::max(lo, -h0 / h1))
-                                    : void(hi = std::min(hi, -h0 / h1)));
-        };
-        for (const auto j : piece)
-        {
-          const double f0 = Dot3(planes[j].nu, Sub3(s.a, planes[j].q)),
-                       f1 = Dot3(planes[j].nu, d);
-          (j == i) ? (keep(g.R + f0, f1), keep(g.R - f0, -f1)) : keep(g.R + f0, f1);
-        }
-        if (hi > lo)
-        {
-          runs.emplace_back(lo, hi);
-        }
+        const BoxCell &cell = box.cells[p];
+        const Point3 mid = Scale3(0.5, Add3(cell.first, cell.second)),
+                     len = Sub3(cell.second, cell.first);
+        c = Add3(mid, Scale3(0.5 * (n0 + n1) - Dot3(n, mid), n));
+        S = std::sqrt(Dot3(len, len)) + 2.0 * box.distance + (n1 - n0);
+        piece.push_back(n_box);
+        piece.push_back(n_box + 1);
+      }
+      for (const auto j : piece)
+      {
+        (j < n_box && !joint[j]) ? FaceRuns(s.a, d, planes, piece, j, c, S, g.R, runs)
+                                 : void();
       }
     }
     std::sort(runs.begin(), runs.end());

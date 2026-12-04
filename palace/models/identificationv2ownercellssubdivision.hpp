@@ -37,7 +37,12 @@ inline constexpr double kLeafFloorOverR = 1e-3;
 // two neighbours: the two triangles at the smallest vertex. Each triangle's vertices in
 // lexicographic order, the two triangles in the lexicographic order of their vertices.
 // Anything else (order >= 2, a quadrilateral that is not flat, another vertex count): the
-// named stop kStopCurvedTargetElement with the element's vertices.
+// named stop kStopCurvedTargetElement with the element's vertices. PRECONDITION OF THE
+// CALLER (P4-R40): every triangle given here carries ONE polynomial density (below); a flat
+// parallelogram's field is one on each half; a flat non-parallelogram quadrilateral's is
+// not (its map is bilinear: the field is no polynomial on either half): it is accepted here
+// unflagged, and the caller (commit 5's mesh unit) stops it by name or bounds its error
+// (NOTES W26).
 struct TargetTriangles
 {
   NamedStop stop;
@@ -108,7 +113,10 @@ void AppendElementSamples(const ElementCells &cells, const PieceRules &rules,
 
 // THE DENSITY ON A TARGET TRIANGLE (design note 10.1 (a), C30; NOTES W22): a polynomial of
 // degree D in the Bernstein form on the triangle's canonical vertices, the coefficient of
-// lambda_0^a0 lambda_1^a1 lambda_2^a2 (a0 + a1 + a2 = D) at BernsteinIndex(D, a1, a2).
+// lambda_0^a0 lambda_1^a1 lambda_2^a2 (a0 + a1 + a2 = D) at BernsteinIndex(D, a1, a2). The
+// caller hands ONE polynomial a triangle (the integration is exact for it, C35; a density
+// that is not a polynomial on the triangle, as on a flat non-parallelogram quadrilateral's
+// halves, is the caller's to stop or bound: FlatTriangles' precondition).
 struct BernsteinDensity
 {
   int degree = 0;

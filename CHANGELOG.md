@@ -268,6 +268,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     owners and the length of owned edge near a box face; a section station's class against
     each box face, its in-box fraction's linear pieces and the value from their moments; the
     station list's load check (the named stop `STATION-CELL-SPAN`); a station's foot cell.
+    A face lying in a box's plane goes whole by the half-open rule, its curved segments with
+    its chord; the owned edge near a box face is read by the Euclidean distance to the
+    faces, a joint of two adjacent cells being no face (ruling P4-R40).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

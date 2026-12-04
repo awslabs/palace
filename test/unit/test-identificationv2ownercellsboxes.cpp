@@ -336,6 +336,78 @@ TEST_CASE("IdentificationV2 P4 4: boxes tiling the domain sum to the whole (T14 
   CHECK(std::fabs(ExactSum(areas) - t.F) <= 1e-12 * t.F);
 }
 
+TEST_CASE("IdentificationV2 P4 4: a face in a box's open plane: no copy of it there (6.2; "
+          "P4-R40)",
+          "[IdentificationV2][Serial]")
+{
+  // The face z = h between the boxes [h - 1, h) and [h, h + 1): its plane is the lower
+  // box's OPEN upper bound and the upper box's closed lower bound (a degenerate trace, m =
+  // 0). A part goes whole by the half-open rule: its chord, circular and parabolic segments
+  // alike.
+  const double h = 0.75;
+  const std::vector<FaceFrame> frames{
+      MakeFaceFrame({0.0, 0.0, h}, {1.0, 0.0, h}, {0.0, 1.0, h})};
+  const PieceRules rules = MfemRules(4);
+  const std::vector<Point2> square{{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}};
+  const FaceLine directrix{{0.0, 1.0}, 0.5};
+  const std::vector<ElementPart> parts{
+      {0, {1, 1.0, false, -1, CapDisk(square, {0.3, -0.2}, 0.9)}},
+      {0, {2, 1.0, false, -1, CapParabola(square, {0.1, 0.2}, directrix)}},
+      {0, {3, -1.0, false, -1, CapDisk(square, {-0.4, 0.5}, 0.7)}}};
+  REQUIRE(!parts[0].cut.region.circular.empty());
+  REQUIRE(!parts[1].cut.region.parabolic.empty());
+  REQUIRE(!parts[2].cut.region.circular.empty());
+  const auto lo = ClipToBox(frames, parts, AxisBox(-5.0, 5.0, -5.0, 5.0, h - 1.0, h)),
+             up = ClipToBox(frames, parts, AxisBox(-5.0, 5.0, -5.0, 5.0, h, h + 1.0));
+  CHECK(lo.inside.empty());
+  CHECK(up.outside.empty());
+  BoxCrossing crossing[2];
+  NoteCopies(lo, crossing[0]);
+  NoteCopies(up, crossing[1]);
+  CHECK(Straddling(crossing[0]).empty());
+  CHECK(Straddling(crossing[1]).empty());
+  // Each owner's copies over the two boxes sum to its whole, in area and energy.
+  for (const auto &p : parts)
+  {
+    std::vector<CutPart> held;
+    for (const auto *copies : {&lo.inside, &up.inside})
+    {
+      for (const auto &q : *copies)
+      {
+        (q.cut.owner == p.cut.owner) ? held.push_back(q.cut) : void();
+      }
+    }
+    const auto whole = Integrals(std::span(&p.cut, 1), frames[0], Quartic, rules),
+               sum = Integrals(held, frames[0], Quartic, rules);
+    CHECK(std::fabs(sum[0] - whole[0]) <= 1e-12 * std::fabs(whole[0]));
+    CHECK(std::fabs(sum[1] - whole[1]) <= 1e-12 * std::fabs(whole[1]));
+  }
+  // The rectangle loop's mesh in z = 0 (its corners' disk caps) between [-1, 0) and [0, 1):
+  // the lower box holds nothing, the two boxes tile the whole, no owner straddles.
+  const Tiling t = MakeTiling(11);
+  std::size_t curved = 0;
+  for (const auto &c : t.cells)
+  {
+    for (const auto &p : c.parts)
+    {
+      curved += p.cut.region.circular.size() + p.cut.region.parabolic.size();
+    }
+  }
+  REQUIRE(curved > 0);
+  const std::vector<Box> layers{AxisBox(-1e3, 1e3, -1e3, 1e3, -1.0, 0.0),
+                                AxisBox(-1e3, 1e3, -1e3, 1e3, 0.0, 1.0)};
+  BoxCrossing layer_crossing[2];
+  const auto ledger = Ledger(t, layers, layer_crossing);
+  CheckTiling(ledger, layers.size(), t.F);
+  for (const auto label : ledger.Labels(-1))
+  {
+    CHECK(ledger.Area(0, label) == 0.0);
+    CHECK(ledger.Energy(0, label, 0) == 0.0);
+  }
+  CHECK(Straddling(layer_crossing[0]).empty());
+  CHECK(Straddling(layer_crossing[1]).empty());
+}
+
 TEST_CASE("IdentificationV2 P4 4: overlapping boxes and the crossing line (T14 I8, 6.5)",
           "[IdentificationV2][Serial]")
 {
@@ -369,6 +441,24 @@ TEST_CASE("IdentificationV2 P4 4: overlapping boxes and the crossing line (T14 I
   CHECK(g1[B] == 0.0);
   CHECK(std::fabs(g3[A] - 23.25) <= 1e-12);
   CHECK(std::fabs(g3[B] - 3.25) <= 1e-12);
+  // The Euclidean distance to the face rectangles (P4-R40): B4 = [20.6, 30) x [10.5, 30)
+  // beside the corner (20, 10): the right side (A) within R of its faces x = 20.6 and y =
+  // 10.5 where 0.36 + (10.5 - y)^2 < 1, y > 9.7 (0.3); the top side (B) where (20.6 - x)^2
+  // + 0.25 < 1 (sqrt(0.75) - 0.6). A slab bounded by the other planes moved out by R gave
+  // 0.5 and 0.4.
+  const auto g4 = GammaNearBoxFaces(t.L.g, AxisBox(20.6, 30.0, 10.5, 30.0));
+  CHECK(std::fabs(g4[A] - 0.3) <= 1e-12);
+  CHECK(std::fabs(g4[B] - (std::sqrt(0.75) - 0.6)) <= 1e-12);
+  // Two cells along y meeting at y = 5 (x in [-2.5, 3.5], no axis box): the left side (B)
+  // within R of the start face y = 2 and the end face y = 8 (2 each); the joint y = 5 is no
+  // face (counted, it gave 6).
+  Box band;
+  band.cells = {BoxCell{{0.5, 2.0, 0.0}, {0.5, 5.0, 0.0}, {0.0, 1.0, 0.0}},
+                BoxCell{{0.5, 5.0, 0.0}, {0.5, 8.0, 0.0}, {0.0, 1.0, 0.0}}};
+  band.distance = 3.0;
+  const auto g5 = GammaNearBoxFaces(t.L.g, band);
+  CHECK(g5[A] == 0.0);
+  CHECK(std::fabs(g5[B] - 4.0) <= 1e-12);
 }
 
 namespace

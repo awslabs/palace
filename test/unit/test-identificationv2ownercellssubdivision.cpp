@@ -1666,3 +1666,67 @@ TEST_CASE("IdentificationV2 P4 3: R21's T node at a gap of pi and R22's hand lea
     CHECK(t.band_fail == 0);
   }
 }
+
+TEST_CASE("IdentificationV2 P4 3: a node and a line symmetric about the face: the API and "
+          "the cut differ inside the (c2) band only (P4-R40; NOTES W18, W24)",
+          "[IdentificationV2][Serial]")
+{
+  // A chain end at the origin and a straight edge x = 0.7 (y in [-3, 3]); the vertical face
+  // x = 0.35 midway. In 3D the node is 0.7 from the line (no domination: the API's (c2) tie
+  // goes to the smaller key); in the face the node's projection lies ON the line's (C24
+  // read in the face, W18: the segment's). Points at d_node - d_line = t (y = +-sqrt(2 t d
+  // + t^2)) differ only where t <= delta, by at most delta in distance; none beyond.
+  // Mirrored too.
+  std::int64_t differ = 0, compared = 0;
+  for (const double s : {1.0, -1.0})
+  {
+    const auto line = Chain({{s * 0.7, -3.0, 0.0}, {s * 0.7, 3.0, 0.0}}, false),
+               stub = Chain({{-s * 3.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}, false);
+    const Layout L = Build(
+        {line, stub}, {Owner(0, {{0, 0.0, 6.0}}), Owner(1, {{1, 0.0, 3.0}})}, 1.0, 10.0);
+    const SegmentGrid grid(L.g.segments, L.g.R);
+    const double xf = s * 0.35;
+    const std::array<Point3, 3> tri{Point3{xf, -2.0, -1.0}, Point3{xf, 2.0, -1.0},
+                                    Point3{xf, 0.0, 1.2}};
+    const auto cells = SubdivideElement(tri, 1, L.g, grid);
+    REQUIRE(cells.stop.ok);
+    for (const double z : {-0.4, 0.0, 0.3, 0.6})
+    {
+      const double dl = std::hypot(0.35, z);
+      for (const double k : {0.2, 0.5, 0.8, 1.2, 1.6, 2.0, 3.0})
+      {
+        const double t = k * L.g.delta;
+        for (const double sy : {-1.0, 1.0})
+        {
+          const Point3 X{xf, sy * std::sqrt(2.0 * t * dl + t * t), z};
+          const Point2 p = InFace(cells.frames[0], X);
+          std::map<std::int32_t, double> net;
+          for (const auto &q : cells.parts)
+          {
+            InRegion(q.cut.region, p) ? void(net[q.cut.owner] += q.cut.sign) : void();
+          }
+          std::int32_t label = -3, found = 0;
+          for (const auto &[o, v] : net)
+          {
+            (v > 0.5) ? (label = o, found++) : 0;
+          }
+          CHECK(found == 1);
+          if (found != 1 || label == kPartUncertified)
+          {
+            continue;
+          }
+          const std::int32_t api = OwnerOfPoint(L.g, grid, X).owner;
+          compared++;
+          differ += (api != label) ? 1 : 0;
+          CHECK((api == label ||
+                 (k < 1.0 && std::fabs(OwnerDistance(L.g, label, X) -
+                                       OwnerDistance(L.g, api, X)) <= L.g.delta)));
+        }
+      }
+    }
+  }
+  WARN("symmetric pair: " << compared << " points compared, " << differ
+                          << " differ (all inside the band)");
+  CHECK(compared >= 100);
+  CHECK(differ > 0);
+}

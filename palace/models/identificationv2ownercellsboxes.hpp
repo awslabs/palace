@@ -65,8 +65,10 @@ std::array<BoxPlane, 4> CellPlanes(const Box &box, const BoxCell &cell);
 // a circular segment at the angles where the trace meets its arc, a parabolic segment at
 // the parameters where the trace meets its arc (the stable roots of its quadratic). Each
 // side is a list of copies of the part (its owner, sign and TIE), each wholly on that side;
-// a side with no point strictly on it is empty; a polygon whose every vertex lies ON the
-// plane (a face in it) goes whole to the side the half-open rule names.
+// a side with no point strictly on it is empty. A face parallel to the plane (its trace
+// degenerate, m = 0) sends the whole part, its curved segments with its chord, to the side
+// of the trace's constant c; a face IN the plane (c = 0) to the side the half-open rule
+// names.
 struct PartSplit
 {
   std::vector<CutPart> inside, outside;
@@ -135,9 +137,11 @@ void NoteCopies(const BoxCopies &copies, BoxCrossing &crossing);
 std::vector<std::int32_t> Straddling(const BoxCrossing &crossing);
 
 // The length of each owner's Gamma within R of a box face (6.5), per canonical index: the
-// owner segments' parts inside the SLAB of a face, |nu . (x - q)| < R, bounded by the other
-// planes of its convex piece (the axis box with one cell, or the axis box alone) moved
-// outward by R; the union over the faces of every piece (NOTES W30).
+// owner segments' parts at a Euclidean distance below R from a face of the box, a face =
+// the part of a plane of a convex piece (the axis box with one cell, or the axis box alone)
+// that bounds the piece (its polygon); a joint of two adjacent cells (one ends where the
+// other starts, bit for bit, in the same direction) is not a face (NOTES W30). Information
+// only.
 std::vector<double> GammaNearBoxFaces(const OwnerGeometry &g, const Box &box);
 
 // A SECTION STATION AGAINST A BOX (6.7 (1)-(3); C32, C33). The station: its point p, edge
