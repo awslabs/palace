@@ -6,8 +6,10 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "models/identificationv2walk.hpp"
@@ -155,6 +157,118 @@ void AddSubSegmentLoad(const WallSubSegment &sub, std::size_t knots, double leng
 
 // The part of [0, 1] no piece covers (the union of the sorted pieces), a fraction.
 double UncoveredFraction(std::span<const PieceValues> pieces);
+
+//
+// THE MESH SIDE (identificationv2stationwalk.cpp, compiled as the walk's unit: MFEM's face
+// tables through WalkMesh): the stretches of a DEVELOPER LIST, the current mesh's nodes on
+// them, the 1D walk of the placed walls' sub-segments, the per-piece values, the K-vector
+// and the owner's station sum. No product path calls it yet (the wiring is commit p7-6's).
+//
+
+// One section owner of the developer list (the lane's contract 1): its canonical index, the
+// section build's name, the device's edge polyline (x y z a point, um) and the span [xi0,
+// xi1] of arclength on it, the metal side (+1: n = e_z x t, the left of the polyline's
+// sense) and the owner's sheet's substrate side, per stored group its reading points (x y z
+// each, um; group 0 first): THE GROUPS MAP, read by position (rulings P7-R33, P7-R35).
+// `fallback`: the word that sends the owner to the fallback (empty: served).
+struct SectionStretch
+{
+  std::int64_t owner = -1;
+  std::string build;
+  std::vector<double> polyline;
+  double xi0 = 0.0, xi1 = 0.0;
+  int metal_side = 1, substrate_side = 1;
+  std::vector<std::vector<double>> group_points;
+  std::string fallback;
+};
+
+// {"Stretches": [{"Owner", "Build", "Polyline", "Span", "MetalSide", "SubstrateSide",
+// "GroupPoints"}]}: every field required, typed and finite, no other field, owners strictly
+// increasing, a polyline of two points or more with no segment of zero length, 0 <= xi0 <
+// xi1 <= its length, the sides -1 or +1, every group at least one point. Throws
+// std::runtime_error naming what fails.
+std::vector<SectionStretch> ParseStretchList(const nlohmann::json &list);
+
+// Each stretch's work for the owner blocks (design note 19.2; a gap of wording: the
+// stations are not known before the mesh nodes are): ceil((xi1 - xi0) / R), at least 1.
+std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretches,
+                                      double R);
+
+// THE STATIONS ON THE CURRENT MESH (design note 7.1, 7.5; rulings P7-R5, P7-R58): every
+// rank reads its own vertices from the nodes (WalkVertex), takes those within `tau` (um) of
+// a stretch's polyline and sends their arclengths to the stretch's owner rank (`rank_of`,
+// per stretch of the list: OwnerBlocks's); the owner makes the breakpoints
+// (StationBreakpoints) and the stations (MakeStations at `order`, the device field's). Per
+// stretch of the list, on its owner rank (elsewhere empty). Collective.
+struct StretchStations
+{
+  std::vector<double> breakpoints;
+  std::vector<Station> stations;
+};
+std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
+                                            const std::vector<SectionStretch> &stretches,
+                                            std::span<const int> rank_of, int order,
+                                            double length_scale, double tau);
+
+// THE 1D WALK'S SETTINGS (the lane's contract 5; mesh units): tau = kInFaceToleranceOverR R
+// (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
+// of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
+// delta_out is CLIPPED); length_scale: um to the mesh's unit.
+struct StationWalkSettings
+{
+  double tau = 0.0, delta_out = 0.0, length_scale = 1.0;
+};
+
+// ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot), the
+// K-vector a = (alpha, beta) in the stored row order, the energies per interface type over
+// the owned slot 0 (J per 1-um slice). A STATION: CLIPPED when its uncovered wall length
+// (um) exceeds the clip bar (ruling BR-R1 (2a) = P10BC-R15: left out of the sums, counted;
+// the fallback is commit p7-7's); per field its values.
+struct StationField
+{
+  std::vector<double> load, amplitudes;
+  std::vector<TypeEnergy> energies;
+};
+struct StationRecord
+{
+  bool clipped = false;
+  double uncovered = 0.0;
+  std::vector<StationField> fields;
+};
+
+// ONE OWNER'S APPLICATION (design note 19.6): `fallback` empty or its word (LISTING, STAMP,
+// SECTION: the build is not a BUILT section); per station its record; per field the group
+// potentials (CONDUCTORS by ReadGroupPotentials's rule: then that field's sums are empty)
+// and THE STATION SUMS U_T over the stations not clipped, of the p + 1 stations [0] and of
+// the p + 2 [1], each summed over the sub-intervals in order, a sub-interval's stations in
+// Gauss order: w_j E_T(j), J; the clipped stations' count and weight (um) per set.
+struct StretchApplication
+{
+  std::size_t stretch = 0;
+  std::string fallback;
+  std::vector<StationRecord> stations;
+  std::vector<GroupPotentials> groups;
+  std::vector<std::array<std::vector<TypeEnergy>, 2>> sums;
+  std::array<std::size_t, 2> clipped = {0, 0};
+  std::array<double, 2> clipped_weight = {0.0, 0.0};
+};
+
+// THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
+// stretch the owner rank holds (rank_of), each station's wall placed and cut into its
+// sub-segments, each group's reading points as probes 2 tau long along +e_z; each item
+// seeded at both ends (DistributedPointLocator) and walked through face neighbours (local,
+// ghost: shipped to its rank in the next round) whose box expanded by delta_out meets it,
+// never across a crack or the domain's wall; every cell it reaches clips it (ClipSegment on
+// WalkMesh's lattice cell) and evaluates each field at the p + 1 parameters of its piece
+// (ExtendedReference from the nodes); one record a piece to the owner, which sorts an
+// item's pieces by (t0, t1) and assembles b in the fixed order: BIT-EQUAL at every rank
+// count and partition given the same field. `excitation`: per field its largest potential
+// (the group spread's bar). Scalar fields. Collective.
+std::vector<StretchApplication> ApplySectionsAtStations(
+    mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
+    std::span<const int> rank_of, const std::vector<StretchStations> &stations,
+    const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
+    std::span<const double> excitation, const StationWalkSettings &settings);
 
 }  // namespace palace::identv2
 

@@ -9,11 +9,23 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <numeric>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2field.hpp"
 #include "models/identificationv2stations.hpp"
+#include "models/identificationv2walk.hpp"
+#include "utils/communication.hpp"
 
+using namespace palace;
 using namespace palace::identv2;
 
 TEST_CASE("IdentificationV2 stations: the Gauss-Legendre rule is exact to degree 2n - 1",
@@ -119,7 +131,7 @@ namespace
 // coordinates `s` (ascending in [0, 8a)), each knot's group: `contacts` = (s0, s1, group).
 struct SectionWall
 {
-  std::vector<double> xy;
+  std::vector<double> xy, s;
   std::vector<int> group;
 };
 std::array<double, 2> PerimeterPoint(double a, double s)
@@ -157,6 +169,7 @@ SectionWall SquareWall(double a, int per_side,
   {
     const auto p = PerimeterPoint(a, x);
     w.xy.insert(w.xy.end(), p.begin(), p.end());
+    w.s.push_back(x);
     int g = -1;
     for (const auto &c : contacts)
     {
@@ -313,4 +326,467 @@ TEST_CASE("IdentificationV2 stations: the per-piece form is exact for a degree-p
                                  overlap = {{0.0, 0.6, {}}, {0.5, 1.0, {}}};
   CHECK(std::abs(UncoveredFraction(gap) - 0.1) <= 1.0e-15);
   CHECK(UncoveredFraction(overlap) == 0.0);
+}
+
+//
+// THE MESH SIDE (design note 7.3, 7.4, 19.6; T-QUAD stations, T-RANK): each case runs on
+// the whole mesh on one process (the reference) and at the stream's rank count in five
+// partitions (METIS, a rank wall at z = 0, a stride, an empty root, the mesh renumbered),
+// with and without Nodes: every load, K-vector, energy and sum BIT-EQUAL to the reference.
+//
+namespace
+{
+
+// A copy of `box` with each vertex moved by `move`; `renumbered`: vertices, cells and
+// boundary faces in reversed order (the walk's test helper, the same form).
+mfem::Mesh Rebuilt(const mfem::Mesh &box, bool renumbered,
+                   const std::function<void(double *)> &move)
+{
+  mfem::Mesh mesh(3, box.GetNV(), box.GetNE(), box.GetNBE());
+  const auto Old = [&](int i, int n) { return renumbered ? n - 1 - i : i; };
+  const auto Remap = [&](mfem::Element *element)
+  {
+    int *w = element->GetVertices();
+    for (int k = 0; k < element->GetNVertices(); k++)
+    {
+      w[k] = Old(w[k], box.GetNV());
+    }
+    return element;
+  };
+  for (int i = 0; i < box.GetNV(); i++)
+  {
+    double x[3];
+    std::copy_n(box.GetVertex(Old(i, box.GetNV())), 3, x);
+    move(x);
+    mesh.AddVertex(x[0], x[1], x[2]);
+  }
+  for (int i = 0; i < box.GetNE(); i++)
+  {
+    mesh.AddElement(Remap(box.GetElement(Old(i, box.GetNE()))->Duplicate(&mesh)));
+  }
+  for (int i = 0; i < box.GetNBE(); i++)
+  {
+    mesh.AddBdrElement(Remap(box.GetBdrElement(Old(i, box.GetNBE()))->Duplicate(&mesh)));
+  }
+  mesh.FinalizeTopology();
+  mesh.Finalize(false, false);
+  return mesh;
+}
+
+// The device box [x0, x0 + n h] x [y0, y0 + n_y h] x [z0, z0 + n_z h] (um) in cubes of six
+// tetrahedra.
+struct BoxSpec
+{
+  std::array<int, 3> n = {10, 8, 8};
+  double h = 2.0;
+  std::array<double, 3> low = {0.0, -8.0, -8.0};
+};
+mfem::Mesh Box(const BoxSpec &b, bool renumbered)
+{
+  const auto box =
+      mfem::Mesh::MakeCartesian3D(b.n[0], b.n[1], b.n[2], mfem::Element::TETRAHEDRON,
+                                  b.n[0] * b.h, b.n[1] * b.h, b.n[2] * b.h);
+  return Rebuilt(box, renumbered,
+                 [&](double *x)
+                 {
+                   for (int d = 0; d < 3; d++)
+                   {
+                     x[d] += b.low[d];
+                   }
+                 });
+}
+
+// The five partitions at this rank count, each on the mesh as made and with Nodes.
+void ForEachPartition(const std::function<mfem::Mesh(bool)> &make,
+                      const std::function<void(mfem::ParMesh &)> &body)
+{
+  auto serial = make(false);
+  const int np = Mpi::Size(MPI_COMM_WORLD);
+  std::vector<int> wall, strided, empty_root;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    wall.push_back((c(2) < 0.0) ? 0 : 1 % np);
+    strided.push_back(e % np);
+    empty_root.push_back((np > 1) ? 1 + e % (np - 1) : 0);
+  }
+  for (const bool nodes : {false, true})
+  {
+    for (const auto &[name, partition] :
+         std::vector<std::pair<std::string, std::vector<int>>>{{"metis", {}},
+                                                               {"wall", wall},
+                                                               {"strided", strided},
+                                                               {"empty root", empty_root},
+                                                               {"renumbered", {}}})
+    {
+      CAPTURE(name, np, nodes);
+      auto m = make(name == "renumbered");
+      if (nodes)
+      {
+        m.EnsureNodes();  // as Palace's LoadMesh, before partitioning (ruling P7-R47)
+      }
+      mfem::ParMesh mesh(MPI_COMM_WORLD, m, partition.empty() ? nullptr : partition.data());
+      body(mesh);
+    }
+  }
+}
+
+}  // namespace
+
+namespace
+{
+
+// A SYNTHETIC SECTION BUILD in memory (what the core and the mesh side read): the square
+// wall of half-width a (SquareWall), the own film's contacts (group 1) on the right side at
+// y in [0, film] and the ground's (group 0) on the left at the same heights; rows: group
+// 1's lift (x + a) / (2 a) (1 on the right side, 0 on the left), then K modes zero on every
+// contact and M-orthonormal (Gram-Schmidt of sin(k pi s / 8a) on the free knots); Q_s0_T of
+// SA, MS, MA: fixed symmetric positive matrices. Not physics: the arithmetic's inputs.
+StoredBuild SectionBuild(const std::string &name, double a, int per_side, int K,
+                         double film = 0.1)
+{
+  const auto w =
+      SquareWall(a, per_side, {{3 * a, 3 * a + film, 1.0}, {7 * a - film, 7 * a, 0.0}});
+  StoredBuild b;
+  b.row.name = name;
+  b.row.family = "SECTION";
+  b.row.state = "BUILT";
+  b.has_arrays = true;
+  b.entry = {{"substrate_side", 1}};
+  auto &s = b.stored;
+  s.wall_dimension = 1;
+  s.X = w.xy;
+  s.group = w.group;
+  s.groups = 2;
+  const std::size_t n = w.group.size();
+  for (std::size_t k = 0; k < n; k++)
+  {
+    s.cells.insert(s.cells.end(), {static_cast<int>(k), static_cast<int>((k + 1) % n)});
+  }
+  std::vector<double> lift(n);
+  for (std::size_t k = 0; k < n; k++)
+  {
+    lift[k] = (w.group[k] == 1)   ? 1.0
+              : (w.group[k] == 0) ? 0.0
+                                  : (w.xy[2 * k] + a) / (2 * a);
+  }
+  s.rows = lift;
+  s.row_kind = {StoredRowKind::kLift};
+  s.row_group = {1};
+  std::vector<std::vector<double>> modes;
+  for (int k = 1; modes.size() < static_cast<std::size_t>(K); k++)
+  {
+    std::vector<double> v(n, 0.0);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      v[i] = (w.group[i] < 0) ? std::sin(k * M_PI * w.s[i] / (8 * a)) : 0.0;
+    }
+    for (const auto &u : modes)
+    {
+      const auto Mu = WallMassProduct(s, u);
+      const double c = std::inner_product(v.begin(), v.end(), Mu.begin(), 0.0);
+      for (std::size_t i = 0; i < n; i++)
+      {
+        v[i] -= c * u[i];
+      }
+    }
+    const auto Mv = WallMassProduct(s, v);
+    const double norm = std::sqrt(std::inner_product(v.begin(), v.end(), Mv.begin(), 0.0));
+    for (auto &x : v)
+    {
+      x /= norm;
+    }
+    modes.push_back(v);
+    s.rows.insert(s.rows.end(), v.begin(), v.end());
+    s.row_kind.push_back(StoredRowKind::kMode);
+    s.row_group.push_back(-1);
+  }
+  const std::size_t R = 1 + K;
+  for (const auto &[type, scale] :
+       {std::pair{"SA", 1.0e-18}, std::pair{"MS", 2.0e-18}, std::pair{"MA", 5.0e-19}})
+  {
+    std::vector<double> Q(R * R);
+    for (std::size_t i = 0; i < R; i++)
+    {
+      for (std::size_t j = 0; j < R; j++)
+      {
+        Q[i * R + j] = scale * ((i == j ? 2.0 + i : 0.0) +
+                                0.25 / (1.0 + std::abs(double(i) - double(j))));
+      }
+    }
+    s.responses.push_back({0, type, Q, std::nullopt});
+  }
+  b.prepared = PrepareStoredEntry(s);
+  return b;
+}
+
+}  // namespace
+
+namespace
+{
+
+using Field = std::function<double(const mfem::Vector &)>;
+
+// One run of the sections at their stations on `mesh` (um; R = 1 um): the owner blocks on
+// the stretches' work, the stations of the current mesh, the field written into H1 of
+// `order` on closed uniform nodes (a polynomial of dyadic coefficients on the dyadic box is
+// then the same bits at every node of every partition), the application.
+struct StationRun
+{
+  std::vector<int> blocks;
+  std::vector<StretchStations> stations;
+  std::vector<StretchApplication> apps;
+};
+StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
+                       const HeldEntries &held, const Field &g, int order)
+{
+  StationRun run;
+  const double R = 1.0, tau = kInFaceToleranceOverR * R;
+  run.blocks = OwnerBlocks(StretchWork(stretches, R), Mpi::Size(mesh.GetComm()));
+  run.stations = StationsOnMesh(mesh, stretches, run.blocks, order, 1.0, tau);
+  mfem::H1_FECollection fec(order, 3, mfem::BasisType::ClosedUniform);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  mfem::ParGridFunction u(&fes);
+  mfem::FunctionCoefficient c(g);
+  u.ProjectCoefficient(c);
+  const std::array<const mfem::ParGridFunction *, 1> fields = {&u};
+  const std::array<double, 1> excitation = {1.0};
+  run.apps = ApplySectionsAtStations(mesh, stretches, run.blocks, run.stations, held,
+                                     fields, excitation, {tau, kDeltaOutOverR * R, 1.0});
+  return run;
+}
+
+// The closed form of one station's load (design note 4.1): b_i = the integral of phi_i g
+// over the placed wall, g evaluated directly, an 8-point rule a wall segment (exact to
+// degree 15).
+std::vector<double> ClosedFormLoad(const StoredBuild &b, const Station &st, int metal_side,
+                                   int s_z, const Field &g)
+{
+  const auto &xy = b.stored.X;
+  const std::size_t n = xy.size() / 2;
+  const auto frame = FrameOfStation(st, metal_side, s_z);
+  const auto rule = GaussLegendre(8);
+  std::vector<double> load(n, 0.0);
+  for (std::size_t k = 0; k < n; k++)
+  {
+    const std::size_t j = (k + 1) % n;
+    const auto p = PlacedKnot(frame, &xy[2 * k], 1.0),
+               q = PlacedKnot(frame, &xy[2 * j], 1.0);
+    const double L = std::hypot(xy[2 * j] - xy[2 * k], xy[2 * j + 1] - xy[2 * k + 1]);
+    for (std::size_t r = 0; r < rule.x.size(); r++)
+    {
+      const double lam = 0.5 * (rule.x[r] + 1.0);
+      mfem::Vector x(3);
+      for (int c = 0; c < 3; c++)
+      {
+        x(c) = p[c] + lam * (q[c] - p[c]);
+      }
+      const double w = 0.5 * rule.w[r] * L * g(x);
+      load[k] += w * (1.0 - lam);
+      load[j] += w * lam;
+    }
+  }
+  return load;
+}
+
+double GroupPointValue(const Field &g, const std::vector<double> &points, std::size_t q)
+{
+  mfem::Vector x(3);
+  for (int c = 0; c < 3; c++)
+  {
+    x(c) = points[3 * q + c];
+  }
+  return g(x);
+}
+
+// The largest difference of two runs' station values, and whether every value, count and
+// word is the same bits (the reference on one process against a partition).
+void CompareRuns(const StationRun &run, const StationRun &reference)
+{
+  for (const auto &app : run.apps)
+  {
+    const auto &ref =
+        *std::find_if(reference.apps.begin(), reference.apps.end(),
+                      [&](const auto &r) { return r.stretch == app.stretch; });
+    CAPTURE(app.stretch);
+    CHECK(run.stations[app.stretch].breakpoints ==
+          reference.stations[app.stretch].breakpoints);
+    CHECK(app.fallback == ref.fallback);
+    CHECK(app.clipped == ref.clipped);
+    CHECK(app.clipped_weight == ref.clipped_weight);
+    REQUIRE(app.stations.size() == ref.stations.size());
+    std::size_t differing = 0;
+    for (std::size_t j = 0; j < app.stations.size(); j++)
+    {
+      const auto &a = app.stations[j], &r = ref.stations[j];
+      differing += (a.uncovered != r.uncovered || a.clipped != r.clipped);
+      for (std::size_t f = 0; f < a.fields.size(); f++)
+      {
+        differing += (a.fields[f].load != r.fields[f].load ||
+                      a.fields[f].amplitudes != r.fields[f].amplitudes);
+        for (std::size_t t = 0; t < a.fields[f].energies.size(); t++)
+        {
+          differing += (a.fields[f].energies[t].energy != r.fields[f].energies[t].energy);
+        }
+      }
+    }
+    CHECK(differing == 0);
+    for (std::size_t f = 0; f < app.sums.size(); f++)
+    {
+      CHECK(app.groups[f].potential == ref.groups[f].potential);
+      for (int set = 0; set < 2; set++)
+      {
+        REQUIRE(app.sums[f][set].size() == ref.sums[f][set].size());
+        for (std::size_t t = 0; t < app.sums[f][set].size(); t++)
+        {
+          CHECK(app.sums[f][set][t].energy == ref.sums[f][set][t].energy);
+        }
+      }
+    }
+  }
+}
+
+}  // namespace
+
+namespace
+{
+
+// The lane's report line of a measured number (printed only with IDENTV2_P7S_REPORT set).
+void Report(const char *what, double value)
+{
+  if (std::getenv("IDENTV2_P7S_REPORT") && Mpi::Root(MPI_COMM_WORLD))
+  {
+    std::printf("P7S-REPORT %s %.6e\n", what, value);
+  }
+}
+
+// Dyadic polynomials of degree 2 and 4 (exact at the closed uniform nodes of the box).
+double Quadratic(const mfem::Vector &x)
+{
+  return 0.5 + 0.25 * x(0) - 0.125 * x(1) + 0.375 * x(2) + 0.0625 * x(0) * x(1) -
+         0.03125 * x(2) * x(2) + 0.015625 * x(1) * x(2);
+}
+double Quartic(const mfem::Vector &x)
+{
+  return Quadratic(x) + 0.0009765625 * x(0) * x(0) * x(1) * x(1) -
+         0.001953125 * x(1) * x(2) * x(2) * x(2) +
+         0.00048828125 * x(0) * x(0) * x(0) * x(2);
+}
+
+SectionStretch Stretch(std::int64_t owner, const std::string &build,
+                       std::vector<double> polyline, double xi0, double xi1, int metal,
+                       int substrate, std::vector<std::vector<double>> groups)
+{
+  SectionStretch s;
+  s.owner = owner;
+  s.build = build;
+  s.polyline = std::move(polyline);
+  s.xi0 = xi0;
+  s.xi1 = xi1;
+  s.metal_side = metal;
+  s.substrate_side = substrate;
+  s.group_points = std::move(groups);
+  return s;
+}
+
+// Each served station's K-vector and the owner's sums against the closed form; returns the
+// largest relative difference.
+double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> &stretches,
+                       const HeldEntries &held, const Field &g)
+{
+  double worst = 0.0;
+  for (const auto &app : run.apps)
+  {
+    REQUIRE(app.fallback.empty());
+    const auto &s = stretches[app.stretch];
+    const auto &b = held.builds.at(s.build);
+    const int s_z = (s.substrate_side == 1) ? 1 : -1;
+    std::vector<double> V;
+    for (const auto &pts : s.group_points)
+    {
+      V.push_back(GroupPointValue(g, pts, 0));
+    }
+    for (std::size_t k = 0; k < V.size(); k++)
+    {
+      CHECK(std::abs(app.groups[0].potential[k] - V[k]) <=
+            1.0e-13 * (1.0 + std::abs(V[k])));
+    }
+    const auto &st = run.stations[app.stretch].stations;
+    std::array<std::vector<double>, 2> sums;
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      const auto a = ProjectWallLoad(b.stored, b.prepared,
+                                     ClosedFormLoad(b, st[j], s.metal_side, s_z, g), V);
+      const auto E = OwnedSlotEnergies(b.stored, a, std::vector<int>{0});
+      const auto &got = app.stations[j].fields[0];
+      double scale = 1.0;
+      for (const double x : a)
+      {
+        scale = std::max(scale, std::abs(x));
+      }
+      for (std::size_t r = 0; r < a.size(); r++)
+      {
+        worst = std::max(worst, std::abs(got.amplitudes[r] - a[r]) / scale);
+      }
+      sums[st[j].set].resize(E.size(), 0.0);
+      for (std::size_t t = 0; t < E.size(); t++)
+      {
+        sums[st[j].set][t] += st[j].weight * E[t].energy;
+      }
+    }
+    for (int set = 0; set < 2; set++)
+    {
+      for (std::size_t t = 0; t < sums[set].size(); t++)
+      {
+        worst = std::max(worst, std::abs(app.sums[0][set][t].energy - sums[set][t]) /
+                                    std::abs(sums[set][t]));
+      }
+    }
+  }
+  return worst;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its closed form",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A polynomial potential of degree p (2, 4) written exactly into H1 of order p on the box
+  // [0, 20] x [-8, 8]^2 um (cells of 2 um); three stretches: along x on the mesh's edge
+  // line (mesh nodes every 2 um), along x off every node line with the metal on its right
+  // and a mirrored substrate side (s_z = -1), along y on a node line; a synthetic section
+  // of half-width 3 um, K = 6. Every station's K-vector equals the closed form (the wall's
+  // loads integrated directly) within 1e-13; the sums too; the same bits in every
+  // partition.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  REQUIRE(held.builds.at("sec").prepared.accepted);
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}}),
+      Stretch(3, "sec", {2, 1, 1, 18, 1, 1}, 0.5, 15.5, -1, -1, {{9, 4, 1}, {9, -2, 1}}),
+      Stretch(5, "sec", {4, -5, 2, 4, 5, 2}, 0.0, 10.0, 1, 1, {{7, 0, 2}, {1, 0, 2}})};
+  const BoxSpec box;
+  for (const int p : {2, 4})
+  {
+    const Field g = (p == 2) ? Field(Quadratic) : Field(Quartic);
+    CAPTURE(p);
+    auto whole_serial = Box(box, false);
+    mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+    const auto reference = RunStations(whole, stretches, held, g, p);
+    // The stations: 10 sub-intervals (the nodes 2 .. 18 and the span's ends), 1, 5.
+    CHECK(reference.stations[0].stations.size() == 10u * (2 * p + 3));
+    CHECK(reference.stations[1].stations.size() == 1u * (2 * p + 3));
+    CHECK(reference.stations[2].stations.size() == 6u * (2 * p + 3));
+    for (const auto &app : reference.apps)
+    {
+      CHECK(app.clipped == std::array<std::size_t, 2>{0, 0});
+    }
+    const double worst = CheckClosedForm(reference, stretches, held, g);
+    CHECK(worst <= 1.0e-13);
+    Report(p == 2 ? "known-closed-form-p2" : "known-closed-form-p4", worst);
+    ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
+                     [&](mfem::ParMesh &mesh)
+                     { CompareRuns(RunStations(mesh, stretches, held, g, p), reference); });
+  }
 }
