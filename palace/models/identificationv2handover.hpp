@@ -53,19 +53,23 @@ struct LookupInputRecord
   std::int64_t owner = -1;
 };
 
-// The stations of the run (P3b's StationList rows of claim kind 0; planted in the tests):
-// per station its stretch, s_lo and s_hi (mesh units, P3b's) and its problem; the stations
-// of a stretch are its consecutive cells in s_lo order.
+// The stations of the run (P3b's StationList rows; planted in the tests): per station its
+// claim kind (0 a section home's stretch, 1 a 3D claim's: a tier-3 owner's own stations),
+// its stretch (claim kind 0 its SectionHomes id, 1 its ClaimSet id: two id spaces), its
+// claim (the ClaimSet id holding its cell), s_lo and s_hi (mesh units, P3b's) and its
+// problem; the stations of a stretch are its consecutive cells in s_lo order.
 struct LookupStations
 {
-  std::vector<std::int32_t> stretch;
+  std::vector<std::uint8_t> claim_kind;
+  std::vector<std::int32_t> stretch, claim;
   std::vector<double> s_lo, s_hi;
   std::vector<LookupStation> problems;
 };
 
 // The 3D owners' spans and stretches (P5's OwnerList, same order as the owners): per owner
 // its span pieces (chain, xi0, xi1 in P1's kept arclength; flags bit kOwnerWholeLoop) for
-// the WEDGE nodes, and the stretch ids of its own stations (its tier-3 answer).
+// the WEDGE nodes, and the claim-kind-1 stretch ids of its own stations (its tier-3
+// answer).
 struct OwnerSpans
 {
   std::vector<std::int64_t> span_off;
@@ -76,9 +80,11 @@ struct OwnerSpans
   std::vector<std::int32_t> stretch;
 };
 
-// One RUN of a stretch (12.6): the maximal run of its consecutive cells of equal answer.
+// One RUN of a stretch (12.6): the maximal run of its consecutive cells of equal answer,
+// keyed by (claim kind, stretch).
 struct StationRun
 {
+  std::uint8_t claim_kind = 0;
   std::int32_t stretch = -1;
   double s_lo = 0.0, s_hi = 0.0;
   LookupAnswer answer;
@@ -114,8 +120,10 @@ struct HandOver
 
 // THE LOOKUP OF THE RUN, on the root (7.2, 7.9): every owner by Find3D and every station
 // by FindStation (an input refusal caught and recorded: P6-R55), the runs, the tier-3
-// answers and WEDGE nodes (`chains`: P1's kept chains, by chain id), the counts and the
-// summary line. Not collective.
+// answers (an owner's runs: those of its own claim-kind-1 stretches) and WEDGE nodes
+// (`chains`: P1's kept chains, by chain id), the counts and the summary line. A station of
+// claim kind 1 enters the records and the counts (and so the stops) only when an owner
+// holding its stretch is at tier 3 (ruling P6-R64). Not collective.
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
@@ -139,11 +147,11 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
 
 // THE DUMP's arrays (13.3; P0's npy form; written at the wiring through the checked
 // writer): file name -> .npy bytes. HandOverDumpFiles: the owners' tier (1, 3; 0 RAW),
-// reason, fallback and candidates (entry, i_r, i_m; CSR), the runs (stretch, s_lo, s_hi,
-// reason, candidates), the WEDGE nodes, the counts and findings: the same bytes on every
-// rank and at every process count. ProblemDumpFiles (the root's): the problems' canonical
-// bytes, each owner's record as Python's json.dumps writes it (its sha256 is the Python
-// reader's, never the product's).
+// reason, fallback and candidates (entry, i_r, i_m; CSR), the runs (claim kind, stretch,
+// s_lo, s_hi, reason, candidates), the WEDGE nodes, the counts and findings: the same bytes
+// on every rank and at every process count. ProblemDumpFiles (the root's): the problems'
+// canonical bytes, each owner's record as Python's json.dumps writes it (its sha256 is the
+// Python reader's, never the product's).
 std::map<std::string, std::string> HandOverDumpFiles(const HandOver &handover);
 std::map<std::string, std::string>
 ProblemDumpFiles(const std::vector<LookupOwner3D> &owners);

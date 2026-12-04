@@ -10,9 +10,11 @@
 #include <cstring>
 #include <map>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include "models/identificationv2split.hpp"
 #include "utils/npyarray.hpp"
 
@@ -39,6 +41,12 @@ bool Raw3D(LookupReason reason)
 {
   return reason == LookupReason::kTruncCond || reason == LookupReason::kSheetSide ||
          reason == LookupReason::kInputRefused;
+}
+
+// A 3D owner at tier 3 (8.1): neither served nor RAW; its own stations answer it.
+bool Tier3(LookupReason reason)
+{
+  return reason != LookupReason::kServed && !Raw3D(reason);
 }
 
 // Two cells' answers equal for one run (12.6): the reason, causes, flag and the candidates
@@ -124,8 +132,9 @@ LookupAnswer InputRefused(const std::string &words)
   return a;
 }
 
-// THE ONE SUMMARY LINE of the lookup (8.3; P6-R55: the input refusals printed even when 0).
-std::string Summary(const HandOver &h)
+// THE ONE SUMMARY LINE of the lookup (8.3; P6-R55: the input refusals printed even when 0);
+// `runs` the runs of the counted stations (P6-R64).
+std::string Summary(const HandOver &h, std::int64_t runs)
 {
   std::array<std::int64_t, 3> owners = {0, 0, 0};  // served, tier 3, RAW
   std::array<std::int64_t, 2> stations = {0, 0};   // served, RAW
@@ -154,14 +163,14 @@ std::string Summary(const HandOver &h)
          ((h.run == StoreRunKind::kElectrostatic) ? "electrostatic" : "Maxwell") +
          " field): 3D owners " + n(static_cast<std::int64_t>(h.owners.size())) +
          " (served " + n(owners[0]) + ", tier 3 " + n(owners[1]) + ", RAW " + n(owners[2]) +
-         "); stations " + n(stations[0] + stations[1]) + " in " +
-         n(static_cast<std::int64_t>(h.runs.size())) + " runs (served " + n(stations[0]) +
-         ", RAW " + n(stations[1]) + "); input refusals " +
-         n(static_cast<std::int64_t>(h.records.size())) + " (reading pairs " +
-         n(h.pairs_refused) + ", of which could change the serving entry " +
-         n(h.pairs_serving) + "); READING-NO-BOX " + n(h.counts.reading_no_box) +
-         ", READING-DIFFERS " + n(h.counts.reading_differs) + ", K-RAISED " + n(h.raised) +
-         "; WEDGE " + n(nodes) + " nodes of " + n(tier3) + " tier-3 owners";
+         "); stations " + n(stations[0] + stations[1]) + " in " + n(runs) +
+         " runs (served " + n(stations[0]) + ", RAW " + n(stations[1]) +
+         "); input refusals " + n(static_cast<std::int64_t>(h.records.size())) +
+         " (reading pairs " + n(h.pairs_refused) +
+         ", of which could change the serving entry " + n(h.pairs_serving) +
+         "); READING-NO-BOX " + n(h.counts.reading_no_box) + ", READING-DIFFERS " +
+         n(h.counts.reading_differs) + ", K-RAISED " + n(h.raised) + "; WEDGE " + n(nodes) +
+         " nodes of " + n(tier3) + " tier-3 owners";
 }
 
 }  // namespace
@@ -174,6 +183,32 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   HandOver h;
   h.run = run;
   h.raised = lookup.library().raised;
+  // The 3D owners' answers and WEDGE nodes first: a claim-kind-1 station is read by the
+  // counts only when an owner holding its stretch is at tier 3 (P6-R64).
+  std::vector<LookupAnswer> found(owners.size());
+  std::set<std::int32_t> tier3;  // the claim-kind-1 stretches of the tier-3 owners
+  h.wedge_off.assign(1, 0);
+  for (std::size_t o = 0; o < owners.size(); o++)
+  {
+    try
+    {
+      found[o] = lookup.Find3D(owners[o], metal);
+    }
+    catch (const std::runtime_error &e)
+    {
+      found[o] = InputRefused(e.what());
+    }
+    if (!Raw3D(found[o].reason))
+    {
+      AddWedgeNodes(h, spans, o, chains);  // a RAW owner has no tier 3
+    }
+    h.wedge_off.push_back(static_cast<std::int64_t>(h.wedge.size()));
+    for (auto k = spans.stretch_off.at(o);
+         Tier3(found[o].reason) && k < spans.stretch_off.at(o + 1); k++)
+    {
+      tier3.insert(spans.stretch.at(static_cast<std::size_t>(k)));
+    }
+  }
   // The stations, then per stretch the maximal runs of adjacent cells of equal answer.
   const std::size_t ns = stations.problems.size();
   std::vector<LookupAnswer> answers(ns);
@@ -189,67 +224,63 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
       answers[s] = InputRefused(e.what());
     }
     Record(h, answers[s], true, st.station);
-    CountAnswer(h.counts, true, -1, st.length_pm, answers[s]);
+    if (stations.claim_kind.at(s) == 0 || tier3.contains(stations.stretch.at(s)))
+    {
+      CountAnswer(h.counts, true, -1, st.length_pm, answers[s]);
+    }
   }
   std::vector<std::size_t> order(ns);
   std::iota(order.begin(), order.end(), std::size_t(0));
-  std::stable_sort(order.begin(), order.end(),
-                   [&](std::size_t a, std::size_t b)
-                   {
-                     return std::tie(stations.stretch[a], stations.s_lo[a]) <
-                            std::tie(stations.stretch[b], stations.s_lo[b]);
-                   });
+  std::stable_sort(
+      order.begin(), order.end(),
+      [&](std::size_t a, std::size_t b)
+      {
+        return std::tie(stations.claim_kind[a], stations.stretch[a], stations.s_lo[a]) <
+               std::tie(stations.claim_kind[b], stations.stretch[b], stations.s_lo[b]);
+      });
   for (const auto s : order)
   {
     auto *last = h.runs.empty() ? nullptr : &h.runs.back();
-    if (last && last->stretch == stations.stretch[s] && last->s_hi == stations.s_lo[s] &&
+    if (last && last->claim_kind == stations.claim_kind[s] &&
+        last->stretch == stations.stretch[s] && last->s_hi == stations.s_lo[s] &&
         SameAnswer(last->answer, answers[s]))
     {
       last->s_hi = stations.s_hi[s];
     }
     else
     {
-      h.runs.push_back(
-          {stations.stretch[s], stations.s_lo[s], stations.s_hi[s], answers[s]});
+      h.runs.push_back({stations.claim_kind[s], stations.stretch[s], stations.s_lo[s],
+                        stations.s_hi[s], answers[s]});
     }
   }
-  std::map<std::int32_t, std::vector<std::int64_t>> runs_of;
+  std::map<std::pair<std::uint8_t, std::int32_t>, std::vector<std::int64_t>> runs_of;
+  std::int64_t runs_counted = 0;
   for (std::size_t r = 0; r < h.runs.size(); r++)
   {
-    runs_of[h.runs[r].stretch].push_back(static_cast<std::int64_t>(r));
+    const auto &run = h.runs[r];
+    runs_of[{run.claim_kind, run.stretch}].push_back(static_cast<std::int64_t>(r));
+    runs_counted += (run.claim_kind == 0 || tier3.contains(run.stretch)) ? 1 : 0;
   }
-  // Every 3D owner: its answer, its tier-3 answer (its stations' runs) and WEDGE nodes.
-  h.owner_runs_off.assign(1, 0), h.wedge_off.assign(1, 0);
+  // Every 3D owner: its answer and its tier-3 answer, the runs of its own claim-kind-1
+  // stretches (never a section home's of the same number: P6-R64).
+  h.owner_runs_off.assign(1, 0);
   for (std::size_t o = 0; o < owners.size(); o++)
   {
-    LookupAnswer a;
-    try
-    {
-      a = lookup.Find3D(owners[o], metal);
-    }
-    catch (const std::runtime_error &e)
-    {
-      a = InputRefused(e.what());
-    }
+    auto &a = found[o];
     Record(h, a, false, owners[o].owner);
     CountAnswer(h.counts, false, owners[o].problem.kind, owners[o].length_pm, a);
     for (auto k = spans.stretch_off.at(o); k < spans.stretch_off.at(o + 1); k++)
     {
-      const auto found = runs_of.find(spans.stretch.at(static_cast<std::size_t>(k)));
-      if (found != runs_of.end())
+      const auto runs = runs_of.find({1, spans.stretch.at(static_cast<std::size_t>(k))});
+      if (runs != runs_of.end())
       {
-        h.owner_runs.insert(h.owner_runs.end(), found->second.begin(), found->second.end());
+        h.owner_runs.insert(h.owner_runs.end(), runs->second.begin(), runs->second.end());
       }
     }
     h.owner_runs_off.push_back(static_cast<std::int64_t>(h.owner_runs.size()));
-    if (!Raw3D(a.reason))
-    {
-      AddWedgeNodes(h, spans, o, chains);  // a RAW owner has no tier 3
-    }
-    h.wedge_off.push_back(static_cast<std::int64_t>(h.wedge.size()));
     h.owners.push_back(std::move(a));
   }
-  h.summary = Summary(h);
+  h.summary = Summary(h, runs_counted);
   return h;
 }
 
@@ -432,7 +463,8 @@ std::string PackHandOver(const HandOver &h)
   w.Put<std::uint64_t>(h.runs.size());
   for (const auto &run : h.runs)
   {
-    w.Put<std::int32_t>(run.stretch), w.Put<double>(run.s_lo), w.Put<double>(run.s_hi);
+    w.Put<std::uint8_t>(run.claim_kind), w.Put<std::int32_t>(run.stretch);
+    w.Put<double>(run.s_lo), w.Put<double>(run.s_hi);
     PutAnswer(w, run.answer);
   }
   w.Put<std::uint64_t>(h.records.size());
@@ -482,8 +514,8 @@ HandOver UnpackHandOver(std::string_view bytes)
   h.runs.resize(r.Get<std::uint64_t>());
   for (auto &run : h.runs)
   {
-    run.stretch = r.Get<std::int32_t>(), run.s_lo = r.Get<double>(),
-    run.s_hi = r.Get<double>();
+    run.claim_kind = r.Get<std::uint8_t>(), run.stretch = r.Get<std::int32_t>();
+    run.s_lo = r.Get<double>(), run.s_hi = r.Get<double>();
     run.answer = GetAnswer(r);
   }
   h.records.resize(r.Get<std::uint64_t>());
@@ -613,13 +645,16 @@ std::map<std::string, std::string> HandOverDumpFiles(const HandOver &h)
   files["owner_runs_off.npy"] = Npy("<i8", {h.owner_runs_off.size()}, h.owner_runs_off);
   files["owner_runs.npy"] = Npy("<i8", {h.owner_runs.size()}, h.owner_runs);
   std::vector<std::int32_t> stretch, chain;
+  std::vector<std::uint8_t> claim_kind;
   std::vector<double> s, at;
   for (const auto &run : h.runs)
   {
     runs.push_back(&run.answer);
+    claim_kind.push_back(run.claim_kind);
     stretch.push_back(run.stretch), s.push_back(run.s_lo), s.push_back(run.s_hi);
   }
   Candidates(files, "run", runs);
+  files["run_claim_kind.npy"] = Npy("|u1", {claim_kind.size()}, claim_kind);
   files["run_stretch.npy"] = Npy("<i4", {stretch.size()}, stretch);
   files["run_s.npy"] = Npy("<f8", {s.size() / 2, 2}, s);
   for (const auto &node : h.wedge)

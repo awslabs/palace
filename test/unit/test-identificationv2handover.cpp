@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <mpi.h>
@@ -146,7 +147,9 @@ struct PlantedRun
       st.sheet = "sheet B";
       st.length_pm = 250;
       stations.problems.push_back(st);
+      stations.claim_kind.push_back((s == 3) ? 0 : 1);  // o1's 3D claim 5; a section home 9
       stations.stretch.push_back(stretch[s]);
+      stations.claim.push_back(stretch[s]);
       stations.s_lo.push_back((s == 3) ? 0.0 : static_cast<double>(s));
       stations.s_hi.push_back((s == 3) ? 4.0 : static_cast<double>(s + 1));
     }
@@ -195,20 +198,23 @@ TEST_CASE("IdentificationV2 handover: the run's answers, runs, tier-3 answers an
   }
   CHECK(reasons == Codes{"SERVED", "NO-MODEL", "TRUNC-COND", "INPUT-REFUSED"});
   CHECK_THAT(h.owners[3].cause, ContainsSubstring("own holds 1 or 2 conductors"));
-  // Stretch 5: two served cells then one beyond t (two runs); stretch 9 SHEET-SIDE.
+  // The section home 9 (claim kind 0) SHEET-SIDE, then o1's 3D claim 5 (claim kind 1): two
+  // served cells then one beyond t (two runs).
   REQUIRE(h.runs.size() == 3);
-  CHECK(h.runs[0].stretch == 5);
-  CHECK(h.runs[0].s_lo == 0.0);
-  CHECK(h.runs[0].s_hi == 2.0);
-  CHECK(h.runs[0].answer.reason == LookupReason::kServed);
-  CHECK(h.runs[1].s_lo == 2.0);
-  CHECK(h.runs[1].answer.reason == LookupReason::kNoModel);
-  CHECK(h.runs[2].stretch == 9);
-  CHECK(h.runs[2].answer.reason == LookupReason::kSheetSide);
-  CHECK(h.runs[2].answer.cause == "sheet B");
-  // o1's tier-3 answer: the runs of its stretch 5.
+  CHECK(h.runs[0].claim_kind == 0);
+  CHECK(h.runs[0].stretch == 9);
+  CHECK(h.runs[0].answer.reason == LookupReason::kSheetSide);
+  CHECK(h.runs[0].answer.cause == "sheet B");
+  CHECK(h.runs[1].claim_kind == 1);
+  CHECK(h.runs[1].stretch == 5);
+  CHECK(h.runs[1].s_lo == 0.0);
+  CHECK(h.runs[1].s_hi == 2.0);
+  CHECK(h.runs[1].answer.reason == LookupReason::kServed);
+  CHECK(h.runs[2].s_lo == 2.0);
+  CHECK(h.runs[2].answer.reason == LookupReason::kNoModel);
+  // o1's tier-3 answer: the runs of its claim 5.
   CHECK(h.owner_runs_off == std::vector<std::int64_t>{0, 0, 2, 2, 2});
-  CHECK(h.owner_runs == std::vector<std::int64_t>{0, 1});
+  CHECK(h.owner_runs == std::vector<std::int64_t>{1, 2});
   // WEDGE: o0 the square's four convex corners; o1 the open chain's two ends (its right
   // turn is concave, m34) and the square's nodes at 0 and 3; RAW owners none (m26).
   CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 8, 8, 8});
@@ -239,6 +245,45 @@ TEST_CASE("IdentificationV2 handover: the run's answers, runs, tier-3 answers an
   CHECK_THAT(planted.Run().summary, ContainsSubstring("input refusals 0 (reading pairs 0"));
 }
 
+TEST_CASE("IdentificationV2 handover: the runs keyed by (claim kind, stretch); a tier-1 "
+          "owner's stations not counted (P6-R64)",
+          "[identificationv2][handover][Serial]")
+{
+  // o0 served (tier 1) holds the 3D claim 7; o1 NO-MODEL (tier 3) holds the 3D claim 5; a
+  // section home has the same number 5. Station 3 (o0's claim 7) is beyond t: RAW.
+  PlantedRun planted;
+  planted.owners.resize(2);
+  planted.spans.span_off = {0, 0, 0}, planted.spans.span_chain.clear();
+  planted.spans.span_xi0.clear(), planted.spans.span_xi1.clear();
+  planted.spans.flags = {0, 0};
+  planted.spans.stretch_off = {0, 1, 2}, planted.spans.stretch = {7, 5};
+  auto &st = planted.stations;
+  st.claim_kind = {0, 0, 1, 1}, st.stretch = {5, 5, 5, 7}, st.claim = {2, 2, 5, 7};
+  st.s_lo = {0.0, 1.0, 0.0, 0.0}, st.s_hi = {1.0, 2.0, 1.0, 1.0};
+  st.problems[2].problem = Section(0.0), st.problems[2].substrate_side = 1;
+  st.problems[3].problem = Section(0.001), st.problems[3].substrate_side = 1;
+  const auto h = planted.Run();
+  REQUIRE(h.runs.size() == 3);
+  CHECK(std::make_tuple(h.runs[0].claim_kind, h.runs[0].stretch, h.runs[0].s_hi) ==
+        std::make_tuple(std::uint8_t{0}, 5, 2.0));
+  CHECK(std::make_tuple(h.runs[1].claim_kind, h.runs[1].stretch, h.runs[1].s_hi) ==
+        std::make_tuple(std::uint8_t{1}, 5, 1.0));
+  CHECK(h.runs[2].answer.reason == LookupReason::kNoModel);
+  // Each owner its own claim's runs: o1 never the section home 5's.
+  CHECK(h.owner_runs_off == std::vector<std::int64_t>{0, 1, 2});
+  CHECK(h.owner_runs == std::vector<std::int64_t>{2, 1});
+  // o0's RAW station is not counted (o0 is at tier 1): no UNMATCHED stop under ERROR.
+  CHECK(h.counts.answers.at({true, -1, LookupReason::kServed}) ==
+        std::array<std::int64_t, 2>{3, 750});
+  CHECK(h.counts.answers.count({true, -1, LookupReason::kNoModel}) == 0);
+  CHECK(HandOverStop(h, Policy(true, false)).empty());
+  CHECK_THAT(h.summary, ContainsSubstring("stations 3 in 2 runs (served 3, RAW 0)"));
+  // o0 at tier 3: its station is counted and ERROR stops.
+  planted.owners[0].problem = Edge(1.0);
+  CHECK_THAT(HandOverStop(planted.Run(), Policy(true, false)),
+             ContainsSubstring("with 0 3D owners and 1 stations RAW"));
+}
+
 TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4; P6-R55)",
           "[identificationv2][handover][Serial]")
 {
@@ -255,6 +300,7 @@ TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4;
   planted.owners.resize(2), planted.spans.span_off.resize(3), planted.spans.flags.resize(2);
   planted.spans.stretch_off.resize(3);
   planted.stations.problems.resize(2), planted.stations.stretch.resize(2);
+  planted.stations.claim_kind.resize(2), planted.stations.claim.resize(2);
   planted.stations.s_lo.resize(2), planted.stations.s_hi.resize(2);
   const auto ok = planted.Run();
   CHECK(HandOverStop(ok, Policy(true, true)).empty());
@@ -288,6 +334,9 @@ TEST_CASE("IdentificationV2 handover: the packed form reads back field for field
   const auto files = HandOverDumpFiles(h);
   const auto tier = npy::UInt8Values(npy::ParseNpy(files.at("owner_tier.npy")));
   CHECK(tier == std::vector<std::uint8_t>{1, 3, 0, 0});
+  CHECK(npy::UInt8Values(npy::ParseNpy(files.at("run_claim_kind.npy"))) ==
+        std::vector<std::uint8_t>{0, 1, 1});
+  CHECK(back.runs.at(1).claim_kind == 1);
   const auto problems = ProblemDumpFiles(planted.owners);
   const auto text = npy::UInt8Values(npy::ParseNpy(problems.at("problem_bytes.npy")));
   CHECK(std::string(text.begin(), text.begin() + 22) == "{\"owner\": 0, \"x\": 0.5}");
