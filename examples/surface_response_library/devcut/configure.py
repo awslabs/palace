@@ -256,7 +256,8 @@ def write_json_as_palace_reads(path, cfg):
 
 def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None):
     """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
-    set DRIVE (devcut.drive.make's record) of the cut MDIR. RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
+    set DRIVE (devcut.drive.make's record) of the cut MDIR (a leg (name, tag, drive, traces) on its own drive set and trace
+    directory: the count check's, P10BC-R87). RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
     directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim), MEMBERS {member: its
     sub-slots} (recorded). The last slot = every other edge piece, the owned pieces removed. Returns the record, also written
     to OUT/legs.json (the entry writer reads the slots and each leg's mesh tag from it)."""
@@ -288,12 +289,14 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None):
         rec["members"] = {u: members[u] for u in sorted(members)}
     made = []
     try:                                   # every leg's configuration made before any is written (P10BC-R39)
-        for name, tag in legs:
+        for leg in legs:   # (name, tag) on DRIVE and run's traces, or (name, tag, its drive set, its traces): the count check
+            name, tag = leg[:2]
+            dr, tr = leg[2:] or (drive, run["traces"])
             with open(os.path.join(w, "thick-%s.json" % tag)) as f:
                 manifest = json.load(f)["attributes"]
             have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
-            made.append((name, tag, leg_config(drive, manifest, have, run["mesh"][tag], run["traces"], run["ownership"],
-                                               box, zc, R, len(n))))
+            made.append((name, tag, leg_config(dr, manifest, have, run["mesh"][tag], tr, run["ownership"], box, zc, R,
+                                               len(n))))
     except ConfigRefused as r:
         rec["refused"] = {"sub": r.sub, "why": str(r)}
     for name, tag, cfg in made if "refused" not in rec else []:

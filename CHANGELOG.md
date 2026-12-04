@@ -738,7 +738,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     decision path, and with it its tests (80 or 160 by its triggers, its re-read on recorded inputs,
     a record above a built 80, the store check's K-RECORD plant): they test a rule that decides
     nothing now; the one count's tests replace them. The build list's 18th column is each leg's H1
-    unknowns (T16-R4 (3): the run harness's class plan reads it). The review's minors of part 2
+    unknowns (T16-R4 (3): the run harness's class plan reads it). THE COUNT CHECK (3D only, P10BC-R87):
+    the step `countsample` samples the first built model of each kind and every 64th in build order;
+    a sampled model is solved once more on level r's mesh at 320 modes (its own drive set, traces
+    and leg, planned by its own PROVISIONAL node-table row on one node, its class forced in the build
+    list's 19th column; a leg that does not fit: cause SIZE); records/convergence.json `count_check`
+    holds per Type the trace share above 160 and CHECK / CHECK2 served at 160 and 320 (information,
+    no bar); the entry stored at 160 is unchanged. The review's minors of part 2
     (MINORS-OWED rows 37 to 41). Recipe versions `p10b-recipe-6` (3D) and `p10a-2.1.0` (sections).
     No Palace code or output changes.
 

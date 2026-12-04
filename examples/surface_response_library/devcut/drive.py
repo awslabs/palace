@@ -324,15 +324,18 @@ def wall_sha256(X, T, group, sheet):
     return h.hexdigest()
 
 
-def make(mdir, tag, P, out=None):
+def make(mdir, tag, P, out=None, count_check=False):
     """THE DRIVE SET of the built cut MDIR on its thick mesh TAG (the r level's: every leg of the model reuses it): writes
     OUT (MDIR/drive)/basis.npz in the entry.npz form without a response (X, T, group, sheet, V, C: the trace tool's input)
     and drive.json (K and its inputs, the groups, the walls, the eigenvalues, the grading); returns the record. A cut the
-    page refuses raises Refused (NOT-BUILT, cause CONDUCTORS) and writes nothing."""
+    page refuses raises Refused (NOT-BUILT, cause CONDUCTORS) and writes nothing. COUNT_CHECK: the count check's drive set
+    (P10BC-R87) at recipe.COUNT_CHECK_K modes, never stored as an entry: F4's row precondition (an entry's) is not applied
+    (beyond 256 rows its check drives repeat their weights: named)."""
     out = out or os.path.join(mdir, "drive")
     c = cut_wall(mdir, tag, P)
     G, X, T, group = len(c["gmap"]), c["X"], c["T"], c["group"]
-    K, cause, check = k_stored(c["K"], c["K_cause"], P)   # the record's K when larger: the basis holds the stored K
+    K, cause, check = (recipe.COUNT_CHECK_K, recipe.COUNT_CHECK_CAUSE, None) if count_check else \
+        k_stored(c["K"], c["K_cause"], P)   # the record's K when larger: the basis holds the stored K
     zs = c["sheets_z"]  # P10BC-R34: every sheet plane of the cut, of both chips, from the cut's facts
     sheet = sheet_flags(X, group, zs)
     try:
@@ -341,7 +344,7 @@ def make(mdir, tag, P, out=None):
         r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
         raise
-    if G - 1 + K > CHECK_ROWS_MAX:                   # F4's precondition (SCH-R47): NOT-BUILT, chain 'drive:CHECK-ROWS'
+    if G - 1 + K > CHECK_ROWS_MAX and not count_check:   # F4's precondition (SCH-R47): NOT-BUILT, chain 'drive:CHECK-ROWS'
         r = Refused("CHECK-ROWS", "%d basis rows (G %d - 1 + K %d) above F4's %d" % (G - 1 + K, G, K, CHECK_ROWS_MAX))
         r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}

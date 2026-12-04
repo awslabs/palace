@@ -28,8 +28,8 @@ import time
 
 import numpy as np
 
-from . import entrycheck, legread, recipe, traces
-from .drive import wall_sha256
+from . import buildlist, entrycheck, legread, recipe, traces
+from .drive import check_rows, wall_sha256
 from .recipe import (GAP_CHECK_BARS, GAP_CHECK_DIVISOR, GAP_CHECK_TAG, GAP_CHECK_WORDS, JGAP_MA_UNCERTAINTY, PROFILE_NAMES,
                      RECIPE_VERSION)
 
@@ -206,7 +206,8 @@ def leg_rows(mdir, plan_row, legs):
         out.append({"leg": x["leg"], "lib": lib, "tag": tags[lib], "level_um": level_of(build, tags[lib]), "dir": x["dir"],
                     "end_word": x["end_word"], "node_h": float(nh)})
     out.sort(key=lambda r: -r["level_um"])
-    lv = [r for r in out if r["tag"] != GAP_CHECK_TAG]   # NL-R13: the gap check leg is at the base level, no level of its own
+    lv = [r for r in out if r["tag"] != GAP_CHECK_TAG and r["lib"] != buildlist.COUNT_CHECK_LEG]   # NL-R13, P10BC-R87: the
+    # gap check leg and the count check leg are at the base level, no level of their own
     if len({r["level_um"] for r in lv}) != len(lv):
         raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in lv])
     return out
@@ -474,6 +475,7 @@ def jgap_class(build):
 
 GAP_CHECK_PLAN, NOT_SAMPLED = "gap-check-plan.json", "NOT SAMPLED"   # P10BC-R80 (2): the plan step's decision, the cause
 JGAP_FLAG = "JUNCTION-GAP"   # page 7d (SCH-R53): a 3D entry's flag, set iff the builder's junction-gap class is true
+COUNT_CHECK_PLAN, COUNT_CHECK_SIZE = "count-check-plan.json", "SIZE"   # P10BC-R87: the configure step's decision, a cause
 
 
 def gap_check_not_sampled(mdir):
@@ -521,6 +523,43 @@ def gap_check_record(build, check, r_row, drive, slots_n):
                            "verdict": verdict}
         bad += [t] if verdict == "FAILED" else []
     return rec, bad
+
+
+def count_check_unplanned(mdir):
+    """P10BC-R87: the count check record of a model whose leg at twice the count was not made (MODEL_DIR/COUNT_CHECK_PLAN,
+    the configure step's): NOT SAMPLED with its cause (NOT SAMPLED, SIZE: R87 (c), or DRIVE:<sub>), rule, place, kind,
+    unknowns, the sample's sha256;
+    None where no plan was recorded (no sample given) or the plan made the leg."""
+    p = os.path.join(mdir, COUNT_CHECK_PLAN)
+    d = load(p) if os.path.isfile(p) else {}
+    if not d.get("cause"):
+        return None
+    return {"word": NOT_SAMPLED, "cause": d["cause"], "rule": d["rule"], "order": d["order"], "kind": d["kind"],
+            "unknowns": d["unknowns"], "sample_sha256": d["sample_sha256"], "words": recipe.COUNT_CHECK_WORDS, "types": {}}
+
+
+def count_check_record(r, mdir, R, slots, owned):
+    """P10BC-R87 (b), ME-R43 (2): THE COUNT CHECK of a sampled model (records/convergence.json count_check) from its leg R at
+    twice the count on level r's mesh (its drive set MODEL_DIR/buildlist.COUNT_CHECK_DRIVE), per Type on the OWNED slots
+    summed (the served part): the share of the response form's trace (Q's diagonal over the mode rows) in the modes from the
+    count on, and each check drive served at the count (its first G-1+K rows: drive.check_rows' prefix) and at twice the
+    count, both from this one leg's Q (as the model-error lane's indicator); information, no bar. A leg not DONE: its end
+    word as the cause, nothing read."""
+    dj = load(os.path.join(mdir, buildlist.COUNT_CHECK_DRIVE, "drive.json"))
+    K, K2, G = recipe.MODE_COUNT, int(dj["K"]), len(dj["groups"])
+    pl = load(os.path.join(mdir, COUNT_CHECK_PLAN))
+    rec = dict({k: pl.get(k) for k in ("rule", "order", "kind", "unknowns", "sample_sha256")}, leg=r["leg"], K=K, K2=K2,
+               wall_sha256=dj["wall_sha256"], words=recipe.COUNT_CHECK_WORDS,
+               cause=None if r["end_word"] == DONE else "LEG:%s" % r["end_word"], types={})
+    if rec["cause"]:
+        return rec
+    q, C, n = legread.read_leg(r["dir"], dj["rows"], R, slots)["Q"], check_rows(G, K2), G - 1 + K
+    for t in legread.TYPES:
+        Q = sum(q[(t, s)] for s in range(owned))
+        d = np.diag(Q)[G - 1:]
+        rec["types"][t] = dict({nm: {"at_K": float(c[:n] @ Q[:n, :n] @ c[:n]), "at_2K": float(c @ Q @ c)}
+                                for nm, c in zip(("CHECK", "CHECK2"), C)}, trace_share_above=float(d[K:].sum() / d.sum()))
+    return rec
 
 
 def third_level_check(per, levels, process):
@@ -655,12 +694,17 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
     rows = leg_rows(mdir, plan_row, legs) if legs else []
     check, rows = [r for r in rows if r["tag"] == GAP_CHECK_TAG], [r for r in rows if r["tag"] != GAP_CHECK_TAG]
+    cc = buildlist.COUNT_CHECK_LEG                    # P10BC-R87: the count check leg is no level of the entry
+    count, rows = [r for r in rows if r["lib"] == cc], [r for r in rows if r["lib"] != cc]
     manifest = trace_manifest(plan_row.get("trace_manifest") or os.path.join(mdir, "traces", "trace-manifest.tsv"))
     op = os.path.join(mdir, "lib", "ownership.csv")
     if rows and not manifest:                         # P10BC-R52 (c): a leg read traces: never an empty proof
         raise InputRefused("TRACE-MANIFEST: no trace manifest (the plan row's or traces/trace-manifest.tsv) for the legs")
     for r in rows + check:                            # P10BC-R52 (a): every leg bound to this model
         bind_leg(r, build, manifest, entrycheck.sha256(op) if os.path.isfile(op) else None)
+    for r in count:                                   # P10BC-R87: the count check leg on its own traces
+        bind_leg(r, build, trace_manifest(os.path.join(mdir, buildlist.COUNT_CHECK_TRACES, "trace-manifest.tsv")),
+                 entrycheck.sha256(op) if os.path.isfile(op) else None)
     cause, chain = state_of(build, drive, basis, rows + check)
     conv, conv_rec = convergence_records(plan_row, rows, form)
     if cause is None and conv is not None and any(v["verdict"] == "REFUSED" for v in conv["types"].values()):
@@ -685,6 +729,9 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
                                                for t in bad]
         conv_rec["junction_gap_class"] = {"ma_uncertainty": JGAP_MA_UNCERTAINTY, "ruling": "NL-R14: MA's two-level value "
                                           "between two film walls is not a corner's; stored with this named uncertainty"}
+    if cause is None and (count or count_check_unplanned(mdir)):   # P10BC-R87: the count check records, it never judges
+        conv_rec["count_check"] = count_check_record(count[0], mdir, drive_R(rows), libd["slots_n"], libd["owned"]) \
+            if count else count_check_unplanned(mdir)
     if any(L.get("cap") for L in build.get("levels") or []):   # NL-R15: the third level over the cell cap, not built
         conv_rec.update(third_level_check=None, third_level_reason="CAP")
     for r in rows if cause is None else []:           # EVERY Dielectric entry (one a Type and slot) at the stamp's layer

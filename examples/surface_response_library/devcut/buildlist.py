@@ -84,7 +84,9 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
         if leg["tag"] not in tets or not tets[leg["tag"]] or not counts.get(leg["tag"]):
             raise ValueError("leg %s: no thick tetrahedra or mesh counts recorded for its mesh %s" % (leg["name"], leg["tag"]))
         n_unk = unknowns(counts[leg["tag"]], ORDER)
-        nodes, word, peak, minutes, limit = estimate(tets[leg["tag"]], leg["sources"], n_unk, node_table, measured)
+        cc = leg["name"] == COUNT_CHECK_LEG                  # P10BC-R87 (c): the count check leg by its own row, one node
+        nodes, word, peak, minutes, limit = (count_check_estimate if cc else estimate)(
+            tets[leg["tag"]], leg["sources"], n_unk, node_table, *(() if cc else (measured,)))
         measured += word == "MEASUREMENT-LEG"
         rows.append({"name": "%s-%s" % (prefix, leg["name"]), "config": os.path.join(mdir, "lib", leg["name"], "config.json"),
                      "layout": "%s:%d:%d" % (INSTANCE, nodes, RANKS), "limit_min": limit, "peak_gb": peak,
@@ -92,13 +94,16 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
                      "model": model, "level": level, "kind": KIND, "basis": os.path.join(mdir, "drive", "basis.npz"),
                      "problem": problem, "entry": entry_parent, "supersedes": supersedes or "", "unknowns": n_unk,
                      "node_word": word})   # node_word: the plan's record (not a column of the driver's list)
+        if cc:
+            rows[-1]["class"] = COUNT_CHECK_CLASS            # column 19: the class the harness must not change
     return rows
 
 
 def write(path, rows):
-    """the build list as the driver reads it (tab-separated, no header, the columns above)."""
+    """the build list as the driver reads it (tab-separated, no header, the columns above; a count check leg's row adds
+    COLUMN 19, its forced instance class, the run harness's 'class': P10BC-R87 (c), one node only)."""
     with open(path, "w") as f:
-        f.write("".join("\t".join(str(r[c]) for c in COLUMNS) + "\n" for r in rows))
+        f.write("".join("\t".join(str(r[c]) for c in COLUMNS + (("class",) if r.get("class") else ())) + "\n" for r in rows))
 
 
 # P10BC-R80 (2): THE GAP CHECK LEG ON A SAMPLE of the junction-gap class (the recipe, B11 with gap / 4 at every level and the
@@ -115,3 +120,46 @@ def gap_check_sample(gaps):
         return set()
     narrow = min(range(len(gaps)), key=lambda k: (gaps[k], k))
     return set(range(0, len(gaps), GAP_SAMPLE_EVERY)) | {narrow}
+
+
+# P10BC-R87 (b): THE COUNT CHECK'S SAMPLE of ONE chip (3D models only), deterministic in build order as the gap check's: the
+# first model of each kind and every 64th model (positions 0, 64, 128, ...) of the chip's models the mesh step built; the
+# others carry the record with the cause NOT SAMPLED (entry.count_check_unplanned).
+COUNT_SAMPLE_EVERY = 64
+COUNT_SAMPLE_RULE = ("P10BC-R87 (b): the first model of each kind and every 64th model in build order (the models built), "
+                     "solved also at twice the count")
+# P10BC-R87 (c): THE COUNT CHECK LEG'S OWN ROW of the node table (a leg at twice the count holds more than the table's
+# bytes an unknown): ONE NODE ONLY (the table's node and share); basis ONE leg, PROVISIONAL: the model-error lane's K-320 leg
+# (run 15124656, Order 4, 8,132,362 H1 unknowns, 322 sources) peaked at 0.4041 of the node's 1,557,276,460 KiB = 644.3 GB
+# (600.1 GiB) = 79,229 B an unknown, rounded up to the next 1,000 B. A sampled model whose leg does not fit is not built at
+# twice the count: cause SIZE (no substitute).
+COUNT_CHECK_ROW = {"bytes_per_unknown": 80000, "nodes": 1, "provisional": True,
+                   "basis": "model-error K-320 leg 15124656: 644.3 GB / 8,132,362 unknowns = 79,229 B, rounded up"}
+COUNT_CHECK_CLASS = "%s:1:%d" % (INSTANCE, RANKS)   # the leg's forced class (the run harness's 19th column): one node
+COUNT_CHECK_LEG = "thick-countcheck"   # the leg (lib/<leg>/config.json) on level r's mesh at twice the count
+COUNT_CHECK_DRIVE, COUNT_CHECK_TRACES = "drive-countcheck", "traces-countcheck"   # its drive set and traces in a model folder
+
+
+def count_check_sample(kinds):
+    """the positions (in build order) of ONE chip's built models whose count check leg is planned, from KINDS (each model's
+    page kind, in build order): 0, 64, 128, ... and the first model of each kind."""
+    first = {}
+    for k, kind in enumerate(kinds):
+        first.setdefault(kind, k)
+    return set(range(0, len(kinds), COUNT_SAMPLE_EVERY)) | set(first.values())
+
+
+def count_check_fits(n_unknowns, table=None):
+    """P10BC-R87 (c): a count check leg of N_UNKNOWNS fits ONE node of the table (its node bytes and share) by COUNT_CHECK_ROW."""
+    t = table or NODE_TABLE
+    return n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] * t["share"][1] <= t["node_bytes"] * t["share"][0]
+
+
+def count_check_estimate(tets, sources, n_unknowns, table=None):
+    """P10BC-R87 (c): (1, COUNT-CHECK-ROW, peak GB a node by COUNT_CHECK_ROW, minutes, limit minutes) of a count check leg;
+    ValueError SIZE where it does not fit one node (the sample step drops such a model before its leg is configured)."""
+    if not count_check_fits(n_unknowns, table):
+        raise ValueError("SIZE: a count check leg of %d unknowns does not fit one node by its row" % n_unknowns)
+    minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources
+    return (1, "COUNT-CHECK-ROW", round(n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] / 1e9, 1), round(minutes, 1),
+            max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))

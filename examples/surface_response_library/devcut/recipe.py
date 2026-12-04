@@ -93,6 +93,14 @@ SWEEP_DEPTH_REFUSAL = "would end on a box face"   # graded_sweep.jl: a row range
 # um as WALL_DZ_MAX_R x R by the builder: one constant in R, never in mesh units). Basis: the model-error lane's session 12
 # (with the depth above: vertical wall edges at most 0.97 R, any wall edge at most 1.40 R on its model).
 WALL_DZ_MAX_R = 1.0
+# P10BC-R85 (4), R87, ME-R41 (4) as amended by ME-R43 (2): THE COUNT CHECK (3D models only: a section takes the one count
+# and no count check, P10BC-R87 (a)). A sampled model (devcut.buildlist.count_check_sample) is solved once more on level r's
+# mesh with a second drive set of COUNT_CHECK_K modes (twice the count; its own check drives); its record (convergence.json
+# count_check) holds per Type the share of that leg's response-form trace in the modes from MODE_COUNT on and the check
+# drives served at both counts: INFORMATION, NO BAR (basis NONE: one model cannot calibrate a bar).
+COUNT_CHECK_K = 2 * MODE_COUNT
+COUNT_CHECK_CAUSE = "COUNT-CHECK"   # the K_cause of the count check's drive set (its drive.json); never a stored entry's
+COUNT_CHECK_WORDS = "information, no bar"
 
 
 class ProfileRefused(ValueError):
@@ -153,7 +161,8 @@ def constants():
             "gap_check": {"tag": GAP_CHECK_TAG, "divisor": GAP_CHECK_DIVISOR,
                                                              "bars": dict(GAP_CHECK_BARS), "words": GAP_CHECK_WORDS},
             "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL,
-            "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R}
+            "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R,
+            "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS}}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

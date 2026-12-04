@@ -78,7 +78,19 @@ configuration. This directory holds the Python package `devcut/`:
     master z levels are subdivided to at most `WALL_DZ_MAX_R` = 1 R (the window mesher's keyword
     `z_interval_max_um`, off by default). THE ONE MODE COUNT: 160 for every 3D model and every
     section. Sections take the one count and NO count check (P10BC-R87 (a): twice the count sits
-    near the rank of a section's wall; no truncation indicator for sections).
+    near the rank of a section's wall; no truncation indicator for sections). THE COUNT CHECK
+    (3D only; P10BC-R85 (4), R87): the step `countsample` over a chip's models in build order
+    samples the first BUILT model of each kind and every 64th built model; the configure step's
+    `--count-sample` gives a sampled model a second drive set at `COUNT_CHECK_K` = 320 modes
+    (`drive-countcheck/`, its traces `traces-countcheck/`) and the leg `thick-countcheck` on
+    level r's mesh, planned by ITS OWN ROW of the node table (`buildlist.COUNT_CHECK_ROW`:
+    80,000 B an unknown from one K-320 leg, PROVISIONAL) on ONE node, its class forced in the
+    build list's 19th column; a sampled model that does not fit is not solved at 320 (cause
+    SIZE, counted by the step). records/convergence.json `count_check`: per Type on the owned
+    slots the share of that leg's response-form trace in modes 160-319 and CHECK / CHECK2
+    served at 160 (the rows' prefix) and at 320, both from that leg; INFORMATION, NO BAR; a model
+    not sampled, too large, or whose leg did not end DONE carries the cause; the entry stored at
+    160 is unchanged. Without `--count-sample` no count check is made (the rebuild passes it).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
     and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
@@ -138,7 +150,8 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
 
     device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz       # once a chip
     mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2]
-    configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
+    countsample DIR [DIR ...] --out SAMPLE.json [--node-table FILE]     # once a chip, after mesh
+    configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
     plan      --model DIR --problem P.json --prefix NAME [--form NONE]
       (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
@@ -150,7 +163,8 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
 the drive set (a lift a group but the reference, the one count of wall modes, CHECK, CHECK2) and
 every passing leg's Palace configuration. `plan`: the build list (18 columns: the driver's 17 and,
 18th, the leg's H1 unknowns at its Order, which the run harness's class plan reads to give the leg
-its instance class; the layout column is the builder's own) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+its instance class; the layout column is the builder's own; a count check leg's row adds the 19th,
+the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c)) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
 

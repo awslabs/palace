@@ -26,7 +26,8 @@ RECORD = {
     "gap_check": {"tag": "gapcheck", "divisor": 2.0, "bars": {"SA": 0.005, "MS": 0.005}, "words": "an indicator, not a bound"},
     "jgap_ma_uncertainty": 0.07, "jgap_cap_level": "cr4",
     "depth_ladder_R": [3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0],   # P10BC-R85 (1)
-    "sweep_depth_refusal": "would end on a box face", "wall_dz_max_R": 1.0}
+    "sweep_depth_refusal": "would end on a box face", "wall_dz_max_R": 1.0,
+    "count_check": {"K": 320, "cause": "COUNT-CHECK", "words": "information, no bar"}}   # P10BC-R87
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
           "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,
           "DIE_AREA_TOL": 1e-06, "DIE_SLICE_UM": 0.5, "DIE_SLOPE_UM": 0.001, "DIE_SNAP_UM": 2e-06, "FILM": 0.1,
