@@ -61,6 +61,7 @@ CAUSES3D = (
     "narrow content",
     "gap-rel",
     "strip-rel",
+    "approach-rel",
 )
 CAUSES2D = (
     "within",
@@ -398,7 +399,7 @@ def within3d_any(A, B, t, role=MERGED):
     return out
 
 
-# ---- THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D v3; rulings P6-R52, P6-R56) ----
+# ---- THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D v3; P6-R52, P6-R56, P6-R59) ----
 
 # The clause's domain: S0's expansions hold its signs (degree <= 8) on inputs x 2^31.
 CLAUSE3D_MAX = 2.0**90
@@ -498,6 +499,22 @@ def _partners(f, vf, slf, XB, ra, rb, t, s, role, c):
     return _nearest(out)
 
 
+def _below_d(w2, c, t2):
+    """THE D GATE on a pass's own squared width w2 (CLAUSE-3D v2 6, v3 6; one helper for the
+    facing widths and the closest approach): w2 < (c0 t)^2 strictly (t2 = t^2 in w2's
+    units): a width at D or above is t's alone.
+    """
+    return w2 < c[0] * c[0] * t2
+
+
+def _rel_fails(wa2, wb2, c):
+    """THE RELATIVE TEST on squared widths (CLAUSE-3D v2 6, v3 6; one helper for the facing
+    widths and the closest approach): 176 max > 177 min (54 : 53 a strip); both zero: holds.
+    """
+    k0, k1 = c[0] * c[0], c[1] * c[1]
+    return k0 * wb2 > k1 * wa2 or k0 * wa2 > k1 * wb2
+
+
 def _narrow_at(PA, PB, ra, rb, t, role, x, s, tu2, fails):
     """The test at the test point x on its side s (CLAUSE-3D v3: v2's 1.2-1.6 with the
     facing rule, each width with its own angle); tu2 = t^2 |u|^2; the failing causes go to
@@ -505,7 +522,6 @@ def _narrow_at(PA, PB, ra, rb, t, role, x, s, tu2, fails):
     """
     XA, XB = _crossings(PA, x, s), _crossings(PB, x, s)
     for side, c, cause in ((-1, GAP_C, 9), (1, STRIP_C, 10)):
-        c0, c1 = c
         foot = [
             (_dist_key(v, sl, s), (v, sl))
             for p, v, sl in XB
@@ -520,14 +536,14 @@ def _narrow_at(PA, PB, ra, rb, t, role, x, s, tu2, fails):
             if _faces(p, c, -1) and _side(v, sl, s) == side
         ]
         for f, vf, slf in _nearest(far):
-            if vf * vf >= c0 * c0 * tu2:
+            if not _below_d(vf * vf, c, tu2):
                 continue
             for vc, slc in _partners(f, vf, slf, XB, ra, rb, t, s, role, c):
                 for vq, slq in foot:
                     dv = vc - vq
                     if _side(dv, slc - slq, s) == -side:
                         fails.add(8)
-                    elif c0 * abs(dv) > c1 * abs(vf) or c0 * abs(vf) > c1 * abs(dv):
+                    elif _rel_fails(vf * vf, dv * dv, c):
                         fails.add(cause)
 
 
@@ -553,13 +569,72 @@ def _narrow_pass(A, ra, B, rb, t, role, fails):
                 _narrow_at(PA, PB, ra, rb, t, role, x, s, tu2, fails)
 
 
+def _end_foot(p, a, b):
+    """The nearest point of [a, b] to p: (p, a, None) an end, (p, a, b) a foot inside."""
+    if (a[0] == b[0] and a[1] == b[1]) or sign_dot(a, p, a, b) <= 0:
+        return (p, a, None)
+    return (p, b, None) if sign_dot(b, p, a, b) >= 0 else (p, a, b)
+
+
+def _nm(x, conv=float):
+    """(N, M, |N|'s magnitude) of the squared distance N / M of _end_foot's x in conv's
+    arithmetic: |p - a|^2 / 1 to an end, ((b - a) x (p - a))^2 / |b - a|^2 to a foot.
+    """
+    p, a, b = x
+    wx, wy = conv(p[0]) - conv(a[0]), conv(p[1]) - conv(a[1])
+    if b is None:
+        n = wx * wx + wy * wy
+        return n, conv(1), n
+    ux, uy = conv(b[0]) - conv(a[0]), conv(b[1]) - conv(a[1])
+    return (ux * wy - uy * wx) ** 2, ux * ux + uy * uy, (abs(ux * wy) + abs(uy * wx)) ** 2
+
+
+def _closer(x, y):
+    """x's squared distance below y's, exactly (degree 6)."""
+    (nx, mx, ax), (ny, my, ay) = _nm(x), _nm(y)
+
+    def exact():
+        (ex, fx, _), (ey, fy, _) = _nm(x, F), _nm(y, F)
+        return ex * fy - ey * fx
+
+    return _sign(nx * my - ny * mx, ax * my + ay * mx, 6, exact) < 0
+
+
+def _approach(P, r):
+    """THE CLOSEST APPROACH (CLAUSE-3D v3 6): the least squared distance (a Fraction)
+    between reading r's served pieces and the own-sheet pieces of any other conductor
+    (GROUND, OTHER), 0 where two meet; None when the key has none of either.
+    """
+    S = [(r["a"][k], r["b"][k]) for k, l in enumerate(P["lab"]) if l == SERVED]
+    O = [(r["a"][k], r["b"][k]) for k, l in enumerate(P["lab"]) if l in (GROUND, OTHER)]
+    best = None
+    for a, b in S:
+        for c, d in O:
+            if _orient(a, b, c) * _orient(a, b, d) < 0 and (
+                _orient(c, d, a) * _orient(c, d, b) < 0
+            ):
+                return F(0)  # a proper crossing
+            for x in (
+                _end_foot(a, c, d),
+                _end_foot(b, c, d),
+                _end_foot(c, a, b),
+                _end_foot(d, a, b),
+            ):
+                if best is None or _closer(x, best):
+                    best = x
+    if best is None:
+        return None
+    n, m, _ = _nm(best, F)
+    return n / m
+
+
 def narrow3d(A, ra, B, rb, t, role=MERGED):
-    """THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D version 3; rulings P6-R52, P6-R56):
+    """THE NARROW-FEATURE CLAUSE ON A 3D KEY (CLAUSE-3D v3; rulings P6-R52, P6-R56, P6-R59):
     the two layouts compared on the same cut line, both ways, between edges that face each
     other within the width's angle (acos(176 / 177) a gap, acos(53 / 54) a strip). 0 when
     it holds, else the cause index into CAUSES3D: 1 (a coordinate or t beyond the clause's
-    domain), then the first of 8 (narrow content), 9 (gap-rel), 10 (strip-rel) met
-    anywhere in the pair.
+    domain), then the first of 8 (narrow content), 9 (gap-rel), 10 (strip-rel), 11
+    (approach-rel: the closest approach to another conductor, v3 6) met in the pair.
     """
     xs = [x for r in (ra, rb) for v in (r["a"], r["b"]) for pt in v for x in pt]
     if not t <= CLAUSE3D_MAX or any(abs(x) > CLAUSE3D_MAX for x in xs):
@@ -567,6 +642,11 @@ def narrow3d(A, ra, B, rb, t, role=MERGED):
     fails = set()
     _narrow_pass(A, ra, B, rb, t, role, fails)
     _narrow_pass(B, rb, A, ra, t, role, fails)
+    qa, qb = _approach(A, ra), _approach(B, rb)
+    if qa is not None and qb is not None:  # one key NONE: no test (K4's), as a partner's
+        for q0, q1 in ((qa, qb), (qb, qa)):  # each key's pass on its own approach
+            if _below_d(q0, GAP_C, F(t) * F(t)) and _rel_fails(q0, q1, GAP_C):
+                fails.add(11)
     return min(fails, default=0)
 
 

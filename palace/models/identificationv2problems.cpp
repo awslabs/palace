@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -686,11 +687,19 @@ int ComparePartners(const Frame3D &F, const Crossing3D &f, const Crossing3D &c1,
                        });
 }
 
-// THE TEST (CLAUSE-3D v2, 6): c0 max(d_A, d_B) <= c1 min(d_A, d_B) at x, d_A = |h_f| and
-// d_B = |h_c - h_q| both multiplied by |d_f d_c d_q| (P for d_B, Q for d_A; degree 8); both
-// zero: it holds.
-bool RelativeWithin(const Frame3D &F, const Crossing3D &f, const Crossing3D &c,
-                    const Crossing3D &q, const std::array<int, 2> &cc)
+// THE RELATIVE TEST (pairs._rel_fails; one helper for the facing widths and the closest
+// approach, P6-R59): at_most(k0, k1) decides k0 w_B <= k1 w_A (k0, k1 of one sign) in its
+// caller's exact form; c0 max(w_A, w_B) <= c1 min(w_A, w_B) (both zero: it holds).
+template <class AtMost>
+bool RelativeWithin(AtMost at_most, const std::array<int, 2> &cc)
+{
+  return at_most(cc[0], cc[1]) && at_most(-cc[1], -cc[0]);
+}
+
+// THE TEST OF A FACING WIDTH (CLAUSE-3D v2, 6) at x: d_A = |h_f| and d_B = |h_c - h_q| both
+// multiplied by |d_f d_c d_q| (P for d_B, Q for d_A; degree 8).
+bool FacingWithin(const Frame3D &F, const Crossing3D &f, const Crossing3D &c,
+                  const Crossing3D &q, const std::array<int, 2> &cc)
 {
   const int sw = ExactSign([&]<class T>() { return HeightDifference<T>(F, c, q); });
   const int sf = ExactSign([&]<class T>() { return Height<T>(F, f)[0]; });
@@ -706,7 +715,7 @@ bool RelativeWithin(const Frame3D &F, const Crossing3D &f, const Crossing3D &c,
                  return Sgn<T>(k0) * P - Sgn<T>(k1) * Q;
                }) <= 0;
   };
-  return at_most(cc[0], cc[1]) && at_most(-cc[1], -cc[0]);
+  return RelativeWithin(at_most, cc);
 }
 
 // The sign of (b - a) x (d - c), exactly (an orientation for c = a).
@@ -731,6 +740,113 @@ bool SegmentsWithin(const double *a, const double *b, const double *c, const dou
   }
   return SegmentWithin(a, c, d, t, 0.0) || SegmentWithin(b, c, d, t, 0.0) ||
          SegmentWithin(c, a, b, t, 0.0) || SegmentWithin(d, a, b, t, 0.0);
+}
+
+// A candidate of THE CLOSEST APPROACH (pairs._end_foot): p to the end a (b null) or to its
+// foot inside [a, b]; a = p is the distance 0 of a proper crossing.
+struct Approach3D
+{
+  const double *p, *a, *b;
+};
+
+Approach3D EndFoot(const double *p, const double *a, const double *b)
+{
+  if ((a[0] == b[0] && a[1] == b[1]) || DotSign(a, p, a, b) <= 0)
+  {
+    return {p, a, nullptr};
+  }
+  return DotSign(b, p, a, b) >= 0 ? Approach3D{p, b, nullptr} : Approach3D{p, a, b};
+}
+
+// (N, M) of a candidate's squared distance N / M (pairs._nm): |p - a|^2 / 1 at an end,
+// ((b - a) x (p - a))^2 / |b - a|^2 at a foot (degree 4 / 2; both scaled alike).
+template <class T>
+std::array<T, 2> ApproachNM(const Approach3D &x)
+{
+  const T wx = Scaled<T>(x.p[0]) - Scaled<T>(x.a[0]),
+          wy = Scaled<T>(x.p[1]) - Scaled<T>(x.a[1]);
+  if (!x.b)
+  {
+    return {wx * wx + wy * wy, Sgn<T>(1)};
+  }
+  const T ux = Scaled<T>(x.b[0]) - Scaled<T>(x.a[0]),
+          uy = Scaled<T>(x.b[1]) - Scaled<T>(x.a[1]);
+  const T cr = ux * wy - uy * wx;
+  return {cr * cr, ux * ux + uy * uy};
+}
+
+// x's squared distance below y's (pairs._closer; degree 6).
+bool Closer(const Approach3D &x, const Approach3D &y)
+{
+  return ExactSign(
+             [&]<class T>()
+             {
+               const auto X = ApproachNM<T>(x), Y = ApproachNM<T>(y);
+               return X[0] * Y[1] - Y[0] * X[1];
+             }) < 0;
+}
+
+// THE CLOSEST APPROACH (pairs._approach; CLAUSE-3D v3, 6): the candidate of least squared
+// distance between r's served pieces and the own-sheet pieces of any other conductor
+// (ground, other); none when the key has none of either.
+std::optional<Approach3D> ClosestApproach(const Problem3D &P, const Reading3D &r)
+{
+  std::optional<Approach3D> best;
+  for (std::size_t i = 0; i < P.lab.size(); i++)
+  {
+    const double *a = &r.a[2 * i], *b = &r.b[2 * i];
+    for (std::size_t j = 0; j < P.lab.size() && P.lab[i] == kKindServed; j++)
+    {
+      const double *c = &r.a[2 * j], *d = &r.b[2 * j];
+      if (P.lab[j] != kKindGround && P.lab[j] != kKindOther)
+      {
+        continue;
+      }
+      if (CrossSign(a, b, a, c) * CrossSign(a, b, a, d) < 0 &&
+          CrossSign(c, d, c, a) * CrossSign(c, d, c, b) < 0)
+      {
+        return Approach3D{a, a, nullptr};  // a proper crossing: the distance 0
+      }
+      for (const auto &x :
+           {EndFoot(a, c, d), EndFoot(b, c, d), EndFoot(c, a, b), EndFoot(d, a, b)})
+      {
+        if (!best || Closer(x, *best))
+        {
+          best = x;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+// The D gate of a closest approach: the sign of N - (176 t)^2 M (degree 4).
+int ApproachAgainst(const Approach3D &x, double t)
+{
+  return ExactSign(
+      [&]<class T>()
+      {
+        const auto X = ApproachNM<T>(x);
+        const T kt = Sgn<T>(kGapC[0]) * Scaled<T>(t);
+        return X[0] - kt * kt * X[1];
+      });
+}
+
+// q_A against q_B by THE RELATIVE TEST on squared distances: k0 sqrt(q_B) <= k1 sqrt(q_A)
+// as sgn(k0) (k0^2 N_B M_A - k1^2 N_A M_B) <= 0 (k0, k1 of one sign; degree 6).
+bool ApproachWithin(const Approach3D &qa, const Approach3D &qb)
+{
+  const auto at_most = [&](int k0, int k1)
+  {
+    return ExactSign(
+               [&]<class T>()
+               {
+                 const auto A = ApproachNM<T>(qa), B = ApproachNM<T>(qb);
+                 return Sgn<T>((k0 > 0) - (k0 < 0)) *
+                        (Sgn<T>(k0 * k0) * B[0] * A[1] - Sgn<T>(k1 * k1) * A[0] * B[1]);
+               }) <= 0;
+  };
+  return RelativeWithin(at_most, kGapC);
 }
 
 // The own-sheet pieces (label < 4) of reading r whose xi-range meets [0, |u|^2], u = b - a.
@@ -827,7 +943,7 @@ void NarrowAt(const std::vector<Crossing3D> &PA, const std::vector<Crossing3D> &
           {
             fails |= 1u << 8;  // B's partner behind its foot: a width below D against none
           }
-          else if (!RelativeWithin(F, f, c, q, cc))
+          else if (!FacingWithin(F, f, c, q, cc))
           {
             fails |= 1u << cause;
           }
@@ -888,7 +1004,7 @@ void NarrowPass(const Problem3D &A, const Reading3D &ra, const Problem3D &B,
 
 // THE NARROW-FEATURE CLAUSE ON A 3D KEY (pairs.narrow3d), both ways: kWithin when it holds;
 // kInput for a coordinate or t beyond the clause's domain; else the first of
-// kNarrowContent, kGapRel, kStripRel met anywhere in the pair.
+// kNarrowContent, kGapRel, kStripRel, kApproachRel met anywhere in the pair.
 Cause3D NarrowClause3D(const Problem3D &A, const Reading3D &ra, const Problem3D &B,
                        const Reading3D &rb, double t, GroundRole role)
 {
@@ -904,7 +1020,19 @@ Cause3D NarrowClause3D(const Problem3D &A, const Reading3D &ra, const Problem3D 
   unsigned fails = 0;
   NarrowPass(A, ra, B, rb, t, role, fails);
   NarrowPass(B, rb, A, ra, t, role, fails);
-  for (const Cause3D c : {Cause3D::kNarrowContent, Cause3D::kGapRel, Cause3D::kStripRel})
+  const auto qa = ClosestApproach(A, ra), qb = ClosestApproach(B, rb);
+  if (qa && qb)  // one key none: no test (K4's), as a facing width's missing partner
+  {
+    for (const auto &[q0, q1] : {std::pair{*qa, *qb}, std::pair{*qb, *qa}})
+    {
+      if (ApproachAgainst(q0, t) < 0 && !ApproachWithin(q0, q1))
+      {
+        fails |= 1u << static_cast<int>(Cause3D::kApproachRel);  // each key's own pass
+      }
+    }
+  }
+  for (const Cause3D c : {Cause3D::kNarrowContent, Cause3D::kGapRel, Cause3D::kStripRel,
+                          Cause3D::kApproachRel})
   {
     if (fails & (1u << static_cast<int>(c)))
     {

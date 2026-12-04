@@ -153,7 +153,10 @@ struct Decision
 // the cut line through every test point of a served piece, both ways, between edges that
 // face each other within the width's angle (acos(176 / 177) a gap, acos(53 / 54) a strip):
 // a width below D = 176 t (53 t) agrees within 177 : 176 (54 : 53), or the pair is refused:
-// kNarrowContent (a width below D against none), kGapRel, kStripRel, the first met in that
+// kNarrowContent (a width below D against none), kGapRel, kStripRel, then kApproachRel
+// (CLAUSE-3D v3 6, ruling P6-R59: the least squared distance between the served pieces
+// and another conductor's own-sheet pieces, one a key, by the same D and 177 : 176), the
+// first met in that
 // order; a coordinate or t beyond 2^90 is refused as kInput (the clause's domain).
 enum class Cause3D : std::uint8_t
 {
@@ -167,7 +170,8 @@ enum class Cause3D : std::uint8_t
   kPiecesBtoA = 7,
   kNarrowContent = 8,
   kGapRel = 9,
-  kStripRel = 10
+  kStripRel = 10,
+  kApproachRel = 11
 };
 Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
                   GroundRole role = GroundRole::kMerged);

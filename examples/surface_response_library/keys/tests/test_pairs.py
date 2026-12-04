@@ -126,6 +126,7 @@ INTENDED3D = {
     "largest depth just under t": (0, 0),
     "K5's prune tie": (0, 0),
     "Pythagorean tie": (0, 0),
+    "Pythagorean tie, its approach read": (11, 11),
     "just beyond the Pythagorean tie": (6, 6),
     "GROUND piece against OTHER of another conductor": (0, 4),
     "GROUND piece against OTHER of the same conductor": (0, 6),
@@ -158,7 +159,8 @@ for _n, _c in (
     ("gap just beyond 176:177", 9),
     ("taper moved within the bound", 0),
     ("taper opened at its narrow end", 9),
-    ("taper beyond the gap's angle", 0),
+    ("taper beyond the gap's angle", 11),
+    ("taper beyond the gap's angle, own metal", 0),
     ("strip 53:54", 0),
     ("strip just beyond 53:54", 10),
     ("slot behind a strip", 0),
@@ -172,7 +174,7 @@ for _n, _c in (
     ("a rounded end beyond the served piece", 0),
     ("edge at the gap's angle (binary64, faces)", 9),
     ("edge at the gap's angle (binary64, the pair reversed, faces)", 9),
-    ("edge at the gap's angle (10 digits, does not face)", 0),
+    ("edge at the gap's angle (10 digits, does not face)", 11),
     ("gap just under D (53-bit)", 9),
     ("gap at or just over D (53-bit)", 0),
     ("strip just under D (53-bit)", 10),
@@ -189,6 +191,31 @@ for _n, _c in (
     ("strip at 53:54, one float beyond (53-bit)", 10),
     ("far point beyond the reach, D below it", 0),
     ("far point beyond the reach, read", 9),
+    # the closest approach to another conductor (CLAUSE-3D v3 6, ruling P6-R59)
+    ("an approach end-on, 176:177", 0),
+    ("an approach end-on, just beyond 176:177", 11),
+    ("an approach to the served piece's end, 176:177", 0),
+    ("an approach to the served piece's end, just beyond 176:177", 11),
+    ("an approach that touches, in both keys", 0),
+    ("an approach that touches, against a gap", 11),
+    ("a second approach is not read", 0),
+    ("an unserved own piece's gap is not read", 0),
+    ("an approach in one key only, at its cut (none)", 0),
+    ("an approach at 177:176, not exact (binary64, holds)", 0),
+    ("an approach at 177:176, not exact (binary64, the pair reversed, holds)", 0),
+    ("an approach at 177:176, not exact (10 digits, holds)", 0),
+    ("approach just under D (53-bit)", 11),
+    ("approach just under D, the pair reversed (53-bit)", 11),
+    ("approach at or just over D (53-bit)", 0),
+    ("approach at or just over D, the pair reversed (53-bit)", 0),
+    ("approach at 176:177, at (53-bit)", 0),
+    ("approach at 176:177, at, the pair reversed (53-bit)", 0),
+    ("approach at 176:177, one float inside (53-bit)", 0),
+    ("approach at 176:177, one float inside, the pair reversed (53-bit)", 0),
+    ("approach at 176:177, one float beyond (53-bit)", 11),
+    ("approach at 176:177, one float beyond, the pair reversed (53-bit)", 11),
+    ("an approach at the cut against one beyond it, read", 11),
+    ("an approach at the cut against one beyond it, beyond D", 0),
 ):
     INTENDED3D[_n] = (_c, _c)
 INTENDED2D = {
@@ -290,7 +317,7 @@ class TestNarrow3D(unittest.TestCase):
     def test_only_the_facing_rule_decides(self):
         rows = {n: (A, B) for n, A, B in PS.narrow3d_fixed()}
         names = [n for n in rows if "two units" in n or "angle" in n]
-        self.assertEqual(len(names), 6)
+        self.assertEqual(len(names), 7)
         v2 = lambda p, c, sense: sense * (p[4] - p[2]) > 0  # noqa: E731  (version 2)
         with mock.patch.object(PR, "_faces", v2):
             got = {n: PR.within3d_any(*rows[n], 0.02)[1] for n in names}

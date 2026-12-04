@@ -160,13 +160,16 @@ def planted3d_at(t):
         dx, dy = PYTHAGOREAN[t]
         assert PR.F(dx) ** 2 + PR.F(dy) ** 2 == PR.F(t) ** 2
         A = add_piece(plain3d(), (0.0, 0.0), (2.0 * dx, 0.0), PR.OTHER, 7, CUT_R - 1.0)
+        # its OTHER piece 1 R from S against 1 + dy: read by the clause's closest approach
+        # (CLAUSE-3D v3 6) where 176 t > 1 and refused there where 176 dy > 1
+        read = ", its approach read" if 176 * t > 1.0 and 176 * dy > 1.0 else ""
         for name, x in (
-            ("Pythagorean tie", dx),
+            ("Pythagorean tie" + read, dx),
             ("just beyond the Pythagorean tie", math.nextafter(dx, 1.0)),
         ):
             B = add_piece(plain3d(), (x, dy), (2.0 * x, dy), PR.OTHER, 7, CUT_R - 1.0)
             out.append((name, A, B))
-    out += near_ties3d(t) + narrow3d_at(t)
+    out += near_ties3d(t) + narrow3d_at(t) + approach3d_at(t)
     return [("%s (t = %r R)" % (name, t), A, B) for name, A, B in out]
 
 
@@ -382,12 +385,16 @@ def narrow3d_fixed():
     j, k, up = 2.0**-11, 2.0**-10, lambda x: math.nextafter(x, math.inf)
     taper = lambda: far_edge(narrow_base(), (2.0, -0.21484375), (-2.0, -0.04296875))  # noqa
     wide = lambda: far_edge(narrow_base(), (2.0, -0.625), (-1.25, -0.015625))  # noqa: E731
+    own = lambda: far_edge(
+        narrow_base(), (2.0, -0.625), (-1.25, -0.015625), PR.OWN, 1
+    )  # noqa
     out = [
         ("gap 176:177", _gap(176 * j), _gap(177 * j)),
         ("gap just beyond 176:177", _gap(176 * j), _gap(up(177 * j))),
         ("taper moved within the bound", taper(), _shifted(taper(), -(2.0**-12))),
         ("taper opened at its narrow end", taper(), _shifted(taper(), -(j + 2.0**-20))),
         ("taper beyond the gap's angle", wide(), _shifted(wide(), -k)),
+        ("taper beyond the gap's angle, own metal", own(), _shifted(own(), -k)),
         ("strip 53:54", _strip(53 * k), _strip(54 * k)),
         ("strip just beyond 53:54", _strip(53 * k), _strip(up(54 * k))),
     ]
@@ -422,7 +429,7 @@ def narrow3d_fixed():
             out.append(
                 ("edge at the gap's angle (%s, the pair reversed, %s)" % (how, tag), B, A)
             )
-    return out
+    return out + approach3d_fixed()
 
 
 def _edge_at_angle(digits=None):
@@ -481,6 +488,86 @@ def narrow3d_at(t):
     read = 176 * t > 5.04 and t >= 0.04  # its partner within t, its width below D
     name = "far point beyond the reach, " + ("read" if read else "D below it")
     out.append((name, _gap(5.0), _gap(5.04)))
+    return out
+
+
+def _end_on(d, P=None, x=0.0, cond=7):  # an OTHER piece pointing at S, its end d under x
+    return far_edge(narrow_base() if P is None else P, (x, -d), (x, -16.0), PR.OTHER, cond)
+
+
+def approach3d_fixed():
+    """THE CLOSEST APPROACH'S HAND CASES (CLAUSE-3D v3 6), one answer at every t: another
+    conductor end-on to S and to the served piece's end, at 176 : 177 and one float beyond;
+    touching in both keys, and against a gap; a second approach and an unserved own piece's
+    gap (not read); a piece in one key only, at its cut (none: no test); a tie at 177 : 176
+    not exact in binary64, drawn three ways (binary64, the pair reversed, 10 digits).
+    """
+    j, up = 2.0**-11, lambda x: math.nextafter(x, math.inf)
+    side = lambda x: far_edge(narrow_base(), (x, -1.0), (x, 1.0))  # noqa: E731  (x = 1 + d)
+    touch = lambda x, y: far_edge(narrow_base(), (x, y), (x, -0.5))  # noqa: E731
+    other = lambda: far_edge(
+        narrow_base(), (3.0, 2.0 + 64 * j), (2.0, 2.0 + 64 * j)
+    )  # noqa
+    gap = lambda y: far_edge(other(), (2.0, y), (3.0, y), PR.OWN, 1)  # noqa: E731
+    second = lambda d: _end_on(d, _end_on(64 * j), 0.5, 8)  # noqa: E731
+    n, e = "an approach to the served piece's end, ", 2.0**-12  # e: a depth below every t
+    out = [
+        ("an approach end-on, 176:177", _end_on(176 * j), _end_on(177 * j)),
+        ("an approach end-on, just beyond 176:177", _end_on(176 * j), _end_on(up(177 * j))),
+        (n + "176:177", side(1.0 + 176 * j), side(1.0 + 177 * j)),
+        (n + "just beyond 176:177", side(1.0 + 176 * j), side(up(1.0 + 177 * j))),
+        ("an approach that touches, in both keys", touch(0.0, 0.5), touch(j, 0.5)),
+        ("an approach that touches, against a gap", touch(0.0, 0.0), touch(0.0, -j)),
+        ("a second approach is not read", second(128 * j), second(129 * j)),
+        ("an unserved own piece's gap is not read", gap(2.0), gap(2.0 - j)),
+        (
+            "an approach in one key only, at its cut (none)",
+            _end_on(CUT_R - e),
+            narrow_base(),
+        ),
+    ]
+    for how, digits in (("binary64", 17), ("10 digits", 10)):  # ruling P6-R59: three ways
+        dA, dB = (float("%.*g" % (digits, x)) for x in (0.1, float(PR.F(177, 1760))))
+        A, B = _end_on(dA), _end_on(dB)
+        tag = "holds" if 177 * PR.F(dA) >= 176 * PR.F(dB) else "beyond"
+        out.append(("an approach at 177:176, not exact (%s, %s)" % (how, tag), A, B))
+        if digits == 17:
+            name = "an approach at 177:176, not exact (%s, the pair reversed, %s)"
+            out.append((name % (how, tag), B, A))
+    return out
+
+
+def approach3d_at(t):
+    """The closest approach's near-ties at t (53-bit; CLAUSE-3D v3 6), each pair also
+    reversed: A's approach the floats just under and at or over D = 176 t, B's farther by
+    just under t and a residue (its served piece moved: the test fails where read); at the
+    bound 176 : 177 exactly and one float either side; a piece at the cut (depth below t)
+    against one 0.05 R farther (the depth is not read).
+    """
+    F, out, rev = PR.F, [], lambda s: s.replace(" (53-bit)", ", the pair reversed (53-bit)")
+    D, x = F(176) * F(t), float(F(176) * F(t))
+    for name, d in (
+        ("just under", x if F(x) < D else math.nextafter(x, 0.0)),
+        ("at or just over", x if F(x) >= D else math.nextafter(x, math.inf)),
+    ):
+        m = float(F(d) + F(t))
+        m = m if F(m) - F(d) <= F(t) else math.nextafter(m, 0.0)
+        r = _float_above(F(177) / F(176) * F(d) - F(m))
+        A, B, s = _end_on(d), _end_on(m, narrow_base(r)), "approach %s D (53-bit)" % name
+        out += [(s, A, B), (rev(s), B, A)]
+    e = 44 - math.floor(math.log2(0.5 * t))  # j: a 45-bit odd mantissa near t / 2
+    j = math.ldexp(int(0.5 * t * 2.0**e) | 1, -e)
+    b = 177 * j  # exact
+    for name, y in (
+        ("at", b),
+        ("one float inside", math.nextafter(b, 0.0)),
+        ("one float beyond", math.nextafter(b, math.inf)),
+    ):
+        A, B, s = _end_on(176 * j), _end_on(y), "approach at 176:177, %s (53-bit)" % name
+        out += [(s, A, B), (rev(s), B, A)]
+    c = CUT_R - 2.0**-12
+    s = "an approach at the cut against one beyond it, "
+    out.append((s + ("read" if 176 * t > c else "beyond D"), _end_on(c), _end_on(c + 0.05)))
     return out
 
 
