@@ -418,6 +418,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     build is read (pinned by the test library); an unsigned integer beyond 64 bits in a
     problem's arrays and a 3D entry's frame not of the page's form (`FrameFormOk`, now the
     reader's exported test) are refused FIELD-TYPE, the entry alone.
+    THE FIX ROUND OF THE SECOND REVIEW (b3, b4): each station carries its claim kind and
+    claim; the runs are keyed by (claim kind, stretch); a 3D owner's tier-3 runs are those of
+    its own claim-kind-1 stretches, and such a station is counted only when its owner is at
+    tier 3. The WEDGE test takes the chain's metal side (`ExactSideSign`); a kept chain node
+    outside the exact predicates' domain is an input refusal of its owner (the value printed
+    exactly); only `LookupInputError` is INPUT-REFUSED, a candidate's unreadable archive
+    passes on to the next candidate (ZIP); the could-change count stops at a station's first
+    WALL; the reading among placements within the certified rounding bound B of the nearest
+    takes the canonical first (P6-R63); the dump gains the placements, group maps and
+    sub-causes; the policy default is main's; a second synthetic store with BUILT and WALL
+    archives (hand-made walls) runs the library, the lookup and the hand-over in one case.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
