@@ -434,7 +434,7 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
 }
 
 // F-6 (readiness hardening-2, decision 1018 Q4; operator FindDomainBoundaryExclusions
-// "misplaced or mis-scaled coupon": the census QUO-019 strip islands whose metal-edge
+// "misplaced or mis-scaled coupon": the census DESIGN-I strip islands whose metal-edge
 // reference lies 1 nm outside the tile wall). On the unit island mesh ([0, 1]^3) a cell
 // whose reference sits on the x = 1 face: pushed 1e-9 outside (within the boundary
 // tolerance kSignatureParameterToleranceOverRadius x R = 2e-4) it is read as located and
@@ -1962,16 +1962,16 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
 }
 
 // LongitudinalAxisOutOfTolerance (decision 1419; OI-LONGITUDINAL-AXIS-COSINE-FAILCLOSED;
-// decision 1422 (B1)): the CTX-002 production mesh's F-0 preflight aborted at
+// decision 1422 (B1)): the DESIGN-C production mesh's F-0 preflight aborted at
 // LongitudinalCellOffsets (|cos| 0.946 < kLongitudinalAxisCosineTolerance 0.95): a
 // two-sided sample whose placed frame's AxisW follows the PARTNER side's chord (or the
 // direction to the partner's clamped portion end) at 18.9 deg from the sample's own
 // segment. The conversion excludes the cell and records the class; its FIRING reproducer of
-// record is the CTX-002 F-0 preflight on the converted binary
-// (OI-LONGAXIS-UNIT-FIXTURE-FROM-CTX002: the offending feature's geometry becomes a unit
+// record is the DESIGN-C F-0 preflight on the converted binary
+// (OI-LONGAXIS-UNIT-FIXTURE-FROM-DESIGNC: the offending feature's geometry becomes a unit
 // fixture by a test-only commit after it). THIS case is the in-tolerance REGRESSION GUARD
 // of the converted path: a coarsely chorded constant-width bend (the finding's regime; the
-// CTX-002 mesh carries 7,418 bends of exact radius and 2,002 arcs with chord sagitta >=
+// DESIGN-C mesh carries 7,418 bends of exact radius and 2,002 arcs with chord sagitta >=
 // 0.05 R) whose joint samples' frames DEVIATE from their own chord (the closest foot clamps
 // at the partner's chord vertex: the tilt is atan(sin(turn / 2)) = 10 deg at 20 deg joints,
 // |cos| 0.985) yet stay within the bar: every cell placed, no fallback entry, no abort. The

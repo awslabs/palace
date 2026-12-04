@@ -23,7 +23,7 @@ import generate_spatial_response as SPATIAL_RESPONSE  # noqa: E402
 import signature_library  # noqa: E402  (surface_response_identification, on sys.path through DISCOVERY)
 
 # The PRODUCTION MirrorFormedContract requirement records of the rerun-3 R3 registration jobs'
-# pass-01 closures (osc003-O3 d7c875318447, sct002-S2p 613e6f656498; the M7 binary of record on
+# pass-01 closures (designe-O3 d7c875318447, designb-S2p 613e6f656498; the M7 binary of record on
 # main c95769cd28, library s2-r1p9-v3-c, R = 1.9 um): the keys whose closure stalled at pass-02
 # on the signature-only placeholder (decision 599).
 MIRROR_FORMED_FIXTURE = CPW2D / "testdata" / "mirror-formed-contract-requirements.json"
@@ -846,7 +846,7 @@ class DiscoveryFallbackRecordTest(unittest.TestCase):
     ORDINARY = {"Topology": "IsolatedEdge", "Hash": "a" * 64, "Count": 4, "Instances": 2, "TotalEdgeLength": 10.0,
                 "BoundaryCondition": {"Type": "PEC"}, "Interfaces": [{"Slot": 0, "Target": 1, "Type": "SA"}],
                 "Signature": {"Type": "IsolatedEdge", "Interfaces": ["SA"], "Law": "{\"Type\":\"PEC\"}"}}
-    # The census F-2 form (CHR-012 t0_0 pass-01: a mirror-formed SpatialEdgeCluster key with
+    # The census F-2 form (DESIGN-G t0_0 pass-01: a mirror-formed SpatialEdgeCluster key with
     # "Unboxable": true and no Box; decision 282): the reader refuses a placeholder for it.
     UNBOXABLE = {"Topology": "SpatialEdgeCluster", "Hash": "d" * 64, "Count": 1, "Instances": 1,
                  "TotalEdgeLength": 71.6325510289, "MirrorFormed": True, "Dimension": 3,
@@ -922,7 +922,7 @@ class DiscoveryFallbackRecordTest(unittest.TestCase):
         """F-4a / F-4b: the generator's SignatureGeometryError on a mirror-formed key (model_edges:
         a JointTurnGap joint) is caught in the closure loop: the key gets no placeholder, is recorded
         under UnbuildableRequirements with the message, the closure continues on the other keys and
-        the listing names it. FAILS on the base (the traceback of CHR-012 t0_1 discovery.log: the
+        the listing names it. FAILS on the base (the traceback of DESIGN-G t0_1 discovery.log: the
         exception propagates out of discover and the discovery dies)."""
         radius, fixture = mirror_formed_fixture()
         refused = fixture["s2p-f11-613e6f656498"]
@@ -980,7 +980,7 @@ class DiscoveryFallbackRecordTest(unittest.TestCase):
         requirement whose Context carries a second conductor gets a single-conductor placeholder
         (no ConductorReferences, no Reference, like signature_model's own single-conductor form),
         the Edges all conductor 1; a requirement whose CLAIMS carry two conductors keeps the two
-        references at (0, 0, -R (k + 1)). FAILS on the base (CHR-012 t1_0 pass-02: 2 references on
+        references at (0, 0, -R (k + 1)). FAILS on the base (DESIGN-G t1_0 pass-02: 2 references on
         22 conductor-1 Edges, refused by ReadProcessLibrary)."""
         radius, fixture = mirror_formed_fixture()
         base = fixture["s2p-f11-613e6f656498"]

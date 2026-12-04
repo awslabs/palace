@@ -2,7 +2,7 @@
  "Version": 1,
  "Copyright": "Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.",
  "SPDX-License-Identifier": "Apache-2.0",
- "Rule": "PRODUCTION MirrorFormedContract requirement records (impl-B5 CONTRACT.md v3.1, decisions 557 / 584 / 585) of the rerun-3 R3 registration jobs' pass-01 discovery closures (decision 599: the closure stalled at pass-02 on the signature-only placeholder of these keys): the identification's own records, verbatim, written by the M7 binary of record palace-2921886-01e30d2fbe5f.bin (main c95769cd28) with the s2-r1p9-v3-c library (MatchingRadius 1.9 um) on the osc003-O3 / sct002-S2p thin windows (PBS 60209 / 60210, 2026-10-09; stage2-20261004/rerun-3/R3/records/cluster/<key>/register/device/discovery/pass-01/postpro/surface-response-requirements.json). Fixture of test_discover_surface_response_requirements.py.",
+ "Rule": "PRODUCTION MirrorFormedContract requirement records (impl-B5 CONTRACT.md v3.1, decisions 557 / 584 / 585) of the rerun-3 R3 registration jobs' pass-01 discovery closures (decision 599: the closure stalled at pass-02 on the signature-only placeholder of these keys): the identification's own records, verbatim, written by the M7 binary of record palace-2921886-01e30d2fbe5f.bin (main c95769cd28) with the s2-r1p9-v3-c library (MatchingRadius 1.9 um) on the designe-O3 / designb-S2p thin windows (PBS 60209 / 60210, 2026-10-09; stage2-20261004/rerun-3/R3/records/cluster/<key>/register/device/discovery/pass-01/postpro/surface-response-requirements.json). Fixture of test_discover_surface_response_requirements.py.",
  "MatchingRadius": 1.9,
  "Requirements": {
   "o3-f45-d7c875318447": {

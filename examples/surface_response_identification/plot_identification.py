@@ -243,7 +243,7 @@ def main(argv=None):
     ap.add_argument("--min-plane-segments", type=int, default=100,
                     help="planes with fewer IDENTIFIED perimeter segments (segments without a manifest exclusion; the box edges of a PEC simulation boundary, the wirebond walls) get no overview")
     ap.add_argument("--max-overviews", type=int, default=8,
-                    help="at most this many overviews: the planes with the most identified segments (DS-OSC-003's 577 k wirebond triangles gave ~460 distinct segment z values)")
+                    help="at most this many overviews: the planes with the most identified segments (DESIGN-E's 577 k wirebond triangles gave ~460 distinct segment z values)")
     ap.add_argument("--all-planes", action="store_true", help="count every segment (excluded ones too) when choosing the overview planes")
     ap.add_argument("--facing", help="facing_check.py JSON: sites are boxed and zoomed")
     ap.add_argument("--regions", help="JSON {name: [x0, x1, y0, y1]} of named windows")

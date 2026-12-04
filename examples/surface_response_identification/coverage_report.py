@@ -752,7 +752,7 @@ def raw_class_energies(postpro, interfaces, targets, kind, source=None):
                                                        "length_m": r.get("length (m)")})
     if kind == "Maxwell":
         # the loop-remainder CSV's sum row is in its `model` column ("m<idx>" rows, then "Total"; postoperator.cpp:2769): the
-        # same rule as the four raw-class CSVs above (review d1126 MAJOR-1: ctx003-C1 Maxwell read 2 x its loop remainder)
+        # same rule as the four raw-class CSVs above (review d1126 MAJOR-1: designd-C1 Maxwell read 2 x its loop remainder)
         loops = read_csv(os.path.join(postpro, "surface-response-loop-remainder-energy.csv"))
         if loops is not None:
             acc = {}

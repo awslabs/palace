@@ -1,7 +1,7 @@
 {
  "Provenance": {
   "Rule": "a reduced REAL excerpt of the stored build census: the fields mesh_stage_contract.validate_arc_tubes reads (CouponBox.Radius; PrismTubes.Section Radius / PyramidHeight / TubesPerSide / Kind; PrismTubes.ArcTubes; the Tubes rows reduced to Arc / Length / Joints), nothing else; the full census is identified by its sha256",
-  "Source": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/rerun-3/R1/registration/ctx003-C2/build/spatial-42-edge-978faf7620d6/build-census.json (R1 PBS 59700, main 931f8be05a; decision 577)",
+  "Source": "/data/home/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/stage2-20261004/rerun-3/R1/registration/designd-C2/build/spatial-42-edge-978faf7620d6/build-census.json (R1 PBS 59700, main 931f8be05a; decision 577)",
   "FullCensusSHA256": "2d8c6a5839918ba8581c191f2cac036187960abdc310069d5e84576463c58434",
   "FullCensusBytes": 929161,
   "TubeRows": 106

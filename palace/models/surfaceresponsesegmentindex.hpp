@@ -200,7 +200,7 @@ public:
 // end-face points on the feature's side chains (the R0-a conductor probes of the
 // identification fix round, DESIGN A.1 (c), and the pair / stack placers' feet); scanning a
 // chain of S sub-segments once per patch costs O(S) per patch and O(S^2) per feature, which
-// is what made the patch build of a chip of long chorded resonators (QUO-023: 381,527
+// is what made the patch build of a chip of long chorded resonators (DESIGN-H: 381,527
 // patches) take 677 s.
 //
 // THE CONTRACT. `sub_segments` are the chain's straight pieces by their end points (the
