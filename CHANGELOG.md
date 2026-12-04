@@ -19,6 +19,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE TENTH SYNC WITH PALACE MAIN (438d6e65f3, the merge of #1308; decision 2544): upstream's
+    plane-wave excitations (#1212), eigenmode Im{f} and Q from the energy balance (#1320), the
+    MinQ search limit and the eigen AMR tolerances (#1205), MFEM's conformal tet marking
+    (#1232), STRUMPACK selective inversion in the non-driven coarse solvers (#1300), the GMRES
+    orthogonalization "Default" (#1246), and anchors and a saved basis for adaptive sweeps
+    (#1157, #1294) join the product. NEW REFUSAL: a plane wave (`Domains.PlaneWave`) is
+    refused at load with the correction or its interface keys, as a PML is. Our corrected
+    eigenproblem keeps the eigenvalue's Im{f} and Q, and takes the grown subspace and its
+    tolerance of #1205 as the raw solve does.
+    SchemaVer 8-4-0
   - THE CUT-CELL MATRIX OF THE ENERGY-CONSISTENT TOTAL (ruling P7-R55, decision 2525; part
     A): a new key `"Solver"`/`"Electrostatic"`/`"CellMatrix"` (absent by default: without
     it no new code runs and every output is unchanged) writes, beside
