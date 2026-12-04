@@ -56,7 +56,8 @@ std::vector<LibraryCheckRow> Version4IndexRows(const StoreIndex &index,
   if (t.get<double>() != kMatchingToleranceR)
   {
     rows.push_back(StopRow("matching tolerance", library,
-                           "the product's t = 0.02 R (a rule constant)",
+                           fmt::format("the product's t = {} R (a rule constant)",
+                                       kMatchingToleranceR),
                            t.dump() + " (MatchingTolerance)"));
   }
   const auto &rule = idx.at("RuleVersion");
@@ -252,6 +253,14 @@ std::int64_t Integer(const json &v, const std::string &where)
   if (!v.is_number_integer())
   {
     RefuseForm(where + " not an integer");
+  }
+  // nlohmann::json holds a positive integer as unsigned: one above a signed 64-bit integer's
+  // maximum would wrap (review 1, MINOR-1); the reader's word for its rank.
+  if (v.is_number_unsigned() &&
+      v.get<std::uint64_t>() >
+          static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+  {
+    RefuseForm(where + " " + v.dump() + " beyond 64 bits");
   }
   return v.get<std::int64_t>();
 }

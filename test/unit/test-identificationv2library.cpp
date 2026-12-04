@@ -544,6 +544,20 @@ TEST_CASE("IdentificationV2 library: the inner form's and the SMP's refusals by 
         }
       },
       "beyond 32 bits");
+  // Review 1, MINOR-1: an unsigned JSON integer above 2^63 - 1 (18446744073709551615) is
+  // refused, never wrapped to -1 (cond in every reading; occ in reading 0).
+  constexpr auto kU64Max = std::numeric_limits<std::uint64_t>::max();
+  refused(
+      [&](json &e)
+      {
+        for (auto &r : readings(e))
+        {
+          r["cond"][0] = kU64Max;
+        }
+      },
+      "18446744073709551615 beyond 64 bits");
+  refused([&](json &e) { readings(e)[0]["occ"][0] = kU64Max; },
+          "18446744073709551615 beyond 64 bits");
   refused(
       [&](json &e)
       {
