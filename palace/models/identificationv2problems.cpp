@@ -23,7 +23,7 @@ constexpr double kEps = 0x1p-53;  // the unit round-off of binary64
 // terms, nonoverlapping and increasing in magnitude, zeros eliminated. Every operation is
 // error-free under round-to-nearest with no fused multiply-add (contraction is off in this
 // unit) and no underflow or overflow (the input domain of the header). Used only where a
-// filter cannot decide a sign (ExactSign).
+// filter cannot decide a sign and the plain value is not certified exact (ExactSign).
 //
 // THE TERMS IN PLACE (package S-A): an expansion keeps up to kInlineTerms terms inside
 // itself, and the next term moves all of them to the heap, where the arithmetic goes on: no
@@ -302,8 +302,51 @@ inline Exact Lift<Exact>(double x)
   return {x == 0.0 ? Expansion{} : Expansion{x}};
 }
 
+// THE PLAIN NUMBER AND ITS EXACT-VALUE FLAG (package S-A), for a sign the filter could not
+// decide: the filter's own binary64 value (the same operations in the same order) and a
+// flag that is true only if every operation was exact, so that the value IS the
+// polynomial's exact value. A certified test: a Lift is exact; a sum or a difference of
+// exact operands is exact when TwoSum's error term is 0 (s + r is the exact sum); a product
+// is exact when an exact operand is 0 (the exact product is 0; 0 x a finite value is +-0),
+// else when both operands are exact and TwoProduct's error term is 0 (error-free with no
+// fused multiply-add and no underflow: the input domain; an overflow gives NaN, never 0).
+struct Plain
+{
+  double v = 0.0;
+  bool exact = false;
+};
+inline Plain operator+(Plain a, Plain b)
+{
+  double s, r;
+  TwoSum(a.v, b.v, s, r);
+  return {s, a.exact && b.exact && r == 0.0};
+}
+inline Plain operator-(Plain a, Plain b)
+{
+  double s, r;
+  TwoSum(a.v, -b.v, s, r);
+  return {s, a.exact && b.exact && r == 0.0};
+}
+inline Plain operator*(Plain a, Plain b)
+{
+  if ((a.exact && a.v == 0.0) || (b.exact && b.v == 0.0))
+  {
+    return {a.v * b.v, true};
+  }
+  double p, r;
+  TwoProduct(a.v, b.v, p, r);
+  return {p, a.exact && b.exact && r == 0.0};
+}
+template <>
+inline Plain Lift<Plain>(double x)
+{
+  return {x, true};
+}
+
 // THE SIGN OF A POLYNOMIAL in binary64 inputs, decided exactly (5.3): poly is evaluated as
-// a filter number; when its value lies within twice its bound of zero, as an expansion.
+// a filter number; when its value lies within twice its bound of zero, as a plain number
+// with its exact-value flag (the sign of an exact value is the exact sign); when that value
+// is not exact, as an expansion.
 template <class Poly>
 int ExactSign(const Poly &poly)
 {
@@ -315,6 +358,11 @@ int ExactSign(const Poly &poly)
   if (f.v < -2.0 * f.e)
   {
     return -1;
+  }
+  const Plain p = poly.template operator()<Plain>();
+  if (p.exact)
+  {
+    return (p.v > 0.0) - (p.v < 0.0);
   }
   return SignOf(poly.template operator()<Exact>().x);
 }
@@ -1977,6 +2025,20 @@ ExpansionTerms ExpansionKernel(ExpansionOp op, const std::vector<double> &e,
 std::size_t ExpansionInlineTerms()
 {
   return kInlineTerms;
+}
+
+FlaggedValue FlaggedDotTimes(double x0, double y0, double x1, double y1, double z)
+{
+  const Plain p = (Lift<Plain>(x0) * Lift<Plain>(y0) + Lift<Plain>(x1) * Lift<Plain>(y1)) *
+                  Lift<Plain>(z);
+  return {p.v, p.exact};
+}
+
+int ExactDotTimesSign(double x0, double y0, double x1, double y1, double z)
+{
+  return ExactSign(
+      [&]<class T>()
+      { return (Lift<T>(x0) * Lift<T>(y0) + Lift<T>(x1) * Lift<T>(y1)) * Lift<T>(z); });
 }
 
 }  // namespace palace::identv2

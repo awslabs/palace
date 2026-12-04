@@ -349,6 +349,18 @@ ExpansionTerms ExpansionKernel(ExpansionOp op, const std::vector<double> &e,
                                const std::vector<double> &f);
 std::size_t ExpansionInlineTerms();
 
+// THE EXACT-VALUE FLAG'S KERNELS, for their own unit case (package S-A): (x0 y0 + x1 y1) z
+// in plain binary64 with the flag the predicates compute when the filter fails (true only
+// if every operation was exact), and the sign the predicates decide for it (the filter,
+// then the flag, then the expansions).
+struct FlaggedValue
+{
+  double value = 0.0;
+  bool exact = false;
+};
+FlaggedValue FlaggedDotTimes(double x0, double y0, double x1, double y1, double z);
+int ExactDotTimesSign(double x0, double y0, double x1, double y1, double z);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_PROBLEMS_HPP
