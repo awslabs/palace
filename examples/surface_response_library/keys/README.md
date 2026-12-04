@@ -21,7 +21,8 @@ DIR holds the preflight's three files:
 
 - `preflight.json`: `preflight_version` 1, `mesh_sha256`, `config_sha256`, `R_um`, `t_R`
   (the rule's 0.02), `rule_version`, `k_source` (where the K record comes from:
-  `PRODUCT`, `K-ON-REACH` or `ONE-COUNT`), `profile` (the five), `sheets` [{`z`,
+  `PRODUCT`, `K-ON-REACH`, `ONE-COUNT` or `BUILDER-BOX`: an input of the plan, never
+  evaluated by it), `profile` (the five), `sheets` [{`z`,
   `substrate_side` -1 | +1 | 0 undecided}], `counts`.
 - `problems3d.npz` (uncompressed): every array of `pairs.pack3d` as it stands, plus per
   problem `p_owner` (its row in `owners.npz`: the identity; rows may come in any order),

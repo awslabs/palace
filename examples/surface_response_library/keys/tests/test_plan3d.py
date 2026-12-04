@@ -136,6 +136,12 @@ class TestRuleM(unittest.TestCase):
             (res["counts"]["served_by_seeds"], res["counts"]["reading_no_box"]), (1, 1)
         )
 
+    def test_the_k_record_is_an_input_whatever_its_source(self):  # P6-R49 (1)
+        pop = population(seed=3, n=12)
+        _, a = plan_of(pop, meta=SY.meta(k_source="PRODUCT"))
+        _, b = plan_of(pop, meta=SY.meta(k_source="BUILDER-BOX"))
+        self.assertEqual((a["reps"], a["rows"]), (b["reps"], b["rows"]))
+
     def test_a_member_its_ball_does_not_hold_at_t_is_re_covered(self):
         a, b = moved(0, 0.0, K=160, weight=100), moved(1, 0.01, weight=1)
         real = PR.within3d

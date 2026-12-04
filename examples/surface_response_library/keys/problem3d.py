@@ -37,7 +37,9 @@ PROFILE_NAMES = (
 FAMILIES = ("corner", "window")  # p_family; the owner list's tiers 2 and 3
 FAMILY_TIER = (2, 3)
 K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")  # p_K_cause
-K_SOURCES = ("PRODUCT", "K-ON-REACH", "ONE-COUNT")  # preflight.json k_source (P6-R49)
+# preflight.json k_source (P6-R49, R50): the product's evaluator; the sentence on the reach (a
+# lower bound); one count for every model; the builder's chain on each member's box.
+K_SOURCES = ("PRODUCT", "K-ON-REACH", "ONE-COUNT", "BUILDER-BOX")
 PORT_KIND = PR.KINDS.index("window-port")  # no problem file has it (decision 2493)
 EPS_M = entrycheck.EPS_M  # a frame's canonical zero and unit (page C3, H4)
 TIE_QUANTUM_UM = 1e-6  # 6.4: the tie key's lengths in pm
