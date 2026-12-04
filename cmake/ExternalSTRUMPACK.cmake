@@ -7,9 +7,9 @@
 
 # Force build order
 if(PALACE_WITH_PARMETIS)
-  set(STRUMPACK_DEPENDENCIES scalapack parmetis)
+  set(STRUMPACK_DEPENDENCIES scalapack parmetis scotch)
 else()
-  set(STRUMPACK_DEPENDENCIES scalapack metis)
+  set(STRUMPACK_DEPENDENCIES scalapack metis scotch)
 endif()
 # if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
 #   list(APPEND STRUMPACK_DEPENDENCIES slate)
@@ -166,8 +166,10 @@ list(APPEND STRUMPACK_OPTIONS
   "-DTPL_ENABLE_PARMETIS=${PALACE_WITH_PARMETIS}"
   "-DTPL_METIS_LIBRARIES=${METIS_LIBRARIES}"
   "-DTPL_METIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
-  "-DTPL_ENABLE_SCOTCH=OFF"
-  "-DTPL_ENABLE_PTSCOTCH=OFF"
+  "-DTPL_ENABLE_SCOTCH=ON"
+  "-DTPL_ENABLE_PTSCOTCH=ON"
+  "-DTPL_SCOTCH_PREFIX=${CMAKE_INSTALL_PREFIX}"
+  "-DTPL_PTSCOTCH_PREFIX=${CMAKE_INSTALL_PREFIX}"
   "-DTPL_ENABLE_COMBBLAS=OFF"
   "-DTPL_ENABLE_PAPI=OFF"
   "-DTPL_SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}"
@@ -380,6 +382,13 @@ if(NOT _CHOLESKY_PATCH_SHA256 STREQUAL _CHOLESKY_PATCH_SPACK_SHA256)
     "extern/patch/STRUMPACK and spack_repo/local/packages/palace")
 endif()
 list(APPEND STRUMPACK_PATCH_FILES "${STRUMPACK_CHOLESKY_PATCH}")
+
+# Parallel column ordering: PT-Scotch computes the distributed separators on a subset of
+# the processes and METIS orders the subgraph of each process, instead of METIS on a single
+# process for the whole matrix
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_ptscotch_ordering.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

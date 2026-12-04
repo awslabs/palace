@@ -7,6 +7,7 @@
 
 #include <complex>
 #include <type_traits>
+#include <StrumpackConfig.hpp>
 #include "utils/communication.hpp"
 
 namespace palace
@@ -83,7 +84,9 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     MPI_Comm comm, SymbolicFactorization reorder, SparseCompression compression,
     double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse, int print,
     bool factor_size_mapping, bool selective_inversion, bool cholesky)
-  : StrumpackSolverType(comm), comm(comm), cholesky(cholesky), print(print)
+  : StrumpackSolverType(comm), comm(comm),
+    default_reorder(reorder == SymbolicFactorization::DEFAULT), cholesky(cholesky),
+    print(print)
 {
   // Configure the solver.
   this->SetPrintFactorStatistics(print > 1);
@@ -112,8 +115,11 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
       break;
     case SymbolicFactorization::RCM:
       this->SetReorderingStrategy(strumpack::ReorderingStrategy::RCM);
-    case SymbolicFactorization::PORD:
+      break;
     case SymbolicFactorization::DEFAULT:
+      // Chosen from the matrix size in SetOperator.
+      break;
+    case SymbolicFactorization::PORD:
       // Should have good default.
       break;
   }
@@ -213,6 +219,20 @@ void StrumpackSolverBase<StrumpackSolverType>::SetOperator(const Operator &op)
   }
   mfem::STRUMPACKRowLocMatrix A(comm, n_loc_int, first_row, glob_n, glob_n, II.HostRead(),
                                 J, data, false);
+#endif
+#if defined(STRUMPACK_USE_PTSCOTCH)
+  if (default_reorder)
+  {
+    // Parallel nested dissection (PT-Scotch distributed separators on at most 256
+    // processes, METIS for the subgraph of each process; see
+    // extern/patch/STRUMPACK/patch_ptscotch_ordering.diff) instead of METIS on a single
+    // process, whose time grows with the matrix size while the other processes wait. Small
+    // matrices on few processes, such as those of the wave port mode problems, which are
+    // factorized at each exact port solve, are ordered faster by METIS.
+    this->SetReorderingStrategy((Mpi::Size(comm) > 1 && glob_n >= 50000)
+                                    ? strumpack::ReorderingStrategy::PTSCOTCH
+                                    : strumpack::ReorderingStrategy::METIS);
+  }
 #endif
   StrumpackSolverType::SetOperator(A);
   hypre_CSRMatrixDestroy(csr);
