@@ -9,8 +9,8 @@
 #       absent, byte for byte (the absent mesh is test_keywords_absent.jl's pinned one); no record
 #       when off;
 #   (2) on below it (plan only): the value recorded in the manifest and in the band's region
-#       grading, more plan triangles; a value above REGION_MESH_SIZE_MAX_UM records the mesher's
-#       own size;
+#       grading, more plan triangles (also with no region grading, where Gmsh's MeshSizeMax alone
+#       caps the region); a value above REGION_MESH_SIZE_MAX_UM records the mesher's own size;
 #   (3) zero or below is refused.
 
 using Test
@@ -65,6 +65,18 @@ end
     m2 = window("plan-above", 0.2, 5.0; plan_only=true, region_size_max_um=1.0e6)
     @test m2["region_size_max_um"] == SIZE_MAX
     @test m2["plan_triangles"] == m0["plan_triangles"]
+    # without the region grading no size field holds the region: Gmsh's Mesh.MeshSizeMax alone caps it
+    flat(name; kw...) = mesh_polygon_window(
+        read_polygon_set(synthetic_two_level_window()),
+        0.2,
+        5.0,
+        joinpath(directory, name * ".msh2");
+        merge(RECORD, (region_grading=false, plan_only=true))...,
+        kw...
+    )
+    m3 = flat("plan-flat-off")
+    m4 = flat("plan-flat-on"; region_size_max_um=cap)
+    @test m4["plan_triangles"] > m3["plan_triangles"]
     for (name, bad) in (("zero", 0.0), ("negative", -1.0))
         refused = (plan_only=true, region_size_max_um=bad)
         @test_throws ErrorException window(name, 0.2, 5.0; refused...)
