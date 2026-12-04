@@ -11,16 +11,21 @@
 #include <set>
 #include <vector>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "fem/errorindicator.hpp"
+#include "fem/lumpedelement.hpp"
 #include "fem/mesh.hpp"
+#include "fem/shapederivativeform.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "models/curlcurloperator.hpp"
 #include "models/postoperator.hpp"
+#include "models/sensitivity.hpp"
 #include "models/surfacecurlsolver.hpp"
 #include "models/surfacecurrentoperator.hpp"
 #include "utils/communication.hpp"
+#include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
 #include "utils/timer.hpp"
 
@@ -131,14 +136,14 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // whose essential DOFs match that step's shorted inactive ports (an empty set for a step
   // with no shorted ports reuses the base operator K). The base operator is bound lazily so
   // that an all-short configuration does not pay for an unused preconditioner setup.
-  KspSolver ksp(iodata, curlcurl_op.GetSolutionNDSpaces(),
-                &curlcurl_op.GetSolutionH1Spaces());
+  auto ksp = std::make_unique<KspSolver>(iodata, curlcurl_op.GetSolutionNDSpaces(),
+                                         &curlcurl_op.GetSolutionH1Spaces());
   const Operator *bound_op = nullptr;
   auto set_operator = [&](const Operator &op, const Operator &pc)
   {
     if (bound_op != &op)
     {
-      ksp.SetOperators(op, pc);
+      ksp->SetOperators(op, pc);
       bound_op = &op;
     }
   };
@@ -186,7 +191,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   // Initialize structures for storing and reducing the results of error estimation.
   // In 2D, the curl is scalar: use the L2 curl space and H1 spaces for the estimator.
-  CurlFluxErrorEstimator<Vector> estimator(
+  auto estimator = std::make_unique<CurlFluxErrorEstimator<Vector>>(
       curlcurl_op.GetMaterialOp(),
       curlcurl_op.GetSolutionCurlSpace(),  // RT (3D) or L2 curl (2D), broken like B
       (curlcurl_op.GetMesh().Dimension() < 3) ? curlcurl_op.GetH1Spaces()
@@ -288,15 +293,15 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         curlcurl_op.ZeroEssentialTrueDofs(short_attrs, RHS);
         const Operator *step_pc = curlcurl_op.GetScreenedPreconditionerMatrix(short_attrs);
         set_operator(K_step, step_pc ? *step_pc : K_step);
-        ksp.Mult(RHS, A[step]);
+        ksp->Mult(RHS, A[step]);
       }
       else
       {
         // No inactive ports shorted for this step: all inactive ports are open.
         set_operator(*K, K_pc);
-        ksp.Mult(RHS, A[step]);
+        ksp->Mult(RHS, A[step]);
       }
-      if (!ksp.GetConverged())
+      if (!ksp->GetConverged())
       {
         Mpi::Warning(curlcurl_op.GetComm(),
                      "Current source solve did not converge for port {:d}!\n", idx);
@@ -372,8 +377,8 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       // Zero start: A_p is reused across steps and a stale near-null-space guess can stall
       // CG on the gauge-singular K = K_cc + M_sheet.
       A_p_london = 0.0;
-      ksp.Mult(RHS, A_p_london);
-      if (!ksp.GetConverged())
+      ksp->Mult(RHS, A_p_london);
+      if (!ksp->GetConverged())
       {
         // Halt AMR and keep the last converged iteration; no unreliable inductance is
         // written.
@@ -497,7 +502,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
             ? std::next(curlcurl_op.GetSurfaceCurrentOp().begin(), step)->first
             : std::next(flux_excitations.begin(), step - n_current_steps)->first;
     domain_energy[step] = post_op.MeasureAndPrintAll(step, A[step], B, terminal_idx);
-    estimator.AddErrorIndicator(B, domain_energy[step], indicator);
+    estimator->AddErrorIndicator(B, domain_energy[step], indicator);
   }
 
   // Postprocess the inductance matrix from the computed field solutions, or the stored
@@ -507,11 +512,20 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // non-convergence early return leaves palace.json describing the last converged
   // iteration.
   SaveMetadata(curlcurl_op.GetSolutionNDSpaces());
-  SaveMetadata(ksp);
+  SaveMetadata(*ksp);
+
+  // The solver, its preconditioner and the error estimator are no longer needed: release
+  // them, so that the sensitivities do not add to their memory.
+  ksp.reset();
+  estimator.reset();
   if (surf_flux_op.HasSingleLoopExcitations())
   {
-    PostprocessTerminals(post_op, curlcurl_op, A, I_inc, Phi_inc, linked_flux, london_ah,
-                         london_ms_shifted);
+    const auto M = PostprocessTerminals(post_op, curlcurl_op, A, I_inc, Phi_inc,
+                                        linked_flux, london_ah, london_ms_shifted);
+    if (!iodata.sensitivity.empty())
+    {
+      PostprocessSensitivities(curlcurl_op, A, I_inc, M);
+    }
   }
   else
   {
@@ -585,7 +599,7 @@ void MagnetostaticSolver::PostprocessExcitations(
   terminal_Phi.WriteFullTableTrunc();
 }
 
-void MagnetostaticSolver::PostprocessTerminals(
+mfem::DenseMatrix MagnetostaticSolver::PostprocessTerminals(
     PostOperator<ProblemType::MAGNETOSTATIC> &post_op, const CurlCurlOperator &curlcurl_op,
     const std::vector<Vector> &A, const std::vector<double> &I_inc,
     const std::vector<double> &Phi_inc, const mfem::DenseMatrix &linked_flux,
@@ -913,7 +927,7 @@ void MagnetostaticSolver::PostprocessTerminals(
   // Only root writes to disk
   if (!root)
   {
-    return;
+    return M;
   }
 
   // Write matrix data using existing pattern
@@ -989,6 +1003,127 @@ void MagnetostaticSolver::PostprocessTerminals(
     }
     terminal_Phi.WriteFullTableTrunc();
   }
+  return M;
+}
+
+void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op,
+                                                   const std::vector<Vector> &A,
+                                                   const std::vector<double> &I_inc,
+                                                   const mfem::DenseMatrix &M) const
+{
+  // Each M_ij = A_jᵀ K A_i / (I_i I_j) with K A_i = b_i, so with no adjoint solve,
+  // dM_ij = (b_i'(A_j) + b_j'(A_i) - K'(A_i, A_j) - T_ij - T_ji) / (I_i I_j). b' is at
+  // fixed current densities: at fixed currents, the share b_ie of element e of source i
+  // scales with the inverse of its width w_e, which gives T_ij = Σₑ b_ieᵀ A_j ∂log w_e.
+  const DesignVelocities velocities(design_velocities.get(), iodata, curlcurl_op.GetMesh());
+  Mpi::Print("\nComputing the sensitivities of the inductance matrix\n");
+  const auto comm = curlcurl_op.GetComm();
+  const double H = iodata.units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
+  const auto &surf_j_op = curlcurl_op.GetSurfaceCurrentOp();
+  const int n = M.Height();
+  auto derivatives = nlohmann::json::object();
+  if (velocities.Size() > 0)
+  {
+    const auto dlogw = velocities.Differentiate(
+        [&](const mfem::ParMesh &moved)
+        {
+          std::vector<double> logw;
+          for (const auto &[idx, data] : surf_j_op)
+          {
+            for (const auto &elem : iodata.boundaries.current.at(idx).elements)
+            {
+              mfem::Array<int> attr_list;
+              attr_list.Append(elem.attributes.data(), elem.attributes.size());
+              logw.push_back(std::log(
+                  UniformElementData(elem.direction, attr_list, moved).GetGeometryWidth()));
+            }
+          }
+          return logw;
+        });
+    std::vector<std::unique_ptr<ShapeDerivativeOperator>> db;
+    std::vector<int> source;
+    std::vector<double> bA;
+    Vector b;
+    for (const auto &[idx, data] : surf_j_op)
+    {
+      db.push_back(curlcurl_op.GetCurrentExcitationShapeDerivative(idx));
+      for (std::size_t e = 0; e < data.elements.size(); e++)
+      {
+        curlcurl_op.GetCurrentExcitationVector(idx, static_cast<int>(e), b);
+        for (int j = 0; j < n; j++)
+        {
+          bA.push_back(linalg::LocalDot(b, A[j]));
+        }
+        source.push_back(static_cast<int>(db.size()) - 1);
+      }
+    }
+    Mpi::GlobalSum(static_cast<int>(bA.size()), bA.data(), comm);
+
+    const auto dK = curlcurl_op.GetStiffnessShapeDerivative();
+    std::vector<mfem::DenseMatrix> dM(velocities.Size(), mfem::DenseMatrix(n));
+    Vector g, t;
+    for (int i = 0; i < n; i++)
+    {
+      for (int j = i; j < n; j++)
+      {
+        dK->Mult(A[i], A[j], g);
+        g *= -1.0;
+        db[i]->Mult(A[j], A[j], t);
+        g += t;
+        db[j]->Mult(A[i], A[i], t);
+        g += t;
+        const auto d = velocities.Contract(g);
+        for (std::size_t p = 0; p < d.size(); p++)
+        {
+          double T = 0.0;
+          for (std::size_t k = 0; k < source.size(); k++)
+          {
+            T += ((source[k] == i) ? bA[k * n + j] : 0.0) * dlogw[p][k] +
+                 ((source[k] == j) ? bA[k * n + i] : 0.0) * dlogw[p][k];
+          }
+          dM[p](i, j) = dM[p](j, i) = (d[p] - T) / (I_inc[i] * I_inc[j]);
+        }
+      }
+    }
+    for (std::size_t p = 0; p < dM.size(); p++)
+    {
+      derivatives[velocities.GetNames()[p]] = ToJson(dM[p], H);
+    }
+  }
+  // K scales with the inverse permeability and its London mass L_m with the inverse square
+  // of the London depth, and the excitations with neither, so
+  // μ ∂M_ij/∂μ = A_jᵀ K_m A_i / (I_i I_j) and λ ∂M_ij/∂λ = 2 A_jᵀ L_m A_i / (I_i I_j).
+  const auto &nd_fespace = curlcurl_op.GetNDSpace();
+  std::vector<Vector> u(n);
+  for (int i = 0; i < n; i++)
+  {
+    u[i].SetSize(nd_fespace.GetVSize());
+    u[i].UseDevice(true);
+    nd_fespace.GetProlongationMatrix()->Mult(A[i], u[i]);
+    u[i] *= 1.0 / I_inc[i];
+  }
+  for (std::size_t m = 0; m < iodata.domains.materials.size(); m++)
+  {
+    const auto &material = iodata.domains.materials[m];
+    derivatives[MaterialDerivativeName(m, "Permeability")] =
+        ToJson(GramMatrix(*curlcurl_op.GetStiffness(material.attributes), u, comm), H);
+    if (material.lambda_L > 0.0)
+    {
+      derivatives[MaterialDerivativeName(m, "LondonDepth")] = ToJson(
+          GramMatrix(*curlcurl_op.GetLondonMass(material.attributes), u, comm), 2.0 * H);
+    }
+  }
+  std::vector<int> terminals;
+  for (const auto &[idx, data] : surf_j_op)
+  {
+    terminals.push_back(idx);
+  }
+  const nlohmann::json sensitivities = {{"Inductance",
+                                         {{"Unit", "H"},
+                                          {"Terminals", terminals},
+                                          {"Value", ToJson(M, H)},
+                                          {"Derivatives", std::move(derivatives)}}}};
+  WriteSensitivities(sensitivities, post_dir, comm);
 }
 
 }  // namespace palace

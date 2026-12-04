@@ -25,6 +25,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/meshio.hpp"
 #include "utils/ncmeshio.hpp"
+#include "utils/nodalfields.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/prettyprint.hpp"
@@ -50,7 +51,8 @@ std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
 std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &, bool, bool, bool);
 
 // Clean the provided serial mesh by removing unused domain and boundary elements.
-void CleanMesh(std::unique_ptr<mfem::Mesh> &, const std::vector<int> &);
+void CleanMesh(std::unique_ptr<mfem::Mesh> &, const std::vector<int> &,
+               mesh::NodalFields * = nullptr);
 
 // Add the elements extruded by mesh::ExtrudePML to the materials of the elements below
 // them, and the back of the layer to the PEC boundaries unless it has another boundary
@@ -61,11 +63,12 @@ void ApplyPMLExtrusion(IoData &, MPI_Comm = MPI_COMM_NULL);
 // Create a new mesh by splitting all elements of the mesh into simplices or hexes
 // (using tet-to-hex). Optionally preserves curvature of the original mesh by interpolating
 // the high-order nodes with GSLIB.
-void SplitMeshElements(std::unique_ptr<mfem::Mesh> &, bool, bool);
+void SplitMeshElements(std::unique_ptr<mfem::Mesh> &, bool, bool,
+                       mesh::NodalFields * = nullptr);
 
 // Optionally reorder mesh elements based on MFEM's internal reordering tools for improved
 // cache usage.
-void ReorderMeshElements(mfem::Mesh &, bool = true);
+void ReorderMeshElements(mfem::Mesh &, bool = true, mesh::NodalFields * = nullptr);
 
 // Check that mesh boundary conditions are given for external boundaries.
 std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::BoundaryData &);
@@ -73,7 +76,8 @@ std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::Boundar
 // Adding boundary elements for material interfaces and exterior boundaries, and "crack"
 // desired internal boundary elements to disconnect the elements on either side.
 int AddInterfaceBdrElements(IoData &, std::unique_ptr<mfem::Mesh> &,
-                            std::unordered_map<int, int> &, MPI_Comm comm);
+                            std::unordered_map<int, int> &, MPI_Comm comm,
+                            mesh::NodalFields * = nullptr);
 
 // Generate element-based mesh partitioning, using either a provided file or METIS. An
 // invalid file sets the error, if given (and returns nullptr), and otherwise aborts.
@@ -84,17 +88,25 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
 std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &,
-                                              const int *, const std::string & = "");
+                                              const int *, const std::string & = "",
+                                              mesh::NodalFields * = nullptr);
+
+// The design velocities of the part of each process of a node, sent from the root of the
+// node, which holds the serial mesh and its partitioning. Collective on the node.
+std::vector<double> ScatterNodeParts(MPI_Comm, MPI_Comm, const mfem::Mesh *, const int *,
+                                     mesh::NodalFields &);
 
 // Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
 // mesh onto the root rank before scattering the partitioned mesh.
-void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &);
+void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &,
+                            mesh::NodalFields * = nullptr);
 
 // Apply box/sphere region-based refinement to a serial mesh in-place. For tensor-element
 // meshes the refinement is non-conforming and the mesh must already be nonconforming.
 // Refinement levels are applied one at a time; at each level every element whose geometry
 // intersects at least one active (level-appropriate) refinement region is refined.
-void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh);
+void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh,
+                  mesh::NodalFields *fields = nullptr);
 
 }  // namespace
 
@@ -143,9 +155,28 @@ bool UseNCMeshFile(const IoData &iodata)
 
 }  // namespace
 
-std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc)
+std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc,
+                                 NodalFields *fields)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
+
+  // The mesh as read from its file, with the design velocities read onto it before its
+  // curvature is removed.
+  auto Read = [&]()
+  {
+    auto mesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature && !fields,
+                         iodata.boundaries);
+    if (fields)
+    {
+      fields->Read(iodata.sensitivity.velocities, iodata.model.mesh, *mesh);
+      if (iodata.model.remove_curvature)
+      {
+        fields->RemoveCurvature(*mesh);
+        mesh->SetCurvature(-1);
+      }
+    }
+    return mesh;
+  };
 
   const auto &refinement = iodata.model.refinement;
   const bool use_amr = UseAmr(refinement);
@@ -161,8 +192,8 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     // Partition refines it.
     BlockTimer bt(Timer::IO);
     std::string coarse;
-    iodata.nc_mesh_file = ReadNCMeshCoarse(comm, iodata.model.mesh,
-                                           parallel_nc && UseNCMeshFile(iodata), coarse);
+    iodata.nc_mesh_file = ReadNCMeshCoarse(
+        comm, iodata.model.mesh, parallel_nc && UseNCMeshFile(iodata) && !fields, coarse);
     if (iodata.nc_mesh_file)
     {
       constexpr bool generate_edges = false, refine = false, fix_orientation = true;
@@ -176,7 +207,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     BlockTimer bt(Timer::IO);
     if (Mpi::Root(comm) && !nc_file)
     {
-      smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
+      smesh = Read();
       use_mesh_partitioner &= smesh->Conforming();
     }
     Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
@@ -193,7 +224,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     if (!use_mesh_partitioner && Mpi::Root(node_comm) && !Mpi::Root(comm) && !nc_file)
     {
       // Only one process per node reads the serial mesh when not using the partitioner.
-      smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
+      smesh = Read();
       MFEM_VERIFY(!(smesh->Nonconforming() && use_mesh_partitioner),
                   "Cannot use mesh partitioner on a nonconforming mesh!");
     }
@@ -235,19 +266,19 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
                iodata.domains.postpro.attributes.begin(),
                iodata.domains.postpro.attributes.end(), std::back_inserter(attr_list));
     attr_list.erase(std::ranges::unique(attr_list).begin(), attr_list.end());
-    CleanMesh(smesh, attr_list);
+    CleanMesh(smesh, attr_list, fields);
   }
 
   // Optionally convert mesh elements to simplices or hexes.
   if (iodata.model.make_simplex || iodata.model.make_hex)
   {
-    SplitMeshElements(smesh, iodata.model.make_simplex, iodata.model.make_hex);
+    SplitMeshElements(smesh, iodata.model.make_simplex, iodata.model.make_hex, fields);
   }
 
   // Optionally reorder elements/vertices by spatial location for cache locality.
   if (iodata.model.reorder_elements)
   {
-    ReorderMeshElements(*smesh);
+    ReorderMeshElements(*smesh, true, fields);
   }
 
   // Serial uniform refinement (seldom used; prefer parallel uniform refinement in
@@ -257,6 +288,10 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     for (int l = 0; l < refinement.ser_uniform_ref_levels; l++)
     {
       smesh->UniformRefinement();
+      if (fields)
+      {
+        fields->Update();
+      }
     }
     if (refinement.ser_uniform_ref_levels > 0)
     {
@@ -270,8 +305,15 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
   // needs tet refinement flags set, which Finalize(refine=true) provides. Initial
   // orientation was already fixed at load.
   {
+    // The marking of a conforming simplex mesh reorders the vertices of its elements.
     constexpr bool refine = true, fix_orientation = false;
+    const bool reorder = fields && smesh->Conforming() && (smesh->MeshGenerator() & 1);
+    const auto record = reorder ? fields->TakeRecord() : NodalFields::Record{};
     smesh->Finalize(refine, fix_orientation);
+    if (reorder)
+    {
+      fields->Reassign(*smesh, record);
+    }
   }
 
   // Box / sphere region refinement on the serial mesh, before partitioning. Done here
@@ -343,7 +385,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     }
   }
 
-  RegionRefine(refinement, *smesh);
+  RegionRefine(refinement, *smesh, fields);
   MFEM_VERIFY(
       interior_crack_attrs.empty() || smesh->Conforming(),
       "Refinement boxes and spheres make a mesh with hexahedra, prisms, or pyramids "
@@ -370,7 +412,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     auto face_to_be = CheckMesh(*smesh, iodata.boundaries);
     if (iodata.model.crack_bdr_elements.value_or(true) || iodata.model.add_bdr_elements)
     {
-      while (AddInterfaceBdrElements(iodata, smesh, face_to_be, comm) != 1)
+      while (AddInterfaceBdrElements(iodata, smesh, face_to_be, comm, fields) != 1)
       {
         // May require multiple calls due to early exit/retry approach.
       }
@@ -424,7 +466,7 @@ std::vector<int> GetDefaultConductivitySheetAttributes(
 }
 
 std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::Mesh> smesh,
-                                         MPI_Comm comm)
+                                         MPI_Comm comm, NodalFields *fields)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
   const auto &refinement = iodata.model.refinement;
@@ -444,6 +486,8 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   // resulting ParMesh inherits the NC structure with Nodes intact.
   if (use_amr && refinement.nonconformal && smesh)
   {
+    // The design velocities are kept: the mesh keeps its numbering, which
+    // NCMesh::OnMeshUpdated takes from it.
     smesh->EnsureNCMesh(true);
   }
 
@@ -502,6 +546,13 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     }
   }
 
+  // The design velocities are distributed with the mesh, read whole for them (see Load).
+  if (fields)
+  {
+    MFEM_VERIFY(!pmesh, "Design velocities need the mesh to be read whole!");
+    fields->Broadcast(comm);
+  }
+
   // Generate partitioning from the serial mesh on loading ranks. An invalid partitioning
   // file fails on all processes, since the others wait for their part of the mesh.
   std::unique_ptr<int[]> partitioning;
@@ -522,7 +573,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
 
   if (!pmesh && use_mesh_partitioner)
   {
-    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output);
+    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output, fields);
   }
   else if (!pmesh)
   {
@@ -533,6 +584,12 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
                         &node_comm);
     constexpr bool generate_edges = false, refine = true, fix_orientation = false;
+    std::vector<double> part_fields;
+    if (fields)
+    {
+      part_fields =
+          ScatterNodeParts(comm, node_comm, smesh.get(), partitioning.get(), *fields);
+    }
     std::string so;
     std::int64_t slen = 0;
     if (smesh)
@@ -571,15 +628,19 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     Mpi::Broadcast(smesh->GetNE(), partitioning.get(), 0, node_comm);
     MPI_Comm_free(&node_comm);
     pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
+    if (fields)
+    {
+      fields->SetPart(*pmesh, part_fields);
+    }
     smesh.reset();
   }
 
   return pmesh;
 }
 
-std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm)
+std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm, NodalFields *fields)
 {
-  return Partition(iodata, Load(iodata, comm), comm);
+  return Partition(iodata, Load(iodata, comm, true, fields), comm, fields);
 }
 
 double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm)
@@ -596,8 +657,21 @@ double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm 
   return Lc_local;
 }
 
-void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh)
+void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>> &mesh,
+                NodalFields *fields)
 {
+  // The design velocities follow the finest mesh, reassigned where its vertices are
+  // reordered.
+  auto Reorder = [fields](mfem::ParMesh &pmesh, const auto &change)
+  {
+    const auto record = fields ? fields->TakeRecord() : NodalFields::Record{};
+    change(pmesh);
+    if (fields)
+    {
+      fields->Reassign(pmesh, record);
+    }
+  };
+
   // Parallel uniform refinement only. Box / sphere region refinement happens in Load.
   MFEM_VERIFY(mesh.size() == 1,
               "Input mesh vector before refinement has more than a single mesh!");
@@ -617,7 +691,7 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
   {
     PalacePragmaDiagnosticPush
     PalacePragmaDiagnosticDisableDeprecated
-    mesh[0]->ReorientTetMesh();
+    Reorder(*mesh[0], [](mfem::ParMesh &pmesh) { pmesh.ReorientTetMesh(); });
     PalacePragmaDiagnosticPop
   }
 
@@ -628,8 +702,16 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
     if (mesh.capacity() > 1)
     {
       mesh.emplace_back(std::make_unique<mfem::ParMesh>(*mesh.back()));
+      if (fields)
+      {
+        fields->Copy(*mesh.back());
+      }
     }
     mesh.back()->UniformRefinement();
+    if (fields)
+    {
+      fields->Update();
+    }
   }
 
   // Simplex meshes need to be re-finalized in order to use local refinement (see
@@ -642,7 +724,8 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
     Mpi::Print("\nFlattening mesh sequence:\n Local mesh refinement will start from the "
                "final uniformly-refined mesh\n");
     mesh.erase(mesh.begin(), mesh.end() - 1);
-    mesh.back()->Finalize(refine, fix_orientation);
+    Reorder(*mesh.back(),
+            [&](mfem::ParMesh &pmesh) { pmesh.Finalize(refine, fix_orientation); });
   }
 
   // Prior to MFEM's PR #1046, the tetrahedral mesh required reorientation after all mesh
@@ -654,7 +737,7 @@ void RefineMesh(const IoData &iodata, std::vector<std::unique_ptr<mfem::ParMesh>
   {
     PalacePragmaDiagnosticPush
     PalacePragmaDiagnosticDisableDeprecated
-    mesh[0]->ReorientTetMesh();
+    Reorder(*mesh[0], [](mfem::ParMesh &pmesh) { pmesh.ReorientTetMesh(); });
     PalacePragmaDiagnosticPop
   }
 
@@ -3035,7 +3118,7 @@ double GetImbalanceRatio(const mfem::ParMesh &mesh)
 }
 
 double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
-                     MeshEntityCounts *out_counts)
+                     MeshEntityCounts *out_counts, NodalFields *fields)
 {
   BlockTimer bt0(Timer::REBALANCE);
   MPI_Comm comm = mesh->GetComm();
@@ -3048,6 +3131,10 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   if (ratio > tol && mesh->Nonconforming())
   {
     RebalanceRootAligned(*mesh, tol);
+    if (fields)
+    {
+      fields->Update();
+    }
   }
 
   if (iodata.model.refinement.save_adapt_mesh)
@@ -3119,7 +3206,7 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   {
     // Without access to a refinement tree, partitioning must be done on the root processor
     // and then redistributed.
-    RebalanceConformalMesh(mesh);
+    RebalanceConformalMesh(mesh, fields);
   }
   return ratio;
 }
@@ -3241,7 +3328,8 @@ void TransferHighOrderNodes(const mfem::Mesh &orig_mesh, mfem::Mesh &new_mesh,
 // deleted, where the maps give the index in the new mesh of each element, or -1 if deleted.
 void DeleteMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh,
                         const std::vector<int> &elem_delete_map, int new_ne,
-                        const std::vector<int> &bdr_elem_delete_map, int new_nbe)
+                        const std::vector<int> &bdr_elem_delete_map, int new_nbe,
+                        mesh::NodalFields *fields = nullptr)
 {
   MFEM_VERIFY(!orig_mesh->Nonconforming(),
               "Mesh element cleaning is not supported for nonconforming meshes!");
@@ -3281,6 +3369,10 @@ void DeleteMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh,
   if (orig_mesh->GetNodes())
   {
     TransferHighOrderNodes(*orig_mesh, *new_mesh, &elem_delete_map);
+  }
+  if (fields)
+  {
+    fields->TransferElements(*new_mesh, &elem_delete_map);
   }
   orig_mesh = std::move(new_mesh);
 }
@@ -3352,7 +3444,7 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
 }
 
 void CleanMesh(std::unique_ptr<mfem::Mesh> &orig_mesh,
-               const std::vector<int> &mat_attr_list)
+               const std::vector<int> &mat_attr_list, mesh::NodalFields *fields)
 {
   auto mat_marker = mesh::AttrToMarker(
       orig_mesh->attributes.Size() ? orig_mesh->attributes.Max() : 0, mat_attr_list, true);
@@ -3405,11 +3497,12 @@ void CleanMesh(std::unique_ptr<mfem::Mesh> &orig_mesh,
   {
     return;
   }
-  DeleteMeshElements(orig_mesh, elem_delete_map, new_ne, bdr_elem_delete_map, new_nbe);
+  DeleteMeshElements(orig_mesh, elem_delete_map, new_ne, bdr_elem_delete_map, new_nbe,
+                     fields);
 }
 
 void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex,
-                       bool make_hex)
+                       bool make_hex, mesh::NodalFields *fields)
 {
   if (!make_simplex && !make_hex)
   {
@@ -3417,6 +3510,22 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex
   }
   mfem::Mesh *mesh = orig_mesh.get();
   mfem::Mesh new_mesh;
+
+  // The element of the original mesh which each new element lies in, as
+  // mfem::Mesh::MakeSimplicial splits them.
+  mfem::Array<int> parents;
+  struct SimplicialMesh : public mfem::Mesh
+  {
+    mfem::Array<int> parents;
+    explicit SimplicialMesh(const mfem::Mesh &orig)
+    {
+      parents = MakeSimplicial_(orig, nullptr);
+      if (orig.GetNodes())
+      {
+        MakeHigherOrderSimplicial_(orig, parents);
+      }
+    }
+  };
 
   // Convert all element types to simplices.
   if (make_simplex)
@@ -3431,7 +3540,9 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex
           !element_types.has_pyramids,
           "Splitting mesh elements to simplices does not support pyramid elements yet!");
       int ne = mesh->GetNE();
-      new_mesh = mfem::Mesh::MakeSimplicial(*mesh);
+      SimplicialMesh simplicial(*mesh);
+      parents = simplicial.parents;
+      new_mesh = std::move(static_cast<mfem::Mesh &>(simplicial));
       Mpi::Print("Added {:d} elements to the mesh during conversion to simplices\n",
                  new_mesh.GetNE() - ne);
       mesh = &new_mesh;
@@ -3452,6 +3563,12 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex
                   "(tetrahedra) for now!");
       int ne = mesh->GetNE();
       new_mesh = mesh::MeshTetToHex(*mesh);
+      mfem::Array<int> hex_parents(new_mesh.GetNE());
+      for (int k = 0; k < hex_parents.Size(); k++)
+      {
+        hex_parents[k] = parents.Size() ? parents[k / 4] : k / 4;  // 4 hexahedra per tet
+      }
+      parents = std::move(hex_parents);
       Mpi::Print("Added {:d} elements to the mesh during conversion to hexahedra\n",
                  new_mesh.GetNE() - ne);
       mesh = &new_mesh;
@@ -3463,8 +3580,13 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex
   {
     return;
   }
-  orig_mesh = std::make_unique<mfem::Mesh>(std::move(new_mesh));  // Call move constructor
-  orig_mesh->FinalizeTopology();
+  auto split_mesh = std::make_unique<mfem::Mesh>(std::move(new_mesh));  // Move constructor
+  split_mesh->FinalizeTopology();
+  if (fields)
+  {
+    fields->TransferToChildren(*split_mesh, parents);
+  }
+  orig_mesh = std::move(split_mesh);
 }
 
 void ApplyPMLExtrusion(IoData &iodata, MPI_Comm comm)
@@ -4980,7 +5102,7 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
 namespace
 {
 
-void ReorderMeshElements(mfem::Mesh &mesh, bool print)
+void ReorderMeshElements(mfem::Mesh &mesh, bool print, mesh::NodalFields *fields)
 {
   mfem::Array<int> ordering;
   if constexpr (false)
@@ -5009,7 +5131,12 @@ void ReorderMeshElements(mfem::Mesh &mesh, bool print)
   {
     // (Faster) Hilbert reordering.
     mesh.GetHilbertElementOrdering(ordering);
+    const auto record = fields ? fields->TakeRecord() : mesh::NodalFields::Record{};
     mesh.ReorderElements(ordering);
+    if (fields)
+    {
+      fields->Reassign(mesh, record);
+    }
   }
 }
 
@@ -5186,7 +5313,8 @@ struct UnorderedPairHasher
 };
 
 int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_mesh,
-                            std::unordered_map<int, int> &face_to_be, MPI_Comm comm)
+                            std::unordered_map<int, int> &face_to_be, MPI_Comm comm,
+                            mesh::NodalFields *fields)
 {
   // By default, interior boundaries with boundary conditions applying to each side
   // separately are cracked, as well as impedance and conductivity sheets modeled as two
@@ -5406,7 +5534,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
         // complexity and making use of conformal simplex refinement seems good enough for
         // most use cases.
         int ne = orig_mesh->GetNE();
-        SplitMeshElements(orig_mesh, true, false);
+        SplitMeshElements(orig_mesh, true, false, fields);
         if (ne != orig_mesh->GetNE())
         {
           face_to_be.clear();
@@ -5450,11 +5578,20 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
             // refinement target the interior boundary (we don't care about preserving the
             // refinement hierarchy).
             constexpr bool refine = true, fix_orientation = false;
+            const auto record = fields ? fields->TakeRecord() : mesh::NodalFields::Record{};
             EdgeRefinementMesh ref_mesh(std::move(*orig_mesh), coarse_crack_edge_to_be);
             ref_mesh.Finalize(refine, fix_orientation);
             *orig_mesh = std::move(ref_mesh);
+            if (fields)
+            {
+              fields->Reassign(*orig_mesh, record);
+            }
           }
           orig_mesh->GeneralRefinement(refinements, 0);
+          if (fields)
+          {
+            fields->Update();
+          }
         }
         else
         {
@@ -5471,6 +5608,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
           {
             split_edges.emplace_back(edge.first, edge.second);
           }
+          MFEM_VERIFY(!fields, "Design velocities are not available on periodic meshes!");
           mesh::LocalEdgeSplit(orig_mesh, split_edges);
         }
         new_ne_ref += orig_mesh->GetNE() - ne;
@@ -5857,6 +5995,10 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
   {
     TransferHighOrderNodes(*orig_mesh, *new_mesh);
   }
+  if (fields)
+  {
+    fields->TransferElements(*new_mesh);
+  }
 
   // If we have added cracks for interior boundary elements, apply a very very small
   // perturbation to separate the duplicated boundary elements on either side and prevent
@@ -6055,10 +6197,9 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   return partitioning;
 }
 
-std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
-                                              std::unique_ptr<mfem::Mesh> &smesh,
-                                              const int *partitioning,
-                                              const std::string &output_dir)
+std::unique_ptr<mfem::ParMesh>
+DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *partitioning,
+               const std::string &output_dir, mesh::NodalFields *fields)
 {
   // Take a serial mesh and partitioning on the root process and construct the global
   // parallel mesh. For now, prefer the MPI-based version to the file IO one. When
@@ -6071,8 +6212,19 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
   {
     mfem::MeshPartitioner partitioner(*smesh, Mpi::Size(comm),
                                       const_cast<int *>(partitioning));
+    // The design velocities of each part follow its mesh, with the same tag. Each process
+    // receives them before it builds its mesh, so that they are sent one part at a time.
     std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
     std::vector<std::string> so;
+    std::vector<double> root_fields;
+    std::vector<std::vector<int>> part_elements(fields ? Mpi::Size(comm) : 0);
+    if (fields)
+    {
+      for (int e = 0; e < smesh->GetNE(); e++)
+      {
+        part_elements[partitioning ? partitioning[e] : 0].push_back(e);
+      }
+    }
     so.reserve(Mpi::Size(comm));
     for (int i = 0; i < Mpi::Size(comm); i++)
     {
@@ -6091,11 +6243,35 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
                     "Overflow error distributing parallel mesh!");
         MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
       }
+      if (fields)
+      {
+        auto part_fields = fields->ExtractPart(part_elements[i]);
+        std::vector<int>().swap(part_elements[i]);
+        if (i == 0)
+        {
+          root_fields = std::move(part_fields);
+        }
+        else
+        {
+          int flen = static_cast<int>(part_fields.size());
+          MFEM_VERIFY(part_fields.size() == static_cast<std::size_t>(flen),
+                      "Overflow error distributing the design velocities!");
+          MPI_Send(part_fields.data(), flen, MPI_DOUBLE, i, i, comm);
+        }
+      }
+    }
+    if (fields)
+    {
+      fields->Release();
     }
     smesh.reset();
     std::istringstream fi(so[0]);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
+    if (fields)
+    {
+      fields->SetPart(*pmesh, root_fields);
+    }
     MPI_Waitall(static_cast<int>(send_requests.size()), send_requests.data(),
                 MPI_STATUSES_IGNORE);
   }
@@ -6108,14 +6284,80 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
     MPI_Get_count(&status, MPI_CHAR, &rlen);
     si.resize(rlen);
     MPI_Recv(si.data(), rlen, MPI_CHAR, 0, Mpi::Rank(comm), comm, MPI_STATUS_IGNORE);
+    std::vector<double> part_fields;
+    if (fields)
+    {
+      MPI_Probe(0, Mpi::Rank(comm), comm, &status);
+      MPI_Get_count(&status, MPI_DOUBLE, &rlen);
+      part_fields.resize(rlen);
+      MPI_Recv(part_fields.data(), rlen, MPI_DOUBLE, 0, Mpi::Rank(comm), comm,
+               MPI_STATUS_IGNORE);
+    }
     std::istringstream fi(si);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
+    if (fields)
+    {
+      fields->SetPart(*pmesh, part_fields);
+    }
   }
   return pmesh;
 }
 
-void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
+std::vector<double> ScatterNodeParts(MPI_Comm comm, MPI_Comm node_comm,
+                                     const mfem::Mesh *smesh, const int *partitioning,
+                                     mesh::NodalFields &fields)
+{
+  const int rank = Mpi::Rank(comm), node_rank = Mpi::Rank(node_comm);
+  std::vector<int> ranks(Mpi::Root(node_comm) ? Mpi::Size(node_comm) : 0);
+  MPI_Gather(&rank, 1, MPI_INT, ranks.data(), 1, MPI_INT, 0, node_comm);
+  std::vector<double> part;
+  if (Mpi::Root(node_comm))
+  {
+    // The elements of the part of each process of the node, sent one part at a time.
+    std::vector<int> node_ranks(Mpi::Size(comm), -1);
+    for (int r = 0; r < Mpi::Size(node_comm); r++)
+    {
+      node_ranks[ranks[r]] = r;
+    }
+    std::vector<std::vector<int>> elements(Mpi::Size(node_comm));
+    for (int e = 0; e < smesh->GetNE(); e++)
+    {
+      if (const int r = node_ranks[partitioning ? partitioning[e] : 0]; r >= 0)
+      {
+        elements[r].push_back(e);
+      }
+    }
+    for (int r = 0; r < Mpi::Size(node_comm); r++)
+    {
+      auto data = fields.ExtractPart(elements[r]);
+      std::vector<int>().swap(elements[r]);
+      if (r == 0)
+      {
+        part = std::move(data);
+        continue;
+      }
+      const int len = static_cast<int>(data.size());
+      MFEM_VERIFY(data.size() == static_cast<std::size_t>(len),
+                  "Overflow error distributing the design velocities!");
+      MPI_Send(data.data(), len, MPI_DOUBLE, r, r, node_comm);
+    }
+    fields.Release();
+  }
+  else
+  {
+    MPI_Status status;
+    int len;
+    MPI_Probe(0, node_rank, node_comm, &status);
+    MPI_Get_count(&status, MPI_DOUBLE, &len);
+    part.resize(len);
+    MPI_Recv(part.data(), len, MPI_DOUBLE, 0, node_rank, node_comm, MPI_STATUS_IGNORE);
+  }
+  return part;
+}
+
+void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh,
+                            mesh::NodalFields *fields)
 {
   // Write the parallel mesh to a stream as a serial mesh, then read back in and partition
   // using METIS.
@@ -6138,12 +6380,19 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
   }
   else
   {
-    // Directly ingest the generated Mesh and release the no longer needed memory.
+    // Directly ingest the generated Mesh and release the no longer needed memory. The
+    // design velocities are gathered at their positions, to be reassigned once the serial
+    // mesh is finalized.
+    const auto record = fields ? fields->GatherRecord() : mesh::NodalFields::Record{};
     smesh = std::make_unique<mfem::Mesh>(pmesh->GetSerialMesh(0));
     if (Mpi::Root(comm))
     {
       smesh->FinalizeTopology(generate_bdr);
       smesh->Finalize(refine, fix_orientation);
+      if (fields)
+      {
+        fields->Reassign(*smesh, record);
+      }
     }
     else
     {
@@ -6157,10 +6406,11 @@ void RebalanceConformalMesh(std::unique_ptr<mfem::ParMesh> &pmesh)
   {
     partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), "", false);
   }
-  pmesh = DistributeMesh(comm, smesh, partitioning.get());
+  pmesh = DistributeMesh(comm, smesh, partitioning.get(), "", fields);
 }
 
-void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh)
+void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh,
+                  mesh::NodalFields *fields)
 {
   int max_region_ref_levels = 0;
   for (const auto &box : refinement.GetBoxes())
@@ -6282,6 +6532,10 @@ void RegionRefine(const config::RefinementData &refinement, mfem::Mesh &mesh)
     // For tensor element meshes the refinement may make the mesh nonconforming (adds
     // hanging nodes).
     mesh.GeneralRefinement(refinements, -1);
+    if (fields)
+    {
+      fields->Update();
+    }
   }
 }
 
