@@ -163,14 +163,13 @@ def number(rec, kind):
 
 
 def junction_gap_record(base, built):
-    """P10c in the build record: the class (its inputs stay in the base record), the K-160 flag of the class (5.3; K's
-    use is the drive set's), whether the gapgrade trigger held; and the departures: 'D-jgap-1' (5.7) for every model of
-    the class that builds."""
+    """P10c in the build record: the class (its inputs stay in the base record), whether the gapgrade trigger held; and the
+    departures: 'D-jgap-1' (5.7) for every model of the class that builds (its K is the one count: P10BC-R85 (3))."""
     jg = (base or {}).get("junction_gap")
     if jg is None:
         return None, []
     rec = {"class": jg["class"], "by_sentence": jg["by_sentence"],   # no port clause (P10BC-R41)
-           "K_160_by_class": jg["class"], "gapgrade_trigger": base.get("junction_gap_trigger", False)}
+           "gapgrade_trigger": base.get("junction_gap_trigger", False)}
     return rec, [recipe.JGAP_DEPARTURE] if built and jg["class"] else []
 
 

@@ -18,6 +18,7 @@ from sections2d import drive as DV
 from sections2d import gates2d as GT
 from sections2d import mesh2d as MH
 from sections2d import smp as S
+from sections2d import store as ST
 from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import of_record
 
@@ -216,12 +217,15 @@ class RuleTest(unittest.TestCase):
         # commit A6: a curved SMP is built through axisym.py (test_axisym.py)
         self.assertIsNone(B.refusal(chip(kappa=0.05)))
 
-    def test_the_mode_count_rule(self):
-        self.assertEqual(B.mode_count(chip()), 80)
+    def test_the_one_mode_count(self):
+        """P10BC-R85 (3): every section takes the one count (the K sentence's tests, 80 or 160 by its two triggers, were
+        removed with it: CHANGELOG); its cause the one count's, whatever the section holds."""
+        self.assertFalse(hasattr(B, "mode_count") or hasattr(B, "mode_triggers"))
+        self.assertEqual((B.MODE_COUNT, B.Recipe().K), (160, None))   # None: the one count
         other = {"g": 4.8, "intervals": [[-5.7, 5.7, "top"]]}
-        self.assertEqual(B.mode_count(chip(facing=other)), 160)
-        gap = [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [2.9, 5.7, "q2"]]
-        self.assertEqual(B.mode_count(chip(own=gap)), 160)  # 0.3 um < 0.25 R = 0.475 um
+        gap = [[-5.7, -2.0, "gnd"], [0.0, 2.6, "sig"], [2.9, 5.7, "q2"]]   # 0.3 um < 0.25 R: the sentence's junction gap
+        for smp in (chip(), chip(facing=other), chip(own=gap)):
+            self.assertEqual((ST.k_cause(smp, 160), ST.k_cause(smp, 80)), ("UNDECIDED", "NONE"))
 
     def test_a_device_drive_is_written_in_the_reference_gauge(self):
         smp = chip()  # groups: 0 the ground (the reference), 1 the strip (OWN)

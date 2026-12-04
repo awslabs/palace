@@ -28,8 +28,8 @@ import time
 
 import numpy as np
 
-from . import entrycheck, legread, traces
-from .drive import k_of_inputs, wall_sha256
+from . import entrycheck, legread, recipe, traces
+from .drive import wall_sha256
 from .recipe import (GAP_CHECK_BARS, GAP_CHECK_DIVISOR, GAP_CHECK_TAG, GAP_CHECK_WORDS, JGAP_MA_UNCERTAINTY, PROFILE_NAMES,
                      RECIPE_VERSION)
 
@@ -584,11 +584,11 @@ def drive_refusal(basis):
 
 
 def k_of(drive, refused, P):
-    """P10BC-R53, R54: the (K, K_cause, K_check) stored. The builder's (K, K_cause) = the K sentence of the drive set's (or its
-    refusal's) recorded inputs (devcut.drive.k_of_inputs), as it recorded them (else K-SENTENCE); with the problem's record
+    """P10BC-R53, R54: the (K, K_cause, K_check) stored. The builder's (K, K_cause) = THE ONE COUNT (devcut.recipe.MODE_COUNT,
+    MODE_COUNT_CAUSE: P10BC-R85 (3)), as the drive set (or its refusal) recorded it (else K-COUNT); with the problem's record
     (the product's): the larger K, the cause of the side that gave it (the product's on a tie), K_check {product, builder,
     word AGREE|DISAGREE}, the drive set built with it (a record above the drive set's K: K-RECORD, P10BC-R59; else
-    K-SENTENCE); no builder evaluation: the record's; none: NO-K."""
+    K-COUNT); no builder evaluation: the record's; none: NO-K."""
     src = drive if drive is not None else refused if refused and "K" in refused else None
     prod = None if P.get("K") is None else (P["K"], P["K_cause"])
     if src is None:
@@ -597,8 +597,9 @@ def k_of(drive, refused, P):
         return prod[0], prod[1], None
     chk = src.get("K_check")
     b = (chk["builder"]["K"], chk["builder"]["K_cause"]) if chk else (src["K"], src["K_cause"])
-    if "k_inputs" not in src or b != k_of_inputs(src["k_inputs"]):
-        raise InputRefused("K-SENTENCE: the builder's K %r %r is not the K sentence of its recorded inputs" % b)
+    if b != (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE):
+        raise InputRefused("K-COUNT: the builder's K %r %r is not the one count %r %r" % (
+            b + (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE)))
     want = b if prod is None else prod if prod[0] >= b[0] else b
     check = None if prod is None else {"product": {"K": prod[0], "K_cause": prod[1]}, "builder": {"K": b[0], "K_cause": b[1]},
                                         "word": "AGREE" if prod == b else "DISAGREE"}
@@ -606,7 +607,7 @@ def k_of(drive, refused, P):
         raise InputRefused("K-RECORD: the problem's K record %r %r is above the drive set's K %r" % (
             prod[0], prod[1], drive["K"]))
     if drive is not None and ((drive["K"], drive["K_cause"]) != want or chk != check):
-        raise InputRefused("K-SENTENCE: the drive set's K %r %r is not the larger of its record and its sentence %r" % (
+        raise InputRefused("K-COUNT: the drive set's K %r %r is not the larger of its record and the one count %r" % (
             drive["K"], drive["K_cause"], want))
     return want[0], want[1], check
 

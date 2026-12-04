@@ -33,6 +33,7 @@ from limit import exponents as LE
 from limit import forms as LF
 from limit import stamps as LS
 from limit.profile import INTERFACE_TYPES, Drawn, ProfileRefused
+from devcut.recipe import MODE_COUNT   # P10BC-R85 (3): the one mode count of every stored model, 3D and sections
 
 from . import axisym as AX
 from . import config2d as CF
@@ -87,7 +88,8 @@ class Palace:
 class Recipe:
     """The library's choices stamped on the entry: the limit form and its levels (coarse to
     fine, each the half of the one before), the thin-leg option, the convergence bar, the
-    family tail (FAMILY-TAIL only), the order, the mode count (None: S1.60's rule)."""
+    family tail (FAMILY-TAIL only), the order, the mode count (None: THE ONE COUNT, devcut.recipe.MODE_COUNT: P10BC-R85
+    (3); S1.60's sentence decides nothing)."""
 
     limit_form: str = "THEORY"
     levels_um: tuple = LEVELS_UM
@@ -99,25 +101,6 @@ class Recipe:
     keep_mesh: bool = False
     devices: list = field(default_factory=list)
     wall_served: bool = None  # None: smp.WALL_SECTIONS_SERVED; True: a measurement (N1)
-
-
-def mode_triggers(smp):
-    """S1.60's triggers read for sections: (a junction gap: two groups' own-sheet metal lie
-    < 0.25 R apart, metal of the other plane: the facing sheet carries a group other than
-    ground)."""
-    kinds = {g["id"]: g["kind"] for g in smp["groups"]}
-    far = smp["facing"]["intervals"] if smp["facing"] else []
-    other = any(kinds[gr] != "GROUND" for _, _, _, gr in far)
-    own = smp["own"]
-    jg = any(
-        b[0] - a_[1] < 0.25 * smp["R"] and a_[3] != b[3] for a_, b in zip(own[:-1], own[1:])
-    )
-    return jg, other
-
-
-def mode_count(smp):
-    """The wall modes K: 160 where either trigger holds, else 80."""
-    return 160 if any(mode_triggers(smp)) else 80
 
 
 def write_sources(smp, kn, lift, Z, tdir, devices=()):
@@ -414,7 +397,7 @@ def drive_set(smp, out, recipe):
     """The knots, lifts and modes of the SMP, written as DataFiles (kn, lift, Z, w, src)."""
     kn = DV.knots(smp)
     lift = DV.lifts(kn, smp)
-    Z, w = DV.modes(kn, mode_count(smp) if recipe.K is None else recipe.K)
+    Z, w = DV.modes(kn, MODE_COUNT if recipe.K is None else recipe.K)
     src = write_sources(smp, kn, lift, Z, os.path.join(out, "traces"), recipe.devices)
     return kn, lift, Z, w, src
 
@@ -482,9 +465,9 @@ def run_attempts(smp, out, kn, src, recipe, palace, nd):
 def build(smp, out, recipe=None, palace=None, station=None):
     """Build one section model into the work directory out; returns its build record.
     station: the representative station's record (stations.record; P10AE-R32): where its K
-    is above the builder's own (S1.60), the build takes the larger (P10BC-R42)."""
+    is above the builder's own (the one count), the build takes the larger (P10BC-R42)."""
     recipe = recipe or Recipe()
-    if station is not None and recipe.K is None and station["K"] > mode_count(smp):
+    if station is not None and recipe.K is None and station["K"] > MODE_COUNT:
         recipe = replace(recipe, K=int(station["K"]))
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
@@ -497,7 +480,7 @@ def build(smp, out, recipe=None, palace=None, station=None):
     if station is not None:
         rec["station"] = dict(station)
     refused = refusal(smp, recipe.wall_served)
-    rows = len(smp["groups"]) - 1 + (mode_count(smp) if recipe.K is None else recipe.K)
+    rows = len(smp["groups"]) - 1 + (MODE_COUNT if recipe.K is None else recipe.K)
     if refused is None and rows > DV.CHECK_ROWS_MAX:  # F4's precondition (SCH-R47)
         refused = ("CHECK-ROWS", "%d basis rows: above %d" % (rows, DV.CHECK_ROWS_MAX))
     if refused is not None:

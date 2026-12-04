@@ -10,13 +10,12 @@ import os
 
 import numpy as np
 
-from devcut import configure, drive, entrycheck, traces
+from devcut import configure, drive, entrycheck, recipe, traces
 from devcut.tests import synth_wall as sw
 
-R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
+R, K, KC, TYPES = 1.9, recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, ("SA", "MS", "MA")   # P10BC-R85 (3): the one count
 LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025, "gapcheck": 0.01}   # gapcheck: NL-R13
-K_INPUTS = {"junction_gap": {"class": False}, "other_plane_area_um2": {}, "own": [1], "planes_z": [0.0],
-            "box": [0.0, 0.0, 10.0, 10.0]}          # the K sentence's inputs: K 80, NONE
+K_INPUTS = {"own": [1], "planes_z": [0.0], "box": [0.0, 0.0, 10.0, 10.0]}   # the drive set's inputs (drive.wall_inputs)
 
 
 def basis():
@@ -54,11 +53,11 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     groups = [{"group": 0, "kind": "GROUND", "served": False, "sheets": [0], "conductor": 0, "device_conductor": 0},
               {"group": 1, "kind": "OWN", "served": True, "sheets": [0], "conductor": 1, "device_conductor": 7}]
     comps = drive.wall_refusal(X, T, g, sh, 2)
-    dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": "NONE", "rows": rows, "groups": groups,
+    dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": KC, "rows": rows, "groups": groups,
                                                      "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0},
                                                      "wall_sha256": drive.wall_sha256(X, T, g, sh), "wall_vertices": len(X),
                                                      "wall_triangles": len(T), "k_inputs": K_INPUTS,
-                                                     "K_check": drive.k_stored(K, "NONE", {"K": K, "K_cause": "NONE"} if
+                                                     "K_check": drive.k_stored(K, KC, {"K": K, "K_cause": KC} if
                                                                                problem_version == 2 else {})[2]})
     man = [(n, hashlib.sha256(b).hexdigest()) for n, b in traces.trace_bodies(X, T, g, V, C)]
     if staged:
@@ -124,7 +123,7 @@ def bind(mdir, problem):
 
 
 PLAN_PROBLEM = {"readings": [{"tag": "synthetic", "S": [[0.0, 0.0], [1.0, 0.0]]}],     # a stand-in of the plan's bytes
-                "frames": [{"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]]}], "K": K, "K_cause": "NONE", "K_grow": 0.0}
+                "frames": [{"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]]}], "K": K, "K_cause": KC, "K_grow": 0.0}
 PLAN = {"rank": 7, "problem": PLAN_PROBLEM}            # the plan row's part (W16)
 
 
@@ -135,7 +134,7 @@ def page_problem():
             "zf": None, "dz_R": None, "A": [], "B": [], "lab": [], "cond": [], "own": [1], "ground": [0],
             "profile": dict(zip(("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius"),
                                 (0.1, 0.05, 90.0, 0.0, 0.0))), "owned": [], "members": [], "substrate_side": -1, "K": K,
-            "K_cause": "NONE", "K_grow": 0.0, "device": {"mesh_sha256": "0" * 64, "config_sha256": "0" * 64}}
+            "K_cause": KC, "K_grow": 0.0, "device": {"mesh_sha256": "0" * 64, "config_sha256": "0" * 64}}
 
 
 def write_leg(d, rows, q, C, slots):

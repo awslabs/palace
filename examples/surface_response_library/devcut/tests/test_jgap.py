@@ -53,7 +53,7 @@ class TestClass(unittest.TestCase):
         c = jgap.junction_gap_class(pset, R)
         self.assertEqual((c["class"], c["by_sentence"]), (False, False))
         self.assertFalse([k for k in c if "port" in k])
-        self.assertEqual(recipe.JGAP_K, 160)
+        self.assertFalse(hasattr(recipe, "JGAP_K"))   # P10BC-R85 (3): the class's own count is the one count
         old = dict(facts, port_squares=[square(0.4 * R)])
         self.assertFalse(jgap.gapgrade_trigger(G4_ONLY, old, pset, dict(c, **{"class": True}), R))
 
@@ -100,12 +100,13 @@ class TestTrigger(unittest.TestCase):
 
 
 class TestBuildRecord(unittest.TestCase):
-    def test_m14_the_class_flags_K_160_and_d_jgap_1_on_every_built_model_of_the_class(self):
+    def test_m14_the_class_and_d_jgap_1_on_every_built_model_of_the_class(self):
         for gap, built, want in ((0.1 * R, True, ["D-jgap-1"]), (0.1 * R, False, []), (0.4 * R, True, [])):
             base = {"junction_gap": jgap.junction_gap_class(cut(gap)[0], R), "junction_gap_trigger": False}
             rec, dep = build.junction_gap_record(base, built)
             cls = gap < 0.25 * R
-            self.assertEqual((rec["class"], rec["K_160_by_class"], dep), (cls, cls, want))
+            self.assertEqual((rec["class"], dep), (cls, want))
+            self.assertNotIn("K_160_by_class", rec)   # P10BC-R85 (3): no K of the class
             self.assertNotIn("by_port", rec)  # P10BC-R41
         self.assertEqual(build.junction_gap_record(None, False), (None, []))  # no base record: no class read
 

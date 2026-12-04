@@ -241,7 +241,7 @@ class BuildLibrary(unittest.TestCase):
         shutil.rmtree(os.path.join(mdir, "drive"))
         r = bl.drive.Refused("NO-SHEET-CONTACT", "planted")
         box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}       # P10BC-R54: what the drive set computed is kept
-        r.computed = {"K": 160, "K_cause": "JUNCTION-GAP", "k_inputs": dict(se.K_INPUTS, junction_gap={"class": True}), "box": box}
+        r.computed = {"K": se.K, "K_cause": se.KC, "k_inputs": se.K_INPUTS, "box": box}   # the one count (P10BC-R85 (3))
         with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
                 mock.patch.object(bl.drive, "make", side_effect=r):
             rc, out = run(["configure", "--model", mdir, "--problem", prob])
@@ -255,7 +255,7 @@ class BuildLibrary(unittest.TestCase):
         e = entry.load(os.path.join(target, "entry.json"))
         nb = e["not_built"]
         self.assertEqual((word, sha, nb["cause"], nb["chain"]), ("NOT-BUILT", "-", "CONDUCTORS", ["drive:NO-SHEET-CONTACT"]))
-        self.assertEqual((e["K"], e["K_cause"], e["box"]), (160, "JUNCTION-GAP", box))
+        self.assertEqual((e["K"], e["K_cause"], e["box"]), (160, "UNDECIDED", box))
 
     def test_more_than_256_rows_end_the_configure_step_and_are_stored_not_built_check_rows(self):  # SCH-R47, X2
         mdir, prob, _ = se.write_model(self.tmp)
@@ -264,7 +264,7 @@ class BuildLibrary(unittest.TestCase):
         shutil.rmtree(os.path.join(mdir, "drive"))
         r = bl.drive.Refused("CHECK-ROWS", "257 basis rows (G 98 - 1 + K 160) above F4's 256")
         box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}
-        r.computed = {"K": 80, "K_cause": "NONE", "k_inputs": se.K_INPUTS, "box": box}
+        r.computed = {"K": se.K, "K_cause": se.KC, "k_inputs": se.K_INPUTS, "box": box}
         with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
                 mock.patch.object(bl.drive, "make", side_effect=r):
             rc, out = run(["configure", "--model", mdir, "--problem", prob])

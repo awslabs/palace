@@ -5,8 +5,8 @@ mesh_model.py): every number is a named constant here, printed in every build re
 IT (bld-cut's recipe of record was reachable only through E6_G7_BAR and BLDCUT_VCZ_RATIO: review MINOR-2). The numbers are
 microns tied to the stamped process of the profile of record (S2.8): a problem of another profile is refused by name (C3);
 another profile's recipe is P10e's. The gates' bars are devcut.gates' constants (G7 1.12 R, G8 5.2 M). P10c (5.3): the
-junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds, is
-flagged K 160 and carries the named departure D-jgap-1. THE WINDOW SETBACK IS OPEN (ME-R23 (b)): the cut's box keeps its
+junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds and
+carries the named departure D-jgap-1; its K is the one mode count of every model (MODE_COUNT, P10BC-R85 (3)). THE WINDOW SETBACK IS OPEN (ME-R23 (b)): the cut's box keeps its
 walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68 um); that setback missed its 1 % on both
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
@@ -44,7 +44,12 @@ VZONE_SIZE_R, VZONE_HALF_R, VZONE_MIN_TURN_DEG = 0.85, 2.0, 10.0
 # alone: 'capwidth' = the base numbers + the thick mesher's keyword capped_cell_width (rule F3's capped pair measured by its
 # row height alone, at F3's own ratio); the same retry at a corner level; a capwidth attempt's levels keep it
 CAPWIDTH_RETRY_TAG = "capwidth"
-JGAP_K = 160  # the junction-gap class's mode count (5.3; flagged in the build record; K's use is the drive set's)
+# P10BC-R85 (3), ME-R41 (3), ME-R43 (1), decision 2535: ONE MODE COUNT for every stored model, 3D and sections (the wall
+# modes K of every drive set; sections2d reads this constant): the K sentence of S1.60 (160 for the junction-gap class or
+# other-plane metal in the box, else 80) decides nothing. Basis: the model-error lane's sessions 12-13 (the model of the
+# ruled depth and wall bound at 160 modes: truncation 0.20 / 0.22 / 0.19 %, every family within 0.22 %; 0.3 % bar).
+MODE_COUNT = 160
+MODE_COUNT_CAUSE = "UNDECIDED"   # P6-R54 (A): the one count's K_cause until the page's install round (then ONE-COUNT)
 JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of every model of the class that builds
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
 VERTEX_COLUMN_Z_RATIO = 16.0  # rule F3 in every thick mesh (the measured sliver law; bld-cut RESULT l.54-67)
@@ -137,7 +142,8 @@ def constants():
     """every number of the recipe, for the build record (C6)."""
     return {"recipe_version": RECIPE_VERSION, "profile": dict(zip(PROFILE_NAMES, PROFILE_OF_RECORD)),
             "recipes": {k: list(v) for k, v in RECIPES.items()}, "retry_on": sorted(RETRY_ON), "retry_tag": RETRY_TAG,
-            "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG, "jgap_K": JGAP_K,
+            "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG,
+            "mode_count": MODE_COUNT, "mode_count_cause": MODE_COUNT_CAUSE,
             "jgap_departure": JGAP_DEPARTURE, "vzone_retry_tag": VZONE_RETRY_TAG, "vzone_size_R": VZONE_SIZE_R,
             "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG, "capwidth_retry_tag": CAPWIDTH_RETRY_TAG,
             "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR,

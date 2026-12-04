@@ -49,6 +49,7 @@ import numpy as np
 
 from limit import exponents as LE
 from limit import stamps as LS
+from devcut.recipe import MODE_COUNT, MODE_COUNT_CAUSE   # P10BC-R85 (3): the one count and its one cause
 
 from . import build as B
 from . import drive as DV
@@ -233,16 +234,11 @@ def groups_field(smp, order):
 
 
 def k_cause(smp, K):
-    """B: why K is 160 (S1.60's triggers read for sections, build.mode_triggers), NONE at
-    80."""
-    if K not in (80, 160):
+    """B: the builder's K_cause: the one count's (devcut.recipe.MODE_COUNT_CAUSE, P10BC-R85 (3)) at the one count, NONE at
+    80 (a recipe's explicit K); S1.60's triggers decide nothing."""
+    if K not in (80, MODE_COUNT):
         raise ValueError("REFUSED-INPUT K %r: the page stores 80 or 160 (B)" % K)
-    jgap, other = B.mode_triggers(smp)
-    cause = "BOTH" if jgap and other else "JUNCTION-GAP" if jgap else "OTHER-PLANE-METAL"
-    cause = cause if (jgap or other) else "NONE"
-    if (K == 160) != (cause != "NONE"):
-        raise ValueError("REFUSED-INPUT K %d with the triggers %s" % (K, cause))
-    return cause
+    return MODE_COUNT_CAUSE if K == MODE_COUNT else "NONE"
 
 
 def station_record(station, rec, smp):
@@ -273,7 +269,7 @@ def station_record(station, rec, smp):
         raise ValueError(
             "K-RECORD: K %r with K_cause %r" % (station["K"], station["K_cause"])
         )
-    own = B.mode_count(smp)
+    own = MODE_COUNT
     builder = {"K": own, "K_cause": k_cause(smp, own)}
     product = {"K": station["K"], "K_cause": station["K_cause"]}
     K = rec.get("K", own)

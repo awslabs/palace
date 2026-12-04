@@ -181,12 +181,12 @@ class StoreTest(unittest.TestCase):
             list(A.keys()),
             ["xy", "s", "group", "L", "Z", "w", "Q_s0_SA", "Q_s0_MS", "Q_s0_MA"] + checks,
         )
-        # groups: 0 the ground (the reference), 1 the strip; one lift, then the 80 modes
+        # groups: 0 the ground (the reference), 1 the strip; one lift, then the 160 modes (the one count)
         self.assertEqual([g["kind"] for g in e["groups"]], ["GROUND", "OWN"])
         np.testing.assert_array_equal(A["L"], arr["L"].T)
         np.testing.assert_array_equal(A["Q_s0_SA"], arr["SA@served"])
-        np.testing.assert_array_equal(A["C"], DV.check_weights(1, 80))  # F4 (SCH-R49)
-        self.assertEqual(A["QX_s0_SA"].shape, (2, 81))
+        np.testing.assert_array_equal(A["C"], DV.check_weights(1, 160))  # F4 (SCH-R49)
+        self.assertEqual(A["QX_s0_SA"].shape, (2, 161))
         self.assertEqual(e["name"].split("/")[2], ST.RECIPE_VERSION)  # F6: p10a-2.0.0
         self.assertEqual(
             e["limit"],
@@ -238,9 +238,10 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(
             (e["key"], e["recorded"]["metal_definition"]), (S.sha(bare), "planted 1")
         )
-        check = json.loads(_records(d)["build.json"])["K_check"]
-        want = {"K": 80, "K_cause": "NONE"}
-        self.assertEqual(check, {"product": want, "builder": want, "word": "AGREE"})
+        check = json.loads(_records(d)["build.json"])["K_check"]   # the record's 80 under the one count: DISAGREE
+        self.assertEqual(check, {"product": {"K": 80, "K_cause": "NONE"}, "builder": {"K": 160, "K_cause": "UNDECIDED"},
+                                 "word": "DISAGREE"})
+        self.assertEqual((e["K"], e["K_cause"]), (160, "UNDECIDED"))
 
     def test_a_write_without_its_station_record_is_refused_by_the_page_names(self):
         """P10AE-R31, R32: no record, a side not -1 / +1 (SHEET-SIDE; the fold's set of both
@@ -261,7 +262,6 @@ class StoreTest(unittest.TestCase):
             (dict(REC, K_grow=float("nan")), 0, None, "K-RECORD"),
             (dict(REC, K=160), 0, None, "K-RECORD"),
             (dict(REC, source="base13-sr1"), 0, None, "K-RECORD"),
-            (dict(REC, K=160, K_cause="UNDECIDED"), 0, None, "K-RECORD"),
             (REC, 0, {"cut": "ALONG"}, "BOX"),
             (REC, True, None, "RANK"),
         ):
@@ -284,10 +284,11 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual((row, "sections" in os.listdir(store)), (None, False))
 
-    def test_a_record_K_above_the_builders_is_built_and_checked_DISAGREE(self):
-        """P10BC-R42 for sections (P10AE-R32): a record's K 160 (UNDECIDED) above the
-        builder's own 80: built with 160, stored K 160 with the product's cause, K_check
-        DISAGREE."""
+    def test_a_record_K_at_the_one_count_is_built_and_checked_AGREE(self):
+        """P10BC-R42 for sections (P10AE-R32) under the one count (P10BC-R85 (3)): a record's
+        K 160 (UNDECIDED) = the builder's own: built with 160, stored K 160 UNDECIDED, K_check
+        AGREE (a record above the builder's own cannot arise: the builder holds the one
+        count; the case of a record above a built 80 left with the K sentence)."""
         station = dict(REC, K=160, K_cause="UNDECIDED")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
         work = os.path.join(self.tmp, "k160")
@@ -301,9 +302,9 @@ class StoreTest(unittest.TestCase):
             e = json.load(f)
         check = json.loads(_records(os.path.join(store, row["name"]))["build.json"])
         self.assertEqual(
-            (e["K"], e["K_cause"], check["K_check"]["word"]), (160, "UNDECIDED", "DISAGREE")
+            (e["K"], e["K_cause"], check["K_check"]["word"]), (160, "UNDECIDED", "AGREE")
         )
-        self.assertEqual(check["K_check"]["builder"], {"K": 80, "K_cause": "NONE"})
+        self.assertEqual(check["K_check"]["builder"], {"K": 160, "K_cause": "UNDECIDED"})
 
     def test_not_built_builds_are_stored_with_their_basis_only(self):
         # one profile a library (S2.8): the 80-degree problem goes to a library of its own
@@ -578,12 +579,13 @@ class StoreTest(unittest.TestCase):
                 A = {k: v.copy() for k, v in good.items()}
                 plant(A)
                 both(A, name)
-        swap = [0, 2, 1] + list(range(3, 81))  # P10BC-R62 (4): a row's trace swapped
+        n = good["Q_s0_SA"].shape[0]   # the basis rows (1 lift + the one count)
+        swap = [0, 2, 1] + list(range(3, n))  # P10BC-R62 (4): a row's trace swapped
 
         def rows_swapped(
             A,
         ):  # on a response whose rows differ (the planted Palace's do not)
-            s = np.arange(1.0, 82.0) / 81.0
+            s = np.arange(1.0, n + 1.0) / n
             for t in ST.TYPES:
                 Q = A["Q_s0_" + t] * np.outer(s, s)
                 A.update({"Q_s0_" + t: Q, "QX_s0_" + t: A["C"] @ Q})
