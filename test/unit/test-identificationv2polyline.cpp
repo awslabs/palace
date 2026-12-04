@@ -24,6 +24,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "identificationv2polylines.hpp"
 #include "models/identificationv2statement.hpp"
 
 namespace palace::identv2
@@ -44,7 +45,8 @@ namespace
 {
 
 // The suite's chip offset (test_classify_r10a_h.py OFF): the guard of a chip-sized X.
-constexpr double kOffX = 5123.4567, kOffY = -3210.9876;
+using identv2::polylines::kOffX;
+using identv2::polylines::kOffY;
 
 std::vector<double> Hexes(const nlohmann::json &j)
 {
@@ -233,33 +235,10 @@ namespace
 {
 
 constexpr double kR = identv2::kRStatementUm;
-using Corner = std::array<double, 2>;
-
-// test_classify_r10a_i.py poly(corners, closed, h): a polyline through the corners (um)
-// with every side cut into chords of at most h R.
-std::vector<double> Poly(std::vector<Corner> ends, bool closed, double h = 0.5)
-{
-  if (closed)
-  {
-    ends.push_back(ends.front());
-  }
-  std::vector<double> out;
-  for (std::size_t i = 0; i + 1 < ends.size(); i++)
-  {
-    const Corner a = ends[i], b = ends[i + 1];
-    const int n = std::max(
-        1, static_cast<int>(std::ceil(std::hypot(b[0] - a[0], b[1] - a[1]) / (h * kR))));
-    for (int k = 0; k < n; k++)
-    {
-      out.insert(out.end(), {a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n});
-    }
-  }
-  if (!closed)
-  {
-    out.insert(out.end(), {ends.back()[0], ends.back()[1]});
-  }
-  return out;
-}
+using identv2::polylines::Corner;
+using identv2::polylines::Moved;
+using identv2::polylines::Poly;
+using identv2::polylines::Rrect;
 
 // The first node nearest to (x0, y0).
 std::size_t Nearest(std::span<const double> P, double x0, double y0)
@@ -323,34 +302,6 @@ std::vector<double> MirroredX(std::vector<double> P)
     P[i] = -P[i];
   }
   return P;
-}
-
-std::vector<double> Moved(std::vector<double> P, double dx, double dy)
-{
-  for (std::size_t i = 0; i < P.size(); i += 2)
-  {
-    P[i] += dx;
-    P[i + 1] += dy;
-  }
-  return P;
-}
-
-// test_classify_r10a_i.py rrect(w, h, r, nf): a rounded rectangle w x h (um) with corner
-// fillets of radius r in nf chords, its sides cut into chords of at most R / 2.
-std::vector<double> Rrect(double w, double h, double r, int nf)
-{
-  std::vector<Corner> pts;
-  const std::array<std::array<double, 3>, 4> fillets = {
-      {{w - r, r, -90.0}, {w - r, h - r, 0.0}, {r, h - r, 90.0}, {r, r, 180.0}}};
-  for (const auto &[cx, cy, a0] : fillets)
-  {
-    for (int k = 0; k <= nf; k++)
-    {
-      const double t = (a0 + 90.0 * k / nf) * (std::numbers::pi / 180.0);
-      pts.push_back({cx + r * std::cos(t), cy + r * std::sin(t)});
-    }
-  }
-  return Poly(pts, true);
 }
 
 // The arclength stations q = 0.037 R, + 0.1 R, ... below T of a polyline (the test's cum).

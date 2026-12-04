@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 #include "models/identificationv2firstorder.hpp"
+#include "models/identificationv2kernels.hpp"
 #include "models/identificationv2sitesprovider.hpp"
 
 namespace palace::identv2
@@ -532,8 +533,8 @@ std::vector<double> DecompArms(const Guard &guard, const Member &cl, bool ml,
     {
       continue;
     }
-    const double th = PyBuiltinSum(th_i, PySumItems::kNumpyFloat64) + kDThetaBarDeg;
-    const double F_s = PyBuiltinSum(F_i, PySumItems::kPythonFloat);  // R19H.A-2
+    const double th = Fsum(th_i) + kDThetaBarDeg;  // the one sum rule (sum19i)
+    const double F_s = Fsum(F_i);                  // R19H.A-2
     out.push_back(VertexArm(guard, th, cvx, ml, F_s, table, calls));
     if (fillet && guard.Cmp(S::kprov_456_53, th, CmpOp::kGt, 100.0, std::nullopt, 0.0, F_s))
     {
@@ -576,8 +577,8 @@ std::vector<double> VjoinFloor(const Guard &guard, const Member &cl, bool ml, do
       }
       F_i.insert(F_i.end(), vf ? 1 : 0, OrZero(sb.F_theta));
     }
-    const double th = PyBuiltinSum(th_i, PySumItems::kNumpyFloat64);
-    const double F_s = PyBuiltinSum(F_i, PySumItems::kPythonFloat);  // R19H.A-2
+    const double th = Fsum(th_i);  // the one sum rule (sum19i)
+    const double F_s = Fsum(F_i);  // R19H.A-2
     if (guard.Cmp(S::kprov_468_11, th, CmpOp::kGt, 0.0, std::nullopt, 0.0, F_s))
     {
       const double t = PyMax(th / n_sub_max - kArmBandDeg, 1e-3);
@@ -907,10 +908,10 @@ bool MeshDependent(const Guard &guard, const Member &cl, const ArmTable &table,
   {
     return false;
   }
-  // tot and F_tot: builtin sums of Python floats (float(theta); 'F or 0.0'): compensated
-  const double tot = std::abs(PyBuiltinSum(th, PySumItems::kPythonFloat));
+  // tot and F_tot: the one sum rule (sum19i of float(theta); of 'F or 0.0')
+  const double tot = std::abs(Fsum(th));
   auto [rad, F_rad] = FilletRadii(guard, subs, calls);
-  const double F_tot = PyBuiltinSum(F, PySumItems::kPythonFloat);
+  const double F_tot = Fsum(F);
   if (lim.form == ScopeLimit::Form::kPerAngle)
   {
     return PerAngleScope(guard, lim, subs, tot, F_tot, std::move(rad), F_rad);

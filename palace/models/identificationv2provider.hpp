@@ -112,20 +112,6 @@ inline double OrZero(const std::optional<double> &F)
   return (F && *F != 0.0) ? *F : 0.0;
 }
 
-// Python's builtin sum() of a generator as CPython 3.13 takes it (bltinmodule.c
-// builtin_sum_impl; AN INTERPRETER INTERNAL the file leans on, listed in the lane's NOTES):
-// from the int 0 the first item is 0 + x; exact Python floats then add with Neumaier's
-// compensation (CPython 3.12 on), the compensation added at the end when nonzero and
-// finite; numpy float64 items never take that path and add left to right. The file's items
-// are of one type per line (measured): theta np.float64 (np.degrees in the statement),
-// F_theta Python floats.
-enum class PySumItems : std::uint8_t
-{
-  kPythonFloat,
-  kNumpyFloat64
-};
-double PyBuiltinSum(std::span<const double> items, PySumItems type);
-
 // THE STATEMENT'S THREE CALLS (ruling P3-R9): the map reaches P2's read, section_stretches
 // and arc_length_of only through these, in P2's declared signatures (Read,
 // SectionStretches, ArcLengthOf of identificationv2statement.hpp). The stage hands P2's own
@@ -202,9 +188,11 @@ struct OffsetInterval
   double xe = 0.0;
 };
 
-// provider_map(res) [PRh:636-764] of one chain: pieces covering the chain once (a loop
+// provider_map(res) [PRi:702-844] of one chain: pieces covering the chain once (a loop
 // unrolled from 0; sorted by read), the members in the map's order (indices into the
-// reading's clusters: by a, modulo T on a loop) with their arm records, the provider bands
+// reading's clusters: by a, on a loop by its routed position in [0, T), round 19i form (c))
+// and as the map reads them (unrolled: on a loop each moved by the whole periods that bring
+// its start to that position, WM, R19I-R8) with their arm records, the provider bands
 // pb with their sources pb_src (in the file's order of generation), the tails, the
 // unmeasured arm intervals unm and the loop model's flag; per member its flip risks (a set
 // of names: the file reads them by membership and sorted()) and its flag MESH-DEPENDENT
@@ -215,6 +203,7 @@ struct ProviderMap
 {
   std::vector<ProviderPiece> pieces;
   std::vector<std::size_t> members;
+  std::vector<Member> unrolled;
   std::vector<ArmRecord> arms;
   std::vector<std::set<std::string>> risks;
   std::vector<std::array<double, 2>> pb;
@@ -308,8 +297,8 @@ ProviderMap BuildProviderMap(const Guard &guard, const ChainReading &reading,
 // _merge_gap(g, p) [PRh:572-576] (site prov:544:15): the hull gap g (um) in the S-MERGE
 // band of g_strong or g_merge; _free_sources(res, p) [PRh:579-606] (sites prov:556-572):
 // the S-CONC and S-VTX sources outside every cluster's owned extent (um);
-// _appear_bands(res, lo, hi, p) [PRh:609-633] (sites prov:581-589): where a member may
-// appear in another mesh.
+// _appear_bands(res, lo, hi, p) [PRi:660-680] (site prov:581:7; VERSION 3, AP: the runs an
+// exact union of the sources' reaches): where a member may appear in another mesh.
 bool MergeGap(const Guard &guard, double g, const StatementDefaults &p);
 struct FreeSources
 {
@@ -670,17 +659,6 @@ std::map<std::string, std::string> ProviderDumpFiles(const ProviderStageResult &
 // The stage's console line (P1's form): chains, layers, points read by prov, the status
 // letters' counts, the stage's seconds on the root.
 std::string ProviderStageLine(const ProviderStageResult &stage);
-
-// THE TWO PLACES WHERE THE PINNED FILE ITERATES A SET (A DEFECT OF THE FILE: an order from
-// the interpreter's hash; round 19h's finding on the order of pb; the rule lane's next
-// round orders by value): each ported as CPython 3.13 lists it, in one function with one
-// call site, so that a sort replaces it in one edit. PythonSetOrder: the set {x, y} of two
-// floats (CPython's float hash, an 8-slot table) at 'for x in {p1, p2}' [PRh:724], the
-// order of the provider edges' bands. PythonIntSetOrder: set(kk.tolist()) of ints given in
-// insertion order (hash k, -1 -> -2; linear probes, the perturbation, the table's growth)
-// at [PRh:826], the order prov_c is formed member by member (no output depends on it).
-std::vector<double> PythonSetOrder(double x, double y);
-std::vector<int> PythonIntSetOrder(std::span<const int> values);
 
 }  // namespace palace::identv2
 

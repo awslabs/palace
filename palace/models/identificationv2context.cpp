@@ -176,8 +176,7 @@ CornerRows UncertainCorners(const Guard &guard, const ChainReading &reading,
     {
       for (std::size_t i = 0; i < own.Size() && !map.risks[k].empty(); i++)
       {
-        if (OwnCornerOnMember(guard, own.s[i], reading.clusters[map.members[k]], at.T,
-                              at.closed))
+        if (OwnCornerOnMember(guard, own.s[i], map.unrolled[k], at.T, at.closed))
         {
           sq.push_back(own.s[i]);
         }

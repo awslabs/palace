@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <set>
@@ -27,6 +28,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include "identificationv2fcalldigest.hpp"
+#include "identificationv2polylines.hpp"
 #include "identificationv2statementio.hpp"
 #include "models/identificationv2armtable.hpp"
 #include "models/identificationv2provider.hpp"
@@ -2521,59 +2523,6 @@ TEST_CASE("IdentificationV2 provider inside is _inside's", "[identificationv2][S
   }
 }
 
-TEST_CASE("IdentificationV2 provider edges follow Python's set order",
-          "[identificationv2][Serial]")
-{
-  // list({x, y}) of CPython 3.13 on pairs of floats (1: y first), slot collisions among
-  // them (3.0 and 11.0): the order 'for x in {p1, p2}' lists the provider edges in
-  // [PRh:692].
-  const std::array<double, 3> cases[] = {
-      {0x0.0p+0, 0x1.999999999999ap-4, 0},
-      {0x1.999999999999ap-4, 0x1.999999999999ap-3, 0},
-      {0x1.999999999999ap-3, 0x1.3333333333334p-2, 0},
-      {0x1.3333333333334p-2, 0x1.999999999999ap-2, 0},
-      {0x1.999999999999ap-2, 0x1.0000000000000p-1, 0},
-      {0x1.0000000000000p-1, 0x1.3333333333334p-1, 0},
-      {0x1.3333333333334p-1, 0x1.6666666666667p-1, 0},
-      {0x1.6666666666667p-1, -0x1.19de197a6d4b4p+4, 0},
-      {-0x1.19de197a6d4b4p+4, -0x1.175216d48484cp+5, 1},
-      {-0x1.175216d48484cp+5, 0x1.e2fd853350878p+3, 0},
-      {0x1.e2fd853350878p+3, -0x1.560d0c69df60ep+5, 1},
-      {-0x1.560d0c69df60ep+5, 0x1.cb4a26d69baa0p+1, 1},
-      {0x1.cb4a26d69baa0p+1, -0x1.adcba3a6e2820p+3, 0},
-      {-0x1.adcba3a6e2820p+3, -0x1.6199d1f907938p+5, 0},
-      {-0x1.6199d1f907938p+5, 0x1.7cb5a45e11800p-1, 1},
-      {0x1.7cb5a45e11800p-1, -0x1.7200e39f67c04p+5, 0},
-      {-0x1.7200e39f67c04p+5, -0x1.a8aae97176580p+2, 1},
-      {-0x1.a8aae97176580p+2, -0x1.581d9bf7ef070p+5, 0},
-      {-0x1.581d9bf7ef070p+5, -0x1.476df990e530cp+5, 1},
-      {-0x1.476df990e530cp+5, -0x1.e313c2b0b62c0p+2, 0},
-      {-0x1.e313c2b0b62c0p+2, 0x1.057b50ac8b9d6p+5, 1},
-      {0x1.057b50ac8b9d6p+5, -0x1.2cf55bbd4149ap+5, 0},
-      {-0x1.2cf55bbd4149ap+5, -0x1.bad151f1dff42p+4, 0},
-      {-0x1.bad151f1dff42p+4, 0x1.97c94bb932e1cp+3, 1},
-      {0x1.97c94bb932e1cp+3, 0x1.662aca9a2fab0p+5, 0},
-      {0x1.662aca9a2fab0p+5, 0x1.ed7578946ee18p+2, 0},
-      {0x1.ed7578946ee18p+2, -0x1.4a9f5aec2a0e0p+3, 1},
-      {-0x1.4a9f5aec2a0e0p+3, 0x1.7d010bae1bb1ep+5, 0},
-      {0x1.7d010bae1bb1ep+5, -0x1.6abbddf455610p+5, 1},
-      {-0x1.6abbddf455610p+5, 0x1.1ec6572551466p+5, 1},
-      {0x1.1ec6572551466p+5, -0x1.50a0094c2c14cp+4, 0},
-      {-0x1.50a0094c2c14cp+4, 0x1.8000000000000p+1, 1},
-      {0x1.8000000000000p+1, 0x1.6000000000000p+3, 1},
-      {0x1.6000000000000p+3, 0x1.3000000000000p+4, 1},
-      {0x1.3000000000000p+4, 0x1.0000000000000p+61, 1},
-      {0x1.0000000000000p+61, -0x1.0000000000000p-1, 1},
-  };
-  for (const auto &[x, y, second_first] : cases)
-  {
-    INFO(x << " " << y);
-    CHECK(identv2::PythonSetOrder(x, y) ==
-          (second_first ? std::vector<double>{y, x} : std::vector<double>{x, y}));
-  }
-  CHECK(identv2::PythonSetOrder(0.0, -0.0) == std::vector<double>{0.0});
-}
-
 TEST_CASE("IdentificationV2 provider map holds a loop model", "[identificationv2][Serial]")
 {
   // A loop of 20 um holding one member [9, 11] (a V90x vertex at 10): its arms (16.15 um)
@@ -2637,9 +2586,9 @@ TEST_CASE("IdentificationV2 provider edges are listed in the file's order",
           "[identificationv2][Serial]")
 {
   // Two V30x vertices at 12.75 and 32.75 um: the stretch between them ends its arms at p1 =
-  // 21.3 and p2 = 24.2, and Python's set {p1, p2} lists p2 first [PRh:692] (the pinned
-  // file's values). The statement reads no seam bit on it (commit 3's risks read 9 points
-  // a member: none at risk, no band beyond the four edges).
+  // 21.3 and p2 = 24.2, banded in value order (round 19i form (b), R19I-R2 (b): p1 first;
+  // round 19h's set order listed p2 first). The statement reads no seam bit on it (commit
+  // 3's risks read 9 points a member: none at risk, no band beyond the four edges).
   const auto rd = VertexChain(46.0, {12.75, 32.75});
   auto calls = StubCalls();
   calls.read =
@@ -2659,8 +2608,8 @@ TEST_CASE("IdentificationV2 provider edges are listed in the file's order",
   const double e = identv2::kProviderEdgeR * identv2::kRStatementUm;
   const double p1 = 0x1.54cccccccccccp+4, p2 = 0x1.8333333333334p+4;
   REQUIRE(pm.pb.size() == 4);
-  CHECK(pm.pb[1] == std::array<double, 2>{p2 - e, p2 + e});
-  CHECK(pm.pb[2] == std::array<double, 2>{p1 - e, p1 + e});
+  CHECK(pm.pb[1] == std::array<double, 2>{p1 - e, p1 + e});
+  CHECK(pm.pb[2] == std::array<double, 2>{p2 - e, p2 + e});
 }
 
 TEST_CASE("IdentificationV2 provider corner ties follow the file's keys",
@@ -2705,59 +2654,6 @@ TEST_CASE("IdentificationV2 provider arm class raises its guard by F_theta",
   raised.F_Th = 1e5;
   CHECK(identv2::ArmClassOf(guard, plain, true, table, StubCalls()).name == "V135x");
   CHECK(identv2::ArmClassOf(guard, raised, true, table, StubCalls()).name == "V90x");
-}
-
-TEST_CASE("IdentificationV2 provider set of members follows CPython's order",
-          "[identificationv2][Serial]")
-{
-  // list(set(v)) as CPython 3.13.12 lists it ([PRh:826]; -1 hashes to -2, values at and
-  // above the table's 8 slots, the linear probes and the growth to 32 slots).
-  const std::vector<std::pair<std::vector<int>, std::vector<int>>> cases = {
-      {{0, 1, -1}, {0, 1, -1}},
-      {{3, -1, 0, 2}, {0, 2, 3, -1}},
-      {{-1, 9, 1}, {9, -1, 1}},
-      {{8, 0}, {8, 0}},
-      {{16, 8, 0, -1}, {16, 8, 0, -1}},
-      {{5, 4, 3, 2, 1, 0, -1}, {0, 1, 2, 3, 4, 5, -1}},
-      {{40, 13, 7, -1, 2, 2, 99, 6}, {2, 99, 6, 7, 40, 13, -1}},
-      {{7, 15, 23, 31, -1}, {7, 15, 23, -1, 31}},
-      {{11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1},
-       {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1}},
-      {{300, 44, 1000, 5, -1, 17, 64, 8, 9}, {64, 5, 1000, 8, 9, 300, 44, 17, -1}}};
-  for (const auto &[v, want] : cases)
-  {
-    CHECK(identv2::PythonIntSetOrder(v) == want);
-  }
-}
-
-TEST_CASE("IdentificationV2 provider sums are Python's builtin sum",
-          "[identificationv2][Serial]")
-{
-  // sum(v) of Python floats (compensated) and of np.float64 items (left to right), as
-  // CPython 3.13.12 and numpy 2.5.5 give them; the first three differ between the two.
-  using identv2::PySumItems;
-  const std::vector<std::tuple<std::vector<double>, double, double>> cases = {
-      {{0x1.999999999999ap-4, 0x1.999999999999ap-3, 0x1.3333333333333p-2},
-       0x1.3333333333333p-1,
-       0x1.3333333333334p-1},
-      {{0x1.1c37937e08000p+53, 1.0, -0x1.1c37937e08000p+53}, 1.0, 0.0},
-      {{1.0, 0x1.cd2b297d889bcp-54, 0x1.cd2b297d889bcp-54, 0x1.cd2b297d889bcp-54},
-       0x1.0000000000001p+0,
-       1.0},
-      {{0x1.a666666666666p+1, -0x1.199999999999ap+0, 0x1.199999999999ap+1,
-        0x1.12e0be826d695p-30},
-       0x1.1999999aac7a5p+2,
-       0x1.1999999aac7a6p+2},
-      {{-0.0}, 0.0, 0.0},
-      {{0.5, 0.25}, 0.75, 0.75},
-      {{}, 0.0, 0.0}};
-  for (const auto &[v, py, np64] : cases)
-  {
-    const double a = identv2::PyBuiltinSum(v, PySumItems::kPythonFloat);
-    const double b = identv2::PyBuiltinSum(v, PySumItems::kNumpyFloat64);
-    CHECK((a == py && std::signbit(a) == std::signbit(py)));
-    CHECK((b == np64 && std::signbit(b) == std::signbit(np64)));
-  }
 }
 
 TEST_CASE(
@@ -3131,7 +3027,7 @@ TEST_CASE("IdentificationV2 provider status is status14's over shares_r15's labe
   rd.clusters = {member({{5.0, 90.0}}), member({{15.0, 90.0}}), member({{25.0, -120.0}}),
                  member({{36.0, 30.0}, {34.0, -30.0}}), member({{45.0, 120.0}}, 'F')};
   identv2::ProviderMap pm;
-  pm.members = {0, 1, 2, 3, 4};
+  pm.members = {0, 1, 2, 3, 4}, pm.unrolled = rd.clusters;
   for (const char *c : {"V90x", "V90x+", "V120c", "COMPOUND", "F1x+"})
   {
     pm.arms.push_back(identv2::ArmRecord{});
@@ -3219,7 +3115,7 @@ TEST_CASE("IdentificationV2 provider status at the ties of its label's bins",
       sb.kind = 'V', sb.theta = theta, sb.L = 1.0;
       m.subs.push_back(sb);
     }
-    rd.clusters.push_back(m), pm.members.push_back(k);
+    rd.clusters.push_back(m), pm.members.push_back(k), pm.unrolled.push_back(m);
     pm.arms.push_back(identv2::ArmRecord{}), pm.arms.back().cls = ties[k].cls;
     pm.pieces.push_back({x0, x0 + 2.0, 1, static_cast<int>(k)});
     q.push_back(x0 + 1.0), o.statement.code.push_back(0), o.prov.push_back(1);
@@ -3234,4 +3130,112 @@ TEST_CASE("IdentificationV2 provider status at the ties of its label's bins",
     CHECK(st.labels[st.label[k]] == ties[k].label);
     CHECK(st.letter[st.label[k]] == ties[k].letter);
   }
+}
+
+namespace
+{
+
+// suite_read's provider reading of one polyline (P2's statement, the shipped table, P2's
+// own calls): the chain's reading, its map, and read() at q.
+struct PolyProvider
+{
+  identv2::ChainReading reading;
+  identv2::ProviderMap map;
+  double X;  // the guard's scale: the largest |coordinate|
+};
+PolyProvider ProvidePoly(const std::vector<double> &P, bool closed, bool metal_left = true)
+{
+  auto readings = identv2::Classify({{{P, closed, metal_left}}, {}, 0.0});
+  PolyProvider out{std::move(readings.front()), {}, 0.0};
+  for (const double x : P)
+  {
+    out.X = std::max(out.X, std::abs(x));
+  }
+  out.map = identv2::BuildProviderMap(identv2::Guard(out.X), out.reading,
+                                      identv2::StatementArmTable(), RealStatementCalls());
+  return out;
+}
+identv2::ProviderReading ReadPoly(const PolyProvider &pp, std::span<const double> q)
+{
+  return identv2::ReadProvider(identv2::Guard(pp.X), pp.reading, pp.map, q,
+                               RealStatementCalls());
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 provider a loop's map reads alike from every start",
+          "[identificationv2][Serial]")
+{
+  // Proof case 14, test_provider_r16_i.py test_wm_a_loops_map_reads_alike_from_every_start
+  // (WM, R19I-R8: a loop's members unrolled in their circular order): a 14 x 7 R rounded
+  // rectangle (fillets 1.2 R in 6 chords) at the chip offset, read at q = 0.037 R + 0.1 R k
+  // and re-started at four nodes: prov equal off the bands of both readings; arms read.
+  namespace pl = identv2::polylines;
+  const double R = identv2::kRStatementUm;
+  const auto Q = pl::Moved(pl::Rrect(14 * R, 7 * R, 1.2 * R, 6), pl::kOffX, pl::kOffY);
+  const auto [s, T] = pl::Cum(Q, true);
+  std::vector<double> q;
+  const auto nq = static_cast<std::size_t>(std::ceil((T - 1e-9 - 0.037 * R) / (0.1 * R)));
+  for (std::size_t i = 0; i < nq; i++)
+  {
+    q.push_back(0.037 * R + static_cast<double>(i) * (0.1 * R));
+  }
+  const auto o0 = ReadPoly(ProvidePoly(Q, true), q);
+  CHECK(std::count(o0.prov.begin(), o0.prov.end(), 1) > 0);
+  const std::size_t n = Q.size() / 2;
+  for (const std::size_t k : {std::size_t(5), n / 4, n / 2 + 3, n - 4})
+  {
+    INFO("re-started at node " << k);
+    std::vector<double> Qk(Q.begin() + 2 * k, Q.end());
+    Qk.insert(Qk.end(), Q.begin(), Q.begin() + 2 * k);  // np.roll(Q, -k, 0)
+    std::vector<double> qk(q);
+    std::transform(q.begin(), q.end(), qk.begin(),
+                   [&](double x) { return identv2::NumpyMod(x - s[k], T); });
+    const auto o = ReadPoly(ProvidePoly(Qk, true), qk);
+    std::size_t differ = 0;
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      differ += (!o0.prov_band[i] && !o.prov_band[i] && o0.prov[i] != o.prov[i]) ? 1 : 0;
+    }
+    CHECK(differ == 0);
+  }
+}
+
+TEST_CASE("IdentificationV2 provider one stated side at an exact piece boundary",
+          "[identificationv2][Serial]")
+{
+  // Proof case 15, test_provider_r16_i.py
+  // test_sd_one_stated_side_at_an_exact_piece_boundary (SD, R19I-R25): a 90-deg vertex
+  // between two 20-R arms at the chip offset, read exactly at its pieces' inner boundaries,
+  // as drawn and reversed (metal on the other side): one prov.
+  namespace pl = identv2::polylines;
+  const double R = identv2::kRStatementUm, t = 90.0 * (std::numbers::pi / 180.0);
+  const auto Q = pl::Moved(
+      pl::Poly({{-20 * R, 0.0}, {0.0, 0.0}, {20 * R * std::cos(t), 20 * R * std::sin(t)}},
+               false),
+      pl::kOffX, pl::kOffY);
+  const double T = pl::Cum(Q, false).second;
+  const auto r = ProvidePoly(Q, false);
+  std::set<double> st;
+  for (const auto &pc : r.map.pieces)
+  {
+    st.insert(pc.a), st.insert(pc.b);
+  }
+  std::vector<double> edges, back;
+  for (const double x : st)
+  {
+    if (0.0 < x && x < T)
+    {
+      edges.push_back(x), back.push_back(T - x);
+    }
+  }
+  REQUIRE(edges.size() >= 2);
+  std::vector<double> Qr(Q.size());
+  for (std::size_t i = 0; i < Q.size(); i += 2)  // Q[::-1]
+  {
+    Qr[i] = Q[Q.size() - 2 - i], Qr[i + 1] = Q[Q.size() - 1 - i];
+  }
+  const auto a = ReadPoly(r, edges).prov;
+  const auto b = ReadPoly(ProvidePoly(Qr, false, false), back).prov;
+  CHECK(a == b);
 }
