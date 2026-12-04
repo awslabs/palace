@@ -198,9 +198,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
     a new temporary directory, which keeps only the stages of failing cases.
     [PR 1307](https://github.com/awslabs/palace/pull/1307).
-  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
-    (v3.26.1) that the Spack build uses with the updated spack-packages pin.
-    [PR 1274](https://github.com/awslabs/palace/pull/1274).
+  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc (v3.26.2),
+    and SLEPc (v3.26.1) that the Spack build uses with the updated spack-packages pin.
+    [PR 1274](https://github.com/awslabs/palace/pull/1274),
+    [PR 1343](https://github.com/awslabs/palace/pull/1343).
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
