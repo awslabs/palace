@@ -10,7 +10,8 @@ at t (6.1, M1 read as BUILT): the representatives within t scanned in rank, the 
 record's K is at least the member's serves (M3, M4), so a member is assigned only where
 pairs.within3d says within (the verification); a member none serves is re-covered; THE
 READING of every assignment by 7.5's rule (the placed box nearest the member's own box,
-the boxes the K records', P6-R47; exact); the members' owned stretches mapped into the
+the boxes the K records', P6-R47; exact, the placements within their rounding bound tied
+and read in the canonical order, P6-R63); the members' owned stretches mapped into the
 representative's device frame by the inverse placement of that reading; and the outputs:
 per NEW representative its problem file (the page's A) and plan row (B's rank and
 problem), the build list, the plan record (per member its reading). The K record is read,
@@ -99,12 +100,28 @@ def bottleneck(A, B):
     return min(max(d[k][p[k]] for k in range(4)) for p in itertools.permutations(range(4)))
 
 
+def tie_bound(rep, member, matched):
+    """THE READING'S ROUNDING BOUND E (um; the lane's READING-TIE.md, ruling P6-R63 (2)):
+    2^-47 X + 2^-36 W bounds the rounding of a placed box's bottleneck distance in either
+    twin; X the largest device coordinate of the pairs' reading origins and the boxes'
+    origins, W the largest box coordinate or |O_r - O_F|_1 of the pairs."""
+    rb, mb, ro = rep["box"], member["box"], [rep["readings"][i]["O"] for i, _ in matched]
+    mo = [member["readings"][j]["O"] for _, j in matched]
+    X = max(abs(v) for O in ro + mo + [rb["O"], mb["O"]] for v in O)
+    W = max(
+        [abs(b[k]) for b in (rb, mb) for k in ("x0", "x1", "y0", "y1")]
+        + [abs(O[0] - rb["O"][0]) + abs(O[1] - rb["O"][1]) for O in ro]
+    )
+    return Fraction(2.0**-47) * Fraction(X) + Fraction(2.0**-36) * Fraction(W)
+
+
 def reading(rep, member, matched):
-    """THE READING (7.5; P6-R27, R30, R47 Q1): of the matched pairs (i_r, i_m), the one
-    whose placed box (the representative's K record box placed by the pair) lies nearest
-    the member's own box by the exact bottleneck; an exact tie by the smaller i_r, then
-    i_m. A representative with no box (a stored entry: P6-R47) takes the first matched
-    pair, and the second value says so (READING-NO-BOX)."""
+    """THE READING (7.5; P6-R27, R30, R47 Q1, R63 (2)): of the matched pairs (i_r, i_m),
+    the one whose placed box (the representative's K record box placed by the pair) lies
+    nearest the member's own box by the exact bottleneck; the pairs within B = 2 E
+    (tie_bound) of the smallest distance are TIED and the smaller i_r, then i_m, decides. A
+    representative with no box (a stored entry: P6-R47) takes the first matched pair, and
+    the second value says so (READING-NO-BOX)."""
     matched = sorted(matched)
     if rep.get("box") is None:
         return matched[0], True
@@ -114,7 +131,10 @@ def reading(rep, member, matched):
         Mp, Op = placement(rep["readings"][pair[0]], member["readings"][pair[1]])
         return bottleneck([place(c, Mp, Op) for c in cr], own)
 
-    return min(matched, key=lambda pair: (D(pair), pair)), False
+    Ds = [D(pair) for pair in matched]
+    low, B = min(Ds), 2 * tie_bound(rep, member, matched)
+    A = [d - low - B * B for d in Ds]  # d within B of the smallest: A <= 0 or A^2 <= ...
+    return [p for p, a in zip(matched, A) if a <= 0 or a * a <= 4 * B * B * low][0], False
 
 
 _JOB = {}  # the members, the representatives and their candidates (fork-shared)

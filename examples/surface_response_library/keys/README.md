@@ -52,3 +52,9 @@ build whose K is below the member's is refused (STORED-K-SHORT). A stored build'
 version is its name's third part (the page's I1); V is the plan's input: a store without
 V, or a name without a recipe version, is refused (RECIPE-VERSION). A member within t of
 no model, its own included, is refused (UNSERVABLE).
+
+THE READING (7.5; ruling P6-R63 (2)): the placed box nearest the member's own box by the
+exact bottleneck; the pairs whose distance lies within B = 2 E of the smallest are tied
+and the smaller (i_r, i_m) is read; E = 2^-47 X + 2^-36 W um (`plan3d.tie_bound`: X the
+placement's largest device coordinate, W its largest box coordinate) bounds the rounding
+of a placed box's distance in this plan and in the product's lookup alike.

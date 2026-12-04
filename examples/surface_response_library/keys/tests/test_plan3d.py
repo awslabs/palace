@@ -9,6 +9,7 @@ side). Synthetic owners only."""
 
 import copy
 import json
+import math
 import os
 import random
 import tempfile
@@ -52,6 +53,24 @@ def reading_of(res, owner):
 
 
 class TestReading(unittest.TestCase):
+    def test_one_ulp_does_not_move_the_reading_beyond_the_bound_does(self):  # P6-R63 (2)
+        rsq = four_readings(3, (0.0, 0.0), 0, (-10.0, 10.0, -10.0, 10.0))
+        matched = [(i, j) for i in range(4) for j in range(4)]
+        for dx, want in ((None, (0, 0)), ("ulp", (0, 0)), (1e-6, (0, 1))):
+            sq = four_readings(2, (100.0, 0.0), 180, (-10.0, 10.0, -10.0, 10.0))
+            O = sq["readings"][0]["O"]
+            if dx is not None:  # reading 0's frame moved: by one ulp, or by 1e-6 um
+                x = math.nextafter(O[0], math.inf) if dx == "ulp" else O[0] + dx
+                sq["readings"][0]["O"] = (x, O[1])
+            D = []
+            for j in (0, 1):
+                Mp, Op = PL.placement(rsq["readings"][0], sq["readings"][j])
+                placed = [PL.place(c, Mp, Op) for c in PL.box_corners(rsq["box"])]
+                D.append(PL.bottleneck(placed, PL.box_corners(sq["box"])))
+            self.assertEqual(D[0] > D[1], dx is not None)  # (0, 0) no longer the nearest
+            self.assertEqual(PL.reading(rsq, sq, matched[::-1]), (want, False))
+        self.assertLess(2 * PL.tie_bound(rsq, sq, matched), 1e-9)
+
     def test_the_nearest_placed_box_then_the_canonical_order(self):
         rep = four_readings(0, (0.0, 0.0), 0, (-10.0, 30.0, -10.0, 10.0))
         mem = four_readings(1, (100.0, 0.0), 180, (-10.0, 30.0, -10.0, 10.0))
