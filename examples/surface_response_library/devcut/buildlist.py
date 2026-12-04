@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE BUILD LIST FOR THE JOB DRIVER (design note P10b+c 8.2 (a), (I2); the harness's README 'Builds' and 'Packs'): one
 row a THICK LEG of a configured model, in the pack list's columns (name, config, layout, limit_min, peak_gb, expected_gb,
-largest_gb, expect, fetch, est_min, model, level) + the build list's (kind, basis, problem, entry, supersedes). The legs of a
+largest_gb, expect, fetch, est_min, model, level) + the build list's (kind, basis, problem, entry, supersedes) + COLUMN 18,
+the leg's H1 UNKNOWNS at its Order (T16-R4 (3): the run harness's class plan reads it to give the leg its instance class and
+replaces the layout by it; the layout here stays as computed). The legs of a
 model are one MODEL UNIT (I1), coarse level first (level 0, 1, ...). THE ESTIMATE (I2): NODES BY THE NODE TABLE (S-R6 (2),
 S-R8) from the leg's H1 unknowns at its Order (its thick mesh's counts, devcut.gates.mesh_counts), the peak a node from the
 same table; minutes from the device-cut lane's
@@ -14,7 +16,7 @@ import math
 import os
 
 COLUMNS = ("name", "config", "layout", "limit_min", "peak_gb", "expected_gb", "largest_gb", "expect", "fetch", "est_min",
-           "model", "level", "kind", "basis", "problem", "entry", "supersedes")
+           "model", "level", "kind", "basis", "problem", "entry", "supersedes", "unknowns")
 INSTANCE, RANKS = "r8g.48xlarge", 192   # the legs' node (the offline lanes' layout r8g.48xlarge:1:192)
 # THE NODE TABLE, A SETTING OF THE PLAN STEP (S-R6 (2) with S-R8, solver-study 2026-12-03; this is its documented default):
 # m(n) = the bytes an unknown of a leg on n nodes (kB = 1,000 B; the largest measured, rounded up); a leg of N unknowns runs
@@ -89,7 +91,7 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
                      "expected_gb": EXPECTED_GB, "largest_gb": LARGEST_GB, "expect": "", "fetch": FETCH, "est_min": minutes,
                      "model": model, "level": level, "kind": KIND, "basis": os.path.join(mdir, "drive", "basis.npz"),
                      "problem": problem, "entry": entry_parent, "supersedes": supersedes or "", "unknowns": n_unk,
-                     "node_word": word})   # the two last: the plan's record (not columns of the driver's list)
+                     "node_word": word})   # node_word: the plan's record (not a column of the driver's list)
     return rows
 
 

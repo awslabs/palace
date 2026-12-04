@@ -136,8 +136,9 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
 
 `mesh`: the frame, the cut, the kinds, the mesh, the gates, the one retry, the levels. `configure`:
 the drive set (a lift a group but the reference, K wall modes, CHECK, CHECK2, the K sentence) and
-every passing leg's Palace configuration. `plan`: the build list (the driver's 17 columns) and the
-entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+every passing leg's Palace configuration. `plan`: the build list (18 columns: the driver's 17 and,
+18th, the leg's H1 unknowns at its Order, which the run harness's class plan reads to give the leg
+its instance class; the layout column is the builder's own) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
 

@@ -138,7 +138,7 @@ def step_traces(a):
 
 
 def step_plan(a):
-    """the build list of the model's legs for the job driver (devcut.buildlist: its 17 columns, one row a leg, coarse level
+    """the build list of the model's legs for the job driver (devcut.buildlist: its 18 columns, one row a leg, coarse level
     first) with the entry's parent name (I1: 3d/<key>/<recipe>/<profile stamp>/<limit form>; the serial is the driver's)."""
     out = os.path.join(a.model, "build-list.tsv")
     refuse_existing(out, "a build list")

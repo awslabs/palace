@@ -721,7 +721,10 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual(rows[0]["est_min"], 61.5)   # the measured leg (1,879 s at 83 sources) at the one count's 163 sources
         buildlist.write(os.path.join(self.tmp, "build.tsv"), rows)
         with open(os.path.join(self.tmp, "build.tsv")) as f:
-            self.assertEqual([len(l.rstrip("\n").split("\t")) for l in f], [17, 17])
+            fields = [l.rstrip("\n").split("\t") for l in f]
+        self.assertEqual([len(x) for x in fields], [18, 18])   # T16-R4 (3): column 18 = the leg's H1 unknowns at its Order
+        self.assertEqual([x[-1] for x in fields], [str(r["unknowns"]) for r in rows])
+        self.assertEqual(buildlist.COLUMNS[-1], "unknowns")
 
 
 class ThirdLevelCheck(unittest.TestCase):
