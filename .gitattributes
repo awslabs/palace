@@ -3,3 +3,6 @@
 # MFEM GridFunction files
 docs/src/assets/examples/transmon-U_m* binary
 docs/src/assets/examples/transmon-mesh* binary
+
+# Identification v2 (package P3): the arm table is embedded byte for byte and its sha256 checked
+palace/models/identificationv2_arms_r18.json -text

@@ -99,10 +99,18 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2provider.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providercontext.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providerlayers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2split.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2walk.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -280,6 +288,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2walk.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stations.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()
@@ -297,6 +309,7 @@ target_compile_definitions(
 # executable built with the unit tests and never installed.
 add_executable(palace-idv2-bridge
   ${CMAKE_CURRENT_SOURCE_DIR}/../identificationv2/statement/bridge.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../identificationv2/statement/bridgeownercells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2statementio.cpp
 )
 target_include_directories(palace-idv2-bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

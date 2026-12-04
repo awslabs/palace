@@ -1,0 +1,569 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P4, commit 1: the array core's types, the load check with its
+// named stop (T-SEAM), the exact accumulator, the canonical key, the owner segments and the
+// owner of a point with its foot (T-FOOT) on planted arrays (design note version
+// 7, 3.2-3.6, 7.2, 8.4, 10.2, 10.3; rulings P4-R2, R11, R15, R18, R23, R28). Each case
+// names the mutation of 10.3 it must fail.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <random>
+#include <span>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2ownercells.hpp"
+
+using namespace palace::identv2;
+using namespace palace::identv2::owners;
+
+namespace
+{
+
+// The integer oracle's 128-bit type (a GCC / Clang extension, named once).
+__extension__ typedef __int128 Int128;
+
+// A kept chain from plan points (z = 0) in canonical order, metal on the left of each
+// piece, its xi summed piece by piece (the producer's stored numbers).
+KeptChain PlanChain(const std::vector<std::array<double, 2>> &p, bool closed)
+{
+  KeptChain c;
+  c.closed = closed;
+  const std::size_t n = p.size(), m = closed ? n : n - 1;
+  for (const auto &q : p)
+  {
+    c.x.push_back({q[0], q[1], 0.0});
+  }
+  c.xi.push_back(0.0);
+  for (std::size_t k = 0; k < m; k++)
+  {
+    const auto &a = p[k], &b = p[(k + 1) % n];
+    const double dx = b[0] - a[0], dy = b[1] - a[1], L = std::sqrt(dx * dx + dy * dy);
+    (k + 1 < n) ? c.xi.push_back(c.xi.back() + L) : void(c.length = c.xi.back() + L);
+    c.n_metal.push_back({-dy / L, dx / L, 0.0});
+  }
+  c.length = closed ? c.length : c.xi.back();
+  return c;
+}
+
+OwnerRecord Owner(Tier tier, std::int64_t id, std::vector<Span> spans, bool whole = false)
+{
+  return {tier, std::move(spans), whole, id, {}};
+}
+
+// T-SEAM's layout: an open chain, a loop with a wrapping span, a whole loop by its flag.
+std::vector<KeptChain> SeamChains()
+{
+  return {PlanChain({{0.0, 0.0}, {1.0, 0.0}, {2.5, 0.0}}, false),
+          PlanChain({{0.0, 2.0}, {1.0, 2.0}, {1.0, 3.0}, {0.0, 3.0}}, true),
+          PlanChain({{3.0, 0.0}, {4.0, 0.0}, {4.0, 1.0}, {3.0, 1.0}}, true)};
+}
+
+std::vector<OwnerRecord> SeamOwners()
+{
+  return {Owner(Tier::kCornerMember, 10, {{0, 0.0, 1.25}}),
+          Owner(Tier::kWindow, 11, {{0, 1.25, 2.5}}),
+          Owner(Tier::kContent, 12, {{1, 3.5, 0.5}}),
+          Owner(Tier::kSectionHome, 13, {{1, 0.5, 3.5}}),
+          Owner(Tier::kRawTruncCond, 14, {{2, 0.0, 0.0}}, true)};
+}
+
+// The owners' geometry of planted chains and owners: keys, the canonical order, the owner
+// segments; R = 1 and delta = tau_id at the layout's largest coordinate X (C3).
+struct Built
+{
+  OwnerGeometry g;
+  CanonicalOrder order;
+  std::vector<OwnerRecord> owners;
+  std::int64_t Id(std::int32_t k) const
+  {
+    return (k < 0) ? -1 : owners[order.row[k]].owner_id;
+  }
+};
+
+Built Build(const std::vector<KeptChain> &chains, const std::vector<OwnerRecord> &owners,
+            double X)
+{
+  Built b;
+  b.owners = owners;
+  std::vector<OwnerKey> keys;
+  for (const auto &o : owners)
+  {
+    keys.push_back(CanonicalKey(o, chains));
+  }
+  b.order = OrderOwners(keys);
+  b.g.chains = chains;
+  b.g.segments = BuildOwnerSegments(owners, chains, b.order);
+  b.g.keys.resize(keys.size());
+  for (std::size_t r = 0; r < keys.size(); r++)
+  {
+    b.g.keys[b.order.index[r]] = keys[r];
+  }
+  b.g.R = 1.0;
+  b.g.delta = FilterTolerance(X, 1.0);
+  return b;
+}
+
+// The load check stops by name, its message holding the words given.
+void RequireSeamStop(const std::vector<OwnerRecord> &owners, const std::string &words)
+{
+  const auto chains = SeamChains();
+  const NamedStop s = CheckOwnerListPartition(owners, chains, 1000.0);
+  INFO(s.message);
+  REQUIRE_FALSE(s.ok);
+  REQUIRE(s.stop == "OWNER-LIST-PARTITION");
+  REQUIRE(s.message.find(words) != std::string::npos);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 P4 T-SEAM: a partitioning owner list passes the load check",
+          "[identificationv2][Serial]")
+{
+  const auto chains = SeamChains();
+  const NamedStop s = CheckOwnerListPartition(SeamOwners(), chains, 1000.0);
+  INFO(s.message);
+  REQUIRE(s.ok);
+  // The owners in any row order: the check reads no numbering.
+  auto owners = SeamOwners();
+  std::reverse(owners.begin(), owners.end());
+  REQUIRE(CheckOwnerListPartition(owners, chains, 1000.0).ok);
+}
+
+TEST_CASE(
+    "IdentificationV2 P4 T-SEAM: each defect stops as OWNER-LIST-PARTITION (M21, M36)",
+    "[identificationv2][Serial]")
+{
+  auto o = SeamOwners();
+  o[1].spans[0].t0 = std::nextafter(1.25, 2.0);  // a 1-ulp gap
+  RequireSeamStop(o, "chain 0: a gap of");
+  o = SeamOwners();
+  o[1].spans[0].t0 = std::nextafter(1.25, 0.0);  // a 1-ulp overlap
+  RequireSeamStop(o, "chain 0: an overlap of");
+  o = SeamOwners();
+  o.pop_back();  // the whole loop's owner missing: chain 2 uncovered
+  RequireSeamStop(o, "chain 2: covered by no span");
+  o = SeamOwners();
+  o[4].whole_loop = false;  // M36: equal ends without the flag are a zero-length span
+  RequireSeamStop(o, "chain 2: a zero-length span");
+  o = SeamOwners();
+  o.push_back(
+      Owner(Tier::kSectionHome, 15, {{1, 0.5, 3.5}}));  // M21: a T1 list beside P5's
+  RequireSeamStop(o, "chain 1: an overlap of");
+  o = SeamOwners();
+  o[0].spans[0].t1 = o[1].spans[0].t0 = 1.25 * 1.001;  // ends in another arclength
+  o[1].spans[0].t1 = 2.5 * 1.001;
+  RequireSeamStop(o, "chain 0: the chain end at 2.5");
+  o = SeamOwners();
+  o[3].spans[0].chain = 7;
+  RequireSeamStop(o, "chain 7, which does not exist");
+}
+
+TEST_CASE("IdentificationV2 P4: LIST OwnerList read with WHOLE_LOOP as flags bit 2",
+          "[identificationv2][Serial]")
+{
+  // Two owners: a span of a loop (flags 3: bits 0 and 1, S_TAPER and TAPER_NB, no whole
+  // loop) and a whole loop (flags 4).
+  const std::vector<std::uint8_t> tier = {1, 5}, flags = {3, 4};
+  const std::vector<std::int64_t> id = {0, 1}, span_off = {0, 1, 2}, prov_off = {0, 2, 3};
+  const std::vector<std::int32_t> span_chain = {1, 2}, prov = {7, 8, 9};
+  const std::vector<double> xi0 = {3.5, 0.0}, xi1 = {0.5, 0.0};
+  const auto owners =
+      ReadOwnerList({tier, flags, id, span_off, prov_off, span_chain, prov, xi0, xi1});
+  REQUIRE(owners.size() == 2);
+  CHECK((owners[0].tier == Tier::kSectionHome && !owners[0].whole_loop));
+  CHECK((owners[1].tier == Tier::kRawTruncCond && owners[1].whole_loop));
+  CHECK((owners[0].prov == std::vector<std::int32_t>{7, 8}));
+  CHECK((owners[0].spans[0].t0 == 3.5 && owners[0].spans[0].t1 == 0.5));
+  const std::vector<std::uint8_t> bad_tier = {1, 6};
+  CHECK_THROWS(
+      ReadOwnerList({bad_tier, flags, id, span_off, prov_off, span_chain, prov, xi0, xi1}));
+}
+
+TEST_CASE("IdentificationV2 P4: the exact accumulator is order-free and rounds once (8.4)",
+          "[identificationv2][Serial]")
+{
+  CHECK(ExactSum(std::vector<double>{1e16, 1.0, -1e16}) == 1.0);  // naive: 0
+  // Ties to even on the one rounding: 2^53 + 1 -> 2^53, 2^53 + 3 -> 2^53 + 4.
+  CHECK(ExactSum(std::vector<double>{9007199254740992.0, 1.0}) == 9007199254740992.0);
+  CHECK(ExactSum(std::vector<double>{9007199254740992.0, 1.0, 2.0}) == 9007199254740996.0);
+  // Terms k 2^-30 (|k| < 2^40): their exact sum is an integer below 2^63 times 2^-30, whose
+  // conversion to binary64 is rounded once by the hardware: the oracle.
+  std::mt19937_64 rng(4711);
+  std::vector<double> t;
+  std::int64_t K = 0;
+  for (int i = 0; i < 20000; i++)
+  {
+    const std::int64_t k = static_cast<std::int64_t>(rng() % (std::uint64_t(1) << 40)) -
+                           (std::int64_t(1) << 39);
+    K += k;
+    t.push_back(std::ldexp(static_cast<double>(k), -30));
+  }
+  const double exact = std::ldexp(static_cast<double>(K), -30);
+  CHECK(ExactSum(t) == exact);
+  auto r = t;
+  std::reverse(r.begin(), r.end());
+  CHECK(ExactSum(r) == exact);
+  std::shuffle(r.begin(), r.end(), rng);
+  CHECK(ExactSum(r) == exact);
+  // Three accumulators of one scale merged (three ranks) = one; limbs round trip.
+  const int e = ScaleExponent(std::ldexp(1.0, 10));
+  ExactAccumulator a(e), b(e), c(e), whole(e);
+  for (std::size_t i = 0; i < t.size(); i++)
+  {
+    (i % 3 == 0 ? a : (i % 3 == 1 ? b : c)).Add(t[i]);
+    whole.Add(t[i]);
+  }
+  a.Merge(c);
+  a.Merge(b);
+  CHECK(a.Value() == whole.Value());
+  CHECK(ExactAccumulator::FromLimbs(e, whole.Limbs()).Value() == exact);
+  CHECK_THROWS(ExactAccumulator(0).Add(1.0));  // a term at the scale 2^0
+  CHECK_THROWS(a.Merge(ExactAccumulator(e + 1)));
+  ExactAccumulator tail(0);
+  tail.Add(std::ldexp(1.0, -130));  // below the unit 2^-128: dropped (the tail)
+  CHECK(tail.Value() == 0.0);
+  CHECK(ExactSum(std::vector<double>{-0.75, -0.5}) == -1.25);
+}
+
+TEST_CASE("IdentificationV2 P4 T-FOOT: the exact turn sign where binary64 errs (M28)",
+          "[identificationv2][Serial]")
+{
+  // Kettner et al.'s nearly collinear points: p = (0.5 + i u, 0.5 + j u), u = 2^-53,
+  // q = (12, 12), r = (24, 24). Scaled by 2^53 they are integers below 2^58: the oracle is
+  // the integer orientation in 128 bits.
+  const double u = std::ldexp(1.0, -53);
+  int naive_wrong = 0, exact_wrong = 0, first_i = -1, first_j = -1, first_truth = 0;
+  for (int i = 0; i < 256; i++)
+  {
+    for (int j = 0; j < 256; j++)
+    {
+      const double px = 0.5 + i * u, py = 0.5 + j * u, qx = 12.0, qy = 12.0, rx = 24.0,
+                   ry = 24.0;
+      using I = Int128;
+      const I P = I(1) << 52, Q = I(12) << 53, Rr = I(24) << 53;
+      const I o = (Q - (P + i)) * (Rr - (P + j)) - (Q - (P + j)) * (Rr - (P + i));
+      const int truth = (o > 0) - (o < 0);
+      // binary64 in the note's form (v - v_prev) x (v_next - v), the form M28 plants
+      const double nv = (qx - px) * (ry - qy) - (qy - py) * (rx - qx);
+      if (((nv > 0) - (nv < 0)) != truth)
+      {
+        naive_wrong++;
+        first_truth = (first_i < 0) ? truth : first_truth;
+        first_j = (first_i < 0) ? j : first_j;
+        first_i = (first_i < 0) ? i : first_i;
+      }
+      exact_wrong += (Orient2dSign(px, py, qx, qy, rx, ry) != truth) ? 1 : 0;
+    }
+  }
+  CHECK(naive_wrong > 0);  // the case can see a binary64 turn sign
+  CHECK(exact_wrong == 0);
+  // Integer points where the products' rounding decides: b = (B1, B2) coprime below 2^30,
+  // c = k b + (e1, e2) with B1 e2 - B2 e1 = +-1 (extended Euclid), below 2^53: the exact
+  // orientation of (0, b, c) is +-1 against products near 2^83 (an ulp of 2^31).
+  std::mt19937_64 rng(8642);
+  int rounded_wrong = 0, exact_wrong2 = 0;
+  for (int trial = 0; trial < 2000; trial++)
+  {
+    const std::int64_t B1 = static_cast<std::int64_t>(rng() >> 34) | 1,
+                       B2 = static_cast<std::int64_t>(rng() >> 34) | 1;
+    std::int64_t r0 = B1, r1 = B2, s0 = 1, s1 = 0, t0 = 0, t1 = 1;  // s B1 + t B2 = gcd
+    while (r1 != 0)
+    {
+      const std::int64_t q = r0 / r1;
+      std::tie(r0, r1) = std::make_pair(r1, r0 - q * r1);
+      std::tie(s0, s1) = std::make_pair(s1, s0 - q * s1);
+      std::tie(t0, t1) = std::make_pair(t1, t0 - q * t1);
+    }
+    if (r0 != 1)
+    {
+      continue;
+    }
+    const std::int64_t k = std::int64_t(1) << 22, e1 = -t0, e2 = s0;  // B1 e2 - B2 e1 = 1
+    const double bx = B1, by = B2, cx = k * B1 + e1, cy = k * B2 + e2;
+    using I = Int128;
+    const I o = I(B1) * I(k * B2 + e2) - I(B2) * I(k * B1 + e1);
+    const int truth = (o > 0) - (o < 0);
+    const double rv = bx * cy - by * cx;  // the products rounded, their difference
+    rounded_wrong += (((rv > 0) - (rv < 0)) != truth) ? 1 : 0;
+    exact_wrong2 += (Orient2dSign(0.0, 0.0, bx, by, cx, cy) != truth) ? 1 : 0;
+  }
+  CHECK(rounded_wrong > 0);
+  CHECK(exact_wrong2 == 0);
+  // The same three points as a kept chain's node: TurnSign is the exact sign (metal on the
+  // left, n_z = +e_z) at the first case found where binary64 errs.
+  REQUIRE(first_i >= 0);
+  const double px = 0.5 + first_i * u, py = 0.5 + first_j * u;
+  const KeptChain c = PlanChain({{px, py}, {12.0, 12.0}, {24.0, 24.0}}, false);
+  CHECK(TurnSign(c, 1) == Orient2dSign(px, py, 12.0, 12.0, 24.0, 24.0));
+  CHECK(TurnSign(c, 1) == first_truth);
+}
+
+TEST_CASE("IdentificationV2 P4 T-FOOT: U1 and U2 on an L corner (3.6 (5); M22, M23)",
+          "[identificationv2][Serial]")
+{
+  // Metal x < 0 < y; v = 0 the kept node 1 at xi = 2; R = 1. The owner one (A) or changing
+  // at v (A incoming, B outgoing).
+  const std::vector<KeptChain> L = {
+      PlanChain({{-2.0, 0.0}, {0.0, 0.0}, {0.0, 2.0}}, false)};
+  const Built one = Build(L, {Owner(Tier::kCornerMember, 1, {{0, 0.0, 4.0}})}, 2.0);
+  const Built two = Build(L,
+                          {Owner(Tier::kCornerMember, 1, {{0, 0.0, 2.0}}),
+                           Owner(Tier::kWindow, 2, {{0, 2.0, 4.0}})},
+                          2.0);
+  CHECK(TurnSign(L[0], 1) == 1);  // convex
+  const StationCellColumns no_st{};
+  const SubStretchColumns no_sub{};
+  for (const Built *b : {&one, &two})
+  {
+    const SegmentGrid grid(b->g.segments, 1.0);
+    // U1 (0.5, -0.5): on the wedge plane outside the metal: one foot, v, convex: WEDGE
+    // (M23).
+    const PointOwner u1 = OwnerOfPoint(b->g, grid, {0.5, -0.5, 0.0});
+    CHECK((u1.foot.kind == FootKind::kKeptNode && u1.foot.kept_node == 1));
+    CHECK((u1.foot.s == 2.0 && u1.foot.turn == 1));
+    CHECK(FootCell(u1.foot, L[0], no_st, {}, no_sub, {}) == kFootCellWedge);
+    // The + side of u_in + u_out = (1, 1): just across, the incoming line is nearer: A.
+    CHECK(b->Id(u1.owner) == 1);
+  }
+  // Within delta of the wedge plane but on its - side (where the outgoing line is nearer):
+  // still the + side's owner, A (M3: no margin gives B).
+  {
+    const double d = two.g.delta;
+    const PointOwner w = OwnerOfPoint(two.g, SegmentGrid(two.g.segments, 1.0),
+                                      {0.5 - 0.25 * d, -0.5 - 0.25 * d, 0.0});
+    CHECK(two.Id(w.owner) == 1);
+    CHECK(two.Id(OwnerOfPoint(two.g, SegmentGrid(two.g.segments, 1.0), {0.4, -0.6, 0.0})
+                     .owner) == 2);
+  }
+  // U2 (-0.5, 0.5) inside the metal on the bisector: two normal feet at 0.5. One owner: the
+  // lexicographically smaller, (-0.5, 0) at s = s_v - 0.5 (M22 takes (0, 0.5)); the owner
+  // changing at v: the + side owner, B, and its foot (0, 0.5) at s = s_v + 0.5.
+  const PointOwner a =
+      OwnerOfPoint(one.g, SegmentGrid(one.g.segments, 1.0), {-0.5, 0.5, 0.0});
+  CHECK((a.foot.kind == FootKind::kPiece && a.foot.s == 1.5));
+  CHECK((a.foot.x == Point3{-0.5, 0.0, 0.0}));
+  const PointOwner b =
+      OwnerOfPoint(two.g, SegmentGrid(two.g.segments, 1.0), {-0.5, 0.5, 0.0});
+  CHECK(two.Id(b.owner) == 2);
+  CHECK((b.foot.kind == FootKind::kPiece && b.foot.s == 2.5));
+  CHECK((b.foot.x == Point3{0.0, 0.5, 0.0}));
+  // Beside the outgoing piece 1e-6 from v's normal line (outside the wedge): the node is
+  // within delta of the nearest distance but no second foot: the foot lies inside the
+  // piece.
+  const PointOwner s =
+      OwnerOfPoint(one.g, SegmentGrid(one.g.segments, 1.0), {0.5, 1e-6, 0.0});
+  CHECK((s.foot.kind == FootKind::kPiece && s.foot.x == Point3{0.0, 1e-6, 0.0}));
+  // A point beyond the open chain's start: a chain end, WEDGE; a far point is outside N.
+  const PointOwner e =
+      OwnerOfPoint(one.g, SegmentGrid(one.g.segments, 1.0), {-2.5, 0.3, 0.0});
+  CHECK((e.foot.kind == FootKind::kChainEnd && e.foot.kept_node == 0 &&
+         one.Id(e.owner) == 1));
+  CHECK(FootCell(e.foot, L[0], no_st, {}, no_sub, {}) == kFootCellWedge);
+  CHECK(OwnerOfPoint(one.g, SegmentGrid(one.g.segments, 1.0), {2.0, -2.0, 0.0}).owner ==
+        -1);
+}
+
+TEST_CASE("IdentificationV2 P4 T-FOOT: a junction of three chain ends is WEDGE (3.3)",
+          "[identificationv2][Serial]")
+{
+  // Three chains end at 0 (P1 ends chains at a node of three pieces), at 0, 30 and 60 deg.
+  std::vector<KeptChain> chains;
+  std::vector<OwnerRecord> owners;
+  std::vector<Point3> u;
+  for (int i = 0; i < 3; i++)
+  {
+    const double a = i * std::numbers::pi / 6.0;
+    chains.push_back(
+        PlanChain({{0.0, 0.0}, {2.0 * std::cos(a), 2.0 * std::sin(a)}}, false));
+    owners.push_back(Owner(Tier::kWindow, 20 + i, {{i, 0.0, chains.back().length}}));
+    u.push_back({std::cos(a), std::sin(a), 0.0});
+  }
+  const Built b = Build(chains, owners, 2.0);
+  const SegmentGrid grid(b.g.segments, 1.0);
+  for (const double deg : {185.0, 200.0, 235.0, 250.0})
+  {
+    const Point3 x{0.5 * std::cos(deg * std::numbers::pi / 180.0),
+                   0.5 * std::sin(deg * std::numbers::pi / 180.0), 0.0};
+    const PointOwner p = OwnerOfPoint(b.g, grid, x);
+    // The owner of the nearest incident LINE, by brute force.
+    int best = 0;
+    double dmin = 1e300;
+    for (int i = 0; i < 3; i++)
+    {
+      const double d = std::fabs(x[0] * u[i][1] - x[1] * u[i][0]);
+      best = (d < dmin) ? i : best;
+      dmin = std::min(d, dmin);
+    }
+    CHECK((p.foot.kind == FootKind::kChainEnd && p.foot.x == Point3{0.0, 0.0, 0.0}));
+    CHECK(FootCell(p.foot, chains[p.foot.chain], {}, {}, {}, {}) == kFootCellWedge);
+    CHECK(b.Id(p.owner) == 20 + best);
+  }
+}
+
+TEST_CASE("IdentificationV2 P4 T-FOOT: a concave node's cell by its integer (P4-R23; M27)",
+          "[identificationv2][Serial]")
+{
+  // An open chain turning concavely at node 1 (xi = 2): its wedge lies inside the metal.
+  const std::vector<KeptChain> L = {
+      PlanChain({{-2.0, 0.0}, {0.0, 0.0}, {0.0, -2.0}}, false)};
+  CHECK(TurnSign(L[0], 1) == -1);
+  const Built b = Build(L, {Owner(Tier::kSectionHome, 1, {{0, 0.0, 4.0}})}, 2.0);
+  const PointOwner p = OwnerOfPoint(b.g, SegmentGrid(b.g.segments, 1.0), {0.3, 0.4, 0.0});
+  REQUIRE(
+      (p.foot.kind == FootKind::kKeptNode && p.foot.kept_node == 1 && p.foot.turn == -1));
+  // P3b's cells: [0, 1), [1, s1), [s1, 3), [3, 4] with s1 ONE ULP above the node's stored
+  // xi = 2 (another path's number); sub-stretches [0, s1] (its end event the node) and
+  // [s1, 4] (its start event the node).
+  const double s1 = std::nextafter(2.0, 3.0);
+  const std::vector<std::int32_t> st_chain = {0, 0, 0, 0};
+  const std::vector<double> lo = {0.0, 1.0, s1, 3.0}, hi = {1.0, s1, 3.0, 4.0};
+  const std::vector<std::int32_t> sub_chain = {0, 0}, ev0 = {-1, 1}, ev1 = {1, -1},
+                                  ncell = {2, 2};
+  const std::vector<std::int64_t> station0 = {0, 2}, stations = {0, 1, 2, 3}, subs = {0, 1};
+  const StationCellColumns st{st_chain, lo, hi};
+  const SubStretchColumns sb{sub_chain, ev0, ev1, ncell, station0};
+  CHECK(FootCell(p.foot, L[0], st, stations, sb, subs) == 2);  // by s it would be cell 1
+  // Where the node ENDS the owner's stretch (no row starts at it): its last cell.
+  const std::vector<std::int64_t> first = {0};
+  CHECK(FootCell(p.foot, L[0], st, stations, sb, first) == 1);
+  // A foot inside a piece by s; the stretch's last cell closed at its end.
+  Foot f = p.foot;
+  f.kind = FootKind::kPiece;
+  f.kept_node = -1;
+  f.s = 2.0;
+  CHECK(FootCell(f, L[0], st, stations, sb, subs) == 1);
+  f.s = 4.0;
+  CHECK(FootCell(f, L[0], st, stations, sb, subs) == 3);
+}
+
+TEST_CASE("IdentificationV2 P4 T-FOOT: a stretch across a loop's start (P4-R23; M27, M30)",
+          "[identificationv2][Serial]")
+{
+  // A loop (metal inside, counter-clockwise) whose node 4 = (1, 2) turns concavely just
+  // before the canonical start (0, 0); owner A's stretch [xi_3, 2] runs across the start.
+  const std::vector<KeptChain> C = {
+      PlanChain({{0.0, 0.0}, {4.0, 0.0}, {4.0, 4.0}, {0.0, 4.0}, {1.0, 2.0}}, true)};
+  const KeptChain &c = C[0];
+  CHECK((TurnSign(c, 4) == -1 && TurnSign(c, 0) == 1));
+  const std::vector<OwnerRecord> owners = {
+      Owner(Tier::kSectionHome, 1, {{0, c.xi[3], 2.0}}),
+      Owner(Tier::kCornerMember, 2, {{0, 2.0, c.xi[3]}})};
+  REQUIRE(CheckOwnerListPartition(owners, C, 1000.0).ok);
+  const Built b = Build(C, owners, 4.0);
+  const SegmentGrid grid(b.g.segments, 1.0);
+  // A's cells in P3b's form (s < 0 before the start), one a piece and two on piece 0.
+  const double L = c.length;
+  const std::vector<std::int32_t> st_chain = {0, 0, 0, 0};
+  const std::vector<double> lo = {c.xi[3] - L, c.xi[4] - L, 0.0, 1.0},
+                            hi = {c.xi[4] - L, 0.0, 1.0, 2.0};
+  const std::vector<std::int32_t> sub_chain = {0, 0, 0}, ev0 = {3, 4, 0}, ev1 = {4, 0, -1},
+                                  ncell = {1, 1, 2};
+  const std::vector<std::int64_t> station0 = {0, 1, 2}, down = {3, 2, 1, 0},
+                                  subs = {0, 1, 2};
+  const StationCellColumns st{st_chain, lo, hi};
+  const SubStretchColumns sb{sub_chain, ev0, ev1, ncell, station0};
+  // The concave node 4's wedge (inside the metal): its cell by ev_node0 although no row's
+  // s_lo equals its stored xi.
+  const PointOwner p = OwnerOfPoint(b.g, grid, {1.3, 2.0, 0.0});
+  REQUIRE((p.foot.kind == FootKind::kKeptNode && p.foot.kept_node == 4));
+  CHECK(std::find(lo.begin(), lo.end(), p.foot.s) == lo.end());
+  CHECK(FootCell(p.foot, c, st, down, sb, subs) == 1);
+  // A foot inside piece 4, before the start, and one just after it (stations searched from
+  // the last: C's fmod of a negative s - s_lo would take cell 3 there, M30).
+  const double h = 0.3 / std::sqrt(5.0);
+  const PointOwner q = OwnerOfPoint(b.g, grid, {0.5 - 2.0 * h, 1.0 + h, 0.0});
+  REQUIRE((q.foot.kind == FootKind::kPiece && q.foot.s > c.xi[4]));
+  CHECK(FootCell(q.foot, c, st, down, sb, subs) == 1);
+  const PointOwner r = OwnerOfPoint(b.g, grid, {0.5, -0.3, 0.0});
+  REQUIRE((r.foot.kind == FootKind::kPiece && r.foot.s == 0.5));
+  CHECK(FootCell(r.foot, c, st, down, sb, subs) == 2);
+  CHECK((b.Id(p.owner) == 1 && b.Id(q.owner) == 1 && b.Id(r.owner) == 1));
+}
+
+TEST_CASE(
+    "IdentificationV2 P4: the canonical key reads geometry, never numbering (3.4; M5)",
+    "[identificationv2][Serial]")
+{
+  const auto chains = SeamChains();
+  const auto owners = SeamOwners();
+  // Owner 13 on the square (0,2)-(1,2)-(1,3)-(0,3), [0.5, 3.5]: its ends (0.5, 2) and
+  // (0, 2.5); P_min = (0, 2.5), from it into the span along +y, the metal side +x there.
+  const OwnerKey k = CanonicalKey(owners[3], chains);
+  CHECK((k.tier == 1 && k.p_min == Point3{0.0, 2.5, 0.0}));
+  CHECK((k.direction == Point3{0.0, 1.0, 0.0} && k.metal_side == Point3{1.0, 0.0, 0.0}));
+  CHECK(k.length == 3.0);
+  // The whole loop: from node 0 along piece 0, (1, 0), or back along its last piece,
+  // (0, 1): the smaller.
+  const OwnerKey w = CanonicalKey(owners[4], chains);
+  CHECK((w.p_min == Point3{3.0, 0.0, 0.0} && w.direction == Point3{0.0, 1.0, 0.0}));
+  CHECK(w.length == 4.0);
+  // Chains and owner rows renumbered: the same owner at each canonical index.
+  std::vector<KeptChain> rc(chains.rbegin(), chains.rend());
+  std::vector<OwnerRecord> ro(owners.rbegin(), owners.rend());
+  for (auto &o : ro)
+  {
+    o.spans[0].chain = 2 - o.spans[0].chain;
+  }
+  const Built b = Build(chains, owners, 4.0), r = Build(rc, ro, 4.0);
+  REQUIRE((b.order.stop.ok && r.order.stop.ok));
+  for (std::int32_t i = 0; i < 5; i++)
+  {
+    CHECK(b.Id(i) == r.Id(i));
+  }
+  // Two owners with one key: the named stop.
+  std::vector<OwnerKey> keys = {k, k};
+  const CanonicalOrder t = OrderOwners(keys);
+  CHECK((!t.stop.ok && t.stop.stop == "CANONICAL-KEY-TIE"));
+}
+
+TEST_CASE("IdentificationV2 P4 T-WALL: points on an owner wall and a medial wall (3.5 (d); "
+          "M3, M5)",
+          "[identificationv2][Serial]")
+{
+  // An owner wall at x = 2 inside one piece, the chain in either direction: within delta of
+  // it the + side of the lexicographically positive normal (+x) owns, Q.
+  for (const bool reversed : {false, true})
+  {
+    const KeptChain c = reversed ? PlanChain({{4.0, 0.0}, {0.0, 0.0}}, false)
+                                 : PlanChain({{0.0, 0.0}, {4.0, 0.0}}, false);
+    const std::int64_t left = reversed ? 2 : 1, right = reversed ? 1 : 2;  // P = 1, Q = 2
+    const Built b = Build({c},
+                          {Owner(Tier::kWindow, left, {{0, 0.0, 2.0}}),
+                           Owner(Tier::kWindow, right, {{0, 2.0, 4.0}})},
+                          4.0);
+    const SegmentGrid grid(b.g.segments, 1.0);
+    const double d = b.g.delta;
+    CHECK(b.Id(OwnerOfPoint(b.g, grid, {2.0, 0.5, 0.0}).owner) == 2);
+    CHECK(b.Id(OwnerOfPoint(b.g, grid, {2.0 - 0.5 * d, 0.5, 0.0}).owner) == 2);  // M3
+    CHECK(b.Id(OwnerOfPoint(b.g, grid, {2.0 - 1e-3, 0.5, 0.0}).owner) == 1);
+    CHECK(b.Id(OwnerOfPoint(b.g, grid, {2.0 + 1e-3, -0.5, 0.0}).owner) == 2);
+  }
+  // A medial wall between two facing chains at y = 0 and y = 1: on it the smaller canonical
+  // key (X, its P_min (0, 0)); the same after the chains and rows are renumbered (M5).
+  const KeptChain lo = PlanChain({{0.0, 0.0}, {4.0, 0.0}}, false),
+                  up = PlanChain({{4.0, 1.0}, {0.0, 1.0}}, false);
+  const Built m = Build(
+      {lo, up},
+      {Owner(Tier::kWindow, 1, {{0, 0.0, 4.0}}), Owner(Tier::kWindow, 2, {{1, 0.0, 4.0}})},
+      4.0);
+  const Built n = Build(
+      {up, lo},
+      {Owner(Tier::kWindow, 2, {{0, 0.0, 4.0}}), Owner(Tier::kWindow, 1, {{1, 0.0, 4.0}})},
+      4.0);
+  for (const Built *b : {&m, &n})
+  {
+    const SegmentGrid grid(b->g.segments, 1.0);
+    CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5, 0.0}).owner) == 1);
+    CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5 + 1e-3, 0.0}).owner) == 2);
+  }
+}

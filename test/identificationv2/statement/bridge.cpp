@@ -55,6 +55,12 @@
 
 using namespace palace;
 using identv2::stagebtest::ReadOfAsset;
+
+namespace palace::identv2::owners
+{
+// The P4 mode (bridgeownercells.cpp).
+int OwnerCellsMode(const std::filesystem::path &in, const std::filesystem::path &out);
+}  // namespace palace::identv2::owners
 using identv2::stagebtest::SiteTally;
 
 namespace
@@ -542,7 +548,7 @@ int Serve(std::istream &in, std::ostream &out)
 int main(int argc, char *argv[])
 {
   const std::string mode = (argc > 1) ? argv[1] : "";
-  if (!((argc == 4 && (mode == "filter" || mode == "stageb")) ||
+  if (!((argc == 4 && (mode == "filter" || mode == "stageb" || mode == "ownercells")) ||
         (argc == 5 && mode == "read") || (argc == 4 && mode == "record") ||
         ((argc == 5 || argc == 6) && mode == "fullread") ||
         (argc == 5 && mode == "asset" &&
@@ -566,11 +572,17 @@ int main(int argc, char *argv[])
            "       palace-idv2-bridge chip <a pass's dump directory> <out dir>\n"
            "       palace-idv2-bridge select r|a <columns> <index list> <out dir> "
            "[--no-others]\n"
-           "       palace-idv2-bridge serve (cpp_statement.py's process: stdin / stdout)\n";
+           "       palace-idv2-bridge serve (cpp_statement.py's process: stdin / stdout)\n"
+           "       palace-idv2-bridge ownercells <P4's arrays .npz or directory> <out "
+           "dir>\n";
     return 2;
   }
   try
   {
+    if (mode == "ownercells")
+    {
+      return identv2::owners::OwnerCellsMode(argv[2], argv[3]);
+    }
     if (mode == "serve")
     {
       std::ios::sync_with_stdio(false);
