@@ -63,6 +63,15 @@ class PlantedBuildTest(unittest.TestCase):
             sha = hashlib.sha256(f.read()).hexdigest()
         self.assertEqual(got, {"binary": FAKE, "sha256": sha, "GitTag": "v0-g1"})
 
+    def test_theory_check_records_the_third_level_check_ma_two_term(self):
+        """NL-R8 (b): a THEORY+CHECK build at three levels: its convergence record (records/convergence.json) holds
+        the third-level check, MA by the two-term form (REPORTED, failing nothing); the stamp's Check says so."""
+        levels = (2 * LEVELS[0],) + tuple(LEVELS)
+        rec, _ = fake_build(chip(), limit_form="THEORY+CHECK", levels_um=levels)
+        chk = rec["attempts"][-1]["convergence"]["third_level_check"]
+        self.assertEqual((rec["status"], chk["MA"]["form"], chk["MA"]["pass"]), ("BUILT", "TWO-TERM", None))
+        self.assertEqual(rec["stamps"]["Check"]["MA"]["State"], "REPORTED")
+
     def test_a_converged_build_is_built_served_and_stamped(self):
         rec, arr = fake_build(chip())
         self.assertEqual(
@@ -240,6 +249,34 @@ class RuleTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             B.cause_of("REPAIRED")
+
+
+class ThirdLevelCheckTwoTerm(unittest.TestCase):
+    """NL-R8 (b), P10BC-R73 (4): the sections' third-level check takes MA's two-term form
+    (its record REPORTED, the two-level value's bias against the two-term limit), SA and MS
+    their one-term clauses; the whole record goes to records/convergence.json."""
+
+    def test_ma_two_term_bias_and_sa_ms_clauses(self):
+        from limit.profile import PROCESS_OF_RECORD as P
+
+        (a1, a2), rates = LE.two_term_rates(P)["MA"], LE.exponents(P)
+        levels, L = (0.004, 0.002, 0.001), np.array([3.0, 5.0])
+        series = {
+            "SA": lambda h: L + 0.4 * h ** rates["SA"],
+            "MS": lambda h: L + 0.2 * h ** rates["MS"],
+            "MA": lambda h: L + 0.5 * h**a1 - 0.3 * h**a2,
+        }
+        mats = {("thick", h, 4): {t: np.diag(f(h)) for t, f in series.items()} for h in levels}
+        chk = B.third_level_check(P, mats, levels, 4, 2)
+        ma = chk["MA"]
+        self.assertEqual((ma["state"], ma["form"], ma["pass"]), ("REPORTED", "TWO-TERM", None))
+        np.testing.assert_allclose(ma["summed"]["L_two_term"], 8.0, rtol=1e-9)
+        h, h2 = (sum(series["MA"](x)) for x in levels[:2])
+        two_level = h2 + (h2 - h) / (2.0**a1 - 1.0)
+        self.assertAlmostEqual(ma["bias"], (two_level - 8.0) / 8.0, places=12)
+        for t in ("SA", "MS"):
+            self.assertNotEqual(chk[t].get("form"), "TWO-TERM")
+            self.assertIn(chk[t]["pass"], (True, False))
 
 
 if __name__ == "__main__":

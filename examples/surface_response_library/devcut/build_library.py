@@ -8,6 +8,7 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
     python -m devcut.build_library traces    --model DIR
     python -m devcut.build_library plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--supersedes NAME]
+                                             [--node-table FILE]
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
@@ -28,6 +29,7 @@ from . import build, buildlist, configure, cut, device, drive, entry, localdev, 
 
 R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
 LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
+GAP_CHECK_LEG = "thick-gapcheck"                        # NL-R13: the junction-gap class's gap check leg (no level)
 
 
 class StepRefused(Exception):
@@ -116,6 +118,8 @@ def step_configure(a):
         records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
+    if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
+        legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
     rd = os.path.abspath(a.run_dir or mdir)
     run = {"mesh": {t: os.path.join(md, "thick-%s.msh2" % t) for _, t in legs}, "traces": os.path.join(rd, "traces"),
@@ -140,13 +144,14 @@ def step_plan(a):
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
     parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    try:
-        rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, of_record=not a.test)
-    except buildlist.OpenClassRefused as x:
-        raise StepRefused(str(x))
+    table = entry.load(a.node_table) if a.node_table else None   # S-R6 (2): the harness's node table, else the default
+    if table is not None and sorted(table) != sorted(buildlist.NODE_TABLE):
+        raise StepRefused("the node table %s: keys %s, not %s" % (a.node_table, sorted(table), sorted(buildlist.NODE_TABLE)))
+    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
+    n = sum(1 for r in rows if not r["name"].endswith("-" + GAP_CHECK_LEG))   # the levels (the gap check leg is none)
     from limit import forms
-    if a.form not in forms.FORMS or len(rows) not in forms.LEVEL_COUNTS[a.form] or (len(rows) == 1 and a.form != "NONE"):
-        raise StepRefused("form %s with %d legs: one level is NONE, two or three a form limit/ offers" % (a.form, len(rows)))
+    if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
+        raise StepRefused("form %s with %d levels: one level is NONE, two or three a form limit/ offers" % (a.form, n))
     buildlist.write(out, rows)
     return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
 
@@ -230,6 +235,8 @@ def parser():
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
+    sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
+                                     help="a JSON node table (devcut.buildlist.NODE_TABLE's form; default: that table)")
     t = sub.add_parser("table")
     t.add_argument("models", nargs="+")
     t.add_argument("--out", default=None)

@@ -16,6 +16,7 @@ G6 material probes: a 9 x 9 grid at 10 depths per plane (6, and 0.9 and 1.1 of t
    tolerance on EVERY plane (the round-1 widening on the upper plane is gone: one plan mesh per plane moves no edge).
    CUT-DOMAIN (a class, not a gate): a probe where the DEVICE has no element (outside a bump column) is not compared and
    the window is named CUT-DOMAIN: it leaves the device's meshed domain (the jagged edge of a cut of the chip's elements).
+   A cut leaving the device's plan BOX is clipped there before (devcut.cut, P10BC-R43): its probes lie inside the device.
    PRISM DEVIATION (minor 6): both meshes model a pocket as B6's VERTICAL prism; the device's pocket wall slopes (by up to
    0.25 um, the review's reading): probes within POCKET_WALL_TOL of the prism's wall, at the pocket's depths, are not
    compared (counted: pocket_wall_points_skipped).
@@ -464,7 +465,7 @@ def main(d, tag, dev_path, R):
     res["G6b"] = footprint(facts, pset, dev, mt, mn, man_t, man_n)
     res["G7"] = surface_size_at_R(facts, pset, {"thick": mt, "thin": mn}, R)
     res["G7_volume"] = size_at_R(facts, {"thick": (mt, None), "thin": (mn, None)}, Ls, R)  # printed, not gated
-    res["G8"] = dict(caps(len(mt.tet), len(mn.tet)),
+    res["G8"] = dict(caps(len(mt.tet), len(mn.tet)), thick_counts=mesh_counts(mt.tet),
                      edge_in_um=facts["edge_in_um"], edge_in_over_E_cap=facts["edge_in_um"] / (60 * R))
     failed = []
     for side in ("thick", "thin"):  # G1's floor: the share at the record's own minimum and at 1e-3 (printed)
@@ -482,6 +483,17 @@ def main(d, tag, dev_path, R):
     json.dump(res, open(os.path.join(d, "gates-%s.json" % tag), "w"), indent=1, default=float)
     print(json.dumps({"id": res["id"], "tag": tag, "pass": res["pass"], "failed": failed}))
     return res
+
+
+def mesh_counts(tet):
+    """THE NODE TABLE'S INPUT (S-R6 (2), S-R8; printed beside G8, not gated): the vertices, edges, faces and tetrahedra of
+    a thick mesh (devcut.buildlist.unknowns: a leg's H1 unknowns at its Order)."""
+    t = np.sort(np.asarray(tet, np.int64), axis=1)
+    n = int(t.max()) + 1 if len(t) else 1
+    e = t[:, [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]].reshape(-1, 2)
+    f = t[:, [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]].reshape(-1, 3)
+    nf = len(np.unique((f[:, 0] * n + f[:, 1]) * n + f[:, 2])) if n < 2 ** 20 else len(np.unique(f, axis=0))
+    return {"V": int(len(np.unique(t))), "E": int(len(np.unique(e[:, 0] * n + e[:, 1]))), "F": int(nf), "T": int(len(t))}
 
 
 def caps(thick_tets, thin_tets):

@@ -172,11 +172,36 @@ def conductor_kinds(loc, ren, P, dev, O, M, rc):
     return out, refused, extra
 
 
-def cut_problem(dev, P, d, label):
-    """the cut of the problem P (the model-problem dict: kind, R, O, chord, A, B, lab, S, z0) on the Device dev, written to
-    the directory d (device.npz, row.json, frame.json); returns the frame record."""
-    O, R = np.asarray(P["O"], float), float(P["R"])
-    M, finfo = frame.choose_frame(P["A"], P["B"], P["lab"], O, P["chord"], R)
+def clip_record(dev, O, M, corners):
+    """P10BC-R43 (BR-R5's clip, ported): the device's plan box in the (device-aligned) model frame and each side of the cut's
+    widest box (CORNERS, device coordinates) that leaves it: its plane, the device side it lies on and the device's own
+    condition there (device.side_conditions): 'natural' or 'ground'; any other, several or none: refused CLIP-BC."""
+    sb = json.loads(str(dev["side_bc_json"])) if "side_bc_json" in dev else {}
+    D = (np.array([[x, y] for x in (dev["lo"][0], dev["hi"][0]) for y in (dev["lo"][1], dev["hi"][1])]) - O) @ M.T
+    B = (np.asarray(corners, float) - O) @ M.T
+    dlo, dhi = localdev.snap(D.min(0)), localdev.snap(D.max(0))
+    blo, bhi = B.min(0), B.max(0)
+    sides, bad = {}, []
+    for name, ax, out, plane in (("x0", 0, blo[0] < dlo[0], dlo[0]), ("x1", 0, bhi[0] > dhi[0], dhi[0]),
+                                 ("y0", 1, blo[1] < dlo[1], dlo[1]), ("y1", 1, bhi[1] > dhi[1], dhi[1])):
+        if not out:
+            continue
+        nrm = np.zeros(2)
+        nrm[ax] = -1.0 if name.endswith("0") else 1.0
+        dside = {(-1, 0): "x0", (1, 0): "x1", (0, -1): "y0", (0, 1): "y1"}[tuple(np.rint(nrm @ M).astype(int).tolist())]
+        kinds = sb.get(dside, [])
+        bc = kinds[0] if len(kinds) == 1 and kinds[0] in ("natural", "ground") else None
+        if bc is None:
+            bad.append("%s: %s" % (dside, "+".join(kinds) or "none"))
+        sides[name] = {"axis": ax, "plane": float(plane), "device_side": dside, "bc": bc}
+    return {"dev_lo_model": dlo.tolist(), "dev_hi_model": dhi.tolist(), "sides": sides,
+            "refused": ("CLIP-BC (%s)" % "; ".join(bad)) if bad else None}
+
+
+def in_frame(dev, P, O, M, label):
+    """the cut's parts that depend on its frame (O, M): the local device (cropped, renamed, finished), the renaming, the
+    claim row, the plan corners of the widest box the window can make (device coordinates) and the crop radius."""
+    R = float(P["R"])
     S = [localdev.snap((np.asarray(s, float) - O) @ M.T) for s in P["S"]]
     g = model_cut_um(R)
     rc = np.sqrt(2.0) * (max(np.linalg.norm(np.asarray(s, float) - O, axis=1).max() for s in P["S"]) + g + WALL_MOVES_UM) + 2.0 * R
@@ -187,8 +212,28 @@ def cut_problem(dev, P, d, label):
     cb = row["claim_bbox"]
     corners = np.array([[x, y] for x in (cb[0] - g - WALL_MOVES_UM, cb[1] + g + WALL_MOVES_UM)
                         for y in (cb[2] - g - WALL_MOVES_UM, cb[3] + g + WALL_MOVES_UM)]) @ M + O
-    lo, hi = dev["lo"][:2], dev["hi"][:2]
-    inside = bool(np.all((corners >= lo) & (corners <= hi)))
+    return loc, ren, row, corners, rc
+
+
+def cut_problem(dev, P, d, label):
+    """the cut of the problem P (the model-problem dict: kind, R, O, chord, A, B, lab, S, z0) on the Device dev, written to
+    the directory d (device.npz, row.json, frame.json); returns the frame record."""
+    O, R = np.asarray(P["O"], float), float(P["R"])
+    M, finfo = frame.choose_frame(P["A"], P["B"], P["lab"], O, P["chord"], R)
+    g = model_cut_um(R)
+    loc, ren, row, corners, rc = in_frame(dev, P, O, M, label)
+    inside = bool(np.all((corners >= dev["lo"][:2]) & (corners <= dev["hi"][:2])))
+    clip = None
+    if not inside:  # P10BC-R43: a cut leaving the device is clipped at the device's plan box, in the aligned frame
+        Ma = frame.clip_frame(M)
+        if not np.array_equal(Ma, M):
+            finfo = dict(finfo, clip_reframe={"from": M.tolist(), "to": Ma.tolist()})
+            M = Ma
+            loc, ren, row, corners, rc = in_frame(dev, P, O, M, label)
+        clip = clip_record(dev, O, M, corners)
+        loc["lo"][:2], loc["hi"][:2] = clip["dev_lo_model"], clip["dev_hi_model"]   # window.main cuts its box there
+        loc["clip_json"] = np.array(json.dumps(clip))                              # the re-tag and the legs read it
+    cb = row["claim_bbox"]
     os.makedirs(d, exist_ok=True)
     np.savez(os.path.join(d, "device.npz"), **loc)
     # P10BC-R22 (P10b-3 FIX-NOTE s.12a): the closed conductor shells of the widest search region the window can make,
@@ -204,6 +249,8 @@ def cut_problem(dev, P, d, label):
                indent=1)
     rec = dict(problem=label, O=O.tolist(), M=M.tolist(), frame=finfo, rc_um=float(rc), conductors=len(ren),
                device_vertices=int(len(loc["X"])), cut_inside_device=inside, R_um=R, pad_um=PAD_UM)
+    if clip is not None:
+        rec["clip"] = clip
     write_json(os.path.join(d, "frame.json"), rec, indent=1)
     return rec
 

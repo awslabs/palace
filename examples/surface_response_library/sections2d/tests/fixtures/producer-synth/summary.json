@@ -1,0 +1,119 @@
+{
+ "layout": "synthetic (make_producer_fixture.py)",
+ "R": 1.9,
+ "a": 5.699999999999999,
+ "mesh": "synth-wall.msh2",
+ "mesh_sha256": "d25912d06d888e5c8af58645ff2431b0edefa0eba11696d636f24e0e5791a263",
+ "tiles_digest": "d7602ffc33a9c5ece141c9a1ac11b07bff245c5fcbac6926770cbe6ede041ffe",
+ "kap_read": {
+  "no_chain": 30,
+  "several_chains": 0,
+  "off_input": 0,
+  "read": 123,
+  "section": 123,
+  "turn": 0,
+  "window": 0,
+  "section_kR_nan": 0
+ },
+ "kap_source": {
+  "asset": "circle-a.npz",
+  "asset_sha256": "c136fce40b269ec4f70f19e88c9075f808b3ff63e0f11de7a6b88a55ec3884c0",
+  "bridge": "palace-idv2-bridge",
+  "bridge_sha256": "5a41feb8abba84110152d35c0bc777fdf3c0aaa81f8bac749b2cea135c02172c"
+ },
+ "stations": 153,
+ "substretches": 10,
+ "by_kind": {
+  "0": {
+   "stations": 121,
+   "subs": 6,
+   "length_um": 8.346577125777713,
+   "stations_rule_v": 35,
+   "stations_t_only": 47,
+   "narrowed_subs": 2
+  },
+  "1": {
+   "stations": 32,
+   "subs": 4,
+   "length_um": 4.896949346767574,
+   "stations_rule_v": 32,
+   "stations_t_only": 32,
+   "narrowed_subs": 0
+  }
+ },
+ "narrow_closing_widths": 0,
+ "subs_n_differs": 4,
+ "wall_subs_faces": 2,
+ "wall_stations_faces": 14,
+ "wall_curved": {
+  "subs": 0,
+  "stations": 0,
+  "um": 0.0
+ },
+ "bent_trace": {
+  "subs": 0,
+  "stations": 0,
+  "um": 0.0
+ },
+ "r29_4": {
+  "diel_not_faces_subs": 0,
+  "diel_not_faces_stations": 0,
+  "faces_not_diel_subs": 2,
+  "faces_not_diel_stations": 14
+ },
+ "w_side": {
+  "plus": 0,
+  "minus": 14,
+  "zero": 0,
+  "zero_floor": 0,
+  "zero_undecided": 0,
+  "undecided_subs": 0,
+  "floor_subs": 0
+ },
+ "kap": {
+  "by_kind": {
+   "0": {
+    "stations": 121,
+    "nan": 0,
+    "nan_um": 0.0,
+    "t1_stations": 121,
+    "t1_nan": 0,
+    "t1_nan_um": 0.0,
+    "t1_nan_share": 0.0
+   },
+   "1": {
+    "stations": 32,
+    "nan": 30,
+    "nan_um": 3.0,
+    "t1_stations": 0,
+    "t1_nan": 0,
+    "t1_nan_um": 0.0,
+    "t1_nan_share": 0.0
+   }
+  },
+  "t1_owners_um": 8.346577125777713,
+  "all_zero": false,
+  "section_abs_kR": {
+   "read": 121,
+   "zero": 0,
+   "max": 0.10326284532413736,
+   "over_0.01": 121,
+   "over_0.05": 121,
+   "over_0.1": 73
+  },
+  "sign_vs_turn": {
+   "pairs": 7,
+   "agree": 7
+  }
+ },
+ "nm_not_pm_n_subs": 0,
+ "no_own_interval_subs": 0,
+ "claim_missing_stations": 0,
+ "flags": {
+  "S_TAPER": 2,
+  "TAPER_NB": 0,
+  "TRUNC_COND": 2,
+  "WALL_CURVED": 0
+ },
+ "bytes": 36836
+}
