@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P2: THE THREE SITE TABLES FROM ONE DRIVER (ruling P2-R30 (3): the two generators joined).
-The statement's group (gen_sites.py over classify_r10a_h.py, classify_r6_h.py and DECISIONS.tsv), P2's group (gen_sites.py
+The statement's group (gen_sites.py over classify_r10a_i.py, classify_r6_i.py and DECISIONS.tsv), P2's group (gen_sites.py
 over plane_rule.py) and the fold's group (gen_fold_sites.py over foldpin.py), each with the arguments of record below.
   python gen_all_sites.py check <identv2 rule lane> <fold-pin lane>   (re-generates all three in a temporary directory
       and compares each with palace/models/identificationv2sites*.hpp byte for byte; exit 1 when one differs)
@@ -26,12 +26,14 @@ STATEMENT_CALLED_IN = ["kernels", "polyline", "reading", "members", "windows", "
 def arguments(identv2, foldpin, out):
     """per table (its file name): the generator and its arguments of record, writing into the directory out"""
     called = sum((["--called-in", "models/identificationv2%s.cpp" % s] for s in STATEMENT_CALLED_IN), [])
-    no_row = sum((["--no-row", s] for s in ("10a:292:14b", "10a:440:61b", "10a:177:18r")), [])
+    # round 19i's new call strings carry no DECISIONS.tsv id (the DECISIONS file of record is 19g's)
+    no_row = sum((["--no-row", s] for s in ("10a:292:14b", "10a:440:61b", "10a:177:18r", "10a:185:Cb", "10a:NTN:1",
+                                            "10a:W:1", "10a:W:2", "10a:649:e", "r6:306:O1", "r6:306:O2")), [])
     proofs = os.path.join(identv2, "proofs")
     return [
         ("identificationv2sites.hpp", gen_sites.main,
-         ["write", "--group", "statement", "--source", "r10a=" + os.path.join(proofs, "classify_r10a_h.py"),
-          "--source", "r6=" + os.path.join(proofs, "classify_r6_h.py"),
+         ["write", "--group", "statement", "--source", "r10a=" + os.path.join(proofs, "classify_r10a_i.py"),
+          "--source", "r6=" + os.path.join(proofs, "classify_r6_i.py"),
           "--decisions", os.path.join(identv2, "rules19g", "DECISIONS.tsv")] + no_row + ["--pq-labels"] + called
          + ["--out", os.path.join(out, "identificationv2sites.hpp")]),
         ("identificationv2sitesp2.hpp", gen_sites.main,

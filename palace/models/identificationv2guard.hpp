@@ -303,6 +303,9 @@ private:
 // Python's math.degrees / np.degrees: x x (180 / pi) in binary64.
 double Degrees(double x);
 
+// np.sign of binary64: 1, -1, 0 (+0 for either zero), a NaN itself.
+double NumpySign(double x);
+
 // numpy's maximum and minimum of two values: a NaN in either propagates; of -0.0 and +0.0
 // the maximum is +0.0 and the minimum -0.0 in either order (the IEEE signed-zero rule, as
 // numpy 2.5.5 does on this host in every path: shared commit S4).

@@ -23,7 +23,7 @@ namespace palace::identv2
 
 using namespace sites_statement;
 
-// _near [r6h:306-315].
+// _near [r6_i:310-321]; O180 (R19I-R6): the S-THMAX band open at its 180-deg edge.
 std::vector<std::string> Near(const Guard &guard, double L, double theta, double mix,
                               std::optional<double> F_th, std::optional<double> F_mix,
                               const StatementDefaults &p)
@@ -34,8 +34,10 @@ std::vector<std::string> Near(const Guard &guard, double L, double theta, double
   {
     out.push_back("S-LMAX");
   }
-  if (guard.Cmp(kr6_306_7, std::abs(std::abs(theta) - p.Theta_max), CmpOp::kLe, 20.0,
-                std::nullopt, 0.0, F_th))
+  if (guard.Cmp(kr6_306_O1, std::abs(theta), CmpOp::kGt, p.Theta_max - 20.0, std::nullopt,
+                0.0, F_th) &&
+      guard.Cmp(kr6_306_O2, std::abs(theta), CmpOp::kLe, p.Theta_max + 20.0, std::nullopt,
+                0.0, F_th))
   {
     out.push_back("S-THMAX");
   }
@@ -240,21 +242,21 @@ TemplatePieces(const Guard &guard, std::span<const std::array<double, 2>> spans,
 }
 
 // The spare turning of one piece [lo, hi) spread uniformly as max(2, ceil(len / (R / 8)))
-// atoms ([10ah:534-541]; sites 10a:444:15, 444:62 (called twice, as the file writes it),
-// 444:39, 446:24); returns the piece's turning.
+// atoms ([10a_i:664-671]; sites 10a:444:62 (once, first, as the 19i file writes it),
+// 444:15, 444:39, 446:24); returns the piece's turning.
 double SpreadPiece(const Guard &guard, std::span<const double> res_t,
                    std::span<const double> res_s, double lo, double hi, double B,
                    MemberTemplateValues &out)
 {
+  const double e62 = guard.Cmp(k10a_444_62, hi, CmpOp::kGe, B) ? 1e-12 : 0.0;
   CmpExtra lx, hx;
   lx.t = lo;
   lx.eps = -1e-12;
   const auto m0 =
       guard.Cmp(k10a_444_15, Operand(res_s), CmpOp::kGe, Operand(lo - 1e-12), lx);
-  const double up = guard.Cmp(k10a_444_62, hi, CmpOp::kGe, B) ? 1e-12 : 0.0;
   hx.t = hi;
-  hx.eps = guard.Cmp(k10a_444_62, hi, CmpOp::kGe, B) ? 1e-12 : 0.0;
-  const auto m1 = guard.Cmp(k10a_444_39, Operand(res_s), CmpOp::kLt, Operand(hi + up), hx);
+  hx.eps = e62;
+  const auto m1 = guard.Cmp(k10a_444_39, Operand(res_s), CmpOp::kLt, Operand(hi + e62), hx);
   std::vector<double> sel;
   for (std::size_t i = 0; i < res_s.size(); i++)
   {

@@ -120,7 +120,6 @@ TEST_CASE("IdentificationV2 statement constants are the pinned file's, bit for b
   const auto &m = j.at("module");
   CHECK(Hex(m.at("R")) == identv2::kRStatementUm);
   CHECK(Hex(m.at("PHI_TIE_DEG")) == identv2::kPhiTieDeg);
-  CHECK(Hex(m.at("NODE_NOISE_UM")) == identv2::kNodeNoiseUm);
   CHECK(Hex(m.at("PHI_NOISE")) == identv2::kPhiNoise);
   CHECK(Hex(j.at("guard").at("ELL_A")) == identv2::kGuardAngleScaleUm);
   CHECK(Hex(j.at("guard").at("EPS")) == DBL_EPSILON);

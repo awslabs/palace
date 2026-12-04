@@ -6,6 +6,7 @@
 // half turn, the null chain and the MC1 record: the pinned file's own tests that read stage
 // A (test_classify_r10a_h.py, design note G2) and round 19h's ruling R19H-R1.
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -222,5 +223,163 @@ TEST_CASE("IdentificationV2 statement record's joint third holds under one-ulp m
                                      F.in, F.out);
     REQUIRE(rec.joint.size() == 5);
     CHECK(rec.joint[2] == 1.0);
+  }
+}
+
+namespace
+{
+
+constexpr double kR = identv2::kRStatementUm;
+using Corner = std::array<double, 2>;
+
+// test_classify_r10a_i.py poly(corners, closed, h): a polyline through the corners (um)
+// with every side cut into chords of at most h R.
+std::vector<double> Poly(std::vector<Corner> ends, bool closed, double h = 0.5)
+{
+  if (closed)
+  {
+    ends.push_back(ends.front());
+  }
+  std::vector<double> out;
+  for (std::size_t i = 0; i + 1 < ends.size(); i++)
+  {
+    const Corner a = ends[i], b = ends[i + 1];
+    const int n = std::max(
+        1, static_cast<int>(std::ceil(std::hypot(b[0] - a[0], b[1] - a[1]) / (h * kR))));
+    for (int k = 0; k < n; k++)
+    {
+      out.insert(out.end(), {a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n});
+    }
+  }
+  if (!closed)
+  {
+    out.insert(out.end(), {ends.back()[0], ends.back()[1]});
+  }
+  return out;
+}
+
+// The first node nearest to (x0, y0).
+std::size_t Nearest(std::span<const double> P, double x0, double y0)
+{
+  std::size_t k = 0;
+  for (std::size_t i = 1; i < P.size() / 2; i++)
+  {
+    if (std::hypot(P[2 * i] - x0, P[2 * i + 1] - y0) <
+        std::hypot(P[2 * k] - x0, P[2 * k + 1] - y0))
+    {
+      k = i;
+    }
+  }
+  return k;
+}
+
+// test_classify_r10a_i.py _needle(kind, place, ang): a 5-nm zero-width spike (A-B-A) on a
+// straight edge, at a 135-deg vertex or at the middle of a strip end, turned by ang deg and
+// moved to place.
+std::vector<double> Needle(const std::string &kind, Corner place, double ang)
+{
+  std::vector<double> P;
+  std::size_t k = 0;
+  if (kind == "edge")
+  {
+    P = Poly({{-15 * kR, 0.0}, {15 * kR, 0.0}}, false);
+    k = P.size() / 4;
+  }
+  else if (kind == "vertex")
+  {
+    const double t = 135.0 * (std::numbers::pi / 180.0);
+    P = Poly({{-15 * kR, 0.0}, {0.0, 0.0}, {15 * kR * std::cos(t), 15 * kR * std::sin(t)}},
+             false);
+    k = Nearest(P, 0.0, 0.0);
+  }
+  else
+  {
+    P = Poly({{-15 * kR, 4 * kR}, {0.0, 4 * kR}, {0.0, 0.0}, {-15 * kR, 0.0}}, false);
+    k = Nearest(P, 0.0, 2 * kR);
+  }
+  const Corner tip = (kind == "end") ? Corner{P[2 * k] + 5e-3, P[2 * k + 1]}
+                                     : Corner{P[2 * k], P[2 * k + 1] + 5e-3};
+  std::vector<double> Q(P.begin(), P.begin() + 2 * (k + 1));
+  Q.insert(Q.end(), {tip[0], tip[1]});
+  Q.insert(Q.end(), P.begin() + 2 * k, P.end());
+  const double c = std::cos(ang * (std::numbers::pi / 180.0));
+  const double s = std::sin(ang * (std::numbers::pi / 180.0));
+  for (std::size_t i = 0; i < Q.size(); i += 2)
+  {
+    const double x = Q[i], y = Q[i + 1];
+    Q[i] = x * c - y * s + place[0];
+    Q[i + 1] = x * s + y * c + place[1];
+  }
+  return Q;
+}
+
+std::vector<double> MirroredX(std::vector<double> P)
+{
+  for (std::size_t i = 0; i < P.size(); i += 2)
+  {
+    P[i] = -P[i];
+  }
+  return P;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 statement needles do not fold", "[identificationv2][Serial]")
+{
+  // Proof case 6, test_classify_r10a_i.py test_needles_do_not_fold (round 19i's C:NW,
+  // R19I-R6; D:midc, R19I-R7): a 5-nm spike on an edge, at a vertex and at a strip end, at
+  // four places and turns, as drawn, reversed, mirrored and both: 48 readings, no S-FOLD.
+  const std::array<std::pair<Corner, double>, 4> places = {{{{kOffX, kOffY}, 0.0},
+                                                            {{kOffX, kOffY}, 37.0},
+                                                            {{35.0, 22.0}, 0.0},
+                                                            {{4200.0, -3100.0}, 23.7}}};
+  std::size_t readings = 0, folds = 0;
+  for (const std::string kind : {"edge", "vertex", "end"})
+  {
+    for (const auto &[place, ang] : places)
+    {
+      const auto P = Needle(kind, place, ang);
+      const std::array<std::pair<std::vector<double>, bool>, 4> variants = {
+          {{P, true},
+           {Reversed(P), false},
+           {MirroredX(P), false},
+           {Reversed(MirroredX(P)), true}}};
+      for (const auto &[Q, ml] : variants)
+      {
+        INFO(kind << " at " << place[0] << ", " << place[1] << " turned " << ang);
+        const identv2::Guard guard(MaxAbs(Q));
+        const auto atoms = identv2::StageA(guard, {Q, false, ml});
+        CHECK(atoms.folds.empty());
+        readings++;
+        folds += atoms.folds.size();
+      }
+    }
+  }
+  CHECK(readings == 48);
+  CHECK(folds == 0);
+}
+
+TEST_CASE("IdentificationV2 statement strip ends of 50 to 1 nm do not fold",
+          "[identificationv2][Serial]")
+{
+  // Proof case 7, test_classify_r10a_i.py test_strip_ends_of_50_to_1_nm_do_not_fold
+  // (round 19i's CRa, R19I-R22: the crumple test by the run's own arc at every chord
+  // length): a strip end of width w, as drawn, reversed and mirrored: no S-FOLD.
+  for (const double w : {50e-3, 20e-3, 10e-3, 5e-3, 2e-3, 1e-3})
+  {
+    auto P = Poly({{-20 * kR, w}, {0.0, w}, {0.0, 0.0}, {-20 * kR, 0.0}}, false);
+    for (std::size_t i = 0; i < P.size(); i += 2)
+    {
+      P[i] += kOffX;
+      P[i + 1] += kOffY;
+    }
+    const std::array<std::pair<std::vector<double>, bool>, 3> variants = {
+        {{P, true}, {Reversed(P), false}, {MirroredX(P), false}}};
+    for (const auto &[Q, ml] : variants)
+    {
+      INFO("w " << w << " um, metal left " << ml);
+      const identv2::Guard guard(MaxAbs(Q));
+      CHECK(identv2::StageA(guard, {Q, false, ml}).folds.empty());
+    }
   }
 }

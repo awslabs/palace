@@ -39,14 +39,6 @@ std::size_t PyIndex(std::ptrdiff_t i, std::size_t n)
   return static_cast<std::size_t>(((i % k) + k) % k);
 }
 
-// np.median of a run's chords [10ah:256]: the middle value, or the mean of the two middle.
-double Median(std::vector<double> v)
-{
-  std::sort(v.begin(), v.end());
-  const std::size_t k = v.size() / 2;
-  return (v.size() % 2) ? v[k] : (v[k - 1] + v[k]) / 2.0;
-}
-
 // The record's shifted copies [10ah:966-1006]: w[i] = v[i + k] for i < len, cyclic on a
 // loop (np.roll(v, -k)[:len]); an open chain's places beyond v read fill (np.r_ with 0 or
 // inf).
@@ -134,6 +126,7 @@ std::vector<std::array<std::ptrdiff_t, 2>> ShortRuns(std::span<const std::uint8_
 // fold positions, the absorbed and nil nodes and the nodes' factors (PQ1, PQ3).
 struct CollapseState
 {
+  std::vector<double> P, s;  // the polyline as its runs move their kept heads (D:midc)
   std::vector<double> ang, phi_n, folds;
   std::vector<std::uint8_t> absorbed, isnil;
   NodeFactors F;
@@ -245,18 +238,19 @@ void MergeNilHeads(bool closed, std::span<const std::uint8_t> nil,
   at_kk(Fk_o);
 }
 
-// The reading polyline of the kept nodes [10ah:290-293]: their arclengths kept, the chords
-// from them, and keep_map = each prepared chord's reading chord.
+// The reading polyline of the kept nodes [10a_i:329-332]: their positions P and arclengths
+// s as the runs left them (D:midc), the chords from them, and keep_map = each prepared
+// chord's reading chord.
 void SetKept(const PreparedChain &prep, bool closed, std::span<const std::size_t> keep,
-             ReadingAtoms &atoms)
+             std::span<const double> P, std::span<const double> s, ReadingAtoms &atoms)
 {
   atoms.P.clear();
   atoms.s.clear();
   atoms.c.clear();
   for (const std::size_t k : keep)
   {
-    atoms.P.insert(atoms.P.end(), {prep.P[2 * k], prep.P[2 * k + 1]});
-    atoms.s.push_back(prep.s[k]);
+    atoms.P.insert(atoms.P.end(), {P[2 * k], P[2 * k + 1]});
+    atoms.s.push_back(s[k]);
   }
   for (std::size_t i = 0; i + 1 < atoms.s.size(); i++)
   {
@@ -648,36 +642,37 @@ double OuterFactor(double pp, double pn, double Fpp, double Fpn, bool low)
   return (low ? (b < a) : (b > a)) ? Fpn : NumpyMaximum(Fpp, Fpn);
 }
 
-// S-FOLD [10ah:252-259]: the run's raw turning winds by a whole turn more than its
-// direction change, or its path is crumpled beyond 1.25 x the arc of its own turning over
-// its chord.
-bool IsFold(const Guard &guard, const ShortRun &r, double raw, double wrapped, double Fw,
+// S-FOLD [10a_i:285-291]: the run's raw turning winds by a whole turn more than its
+// direction change (an exact spike node takes the sign that does not wind: C:NW,
+// R19I-R6), or its path is crumpled beyond 1.25 x the arc of its own turning over its
+// chord, at every chord length (CRa, R19I-R22; xr == 0 reads 1: L2, R19I-R25).
+bool IsFold(const Guard &guard, double raw, double wrapped, double Fw, bool spike,
             double chord, double path, double h)
 {
   const double xr = 0.5 * std::abs(raw);
   double arc_f = 1.0;
-  if (!(xr <= 1e-12))
+  if (xr != 0.0)
   {
     arc_f = guard.Cmp(k10a_182_60, xr, CmpOp::kLt, kPi - 1e-6, kPi, -1e-6, 0.5 * Fw)
                 ? xr / std::sin(xr)
                 : kInf;
   }
-  if (guard.Cmp(k10a_183_11, Median(r.ch), CmpOp::kLt, 4.0 * kNodeNoiseUm))
+  bool wind = guard.Cmp(k10a_185_11, std::abs(raw - wrapped), CmpOp::kGt, kPi, std::nullopt,
+                        0.0, Fw);
+  if (spike)
   {
-    arc_f = 1.0;
+    wind = wind && std::abs(raw - 2 * kPi * NumpySign(raw - wrapped) - wrapped) > kPi;
   }
-  return guard.Cmp(k10a_185_11, std::abs(raw - wrapped), CmpOp::kGt, kPi, std::nullopt, 0.0,
-                   Fw) ||
-         (guard.Cmp(k10a_185_42, chord, CmpOp::kGt, 0.0) &&
-          guard.Cmp(k10a_185_56, path, CmpOp::kGt, 1.25 * chord * arc_f) &&
-          guard.Cmp(k10a_185_88, path, CmpOp::kGt, h / 4));
+  return wind || (guard.Cmp(k10a_185_42, chord, CmpOp::kGt, 0.0) &&
+                  guard.Cmp(k10a_185_56, path, CmpOp::kGt, 1.25 * chord * arc_f) &&
+                  guard.Cmp(k10a_185_88, path, CmpOp::kGt, h / 4));
 }
 
 // One run of short chords [10ah:240-266]: its direction change across the run (the guarded
 // half turn: the raw turning's side within its guard of 180 deg), the fold test, and its
 // absorption into its head when its path is at most h. An open chain's end runs stay.
 void CollapseRun(const Guard &guard, const PreparedChain &prep, bool closed, double h,
-                 std::ptrdiff_t j0, std::ptrdiff_t j1, CollapseState &st)
+                 double theta_max, std::ptrdiff_t j0, std::ptrdiff_t j1, CollapseState &st)
 {
   const auto m = static_cast<std::ptrdiff_t>(prep.c.size());
   const ShortRun r = RunOf(prep, j0, j1);
@@ -690,19 +685,45 @@ void CollapseRun(const Guard &guard, const PreparedChain &prep, bool closed, dou
   const double Fw = 2.0 * (1.0 / prep.c[r.cin] + 1.0 / prep.c[r.cout]);
   const double raw = Fsum(r.phis);
   const double dir = NumpyMod(st.ang[r.cout] - st.ang[r.cin] + kPi, 2 * kPi) - kPi;
-  const double wrapped = guard.HalfTurn(k10a_177_18, k10a_177_18r, dir, raw, Fw, r.phis);
-  st.F.out[r.head] = 2.0 / prep.c[r.cout];  // PQ3 [10a_i:283] (f2)
-  const double chord = ChordNorm(prep.P[2 * r.last] - prep.P[2 * r.head],
-                                 prep.P[2 * r.last + 1] - prep.P[2 * r.head + 1]);
-  if (IsFold(guard, r, raw, wrapped, Fw, chord, path, h))
+  double wrapped = guard.HalfTurn(k10a_177_18, k10a_177_18r, dir, raw, Fw, r.phis);
+  // C:NW [10a_i:279-282] (R19I-R6): a run node within its own guard of a half turn is a
+  // spike; a run turning against its raw side within Theta_max keeps its winding
+  const double gA = guard.Of(GuardKind::kA);
+  bool spike = false;
+  for (std::ptrdiff_t j = j0; j <= j1 + 1; j++)
   {
-    st.folds.push_back(prep.s[r.head]);
+    const std::size_t i = PyIndex(j, prep.s.size());
+    spike = spike || std::abs(kPi - std::abs(prep.phi[i])) <=
+                         guard.Raised(GuardKind::kA, gA, st.F.in[i] + st.F.out[i]);
+  }
+  if (raw * wrapped < 0 && guard.Cmp(k10a_185_Cb, std::abs(raw), CmpOp::kLe,
+                                     Radians(theta_max), std::nullopt, 0.0, Fw))
+  {
+    wrapped = wrapped + 2 * kPi * NumpySign(raw);
+  }
+  st.F.out[r.head] = 2.0 / prep.c[r.cout];  // PQ3 [10a_i:283] (f2)
+  const double chord = ChordNorm(st.P[2 * r.last] - st.P[2 * r.head],
+                                 st.P[2 * r.last + 1] - st.P[2 * r.head + 1]);
+  // D:midc [10a_i:292-301] (R19I-R7): the run's arclength midpoint; a loop's run across
+  // the seam keeps its first node (and its fold position)
+  const double smid = st.s[r.head] + 0.5 * path;
+  const bool seam = closed && smid >= prep.T;
+  if (IsFold(guard, raw, wrapped, Fw, spike, chord, path, h))
+  {
+    st.folds.push_back(seam ? st.s[r.head] : smid);
   }
   if (guard.Cmp(k10a_187_11, path, CmpOp::kLe, h))
   {
     for (std::ptrdiff_t j = j0 + 1; j <= j1 + 1; j++)
     {
       st.absorbed[PyIndex(j, prep.s.size())] = 1;
+    }
+    if (!seam)
+    {
+      // the kept head at the run's end-to-end chord midpoint
+      st.P[2 * r.head] = 0.5 * (st.P[2 * r.head] + st.P[2 * r.last]);
+      st.P[2 * r.head + 1] = 0.5 * (st.P[2 * r.head + 1] + st.P[2 * r.last + 1]);
+      st.s[r.head] = smid;
     }
     st.phi_n[r.head] = wrapped;
     st.isnil[r.head] = guard.Cmp(k10a_192_26, std::abs(wrapped), CmpOp::kLt, Radians(0.01),
@@ -746,15 +767,18 @@ PreparedChain PrepareChain(const Guard &guard, std::span<const double> P, bool c
   return out;
 }
 
-// collapse [10ah:201-293]: the reading polyline (atoms.P, s, c, phi), keep_map, the S-FOLD
-// positions and the nodes' factors Fi, Fo (PQ1-PQ4) of the prepared chain.
-void Collapse(const Guard &guard, const PreparedChain &prep, bool closed,
+// collapse [10a_i:229-332]: the reading polyline (atoms.P, s, c, phi), keep_map, the S-FOLD
+// positions and the nodes' factors Fi, Fo (PQ1-PQ4) of the prepared chain; theta_max (deg)
+// the statement's Theta_max (C:NW).
+void Collapse(const Guard &guard, const PreparedChain &prep, bool closed, double theta_max,
               ReadingAtoms &atoms, double h)
 {
   const std::size_t n = prep.s.size(), m = prep.c.size();
   const auto shrt = guard.Cmp(k10a_144_12, Operand(prep.c), CmpOp::kLt, Operand(h));
   const auto n_long = static_cast<std::size_t>(std::count(shrt.begin(), shrt.end(), 0));
-  CollapseState st{{},
+  CollapseState st{prep.P,
+                   prep.s,
+                   {},
                    prep.phi,
                    {},
                    std::vector<std::uint8_t>(n, 0),
@@ -768,7 +792,7 @@ void Collapse(const Guard &guard, const PreparedChain &prep, bool closed,
   }
   for (const auto &[j0, j1] : runs)
   {
-    CollapseRun(guard, prep, closed, h, j0, j1, st);
+    CollapseRun(guard, prep, closed, h, theta_max, j0, j1, st);
   }
   if (!closed)
   {
@@ -805,7 +829,7 @@ void Collapse(const Guard &guard, const PreparedChain &prep, bool closed,
   }
   MergeNilHeads(closed, NilHeads(closed, runs, st, keep), keep, atoms.phi, atoms.Fi,
                 atoms.Fo);
-  SetKept(prep, closed, keep, atoms);
+  SetKept(prep, closed, keep, st.P, st.s, atoms);
 }
 
 // The straight-run grid of the concentration [10ah:616-643] (st_uniform, the one option

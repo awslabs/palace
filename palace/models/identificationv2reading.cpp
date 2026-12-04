@@ -22,7 +22,7 @@ using namespace sites_statement;
 // STAGE A's functions defined in identificationv2polyline.cpp (the shared statement.hpp,
 // frozen after the shared commits, declares only the functions that cross stages; these
 // two units are one stage and one owner).
-void Collapse(const Guard &guard, const PreparedChain &prep, bool closed,
+void Collapse(const Guard &guard, const PreparedChain &prep, bool closed, double theta_max,
               ReadingAtoms &atoms, double h = kCollapseH);
 std::vector<double> StraightRunGrid(const Guard &guard, const ReadingAtoms &atoms,
                                     double ell);
@@ -931,7 +931,7 @@ ReadingAtoms StageA(const Guard &guard, const StatementChain &chain,
     return atoms;
   }
   atoms.T = prep.T;
-  Collapse(guard, prep, chain.closed, atoms);
+  Collapse(guard, prep, chain.closed, p.Theta_max, atoms);
   ReadAtoms(guard, p, atoms);
   return atoms;
 }

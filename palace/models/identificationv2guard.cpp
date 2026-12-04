@@ -359,16 +359,10 @@ double Guard::Round(SiteRef site, double x, std::optional<int> nd,
   return pin;
 }
 
-namespace
-{
-
-// np.sign of binary64: 1, -1, 0 (+0 for either zero), a NaN itself.
 double NumpySign(double x)
 {
   return x > 0 ? 1.0 : (x < 0 ? -1.0 : (x == 0 ? 0.0 : x));
 }
-
-}  // namespace
 
 // sign(site, x, kind, F) [Gh:179-190], one value.
 double Guard::Sign(SiteRef site, double x, std::optional<double> F) const
