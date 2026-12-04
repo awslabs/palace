@@ -278,23 +278,35 @@ TEST_CASE(
     "IdentificationV2 expansions: the exact-value flag fires only on an exact plain value",
     "[identificationv2][Serial]")
 {
-  // MUST FIRE: exact products and sums, an exact cancellation, an exact zero factor times
-  // an inexact value.
+  // MUST FIRE: exact products, sums and differences, exact cancellations, an exact zero
+  // factor times an inexact value.
   const double u = 1.0 + 0x1p-52;  // one unit in the last place above 1
-  auto f = FlaggedDotTimes(3.0, 5.0, -5.0, 3.0, 1.0);
-  CHECK((f.exact && f.value == 0.0 && ExactDotTimesSign(3.0, 5.0, -5.0, 3.0, 1.0) == 0));
-  f = FlaggedDotTimes(3.0, 0.25, 1.5, 2.0, -0.5);
-  CHECK((f.exact && f.value == -1.875));
-  f = FlaggedDotTimes(u, u, 1.0, 1.0, 0.0);
-  CHECK((f.exact && f.value == 0.0 && ExactDotTimesSign(u, u, 1.0, 1.0, 0.0) == 0));
+  auto f = FlaggedDotMinusTimes(3.0, 5.0, -5.0, 3.0, 0.0, 1.0);
+  CHECK((f.exact && f.value == 0.0 &&
+         ExactDotMinusTimesSign(3.0, 5.0, -5.0, 3.0, 0.0, 1.0) == 0));
+  f = FlaggedDotMinusTimes(3.0, 5.0, 0.0, 7.0, 15.0, 2.0);
+  CHECK((f.exact && f.value == 0.0 &&
+         ExactDotMinusTimesSign(3.0, 5.0, 0.0, 7.0, 15.0, 2.0) == 0));
+  f = FlaggedDotMinusTimes(3.0, 0.25, 1.5, 2.0, 0.5, -0.5);
+  CHECK((f.exact && f.value == -1.625));
+  f = FlaggedDotMinusTimes(u, u, 1.0, 1.0, 0.0, 0.0);
+  CHECK(
+      (f.exact && f.value == 0.0 && ExactDotMinusTimesSign(u, u, 1.0, 1.0, 0.0, 0.0) == 0));
   // MUST NOT FIRE: u u is inexact by one unit in the last place (1 + 2^-51 + 2^-104 rounds
-  // to 1 + 2^-51): the plain value is 0, the exact value 2^-104; and a sum 1 + 2^-53 that
-  // rounds to 1 (an inexact factor 0 times an exact 1 is not an exact zero factor).
-  f = FlaggedDotTimes(u, u, -(1.0 + 0x1p-51), 1.0, 1.0);
+  // to 1 + 2^-51): the plain value is 0, the exact value 2^-104 (by a sum and by a
+  // difference; an inexact 0 times an exact 1 is not an exact zero factor); a sum
+  // 1 + 2^-53 and a difference 1 - 2^-54 that round to 1.
+  f = FlaggedDotMinusTimes(u, u, -(1.0 + 0x1p-51), 1.0, 0.0, 1.0);
   CHECK((!f.exact && f.value == 0.0));
-  CHECK(ExactDotTimesSign(u, u, -(1.0 + 0x1p-51), 1.0, 1.0) == 1);
-  f = FlaggedDotTimes(1.0, 1.0, 0x1p-53, 1.0, 1.0);
+  CHECK(ExactDotMinusTimesSign(u, u, -(1.0 + 0x1p-51), 1.0, 0.0, 1.0) == 1);
+  f = FlaggedDotMinusTimes(u, u, 0.0, 0.0, 1.0 + 0x1p-51, 1.0);
+  CHECK((!f.exact && f.value == 0.0));
+  CHECK(ExactDotMinusTimesSign(u, u, 0.0, 0.0, 1.0 + 0x1p-51, 1.0) == 1);
+  f = FlaggedDotMinusTimes(1.0, 1.0, 0x1p-53, 1.0, 0.0, 1.0);
   CHECK((!f.exact && f.value == 1.0));
+  f = FlaggedDotMinusTimes(1.0, 1.0, 0.0, 0.0, 0x1p-54, 1.0);
+  CHECK((!f.exact && f.value == 1.0 &&
+         ExactDotMinusTimesSign(1.0, 1.0, 0.0, 0.0, 0x1p-54, 1.0) == 1));
 
   // A SEEDED BATTERY of a million draws (short mantissas, exact and near cancellations,
   // zero factors): a flagged value is the exact value (today's expansion of the same
@@ -307,34 +319,41 @@ TEST_CASE(
   for (std::size_t n = 0; n < kDraws; n++)
   {
     const double x0 = Draw(g, -20, 20), y0 = Draw(g, -20, 20);
-    double x1 = Draw(g, -20, 20), y1 = Draw(g, -20, 20), z = Draw(g, -20, 20);
-    switch (g() % 4)
+    double x1 = Draw(g, -20, 20), y1 = Draw(g, -20, 20), w = 0.0, z = Draw(g, -20, 20);
+    switch (g() % 5)
     {
       case 0:  // an exact cancellation
         x1 = -y0;
         y1 = x0;
         break;
-      case 1:  // the plain product cancelled: the rest is its rounding error
+      case 1:  // the plain product cancelled by the sum: the rest is its rounding error
         x1 = -(x0 * y0);
         y1 = 1.0;
         break;
-      case 2:  // the plain product less one unit in the last place
-        x1 = -std::nextafter(x0 * y0, 0.0);
-        y1 = 1.0;
+      case 2:  // the same by the difference
+        x1 = 0.0;
+        w = x0 * y0;
+        break;
+      case 3:  // the plain product less one unit in the last place
+        x1 = 0.0;
+        w = std::nextafter(x0 * y0, 0.0);
         break;
       default:
+        w = Draw(g, -20, 20);
         break;
     }
     z = g() % 8 == 0 ? 0.0 : z;
     const auto want =
-        TodayMul(TodayAdd(TodayMul(one(x0), one(y0)), TodayMul(one(x1), one(y1))), one(z));
+        TodayMul(TodayAdd(TodayAdd(TodayMul(one(x0), one(y0)), TodayMul(one(x1), one(y1))),
+                          TodayNeg(one(w))),
+                 one(z));
     const int sign = want.empty() ? 0 : (want.back() > 0.0 ? 1 : -1);
-    const auto p = FlaggedDotTimes(x0, y0, x1, y1, z);
+    const auto p = FlaggedDotMinusTimes(x0, y0, x1, y1, w, z);
     fired += p.exact;
     not_fired += !p.exact;
     false_exact += p.exact && !((want.empty() && p.value == 0.0) ||
                                 (want.size() == 1 && want[0] == p.value));
-    sign_equal += ExactDotTimesSign(x0, y0, x1, y1, z) == sign;
+    sign_equal += ExactDotMinusTimesSign(x0, y0, x1, y1, w, z) == sign;
   }
   CHECK(false_exact == 0);
   CHECK(sign_equal == kDraws);

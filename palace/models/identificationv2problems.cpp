@@ -2027,18 +2027,26 @@ std::size_t ExpansionInlineTerms()
   return kInlineTerms;
 }
 
-FlaggedValue FlaggedDotTimes(double x0, double y0, double x1, double y1, double z)
+namespace
 {
-  const Plain p = (Lift<Plain>(x0) * Lift<Plain>(y0) + Lift<Plain>(x1) * Lift<Plain>(y1)) *
-                  Lift<Plain>(z);
+// (x0 y0 + x1 y1 - w) z in a number type of the predicates.
+template <class T>
+T DotMinusTimes(double x0, double y0, double x1, double y1, double w, double z)
+{
+  return (Lift<T>(x0) * Lift<T>(y0) + Lift<T>(x1) * Lift<T>(y1) - Lift<T>(w)) * Lift<T>(z);
+}
+}  // namespace
+
+FlaggedValue FlaggedDotMinusTimes(double x0, double y0, double x1, double y1, double w,
+                                  double z)
+{
+  const Plain p = DotMinusTimes<Plain>(x0, y0, x1, y1, w, z);
   return {p.v, p.exact};
 }
 
-int ExactDotTimesSign(double x0, double y0, double x1, double y1, double z)
+int ExactDotMinusTimesSign(double x0, double y0, double x1, double y1, double w, double z)
 {
-  return ExactSign(
-      [&]<class T>()
-      { return (Lift<T>(x0) * Lift<T>(y0) + Lift<T>(x1) * Lift<T>(y1)) * Lift<T>(z); });
+  return ExactSign([&]<class T>() { return DotMinusTimes<T>(x0, y0, x1, y1, w, z); });
 }
 
 }  // namespace palace::identv2
