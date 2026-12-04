@@ -159,6 +159,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (rulings P7-R33, P7-R35), the entry CONDUCTORS above the 2 % spread; the owners' dump
     records gathered on the root (`identificationv2placement.cpp`, compiled as the operator's
     unit). Its tests (T-RANK (a), (c)) run at every rank count, partition and a renumbered mesh.
+  - IDENTIFICATION v2, PACKAGE P7, THE RULED PROJECTION FORM (commit p7-4b; rulings P7-R11,
+    P7-R12; design note 19.4, 19.8, 19.9; reached by unit tests only): the device field
+    projected onto a placed stored wall by one 7-point rule a stored triangle (the Maxwell
+    core's constants), each rule point held by exactly one device cell: the decision point
+    x + 2 tau n (tau = 1e-5 R) tested against each cell's faces by an exact orientation on a
+    2^-40 lattice in 128-bit integers, a tie decided by the symbolically perturbed point (n,
+    e1, e2), a nonconforming slave face read on its master's plane; the triangles walked from
+    their vertices' cells off a crack (a triangle lying in a crack from its centroid) through
+    conforming, ghost and nonconforming master / slave faces, never across a crack or the
+    domain's wall; a point in no cell evaluated by the nearest boundary cell within DELTA_OUT,
+    beyond a Natural truncation plane at its mirror image, else counted to DRIVE; one partial
+    a triangle and rank to the owner (its points' loads when it holds part of the triangle),
+    every point's load added in rule order: b in the vertex form of the array core,
+    bit-equal at every rank count given the same point values
+    (`identificationv2walk.cpp` contraction off; `identificationv2walkmesh.cpp` compiled as the
+    operator's unit). Its tests (T-QUAD (q1)-(q5), T-RANK (c), the mirror) run at every rank
+    count, partition and a renumbered mesh. Every vertex the walk reads (its cells, its crack
+    test, the extended reference) comes from the mesh's nodes where it has Nodes, as the
+    meshes Palace loads do (a local vertex by `mesh::GetVertexCoordinates`, a face-neighbour
+    cell's corners from the Nodes' exchanged face-neighbour data; ruling P7-R47): the same
+    bits on every rank; a walked item keeps neither its geometry nor a nearest-face record
+    (only a point beyond a boundary face has one) and is freed once its results are taken;
+    the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
+    A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
+    placement read through a reflected reading frame is tested (ruling P7-R58).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows
