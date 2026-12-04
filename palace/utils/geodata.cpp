@@ -6,27 +6,42 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <limits>
 #include <map>
+#include <memory_resource>
 #include <numbers>
 #include <numeric>
 #include <queue>
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#if defined(__linux__)
+#include <pthread.h>
+#include <sched.h>
+#include <unistd.h>
+#endif
 #include <Eigen/Dense>
+#include <mpi.h>
+#include <ptscotch.h>
 #include <fmt/ranges.h>
 #include "fem/coefficient.hpp"
 #include "fem/interpolator.hpp"
 #include "utils/communication.hpp"
 #include "utils/diagnostic.hpp"
 #include "utils/filesystem.hpp"
+#include "utils/gmshreader.hpp"
 #include "utils/meshio.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -46,11 +61,16 @@ constexpr auto MSH_FLT_PRECISION = std::numeric_limits<double>::max_digits10;
 
 // Load the serial mesh from disk.
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
-                                     const config::BoundaryData &);
+                                     const config::BoundaryData &, bool = false,
+                                     bool * = nullptr);
 
 // Read a serial mesh from a stream like the mfem::Mesh stream constructor, but removing the
 // boundary elements which are not faces of any element of the mesh.
-std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &, bool, bool, bool);
+std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &, bool, bool, bool,
+                                           bool * = nullptr);
+std::unique_ptr<mfem::Mesh> FinishReadMesh(std::unique_ptr<mfem::Mesh>, bool, bool,
+                                           bool * = nullptr);
+bool HasTopology(const mfem::Mesh &);
 
 // Clean the provided serial mesh by removing unused domain and boundary elements.
 void CleanMesh(std::unique_ptr<mfem::Mesh> &, const std::vector<int> &);
@@ -132,19 +152,34 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   const auto &refinement = iodata.model.refinement;
   const bool use_amr = UseAmr(refinement);
 
+  // Unless an element splitting, reordering, or serial refinement (which depend on the
+  // element orientations) or periodicity requires the mesh finalized once read, the
+  // orientation fix after reading is done with the refinement marking below.
+  const bool defer_finalize = !iodata.model.make_simplex && !iodata.model.make_hex &&
+                              !iodata.model.reorder_elements &&
+                              refinement.ser_uniform_ref_levels == 0 &&
+                              iodata.boundaries.periodic.boundary_pairs.empty();
+  bool finalize_deferred = false;
+
   // Root loads first so conformality of the input mesh can be factored into the
   // distribution-path decision. Non-conformal AMR on an already-nonconforming mesh
   // forces the byte-string broadcast path, since MFEM's MeshPartitioner doesn't accept
-  // nonconforming meshes.
+  // nonconforming meshes. When the configuration alone excludes the partitioner, one
+  // process per node reads the serial mesh, all of them at once.
   std::unique_ptr<mfem::Mesh> smesh;
   bool use_mesh_partitioner = !use_amr || !refinement.nonconformal;
+  const bool load_per_node = !use_mesh_partitioner;
+  if (!load_per_node)
   {
     BlockTimer bt(Timer::IO);
     if (Mpi::Root(comm))
     {
-      smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
+      perf::ScopedTally t(perf::RegisterTally("Startup/MeshLoad/Root", Timer::IO));
+      smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries,
+                       true, defer_finalize ? &finalize_deferred : nullptr);
       use_mesh_partitioner &= smesh->Conforming();
     }
+    perf::ScopedTally t(perf::RegisterTally("Wait/IO/MeshLoad", Timer::IO));
     Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
   }
 
@@ -156,13 +191,17 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   }
   {
     BlockTimer bt1(Timer::IO);
-    if (!use_mesh_partitioner && Mpi::Root(node_comm) && !Mpi::Root(comm))
+    if (!use_mesh_partitioner && Mpi::Root(node_comm) &&
+        (load_per_node || !Mpi::Root(comm)))
     {
       // Only one process per node reads the serial mesh when not using the partitioner.
-      smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
+      perf::ScopedTally t(perf::RegisterTally("Startup/MeshLoad/NodeRoot", Timer::IO));
+      smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries,
+                       true, defer_finalize ? &finalize_deferred : nullptr);
       MFEM_VERIFY(!(smesh->Nonconforming() && use_mesh_partitioner),
                   "Cannot use mesh partitioner on a nonconforming mesh!");
     }
+    perf::ScopedTally t(perf::RegisterTally("Wait/IO/MeshLoad", Timer::IO));
     Mpi::Barrier(comm);
   }
   if (node_comm != MPI_COMM_NULL)
@@ -174,6 +213,19 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   {
     return smesh;
   }
+
+  // The mesh is read without nodes when it has none (a linear mesh): first-order nodes,
+  // which every later step updates along with the vertices, are added only once the mesh
+  // topology is final, or before a step which handles the nodes of a mesh differently than
+  // its vertices. The vertices, and the nodes once added, are the same as with nodes from
+  // the start.
+  auto EnsureNodes = [&]()
+  {
+    if (!iodata.model.remove_curvature && !smesh->GetNodes())
+    {
+      smesh->EnsureNodes();
+    }
+  };
 
   // AMR / element compatibility.
   const auto element_types = CheckElements(*smesh);
@@ -207,12 +259,14 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   // Optionally convert mesh elements to simplices or hexes.
   if (iodata.model.make_simplex || iodata.model.make_hex)
   {
+    EnsureNodes();
     SplitMeshElements(smesh, iodata.model.make_simplex, iodata.model.make_hex);
   }
 
   // Optionally reorder elements/vertices by spatial location for cache locality.
   if (iodata.model.reorder_elements)
   {
+    EnsureNodes();
     ReorderMeshElements(*smesh);
   }
 
@@ -220,6 +274,10 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   // RefineMesh).
   {
     int ne = smesh->GetNE();
+    if (refinement.ser_uniform_ref_levels > 0)
+    {
+      EnsureNodes();
+    }
     for (int l = 0; l < refinement.ser_uniform_ref_levels; l++)
     {
       smesh->UniformRefinement();
@@ -236,7 +294,8 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   // needs tet refinement flags set, which Finalize(refine=true) provides. Initial
   // orientation was already fixed at load.
   {
-    constexpr bool refine = true, fix_orientation = false;
+    constexpr bool refine = true;
+    const bool fix_orientation = finalize_deferred;
     smesh->Finalize(refine, fix_orientation);
   }
 
@@ -279,6 +338,10 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
                      "cracked! Use a mesh which is cracked along them, for "
                      "example from a previous adaptive simulation with the "
                      "same boundary conditions.");
+  if (!refinement.GetBoxes().empty() || !refinement.GetSpheres().empty())
+  {
+    EnsureNodes();
+  }
   RegionRefine(refinement, *smesh);
   MFEM_VERIFY(
       interior_crack_attrs.empty() || smesh->Conforming(),
@@ -315,6 +378,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
                  iodata.model.mesh);
   }
 
+  EnsureNodes();
   return smesh;
 }
 
@@ -322,6 +386,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
                                          MPI_Comm comm)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
+  perf::ScopedTally t(perf::RegisterTally("Startup/Partition", Timer::MESH_PREPROCESS));
   const auto &refinement = iodata.model.refinement;
   const bool use_amr = UseAmr(refinement);
 
@@ -468,13 +533,60 @@ std::unique_ptr<mfem::ParMesh> ReadMesh(IoData &iodata, MPI_Comm comm)
   return Partition(iodata, Load(iodata, comm), comm);
 }
 
+namespace
+{
+
+// mfem::Mesh::GetBoundingBox of a serial mesh. For first-order nodes on a simplex mesh the
+// box is that of the nodal values: the points of mfem::Mesh::GetBoundingBox are the element
+// vertices and edge midpoints, whose coordinates are the node values or lie between two of
+// them (also in floating point), and the box is found without element transformations.
+void GetSerialBoundingBox(const mfem::Mesh &mesh, mfem::Vector &bbmin, mfem::Vector &bbmax)
+{
+  const mfem::GridFunction *nodes = mesh.GetNodes();
+  const bool simplex_mesh = [&mesh]()
+  {
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      const auto geom = mesh.GetElementBaseGeometry(e);
+      if (geom != mfem::Geometry::TETRAHEDRON && geom != mfem::Geometry::TRIANGLE)
+      {
+        return false;
+      }
+    }
+    return true;
+  }();
+  const auto *fespace = nodes ? nodes->FESpace() : nullptr;
+  if (!nodes || !simplex_mesh || fespace->GetMaxElementOrder() != 1 ||
+      !dynamic_cast<const mfem::H1_FECollection *>(fespace->FEColl()))
+  {
+    const_cast<mfem::Mesh &>(mesh).GetBoundingBox(bbmin, bbmax);
+    return;
+  }
+  const int sdim = mesh.SpaceDimension();
+  bbmin.SetSize(sdim);
+  bbmax.SetSize(sdim);
+  bbmin = mfem::infinity();
+  bbmax = -mfem::infinity();
+  for (int i = 0; i < fespace->GetNDofs(); i++)
+  {
+    for (int d = 0; d < sdim; d++)
+    {
+      const double x = (*nodes)(fespace->DofToVDof(i, d));
+      bbmin(d) = std::min(bbmin(d), x);
+      bbmax(d) = std::max(bbmax(d), x);
+    }
+  }
+}
+
+}  // namespace
+
 double ComputeReferenceLength(const std::unique_ptr<mfem::Mesh> &mesh, MPI_Comm comm)
 {
   double Lc_local = 0.0;
   if (mesh)
   {
     mfem::Vector bbmin, bbmax;
-    mesh->GetBoundingBox(bbmin, bbmax);
+    GetSerialBoundingBox(*mesh, bbmin, bbmax);
     bbmax -= bbmin;
     Lc_local = *std::ranges::max_element(bbmax);
   }
@@ -2677,6 +2789,278 @@ void FillMeshEntityCounts(mfem::Mesh &smesh, MeshEntityCounts &counts)
   counts.valid = !nonconforming;
 }
 
+// Partition the elements of a nonconforming mesh with PT-Scotch, on the element adjacency
+// graph through all conforming and nonconforming faces. MFEM's default partition splits the
+// sequence of refinement tree leaves into equal chunks, which fragments the subdomains over
+// the AMR iterations. The parts are numbered so that the ranks of a node hold neighboring
+// subdomains (see NumberPartsOnNodes). Returns false if PT-Scotch fails or would leave a
+// process without elements.
+bool GetNonconformingRebalancePartitioning(mfem::ParMesh &mesh,
+                                           mfem::Array<int> &partitioning)
+{
+  MPI_Comm comm = mesh.GetComm();
+  const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const int ne = mesh.GetNE(), dim = mesh.SpaceDimension();
+  std::vector<SCOTCH_Num> vtxdist(size + 1, 0);
+  {
+    long long ne_ll = ne;
+    std::vector<long long> counts(size);
+    MPI_Allgather(&ne_ll, 1, MPI_LONG_LONG, counts.data(), 1, MPI_LONG_LONG, comm);
+    for (int i = 0; i < size; i++)
+    {
+      vtxdist[i + 1] = vtxdist[i] + static_cast<SCOTCH_Num>(counts[i]);
+    }
+    if (std::ranges::min(counts) == 0)
+    {
+      return false;  // Leave the empty processes to MFEM's partition
+    }
+  }
+
+  // Calls f(e1, e2, v2) for each face between elements e1 and e2 != e1, where v2 is
+  // value(e2) exchanged in a piecewise constant field, and e2 < 0 for a face neighbor.
+  mfem::L2_FECollection fec(0, mesh.Dimension());
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  mfem::ParGridFunction field(&fes);
+  mfem::Array<int> vdofs;
+  auto ForEachFace = [&](auto &&value, auto &&f)
+  {
+    double *h_field = field.HostWrite();
+    for (int e = 0; e < ne; e++)
+    {
+      fes.GetElementVDofs(e, vdofs);
+      h_field[vdofs[0]] = static_cast<double>(value(e));
+    }
+    field.ExchangeFaceNbrData();
+    const double *nbr = field.FaceNbrData().HostRead();
+    for (int i = 0; i < mesh.GetNumFacesWithGhost(); i++)
+    {
+      const auto info = mesh.GetFaceInformation(i);
+      const int e1 = info.element[0].index, e2 = info.element[1].index;
+      if (info.IsLocal() && e1 != e2)  // A periodic face can connect an element to itself
+      {
+        f(e1, e2, static_cast<double>(value(e2)));
+      }
+      else if (info.IsShared())
+      {
+        fes.GetFaceNbrElementVDofs(e2, vdofs);
+        f(e1, -1, nbr[vdofs[0]]);
+      }
+    }
+  };
+  std::vector<std::vector<SCOTCH_Num>> adj(ne);
+  ForEachFace([&](int e) { return vtxdist[rank] + e; },
+              [&](int e1, int e2, double g2)
+              {
+                adj[e1].push_back(static_cast<SCOTCH_Num>(g2));
+                if (e2 >= 0)
+                {
+                  adj[e2].push_back(vtxdist[rank] + e1);
+                }
+              });
+  std::vector<SCOTCH_Num> deg(ne), adjncy;
+  for (int e = 0; e < ne; e++)
+  {
+    std::ranges::sort(adj[e]);
+    const auto dup = std::ranges::unique(adj[e]);
+    adj[e].erase(dup.begin(), dup.end());
+    deg[e] = static_cast<SCOTCH_Num>(adj[e].size());
+    adjncy.insert(adjncy.end(), adj[e].begin(), adj[e].end());
+  }
+  const auto nedge = static_cast<SCOTCH_Num>(adjncy.size());
+
+  // PT-Scotch's cost grows with the number of processes, as its band graphs connect all
+  // pairs of processes. So only the first process of each group of consecutive ranks
+  // partitions, with the rows of its group, a contiguous range of the global numbering:
+  // about 100000 elements per process and at least 8 processes. SPEED and SAFETY skip the
+  // second bipartition attempt and the diffusion. Whatever its build options, the context
+  // runs PT-Scotch on one thread per process, with deterministic communication and a fixed
+  // seed.
+  const int nproc = static_cast<int>(
+      std::clamp<SCOTCH_Num>((vtxdist[size] + 99999) / 100000, std::min(size, 8), size));
+  MPI_Comm group_comm, part_comm;
+  MPI_Comm_split(comm, static_cast<int>(static_cast<long long>(rank) * nproc / size), rank,
+                 &group_comm);
+  const int group_rank = Mpi::Rank(group_comm), group_size = Mpi::Size(group_comm);
+  const bool leader = (group_rank == 0);
+  MPI_Comm_split(comm, leader ? 0 : MPI_UNDEFINED, rank, &part_comm);
+  std::vector<int> group_counts(2 * group_size), vcounts(group_size), ecounts(group_size),
+      vdispls(group_size + 1, 0), edispls(group_size + 1, 0);
+  {
+    const int loc[2] = {ne, static_cast<int>(nedge)};
+    MPI_Gather(loc, 2, MPI_INT, group_counts.data(), 2, MPI_INT, 0, group_comm);
+  }
+  for (int i = 0; i < group_size; i++)
+  {
+    vcounts[i] = group_counts[2 * i];
+    ecounts[i] = group_counts[2 * i + 1];
+    vdispls[i + 1] = vdispls[i] + vcounts[i];
+    edispls[i + 1] = edispls[i] + ecounts[i];
+  }
+  const SCOTCH_Num gne = leader ? vdispls[group_size] : 0,
+                   gnedge = leader ? edispls[group_size] : 0;
+  std::vector<SCOTCH_Num> gxadj(gne + 1, 0), gadjncy(gnedge + 1), gpart(gne + 1);
+  const MPI_Datatype num_type = mpi::DataType<SCOTCH_Num>();
+  MPI_Gatherv(deg.data(), ne, num_type, gxadj.data() + 1, vcounts.data(), vdispls.data(),
+              num_type, 0, group_comm);
+  MPI_Gatherv(adjncy.data(), static_cast<int>(nedge), num_type, gadjncy.data(),
+              ecounts.data(), edispls.data(), num_type, 0, group_comm);
+  std::partial_sum(gxadj.begin(), gxadj.end(), gxadj.begin());
+  int ok = 1;
+  if (leader)
+  {
+    SCOTCH_Context context;
+    SCOTCH_Dgraph graph, context_graph;
+    SCOTCH_Strat strat;
+    SCOTCH_contextInit(&context);
+    SCOTCH_dgraphInit(&graph, part_comm);
+    SCOTCH_stratInit(&strat);
+    ok = (SCOTCH_contextOptionSetNum(&context, SCOTCH_OPTIONNUMDETERMINISTIC, 1) == 0 &&
+          SCOTCH_contextRandomClone(&context) == 0 &&
+          SCOTCH_contextThreadSpawn(&context, 1, nullptr) == 0);
+    if (ok)
+    {
+      SCOTCH_contextRandomSeed(&context, 1);
+    }
+    Mpi::GlobalMin(1, &ok, part_comm);
+    ok = ok &&
+         (SCOTCH_dgraphBuild(&graph, 0, gne, gne, gxadj.data(), nullptr, nullptr, nullptr,
+                             gnedge, gnedge, gadjncy.data(), nullptr, nullptr) == 0);
+    ok = ok && (SCOTCH_contextBindDgraph(&context, &graph, &context_graph) == 0);
+    ok = ok && (SCOTCH_stratDgraphMapBuild(&strat, SCOTCH_STRATSPEED | SCOTCH_STRATSAFETY,
+                                           Mpi::Size(part_comm), size, 0.02) == 0);
+    ok = ok && (SCOTCH_dgraphPart(&context_graph, size, &strat, gpart.data()) == 0);
+    SCOTCH_stratExit(&strat);
+    SCOTCH_dgraphExit(&graph);
+    SCOTCH_contextExit(&context);
+    MPI_Comm_free(&part_comm);
+  }
+  std::vector<SCOTCH_Num> part(ne);
+  MPI_Scatterv(gpart.data(), vcounts.data(), vdispls.data(), num_type, part.data(), ne,
+               num_type, 0, group_comm);
+  MPI_Comm_free(&group_comm);
+  Mpi::GlobalMin(1, &ok, comm);
+  if (!ok)
+  {
+    return false;
+  }
+
+  // Centroid, number of elements, and mean global element index of each part.
+  std::vector<double> xc(static_cast<std::size_t>(size) * dim, 0.0), cnt(size, 0.0),
+      gidx(size, 0.0);
+  mfem::Vector center;
+  for (int e = 0; e < ne; e++)
+  {
+    mesh.GetElementCenter(e, center);  // From the nodes, correct on periodic meshes
+    for (int d = 0; d < dim; d++)
+    {
+      xc[part[e] * dim + d] += center(d);
+    }
+    cnt[part[e]] += 1.0;
+    gidx[part[e]] += static_cast<double>(vtxdist[rank] + e);
+  }
+  Mpi::GlobalSum(static_cast<int>(xc.size()), xc.data(), comm);
+  Mpi::GlobalSum(size, cnt.data(), comm);
+  Mpi::GlobalSum(size, gidx.data(), comm);
+  if (std::find(cnt.begin(), cnt.end(), 0.0) != cnt.end())
+  {
+    return false;  // Do not leave a process without elements
+  }
+
+  // Gather on the root the faces between the parts, with weight 2 for a local face and 1 on
+  // each side of a shared face, and the node of each rank, labeled by its lowest rank.
+  std::map<std::pair<int, int>, int> faces;
+  ForEachFace([&](int e) { return part[e]; },
+              [&](int e1, int e2, double p2)
+              {
+                const int p = static_cast<int>(part[e1]), q = static_cast<int>(p2);
+                if (p != q)
+                {
+                  faces[{std::min(p, q), std::max(p, q)}] += (e2 >= 0) ? 2 : 1;
+                }
+              });
+  static_assert(sizeof(std::array<int, 3>) == 3 * sizeof(int));
+  std::vector<std::array<int, 3>> loc, pairs;
+  for (const auto &[pq, w] : faces)
+  {
+    loc.push_back({pq.first, pq.second, w});
+  }
+  std::vector<int> counts(size), displs(size + 1, 0);
+  const int nloc = 3 * static_cast<int>(loc.size());
+  MPI_Gather(&nloc, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+  for (int i = 0; i < size; i++)
+  {
+    displs[i + 1] = displs[i] + counts[i];
+  }
+  pairs.resize(rank == 0 ? displs[size] / 3 : 0);  // Repeated pairs add up their weights
+  MPI_Gatherv(loc.data(), nloc, MPI_INT, pairs.data(), counts.data(), displs.data(),
+              MPI_INT, 0, comm);
+  std::vector<int> rank_node(size);
+  {
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &node_comm);
+    int node = rank;
+    Mpi::Broadcast(1, &node, 0, node_comm);
+    MPI_Comm_free(&node_comm);
+    MPI_Gather(&node, 1, MPI_INT, rank_node.data(), 1, MPI_INT, 0, comm);
+  }
+  std::vector<int> new_part(size);
+  if (rank == 0)
+  {
+    // Number the parts so that the ranks of a node hold neighboring subdomains. Start from
+    // three orders of the parts: along a Hilbert curve through their centroids, with
+    // per-axis and with isotropic scaling, and by the mean current global index of their
+    // elements.
+    std::array<double, 3> lo, hi;
+    lo.fill(mfem::infinity());
+    hi.fill(-mfem::infinity());
+    for (int p = 0; p < size; p++)
+    {
+      for (int d = 0; d < dim; d++)
+      {
+        xc[p * dim + d] /= cnt[p];
+        lo[d] = std::min(lo[d], xc[p * dim + d]);
+        hi[d] = std::max(hi[d], xc[p * dim + d]);
+      }
+      gidx[p] /= cnt[p];
+    }
+    double len_max = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      len_max = std::max(len_max, hi[d] - lo[d]);
+    }
+    const int b = (dim == 3) ? 21 : 31;
+    const double nb = std::ldexp(1.0, b);
+    std::vector<std::vector<int>> orders(3, std::vector<int>(size));
+    std::vector<std::uint64_t> key(size, 0);
+    for (int s = 0; s < 2; s++)
+    {
+      for (int p = 0; p < size; p++)
+      {
+        std::array<std::uint32_t, 3> X = {0, 0, 0};
+        for (int d = 0; d < dim; d++)
+        {
+          const double len = (s == 0) ? hi[d] - lo[d] : len_max;
+          const double t = (len > 0.0) ? (xc[p * dim + d] - lo[d]) / len : 0.0;
+          X[d] = static_cast<std::uint32_t>(std::clamp(std::floor(t * nb), 0.0, nb - 1.0));
+        }
+        key[p] = HilbertIndex(X, dim, b);
+      }
+      std::iota(orders[s].begin(), orders[s].end(), 0);
+      std::ranges::stable_sort(orders[s], {}, [&key](int p) { return key[p]; });
+    }
+    std::iota(orders[2].begin(), orders[2].end(), 0);
+    std::ranges::stable_sort(orders[2], {}, [&gidx](int p) { return gidx[p]; });
+    new_part = NumberPartsOnNodes(orders, pairs, rank_node);
+  }
+  Mpi::Broadcast(size, new_part.data(), 0, comm);  // Same numbering on every process
+  partitioning.SetSize(ne);
+  for (int e = 0; e < ne; e++)
+  {
+    partitioning[e] = new_part[part[e]];
+  }
+  return true;
+}
+
 }  // namespace
 
 void CompleteMeshEntityCounts(mfem::ParMesh &mesh, MeshEntityCounts &counts)
@@ -2710,6 +3094,333 @@ void CompleteMeshEntityCounts(mfem::ParMesh &mesh, MeshEntityCounts &counts)
   }
 }
 
+namespace
+{
+
+// Background writing of the adapted mesh on the root process. The serial mesh is written by
+// one process while all others would wait, so when the node has a CPU not used by any MPI
+// process, the root writes it from a thread pinned to that CPU and continues meanwhile.
+class BackgroundMeshWriter
+{
+private:
+  std::thread thread;
+  std::shared_ptr<void> payload;
+  std::string error;
+  int cpu = -2;  // Idle CPU for the writer (-1 if none, -2 if not yet determined)
+
+public:
+  ~BackgroundMeshWriter()
+  {
+    if (thread.joinable())
+    {
+      thread.join();
+    }
+  }
+
+  // Determine (collectively, once) whether background writing is possible.
+  bool Available(MPI_Comm comm)
+  {
+    if (cpu == -2)
+    {
+      cpu = -1;
+#if defined(__linux__)
+      MPI_Comm node_comm;
+      MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
+                          &node_comm);
+      cpu_set_t set;
+      CPU_ZERO(&set);
+      sched_getaffinity(0, sizeof(set), &set);
+      std::vector<unsigned char> used(CPU_SETSIZE, 0), all_used(CPU_SETSIZE, 0);
+      for (int c = 0; c < CPU_SETSIZE; c++)
+      {
+        used[c] = CPU_ISSET(c, &set) ? 1 : 0;
+      }
+      MPI_Allreduce(used.data(), all_used.data(), CPU_SETSIZE, MPI_UNSIGNED_CHAR, MPI_BOR,
+                    node_comm);
+      MPI_Comm_free(&node_comm);
+      const int ncpu = std::min<int>(CPU_SETSIZE, std::thread::hardware_concurrency());
+      for (int c = ncpu - 1; c >= 0; c--)
+      {
+        if (!all_used[c])
+        {
+          cpu = c;
+          break;
+        }
+      }
+#endif
+      // Only the root writes: all processes agree on the root's decision.
+      Mpi::Broadcast(1, &cpu, 0, comm);
+      if (!Mpi::Root(comm) && cpu >= 0)
+      {
+        cpu = 0;
+      }
+    }
+    return cpu >= 0;
+  }
+
+  // Wait for a pending write (root), and report its errors.
+  void Wait()
+  {
+    if (thread.joinable())
+    {
+      thread.join();
+    }
+    payload.reset();
+    if (!error.empty())
+    {
+      const auto msg = error;
+      error.clear();
+      MFEM_ABORT("Error writing the adapted mesh: " << msg);
+    }
+  }
+
+  template <typename T, typename Func>
+  void Start(std::unique_ptr<T> &&mesh, Func &&write)
+  {
+    Wait();
+    std::shared_ptr<T> smesh(std::move(mesh));
+    payload = smesh;
+    thread = std::thread(
+        [this, smesh, write = std::forward<Func>(write)]()
+        {
+#if defined(__linux__)
+          cpu_set_t set;
+          CPU_ZERO(&set);
+          CPU_SET(cpu, &set);
+          pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+#endif
+          try
+          {
+            write(*smesh);
+          }
+          catch (const std::exception &e)
+          {
+            error = e.what();
+          }
+          catch (...)
+          {
+            error = "Unknown filesystem error";
+          }
+        });
+  }
+};
+
+BackgroundMeshWriter &GetBackgroundMeshWriter()
+{
+  static BackgroundMeshWriter writer;
+  return writer;
+}
+
+// The refinement hierarchy of a nonconforming ParMesh gathered on the root process, to
+// write the serial mesh without constructing it: the file is the nonconforming mesh
+// followed by the mesh nodes. Supported for meshes of simplices with linear nodes, for
+// which the nodes are the vertex coordinates, and the refinement vertices are edge
+// midpoints with the coordinates computed as by the refinement of the nodes.
+class SerialNCMesh : public mfem::ParNCMesh
+{
+private:
+  // Root: coordinates of the top-level vertices (by node id) and the header of the nodes
+  // grid function.
+  std::vector<double> top_coords;
+  std::string nodes_header;
+  int sdim = 0;
+  bool by_vdim = true, valid = false;
+
+public:
+  // Whether the serial mesh of the given mesh can be written this way (collective).
+  static bool Supported(const mfem::ParMesh &mesh)
+  {
+    int ok = mesh.Nonconforming() && !mesh.NURBSext;
+    const auto simplex =
+        (mesh.Dimension() == 3) ? mfem::Geometry::TETRAHEDRON : mfem::Geometry::TRIANGLE;
+    for (int e = 0; ok && e < mesh.GetNE(); e++)
+    {
+      ok = (mesh.GetElementBaseGeometry(e) == simplex);
+    }
+    if (ok && mesh.GetNodes())
+    {
+      const auto *fes = mesh.GetNodes()->FESpace();
+      ok = (dynamic_cast<const mfem::H1_FECollection *>(fes->FEColl()) != nullptr &&
+            fes->GetMaxElementOrder() == 1 && fes->GetVDim() == mesh.SpaceDimension());
+    }
+    Mpi::GlobalMin(1, &ok, mesh.GetComm());
+    return ok;
+  }
+
+  // Copy the hierarchy and gather all elements on the root (collective). Valid only if
+  // supported (with standard refinement scaling).
+  SerialNCMesh(const mfem::ParMesh &mesh) : mfem::ParNCMesh(*mesh.pncmesh)
+  {
+    MPI_Comm comm = mesh.GetComm();
+    int ok = !using_scaling;
+    Mpi::GlobalMin(1, &ok, comm);
+    valid = ok;
+    if (!valid)
+    {
+      return;
+    }
+    sdim = mesh.SpaceDimension();
+    if (const auto *mesh_nodes = mesh.GetNodes())
+    {
+      // Coordinates of the local top-level vertices, from the mesh nodes.
+      const auto *fes = mesh_nodes->FESpace();
+      by_vdim = (fes->GetOrdering() == mfem::Ordering::byVDIM);
+      if (Mpi::Root(comm))
+      {
+        std::ostringstream os;
+        fes->Save(os);
+        nodes_header = os.str();
+      }
+      std::vector<double> local;
+      mfem::Array<int> dofs;
+      for (int v = 0; v < mesh.GetNV(); v++)
+      {
+        const int id = vertex_nodeId[v];
+        if (nodes[id].p1 != nodes[id].p2)
+        {
+          continue;
+        }
+        fes->GetVertexDofs(v, dofs);
+        local.push_back(id);
+        for (int d = 0; d < sdim; d++)
+        {
+          local.push_back((*mesh_nodes)(fes->DofToVDof(dofs[0], d)));
+        }
+      }
+      // Gathered as records of the node id and the coordinates.
+      MPI_Datatype record;
+      MPI_Type_contiguous(1 + sdim, MPI_DOUBLE, &record);
+      MPI_Type_commit(&record);
+      int count = static_cast<int>(local.size() / (1 + sdim));
+      std::vector<int> counts(Mpi::Size(comm)), displs(Mpi::Size(comm) + 1, 0);
+      MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+      std::vector<double> all;
+      if (Mpi::Root(comm))
+      {
+        for (int r = 0; r < Mpi::Size(comm); r++)
+        {
+          displs[r + 1] = displs[r] + counts[r];
+        }
+        all.resize((1 + sdim) * std::size_t(displs.back()));
+      }
+      MPI_Gatherv(local.data(), count, record, all.data(), counts.data(), displs.data(),
+                  record, 0, comm);
+      MPI_Type_free(&record);
+      if (Mpi::Root(comm))
+      {
+        for (std::size_t i = 0; i < all.size(); i += 1 + sdim)
+        {
+          const auto id = static_cast<std::size_t>(all[i]);
+          if (top_coords.size() < sdim * (id + 1))
+          {
+            top_coords.resize(sdim * (id + 1), 0.0);
+          }
+          std::copy(all.begin() + i + 1, all.begin() + i + 1 + sdim,
+                    top_coords.begin() + sdim * id);
+        }
+      }
+    }
+
+    // All elements to the root.
+    mfem::Array<int> partition(mesh.GetNE());
+    partition = 0;
+    Rebalance(&partition);
+  }
+
+  bool Valid() const { return valid; }
+
+  // Root: per-geometry element counts of the serial mesh.
+  void CountElements(std::map<mfem::Geometry::Type, long long> &cells) const
+  {
+    for (int i = 0; i < NElements; i++)
+    {
+      cells[elements[leaf_elements[i]].Geom()]++;
+    }
+  }
+
+  // Root: write the serial mesh (as mfem::Mesh::Print), with the coordinates scaled.
+  void PrintSerial(std::ostream &os, double scale)
+  {
+    Print(os);
+    if (!nodes_header.empty())
+    {
+      // Vertex coordinates by Mesh vertex index, refinement vertices at the midpoints of
+      // their parent vertices (as computed by the refinement of linear nodes).
+      std::vector<double> coords(sdim * nodes.NumIds());
+      std::vector<char> done(nodes.NumIds(), 0);
+      std::vector<int> stack;
+      auto Compute = [&](int id0)
+      {
+        stack.assign(1, id0);
+        while (!stack.empty())
+        {
+          const int id = stack.back();
+          const auto &nd = nodes[id];
+          if (nd.p1 == nd.p2)
+          {
+            MFEM_VERIFY(top_coords.size() >= sdim * (std::size_t(id) + 1),
+                        "Missing coordinates of a top-level vertex!");
+            std::copy_n(top_coords.begin() + sdim * id, sdim, coords.begin() + sdim * id);
+          }
+          else if (!done[nd.p1] || !done[nd.p2])
+          {
+            if (!done[nd.p1])
+            {
+              stack.push_back(nd.p1);
+            }
+            if (!done[nd.p2])
+            {
+              stack.push_back(nd.p2);
+            }
+            continue;
+          }
+          else
+          {
+            for (int d = 0; d < sdim; d++)
+            {
+              coords[sdim * id + d] =
+                  0.5 * coords[sdim * nd.p1 + d] + 0.5 * coords[sdim * nd.p2 + d];
+            }
+          }
+          done[id] = 1;
+          stack.pop_back();
+        }
+      };
+      mfem::Vector values(sdim * NVertices);
+      for (const auto &node : nodes)
+      {
+        if (!node.HasVertex() || node.vert_index < 0 || node.vert_index >= NVertices)
+        {
+          continue;
+        }
+        const int id = nodes.FindId(node.p1, node.p2);
+        if (!done[id])
+        {
+          Compute(id);
+        }
+        for (int d = 0; d < sdim; d++)
+        {
+          const int i =
+              by_vdim ? sdim * node.vert_index + d : d * NVertices + node.vert_index;
+          values(i) = coords[sdim * id + d] * scale;
+        }
+      }
+      os << "\n# mesh curvature GridFunction";
+      os << "\nnodes\n";
+      os << nodes_header << '\n';
+      values.Print(os, by_vdim ? sdim : 1);
+    }
+    os << "\nmfem_mesh_end" << std::endl;
+  }
+};
+
+}  // namespace
+
+void FinishMeshOutput()
+{
+  GetBackgroundMeshWriter().Wait();
+}
+
 double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
                      MeshEntityCounts *out_counts)
 {
@@ -2717,6 +3428,7 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   MPI_Comm comm = mesh->GetComm();
   if (iodata.model.refinement.save_adapt_mesh)
   {
+    BlockTimer bt1(Timer::ADAPT_MESH_OUTPUT);
     // Create a separate serial mesh to write to disk. When MFEM is built with zlib the mesh
     // is gzip-compressed and written with a ".meshgz" extension; MFEM detects gzip from the
     // file's magic bytes on read, so a restart reopens it transparently regardless of the
@@ -2752,13 +3464,112 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
           compress_mesh);
     };
 
-    if (mesh->Nonconforming())
+    std::unique_ptr<SerialNCMesh> ncmesh;
+    if (mesh->Nonconforming() && SerialNCMesh::Supported(*mesh))
     {
-      mfem::ParMesh smesh(*mesh);
+      ncmesh = std::make_unique<SerialNCMesh>(*mesh);
+      if (!ncmesh->Valid())
+      {
+        ncmesh.reset();
+      }
+    }
+    if (ncmesh)
+    {
+      // The true face count is the global number of RT(0) true dofs, the other counts are
+      // those of the gathered hierarchy.
+      long long true_faces = 0;
+      if (out_counts != nullptr && mesh->Dimension() == 3)
+      {
+        mfem::RT_FECollection rt_fec(0, 3);
+        mfem::ParFiniteElementSpace rt_fespace(mesh.get(), &rt_fec);
+        true_faces = rt_fespace.GlobalTrueVSize();
+      }
+      if (out_counts != nullptr && Mpi::Root(comm))
+      {
+        *out_counts = MeshEntityCounts{};
+        out_counts->dim = mesh->Dimension();
+        ncmesh->CountElements(out_counts->cells);
+        if (mesh->Dimension() == 3)
+        {
+          out_counts->true_faces[mfem::Geometry::TRIANGLE] = true_faces;
+        }
+        out_counts->domain_attributes =
+            std::vector<int>(mesh->attributes.begin(), mesh->attributes.end());
+        out_counts->boundary_attributes =
+            std::vector<int>(mesh->bdr_attributes.begin(), mesh->bdr_attributes.end());
+      }
+      const double scale = iodata.units.GetMeshLengthRelativeScale();
+      auto &writer = GetBackgroundMeshWriter();
+      if (writer.Available(comm))
+      {
+        if (Mpi::Root(comm))
+        {
+          writer.Start(std::move(ncmesh),
+                       [sfile, scale](SerialNCMesh &smesh)
+                       {
+                         WriteOutputFile(
+                             sfile,
+                             [&](std::ostream &stream)
+                             {
+                               stream << std::scientific;
+                               stream.precision(MSH_FLT_PRECISION);
+                               smesh.PrintSerial(stream, scale);
+                             },
+                             compress_mesh);
+                       });
+        }
+      }
+      else
+      {
+        WriteRootOutputFile(
+            sfile, comm,
+            [&](std::ostream &stream)
+            {
+              stream << std::scientific;
+              stream.precision(MSH_FLT_PRECISION);
+              ncmesh->PrintSerial(stream, scale);
+            },
+            compress_mesh);
+      }
+    }
+    else if (mesh->Nonconforming())
+    {
+      auto smesh = std::make_unique<mfem::ParMesh>(*mesh);
       mfem::Array<int> serial_partition(mesh->GetNE());
       serial_partition = 0;
-      smesh.Rebalance(serial_partition);
-      PrintSerial(smesh);
+      smesh->Rebalance(serial_partition);
+      auto &writer = GetBackgroundMeshWriter();
+      if (writer.Available(comm))
+      {
+        // The root writes in the background (no further collective communication for the
+        // file, errors are reported when the write is completed).
+        if (Mpi::Root(comm))
+        {
+          if (out_counts != nullptr)
+          {
+            FillMeshEntityCounts(*smesh, *out_counts);
+          }
+          const double scale = iodata.units.GetMeshLengthRelativeScale();
+          writer.Start(std::move(smesh),
+                       [sfile, scale](mfem::ParMesh &smesh)
+                       {
+                         WriteOutputFile(
+                             sfile,
+                             [&](std::ostream &stream)
+                             {
+                               stream << std::scientific;
+                               stream.precision(MSH_FLT_PRECISION);
+                               mesh::DimensionalizeMesh(smesh, scale);
+                               smesh.Mesh::Print(stream);
+                             },
+                             compress_mesh);
+                       });
+        }
+      }
+      else
+      {
+        PrintSerial(*smesh);
+      }
     }
     else
     {
@@ -2788,7 +3599,17 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   {
     if (mesh->Nonconforming())
     {
-      mesh->Rebalance();
+      mfem::Array<int> partitioning;
+      if (GetNonconformingRebalancePartitioning(*mesh, partitioning))
+      {
+        mesh->Rebalance(partitioning);
+      }
+      else
+      {
+        Mpi::Warning(comm, "Could not partition the nonconforming mesh with PT-Scotch, "
+                           "rebalancing it with MFEM's default partition!\n");
+        mesh->Rebalance();
+      }
     }
     else
     {
@@ -2806,7 +3627,8 @@ namespace
 {
 
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_curvature,
-                                     const config::BoundaryData &boundaries)
+                                     const config::BoundaryData &boundaries,
+                                     bool defer_nodes, bool *finalize_deferred)
 {
   // Read the (serial) mesh from the given mesh file. Handle preparation for refinement and
   // orientations here to avoid possible reorientations and reordering later on. MFEM
@@ -2834,26 +3656,40 @@ std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_c
       mesh::ConvertMeshNastran(mesh_file, fi, remove_curvature);
       // mesh::ConvertMeshNastran(mesh_file, fo, remove_curvature);
     }
-    mesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation);
+    mesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation, finalize_deferred);
   }
   else
   {
-    // Otherwise, just rely on MFEM to load the mesh. Use named_ifgzstream (as MFEM's own
-    // Mesh::LoadFromFile does) so a gzip-compressed mesh, such as a ".meshgz" saved-adapt
-    // mesh, is transparently decompressed when MFEM is built with zlib; it detects gzip
-    // from the file's magic bytes, so a plain-text mesh reads through unchanged.
-    mfem::named_ifgzstream fi(mesh_file);
-    if (!fi.good())
+    // Otherwise, read a Gmsh mesh with the fast reader where it supports the file (unless
+    // the environment variable PALACE_GMSH_FAST is 0), or rely on MFEM to load the mesh.
+    // Use named_ifgzstream (as MFEM's own Mesh::LoadFromFile does) so a gzip-compressed
+    // mesh, such as a ".meshgz" saved-adapt mesh, is transparently decompressed when MFEM
+    // is built with zlib; it detects gzip from the file's magic bytes, so a plain-text mesh
+    // reads through unchanged.
+    const char *fast_env = std::getenv("PALACE_GMSH_FAST");
+    if (!fast_env || std::string(fast_env) != "0")
     {
-      MFEM_ABORT("Unable to open mesh file \"" << mesh_file << "\"!");
+      mesh = mesh::ReadGmshMeshFast(mesh_file, !finalize_deferred);
     }
-    mesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation);
+    if (mesh)
+    {
+      mesh = FinishReadMesh(std::move(mesh), refine, fix_orientation, finalize_deferred);
+    }
+    else
+    {
+      mfem::named_ifgzstream fi(mesh_file);
+      if (!fi.good())
+      {
+        MFEM_ABORT("Unable to open mesh file \"" << mesh_file << "\"!");
+      }
+      mesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation, finalize_deferred);
+    }
   }
   if (remove_curvature)
   {
     mesh->SetCurvature(-1);
   }
-  else
+  else if (!defer_nodes || mesh->GetNodes() || !boundaries.periodic.boundary_pairs.empty())
   {
     mesh->EnsureNodes();
   }
@@ -2961,8 +3797,113 @@ void DeleteMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh,
   orig_mesh = std::move(new_mesh);
 }
 
+// Whether the faces and edges of a mesh have been generated (FinalizeTopology).
+bool HasTopology(const mfem::Mesh &mesh)
+{
+  return mesh.Dimension() < 2 || mesh.GetNEdges() > 0 || mesh.GetNE() == 0;
+}
+
+// For each boundary element of a mesh without topology, whether it is a face (an edge in
+// 2D) of an element of the mesh, with the face identification of MFEM's topology tables
+// (the vertex set of a triangle or an edge, the three smallest vertices of a
+// quadrilateral).
+std::vector<bool> BdrElementIsFace(const mfem::Mesh &mesh)
+{
+  const int dim = mesh.Dimension(), nv = mesh.GetNV();
+  using Key = std::array<int, 3>;
+  auto MakeKey = [dim](const int *v, int n)
+  {
+    Key k = {v[0], v[1], (dim == 3) ? v[2] : -1};
+    if (dim == 3 && n == 4)
+    {
+      // STable3D::Push4/operator(): drop the largest vertex.
+      int imax = 0;
+      for (int i = 1; i < 4; i++)
+      {
+        if (v[i] > v[imax])
+        {
+          imax = i;
+        }
+      }
+      for (int i = 0, j = 0; i < 4; i++)
+      {
+        if (i != imax)
+        {
+          k[j++] = v[i];
+        }
+      }
+    }
+    std::sort(k.begin(), k.begin() + ((dim == 3) ? 3 : 2));
+    return k;
+  };
+
+  // Vertex to element adjacency.
+  std::vector<int> offsets(nv + 1, 0), elems;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    const mfem::Element *el = mesh.GetElement(e);
+    for (int i = 0; i < el->GetNVertices(); i++)
+    {
+      offsets[el->GetVertices()[i] + 1]++;
+    }
+  }
+  std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+  elems.resize(offsets[nv]);
+  {
+    std::vector<int> pos(offsets.begin(), offsets.end() - 1);
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      const mfem::Element *el = mesh.GetElement(e);
+      for (int i = 0; i < el->GetNVertices(); i++)
+      {
+        elems[pos[el->GetVertices()[i]]++] = e;
+      }
+    }
+  }
+
+  std::vector<bool> is_face(mesh.GetNBE(), false);
+  for (int be = 0; be < mesh.GetNBE(); be++)
+  {
+    const mfem::Element *bel = mesh.GetBdrElement(be);
+    const Key key = MakeKey(bel->GetVertices(), bel->GetNVertices());
+    const int v = key[0];
+    for (int k = offsets[v]; k < offsets[v + 1] && !is_face[be]; k++)
+    {
+      const mfem::Element *el = mesh.GetElement(elems[k]);
+      const int *ev = el->GetVertices();
+      const int nf = (dim == 3) ? el->GetNFaces() : el->GetNEdges();
+      for (int f = 0; f < nf; f++)
+      {
+        int fv[4];
+        int n;
+        if (dim == 3)
+        {
+          n = el->GetNFaceVertices(f);
+          for (int i = 0; i < n; i++)
+          {
+            fv[i] = ev[el->GetFaceVertices(f)[i]];
+          }
+        }
+        else
+        {
+          n = 2;
+          fv[0] = ev[el->GetEdgeVertices(f)[0]];
+          fv[1] = ev[el->GetEdgeVertices(f)[1]];
+        }
+        if (MakeKey(fv, n) == key)
+        {
+          is_face[be] = true;
+          break;
+        }
+      }
+    }
+  }
+  return is_face;
+}
+
 std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_edges,
-                                           bool refine, bool fix_orientation)
+                                           bool refine, bool fix_orientation,
+                                           bool *finalize_deferred)
 {
   // Read the mesh without finalizing it (see mfem::Mesh::Load), to first remove the
   // boundary elements which are not a face (an edge in 2D) of any element of the mesh:
@@ -2979,11 +3920,32 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
     }
   };
   auto mesh = std::make_unique<mfem::Mesh>(UnfinalizedMesh(input, generate_edges));
+  return FinishReadMesh(std::move(mesh), refine, fix_orientation, finalize_deferred);
+}
 
+// Remove the boundary elements which are not a face of any element (see ReadMeshStream)
+// and finalize a mesh read without finalization.
+std::unique_ptr<mfem::Mesh> FinishReadMesh(std::unique_ptr<mfem::Mesh> mesh, bool refine,
+                                           bool fix_orientation, bool *finalize_deferred)
+{
   // The boundary elements of nonconforming and NURBS meshes are faces of the mesh by
   // construction, and those of 1D meshes are vertices.
   if (mesh->Conforming() && !mesh->NURBSext && mesh->Dimension() > 1)
   {
+    // A mesh read without its topology is checked with the element faces directly. In 3D,
+    // MFEM aborts on a boundary element which is not a face when generating the topology,
+    // which is then done for the same error as when reading the mesh with MFEM.
+    std::vector<bool> is_face;
+    if (!HasTopology(*mesh))
+    {
+      is_face = BdrElementIsFace(*mesh);
+      if (mesh->Dimension() == 3 && std::ranges::find(is_face, false) != is_face.end())
+      {
+        mesh->FinalizeTopology();
+      }
+    }
+    auto IsFace = [&](int be)
+    { return HasTopology(*mesh) ? mesh->GetBdrElementFaceIndex(be) >= 0 : is_face[be]; };
     std::vector<int> elem_delete_map(mesh->GetNE()),
         bdr_elem_delete_map(mesh->GetNBE(), -1);
     std::iota(elem_delete_map.begin(), elem_delete_map.end(), 0);
@@ -2992,7 +3954,7 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
     std::vector<std::string> warn_vertices;
     for (int be = 0; be < mesh->GetNBE(); be++)
     {
-      if (mesh->GetBdrElementFaceIndex(be) >= 0)
+      if (IsFace(be))
       {
         bdr_elem_delete_map[be] = new_nbe++;
         continue;
@@ -3023,6 +3985,13 @@ std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_ed
                          new_nbe);
     }
   }
+  // A caller can finalize a mesh without nodes later along with its own finalization
+  // (refinement marking), in one topology update instead of two.
+  if (finalize_deferred && !mesh->GetNodes())
+  {
+    *finalize_deferred = true;
+    return mesh;
+  }
   mesh->Finalize(refine, fix_orientation);
   return mesh;
 }
@@ -3047,7 +4016,16 @@ void CleanMesh(std::unique_ptr<mfem::Mesh> &orig_mesh,
   }
 
   // Make sure to remove any boundary elements which are no longer attached to elements in
-  // the domain.
+  // the domain. Every boundary element is attached to an element of the mesh (see
+  // ReadMeshStream), so this is needed only when elements are deleted.
+  if (new_ne == orig_mesh->GetNE())
+  {
+    return;
+  }
+  if (!HasTopology(*orig_mesh))
+  {
+    orig_mesh->FinalizeTopology();
+  }
   int new_nbe = 0;
   for (int be = 0; be < orig_mesh->GetNBE(); be++)
   {
@@ -3633,6 +4611,16 @@ public:
     : mfem::Mesh(std::move(mesh)), refinement_edges(refinement_edges)
   {
   }
+
+  // Mark the elements for refinement as Finalize(true, false) does, for a mesh without
+  // nodes: the orientation check and topology update of Finalize are not needed before a
+  // local refinement, which updates the topology itself (and the marking preserves the
+  // element orientations).
+  void Mark()
+  {
+    MFEM_VERIFY(!GetNodes(), "Marking without finalization requires a mesh without nodes!");
+    MarkForRefinement();
+  }
 };
 
 template <typename T>
@@ -3686,7 +4674,10 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
   // handles cracks where more than two domains intersect as well as seams where a crack
   // ends and the vertices are not duplicated.
   std::unordered_set<int> crack_bdr_elem;
-  std::unordered_map<int, std::vector<std::pair<int, std::unordered_set<int>>>>
+  // The element sets live in a pool (they are many and small); the containers behave like
+  // the std:: ones, including the iteration order which determines the duplicate numbering.
+  std::pmr::unsynchronized_pool_resource component_pool;
+  std::unordered_map<int, std::vector<std::pair<int, std::pmr::unordered_set<int>>>>
       crack_vert_duplicates;
   std::unique_ptr<mfem::Table> vert_to_elem;
   if (!crack_boundary_attributes.empty() && iodata.model.crack_bdr_elements.value_or(true))
@@ -3732,6 +4723,37 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     const mfem::Table &elem_to_face =
         (orig_mesh->Dimension() == 2 ? orig_mesh->ElementToEdgeTable()
                                      : orig_mesh->ElementToFaceTable());
+    // Faces whose boundary element is on the crack, for the connectivity search below.
+    std::vector<bool> crack_face(orig_mesh->GetNumFaces(), false);
+    for (const auto &[f, be] : face_to_be)
+    {
+      crack_face[f] = crack_bdr_elem.contains(be);
+    }
+    // Neighbor of each element across each of its faces (the other element of the face, or
+    // -1 for a boundary face or a face on the crack), in the order of the element faces:
+    // the connectivity search reads these instead of the face table and face information.
+    const int *etf_I = elem_to_face.GetI(), *etf_J = elem_to_face.GetJ();
+    std::vector<int> face_nbr(etf_I[orig_mesh->GetNE()]);
+    for (int e = 0; e < orig_mesh->GetNE(); e++)
+    {
+      for (int k = etf_I[e]; k < etf_I[e + 1]; k++)
+      {
+        const int f = etf_J[k];
+        if (crack_face[f])
+        {
+          // Skip element-element connectivities which cross the crack.
+          face_nbr[k] = -1;
+          continue;
+        }
+        int e1, e2;
+        orig_mesh->GetFaceElements(f, &e1, &e2);
+        MFEM_VERIFY(e == e1 || e == e2,
+                    "Unexpected face-element connectivity in internal boundary cracking!");
+        face_nbr[k] = (e == e1) ? e2 : e1;
+      }
+    }
+    std::pmr::monotonic_buffer_resource bfs_buffer;
+    std::vector<int> que;
     int new_nv_dups = 0;
     for (auto be : crack_bdr_elem)
     {
@@ -3749,48 +4771,35 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
         // Collect connected components of elements connected to the vertex. Perform BFS
         // on graph of all elements connected to this vertex, where adjacencies are
         // determined by face connectivity excluding the crack faces.
-        std::vector<std::unordered_set<int>> components;
+        std::vector<std::pmr::unordered_set<int>> components;
         const int *elems = vert_to_elem->GetRow(v);
-        std::unordered_set<int> unvisited(elems, elems + vert_to_elem->RowSize(v));
+        bfs_buffer.release();
+        std::pmr::unordered_set<int> unvisited(elems, elems + vert_to_elem->RowSize(v), 0,
+                                               std::hash<int>(), std::equal_to<int>(),
+                                               &bfs_buffer);
         while (!unvisited.empty())
         {
-          auto &component = components.emplace_back();
+          auto &component = components.emplace_back(&component_pool);
           component.reserve(unvisited.size());
-          std::queue<int> que;
-          que.push(*unvisited.begin());
+          que.clear();
+          que.push_back(*unvisited.begin());
           unvisited.erase(unvisited.begin());
-          while (!que.empty())
+          for (std::size_t head = 0; head < que.size(); head++)
           {
             // Process the current node.
-            int e = que.front();
-            que.pop();
+            int e = que[head];
             component.insert(e);
 
             // Add neighbors.
-            const int *faces = elem_to_face.GetRow(e);
-            for (int j = 0; j < elem_to_face.RowSize(e); j++)
+            for (int k = etf_I[e]; k < etf_I[e + 1]; k++)
             {
-              const auto f = faces[j];
-              {
-                auto it = face_to_be.find(f);
-                if (it != face_to_be.end() && crack_bdr_elem.contains(it->second))
-                {
-                  // Skip element-element connectivities which cross the crack.
-                  continue;
-                }
-              }
-              int e1, e2;
-              orig_mesh->GetFaceElements(f, &e1, &e2);
-              MFEM_VERIFY(
-                  e == e1 || e == e2,
-                  "Unexpected face-element connectivity in internal boundary cracking!");
-              int nbr = (e == e1) ? e2 : e1;
+              const int nbr = face_nbr[k];
               if (nbr >= 0)
               {
                 auto it = unvisited.find(nbr);
                 if (it != unvisited.end())
                 {
-                  que.push(nbr);
+                  que.push_back(nbr);
                   unvisited.erase(it);
                 }
               }
@@ -3924,7 +4933,14 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
             // refinement hierarchy).
             constexpr bool refine = true, fix_orientation = false;
             EdgeRefinementMesh ref_mesh(std::move(*orig_mesh), coarse_crack_edge_to_be);
-            ref_mesh.Finalize(refine, fix_orientation);
+            if (ref_mesh.GetNodes())
+            {
+              ref_mesh.Finalize(refine, fix_orientation);
+            }
+            else
+            {
+              ref_mesh.Mark();
+            }
             *orig_mesh = std::move(ref_mesh);
           }
           orig_mesh->GeneralRefinement(refinements, 0);
@@ -4335,6 +5351,11 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
   if (!crack_boundary_attributes.empty() && !crack_bdr_elem.empty() &&
       iodata.model.crack_displ_factor > 0.0)
   {
+    // The displacement moves the nodes of a mesh with nodes, not its vertices (see Load).
+    if (!iodata.model.remove_curvature)
+    {
+      new_mesh->EnsureNodes();
+    }
     // mfem::Mesh::MoveNodes expects byNODES ordering when using vertices.
     mfem::GridFunction *nodes = new_mesh->GetNodes();
     mfem::Ordering::Type ordering =
@@ -4513,6 +5534,64 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   return partitioning;
 }
 
+// Let a worker thread of a process bound to a single CPU run on any online CPU of the node
+// (best effort).
+void UnpinThread(std::thread &t)
+{
+#if defined(__linux__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  const long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+  for (long c = 0; c < ncpu && c < CPU_SETSIZE; c++)
+  {
+    CPU_SET(c, &set);
+  }
+  pthread_setaffinity_np(t.native_handle(), sizeof(set), &set);
+#endif
+}
+
+// Extract the parts of a partitioned serial mesh and write them in the MFEM parallel mesh
+// format, with nt threads (each part is extracted independently).
+std::vector<std::string> ExtractPartsAsText(mfem::Mesh &smesh,
+                                            const mfem::MeshPartitioner &partitioner,
+                                            int nparts, int nt)
+{
+  std::vector<std::string> so(nparts);
+  auto Work = [&](int k)
+  {
+    for (int i = k; i < nparts; i += nt)
+    {
+      mfem::MeshPart part;
+      partitioner.ExtractPart(i, part);
+      std::ostringstream fo(std::stringstream::out);
+      // fo << std::fixed;
+      fo << std::scientific;
+      fo.precision(MSH_FLT_PRECISION);
+      part.Print(fo);
+      so[i] = fo.str();
+    }
+  };
+  if (nt > 1 && smesh.Dimension() >= 2)
+  {
+    // Created on first use by mfem::MeshPartitioner::ExtractPart: create it before the
+    // threads do.
+    smesh.GetEdgeVertexTable();
+  }
+  std::vector<std::thread> threads;
+  threads.reserve(nt - 1);
+  for (int k = 1; k < nt; k++)
+  {
+    threads.emplace_back(Work, k);
+    UnpinThread(threads.back());
+  }
+  Work(0);
+  for (auto &t : threads)
+  {
+    t.join();
+  }
+  return so;
+}
+
 std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
                                               std::unique_ptr<mfem::Mesh> &smesh,
                                               const int *partitioning,
@@ -4525,30 +5604,69 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
   // same as mfem::Mesh! Each processor's component gets sent as a byte string.
   constexpr bool generate_edges = false, refine = true, fix_orientation = false;
   std::unique_ptr<mfem::ParMesh> pmesh;
+
+  // A serial mesh with first-order nodes, as from mfem::Mesh::EnsureNodes, is distributed
+  // with its vertices moved to the nodes and without the nodes, which are added again to
+  // the parallel mesh: extracting the parts is much cheaper without nodes, and the parallel
+  // mesh is the same (it otherwise gets its vertices from the nodes of its part).
+  bool first_order_nodes = false;
+  if (Mpi::Root(comm) && smesh->GetNodes())
+  {
+    const auto *fespace = smesh->GetNodes()->FESpace();
+    const mfem::H1_FECollection fec(1, smesh->Dimension());
+    first_order_nodes = fespace->GetOrdering() == mfem::Ordering::byVDIM &&
+                        fespace->GetVDim() == smesh->SpaceDimension() &&
+                        !std::strcmp(fespace->FEColl()->Name(), fec.Name());
+  }
+  Mpi::Broadcast(1, &first_order_nodes, 0, comm);
+  if (Mpi::Root(comm) && first_order_nodes)
+  {
+    const mfem::GridFunction &nodes = *smesh->GetNodes();
+    const int sdim = smesh->SpaceDimension();
+    mfem::Array<int> vdofs;
+    for (int v = 0; v < smesh->GetNV(); v++)
+    {
+      nodes.FESpace()->GetVertexVDofs(v, vdofs);
+      double *x = smesh->GetVertex(v);
+      for (int d = 0; d < sdim; d++)
+      {
+        x[d] = nodes(vdofs[d]);
+      }
+    }
+    smesh->SetCurvature(-1);
+  }
+
+  // Threads for the root: one per process on its node (PALACE_SETUP_THREADS overrides).
+  int num_threads = 1;
+  {
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, Mpi::Rank(comm), MPI_INFO_NULL,
+                        &node_comm);
+    num_threads = Mpi::Size(node_comm);
+    MPI_Comm_free(&node_comm);
+    if (const char *env = std::getenv("PALACE_SETUP_THREADS"))
+    {
+      num_threads = std::max(1, std::atoi(env));
+    }
+  }
   if (Mpi::Root(comm))
   {
     mfem::MeshPartitioner partitioner(*smesh, Mpi::Size(comm),
                                       const_cast<int *>(partitioning));
+    // The parts are extracted and written by threads on the CPUs of the other processes
+    // of the node, which wait without spinning meanwhile (see below). Only parts without
+    // nodes are extracted concurrently (the extraction of the nodes builds finite element
+    // spaces from shared collections).
+    const int nt = smesh->GetNodes() ? 1 : std::min(num_threads, Mpi::Size(comm));
+    std::vector<std::string> so =
+        ExtractPartsAsText(*smesh, partitioner, Mpi::Size(comm), nt);
     std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
-    std::vector<std::string> so;
-    so.reserve(Mpi::Size(comm));
-    for (int i = 0; i < Mpi::Size(comm); i++)
+    for (int i = 1; i < Mpi::Size(comm); i++)
     {
-      mfem::MeshPart part;
-      partitioner.ExtractPart(i, part);
-      std::ostringstream fo(std::stringstream::out);
-      // fo << std::fixed;
-      fo << std::scientific;
-      fo.precision(MSH_FLT_PRECISION);
-      part.Print(fo);
-      so.push_back(fo.str());
-      if (i > 0)
-      {
-        int slen = static_cast<int>(so[i].length());
-        MFEM_VERIFY(so[i].length() == static_cast<std::size_t>(slen),
-                    "Overflow error distributing parallel mesh!");
-        MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
-      }
+      int slen = static_cast<int>(so[i].length());
+      MFEM_VERIFY(so[i].length() == static_cast<std::size_t>(slen),
+                  "Overflow error distributing parallel mesh!");
+      MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
     }
     smesh.reset();
     std::istringstream fi(so[0]);
@@ -4562,13 +5680,26 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
     MPI_Status status;
     int rlen;
     std::string si;
-    MPI_Probe(0, Mpi::Rank(comm), comm, &status);
+    // Wait for the part without spinning, leaving the CPU to the root's threads.
+    for (int flag = 0;;)
+    {
+      MPI_Iprobe(0, Mpi::Rank(comm), comm, &flag, &status);
+      if (flag)
+      {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
     MPI_Get_count(&status, MPI_CHAR, &rlen);
     si.resize(rlen);
     MPI_Recv(si.data(), rlen, MPI_CHAR, 0, Mpi::Rank(comm), comm, MPI_STATUS_IGNORE);
     std::istringstream fi(si);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
+  }
+  if (first_order_nodes)
+  {
+    pmesh->EnsureNodes();
   }
   return pmesh;
 }

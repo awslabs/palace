@@ -532,7 +532,8 @@ HybridBulkBoundaryOperator::HybridBulkBoundaryOperator(
 
 RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
                          std::size_t max_size_per_excitation)
-  : space_op(space_op), orthog_type(iodata.solver.driven.adaptive_solver_gs_orthog_type)
+  : space_op(space_op), orthog_type(iodata.solver.driven.adaptive_solver_gs_orthog_type),
+    coarse_reuse(iodata.solver.driven.coarse_reuse_tol)
 {
   // Construct the system matrices defining the linear operator. PEC boundaries are
   // handled simply by setting diagonal entries of the system matrix for the corresponding
@@ -655,6 +656,7 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
   ksp = std::make_unique<ComplexKspSolver>(
       iodata.solver.linear, GetPreconditionerMatrixSymmetry(iodata), iodata.problem.verbose,
       space_op.GetNDSpaces(), &space_op.GetH1Spaces());
+  initial_guess = iodata.solver.linear.initial_guess;
 
   MFEM_VERIFY(max_size_per_excitation > 0, "Reduced order basis must have > 0 size!");
 
@@ -918,18 +920,24 @@ void RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u)
   SetExcitationIndex(excitation_idx);
 
   // Compute HDM solution at the given frequency. The sparse A2 is stored as a member for
-  // PROM projection. The full frequency-dependent operator (A2 + low-rank Floquet DtN) is
-  // built locally for the HDM system matrix.
+  // PROM projection, as are K, C and M. The HDM system operator applies the
+  // preconditioner's finest level when it is the sparse part of the system (see
+  // SpaceOperator::GetSystemOperator), or else the fixed operators and the full
+  // frequency-dependent operator (A2 + wave-port modal correction + Floquet DtN). A refers
+  // to P, and to A2_full when assembled, so both must outlive it.
   A2 = space_op.GetExtraSystemMatrix<ComplexOperator>(omega, Operator::DIAG_ZERO);
   has_A2 = (A2 != nullptr);
-  auto A2_full = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
-  auto A = space_op.GetSystemMatrix(std::complex<double>(1.0, 0.0), 1i * omega,
-                                    std::complex<double>(-omega * omega, 0.0), K.get(),
-                                    C.get(), M.get(), A2_full.get());
   auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 1i * omega,
                                                              -omega * omega + 0.0i, omega);
-  ksp->SetOperators(*A, *P);
-
+  std::unique_ptr<ComplexOperator> A2_full;
+  auto A = space_op.GetSystemOperator(omega, *P);
+  if (!A)
+  {
+    A2_full = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
+    A = space_op.GetSystemMatrix(std::complex<double>(1.0, 0.0), 1i * omega,
+                                 std::complex<double>(-omega * omega, 0.0), K.get(),
+                                 C.get(), M.get(), A2_full.get());
+  }
   // The HDM excitation vector is computed as RHS = iω RHS1 + RHS2(ω).
   Mpi::Print("\n");
   if (has_RHS2)
@@ -945,8 +953,16 @@ void RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u)
     r.Add(1i * omega, RHS1);
   }
 
-  // Solve the linear system.
-  ksp->Mult(r, u);
+  // Solve the linear system. A nonzero initial guess returned unchanged would add no new
+  // direction to the PROM basis: then solve again from zero, with the same operators.
+  const bool nonzero_guess = initial_guess && linalg::Norml2(space_op.GetComm(), u) > 0.0;
+  const int num_it = ksp->NumTotalMultIterations();
+  coarse_reuse.Solve(*ksp, *A, *P, omega, r, u, initial_guess);
+  if (nonzero_guess && ksp->NumTotalMultIterations() == num_it)
+  {
+    u = 0.0;
+    ksp->Mult(r, u);
+  }
 }
 
 std::size_t RomOperator::NumSynthesisPortModes() const
@@ -1132,6 +1148,7 @@ void RomOperator::UpdatePROM(const ComplexVector &u, std::string_view node_label
 
     if (orth_R(dim_V, dim_V) <= ORTHOG_TOL * pre_norm)
     {
+      V.pop_back();
       return false;
     }
 
@@ -1140,17 +1157,25 @@ void RomOperator::UpdatePROM(const ComplexVector &u, std::string_view node_label
     return true;
   };
 
-  if (has_real && !add_real_vector_to_basis(u.Real(), fmt::format("{}_re", node_label)))
+  // A solve started from the PROM solution can return a real or imaginary part already in
+  // the span of the basis (for example the small imaginary part of a nearly lossless
+  // problem): it then adds no direction, but the sample is still valid.
+  const bool added_real =
+      has_real && add_real_vector_to_basis(u.Real(), fmt::format("{}_re", node_label));
+  const bool added_imag =
+      has_imag && add_real_vector_to_basis(u.Imag(), fmt::format("{}_im", node_label));
+  MFEM_VERIFY(added_real || added_imag || (!has_real && !has_imag),
+              "Linearly dependent vector added to PROM basis. This indicates a convergence "
+              "issue or a code error (the same vector was added multiple times "
+              "accidentally).");
+  if ((has_real && !added_real) || (has_imag && !added_imag))
   {
-    MFEM_ABORT("Linearly dependent vector added to PROM basis. This indicates a "
-               "convergence issue or a code error (the same vector was added multiple "
-               "times accidentally).");
-  }
-  if (has_imag && !add_real_vector_to_basis(u.Imag(), fmt::format("{}_im", node_label)))
-  {
-    MFEM_ABORT("Linearly dependent vector added to PROM basis. This indicates a "
-               "convergence issue or a code error (the same vector was added multiple "
-               "times accidentally).");
+    Mpi::Warning(space_op.GetComm(),
+                 "The {} part of PROM sample {} is in the span of the reduced basis and is "
+                 "not added to it.\n",
+                 (has_real && !added_real) ? "real" : "imaginary", node_label);
+    dim_V_new = V.size();
+    orth_R.conservativeResize(dim_V_new, dim_V_new);
   }
 
   if (dim_V_new == dim_V_old)
@@ -1477,7 +1502,7 @@ void RomOperator::SolvePROM(int excitation_idx, double omega, ComplexVector &u)
     // the per-port cross-section EVP at this ω and refreshes the modal post-processing
     // state used by MeasureWavePorts for S-parameters and power.
     {
-      BlockTimer bt(Timer::WAVE_PORT);
+      BlockTimer bt(Timer::WAVE_PORT, !Mwp_p_r.empty());
       for (const auto &[port_idx, Mp_r] : Mwp_p_r)
       {
         const auto &port_data = space_op.GetWavePortOp().GetPort(port_idx);
@@ -1545,7 +1570,7 @@ void RomOperator::SolvePROM(int excitation_idx, double omega, ComplexVector &u)
     // from the cached port-space pairings Vᵀs_full,p at this frequency. Pairings are cached
     // for active ports only, so an excitation that also drives an inactive port uses the
     // assembled excitation vector instead.
-    BlockTimer bt_wp(Timer::WAVE_PORT);
+    BlockTimer bt_wp(Timer::WAVE_PORT, space_op.GetWavePortOp().Size() > 0);
     for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
     {
       if (port_data.excitation != excitation_idx)

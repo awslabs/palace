@@ -51,6 +51,7 @@ private:
   const bool pc_mat_real;     // Use real-valued matrix for preconditioner
   const bool pc_mat_shifted;  // Use shifted mass matrix for preconditioner
   const bool pc_mat_amg;      // Preconditioner uses AMS/BoomerAMG on the real-valued matrix
+  const bool pc_single;       // Single-precision element matrices for multigrid smoothing
 
   // Helper variables for log file printing.
   bool print_hdr, print_prec_hdr;
@@ -143,6 +144,11 @@ private:
   void AssemblePreconditioner(double a0, double a1, double a2, double a3,
                               std::vector<std::unique_ptr<Operator>> &br_vec,
                               std::vector<std::unique_ptr<Operator>> &br_aux_vec);
+
+  // The terms of GetExtraSystemOperator(ω) which are applied matrix-free and so are not
+  // part of any assembled matrix: the wave-port modal correction W and the Floquet DtN F.
+  // Returns nullptr if there are none.
+  std::unique_ptr<ComplexOperator> GetMatrixFreeExtraSystemOperator(double omega);
 
 public:
   SpaceOperator(const config::SolverData &solver, const config::DomainData &domains,
@@ -363,6 +369,23 @@ public:
   template <typename OperType, typename ScalarType, typename A3Type>
   std::unique_ptr<OperType> GetPreconditionerMatrix(ScalarType a0, ScalarType a1,
                                                     ScalarType a2, A3Type a3);
+
+  // Construct the driven system operator A = K + iω C - ω² (Mr + i Mi) + A2(ω), with
+  // A2(ω) = GetExtraSystemOperator(ω), from the preconditioner
+  // P = GetPreconditionerMatrix<ComplexOperator>(1, iω, -ω², ω) at the same ω. The finest
+  // level of P is assembled from the same material and boundary coefficients as the sparse
+  // part of A, including the sparse frequency-dependent boundary terms, with the same
+  // essential-dof policy. The returned operator applies that level once (fused where
+  // supported) instead of K, C, M and the sparse A2 separately, and adds only the
+  // matrix-free terms of A2. It refers to P without owning it, so P must outlive it.
+  //
+  // Returns nullptr, at every ω, if the finest level of P is not the sparse part of A. The
+  // caller then assembles A with GetSystemMatrix. Real and shifted preconditioners
+  // intentionally change the matrix, and Floquet-wave-vector assembly is outside this
+  // equivalence. A single-level hierarchy is excluded too: its only level is the fully
+  // assembled coarse matrix, which must not replace the matrix-free system operator.
+  std::unique_ptr<ComplexOperator> GetSystemOperator(double omega,
+                                                     const ComplexOperator &P);
 
   // Construct and return the discrete curl or gradient matrices.
   const Operator &GetGradMatrix() const

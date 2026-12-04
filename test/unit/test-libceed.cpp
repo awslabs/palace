@@ -22,7 +22,9 @@
 #include "fem/integrator.hpp"
 #include "fem/libceed/basis.hpp"
 #include "fem/libceed/ceed.hpp"
+#include "fem/libceed/integrator.hpp"
 #include "fem/mesh.hpp"
+#include "linalg/chebyshev.hpp"
 #include "linalg/hypre.hpp"
 #include "linalg/rap.hpp"
 #include "models/materialoperator.hpp"
@@ -616,10 +618,15 @@ void TestCeedOperatorMultAgree(MPI_Comm comm, const Operator &op_test,
   TestVectorAgree(d_ref, d_test);
 }
 
+// The operator of domain integrators assembled over the shared subset covers exactly its
+// active elements, without a copy of the geometry data: sub-operators which read the
+// geometry factors refer to the Mesh-owned full geometry vector through the matching subset
+// restriction, and those with assembled quadrature data (on CPUs, see
+// ceed::AssembleAllQuadratureData) do not read the geometry factors at all.
 void TestCeedOperatorUsesSharedGeometry(MPI_Comm comm, const Mesh &mesh,
                                         const ceed::Operator &op)
 {
-  long long num_fields = 0;
+  long long count[3] = {0, 0, 0};  // Sub-operators, their elements, active elements
   for (std::size_t i = 0; i < op.Size(); i++)
   {
     // The mesh caches geometry data by the Palace-owned Ceed contexts, not by the delegate
@@ -630,12 +637,30 @@ void TestCeedOperatorUsesSharedGeometry(MPI_Comm comm, const Mesh &mesh,
     PalaceCeedCall(ceed, CeedOperatorCompositeGetNumSub(op[i], &num_sub_ops));
     PalaceCeedCall(ceed, CeedOperatorCompositeGetSubList(op[i], &sub_ops));
     const auto &geom_data = mesh.GetCeedGeomFactorData(ceed);
+    for (const auto &[geom, data] : geom_data)
+    {
+      if (mfem::Geometry::Dimension[geom] == mesh.Dimension())
+      {
+        count[2] += data.active_indices.size();
+      }
+    }
     for (CeedInt j = 0; j < num_sub_ops; j++)
     {
+      CeedInt num_elem;
+      PalaceCeedCall(ceed, CeedOperatorGetNumElements(sub_ops[j], &num_elem));
+      count[0]++;
+      count[1] += num_elem;
+
       CeedOperatorField field;
+      PalaceCeedCall(ceed, CeedOperatorGetFieldByName(sub_ops[j], "geom_data", &field));
+      if (!field)
+      {
+        PalaceCeedCall(ceed, CeedOperatorGetFieldByName(sub_ops[j], "q_data", &field));
+        REQUIRE(field != nullptr);
+        continue;
+      }
       CeedVector field_vec;
       CeedElemRestriction field_restr;
-      PalaceCeedCall(ceed, CeedOperatorGetFieldByName(sub_ops[j], "geom_data", &field));
       PalaceCeedCall(ceed, CeedOperatorFieldGetVector(field, &field_vec));
       PalaceCeedCall(ceed, CeedOperatorFieldGetElemRestriction(field, &field_restr));
 
@@ -653,11 +678,11 @@ void TestCeedOperatorUsesSharedGeometry(MPI_Comm comm, const Mesh &mesh,
       REQUIRE(matching_data != nullptr);
       CHECK(field_restr ==
             matching_data->GetGeomDataRestriction(ceed::CeedElementSubset::Active));
-      num_fields++;
     }
   }
-  Mpi::GlobalSum(1, &num_fields, comm);
-  REQUIRE(num_fields > 0);
+  Mpi::GlobalSum(3, count, comm);
+  REQUIRE(count[0] > 0);
+  CHECK(count[1] == count[2]);
 }
 
 // Assemble the same integrators over the full mesh and the shared lossy/active subsets, and
@@ -1976,6 +2001,69 @@ TEST_CASE("2D-in-3D libCEED Boundary Operators", "[libCEED][Serial][Parallel]")
   RunCeedIntegratorTests(MPI_COMM_WORLD, TestMeshPath(mesh), 0, false, order, true);
 }
 
+TEST_CASE("libCEED Reduced Bases", "[libCEED][Serial][Parallel]")
+{
+  // Domain integrators of H(curl) and H(div) spaces on affine simplices use bases with
+  // fewer points than the default quadrature (also on the affine elements of a curved
+  // mesh). The partially assembled operators agree with the fully assembled ones, which use
+  // the default quadrature, to rounding.
+  auto mesh_file = GENERATE("fichera-tet.mesh", "fichera-mixed-p2.mesh");
+  auto order = GENERATE(1, 2, 3, 4);
+  const auto comm = MPI_COMM_WORLD;
+  auto mesh = Initialize(comm, TestMeshPath(mesh_file), 0, false);
+  const int dim = mesh.Dimension();
+  fem::DefaultIntegrationOrder::p_trial = order;
+  fem::DefaultIntegrationOrder::q_order_jac = false;
+  fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
+  fem::DefaultIntegrationOrder::q_order_extra_qk = 0;
+  INFO("Mesh: " << mesh_file << ", order: " << order);
+
+  auto Q = BuildCoefficient(mesh, false, CoeffType::Scalar);
+  auto MQ = BuildCoefficient(mesh, false, CoeffType::Matrix);
+  auto TestReducedBases = [&](BilinearForm &a)
+  {
+    a.AssembleQuadratureData();
+    auto op = a.PartialAssemble();
+    auto mat = a.FullAssemble(false);
+    Vector x(op->Width()), y(op->Height()), y_ref(op->Height());
+    x.UseDevice(true);
+    y.UseDevice(true);
+    y_ref.UseDevice(true);
+    linalg::SetRandom(comm, x);
+    op->Mult(x, y);
+    mat->Mult(x, y_ref);
+    y -= y_ref;
+    REQUIRE(linalg::Norml2(comm, y) <= 1.0e-12 * linalg::Norml2(comm, y_ref));
+  };
+  mfem::ND_FECollection nd_fec(order, dim);
+  mfem::RT_FECollection rt_fec(order - 1, dim);
+  FiniteElementSpace nd_fespace(mesh, &nd_fec), rt_fespace(mesh, &rt_fec);
+  SECTION("Curl-Curl + Mass Integrator")
+  {
+    BilinearForm a(nd_fespace);
+    a.AddDomainIntegrator<CurlCurlMassIntegrator>(MQ, Q);
+    TestReducedBases(a);
+  }
+  SECTION("Curl-Curl Integrator")
+  {
+    BilinearForm a(nd_fespace);
+    a.AddDomainIntegrator<CurlCurlIntegrator>(MQ);
+    TestReducedBases(a);
+  }
+  SECTION("H(div) Mass Integrator")
+  {
+    BilinearForm a(rt_fespace);
+    a.AddDomainIntegrator<VectorFEMassIntegrator>(MQ);
+    TestReducedBases(a);
+  }
+  SECTION("Div-Div + Mass Integrator")
+  {
+    BilinearForm a(rt_fespace);
+    a.AddDomainIntegrator<DivDivMassIntegrator>(Q, MQ);
+    TestReducedBases(a);
+  }
+}
+
 // SpaceOperator::AssemblePreconditioner assembles quadrature data for every integrator it
 // configures when running on CPU, including the boundary terms contributed by absorbing and
 // impedance boundaries. Cover each (SpaceDim, Dim) combination those integrators reach; in
@@ -2529,14 +2617,13 @@ TEST_CASE("Ordinary driven fine preconditioner activates packed complex QData",
   REQUIRE(coarse);
   REQUIRE(dynamic_cast<const hypre::HypreCSRMatrix *>(coarse->LocalOperator().Real()));
   REQUIRE(IsOriginalComplexWrapper(coarse->LocalOperator()));
+  // Volume and boundary leaves without an imaginary partner are packed (or element
+  // assembled) as well, so the fine and H1 auxiliary operators all use the fast path.
   const auto &aux =
       dynamic_cast<const ComplexParOperator &>(mg->GetFinestAuxiliaryOperator());
-  REQUIRE(IsOriginalComplexWrapper(aux.LocalOperator()));
+  REQUIRE(!IsOriginalComplexWrapper(aux.LocalOperator()));
   const auto &local = fine->LocalOperator();
-  if (!partial_lossy)
-  {
-    REQUIRE(!IsOriginalComplexWrapper(local) == (lossy && !real_pc));
-  }
+  REQUIRE(!IsOriginalComplexWrapper(local));
   // Assemble independent reference operators and exercise the unchanged borrowed RAP
   // constructor. Numerical agreement is checked against separate real ParOperators below.
   auto ref_pc = AssembleComplexPreconditioner(*space);
@@ -2617,7 +2704,7 @@ TEST_CASE("Ordinary driven fine preconditioner activates packed complex QData",
   }
 }
 
-TEST_CASE("libCEED packed complex unsupported input fallbacks",
+TEST_CASE("libCEED packed complex input fallbacks",
           "[libCEED][ComplexPacked][Serial][Parallel]")
 {
   if (!PackedTestBackend())
@@ -2674,7 +2761,12 @@ TEST_CASE("libCEED packed complex unsupported input fallbacks",
     ref_imag.reset();
   }
   auto actual = ceed::CreateComplexOperator(std::move(real), std::move(imag), fespace);
-  REQUIRE(IsOriginalComplexWrapper(*actual));
+  // Non-tensor H1 bases and real-only inputs are element assembled or packed;
+  // tensor-product bases, dof multiplicity, and unassembled vector quadrature data keep the
+  // original action. On CPUs, operators assemble their quadrature data anyway, unless
+  // disabled (see ceed::AssembleAllQuadratureData).
+  const bool assembled = qdata || ceed::AssembleAllQuadratureData();
+  REQUIRE(IsOriginalComplexWrapper(*actual) == (tensor || scaled || !assembled));
   ComplexWrapperOperator reference(ref_real.get(), ref_imag.get());
   CheckPackedActions(*actual, reference);
 }
@@ -2702,6 +2794,319 @@ TEST_CASE("libCEED packed complex empty local operators",
     expected = 0.0;
     actual->Mult(x, result);
     CheckPackedResult(result, expected);
+  }
+}
+
+namespace
+{
+
+// Relative difference, over all processes, of a single-precision result from its
+// double-precision reference.
+double RelativeDifference(const ComplexVector &actual, const ComplexVector &expected)
+{
+  ComplexVector diff(expected);
+  diff.AXPY(-1.0, actual);
+  return linalg::Norml2(Mpi::World(), diff) / linalg::Norml2(Mpi::World(), expected);
+}
+
+double RelativeDifference(const Vector &actual, const Vector &expected)
+{
+  Vector diff(expected);
+  diff.Add(-1.0, actual);
+  return linalg::Norml2(Mpi::World(), diff) / linalg::Norml2(Mpi::World(), expected);
+}
+
+// The rounding of the element matrices to single precision gives relative errors of a few
+// 1e-8 per entry: the approximation must be that close to the reference, and not closer
+// than double-precision rounding (the single-precision path was used).
+constexpr double single_min = 1.0e-11, single_max = 6.0e-7;
+
+}  // namespace
+
+TEST_CASE("libCEED single-precision operator approximation",
+          "[libCEED][SinglePrecision][Serial][Parallel]")
+{
+  if (!PackedTestBackend())
+  {
+    SKIP("Single-precision application requires one CPU CEED context and one thread");
+  }
+  const auto [name, mesh_file, ref_levels, order, imag_scale, boundary, subset,
+              dropped_expected] =
+      GENERATE(table<const char *, const char *, int, int, double, bool, bool, bool>(
+          {{"p1 lossy tetrahedra", "fichera-tet.mesh", 0, 1, 0.19, false, false, false},
+           {"p3 lossy tetrahedra with boundary terms", "fichera-tet.mesh", 0, 3, 0.19, true,
+            false, false},
+           {"p2 lossy subset of tetrahedra", "fichera-tet.mesh", 0, 2, 0.19, false, true,
+            false},
+           {"p2 negligible loss with boundary terms", "fichera-tet.mesh", 0, 2, 1.0e-9,
+            true, false, true},
+           {"p2 mixed elements with a hexahedral remainder", "fichera-mixed-p2.mesh", 0, 2,
+            0.19, false, false, false},
+           // More elements per process than the element matrices of one assembly chunk.
+           {"p4 lossy tetrahedra assembled in chunks", "fichera-tet.mesh", 2, 4, 0.19,
+            false, false, false}}));
+  CAPTURE(name);
+  PackedIntegrationSettings settings(order);
+  auto mesh = Initialize(Mpi::World(), TestMeshPath(mesh_file), ref_levels, false);
+  if (ref_levels > 0 && Mpi::Size(Mpi::World()) <= 2)
+  {
+    // A chunk holds the double-precision element matrices of 1188 p4 tetrahedra.
+    int ne = mesh.GetNE();
+    Mpi::GlobalMin(1, &ne, Mpi::World());
+    CHECK(ne > 1188);
+  }
+  mfem::ND_FECollection fec(order, 3);
+  FiniteElementSpace fespace(mesh, &fec);
+  auto real_mass = BuildCoefficient(mesh, false, CoeffType::Matrix);
+  auto imag_mass = subset ? BuildZeroOutsideCoefficient(mesh.MaxCeedAttribute(), 2, 1.0)
+                          : BuildCoefficient(mesh, false, CoeffType::Matrix);
+  auto real_curl = BuildCoefficient(mesh, false, CoeffType::Matrix);
+  auto bdr_mass = BuildCoefficient(mesh, true, CoeffType::Matrix);
+  auto bdr_curl = BuildCoefficient(mesh, true, CoeffType::Scalar);
+  real_mass *= -0.71;
+  imag_mass *= imag_scale;
+  real_curl *= 1.37;
+  bdr_mass *= 0.23;
+  if (subset)
+  {
+    std::vector<int> lossy_attr;
+    imag_mass.AddNonzeroAttributes(lossy_attr);
+    mesh.SetCeedActiveAttributes(std::move(lossy_attr), {});
+  }
+  auto Assemble = [&](bool imag)
+  {
+    BilinearForm a(fespace);
+    if (subset)
+    {
+      a.SkipZeroCoefficientElements();
+    }
+    if (!imag)
+    {
+      a.AddDomainIntegrator<CurlCurlMassIntegrator>(real_curl, real_mass);
+      if (boundary)
+      {
+        a.AddBoundaryIntegrator<VectorFEMassIntegrator>(bdr_mass);
+      }
+    }
+    else
+    {
+      a.AddDomainIntegrator<VectorFEMassIntegrator>(imag_mass);
+      if (boundary)
+      {
+        a.AddBoundaryIntegrator<CurlCurlMassIntegrator>(bdr_curl, bdr_mass);
+      }
+    }
+    a.AssembleQuadratureData();
+    return a.PartialAssemble();
+  };
+  auto ref_real = Assemble(false), ref_imag = Assemble(true);
+  ComplexWrapperOperator reference(ref_real.get(), ref_imag.get());
+  // As for the multigrid levels, the original operator packs its leaves first.
+  auto local = ceed::CreateComplexOperator(Assemble(false), Assemble(true), fespace);
+  std::size_t bytes;
+  int dropped;
+  auto approx = ceed::CreateSinglePrecisionOperator(local->Real(), local->Imag(), fespace,
+                                                    &bytes, &dropped);
+  REQUIRE(approx);
+  REQUIRE(bytes > 0);
+  long long num_dropped = dropped;
+  Mpi::GlobalSum(1, &num_dropped, Mpi::World());
+  if (dropped_expected)
+  {
+    REQUIRE(num_dropped > 0);
+  }
+  else
+  {
+    REQUIRE(num_dropped == 0);
+  }
+
+  ComplexVector x(approx->Width()), y(approx->Height()), expected(approx->Height()),
+      initial(approx->Height());
+  x.Real().Randomize(17);
+  x.Imag().Randomize(53);
+  initial.Real().Randomize(29);
+  initial.Imag().Randomize(97);
+  reference.Mult(x, expected);
+  approx->Mult(x, y);
+  const double error = RelativeDifference(y, expected);
+  CAPTURE(error);
+  CHECK(error > single_min);
+  CHECK(error < single_max);
+
+  // AddMult with a complex coefficient.
+  const std::complex<double> a{-0.7, 0.23};
+  y = initial;
+  approx->AddMult(x, y, a);
+  ComplexVector target(initial);
+  target.AXPY(a, expected);
+  CHECK(RelativeDifference(y, target) < single_max);
+
+  // The real part alone.
+  auto approx_real = ceed::CreateSinglePrecisionOperator(local->Real(), nullptr, fespace);
+  REQUIRE(approx_real);
+  ComplexWrapperOperator reference_real(ref_real.get(), nullptr);
+  reference_real.Mult(x, expected);
+  approx_real->Mult(x, y);
+  const double error_real = RelativeDifference(y, expected);
+  CAPTURE(error_real);
+  CHECK(error_real > single_min);
+  CHECK(error_real < single_max);
+
+  // The approximation follows in-place updates of the quadrature data.
+  ScalePackedTestQData(dynamic_cast<const ceed::Operator &>(*local->Real()), -1.13);
+  ScalePackedTestQData(*ref_real, -1.13);
+  reference.Mult(x, expected);
+  approx->Mult(x, y);
+  CHECK(RelativeDifference(y, expected) < single_max);
+}
+
+TEST_CASE("libCEED single-precision approximation of parallel operators",
+          "[libCEED][SinglePrecision][Serial][Parallel]")
+{
+  if (!PackedTestBackend())
+  {
+    SKIP("Single-precision application requires one CPU CEED context and one thread");
+  }
+  const int order = GENERATE(2, 3);
+  CAPTURE(order);
+  PackedIntegrationSettings settings(order);
+  auto mesh = Initialize(Mpi::World(), TestMeshPath("fichera-tet.mesh"), 0, false);
+  auto mass = BuildCoefficient(mesh, false, CoeffType::Matrix);
+  auto curl = BuildCoefficient(mesh, false, CoeffType::Matrix);
+  auto loss = BuildCoefficient(mesh, false, CoeffType::Matrix);
+  loss *= 0.05;
+  mfem::ND_FECollection nd_fec(order, 3);
+  mfem::H1_FECollection h1_fec(order, 3);
+  FiniteElementSpace nd_fespace(mesh, &nd_fec), h1_fespace(mesh, &h1_fec);
+  auto Assemble = [&](bool imag)
+  {
+    BilinearForm a(nd_fespace);
+    if (imag)
+    {
+      a.AddDomainIntegrator<VectorFEMassIntegrator>(loss);
+    }
+    else
+    {
+      a.AddDomainIntegrator<CurlCurlMassIntegrator>(curl, mass);
+    }
+    a.AssembleQuadratureData();
+    return a.PartialAssemble();
+  };
+
+  SECTION("Real H(curl) operator")
+  {
+    ParOperator reference(Assemble(false), nd_fespace), actual(Assemble(false), nd_fespace);
+    REQUIRE(!reference.GetSinglePrecisionOperator());
+    REQUIRE(actual.UseSinglePrecision() > 0);
+    const auto *single = actual.GetSinglePrecisionOperator();
+    REQUIRE(single);
+    Vector x(actual.Width()), y(actual.Height()), expected(actual.Height());
+    x.Randomize(7);
+    reference.Mult(x, expected);
+    // The operator itself stays exact.
+    actual.Mult(x, y);
+    CHECK(RelativeDifference(y, expected) < 1.0e-14);
+    single->Mult(x, y);
+    const double error = RelativeDifference(y, expected);
+    CAPTURE(error);
+    CHECK(error > single_min);
+    CHECK(error < single_max);
+    y = 1.0;
+    single->AddMult(x, y, -0.5);
+    expected *= -0.5;
+    expected += 1.0;
+    CHECK(RelativeDifference(y, expected) < single_max);
+  }
+
+  SECTION("Real H1 operator with element-assembled leaves")
+  {
+    // Element-assembled leaves are applied through their own (double-precision) element
+    // matrices, which leaves nothing for a single-precision approximation.
+    auto h1_mass = BuildCoefficient(mesh, false, CoeffType::Scalar);
+    BilinearForm a(h1_fespace);
+    a.AddDomainIntegrator<DiffusionMassIntegrator>(mass, h1_mass);
+    ParOperator actual(a.PartialAssemble(), h1_fespace);
+    CHECK(actual.UseSinglePrecision() == 0);
+    CHECK(!actual.GetSinglePrecisionOperator());
+  }
+
+  SECTION("Complex operator and Chebyshev smoothers")
+  {
+    ComplexParOperator reference(Assemble(false), Assemble(true), nd_fespace),
+        actual(Assemble(false), Assemble(true), nd_fespace);
+    const auto &bdr_attr = mesh.Get().bdr_attributes;
+    mfem::Array<int> bdr_marker(bdr_attr.Size() ? bdr_attr.Max() : 0), tdofs;
+    bdr_marker = 0;
+    if (bdr_marker.Size())
+    {
+      bdr_marker[0] = 1;
+    }
+    nd_fespace.GetEssentialTrueDofs(bdr_marker, tdofs);
+    reference.SetEssentialTrueDofs(tdofs, Operator::DIAG_ONE);
+    actual.SetEssentialTrueDofs(tdofs, Operator::DIAG_ONE);
+    int dropped;
+    REQUIRE(actual.UseSinglePrecision(&dropped) > 0);
+    CHECK(dropped == 0);
+    const auto *single = actual.GetSinglePrecisionOperator();
+    REQUIRE(single);
+    ComplexVector x(actual.Width()), y(actual.Height()), expected(actual.Height()),
+        y0(actual.Height());
+    x.Real().Randomize(11);
+    x.Imag().Randomize(13);
+    y0.Real().Randomize(19);
+    y0.Imag().Randomize(23);
+    reference.Mult(x, expected);
+    single->Mult(x, y);
+    const double error = RelativeDifference(y, expected);
+    CAPTURE(error);
+    CHECK(error > single_min);
+    CHECK(error < single_max);
+
+    // The smoothers apply the single-precision approximation to their search directions
+    // only. Each application perturbs the polynomial by about the rounding of the element
+    // matrices, so the smoothed results agree to about the polynomial order times that.
+    for (bool fourth : {true, false})
+    {
+      CAPTURE(fourth);
+      constexpr int smooth_order = 4;
+      std::unique_ptr<Solver<ComplexOperator>> smoother_ref, smoother;
+      for (auto *s : {&smoother_ref, &smoother})
+      {
+        if (fourth)
+        {
+          *s = std::make_unique<ChebyshevSmoother<ComplexOperator>>(Mpi::World(), 1,
+                                                                    smooth_order, 1.0);
+        }
+        else
+        {
+          *s = std::make_unique<ChebyshevSmoother1stKind<ComplexOperator>>(
+              Mpi::World(), 1, smooth_order, 1.0, 0.0);
+        }
+      }
+      smoother_ref->SetOperator(reference);
+      smoother->SetOperator(actual);
+      if (fourth)
+      {
+        CHECK(!static_cast<ChebyshevSmoother<ComplexOperator> &>(*smoother_ref)
+                   .UsesSinglePrecision());
+        CHECK(static_cast<ChebyshevSmoother<ComplexOperator> &>(*smoother)
+                  .UsesSinglePrecision());
+      }
+      for (bool guess : {false, true})
+      {
+        CAPTURE(guess);
+        smoother_ref->SetInitialGuess(guess);
+        smoother->SetInitialGuess(guess);
+        expected = y0;
+        y = y0;
+        smoother_ref->Mult(x, expected);
+        smoother->Mult(x, y);
+        const double smooth_error = RelativeDifference(y, expected);
+        CAPTURE(smooth_error);
+        CHECK(smooth_error > single_min);
+        CHECK(smooth_error < smooth_order * single_max);
+      }
+    }
   }
 }
 
@@ -2936,30 +3341,52 @@ TEST_CASE("libCEED Zero-Coefficient Element Skipping", "[libCEED][Serial][Parall
       TestCeedOperatorMultAgree(comm, *ops_skip[l], *ops_ref[l]);
     }
   }
-  SECTION("Reconfiguration After Geometry Data")
-  {
-    // Mesh levels retained across adaptive refinement iterations keep their geometry data
-    // and are reconfigured with the same sets by every new SpaceOperator: a no-op. Changing
-    // the sets after geometry data exists is a programming error and is rejected.
-    BilinearForm a(nd_fespace);
-    a.SkipZeroCoefficientElements();
-    a.AddDomainIntegrator<VectorFEMassIntegrator>(Q);
-    auto op = a.PartialAssemble();
-    REQUIRE(op);
-    const auto lossy_attr = mesh.GetCeedActiveAttributes(false);
-    const auto active_bdr_attr = mesh.GetCeedActiveAttributes(true);
-    REQUIRE_NOTHROW(mesh.SetCeedActiveAttributes(lossy_attr, active_bdr_attr));
-    REQUIRE(mesh.GetCeedActiveAttributes(false) == lossy_attr);
-    REQUIRE(mesh.GetCeedActiveAttributes(true) == active_bdr_attr);
-    // Any other valid set: drop the first attribute, or use attribute 1 if the set is
-    // empty.
-    std::vector<int> other_attr(
-        lossy_attr.empty() ? std::vector<int>{1}
-                           : std::vector<int>(lossy_attr.begin() + 1, lossy_attr.end()));
-    REQUIRE(other_attr != lossy_attr);
-    REQUIRE_THROWS(mesh.SetCeedActiveAttributes(other_attr, active_bdr_attr));
-    REQUIRE(mesh.GetCeedActiveAttributes(false) == lossy_attr);
-  }
+}
+
+// Mesh levels retained across adaptive refinement iterations keep their geometry data and
+// are reconfigured with the same sets by every new SpaceOperator: a no-op. Changing the
+// sets after geometry data exists is a programming error and is rejected. Kept apart from
+// the element skipping test above, since the rejection aborts in builds of MFEM without
+// exceptions.
+TEST_CASE("libCEED Element Sets After Geometry Data", "[libCEED][Serial][Parallel][GPU]")
+{
+  const auto comm = MPI_COMM_WORLD;
+  auto mesh = Initialize(comm, TestMeshPath("fichera-mixed-p2.mesh"), 0, false);
+  constexpr int order = 2;
+  fem::DefaultIntegrationOrder::p_trial = order;
+  fem::DefaultIntegrationOrder::q_order_jac = true;
+  fem::DefaultIntegrationOrder::q_order_extra_pk = 0;
+  fem::DefaultIntegrationOrder::q_order_extra_qk = 0;
+  BilinearForm::pa_order_threshold = 1;
+
+  auto Q = BuildZeroOutsideCoefficient(mesh.MaxCeedAttribute(), 2, 2.0);
+  auto Q_bdr = BuildZeroOutsideCoefficient(mesh.MaxCeedBdrAttribute(), 3, 5.0);
+  std::vector<int> lossy_attr, active_bdr_attr;
+  Q.AddNonzeroAttributes(lossy_attr);
+  Q_bdr.AddNonzeroAttributes(active_bdr_attr);
+  std::sort(lossy_attr.begin(), lossy_attr.end());
+  lossy_attr.erase(std::unique(lossy_attr.begin(), lossy_attr.end()), lossy_attr.end());
+  mesh.SetCeedActiveAttributes(lossy_attr, active_bdr_attr);
+
+  mfem::ND_FECollection nd_fec(order, mesh.Dimension());
+  FiniteElementSpace nd_fespace(mesh, &nd_fec);
+  BilinearForm a(nd_fespace);
+  a.SkipZeroCoefficientElements();
+  a.AddDomainIntegrator<VectorFEMassIntegrator>(Q);
+  auto op = a.PartialAssemble();
+  REQUIRE(op);
+  lossy_attr = mesh.GetCeedActiveAttributes(false);
+  active_bdr_attr = mesh.GetCeedActiveAttributes(true);
+  REQUIRE_NOTHROW(mesh.SetCeedActiveAttributes(lossy_attr, active_bdr_attr));
+  REQUIRE(mesh.GetCeedActiveAttributes(false) == lossy_attr);
+  REQUIRE(mesh.GetCeedActiveAttributes(true) == active_bdr_attr);
+  // Any other valid set: drop the first attribute, or use attribute 1 if the set is empty.
+  std::vector<int> other_attr(
+      lossy_attr.empty() ? std::vector<int>{1}
+                         : std::vector<int>(lossy_attr.begin() + 1, lossy_attr.end()));
+  REQUIRE(other_attr != lossy_attr);
+  REQUIRE_THROWS(mesh.SetCeedActiveAttributes(other_attr, active_bdr_attr));
+  REQUIRE(mesh.GetCeedActiveAttributes(false) == lossy_attr);
 }
 
 TEST_CASE("3D libCEED Benchmarks", "[libCEED][Benchmark][Serial][Parallel]")

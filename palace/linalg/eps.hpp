@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_EPS_HPP
 #define PALACE_LINALG_EPS_HPP
 
+#include <algorithm>
 #include <complex>
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
@@ -123,6 +124,38 @@ public:
   // Set an initial vector for the solution subspace.
   virtual void SetInitialSpace(const ComplexVector &v) = 0;
 
+  // Set an initial vector for the solution subspace of a quadratic eigenvalue problem
+  // solved by linearization, whose eigenvectors are [x; λ x]: v is a combination of
+  // eigenvector approximations xᵢ and v_lambda the same combination of λᵢ xᵢ. Solvers
+  // which do not work on a linearization use v only.
+  virtual void SetInitialSpaceBlocks(const ComplexVector &v, const ComplexVector &v_lambda)
+  {
+    SetInitialSpace(v);
+  }
+
+  // Relax the relative tolerance of the linear solves of the spectral transformation as
+  // the wanted eigenpairs converge (inexact shift-and-invert), with the constant c of
+  // GetRelaxedLinearSolverTol. A c <= 0 disables the relaxation. Not all solvers support
+  // it.
+  virtual void SetLinearSolverRelaxation(double c) {}
+
+  // Relative tolerance of the linear solves of the first Krylov cycle of the next solve (a
+  // tol <= 0 keeps the linear solver tolerance). With a start vector which already
+  // approximates the wanted eigenvectors closely (warm start), the eigenpairs which
+  // converge in the first cycle have Ritz values set by the first linear solves, whose
+  // error is then of the order of their tolerance. Not all solvers support it.
+  virtual void SetFirstCycleLinearSolverTol(double tol) {}
+
+  // Number of iterations (restarts) of the last solve, or -1 if not available.
+  virtual int GetNumIterations() const { return -1; }
+
+  // Restrict the eigenvalues searched for to quality factors Q = |ω| / (2 Im{ω}) >= q_min
+  // for damped modes, and |Q| >= 10 for growing ones (eigenvalue λ = iω of a quadratic or
+  // nonlinear problem with damping), so that strongly damped Ritz values cannot stall the
+  // convergence of the wanted eigenpairs. A q_min <= 0.5 disables the restriction. Not all
+  // solvers support it.
+  virtual void SetMinQualityFactor(double q_min) {}
+
   // Solve the eigenvalue problem. Returns the number of converged eigenvalues.
   virtual int Solve() = 0;
 
@@ -141,6 +174,31 @@ public:
   // the new matrix, only normalization.
   virtual void RescaleEigenvectors(int num_eig) = 0;
 };
+
+// Relative tolerance for the linear solves of an inexact shift-and-invert eigenvalue
+// solver, for a wanted unconverged eigenpair with relative error estimate r (r <= 0 when
+// none is left), eigenvalue solver tolerance eig_tol, and linear solver tolerance lin_tol:
+// a new basis vector enters the wanted Ritz vector with a weight of the order of its
+// residual divided by the separation of its Ritz value from the others, so the error of
+// the linear solves can grow as the residual decreases (Simoncini, SINUM 2005; Freitag and
+// Spence, SIMAX 2009). The error of a linear solve enters the residual of an eigenpair
+// with transformed eigenvalue θ amplified by about θ_max / |θ| (theta_ratio, for the
+// largest transformed eigenvalue θ_max) and divided by the relative separation gap of θ
+// from the other Ritz values, so the tolerance is c eig_tol / r with c reduced to
+// 0.01 gap / theta_ratio, bounded by lin_tol from below and by max(lin_tol, 1e-4) from
+// above. Taking the minimum over the wanted unconverged eigenpairs keeps their residuals
+// within a small fraction of eig_tol of their error estimates over the restarts.
+inline double GetRelaxedLinearSolverTol(double c, double eig_tol, double lin_tol, double r,
+                                        double theta_ratio = 1.0, double gap = 1.0)
+{
+  constexpr double max_tol = 1.0e-4, max_amplified_error = 1.0e-2;
+  if (c <= 0.0 || r <= 0.0)
+  {
+    return lin_tol;
+  }
+  c = std::min(c, max_amplified_error * std::min(gap, 1.0) / std::max(theta_ratio, 1.0));
+  return std::max(lin_tol, std::min(max_tol, c * eig_tol / r));
+}
 
 }  // namespace palace
 

@@ -3,12 +3,15 @@
 
 #include "eigensolver.hpp"
 
+#include <cmath>
 #include <complex>
 #include <numbers>
+#include <optional>
 #include <vector>
 #include <mfem.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
+#include "fem/fieldtransfer.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/arpack.hpp"
 #include "linalg/divfree.hpp"
@@ -31,6 +34,86 @@ namespace palace
 {
 
 using namespace std::complex_literals;
+
+namespace
+{
+
+// Starting vector from the eigenpairs (λᵢ, xᵢ) of the previous adaptation iteration, with
+// xᵢ given as the real and imaginary parts of the stored fields 2i and 2i + 1: v = Σᵢ wᵢ xᵢ
+// and v_lambda = Σᵢ wᵢ λᵢ xᵢ, with weights of unit norm (for each xᵢ) and deterministic
+// phases, so that no eigenvector cancels from the combination, and a component of the
+// default starting vector r of relative weight eta in v for eigenvectors not found in the
+// previous iteration. Returns the number of eigenvectors used.
+int GetWarmStartVector(const VectorFieldTransfer &prev_eigenvectors,
+                       const std::vector<std::complex<double>> &prev_eigenvalues,
+                       SpaceOperator &space_op, const ComplexVector &r, double eta,
+                       ComplexVector &v, ComplexVector &v_lambda)
+{
+  auto &nd_fespace = space_op.GetNDSpace().Get();
+  const auto &dbc_tdof_list = space_op.GetNDDbcTDofLists().back();
+  const int n = nd_fespace.GetTrueVSize();
+  ComplexVector x(n);
+  x.UseDevice(true);
+  v.SetSize(n);
+  v.UseDevice(true);
+  v_lambda.SetSize(n);
+  v_lambda.UseDevice(true);
+  v = 0.0;
+  v_lambda = 0.0;
+  int num_used = 0;
+  for (std::size_t i = 0; i < prev_eigenvalues.size(); i++)
+  {
+    prev_eigenvectors.GetField(2 * i, nd_fespace, x.Real());
+    prev_eigenvectors.GetField(2 * i + 1, nd_fespace, x.Imag());
+    linalg::SetSubVector(x, dbc_tdof_list, 0.0);
+    const double norm = linalg::Norml2(space_op.GetComm(), x);
+    if (norm > 0.0)
+    {
+      // Phases from the golden ratio sequence.
+      const double phase =
+          2.0 * std::numbers::pi * std::fmod(0.5 * (std::sqrt(5.0) - 1.0) * i, 1.0);
+      const std::complex<double> w = std::polar(1.0 / norm, phase);
+      v.AXPY(w, x);
+      v_lambda.AXPY(w * prev_eigenvalues[i], x);
+      num_used++;
+    }
+  }
+  if (eta > 0.0 && num_used > 0)
+  {
+    const double norm_r = linalg::Norml2(space_op.GetComm(), r);
+    if (norm_r > 0.0)
+    {
+      v.AXPY(eta * linalg::Norml2(space_op.GetComm(), v) / norm_r, r);
+    }
+  }
+  return num_used;
+}
+
+}  // namespace
+
+EigenSolver::EigenSolver(const IoData &iodata, bool root, int size, int num_thread,
+                         const char *git_tag)
+  : BaseSolver(iodata, root, size, num_thread, git_tag)
+{
+}
+
+EigenSolver::~EigenSolver() = default;
+
+void EigenSolver::UpdateAfterMeshChange(Mesh &mesh) const
+{
+  if (!prev_eigenvectors)
+  {
+    return;
+  }
+  if (prev_eigenvectors->GetParMesh() != &mesh.Get())
+  {
+    // The mesh object was replaced.
+    prev_eigenvectors.reset();
+    prev_eigenvalues.clear();
+    return;
+  }
+  prev_eigenvectors->Update();
+}
 
 std::pair<ErrorIndicator, long long int>
 EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
@@ -274,14 +357,56 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       eigen->SetOperators(*K, *M, scale);
     }
   }
-  eigen->SetNumModes(iodata.solver.eigenmode.n, iodata.solver.eigenmode.max_size);
+  // Adaptation iterations before the last one, whose eigenvectors only drive the mesh
+  // refinement, can use looser tolerances. The last iteration is known in advance from
+  // Model.Refinement.MaxIts and MaxSize. When the error indicator stops the adaptation
+  // instead, SolveEstimateMarkRefine repeats the solve with the final tolerances.
+  const auto &eigenmode = iodata.solver.eigenmode;
+  const auto &refinement = iodata.model.refinement;
+  const bool use_amr = (refinement.max_it > 0);
+  const bool final_solve =
+      !use_amr || final_amr_solve_ ||
+      (refinement.max_size > 0 && space_op.GlobalTrueVSize() > refinement.max_size);
+  intermediate_solve =
+      !final_solve && (eigenmode.intermediate_tol > eigenmode.tol ||
+                       eigenmode.intermediate_linear_tol > iodata.solver.linear.tol);
+  const double eig_tol = intermediate_solve ? eigenmode.intermediate_tol : eigenmode.tol;
+  const double lin_tol =
+      intermediate_solve ? eigenmode.intermediate_linear_tol : iodata.solver.linear.tol;
+  if (intermediate_solve)
+  {
+    Mpi::Print(" Intermediate adaptation iteration: eigenvalue solver tolerance {:.1e}, "
+               "linear solver tolerance {:.1e}\n",
+               eig_tol, lin_tol);
+  }
+  eigen->SetNumModes(eigenmode.n, eigenmode.max_size);
   const double tol = (has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID)
-                         ? iodata.solver.eigenmode.linear_tol
-                         : iodata.solver.eigenmode.tol;
+                         ? std::max(eigenmode.linear_tol, eig_tol)
+                         : eig_tol;
   eigen->SetTol(tol);
-  eigen->SetMaxIter(iodata.solver.eigenmode.max_it);
+  eigen->SetMaxIter(eigenmode.max_it);
   Mpi::Print(" Scaling γ = {:.3e}, δ = {:.3e}\n", eigen->GetScalingGamma(),
              eigen->GetScalingDelta());
+
+  // Restrict the search to the quality factors of physical modes, and relax the tolerance
+  // of the linear solves as the wanted eigenpairs converge (SLEPc Krylov-Schur solver for
+  // linear or linearized quadratic problems).
+  const bool slepc_eps =
+      (type == EigenSolverBackend::SLEPC && nonlinear_type != NonlinearEigenSolver::SLP &&
+       (!(C || has_A2) || eigenmode.pep_linear));
+  const bool relax_linear_solves = slepc_eps && eigenmode.linear_relaxation > 0.0;
+  if (type == EigenSolverBackend::SLEPC && nonlinear_type != NonlinearEigenSolver::SLP &&
+      (C || has_A2) && eigenmode.min_q > 0.5)
+  {
+    Mpi::Print(" Eigenvalue search excludes modes with Q < {:.3g}\n", eigenmode.min_q);
+    eigen->SetMinQualityFactor(eigenmode.min_q);
+  }
+  if (relax_linear_solves)
+  {
+    Mpi::Print(" Linear solver tolerance relaxation with c = {:.1e}\n",
+               eigenmode.linear_relaxation);
+    eigen->SetLinearSolverRelaxation(eigenmode.linear_relaxation);
+  }
 
   // If desired, use an M-inner product for orthogonalizing the eigenvalue subspace. The
   // constructed matrix just references the real SPD part of the mass matrix (no copy is
@@ -324,25 +449,69 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // Set up the initial space for the eigenvalue solve. Satisfies boundary conditions and is
-  // projected appropriately.
-  if (iodata.solver.eigenmode.init_v0)
+  // projected appropriately. With adaptive mesh refinement, it combines the eigenvectors of
+  // the previous iteration, with a small component of the constant or random vector.
+  if (eigenmode.init_v0)
   {
     ComplexVector v0;
-    if (iodata.solver.eigenmode.init_v0_const)
+    if (eigenmode.init_v0_const)
     {
-      Mpi::Print(" Using constant starting vector\n");
       space_op.GetConstantInitialVector(v0);
     }
     else
     {
-      Mpi::Print(" Using random starting vector\n");
       space_op.GetRandomInitialVector(v0);
     }
-    if (divfree)
+    // A warm start cannot save restarts when the previous solve converged within its first
+    // Krylov cycle, whose dimension does not depend on the start vector: keep the default
+    // start vector then (the Ritz values of a warm-started solve converging in its first
+    // cycle are dominated by the error of its first linear solves).
+    int num_warm = 0;
+    const bool warm_start = prev_eigenvectors && prev_eigenvectors->IsCurrent(
+                                                     space_op.GetNDSpace().GetParMesh());
+    if (warm_start && prev_num_its == 1)
     {
-      divfree->Mult(v0);
+      Mpi::Print(
+          " Previous adaptation iteration converged within one Krylov cycle: no warm "
+          "start\n");
     }
-    eigen->SetInitialSpace(v0);  // Copies the vector
+    else if (warm_start)
+    {
+      constexpr double eta = 1.0e-3;
+      ComplexVector v, v_lambda;
+      num_warm = GetWarmStartVector(*prev_eigenvectors, prev_eigenvalues, space_op, v0, eta,
+                                    v, v_lambda);
+      if (num_warm > 0)
+      {
+        Mpi::Print(
+            " Using starting vector from {:d} eigenvectors of the previous adaptation "
+            "iteration\n",
+            num_warm);
+        if (divfree)
+        {
+          divfree->Mult(v);
+          divfree->Mult(v_lambda);
+        }
+        eigen->SetInitialSpaceBlocks(v, v_lambda);  // Copies the vectors
+
+        // The eigenpairs converging in the first Krylov cycle have Ritz values dominated by
+        // the error of the first linear solves, applied to the start vector: solve these
+        // with a 100 times smaller tolerance (not below 1e-12, where that error is
+        // negligible).
+        eigen->SetFirstCycleLinearSolverTol(
+            std::max(1.0e-2 * lin_tol, std::min(lin_tol, 1.0e-12)));
+      }
+    }
+    if (num_warm == 0)
+    {
+      Mpi::Print(" Using {} starting vector\n",
+                 eigenmode.init_v0_const ? "constant" : "random");
+      if (divfree)
+      {
+        divfree->Mult(v0);
+      }
+      eigen->SetInitialSpace(v0);  // Copies the vector
+    }
 
     // Debug
     // const auto &Grad = space_op.GetGradMatrix();
@@ -352,6 +521,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // Grad.MultTranspose(v0.Imag(), r0.Imag());
     // r0.Print();
   }
+  prev_eigenvectors.reset();
+  prev_eigenvalues.clear();
 
   // Configure the shift-and-invert strategy is employed to solve for the eigenvalues
   // closest to the specified target, σ.
@@ -416,16 +587,20 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   auto ksp = std::make_unique<ComplexKspSolver>(iodata, space_op.GetNDSpaces(),
                                                 &space_op.GetH1Spaces());
   ksp->SetOperators(*A, *P);
+  ksp->SetRelTol(lin_tol);
   eigen->SetLinearSolver(*ksp);
 
-  // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  // Structures for storing and reducing the results of error estimation (the estimator
+  // itself is constructed after the eigenvalue solve, once the solver objects have been
+  // released).
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator;
   ErrorIndicator indicator;
 
   // Eigenvalue problem solve.
   BlockTimer bt1(Timer::EPS);
   Mpi::Print("\n");
   int num_conv = eigen->Solve();
+  const int num_its = eigen->GetNumIterations();
   {
     std::complex<double> lambda = (num_conv > 0) ? eigen->GetEigenvalue(0) : 0.0;
     Mpi::Print(" Found {:d} converged eigenvalue{}{}\n", num_conv,
@@ -441,7 +616,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     auto qn = std::make_unique<QuasiNewtonSolver>(space_op.GetComm(), std::move(eigen),
                                                   num_conv, iodata.problem.verbose,
                                                   iodata.solver.eigenmode.refine_nonlinear);
-    qn->SetTol(iodata.solver.eigenmode.tol);
+    qn->SetTol(eig_tol);
     qn->SetMaxIter(iodata.solver.eigenmode.nonlinear_max_it);
     if (C)
     {
@@ -468,69 +643,98 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   BlockTimer bt2(Timer::POSTPRO);
-  SaveMetadata(*ksp);
 
   // Calculate and record the error indicators, and postprocess the results.
-  Mpi::Print("\nComputing solution error estimates and performing postprocessing\n");
-  const int num_requested = iodata.solver.eigenmode.n;
-  const int num_report = num_conv;
-  MFEM_VERIFY(num_report >= num_requested, "Eigenmode solve only found "
-                                               << num_report << " modes when "
-                                               << num_requested << " were requested!");
+  Mpi::Print("\n{}\n", ComputeErrorEstimation()
+                           ? "Computing solution error estimates and performing "
+                             "postprocessing"
+                           : "Performing postprocessing");
+  const int num_requested = eigenmode.n;
+  MFEM_VERIFY(num_conv >= num_requested, "Eigenmode solve only found "
+                                             << num_conv << " modes when " << num_requested
+                                             << " were requested!");
+  // The relaxation of the linear solver tolerance only targets the requested eigenpairs, so
+  // further converged ones can be less accurate and are not reported then (the quasi-Newton
+  // solver of the hybrid approach refines every eigenpair).
+  const bool report_requested =
+      relax_linear_solves && !(has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID);
+  const int num_report = report_requested ? std::min(num_requested, num_conv) : num_conv;
+
+  // Keep all converged eigenpairs for the starting vector of the next adaptation iteration.
+  // They follow the refinement and rebalancing of nonconforming meshes, which are modified
+  // in place.
+  const bool store_eigenpairs = !final_solve && eigenmode.warm_start && eigenmode.init_v0 &&
+                                space_op.GetNDSpace().GetParMesh().Nonconforming();
+  const int num_eig = store_eigenpairs ? num_conv : num_report;
   if (!KM)
   {
     // Normalize every converged eigenvector with respect to the mass matrix (unit electric
     // field energy) even if they are not computed to be orthogonal with respect to it.
     KM = space_op.GetInnerProductMatrix(0.0, 1.0, nullptr, M.get());
     eigen->SetBMat(*KM);
-    eigen->RescaleEigenvectors(num_report);
+    eigen->RescaleEigenvectors(num_eig);
   }
-  std::vector<std::complex<double>> eigenvalues(num_report);
+  std::vector<std::complex<double>> eigenvalues(num_eig);
   std::vector<double> errors_bkwd(num_report), errors_abs(num_report);
-  const bool stage_eigenvectors = post_op.WillWriteFields();
-  // Field output can construct large libCEED visualization operators. Only in that case,
-  // stage the converged eigenvectors in host memory so the eigensolver and matrices can
-  // release their device allocations before postprocessing.
-  std::vector<std::vector<std::complex<double>>> eigenvectors;
-  if (stage_eigenvectors)
-  {
-    eigenvectors.assign(num_report, std::vector<std::complex<double>>(Curl.Width()));
-  }
+  // Stage the converged eigenvectors in host memory so that the eigensolver, linear solver,
+  // preconditioner and matrices release their memory before postprocessing and error
+  // estimation, which then do not add to the peak memory of the solve.
+  std::vector<std::vector<std::complex<double>>> eigenvectors(
+      num_eig, std::vector<std::complex<double>>(Curl.Width()));
   ComplexVector E(Curl.Width());
   E.UseDevice(true);
-  for (int i = 0; i < num_report; i++)
+  for (int i = 0; i < num_eig; i++)
   {
     eigenvalues[i] = eigen->GetEigenvalue(i);
-    errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
-    errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
-    if (stage_eigenvectors)
+    if (i < num_report)
     {
-      eigen->GetEigenvector(i, E);
-      E.Get(eigenvectors[i].data(), E.Size(), false);
+      errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
+      errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
     }
+    eigen->GetEigenvector(i, E);
+    E.Get(eigenvectors[i].data(), E.Size(), false);
   }
 
-  if (stage_eigenvectors)
-  {
-    eigen.reset();
-    KM.reset();
-    ksp.reset();
-    P.reset();
-    A.reset();
-    divfree.reset();
-    Kp.reset();
-    Cp.reset();
-    Mp.reset();
-    A2_0.reset();
-    A2_1.reset();
-    A2_2.reset();
-    A2.reset();
-    interp_op.reset();
-    K.reset();
-    C.reset();
-    M.reset();
-  }
+  eigen.reset();
+  KM.reset();
+  ksp.reset();
+  P.reset();
+  A.reset();
+  divfree.reset();
+  Kp.reset();
+  Cp.reset();
+  Mp.reset();
+  A2_0.reset();
+  A2_1.reset();
+  A2_2.reset();
+  A2.reset();
+  interp_op.reset();
+  K.reset();
+  C.reset();
+  M.reset();
   Mpi::Print("\n");
+
+  if (store_eigenpairs)
+  {
+    prev_eigenvectors = std::make_unique<VectorFieldTransfer>(
+        space_op.GetNDSpace().GetParMesh(), iodata.solver.order);
+    prev_eigenvalues = eigenvalues;
+    prev_num_its = num_its;
+  }
+  auto StoreEigenvector = [&](const ComplexVector &x)
+  {
+    if (store_eigenpairs)
+    {
+      prev_eigenvectors->AddField(space_op.GetNDSpace().Get(), x.Real());
+      prev_eigenvectors->AddField(space_op.GetNDSpace().Get(), x.Imag());
+    }
+  };
+
+  // Error estimator, constructed once the solver objects have been released.
+  if (ComputeErrorEstimation())
+  {
+    estimator.emplace(space_op, iodata);
+  }
 
   for (int i = 0; i < num_report; i++)
   {
@@ -551,15 +755,9 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
     // PostOperator for all postprocessing operations.
-    if (stage_eigenvectors)
-    {
-      E.Set(eigenvectors[i].data(), E.Size(), false);
-    }
-    else
-    {
-      eigen->GetEigenvector(i, E);
-    }
+    E.Set(eigenvectors[i].data(), E.Size(), false);
     linalg::NormalizePhase(space_op.GetComm(), E);
+    StoreEigenvector(E);
 
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
@@ -573,10 +771,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
     auto total_domain_energy =
         post_op.MeasureAndPrintAll(i, E, B, omega, error_abs, error_bkwd, num_report);
-    if (i < num_requested)
+    if (estimator && i < num_requested)
     {
-      estimator.AddErrorIndicator(E, B, total_domain_energy, indicator);
+      estimator->AddErrorIndicator(E, B, total_domain_energy, indicator);
     }
+  }
+  for (int i = num_report; i < num_eig; i++)
+  {
+    E.Set(eigenvectors[i].data(), E.Size(), false);
+    StoreEigenvector(E);
   }
   post_op.MeasureFinalize(indicator);
   return {indicator, space_op.GlobalTrueVSize()};

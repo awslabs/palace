@@ -18,6 +18,19 @@ the directory specified by
 this file are the mode quality factors and errors (absolute and backward) computed for each
 eigenpair.
 
+For problems with damping, the eigenvalue solver does not search for strongly damped modes,
+with quality factors below
+[`config["Solver"]["Eigenmode"]["MinQ"]`](../config/reference.md#config-solver-eigenmode-minq),
+whose slow convergence would delay the other modes. Optionally, the tolerance of the linear
+solves is relaxed as the requested modes converge
+([`config["Solver"]["Eigenmode"]["LinearSolverRelaxation"]`](../config/reference.md#config-solver-eigenmode-linearsolverrelaxation)),
+and only the requested number of modes is reported. With adaptive mesh refinement, the
+eigenvalue solver of each adaptation iteration starts from the modes of the previous
+iteration
+([`config["Solver"]["Eigenmode"]["WarmStart"]`](../config/reference.md#config-solver-eigenmode-warmstart)),
+and the iterations before the last one can use looser tolerances
+([`config["Solver"]["Eigenmode"]["IntermediateTol"]`](../config/reference.md#config-solver-eigenmode-intermediatetol)).
+
 Calculations related to
 [energy-participation ratio (EPR) quantization](https://www.nature.com/articles/s41534-021-00461-8)
 can be performed with *Palace* when the user specifies lumped ports corresponding to the
@@ -56,6 +69,17 @@ that the approximate low-cost model is reliably accurate relative to the high-di
 model within the frequency band of interest. This is particularly useful for
 fine-resolution sweeps containing many sample points, where it can yield a significant
 speedup over the default strategy.
+
+With a geometric multigrid preconditioner, the linear solver of a uniform sweep reuses the
+sparse direct factorization of the coarse level for the frequencies within 5% of the
+frequency where it was computed, instead of factoring the coarse level again for every
+frequency
+([`config["Solver"]["Driven"]["CoarseReuseTol"]`](../config/reference.md#config-solver-driven-coarsereusetol)).
+The solves still converge to the linear solver tolerance. Adaptive sweeps factor the coarse
+level for every sample unless `"CoarseReuseTol"` is set: their samples are rarely that close
+to each other, and a different coarse solve can change which samples the adaptive sampling
+selects. An explicit value applies to both kinds of sweeps, so `"CoarseReuseTol": 0.0` turns
+the reuse off for uniform sweeps too.
 
 Port scattering parameters, or S-parameters, are postprocessed for the column of the
 scattering matrix corresponding to the driven port index automatically for this simulation

@@ -51,10 +51,16 @@ protected:
   // Variables set during solve to capture solve statistics.
   mutable bool converged;
   mutable double initial_res, final_res;
-  mutable int final_it;
+  mutable int final_it, final_restarts;
+
+  // Set when the true residual contradicts a converged residual estimate.
+  mutable bool false_converged = false;
 
   // Enable timer contribution for Timer::PRECONDITIONER.
   bool use_timer;
+
+  // Performance tally ids: preconditioned operator application and orthogonalization.
+  int perf_apply = -1, perf_orth = -1;
 
 public:
   IterativeSolver(MPI_Comm comm, int print);
@@ -75,6 +81,9 @@ public:
   // Set the absolute convergence tolerance.
   void SetAbsTol(double tol) { abs_tol = tol; }
 
+  // Get the maximum number of iterations.
+  int GetMaxIter() const { return max_it; }
+
   // Set the maximum number of iterations.
   void SetMaxIter(int its)
   {
@@ -93,8 +102,14 @@ public:
   // Set the preconditioner for the solver.
   void SetPreconditioner(const Solver<OperType> &pc) { B = &pc; }
 
+  void SetPerfTallies(const std::string &prefix, Timer::Index parent) override;
+
   // Returns if the previous solve converged or not.
   bool GetConverged() const { return converged && (rel_tol > 0.0 || abs_tol > 0.0); }
+
+  // Returns if the previous solve converged on a residual estimate which the true residual
+  // contradicts (the solution is invalid and GetConverged() is false).
+  bool GetFalseConverged() const { return false_converged; }
 
   // Returns the initial (absolute) residual for the previous solve.
   double GetInitialRes() const { return initial_res; }
@@ -105,6 +120,11 @@ public:
 
   // Returns the number of iterations for the previous solve.
   int GetNumIterations() const { return final_it; }
+
+  // Bytes held by the Krylov basis (zero for short-recurrence methods).
+  virtual std::size_t GetBasisBytes() const { return 0; }
+  // Returns the number of restarts for the previous solve (GMRES and FGMRES).
+  int GetNumRestarts() const { return final_restarts; }
 
   // Get the associated MPI communicator.
   MPI_Comm GetComm() const { return comm; }
@@ -138,6 +158,7 @@ protected:
   using IterativeSolver<OperType>::initial_res;
   using IterativeSolver<OperType>::final_res;
   using IterativeSolver<OperType>::final_it;
+  using IterativeSolver<OperType>::final_restarts;
 
   // Temporary workspace for solve.
   mutable VecType r, z, p;
@@ -174,6 +195,7 @@ protected:
   using IterativeSolver<OperType>::initial_res;
   using IterativeSolver<OperType>::final_res;
   using IterativeSolver<OperType>::final_it;
+  using IterativeSolver<OperType>::final_restarts;
 
   // Maximum subspace dimension for restarted GMRES.
   mutable int max_dim;
@@ -192,6 +214,28 @@ protected:
   mutable std::vector<ScalarType> s, sn;
   mutable std::vector<RealType> cs;
 
+  // Stagnation test: stop when the residual norm decreased by less than the relative
+  // fraction stag_tol over the last stag_it iterations (stag_it = 0 disables the test).
+  int stag_it;
+  double stag_tol;
+  mutable std::vector<RealType> res_hist;
+  mutable bool stagnated;
+
+  // Bound for the true residual of converged left-preconditioned solves, see
+  // SetTrueResidualCheck.
+  double true_res_tol;
+
+  // Record the residual norm of the current iteration and return whether the solve has
+  // stagnated.
+  bool Stagnated(RealType res) const
+  {
+    res_hist.push_back(res);
+    const auto n = res_hist.size();
+    stagnated = (stag_it > 0 && n > static_cast<std::size_t>(stag_it) &&
+                 res > (1.0 - stag_tol) * res_hist[n - 1 - stag_it]);
+    return stagnated;
+  }
+
   // Allocate storage for solve.
   virtual void Initialize() const;
   virtual void Update(int j) const;
@@ -199,18 +243,48 @@ protected:
 public:
   GmresSolver(MPI_Comm comm, int print)
     : IterativeSolver<OperType>(comm, print), max_dim(-1),
-      gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT)
+      gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT), stag_it(0),
+      stag_tol(0.0), stagnated(false), true_res_tol(0.0)
   {
   }
 
   // Set the dimension for restart.
   void SetRestartDim(int dim) { max_dim = dim; }
 
+  // Stop when the residual norm decreased by less than the relative fraction tol over the
+  // last its iterations (its = 0 disables the test).
+  void SetStagnation(int its, double tol)
+  {
+    stag_it = its;
+    stag_tol = tol;
+  }
+
+  // Whether the last solve stopped on the stagnation test.
+  bool GetStagnated() const { return stagnated; }
+
+  // With left preconditioning, the stopping test is on the preconditioned residual, which
+  // an unstable preconditioner can reduce without reducing the true residual (false
+  // convergence). A solve converged on the relative tolerance then requires norm(b - Ax) <=
+  // max(tol, 1e7 rel_tol) norm(b), at the cost of one operator application (tol <= 0, the
+  // default, disables the check). The bound allows for nearly singular (shift-and-invert)
+  // systems, whose true residual can exceed the preconditioned one by orders of magnitude.
+  void SetTrueResidualCheck(double tol) { true_res_tol = tol; }
+
   // Set the orthogonalization method.
   void SetOrthogonalization(Orthogonalization orthog) { gs_orthog = orthog; }
 
   // Set the side for preconditioning.
   virtual void SetPreconditionerSide(PreconditionerSide side) { pc_side = side; }
+
+  std::size_t GetBasisBytes() const override
+  {
+    std::size_t n = 0;
+    for (const auto &v : V)
+    {
+      n += v.Size();
+    }
+    return n * sizeof(ScalarType);
+  }
 
   void Mult(const VecType &b, VecType &x) const override;
 };
@@ -241,6 +315,7 @@ protected:
   using GmresSolver<OperType>::initial_res;
   using GmresSolver<OperType>::final_res;
   using GmresSolver<OperType>::final_it;
+  using GmresSolver<OperType>::final_restarts;
 
   using GmresSolver<OperType>::max_dim;
   using GmresSolver<OperType>::gs_orthog;
@@ -268,6 +343,16 @@ public:
   {
     MFEM_VERIFY(side == PreconditionerSide::RIGHT,
                 "FGMRES solver only supports right preconditioning!");
+  }
+
+  std::size_t GetBasisBytes() const override
+  {
+    std::size_t n = 0;
+    for (const auto &z : Z)
+    {
+      n += z.Size();
+    }
+    return GmresSolver<OperType>::GetBasisBytes() + n * sizeof(ScalarType);
   }
 
   void Mult(const VecType &b, VecType &x) const override;

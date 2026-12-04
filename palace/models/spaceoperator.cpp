@@ -10,6 +10,7 @@
 #include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/integrator.hpp"
+#include "fem/libceed/operator.hpp"
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
 #include "linalg/hypre.hpp"
@@ -21,6 +22,7 @@
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/prettyprint.hpp"
 
 namespace palace
@@ -36,7 +38,7 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   : pc_mat_real(solver.linear.pc_mat_real), pc_mat_shifted(solver.linear.pc_mat_shifted),
     pc_mat_amg(solver.linear.type == LinearSolver::AMS ||
                solver.linear.type == LinearSolver::BOOMER_AMG),
-    print_hdr(true), print_prec_hdr(true),
+    pc_single(solver.linear.mg_smooth_single), print_hdr(true), print_prec_hdr(true),
     dbc_attr(SetUpBoundaryProperties(boundaries.pec, *mesh.back())),
     nd_fecs(fem::ConstructFECollections<mfem::ND_FECollection>(
         solver.order, mesh.back()->Dimension(), solver.linear.mg_max_levels,
@@ -959,27 +961,37 @@ SpaceOperator::GetExtraSystemOperator(double omega, Operator::DiagonalPolicy dia
   // W_scalar), which supplies the ∇ₜEₙ term the sparse mass drops so the port reproduces
   // the full modal n×H on its own mode. The sparse mass is retained here
   // (include_wave_ports=true) and also serves as the preconditioner's port block; the
-  // correction and the Floquet DtN are summed onto the sparse A2 via non-owning/owning
+  // correction and the Floquet DtN are summed onto the sparse A2 via an owning
   // SumComplexOperator.
   auto A2 = GetExtraSystemMatrix<ComplexOperator>(omega, diag_policy,
                                                   /*include_wave_ports=*/true);
+  auto WF = GetMatrixFreeExtraSystemOperator(omega);
+  if (!WF)
+  {
+    return A2;
+  }
+  if (!A2)
+  {
+    return WF;
+  }
+  return std::make_unique<SumComplexOperator>(std::move(A2), std::move(WF));
+}
+
+std::unique_ptr<ComplexOperator>
+SpaceOperator::GetMatrixFreeExtraSystemOperator(double omega)
+{
   auto W = wave_port_op.GetModalCorrectionOperator(omega, GetNDSpace(),
                                                    nd_dbc_tdof_lists.back());
   auto F = floquet_port_op.GetExtraSystemOperator(omega);
-  std::unique_ptr<ComplexOperator> op;
-  auto add = [&op](std::unique_ptr<ComplexOperator> term)
+  if (!W)
   {
-    if (!term)
-    {
-      return;
-    }
-    op = op ? std::make_unique<SumComplexOperator>(std::move(op), std::move(term))
-            : std::move(term);
-  };
-  add(std::move(A2));
-  add(std::move(W));
-  add(std::move(F));
-  return op;
+    return F;
+  }
+  if (!F)
+  {
+    return W;
+  }
+  return std::make_unique<SumComplexOperator>(std::move(W), std::move(F));
 }
 
 std::unique_ptr<ComplexOperator>
@@ -1314,10 +1326,10 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
   // data if the spaces correspond to the same mesh. When appropriate, we build the
   // preconditioner on all levels based on the actual complex-valued system matrix. The
   // coarse operator is always fully assembled.
-  if (print_prec_hdr)
-  {
-    Mpi::Print("\nAssembling multigrid hierarchy:\n");
-  }
+  //
+  // The driven solvers may apply the system operator through the finest level alone (see
+  // GetSystemOperator), without assembling K, C or M, so print the header here too.
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   MFEM_VERIFY(GetH1Spaces().GetNumLevels() == GetNDSpaces().GetNumLevels(),
               "Multigrid hierarchy mismatch for auxiliary space preconditioning!");
 
@@ -1333,7 +1345,15 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
     AssemblePreconditioner(a0, a1, a2, a3, br_vec, br_aux_vec);
   }
 
+  // Print after the assembly, which may first solve and print the wave port modes at a new
+  // frequency.
+  if (print_prec_hdr)
+  {
+    Mpi::Print("\nAssembling multigrid hierarchy:\n");
+  }
   auto B = std::make_unique<BaseMultigridOperator<OperType>>(n_levels);
+  std::size_t single_bytes = 0;
+  int single_dropped = 0;
   for (bool aux : {false, true})
   {
     for (std::size_t l = 0; l < n_levels; l++)
@@ -1363,9 +1383,38 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
           Mpi::Print("\n");
         }
       }
+      if (pc_single && aux && l > 0)
+      {
+        // The auxiliary space operators of the levels above the coarsest are only applied
+        // by the Chebyshev smoothers of the distributive relaxation smoother, from a zero
+        // initial guess, so all their applications are to search directions (see
+        // ChebyshevSmoother) and tolerate single-precision element matrices.
+        for (auto *b_l : {br_l.get(), bi_l.get()})
+        {
+          if (auto *ceed_b_l = dynamic_cast<ceed::Operator *>(b_l))
+          {
+            ceed_b_l->SetElementAssemblySinglePrecision(true);
+          }
+        }
+      }
       auto B_l =
           BuildLevelParOperator<OperType>(std::move(br_l), std::move(bi_l), fespace_l);
       B_l->SetEssentialTrueDofs(dbc_tdof_lists_l, Operator::DiagonalPolicy::DIAG_ONE);
+      if (pc_single && !aux && l > 0)
+      {
+        // The Chebyshev smoothers apply the level operators to their search directions
+        // through these approximations.
+        if constexpr (std::is_same_v<OperType, ComplexOperator>)
+        {
+          int dropped;
+          single_bytes += B_l->UseSinglePrecision(&dropped);
+          single_dropped += dropped;
+        }
+        else
+        {
+          single_bytes += B_l->UseSinglePrecision();
+        }
+      }
       if (aux)
       {
         B->AddAuxiliaryOperator(std::move(B_l));
@@ -1377,8 +1426,51 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
     }
   }
 
+  if (pc_single)
+  {
+    const double single_mb = static_cast<double>(single_bytes) / (1024.0 * 1024.0);
+    perf::SetMax(perf::RegisterCounter("Memory/SinglePrecisionElementMatrices/Megabytes",
+                                       perf::Reduce::STATS, perf::Accumulate::MAX),
+                 single_mb);
+    if (print_prec_hdr)
+    {
+      double max_mb = single_mb;
+      Mpi::GlobalMax(1, &max_mb, GetComm());
+      Mpi::GlobalSum(1, &single_dropped, GetComm());
+      if (max_mb > 0.0)
+      {
+        Mpi::Print(" Single-precision smoother element matrices: {:.1f} MB per process "
+                   "(max){}\n",
+                   max_mb,
+                   (single_dropped > 0) ? ", negligible imaginary terms left out" : "");
+      }
+    }
+  }
   print_prec_hdr = false;
   return B;
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemOperator(double omega,
+                                                                  const ComplexOperator &P)
+{
+  if (pc_mat_real || pc_mat_shifted || mat_op.HasWaveVector() ||
+      GetNDSpaces().GetNumLevels() < 2)
+  {
+    return {};
+  }
+  const auto *mg = dynamic_cast<const ComplexMultigridOperator *>(&P);
+  MFEM_VERIFY(mg && mg->GetNumLevels() == GetNDSpaces().GetNumLevels(),
+              "GetSystemOperator requires the multigrid preconditioner from "
+              "GetPreconditionerMatrix!");
+
+  // AssemblePreconditioner adds the same AddExtraSystemBdrCoefficients(ω) terms, wave-port
+  // boundary mass included, as GetExtraSystemMatrix. Only the matrix-free terms are left.
+  auto A = std::make_unique<SumComplexOperator>(mg->GetFinestOperator());
+  if (auto WF = GetMatrixFreeExtraSystemOperator(omega))
+  {
+    A->AddOperator(std::move(WF));
+  }
+  return A;
 }
 
 void SpaceOperator::AddStiffnessCoefficients(double coeff, MaterialPropertyCoefficient &df,

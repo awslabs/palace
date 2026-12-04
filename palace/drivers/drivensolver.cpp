@@ -7,9 +7,12 @@
 #include <cstddef>
 #include <iostream>
 #include <numbers>
+#include <numeric>
+#include <optional>
 #include <Eigen/Dense>
 #include <fmt/core.h>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/mesh.hpp"
@@ -28,6 +31,7 @@
 #include "models/waveportoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/prettyprint.hpp"
 #include "utils/timer.hpp"
 
@@ -86,19 +90,29 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // Initialize write directory with default path; will be changed for multi-excitations.
   PostOperator<ProblemType::DRIVEN> post_op(iodata, space_op);
 
-  // Construct the system matrices defining the linear operator. PEC boundaries are handled
-  // simply by setting diagonal entries of the system matrix for the corresponding dofs.
-  // Because the Dirichlet BC is always homogeneous, no special elimination is required on
-  // the RHS. Assemble the linear system for the initial frequency (so we can call
-  // KspSolver::SetOperators). Compute everything at the first frequency step.
-  auto K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
-  auto C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
-  auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+  // When the preconditioner's finest level is the sparse part of the system operator, the
+  // sweep applies the system through it (see SpaceOperator::GetSystemOperator) and never
+  // needs K, C or M. Otherwise, assemble them on first use. PEC boundaries are handled by
+  // setting the system-matrix diagonal. The Dirichlet condition is homogeneous, so no
+  // special RHS elimination is required.
+  std::unique_ptr<ComplexOperator> K, C, M;
+  bool fixed_system_operators_assembled = false;
+  auto AssembleFixedSystemOperators = [&]()
+  {
+    if (!fixed_system_operators_assembled)
+    {
+      K = space_op.GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
+      C = space_op.GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+      M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
+      fixed_system_operators_assembled = true;
+    }
+  };
   const auto &Curl = space_op.GetCurlMatrix();
 
   // Set up the linear solver.
   // The operators are constructed for each frequency step and used to initialize the ksp.
   ComplexKspSolver ksp(iodata, space_op.GetNDSpaces(), &space_op.GetH1Spaces());
+  CoarseReuse coarse_reuse(iodata.solver.driven.coarse_reuse_tol);
 
   // Set up RHS vector for the incident field at port boundaries, and the vector for the
   // first frequency step.
@@ -110,7 +124,11 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   B = 0.0;
 
   // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator;
+  if (ComputeErrorEstimation())
+  {
+    estimator.emplace(space_op, iodata);
+  }
   ErrorIndicator indicator;
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -122,7 +140,10 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
         iodata.solver.linear.tol, iodata.solver.linear.max_it, 0);
   }
 
-  // Main excitation and frequency loop.
+  // Main excitation and frequency loop. Per-frequency assembly is reported as a tally of
+  // the Operator Construction row.
+  const int assembly_tally =
+      perf::RegisterTally("Driven/FrequencyAssembly", Timer::CONSTRUCT);
   auto t0 = Timer::Now();
   std::size_t excitation_counter = 0;
   const std::size_t excitation_restart_counter =
@@ -148,13 +169,21 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     {
       auto omega = omega_sample[omega_i];
       // Assemble frequency dependent matrices and initialize operators in linear
-      // solver.
-      auto A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
-      auto A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
-                                        K.get(), C.get(), M.get(), A2.get());
-      auto P = space_op.GetPreconditionerMatrix<ComplexOperator>(
-          1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i, omega);
-      ksp.SetOperators(*A, *P);
+      // solver. A refers to P, and to A2 when assembled, so both must outlive it.
+      std::unique_ptr<ComplexOperator> A2, A, P;
+      {
+        perf::ScopedTally st(assembly_tally);
+        P = space_op.GetPreconditionerMatrix<ComplexOperator>(1.0 + 0.0i, 1i * omega,
+                                                              -omega * omega + 0.0i, omega);
+        A = space_op.GetSystemOperator(omega, *P);
+        if (!A)
+        {
+          AssembleFixedSystemOperators();
+          A2 = space_op.GetExtraSystemOperator(omega, Operator::DIAG_ZERO);
+          A = space_op.GetSystemMatrix(1.0 + 0.0i, 1i * omega, -omega * omega + 0.0i,
+                                       K.get(), C.get(), M.get(), A2.get());
+        }
+      }
 
       Mpi::Print(
           "\nIt {:d}/{:d}: ω/2π = {:.3e} GHz (total elapsed time = {:.2e} s{})\n",
@@ -172,7 +201,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       space_op.GetExcitationVector(excitation_idx, omega, RHS);
 
       Mpi::Print("\n");
-      ksp.Mult(RHS, E);
+      coarse_reuse.Solve(ksp, *A, *P, omega, RHS, E, iodata.solver.linear.initial_guess);
 
       // Start Post-processing.
       BlockTimer bt0(Timer::POSTPRO);
@@ -202,13 +231,12 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
 
       // Calculate and record the error indicators.
-      Mpi::Print(" Updating solution error estimates\n");
-      estimator.AddErrorIndicator(E, B, total_domain_energy, indicator);
+      if (estimator)
+      {
+        Mpi::Print(" Updating solution error estimates\n");
+        estimator->AddErrorIndicator(E, B, total_domain_energy, indicator);
+      }
     }
-
-    // Final postprocessing & printing.
-    BlockTimer bt0(Timer::POSTPRO);
-    SaveMetadata(ksp);
   }
   post_op.MeasureFinalize(indicator);
   return indicator;
@@ -243,7 +271,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   B = 0.0;
 
   // Initialize structures for storing and reducing the results of error estimation.
-  const FluxErrorEstimator<ComplexVector> estimator(space_op, iodata);
+  std::optional<FluxErrorEstimator<ComplexVector>> estimator;
+  if (ComputeErrorEstimation())
+  {
+    estimator.emplace(space_op, iodata);
+  }
   ErrorIndicator indicator;
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -293,9 +325,13 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // Add the HDM solution to the PROM reduced basis.
     prom_op.UpdatePROM(E, fmt::format("sample_e{:d}_s{:d}", excitation_idx, sample_idx));
     prom_op.UpdateMRI(excitation_idx, omega, E);
+    if (!estimator)
+    {
+      return;
+    }
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
-    // PostOperator for energy postprocessing and error estimation.
+    // PostOperator for the domain energy normalizing the error indicator.
     BlockTimer bt0(Timer::POSTPRO);
     Curl.Mult(E.Real(), B.Real());
     Curl.Mult(E.Imag(), B.Imag());
@@ -311,8 +347,12 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
     // unless printing paraview fields.
     auto total_domain_energy = post_op.MeasureDomainFieldEnergyOnly(E, B);
-    estimator.AddErrorIndicator(E, B, total_domain_energy, indicator);
+    estimator->AddErrorIndicator(E, B, total_domain_energy, indicator);
   };
+
+  // With initial guesses enabled, each HDM sample solve starts from the PROM solution (zero
+  // while the reduced basis is empty).
+  const bool initial_guess = iodata.solver.linear.initial_guess;
 
   // Loop excitations to add to PROM.
   //
@@ -331,14 +371,38 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // Initialize PROM with explicit HDM samples, record the estimate but do not act on it.
     std::vector<double> max_errors;
     std::size_t counter_rom_sample = 0;
+    std::vector<int> hdm_its;
+    auto SolveHDM = [&](double omega)
+    {
+      const int its0 = prom_op.GetLinearSolver().NumTotalMultIterations();
+      prom_op.SolveHDM(excitation_idx, omega, E);
+      hdm_its.push_back(prom_op.GetLinearSolver().NumTotalMultIterations() - its0);
+      perf::SetMax(perf::RegisterCounter("PROM/HDMMaxIts", perf::Reduce::MAX,
+                                         perf::Accumulate::MAX),
+                   hdm_its.back());
+    };
+
+    // Solve the HDM at a sample frequency and return the relative error of the PROM there.
+    auto SolveHDMSample = [&](double omega)
+    {
+      if (initial_guess)
+      {
+        prom_op.SolvePROM(excitation_idx, omega, Eh);
+        E = Eh;
+        SolveHDM(omega);
+      }
+      else
+      {
+        SolveHDM(omega);
+        prom_op.SolvePROM(excitation_idx, omega, Eh);
+      }
+      linalg::AXPY(-1.0, E, Eh);
+      return linalg::Norml2(space_op.GetComm(), Eh) / linalg::Norml2(space_op.GetComm(), E);
+    };
     for (auto i : iodata.solver.driven.prom_indices)
     {
       auto omega = omega_sample[i];
-      prom_op.SolveHDM(excitation_idx, omega, E);
-      prom_op.SolvePROM(excitation_idx, omega, Eh);
-      linalg::AXPY(-1.0, E, Eh);
-      max_errors.push_back(linalg::Norml2(space_op.GetComm(), Eh) /
-                           linalg::Norml2(space_op.GetComm(), E));
+      max_errors.push_back(SolveHDMSample(omega));
       UpdatePROM(excitation_idx, omega, counter_rom_sample);
       counter_rom_sample++;
     }
@@ -361,12 +425,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       double omega_star = prom_op.FindMaxError(excitation_idx)[0];
 
       // Sample HDM and add solution to basis.
-      prom_op.SolveHDM(excitation_idx, omega_star, E);
-      prom_op.SolvePROM(excitation_idx, omega_star, Eh);
-      linalg::AXPY(-1.0, E, Eh);
-
-      max_errors.push_back(linalg::Norml2(space_op.GetComm(), Eh) /
-                           linalg::Norml2(space_op.GetComm(), E));
+      max_errors.push_back(SolveHDMSample(omega_star));
       memory = max_errors.back() < offline_tol ? memory + 1 : 0;
 
       Mpi::Print("\nGreedy iteration {:d} (n = {:d}): ω* = {:.3e} GHz ({:.3e}), error = "
@@ -384,7 +443,28 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     utils::PrettyPrint(prom_op.GetSamplePoints(excitation_idx), unit_GHz,
                        " Sampled frequencies (GHz):");
     utils::PrettyPrint(max_errors, 1.0, " Sample errors:");
+
+    const bool max_reached = (it == max_size_per_excitation);
+    perf::Add("PROM/Excitations", 1);
+    perf::Add("PROM/Samples", it);
+    perf::Add("PROM/GreedyIts", it - iodata.solver.driven.prom_indices.size());
+    perf::Add(max_reached ? "PROM/MaxSamplesReached" : "PROM/Converged", 1);
+    perf::Add("PROM/HDMSolves", hdm_its.size());
+    perf::Add("PROM/HDMIts", std::accumulate(hdm_its.begin(), hdm_its.end(), 0));
+    if (std::isfinite(max_errors.back()))
+    {
+      perf::SetMax(perf::RegisterCounter("PROM/FinalMaxError", perf::Reduce::MAX,
+                                         perf::Accumulate::MAX),
+                   max_errors.back());
+    }
+    // Error estimates of the samples after the two end points, in sampling order.
+    const auto prefix = fmt::format("PROM/Excitation{:d}/", excitation_idx);
+    perf::SetInfo(prefix + "SampleMaxError",
+                  std::vector<double>(max_errors.begin() + 2, max_errors.end()));
+    perf::SetInfo(prefix + "HDMIts", hdm_its);
   }
+  perf::Set("PROM/ReducedDimension", prom_op.GetReducedDimension(), perf::Reduce::MAX,
+            perf::Accumulate::MAX);
 
   Mpi::Print(" Total offline phase elapsed time: {:.2e} s\n",
              Timer::Duration(Timer::Now() - t0).count());  // Timing on root
@@ -485,11 +565,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     }
   }
 
-  // Final postprocessing & printing: no change to indicator since these are in PROM.
-  {
-    BlockTimer bt0(Timer::POSTPRO);
-    SaveMetadata(prom_op.GetLinearSolver());
-  }
+  // No change to indicator since these are in PROM.
   space_op.GetWavePortOp().PrintReducedModelStats();
   post_op.MeasureFinalize(indicator);
   return indicator;

@@ -13,6 +13,7 @@
 #include "linalg/jacobi.hpp"
 #include "linalg/orthog.hpp"
 #include "utils/communication.hpp"
+#include "utils/perfstats.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -333,7 +334,7 @@ inline void ApplyBA(PreconditionerSide side, const OperType *A, const Solver<Ope
 
 template <OperatorType OperType>
 IterativeSolver<OperType>::IterativeSolver(MPI_Comm comm, int print)
-  : Solver<OperType>(), comm(comm), A(nullptr), B(nullptr)
+  : Solver<OperType>(), comm(comm), A(nullptr), B(nullptr), final_restarts(0)
 {
   print_opts.Warnings();
   if (print > 0)
@@ -360,6 +361,14 @@ IterativeSolver<OperType>::IterativeSolver(MPI_Comm comm, int print)
   final_it = 0;
 
   use_timer = false;
+}
+
+template <OperatorType OperType>
+void IterativeSolver<OperType>::SetPerfTallies(const std::string &prefix,
+                                               Timer::Index parent)
+{
+  perf_apply = perf::RegisterTally(prefix + "/ApplyBA", parent);
+  perf_orth = perf::RegisterTally(prefix + "/Orthogonalize", parent);
 }
 
 template <OperatorType OperType>
@@ -454,7 +463,10 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
       linalg::AXPYAndAYPX(alpha, p, x, beta / beta_prev, z);
     }
 
-    A->Mult(p, z);
+    {
+      perf::ScopedTally t(this->perf_apply);
+      A->Mult(p, z);
+    }
     denom = linalg::Dot(comm, z, p);
     CheckDot(denom, "PCG operator is not positive definite: (Ap, p) = ");
     MFEM_VERIFY(denom != 0.0,
@@ -474,6 +486,7 @@ void CgSolver<OperType>::Mult(const VecType &b, VecType &x) const
       r.Add(-alpha, z);
       if (B)
       {
+        perf::ScopedTally t(this->perf_apply);
         ApplyB(B, r, z, this->use_timer);
       }
       else
@@ -582,6 +595,9 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
 
   // Begin iterations.
   converged = false;
+  this->false_converged = false;
+  stagnated = false;
+  res_hist.clear();
   int it = 0, restart = 0;
   if (print_opts.iterations)
   {
@@ -633,6 +649,10 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       converged = true;
       break;
     }
+    if (it == 0)
+    {
+      res_hist.push_back(beta);
+    }
 
     V[0] = 0.0;
     V[0].Add(1.0 / beta, r);
@@ -652,12 +672,18 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       {
         Update(j);
       }
-      ApplyBA(pc_side, A, B, V[j], w, r, this->use_timer);
+      {
+        perf::ScopedTally t(this->perf_apply);
+        ApplyBA(pc_side, A, B, V[j], w, r, this->use_timer);
+      }
 
       ScalarType *Hj = H.data() + j * (max_dim + 1);
-      linalg::OrthogonalizeColumn(gs_orthog, comm, V, w, Hj, j + 1);
-      Hj[j + 1] = linalg::Norml2(comm, w);
-      w *= 1.0 / Hj[j + 1];
+      {
+        perf::ScopedTally t(this->perf_orth);
+        linalg::OrthogonalizeColumn(gs_orthog, comm, V, w, Hj, j + 1);
+        Hj[j + 1] = linalg::Norml2(comm, w);
+        w *= 1.0 / Hj[j + 1];
+      }
 
       for (int k = 0; k < j; k++)
       {
@@ -670,7 +696,7 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       beta = std::abs(s[j + 1]);
       CheckDot(beta, "GMRES residual norm is not valid: beta = ");
       converged = (beta <= eps);
-      if (converged || j + 1 == max_dim || it + 1 == max_it)
+      if (converged || Stagnated(beta) || j + 1 == max_dim || it + 1 == max_it)
       {
         it++;
         break;
@@ -704,9 +730,28 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       ApplyB(B, r, V[0], this->use_timer);
       x += V[0];
     }
-    if (converged)
+    if (converged || stagnated)
     {
       break;
+    }
+  }
+  if (converged && it > 0 && B && pc_side == PreconditionerSide::LEFT &&
+      true_res_tol > 0.0 && rel_tol * initial_res >= abs_tol)
+  {
+    // Check the true residual (see SetTrueResidualCheck).
+    A->Mult(x, r);
+    linalg::AXPBY(1.0, b, -1.0, r);
+    const RealType res = linalg::Norml2(comm, r), norm_b = linalg::Norml2(comm, b);
+    if (!(res <= std::max(true_res_tol, 1.0e7 * rel_tol) * norm_b))
+    {
+      converged = false;
+      this->false_converged = true;
+      Mpi::Warning(
+          comm,
+          "GMRES converged on the preconditioned residual ({:.3e} relative) but the "
+          "true residual norm(b-Ax)/norm(b) is {:.3e}: the preconditioner is "
+          "unstable (false convergence)!\n",
+          beta / initial_res, res / norm_b);
     }
   }
   if (print_opts.iterations)
@@ -720,8 +765,12 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
                converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
     if (it > 0)
     {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(beta / initial_res, 1.0 / it));
+      Mpi::Print(comm, " (avg. reduction factor: {:.3e}){}\n",
+                 std::pow(beta / initial_res, 1.0 / it),
+                 stagnated ? fmt::format(", stagnated: residual reduced by less than "
+                                         "{:.1e} over the last {:d} iterations",
+                                         stag_tol, stag_it)
+                           : "");
     }
     else
     {
@@ -730,6 +779,7 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   }
   final_res = beta;
   final_it = it;
+  final_restarts = converged ? restart : std::max(restart - 1, 0);
 }
 
 template <OperatorType OperType>
@@ -770,6 +820,8 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
 
   // Begin iterations.
   converged = false;
+  this->stagnated = false;
+  this->res_hist.clear();
   int it = 0, restart = 0;
   if (print_opts.iterations)
   {
@@ -812,6 +864,10 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       converged = true;
       break;
     }
+    if (it == 0)
+    {
+      this->res_hist.push_back(beta);
+    }
 
     V[0] = 0.0;
     V[0].Add(1.0 / beta, Z[0]);
@@ -831,12 +887,18 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       {
         Update(j);
       }
-      ApplyBA(PreconditionerSide::RIGHT, A, B, V[j], w, Z[j], this->use_timer);
+      {
+        perf::ScopedTally t(this->perf_apply);
+        ApplyBA(PreconditionerSide::RIGHT, A, B, V[j], w, Z[j], this->use_timer);
+      }
 
       ScalarType *Hj = H.data() + j * (max_dim + 1);
-      linalg::OrthogonalizeColumn(gs_orthog, comm, V, w, Hj, j + 1);
-      Hj[j + 1] = linalg::Norml2(comm, w);
-      w *= 1.0 / Hj[j + 1];
+      {
+        perf::ScopedTally t(this->perf_orth);
+        linalg::OrthogonalizeColumn(gs_orthog, comm, V, w, Hj, j + 1);
+        Hj[j + 1] = linalg::Norml2(comm, w);
+        w *= 1.0 / Hj[j + 1];
+      }
 
       for (int k = 0; k < j; k++)
       {
@@ -849,7 +911,7 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
       beta = std::abs(s[j + 1]);
       CheckDot(beta, "FGMRES residual norm is not valid: beta = ");
       converged = (beta <= eps);
-      if (converged || j + 1 == max_dim || it + 1 == max_it)
+      if (converged || this->Stagnated(beta) || j + 1 == max_dim || it + 1 == max_it)
       {
         it++;
         break;
@@ -870,7 +932,7 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     {
       x.Add(s[k], Z[k]);
     }
-    if (converged)
+    if (converged || this->stagnated)
     {
       break;
     }
@@ -886,8 +948,12 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
                converged ? "converged" : "did NOT converge", it, (it == 1) ? "" : "s");
     if (it > 0)
     {
-      Mpi::Print(comm, " (avg. reduction factor: {:.3e})\n",
-                 std::pow(beta / initial_res, 1.0 / it));
+      Mpi::Print(comm, " (avg. reduction factor: {:.3e}){}\n",
+                 std::pow(beta / initial_res, 1.0 / it),
+                 this->stagnated ? fmt::format(", stagnated: residual reduced by less than "
+                                               "{:.1e} over the last {:d} iterations",
+                                               this->stag_tol, this->stag_it)
+                                 : "");
     }
     else
     {
@@ -896,6 +962,7 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   }
   final_res = beta;
   final_it = it;
+  final_restarts = converged ? restart : std::max(restart - 1, 0);
 }
 
 template class IterativeSolver<Operator>;

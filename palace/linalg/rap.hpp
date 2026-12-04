@@ -45,10 +45,17 @@ private:
   // Optional assembled true-dof term added to RAP, with the essential true dofs eliminated.
   std::unique_ptr<mfem::HypreParMatrix> B;
 
+  // Single-precision approximation of the local operator, and the operator applying it
+  // (see UseSinglePrecision).
+  class SinglePrecisionOperator;
+  std::unique_ptr<Operator> A_single, op_single;
+
   // Helper methods for operator application.
   void RestrictionMatrixMult(const Vector &ly, Vector &ty) const;
   void RestrictionMatrixMultTranspose(const Vector &ty, Vector &ly) const;
   Vector &GetTestLVector() const;
+  void MultWith(const Operator &local, const Vector &x, Vector &y) const;
+  void AddMultWith(const Operator &local, const Vector &x, Vector &y, double a) const;
 
   ParOperator(std::unique_ptr<Operator> &&dA, const Operator *pA,
               const FiniteElementSpace &trial_fespace,
@@ -119,6 +126,19 @@ public:
     return std::move(RAP);
   }
 
+  // Assemble a single-precision approximation of the local operator (see
+  // ceed::CreateSinglePrecisionOperator), for forward applications whose input and result
+  // tolerate a relative error of about 1e-7, such as the search directions of Chebyshev
+  // smoothers. Requires a square operator. Returns the bytes of its new element matrices on
+  // this process (zero if the local operator has no such approximation).
+  std::size_t UseSinglePrecision();
+
+  // The operator applying the single-precision approximation of the local operator with
+  // the prolongation, restriction, essential boundary conditions and assembled terms of
+  // this operator in forward applications (transposes are exact), or nullptr if there is
+  // none (see UseSinglePrecision).
+  const Operator *GetSinglePrecisionOperator() const { return op_single.get(); }
+
   void AssembleDiagonal(Vector &diag) const override;
 
   void Mult(const Vector &x, Vector &y) const override;
@@ -151,10 +171,19 @@ private:
   // Real and imaginary parts of the operator as non-owning ParOperator objects.
   std::unique_ptr<ParOperator> RAPr, RAPi;
 
+  // Single-precision approximation of the local operator, and the operator applying it
+  // (see UseSinglePrecision).
+  class SinglePrecisionOperator;
+  std::unique_ptr<ComplexOperator> A_single, op_single;
+
   // Helper methods for operator application.
   void RestrictionMatrixMult(const ComplexVector &ly, ComplexVector &ty) const;
   void RestrictionMatrixMultTranspose(const ComplexVector &ty, ComplexVector &ly) const;
   ComplexVector &GetTestLVector() const;
+  void MultWith(const ComplexOperator &local, const ComplexVector &x,
+                ComplexVector &y) const;
+  void AddMultWith(const ComplexOperator &local, const ComplexVector &x, ComplexVector &y,
+                   std::complex<double> a) const;
 
   ComplexParOperator(std::unique_ptr<Operator> &&dAr, std::unique_ptr<Operator> &&dAi,
                      const Operator *pAr, const Operator *pAi,
@@ -214,6 +243,20 @@ public:
   // Get the diagonal policy that was most recently used. If there are no essential dofs,
   // and thus no valid policy, will error.
   Operator::DiagonalPolicy GetDiagonalPolicy() const;
+
+  // Assemble a single-precision approximation of the local operator (see
+  // ceed::CreateSinglePrecisionOperator), for forward applications whose input and result
+  // tolerate a relative error of about 1e-7, such as the search directions of Chebyshev
+  // smoothers. Requires a square operator. Returns the bytes of its new element matrices on
+  // this process (zero if the local operator has no such approximation), and optionally
+  // the number of local imaginary terms which the approximation leaves out.
+  std::size_t UseSinglePrecision(int *dropped = nullptr);
+
+  // The operator applying the single-precision approximation of the local operator with
+  // the prolongation, restriction and essential boundary conditions of this operator in
+  // forward applications (transposes are exact), or nullptr if there is none (see
+  // UseSinglePrecision).
+  const ComplexOperator *GetSinglePrecisionOperator() const { return op_single.get(); }
 
   void AssembleDiagonal(ComplexVector &diag) const override;
 

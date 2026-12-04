@@ -75,6 +75,20 @@ inline int DefaultEigenSubspaceSize(int num_modes)
   return std::max(2 * num_modes, num_modes + 15);
 }
 
+// The Krylov-Schur eigenmode solve of more than a few modes needs fewer linear solves with
+// a larger subspace, as long as strongly damped Ritz values, of which a larger subspace
+// captures more, are kept from stalling its convergence by the minimum quality factor of
+// the search region. Few modes often converge within the first, longer, Krylov cycle.
+inline int DefaultEigenmodeSubspaceSize(const EigenSolverData &eigenmode)
+{
+  if (eigenmode.type == EigenSolverBackend::SLEPC && eigenmode.min_q > 0.5 &&
+      eigenmode.nonlinear_type != NonlinearEigenSolver::SLP && eigenmode.n >= 6)
+  {
+    return std::max(3 * eigenmode.n, eigenmode.n + 28);
+  }
+  return DefaultEigenSubspaceSize(eigenmode.n);
+}
+
 int AtIndex(json::const_iterator port_it, std::string_view errmsg_parent)
 {
   return port_it->at("Index").get<int>();
@@ -1344,6 +1358,9 @@ DrivenSolverData::DrivenSolverData(const json &driven)
   adaptive_tol = driven.value("AdaptiveTol", adaptive_tol);
   adaptive_max_size = driven.value("AdaptiveMaxSamples", adaptive_max_size);
   adaptive_memory = driven.value("AdaptiveConvergenceMemory", adaptive_memory);
+  coarse_reuse_tol = driven.value("CoarseReuseTol", coarse_reuse_tol);
+  MFEM_VERIFY(!driven.contains("CoarseReuseTol") || coarse_reuse_tol >= 0.0,
+              "\"CoarseReuseTol\" must be nonnegative!");
   adaptive_solver_gs_orthog_type =
       driven.value("AdaptiveGSOrthogonalization", adaptive_solver_gs_orthog_type);
   adaptive_circuit_synthesis =
@@ -1509,6 +1526,12 @@ EigenSolverData::EigenSolverData(const json &eigenmode)
   scale = eigenmode.value("Scaling", scale);
   init_v0 = eigenmode.value("StartVector", init_v0);
   init_v0_const = eigenmode.value("StartVectorConstant", init_v0_const);
+  warm_start = eigenmode.value("WarmStart", warm_start);
+  linear_relaxation = eigenmode.value("LinearSolverRelaxation", linear_relaxation);
+  min_q = eigenmode.value("MinQ", min_q);
+  intermediate_tol = eigenmode.value("IntermediateTol", intermediate_tol);
+  intermediate_linear_tol =
+      eigenmode.value("IntermediateLinearSolverTol", intermediate_linear_tol);
   mass_orthog = eigenmode.value("MassOrthogonal", mass_orthog);
   nonlinear_type = eigenmode.value("NonlinearType", nonlinear_type);
   refine_nonlinear = eigenmode.value("RefineNonlinear", refine_nonlinear);
@@ -1530,9 +1553,14 @@ EigenSolverData::EigenSolverData(const json &eigenmode)
   }
   if (max_size <= 0)
   {
-    max_size = DefaultEigenSubspaceSize(n);
+    max_size = DefaultEigenmodeSubspaceSize(*this);
   }
   n_post = std::clamp(n_post, 0, n);
+
+  // Intermediate adaptation iterations use the final tolerance unless a looser one is
+  // given. The linear solver tolerance is resolved in IoData, from
+  // config["Solver"]["Linear"].
+  intermediate_tol = (intermediate_tol < 0.0) ? tol : std::max(intermediate_tol, tol);
 
   target_upper = (target_upper < 0) ? 3 * target : target_upper;  // default = 3 * target
   MFEM_VERIFY(target_upper > target, "config[\"Eigenmode\"][\"TargetUpper\"] must be "
@@ -1610,6 +1638,8 @@ LinearSolverData::LinearSolverData(const json &linear)
   abs_tol = linear.value("AbsTol", abs_tol);
   max_it = linear.value("MaxIts", max_it);
   max_size = linear.value("MaxSize", max_size);
+  stagnation_it = linear.value("StagnationIts", stagnation_it);
+  stagnation_tol = linear.value("StagnationTol", stagnation_tol);
   initial_guess = linear.value("InitialGuess", initial_guess);
 
   // Options related to multigrid.
@@ -1620,9 +1650,11 @@ LinearSolverData::LinearSolverData(const json &linear)
   mg_smooth_aux = linear.value("MGAuxiliarySmoother", mg_smooth_aux);
   mg_smooth_it = linear.value("MGSmoothIts", mg_smooth_it);
   mg_smooth_order = linear.value("MGSmoothOrder", mg_smooth_order);
+  mg_smooth_order_aux = linear.value("MGAuxiliarySmoothOrder", mg_smooth_order_aux);
   mg_smooth_sf_max = linear.value("MGSmoothEigScaleMax", mg_smooth_sf_max);
   mg_smooth_sf_min = linear.value("MGSmoothEigScaleMin", mg_smooth_sf_min);
   mg_smooth_cheby_4th = linear.value("MGSmoothChebyshev4th", mg_smooth_cheby_4th);
+  mg_smooth_single = linear.value("MGSmoothSinglePrecision", mg_smooth_single);
 
   // Preconditioner-specific options.
   pc_mat_real = linear.value("PCMatReal", pc_mat_real);
@@ -1638,12 +1670,15 @@ LinearSolverData::LinearSolverData(const json &linear)
   strumpack_lossy_precision =
       linear.value("STRUMPACKLossyPrecision", strumpack_lossy_precision);
   strumpack_butterfly_l = linear.value("STRUMPACKButterflyLevels", strumpack_butterfly_l);
+  strumpack_selective_inversion =
+      linear.value("STRUMPACKSelectiveInversion", strumpack_selective_inversion);
   superlu_3d = linear.value("SuperLU3DCommunicator", superlu_3d);
   ams_vector_interp = linear.value("AMSVectorInterpolation", ams_vector_interp);
   ams_singular_op = linear.value("AMSSingularOperator", ams_singular_op);
   london_pc_shift = linear.value("LondonPCShift", london_pc_shift);
   amg_agg_coarsen = linear.value("AMGAggressiveCoarsening", amg_agg_coarsen);
   ams_max_it = linear.value("AMSMaxIts", ams_max_it);
+  ams_smooth_it = linear.value("AMSSmoothIts", ams_smooth_it);
 
   // Other linear solver options.
   divfree_tol = linear.value("DivFreeTol", divfree_tol);
@@ -1651,6 +1686,8 @@ LinearSolverData::LinearSolverData(const json &linear)
   estimator_tol = linear.value("EstimatorTol", estimator_tol);
   estimator_max_it = linear.value("EstimatorMaxIts", estimator_max_it);
   estimator_mg = linear.value("EstimatorMG", estimator_mg);
+  always_error_estimation =
+      linear.value("AlwaysComputeErrorEstimation", always_error_estimation);
   gs_orthog = linear.value("GSOrthogonalization", gs_orthog);
 }
 

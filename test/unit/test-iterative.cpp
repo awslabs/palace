@@ -13,6 +13,7 @@
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/operator.hpp"
+#include "linalg/vector.hpp"
 #include "utils/communication.hpp"
 #include "utils/device.hpp"
 #include "utils/timer.hpp"
@@ -400,6 +401,34 @@ int SolveJacobiPcg(const std::type_identity_t<OperType> &op,
   return BlockTimer::GlobalTimer().Counts(Timer::KSP_PRECONDITIONER) - count;
 }
 
+// A diagonal preconditioner which amplifies the first local component by 1e20: GMRES with
+// left preconditioning reduces the preconditioned residual by 1e-20 in one iteration while
+// the true residual of the identity operator is not reduced (false convergence).
+class AmplifyingTestSolver : public Solver<Operator>
+{
+public:
+  void SetOperator(const Operator &op) override {}
+
+  void Mult(const Vector &x, Vector &y) const override
+  {
+    y.SetSize(x.Size());
+    const auto *X = x.HostRead();
+    auto *Y = y.HostWrite();
+    for (int i = 0; i < x.Size(); i++)
+    {
+      Y[i] = (i == 0) ? 1.0e20 * X[i] : X[i];
+    }
+  }
+};
+
+class IdentityTestOperator : public Operator
+{
+public:
+  IdentityTestOperator(int n) : Operator(n) {}
+
+  void Mult(const Vector &x, Vector &y) const override { y = x; }
+};
+
 }  // namespace
 
 // A zero residual with eps = 0 used to fall through the strict convergence test and
@@ -483,6 +512,60 @@ TEST_CASE("GmresSolver zero residual", "[iterative][Serial][Parallel]")
     CHECK_THAT(ksp.GetFinalRes(), WithinAbs(0.0, 1.0e-14));
     CHECK_THAT(x[0], WithinAbs(1.0, 1.0e-14));
     CHECK_THAT(x[1], WithinAbs(-2.0, 1.0e-14));
+  }
+}
+
+TEST_CASE("GmresSolver false convergence", "[iterative][Serial][Parallel]")
+{
+  IdentityTestOperator A(3);
+  AmplifyingTestSolver B;
+  GmresSolver<Operator> ksp(Mpi::World(), 0);
+  ksp.SetOperator(A);
+  ksp.SetPreconditioner(B);
+  ksp.SetRelTol(1.0e-12);
+  ksp.SetMaxIter(10);
+  Vector b(3), x(3), r(3);
+  b = 1.0;
+  x = 0.0;
+
+  SECTION("Unchecked")
+  {
+    // Without the check (the default), the garbage solution is reported as converged.
+    ksp.Mult(b, x);
+    CHECK(ksp.GetNumIterations() == 1);
+    CHECK(ksp.GetConverged());
+    CHECK(!ksp.GetFalseConverged());
+    A.Mult(x, r);
+    r -= b;
+    CHECK(linalg::Norml2(Mpi::World(), r) > 0.5 * linalg::Norml2(Mpi::World(), b));
+  }
+
+  SECTION("Checked")
+  {
+    ksp.SetTrueResidualCheck(0.5);
+    ksp.Mult(b, x);
+    CHECK(ksp.GetNumIterations() == 1);
+    CHECK(!ksp.GetConverged());
+    CHECK(ksp.GetFalseConverged());
+  }
+
+  SECTION("Stable preconditioner")
+  {
+    // The check passes for a converged solve with a stable preconditioner.
+    SpdTestOperator A2;
+    TridiagonalTestSolver<Operator> B2;
+    GmresSolver<Operator> ksp2(Mpi::World(), 0);
+    ksp2.SetOperator(A2);
+    ksp2.SetPreconditioner(B2);
+    ksp2.SetRelTol(1.0e-12);
+    ksp2.SetMaxIter(10);
+    ksp2.SetTrueResidualCheck(0.5);
+    Vector b2(2), x2(2);
+    b2 = 1.0;
+    x2 = 0.0;
+    ksp2.Mult(b2, x2);
+    CHECK(ksp2.GetConverged());
+    CHECK(!ksp2.GetFalseConverged());
   }
 }
 

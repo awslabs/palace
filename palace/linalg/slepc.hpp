@@ -41,6 +41,12 @@ void Initialize(int &argc, char **&argv, const char rc_file[], const char help[]
 void Initialize();
 void Finalize();
 
+// Configure the region of the eigenvalues λ = iω (scaled) of a quadratic eigenvalue problem
+// searched for above the shift-and-invert target λ = i s, s > 0: Im{λ} >= s and quality
+// factors Q = |ω| / (2 Im{ω}) >= q_min > 0.5 for damped modes (Re{λ} < 0) and |Q| >= 10 for
+// growing ones (Re{λ} > 0).
+void ConfigureQualityFactorRegion(RG rg, PetscReal s, double q_min);
+
 //
 // A wrapper for the SLEPc library for generalized linear eigenvalue problems or quadratic
 // polynomial eigenvalue problems. Shift-and-invert spectral transformations can be used to
@@ -115,6 +121,17 @@ protected:
   // Boolean to handle SetFromOptions calls.
   mutable bool cl_custom;
 
+  // Minimum quality factor of the eigenvalues searched for (see SetMinQualityFactor),
+  // whether the search region for it is configured, and, with printing, the Ritz values of
+  // the last iteration: their number, those outside of the region, and those outside with
+  // an error estimate below the tolerance (see CountRegionExcluded).
+  double q_min;
+  bool q_region, q_region_monitor;
+  int q_region_count[3];
+
+  // Print the Ritz values counted outside of the quality-factor region.
+  void PrintRegionExcluded() const;
+
   // Customize object with command line options set.
   virtual void Customize();
 
@@ -168,6 +185,14 @@ public:
   // Configure the basis vectors object associated with the eigenvalue solver.
   void SetOrthogonalization(bool mgs, bool cgs2);
 
+  void SetMinQualityFactor(double q) override { q_min = q; }
+
+  // Count the nest current Ritz values of the transformed problem outside of the search
+  // region, and those among them with an error estimate below tol (called by the
+  // eigensolver monitor at every iteration).
+  void CountRegionExcluded(PetscReal tol, const PetscScalar *eigr, const PetscScalar *eigi,
+                           const PetscReal *errest, int nest);
+
   // Get the corresponding eigenpair error.
   PetscReal GetError(int i, ErrorType type) const override;
 
@@ -202,6 +227,26 @@ protected:
   // Shell matrices for the generalized eigenvalue problem.
   Mat A0, A1;
 
+  // Constant for the relaxation of the linear solver tolerance (see
+  // SetLinearSolverRelaxation), the linear solver tolerance outside of the relaxation, the
+  // largest transformed eigenvalue estimate of the solve, and whether the monitor updating
+  // the tolerance is installed.
+  double relax_c, relax_lin_tol, relax_theta_max;
+  bool relax_monitor;
+
+  // Largest linear solver tolerance of the last solve, whether the relaxation is suspended
+  // (strict tolerance, for a repeated solve), and a copy of the initial space vector.
+  double relax_max_used = 0.0;
+  bool relax_suspend = false;
+
+  // Linear solver tolerance of the first Krylov cycle (see SetFirstCycleLinearSolverTol).
+  double first_cycle_tol = 0.0;
+  Vec v_init = nullptr;
+  bool has_init = false;
+
+  // Keep a copy of the initial space vector, for a repeated solve.
+  void SaveInitialSpace(Vec v);
+
   void Customize() override;
 
 public:
@@ -227,6 +272,18 @@ public:
   void SetType(Type type) override;
 
   void SetInitialSpace(const ComplexVector &v) override;
+
+  void SetLinearSolverRelaxation(double c) override { relax_c = c; }
+
+  void SetFirstCycleLinearSolverTol(double tol) override { first_cycle_tol = tol; }
+
+  int GetNumIterations() const override;
+
+  // Update the linear solver tolerance from the nest current Ritz values of the transformed
+  // problem and their error estimates, of which the first nconv have converged and the
+  // first nev are wanted (called by the eigensolver monitor after each restart).
+  void UpdateLinearSolverTol(int nconv, int nev, const PetscScalar *eigr,
+                             const PetscScalar *eigi, const PetscReal *errest, int nest);
 
   int Solve() override;
 
@@ -316,6 +373,9 @@ public:
   void SetBMat(const Operator &B) override;
 
   void SetInitialSpace(const ComplexVector &v) override;
+
+  void SetInitialSpaceBlocks(const ComplexVector &v,
+                             const ComplexVector &v_lambda) override;
 
   void GetEigenvector(int i, ComplexVector &x) const override;
 };

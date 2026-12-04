@@ -1088,6 +1088,47 @@ TEST_CASE("Config Eigenmode iteration limits", "[config][Serial]")
   CHECK(nonlinear.nonlinear_max_it == 500);
 }
 
+TEST_CASE("Config Eigenmode subspace, search region and relaxation", "[config][Serial]")
+{
+  auto Parse = [](json eigenmode)
+  {
+    eigenmode["Target"] = 1.0;
+    return config::EigenSolverData(eigenmode);
+  };
+  const auto defaults = Parse({{"N", 12}});
+  CHECK(defaults.warm_start);
+  CHECK(defaults.linear_relaxation == 0.0);
+  CHECK(defaults.min_q == 0.54);
+  CHECK(defaults.intermediate_tol == defaults.tol);
+
+  // With the minimum quality factor of the search region (by default), the SLEPc solver
+  // uses a larger subspace for N >= 6: max(3 N, N + 28).
+  if (defaults.type == EigenSolverBackend::SLEPC)
+  {
+    CHECK(defaults.max_size == 40);
+    CHECK(Parse({{"N", 6}}).max_size == 34);
+    CHECK(Parse({{"N", 20}}).max_size == 60);
+  }
+
+  // Otherwise, max(2 N, N + 15): for fewer modes, without the region, with the SLP
+  // nonlinear solver, or with ARPACK.
+  CHECK(Parse({{"N", 1}}).max_size == 16);
+  CHECK(Parse({{"N", 5}}).max_size == 20);
+  CHECK(Parse({{"N", 12}, {"MinQ", 0.0}}).max_size == 27);
+  CHECK(Parse({{"N", 12}, {"MinQ", 0.5}}).max_size == 27);
+  CHECK(Parse({{"N", 12}, {"NonlinearType", "SLP"}}).max_size == 27);
+#if defined(PALACE_WITH_ARPACK)
+  CHECK(Parse({{"N", 12}, {"Type", "ARPACK"}}).max_size == 27);
+#endif
+
+  // An explicit subspace dimension is kept.
+  CHECK(Parse({{"N", 12}, {"MaxSize", 30}}).max_size == 30);
+
+  // Intermediate adaptation iterations do not use a tighter tolerance than the last one.
+  CHECK(Parse({{"Tol", 1.0e-8}, {"IntermediateTol", 1.0e-6}}).intermediate_tol == 1.0e-6);
+  CHECK(Parse({{"Tol", 1.0e-8}, {"IntermediateTol", 1.0e-10}}).intermediate_tol == 1.0e-8);
+}
+
 TEST_CASE("Config Magnetostatic InactivePorts", "[config][Serial]")
 {
   auto MixedConfig = []()
@@ -1385,9 +1426,12 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(iodata.solver.linear.pc_mat_shifted == 0);
     CHECK(iodata.solver.linear.mg_smooth_aux == 0);
     CHECK(iodata.solver.linear.ams_singular_op == 0);
+    CHECK(iodata.solver.linear.strumpack_selective_inversion == 0);
     CHECK(iodata.solver.linear.amg_agg_coarsen == 1);
     CHECK(iodata.solver.linear.ams_max_it == 1);
+    CHECK(iodata.solver.linear.ams_smooth_it == 1);
     CHECK(iodata.solver.linear.mg_cycle_it == 1);
+    CHECK_FALSE(iodata.solver.linear.always_error_estimation);
     CHECK(GetPreconditionerMatrixSymmetry(iodata) == MatrixSymmetry::SPD);
 
     // ConcretizeDefaults should write resolved values back to JSON.
@@ -1402,7 +1446,9 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(j_linear["AMSSingularOperator"].get<int>() == 0);
     CHECK(j_linear["AMGAggressiveCoarsening"].get<int>() == 1);
     CHECK(j_linear["AMSMaxIts"].get<int>() == 1);
+    CHECK(j_linear["AMSSmoothIts"].get<int>() == 1);
     CHECK(j_linear["MGCycleIts"].get<int>() == 1);
+    CHECK(j_linear["AlwaysComputeErrorEstimation"].get<bool>() == false);
   }
 
   SECTION("Omitted Output resolves to default and concretizes (issue #745)")
@@ -1436,6 +1482,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(iodata.solver.linear.krylov_solver == KrylovSolver::CG);
     CHECK(iodata.solver.linear.ams_singular_op == 1);
     CHECK(iodata.solver.linear.ams_max_it == 1);
+    CHECK(iodata.solver.linear.ams_smooth_it == 8);
     CHECK(iodata.solver.linear.mg_cycle_it == 1);
     CHECK(GetPreconditionerMatrixSymmetry(iodata) == MatrixSymmetry::SPD);
 
@@ -1443,6 +1490,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(config["Solver"]["Linear"]["Type"].get<std::string>() == "AMS");
     CHECK(config["Solver"]["Linear"]["AMSSingularOperator"].get<int>() == 1);
     CHECK(config["Solver"]["Linear"]["AMSMaxIts"].get<int>() == 1);
+    CHECK(config["Solver"]["Linear"]["AMSSmoothIts"].get<int>() == 8);
     CHECK(config["Solver"]["Linear"]["MGCycleIts"].get<int>() == 1);
     CHECK(config["Solver"]["Magnetostatic"]["InactivePorts"] == "Open");
   }
@@ -1534,6 +1582,92 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(config["Solver"]["Linear"]["AMSMaxIts"].get<int>() == 5);
   }
 
+  SECTION("mg_smooth_order is adaptive for second-order eigenmode problems")
+  {
+    json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver", {{"Order", 2}, {"Eigenmode", {{"Target", 1.0}}}}}};
+
+    IoData iodata1(config, false);
+    CHECK(iodata1.solver.linear.mg_smooth_order == 4);
+    CHECK(iodata1.solver.linear.mg_smooth_order_max == 8);
+
+    // The order is chosen at runtime, so the resolved config leaves it unspecified.
+    json resolved = IoData::ConcretizeDefaults(iodata1, config);
+    CHECK_FALSE(resolved["Solver"]["Linear"].contains("MGSmoothOrder"));
+    IoData iodata2(resolved, false);
+    CHECK(iodata2.solver.linear.mg_smooth_order == 4);
+    CHECK(iodata2.solver.linear.mg_smooth_order_max == 8);
+
+    // An explicit order is used as is.
+    config["Solver"]["Linear"]["MGSmoothOrder"] = 4;
+    IoData iodata3(config, false);
+    CHECK(iodata3.solver.linear.mg_smooth_order == 4);
+    CHECK(iodata3.solver.linear.mg_smooth_order_max == 4);
+
+    // Other problem types and orders use a fixed order.
+    config["Solver"]["Linear"].erase("MGSmoothOrder");
+    config["Solver"]["Order"] = 3;
+    IoData iodata4(config, false);
+    CHECK(iodata4.solver.linear.mg_smooth_order == 6);
+    CHECK(iodata4.solver.linear.mg_smooth_order_max == 6);
+    config["Problem"]["Type"] = "Electrostatic";
+    config["Solver"]["Order"] = 2;
+    IoData iodata5(config, false);
+    CHECK(iodata5.solver.linear.mg_smooth_order == 4);
+    CHECK(iodata5.solver.linear.mg_smooth_order_max == 4);
+  }
+
+  SECTION("auxiliary space smoothing order")
+  {
+    json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver", {{"Order", 2}, {"Eigenmode", {{"Target", 1.0}}}}}};
+
+    // By default the auxiliary space smoother follows the (runtime) primary order.
+    IoData iodata1(config, false);
+    CHECK(iodata1.solver.linear.mg_smooth_order_aux == -1);
+    json resolved = IoData::ConcretizeDefaults(iodata1, config);
+    CHECK_FALSE(resolved["Solver"]["Linear"].contains("MGAuxiliarySmoothOrder"));
+
+    // With the exact complex coarse solve it uses max(2 p, 4).
+    config["Solver"]["Linear"]["ComplexCoarseSolve"] = true;
+    IoData iodata2(config, false);
+    CHECK(iodata2.solver.linear.mg_smooth_order_aux == 4);
+    resolved = IoData::ConcretizeDefaults(iodata2, config);
+    CHECK(resolved["Solver"]["Linear"]["MGAuxiliarySmoothOrder"].get<int>() == 4);
+    config["Solver"]["Order"] = 3;
+    IoData iodata3(config, false);
+    CHECK(iodata3.solver.linear.mg_smooth_order_aux == 6);
+
+    // An explicit order is used as is.
+    config["Solver"]["Linear"]["MGAuxiliarySmoothOrder"] = 2;
+    IoData iodata4(config, false);
+    CHECK(iodata4.solver.linear.mg_smooth_order_aux == 2);
+  }
+
+  SECTION("single-precision smoothing")
+  {
+    json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver", {{"Order", 2}, {"Eigenmode", {{"Target", 1.0}}}}}};
+    IoData iodata1(config, false);
+    CHECK(iodata1.solver.linear.mg_smooth_single);
+    json resolved = IoData::ConcretizeDefaults(iodata1, config);
+    CHECK(resolved["Solver"]["Linear"]["MGSmoothSinglePrecision"].get<bool>());
+    config["Solver"]["Linear"]["MGSmoothSinglePrecision"] = false;
+    IoData iodata2(config, false);
+    CHECK_FALSE(iodata2.solver.linear.mg_smooth_single);
+    resolved = IoData::ConcretizeDefaults(iodata2, config);
+    CHECK_FALSE(resolved["Solver"]["Linear"]["MGSmoothSinglePrecision"].get<bool>());
+  }
+
   SECTION("max_size defaults to max_it")
   {
     json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
@@ -1586,6 +1720,77 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(j_linear["ColumnOrdering"].get<std::string>() == "Default");
   }
 
+  SECTION("Driven resolves InitialGuess to true for uniform and adaptive sweeps")
+  {
+    auto make_config = [](bool adaptive)
+    {
+      json driven = {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.1}};
+      if (adaptive)
+      {
+        driven["AdaptiveTol"] = 1.0e-3;
+      }
+      return json{{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                  {"Model", {{"Mesh", "test.msh"}}},
+                  {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                  {"Boundaries", {{"WavePort", {{{"Index", 1}, {"Attributes", {2}}}}}}},
+                  {"Solver", {{"Driven", driven}}}};
+    };
+    for (bool adaptive : {false, true})
+    {
+      INFO("adaptive = " << adaptive);
+      json config = make_config(adaptive);
+      IoData iodata(config, false);
+      CHECK(iodata.solver.linear.initial_guess == 1);
+      CHECK(iodata.solver.linear.strumpack_selective_inversion == 0);
+      config = IoData::ConcretizeDefaults(iodata, config);
+      CHECK(config["Solver"]["Linear"]["InitialGuess"].get<int>() == 1);
+      CHECK_FALSE(config["Solver"]["Linear"]["STRUMPACKSelectiveInversion"].get<bool>());
+
+      // An explicit false is kept.
+      config = make_config(adaptive);
+      config["Solver"]["Linear"] = {{"InitialGuess", false}};
+      IoData iodata_off(config, false);
+      CHECK(iodata_off.solver.linear.initial_guess == 0);
+    }
+  }
+
+  SECTION("Driven resolves CoarseReuseTol by sweep type")
+  {
+    auto make_config = [](bool adaptive)
+    {
+      json driven = {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.1}};
+      if (adaptive)
+      {
+        driven["AdaptiveTol"] = 1.0e-3;
+      }
+      return json{{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                  {"Model", {{"Mesh", "test.msh"}}},
+                  {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                  {"Boundaries", {{"WavePort", {{{"Index", 1}, {"Attributes", {2}}}}}}},
+                  {"Solver", {{"Driven", driven}}}};
+    };
+    for (bool adaptive : {false, true})
+    {
+      INFO("adaptive = " << adaptive);
+      const double resolved = adaptive ? 0.0 : 0.05;
+      json config = make_config(adaptive);
+      IoData iodata(config, false);
+      CHECK(iodata.solver.driven.coarse_reuse_tol == resolved);
+      config = IoData::ConcretizeDefaults(iodata, config);
+      CHECK(config["Solver"]["Driven"]["CoarseReuseTol"].get<double>() == resolved);
+      CHECK(ValidateConfig(config).empty());
+
+      // An explicit value always wins, including 0 for a uniform sweep.
+      for (double tol : {0.0, 0.02})
+      {
+        config = make_config(adaptive);
+        config["Solver"]["Driven"]["CoarseReuseTol"] = tol;
+        IoData iodata_explicit(config, false);
+        CHECK(iodata_explicit.solver.driven.coarse_reuse_tol == tol);
+      }
+    }
+  }
+
   SECTION("Transient resolves Type DEFAULT to GeneralizedAlpha")
   {
     json config = {
@@ -1599,6 +1804,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
 
     IoData iodata(config, false);
     CHECK(iodata.solver.transient.type == TimeSteppingScheme::GEN_ALPHA);
+    CHECK(iodata.solver.linear.strumpack_selective_inversion == 1);
 
     config = IoData::ConcretizeDefaults(iodata, config);
     auto &j_transient = config["Solver"]["Transient"];
@@ -1621,7 +1827,9 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
                    {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
 
     IoData iodata(config, false);
+    CHECK(iodata.solver.linear.strumpack_selective_inversion == 1);
     config = IoData::ConcretizeDefaults(iodata, config);
+    CHECK(config["Solver"]["Linear"]["STRUMPACKSelectiveInversion"].get<bool>());
     auto &j_eigen = config["Solver"]["Eigenmode"];
 
     CHECK(j_eigen["Tol"].get<double>() == Catch::Approx(1.0e-6));
@@ -1632,6 +1840,17 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(j_eigen["StartVector"].get<bool>() == true);
     CHECK(j_eigen["StartVectorConstant"].get<bool>() == false);
     CHECK(j_eigen["MassOrthogonal"].get<bool>() == false);
+
+    // An explicit false is kept.
+    json config_off = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                       {"Model", {{"Mesh", "test.msh"}}},
+                       {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                       {"Boundaries", json::object()},
+                       {"Solver",
+                        {{"Eigenmode", {{"Target", 1.0}}},
+                         {"Linear", {{"STRUMPACKSelectiveInversion", false}}}}}};
+    IoData iodata_off(config_off, false);
+    CHECK(iodata_off.solver.linear.strumpack_selective_inversion == 0);
   }
 
   SECTION("Round-trip: resolved config validates and re-parses identically")
@@ -1670,7 +1889,9 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     CHECK(l2.mg_cycle_it == l1.mg_cycle_it);
     CHECK(l2.ams_singular_op == l1.ams_singular_op);
     CHECK(l2.ams_max_it == l1.ams_max_it);
+    CHECK(l2.ams_smooth_it == l1.ams_smooth_it);
     CHECK(l2.amg_agg_coarsen == l1.amg_agg_coarsen);
+    CHECK(l2.always_error_estimation == l1.always_error_estimation);
     CHECK(l2.reorder_reuse == l1.reorder_reuse);
     CHECK(l2.pc_side == l1.pc_side);
     CHECK(l2.sym_factorization == l1.sym_factorization);

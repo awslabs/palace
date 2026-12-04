@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:4-2-0",
+  "$id": "urn:palace:schema:5-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2338,7 +2338,7 @@
       "oneOf": [
         {
           "const": "Default",
-          "description": "Use the sparse direct solver's default column ordering."
+          "description": "Use the parallel PT-Scotch ordering for `\"STRUMPACK\"` built with PT-Scotch (distributed separators on at most 256 processes, METIS for the subgraph of each process), and the sparse direct solver's default column ordering otherwise."
         },
         {
           "const": "METIS",
@@ -2346,7 +2346,8 @@
         },
         {
           "const": "ParMETIS",
-          "description": "Use ParMETIS column ordering."
+          "description": "Deprecated: same as `\"METIS\"`, since *Palace* no longer depends on ParMETIS.",
+          "x-palace-deprecated": true
         },
         {
           "const": "Scotch",
@@ -2431,12 +2432,12 @@
         },
         "MaxSize": {
           "type": "integer",
-          "description": "Maximum subspace dimension for the eigenvalue solver. If omitted, Palace uses `max(2 \u00d7 N, N + 15)`.",
+          "description": "Maximum subspace dimension for the eigenvalue solver. If omitted, Palace uses `max(3 \u00d7 N, N + 28)` for `N` \u2265 6 with the SLEPc solver and [`\"MinQ\"`](@ref config-solver-eigenmode-minq) > 0.5, which keeps the strongly damped Ritz values that a larger subspace captures from stalling the convergence, except with the `\"SLP\"` nonlinear solver, and `max(2 \u00d7 N, N + 15)` otherwise.",
           "exclusiveMinimum": 0
         },
         "N": {
           "type": "integer",
-          "description": "Number of eigenvalues to compute.",
+          "description": "Number of eigenvalues to compute. The SLEPc solver often converges more eigenpairs, which are written to `eig.csv` as well, except with the relaxation of the linear solver tolerance (see [`\"LinearSolverRelaxation\"`](@ref config-solver-eigenmode-linearsolverrelaxation)).",
           "exclusiveMinimum": 0,
           "default": 1
         },
@@ -2471,6 +2472,38 @@
           "type": "boolean",
           "description": "Use a constant start vector instead of a random one.",
           "default": false,
+          "x-palace-advanced": true
+        },
+        "WarmStart": {
+          "type": "boolean",
+          "description": "For adaptive mesh refinement, start the eigenvalue solver of each adaptation iteration from the eigenvectors of the previous one: the start vector combines them, transferred to the refined and rebalanced mesh, with a small component of the random (or constant) start vector. Only used with [`\"StartVector\"`](@ref config-solver-eigenmode-startvector) and nonconformal refinement ([`/Model/Refinement/Nonconformal`](@ref config-model-refinement-nonconformal)). The eigenvectors are kept in a discontinuous vector L2 space between the iterations. The warm start is skipped when the previous solve converged within its first Krylov cycle, and the linear solves of the first Krylov cycle of a warm-started solve use `1e-2` times [`/Solver/Linear/Tol`](@ref config-solver-linear-tol) (not below `1e-12`).",
+          "default": true,
+          "x-palace-advanced": true
+        },
+        "LinearSolverRelaxation": {
+          "type": "number",
+          "description": "Constant `c` for relaxing the tolerance of the linear solves as the requested eigenpairs converge (inexact shift-and-invert): after each restart of the SLEPc Krylov-Schur solver, the relative tolerance of the linear solver becomes the smallest `c' \u00d7 Tol / r` over the requested eigenpairs not converged yet, with `r` the error estimate of the eigenpair and `c' = min(c, 0.01 gap / ratio)`, where `gap` is the relative distance of its transformed eigenvalue to the nearest other one and `ratio` that of the largest transformed eigenvalue to its own, bounded by [`/Solver/Linear/Tol`](@ref config-solver-linear-tol) from below and by `1e-4` from above. A solve which ends with a requested eigenpair whose backward error exceeds twice the tolerance, or with fewer converged eigenpairs than requested, is repeated without relaxation. Only the `N` requested eigenpairs are then written to `eig.csv`, since further converged eigenpairs can be less accurate. `0` disables the relaxation. Only used by the SLEPc Krylov-Schur solver (linear problems, and quadratic ones with [`\"PEPLinear\"`](@ref config-solver-eigenmode-peplinear)), except with the `\"SLP\"` nonlinear solver.",
+          "minimum": 0.0,
+          "default": 0,
+          "x-palace-advanced": true
+        },
+        "MinQ": {
+          "type": "number",
+          "description": "Minimum quality factor `Q = |\u03c9| / (2 Im{\u03c9})` of the eigenmodes searched for in problems with damping: strongly damped modes with lower `Q`, and growing modes with `|Q|` < 10, are excluded from the search region, so that their Ritz values, which converge slowly, cannot stall the convergence of the others. Values \u2264 0.5 disable the restriction (every damped mode has `Q` \u2265 0.5). Only used by the SLEPc solver, except with the `\"SLP\"` nonlinear solver.",
+          "minimum": 0.0,
+          "default": 0.54,
+          "x-palace-advanced": true
+        },
+        "IntermediateTol": {
+          "type": "number",
+          "description": "Relative convergence tolerance for the eigenvalue solver in the adaptation iterations before the last one, whose eigenvectors only drive the mesh refinement (see [`/Model/Refinement`](@ref config-model-refinement)). The last iteration, known from [`/Model/Refinement/MaxIts`](@ref config-model-refinement-maxits) and [`/Model/Refinement/MaxSize`](@ref config-model-refinement-maxsize), uses [`\"Tol\"`](@ref config-solver-eigenmode-tol); when the error indicator ends the adaptation earlier ([`/Model/Refinement/Tol`](@ref config-model-refinement-tol)), the solve is repeated on the final mesh with the final tolerances. The results of the intermediate iterations (written with [`/Model/Refinement/SaveAdaptIterations`](@ref config-model-refinement-saveadaptiterations)) are only as accurate as these tolerances. Looser tolerances can change the refinement slightly, and therefore the final mesh and results. If omitted, Palace uses `\"Tol\"`, and values below it have no effect. See also [`\"IntermediateLinearSolverTol\"`](@ref config-solver-eigenmode-intermediatelinearsolvertol).",
+          "exclusiveMinimum": 0.0,
+          "x-palace-advanced": true
+        },
+        "IntermediateLinearSolverTol": {
+          "type": "number",
+          "description": "Relative tolerance of the linear solver in the adaptation iterations before the last one, see [`\"IntermediateTol\"`](@ref config-solver-eigenmode-intermediatetol). If omitted, Palace uses [`/Solver/Linear/Tol`](@ref config-solver-linear-tol), and values below it have no effect.",
+          "exclusiveMinimum": 0.0,
           "x-palace-advanced": true
         },
         "MassOrthogonal": {
@@ -2613,6 +2646,11 @@
           "description": "Number of consecutive samples satisfying the error tolerance required to declare convergence of the adaptive sampling algorithm.",
           "exclusiveMinimum": 0,
           "default": 2
+        },
+        "CoarseReuseTol": {
+          "type": "number",
+          "description": "Relative frequency distance within which the linear solver of a frequency sweep reuses the coarse-level sparse direct factorization of the multigrid preconditioner computed at an earlier frequency, instead of factoring the coarse level again. A solve with a reused factorization still converges to [`/Linear/Tol`](@ref config-solver-linear-tol); when it needs 50% more iterations than the solve at the factored frequency, the coarse level is factored again and the solve continues. Only used when the preconditioner is geometric multigrid with more than one level (see [`/Linear/MGMaxLevels`](@ref config-solver-linear-mgmaxlevels)). An explicit value applies to both uniform and adaptive sweeps, and `0.0` disables reuse. If omitted, Palace uses `0.05` for uniform sweeps and `0.0` for adaptive sweeps ([`\"AdaptiveTol\"`](@ref config-solver-driven-adaptivetol) > 0), whose samples are rarely that close and whose choice of samples a different coarse solve can change.",
+          "minimum": 0.0
         },
         "AdaptiveGSOrthogonalization": {
           "$ref": "#/$defs/Orthogonalization",
@@ -2972,9 +3010,23 @@
           "description": "Maximum Krylov space size for GMRES/FGMRES. If omitted, Palace uses [`MaxIts`](@ref config-solver-linear-maxits).",
           "exclusiveMinimum": 0
         },
+        "StagnationIts": {
+          "type": "integer",
+          "description": "GMRES/FGMRES stop when the residual norm decreased by less than the relative fraction [`StagnationTol`](@ref config-solver-linear-stagnationtol) over the last `StagnationIts` iterations: the solve has reached the accuracy attainable for the preconditioned system, and further iterations would not change the solution. `0` disables the test.",
+          "minimum": 0,
+          "default": 100,
+          "x-palace-advanced": true
+        },
+        "StagnationTol": {
+          "type": "number",
+          "description": "Relative residual decrease over [`StagnationIts`](@ref config-solver-linear-stagnationits) iterations below which GMRES/FGMRES stop.",
+          "minimum": 0.0,
+          "default": 1.0e-3,
+          "x-palace-advanced": true
+        },
         "InitialGuess": {
           "type": "boolean",
-          "description": "Use the previous solution as an initial guess for the iterative solver. If omitted, Palace enables this for driven simulations without adaptive frequency sweep, transient simulations, electrostatics, and magnetostatics, and disables it otherwise.",
+          "description": "Use the previous solution as an initial guess for the iterative solver. For adaptive frequency sweeps, the initial guess of each sampled solve is the reduced-order model solution at that frequency. If omitted, Palace enables this for driven simulations, transient simulations, electrostatics, and magnetostatics, and disables it otherwise.",
           "x-palace-advanced": true
         },
         "MGMaxLevels": {
@@ -3010,7 +3062,12 @@
         },
         "MGSmoothOrder": {
           "type": "integer",
-          "description": "Polynomial smoothing order for geometric multigrid. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
+          "description": "Polynomial smoothing order for geometric multigrid. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`, except when [`/Problem/Type`](@ref config-problem-type) is `\"Eigenmode\"` and the solution order is 2: then, order 8 is used on multigrid levels whose shifted operator is estimated at setup to be nearly positive semi-definite.",
+          "exclusiveMinimum": 0
+        },
+        "MGAuxiliarySmoothOrder": {
+          "type": "integer",
+          "description": "Polynomial smoothing order in the auxiliary (gradient) space of the distributive relaxation smoother for geometric multigrid, which is used with [`\"MGAuxiliarySmoother\"`](@ref config-solver-linear-mgauxiliarysmoother). If omitted, Palace uses `max(2 \u00d7 solution order, 4)` with [`ComplexCoarseSolve`](@ref config-solver-linear-complexcoarsesolve), where this order needs no more linear solver iterations than the order of the primary space smoother and makes each iteration cheaper, and the order of the primary space smoother (see [`\"MGSmoothOrder\"`](@ref config-solver-linear-mgsmoothorder)) otherwise.",
           "exclusiveMinimum": 0
         },
         "MGSmoothEigScaleMax": {
@@ -3030,6 +3087,12 @@
         "MGSmoothChebyshev4th": {
           "type": "boolean",
           "description": "Use 4th-kind Chebyshev polynomial smoother.",
+          "default": true,
+          "x-palace-advanced": true
+        },
+        "MGSmoothSinglePrecision": {
+          "type": "boolean",
+          "description": "For frequency domain and transient simulations on CPUs, apply the operator of each geometric multigrid level to the search directions of its Chebyshev smoother through single-precision element matrices, and store the element matrices of the auxiliary space operators in single precision. The residuals of the smoothed iterates are computed in double precision, as are the coarsest level and the system matrix, so the preconditioner changes at the level of single-precision rounding. Imaginary volume terms below single-precision accuracy relative to the real part, such as dielectric loss tangents below `1e-6`, are left out of the single-precision applications. The element matrices take additional memory and setup time (about 5 kB and 0.2 ms per tetrahedron at order 3, 16 kB and 0.5 ms at order 4).",
           "default": true,
           "x-palace-advanced": true
         },
@@ -3064,12 +3127,12 @@
         },
         "ColumnOrdering": {
           "$ref": "#/$defs/SymbolicFactorization",
-          "description": "Column ordering algorithm for sparse direct solvers. If omitted, Palace uses the sparse direct solver's default ordering.",
+          "description": "Column ordering algorithm for sparse direct solvers. If omitted, Palace orders `\"STRUMPACK\"` problems in parallel when STRUMPACK is built with PT-Scotch (PT-Scotch separators on at most 256 processes, METIS for the subgraph of each process) and otherwise uses the sparse direct solver's default ordering. `\"STRUMPACK-MP\"` ignores it and always orders with METIS.",
           "x-palace-advanced": true
         },
         "STRUMPACKCompressionType": {
           "$ref": "#/$defs/SparseCompression",
-          "description": "STRUMPACK compression type.",
+          "description": "STRUMPACK compression type. `\"STRUMPACK-MP\"` ignores it and does not compress.",
           "x-palace-advanced": true
         },
         "STRUMPACKCompressionTol": {
@@ -3091,6 +3154,11 @@
           "description": "Number of butterfly levels for STRUMPACK HODLR compression.",
           "minimum": 0,
           "default": 1,
+          "x-palace-advanced": true
+        },
+        "STRUMPACKSelectiveInversion": {
+          "type": "boolean",
+          "description": "Store the inverses of the separator blocks of the distributed fronts of STRUMPACK (selective inversion), so that the solves with a factorization use matrix products instead of distributed triangular solves; blocks with a 1-norm condition number above 9e10 keep their triangular solves. The inverses add about 10-30% to the time of each factorization and pay off only over many solves with it. If omitted, Palace enables this for eigenmode, boundary mode, and transient simulations, and disables it for driven, electrostatic, and magnetostatic simulations, where each factorization serves the Krylov solve of one frequency or of the sources. Has an effect only with a STRUMPACK built with Palace's selective inversion patch (superbuild or Spack), and none with `\"STRUMPACK-MP\"`, which never applies the selective inversion.",
           "x-palace-advanced": true
         },
         "SuperLU3DCommunicator": {
@@ -3126,6 +3194,11 @@
           "description": "Number of AMS iterations per preconditioner application when geometric multigrid is enabled (`\"MGMaxLevels\"` > 1). If omitted, Palace uses [`/Solver/Order`](@ref config-solver-order).",
           "exclusiveMinimum": 0
         },
+        "AMSSmoothIts": {
+          "type": "integer",
+          "description": "Number of smoothing sweeps on the Nédélec space in each AMS iteration when AMS is the coarse solver of geometric multigrid (`\"MGMaxLevels\"` > 1). If omitted, Palace uses 8 when [`\"AMSSingularOperator\"`](@ref config-solver-linear-amssingularoperator) is enabled (by default, magnetostatic simulations without superconductor boundaries) and [`\"MGSmoothIts\"`](@ref config-solver-linear-mgsmoothits) otherwise.",
+          "exclusiveMinimum": 0
+        },
         "DivFreeTol": {
           "type": "number",
           "description": "Relative tolerance for divergence-free cleaning used in the eigenmode simulation type. Ignored when a nonzero Floquet wave vector is specified or when a nonzero [LondonDepth](@ref config-domains-materials-londondepth) is used.",
@@ -3153,6 +3226,11 @@
         "EstimatorMG": {
           "type": "boolean",
           "description": "When `true`, uses a multigrid preconditioner with AMG coarse solve for the error estimator linear solver instead of Jacobi. The flux recovery on meshes with uncracked interior boundaries with boundary conditions, which is discontinuous across them, always uses Jacobi.",
+          "default": false
+        },
+        "AlwaysComputeErrorEstimation": {
+          "type": "boolean",
+          "description": "When `true`, computes the flux-recovery error indicator after each solve even without adaptive mesh refinement, and writes it to `error-indicators.csv` and to the `Indicator` (ParaView) or `indicator` (grid function) field of the final output. Adaptive mesh refinement ([`/Model/Refinement/MaxIts`](@ref config-model-refinement-maxits) > 0, except for transient simulations, which do not support it) computes it for every solve except the one after the last refinement allowed by `MaxIts`, which ends the adaptation whatever its value; `true` computes it there as well, so that the final mesh is checked against [`/Model/Refinement/Tol`](@ref config-model-refinement-tol).",
           "default": false
         },
         "GSOrthogonalization": {

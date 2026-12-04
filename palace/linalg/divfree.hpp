@@ -51,6 +51,9 @@ private:
   // Linear solver for the projected linear system (Gᵀ M G) y = x.
   std::unique_ptr<BaseKspSolver<OperType>> ksp;
 
+  // Counter id for the number of projections.
+  int perf_projections;
+
   // Workspace objects for solver application.
   mutable VecType psi, rhs;
 
@@ -67,6 +70,13 @@ public:
 
   // Same, with relative tolerance tol for the solve instead of the one set at construction.
   void Mult(VecType &y, double tol) const;
+
+  // Same, for the solution of a linear system whose right-hand side is divergence-free (or
+  // a combination of such a solution with projected vectors), as in a shift-and-invert
+  // eigensolver with a projected basis. Its divergence only comes from the error of the
+  // linear solve, so a relative tolerance of 10⁻³ (or the one set at construction, if
+  // larger) removes it to well below that error instead of to machine precision.
+  void MultSolveOutput(VecType &y) const;
 
   void Mult(const VecType &x, VecType &y) const
   {

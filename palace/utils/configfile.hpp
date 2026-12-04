@@ -919,6 +919,11 @@ public:
   // Memory required for adaptive sampling convergence.
   std::size_t adaptive_memory = 2;
 
+  // Relative frequency distance within which a frequency sweep reuses the coarse-level
+  // factorization of the preconditioner computed at an earlier frequency (0 disables it;
+  // negative: 0.05 for uniform sweeps and 0 for adaptive ones).
+  double coarse_reuse_tol = -1.0;
+
   // Gram-Schmidt orthogonalization used in PROM construction, separate from linear solver
   // orthogonalization option. Default to CGS2 for higher quality.
   Orthogonalization adaptive_solver_gs_orthog_type = Orthogonalization::CGS2;
@@ -962,6 +967,24 @@ public:
   // Compute and set a starting vector for the eigenvalue solver.
   bool init_v0 = true;
   bool init_v0_const = false;
+
+  // For adaptive mesh refinement, compute the starting vector of each adaptation iteration
+  // from the eigenvectors of the previous one, transferred to the refined mesh.
+  bool warm_start = true;
+
+  // Constant c for relaxing the linear solver tolerance as the wanted eigenpairs converge
+  // (SLEPc Krylov-Schur solver only, 0 disables).
+  double linear_relaxation = 0.0;
+
+  // Minimum quality factor of the eigenvalues searched for in problems with damping (SLEPc
+  // only, values ≤ 0.5 disable the restriction).
+  double min_q = 0.54;
+
+  // Eigenvalue and linear solver tolerances for the adaptation iterations before the last
+  // one, whose eigenvectors only drive the mesh refinement. A value < 0 will use the
+  // default (the eigenvalue and linear solver tolerances of the last iteration).
+  double intermediate_tol = -1.0;
+  double intermediate_linear_tol = -1.0;
 
   // Orthogonalize basis vectors using a mass matrix inner product, instead of generating
   // using a standard ℓ² (Euclidean) norm.
@@ -1122,6 +1145,11 @@ public:
   // Maximum Krylov space dimension for GMRES/FGMRES iterative solvers.
   int max_size = -1;
 
+  // GMRES/FGMRES stop when the residual norm decreased by less than the relative fraction
+  // stagnation_tol over the last stagnation_it iterations (0 disables the test).
+  int stagnation_it = 100;
+  double stagnation_tol = 1.0e-3;
+
   // Reuse previous solution as initial guess for Krylov solvers.
   int initial_guess = -1;
 
@@ -1150,6 +1178,15 @@ public:
   // Order of polynomial smoothing for geometric multigrid.
   int mg_smooth_order = -1;
 
+  // Maximum order of polynomial smoothing for geometric multigrid. If larger than
+  // mg_smooth_order, it is used on levels whose operator is nearly positive semi-definite.
+  int mg_smooth_order_max = -1;
+
+  // Order of polynomial smoothing in the auxiliary (gradient) space of the distributive
+  // relaxation smoother for geometric multigrid. If not positive, the order chosen for the
+  // primary space is used.
+  int mg_smooth_order_aux = -1;
+
   // Safety factors for eigenvalue estimates associated with Chebyshev smoothing for
   // geometric multigrid.
   double mg_smooth_sf_max = 1.0;
@@ -1158,6 +1195,11 @@ public:
   // Smooth based on 4th-kind Chebyshev polynomials for geometric multigrid, otherwise
   // use standard 1st-kind polynomials.
   bool mg_smooth_cheby_4th = true;
+
+  // Use single-precision element matrices for the operator applications to the Chebyshev
+  // search directions on the geometric multigrid levels and for the auxiliary space
+  // operators (frequency domain and transient simulations, CPU only).
+  bool mg_smooth_single = true;
 
   // For frequency domain applications, precondition linear systems with a real-valued
   // approximation to the system matrix.
@@ -1193,6 +1235,10 @@ public:
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
 
+  // Selective inversion of the distributed separator blocks of STRUMPACK. Default is -1
+  // (resolved per problem type in IoData).
+  int strumpack_selective_inversion = -1;
+
   // Option to enable 3D process grid for SuperLU_DIST solver.
   bool superlu_3d = false;
 
@@ -1217,6 +1263,10 @@ public:
   // Maximum number of iterations of the AMS solver.
   int ams_max_it = -1;
 
+  // Number of smoothing sweeps on the Nedelec space in each AMS iteration, when AMS is the
+  // coarse solver of geometric multigrid.
+  int ams_smooth_it = -1;
+
   // Relative tolerance for solving linear systems in divergence-free projector.
   double divfree_tol = 1.0e-12;
 
@@ -1232,6 +1282,10 @@ public:
   // Use geometric multigrid + AMG for error estimator linear solver preconditioner (instead
   // of just Jacobi).
   bool estimator_mg = false;
+
+  // Compute the error indicator after each solve even without adaptive mesh refinement,
+  // which always computes it.
+  bool always_error_estimation = false;
 
   // Enable different variants of Gram-Schmidt orthogonalization for GMRES/FGMRES iterative
   // solvers and SLEPc eigenvalue solver.
