@@ -472,6 +472,21 @@ def jgap_class(build):
     return v
 
 
+GAP_CHECK_PLAN, NOT_SAMPLED = "gap-check-plan.json", "NOT SAMPLED"   # P10BC-R80 (2): the plan step's decision, the cause
+
+
+def gap_check_not_sampled(mdir):
+    """P10BC-R80 (2): the gap check record of a class model whose leg the chip's sample did not plan (the plan step's
+    MODEL_DIR/GAP_CHECK_PLAN with cause NOT SAMPLED): cause, rule, the model's place and gap in the sample, the sample
+    file's sha256; None where the plan recorded no such decision (then a missing leg is refused, NL-R13)."""
+    p = os.path.join(mdir, GAP_CHECK_PLAN)
+    d = load(p) if os.path.isfile(p) else {}
+    if d.get("cause") != NOT_SAMPLED or d.get("sampled") is not False:
+        return None
+    return {"cause": NOT_SAMPLED, "rule": d["rule"], "order": d["order"], "gap_um": d["gap_um"],
+            "sample_sha256": d["sample_sha256"], "words": GAP_CHECK_WORDS, "types": {}}
+
+
 def check_gap_rows(g):
     """the gap check mesh's measured rows (jgap.gap_counts) with each row's size_um the CHECK's box size (the record's
     boxes, recipe.gap_boxes at GAP_CHECK_DIVISOR: gap / 8), not the polygon set's gap / 4 that gap_counts repeats
@@ -656,9 +671,12 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     libd = {"dir": os.path.join(mdir, "lib"), "slots_n": len(lib["slots"]), "owned": lib["owned_slots"],
             "layers": st["interface_layers"], "substrate": st["substrate_permittivity"]}
     if jgap_class(build):                             # NL-R13, R14: the class's gap check and MA's named uncertainty
-        if cause is None and not check:
+        unsampled = gap_check_not_sampled(mdir) if not check else None   # P10BC-R80 (2): the leg on a sample
+        if cause is None and not check and unsampled is None:
             raise InputRefused("GAP-CHECK: an entry of the junction-gap class without its gap check leg (NL-R13)")
-        if cause is None:
+        if cause is None and unsampled is not None:
+            conv_rec["gap_check"] = unsampled
+        elif cause is None:
             conv_rec["gap_check"], bad = gap_check_record(build, check[0], rows[0], drive, libd["slots_n"])
             if bad:                                   # beyond SA's or MS's bar: NOT-BUILT, cause CONVERGENCE
                 cause, chain = "CONVERGENCE", ["gapcheck:%s:%+.4f%%" % (t, 100.0 * conv_rec["gap_check"]["types"][t]["summed"])

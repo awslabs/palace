@@ -11,12 +11,14 @@ walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-4"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+RECIPE_VERSION = "p10b-recipe-5"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
 # one merge): the clip of a cut that leaves the device (P10BC-R43) and the legs' EstimatorTol 1.0 (P10BC-R76: a setting
-# of the legs' configuration, measured to move no owned energy beyond 9.2e-13: named in the same version).
+# of the legs' configuration, measured to move no owned energy beyond 9.2e-13: named in the same version); 5 (the builders'
+# second follow-up, part 2; one raise for its merge): the gap check leg on a sample of the class (P10BC-R80 (2)) and the
+# legs' EstimatorMG false (P10BC-R80 (3)).
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -58,7 +60,8 @@ ROW_LAW, ROW_LAW_JGAP = "nested", "today"
 # of decision 2447 was base + B11) and THE GAP'S SIZE gap / 4 (the cut's) at EVERY corner level (the mesher's gap field
 # 'fixed'): the gap is meshed AT MOST at gap / 4 at every level (binding at r; at a finer level the band may already be
 # finer: the gap's measured floor edge is recorded at each level, jgap.gap_counts); a box whose size falls below the level's
-# radial r is NOT-BUILT, MESH-GATE, chain word GAP-BAND, before any mesh (JG-R18). NL-R13 THE GAP CHECK LEG on every entry of the class: one more
+# radial r is NOT-BUILT, MESH-GATE, chain word GAP-BAND, before any mesh (JG-R18). NL-R13 THE GAP CHECK LEG (planned on a sample of the class:
+# P10BC-R80 (2), devcut.buildlist.gap_check_sample; the check mesh made for every class model): one more
 # thick mesh at the BASE level, B11 on, with the B8 sizes halved (gap / 8: the mesher's divisor field GAP_CHECK_DIVISOR, the GAP-BAND
 # refusal alike), solved once like the base leg; per Type the relative change v(gap / 8) / v(gap / 4) - 1 in the entry's
 # convergence record; beyond SA's or MS's bar the entry is NOT-BUILT, cause CONVERGENCE; MA's recorded, failing no entry.

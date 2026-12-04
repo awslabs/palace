@@ -97,3 +97,19 @@ def write(path, rows):
     """the build list as the driver reads it (tab-separated, no header, the columns above)."""
     with open(path, "w") as f:
         f.write("".join("\t".join(str(r[c]) for c in COLUMNS) + "\n" for r in rows))
+
+
+# P10BC-R80 (2): THE GAP CHECK LEG ON A SAMPLE of the junction-gap class (the recipe, B11 with gap / 4 at every level and the
+# check mesh at gap / 8, stays): the leg is planned for the narrowest-gap class model of each chip and every eighth class
+# model in build order; the others carry the record with the cause NOT SAMPLED (entry.gap_check_not_sampled).
+GAP_SAMPLE_EVERY = 8
+GAP_SAMPLE_RULE = "P10BC-R80 (2): the narrowest-gap class model of the chip and every eighth class model in build order"
+
+
+def gap_check_sample(gaps):
+    """the positions (in build order) of ONE chip's class models whose gap check leg is planned, from GAPS (each model's
+    narrowest gap, um, in build order): 0, 8, 16, ... (the first, the ninth, ...) and the narrowest gap's first model."""
+    if not gaps:
+        return set()
+    narrow = min(range(len(gaps)), key=lambda k: (gaps[k], k))
+    return set(range(0, len(gaps), GAP_SAMPLE_EVERY)) | {narrow}

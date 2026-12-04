@@ -150,6 +150,21 @@ class EntryWriter(unittest.TestCase):
             entry.write_entry(prob, dict(plan, legs=keep(plan["legs"], "name")), keep(legs, "leg"), b,
                               t.replace("/b0001", "/b0002"))
 
+    def test_a_class_entry_whose_leg_the_sample_did_not_plan_is_stored_not_sampled(self):
+        """P10BC-R80 (2): the plan step's record (cause NOT SAMPLED) lets the class's entry be stored without its gap
+        check leg, the record in records/convergence.json gap_check; a record that says SAMPLED does not."""
+        se.write_model(self.tmp, ("base", "cr2", "gapcheck"), gap_scale={"SA": 1.0, "MS": 1.0, "MA": 1.0})
+        rec = {"model": "m", "order": 3, "gap_um": 0.2, "sampled": True, "rule": "r", "sample": "s.json",
+               "sample_sha256": "5" * 64, "cause": None}
+        se.dump(os.path.join(self.tmp, "m", entry.GAP_CHECK_PLAN), rec)
+        with self.assertRaisesRegex(entry.InputRefused, "GAP-CHECK"):
+            self.write(("base", "cr2"), "THEORY", raw=True)
+        se.dump(os.path.join(self.tmp, "m", entry.GAP_CHECK_PLAN), dict(rec, sampled=False, cause="NOT SAMPLED"))
+        word, _, _ = self.write(("base", "cr2"), "THEORY")
+        self.assertEqual((word, self.convergence_json()["gap_check"]), ("STORED", {
+            "cause": "NOT SAMPLED", "rule": "r", "order": 3, "gap_um": 0.2, "sample_sha256": "5" * 64,
+            "words": "an indicator, not a bound", "types": {}}))
+
     def test_a_leg_that_ended_at_its_limit_makes_the_model_not_built_never_open(self):
         """M13 (P10BC-R14): a NUMBER with the end word and the node-h; the basis stored, no response."""
         word, _, sha = self.write(("base", "cr2"), "THEORY", words={"cr2": "LIMIT"})
