@@ -64,6 +64,11 @@ mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
       !mesh.GetNodes() || mesh.GetNodes()->FESpace()->GetMaxElementOrder() == 1;
   if (linear && mesh.GetElement(element)->GetGeometryType() == mfem::Geometry::TETRAHEDRON)
   {
+    // Its corners from the nodes (WalkVertex) hold for continuous Nodes only: on
+    // discontinuous (periodic) Nodes WalkVertex would read MFEM's vertex array.
+    MFEM_VERIFY(!mesh.GetNodes() || !mesh.GetNodes()->FESpace()->IsDGSpace(),
+                "ExtendedReference reads continuous Nodes only: a mesh with discontinuous "
+                "(periodic) Nodes is not extended (ruling P7-R58)!");
     const int *v = mesh.GetElement(element)->GetVertices();
     const auto v0 = WalkVertex(mesh, v[0]);  // the walk's vertex read (ruling P7-R47)
     std::array<std::array<double, 3>, 4> e;  // the three edges from v0, then the point

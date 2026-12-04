@@ -268,7 +268,8 @@ ProjectPlacedWalls(const WalkedWalls &walked, const std::vector<Placement> &bloc
                    std::span<const mfem::ParGridFunction *const> fields, MPI_Comm comm);
 
 // The reference coordinates of `point` in `element`, the cell's map extended beyond it
-// (defined in identificationv2placement.cpp, the second pass's).
+// (defined in identificationv2placement.cpp, the second pass's). A straight tetrahedron's
+// corners from the nodes: continuous Nodes only (discontinuous, periodic, Nodes stop).
 mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
                                          const std::array<double, 3> &point);
 

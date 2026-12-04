@@ -182,6 +182,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     bits on every rank; a walked item keeps neither its geometry nor a nearest-face record
     (only a point beyond a boundary face has one) and is freed once its results are taken;
     the tests run also on meshes with Nodes and after a parallel nonconforming refinement.
+    A mesh with discontinuous (periodic) Nodes stops the extended reference by name; a
+    placement read through a reflected reading frame is tested (ruling P7-R58).
   - IDENTIFICATION v2, PACKAGE P7, THE STORE READER FOR THE LOOKUP (ruling P6-R24 (a), (c);
     reached by unit tests only): a JSON-only read of a build (`StoreReadOptions::json_only`: the
     schema page's R1, R2 and R10, no archive opened) and a candidate's sheet-contact rows

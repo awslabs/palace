@@ -26,6 +26,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2maxwell.hpp"
 #include "models/identificationv2walk.hpp"
@@ -1730,6 +1731,45 @@ TEST_CASE(
           CHECK((!Mpi::Root(MPI_COMM_WORLD) || bits.size() == reference.size()));
         },
         refined ? std::vector<bool>{true} : std::vector<bool>{false, true});
+  }
+}
+
+TEST_CASE("IdentificationV2 walk: ExtendedReference stops on discontinuous Nodes",
+          "[identificationv2][Serial]")
+{
+  // The re-review's MINOR-2 (ruling P7-R58): a periodic tetrahedral box (periodic in x;
+  // MakePeriodic gives it discontinuous Nodes of order 1) would have its straight cell's
+  // corners read from MFEM's vertex array: stopped by name. With continuous Nodes the same
+  // cell extends as before: a point past its corner 0, away from its centroid.
+  auto tets =
+      mfem::Mesh::MakeCartesian3D(3, 3, 3, mfem::Element::TETRAHEDRON, 3.0, 3.0, 3.0);
+  mfem::Vector shift(3);
+  shift = 0.0;
+  shift(0) = 3.0;
+  auto periodic = mfem::Mesh::MakePeriodic(tets, tets.CreatePeriodicVertexMapping({shift}));
+  REQUIRE(periodic.GetNodes()->FESpace()->IsDGSpace());
+  REQUIRE(periodic.GetNodes()->FESpace()->GetMaxElementOrder() == 1);
+  mfem::ParMesh periodic_mesh(MPI_COMM_SELF, periodic);
+  CHECK_THROWS_WITH(
+      ExtendedReference(periodic_mesh, 0, {0.5, 0.5, 0.5}),
+      Catch::Matchers::ContainsSubstring("ExtendedReference reads continuous Nodes only"));
+  tets.EnsureNodes();
+  mfem::ParMesh continuous(MPI_COMM_SELF, tets);
+  const int *v = continuous.GetElement(0)->GetVertices();
+  std::array<Point3, 4> c;
+  for (int k = 0; k < 4; k++)
+  {
+    c[k] = WalkVertex(continuous, v[k]);
+  }
+  std::array<double, 3> point;
+  for (int d = 0; d < 3; d++)
+  {
+    point[d] = c[0][d] - 0.01 * ((c[0][d] + c[1][d] + c[2][d] + c[3][d]) / 4.0 - c[0][d]);
+  }
+  const auto ip = ExtendedReference(continuous, 0, point);
+  for (const double r : {ip.x, ip.y, ip.z})
+  {
+    CHECK(std::abs(r + 0.0025) <= 1.0e-12);  // the centroid's 1/4 times -0.01
   }
 }
 
