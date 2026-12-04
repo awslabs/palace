@@ -279,6 +279,25 @@ TEST_CASE("IdentificationV2 edges: the merge keeps its dropped copies' attribute
   }
 }
 
+TEST_CASE("IdentificationV2 edges: a face turning by less than alpha_F is flat",
+          "[identificationv2][Serial]")
+{
+  // Round 19i's flat test (R19I-R19; P1's owed small commit, item 20): two metal faces on
+  // the edge (0, 0, 0)-(2, 0, 0), one in z = 0, the other turning out of it by about 1e-4
+  // rad (below alpha_F = 2e-4 rad): INTERIOR, far beyond the length tolerance; by 3e-4 rad
+  // two metal half-planes not opposite: UNDECIDED. The same half-plane test is unchanged.
+  for (const double z : {1e-4, -1e-4, 3e-4})
+  {
+    CAPTURE(z);
+    BoundaryTriangles t;
+    Add(t, {0, 0, 0, 2, 0, 0, 1, -1, 0}, 3, identv2::kKindMetal);
+    Add(t, {0, 0, 0, 2, 0, 0, 1, 1, z}, 3, identv2::kKindMetal);
+    const EdgeClassification e = identv2::ClassifyBoundaryTriangles(t, 2.0, 1.9);
+    CHECK(ClassOf(e, {0, 0, 0}, {2, 0, 0}) ==
+          (std::abs(z) < 2e-4 ? identv2::kClassInterior : identv2::kClassUndecided));
+  }
+}
+
 TEST_CASE("IdentificationV2 edges: a hanging node splits the coarse edge",
           "[identificationv2][Serial]")
 {

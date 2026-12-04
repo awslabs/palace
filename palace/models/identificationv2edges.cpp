@@ -278,7 +278,12 @@ bool SameHalfPlane(const Point3 &w, const Point3 &n, double tol)
 
 // m(e), OPPOSITE and n_metal of one edge of unit direction d (design note 1.4; base 12's
 // _metal_halfplanes and _count_halfplanes) from the w of its selected incidences, in C3's
-// order.
+// order. THE FLAT TEST (OPPOSITE) by a physical angle (round 19i, R19I-R19, the measured
+// form ref13f): |w . pn| <= max(tol, alpha_F |w|) with alpha_F = 2e-4 rad, so that flat
+// faces turning by less than alpha_F are read flat whatever digits the mesh file holds; the
+// same-half-plane test keeps tol.
+constexpr double kFlatAngleRad = 2e-4;
+
 HalfPlanes CountHalfPlanes(const std::vector<Point3> &w, const Point3 &d, double tol)
 {
   HalfPlanes h;
@@ -309,7 +314,8 @@ HalfPlanes CountHalfPlanes(const std::vector<Point3> &w, const Point3 &d, double
   if (rep.size() == 2)
   {
     const Point3 pn = Cross(d, h.n_metal);
-    h.opposite = Dot(rep[1], h.n_metal) < 0.0 && std::abs(Dot(rep[1], pn)) <= tol;
+    h.opposite = Dot(rep[1], h.n_metal) < 0.0 &&
+                 std::abs(Dot(rep[1], pn)) <= std::max(tol, kFlatAngleRad * Norm(rep[1]));
   }
   return h;
 }
