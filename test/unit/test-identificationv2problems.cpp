@@ -417,9 +417,8 @@ const std::map<std::string, std::pair<int, int>> kPlanted3D = {
      {9, 4}},
     {"tied far pieces, the own one's partner 1 % apart", {9, 9}},
     {"tied far pieces, the own one's partner 1 % apart, the pair reversed", {9, 9}},
-    {"a generated corner, its strip facing within the strip's angle only (seed 1050)",
-     {10, 10}},
-    {"a generated corner, its strip facing within the strip's angle only (seed 1050), the "
+    {"a generated corner, its strip facing within theta_w only (seed 1050)", {10, 10}},
+    {"a generated corner, its strip facing within theta_w only (seed 1050), the "
      "pair reversed",
      {10, 10}},
     {"a generated taper, refused at a test point from B's ends (seed 20402)", {8, 8}},

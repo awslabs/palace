@@ -240,7 +240,7 @@ for _n, _c in (
     ("GROUND against another conductor's far edge, 1 %, a closer approach held", (9, 4)),
     ("tied far pieces, the own one's partner 1 % apart", (9, 9)),
     (
-        "a generated corner, its strip facing within the strip's angle only (seed 1050)",
+        "a generated corner, its strip facing within theta_w only (seed 1050)",
         (10, 10),
     ),
     ("a generated taper, refused at a test point from B's ends (seed 20402)", (8, 8)),

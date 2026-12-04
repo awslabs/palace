@@ -704,7 +704,7 @@ def review3d_edges():
 # named (the generator's rule for two keys of one piece count, before it may exchange them).
 _REVIEW_GENERATED = (
     (  # the review's generator, seed 1050: corner, t = 0.0175 R, role 1
-        "a generated corner, its strip facing within the strip's angle only (seed 1050)",
+        "a generated corner, its strip facing within theta_w only (seed 1050)",
         0.0175,
         "A",
         """
