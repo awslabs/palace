@@ -11,6 +11,8 @@ of a chip. A PRODUCT library (Test false, one served build a key):
   inner form of identificationv2library.hpp: c80 (K 80), j160 (K 160 JUNCTION-GAP, a facing sheet), raised (stored K 160
   above its record's 80: K-RAISED, served);
   section builds, NOT-BUILT in the empty form: s80 (no facing sheet), s160 (a facing sheet, a wall step, kappa);
+  TWO BUILDS OF ONE KEY (review 1, MAJOR-1): c80 and s80 published twice under one parent, b0001 (CONDUCTORS) then b0002
+  (MESH-GATE): SCH-R22 serves b0002; b0001 is listed, NOT SERVED (expected.json: <tag>-b0001);
   PLANTED REFUSALS, each a published build re-written in place by this script (its entry.json edited, the index re-made by
   the tool's index writer so that its sha matches): kbelow (stored K 80 below its record's 160: K-RECORD), norecord (a
   null problem: K-RECORD), ulp (a profile stamp one float off: STAMP), k160none (K 160 with K_cause NONE: STAMP), cutdiffers
@@ -44,6 +46,10 @@ EMPTY = {"box": {"lo": [], "hi": []}, "groups": [], "rep_conductors": [], "slots
          "state": "NOT-BUILT", "converted_from": None, "created_utc": UTC,
          "not_built": {"cause": "CONDUCTORS", "chain": ["cut:CONDUCTORS"], "end_words": {}, "node_h": 0.0}}
 FRAME = {"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]], "mirror": False, "z0": 0.0}
+# MAJOR-1 of review 1: one 3D key and one section key published twice (b0001 as above, then b0002 with another cause):
+# the served build is b0002 (SCH-R22), b0001 is listed and NOT SERVED.
+AGAIN = {tag: {"cause": "MESH-GATE", "chain": ["mesh:MESH-GATE"], "end_words": {}, "node_h": 0.0}
+         for tag in ("c80", "s80")}
 SHARED = ("lab", "cond", "maxdepth", "own", "dz", "cut")
 
 
@@ -106,8 +112,10 @@ S160 = {"R": 1.9, "a": 5.7, "cell": [-0.5, 1.0], "eps_sub": 11.45,
         "version": "smp-2", "walls": [["own", -3.0, -1, 0.5]]}
 
 
-def product(S, idx, fam, kind, rank, K, Kc, record_K, record_Kc, owner):
-    """a NOT-BUILT product build in the page's empty form (X1), its record the product's K, K_cause, K_grow."""
+def product(S, idx, fam, kind, rank, K, Kc, record_K, record_Kc, owner, again=None):
+    """a NOT-BUILT product build in the page's empty form (X1), its record the product's K, K_cause, K_grow. AGAIN (a
+    not_built record): the key published once more under one parent (b0001, then b0002 with that cause; SCH-R22 serves
+    the newest NOT-BUILT, b0002). Returns the names published, the newest last."""
     il = {t: {"Thickness": 0.002, "Permittivity": p} for t, p in zip(S.TYPES, (4.0, 11.45, 10.0))}
     rec = {"K": record_K, "K_cause": record_Kc, "K_grow": 1.9}
     proof = {"builder_source_sha256": "0" * 64, "trace_tool": "none (synthetic)", "trace_manifest": {}}
@@ -123,9 +131,13 @@ def product(S, idx, fam, kind, rank, K, Kc, record_K, record_Kc, owner):
     e.update(copy.deepcopy(EMPTY), rank=rank)
     e["key"] = S.key_of(e) if fam == "3D" else SMP.sha(owner)
     e["name"] = "%s/%s/%s" % ("3d" if fam == "3D" else "sections", e["key"], e["name"].split("/", 2)[2])
-    item = S.publish(STORE, idx, e, None, {"build.json": {"synthetic": "lane P6b make_store.py"}})
-    idx["Entries3D" if fam == "3D" else "Sections"].append(item)
-    return item["name"]
+    builds = [e] + ([dict(copy.deepcopy(e), not_built=again)] if again else [])
+    names = []
+    for b in builds:
+        item = S.publish(STORE, idx, b, None, {"build.json": {"synthetic": "lane P6b make_store.py"}})
+        idx["Entries3D" if fam == "3D" else "Sections"].append(item)
+        names.append(item["name"])
+    return names
 
 
 def plant(S, idx, name, edit):
@@ -180,7 +192,7 @@ def main(tool_path, out):
     idx = S.new_index({t: {"Thickness": 0.002, "Permittivity": p} for t, p in zip(S.TYPES, (4.0, 11.45, 10.0))},
                       11.45, S.PROFILE_OF_RECORD)
     idx["Test"] = False
-    exp, names = {}, {}
+    exp, names, superseded = {}, {}, {}
     plan3d = [("c80", "corner-single-vertex", 80, "NONE", 80, "NONE", problem3d(0.0)),
               ("j160", "window-junction-gap", 160, "JUNCTION-GAP", 160, "JUNCTION-GAP", problem3d(0.25, 2.0)),
               ("raised", "corner-compound", 160, "OTHER-PLANE-METAL", 80, "NONE", problem3d(0.5)),
@@ -191,12 +203,12 @@ def main(tool_path, out):
               ("cutdiffers", "corner-single-vertex", 80, "NONE", 80, "NONE", problem3d(1.75)),
               ("nooc", "corner-single-vertex", 80, "NONE", 80, "NONE", problem3d(2.0))]
     for rank, (tag, kind, K, Kc, rK, rKc, P) in enumerate(plan3d, start=1):
-        names[tag] = product(S, idx, "3D", kind, rank, K, Kc, rK, rKc, P)
+        *superseded[tag], names[tag] = product(S, idx, "3D", kind, rank, K, Kc, rK, rKc, P, AGAIN.get(tag))
         exp[tag] = {"word": "READ", "problem": expected3d(P, kind), "raised": K > rK, "record": [rK, rKc, 1.9]}
     for rank, (tag, K, Kc, rK, rKc, m) in enumerate(
             [("s80", 80, "NONE", 80, "NONE", smp(S80, -1.0)), ("s160", 160, "JUNCTION-GAP", 160, "JUNCTION-GAP",
               smp(S160, -1.5)), ("skbelow", 160, "JUNCTION-GAP", 160, "JUNCTION-GAP", smp(S80, -1.25))], start=1):
-        names[tag] = product(S, idx, "SECTION", "section", rank, K, Kc, rK, rKc, m)
+        *superseded[tag], names[tag] = product(S, idx, "SECTION", "section", rank, K, Kc, rK, rKc, m, AGAIN.get(tag))
         exp[tag] = {"word": "READ", "section": expected2d(m), "raised": K > rK, "record": [rK, rKc, 1.9]}
     for tag, word, edit in [
             ("kbelow", "K-RECORD", lambda e: e.update(K=80, K_cause="NONE")),
@@ -212,6 +224,9 @@ def main(tool_path, out):
     words = S.read_library(STORE, developer=False)[1]
     for tag, name in names.items():
         exp[tag].update(name=name, tool_word=words.get(name))
+    for tag, old in superseded.items():
+        for name in old:
+            exp[tag + "-" + name[-5:]] = {"word": "NOT SERVED", "name": name, "tool_word": words.get(name)}
     with open(os.path.join(out, "expected.json"), "w") as f:
         f.write(json.dumps(exp, sort_keys=True, indent=1, allow_nan=False) + "\n")
     rows = []

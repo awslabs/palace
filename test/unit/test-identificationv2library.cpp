@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
@@ -413,7 +414,40 @@ TEST_CASE("IdentificationV2 library: the served builds' key data of the syntheti
   const auto library =
       identv2::ReadLibrary(kP6Store / "store", identv2::StoreReadOptions{});
   REQUIRE(!library.index.refusal);
-  REQUIRE(library.entries.size() == expected.size());
+  // Review 1, MAJOR-1: the entries read are EXACTLY the index's served rows (SCH-R22), one a
+  // key; of the two keys published twice (c80, s80) the newest build b0002, never b0001.
+  const auto index = ReadJson(kP6Store / "store" / "process-library.json");
+  std::set<std::string> keys, served, read;
+  for (const char *list : {"Entries3D", "Sections"})
+  {
+    for (const auto &row : index.at(list))
+    {
+      keys.insert(std::string(list) + " " + row.at("key").get<std::string>());
+      if (row.at("served").get<bool>())
+      {
+        served.insert(row.at("name").get<std::string>());
+      }
+    }
+  }
+  for (const auto &entry : library.entries)
+  {
+    read.insert(entry.build.row.name);
+  }
+  CHECK(library.entries.size() == keys.size());
+  CHECK(read == served);
+  for (const std::string tag : {"c80", "s80"})
+  {
+    const auto name = expected.at(tag).at("name").get<std::string>();
+    CHECK(name.substr(name.size() - 5) == "b0002");
+    CHECK(read.count(name) == 1);
+    CHECK(read.count(expected.at(tag + "-b0001").at("name").get<std::string>()) == 0);
+  }
+  std::size_t listed_served = 0;
+  for (const auto &[tag, x] : expected.items())
+  {
+    listed_served += x.at("word").get<std::string>() != "NOT SERVED";
+  }
+  REQUIRE(library.entries.size() == listed_served);
   std::map<std::string, std::string> tag_of;
   for (const auto &[tag, x] : expected.items())
   {

@@ -9,6 +9,15 @@
    "kind": "corner-single-vertex",
    "name": "3d/b15d998fc530c4f9f5a81a4f4038f79a668caea1b9f80b17dedc100047f1665b/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 1,
+   "served": false,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "b75422c4d9b1658af596d827e9d5ebacf09c7a640bef04897a2f97862776a2ee",
+   "key": "b15d998fc530c4f9f5a81a4f4038f79a668caea1b9f80b17dedc100047f1665b",
+   "kind": "corner-single-vertex",
+   "name": "3d/b15d998fc530c4f9f5a81a4f4038f79a668caea1b9f80b17dedc100047f1665b/p6b-test-1/7cddf6691501a692/NONE/b0002",
+   "rank": 1,
    "served": true,
    "state": "NOT-BUILT"
   },
@@ -121,6 +130,14 @@
    "entry_json_sha256": "5a662d06ceee30f45ae6d9bd2fee1c8d7a0120bddc0af91ced3548af207735fe",
    "key": "400dad533345f103eff7bd624b496d6e3f49e2d4b82d628c74ed40e5a102e9d8",
    "name": "sections/400dad533345f103eff7bd624b496d6e3f49e2d4b82d628c74ed40e5a102e9d8/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 1,
+   "served": false,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "8fec1d98062a66ef82bdd31db6050ca9e6eb0608d3ddb89f62912a6c7ad9abc5",
+   "key": "400dad533345f103eff7bd624b496d6e3f49e2d4b82d628c74ed40e5a102e9d8",
+   "name": "sections/400dad533345f103eff7bd624b496d6e3f49e2d4b82d628c74ed40e5a102e9d8/p6b-test-1/7cddf6691501a692/NONE/b0002",
    "rank": 1,
    "served": true,
    "state": "NOT-BUILT"

@@ -660,6 +660,42 @@ TEST_CASE(
   CHECK(a.refused_serving == 0);
 }
 
+TEST_CASE("IdentificationV2 lookup: a key published twice is answered by its served build "
+          "(SCH-R22; review 1, MAJOR-1)",
+          "[identificationv2][lookup][Serial]")
+{
+  // The synthetic store of test/identificationv2/p6store/make_store.py: c80 (3D) and s80 (a
+  // section) hold b0001 (NOT-BUILT, CONDUCTORS: superseded) and b0002 (NOT-BUILT, MESH-GATE:
+  // served). A member equal to the served representative (within t) is answered by b0002.
+  const auto store = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6" / "store";
+  const auto library = ReadLibrary(store, StoreReadOptions{});
+  REQUIRE(!library.index.refusal);
+  LibraryLookup lookup(library, {}, OneContact);
+  std::size_t answered = 0;
+  for (const auto &entry : library.entries)
+  {
+    const auto &name = entry.build.row.name;
+    if (name.substr(name.size() - 5) != "b0002")
+    {
+      continue;
+    }
+    CAPTURE(name);
+    auto station = Station();
+    if (entry.section)
+    {
+      station.problem = *entry.section;
+    }
+    REQUIRE((entry.problem || entry.section));
+    const auto a = entry.problem ? lookup.Find3D(Owner(*entry.problem), OnConductor3)
+                                 : lookup.FindStation(station);
+    CHECK(LookupReasonCode(a.reason) == "NOT-BUILT");
+    CHECK(a.cause == "MESH-GATE");  // b0001's cause is CONDUCTORS
+    CHECK(a.candidates.empty());
+    answered++;
+  }
+  CHECK(answered == 2);
+}
+
 TEST_CASE("IdentificationV2 lookup: the exact turn sign",
           "[identificationv2][lookup][Serial]")
 {
