@@ -32,7 +32,7 @@ constexpr double kEps = 0x1p-53;  // the unit round-off of binary64
 // 2 |e| |f|; -e |e|; every intermediate within its result's bound): a sign of degree <= 2
 // in the differences (at most three products of two) has at most 24 terms and fits;
 // SegmentWithin's degree-4 sign may reach 1,280 terms and the clause's degree-8 signs more
-// than 10^4 (its domain caps a nonoverlapping expansion at 1,969), so those may pass the
+// than 10^4 (its domain caps a nonoverlapping expansion at 1,968), so those may pass the
 // capacity and take the heap. The longest measured on the chips' cover pairs: 42 terms.
 constexpr std::size_t kInlineTerms = 64;
 
