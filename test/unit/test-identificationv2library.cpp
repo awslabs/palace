@@ -216,7 +216,11 @@ TEST_CASE_METHOD(
   WriteFile(index_path, version5.dump(), comm);
   const auto today = at_load(config, false, false);
   const auto today_developer = at_load(config, true, false);
-  CHECK_THAT(today, ContainsSubstring("has unsupported version!"));
+  // The rows print on the root; every process stops with the check's own words.
+  if (Mpi::Root(comm))
+  {
+    CHECK_THAT(today, ContainsSubstring("has unsupported version!"));
+  }
   WriteFile(index_path, Version4Index().dump(), comm);
   // OFF: a Version-4 index is refused with today's bytes (those of any unsupported one).
   CHECK(at_load(config, false, false) == today);
