@@ -29,7 +29,7 @@ concurrency:
 env:
   # Must match the sole buildcache writer configured in palace-ci/action.yml.
   SPACK_VERSION: releases/v1.2
-  SPACK_PACKAGES_COMMIT: fd6c02f892f5b1b4564f3f26a12214fe304ac615
+  SPACK_PACKAGES_COMMIT: 83a7913e7f6e0f46b403dca3f1bba7598d3d188e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
