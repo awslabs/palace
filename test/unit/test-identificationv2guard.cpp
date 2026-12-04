@@ -383,10 +383,10 @@ TEST_CASE("IdentificationV2 guard breaks ties by the stated keys",
 TEST_CASE("IdentificationV2 site tables are keyed on the record's call strings",
           "[identificationv2][Serial]")
 {
-  // gen_sites.py's tables: the statement's 195 call strings (round 19h's classify_r10a_h
-  // 189, classify_r6_h 5, HalfTurn's derived sign) and the plane rule's one.
+  // gen_sites.py's tables: the statement's 200 call strings (round 19i's classify_r10a_i
+  // 193, classify_r6_i 6, HalfTurn's derived sign) and the plane rule's one.
   const auto &t = st::kTable;
-  CHECK(t.size() == 195);
+  CHECK(t.size() == 200);
   std::set<std::string_view> calls;
   for (std::size_t i = 0; i < t.size(); i++)
   {
@@ -395,7 +395,7 @@ TEST_CASE("IdentificationV2 site tables are keyed on the record's call strings",
     calls.insert(t[i].call);
   }
   CHECK(calls.size() == t.size());
-  CHECK(st::k10a_444_62.calls == 2);
+  CHECK(st::k10a_444_62.calls == 1);  // read once in the 19i file (10a_i:665)
   CHECK(st::k10a_177_18.rows == "10a:177:18m");
   CHECK(st::k10a_177_18r.helper == identv2::GuardHelper::kSign);
   CHECK(st::k10a_177_18r.factor == "Fw");
