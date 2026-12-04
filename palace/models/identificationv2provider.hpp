@@ -490,15 +490,15 @@ struct MemberSpans
 MemberSpans Spans(const Guard &guard, const ChainReading &reading, const ProviderMap &map,
                   std::size_t k);
 
-// THE STATUS OF A POINT (S1.43; design note 4.4; P3-R3 Q3; W-p3c-11): status14.py status_of
-// (69b0d5505d4636e0) over shares_r15.py device()'s labels (dc1395a6099f9570; sub_label,
-// shape_of, member_info): 'PLAIN' (a), 'FLAG-CTX' or 'OWN-TAIL' (e), 'WINDOW' (f), the
-// facing model 'FACE' (b), a point of a TURN member's owned piece read code 1
-// 'TURN|cls|kind|x' (the last such piece), a provided point of the first arm piece holding
-// it 'ARM|cls|kind|x' (the provider's _inside, closed: sites prov:747-749), any other
-// 'TURN' or 'OTHER' (d). As those files have them, unguarded: theta's sign, the 15-deg and
-// 1-deg roundings, the brackets' open intervals. A developer field (R5): per point its
-// label (an index of labels, in first use), per label its letter (a-f) and status word.
+// THE STATUS OF A POINT (S1.43; design note 4.4; P3-R3 Q3; W-p3c-11; round 19i FORM A,
+// R19I-R36 (4), R37, R38): shares_r15.py device()'s labels (dc1395a6099f9570) with each
+// member's status by member_status [PRi:200-229]: 'PLAIN' (a), 'FLAG-CTX' or 'OWN-TAIL'
+// (e), 'WINDOW' (f), the facing model 'FACE' (b), a point of a TURN member's owned piece
+// read code 1 'TURN|kind|x|letter' (the last such piece), a provided point of the first arm
+// piece holding it 'ARM|kind|x|letter' (the provider's _inside, closed: sites
+// prov:747-749), any other 'TURN' or 'OTHER' (d). No label carries a rounded angle. A
+// developer field (R5): per point its label (an index of labels, in first use), per label
+// its letter (a-f) and word.
 struct PointStatus
 {
   std::vector<std::string> labels, status;
@@ -507,7 +507,26 @@ struct PointStatus
 };
 PointStatus StatusOf(const Guard &guard, const ChainReading &reading,
                      const ProviderMap &map, std::span<const double> q,
-                     const ProviderReading &o, const ArmTable &table);
+                     const ProviderReading &o, const ArmTable &table,
+                     const StatementCalls &calls);
+
+// member_status(cl, ar, p) [PRi:200-229] (FORM A; sites prov:st:1-3): a providing member's
+// kind (UNMEASURED, COMPOUND, WINDOW, INHERITED, EXACT or NONE, as the map reads ar.cls), x
+// (a COMPOUND / UNMEASURED member's shape: its vertex / fillet sub-clusters' tokens in
+// chain order (a tie of positions: a fillet first), '+'-joined, the smaller of the two
+// readings; any other member its first such sub-cluster's token; a token: the sub-cluster's
+// own arm_class, '~' when inherited, the bare name when unmeasured) and its letter: EXACT b
+// iff its class is PROVEN; INHERITED c iff a bracket of its class holds the first
+// sub-cluster (a vertex bracket: of the class's side, lo < |theta| < hi by the guard);
+// COMPOUND b iff its shape is a passing row (compound_proven); WINDOW f; else d.
+struct MemberStatusReading
+{
+  std::string kind, x;
+  char letter;
+};
+MemberStatusReading MemberStatus(const Guard &guard, const Member &cl, const ArmRecord &ar,
+                                 bool metal_left, const ArmTable &table,
+                                 const StatementCalls &calls);
 
 // THE MAP'S LAYERS (identificationv2layers.cpp; rulings P3-R1, P3-R13; note 10.1, 10.4), of
 // chains in P1's order, each given by its kept nodes as rows x, y, z (statement um): per

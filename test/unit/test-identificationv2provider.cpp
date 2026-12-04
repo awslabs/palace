@@ -1192,7 +1192,8 @@ void CompareStatus(Tally &t, const RecordColumns &s, std::size_t c,
            same;
   }
   t.span_differ += !same, t.status_chains++;
-  const auto st = identv2::StatusOf(run.guard, rd, pm, q, o, identv2::StatementArmTable());
+  const auto st =
+      identv2::StatusOf(run.guard, rd, pm, q, o, identv2::StatementArmTable(), run.calls);
   SameStatus(t, s, c, q, st);
   auto want = StatusSites(s, c), got = NewCounts(before, run.sink.counts);
   if (t.moved)  // moved positions: the flips reported, not compared
@@ -2966,8 +2967,10 @@ TEST_CASE("IdentificationV2 provider needles are needles'; a needle stops by nam
 namespace
 {
 
-// The pinned answers of the status hand case (bin/c6/status_answers.py), by the point's
-// place.
+// The answers of the status hand case by the point's place: round 19h's labels
+// (bin/c6/status_answers.py) with each member's FORM A status (provider_r16_i.py
+// member_status on the product's table arms_r18.json, guard X 40 um: the lane's
+// bin/bins_r18.py; moved by R19I-R36 (4), R37: no rounded angle, the letter the member's).
 void StatusAnswers(const std::vector<double> &q, const identv2::PointStatus &st)
 {
   struct Want
@@ -2979,13 +2982,13 @@ void StatusAnswers(const std::vector<double> &q, const identv2::PointStatus &st)
   for (std::size_t i = 0; i < q.size(); i++)
   {
     const double x = q[i];
-    const Want w = x <= 10  ? Want{"ARM|V90x|EXACT|x 90", 'b', "PROVEN"}
-                   : x < 20 ? Want{"ARM|V90x|INHERITED|x 90", 'd', "UNPROVEN"}
-                   : x < 25 ? Want{"TURN|V120c|EXACT|c 120", 'd', "PROVISIONAL"}
-                   : x < 30 ? Want{"OTHER", 'd', "UNPROVEN"}
-                   : x < 40 ? Want{"ARM|COMPOUND|COMPOUND|V30c+V30x", 'b', "PROVEN"}
-                   : x < 50 ? Want{"ARM|F1x|INHERITED|x 120", 'c', "BRACKETED"}
-                   : x > 59 ? Want{"WINDOW", 'f', "window"}
+    const Want w = x <= 10               ? Want{"ARM|EXACT|V90x|b", 'b', "PROVEN"}
+                   : x < 20              ? Want{"ARM|INHERITED|V90x|d", 'd', "UNPROVEN"}
+                   : x < 25              ? Want{"TURN|EXACT|V120c|d", 'd', "UNPROVEN"}
+                   : x < 30              ? Want{"OTHER", 'd', "UNPROVEN"}
+                   : x < 40              ? Want{"ARM|COMPOUND|V30c+V30x|b", 'b', "PROVEN"}
+                   : x < 50              ? Want{"ARM|INHERITED|~V135x|c", 'c', "BRACKETED"}
+                   : x > 59              ? Want{"WINDOW", 'f', "window"}
                    : (x >= 52 && x < 54) ? Want{"FACE|", 'b', "PROVEN"}
                    : (x >= 55 && x < 56) ? Want{"FLAG-CTX", 'e', "flag"}
                    : (x >= 57 && x < 58) ? Want{"OWN-TAIL", 'e', "flag"}
@@ -3050,86 +3053,14 @@ TEST_CASE("IdentificationV2 provider status is status14's over shares_r15's labe
   }
   SiteCounts sink;
   const identv2::Guard guard(40.0, &sink);
-  const auto st = identv2::StatusOf(guard, rd, pm, q, o, identv2::StatementArmTable());
+  const auto st = identv2::StatusOf(guard, rd, pm, q, o, identv2::StatementArmTable(),
+                                    RealStatementCalls());
   StatusAnswers(q, st);
-  const std::map<std::string, std::array<long, 3>> want = {{"prov:749:12", {5, 305, 0}},
-                                                           {"prov:749:32", {5, 305, 0}},
-                                                           {"prov:749:58", {5, 305, 0}}};
-  CHECK(sink.counts == want);
-}
-
-TEST_CASE("IdentificationV2 provider status at the ties of its label's bins",
-          "[identificationv2][Serial]")
-{
-  // Rulings P3-R30, P3-R31: a sub's |theta| exactly at, one ulp below and one ulp above a
-  // tie of shares_r15's 15-deg bin (7.5, 22.5, 37.5 deg: a COMPOUND member, a V30c sub then
-  // the tie sub) and of its whole-degree angle (29.5, 30.5, 44.5, 67.5 deg: an INHERITED
-  // member of one sub); Python's round and '%.0f' (half to even) decide the label and the
-  // letter moves with it. The answers: the lane's bin/s4/tie_answers.py (the pinned label
-  // and status functions over these members).
-  struct Tie
+  for (const char *site : {"prov:749:12", "prov:749:32", "prov:749:58"})
   {
-    const char *cls;
-    double theta;
-    const char *label;
-    char letter;
-  };
-  const std::vector<Tie> ties = {
-      {"COMPOUND", 0x1.dffffffffffffp+2, "ARM|COMPOUND|COMPOUND|V0x+V30c", 'd'},
-      {"COMPOUND", 0x1.e000000000000p+2, "ARM|COMPOUND|COMPOUND|V0x+V30c", 'd'},
-      {"COMPOUND", 0x1.e000000000001p+2, "ARM|COMPOUND|COMPOUND|V15x+V30c", 'd'},
-      {"COMPOUND", 0x1.67fffffffffffp+4, "ARM|COMPOUND|COMPOUND|V15x+V30c", 'd'},
-      {"COMPOUND", 0x1.6800000000000p+4, "ARM|COMPOUND|COMPOUND|V30c+V30x", 'b'},
-      {"COMPOUND", 0x1.6800000000001p+4, "ARM|COMPOUND|COMPOUND|V30c+V30x", 'b'},
-      {"COMPOUND", 0x1.2bfffffffffffp+5, "ARM|COMPOUND|COMPOUND|V30c+V30x", 'b'},
-      {"COMPOUND", 0x1.2c00000000000p+5, "ARM|COMPOUND|COMPOUND|V30c+V30x", 'b'},
-      {"COMPOUND", 0x1.2c00000000001p+5, "ARM|COMPOUND|COMPOUND|V30c+V45x", 'd'},
-      {"V30x+", 0x1.d7fffffffffffp+4, "ARM|V30x|INHERITED|x 29", 'c'},
-      {"V30x+", 0x1.d800000000000p+4, "ARM|V30x|INHERITED|x 30", 'd'},
-      {"V30x+", 0x1.d800000000001p+4, "ARM|V30x|INHERITED|x 30", 'd'},
-      {"V45c+", -0x1.e7fffffffffffp+4, "ARM|V45c|INHERITED|c 30", 'd'},
-      {"V45c+", -0x1.e800000000000p+4, "ARM|V45c|INHERITED|c 30", 'd'},
-      {"V45c+", -0x1.e800000000001p+4, "ARM|V45c|INHERITED|c 31", 'c'},
-      {"V45c+", -0x1.63fffffffffffp+5, "ARM|V45c|INHERITED|c 44", 'c'},
-      {"V45c+", -0x1.6400000000000p+5, "ARM|V45c|INHERITED|c 44", 'c'},
-      {"V45c+", -0x1.6400000000001p+5, "ARM|V45c|INHERITED|c 45", 'd'},
-      {"V90c+", -0x1.0dfffffffffffp+6, "ARM|V90c|INHERITED|c 67", 'd'},
-      {"V90c+", -0x1.0e00000000000p+6, "ARM|V90c|INHERITED|c 68", 'c'},
-      {"V90c+", -0x1.0e00000000001p+6, "ARM|V90c|INHERITED|c 68", 'c'}};
-  const double T = 2.0 * static_cast<double>(ties.size());
-  identv2::ChainReading rd;
-  rd.atoms.T = T, rd.atoms.P = {0, 0, T, 0}, rd.atoms.s = {0, T};
-  identv2::ProviderMap pm;
-  identv2::ProviderReading o;
-  std::vector<double> q;
-  for (std::size_t k = 0; k < ties.size(); k++)
-  {
-    const bool compound = std::string(ties[k].cls) == "COMPOUND";
-    const double x0 = 2.0 * static_cast<double>(k);
-    identv2::Member m;
-    for (const double theta :
-         compound ? std::vector{-30.0, ties[k].theta} : std::vector{ties[k].theta})
-    {
-      identv2::SubCluster sb;
-      sb.a = sb.b = sb.cen = x0 + 0.5 * static_cast<double>(1 + m.subs.size());
-      sb.kind = 'V', sb.theta = theta, sb.L = 1.0;
-      m.subs.push_back(sb);
-    }
-    rd.clusters.push_back(m), pm.members.push_back(k), pm.unrolled.push_back(m);
-    pm.arms.push_back(identv2::ArmRecord{}), pm.arms.back().cls = ties[k].cls;
-    pm.pieces.push_back({x0, x0 + 2.0, 1, static_cast<int>(k)});
-    q.push_back(x0 + 1.0), o.statement.code.push_back(0), o.prov.push_back(1);
-    o.tail12.push_back(false), o.ctx12.push_back(false);
+    CHECK(sink.counts.at(site) == std::array<long, 3>{5, 305, 0});
   }
-  SiteCounts sink;
-  const identv2::Guard guard(40.0, &sink);
-  const auto st = identv2::StatusOf(guard, rd, pm, q, o, identv2::StatementArmTable());
-  for (std::size_t k = 0; k < ties.size(); k++)
-  {
-    INFO(ties[k].cls << " theta " << ties[k].theta);
-    CHECK(st.labels[st.label[k]] == ties[k].label);
-    CHECK(st.letter[st.label[k]] == ties[k].letter);
-  }
+  CHECK(sink.counts.at("prov:st:1")[0] == 1);  // sort_by records a list of two or more
 }
 
 namespace
@@ -3411,4 +3342,193 @@ TEST_CASE("IdentificationV2 provider the coded factors on the focus 208 fillet",
       }
     }
   }
+}
+
+namespace
+{
+
+// test_provider_r16_i.py _status: member_status (and the 'class' risk) of the member that
+// holds the corner (a vertex / fillet sub-cluster within 2 deg of th; the largest such).
+std::pair<std::string, bool> CornerStatus(const std::vector<double> &P, bool closed,
+                                          bool ml, double th)
+{
+  const auto pp = ProvidePoly(P, closed, ml);
+  std::size_t best = 0;
+  std::pair<std::string, bool> out;
+  for (std::size_t k = 0; k < pp.map.unrolled.size(); k++)
+  {
+    std::size_t n = 0;
+    bool near = false;
+    for (const auto &sb : pp.map.unrolled[k].subs)
+    {
+      const bool vf = sb.kind == 'V' || sb.kind == 'F';
+      n += vf ? 1 : 0, near = near || (vf && std::abs(std::abs(sb.theta) - th) < 2.0);
+    }
+    if (near && (best == 0 || n > best))
+    {
+      const auto st = identv2::MemberStatus(
+          identv2::Guard(pp.X), pp.map.unrolled[k], pp.map.arms[k], pp.reading.metal_left,
+          identv2::StatementArmTable(), RealStatementCalls());
+      best = n,
+      out = {st.kind + "|" + st.x + "|" + st.letter, pp.map.risks[k].count("class") > 0};
+    }
+  }
+  return out;
+}
+
+// test_provider_r16_i.py _builds: a lone vertex or a jog (+theta, then -theta 3 R on) with
+// 0.5-R chords at the chip offset, built four ways: exact, every coordinate to 10 digits,
+// reversed (metal on the other side), and closed into a loop restarted a third along.
+std::map<std::string, std::pair<std::string, bool>> CornerBuilds(bool jog, double th,
+                                                                 bool cvx)
+{
+  namespace pl = identv2::polylines;
+  const double R = identv2::kRStatementUm, sgn = cvx ? 1.0 : -1.0;
+  const double t = th * (std::numbers::pi / 180.0) * sgn;
+  std::vector<pl::Corner> pts = {{-15 * R, 0.0}, {0.0, 0.0}};
+  pts.push_back(jog ? pl::Corner{3 * R * std::cos(t), 3 * R * std::sin(t)}
+                    : pl::Corner{15 * R * std::cos(t), 15 * R * std::sin(t)});
+  if (jog)
+  {
+    pts.push_back({3 * R * std::cos(t) + 15 * R, 3 * R * std::sin(t)});
+  }
+  const auto P0 = pl::Moved(pl::Poly(pts, false), pl::kOffX, pl::kOffY);
+  auto loop = pts;
+  loop.push_back({pts.back()[0] + 0.0, pts.back()[1] + -40 * R * sgn});
+  loop.push_back({pts.front()[0] + 0.0, pts.front()[1] + -40 * R * sgn});
+  const auto Lp = pl::Moved(pl::Poly(loop, true), pl::kOffX, pl::kOffY);
+  auto P10 = P0, Pr = P0, Ls = Lp;
+  for (double &v : P10)
+  {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.10g", v);
+    v = std::strtod(buf, nullptr);
+  }
+  for (std::size_t i = 0; i < P0.size(); i += 2)  // P0[::-1]
+  {
+    Pr[i] = P0[P0.size() - 2 - i], Pr[i + 1] = P0[P0.size() - 1 - i];
+  }
+  const std::size_t n = Lp.size() / 2, k = n / 3;  // np.roll(Lp, -(len(Lp) // 3), 0)
+  for (std::size_t i = 0; i < n; i++)
+  {
+    Ls[2 * i] = Lp[2 * ((i + k) % n)], Ls[2 * i + 1] = Lp[2 * ((i + k) % n) + 1];
+  }
+  return {{"exact", CornerStatus(P0, false, true, th)},
+          {"digits10", CornerStatus(P10, false, true, th)},
+          {"reversed", CornerStatus(Pr, false, false, th)},
+          {"restarted", CornerStatus(Ls, true, true, th)}};
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 provider the former ties read alike in three builds",
+          "[identificationv2][Serial]")
+{
+  // Proof case 16, test_provider_r16_i.py
+  // test_bins_the_former_ties_read_alike_in_all_three_ builds (FORM A; R19I-R37 (2) as
+  // amended by R19I-R38): at the former ties of the 15-deg bin and the whole-degree
+  // bracket, every build reads one status; the answers are provider_r16_i.py's on the
+  // product's table (the lane's bin/bins_r18.py).
+  struct Case
+  {
+    bool jog;
+    double th;
+    bool cvx;
+    const char *want;
+  };
+  const std::vector<Case> cases = {{false, 22.5, true, "INHERITED|~V30x|c"},
+                                   {false, 37.5, true, "INHERITED|~V45x|d"},
+                                   {false, 67.5, true, "INHERITED|~V90x|c"},
+                                   {false, 67.5, false, "EXACT|V67c|b"},
+                                   {false, 29.5, true, "EXACT|V30x|b"},
+                                   {false, 30.5, false, "EXACT|V30c|b"},
+                                   {false, 44.5, true, "EXACT|V45x|b"},
+                                   {true, 22.5, true, "COMPOUND|~V30c+~V30x|d"},
+                                   {true, 37.5, true, "COMPOUND|~V45c+~V45x|d"},
+                                   {true, 67.5, true, "COMPOUND|V67c+~V90x|d"},
+                                   {true, 67.5, false, "COMPOUND|V67c+~V90x|d"},
+                                   {true, 29.5, true, "COMPOUND|V30c+V30x|b"},
+                                   {true, 30.5, false, "COMPOUND|V30c+V30x|b"},
+                                   {true, 44.5, true, "COMPOUND|V45c+V45x|d"},
+                                   {true, 30.0, true, "COMPOUND|V30c+V30x|b"}};
+  for (const auto &c : cases)
+  {
+    INFO((c.jog ? "jog " : "lone ") << c.th << (c.cvx ? " convex" : " concave"));
+    for (const auto &[build, got] : CornerBuilds(c.jog, c.th, c.cvx))
+    {
+      INFO(build);
+      CHECK(got.first == c.want);
+      CHECK_FALSE(got.second);
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 provider a class edge is decided by the guard",
+          "[identificationv2][Serial]")
+{
+  // Proof case 17, test_provider_r16_i.py test_bins_a_class_edge_is_decided_by_the_guard_
+  // and_banded_at_10_digits (R19I-R38): at 25 / 35 deg convex and 62.5 deg concave the
+  // exact, reversed and restarted builds read one status (the guard's fixed side); the
+  // 10-digit build may read the other class (the named limit L-10D) but its member is
+  // inside the provider's class band (risk 'class'). Answers: bin/bins_r18.py on the
+  // product's table.
+  struct Case
+  {
+    bool jog;
+    double th;
+    bool cvx;
+    const char *exact, *digits10;
+  };
+  const std::vector<Case> cases = {
+      {false, 25.0, true, "EXACT|V30x|b", "INHERITED|~V30x|c"},
+      {false, 35.0, true, "EXACT|V30x|b", "INHERITED|~V45x|d"},
+      {false, 62.5, false, "EXACT|V67c|b", "EXACT|V67c|b"},
+      {true, 25.0, true, "COMPOUND|V30c+V30x|b", "COMPOUND|~V30c+~V30x|d"},
+      {true, 35.0, true, "COMPOUND|V30c+V30x|b", "COMPOUND|V30c+~V45x|d"},
+      {true, 62.5, false, "COMPOUND|V60x+V67c|d", "COMPOUND|V60x+V67c|d"}};
+  for (const auto &c : cases)
+  {
+    INFO((c.jog ? "jog " : "lone ") << c.th << (c.cvx ? " convex" : " concave"));
+    const auto got = CornerBuilds(c.jog, c.th, c.cvx);
+    for (const char *build : {"exact", "reversed", "restarted"})
+    {
+      INFO(build);
+      CHECK(got.at(build).first == c.exact);
+      CHECK(got.at(build).second);
+    }
+    CHECK(got.at("digits10").first == c.digits10);
+    CHECK(got.at("digits10").second);
+  }
+}
+
+TEST_CASE("IdentificationV2 provider an asymmetric compound has one order",
+          "[identificationv2][Serial]")
+{
+  // Proof case 18, test_provider_r16_i.py test_bins_an_asymmetric_compound_has_one_order_
+  // under_reversal: +30 deg, then -45 deg 3 R on: as drawn and reversed one COMPOUND shape,
+  // the smaller of its two readings, of two different tokens.
+  namespace pl = identv2::polylines;
+  const double R = identv2::kRStatementUm, t1 = 30.0 * (std::numbers::pi / 180.0),
+               t2 = -45.0 * (std::numbers::pi / 180.0);
+  const pl::Corner d = {3 * R * std::cos(t1), 3 * R * std::sin(t1)};
+  const auto P0 = pl::Moved(
+      pl::Poly({{-15 * R, 0.0},
+                {0.0, 0.0},
+                d,
+                {d[0] + 15 * R * std::cos(t1 + t2), d[1] + 15 * R * std::sin(t1 + t2)}},
+               false),
+      pl::kOffX, pl::kOffY);
+  std::vector<double> Pr(P0.size());
+  for (std::size_t i = 0; i < P0.size(); i += 2)
+  {
+    Pr[i] = P0[P0.size() - 2 - i], Pr[i + 1] = P0[P0.size() - 1 - i];
+  }
+  const auto a = CornerStatus(P0, false, true, 30.0).first;
+  const auto b = CornerStatus(Pr, false, false, 30.0).first;
+  CHECK(a == b);
+  REQUIRE(a.starts_with("COMPOUND|"));
+  const std::string x = a.substr(9, a.rfind('|') - 9);
+  const auto plus = x.find('+');
+  REQUIRE(plus != std::string::npos);
+  CHECK(x.substr(0, plus) != x.substr(plus + 1));
 }

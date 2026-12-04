@@ -1172,119 +1172,93 @@ MemberSpans Spans(const Guard &guard, const ChainReading &reading, const Provide
 namespace
 {
 
-// shares_r15.py sub_label's angle and side, '%.0f' of its angle and shape_of's '15-deg
-// bins' part (Python's round: half to even) of one vertex or fillet sub-cluster.
-bool SubConvex(const SubCluster &sb, bool metal_left)
+// member_status's tokens [PRi:210-214] (site prov:st:1): a vertex / fillet sub-cluster's
+// token is its own arm_class ('~' inherited; the bare name unmeasured); the shape: the
+// tokens by position (a tie within the guard: a fillet first), '+'-joined, the smaller of
+// the two readings; first: the first such sub-cluster's token (read again, as the file).
+std::pair<std::string, std::string> StatusTokens(const Guard &guard,
+                                                 std::span<const SubCluster *const> subs,
+                                                 bool metal_left, const ArmTable &table,
+                                                 const StatementCalls &calls, bool shape)
 {
-  return (sb.theta > 0) == metal_left;
-}
-std::string Deg0(double deg)
-{
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.0f", deg);
-  return buf;
-}
-std::string ShapePart(const SubCluster &sb, bool metal_left)
-{
-  const auto bin = static_cast<long>(std::nearbyint(std::abs(sb.theta) / 15.0));
-  return std::string(1, sb.kind) + std::to_string(15 * bin) +
-         (SubConvex(sb, metal_left) ? "x" : "c");
+  const auto token = [&](const SubCluster &sb)
+  {
+    const auto c = ArmClassOf(guard, ArmSubOf(sb), metal_left, table, calls);
+    return !c.arm ? c.name : (c.inherited ? "~" : "") + c.name;
+  };
+  std::vector<double> a;
+  std::transform(subs.begin(), subs.end(), std::back_inserter(a),
+                 [](auto *s) { return s->a; });
+  std::string f, r;
+  const auto order =
+      guard.SortBy(S::kprov_st_1, a, [&](std::size_t u, std::size_t v)
+                   { return (subs[u]->kind != 'F') < (subs[v]->kind != 'F'); });
+  for (std::size_t i = 0; i < order.size(); i++)
+  {
+    const std::string t = token(*subs[order[i]]);
+    f += (i ? "+" : "") + t, r = t + (i ? "+" : "") + r;
+  }
+  return {std::min(f, r), shape || subs.empty() ? std::string() : token(*subs.front())};
 }
 
-// shape_of(subs, metal_left): the vertex and fillet sub-clusters in chain order (Python's
-// stable sort by a), '+'-joined, the smaller of the two readings.
-std::string ShapeOf(const Member &cl, bool metal_left)
+}  // namespace
+
+MemberStatusReading MemberStatus(const Guard &guard, const Member &cl, const ArmRecord &ar,
+                                 bool metal_left, const ArmTable &table,
+                                 const StatementCalls &calls)
 {
-  std::vector<const SubCluster *> s;
+  const std::string cls = ar.cls.value_or("").empty() ? "NONE" : *ar.cls;
+  const std::string kind = ar.unmeas               ? "UNMEASURED"
+                           : cls == "COMPOUND"     ? "COMPOUND"
+                           : cls == "WINDOW-CLASS" ? "WINDOW"
+                           : cls.back() == '+'     ? "INHERITED"
+                           : cls != "NONE"         ? "EXACT"
+                                                   : "NONE";
+  std::vector<const SubCluster *> subs;
   for (const SubCluster &sb : cl.subs)
   {
-    s.push_back(&sb);
+    subs.insert(subs.end(), sb.kind == 'V' || sb.kind == 'F' ? 1 : 0, &sb);
   }
-  std::stable_sort(s.begin(), s.end(), [](auto *x, auto *y) { return x->a < y->a; });
-  std::vector<std::string> p;
-  for (const SubCluster *sb : s)
-  {
-    if (sb->kind == 'V' || sb->kind == 'F')
-    {
-      p.push_back(ShapePart(*sb, metal_left));
-    }
-  }
-  std::string f, r;
-  for (std::size_t i = 0; i < p.size(); i++)
-  {
-    f += (i ? "+" : "") + p[i];
-    r += (i ? "+" : "") + p[p.size() - 1 - i];
-  }
-  return std::min(f, r);
-}
-
-// member_info(cl, ar, metal_left)'s class (its '+' stripped) and kind and the label's last
-// part, the shape or the first vertex or fillet's side and angle [shares_r15.py:185-186].
-std::string MemberLabel(const char *prefix, const Member &cl, const ArmRecord &ar,
-                        bool metal_left)
-{
-  std::string cls = ar.cls.value_or("");
-  cls = cls.empty() ? "NONE" : cls;
-  const char *kind = ar.unmeas               ? "UNMEASURED"
-                     : cls == "COMPOUND"     ? "COMPOUND"
-                     : cls == "WINDOW-CLASS" ? "WINDOW"
-                     : cls.back() == '+'     ? "INHERITED"
-                     : cls != "NONE"         ? "EXACT"
-                                             : "NONE";
-  cls.erase(cls.find_last_not_of('+') + 1);
-  const std::string k = kind;
-  std::string x;
-  for (std::size_t i = 0;
-       i < cl.subs.size() && x.empty() && k != "COMPOUND" && k != "UNMEASURED"; i++)
-  {
-    const SubCluster &sb = cl.subs[i];
-    if (sb.kind == 'V' || sb.kind == 'F')
-    {
-      x = std::string(SubConvex(sb, metal_left) ? "x " : "c ") + Deg0(std::abs(sb.theta));
-    }
-  }
-  x = (k == "COMPOUND" || k == "UNMEASURED") ? ShapeOf(cl, metal_left) : x;
-  return std::string(prefix) + "|" + cls + "|" + k + "|" + x;
-}
-
-// status14.py status_of's member part: the class's status (EXACT), a bracket (INHERITED:
-// its side and '%.0f' angle in the bracket's open interval, or a bracket of another kind),
-// the proven compound shapes (COMPOUND), a window-class member's window.
-std::pair<char, std::string> KindStatus(const std::string &cls, const std::string &kind,
-                                        const std::string &x, const ArmTable &table)
-{
-  if (kind == "WINDOW")
-  {
-    return {'f', "window"};
-  }
+  const bool shape = kind == "COMPOUND" || kind == "UNMEASURED";
+  auto [joined, first] = StatusTokens(guard, subs, metal_left, table, calls, shape);
+  const std::string x = shape ? joined : first;
+  const std::string base = cls.substr(0, cls.find_last_not_of('+') + 1);
+  const ArmClass *c = table.Find(base);
   if (kind == "EXACT")
   {
-    const ArmClass *c = table.Find(cls);
-    const std::string st = c ? c->status : "UNPROVEN";
-    return {st == "PROVEN" ? 'b' : 'd', st};
+    return {kind, x, c && c->status == "PROVEN" ? 'b' : 'd'};
   }
-  if (kind == "INHERITED")
+  if (kind == "INHERITED" && !subs.empty())
   {
-    const std::optional<double> ang =
-        x.empty() ? std::nullopt : std::optional(std::stod(x.substr(x.find(' ') + 1)));
-    const bool cvx = x.starts_with("x");
-    for (const ArmBracket &b : table.brackets)
-    {
-      if (b.cls == cls &&
-          (b.kind != "V" || (ang && b.convex == cvx && b.lo < *ang && *ang < b.hi)))
-      {
-        return {'c', "BRACKETED"};
-      }
-    }
-    return {'d', "UNPROVEN"};
+    const double th = std::abs(subs.front()->theta);
+    const auto F = subs.front()->F_theta;
+    const bool held = std::any_of(
+        table.brackets.begin(), table.brackets.end(),
+        [&](const ArmBracket &b)
+        {
+          return b.cls == base &&
+                 (b.kind != "V" ||
+                  (c && b.convex == c->convex &&
+                   guard.Cmp(S::kprov_st_2, b.lo, CmpOp::kLt, th, std::nullopt, 0.0, F) &&
+                   guard.Cmp(S::kprov_st_3, th, CmpOp::kLt, b.hi, std::nullopt, 0.0, F)));
+        });
+    return {kind, x, held ? 'c' : 'd'};
   }
   const auto &cp = table.compound_proven;
-  const bool proven = kind == "COMPOUND" && std::find(cp.begin(), cp.end(), x) != cp.end();
-  return proven ? std::pair{'b', "PROVEN"} : std::pair{'d', "UNPROVEN"};
+  if (kind == "COMPOUND")
+  {
+    return {kind, x, std::find(cp.begin(), cp.end(), x) != cp.end() ? 'b' : 'd'};
+  }
+  return {kind, x, kind == "WINDOW" ? 'f' : 'd'};
 }
 
-// status14.py status_of(label, ...) [l.24-55]: the letter and the status word.
-std::pair<char, std::string> LabelStatus(const std::string &lab, const ArmTable &table)
+namespace
+{
+
+// status14.py status_of(label, ...) [l.24-55] on the labels that are no member's, and a
+// member's label ('ARM|' or 'TURN|' kind|x|letter, FORM A) by its own letter: the letter
+// and the status word.
+std::pair<char, std::string> LabelStatus(const std::string &lab)
 {
   if (lab == "PLAIN" || lab == "OWN-TAIL" || lab == "FLAG-CTX" || lab == "WINDOW")
   {
@@ -1300,21 +1274,24 @@ std::pair<char, std::string> LabelStatus(const std::string &lab, const ArmTable 
   {
     return {'d', "UNPROVEN"};
   }
-  const std::size_t p1 = lab.find('|'), p2 = lab.find('|', p1 + 1),
-                    p3 = lab.find('|', p2 + 1);
-  const std::string cls = lab.substr(p1 + 1, p2 - p1 - 1),
-                    kind = lab.substr(p2 + 1, p3 - p2 - 1), x = lab.substr(p3 + 1);
-  return KindStatus(cls, kind, x, table);
+  const char letter = lab.back();
+  return {letter, letter == 'b'   ? "PROVEN"
+                  : letter == 'c' ? "BRACKETED"
+                  : letter == 'f' ? "window"
+                                  : "UNPROVEN"};
 }
 
 // device()'s piece scan [shares_r15.py:163-186]: a TURN member's owned piece labels its
 // code-1 points (a later piece over an earlier), an arm piece its unlabelled provided
 // points (the first piece holding a point); the provider's _inside closed at both ends.
+// Each labelling member's status read once, in member order (np.unique; FORM A).
 void PieceLabels(const Guard &guard, const ChainReading &reading, const ProviderMap &map,
-                 std::span<const double> q, const ProviderReading &o,
-                 std::vector<std::string> &lab)
+                 std::span<const double> q, const ProviderReading &o, const ArmTable &table,
+                 const StatementCalls &calls, std::vector<std::string> &lab)
 {
   const auto &code = o.statement.code;
+  std::vector<int> member(q.size(), -1);
+  std::vector<std::string> prefix(q.size());
   for (const ProviderPiece &pc : map.pieces)
   {
     const Member *cl = pc.member >= 0 ? &map.unrolled[pc.member] : nullptr;
@@ -1325,22 +1302,35 @@ void PieceLabels(const Guard &guard, const ChainReading &reading, const Provider
     }
     const auto in =
         Inside(guard, q, pc.a, pc.b, reading.atoms.T, reading.atoms.closed, true);
-    std::string key;
     for (std::size_t i = 0; i < q.size(); i++)
     {
-      if (in[i] && (turn ? code[i] == 1 : o.prov[i] == 1 && lab[i].empty()))
+      if (in[i] &&
+          (turn ? code[i] == 1 : o.prov[i] == 1 && lab[i].empty() && member[i] < 0))
       {
-        key = key.empty() ? MemberLabel(turn ? "TURN" : "ARM", *cl, map.arms[pc.member],
-                                        reading.metal_left)
-                          : key;
-        lab[i] = key;
+        member[i] = pc.member, prefix[i] = turn ? "TURN|" : "ARM|";
       }
     }
+  }
+  std::map<int, std::string> status;  // kind|x|letter of each labelling member
+  for (const int k : member)
+  {
+    status.insert(status.end(), {k, ""});
+  }
+  for (auto &[k, text] : status)
+  {
+    const auto st = k < 0 ? MemberStatusReading{}
+                          : MemberStatus(guard, map.unrolled[k], map.arms[k],
+                                         reading.metal_left, table, calls);
+    text = st.kind + "|" + st.x + "|" + std::string(1, st.letter);
+  }
+  for (std::size_t i = 0; i < q.size(); i++)
+  {
+    lab[i] = member[i] < 0 ? lab[i] : prefix[i] + status.at(member[i]);
   }
 }
 
 // The labels in first use, their letters and words (status_of), each point's label.
-PointStatus StatusTable(const std::vector<std::string> &lab, const ArmTable &table)
+PointStatus StatusTable(const std::vector<std::string> &lab)
 {
   PointStatus st;
   std::map<std::string, int> index;
@@ -1349,7 +1339,7 @@ PointStatus StatusTable(const std::vector<std::string> &lab, const ArmTable &tab
     const auto [it, added] = index.try_emplace(l, static_cast<int>(st.labels.size()));
     if (added)
     {
-      const auto [letter, word] = LabelStatus(l, table);
+      const auto [letter, word] = LabelStatus(l);
       st.labels.push_back(l), st.letter.push_back(letter), st.status.push_back(word);
     }
     st.label.push_back(it->second);
@@ -1361,7 +1351,8 @@ PointStatus StatusTable(const std::vector<std::string> &lab, const ArmTable &tab
 
 PointStatus StatusOf(const Guard &guard, const ChainReading &reading,
                      const ProviderMap &map, std::span<const double> q,
-                     const ProviderReading &o, const ArmTable &table)
+                     const ProviderReading &o, const ArmTable &table,
+                     const StatementCalls &calls)
 {
   const auto &code = o.statement.code;
   std::vector<std::string> lab(q.size());
@@ -1375,12 +1366,12 @@ PointStatus StatusOf(const Guard &guard, const ChainReading &reading,
              : o.tail12[i]  ? "OWN-TAIL"
                             : "PLAIN";
   }
-  PieceLabels(guard, reading, map, q, o, lab);
+  PieceLabels(guard, reading, map, q, o, table, calls, lab);
   for (std::size_t i = 0; i < q.size(); i++)
   {
     lab[i] = !lab[i].empty() ? lab[i] : (o.prov[i] == 3 ? "FACE|" : "OTHER");
   }
-  return StatusTable(lab, table);
+  return StatusTable(lab);
 }
 
 }  // namespace palace::identv2
