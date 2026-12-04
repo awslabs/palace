@@ -97,6 +97,9 @@ struct NamedStop
 };
 inline constexpr std::string_view kStopOwnerListPartition = "OWNER-LIST-PARTITION";
 inline constexpr std::string_view kStopCanonicalKeyTie = "CANONICAL-KEY-TIE";
+// C19: the exactly summed span lengths equal |Gamma| to this relative bar (design
+// note 3.2), and a whole loop's station weights its L_c (6.7 (0)).
+inline constexpr double kLengthSumRelativeBar = 1e-12;
 
 // THE LOAD CHECK (design note 3.2, 7.2; C19, C28; P4-R11, R28): on every kept chain the
 // spans, ordered by t0 by exact comparison, cover the chain with no gap and no overlap:

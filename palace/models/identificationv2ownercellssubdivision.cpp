@@ -690,7 +690,8 @@ void AppendElementSamples(const ElementCells &cells, const PieceRules &rules,
     AppendRegionSamples(p.cut.region, p.cut.sign, rules, s);
     for (const auto &q : s)
     {
-      samples.push_back({p.triangle, q.x, q.weight, p.cut.owner, p.cut.tie});
+      samples.push_back(
+          {p.triangle, q.x, q.weight, p.cut.owner, p.cut.tie, p.cut.tie_other, -1});
     }
   }
 }

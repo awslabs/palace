@@ -132,10 +132,6 @@ Point3 PointAtArclength(const KeptChain &chain, std::size_t piece, double t)
 namespace
 {
 
-// C19: the exactly summed span lengths equal |Gamma| to this relative bar (design
-// note 3.2).
-constexpr double kLengthSumRelativeBar = 1e-12;
-
 // One span on its chain, for the load check.
 struct ChainSpan
 {

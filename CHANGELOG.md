@@ -260,7 +260,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a kept node's fan, or uncertified at the floor 1e-3 R (its area and the Bernstein bound
     of its energy counted in no owner); the point owner's tie of a node lying on another
     piece's line now follows the cut (rulings P4-R34..R38). A developer bridge mode,
-    `palace-idv2-bridge ownercells`.
+    `palace-idv2-bridge ownercells`. REGION VALUES AS RESTRICTIONS
+    (`palace/models/identificationv2ownercellsboxes.hpp` / `.cpp`): a box (an axis box and / or
+    segment cells, half-open) clips copies of the cut parts, each component exactly (chord
+    polygon, circular and parabolic segments), so that the whole is summed on unchanged parts
+    and boxes tiling a face sum to it; exact sums per box, owner and density; the straddling
+    owners and the length of owned edge near a box face; a section station's class against
+    each box face, its in-box fraction's linear pieces and the value from their moments; the
+    station list's load check (the named stop `STATION-CELL-SPAN`); a station's foot cell.
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

@@ -90,9 +90,10 @@ struct ElementCells
 ElementCells SubdivideElement(std::span<const Point3> vertices, int order,
                               const OwnerGeometry &g, const SegmentGrid &grid);
 
-// A quadrature point of the element (design note 7.3's OwnedSamples without the box mask):
-// its triangle, its place in the triangle's face frame, its physical weight (signed: NOTES
-// W12) and its part's owner (kPartOutside, kPartUncertified) and TIE flag.
+// A quadrature point of the element (design note 7.3's OwnedSamples): its triangle, its
+// place in the triangle's face frame, its physical weight (signed: NOTES W12), its part's
+// owner (kPartOutside, kPartUncertified), TIE flag and the TIE wall's other owner, and its
+// box (7.3's box mask: -1 the whole's samples; a box's copies carry its index).
 struct OwnedSample
 {
   std::int32_t triangle = 0;
@@ -100,6 +101,7 @@ struct OwnedSample
   double weight = 0.0;
   std::int32_t owner = kPartOutside;
   bool tie = false;
+  std::int32_t tie_other = -1, box = -1;
 };
 void AppendElementSamples(const ElementCells &cells, const PieceRules &rules,
                           std::vector<OwnedSample> &samples);
