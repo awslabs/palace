@@ -248,6 +248,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the reference tool); a candidate built for a box, or a row that is not its key's served
     build, is passed over by name; ranks and reading indices are 64-bit integers (beyond:
     FIELD-TYPE); the second pass reads a boundary face's vertices from the mesh nodes.
+  - IDENTIFICATION v2, PACKAGE P7, THE READER'S VERSION-2 READ (commit p7-8b; schema page 7e
+    of record; rulings P7-R63, P7-R64; reached by unit tests only), first part: a 3D entry
+    flagged JUNCTION-GAP is read and the flag handed on (`StoredBuild::junction_gap`; before:
+    FIELD-TYPE); draft 7d's ruled version-1 change (SCH-R51 (6)): X1's empty form (no box)
+    holding a level is refused LEVELS (before: read).
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried

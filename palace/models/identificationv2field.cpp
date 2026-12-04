@@ -325,10 +325,13 @@ void CheckEnumerations(const json &e)
     }
   }
   const std::string state = e.at("state");
-  bool flags_ok = true;
-  for (const auto &flag : e.at("flags"))
+  // B: a section's flags a subset of [CLIPPED-BOX]; a 3D entry's [] or [JUNCTION-GAP]
+  // (draft 7d, SCH-R53: in either entry_version).
+  const auto &flags = e.at("flags");
+  bool flags_ok = section || flags.empty() || flags == json::array({"JUNCTION-GAP"});
+  for (const auto &flag : flags)
   {
-    flags_ok = flags_ok && section && flag == "CLIPPED-BOX";
+    flags_ok = flags_ok && (!section || flag == "CLIPPED-BOX");
   }
   if ((state != "BUILT" && state != "NOT-BUILT" && !(section && state == "WALL")) ||
       !flags_ok)
@@ -389,6 +392,10 @@ void CheckLevelsAndBox(const json &e)
     {
       Refuse("LEVELS", "limit.levels_um " + levels.dump());
     }
+  }
+  if (lo.empty() && hi.empty() && !levels.empty())
+  {  // draft 7d's ruled change (SCH-R51 (6)): X1's empty form (no box) holds no level
+    Refuse("LEVELS", "limit.levels_um " + levels.dump() + " in X1's empty form (no box)");
   }
 }
 
@@ -1696,6 +1703,7 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     CheckStamps(e, index.fields);  // R10
     CheckListing(e, index.test, row, listed_twice);
     CheckBoxAndRank(e, index);  // R11 (JSON-level)
+    build.junction_gap = e.at("flags") == json::array({"JUNCTION-GAP"});  // B (SCH-R53)
     build.entry = std::move(e);
   }
   catch (const RefusedError &r)
