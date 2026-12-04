@@ -99,6 +99,10 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2provider.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providercontext.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2providerlayers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2split.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2walk.cpp

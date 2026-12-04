@@ -271,10 +271,11 @@ Surface MakeSurface(const std::vector<Point3> &node,
 }
 
 // A NAMED STOP OF THE FORM (FOLD-PIN S2c (3), S2d; foldpin.FormStop): an internal
-// assertion, never a class; the edge's reading adds its two end nodes (DecideFolds).
+// assertion, never a class (FoldFormStop: the seam stops every process by name); the
+// edge's reading adds its two end nodes (DecideFolds).
 [[noreturn]] void FormStop(const std::string &site, const std::string &what)
 {
-  throw std::logic_error("identification v2 fold: the form stops at " + site + ": " + what);
+  throw FoldFormStop("identification v2 fold: the form stops at " + site + ": " + what);
 }
 
 // D1 (foldpin.poly_of): surface triangle t as the polygon of its subdivided sides, its
@@ -1271,6 +1272,12 @@ FoldReading ReadEdgeNamed(Surface &s, std::size_t sub, double X, double R)
   try
   {
     return ReadEdge(s, sub, X, R);
+  }
+  catch (const FoldFormStop &err)  // the named stop keeps its kind (the seam's catch)
+  {
+    const auto &e = (*s.sub)[sub];
+    throw FoldFormStop(std::string(err.what()) + " (the edge of the welded nodes " +
+                       std::to_string(e[0]) + " and " + std::to_string(e[1]) + ")");
   }
   catch (const std::logic_error &err)
   {
