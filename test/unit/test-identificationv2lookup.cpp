@@ -1,0 +1,591 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P6, lane P6b, commit b3: THE LOOKUP on planted libraries
+// (design note 6.1, 7.3-7.8, 7.10, 8.2; ruling ME-R41: one mode count). Every problem here
+// is hand-made (no chip data): a straight own edge, moved or turned.
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2lookup.hpp"
+#include "models/identificationv2split.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+using json = nlohmann::json;
+
+namespace
+{
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr std::array<double, 4> kIdentity = {1.0, 0.0, 0.0, 1.0};
+constexpr std::array<double, 4> kMirrorX = {-1.0, 0.0, 0.0, 1.0};
+
+// One reading of a straight own edge along y = shift (R) from x = -6 to 6 R, metal above.
+Reading3D StraightReading(double shift, std::array<double, 2> O, std::array<double, 4> M)
+{
+  Reading3D r;
+  r.O = O, r.M = M;
+  r.a = {-6.0, shift};
+  r.b = {6.0, shift};
+  r.s_off = {0, 2};
+  r.s = {-6.0, shift, 6.0, shift};
+  for (int k = 0; k < kProbeCount; k++)
+  {
+    const auto x = ProbePoint(k);
+    const bool metal = x[1] > shift;
+    r.occ[2 * k] = metal ? kKindOwn : kOccupancySubstrate;
+    r.dn[2 * k] = std::abs(x[1] - shift);
+    r.oc[2 * k] = metal ? 0 : -1;
+    r.occ[2 * k + 1] = kOccupancyUnread;
+    r.dn[2 * k + 1] = kInf;
+    r.oc[2 * k + 1] = -1;
+  }
+  return r;
+}
+
+// The problem: its readings' frames (O in um, M); every reading the same arrays (a corner
+// symmetric about its bisector has several readings that all match).
+Problem3D
+Straight(double shift,
+         const std::vector<std::pair<std::array<double, 2>, std::array<double, 4>>> &frames)
+{
+  Problem3D p;
+  p.kind = 0;
+  p.profile = {0.2, 0.1, 90.0, 0.0, 0.0};
+  p.cut_R = 4.0;
+  p.lab = {0};
+  p.cond = {0};
+  p.maxdepth = {4.0};
+  p.own = {0};
+  for (const auto &[O, M] : frames)
+  {
+    p.readings.push_back(StraightReading(shift, O, M));
+  }
+  return p;
+}
+
+Problem3D Straight(double shift)
+{
+  return Straight(shift, {{{0.0, 0.0}, kIdentity}});
+}
+
+// A served 3D build of the planted library: its index row, the entry fields the lookup
+// reads (problem.frames from the problem's readings, frame z0 0, substrate side +1, one
+// group, no box_of), the record's K and the problem.
+LibraryEntry Entry3D(const std::string &name, std::int64_t rank, const Problem3D &p,
+                     const std::string &state = "BUILT", int K = kModeCount)
+{
+  LibraryEntry e;
+  e.build.row = {"3D", "key-" + name, "corner-single-vertex", name, "", state, true, rank};
+  json frames = json::array();
+  for (const auto &r : p.readings)
+  {
+    frames.push_back(json::object({{"O", json::array({r.O[0], r.O[1]})},
+                                   {"M", json::array({json::array({r.M[0], r.M[1]}),
+                                                      json::array({r.M[2], r.M[3]})})}}));
+  }
+  e.build.entry = json::object(
+      {{"problem", json::object({{"frames", frames}})},
+       {"frame", json::object({{"z0", 0.0}})},
+       {"substrate_side", 1},
+       {"groups", json::array({json::object()})},
+       {"flags", json::array()},
+       {"box_of", nullptr},
+       {"not_built",
+        (state == "NOT-BUILT") ? json::object({{"cause", "MESH-GATE"}}) : json(nullptr)}});
+  e.record.K = static_cast<std::uint8_t>(K);
+  e.record_cause = "OTHER-PLANE-METAL";
+  e.problem = p;
+  return e;
+}
+
+Library Planted(std::vector<LibraryEntry> entries)
+{
+  Library library;
+  library.index.matching_radius = 10.0;  // R, um
+  library.entries = std::move(entries);
+  return library;
+}
+
+LookupOwner3D Owner(const Problem3D &p)
+{
+  LookupOwner3D o;
+  o.owner = 7;
+  o.tier = split::kTierCornerMember;
+  o.problem = p;
+  o.substrate_side = 1;
+  o.sheet = "sheet A";
+  o.length_pm = 1000;
+  return o;
+}
+
+// One SHEET contact of group 0 on the own sheet at (0, 1) um of the build frame.
+SheetContacts OneContact(const LibraryEntry &)
+{
+  SheetContacts c;
+  c.rows.push_back({0, {0.0, 1.0, 0.0}, 0});
+  return c;
+}
+
+// Every placed point on conductor 3 of either plane, 5 um from that plane's edges.
+PlaneMetal OnConductor3(std::int64_t, int, const std::array<double, 2> &)
+{
+  return {3, 5.0};
+}
+
+std::vector<std::string> Names(const Library &library, const LookupAnswer &answer)
+{
+  std::vector<std::string> out;
+  for (const auto &c : answer.candidates)
+  {
+    out.push_back(library.entries[c.entry].build.row.name);
+  }
+  return out;
+}
+
+using Codes = std::vector<std::string_view>;
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 lookup: the sentence M in stored rank, every state and refusal "
+          "before a BUILT one (L6)",
+          "[identificationv2][lookup][Serial]")
+{
+  const auto near = Straight(0.01), far = Straight(0.05);
+  auto refused = Entry3D("r2", 2, near);
+  refused.refusal = StoreRefusal{"JSON-SHA", "planted"};
+  std::vector<LibraryEntry> all = {Entry3D("r4", 4, near), refused, Entry3D("r0", 0, far),
+                                   Entry3D("r3", 3, near),
+                                   Entry3D("r1", 1, near, "NOT-BUILT")};
+  const auto owner = Owner(Straight(0.0));
+  const auto answer_of = [&](std::vector<LibraryEntry> entries, LookupAnswer &answer)
+  {
+    const auto library = Planted(std::move(entries));
+    LibraryLookup lookup(library, {}, OneContact);
+    answer = lookup.Find3D(owner, OnConductor3);
+    return Names(library, answer);
+  };
+  LookupAnswer a;
+  // Served by the first BUILT in rank; the candidates in rank (P7 passes over an archive
+  // refusal); the answer if P7 refuses them all names the first failure in rank.
+  CHECK(answer_of(all, a) == std::vector<std::string>{"r3", "r4"});
+  CHECK(LookupReasonCode(a.reason) == "SERVED");
+  CHECK(Codes{LookupReasonCode(a.fallback)} == Codes{"NOT-BUILT"});
+  CHECK(a.fallback_cause == "MESH-GATE");
+  CHECK(a.candidates[0].group_off == std::vector<std::int64_t>{0, 1});
+  CHECK(a.candidates[0].group_conductors == std::vector<std::int32_t>{3});
+  // The order of the entries in the library is not the rank: reversed, the same answer.
+  std::vector<LibraryEntry> reversed(all.rbegin(), all.rend());
+  CHECK(answer_of(reversed, a) == std::vector<std::string>{"r3", "r4"});
+  CHECK(a.fallback == LookupReason::kNotBuilt);
+  // None BUILT: the first failure in rank names the answer; none within t: NO-MODEL.
+  CHECK(answer_of({all[1], all[4], all[2]}, a).empty());
+  CHECK(a.reason == LookupReason::kNotBuilt);
+  CHECK(a.cause == "MESH-GATE");
+  CHECK(answer_of({all[1], all[2]}, a).empty());
+  CHECK(a.reason == LookupReason::kStamp);
+  CHECK(a.cause == "JSON-SHA");
+  CHECK(a.fallback == LookupReason::kStamp);
+  CHECK(answer_of({all[2]}, a).empty());
+  CHECK(a.reason == LookupReason::kNoModel);
+  CHECK(a.fallback == LookupReason::kNoModel);
+  // A served candidate first in rank: the fallback is STAMP (P7's read refused it).
+  auto first = Entry3D("q1", 1, near), later = Entry3D("q2", 2, near, "NOT-BUILT");
+  CHECK(answer_of({later, first}, a) == std::vector<std::string>{"q1"});
+  CHECK(a.fallback == LookupReason::kStamp);
+  CHECK(a.fallback_cause.empty());
+}
+
+TEST_CASE("IdentificationV2 lookup: the K clause under one mode count (ME-R41)",
+          "[identificationv2][lookup][Serial]")
+{
+  const auto near = Straight(0.01);
+  const auto owner = Owner(Straight(0.0));
+  LookupCounts counts;
+  SECTION("every record of the one count: no K-SHORT and no K reason anywhere")
+  {
+    // Every answer of a library recorded at kModeCount names no K reason.
+    std::vector<LibraryEntry> entries = {Entry3D("a", 1, near), Entry3D("b", 2, near),
+                                         Entry3D("c", 3, near, "NOT-BUILT")};
+    for (std::size_t drop = 0; drop <= entries.size(); drop++)
+    {
+      auto subset = entries;
+      if (drop < subset.size())
+      {
+        subset.erase(subset.begin() + static_cast<std::ptrdiff_t>(drop));
+      }
+      const auto library = Planted(subset);
+      LibraryLookup lookup(library, {}, OneContact);
+      const auto a = lookup.Find3D(owner, OnConductor3);
+      CHECK(a.reason != LookupReason::kKShort);
+      CHECK(a.fallback != LookupReason::kKShort);
+      CountAnswer(counts, false, owner.problem.kind, owner.length_pm, a);
+    }
+    for (const auto &[key, n] : counts.answers)
+    {
+      CHECK(std::get<2>(key) != LookupReason::kKShort);
+    }
+    CHECK(kModeCount == 160);
+  }
+  SECTION("a library recorded under another count: K-SHORT by name, passed over in rank")
+  {
+    const auto library =
+        Planted({Entry3D("low", 1, near, "BUILT", 80), Entry3D("one", 2, near)});
+    LibraryLookup lookup(library, {}, OneContact);
+    const auto a = lookup.Find3D(owner, OnConductor3);
+    CHECK(Names(library, a) == std::vector<std::string>{"one"});
+    CHECK(a.fallback == LookupReason::kKShort);
+    const auto alone = Planted({Entry3D("low", 1, near, "BUILT", 80)});
+    LibraryLookup only(alone, {}, OneContact);
+    CHECK(only.Find3D(owner, OnConductor3).reason == LookupReason::kKShort);
+    // The stored K is never read by the clause: a raised entry serves (K-RAISED counted
+    // by the library's read).
+    auto raised = Entry3D("raised", 1, near);
+    raised.raised = true;
+    const auto with_raised = Planted({raised});
+    LibraryLookup r(with_raised, {}, OneContact);
+    CHECK(r.Find3D(owner, OnConductor3).reason == LookupReason::kServed);
+  }
+}
+
+TEST_CASE("IdentificationV2 lookup: decided before any search (TRUNC-COND, OWN-COUNT, "
+          "SHEET-SIDE) and an owner's problem refused by name",
+          "[identificationv2][lookup][Serial]")
+{
+  const auto library = Planted({Entry3D("a", 1, Straight(0.01))});
+  LibraryLookup lookup(library, {}, OneContact);
+  auto owner = Owner(Straight(0.0));
+  owner.tier = split::kTierRawTruncCond;
+  auto a = lookup.Find3D(owner, OnConductor3);
+  CHECK(LookupReasonCode(a.reason) == "TRUNC-COND");
+  CHECK(a.candidates.empty());
+  owner = Owner(Straight(0.0));
+  owner.own_count = true;
+  CHECK(LookupReasonCode(lookup.Find3D(owner, OnConductor3).reason) == "OWN-COUNT");
+  owner = Owner(Straight(0.0));
+  owner.substrate_side = 0;
+  a = lookup.Find3D(owner, OnConductor3);
+  CHECK(LookupReasonCode(a.reason) == "SHEET-SIDE");
+  CHECK(a.cause == "sheet A");
+  CHECK(a.fallback == LookupReason::kSheetSide);
+  owner = Owner(Straight(0.0));
+  owner.problem.own.clear();
+  CHECK_THROWS_AS(lookup.Find3D(owner, OnConductor3), std::runtime_error);
+  owner = Owner(Straight(0.0));
+  CHECK(lookup.Find3D(owner, OnConductor3).reason == LookupReason::kServed);
+}
+
+TEST_CASE("IdentificationV2 lookup: the reading by the placed box nearest the member's own "
+          "box (L10)",
+          "[identificationv2][lookup][Serial]")
+{
+  // A symmetric representative (two readings: its build frame and the mirror in x) and a
+  // symmetric member (the same at (100, 50) um): all four pairs match. The representative's
+  // box is asymmetric: [-10, 30] x [-10, 10] um in its build frame.
+  const auto rep_problem =
+      Straight(0.01, {{{0.0, 0.0}, kIdentity}, {{0.0, 0.0}, kMirrorX}});
+  auto rep = Entry3D("rep", 1, rep_problem);
+  rep.record_box = true;
+  rep.record.box = {-10.0, 30.0, -10.0, 10.0};
+  auto owner =
+      Owner(Straight(0.0, {{{100.0, 50.0}, kIdentity}, {{100.0, 50.0}, kMirrorX}}));
+  owner.box = true;
+  const auto corners = [](double x0, double x1, double y0, double y1)
+  { return std::array<double, 8>{x0, y0, x1, y0, x1, y1, x0, y1}; };
+  const auto library = Planted({rep});
+  LibraryLookup lookup(library, {}, OneContact);
+  const auto reading_of = [&](const LookupOwner3D &o)
+  {
+    const auto a = lookup.Find3D(o, OnConductor3);
+    REQUIRE(a.candidates.size() == 1);
+    return std::array<int, 2>{a.candidates[0].reading.i_r, a.candidates[0].reading.i_m};
+  };
+  // The member's box where the identity places the representative's: pairs (0, 0) and
+  // (1, 1) at bottleneck 0, an exact tie: the canonical first, (0, 0).
+  owner.problem.k.corners = corners(90.0, 130.0, 40.0, 60.0);
+  CHECK(reading_of(owner) == std::array<int, 2>{0, 0});
+  // The member's box mirrored: (0, 1) and (1, 0) at 0: (0, 1), which the first matched
+  // pair would not take (m30).
+  owner.problem.k.corners = corners(70.0, 110.0, 40.0, 60.0);
+  CHECK(reading_of(owner) == std::array<int, 2>{0, 1});
+  auto a = lookup.Find3D(owner, OnConductor3);
+  CHECK(!a.candidates[0].reading_no_box);
+  CHECK(a.candidates[0].placed.frame == kMirrorX);
+  CHECK(a.candidates[0].placed.origin == std::array<double, 2>{100.0, 50.0});
+  // The plan record's reading compared: another pair is READING-DIFFERS (the run's kept).
+  owner.plan_reading["rep"] = {0, 0};
+  a = lookup.Find3D(owner, OnConductor3);
+  CHECK(a.candidates[0].reading_differs);
+  CHECK(a.candidates[0].reading.i_m == 1);
+  owner.plan_reading["rep"] = {0, 1};
+  CHECK(!lookup.Find3D(owner, OnConductor3).candidates[0].reading_differs);
+  // No box on the member or on the entry: the first matched pair, READING-NO-BOX.
+  owner.box = false;
+  a = lookup.Find3D(owner, OnConductor3);
+  CHECK(a.candidates[0].reading_no_box);
+  CHECK(a.candidates[0].reading.i_m == 0);
+  LookupCounts counts;
+  CountAnswer(counts, false, 0, 1000, a);
+  CHECK(counts.reading_no_box == 1);
+  CHECK(counts.answers.at({false, 0, LookupReason::kServed}) ==
+        std::array<std::int64_t, 2>{1, 1000});
+}
+
+TEST_CASE("IdentificationV2 lookup: the exact comparison of squared distances and the "
+          "bottleneck's ties",
+          "[identificationv2][lookup][Serial]")
+{
+  const double o[2] = {0.0, 0.0};
+  // 1 + 2^-52 and 1 on one axis: their squares differ below the filter's bound.
+  const double p[2] = {1.0 + 0x1p-52, 0.0}, q[2] = {1.0, 0.0};
+  CHECK(CompareSquaredDistances(p, o, q, o) == 1);
+  CHECK(CompareSquaredDistances(q, o, p, o) == -1);
+  CHECK(CompareSquaredDistances(p, o, p, o) == 0);
+  // (3, 4) and (5, 0): 25 = 25 exactly, on different axes.
+  const double a[2] = {3.0, 4.0}, b[2] = {5.0, 0.0};
+  CHECK(CompareSquaredDistances(a, o, b, o) == 0);
+  // Equal in binary64, not exactly: |(1 + 2^-52, 0)|^2 against |(1 + 2^-52, 2^-60)|^2
+  // differ by 2^-120 (decided by the expansions, not by the rounded values).
+  const double c[2] = {1.0 + 0x1p-52, 0.0}, d[2] = {1.0 + 0x1p-52, 0x1p-60};
+  CHECK(CompareSquaredDistances(c, o, d, o) == -1);
+  CHECK(CompareSquaredDistances(d, o, c, o) == 1);
+  const double tiny[2] = {0x1p-120, 0.0};
+  CHECK_THROWS_AS(CompareSquaredDistances(tiny, o, p, o), std::runtime_error);
+  // Equal boxes: an exact tie keeps the earlier; a nearer later one is taken.
+  const std::array<double, 8> m = {0, 0, 1, 0, 1, 1, 0, 1};
+  const std::array<double, 8> turned = {1, 1, 0, 1, 0, 0, 1, 0},
+                              moved = {0, 0, 1, 0, 1, 1, 0, 2};
+  CHECK(NearestPlacedBox({turned, m}, m) == 0);
+  CHECK(NearestPlacedBox({moved, turned}, m) == 1);
+  CHECK(NearestPlacedBox({moved}, m) == 0);
+}
+
+TEST_CASE("IdentificationV2 lookup: the group map by position, each group on its own "
+          "contacts' plane (7.7)",
+          "[identificationv2][lookup][Serial]")
+{
+  const auto near = Straight(0.01);
+  auto two = Entry3D("two", 1, near), plain = Entry3D("plain", 2, near);
+  two.build.entry["groups"] = json::array({json::object(), json::object()});
+  const auto library = Planted({two, plain});
+  // "two": group 0 on the own sheet (z = z0 = 0), group 1 on the facing sheet (z = 5 um).
+  double facing_edge = 5.0;
+  std::int32_t facing_conductor = 1;
+  std::optional<StoreRefusal> refusal;
+  const ContactsFunction contacts = [&](const LibraryEntry &e)
+  {
+    SheetContacts c;
+    c.refusal = refusal;
+    c.rows.push_back({0, {0.0, 1.0, 0.0}, 0});
+    if (e.build.row.name == "two")
+    {
+      c.rows.push_back({1, {2.0, 3.0, 5.0}, 1});
+    }
+    return c;
+  };
+  // The own plane holds conductor 0 everywhere; the facing plane conductor 1.
+  const PlaneMetalFunction metal =
+      [&](std::int64_t, int plane, const std::array<double, 2> &)
+  { return (plane == 0) ? PlaneMetal{0, 5.0} : PlaneMetal{facing_conductor, facing_edge}; };
+  auto owner = Owner(Straight(0.0));
+  SECTION("a facing contact reads the facing plane's metal, never the near plane's (m25)")
+  {
+    LibraryLookup lookup(library, {}, contacts);
+    const auto a = lookup.Find3D(owner, metal);
+    REQUIRE(Names(library, a) == std::vector<std::string>{"two", "plain"});
+    CHECK(a.candidates[0].group_off == std::vector<std::int64_t>{0, 1, 2});
+    CHECK(a.candidates[0].group_conductors == std::vector<std::int32_t>{0, 1});
+    // The member's substrate on the other side: s_z = -1, the flags keep their meaning.
+    owner.substrate_side = -1;
+    LibraryLookup mirrored(library, {}, contacts);
+    const auto b = mirrored.Find3D(owner, metal);
+    CHECK(b.candidates[0].placed.s_z == -1);
+    CHECK(b.candidates[0].group_conductors == std::vector<std::int32_t>{0, 1});
+  }
+  SECTION("a group whose rows are all ambiguous, or off the metal: GROUP-UNMAPPED, passed")
+  {
+    facing_edge = 0.2;  // closer than delta = t R + OveretchDepth = 0.3 um
+    LibraryLookup lookup(library, {}, contacts);
+    auto a = lookup.Find3D(owner, metal);
+    CHECK(Names(library, a) == std::vector<std::string>{"plain"});
+    CHECK(LookupReasonCode(a.fallback) == "GROUP-UNMAPPED");
+    facing_edge = 5.0, facing_conductor = -1;
+    LibraryLookup off(library, {}, contacts);
+    a = off.Find3D(owner, metal);
+    CHECK(Names(library, a) == std::vector<std::string>{"plain"});
+    CHECK(a.fallback == LookupReason::kGroupUnmapped);
+  }
+  SECTION("the contact rows refused by the archive's checks: STAMP with the check")
+  {
+    refusal = StoreRefusal{"ZIP", "planted"};
+    LibraryLookup lookup(library, {}, contacts);
+    const auto a = lookup.Find3D(owner, metal);
+    CHECK(a.reason == LookupReason::kStamp);
+    CHECK(a.cause == "ZIP");
+  }
+}
+
+namespace
+{
+
+// A section problem: the own metal on x > 0 to the box's end, curvature kappa (1 / um).
+SectionProblem Section(double kappa)
+{
+  SectionProblem s;
+  s.disc = "[\"planted section\"]";
+  s.R = 10.0, s.a = 30.0;
+  s.x0[0] = {0.0}, s.x1[0] = {30.0};
+  s.kind[0] = {kKindOwn};
+  s.group[0] = {0};
+  s.own_group = 0;
+  s.kappa = kappa;
+  return s;
+}
+
+LibraryEntry EntrySection(const std::string &name, std::int64_t rank,
+                          const SectionProblem &s, const std::string &state = "BUILT",
+                          int K = kModeCount)
+{
+  LibraryEntry e;
+  e.build.row = {"SECTION", "key-" + name, "", name, "", state, true, rank};
+  e.build.entry = json::object(
+      {{"smp", json::object()},
+       {"substrate_side", 1},
+       {"flags", json::array()},
+       {"box_of", nullptr},
+       {"not_built",
+        (state == "NOT-BUILT") ? json::object({{"cause", "CONTENT"}}) : json(nullptr)}});
+  e.record.K = static_cast<std::uint8_t>(K);
+  e.section = s;
+  return e;
+}
+
+LookupStation Station()
+{
+  LookupStation s;
+  s.station = 11;
+  s.problem = Section(0.0);
+  s.substrate_side = 1;
+  s.sheet = "sheet A";
+  s.length_pm = 500;
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 lookup: a station's scan in rank ends at its first WALL (M4)",
+          "[identificationv2][lookup][Serial]")
+{
+  const auto near = Section(0.0), far = Section(0.001);  // |dkappa| a^2 / 2 = 0.45 > t
+  auto clipped = EntrySection("s2", 2, near);
+  clipped.build.entry["flags"] = json::array({"CLIPPED-BOX"});
+  const std::vector<LibraryEntry> all = {
+      EntrySection("w", 3, near, "WALL"), EntrySection("s4", 4, near), clipped,
+      EntrySection("s1", 1, near, "NOT-BUILT"), EntrySection("f", 0, far)};
+  const auto answer_of = [](std::vector<LibraryEntry> entries, const LookupStation &s)
+  {
+    const auto library = Planted(std::move(entries));
+    LibraryLookup lookup(library, {}, OneContact);
+    auto a = lookup.FindStation(s);
+    return std::make_pair(Names(library, a), a);
+  };
+  auto [names, a] = answer_of(all, Station());
+  CHECK(names == std::vector<std::string>{"s2"});  // s4 lies beyond the WALL in rank
+  CHECK(a.reason == LookupReason::kServed);
+  CHECK(a.fallback == LookupReason::kWall);  // P7 refusing s2: the scan reaches the WALL
+  CHECK(a.clipped);
+  CHECK(a.candidates[0].placed.s_z == 1);
+  std::tie(names, a) = answer_of({all[0], all[3], all[4]}, Station());
+  CHECK(LookupReasonCode(a.reason) == "WALL");
+  std::tie(names, a) = answer_of({all[1], all[3]}, Station());
+  CHECK(names == std::vector<std::string>{"s4"});
+  CHECK(a.fallback == LookupReason::kNotBuilt);
+  CHECK(a.fallback_cause == "CONTENT");
+  CHECK(!a.clipped);
+  std::tie(names, a) = answer_of({EntrySection("k", 1, near, "BUILT", 80)}, Station());
+  CHECK(a.reason == LookupReason::kKShort);
+  std::tie(names, a) = answer_of({all[4]}, Station());
+  CHECK(a.reason == LookupReason::kNoModel);
+  auto other_side = Station();
+  other_side.substrate_side = -1;
+  std::tie(names, a) = answer_of({all[1]}, other_side);
+  CHECK(a.candidates.at(0).placed.s_z == -1);
+  other_side.substrate_side = 0;
+  std::tie(names, a) = answer_of({all[1]}, other_side);
+  CHECK(LookupReasonCode(a.reason) == "SHEET-SIDE");
+  auto broken = Station();
+  broken.problem.own_group = 5;
+  CHECK_THROWS_AS(answer_of({all[1]}, broken), std::runtime_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 lookup: an entry built for a box, found by three equalities and "
+    "never offered by M (7.10)",
+    "[identificationv2][lookup][Serial]")
+{
+  const json record = json::object({{"readings", json::array({1.5, 2})}, {"K", 160}});
+  const json declared = json::object({{"Index", 1}, {"BoundingBox", json::array({0, 1})}});
+  const json other = json::object({{"Index", 2}, {"BoundingBox", json::array({0, 1})}});
+  const auto box_of = [&](const std::string &parent)
+  {
+    return json::object({{"parent", parent},
+                         {"region", json::object()},
+                         {"region_sha256", "0"},
+                         {"declared", declared}});
+  };
+  const auto near = Straight(0.01);
+  // The box entry holds the owner's problem record and a problem within t: no rank.
+  auto box = Entry3D("p-box", 1, near);
+  box.build.row.rank.reset();
+  box.build.entry["box_of"] = box_of("p");
+  box.build.entry["problem"] = record;
+  auto unbuilt = box;
+  unbuilt.build.row.name = "q-box", unbuilt.build.row.state = "NOT-BUILT";
+  unbuilt.build.entry["box_of"] = box_of("q");
+  auto owner = Owner(Straight(0.0));
+  owner.record = json::object({{"K", 160}, {"readings", json::array({1.5, 2.0})}});
+  LookupOptions options;
+  options.boxes = {declared, other};
+  SECTION("3D")
+  {
+    const auto library =
+        Planted({box, unbuilt, Entry3D("p", 2, near), Entry3D("q", 1, near)});
+    LibraryLookup lookup(library, options, OneContact);
+    auto a = lookup.Find3D(owner, OnConductor3);
+    REQUIRE(Names(library, a) == std::vector<std::string>{"q", "p"});
+    CHECK(a.candidates[0].box_entry == std::vector<std::int64_t>{-1, -1});  // NOT-BUILT
+    CHECK(a.candidates[1].box_entry == std::vector<std::int64_t>{0, -1});
+    owner.record = nullptr;
+    a = lookup.Find3D(owner, OnConductor3);
+    CHECK(a.candidates[1].box_entry == std::vector<std::int64_t>{-1, -1});
+  }
+  SECTION("a station")
+  {
+    auto sbox = EntrySection("s-box", 1, Section(0.0));
+    sbox.build.row.rank.reset();
+    sbox.build.entry["box_of"] = box_of("s");
+    sbox.build.entry["smp"] = record;
+    const auto library = Planted({sbox, EntrySection("s", 1, Section(0.0))});
+    LibraryLookup lookup(library, options, OneContact);
+    auto station = Station();
+    station.smp = owner.record;
+    const auto a = lookup.FindStation(station);
+    REQUIRE(Names(library, a) == std::vector<std::string>{"s"});
+    CHECK(a.candidates[0].box_entry == std::vector<std::int64_t>{0, -1});
+  }
+}

@@ -472,9 +472,10 @@ set(IDENTIFICATION_V2_SPLIT_SOURCES
 )
 target_sources(${LIB_TARGET_NAME} PRIVATE ${IDENTIFICATION_V2_SPLIT_SOURCES})
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_SPLIT_SOURCES})
-# Package P6's library unit (the lookup's placement and its exact tie decisions) joins them.
+# Package P6's library and lookup units (the placement and its exact tie decisions) join them.
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
-  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2library.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2library.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   set_property(
     SOURCE ${IDENTIFICATION_V2_ARRAY_SOURCES}

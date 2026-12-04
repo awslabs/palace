@@ -40,6 +40,11 @@ inline constexpr double kMatchingToleranceR = 0.02;
 // the tool and the builders' index. A Version-4 index of another RuleVersion stops the run.
 inline constexpr std::string_view kRuleVersion = "10a";
 
+// THE ONE MODE COUNT of every stored model, 3D and section (ruling ME-R41 (3), decision
+// 2535: the K sentence is withdrawn): the member's count K(o) that the matching clause M3
+// compares with an entry's record (an entry recorded below it is K-SHORT).
+inline constexpr int kModeCount = 160;
+
 // The one metal law and crack form a Version-4 library may be built with (the schema page's
 // T1: any other value refused; a PEC-built entry serves an Ls sheet of either crack form up
 // to the configured bound, decision 2398).

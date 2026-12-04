@@ -429,8 +429,10 @@ TEST_CASE("IdentificationV2 library: the served builds' key data of the syntheti
     CHECK(word == x.at("word").get<std::string>());
     if (entry.refusal)
     {
-      CHECK(!entry.problem);
-      CHECK(!entry.section);
+      // A refused entry keeps its problem where the inner form reads (commit b3: within t
+      // it is the candidate named STAMP).
+      CHECK(!(entry.problem && entry.section));
+      CHECK((!entry.problem || identv2::CheckProblem3D(*entry.problem).empty()));
       continue;
     }
     CHECK(json::array({entry.record.K, entry.record_cause, entry.record.w_um}) ==

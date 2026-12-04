@@ -1,0 +1,217 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_LOOKUP_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_LOOKUP_HPP
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+#include <nlohmann/json.hpp>
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2problems.hpp"
+
+namespace palace::identv2
+{
+
+//
+// Identification v2, package P6, lane P6b, commit b3 (design note version 4b, 6.1, 7.2 to
+// 7.8, 7.10, 8.1 to 8.3; rulings P6-R1..R53 and ME-R41): THE LOOKUP. For an owner's problem
+// it finds the served builds of the library that serve it by THE SENTENCE M, in stored
+// rank, each with its reading, its placement and (3D) its group map, or it names why none
+// does. Pure functions of the library and the owners on one process (the root, 7.9): no
+// MPI. The distance is S0's (Within3D, Within2D, the finder), called through its interface.
+//
+
+// THE REASONS P6 HANDS (8.2; one code each, P9 words them): an owner served (SERVED), or
+// why not: no representative of its kind within t (NO-MODEL); the first failing candidate
+// within t in rank: stored NOT-BUILT (with its cause), refused by the reader's checks
+// (STAMP, with the check), a station's WALL, K-SHORT (its record's K below the member's),
+// GROUP-UNMAPPED (a group with no conductor under its unambiguous contacts); and decided
+// before any search: SHEET-SIDE (its sheet's substrate side undecided), TRUNC-COND and
+// OWN-COUNT (P5's owner list hands it RAW or CONDUCTORS).
+enum class LookupReason : std::uint8_t
+{
+  kServed = 0,
+  kNoModel = 1,
+  kNotBuilt = 2,
+  kStamp = 3,
+  kWall = 4,
+  kKShort = 5,
+  kGroupUnmapped = 6,
+  kSheetSide = 7,
+  kTruncCond = 8,
+  kOwnCount = 9
+};
+std::string_view LookupReasonCode(LookupReason reason);
+
+// A 3D OWNER (a corner member or a window) as the lookup reads it: package P6a's arrays
+// (a1), planted in the tests (design note 23.4 (2)). `tier` is its OwnerList tier (P5;
+// kTierRawTruncCond: RAW TRUNC-COND, no lookup); `own_count` P5's CutProblem
+// refused_own_count (OWN-COUNT, no lookup). The problem's readings hold their frames in the
+// device plan (O in um). THE MEMBER'S COUNT K(o) IS kModeCount (ruling ME-R41): problem.k.K
+// is not read. `box`: problem.k.corners hold the member's own builder's box (plan, um; the
+// product's frame function); without it the reading is the first matched pair
+// (READING-NO-BOX). `substrate_side` -1 or +1, 0 where its sheet's side is not decided
+// (SHEET-SIDE, every owner on `sheet` RAW); `z` the sheet's z (um); `length_pm` the length
+// it owns (the counts); `record` its problem record as the preflight wrote it (7.10's
+// equality; null: none); `plan_reading` the plan record's reading per entry name (11.2).
+struct LookupOwner3D
+{
+  std::int64_t owner = -1;
+  std::uint8_t tier = 0;
+  bool own_count = false;
+  Problem3D problem;
+  bool box = false;
+  int substrate_side = 0;
+  std::string sheet;
+  double z = 0.0;
+  std::int64_t length_pm = 0;
+  nlohmann::json record;
+  std::map<std::string, ReadingPair> plan_reading;
+};
+
+// A STATION (of a section stretch or of a tier-3 owner; design note 3.5, 11.1): its section
+// problem, its sheet's substrate side (0: SHEET-SIDE) and name, the length of its cell (pm)
+// and its SMP as the station record holds it (7.10's equality; null: none). Its count is
+// kModeCount (ME-R41).
+struct LookupStation
+{
+  std::int64_t station = -1;
+  SectionProblem problem;
+  int substrate_side = 0;
+  std::string sheet;
+  std::int64_t length_pm = 0;
+  nlohmann::json smp;
+};
+
+// THE MEMBER'S METAL AT A PLACED CONTACT (7.7): for `owner`, on its plane `plane` (0 its
+// own sheet, 1 its facing sheet), at the plan point `xy` (um): the device conductor whose
+// metal on that plane holds xy (-1: none) and the distance (um) from xy to the nearest edge
+// of that plane's metal. P3b's device-conductor map answers it at the wiring; the tests
+// plant it.
+struct PlaneMetal
+{
+  std::int32_t conductor = -1;
+  double edge_distance = 0.0;
+};
+using PlaneMetalFunction = std::function<PlaneMetal(std::int64_t owner, int plane,
+                                                    const std::array<double, 2> &xy)>;
+
+// A candidate's SHEET-contact rows: ReadCandidateContacts on the store at the wiring.
+using ContactsFunction = std::function<SheetContacts(const LibraryEntry &entry)>;
+
+// One candidate handed (7.4, 7.9): the entry (its index in Library::entries), the reading
+// pair taken (M6) and the placement it composes (ComposePlacedFrame: M_p, O_p, z_m, z0 and
+// s_z; a station: s_z alone), the group map (3D: group g's device conductors are
+// group_conductors[group_off[g] .. group_off[g + 1]), the set under its unambiguous
+// contacts, 7.7), per declared box the entry built for it (-1: none; 7.10), and the
+// findings READING-NO-BOX (no box on either side: the first matched pair) and
+// READING-DIFFERS (the plan record holds another pair; the run's is kept).
+struct LookupCandidate
+{
+  std::size_t entry = 0;
+  ReadingPair reading;
+  PlacedFrame placed;
+  std::vector<std::int64_t> group_off;
+  std::vector<std::int32_t> group_conductors;
+  std::vector<std::int64_t> box_entry;
+  bool reading_no_box = false, reading_differs = false;
+};
+
+// THE ANSWER for one owner or station (6.1 M4; 7.4): the candidates within t meeting M1's
+// JSON part, the group map and M3, in rank (for a station up to its first WALL), and the
+// reason: SERVED when there is one, else the first failure in rank or NO-MODEL (the causes
+// in `cause`: NOT-BUILT's cause, STAMP's check). `fallback` and `fallback_cause`: M's
+// answer when P7's read refuses every candidate (a station's WALL after them; else the
+// first failure in rank, the refused candidates' STAMP among them). `clipped`: the first
+// candidate is flagged CLIPPED-BOX (a section: served, flagged). `refused_pairs`: the
+// reading pairs the distance refuses by name (cause kInput: never within, counted).
+struct LookupAnswer
+{
+  LookupReason reason = LookupReason::kNoModel;
+  std::string cause;
+  std::vector<LookupCandidate> candidates;
+  LookupReason fallback = LookupReason::kNoModel;
+  std::string fallback_cause;
+  bool clipped = false;
+  std::int64_t refused_pairs = 0;
+};
+
+// The run's settings: the FIELD KIND (counted; the archive's refusals by field kind are
+// P7's read of the candidates, 7.1, 7.4) and the declared box Regions as the configuration
+// declares them (7.10; empty: none).
+struct LookupOptions
+{
+  StoreRunKind run = StoreRunKind::kElectrostatic;
+  std::vector<nlohmann::json> boxes;
+};
+
+// THE SEARCH (7.3), made once from the library on the root: per 3D bucket (BucketKey3D at
+// t) every reading of its representatives with its finder numbers, sorted by the first;
+// per section bucket (BucketKey2D) its representatives. An entry built for a box, one
+// without a rank and one whose problem is unreadable are in no bucket (never offered by M:
+// I4). Find3D and FindStation apply M to one owner; a candidate's contact rows are read
+// once by `contacts` and kept. Throws std::runtime_error naming an owner's problem that
+// fails its own checks (CheckProblem3D, CheckSectionProblem).
+class LibraryLookup
+{
+public:
+  LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
+  LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
+  LookupAnswer FindStation(const LookupStation &station) const;
+
+private:
+  struct Reading3DRow
+  {
+    double v0 = 0.0;
+    std::size_t entry = 0;
+    int reading = 0;
+  };
+  const Library &library_;
+  LookupOptions options_;
+  ContactsFunction contacts_;
+  std::map<std::string, std::vector<Reading3DRow>> buckets3d_;
+  std::map<std::string, std::vector<std::size_t>> buckets2d_;
+  std::map<std::string, std::vector<std::size_t>> box_entries_;  // by parent name
+  std::vector<std::vector<Finder3D>> finders_;
+  std::map<std::size_t, SheetContacts> contacts_read_;
+  std::int64_t FindBoxEntry(const std::string &parent, const nlohmann::json &problem,
+                            const nlohmann::json &declared) const;
+  bool MapGroups(LookupCandidate &c, const LookupOwner3D &owner, const LibraryEntry &entry,
+                 const PlaneMetalFunction &metal, std::string &check);
+};
+
+// THE READING'S RULE (7.5; P6-R27, R30): of the matched pairs in canonical order,
+// `placed[k]` pair k's representative box corners placed in plan (x y per corner, um), the
+// index of the pair whose bottleneck distance to `member`'s four corners (the smallest over
+// the 24 pairings of the largest corner distance) is smallest; an exact tie: the earlier.
+// Every comparison exact (CompareSquaredDistances).
+std::size_t NearestPlacedBox(const std::vector<std::array<double, 8>> &placed,
+                             const std::array<double, 8> &member);
+
+// |p - q|^2 against |r - s|^2 (plan points, x y) exactly: -1, 0 or +1 (a binary64 filter,
+// then expansion arithmetic). Throws std::runtime_error for a coordinate outside S0's input
+// domain (zero or of magnitude in [2^-100, 2^100]).
+int CompareSquaredDistances(const double *p, const double *q, const double *r,
+                            const double *s);
+
+// THE COUNTS (8.3): owners and owned length (pm) per (section or 3D, the 3D kind code or
+// -1, reason), and the findings READING-NO-BOX and READING-DIFFERS per candidate handed.
+struct LookupCounts
+{
+  std::map<std::tuple<bool, int, LookupReason>, std::array<std::int64_t, 2>> answers;
+  std::int64_t reading_no_box = 0, reading_differs = 0, refused_pairs = 0;
+};
+void CountAnswer(LookupCounts &counts, bool section, int kind, std::int64_t length_pm,
+                 const LookupAnswer &answer);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_LOOKUP_HPP

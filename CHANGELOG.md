@@ -393,6 +393,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     in Python's own JSON bytes); a refused entry serves nobody and never stops the run. Its
     test library `test/data/identificationv2/p6/` is synthetic (hand-made problems written
     by the schema tool of record through `test/identificationv2/p6store/make_store.py`).
+    THE LOOKUP (commit b3; on no path yet: unit cases only): `identv2::LibraryLookup`
+    finds, for a 3D owner or a station, the served builds that serve it by the design
+    note's sentence M, in stored rank: within t by the pair predicate (through its
+    interface), BUILT and not refused, every group of a 3D candidate located at its placed
+    contacts on the plane they lie on, and the entry's recorded mode count at least the
+    product's one count (`kModeCount` 160, ruling ME-R41: vacuous when the library holds
+    it); each candidate with its reading (the placed box nearest the member's own, every
+    comparison exact; READING-NO-BOX without one), its placement and the entry built for
+    each declared box; else the reason by name (NO-MODEL, NOT-BUILT, STAMP, WALL, K-SHORT,
+    GROUP-UNMAPPED, SHEET-SIDE, TRUNC-COND, OWN-COUNT).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

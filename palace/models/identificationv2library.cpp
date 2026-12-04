@@ -601,22 +601,29 @@ Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &
     entry.build =
         ReadStoredBuild(store, library.index, row, listed[row.name] > 1, json_only);
     entry.refusal = entry.build.refusal;
+    const auto &e = entry.build.entry;
+    const bool section = row.family == "SECTION";
     if (!entry.refusal)
     {
       // The reader's R1 and K-RECORD have checked the record's three fields and their
       // types.
-      const auto &e = entry.build.entry;
-      const bool section = row.family == "SECTION";
       const auto &record = e.at(section ? "smp" : "problem");
       entry.record.K = static_cast<std::uint8_t>(record.at("K").get<std::int64_t>());
       entry.record_cause = record.at("K_cause").get<std::string>();
       entry.record.w_um = record.at("K_grow").get<double>();
       entry.raised = e.at("K").get<std::int64_t>() > record.at("K").get<std::int64_t>();
-      entry.refusal = section ? ReadSmpSectionProblem(record, entry.section.emplace())
-                              : ReadEntryProblem3D(e, entry.problem.emplace());
-      if (entry.refusal)
+    }
+    // A refused entry keeps its problem where the inner form reads: within t it is the
+    // candidate named STAMP with its check (6.1 M4).
+    if (e.is_object() && (!section || (e.contains("smp") && e.at("smp").is_object())))
+    {
+      const auto form = section
+                            ? ReadSmpSectionProblem(e.at("smp"), entry.section.emplace())
+                            : ReadEntryProblem3D(e, entry.problem.emplace());
+      if (form)
       {
         entry.problem.reset(), entry.section.reset();
+        entry.refusal = entry.refusal ? entry.refusal : form;
       }
     }
     if (entry.refusal)

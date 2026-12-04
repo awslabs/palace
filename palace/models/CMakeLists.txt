@@ -35,6 +35,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2library.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2lookup.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2placement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2walk.cpp
