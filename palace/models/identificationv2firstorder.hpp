@@ -22,8 +22,9 @@ namespace palace::identv2
 // relative, not bitwise.
 //
 
-// _f_io(c, closed, n) [10ah:137-144]: per node 1 / its entering chord (in) and 1 / its
-// leaving chord (out); an open chain's ends 0; a zero chord gives inf, as numpy's 1 / 0.
+// _f_io(c, closed, n) [10a_i:145-152]: per node 2 / its entering chord (in) and 2 / its
+// leaving chord (out): round 19i's form f2, both ends of a chord move; an open chain's ends
+// 0; a zero chord gives inf, as numpy's 2 / 0.
 struct NodeFactors
 {
   std::vector<double> in, out;
@@ -47,9 +48,12 @@ double FLin(std::span<const double> w, std::span<const double> aphi,
             std::span<const double> Fi, std::span<const double> Fo, bool closed,
             const Operand &du);
 
-// _f_at_max(v, F) [10ah:181-184]: F of the element that is the max of v (a tie: the largest
-// F).
-double FAtMax(std::span<const double> v, std::span<const double> F);
+// _f_at_max(v, F, kind) [10a_i:204-213] (round 19i's a2, R19I-R5): the tie set {j : v_j >=
+// max(v) - raised(kind, guard(kind), F_j)}, each station's own guard deciding whether it
+// ties the maximum (one pass, order-free); the factor is the largest F among them. Every
+// call of the pinned files states its kind.
+double FAtMax(const Guard &guard, GuardKind kind, std::span<const double> v,
+              std::span<const double> F);
 
 // _f_run(sel, Fi, Fo, closed) [10ah:187-198]: the factor of a sum of node turnings at the
 // node indices sel: one run of consecutive nodes (cyclic on a loop) telescopes to

@@ -34,21 +34,21 @@ ChordRecord Record(const Guard &guard, std::span<const double> phi,
 // THE FACTOR AT AN EXTREMUM OF COMPUTED KEYS (gap G-U32, ruling P2-R14). Stage A reads
 // every factor taken at a maximum (a node group's F_pk [10ah:368], a core's F_cores [:695])
 // or at a minimum (F_Cmax [:678], a gap's F_gaps [:701], S-JOIN's [:713]) of keys through
-// these two, and each chooses the station whose factor is taken in one line: today the
-// pinned rule, _f_at_max's (the element that is the extremum; at an exact tie the largest
-// F). It does not tell apart keys within the arithmetic bound of each other (the gate lists
-// such ties: ruling P2-R12); the tie-free form owed by the rule lane (the largest F among
-// the stations within tau of the extremum) replaces these two lines.
-double FactorAtMaximum(std::span<const double> keys, std::span<const double> F)
+// these two, each with the kind of its site: round 19i's _f_at_max (a2, R19I-R5: the
+// largest F among the stations that tie the extremum within their own guard; ruling
+// P2-R12's ties are read by this form).
+double FactorAtMaximum(const Guard &guard, GuardKind kind, std::span<const double> keys,
+                       std::span<const double> F)
 {
-  return FAtMax(keys, F);
+  return FAtMax(guard, kind, keys, F);
 }
 
-double FactorAtMinimum(std::span<const double> keys, std::span<const double> F)
+double FactorAtMinimum(const Guard &guard, GuardKind kind, std::span<const double> keys,
+                       std::span<const double> F)
 {
   std::vector<double> negated(keys.size());
   std::transform(keys.begin(), keys.end(), negated.begin(), [](double x) { return -x; });
-  return FAtMax(negated, F);
+  return FAtMax(guard, kind, negated, F);
 }
 
 namespace
@@ -275,7 +275,7 @@ SharpGroup LowGroup(const Guard &guard, const ReadingAtoms &atoms,
   {
     q.peak = NumpyMaximum(q.peak, x);
   }
-  q.F_pk = FactorAtMaximum(vs, Fs);
+  q.F_pk = FactorAtMaximum(guard, GuardKind::kA, vs, Fs);
   q.F_tot = FRunMask(sel, atoms.Fi, atoms.Fo, atoms.closed);
   return q;
 }
@@ -597,7 +597,7 @@ void Concentration(const Guard &guard, const StatementDefaults &p, ReadingAtoms 
     atoms.C[k] = Degrees(ell * NumpyMaximum(0.0, std::abs(k1[k]) - std::abs(k2[k])));
     atoms.F_C[k] = ell * (f1[k] + f2[k]);
   }
-  atoms.F_Cmax = ns ? FactorAtMinimum(atoms.C, atoms.F_C) : 0.0;
+  atoms.F_Cmax = ns ? FactorAtMinimum(guard, GuardKind::kD, atoms.C, atoms.F_C) : 0.0;
   atoms.hi = guard.Cmp(k10a_581_13, Operand(atoms.C), CmpOp::kGt, Operand(p.c_hi),
                        WithF(atoms.F_C));
   atoms.lo = guard.Cmp(k10a_581_28, Operand(atoms.C), CmpOp::kGt, Operand(p.c_lo),
@@ -606,7 +606,7 @@ void Concentration(const Guard &guard, const StatementDefaults &p, ReadingAtoms 
 
 // The cores of a run [10ah:686-697] (pos its stations unrolled from its first, Cs / Fs its
 // C and F_C): each maximal stretch of hi, its extent, largest C and factor (PQ12).
-void RunCores(std::span<const double> pos, std::span<const double> Cs,
+void RunCores(const Guard &guard, std::span<const double> pos, std::span<const double> Cs,
               std::span<const double> Fs, std::span<const std::uint8_t> hix, ConcRun &run)
 {
   for (std::size_t j = 0; j < hix.size(); j++)
@@ -624,8 +624,8 @@ void RunCores(std::span<const double> pos, std::span<const double> Cs,
         cmax = NumpyMaximum(cmax, Cs[i]);
       }
       run.cores.push_back(Core{pos[j], pos[k], cmax});
-      run.F_cores.push_back(
-          FactorAtMaximum(Cs.subspan(j, k + 1 - j), Fs.subspan(j, k + 1 - j)));
+      run.F_cores.push_back(FactorAtMaximum(guard, GuardKind::kD, Cs.subspan(j, k + 1 - j),
+                                            Fs.subspan(j, k + 1 - j)));
       j = k;
     }
   }
@@ -633,7 +633,7 @@ void RunCores(std::span<const double> pos, std::span<const double> Cs,
 
 // The gaps between a run's cores [10ah:698-701]: the smallest C of each (inf when empty)
 // and its factor (at that minimum; 0 for an empty gap).
-void RunGaps(std::span<const double> pos, std::span<const double> Cs,
+void RunGaps(const Guard &guard, std::span<const double> pos, std::span<const double> Cs,
              std::span<const double> Fs, ConcRun &run)
 {
   for (std::size_t q = 0; q + 1 < run.cores.size(); q++)
@@ -648,15 +648,16 @@ void RunGaps(std::span<const double> pos, std::span<const double> Cs,
       cmin = NumpyMinimum(cmin, Cs[i]);
     }
     run.gaps_c.push_back(cmin);
-    run.F_gaps.push_back(
-        (g1 > g0) ? FactorAtMinimum(Cs.subspan(g0, g1 - g0), Fs.subspan(g0, g1 - g0))
-                  : 0.0);
+    run.F_gaps.push_back((g1 > g0) ? FactorAtMinimum(guard, GuardKind::kD,
+                                                     Cs.subspan(g0, g1 - g0),
+                                                     Fs.subspan(g0, g1 - g0))
+                                   : 0.0);
   }
 }
 
 // The concentration's runs [10ah:680-703]: each component of lo holding a core, on its
 // stations unrolled from its first; sorted by their first core's start (a stable sort).
-void ConcRuns(ReadingAtoms &atoms)
+void ConcRuns(const Guard &guard, ReadingAtoms &atoms)
 {
   for (const MaskRun &r : Components(atoms.lo, atoms.closed))
   {
@@ -682,8 +683,8 @@ void ConcRuns(ReadingAtoms &atoms)
     run.full = r.full;
     run.i0 = r.i0;
     run.i1 = r.i1;
-    RunCores(pos, Cs, Fs, hix, run);
-    RunGaps(pos, Cs, Fs, run);
+    RunCores(guard, pos, Cs, Fs, hix, run);
+    RunGaps(guard, pos, Cs, Fs, run);
     atoms.runs.push_back(std::move(run));
   }
   std::stable_sort(atoms.runs.begin(), atoms.runs.end(),
@@ -710,7 +711,7 @@ void SJoinGap(const Guard &guard, const StatementDefaults &p, const ReadingAtoms
     F_seg.push_back(atoms.F_C[k]);
   }
   if (guard.Cmp(k10a_611_24, smin, CmpOp::kGe, p.c_lo * (1 - p.band), std::nullopt, 0.0,
-                FactorAtMinimum(seg, F_seg)))
+                FactorAtMinimum(guard, GuardKind::kD, seg, F_seg)))
   {
     A.jn_out = B.jn_in = true;
   }
@@ -807,7 +808,7 @@ void ReadAtoms(const Guard &guard, const StatementDefaults &p, ReadingAtoms &ato
   }
   atoms.wA = ArcSpread(guard, p, atoms, atoms.isV);
   Concentration(guard, p, atoms);
-  ConcRuns(atoms);
+  ConcRuns(guard, atoms);
   SJoin(guard, p, atoms);
   atoms.record_c =
       Record(guard, atoms.phi, atoms.c, atoms.closed, p, atoms.isV_rec, atoms.Fi, atoms.Fo);

@@ -68,8 +68,8 @@ TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
   }
   // [10ah:1141; 10a_i:1293]: both sums by the one sum rule (sum19i)
   const double th_sum = Fsum(ath), F_sum = Fsum(Fth);
-  const bool wide =
-      guard.Cmp(k10a_1017_20, r_min, CmpOp::kGe, 2.0 - 1e-9, 2.0, -1e-9, FAtMax(neg, Fr));
+  const bool wide = guard.Cmp(k10a_1017_20, r_min, CmpOp::kGe, 2.0 - 1e-9, 2.0, -1e-9,
+                              FAtMax(guard, GuardKind::kLR, neg, Fr));
   return (wide &&
           guard.Cmp(k10a_1017_41, th_sum, CmpOp::kLe, 100.0, std::nullopt, 0.0, F_sum))
              ? TailCode::kF2
@@ -178,7 +178,8 @@ void PeakInBand(const Guard &guard, const ReadingAtoms &at, std::span<const doub
   {
     mx = NumpyMaximum(mx, x);
   }
-  if (guard.Cmp(k10a_1150_15, mx, CmpOp::kLe, hi_t, std::nullopt, 0.0, FAtMax(v, Fv)))
+  if (guard.Cmp(k10a_1150_15, mx, CmpOp::kLe, hi_t, std::nullopt, 0.0,
+                FAtMax(guard, GuardKind::kA, v, Fv)))
   {
     for (const auto i : idx)
     {

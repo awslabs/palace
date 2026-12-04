@@ -686,11 +686,12 @@ void CollapseRun(const Guard &guard, const PreparedChain &prep, bool closed, dou
   {
     return;
   }
-  const double Fw = 1.0 / prep.c[r.cin] + 1.0 / prep.c[r.cout];  // PQ2 [10ah:248]
+  // PQ2 [10a_i:276], round 19i's f2: both ends of a chord move
+  const double Fw = 2.0 * (1.0 / prep.c[r.cin] + 1.0 / prep.c[r.cout]);
   const double raw = Fsum(r.phis);
   const double dir = NumpyMod(st.ang[r.cout] - st.ang[r.cin] + kPi, 2 * kPi) - kPi;
   const double wrapped = guard.HalfTurn(k10a_177_18, k10a_177_18r, dir, raw, Fw, r.phis);
-  st.F.out[r.head] = 1.0 / prep.c[r.cout];  // PQ3 [10ah:251]
+  st.F.out[r.head] = 2.0 / prep.c[r.cout];  // PQ3 [10a_i:283] (f2)
   const double chord = ChordNorm(prep.P[2 * r.last] - prep.P[2 * r.head],
                                  prep.P[2 * r.last + 1] - prep.P[2 * r.head + 1]);
   if (IsFold(guard, r, raw, wrapped, Fw, chord, path, h))

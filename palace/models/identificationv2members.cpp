@@ -729,7 +729,8 @@ bool MergeNear(const PassContext &cx, const WorkSub &x, const WorkSub &y, double
   }
   const std::array<double, 2> sv{x.strength, y.strength}, Fv{x.F_Th, y.F_Th};
   return cx.guard.Cmp(k10a_720_44, std::abs(std::max(x.strength, y.strength) - tm),
-                      CmpOp::kLe, cx.m * tm, std::nullopt, 0.0, FAtMax(sv, Fv));
+                      CmpOp::kLe, cx.m * tm, std::nullopt, 0.0,
+                      FAtMax(cx.guard, GuardKind::kA, sv, Fv));
 }
 
 // A pair of subs and its gap, for the S-MERGE band.

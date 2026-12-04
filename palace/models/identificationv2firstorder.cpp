@@ -10,15 +10,15 @@
 namespace palace::identv2
 {
 
-// _f_io [10ah:137-144]: inv = 1.0 / c; a loop: (np.roll(inv, 1)[:n], inv[:n]); an open
-// chain: (np.r_[0.0, inv], np.r_[inv, 0.0]).
+// _f_io [10a_i:145-152]: inv = 2.0 / c (round 19i's f2); a loop: (np.roll(inv, 1)[:n],
+// inv[:n]); an open chain: (np.r_[0.0, inv], np.r_[inv, 0.0]).
 NodeFactors FIo(std::span<const double> chords, bool closed, std::size_t n)
 {
   const std::size_t m = chords.size();
   std::vector<double> inv(m);
   for (std::size_t i = 0; i < m; i++)
   {
-    inv[i] = 1.0 / chords[i];
+    inv[i] = 2.0 / chords[i];
   }
   NodeFactors f;
   if (closed)
@@ -129,8 +129,10 @@ double FLin(std::span<const double> w, std::span<const double> aphi,
   return Fsum(jumps) + ((closed || n == 0) ? 0.0 : std::abs(w[0]) * Fi[0]) + Fsum(pos);
 }
 
-// _f_at_max [10ah:181-184]: np.max(F[v == np.max(v)]).
-double FAtMax(std::span<const double> v, std::span<const double> F)
+// _f_at_max [10a_i:204-213] with its kind: sel = v >= np.max(v) - raised(kind, guard(kind),
+// F); np.max(F[sel]).
+double FAtMax(const Guard &guard, GuardKind kind, std::span<const double> v,
+              std::span<const double> F)
 {
   if (v.empty())
   {
@@ -141,11 +143,12 @@ double FAtMax(std::span<const double> v, std::span<const double> F)
   {
     vmax = NumpyMaximum(vmax, x);
   }
+  const double g0 = guard.Of(kind);
   bool any = false;
   double f = 0.0;
   for (std::size_t i = 0; i < v.size(); i++)
   {
-    if (v[i] == vmax)
+    if (v[i] >= vmax - guard.Raised(kind, g0, F[i]))
     {
       f = any ? NumpyMaximum(f, F[i]) : F[i];
       any = true;

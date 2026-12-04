@@ -227,10 +227,8 @@ TEST_CASE(
     const identv2::NodeFactors F = identv2::FIo(chords, closed, s.size());
     CHECK(F.in == Hexes(c.at("Fi")));
     CHECK(F.out == Hexes(c.at("Fo")));
-    // HatSum: the one sum rule of round 19i within 1e-14 of the 19h file's numpy sum (the
-    // data are 19h's; bit for bit again once they are the 19i file's).
-    const auto hat = Hexes(c.at("hat"));
-    CHECK(MaxRel(identv2::HatSum(s, phi, h, closed, T)(q), hat, 1e-3) <= 1e-14);
+    // HatSum: the one sum rule of round 19i, bit for bit the 19i file's.
+    CHECK(identv2::HatSum(s, phi, h, closed, T)(q) == Hexes(c.at("hat")));
     std::vector<double> aphi(phi.size());
     std::transform(phi.begin(), phi.end(), aphi.begin(),
                    [](double x) { return std::abs(x); });
@@ -249,7 +247,10 @@ TEST_CASE(
     {
       Fn[i] = F.in[i] + F.out[i];
     }
-    CHECK(identv2::FAtMax(aphi, Fn) == Hex(c.at("f_at_max")));
+    // _f_at_max with kind A (round 19i's a2) under the case's guard
+    const identv2::Guard guard(Hex(c.at("X")));
+    CHECK(identv2::FAtMax(guard, identv2::GuardKind::kA, aphi, Fn) ==
+          Hex(c.at("f_at_max")));
     std::vector<std::uint8_t> mask;
     for (const auto &m : c.at("mask"))
     {
@@ -270,7 +271,6 @@ TEST_CASE(
       CHECK(grid[k].lo == Hex(c.at("comps_on")[k][2]));
       CHECK(grid[k].hi == Hex(c.at("comps_on")[k][3]));
     }
-    const identv2::Guard guard(Hex(c.at("X")));
     const auto gaps_py = Hexes(c.at("hull_gap"));
     const double y0s[] = {2.0, 5.0, T - 1.5, T + 4.0};
     for (std::size_t k = 0; k < 4; k++)

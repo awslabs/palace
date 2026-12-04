@@ -803,8 +803,10 @@ namespace
 
 // mesh_dependent's fillet radii rad (R) and F_rad [PRh:217-221]: radius_arc of each fillet
 // (its arc_length_of called first, fillet by fillet), then R19H.A-2's ratio form of each
-// (a second arc_length_of each) and _f_at_max at the radius that is the minimum; none: 0.
-std::pair<std::vector<double>, double> FilletRadii(std::span<const SubCluster *const> subs,
+// (a second arc_length_of each) and _f_at_max (kind LR, prov_i:266-267) at the radius that
+// is the minimum; none: 0.
+std::pair<std::vector<double>, double> FilletRadii(const Guard &guard,
+                                                   std::span<const SubCluster *const> subs,
                                                    const StatementCalls &calls)
 {
   std::vector<double> rad, v, F;
@@ -824,7 +826,7 @@ std::pair<std::vector<double>, double> FilletRadii(std::span<const SubCluster *c
                           OrZero(fil[k]->F_theta) /
                               PyMax(Radians(std::abs(fil[k]->theta)), 1e-300)));
   }
-  return {rad, rad.empty() ? 0.0 : FAtMax(v, F)};
+  return {rad, rad.empty() ? 0.0 : FAtMax(guard, GuardKind::kLR, v, F)};
 }
 
 // Python's min(xs) of a non-empty list: the first of equals (folded from the left).
@@ -907,7 +909,7 @@ bool MeshDependent(const Guard &guard, const Member &cl, const ArmTable &table,
   }
   // tot and F_tot: builtin sums of Python floats (float(theta); 'F or 0.0'): compensated
   const double tot = std::abs(PyBuiltinSum(th, PySumItems::kPythonFloat));
-  auto [rad, F_rad] = FilletRadii(subs, calls);
+  auto [rad, F_rad] = FilletRadii(guard, subs, calls);
   const double F_tot = PyBuiltinSum(F, PySumItems::kPythonFloat);
   if (lim.form == ScopeLimit::Form::kPerAngle)
   {

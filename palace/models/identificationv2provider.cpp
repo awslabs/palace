@@ -427,7 +427,9 @@ void GroupSource(const Guard &guard, const ReadingAtoms &at, const std::vector<d
   {
     vmax = NumpyMaximum(vmax, x);
   }
-  const auto Fm = at.FPhiV.empty() ? std::nullopt : std::optional<double>(FAtMax(v, F));
+  const auto Fm = at.FPhiV.empty()
+                      ? std::nullopt
+                      : std::optional<double>(FAtMax(guard, GuardKind::kA, v, F));
   if (guard.Cmp(S::kprov_563_15, vmax, CmpOp::kLe, hi_t, std::nullopt, 0.0, Fm))
   {
     for (auto i : idx)
