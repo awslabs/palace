@@ -1,0 +1,288 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""keys/pairs.py and the shared pair set (design note 4b, 5.4; L1 - L3; errata E1, E2;
+rulings P6-R41, R42): the stored decisions re-made, the fifteen clause vectors, the
+planted pairs' intended answers, the one-quantum case both ways.
+"""
+
+import math
+import os
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from keys import pairs as PR
+from keys import pairset as PS
+
+DATA = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    *[os.pardir] * 4,
+    "test",
+    "data",
+    "identificationv2",
+    "keys"
+)
+
+
+def _load(name, data=DATA):
+    z = dict(np.load(os.path.join(data, name)))
+    n = z["name_off"]
+    names = [bytes(z["name"][n[i] : n[i + 1]]).decode() for i in range(len(n) - 1)]
+    return z, names
+
+
+class TestStoredDecisions(unittest.TestCase):
+    """L1, the Python side: pairs.py re-makes the stored first failing clauses (both
+    roles, five t) of every pair; the C++ unit case (test-identificationv2problems.cpp)
+    re-makes them from the same arrays. The files hold no chip-drawn pair.
+    """
+
+    def _remake(self, name, unpack, dim, data=DATA):
+        z, names = _load(name, data)
+        P = unpack(z)
+        self.assertEqual(tuple(z["tolerances_R"].tolist()), PR.TOLERANCES_R)
+        A, B, C = z["pair_a"], z["pair_b"], z["pair_cause"]
+        differ = [
+            names[i]
+            for i in range(len(names))
+            if PS.decide(P[A[i]], P[B[i]], dim) != C[i].tolist()
+        ]
+        self.assertEqual(differ, [])
+        return z
+
+    def _no_chip(self, z, sources):
+        chip = [sources.index(s) for s in PS.CHIP_SOURCES if s in sources]
+        self.assertFalse(np.isin(z["pair_source"], chip).any())
+
+    def test_3d(self):
+        z = self._remake("pairs3d.npz", PR.unpack3d, 3)
+        self.assertGreater(len(z["pair_a"]), 900)
+        self._no_chip(z, PS.SOURCES3D)
+
+    def test_2d(self):
+        z = self._remake("pairs2d.npz", PR.unpack2d, 2)
+        self.assertGreater(len(z["pair_a"]), 140)
+        self._no_chip(z, PS.SOURCES2D)
+
+
+CHIP_PAIRS = os.environ.get("PALACE_IDV2_KEYS_CHIP_PAIRS")
+
+
+class TestExactnessGuarded(unittest.TestCase):
+    """The review's MAJOR-1 (ruling P6-R45 (1)): the stored 53-bit near-ties are decided
+    through the exact path, and with the filter's bound at zero (the binary64 sign trusted
+    unless 0) pairs.py decides some of them otherwise than the file.
+    """
+
+    def _check(self, name, unpack, dim):
+        z, names = _load(name)
+        P, A, B, C = unpack(z), z["pair_a"], z["pair_b"], z["pair_cause"]
+        rows = [i for i, n in enumerate(names) if "(53-bit)" in n]
+        self.assertGreaterEqual(len(rows), 40)
+        before = PR.exact_path_count
+        self.assertTrue(
+            all(PS.decide(P[A[i]], P[B[i]], dim) == C[i].tolist() for i in rows)
+        )
+        self.assertGreater(PR.exact_path_count - before, len(rows))
+        with mock.patch.object(PR, "EPS", 0.0):
+            differ = [i for i in rows if PS.decide(P[A[i]], P[B[i]], dim) != C[i].tolist()]
+        self.assertGreater(len(differ), 0)
+
+    def test_3d(self):
+        self._check("pairs3d.npz", PR.unpack3d, 3)
+
+    def test_2d(self):
+        self._check("pairs2d.npz", PR.unpack2d, 2)
+
+
+@unittest.skipUnless(CHIP_PAIRS, "PALACE_IDV2_KEYS_CHIP_PAIRS names no chip-drawn set")
+class TestChipDrawnSet(TestStoredDecisions):
+    """L1 on the chip-drawn set (rulings P6-R43, P6-R44; kept outside the tree): every
+    stored clause re-made, when the variable names the directory of its two files.
+    """
+
+    def test_3d(self):
+        self._remake("pairs3d.npz", PR.unpack3d, 3, CHIP_PAIRS)
+
+    def test_2d(self):
+        self._remake("pairs2d.npz", PR.unpack2d, 2, CHIP_PAIRS)
+
+
+INTENDED3D = {
+    "exactly t": (0, 0),
+    "just beyond t": (6, 6),
+    "t + t/256": (6, 6),
+    "t - t/256": (0, 0),
+    "exactly 90 deg": (6, 6),
+    "just under 90 deg": (0, 0),
+    "probe undecided at t": (0, 0),
+    "probe decided just beyond t": (5, 5),
+    "dz exactly t apart": (0, 0),
+    "dz just beyond t": (3, 3),
+    "largest depth exactly t": (4, 4),
+    "largest depth just under t": (0, 0),
+    "K5's prune tie": (0, 0),
+    "Pythagorean tie": (0, 0),
+    "just beyond the Pythagorean tie": (6, 6),
+    "GROUND piece against OTHER of another conductor": (0, 4),
+    "GROUND piece against OTHER of the same conductor": (0, 6),
+    "GROUND probe against OTHER": (0, 5),
+    "n_own 1 against 2": (2, 2),
+    "n_own 2 against 2": (0, 0),
+    "metal beyond the reach": (0, 0),
+    "domain's small end inside": (0, 0),
+    "domain's small end outside": (1, 1),
+    "domain's large end inside": (0, 0),
+    "domain's large end outside": (1, 1),
+    "halving at the rounding's end": (1, 1),
+    "interior tie exactly t (53-bit)": (7, 7),
+    "interior tie one float beyond (53-bit)": (6, 6),
+    "interior tie one float inside (53-bit)": (7, 7),
+    "vertical tie exactly t (53-bit)": (7, 7),
+    "vertical tie one float beyond (53-bit)": (6, 6),
+    "vertical tie one float inside (53-bit)": (7, 7),
+    "probe depth at one float below MODEL_CUT_R - t (53-bit)": (5, 5),
+    "probe depth at the float below MODEL_CUT_R - t (53-bit)": (5, 5),
+    "probe depth at the float above MODEL_CUT_R - t (53-bit)": (0, 0),
+    "probe depth at one float above MODEL_CUT_R - t (53-bit)": (0, 0),
+}
+INTENDED2D = {
+    "facing end exactly t": (0, 0),
+    "facing end just beyond t": (7, 7),
+    "facing ends fl(t_R R) apart": (7, 7),
+    "gap exactly t": (0, 0),
+    "gap just beyond t": (3, 3),
+    "wall offset exactly t": (0, 0),
+    "wall offset just beyond t": (9, 9),
+    "image exactly t": (0, 0),
+    "image just beyond t": (10, 10),
+    "curvature at its tie": (0, 0),
+    "curvature just beyond": (8, 8),
+    "image odd against even": (2, 2),
+    "image against none": (2, 2),
+    "strip end 1 pm inside the box wall": (11, 11),
+    "gap end 1 pm inside the box wall": (11, 11),
+    "GROUND facing metal against OTHER": (0, 4),
+    "curvature at one float inside the tie (53-bit)": (0, 0),
+    "curvature at the float inside the tie (53-bit)": (0, 0),
+    "curvature at the float beyond the tie (53-bit)": (8, 8),
+    "curvature at one float beyond the tie (53-bit)": (8, 8),
+    "facing ends at one float inside the tie (53-bit)": (0, 0),
+    "facing ends at the float inside the tie (53-bit)": (0, 0),
+    "facing ends at the float beyond the tie (53-bit)": (7, 7),
+    "facing ends at one float beyond the tie (53-bit)": (7, 7),
+    "domain's small end inside": (0, 0),
+    "domain's small end outside": (1, 1),
+    "domain's large end inside": (0, 0),
+    "domain's large end outside": (1, 1),
+}
+
+
+class TestPlanted(unittest.TestCase):
+    """L3: the planted pairs give their INTENDED first failing clause (merged, reference)
+    at their t (every t for the fixed ones), independently of the stored file.
+    """
+
+    def _check(self, rows, decide, intended):
+        for name, A, B in rows:
+            base, _, at = name.partition(" (t")
+            for k, t in enumerate(PR.TOLERANCES_R):
+                if at and float(at.split("=")[1].split()[0].rstrip(")")) != t:
+                    continue
+                got = tuple(decide(A, B, t, role)[1] for role in (PR.MERGED, PR.REFERENCE))
+                self.assertEqual(got, intended[base], (name, t))
+
+    def test_3d(self):
+        rows = [
+            r for t in PR.TOLERANCES_R for r in PS.planted3d_at(t)
+        ] + PS.planted3d_fixed()
+        self.assertEqual({n.partition(" (t")[0] for n, _, _ in rows}, set(INTENDED3D))
+        self._check(rows, PR.within3d_any, INTENDED3D)
+
+    def test_2d(self):
+        rows = [
+            r for t in PR.TOLERANCES_R for r in PS.planted2d_at(t)
+        ] + PS.planted2d_fixed()
+        self.assertEqual({n.partition(" (t")[0] for n, _, _ in rows}, set(INTENDED2D))
+        self._check(rows, PR.within2d, INTENDED2D)
+
+
+class TestClause(unittest.TestCase):
+    """E1: CLAUSE.md (f)'s fifteen vectors as the 2D file holds them; THE ONE-QUANTUM
+    CASE both ways (E2 (d)).
+    """
+
+    def test_fifteen_vectors(self):
+        z, _ = _load("pairs2d.npz")
+        none = lambda x: None if math.isnan(x) else float(x)  # noqa: E731
+        got = [
+            PR.narrow_clause((none(g), none(w)), (none(g2), none(w2)), bool(o), 0.02, 1.9)
+            for (g, w, g2, w2), o in zip(z["cv"], z["cv_others"])
+        ]
+        self.assertEqual(got, z["cv_cause"].tolist())
+        self.assertEqual(len(got), 15)
+
+    def test_one_quantum_case_both_ways(self):
+        # An own-sheet end 1 pm inside the box wall: read exactly it IS an end (a strip w =
+        # a - 1 pm, a gap g = a - 1 pm); CLAUSE.md (b)'s tool with its quantum Q = 1e-6 um
+        # reads the box (m_x_hi < a - Q fails): no width.
+        a, q = 4.0, 1e-6
+        strip = PS.plain2d(own=((0.0, a - q),))
+        gap = PS.plain2d(own=((-a, -a + q), (0.0, None)))
+        self.assertEqual(PR.narrow_widths(strip), (None, a - q))
+        self.assertEqual(PR.narrow_widths(gap), (a - q, None))
+        self.assertFalse((a - q) < a - q)  # the tool's reading of the same end: the box
+        self.assertEqual(PR.within2d(strip, PS.plain2d(), 0.02), (False, 11))
+        self.assertEqual(PR.within2d(gap, PS.plain2d(), 0.02), (False, 11))
+
+
+class TestArrays(unittest.TestCase):
+    """The SMP read into the 2D arrays; the files' packing read back; the input domain
+    (P6-R42).
+    """
+
+    SMP = {
+        "version": "smp-1",
+        "R": 1.9,
+        "a": 5.7,
+        "eps_sub": 11.45,
+        "layers": {"SA": [0.002, 4.0]},
+        "profile": {"t": 0.1, "oe": 0.05, "angle_deg": 90.0, "r_top": 0.0, "r_bot": 0.0},
+        "own": [[-5.7, -4.0, "OWN", 0], [0.0, 5.0, "OWN", 0]],
+        "facing": {"g": 4.8, "intervals": []},
+        "groups": [{"id": 0, "kind": "GROUND"}],
+    }
+
+    def test_section_from_smp(self):
+        S = PR.section_from_smp(self.SMP)
+        self.assertEqual(
+            (S["x0"], S["x1"], S["kind"], S["own_group"]),
+            ([[-5.7, 0.0], []], [[-4.0, 5.0], []], [[PR.OWN, PR.OWN], []], 0),
+        )
+        self.assertEqual(
+            (S["facing"], S["g"], S["kappa"], S["walls"], S["images"]),
+            (True, 4.8, 0.0, [], []),
+        )
+        self.assertEqual(PR.check_section(S), "")
+        bad = dict(self.SMP, own=[[-5.7, -4.0, "OTHER", 0], [0.0, 5.0, "OWN", 0]])
+        self.assertRaises(ValueError, PR.section_from_smp, bad)
+
+    def test_packing_reads_back(self):
+        P3 = [P for t in PR.TOLERANCES_R for _, A, B in PS.planted3d_at(t) for P in (A, B)]
+        P2 = [P for _, A, B in PS.planted2d_fixed() for P in (A, B)]
+        U3, U2 = PR.unpack3d(PR.pack3d(P3)), PR.unpack2d(PR.pack2d(P2))
+        for k in range(0, len(P3), 2):
+            self.assertEqual(PS.decide(P3[k], P3[k + 1], 3), PS.decide(U3[k], U3[k + 1], 3))
+        for k in range(0, len(P2), 2):
+            self.assertEqual(PS.decide(P2[k], P2[k + 1], 2), PS.decide(U2[k], U2[k + 1], 2))
+
+    def test_domain(self):
+        self.assertEqual(
+            [
+                PR.in_domain(x)
+                for x in (0.0, 2.0**-100, -(2.0**100), 2.0**-101, 2.0**101, math.inf)
+            ],
+            [True, True, True, False, False, False],
+        )
