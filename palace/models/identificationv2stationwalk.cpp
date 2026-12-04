@@ -33,7 +33,7 @@ using json = nlohmann::json;
 
 [[noreturn]] void StretchError(const std::string &what)
 {
-  throw std::runtime_error("IdentificationV2 developer stretch list: " + what);
+  throw std::runtime_error("identification v2 developer stretch list: " + what);
 }
 
 std::vector<double> StretchNumbers(const json &v, std::size_t count,
