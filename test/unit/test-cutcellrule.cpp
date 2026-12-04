@@ -1563,4 +1563,281 @@ TEST_CASE("CutCellRule the configuration key and its cells", "[CutCell][Serial]"
   }
 }
 
+namespace
+{
+
+// PART A2 (ruling P7-R62): the revolution measure 2 pi r of an axisymmetric (r, z) run. A
+// full tensor for the fields phi = r and phi = z (exact in the order-4 H1 space): their
+// cell matrix is 1/2 eps times the revolved cell's volume.
+void RZPermittivity(int, mfem::DenseMatrix &eps)
+{
+  eps.SetSize(2);
+  eps(0, 0) = 2.0;
+  eps(0, 1) = eps(1, 0) = 0.3;
+  eps(1, 1) = 1.5;
+}
+
+// Caller 1 with the revolution measure on the fields r and z of order 4.
+cutcell::CellMatrix RevolvedCell(mfem::ParMesh &mesh, const CellIndicator &cell)
+{
+  mfem::H1_FECollection fec(4, 2);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction r(&fespace), z(&fespace);
+  mfem::FunctionCoefficient fr([](const mfem::Vector &x) { return x(0); });
+  mfem::FunctionCoefficient fz([](const mfem::Vector &x) { return x(1); });
+  r.ProjectCoefficient(fr);
+  z.ProjectCoefficient(fz);
+  return cutcell::AssembleCellMatrix(fespace, {&r, &z}, RZPermittivity, cell, true);
+}
+
+// A revolved cell against its closed forms (V and the mean (r, z) over it): level 3 within
+// 1e-3 and level 2 within 2e-3 (ERRATA E1's bar; both printed by LevelErrors); the matrix
+// of the fields r and z is 1/2 eps times the rule's own volume at each level (roundoff).
+void CheckRevolved(const std::string &name, const cutcell::CellMatrix &cell, double volume,
+                   const std::array<double, 3> &centroid, double R)
+{
+  CHECK(LevelErrors(name, cell.moments, volume, centroid, R, 2) <= 1e-3);
+  const auto &m2 = cell.moments[0];
+  CHECK(std::abs(m2[0] / volume - 1.0) <= 2e-3);
+  for (int d = 0; d < 2; d++)
+  {
+    CHECK(std::abs(m2[d + 1] / m2[0] - centroid[d]) / R <= 2e-3);
+  }
+  mfem::DenseMatrix eps;
+  RZPermittivity(0, eps);
+  double worst = 0.0;
+  for (int l = 0; l < 2; l++)
+  {
+    for (int i = 0; i < 2; i++)
+    {
+      for (int j = 0; j < 2; j++)
+      {
+        const double exact = 0.5 * eps(i, j) * cell.moments[l][0];
+        worst = std::max(worst, std::abs(cell.matrix[l](i, j) - exact) / cell.moments[l][0]);
+      }
+    }
+  }
+  // Roundoff of the order-4 gradient of r and z (measured <= 5e-13 of V).
+  fmt::print("CutCellRule {}: the fields r and z: matrix - eps V / 2 at most {:.2e} V\n", name,
+             worst);
+  CHECK(worst <= 1e-11);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "CutCellRule axisymmetric closed forms: a disk, two half-disks, a disk cut by the "
+    "axis",
+    "[CutCell][Serial]")
+{
+  // The revolution measure on the fixture's square [0, 4]^2 (x = r; triangles of edge R /
+  // 4): the volume 2 pi INT r dA and the mean (r, z) over it. A disk at (r_c, z_c): 2 pi
+  // r_c pi R^2 (the centroid theorem), mean r = r_c + R^2 / (4 r_c); a half-disk against
+  // the plane z = 0: half of it, mean (r_c + R^2 / (4 r_c), 4 R / (3 pi)); against the
+  // plane r = 4 (u = r - 4 in [-R, 0]: its planar centroid 4 - 4 R / (3 pi), the
+  // curvature's own term); a disk at c < R cut by the axis side r = 0: the integrals of (u
+  // + c)^k sqrt(R^2 - u^2) over [-c, R]. The fields r and z: the matrix 1/2 eps V.
+  const double R = 1.0, pi = std::numbers::pi, tol = 1e-12 * R;
+  auto serial = FixtureMesh(2, 0);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  auto site = [&](double x, double y)
+  { return CellIndicator({{0, {x, y, 0.0}, {0.0, 0.0, 0.0}}}, R, tol, 0, 2); };
+  {
+    const double rc = 2.25, v = 2.0 * pi * rc * pi * R * R;
+    CheckRevolved("axisymmetric disk", RevolvedCell(mesh, site(rc, 1.75)), v,
+                  {rc + R * R / (4.0 * rc), 1.75, 0.0}, R);
+  }
+  {
+    const double rc = 2.0, v = pi * rc * pi * R * R;
+    CheckRevolved("axisymmetric half-disk against z = 0", RevolvedCell(mesh, site(rc, 0.0)),
+                  v, {rc + R * R / (4.0 * rc), 4.0 * R / (3.0 * pi), 0.0}, R);
+  }
+  {
+    const double a = 0.5 * pi * R * R, mu = -2.0 / 3.0 * R * R * R,
+                 mu2 = pi * R * R * R * R / 8.0;
+    CheckRevolved("axisymmetric half-disk against r = 4",
+                  RevolvedCell(mesh, site(4.0, 2.0)), 2.0 * pi * (4.0 * a + mu),
+                  {(16.0 * a + 8.0 * mu + mu2) / (4.0 * a + mu), 2.0, 0.0}, R);
+  }
+  {
+    const double c = 0.4;
+    auto root = [&](double u) { return std::sqrt(std::max(R * R - u * u, 0.0)); };
+    auto F0 = [&](double u) { return 0.5 * u * root(u) + 0.5 * R * R * std::asin(u / R); };
+    auto F1 = [&](double u) { return -std::pow(root(u), 3) / 3.0; };
+    auto F2 = [&](double u)
+    {
+      return u / 8.0 * (2.0 * u * u - R * R) * root(u) +
+             std::pow(R, 4) / 8.0 * std::asin(u / R);
+    };
+    auto span = [&](const auto &F) { return F(R) - F(-c); };
+    const double v = 4.0 * pi * (span(F1) + c * span(F0));
+    const double mr = 4.0 * pi * (span(F2) + 2.0 * c * span(F1) + c * c * span(F0));
+    CheckRevolved("axisymmetric disk cut by the axis", RevolvedCell(mesh, site(c, 2.0)), v,
+                  {mr / v, 2.0, 0.0}, R);
+  }
+}
+
+TEST_CASE("CutCellRule axisymmetric whole mesh is Palace's axisymmetric domain matrix",
+          "[CutCell][Serial][Parallel]")
+{
+  // CONTRACT.md 9 (a): with a cell holding every element, the axisymmetric cell matrix is
+  // Palace's own domain matrix of an axisymmetric run (Mesh::SetAxisymmetric: libCEED's
+  // DiffusionIntegrator with the geometry factor qw detJ 2 pi x, as DomainPostOperator's
+  // M_elec): 1/2 V_j^T M V_i within 1e-11 of its largest entry, orders 1 to 4, random
+  // fields, the anisotropic tensor on half of the mesh, with and without (order-1) Nodes;
+  // the revolved volume of [0, 4]^2, 2 pi INT x dA = 64 pi, within 1e-12.
+  MPI_Comm comm = Mpi::World();
+  for (const int nodes : {0, 1})
+  {
+    for (const int order : {1, 2, 3, 4})
+    {
+      auto serial = FixtureMesh(2, nodes);
+      SetTwoAttributes(serial);
+      Mesh mesh(comm, serial);
+      mesh.SetAxisymmetric(true);
+      fem::DefaultIntegrationOrder::p_trial = order;
+      mfem::H1_FECollection fec(order, 2);
+      FiniteElementSpace fespace(mesh, &fec);
+      mfem::DenseTensor eps(2, 2, 2);
+      FixturePermittivity(1, eps(0));
+      FixturePermittivity(2, eps(1));
+      mfem::Array<int> attr_mat(static_cast<int>(mesh.MaxCeedAttribute()));
+      attr_mat = -1;
+      for (int k = 0; k < 2; k++)
+      {
+        for (auto attr : mesh.GetCeedAttributes(k + 1))
+        {
+          attr_mat[attr - 1] = k;
+        }
+      }
+      MaterialPropertyCoefficient coefficient(attr_mat, eps);
+      BilinearForm m(fespace);
+      m.AddDomainIntegrator<DiffusionIntegrator>(coefficient);
+      const auto M = m.PartialAssemble();
+      const int n = 4;
+      std::vector<Vector> local(n);
+      std::vector<const mfem::Vector *> fields;
+      mfem::ParGridFunction gf(&fespace.Get());
+      for (int i = 0; i < n; i++)
+      {
+        Vector t(fespace.GetTrueVSize());
+        linalg::SetRandom(comm, t, i + 1);
+        gf.SetFromTrueDofs(t);
+        local[i] = gf;
+        fields.push_back(&local[i]);
+      }
+      mfem::DenseMatrix Q(n);
+      Vector D(local[0].Size());
+      for (int i = 0; i < n; i++)
+      {
+        M->Mult(local[i], D);
+        for (int j = 0; j < n; j++)
+        {
+          Q(i, j) = 0.5 * linalg::LocalDot(local[j], D);
+        }
+      }
+      Mpi::GlobalSum(n * n, Q.GetData(), comm);
+      const CellIndicator whole({{0, {2.5, 3.0, 0.0}, {0.0, 0.0, 0.0}}}, 100.0, 1e-12, 0,
+                                2);
+      const auto cell = cutcell::AssembleCellMatrix(fespace.Get(), fields,
+                                                    FixturePermittivity, whole, true);
+      double worst = 0.0;
+      for (int l = 0; l < 2; l++)
+      {
+        for (int k = 0; k < n * n; k++)
+        {
+          worst = std::max(worst, std::abs(cell.matrix[l].GetData()[k] - Q.GetData()[k]) /
+                                      Q.MaxMaxNorm());
+        }
+      }
+      INFO("nodes " << nodes << ", order " << order << ": the largest difference "
+                    << worst);
+      CHECK(worst <= 1e-11);
+      CHECK(std::abs(cell.moments[1][0] / (64.0 * std::numbers::pi) - 1.0) <= 1e-12);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule axisymmetric callers equal at every rank count",
+          "[CutCell][Serial][Parallel]")
+{
+  // Both callers with the revolution measure at 1, 2, 5, 8 processes (this case runs at
+  // each): the fixture's two-site cell, three interpolated fields of order 3 (the same
+  // nodal values on every partition), with and without Nodes: caller 1's matrices and
+  // moments and caller 2's energies of the three fields within 1e-13 of the one-process
+  // value; caller 2 equals caller 1's diagonal within 1e-12 (the device side takes the same
+  // weight); the measure refused by name on a 3D mesh.
+  MPI_Comm comm = Mpi::World();
+  for (const int nodes : {0, 1})
+  {
+    auto serial = FixtureMesh(2, nodes);
+    SetTwoAttributes(serial);
+    auto callers = [&](mfem::ParMesh &mesh)
+    {
+      mfem::H1_FECollection fec(3, 2);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      std::vector<mfem::ParGridFunction> gf;
+      gf.reserve(3);
+      for (int i = 0; i < 3; i++)
+      {
+        gf.emplace_back(&fespace);
+        mfem::FunctionCoefficient f(
+            [i](const mfem::Vector &x)
+            { return std::sin(0.7 * x(0) + i) * std::cos(0.5 * x(1)) + (i + 1) * x(0); });
+        gf.back().ProjectCoefficient(f);
+      }
+      std::vector<const mfem::Vector *> fields = {&gf[0], &gf[1], &gf[2]};
+      auto matrix = cutcell::AssembleCellMatrix(fespace, fields, FixturePermittivity,
+                                                FixtureCell(2), true);
+      std::vector<std::array<double, 2>> energies;
+      for (const auto &phi : gf)
+      {
+        energies.push_back(
+            cutcell::CellEnergies(phi, FixturePermittivity, {FixtureCell(2)}, true)[0]);
+      }
+      return std::make_pair(matrix, energies);
+    };
+    mfem::ParMesh self(MPI_COMM_SELF, serial);
+    const auto [reference, reference_energies] = callers(self);
+    mfem::ParMesh mesh(comm, serial);
+    const auto [parallel, energies] = callers(mesh);
+    double worst = 0.0, device = 0.0;
+    for (int l = 0; l < 2; l++)
+    {
+      for (int i = 0; i < 9; i++)
+      {
+        worst = std::max(worst, std::abs(parallel.matrix[l].GetData()[i] -
+                                         reference.matrix[l].GetData()[i]) /
+                                    reference.matrix[l].MaxMaxNorm());
+      }
+      for (int d = 0; d <= 2; d++)
+      {
+        worst = std::max(worst,
+                         std::abs(parallel.moments[l][d] / reference.moments[l][d] - 1.0));
+      }
+      for (int i = 0; i < 3; i++)
+      {
+        worst = std::max(worst, std::abs(energies[i][l] / reference_energies[i][l] - 1.0));
+        device =
+            std::max(device, std::abs(energies[i][l] / parallel.matrix[l](i, i) - 1.0));
+      }
+    }
+    INFO("nodes " << nodes << ", " << Mpi::Size(comm) << " processes: " << worst
+                  << "; caller 2 against caller 1 " << device);
+    CHECK(worst <= 1e-13);
+    CHECK(device <= 1e-12);
+  }
+  auto box = FixtureMesh(3, 0);
+  mfem::ParMesh mesh3(comm, box);
+  mfem::H1_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh3, &fec);
+  mfem::ParGridFunction phi(&fespace);
+  phi = 0.0;
+  CHECK_THROWS_WITH(cutcell::AssembleCellMatrix(fespace, {&phi}, FixturePermittivity,
+                                                FixtureCell(3), true),
+                    Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
+  CHECK_THROWS_WITH(cutcell::CellEnergies(phi, FixturePermittivity, {FixtureCell(3)}, true),
+                    Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
+}
+
 }  // namespace palace
