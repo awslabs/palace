@@ -100,6 +100,20 @@ jobs:
           with-eigensolver: slepc
           with-solver: strumpack
           with-coverage: true
+        # TEMPORARY (ubuntu-26.04 investigation, not for merge): the GCC 16 development
+        # snapshot of Ubuntu 26.04 (gcc-16 16-20260322), for the baseline x86-64 instruction
+        # set instead of the x86-64-v3 default of the runner's amd64v3 packages.
+        - arch: x86
+          compiler: gcc
+          gcc-version: '16'
+          gcc-march: x86-64
+          mpi: openmpi
+          math-libs: openblas
+          build-shared: shared
+          with-64bit-int: int64
+          with-openmp: openmp
+          with-eigensolver: slepc
+          with-solver: strumpack
 
     # Flaky arm builds with ubuntu 24 means we pin to ubuntu 22
     # (See comment above matrix)
@@ -123,13 +137,29 @@ jobs:
       - name: Configure GNU compilers
         if: needs.filter.outputs.test == 'true'
         run: |
-          # Find latest gnu compiler versions
-          LATEST_GFORTRAN=$(apt-cache search '^gfortran-[0-9]+$' | sort -V | tail -n1 | cut -d' ' -f1)
-          LATEST_GCC=$(apt-cache search '^gcc-[0-9]+$' | sort -V | tail -n1 | cut -d' ' -f1)
-          LATEST_GPP=$(apt-cache search '^g\+\+-[0-9]+$' | sort -V | tail -n1 | cut -d' ' -f1)
-          GFORT_VERSION=$(echo $LATEST_GFORTRAN | cut -d'-' -f2)
-          GCC_VERSION=$(echo $LATEST_GCC | cut -d'-' -f2)
-          sudo apt-get install -y $LATEST_GFORTRAN $LATEST_GCC $LATEST_GPP
+          # The latest GNU compiler version that the distribution has as a release. Ubuntu
+          # packages the next major version ahead of its release as a snapshot of the GCC
+          # development branch (version N-YYYYMMDD, "(experimental)" or "(prerelease)"), and
+          # may not update it to the release: gcc-16 of Ubuntu 26.04 is 16-20260322.
+          GCC_VERSION='${{ matrix.gcc-version }}'
+          if [[ -z "$GCC_VERSION" ]]; then
+            for v in $(apt-cache search --names-only '^gcc-[0-9]+$' | cut -d' ' -f1 | cut -d'-' -f2 | sort -rn); do
+              CANDIDATE=$(apt-cache policy gcc-$v | awk '/Candidate:/ {print $2}')
+              if [[ "$CANDIDATE" =~ ^[0-9]+-[0-9]{8} ]]; then
+                echo "Skipping gcc-$v $CANDIDATE, a snapshot of the GCC development branch"
+              elif apt-cache show g++-$v gfortran-$v > /dev/null 2>&1; then
+                GCC_VERSION=$v
+                break
+              fi
+            done
+          fi
+          sudo apt-get install -y gcc-$GCC_VERSION g++-$GCC_VERSION gfortran-$GCC_VERSION
+          if [[ -z '${{ matrix.gcc-version }}' ]] && \
+             gcc-$GCC_VERSION --version | head -n1 | grep -E '\((experimental|prerelease)\)'; then
+            echo "::error::gcc-$GCC_VERSION is not a GCC release"
+            exit 1
+          fi
+          GFORT_VERSION=$GCC_VERSION
           sudo update-alternatives --install $(which gfortran) gfortran $(which gfortran-$GFORT_VERSION) ${GFORT_VERSION}0
           sudo update-alternatives --set gfortran $(which gfortran-$GFORT_VERSION)
           sudo update-alternatives --install $(which gcc) gcc $(which gcc-$GCC_VERSION) ${GCC_VERSION}0 \
@@ -138,9 +168,22 @@ jobs:
               --slave $(which gcov-tool) gcov-tool $(which gcov-tool-$GCC_VERSION)
           sudo update-alternatives --set gcc $(which gcc-$GCC_VERSION)
 
+          # TEMPORARY (ubuntu-26.04 investigation): compile everything, including the MPI
+          # wrappers' compiles, for the given instruction set.
+          if [[ -n '${{ matrix.gcc-march }}' ]]; then
+            for t in gcc g++ gfortran; do
+              printf '#!/bin/sh\nexec /usr/bin/%s-%s -march=%s "$@"\n' $t $GCC_VERSION '${{ matrix.gcc-march }}' | \
+                sudo tee /usr/local/bin/$t > /dev/null
+              sudo chmod +x /usr/local/bin/$t
+            done
+            hash -r
+          fi
+
           gfortran --version
           gcc --version
           g++ --version
+          which gcc
+          gcc -Q --help=target | grep -E '^\s+-march=' || true
 
       - name: Configure LCOV
         if: needs.filter.outputs.test == 'true' && matrix.with-coverage
@@ -151,6 +194,12 @@ jobs:
         if: needs.filter.outputs.test == 'true' && matrix.mpi == 'openmpi'
         run: |
           sudo apt-get install -y openmpi-bin libopenmpi-dev
+          if [[ "${{ matrix.with-sanitizers }}" == 'true' ]]; then
+            # Open MPI 5 rewrites the code of mmap, munmap, and the like in memory to
+            # intercept them (its memory/patcher component, opened for UCX), which breaks
+            # the ASan interceptors of these functions: MPI_Init crashes.
+            echo "OMPI_MCA_memory=^patcher" >> $GITHUB_ENV
+          fi
       - name: Configure MPICH
         if: needs.filter.outputs.test == 'true' && matrix.mpi == 'mpich'
         run: |
@@ -254,6 +303,38 @@ jobs:
 
           $MPICC mpi_test.c -o mpi_test
           mpirun -np 2 ./mpi_test
+
+      # TEMPORARY (ubuntu-26.04 investigation, not for merge): which Open MPI settings let
+      # MPI_Init run under ASan.
+      - name: Diagnose Open MPI with ASan
+        if: needs.filter.outputs.test == 'true' && matrix.with-sanitizers
+        continue-on-error: true
+        run: |
+          set +e
+          cat > mpi_init_test.c << 'EOF'
+          #include <stdio.h>
+          #include <mpi.h>
+          int main(int argc, char *argv[]) {
+              int rank;
+              MPI_Init(&argc, &argv);
+              MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+              if (rank == 0) printf("MPI_Init OK\n");
+              MPI_Finalize();
+              return 0;
+          }
+          EOF
+          clang --version | head -n1
+          ompi_info --version | head -n1
+          OMPI_CC=clang mpicc -fsanitize=address -fuse-ld=lld -g mpi_init_test.c -o mpi_init_asan
+          for e in "" "OMPI_MCA_memory=^patcher" "OMPI_MCA_opal_common_ucx_opal_mem_hooks=0" \
+                   "OMPI_MCA_pml=ob1 OMPI_MCA_osc=^ucx" "UCX_MEM_MALLOC_HOOKS=no UCX_MEM_MMAP_HOOK_MODE=none"; do
+            echo "=== settings: [$e]"
+            env -u OMPI_MCA_memory ASAN_OPTIONS=detect_leaks=0 $e ./mpi_init_asan > out.txt 2>&1
+            echo "singleton: rc=$? $(grep -m1 -E 'MPI_Init OK|ERROR: AddressSanitizer' out.txt)"
+            env -u OMPI_MCA_memory ASAN_OPTIONS=detect_leaks=0 $e mpirun -np 2 ./mpi_init_asan > out.txt 2>&1
+            echo "mpirun -np 2: rc=$? $(grep -m1 -E 'MPI_Init OK|ERROR: AddressSanitizer' out.txt)"
+          done
+          true
 
       # Julia is only needed for the antenna postprocessing example below (same
       # gate); the regression sweep itself uses the Catch2 binary.
