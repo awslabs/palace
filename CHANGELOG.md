@@ -207,6 +207,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
+  - The x86 jobs of the Linux workflow run on Ubuntu 26.04, with the latest GCC release of
+    the distribution rather than its snapshot of the GCC development branch, the baseline
+    x86-64 build of OpenBLAS rather than its amd64v3 build (compiled by GCC 15.2), and the
+    Open MPI 5 settings of oversubscription, binding, and, with ASan, the memory patcher.
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
   - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
     MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
     which fails on a host access to data whose valid copy is on the device. They ran only
