@@ -5483,11 +5483,13 @@ TEST_CASE("qpu17_driven_synth", "[Serial][Parallel][Regression][Long]")
   opts.custom_checks["rom-eigenvalues.csv"] =
       CompareRomEigenvalues(/*bkwd_max=*/1.0e-8, /*rtol_re=*/1.0e-6, /*rtol_im=*/1.0e-3,
                             /*atol_im=*/1.0e-6, /*rtol_q=*/1.0e-3);
-  // The synthesized circuit reproduces the S-parameters of the reduced model to 3e-8 of
-  // the largest at each frequency, and the S-parameters which it exports are rebuilt from
-  // its matrices to 1e-7.
+  // On 32 to 64 processes on Graviton4 and x86 nodes, the synthesized circuit reproduces
+  // the S-parameters of the reduced model to 3e-8 to 1e-7 of the largest at each frequency,
+  // and the S-parameters which it exports are rebuilt from its matrices to 1e-7 to 4e-7:
+  // near the mode the pencil is nearly singular (condition number up to 6e9), so the
+  // rebuild is limited by the precision of the exported matrices.
   opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(
-                                          1.0e-6, 1.0e-5, /*coupled_ports_only=*/true),
+                                          1.0e-6, 5.0e-6, /*coupled_ports_only=*/true),
                                       compare_s = ComparePortSParameters(1.0e-4, 1.0e-3)](
                                          palace::Table &actual, palace::Table &reference,
                                          const std::filesystem::path &actual_path)
