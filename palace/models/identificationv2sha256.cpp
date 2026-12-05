@@ -5,11 +5,11 @@
 
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
-#if defined(__aarch64__) && defined(__linux__) && defined(__GNUC__) && !defined(__clang__)
+#if defined(__aarch64__) && defined(__AARCH64EL__) && defined(__linux__) && \
+    defined(__GNUC__) && !defined(__clang__)
 #define PALACE_IDV2_CPU_SHA256
 #include <arm_neon.h>
 #include <sys/auxv.h>
@@ -106,12 +106,6 @@ bool CpuSha256Available()
 #endif
 }
 
-bool CpuSha256Chosen()
-{
-  const char *portable = std::getenv("PALACE_SHA256_PORTABLE");
-  return CpuSha256Available() && (portable == nullptr || *portable == '\0');
-}
-
 std::string CpuSha256Hex(std::string_view bytes)
 {
   if (!CpuSha256Available())
@@ -145,9 +139,25 @@ std::string CpuSha256Hex(std::string_view bytes)
   return HexOf(h);
 }
 
+namespace
+{
+
+// The CPU's routine in the chooser's form (CpuSha256Hex on the string's bytes).
+std::string CpuSha256HexOfString(const std::string &bytes)
+{
+  return CpuSha256Hex(bytes);
+}
+
+}  // namespace
+
+Sha256Routine StationSha256Routine(bool cpu_sha256_available)
+{
+  return cpu_sha256_available ? &CpuSha256HexOfString : &Sha256Hex;
+}
+
 std::string StationSha256Hex(const std::string &bytes)
 {
-  return CpuSha256Chosen() ? CpuSha256Hex(bytes) : Sha256Hex(bytes);
+  return StationSha256Routine(CpuSha256Available())(bytes);
 }
 
 }  // namespace palace::identv2
