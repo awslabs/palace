@@ -54,13 +54,14 @@ OWN, OTHER = 1, 2  # the relations SAME and OTHER
 
 
 def station(name, metal=((0, 0.0, 3.0, 1, OWN), (0, -4.0, -0.5, 2, OTHER)), h=NAN, traces=(), rates=None,
-            kap=0.01, kR=0.019, length=0.002, flags=0, check=False, side=-1, frame="up"):
+            kap=0.01, kR=0.019, length=0.002, flags=0, check=False, side=-1, frame="up", cell=None):
     """one planted station: metal (sheet, x_lo, x_hi, conductor, relation), the facing height h, the traces
     (x0, h0, x1, h1, w_side), each trace's four rates (default 0.0), kap, kR, the cell's length (um), the flags,
-    the claim's STATION-CHECK, the substrate side of its sheet and its frame (FRAMES)."""
+    the claim's STATION-CHECK, the substrate side of its sheet, its frame (FRAMES) and its cell's ends about s
+    (cell: (lo, hi) offsets; default -+ length / 2)."""
     rates = [[0.0] * 4 for _ in traces] if rates is None else rates
     return dict(name=name, metal=list(metal), h=h, traces=list(traces), rates=rates, kap=kap, kR=kR,
-                length=length, flags=flags, check=check, side=side, frame=frame)
+                length=length, flags=flags, check=check, side=side, frame=frame, cell=cell)
 
 
 def walked_back(c):
@@ -143,7 +144,34 @@ def cases():
     out += [station("FRAME-NZ-left-handed", frame="left-handed"), station("FRAME-NZ-tilted", frame="tilted"),
             station("pair-STATION-CHECK-FRAME-NZ", check=True, frame="tilted"),
             station("pair-FRAME-NZ-NOT-SECTION", frame="left-handed", kap=NAN, kR=NAN)]
+    out += thresholds()
     return out
+
+
+def thresholds():
+    """THE THRESHOLDS (P6-R89 F2, the a1 review's MAJOR-2): a station on each side of every bound a twin could
+    move silently, the values by main's arithmetic (asserted here): the near ring's 2.7 R and the grid value
+    below it, GAMMA_MAX and the double above, a floor at |h1 - h0| = q, a far end at q, an interval of one
+    quantum, a facing sheet at g + oe = a and one quantum below, h_f = 0; a cell end not finite (m2)."""
+    W, q, oe = 1, SM.QUANTUM_UM, SM.PROFILE["oe"]
+    x27, a = SM.NEAR_RING_R * R, SM.qz(SM.A_R * R)
+    g, h0 = SM.qz(a - oe), -1.5e-6
+    assert SM.qz(x27) == x27 and g + oe == a and abs((h0 + q) - h0) == q and SM.qz(q) == q
+    up = math.nextafter(SM.GAMMA_MAX, 1.0)
+    facing = station("")["metal"] + [FACING]
+    return [station("T-ring-at-2.7R", flags=W, traces=[rim(x27, BOX)]),
+            station("T-ring-below-2.7R", flags=W, traces=[rim(SM.qz(x27 - q), BOX)]),
+            station("T-rate-at-GAMMA_MAX", flags=W, traces=[rim(NEAR, BOX)], rates=[[SM.GAMMA_MAX, 0.0, 0.0, 0.0]]),
+            station("T-rate-above-GAMMA_MAX", flags=W, traces=[rim(NEAR, BOX)], rates=[[up, 0.0, 0.0, 0.0]]),
+            station("T-floor-at-q", flags=W, traces=[rim(NEAR, -h0), (NEAR, h0, BOX, h0 + q, 1)]),
+            station("T-far-end-at-q", flags=W, traces=[rim(NEAR, q)]),
+            station("T-interval-of-one-quantum", metal=station("")["metal"] + [(1, 0.0, q, 3, OTHER)], h=2.0),
+            station("T-facing-at-a", metal=facing, h=g),
+            station("T-facing-below-a", metal=facing, h=SM.qz(g - q)),
+            station("T-facing-on-the-own-sheet", metal=facing, h=0.0),
+            station("T-cell-lo-not-finite", cell=(NAN, 0.001)),
+            station("T-cell-hi-not-finite", cell=(-0.001, math.inf)),
+            station("T-cell-both-not-finite", cell=(-math.inf, NAN))]
 
 
 def lists(cs):
@@ -154,7 +182,8 @@ def lists(cs):
     for k, c in enumerate(cs):
         a["claim"].append(k), a["chain"].append(0), a["sub_stretch"].append(k)
         s = 1.0 + k
-        a["s"].append(s), a["s_lo"].append(s - c["length"] / 2), a["s_hi"].append(s + c["length"] / 2)
+        lo, hi = (-c["length"] / 2, c["length"] / 2) if c["cell"] is None else c["cell"]
+        a["s"].append(s), a["s_lo"].append(s + lo), a["s_hi"].append(s + hi)
         a["kap"].append(c["kap"]), a["kR"].append(c["kR"]), a["h_facing"].append(c["h"]), a["flags"].append(c["flags"])
         for f, v in zip(("u", "n_m", "n_z"), FRAMES[c["frame"]]):
             a[f].append(list(v))

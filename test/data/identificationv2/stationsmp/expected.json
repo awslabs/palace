@@ -643,6 +643,110 @@
    "name": "pair-FRAME-NZ-NOT-SECTION",
    "sha256": "",
    "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL",
+   "effective_side": 0,
+   "name": "T-ring-at-2.7R",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\",\"walls\":[[\"own\",5.129999,1,5.7]]}",
+   "cause": "",
+   "effective_side": -1,
+   "name": "T-ring-below-2.7R",
+   "sha256": "622694adf28cbf3b2aa7a45ecc9cedf6510df45501b3d5452937845949266691",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\",\"walls\":[[\"own\",4.8,1,5.7]]}",
+   "cause": "",
+   "effective_side": -1,
+   "name": "T-rate-at-GAMMA_MAX",
+   "sha256": "dcaba5aade423b7ab1261e026d25aefd80edc03b7a432246922f1805cadf2f0b",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-RATE",
+   "effective_side": 0,
+   "name": "T-rate-above-GAMMA_MAX",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-FLOOR",
+   "effective_side": 0,
+   "name": "T-floor-at-q",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-NOT-STEP",
+   "effective_side": 0,
+   "name": "T-far-end-at-q",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":{\"g\":2.0,\"intervals\":[[0.0,1e-06,\"OTHER\",2]]},\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"},{\"id\":2,\"kind\":\"OTHER\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": -1,
+   "name": "T-interval-of-one-quantum",
+   "sha256": "a425b095b94e91fa19c3edc8c9b2bfd1798db0d71bd6ab10f67b3d64cdb06f40",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": -1,
+   "name": "T-facing-at-a",
+   "sha256": "2ed24523f97ddc87a6f272e4aee33f00f615ca799b396ff4662a160e742265c8",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":{\"g\":5.649999,\"intervals\":[[-1.0,1.0,\"OTHER\",2]]},\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"},{\"id\":2,\"kind\":\"OTHER\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": -1,
+   "name": "T-facing-below-a",
+   "sha256": "a33bdb4bb18972881ec792d9fca295b09c259ef9596223689e675fb5bf052eaf",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:h_facing",
+   "effective_side": 0,
+   "name": "T-facing-on-the-own-sheet",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:s_lo",
+   "effective_side": 0,
+   "name": "T-cell-lo-not-finite",
+   "sha256": "",
+   "weight_pm": 0
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:s_hi",
+   "effective_side": 0,
+   "name": "T-cell-hi-not-finite",
+   "sha256": "",
+   "weight_pm": 0
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:s_lo",
+   "effective_side": 0,
+   "name": "T-cell-both-not-finite",
+   "sha256": "",
+   "weight_pm": 0
   }
  ],
  "unit_m": 1e-06

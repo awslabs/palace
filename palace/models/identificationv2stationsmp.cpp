@@ -255,7 +255,7 @@ std::vector<std::vector<double>> Rates(const StationSmpInputs &in, std::size_t k
 {
   const StationList &S = *in.stations;
   const auto j = static_cast<std::size_t>(S.sub_stretch[k]);
-  if (S.sub_stretch[k] < 0 || j >= in.subs->r_off.size())
+  if (S.sub_stretch[k] < 0 || j >= in.subs->r_off.size() || in.subs->r_off[j] < 0)
   {
     throw std::invalid_argument("StationSmpOf: a station's sub-stretch beyond the list");
   }
@@ -602,6 +602,14 @@ std::string SkipCause(const StationSmpInputs &in, std::size_t k, int substrate_s
   {
     return "FRAME-NZ";
   }
+  for (const auto &[name, end] :
+       {std::pair{"s_lo", S.s_lo[k]}, std::pair{"s_hi", S.s_hi[k]}})
+  {
+    if (!std::isfinite(end))  // a cell end not finite: one word before any cast (m2)
+    {
+      throw Refused{name};
+    }
+  }
   if (std::isnan(FileKap(S.kap[k], in)) && std::isnan(S.kR[k]))
   {
     return "NOT-SECTION";
@@ -637,6 +645,29 @@ std::string SkipCause(const StationSmpInputs &in, std::size_t k, int substrate_s
     }
   }
   return {};
+}
+
+// The input check of a call (m4 of the a1 review): station k's fields and its metal and
+// wall rows lie within their lists (a list beyond them is an input error, never read).
+void CheckStationSpans(const StationList &S, std::size_t k)
+{
+  const auto within = [k](const auto &off, std::initializer_list<std::size_t> sizes)
+  {
+    return k + 1 < off.size() && off[k] >= 0 && off[k] <= off[k + 1] &&
+           std::all_of(sizes.begin(), sizes.end(), [&](std::size_t n)
+                       { return static_cast<std::uint64_t>(off[k + 1]) <= n; });
+  };
+  const std::initializer_list<std::size_t> fields = {
+      S.kap.size(),  S.kR.size(),   S.flags.size(),      S.h_facing.size(),
+      S.s_lo.size(), S.s_hi.size(), S.sub_stretch.size()};
+  if (!std::all_of(fields.begin(), fields.end(), [k](std::size_t n) { return k < n; }) ||
+      !within(S.m_off, {S.m_sheet.size(), S.m_x_lo.size(), S.m_x_hi.size(),
+                        S.m_conductor.size(), S.m_relation.size()}) ||
+      !within(S.w_off, {S.w_seg.size(), S.w_side.size()}))
+  {
+    throw std::invalid_argument(
+        "StationSmpOf: a station's fields or rows beyond its lists");
+  }
 }
 
 }  // namespace
@@ -719,11 +750,16 @@ StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate
         "StationSmpOf: the builder reads stations in micrometres only");
   }
   CheckSmpProcess(in.process);
+  CheckStationSpans(*in.stations, k);
   const StationList &S = *in.stations;
   StationSmp out;
-  // Stations.weight_quanta: np.rint((s_hi - s_lo) / QUANTUM_UM) as int64.
-  const double w = std::nearbyint((FileLength(S.s_hi[k], in) - FileLength(S.s_lo[k], in)) /
-                                  kSmpQuantumUm);
+  // Stations.weight_quanta: np.rint((s_hi - s_lo) / QUANTUM_UM) as int64 (0 for a cell end
+  // not finite, refused by SkipCause before any cast).
+  const bool finite = std::isfinite(S.s_lo[k]) && std::isfinite(S.s_hi[k]);
+  const double w =
+      finite ? std::nearbyint((FileLength(S.s_hi[k], in) - FileLength(S.s_lo[k], in)) /
+                              kSmpQuantumUm)
+             : 0.0;
   const bool held = std::abs(w) < 9.2e18;  // within int64 (NaN: not held)
   out.weight_pm = held ? static_cast<std::int64_t>(w) : 0;
   try
@@ -741,6 +777,11 @@ StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate
   catch (const Refused &r)
   {
     out.cause = "REFUSED:" + r.field;
+  }
+  if (out.cause.empty() && out.smp.contains("kappa") &&
+      !(std::abs(out.smp.at("kappa").get<double>()) <= 0x1p100))
+  {
+    out.cause = "REFUSED:content";  // a curvature beyond the reader's domain (m3)
   }
   if (!out.cause.empty())
   {

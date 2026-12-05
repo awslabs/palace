@@ -16,9 +16,16 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 RECORDER = os.path.join(ROOT, "test", "identificationv2", "stations", "record_station_smps.py")
 DATA = os.path.join(ROOT, "test", "data", "identificationv2", "stationsmp")
 # The fold's words in its order (CONTRACT 6 of lane P6a; REFUSED:w_seg is unreachable: not planted).
-ORDER = ["STATION-CHECK", "FRAME-NZ", "NOT-SECTION", "WEIGHT-0", "TRUNC-COND", "WALL-CURVED", "WALL-SIDE",
+ORDER = ["STATION-CHECK", "FRAME-NZ", "REFUSED:s_lo", "REFUSED:s_hi", "NOT-SECTION", "WEIGHT-0", "TRUNC-COND",
+         "WALL-CURVED", "WALL-SIDE",
          "REFUSED:substrate_side", "REFUSED:h_facing", "WALL-NOT-STEP", "WALL", "WALL-FACING", "WALL-FLOOR",
          "WALL-NO-RATE", "WALL-RATE", "REFUSED:m_x_lo", "REFUSED:m_relation", "REFUSED:content"]
+# THE THRESHOLDS (P6-R89 F2): each planted station's word ('' a member) on its side of the bound.
+THRESHOLDS = {"T-ring-at-2.7R": "WALL", "T-ring-below-2.7R": "", "T-rate-at-GAMMA_MAX": "",
+              "T-rate-above-GAMMA_MAX": "WALL-RATE", "T-floor-at-q": "WALL-FLOOR", "T-far-end-at-q": "WALL-NOT-STEP",
+              "T-interval-of-one-quantum": "", "T-facing-at-a": "", "T-facing-below-a": "",
+              "T-facing-on-the-own-sheet": "REFUSED:h_facing", "T-cell-lo-not-finite": "REFUSED:s_lo",
+              "T-cell-hi-not-finite": "REFUSED:s_hi", "T-cell-both-not-finite": "REFUSED:s_lo"}
 
 
 def _recorder():
@@ -60,6 +67,16 @@ class TestStationSmpFixture(unittest.TestCase):
             self.assertEqual((a["cause"], a["bytes"], a["weight_pm"]), (b["cause"], b["bytes"], b["weight_pm"]), n)
             self.assertEqual(a["effective_side"], -b["effective_side"], n)
         self.assertEqual(sum(not rows[n]["cause"] for n in down), 8)
+
+    def test_the_thresholds(self):
+        """P6-R89 F2: on each side of a bound its word; the facing sheet at g + oe = a is dropped (beyond) and
+        one quantum below it kept: two SMPs; a cell end not finite weighs 0 (no cast)."""
+        with open(os.path.join(DATA, "expected.json")) as f:
+            rows = {r["name"]: r for r in json.load(f)["stations"]}
+        self.assertEqual({n: rows[n]["cause"] for n in THRESHOLDS}, THRESHOLDS)
+        self.assertNotEqual(rows["T-facing-at-a"]["bytes"], rows["T-facing-below-a"]["bytes"])
+        self.assertIn('"facing":null', rows["T-facing-at-a"]["bytes"])
+        self.assertEqual([rows[n]["weight_pm"] for n in THRESHOLDS if "cell" in n], [0, 0, 0])
 
 
 if __name__ == "__main__":

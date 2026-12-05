@@ -127,7 +127,7 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
   const StationSmpInputs in = InputsOf(f, doc);
   const auto &rows = doc.at("stations");
   REQUIRE(rows.size() == f.stations.claim.size());
-  REQUIRE(rows.size() == 77);
+  REQUIRE(rows.size() == 90);  // 77 + the 13 thresholds of P6-R89 F2 (names T-...)
   std::map<std::string, int> words;
   for (std::size_t k = 0; k < rows.size(); k++)
   {
@@ -145,9 +145,11 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
     }
     words[got.cause]++;
   }
-  CHECK(words.size() == 19);  // the 17 words planted, FRAME-NZ (P6-R87) and the members
-  CHECK(words[""] == 16);     // 8 forms, each walked both ways
+  CHECK(words.size() == 21);  // the 17 words planted, FRAME-NZ (P6-R87), REFUSED:s_lo and
+                              // REFUSED:s_hi (a cell end not finite, m2) and the members
+  CHECK(words[""] == 21);     // 8 forms, each walked both ways, and 5 thresholds' members
   CHECK(words["FRAME-NZ"] == 3);
+  CHECK((words["REFUSED:s_lo"] == 2 && words["REFUSED:s_hi"] == 1));
 }
 
 TEST_CASE(
@@ -250,4 +252,47 @@ TEST_CASE("IdentificationV2 station SMP: a chip's station files against the Pyth
                             .dump(1)
                      << "\n";
   CHECK(differ == 0);
+}
+
+TEST_CASE(
+    "IdentificationV2 station SMP: a curvature beyond the reader's domain is counted, a "
+    "station's rows beyond their lists are an input error (m3, m4 of the a1 review)",
+    "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
+  const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
+  const auto &rows = doc.at("stations");
+  const auto at = [&rows](const char *name)
+  {
+    for (std::size_t k = 0; k < rows.size(); k++)
+    {
+      if (rows[k].at("name") == name)
+      {
+        return k;
+      }
+    }
+    throw std::out_of_range(name);
+  };
+  const std::size_t plain = at("member-plain"), wall = at("member-wall");
+  StationFiles f = ReadStationFiles(dir);
+  f.stations.kap[plain] = 0x1p101;  // a member's SMP would hold a kappa S0's reader refuses
+  CHECK(StationSmpOf(InputsOf(f, doc), plain, f.sides[plain]).cause == "REFUSED:content");
+  f = ReadStationFiles(dir);
+  f.stations.m_off[plain + 1] = static_cast<std::int64_t>(f.stations.m_sheet.size()) + 1;
+  CHECK_THROWS_AS(StationSmpOf(InputsOf(f, doc), plain, f.sides[plain]),
+                  std::invalid_argument);
+  f = ReadStationFiles(dir);
+  f.stations.w_off[wall] = -1;
+  CHECK_THROWS_AS(StationSmpOf(InputsOf(f, doc), wall, f.sides[wall]),
+                  std::invalid_argument);
+  f = ReadStationFiles(dir);
+  f.subs.r_off[static_cast<std::size_t>(f.stations.sub_stretch[wall])] = -8;
+  CHECK_THROWS_AS(StationSmpOf(InputsOf(f, doc), wall, f.sides[wall]),
+                  std::invalid_argument);
+  f = ReadStationFiles(dir);
+  f.stations.s_hi.resize(wall);
+  CHECK_THROWS_AS(StationSmpOf(InputsOf(f, doc), wall, f.sides[wall]),
+                  std::invalid_argument);
+  f = ReadStationFiles(dir);
+  CHECK(StationSmpOf(InputsOf(f, doc), wall, f.sides[wall]).cause.empty());
 }

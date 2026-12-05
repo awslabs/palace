@@ -132,8 +132,11 @@ class Stations:
         self.bad, self.refused, self.refused_at = np.zeros(self.n, bool), {}, {}
 
     def weight_quanta(self):
-        """each station's cell length in 1-pm quanta (int64)."""
-        return np.rint((self.a["s_hi"] - self.a["s_lo"]) / QUANTUM_UM).astype(np.int64)
+        """each station's cell length in 1-pm quanta (int64); 0 for a cell end not finite
+        (refused by _skip: no cast of a value not finite, m2 of the a1 review)."""
+        d = self.a["s_hi"] - self.a["s_lo"]
+        fin = np.isfinite(self.a["s_hi"]) & np.isfinite(self.a["s_lo"])
+        return np.rint(np.where(fin, d, 0.0) / QUANTUM_UM).astype(np.int64)
 
 
 def array_sha(x):
@@ -698,10 +701,15 @@ def _skip(st, k, wq):
     WALL-NOT-STEP: a dielectric that is no step; WALL-SIDE: a trace whose vacuum side is
     undecided, E2), not a section or an error of the reading (base 13's status); under
     'p3b-stations-1' first NOT-SECTION (kap = kR = NaN: P2 does not read SECTION, E12 (b)),
-    then TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED (bit 5, E7: raw)."""
+    then TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED (bit 5, E7: raw).
+    A cell end not finite is REFUSED by its field (s_lo, then s_hi) before every other
+    word but check()'s refusals (m2 of the a1 review: no cast of it)."""
     a = st.a
     if st.bad[k]:
         return "REFUSED"
+    for name in ("s_lo", "s_hi"):  # one word before any cast (m2 of the a1 review)
+        if not math.isfinite(a[name][k]):
+            raise StationRefused(name, k, "a cell end not finite")
     if st.schema == SCHEMA_P3B and math.isnan(a["kap"][k]) and math.isnan(a["kR"][k]):
         return "NOT-SECTION"
     if wq[k] == 0:
