@@ -651,3 +651,50 @@ TEST_CASE("IdentificationV2 owner cells: P5's list as P4 reads it (P4-R43)",
   CHECK(tg.raw == std::vector<std::uint8_t>{kRawKeyTie, kRawKeyTie});
   CHECK(tg.row == std::vector<std::int32_t>{0, 1});
 }
+
+TEST_CASE("IdentificationV2 owner cells: one scale for ranks whose areas differ in binade",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Note 8.4 (2): a ledger's scale is its largest term over EVERY rank (one MPI MAX). The
+  // hand face's 25 elements of area 1 / 2 dealt to the ranks but the last, and to the last
+  // rank alone one triangle of area 2^-11 (ten binades below): every area of the root's
+  // ledger bit for bit against all of them on one rank (a rank's own scale would misread
+  // its integer limbs by a power of two).
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  const int P = Mpi::Size(world), rank = Mpi::Rank(world);
+  const auto in = HandRoot();
+  const auto g_world = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
+  const auto g_self = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  const auto entries = HandEntries();
+  auto all = HandElements();
+  const double s = 1.0 / 32.0;
+  const Point3 a{6.0, 0.0, 0.0}, b{6.0 + s, 0.0, 0.0}, c{6.0, s, 0.0};
+  all.push_back({{a, b, c}, {0, 1, 2}, true, false});
+  std::vector<TargetElement> mine;
+  for (std::size_t i = 0; i < all.size(); i++)
+  {
+    const int to = (i + 1 == all.size() || P == 1) ? P - 1 : static_cast<int>(i) % (P - 1);
+    (to == rank) ? mine.push_back(all[i]) : void();
+  }
+  const auto rules = MfemPieceRules(2);
+  const auto r_world = RunOwnerCells(world, entries, mine, g_world, rules, {}, nullptr,
+                                     root ? &in : nullptr);
+  const auto r_self =
+      RunOwnerCells(MPI_COMM_SELF, entries, all, g_self, rules, {}, nullptr, &in);
+  if (!root)
+  {
+    return;
+  }
+  REQUIRE(r_world.ledger.Rows().size() == r_self.ledger.Rows().size());
+  for (std::int32_t slot = 0; slot < 6; slot++)
+  {
+    CHECK(r_world.ledger.Labels(slot) == r_self.ledger.Labels(slot));
+    for (const std::int32_t label : r_self.ledger.Labels(slot))
+    {
+      CAPTURE(slot, label);
+      CHECK(r_world.ledger.Area(slot, label) == r_self.ledger.Area(slot, label));
+    }
+  }
+  CHECK(r_world.counts.elements == 26);
+}
