@@ -3,7 +3,8 @@
 """sections2d FOR VERSION 2 (the page of record draft 7e: F8's cell arrays of a section, the cell stamp, K_cause ONE-COUNT;
 P10BC-R96; CONTRACT-B2): a straight section built on the planted Palace (fake_palace.py writes the cut-cell files when the
 leg carries the key) is a version-2 entry the tool of record reads (READ) and finds D-READ; a curved one in the same library
-stays a version-1 entry (the routine's 2D rule carries no radial weight yet); a version-1 library is as before."""
+is one too since P10BC-R104 (its leg solved in (r, z), its cell arrays stored per um of the own edge, MINORS-OWED 57); a
+version-1 library is as before."""
 import importlib.util
 import json
 import os
@@ -120,17 +121,33 @@ class StoreVersion2(unittest.TestCase):
         self.assertEqual((line.split()[:2], line.endswith("(MEMBER-MISSING)"), row), (["ENTRY", "REFUSED-INPUT"], True, None))
         self.assertEqual([f for _, _, fs in os.walk(store) for f in fs if f.startswith("entry.")], [])   # nothing stored
 
-    def test_a_curved_section_stays_a_version_1_entry_with_its_reason(self):
+    def test_a_curved_section_is_a_version_2_entry_in_the_per_um_form_the_tool_reads_d_read(self):   # P10BC-R104
         with open(os.path.join(self.curved, "build-record.json")) as f:
             rec = json.load(f)
-        self.assertEqual((rec["cell"]["entry_version"], rec["cell"]["why"]), (1, B.CELL_CURVED_WHY))
+        self.assertEqual((rec["cell"]["entry_version"], rec["cell"]["gate"]), (2, "PASS"))
+        cfg = json.load(open(os.path.join(self.curved, B.leg_tag("thick", LEVELS[-1]) + ".json")))
+        key, r_e = cfg["Solver"]["Electrostatic"]["CellMatrix"], 1.0 / 0.05
+        self.assertTrue(cfg["Model"]["Axisymmetric"])
+        self.assertEqual(key["Sites"][0], [r_e, 0.0, 0])                     # the own edge's foot at (r_e, 0): (r, z)
         store = os.path.join(self.tmp, "store-curved")
         line, row = ST.write_build(store, self.curved, LIBRARY2, rank=0, station=REC2)
+        self.assertTrue(line.startswith("ENTRY STORED sections/") and "/%s/" % ST.RECIPE_VERSION_V2 in line, line)
         with open(os.path.join(store, row["name"], "entry.json")) as f:
             e = json.load(f)
-        self.assertEqual((e["entry_version"], "cell" in e, "/%s/" % ST.RECIPE_VERSION in line), (1, False, True))
-        cfg = json.load(open(os.path.join(self.curved, B.leg_tag("thick", LEVELS[-1]) + ".json")))
-        self.assertNotIn("CellMatrix", cfg["Solver"]["Electrostatic"])
+        self.assertEqual((e["entry_version"], e["cell"]["gate"]), (2, "PASS"))
+        with np.load(os.path.join(store, row["name"], "entry.npz")) as z:
+            A = {k: z[k] for k in z.files}
+        self.assertAlmostEqual(A["VC_s0"][0] / A["VR_s0"][0], 1.0 + 5e-4, places=9)  # V / (2 pi r_e) against A_eq
+        self.assertAlmostEqual(float(np.linalg.norm(A["VM_s0"] - A["MR_s0"])), 0.01, places=9)   # the SMP's frame
+        self.assertLess(abs(A["MR_s0"][0]), 0.2)                              # not r: the section's x near the foot
+        post = os.path.join(self.curved, "post-" + B.leg_tag("thick", LEVELS[-1]))
+        raw = cellread.read_leg_cells(post, rec["n_lift"] + rec["K"], rec["n_sources"], [0], 2, True)   # the whole revolution
+        self.assertTrue(np.allclose(np.sort(np.diag(A["D_s0"])), np.sort(np.diag(raw["slots"][0]["D"])) / (2 * np.pi * r_e),
+                                    rtol=1e-15, atol=0.0))   # J per um of the own edge, as Q
+        self.assertEqual(A["EC"].tolist(), (raw["EC"] * (1.0 / (2.0 * np.pi * r_e))).tolist())
+        self.assertEqual(ST.publish_batch(store, [row], index), "INDEX WRITTEN")
+        self.assertEqual(set(REF.read_library(store, developer=False)[1].values()), {"READ"})
+        self.assertEqual({v[0] for v in REF.cell_states(store, developer=False).values()}, {"D-READ"})
 
 
 if __name__ == "__main__":

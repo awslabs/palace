@@ -119,10 +119,14 @@ def _roots(lo, hi, s, align):
     return np.stack([g.ravel() for g in np.meshgrid(*axes, indexing="ij")], 1)
 
 
-def reference(cell, lo, hi, align, root=ROOT_UM, depth=DEPTH, seed=SEED, chunk=65536):
+def reference(cell, lo, hi, align, root=ROOT_UM, depth=DEPTH, seed=SEED, chunk=65536, kappa=0.0):
     """(VR (um^d), MR (d,) um, the undecided volume at the last level): the cell's volume and centroid on the lattice over
-    [LO, HI] (the region that can hold the cell: the box within R of the owned rows), its faces through ALIGN."""
+    [LO, HI] (the region that can hold the cell: the box within R of the owned rows), its faces through ALIGN. KAPPA (a 2D
+    section of revolution, signed curvature 1/um; P10BC-R104): every point weighted by r / r_e = 1 - kappa x, x the section
+    frame's (exact on each full square): VR the equivalent area V / (2 pi r_e), MR the revolved cell's mean in that frame."""
     d = cell.dim
+    if kappa and d != 2:
+        raise ValueError("the radial weight is a 2D section's (dim %d)" % d)
     rng = np.random.default_rng(seed)
     kids = np.stack([x.ravel() for x in np.meshgrid(*[[-0.5, 0.5]] * d, indexing="ij")], 1)
     C, a, vol, mom, cut = _roots(np.asarray(lo, float), np.asarray(hi, float), root, align), root / 2.0, 0.0, np.zeros(d), 0.0
@@ -133,13 +137,19 @@ def reference(cell, lo, hi, align, root=ROOT_UM, depth=DEPTH, seed=SEED, chunk=6
             cl = cell.near(c.min(0) - a, c.max(0) + a)
             s = cl.classify(c, a)
             full = c[s == 1]
-            vol, mom = vol + len(full) * (2 * a) ** d, mom + full.sum(0) * (2 * a) ** d
+            if kappa:   # the integrals of (1 - kappa x) and of (1 - kappa x) X over each full square of side 2a
+                w = (2 * a) ** d * (1.0 - kappa * full[:, 0])
+                vol, mom = vol + w.sum(), mom + w @ full - np.array([kappa * (2 * a) ** d * a * a / 3.0 * len(full), 0.0])
+            else:
+                vol, mom = vol + len(full) * (2 * a) ** d, mom + full.sum(0) * (2 * a) ** d
             u = c[s == 0]
             if level < depth:
                 nxt.append((u[:, None, :] + a * kids[None]).reshape(-1, d))
                 continue
             X = (u[:, None, :] + a * kids[None] + rng.uniform(-a / 2.0, a / 2.0, (len(u), len(kids), d))).reshape(-1, d)
             wx = a ** d * cl.chi(X)                                     # each half: a sub-cell of side a
+            if kappa:
+                wx = wx * (1.0 - kappa * X[:, 0])
             vol, mom, cut = vol + wx.sum(), mom + wx @ X, cut + len(u) * (2 * a) ** d
         if level < depth:
             C, a = (np.concatenate(nxt) if nxt else np.zeros((0, d))), a / 2.0
@@ -201,7 +211,8 @@ def gate_2d(sites, slots, owned, R, lo, hi):
 
 def reference_2d(sites, slots, owned, R, lo, hi, films, **kw):
     """(VR (1,) um^3 of the 1-um slice, MR (2,) um, the undecided area): the section cell of the OWNED site among all SITES
-    ((k, 2) in the section frame; P7-R57: every metal end of the claim plane), FILMS the metal rectangles."""
+    ((k, 2) in the section frame; P7-R57: every metal end of the claim plane), FILMS the metal rectangles; kappa= (KW) a
+    curved section's: reference's radial weight (VR the equivalent area, MR the revolved mean, both in the section frame)."""
     s = np.asarray(sites, float)
     cell = Cell(np.stack([s, s], 1), slots, owned, R, (lo, hi), films)
     p = s[np.asarray(slots) == owned][0]

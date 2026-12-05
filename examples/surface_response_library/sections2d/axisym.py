@@ -133,3 +133,32 @@ def per_length(smp, mats):
     own edge: / (2 pi r_e)."""
     f = 1.0 / (2.0 * math.pi * edge_radius(smp))
     return {k: v * f for k, v in mats.items()}
+
+
+def section_xy(smp, rz):
+    """Points (..., 2) of the (r, z) half-plane in the SMP's frame: place_xy's inverse
+    (x = r_e - r convex, r - r_e concave)."""
+    xy = np.array(rz, float)
+    r_e = edge_radius(smp)
+    xy[..., 0] = r_e - xy[..., 0] if smp["kappa"] > 0.0 else xy[..., 0] - r_e
+    return xy
+
+
+def per_length_cells(smp, cells):
+    """A curved leg's cell arrays (devcut.cellread.read_leg_cells, axisymmetric: Palace's
+    whole revolution) in a straight section's form (the ecell lane's A2 for the builders,
+    MINORS-OWED 57, P10BC-R104): D, DC, DX, DB and EC / (2 pi r_e) as per_length (J per um
+    of the own edge); VC the equivalent area A_eq = V / (2 pi r_e) (um^2); VM, a ratio, NOT
+    divided: the revolved cell's mean (r, z) moved to the SMP's frame (section_xy)."""
+    f = per_length(smp, {"f": 1.0})["f"]
+
+    def slot(s):
+        out = {k: s[k] * f for k in ("D", "DC", "DX", "DB", "VC")}
+        return dict(s, VM=section_xy(smp, s["VM"]), **out)
+
+    levels = {
+        k: {L: {"VC": v["VC"] * f, "VM": section_xy(smp, v["VM"]).tolist(), "DC": [x * f for x in v["DC"]]}
+            for L, v in lv.items()}
+        for k, lv in cells["levels"].items()
+    }
+    return {"EC": cells["EC"] * f, "slots": {k: slot(s) for k, s in cells["slots"].items()}, "levels": levels}
