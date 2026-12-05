@@ -1074,7 +1074,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
   j["rule"] = {{"package", "P4"},
                {"design_note", "version 7"},
                {"design_note_sha256_16", "95567ca0e1b0d27a"},
-               {"rulings", "P4-R1..R42"}};
+               {"rulings", "P4-R1..R45"}};
   j["constants"] = {{"R", g.R * k},
                     {"delta", g.delta * k},
                     {"tau_int_over_R", kLeafFloorOverR},

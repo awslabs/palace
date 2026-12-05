@@ -580,6 +580,8 @@ LeafCut CutLeaf(const FaceFrame &f, const std::array<Point2, 3> &leaf, const Lea
   return cut;
 }
 
+}  // namespace
+
 // THE AREA NET (P4-R44 (1)): an exact cut's parts' signed areas (chord polygons, circular
 // and parabolic segments in closed form, 4.4's maps) sum to the leaf's within delta x its
 // perimeter (4.3b's check, C3's scale), else the cut is not taken (split; at the floor
@@ -611,6 +613,9 @@ bool PartsSumToLeaf(const std::array<Point2, 3> &leaf, std::span<const CutPart> 
   }
   return std::fabs(PolygonArea(leaf) - sum) <= delta * perimeter;
 }
+
+namespace
+{
 
 double LongestEdge(const std::array<Point2, 3> &t)
 {

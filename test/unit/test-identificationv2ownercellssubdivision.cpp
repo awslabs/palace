@@ -1898,3 +1898,44 @@ TEST_CASE("IdentificationV2 P4 3: where the find and the candidate rule disagree
   CHECK(std::fabs(sum - 0.5) <= 1e-12);
   CHECK(U > 0.0);
 }
+
+TEST_CASE("IdentificationV2 P4 3: the area net in closed form (P4-R44 (1))",
+          "[identificationv2][Serial]")
+{
+  // RegionArea against closed forms (a disk inside a polygon: pi w^2; the square [-1, 1]^2
+  // above the parabola y = x^2 / 2: 5 / 3) and against the samples of degree 2 (a disk
+  // across two edges); PartsSumToLeaf on a leaf of area 8: the whole leaf, and a disk's
+  // inside with the leaf and the disk subtracted (signed parts, NOTES W12), hold; the same
+  // without the subtracted disk (pi / 4 too much), the inside alone or no part do not.
+  const std::array<Point2, 3> leaf{Point2{0.0, 0.0}, Point2{4.0, 0.0}, Point2{0.0, 4.0}};
+  const double delta = FilterTolerance(40.0, 1.0);
+  const ConvexRegion disk = CapDisk(leaf, {1.0, 1.0}, 0.5);
+  REQUIRE(!disk.circular.empty());
+  CHECK(std::fabs(RegionArea(disk) - kPi / 4.0) <= 1e-14);
+  const ConvexRegion whole{{leaf.begin(), leaf.end()}, {}, {}};
+  CHECK(std::fabs(RegionArea(whole) - 8.0) <= 1e-15);
+  const std::vector<Point2> sq{{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}};
+  const ConvexRegion cap = CapParabola(sq, {0.0, 0.5}, FaceLine{{0.0, 1.0}, 0.5});
+  REQUIRE(cap.parabolic.size() == 1);
+  CHECK(std::fabs(RegionArea(cap) - 5.0 / 3.0) <= 1e-14);
+  const auto rules = MfemRules(2);
+  for (const auto &r : {CapDisk(leaf, {0.5, 0.2}, 1.0), cap})
+  {
+    std::vector<Sample> s;
+    AppendRegionSamples(r, 1.0, rules, s);
+    double w = 0.0;
+    for (const auto &q : s)
+    {
+      w += q.weight;
+    }
+    CHECK(w > 0.5);
+    CHECK(std::fabs(RegionArea(r) - w) <= 1e-13);
+  }
+  const CutPart in{0, 1.0, false, -1, disk}, all{kPartOutside, 1.0, false, -1, whole},
+      minus{kPartOutside, -1.0, false, -1, disk};
+  CHECK(PartsSumToLeaf(leaf, std::vector<CutPart>{all}, delta));
+  CHECK(PartsSumToLeaf(leaf, std::vector<CutPart>{in, all, minus}, delta));
+  CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{in, all}, delta));
+  CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{in}, delta));
+  CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{}, delta));
+}

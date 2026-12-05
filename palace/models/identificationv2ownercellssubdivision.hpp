@@ -95,6 +95,14 @@ struct ElementCells
   std::int64_t net_splits = 0, premise_splits = 0;
 };
 
+// THE AREA NET (P4-R44 (1)): a region's area in closed form (its chord polygon, w^2 (beta -
+// sin beta cos beta) per circular segment of half angle beta, |(Q - P) x b| / 6 per
+// parabolic segment) and whether parts' signed areas sum to the leaf's within delta x its
+// perimeter (4.3b's bound): SubdivideElement takes an exact cut only where they do.
+double RegionArea(const ConvexRegion &r);
+bool PartsSumToLeaf(const std::array<Point2, 3> &leaf, std::span<const CutPart> parts,
+                    double delta);
+
 // THE CERTIFIED SUBDIVISION (design note 4.2): per flat triangle, its candidate owner
 // segments within R + r_K of its centroid (the grid's find), then leaf by leaf, in the
 // order of their levels and of the four children at the edge midpoints: OUTSIDE (d1 - r_L
