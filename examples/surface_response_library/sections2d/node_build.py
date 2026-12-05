@@ -18,6 +18,8 @@ or NOT-BUILT and KEPT after REFUSED-* or NOT-RUN (for reading). The last line pr
 
     ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT|NOT-RUN> <name|-> <npz sha256|-> [(why)]
 
+(a claim not taken: '(CLAIM: stored)' after the stored build's name, or '(CLAIM: <sha> held by
+host:pid)'; a store this node cannot write: REFUSED-INPUT '(STORE: ..)')
 and the return code 0 STORED, 1 NOT-BUILT, 2 REFUSED-EXISTS or REFUSED-INPUT, 3 NOT-RUN (Palace
 did not run: the cause LAUNCH; nothing stored; the harness makes it again). A builder error
 (an exception) is REFUSED-INPUT (BUILD-ERROR: ...), its work kept, never stored.
@@ -74,6 +76,20 @@ def read_row(path, lib):
     return row, smp, station
 
 
+def claim_refused(store, smp, lib):
+    """The last line of a claim not taken: the stored build's name, or the lock's holder."""
+    older = ST.next_serial(store, ST.parent_of(smp, lib))[1]
+    if older is not None:
+        return "ENTRY REFUSED-EXISTS %s - (CLAIM: stored)" % older
+    try:
+        with open(os.path.join(store, ".lock", S.sha(smp), "owner.json")) as f:
+            owner = json.load(f)
+        who = "held by %s:%s" % (owner["host"], owner["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        who = "held (no owner readable)"
+    return "ENTRY REFUSED-EXISTS - - (CLAIM: %s %s)" % (S.sha(smp), who)
+
+
 def node_build(row_json, store, work, palace):
     """claim -> build -> write_build -> release. Returns the last line."""
     lib = BL.library()
@@ -83,8 +99,12 @@ def node_build(row_json, store, work, palace):
         return "ENTRY REFUSED-INPUT - - (%s)" % err
     if os.path.exists(work) and (not os.path.isdir(work) or os.listdir(work)):
         return "ENTRY REFUSED-INPUT - - (WORK: %s is not a new or empty directory)" % work
-    if not ST.claim(store, smp, lib):
-        return "ENTRY REFUSED-EXISTS - - (CLAIM: a build of %s is held or stored)" % row["smp_sha256"]
+    try:
+        taken = ST.claim(store, smp, lib)
+    except OSError as err:  # a store this node cannot write: named, never a traceback (review MINOR-3)
+        return "ENTRY REFUSED-INPUT - - (STORE: %s)" % err
+    if not taken:
+        return claim_refused(store, smp, lib)
     try:
         recipe = B.Recipe(lib.limit_form, lib.levels_um, entry_version=lib.entry_version)
         rec = B.build(smp, work, recipe, palace, station)
