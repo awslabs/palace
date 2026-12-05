@@ -10,13 +10,38 @@ import os
 
 import numpy as np
 
-from devcut import configure, drive, entrycheck, traces
+from devcut import configure, drive, entrycheck, recipe, traces
 from devcut.tests import synth_wall as sw
 
-R, K, TYPES = 1.9, 80, ("SA", "MS", "MA")
+R, K, KC, TYPES = 1.9, recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, ("SA", "MS", "MA")   # P10BC-R85 (3): the one count
 LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025, "gapcheck": 0.01}   # gapcheck: NL-R13
-K_INPUTS = {"junction_gap": {"class": False}, "other_plane_area_um2": {}, "own": [1], "planes_z": [0.0],
-            "box": [0.0, 0.0, 10.0, 10.0]}          # the K sentence's inputs: K 80, NONE
+K_INPUTS = {"own": [1], "planes_z": [0.0], "box": [0.0, 0.0, 10.0, 10.0]}   # the drive set's inputs (drive.wall_inputs)
+CELL_OWNED, CELL_OTHER = [5.0, 3.0, 0.0, 5.0, 7.0, 0.0], [[5.0, 0.5, 0.0, 5.0, 3.0, 0.0], [5.0, 7.0, 0.0, 5.0, 9.5, 0.0]]
+CELL_T = 0.1
+CELL_PSET = {"Process": {"MetalThickness": CELL_T, "Overetch": 0.05}, "Planes": [{"Name": "L1", "SurfaceZ": 0.0, "Facing": "up",
+             "Polygons": [{"Conductor": 1, "Outer": [[5.0, 0.0], [10.0, 0.0], [10.0, 10.0], [5.0, 10.0]], "Holes": []}]}]}
+
+
+def cell_exact():
+    """(VR um^3, MR um) of the synthetic version-2 model's owned cell in closed form: a tube of length 4 about x = 5, z = 0 cut
+    flat at its collinear neighbours, the film x >= 5, z in [0, T] removed."""
+    s = np.sqrt(R * R - CELL_T ** 2)
+    A = (CELL_T * s + R * R * np.arcsin(CELL_T / R)) / 2.0
+    area = np.pi * R * R - A
+    return 4.0 * area, np.array([5.0 - (R * R * CELL_T - CELL_T ** 3 / 3.0) / 2.0 / area, 5.0, -(R ** 3 - s ** 3) / 3.0 / area])
+
+
+def write_cells(fetched, C, k):
+    """a keyed leg's cell files at level index K (devcut.tests.synth_cell: one field set, the checks C @ the rows): VC 2e-4 and
+    1e-4 k above the closed form, level 2 2e-4 below level 3, VM 0.01 + 0.005 k um off MR; palace.json's GitTag."""
+    from devcut.tests import synth_cell
+    G = np.random.RandomState(11).standard_normal((C.shape[1], 3)) * 1e5
+    V, M = cell_exact()
+    v3 = V * (1.0 + 2e-4 + 1e-4 * k) * 1e-18
+    c = (M + [0.01 + 0.005 * k, 0.0, 0.0]) * 1e-6
+    synth_cell.write_leg(os.path.join(fetched, "postpro"), np.vstack([C @ G, G]), {(0, 2): v3 * (1.0 - 2e-4), (0, 3): v3},
+                         {(0, 2): c, (0, 3): c}, domain=1e-15)
+    dump(os.path.join(fetched, "postpro", "palace.json"), {"GitTag": "synthetic-routine"})
 
 
 def basis():
@@ -42,10 +67,12 @@ def counts(k):
     return {"V": 250000 * (1 + k), "E": 1750000 * (1 + k), "F": 3000000 * (1 + k), "T": 1507538 * (1 + k)}
 
 
-def write_model(root, levels=("base",), built=True, problem_version=2, staged=True, gap_scale=None):
+def write_model(root, levels=("base",), built=True, problem_version=2, staged=True, gap_scale=None, cell=False):
     """the model directory ROOT/m and its problem; returns (mdir, problem path, {tag: rows' Q of (T, slot)}). STAGED: its
     traces' manifest in MODEL_DIR/traces as the stage step leaves it (else the command's traces step makes it). A model of
-    the junction-gap class holds 'gapcheck' in LEVELS: its gap check leg's Q = the base leg's x GAP_SCALE[Type]."""
+    the junction-gap class holds 'gapcheck' in LEVELS: its gap check leg's Q = the base leg's x GAP_SCALE[Type]. CELL: a
+    version-2 build (page 7e's F8): the owned edge x = 5, y 3..7 between collinear pieces of the other slot (its cell a tube
+    cut flat, devcut.tests.synth_cell's closed form), every level's leg keyed, its metal x >= 5, z in [0, T] (write_cells)."""
     mdir = os.path.join(root, "m")
     os.makedirs(os.path.join(mdir, "drive"))
     X, T, g, sh, V, C, lam = basis()
@@ -54,11 +81,11 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     groups = [{"group": 0, "kind": "GROUND", "served": False, "sheets": [0], "conductor": 0, "device_conductor": 0},
               {"group": 1, "kind": "OWN", "served": True, "sheets": [0], "conductor": 1, "device_conductor": 7}]
     comps = drive.wall_refusal(X, T, g, sh, 2)
-    dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": "NONE", "rows": rows, "groups": groups,
+    dump(os.path.join(mdir, "drive", "drive.json"), {"tag": levels[0], "K": K, "K_cause": KC, "rows": rows, "groups": groups,
                                                      "lam": lam.tolist(), "wall_components": comps, "grading": {"far_R": 7.0},
                                                      "wall_sha256": drive.wall_sha256(X, T, g, sh), "wall_vertices": len(X),
                                                      "wall_triangles": len(T), "k_inputs": K_INPUTS,
-                                                     "K_check": drive.k_stored(K, "NONE", {"K": K, "K_cause": "NONE"} if
+                                                     "K_check": drive.k_stored(K, KC, {"K": K, "K_cause": KC} if
                                                                                problem_version == 2 else {})[2]})
     man = [(n, hashlib.sha256(b).hexdigest()) for n, b in traces.trace_bodies(X, T, g, V, C)]
     if staged:
@@ -74,7 +101,8 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
                                             "number": None if built else {"reason": "MESH-GATE", "word": "G7", "cause": "r:G7",
                                                                           "cause_chain": "r:G7 -> half:G7"},
                                             "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},
-                                            "stamps": {"platform": {"machine": "test"}}, "recipe": {"version": "test"},
+                                            "stamps": {"platform": {"machine": "test"}},
+                                            "recipe": {"version": "test", "recipe_version": recipe.RECIPE_VERSION},   # P10BC-R109
                                             "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k), "thick_counts": counts(k)}
                                                       for k, t in enumerate(levels)]})
     if "gapcheck" in levels:                          # NL-R13: the class's record and its gap check leg (passing)
@@ -91,10 +119,12 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
     lib = os.path.join(mdir, "lib")
     os.makedirs(lib)
     n = configure.write_ownership(os.path.join(lib, "ownership.csv"), [[[10.0, 3.0, 0.0, 10.0, 7.0, 0.0]]],
-                                  [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R)
+                                  [[0.0, 2.0, 0.0, 0.0, 8.0, 0.0]], R) if not cell else configure.write_ownership(
+        os.path.join(lib, "ownership.csv"), [[CELL_OWNED]], CELL_OTHER, R)
     names = {"base": "thick-r", "cr2": "thick-r2", "cr4": "thick-r4", "gapcheck": "thick-gapcheck"}
-    dump(os.path.join(lib, "legs.json"), {"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
-                                                                                  for t in levels]})
+    dump(os.path.join(lib, "legs.json"), dict({"slots": n, "owned_slots": 1, "legs": [{"name": names[t], "tag": t, "sources": len(rows) + 2}
+                                                                                       for t in levels]}, **({"cell": {
+        "entry_version": 2, "group": 1, "legs": sorted(names[t] for t in levels if t != "gapcheck"), "key_levels": "all"}} if cell else {})))
     q = {}
     for k, t in enumerate(levels):
         os.makedirs(os.path.join(lib, names[t]))
@@ -103,6 +133,11 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
             key: v * gap_scale[key[0]] for key, v in q["base"].items()}
         write_leg(os.path.join(root, "runs", names[t], "fetched"), rows, q[t], C, len(n))
         write_inputs(os.path.join(root, "runs", names[t]), "%064x" % k, dict(man), os.path.join(lib, "ownership.csv"))
+        if cell and t != "gapcheck":
+            write_cells(os.path.join(root, "runs", names[t], "fetched"), C, k)
+    if cell:
+        os.makedirs(os.path.join(mdir, "mesh", "w0000"), exist_ok=True)
+        dump(os.path.join(mdir, "mesh", "w0000", "pset-thick.json"), CELL_PSET)
     p = os.path.join(root, "problem.json")
     prob = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
             "R": R} if problem_version == 1 else page_problem()
@@ -124,7 +159,7 @@ def bind(mdir, problem):
 
 
 PLAN_PROBLEM = {"readings": [{"tag": "synthetic", "S": [[0.0, 0.0], [1.0, 0.0]]}],     # a stand-in of the plan's bytes
-                "frames": [{"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]]}], "K": K, "K_cause": "NONE", "K_grow": 0.0}
+                "frames": [{"O": [0.0, 0.0], "M": [[1.0, 0.0], [0.0, 1.0]]}], "K": K, "K_cause": KC, "K_grow": 0.0}
 PLAN = {"rank": 7, "problem": PLAN_PROBLEM}            # the plan row's part (W16)
 
 
@@ -135,11 +170,12 @@ def page_problem():
             "zf": None, "dz_R": None, "A": [], "B": [], "lab": [], "cond": [], "own": [1], "ground": [0],
             "profile": dict(zip(("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius"),
                                 (0.1, 0.05, 90.0, 0.0, 0.0))), "owned": [], "members": [], "substrate_side": -1, "K": K,
-            "K_cause": "NONE", "K_grow": 0.0, "device": {"mesh_sha256": "0" * 64, "config_sha256": "0" * 64}}
+            "K_cause": KC, "K_grow": 0.0, "device": {"mesh_sha256": "0" * 64, "config_sha256": "0" * 64}}
 
 
-def write_leg(d, rows, q, C, slots):
-    """a leg's fetched tables: the resolved configuration and the response over [CHECK, CHECK2, rows] (+ rows at 2 R)."""
+def write_leg(d, rows, q, C, slots, order=None):
+    """a leg's fetched tables: the resolved configuration (at ORDER, default configure.ORDER) and the response over [CHECK,
+    CHECK2, rows] (+ rows at 2 R)."""
     os.makedirs(os.path.join(d, "postpro"))
     src = ["check", "check2"] + rows
     diel, lines, k = [], ["interface,edge,R (m),basis_i,basis_j,Q_ij (J),Q_total_ij (J)"], 0
@@ -155,7 +191,7 @@ def write_leg(d, rows, q, C, slots):
                 lines += ["%d,1,%.12e,%d,%d,%.17g,%.17g" % (k, Rr * 1e-6, i + 1, j + 1, F[i, j] * (Rr / R), 3.0 * F[i, j])
                           for i in range(len(src)) for j in range(i, len(src))]
     cfg = {"Boundaries": {"PrescribedPotential": [{"Index": i + 1, "DataFile": "/r/traces/%s.csv" % r} for i, r in enumerate(src)],
-                          "Postprocessing": {"Dielectric": diel}}}
+                          "Postprocessing": {"Dielectric": diel}}, "Solver": {"Order": order or configure.ORDER}}
     dump(os.path.join(d, "postpro", "palace_config_resolved.json"), cfg)
     with open(os.path.join(d, "postpro", "surface-response-matrix.csv"), "w") as f:
         f.write("\n".join(lines) + "\n")

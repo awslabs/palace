@@ -9,7 +9,11 @@
 #include <complex>
 #include <map>
 #include <numbers>
+#include <string>
 #include <unordered_set>
+#include <vector>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include "linalg/errorestimator.hpp"
 #include "linalg/vector.hpp"
 #include "models/boundarymodeoperator.hpp"
@@ -252,6 +256,11 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
   if (bm.attributes.empty())
   {
     // Direct 2D path: caller-supplied mesh is already the solve mesh.
+    mfem::Vector z(3);
+    z = 0.0;
+    z(2) = 1.0;
+    WarnTiltedPermeability(iodata.domains.materials, z, smesh.get(), comm,
+                           "the cross-section");
     BaseSolver::Preprocess(iodata, smesh, comm);
     return;
   }
@@ -374,6 +383,10 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
   //     natively-2D downstream;
   //   - impedance / voltage 3D path coordinates projected to 2D local coords so
   //     PostOperator parses them as 2D paths directly.
+  // The elements of the extracted cross-section carry the attributes of the neighboring
+  // domain elements, on the processes holding it.
+  WarnTiltedPermeability(iodata.domains.materials, frame.normal, smesh.get(), comm,
+                         "the cross-section");
   RotateMaterialDefinitions(iodata.domains.materials, frame.e1, frame.e2, frame.normal);
   for (auto &[idx, imp] : iodata.boundaries.postpro.impedance)
   {
@@ -472,11 +485,36 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   Mpi::Print(" Found {:d} converged eigenvalue{} (sigma = {:.6e})\n", num_conv,
              (num_conv != 1) ? "s" : "", result.sigma);
 
+  // The postprocessed modes with field on second-order absorbing edges which are not
+  // passive for them, numbered from 1 as in the postprocessed output.
+  const int n_print = std::min(num_conv, num_modes);
+  std::vector<std::string> affected;
   for (int i = 0; i < num_conv; i++)
   {
     auto kn = eig.GetPropagationConstant(i);
     Mpi::Print(" eig {:d}: kn = {:.6e}{:+.6e}i, n_eff = {:.6e}{:+.6e}i\n", i, kn.real(),
                kn.imag(), kn.real() / omega, kn.imag() / omega);
+    if (i >= n_print)
+    {
+      continue;
+    }
+    ComplexVector e(nd_size + mode_op.GetH1TrueVSize());
+    e.UseDevice(true);
+    eig.GetEigenvector(i, e);
+    if (eig.IsAffectedByNonPassiveFarfield(kn, e))
+    {
+      affected.push_back(fmt::format("{:d} (n_eff = {:.6e}{:+.6e}i)", i + 1,
+                                     kn.real() / omega, kn.imag() / omega));
+    }
+  }
+  if (!affected.empty())
+  {
+    Mpi::Warning(
+        "Boundary mode{} {} {} field on second-order absorbing edges which are not "
+        "passive for {}. {}\n",
+        (affected.size() > 1) ? "s" : "", fmt::join(affected, ", "),
+        (affected.size() > 1) ? "have" : "has", (affected.size() > 1) ? "them" : "it",
+        ModeEigenSolver::SecondOrderFarfieldGainHint());
   }
 
   // Postprocessing.
@@ -490,7 +528,6 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const int h1_size = mode_op.GetH1TrueVSize();
   const int l2_size = mode_op.GetCurlSpace().GetTrueVSize();
 
-  const int n_print = std::min(num_conv, num_modes);
   for (int i = 0; i < n_print; i++)
   {
     // Load eigenvector i, apply the shared VD back-transform so en holds physical En.

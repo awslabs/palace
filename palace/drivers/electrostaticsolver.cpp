@@ -15,6 +15,7 @@
 #include "models/cutcelloutput.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/postoperator.hpp"
+#include "models/responsetables.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "models/surfaceresponseoperator.hpp"
@@ -1335,6 +1336,17 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                                       !archive_stream_only
                                   ? n_step
                                   : 0);
+  // ONE PASS over the interfaces in a run that makes the aggregated response matrix from
+  // trace sources: the loop's interface pass feeds only surface-Q.csv and
+  // surface-Q-edge.csv there, whose rows are then written from the diagonal of the pass
+  // after the loop (same rows and columns). Every other run measures in the loop.
+  if (!iodata.boundaries.prescribed_potential.empty() &&
+      iodata.solver.electrostatic.response_matrix &&
+      iodata.solver.electrostatic.aggregate_response_matrix && !archive_stream_only &&
+      !response_config && post_op.CanFillInterfaceTablesFromResponseMatrices())
+  {
+    post_op.FillInterfaceTablesFromResponseMatrices();
+  }
   using EnergyData = PostOperator<ProblemType::ELECTROSTATIC>::ElectrostaticEnergyData;
   struct CorrectedResult
   {
@@ -3931,23 +3943,8 @@ void ElectrostaticSolver::PostprocessArchivedResponseMatrix(
   TableWithCSVFile surface_output, domain_output;
   if (root)
   {
-    surface_output = TableWithCSVFile(post_dir / "surface-response-matrix.csv");
-    surface_output.table.insert(Column::Integer("interface", "interface"));
-    surface_output.table.insert(Column::Integer("edge", "edge"));
-    surface_output.table.insert("distance", "R (m)");
-    surface_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    surface_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    surface_output.table.insert("Q", "Q_ij (J)");
-    surface_output.table.insert("Q_normal", "Q_ij normal (J)");
-    surface_output.table.insert("Q_tangential", "Q_ij tangential (J)");
-    surface_output.table.insert("Q_total", "Q_total_ij (J)");
-    surface_output.table.insert("Q_total_normal", "Q_total_ij normal (J)");
-    surface_output.table.insert("Q_total_tangential", "Q_total_ij tangential (J)");
-
-    domain_output = TableWithCSVFile(post_dir / "domain-response-matrix.csv");
-    domain_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    domain_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    domain_output.table.insert("Q", "Q_ij (J)");
+    surface_output = SurfaceResponseMatrixTable(post_dir);
+    domain_output = DomainResponseMatrixTable(post_dir);
     domain_output.table.reserve(basis_size * (basis_size + 1) / 2, 3);
   }
 
@@ -4229,18 +4226,7 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   TableWithCSVFile output;
   if (root)
   {
-    output = TableWithCSVFile(post_dir / "surface-response-matrix.csv");
-    output.table.insert(Column::Integer("interface", "interface"));
-    output.table.insert(Column::Integer("edge", "edge"));
-    output.table.insert("distance", "R (m)");
-    output.table.insert(Column::Integer("basis_i", "basis_i"));
-    output.table.insert(Column::Integer("basis_j", "basis_j"));
-    output.table.insert("Q", "Q_ij (J)");
-    output.table.insert("Q_normal", "Q_ij normal (J)");
-    output.table.insert("Q_tangential", "Q_ij tangential (J)");
-    output.table.insert("Q_total", "Q_total_ij (J)");
-    output.table.insert("Q_total_normal", "Q_total_ij normal (J)");
-    output.table.insert("Q_total_tangential", "Q_total_ij tangential (J)");
+    output = SurfaceResponseMatrixTable(post_dir);
     output.table.reserve(V.size() * (V.size() + 1) / 2, 11);
   }
 
@@ -4281,8 +4267,15 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
       E_basis[i] = 0.0;
       Grad.AddMult(V[i], E_basis[i], -1.0);
     }
-    const auto matrices =
-        post_op.GetInterfaceElectricFieldEnergyMatrices(E_basis, D.empty() ? nullptr : &D);
+    const bool interface_tables = post_op.FillsInterfaceTablesFromResponseMatrices();
+    const auto matrices = post_op.GetInterfaceElectricFieldEnergyMatrices(
+        E_basis, D.empty() ? nullptr : &D, 0, nullptr, interface_tables);
+    if (interface_tables)
+    {
+      // The rows of surface-Q.csv and surface-Q-edge.csv the source loop left to this
+      // pass: its diagonal.
+      post_op.PrintInterfaceTablesFromResponseMatrices(matrices);
+    }
     for (std::size_t i = 0; i < V.size(); i++)
     {
       for (std::size_t j = i; j < V.size(); j++)
@@ -4388,10 +4381,7 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   TableWithCSVFile domain_output;
   if (root)
   {
-    domain_output = TableWithCSVFile(post_dir / "domain-response-matrix.csv");
-    domain_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    domain_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    domain_output.table.insert("Q", "Q_ij (J)");
+    domain_output = DomainResponseMatrixTable(post_dir);
     domain_output.table.reserve(V.size() * (V.size() + 1) / 2, 3);
   }
 

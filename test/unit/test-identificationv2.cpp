@@ -26,6 +26,7 @@
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/laplaceoperator.hpp"
@@ -208,6 +209,10 @@ TEST_CASE_METHOD(
       names[std::string(name)] |= 1;
     }
     for (const auto name : identv2::kProviderDumpFileNames)  // package P3 (P2-R29 (1))
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kDeviceDumpFileNames)  // package P3b (commit 7)
     {
       names[std::string(name)] |= 1;
     }

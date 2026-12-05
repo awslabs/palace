@@ -5,20 +5,33 @@ mesh_model.py): every number is a named constant here, printed in every build re
 IT (bld-cut's recipe of record was reachable only through E6_G7_BAR and BLDCUT_VCZ_RATIO: review MINOR-2). The numbers are
 microns tied to the stamped process of the profile of record (S2.8): a problem of another profile is refused by name (C3);
 another profile's recipe is P10e's. The gates' bars are devcut.gates' constants (G7 1.12 R, G8 5.2 M). P10c (5.3): the
-junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds, is
-flagged K 160 and carries the named departure D-jgap-1. THE WINDOW SETBACK IS OPEN (ME-R23 (b)): the cut's box keeps its
+junction-gap class (devcut.jgap) retries at 'gapgrade' = the base numbers + rule B11 where its bounded trigger holds and
+carries the named departure D-jgap-1; its K is the one mode count of every model (MODE_COUNT, P10BC-R85 (3)). THE WINDOW SETBACK IS OPEN (ME-R23 (b)): the cut's box keeps its
 walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68 um); that setback missed its 1 % on both
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-5"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+RECIPE_VERSION = "p10b-recipe-7"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
 # one merge): the clip of a cut that leaves the device (P10BC-R43) and the legs' EstimatorTol 1.0 (P10BC-R76: a setting
 # of the legs' configuration, measured to move no owned energy beyond 9.2e-13: named in the same version); 5 (the builders'
 # second follow-up, part 2; one raise for its merge): the gap check leg on a sample of the class (P10BC-R80 (2)) and the
-# legs' EstimatorMG false (P10BC-R80 (3)).
+# legs' EstimatorMG false (P10BC-R80 (3)); 6 (part 2's item B3, P10BC-R85; one raise for its merge): the depth with its
+# ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise); 7 (P10BC-R98, R100: the
+# mesh bytes move): the wall bound for both extents of every wall triangle, its cap ladder and the gate WALL-EXTENT.
+ENTRY_VERSION = 1   # the page's F6: the default entry_version of a build; 2 (page 7e's F8: the cell arrays) only on the supervisor's word
+RECIPE_VERSION_V2 = "p10b-recipe-8"   # I1: a version-2 build's recipe (p10b-recipe-7 + the legs' CellMatrix key and F8's arrays)
+CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
+CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
+# P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER, ONE SETTING read by devcut.configure (sections stay on MUMPS: no setting
+# there). "MUMPS": the configurations as before, byte for byte; "STRUMPACK": Type STRUMPACK with the explicit ColumnOrdering
+# PTScotch (an image without that support stops at its first factorisation) and the node table devcut.buildlist.NODE_TABLES
+# holds for it. The recipe version does not move with it (AM-R5: the stored answers agree to 4e-12): each leg's record names
+# its solver (lib/legs.json 'solver'), and the entry's records keep each leg's resolved configuration (palace_config_resolved.json).
+LINEAR_SOLVER_3D = "MUMPS"
+LINEAR_SOLVERS_3D = ("MUMPS", "STRUMPACK")
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -44,7 +57,13 @@ VZONE_SIZE_R, VZONE_HALF_R, VZONE_MIN_TURN_DEG = 0.85, 2.0, 10.0
 # alone: 'capwidth' = the base numbers + the thick mesher's keyword capped_cell_width (rule F3's capped pair measured by its
 # row height alone, at F3's own ratio); the same retry at a corner level; a capwidth attempt's levels keep it
 CAPWIDTH_RETRY_TAG = "capwidth"
-JGAP_K = 160  # the junction-gap class's mode count (5.3; flagged in the build record; K's use is the drive set's)
+# P10BC-R85 (3), ME-R41 (3), ME-R43 (1), decision 2535: ONE MODE COUNT for every stored model, 3D and sections (the wall
+# modes K of every drive set; sections2d reads this constant): the K sentence of S1.60 (160 for the junction-gap class or
+# other-plane metal in the box, else 80) decides nothing. Basis: the model-error lane's sessions 12-13 (the model of the
+# ruled depth and wall bound at 160 modes: truncation 0.20 / 0.22 / 0.19 %, every family within 0.22 %; 0.3 % bar).
+MODE_COUNT = 160
+MODE_COUNT_CAUSE = "UNDECIDED"   # P6-R54 (A): the one count's K_cause until the page's install round (then ONE-COUNT)
+MODE_COUNT_CAUSE_V2 = "ONE-COUNT"   # page 7e's B (P6-R54 (B)): the only K_cause of a version-2 entry and of its record
 JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of every model of the class that builds
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
 VERTEX_COLUMN_Z_RATIO = 16.0  # rule F3 in every thick mesh (the measured sliver law; bld-cut RESULT l.54-67)
@@ -74,6 +93,44 @@ GAP_CHECK_BARS = {"SA": 5e-3, "MS": 5e-3}   # the Types' convergence bars (3D); 
 GAP_CHECK_WORDS = "an indicator, not a bound"
 JGAP_MA_UNCERTAINTY = 0.07
 JGAP_CAP_LEVEL = "cr4"
+# P10BC-R85 (1), ME-R41 (1), decision 2535: THE DEPTH OF A 3D MODEL: every plane a model holds keeps, beyond it, the model's
+# lateral cut (devcut.window's rule B1' with Z_KEEP 3 R in place of 10 R: 3 R + the pad = 4.41 R at R = 1.9 um; basis: the
+# model-error lane's session 12, its shallow bounded model). Where the graded sweep refuses that depth (its box-face refusal,
+# SWEEP_DEPTH_REFUSAL in a thick mesh's error), the model is meshed again from its window at the next rung of this FIXED
+# LADDER that it accepts (steps of 0.5 R up to today's 10 R: the ruling's numbers; basis of the step NONE); the depth kept
+# and the refused rungs are recorded in the build record (devcut.build), never a hand choice.
+DEPTH_LADDER_R = tuple(3.0 + 0.5 * k for k in range(15))
+SWEEP_DEPTH_REFUSAL = "would end on a box face"   # graded_sweep.jl: a row range reaching the box face
+# P10BC-R85 (2), ME-R41 (2) (ME-R38 (1): measured, the study's form): THE WALL BOUND: in every thick mesh the master z levels
+# are subdivided so that no interval exceeds WALL_DZ_MAX_R R (every column; the mesher's keyword z_interval_max_um, given in
+# um as WALL_DZ_MAX_R x R by the builder: one constant in R, never in mesh units). Basis: the model-error lane's session 12
+# (with the depth above: vertical wall edges at most 0.97 R, any wall edge at most 1.40 R on its model). P10BC-R91: THE
+# RULED THING IS THE OUTCOME (no wall triangle edge along z above the bound): the same keyword caps the graded sweep's
+# wall columns (window mesher), and the mesh gate WALL-EXTENT (devcut.gates) reads it from every thick mesh.
+WALL_DZ_MAX_R = 1.0
+# P10BC-R98, R100: THE CAP LADDER. The one wall bound holds for BOTH extents of every wall triangle (along z: the z levels
+# above; in the wall's plane: here; the mesh gate WALL-EXTENT reads both). The region's plan size max of every thick mesh is
+# min(the mesher's REGION_MESH_SIZE_MAX_UM, c_k x WALL_DZ_MAX_R x R) with c_k = 2^(-k/2), k in WALL_CAP_LADDER_K (0.707,
+# 0.5, 0.354 of the bound); a build starts at the first rung (at the bound itself every measured model failed: Gmsh's sizes
+# overshoot the cap x1.17-1.29 on the top / bottom faces, lane-side reading R98 (a)) and goes to the next ONLY when the gate's
+# in-plane reading (axis_xy) fails; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT. Basis SEARCH: the
+# ladder's ratio and start change no answer (the gate decides). It nests inside the depth ladder. None: no cap (today's bytes).
+WALL_CAP_LADDER_K = (1, 2, 3)
+
+
+def wall_cap_um(k, R):
+    """P10BC-R100: the cap ladder's rung K in um: 2^(-k/2) x WALL_DZ_MAX_R x R."""
+    return 2.0 ** (-k / 2.0) * WALL_DZ_MAX_R * R
+
+
+# P10BC-R85 (4), R87, ME-R41 (4) as amended by ME-R43 (2): THE COUNT CHECK (3D models only: a section takes the one count
+# and no count check, P10BC-R87 (a)). A sampled model (devcut.buildlist.count_check_sample) is solved once more on level r's
+# mesh with a second drive set of COUNT_CHECK_K modes (twice the count; its own check drives); its record (convergence.json
+# count_check) holds per Type the share of that leg's response-form trace in the modes from MODE_COUNT on and the check
+# drives served at both counts: INFORMATION, NO BAR (basis NONE: one model cannot calibrate a bar).
+COUNT_CHECK_K = 2 * MODE_COUNT
+COUNT_CHECK_CAUSE = "COUNT-CHECK"   # the K_cause of the count check's drive set (its drive.json); never a stored entry's
+COUNT_CHECK_WORDS = "information, no bar"
 
 
 class ProfileRefused(ValueError):
@@ -124,7 +181,8 @@ def constants():
     """every number of the recipe, for the build record (C6)."""
     return {"recipe_version": RECIPE_VERSION, "profile": dict(zip(PROFILE_NAMES, PROFILE_OF_RECORD)),
             "recipes": {k: list(v) for k, v in RECIPES.items()}, "retry_on": sorted(RETRY_ON), "retry_tag": RETRY_TAG,
-            "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG, "jgap_K": JGAP_K,
+            "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG,
+            "mode_count": MODE_COUNT, "mode_count_cause": MODE_COUNT_CAUSE,
             "jgap_departure": JGAP_DEPARTURE, "vzone_retry_tag": VZONE_RETRY_TAG, "vzone_size_R": VZONE_SIZE_R,
             "vzone_half_R": VZONE_HALF_R, "vzone_min_turn_deg": VZONE_MIN_TURN_DEG, "capwidth_retry_tag": CAPWIDTH_RETRY_TAG,
             "levels": dict(LEVELS), "vertex_column_z_ratio": VERTEX_COLUMN_Z_RATIO, "b4_thin_divisor": B4_THIN_DIVISOR,
@@ -132,7 +190,11 @@ def constants():
             "jgap_gap_field": JGAP_GAP_FIELD, "jgap_gap_stations": JGAP_GAP_STATIONS,
             "gap_check": {"tag": GAP_CHECK_TAG, "divisor": GAP_CHECK_DIVISOR,
                                                              "bars": dict(GAP_CHECK_BARS), "words": GAP_CHECK_WORDS},
-            "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL}
+            "jgap_ma_uncertainty": JGAP_MA_UNCERTAINTY, "jgap_cap_level": JGAP_CAP_LEVEL,
+            "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R,
+            "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
+                                                                       "basis": "SEARCH"},
+            "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS}}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

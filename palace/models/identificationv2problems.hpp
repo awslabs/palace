@@ -56,7 +56,10 @@ enum class GroundRole : std::uint8_t
 // one sentence, the builder's box's frame as FrameF1 gives it (M row-major: rows e1, e2; O
 // in plan, um), the box in that frame (x0, x1, y0, y1, um), its four corners in plan (x, y
 // each, um) and w, the builder's largest wall move (um). Made by package P6's a1; held
-// here.
+// here. THE CORNERS' ORDER (the schema tool of record's, check_k_box; ruling P6-R67):
+// (x0, y0), (x0, y1), (x1, y0), (x1, y1), x outer, y inner; a corner is O + x e1 + y e2.
+// A stored version-2 entry's record is filled from its problem (frame_M, frame_O, K_box,
+// K_grow; the frame is that of problem.frames, ruling P6-R68).
 enum class KCause : std::uint8_t
 {
   kNone = 0,
@@ -148,8 +151,16 @@ struct Decision
 // a sub-piece whose two ends lie within t of ONE partner is covered; an end at depth >= t
 // beyond t of every partner refuses; else halved, down to t / 64, constants row 7; a
 // sub-piece whose rounded midpoint equals an end cannot be halved: the pair is refused by
-// name, cause kInput, rulings P6-R42 and P6-R45). E1: no narrow-feature clause in 3D yet
-// (CLAUSE.md (c): g and w on a 3D key are not defined; a named limit).
+// name, cause kInput, rulings P6-R42 and P6-R45). LAST, THE NARROW-FEATURE CLAUSE ON A 3D
+// KEY (E1 closed; CLAUSE-3D version 3, rulings P6-R52, P6-R56): the two layouts compared on
+// the cut line through every test point of a served piece, both ways, between edges that
+// face each other within the width's angle (acos(176 / 177) a gap, acos(53 / 54) a strip):
+// a width below D = 176 t (53 t) agrees within 177 : 176 (54 : 53), or the pair is refused:
+// kNarrowContent (a width below D against none), kGapRel, kStripRel, then kApproachRel
+// (CLAUSE-3D v3 6, ruling P6-R59: the least squared distance between the served pieces
+// and another conductor's own-sheet pieces, one a key, by the same D and 177 : 176), the
+// first met in that order; a coordinate or t beyond 2^90 is refused as kInput (the clause's
+// domain).
 enum class Cause3D : std::uint8_t
 {
   kWithin = 0,
@@ -159,7 +170,11 @@ enum class Cause3D : std::uint8_t
   kGroups = 4,
   kOccupancy = 5,
   kPiecesAtoB = 6,
-  kPiecesBtoA = 7
+  kPiecesBtoA = 7,
+  kNarrowContent = 8,
+  kGapRel = 9,
+  kStripRel = 10,
+  kApproachRel = 11
 };
 Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
                   GroundRole role = GroundRole::kMerged);
@@ -315,6 +330,40 @@ double FilterDot(double x0, double y0, double x1, double y1);
 std::array<double, 2> ErrorFreeProduct(double a, double b);
 bool SegmentWithinExactly(const std::array<double, 2> &p, const std::array<double, 2> &a,
                           const std::array<double, 2> &b, double r);
+
+// THE EXPANSION KERNELS, for their own unit case (package S-A): e + f, e - f, e x b (b =
+// f[0], 0 if f is empty), e x f and -e as the predicates compute them (terms nonoverlapping
+// and increasing in magnitude, zeros eliminated; the inputs taken as such), and whether the
+// result's terms passed the inline capacity ExpansionInlineTerms() into the heap.
+enum class ExpansionOp : std::uint8_t
+{
+  kSum,
+  kDifference,
+  kScale,
+  kProduct,
+  kNegation
+};
+struct ExpansionTerms
+{
+  std::vector<double> terms;
+  bool on_heap = false;
+};
+ExpansionTerms ExpansionKernel(ExpansionOp op, const std::vector<double> &e,
+                               const std::vector<double> &f);
+std::size_t ExpansionInlineTerms();
+
+// THE EXACT-VALUE FLAG'S KERNELS, for their own unit case (package S-A): (x0 y0 + x1 y1 -
+// w) z in plain binary64 with the flag the predicates compute when the filter fails (true
+// only if every operation was exact), and the sign the predicates decide for it (the
+// filter, then the flag, then the expansions).
+struct FlaggedValue
+{
+  double value = 0.0;
+  bool exact = false;
+};
+FlaggedValue FlaggedDotMinusTimes(double x0, double y0, double x1, double y1, double w,
+                                  double z);
+int ExactDotMinusTimesSign(double x0, double y0, double x1, double y1, double w, double z);
 
 }  // namespace palace::identv2
 

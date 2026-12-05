@@ -19,6 +19,7 @@
 #include <utility>
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
+#include "fem/interfacegram.hpp"
 #include "linalg/vector.hpp"
 #include "models/materialoperator.hpp"
 #include "models/strattonchu.hpp"
@@ -3674,7 +3675,8 @@ std::vector<SurfacePostOperator::InterfaceResponseMatrix>
 SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
     const InterfaceDielectricData &data, const std::vector<const GridFunction *> &E,
     const std::vector<const GridFunction *> &D, int interface_index, int quadrature_extra,
-    std::vector<InterfaceQuadratureRule> *quadrature_rules) const
+    std::vector<InterfaceQuadratureRule> *quadrature_rules,
+    bool edge_window_diagonals) const
 {
   MFEM_VERIFY(quadrature_extra >= 0 && quadrature_extra <= 12,
               "Surface quadrature extra order must be in [0,12]!");
@@ -3692,11 +3694,14 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
 
   std::vector<std::unique_ptr<InterfaceDielectricCoefficient<Type>>> evaluators;
   evaluators.reserve(E.size());
+  // The N coefficients evaluate at the same samples: they share the elements' shapes.
+  ElementVectorShapeCache vector_shapes;
   for (std::size_t i = 0; i < E.size(); i++)
   {
     evaluators.push_back(std::make_unique<InterfaceDielectricCoefficient<Type>>(
         *E[i], mat_op, data.t, data.epsilon, &data.sum_sides_marker,
         data.flux_recovery ? D[i] : nullptr));
+    evaluators.back()->SetVectorShapeCache(&vector_shapes);
   }
 
   std::vector<double> weights, distances, amplitudes;
@@ -3803,8 +3808,9 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
         }
       }
     }
-    mfem::AddMult_a_AAt(1.0, normal_samples, normal);
-    mfem::AddMult_a_AAt(1.0, tangential_samples, tangential);
+    // MFEM's AddMult_a_AAt(1.0, ...) bit for bit, reading the samples contiguously.
+    AddMultAAtByColumns(normal_samples, normal);
+    AddMultAAtByColumns(tangential_samples, tangential);
   };
   auto Reduce = [&](mfem::DenseMatrix &matrix)
   {
@@ -3839,6 +3845,35 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
     entry.energy_total += entry.energy_total_tangential;
     entry.energy_inside = entry.energy_inside_normal;
     entry.energy_inside += entry.energy_inside_tangential;
+    if (edge_window_diagonals)
+    {
+      // The loop's edge windows (GetOwnedInterfaceSamples') on the held amplitudes,
+      // diagonal only (basis_size terms a sample): 0.5 x weight x window x |amplitude|^2.
+      entry.energy_outside_diagonal.assign(basis_size, 0.0);
+      entry.energy_annulus_diagonal.assign(basis_size, 0.0);
+      for (int sample = 0; sample < sample_count; sample++)
+      {
+        const double smoothing = data.edge_distance_smoothing, d = distances[sample];
+        const double outside =
+            OwnedSampleWindowWeight(d, radius, mfem::infinity(), smoothing);
+        const double annulus = OwnedSampleWindowWeight(d, radius, 2.0 * radius, smoothing);
+        const double *a = amplitudes.data() + std::size_t(sample) * basis_size * (sdim + 1);
+        for (int basis = 0; basis < basis_size; basis++, a += sdim + 1)
+        {
+          double square = 0.0;
+          for (int k = 0; k <= sdim; k++)
+          {
+            square += a[k] * a[k];
+          }
+          entry.energy_outside_diagonal[basis] += outside * 0.5 * weights[sample] * square;
+          entry.energy_annulus_diagonal[basis] += annulus * 0.5 * weights[sample] * square;
+        }
+      }
+      Mpi::GlobalSum(basis_size, entry.energy_outside_diagonal.data(),
+                     E.front()->GetComm());
+      Mpi::GlobalSum(basis_size, entry.energy_annulus_diagonal.data(),
+                     E.front()->GetComm());
+    }
     result.push_back(std::move(entry));
   }
   return result;
@@ -3847,7 +3882,8 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
 std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>
 SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices(
     const std::vector<const GridFunction *> &E, const std::vector<const GridFunction *> &D,
-    int quadrature_extra, std::vector<InterfaceQuadratureRule> *quadrature_rules) const
+    int quadrature_extra, std::vector<InterfaceQuadratureRule> *quadrature_rules,
+    bool edge_window_diagonals) const
 {
   std::map<int, std::vector<InterfaceResponseMatrix>> result;
   for (const auto &[idx, data] : eps_surfs)
@@ -3861,26 +3897,47 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices(
       case InterfaceDielectric::DEFAULT:
         result.emplace(
             idx, GetInterfaceElectricFieldEnergyMatricesImpl<InterfaceDielectric::DEFAULT>(
-                     data, E, D, idx, quadrature_extra, quadrature_rules));
+                     data, E, D, idx, quadrature_extra, quadrature_rules,
+                     edge_window_diagonals));
         break;
       case InterfaceDielectric::MA:
         result.emplace(idx,
                        GetInterfaceElectricFieldEnergyMatricesImpl<InterfaceDielectric::MA>(
-                           data, E, D, idx, quadrature_extra, quadrature_rules));
+                           data, E, D, idx, quadrature_extra, quadrature_rules,
+                           edge_window_diagonals));
         break;
       case InterfaceDielectric::MS:
         result.emplace(idx,
                        GetInterfaceElectricFieldEnergyMatricesImpl<InterfaceDielectric::MS>(
-                           data, E, D, idx, quadrature_extra, quadrature_rules));
+                           data, E, D, idx, quadrature_extra, quadrature_rules,
+                           edge_window_diagonals));
         break;
       case InterfaceDielectric::SA:
         result.emplace(idx,
                        GetInterfaceElectricFieldEnergyMatricesImpl<InterfaceDielectric::SA>(
-                           data, E, D, idx, quadrature_extra, quadrature_rules));
+                           data, E, D, idx, quadrature_extra, quadrature_rules,
+                           edge_window_diagonals));
         break;
     }
   }
   return result;
+}
+
+bool SurfacePostOperator::CanFillInterfaceTablesFromResponseMatrices() const
+{
+  // The loop's pass takes the owned-sample cache (the ownership rule, Includes) for the
+  // energy and the edge energies together exactly when the matrices' traversal takes the
+  // same rule and points; a saved local edge energy is the loop's alone.
+  for (const auto &[idx, data] : eps_surfs)
+  {
+    if (!data.ownership || !data.ownership_rule || !data.localize_edge_energy ||
+        data.edge_distances.empty() || data.save_local_edge_energy ||
+        UsesFrequencyDependentSubstrate(data))
+    {
+      return false;
+    }
+  }
+  return !eps_surfs.empty();
 }
 
 namespace

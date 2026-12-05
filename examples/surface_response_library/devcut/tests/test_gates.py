@@ -92,5 +92,74 @@ class TestG4(unittest.TestCase):
         self.assertEqual(gates.bars()["G4_gap_elements"], 2.5)
 
 
+class TestWallExtent(unittest.TestCase):
+    """WALL-EXTENT (P10BC-R91, R98, R100): the wall bound's outcome read from the thick mesh's wall triangles: BOTH extents
+    (along z, a tall diagonal counting; the larger along x or y) against WALL_DZ_MAX_R x R within the stated margin, the failed
+    reading named; any direction recorded; off with NaN."""
+
+    R = 1.9
+
+    def mesh(self, h, w=0.5):
+        """a wall quad (x 0..w, z 0..h) split into two triangles on attribute 3 and a big triangle elsewhere (attr 9)."""
+        xyz = np.array([[0, 0, 0], [w, 0, 0], [w, 0, h], [0, 0, h], [0, 5, 0], [0, 5, 50]], float)
+        return SimpleNamespace(xyz=xyz, tri=np.array([[0, 1, 2], [0, 2, 3], [0, 4, 5]]), trit=np.array([3, 3, 9]))
+
+    MAN = {"attributes": {"exterior_boundary": {"attribute": 3}, "metal_air": {"attribute": 9}}}
+
+    def test_the_bound_at_one_r_with_its_margin(self):
+        ok = gates.wall_bound(self.mesh(1.9), self.MAN, self.R, 1.0)
+        self.assertTrue(ok["pass"])
+        self.assertAlmostEqual(ok["longest_z_R"], 1.0, places=12)
+        self.assertAlmostEqual(ok["longest_any_R"], np.hypot(1.9, 0.5) / 1.9, places=12)   # the diagonal, recorded
+        self.assertEqual((ok["bound_R"], ok["triangles"]), (1.0, 2))               # the other surface not read
+        self.assertTrue(gates.wall_bound(self.mesh(1.9 * (1 + 0.5e-6)), self.MAN, self.R, 1.0)["pass"])
+        self.assertFalse(gates.wall_bound(self.mesh(1.9 * (1 + 2e-6)), self.MAN, self.R, 1.0)["pass"])
+        self.assertFalse(gates.wall_bound(self.mesh(5.0, w=10.0), self.MAN, self.R, 1.0)["pass"])   # a flat-ish tall one
+        off = gates.wall_bound(self.mesh(5.0), self.MAN, self.R, float("nan"))
+        self.assertEqual((off["pass"], off["bound_R"], off["failed_extents"]), (True, None, []))
+
+    def test_both_extents_one_float_either_side_of_the_bound(self):   # P10BC-R100 (1): lateral and top / bottom faces
+        lim = 1.0 * self.R * (1.0 + gates.WALL_EXTENT_MARGIN)
+        below, above = np.nextafter(lim, 0.0), np.nextafter(lim, np.inf)
+        for h, want in ((below, []), (lim, []), (above, ["z"])):            # a lateral triangle, its height
+            m = SimpleNamespace(xyz=np.array([[0, 0, 0], [0.5, 0, 0], [0, 0, h]]), tri=np.array([[0, 1, 2]]),
+                                trit=np.array([3]))
+            g = gates.wall_bound(m, self.MAN, self.R, 1.0)
+            self.assertEqual((g["failed_extents"], g["pass"]), (want, not want))
+        for a, want in ((below, []), (lim, []), (above, ["axis_xy"])):     # a top-face triangle: x, then y
+            for xyz in ([[0, 0, 3], [a, 0, 3], [0, 0.4, 3]], [[0, 0, 3], [0.4, 0, 3], [0, a, 3]]):
+                m = SimpleNamespace(xyz=np.array(xyz), tri=np.array([[0, 1, 2]]), trit=np.array([3]))
+                g = gates.wall_bound(m, self.MAN, self.R, 1.0)
+                self.assertEqual((g["failed_extents"], g["pass"], g["longest_z_R"]), (want, not want, 0.0))
+                self.assertEqual(g["axis_xy_R"], a / self.R)
+        m = SimpleNamespace(xyz=np.array([[0, 0, 0], [above, 0, 0], [0, 0, above]]), tri=np.array([[0, 1, 2]]),
+                            trit=np.array([3]))
+        self.assertEqual(gates.wall_bound(m, self.MAN, self.R, 1.0)["failed_extents"], ["z", "axis_xy"])
+
+    def test_a_wall_with_no_tagged_triangle_fails_the_bound(self):   # P10BC-R97 (3), MINOR-1
+        none = {"attributes": {"exterior_boundary": {"attribute": 7}, "metal_air": {"attribute": 9}}}
+        g = gates.wall_bound(self.mesh(1.0), none, self.R, 1.0)
+        self.assertEqual((g["pass"], g["cause"], g["triangles"]), (False, "no wall triangles", 0))
+        self.assertTrue(gates.wall_bound(self.mesh(1.0), none, self.R, float("nan"))["pass"])   # off: nothing read
+        self.assertNotIn("cause", gates.wall_bound(self.mesh(1.0), self.MAN, self.R, 1.0))        # a passing record as before
+
+    def test_the_gate_ends_an_attempt_by_its_word(self):
+        self.assertEqual(gates.GATE_NAMES[-1], "WALL-EXTENT")
+        self.assertEqual((gates.WALL_EXTENT_MARGIN, gates.WALL_NAMES), (1e-6, ("exterior_boundary", "substrate_backside")))
+        from devcut import drive
+        self.assertEqual(gates.WALL_NAMES, drive.WALL_NAMES)   # the gate reads the drive set's own wall
+
+    def test_the_build_record_carries_both_numbers(self):
+        import json
+        import tempfile
+        from devcut import build
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "gates-base.json"), "w") as f:
+                json.dump({"G8": {"thick_tets": 7}, "WALL-EXTENT": {"longest_z_R": 0.97, "axis_xy_R": 0.8, "longest_any_R": 1.4,
+                                                            "failed_extents": [], "pass": True}}, f)
+            self.assertEqual(build.readings(d, "base")["wall"], {"longest_z_R": 0.97, "axis_xy_R": 0.8, "longest_any_R": 1.4,
+                                                                  "failed_extents": []})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -153,6 +153,13 @@ struct Measurement
 
     // Components of the electric field.
     std::vector<std::array<std::complex<double>, 3>> E_field;
+
+    // Amplitude of the incident plane wave of the excitation (0 if the excitation has no
+    // plane wave), and far field in its backscattering direction, for the radar cross
+    // section.
+    double E0 = 0.0;
+    std::pair<double, double> thetaphi_back = {0.0, 0.0};
+    std::array<std::complex<double>, 3> E_back = {};
   };
 
   // Data for both lumped and wave port.
@@ -502,6 +509,16 @@ protected:
   void PrintFarFieldE(const SurfacePostOperator &surf_post_op)
     requires(solver_t == ProblemType::DRIVEN || solver_t == ProblemType::EIGENMODE);
 
+  // Driven: radar cross section for plane wave excitations, in the far-field directions
+  // and in the backscattering direction of each plane wave.
+  std::optional<TableWithCSVFile> farfield_rcs, rcs_monostatic;
+
+  void InitializeFarFieldRCS(const SpaceOperator &fem_op,
+                             const SurfacePostOperator &surf_post_op)
+    requires(solver_t == ProblemType::DRIVEN);
+  void PrintFarFieldRCS(const SpaceOperator &fem_op)
+    requires(solver_t == ProblemType::DRIVEN);
+
   // Eigenmode.
   std::optional<TableWithCSVFile> eig;
   bool eig_pml = false;
@@ -555,6 +572,13 @@ public:
   void PrintAllCSVData(const PostOperator<solver_t> &post_op,
                        const Measurement &nondim_measurement_cache,
                        double idx_value_dimensionful, int step);
+
+  // One source's rows of surface-Q.csv and surface-Q-edge.csv only, in a run whose loop
+  // left them to the response matrices' diagonal (PostOperator::
+  // PrintInterfaceTablesFromResponseMatrices; PrintAllCSVData skipped them).
+  void PrintInterfaceTables(const PostOperator<solver_t> &post_op,
+                            const Measurement &nondim_measurement_cache,
+                            double idx_value_dimensionful, int step);
 
   // Driven specific overload for specifying excitation index.
   void PrintAllCSVData(const PostOperator<solver_t> &post_op,

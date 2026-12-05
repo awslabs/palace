@@ -124,6 +124,33 @@ class BuildLibrary(unittest.TestCase):
         self.assertEqual((rc, out[-1].split()[:3]), (0, ["ENTRY", "STORED", parent + "/b0001"]))
         self.assertEqual(run(argv)[1][-1].split()[1], "REFUSED-EXISTS")
 
+    def test_a_model_meshed_under_another_recipe_is_refused_at_plan_and_at_entry(self):   # P10BC-R109 (MINORS-OWED 68)
+        mdir, prob, _ = se.write_model(self.tmp, staged=False)
+        self.assertEqual(run(["traces", "--model", mdir])[0], 0)
+        with open(os.path.join(mdir, "build.json")) as f:
+            b = json.load(f)
+        b["recipe"]["recipe_version"] = "p10b-recipe-6"            # meshed before the recipe moved
+        se.dump(os.path.join(mdir, "build.json"), b)
+        rc, out = run(["plan", "--model", mdir, "--problem", prob, "--prefix", "m"])
+        self.assertEqual(rc, 2)
+        self.assertIn("RECIPE: the model's meshes are p10b-recipe-6", " ".join(out))
+        self.assertFalse(os.path.exists(os.path.join(mdir, "build-list.tsv")))
+        with self.assertRaisesRegex(entry.InputRefused, "^RECIPE: the model's meshes are p10b-recipe-6, this builder names "):
+            entry.write_entry(prob, dict(se.PLAN, legs=[], limit_form="NONE"), [], os.path.join(mdir, "drive", "basis.npz"),
+                              os.path.join(self.tmp, "store", "3d", "x", "b0001"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "store")))
+
+    def test_a_model_without_its_recipe_record_is_refused_at_plan(self):   # P10BC-R117 MINOR-7
+        mdir, prob, _ = se.write_model(self.tmp, staged=False)
+        self.assertEqual(run(["traces", "--model", mdir])[0], 0)
+        b = entry.load(os.path.join(mdir, "build.json"))
+        for k, drop in enumerate((lambda r: r["recipe"].pop("recipe_version"), lambda r: r.pop("recipe"))):
+            drop(b)
+            se.dump(os.path.join(mdir, "build.json"), b)
+            rc, out = run(["plan", "--model", mdir, "--problem", prob, "--prefix", "m%d" % k])
+            self.assertEqual((rc, "RECIPE: the model's meshes are None" in " ".join(out)), (2, True))
+        self.assertFalse(os.path.exists(os.path.join(mdir, "build-list.tsv")))
+
     def test_the_device_step_saves_what_the_cut_reads(self):
         mesh, cfg, out = (os.path.join(self.tmp, n) for n in ("device.msh", "config.json", "dev.npz"))
         se.dump(cfg, synth_mesh.write(mesh))
@@ -185,7 +212,9 @@ class BuildLibrary(unittest.TestCase):
         rc, out = run(["table"] + ms + ["--out", os.path.join(t, "models.tsv")])
         self.assertEqual(rc, 0)
         rows = {line.split()[0]: line for line in out[1:-1]}
-        self.assertEqual(sorted(rows), ["all", "corner-compound", "corner-single-vertex", "window-plain", "window-port"])
+        self.assertEqual(sorted(rows), ["all", "corner-compound", "corner-single-vertex", "depth", "window-plain",
+                                        "window-port"])
+        self.assertEqual(rows["depth"].split()[1:4], ["0", "of", "7"])   # P10BC-R85 (1): no planted model left the first rung
         self.assertEqual(rows["corner-compound"].split()[1:4], ["3", "2", "0"])
         self.assertIn("CUT NOT-BUILT CONDUCTORS: 1", rows["corner-compound"])
         self.assertEqual(rows["window-port"].split()[1:4], ["2", "1", "1"])
@@ -239,7 +268,7 @@ class BuildLibrary(unittest.TestCase):
         shutil.rmtree(os.path.join(mdir, "drive"))
         r = bl.drive.Refused("NO-SHEET-CONTACT", "planted")
         box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}       # P10BC-R54: what the drive set computed is kept
-        r.computed = {"K": 160, "K_cause": "JUNCTION-GAP", "k_inputs": dict(se.K_INPUTS, junction_gap={"class": True}), "box": box}
+        r.computed = {"K": se.K, "K_cause": se.KC, "k_inputs": se.K_INPUTS, "box": box}   # the one count (P10BC-R85 (3))
         with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
                 mock.patch.object(bl.drive, "make", side_effect=r):
             rc, out = run(["configure", "--model", mdir, "--problem", prob])
@@ -253,7 +282,7 @@ class BuildLibrary(unittest.TestCase):
         e = entry.load(os.path.join(target, "entry.json"))
         nb = e["not_built"]
         self.assertEqual((word, sha, nb["cause"], nb["chain"]), ("NOT-BUILT", "-", "CONDUCTORS", ["drive:NO-SHEET-CONTACT"]))
-        self.assertEqual((e["K"], e["K_cause"], e["box"]), (160, "JUNCTION-GAP", box))
+        self.assertEqual((e["K"], e["K_cause"], e["box"]), (160, "UNDECIDED", box))
 
     def test_more_than_256_rows_end_the_configure_step_and_are_stored_not_built_check_rows(self):  # SCH-R47, X2
         mdir, prob, _ = se.write_model(self.tmp)
@@ -262,7 +291,7 @@ class BuildLibrary(unittest.TestCase):
         shutil.rmtree(os.path.join(mdir, "drive"))
         r = bl.drive.Refused("CHECK-ROWS", "257 basis rows (G 98 - 1 + K 160) above F4's 256")
         box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}
-        r.computed = {"K": 80, "K_cause": "NONE", "k_inputs": se.K_INPUTS, "box": box}
+        r.computed = {"K": se.K, "K_cause": se.KC, "k_inputs": se.K_INPUTS, "box": box}
         with mock.patch.object(bl, "read_problem", lambda p, test=False: {"R": se.R}), \
                 mock.patch.object(bl.drive, "make", side_effect=r):
             rc, out = run(["configure", "--model", mdir, "--problem", prob])

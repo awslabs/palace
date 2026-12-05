@@ -450,6 +450,14 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellsboxes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2conductors.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2kept.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2items.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2claims.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2sections.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationlist.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2cellread.cpp
 )
 # Package P3's sources (the value-provider map; every one an array unit) join the library and
 # the array units here.
@@ -486,6 +494,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   )
 else()
   message(STATUS "Identification v2: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
+endif()
+# The prescribed potential trace search: its one evaluation routine and its bounds round
+# every operation (no fused multiply-add), so that the grid and the brute force choose the
+# same triangle bit for bit and the search's bound holds (models/tracetrianglesearch.cpp).
+set(TRACE_TRIANGLE_SEARCH_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/models/tracetrianglesearch.cpp)
+target_sources(${LIB_TARGET_NAME} PRIVATE ${TRACE_TRIANGLE_SEARCH_SOURCE})
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set_property(
+    SOURCE ${TRACE_TRIANGLE_SEARCH_SOURCE}
+    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+  )
+else()
+  message(STATUS "Trace triangle search: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
 endif()
 
 if(PALACE_WITH_CUDA)

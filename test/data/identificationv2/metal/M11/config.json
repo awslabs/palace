@@ -1,0 +1,6 @@
+{
+ "Boundaries": {"Impedance": [{"Attributes": [10], "Ls": 4.5e-14}]},
+ "Domains": {"Materials": [{"Attributes": [1], "Permittivity": 11.45}, {"Attributes": [2], "Permittivity": 1.0}]},
+ "Model": {"L0": 1e-06, "Mesh": "mesh.msh2"},
+ "Problem": {"Type": "Electrostatic"}
+}

@@ -52,9 +52,11 @@ class PageF4(unittest.TestCase):
 
     def test_one_rows_rows_entry_changed_is_refused_check(self):
         """P10BC-R62 (4): a rows-rows DIAGONAL entry x (1 + 1e-6) and an off-diagonal one x (1 + 1e-4) (SA slot 0 at R) are
-        refused CHECK. NAMED LIMIT (the page's Z6 resolution: 5.7e-6 relative for a coupled off-diagonal): an off-diagonal
-        entry of this synthetic share at 1e-6 lies inside F4's bar and is READ."""
-        for (i, j), rel, want in ((("5", "5"), 1e-6, "CHECK"), (("5", "7"), 1e-4, "CHECK"), (("5", "7"), 1e-6, "STORED")):
+        refused CHECK. NAMED LIMIT (the page's Z6 resolution for a coupled off-diagonal; at K 80 5.7e-6 relative, where 1e-6
+        was READ): at the one count (K 160, P10BC-R85 (3)) an off-diagonal entry of this synthetic share at 1e-6 is refused
+        too, one at 1e-8 lies inside F4's bar and is READ."""
+        for (i, j), rel, want in ((("5", "5"), 1e-6, "CHECK"), (("5", "7"), 1e-4, "CHECK"), (("5", "7"), 1e-6, "CHECK"),
+                                  (("5", "7"), 1e-8, "STORED")):
             def bump(r):
                 if r[0] == "1" and abs(float(r[2]) / (se.R * 1e-6) - 1.0) < 1e-9 and (r[3], r[4]) == (i, j):
                     r[5] = "%.17g" % (float(r[5]) * (1.0 + rel))

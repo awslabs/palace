@@ -1,0 +1,19 @@
+{
+ "about": "Conductivity on the box: an outer face of class OTHER, no stop",
+ "alone": [],
+ "block": [3, 3, 2],
+ "case": "M5b",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "REFUSED", "law": "PEC", "ls": 0.0, "outer": "OTHER", "word": "Conductivity"}},
+ "metal_triangles": 0,
+ "n_conductors": 0,
+ "names": [],
+ "note": null,
+ "outer_class": {"x+": ["OPEN"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OPEN"], "z+": ["OPEN"], "z-": ["OTHER"]},
+ "pieces": [],
+ "refusal": null,
+ "removed_cubes": [],
+ "two_pieces_nodes": []
+}

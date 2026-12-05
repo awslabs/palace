@@ -72,7 +72,7 @@ class GapOption(unittest.TestCase):
     def test_a_level_takes_the_options_field_at_its_level(self):
         w = KeywordWorker()
         a = build.level(w, None, "/nonexistent", "cr2", (0.005, 0.25, 0.25, 0.5), "base", R, gap_field=2.0)
-        self.assertEqual((w.calls, a["gap_field"]), ([("cr2", {"gap_field": 2.0})], 2.0))
+        self.assertEqual((w.calls, a["gap_field"]), ([("cr2", {"gap_field": 2.0, "z_interval_max_um": 1.9})], 2.0))
 
     def test_n2_is_the_gap_over_the_median_floor_edge_in_its_boxes(self):
         X = np.array([[0.1, 0.1, 0.0], [0.11, 0.1, 0.0], [0.1, 0.11, 0.0], [5.0, 5.0, 0.0], [5.5, 5.0, 0.0],
@@ -103,7 +103,7 @@ class GapCheckLeg(unittest.TestCase):
 
     def test_the_check_leg_is_the_base_numbers_with_the_b8_sizes_halved(self):
         L, calls = self.leg(0.121)                           # gap / 8 = 0.0151 um >= r 0.01: meshed (the worker's word)
-        self.assertEqual((calls, L["tag"], L["recipe"], L["gap_field"]), ([("gapcheck", {"gap_field": 2.0})], "gapcheck",
+        self.assertEqual((calls, L["tag"], L["recipe"], L["gap_field"]), ([("gapcheck", {"gap_field": 2.0, "z_interval_max_um": 1.9})], "gapcheck",
                                                                          self.A0["recipe"], 2.0))
         self.assertAlmostEqual(L["boxes"][0]["size_um"], 0.121 / 8, places=15)
         self.assertAlmostEqual(L["boxes"][0]["ratio"], 0.121 / 8 / 0.01, places=12)

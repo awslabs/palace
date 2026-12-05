@@ -1,0 +1,19 @@
+{
+ "about": "the outer face's class by its word (decision 2494; W-c2-3): ZeroCharge OPEN, Absorbing OTHER, a word 7.1 does not list (SurfaceCurrent) OTHER, ZeroCharge with a Superconductor listing OPEN (P3B-R28), ZeroCharge with Absorbing OTHER, no word OPEN; a PEC film inside",
+ "alone": [],
+ "block": [3, 3, 2],
+ "case": "M14",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "METAL", "law": "PEC", "ls": 0.0, "outer": "CONDUCTOR", "word": "PEC"}, "12": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OPEN", "word": ""}, "13": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OTHER", "word": ""}, "14": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OPEN", "word": "PMC"}, "15": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OTHER", "word": ""}, "16": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OTHER", "word": ""}},
+ "metal_triangles": 2,
+ "n_conductors": 1,
+ "names": [[1, 1, 1]],
+ "note": {"attribute": 14, "contains": ["attribute 14 reads as PMC", "its Superconductor listing is ignored"]},
+ "outer_class": {"x+": ["OTHER"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OTHER"], "z+": ["OPEN"], "z-": ["OTHER"]},
+ "pieces": [[[1333333333, 1666666667, 1000000000], [1666666667, 1333333333, 1000000000]]],
+ "refusal": null,
+ "removed_cubes": [],
+ "two_pieces_nodes": []
+}

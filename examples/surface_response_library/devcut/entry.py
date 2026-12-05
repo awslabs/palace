@@ -14,8 +14,9 @@ BOUND TO THE MODEL (P10BC-R52): each leg by the harness's inputs.json beside its
 wall_sha256, a BUILT entry by its trace manifest and the traces its stored archive re-makes.
     python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T [--test]
     -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->' (before it 'K-CHECK <word>
-    <name>' when the problem holds its K record); the page of record: draft 7c3 (decision 2514, SCH-R50; idv2-schema
-    SCHEMA.md sha256 9cfe931f84fce46c...; its reference tool tools/schema2.py sha256 01ec95b5da2ea56c...)."""
+    <name>' when the problem holds its K record); the page of record: draft 7e (installed after 7c3, decision 2514,
+    SCH-R50; idv2-schema SCHEMA.md sha256 177a7064ef981116...; its reference tool tools/schema2.py sha256
+    300937ee7b7ada92...); its entries stay version 1 (K 160, cause UNDECIDED) until the version-2 writer."""
 import argparse
 import csv
 import gzip
@@ -28,8 +29,8 @@ import time
 
 import numpy as np
 
-from . import entrycheck, legread, traces
-from .drive import k_of_inputs, wall_sha256
+from . import buildlist, cellread, cellref, entrycheck, legread, recipe, traces
+from .drive import check_rows, wall_sha256
 from .recipe import (GAP_CHECK_BARS, GAP_CHECK_DIVISOR, GAP_CHECK_TAG, GAP_CHECK_WORDS, JGAP_MA_UNCERTAINTY, PROFILE_NAMES,
                      RECIPE_VERSION)
 
@@ -75,13 +76,14 @@ def read_problem(path, test=False):
     return dict(out, profile={k: float(out["profile"][k]) for k in PROFILE_NAMES})
 
 
-def plan_record(plan_row, P):
+def plan_record(plan_row, P, box=False):
     """THE PLAN'S PART OF THE ENTRY (W16): (rank, problem). An entry built for a box (the plan row's box_of) REFUSED-INPUT
     BOX (this builder builds none: a named gap, P10BC-R53); the rank an integer (missing or null RANK, a boolean or another
     type FIELD-TYPE: P10BC-R59); the problem = the plan's exact bytes
     {readings, frames, K, K_cause, K_grow} (B; FIELD-* by C4), its K record the problem file's (K-RECORD); its readings'
     digest = the problem file's key_digest = the entry's key is asserted by the writer's own read (KEY, SCH-R31); a
-    version-1 problem (TEST) has none."""
+    version-1 problem (TEST) has none. BOX (a version-2 build, draft 7e): the row's problem carries the K record's box
+    (frame_M, frame_O, K_box; keys.problem3d.problem_record under the version-2 switch), checked as R10's K-BOX."""
     if plan_row.get("box_of") is not None:
         raise InputRefused("BOX: the plan row asks an entry built for a box: the device-cut builder builds none (a named gap)")
     rank = plan_row.get("rank")
@@ -92,8 +94,11 @@ def plan_record(plan_row, P):
     if P["v1"]:
         return rank, None
     p = plan_row.get("problem")
+    if box and isinstance(p, dict) and not set(entrycheck.PROBLEM_BOX) <= set(p):
+        raise InputRefused("K-BOX: the plan row's problem holds no K record's box (a version-2 build reads a plan made with "
+                           "--entry-version 2, P10BC-R96)")
     try:
-        entrycheck.problem_record(p, "the plan row's problem")
+        entrycheck.problem_record(p, "the plan row's problem", box=box)
     except entrycheck.EntryRefused as x:
         raise InputRefused(str(x))
     if [p[k] for k in ("K", "K_cause", "K_grow")] != [P[k] for k in ("K", "K_cause", "K_grow")]:
@@ -156,6 +161,28 @@ def load(path):
         return json.load(f)
 
 
+def cell_record(mdir):
+    """lib/legs.json's 'cell' of the model MDIR (devcut.configure.write_legs: a version-2 build's keyed legs), or None."""
+    p = os.path.join(mdir, "lib", "legs.json")
+    return load(p).get("cell") if os.path.isfile(p) else None
+
+
+def entry_version_of(mdir):
+    """The page's entry_version of the model's entry (F6): 2 where its configure step keyed its legs, else 1."""
+    c = cell_record(mdir)
+    return 1 if c is None else int(c["entry_version"])
+
+
+def recipe_version_of(mdir):
+    """I1: the recipe version naming the model's entry (RECIPE_VERSION_V2 for a version-2 build, else today's). P10BC-R109
+    (MINORS-OWED 68): THE NAME IS THE CODE'S, NEVER THE MODEL'S: a model whose build.json was meshed under another recipe than
+    this builder's (build.json recipe.recipe_version) is refused, RECIPE (its meshes are not the recipe the name would say)."""
+    meshed = (load(os.path.join(mdir, "build.json")).get("recipe") or {}).get("recipe_version")
+    if meshed != RECIPE_VERSION:
+        raise InputRefused("RECIPE: the model's meshes are %s, this builder names %s" % (meshed, RECIPE_VERSION))
+    return recipe.RECIPE_VERSION_V2 if entry_version_of(mdir) == 2 else RECIPE_VERSION
+
+
 def level_of(build, tag):
     """a mesh tag's corner level in um: the first recipe number of its attempt or level (4.5)."""
     for a in build["base"]["attempts"] + build.get("levels", []) + [g for g in [build.get("gap_check")] if g]:
@@ -206,7 +233,9 @@ def leg_rows(mdir, plan_row, legs):
         out.append({"leg": x["leg"], "lib": lib, "tag": tags[lib], "level_um": level_of(build, tags[lib]), "dir": x["dir"],
                     "end_word": x["end_word"], "node_h": float(nh)})
     out.sort(key=lambda r: -r["level_um"])
-    lv = [r for r in out if r["tag"] != GAP_CHECK_TAG]   # NL-R13: the gap check leg is at the base level, no level of its own
+    lv = [r for r in out if r["tag"] != GAP_CHECK_TAG and r["lib"] != buildlist.COUNT_CHECK_LEG and
+          r["lib"] not in buildlist.ORDER_LEGS]   # NL-R13, P10BC-R87, R104 (3): the gap check leg, the count check leg and the
+    # element-order legs are at the base level, no level of their own
     if len({r["level_um"] for r in lv}) != len(lv):
         raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in lv])
     return out
@@ -474,6 +503,8 @@ def jgap_class(build):
 
 GAP_CHECK_PLAN, NOT_SAMPLED = "gap-check-plan.json", "NOT SAMPLED"   # P10BC-R80 (2): the plan step's decision, the cause
 JGAP_FLAG = "JUNCTION-GAP"   # page 7d (SCH-R53): a 3D entry's flag, set iff the builder's junction-gap class is true
+COUNT_CHECK_PLAN, COUNT_CHECK_SIZE = "count-check-plan.json", "SIZE"   # P10BC-R87: the configure step's decision, a cause
+CHECK_SAMPLE_PLAN = "check-sample-plan.json"   # P10BC-R104 (3): the plan step's record of the check sample, the entry's input
 
 
 def gap_check_not_sampled(mdir):
@@ -523,6 +554,98 @@ def gap_check_record(build, check, r_row, drive, slots_n):
     return rec, bad
 
 
+def count_check_unplanned(mdir):
+    """P10BC-R87: the count check record of a model whose leg at twice the count was not made (MODEL_DIR/COUNT_CHECK_PLAN,
+    the configure step's): NOT SAMPLED with its cause (NOT SAMPLED, SIZE: R87 (c), or DRIVE:<sub>), rule, place, kind,
+    unknowns, the sample's sha256;
+    None where no plan was recorded (no sample given) or the plan made the leg."""
+    p = os.path.join(mdir, COUNT_CHECK_PLAN)
+    d = load(p) if os.path.isfile(p) else {}
+    if not d.get("cause"):
+        return None
+    return {"word": NOT_SAMPLED, "cause": d["cause"], "rule": d["rule"], "order": d["order"], "kind": d["kind"],
+            "unknowns": d["unknowns"], "sample_sha256": d["sample_sha256"], "words": recipe.COUNT_CHECK_WORDS, "types": {}}
+
+
+def count_check_record(r, mdir, R, slots, owned):
+    """P10BC-R87 (b), ME-R43 (2): THE COUNT CHECK of a sampled model (records/convergence.json count_check) from its leg R at
+    twice the count on level r's mesh (its drive set MODEL_DIR/buildlist.COUNT_CHECK_DRIVE), per Type on the OWNED slots
+    summed (the served part): the share of the response form's trace (Q's diagonal over the mode rows) in the modes from the
+    count on, and each check drive served at the count (its first G-1+K rows: drive.check_rows' prefix) and at twice the
+    count, both from this one leg's Q (as the model-error lane's indicator); information, no bar. A leg not DONE: its end
+    word as the cause, nothing read."""
+    dj = load(os.path.join(mdir, buildlist.COUNT_CHECK_DRIVE, "drive.json"))
+    K, K2, G = recipe.MODE_COUNT, int(dj["K"]), len(dj["groups"])
+    pl = load(os.path.join(mdir, COUNT_CHECK_PLAN))
+    rec = dict({k: pl.get(k) for k in ("rule", "order", "kind", "unknowns", "sample_sha256")}, leg=r["leg"], K=K, K2=K2,
+               wall_sha256=dj["wall_sha256"], words=recipe.COUNT_CHECK_WORDS,
+               cause=None if r["end_word"] == DONE else "LEG:%s" % r["end_word"], types={})
+    if rec["cause"]:
+        return rec
+    q, C, n = legread.read_leg(r["dir"], dj["rows"], R, slots)["Q"], check_rows(G, K2), G - 1 + K
+    for t in legread.TYPES:
+        Q = sum(q[(t, s)] for s in range(owned))
+        d = np.diag(Q)[G - 1:]
+        rec["types"][t] = dict({nm: {"at_K": float(c[:n] @ Q[:n, :n] @ c[:n]), "at_2K": float(c @ Q @ c)}
+                                for nm, c in zip(("CHECK", "CHECK2"), C)}, trace_share_above=float(d[K:].sum() / d.sum()))
+    return rec
+
+
+def check_sample_plan(mdir):
+    """P10BC-R104 (3): the plan step's record of the check sample (MODEL_DIR/CHECK_SAMPLE_PLAN) or None (no sample given)."""
+    p = os.path.join(mdir, CHECK_SAMPLE_PLAN)
+    return load(p) if os.path.isfile(p) else None
+
+
+def check_sample_record(csp, cause, rows, third, orders, drive, libd):
+    """P10BC-R104 (3): (records/convergence.json check_sample, the third level's leg to read or None, why the three-level check
+    is not read or None) from the plan step's record CSP. A model not sampled: its cause NOT SAMPLED and its place; a sampled
+    model's second build: its third level (built, the build's reason, SIZE where the plan did not make its leg (P10BC-R117
+    MAJOR-1), its leg's end word) and its order legs
+    (order_legs_record); an entry NOT-BUILT (CAUSE): nothing read, cause ENTRY:<cause>. Information, no bar."""
+    rec = dict({k: csp.get(k) for k in ("rule", "sample_sha256", "first", "chip", "kind", "order", "forced", "sampled",
+                                       "cause")}, words=recipe.COUNT_CHECK_WORDS)
+    rec.update({"second": csp["second"]} if csp.get("second") else {})   # P10BC-R117 MINOR-5: a refused second build
+    if csp["cause"] is not None:
+        return rec, None, None
+    if cause is not None:
+        return dict(rec, cause="ENTRY:%s" % cause), None, None
+    tl = dict(csp.get("third_level") or {}, end_word=third[0]["end_word"] if third else None)
+    rec.update(third_level=tl, order_legs=order_legs_record(csp, rows[0], orders, drive, libd["slots_n"], libd["owned"]))
+    if not tl.get("built"):
+        why = "CAP" if tl.get("reason") == "CAP" else "NOT-BUILT:%s" % tl.get("reason")
+    elif tl.get("cause") == "SIZE":                   # P10BC-R117 MAJOR-1: no node count of the table holds it: not made
+        why = "SIZE"
+    else:
+        why = None if tl["end_word"] == DONE else "LEG:%s" % (tl["end_word"] or "ABSENT")
+    return rec, third[0] if why is None else None, why
+
+
+def order_legs_record(csp, r_row, orders, drive, slots_n, owned):
+    """P10BC-R104 (3): THE ELEMENT-ORDER LEGS of a sampled model (check_sample.order_legs): each planned leg's Order, unknowns
+    and layout (the plan step's record CSP), and per Type the relative change v(p -+ 1) / v(p) - 1 of level r's value at
+    unit weights (Q's diagonal over the stored drives, as the gap check reads it) against its leg R_ROW at Order p: the OWNED
+    slots summed (the served part) and per slot; information, no bar. A leg not made (SIZE), absent or not DONE: its cause
+    (SIZE, LEG:ABSENT, LEG:<end word>), nothing read; a leg whose resolved Solver.Order is not its planned Order, or every
+    leg where R_ROW's is not configure.ORDER: LEG:ORDER (P10BC-R117 MINOR-3), nothing read."""
+    from .configure import ORDER
+    order_of = lambda d: load(os.path.join(d, legread.RESOLVED)).get("Solver", {}).get("Order")   # noqa: E731
+    R, got, out, r_ok = drive_R([r_row]), {r["lib"]: r for r in orders}, {}, order_of(r_row["dir"]) == ORDER
+    qp = legread.read_leg(r_row["dir"], drive["rows"], R, slots_n)["Q"]
+    rel = lambda a, b: float(a / b - 1.0) if b != 0 else None   # noqa: E731
+    for leg, pl in sorted(csp["legs"].items()):
+        r = got.get(leg)
+        why = pl["cause"] or ("LEG:ABSENT" if r is None else None if r["end_word"] == DONE else "LEG:%s" % r["end_word"])
+        why = "LEG:ORDER" if why is None and not (r_ok and order_of(r["dir"]) == pl["order"]) else why
+        out[leg] = dict(pl, leg=r["leg"] if r else None, cause=why, types={})
+        q = legread.read_leg(r["dir"], drive["rows"], R, slots_n)["Q"] if why is None else {}
+        for t in legread.TYPES if why is None else ():
+            d, dp = ({s: float(np.trace(x[(tq, s)])) for tq, s in x if tq == t} for x in (q, qp))
+            out[leg]["types"][t] = {"owned": rel(sum(d[s] for s in range(owned)), sum(dp[s] for s in range(owned))),
+                                    "per_slot": {str(s): rel(d[s], dp[s]) for s in sorted(dp)}}
+    return out
+
+
 def third_level_check(per, levels, process):
     """NL-R8 (b), P10BC-R73 (4): THE THIRD-LEVEL CHECK of a model read at three corner levels (limit.check.check_model,
     the 3D bars), MA's by the two-term form of the profile's two lines (limit.exponents.two_term_rates); a Type's
@@ -535,9 +658,10 @@ def third_level_check(per, levels, process):
     return json_safe(lcheck.check_model("3D", E, exponents.exponents(process), two_term=exponents.two_term_rates(process)))
 
 
-def arrays_of(basis, drive, rows, lib, form, problem):
+def arrays_of(basis, drive, rows, lib, form, problem, check3=None):
     """F2: the basis arrays (X, T, group, sheet, V) and, for a BUILT entry, Q_s<i>_<T>, QC_s<i>_<T> and QX_s<i>_<T> at the
-    served form, C and seg_s<i>; returns (arrays, exponents, the third-level check or None)."""
+    served form, C and seg_s<i>; returns (arrays, exponents, the third-level check or None). CHECK3 (P10BC-R104 (3)): a
+    check sample's third level's leg, read for the third-level check only (never served: the library's form, G1)."""
     from limit import stamps as lstamps
     with np.load(basis, allow_pickle=False) as z:
         A = {k: z[k] for k in ("X", "T", "group", "sheet", "V", "C")}
@@ -554,6 +678,9 @@ def arrays_of(basis, drive, rows, lib, form, problem):
         A["Q_s%d_%s" % (s, t)], A["QC_s%d_%s" % (s, t)], A["QX_s%d_%s" % (s, t)] = q, qc, qx
     A["C"] = C
     A.update({"seg_s%d" % i: s for i, s in segments(os.path.join(lib["dir"], "ownership.csv"), lib["owned"]).items()})
+    if check3 is not None:
+        per[check3["level_um"]] = legread.read_leg(check3["dir"], drive["rows"], drive_R(rows + [check3]), lib["slots_n"])
+        levels = levels + [check3["level_um"]]
     return A, expo, third_level_check(per, levels, proc)
 
 
@@ -566,9 +693,9 @@ def drive_R(rows):
     return float(Rs.pop())
 
 
-def target_name(target, P, form):
+def target_name(target, P, form, recipe_version=RECIPE_VERSION):
     """I1: the target must be <store>/3d/<key>/<recipe version>/<profile stamp>/<limit form>/b<NNNN>; (name, serial)."""
-    parent = "3d/%s/%s/%s/%s" % (P["key"], RECIPE_VERSION, profile_stamp(P["profile"]), form)
+    parent = "3d/%s/%s/%s/%s" % (P["key"], recipe_version, profile_stamp(P["profile"]), form)
     parts = target.split("/")
     if len(parts) < 7 or "/".join(parts[-6:-1]) != parent or len(parts[-1]) != 5 or parts[-1][0] != "b" or \
             not parts[-1][1:].isdigit():
@@ -584,21 +711,23 @@ def drive_refusal(basis):
 
 
 def k_of(drive, refused, P):
-    """P10BC-R53, R54: the (K, K_cause, K_check) stored. The builder's (K, K_cause) = the K sentence of the drive set's (or its
-    refusal's) recorded inputs (devcut.drive.k_of_inputs), as it recorded them (else K-SENTENCE); with the problem's record
+    """P10BC-R53, R54: the (K, K_cause, K_check) stored. The builder's (K, K_cause) = THE ONE COUNT (devcut.recipe.MODE_COUNT,
+    MODE_COUNT_CAUSE: P10BC-R85 (3)), as the drive set (or its refusal) recorded it (else K-COUNT); with the problem's record
     (the product's): the larger K, the cause of the side that gave it (the product's on a tie), K_check {product, builder,
     word AGREE|DISAGREE}, the drive set built with it (a record above the drive set's K: K-RECORD, P10BC-R59; else
-    K-SENTENCE); no builder evaluation: the record's; none: NO-K."""
+    K-COUNT); no builder evaluation: the record's; none: NO-K."""
     src = drive if drive is not None else refused if refused and "K" in refused else None
     prod = None if P.get("K") is None else (P["K"], P["K_cause"])
     if src is None:
         if prod is None:
             raise InputRefused("NO-K: no K computed before the refusal and none recorded in the problem")
-        return prod[0], prod[1], None
+        one = (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE)   # P10BC-R97 (3), MINOR-3: never below the one count
+        return (prod if prod[0] >= one[0] else one) + (None,)
     chk = src.get("K_check")
     b = (chk["builder"]["K"], chk["builder"]["K_cause"]) if chk else (src["K"], src["K_cause"])
-    if "k_inputs" not in src or b != k_of_inputs(src["k_inputs"]):
-        raise InputRefused("K-SENTENCE: the builder's K %r %r is not the K sentence of its recorded inputs" % b)
+    if b != (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE):
+        raise InputRefused("K-COUNT: the builder's K %r %r is not the one count %r %r" % (
+            b + (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE)))
     want = b if prod is None else prod if prod[0] >= b[0] else b
     check = None if prod is None else {"product": {"K": prod[0], "K_cause": prod[1]}, "builder": {"K": b[0], "K_cause": b[1]},
                                         "word": "AGREE" if prod == b else "DISAGREE"}
@@ -606,7 +735,7 @@ def k_of(drive, refused, P):
         raise InputRefused("K-RECORD: the problem's K record %r %r is above the drive set's K %r" % (
             prod[0], prod[1], drive["K"]))
     if drive is not None and ((drive["K"], drive["K_cause"]) != want or chk != check):
-        raise InputRefused("K-SENTENCE: the drive set's K %r %r is not the larger of its record and its sentence %r" % (
+        raise InputRefused("K-COUNT: the drive set's K %r %r is not the larger of its record and the one count %r" % (
             drive["K"], drive["K_cause"], want))
     return want[0], want[1], check
 
@@ -631,6 +760,62 @@ def state_of(build, drive, basis, rows):
     return ("LEG", bad or ["no leg solved"]) if bad or not rows else (None, [])
 
 
+QUADRATURE_3D = "mfem-tet-order6-24pt"   # F8 (3): the rule a sub-tetrahedron at p = 4 (order 2p - 2; recorded, not compared)
+
+
+def routine_version(leg_dir):
+    """the cut-cell routine's version a leg ran (F8 (3): recorded, never compared): its binary's GitTag in postpro/palace.json."""
+    p = os.path.join(leg_dir, "postpro", "palace.json")
+    if not os.path.isfile(p) or not isinstance(load(p).get("GitTag"), str):
+        raise InputRefused("CELL-LEG: %s holds no GitTag (the routine's version)" % p)
+    return load(p)["GitTag"]
+
+
+def cell_part(mdir, rows, drive, owned, box, R, stamps, C):
+    """THE CELL OF A VERSION-2 BUILT ENTRY (F8; ERRATA-v2 E2, E9-E11; CONTRACT-B2 3-6): (arrays, stamp, records items, the
+    state R12 will give, C the entry's check weights). G-CELL first (every owned row at least R inside BOX: else the stamp's gate G-CELL and no array);
+    then the ONE LEG, the finest stored level ROWS[-1] (E11: never extrapolated), read by devcut.cellread; VR, MR by
+    devcut.cellref on the leg's own ownership file and the window's films; each keyed level's record cell.json (I2)."""
+    own = list(range(owned))
+    o_rows, o_slots = cellref.ownership_rows(os.path.join(mdir, "lib", "ownership.csv"), recipe.CELL_GROUP)
+    keyed = (cell_record(mdir) or {}).get("legs") or []
+    if not rows or rows[-1]["lib"] not in keyed:
+        raise InputRefused("CELL-LEG: the finest level's leg %s carries no cut-cell key (keyed: %s)" % (
+            rows[-1]["lib"] if rows else None, keyed))
+    stamp = dict(cellread.STAMP_WORDS, R_um=stamps["R_um"], quadrature=QUADRATURE_3D,
+                 routine_version=routine_version(rows[-1]["dir"]), gate="PASS")
+    if not cellref.gate_3d(o_rows, o_slots, own, R, box["lo"], box["hi"]):
+        return {}, dict(stamp, gate="G-CELL"), [], ("D-REFUSED G-CELL", "an owned row within R of the box")
+    films = cellref.films_3d(load(os.path.join(mdir, "mesh", "w0000", "pset-thick.json")))
+    ref = cellref.references_3d(o_rows, o_slots, own, R, box["lo"], box["hi"], films)
+    n = len(drive["rows"])
+    got = [(r, cellread.read_leg_cells(os.path.join(r["dir"], "postpro"), n, n + 2, own, 3)) for r in rows if r["lib"] in keyed]
+    one = got[-1][1]
+    A = {"EC": one["EC"]}
+    for i in own:
+        A.update({"%s_s%d" % (a, i): one["slots"][i][a] for a in ("D", "DC", "DX", "DB", "VC", "VM")},
+                 **{"VR_s%d" % i: ref[i][0], "MR_s%d" % i: ref[i][1]})
+    S = [{a: A["%s_s%d" % (a, i)] for a in entrycheck.F8} for i in own]
+    return A, stamp, cell_records(got, ref), cellread.cell_state(stamp, S, A["EC"], C, stamps["R_um"])
+
+
+def cell_records(got, ref):
+    """records/legs/<level um>/<leg>/cell.json of each keyed level (SCH-R52, I2; information, no check): per owned sub-slot
+    VC, VM, DC and DB of that leg, VR, MR (the reference: one an entry); the finest's also the signed (DC_finest - DC of the
+    next coarser keyed level) / EC per sub-slot and check."""
+    items = []
+    for k, (r, c) in enumerate(got):
+        slots = {str(i): {"VC": float(a["VC"][0]), "VM": a["VM"].tolist(), "DC": a["DC"].tolist(), "DB": a["DB"].tolist(),
+                          "VR": float(ref[i][0][0]), "MR": ref[i][1].tolist(), "lattice_undecided_um3": float(ref[i][2])}
+                 for i, a in c["slots"].items()}
+        rec = {"leg": r["lib"], "level_um": r["level_um"], "stored": k == len(got) - 1, "EC": c["EC"].tolist(), "slots": slots}
+        if k == len(got) - 1 and k > 0:
+            prev = got[k - 1][1]
+            rec["dDC_over_EC"] = {str(i): ((a["DC"] - prev["slots"][i]["DC"]) / c["EC"]).tolist() for i, a in c["slots"].items()}
+        items.append(("legs/%.6g/%s/cell.json" % (r["level_um"], r["lib"]), dumps(json_safe(rec)).encode()))
+    return items
+
+
 def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", test=False, said=None):
     """THE INTERFACE (the page's P2; T15-R3): the entry of the model whose basis is BASIS into TARGET (via .partial);
     returns (word, name, npz sha256 or '-'), word STORED, NOT-BUILT or REFUSED-EXISTS; raises InputRefused. TEST: a
@@ -640,10 +825,11 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     if test and not P["v1"]:
         raise InputRefused("TEST: the TEST option reads version-1 problems only; %s is of the page's version 2" % problem)
     form = plan_row.get("limit_form") or "NONE"
-    name, serial = target_name(target, P, form)
+    version = entry_version_of(os.path.dirname(os.path.dirname(basis)))   # F6: 2 where the configure step keyed the legs
+    name, serial = target_name(target, P, form, recipe_version_of(os.path.dirname(os.path.dirname(basis))))
     if P["v1"]:
         test_library(target)
-    rank, prec = plan_record(plan_row, P)
+    rank, prec = plan_record(plan_row, P, box=version == 2)
     if os.path.exists(target):
         return "REFUSED-EXISTS", name, "-"
     part, mdir = target + ".partial", os.path.dirname(os.path.dirname(basis))
@@ -654,12 +840,24 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
     rows = leg_rows(mdir, plan_row, legs) if legs else []
     check, rows = [r for r in rows if r["tag"] == GAP_CHECK_TAG], [r for r in rows if r["tag"] != GAP_CHECK_TAG]
+    cc = buildlist.COUNT_CHECK_LEG                    # P10BC-R87: the count check leg is no level of the entry
+    count, rows = [r for r in rows if r["lib"] == cc], [r for r in rows if r["lib"] != cc]
+    csp = check_sample_plan(mdir)                     # P10BC-R104 (3): the order legs and a second build's third level
+    orders, rows = [r for r in rows if r["lib"] in buildlist.ORDER_LEGS], [r for r in rows if r["lib"] not in buildlist.ORDER_LEGS]
+    second = bool(build.get("check_sample"))          # its third level is a check, never a stored level (G1)
+    third, rows = ([r for r in rows if r["lib"] == buildlist.THIRD_LEVEL_LEG] if second else [],
+                   [r for r in rows if not (second and r["lib"] == buildlist.THIRD_LEVEL_LEG)])
+    if (orders or second) and (csp is None or csp["cause"] is not None):
+        raise InputRefused("CHECK-SAMPLE: a sampled model's legs without the plan step's record %s" % CHECK_SAMPLE_PLAN)
     manifest = trace_manifest(plan_row.get("trace_manifest") or os.path.join(mdir, "traces", "trace-manifest.tsv"))
     op = os.path.join(mdir, "lib", "ownership.csv")
     if rows and not manifest:                         # P10BC-R52 (c): a leg read traces: never an empty proof
         raise InputRefused("TRACE-MANIFEST: no trace manifest (the plan row's or traces/trace-manifest.tsv) for the legs")
-    for r in rows + check:                            # P10BC-R52 (a): every leg bound to this model
+    for r in rows + check + third + orders:           # P10BC-R52 (a): every leg bound to this model
         bind_leg(r, build, manifest, entrycheck.sha256(op) if os.path.isfile(op) else None)
+    for r in count:                                   # P10BC-R87: the count check leg on its own traces
+        bind_leg(r, build, trace_manifest(os.path.join(mdir, buildlist.COUNT_CHECK_TRACES, "trace-manifest.tsv")),
+                 entrycheck.sha256(op) if os.path.isfile(op) else None)
     cause, chain = state_of(build, drive, basis, rows + check)
     conv, conv_rec = convergence_records(plan_row, rows, form)
     if cause is None and conv is not None and any(v["verdict"] == "REFUSED" for v in conv["types"].values()):
@@ -684,9 +882,16 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
                                                for t in bad]
         conv_rec["junction_gap_class"] = {"ma_uncertainty": JGAP_MA_UNCERTAINTY, "ruling": "NL-R14: MA's two-level value "
                                           "between two film walls is not a corner's; stored with this named uncertainty"}
+    if cause is None and (count or count_check_unplanned(mdir)):   # P10BC-R87: the count check records, it never judges
+        conv_rec["count_check"] = count_check_record(count[0], mdir, drive_R(rows), libd["slots_n"], libd["owned"]) \
+            if count else count_check_unplanned(mdir)
     if any(L.get("cap") for L in build.get("levels") or []):   # NL-R15: the third level over the cell cap, not built
         conv_rec.update(third_level_check=None, third_level_reason="CAP")
-    for r in rows if cause is None else []:           # EVERY Dielectric entry (one a Type and slot) at the stamp's layer
+    read3 = None                                      # P10BC-R104 (3): the check sample, recorded, no bar (its entry stored)
+    if csp is not None:
+        conv_rec["check_sample"], read3, why = check_sample_record(csp, cause, rows, third, orders, drive, libd)
+        conv_rec.update({"third_level_check": None, "third_level_reason": why} if why else {})
+    for r in rows + third + orders if cause is None else []:   # EVERY Dielectric entry (a Type and slot) at the stamp's layer
         ds = load(os.path.join(r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]
         bad = [d["Index"] for d in ds if st["interface_layers"].get(d["Type"]) != {"Thickness": d["Thickness"],
                                                                                  "Permittivity": d["Permittivity"]}]
@@ -694,7 +899,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
             raise InputRefused("LAYERS: leg %s: its Dielectric entries %s are not at the stamp's interface layers" % (
                 r["leg"], bad or "(a Type missing)"))
     try:
-        A, expo, chk = arrays_of(basis, drive, rows if cause is None else [], libd, form, P) if drive and \
+        A, expo, chk = arrays_of(basis, drive, rows if cause is None else [], libd, form, P, read3) if drive and \
             cause != "OWNERSHIP" else ({}, None, None)   # SCH-R46: an OWNERSHIP record stores no basis (no entry.npz)
     except legread.LegRefused as x:
         raise InputRefused(str(x))
@@ -709,6 +914,10 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     M = canon_m(fr["M"])
     X, refused = A.get("X"), drive_refusal(basis) if drive is None else None
     K, K_cause, K_check = k_of(drive, refused, P)
+    if version == 2:                                  # draft 7e's B: the one count, ONE-COUNT, the record's alike (P6-R54 (B))
+        if P["v1"] or K != recipe.MODE_COUNT:
+            raise InputRefused("MODE-COUNT: a version-2 entry's K %r is not the one count %d" % (K, recipe.MODE_COUNT))
+        K_cause, prec = recipe.MODE_COUNT_CAUSE_V2, dict(prec, K=K, K_cause=recipe.MODE_COUNT_CAUSE_V2)
     if refused and refused.get("sub") in ("NO-CONTACT", "NO-SHEET-CONTACT"):
         wall = {"refused": refused["sub"], "why": refused.get("why")}
     if wall and drive:                                # the box of the wall refused (its basis not stored)
@@ -716,7 +925,14 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
             X = z["X"]
     box = {"lo": (X.min(0) + 0.0).tolist(), "hi": (X.max(0) + 0.0).tolist()} if X is not None else (refused or {}).get(
         "box") or domain_box(mdir) or {"lo": [], "hi": []}   # R54: the refusal's box; R59: the window's; none: named
-    e = {"entry_version": 1, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
+    stamp, citems, cstate = None, [], None
+    if version == 2 and cause is None and A:          # F8: the cell of the one leg (a G-CELL gate keeps no array)
+        try:
+            cA, stamp, citems, cstate = cell_part(mdir, rows, drive, libd["owned"], box, drive_R(rows), st, A["C"])
+        except cellread.CellLegRefused as x:          # a keyed leg without its complete cell files: a broken leg, by name
+            raise InputRefused(str(x))
+        A.update(cA)
+    e = {"entry_version": version, "family": "3D", "kind": P["kind"], "key": P["key"], "name": name, "build_serial": serial,
          "supersedes": plan_row.get("supersedes") or None, "state": "BUILT" if cause is None else "NOT-BUILT",
          "flags": [JGAP_FLAG] if jgap_class(build) else [],   # page 7d's B (SCH-R53, P10BC-R75 (A)): iff the class
          "not_built": None if cause is None else {"cause": cause, "chain": chain, "node_h": float(sum(r["node_h"] for r in
@@ -739,6 +955,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
          "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
          "frame": {"O": (np.asarray(fr["O"], float) + 0.0).tolist(), "M": M.tolist(), "mirror": bool(np.linalg.det(M) < 0),
                    "z0": float(json.loads(P["raw"])["z0"]) + 0.0}}
+    if version == 2:                                  # B: the cell stamp (null: NOT-BUILT, D-ABSENT)
+        e["cell"] = stamp
     if form != "NONE":                                # the library's exponents: the profile's, BUILT or not (T1)
         from limit import exponents as lexp, stamps as lstamps
         fab = dict(st["profile"], SubstratePermittivity=st["substrate_permittivity"])
@@ -751,7 +969,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
            "K_check": K_check, "wall": wall}            # B's K row: the K check; X1 / SCH-R34: the wall's refusal
     items = [("build.json", dumps(rec).encode()), ("problem.json", P["raw"]), ("convergence.json", dumps(conv_rec).encode())]
     items += [("sources.json", dumps({"lam": drive["lam"], "rows": drive["rows"]}).encode())] if drive else []
-    items += leg_items(rows, mdir)
+    items += leg_items(rows, mdir) + citems
     try:
         os.makedirs(os.path.join(part, "records"))
         if A:
@@ -775,6 +993,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     os.rename(part, target)
     if K_check is not None:                           # B's K row: printed and counted, never a refusal
         (said or (lambda line: None))("K-CHECK %s %s" % (K_check["word"], name))
+    if cstate is not None:                            # R12 as the reader will give it: printed and counted, never a refusal
+        (said or (lambda line: None))("CELL %s %s" % (cstate[0], name))
     return ("STORED" if cause is None else "NOT-BUILT"), name, e["npz_sha256"] or "-"
 
 

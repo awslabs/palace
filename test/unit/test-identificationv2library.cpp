@@ -716,4 +716,183 @@ TEST_CASE(
   CHECK(library.refused == std::map<std::string, std::int64_t>{{"FIELD-TYPE", 2}});
 }
 
+// PAGE 7e's VERSION-2 BATTERY (test/identificationv2/p6store/make_store.py run with the
+// page's tool of record, tools/schema2.py r12; ruling P6-R67): the product's JSON-only word
+// on every index and build = the tool's, but for the plants only lane idv2-p7r's items can
+// see (ruling P6-R68: the cell stamp's interior, the 3D flag JUNCTION-GAP, the version-1
+// LEVELS), printed and counted.
+const fs::path kP6V2 = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6v2";
+std::string Word(const std::optional<identv2::StoreRefusal> &refusal)
+{
+  return refusal ? "REFUSED " + refusal->check : "READ";
+}
+
+TEST_CASE(
+    "IdentificationV2 library: page 7e's version-2 read, the product's word = the tool "
+    "of record's on every store it made (the oracle)",
+    "[identificationv2][library][Serial]")
+{
+  const auto exp = ReadJson(kP6V2 / "expected-v2.json");
+  int files = 0, agree = 0, theirs = 0;
+  for (const auto &[store, x] : exp.at("stores").items())
+  {
+    CAPTURE(store);
+    const auto library = identv2::ReadLibrary(kP6V2 / store, identv2::StoreReadOptions{});
+    const auto index = Word(library.index.refusal);
+    files++, agree += (index == x.at("index").get<std::string>()) ? 1 : 0;
+    CHECK(index == x.at("index").get<std::string>());
+    if (index != "READ")
+    {
+      CHECK(library.entries.empty());
+      continue;
+    }
+    std::map<std::string, std::string> words;
+    for (const auto &entry : library.entries)
+    {
+      words[entry.build.row.name] = Word(entry.refusal);
+    }
+    for (const auto &[tag, b] : x.at("builds").items())
+    {
+      CAPTURE(tag);
+      const auto tool = b.at("tool_word").get<std::string>();
+      const auto found = words.find(b.at("name").get<std::string>());
+      const std::string mine = (found == words.end()) ? "not read" : found->second;
+      if (b.at("whose") != "P6b")
+      {
+        WARN("lane idv2-p7r's plant " << tag << ": the tool " << tool << ", the product "
+                                      << mine);
+        CHECK(mine == tool);  // idv2-p7r's read of the cell and the flag is joined
+        theirs++;
+        continue;
+      }
+      files++, agree += (mine == tool) ? 1 : 0;
+      CHECK(mine == tool);
+    }
+  }
+  WARN("THE ORACLE: the product's word = the tool's on "
+       << agree << " of " << files << " (lane idv2-p7r's plants: " << theirs << ")");
+  CHECK(agree == files);
+  // 10 index words; store-v2's 33 builds less idv2-p7r's 3; 3 builds in each of mc, mc-255,
+  // mc-80 and mc-none.
+  CHECK(files == 10 + 30 + 12);
+  CHECK(theirs == 3);
+  // The version-1 stores of record (r10's): the page's tool reads every build as before.
+  for (const auto &[store, file] : {std::pair{"store", "expected.json"},
+                                    std::pair{"store-built", "expected-built.json"}})
+  {
+    const auto &r12 = exp.at("v1").at(store).at("words");
+    const auto r10 = ReadJson(kP6Store / file);  // held: items() of a temporary dangles
+    for (const auto &[tag, x] : r10.items())
+    {
+      CAPTURE(store, tag);
+      CHECK(r12.at(x.at("name").get<std::string>()) == x.at("tool_word"));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 library: a version-2 entry's K record filled from its problem, "
+          "the corners in the tool's order (page 7e)",
+          "[identificationv2][library][Serial]")
+{
+  const auto exp = ReadJson(kP6V2 / "expected-v2.json");
+  const auto library =
+      identv2::ReadLibrary(kP6V2 / "store-v2", identv2::StoreReadOptions{});
+  REQUIRE(!library.index.refusal);
+  const auto entry_of = [&](const std::string &tag)
+  {
+    const auto name =
+        exp.at("stores").at("store-v2").at("builds").at(tag).at("name").get<std::string>();
+    const auto it = std::find_if(library.entries.begin(), library.entries.end(),
+                                 [&](const auto &e) { return e.build.row.name == name; });
+    REQUIRE(it != library.entries.end());
+    return *it;
+  };
+  for (const char *tag : {"built2", "ok2"})  // ok2's frame a rotation: row-major is seen
+  {
+    CAPTURE(tag);
+    const auto e = entry_of(tag);
+    const auto &k = exp.at("k_records").at(tag);
+    REQUIRE(!e.refusal);
+    CHECK(e.record_box);
+    CHECK(e.record.K == identv2::kModeCount);
+    CHECK(e.record_cause == "ONE-COUNT");
+    CHECK(json(e.record.frame_M) == k.at("frame_M"));
+    CHECK(json(e.record.frame_O) == k.at("frame_O"));
+    CHECK(json(e.record.box) == k.at("K_box"));
+    CHECK(json(e.record.corners) == k.at("corners"));
+    CHECK(e.record.w_um == k.at("K_grow").get<double>());
+  }
+  // A version-1 entry holds no box: its reading is the first matched pair (READING-NO-BOX).
+  CHECK(!entry_of("ok1").record_box);
+  CHECK(entry_of("ok1").record_cause == "OTHER-PLANE-METAL");
+}
+
+TEST_CASE("IdentificationV2 library: the load row of the index's ModeCount (page 7e)",
+          "[identificationv2][library][Serial]")
+{
+  const auto rows_of = [](const char *store)
+  {
+    const auto index = identv2::ReadStoreIndex(kP6V2 / store, identv2::StoreReadOptions{});
+    REQUIRE(!index.refusal);
+    return identv2::Version4IndexRows(index, "lib/process-library.json");
+  };
+  CHECK(rows_of("store-v2").empty());
+  CHECK(rows_of("mc-none").empty());  // no ModeCount: a version-1 library, no row
+  for (const char *store : {"mc-80", "mc-255"})
+  {
+    CAPTURE(store);
+    const auto rows = rows_of(store);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].kind == LibraryCheckRow::Kind::STOP);
+    CHECK(rows[0].quantity == "mode count");
+    CHECK(rows[0].entry == "Library \"lib/process-library.json\"");
+    CHECK_THAT(rows[0].library_value, ContainsSubstring("(ModeCount)"));
+    CHECK_THAT(rows[0].config_value, ContainsSubstring("160"));
+  }
+  // Exact on either side of the one count.
+  for (const int count : {1, 159, 160, 161})
+  {
+    CAPTURE(count);
+    identv2::StoreIndex index;
+    index.fields = Version4Index();
+    index.fields["ModeCount"] = count;
+    CHECK(identv2::Version4IndexRows(index, "lib").size() == (count == 160 ? 0 : 1));
+  }
+}
+
+TEST_CASE_METHOD(
+    test::SurfaceResponseFiles,
+    "IdentificationV2 library: a library of another ModeCount stops the run at "
+    "load, told on every rank (page 7e)",
+    "[identificationv2][library][Serial][Parallel]")
+{
+#if !defined(MFEM_USE_GSLIB)
+  SKIP("SurfaceResponseOperator requires MFEM_USE_GSLIB");
+#else
+  MPI_Comm comm = Mpi::World();
+  const auto at_load = [&](const char *store)
+  {
+    json config = AutomaticConfig2D();
+    config["Solver"]["Electrostatic"]["ResponseCorrection"]["Library"] =
+        (kP6V2 / store / "process-library.json").string();
+    IoData iodata(config, false);
+    iodata.solver.electrostatic.response_correction->developer = true;
+    iodata.solver.electrostatic.response_correction->identification_v2 = true;
+    std::string what;
+    const std::string printed = test::CaptureStdout(
+        [&] { what = Refusal([&] { CheckResponseLibraryAtLoad(iodata, comm, false); }); });
+    return std::array<std::string, 2>{what, printed};
+  };
+  // Every rank stops with the check's words; the root prints the row.
+  const auto other = at_load("mc-80");
+  CHECK_THAT(other[0], ContainsSubstring("library check at load stops the run"));
+  if (Mpi::Root(comm))
+  {
+    CHECK_THAT(other[1], ContainsSubstring("STOP: mode count"));
+  }
+  const auto one = at_load("store-v2");
+  CHECK_THAT(one[0] + one[1], !ContainsSubstring("mode count"));
+#endif
+}
+
 }  // namespace palace

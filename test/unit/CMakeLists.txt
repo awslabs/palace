@@ -71,6 +71,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmodedriver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-energybalance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-errorestimator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-floquetport.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-frequencydependentpostpro.cpp
@@ -98,6 +99,14 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2conductors.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2kept.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2items.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2claims.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sections.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationlist.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallside.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2provider.cpp
@@ -114,6 +123,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -140,6 +151,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-outputdir.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-permittivitymodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-planewaveoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml-extrude.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator.cpp
@@ -188,6 +200,9 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/regression_helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/regression/cases.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrule.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-tracetrianglesearch.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-responsetables.cpp
 )
 
 if(PALACE_WITH_ENZYME)
@@ -296,6 +311,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()

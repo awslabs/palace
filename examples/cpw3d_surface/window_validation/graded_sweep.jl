@@ -140,6 +140,58 @@ function thin_levels(
     return kept
 end
 
+# P10BC-R91 (ME-R41 (2)): the z list of a WALL column whose ladder list is taller than the
+# bound: BASE (Z_K) with levels of ZS added greedily between its levels, each the farthest
+# within BOUND of the last kept (a superset of BASE, so it nests with the region lists below
+# it); refused where two adjacent levels of ZS are farther apart than BOUND.
+function bounded_superset(zs::Vector{Float64}, base::Vector{Int}, bound::Float64)
+    kept, inbase, tol = Int[base[1]], Set(base), bound + LEVEL_TOLERANCE_UM
+    while kept[end] < base[end]
+        i = kept[end]
+        nb = findfirst(j -> j > i && j in inbase, eachindex(zs))
+        j =
+            zs[nb] - zs[i] <= tol ? nb :
+            findlast(j -> i < j < nb && zs[j] - zs[i] <= tol, eachindex(zs))
+        j === nothing && error(
+            "Graded sweep: z levels $(zs[i]) and $(zs[i + 1]) um are farther apart " *
+            "than the wall bound $bound um"
+        )
+        push!(kept, j)
+    end
+    return kept
+end
+
+# P10BC-R91 (ME-R41 (2)): THE WALL BOUND IN THE WALL COLUMNS. A region node (node_row -1) on the
+# box wall (a node of an open plan edge) takes the coarsest list of its ladder at or below its
+# own (ids rows + 1 = Z_K .. its own) whose z intervals are all within BOUND, else the bounded
+# superset of Z_K (one list, appended to LISTS); every other node keeps its list. Returns the
+# number of nodes whose list changed.
+function cap_wall_lists!(node_list, lists, zs, rows, node_row, edge_incidence, bound)
+    tall(l) = maximum(diff(zs[l]); init=0.0) > bound + LEVEL_TOLERANCE_UM
+    on_wall = falses(length(node_list))
+    for ((a, b), owners) in edge_incidence
+        length(owners) == 1 && (on_wall[a] = on_wall[b] = true)
+    end
+    moved, wall_list = 0, 0
+    for p in eachindex(node_list)
+        (on_wall[p] && node_row[p] == -1) || continue
+        id = node_list[p]
+        while id > rows + 1 && tall(lists[id])
+            id -= 1
+        end
+        if tall(lists[id])
+            if wall_list == 0
+                push!(lists, bounded_superset(zs, lists[rows + 1], bound))
+                wall_list = length(lists)
+            end
+            id = wall_list
+        end
+        moved += id != node_list[p]
+        node_list[p] = id
+    end
+    return moved
+end
+
 """
     graded_stacks(zs, interfaces, heights, alpha, beta, step_faces, region_size_max;
                   range_cap=(-Inf, Inf)) -> GradedStacks
@@ -163,7 +215,8 @@ function graded_stacks(
     step_faces::NTuple{2, Float64},
     region_size_max::Float64;
     range_cap::NTuple{2, Float64}=(-Inf, Inf),
-    far_row::Int=typemax(Int)  # bld-cut rule F3 (ADDENDUM 3): rows >= far_row span the box as row K does
+    far_row::Int=typemax(Int),  # bld-cut rule F3 (ADDENDUM 3): rows >= far_row span the box as row K does
+    wall_bound::Float64=NaN  # P10BC-R97 (1): Z_K within the wall bound (NaN: off, as before)
 )
     alpha > 0.0 || error("alpha must be positive")
     beta > 0.0 || error("beta must be positive")
@@ -214,6 +267,17 @@ function graded_stacks(
             "$(k - 1) and $k would both end on the gap midpoint); lower beta or the row count"
         )
         ranges[k] = (coarser[lo], coarser[hi])
+    end
+    # P10BC-R97 (1): THE BAND'S COLUMNS AT THE WALL WITHIN THE BOUND. Every column top carries Z_K
+    # beyond the rows' ranges and a chain's columns share one cross-section, so the bound is put on
+    # the stacks: the levels Z_K's bounded superset adds (only where an interval exceeds the bound)
+    # are added to every band stack Z_0..Z_K, so they stay nested (rows spanning the box too); the
+    # ladder and the ranges are made before, so they are unchanged and still nest. None added: as before.
+    if !isnan(wall_bound)
+        add = setdiff(bounded_superset(zs, levels[rows + 1], wall_bound), levels[rows + 1])
+        for k = 1:(rows + 1)
+            isempty(add) || (levels[k] = sort(union(levels[k], add)))
+        end
     end
     return GradedStacks(levels, spacings, rows, ranges)
 end
@@ -798,6 +862,8 @@ function graded_sweep_elements(
     region_z_grading::Bool=false,
     vertex_column_z_ratio::Float64=NaN,  # bld-cut rule F3 (ADDENDUM 3): see chain_far_row; NaN = off
     capped_cell_width::Bool=false,  # P10b-3 CAPPED-CELL-WIDTH: F3's capped pair measured by h_n alone
+    wall_z_interval_max_um::Float64=NaN,  # P10BC-R91: no z interval of a wall column above it
+    region_size_max_um::Float64=REGION_MESH_SIZE_MAX_UM,  # P10BC-R100: the region's plan size max
     verbose::Bool=true,
     row_law::Symbol=:today  # lane nested-levels: the band's row ends (band_heights)
 )
@@ -845,9 +911,12 @@ function graded_sweep_elements(
         alpha,
         beta,
         step_faces[1],
-        REGION_MESH_SIZE_MAX_UM
+        region_size_max_um;
+        wall_bound=wall_z_interval_max_um
     )
     n_stacks = length(shared.levels)
+    wall_added_levels = isnan(wall_z_interval_max_um) ? 0 : length(setdiff(shared.levels[rows + 1],
+        graded_stacks(zs, interfaces, heights, alpha, beta, step_faces[1], region_size_max_um).levels[rows + 1]))
     lists = copy(shared.levels)
     variants = Dict{Tuple{Vector{Int}, Int}, SweepVariant}()
     variant_order = Tuple{Vector{Int}, Int}[]
@@ -870,9 +939,10 @@ function graded_sweep_elements(
                 alpha,
                 beta,
                 step,
-                REGION_MESH_SIZE_MAX_UM;
+                region_size_max_um;
                 range_cap=cap,
-                far_row=far
+                far_row=far,
+                wall_bound=wall_z_interval_max_um
             )
             stacks.levels == shared.levels ||
                 error("Graded sweep: the stacks differ between cross-section variants")
@@ -994,7 +1064,7 @@ function graded_sweep_elements(
             node_list[p] = z_graded_list
             continue
         end
-        size = min(node_size[p], REGION_MESH_SIZE_MAX_UM)
+        size = min(node_size[p], region_size_max_um)
         j =
             size > width_last ?
             floor(Int, log2(size / width_last) + LADDER_LOG2_TOLERANCE) : 0
@@ -1003,6 +1073,12 @@ function graded_sweep_elements(
             ring_nodes += 1
         end
         node_list[p] = rows + clamp(j, 0, ladder) + 1
+    end
+    wall_nodes = 0   # P10BC-R91 (ME-R41 (2)): THE WALL BOUND IN THE WALL COLUMNS
+    if !isnan(wall_z_interval_max_um)
+        region_z_grading && error("wall_z_interval_max_um with region_z_grading is not built")
+        wall_nodes = cap_wall_lists!(node_list, lists, zs, rows, node_row, topology.edge_incidence,
+                                     wall_z_interval_max_um)
     end
     nodes_by_list = [count(==(id), node_list) for id = 1:length(lists)]
 
@@ -1342,7 +1418,7 @@ function graded_sweep_elements(
         "gap_midpoint_z_um" => n_planes == 2 ? midpoint : nothing,
         "cross_sections" => cross_sections,
         "region_ladder_stacks" => ladder,
-        "region_size_max_um" => REGION_MESH_SIZE_MAX_UM,
+        "region_size_max_um" => region_size_max_um,
         "region_ring" => region_ring,
         "region_ring_plan_nodes" => ring_nodes,
         "region_z_grading" =>
@@ -1370,6 +1446,9 @@ function graded_sweep_elements(
         "expected_volume_um3" => expected_volume
     )
     # bld-cut rule F3 (ADDENDUM 3): recorded only when on (the recorded manifests stay as they were).
+    isnan(wall_z_interval_max_um) || (record["wall_z_capped_plan_nodes"] = wall_nodes)
+    # P10BC-R99 (3): the price of the wall bound on the band's stacks, the levels it added to Z_K (0: as before)
+    isnan(wall_z_interval_max_um) || (record["wall_z_added_levels"] = wall_added_levels)
     isnan(vertex_column_z_ratio) || (
         record["vertex_column_z_ratio"] = Dict{String, Any}(
             "ratio" => vertex_column_z_ratio,

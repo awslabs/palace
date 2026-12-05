@@ -1,0 +1,19 @@
+{
+ "about": "C15 (P3B-R31): one film face carried twice, PEC and ZeroCharge (two kept triangles): refused by name",
+ "alone": [],
+ "block": [3, 3, 2],
+ "case": "M15a",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "METAL", "law": "PEC", "ls": 0.0, "outer": "CONDUCTOR", "word": "PEC"}, "20": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OPEN", "word": ""}},
+ "metal_triangles": 2,
+ "n_conductors": 1,
+ "names": [[1, 1, 1]],
+ "note": null,
+ "outer_class": {"x+": ["OPEN"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OPEN"], "z+": ["OPEN"], "z-": ["OPEN"]},
+ "pieces": [[[1333333333, 1666666667, 1000000000], [1666666667, 1333333333, 1000000000]]],
+ "refusal": null,
+ "removed_cubes": [],
+ "two_pieces_nodes": []
+}

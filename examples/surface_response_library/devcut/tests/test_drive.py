@@ -8,7 +8,7 @@ from unittest import mock
 
 import numpy as np
 
-from devcut import drive
+from devcut import drive, recipe
 from devcut.tests import synth_wall as sw
 
 
@@ -171,33 +171,30 @@ class TestRefusals(unittest.TestCase):
 
 KINDS = {"0": {"kind": "GROUND", "device_conductor": 0}, "7": {"kind": "OTHER", "device_conductor": 36},
          "9": {"kind": "OWN", "device_conductor": 12}}
-BOX, NOJG, JG = [0.0, 0.0, 10.0, 10.0], {"class": False}, {"class": True}
+BOX = [0.0, 0.0, 10.0, 10.0]
 
 
 class TestKSentence(unittest.TestCase):
-    def k(self, metal, kinds=KINDS, jg=NOJG, zf=4.8, box=BOX):
-        return drive.k_sentence(sw.device(metal), kinds, box, 0.0, zf, jg)[:2]
+    """P10BC-R85 (3): THE ONE COUNT. The K sentence's tests (80 or 160 by the junction-gap class and the other-plane area,
+    its K-INPUTS refusal of an unread class) were removed with it (CHANGELOG); the inputs the drive set still reads stay."""
 
-    def test_the_sentence(self):
+    def test_k_is_one_count_and_the_sentence_is_out_of_the_decision_path(self):
+        self.assertEqual((recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE), (160, "UNDECIDED"))
+        for name in ("k_sentence", "k_of_inputs", "K_BASE", "K_RAISED", "OTHER_AREA_MIN_UM2"):
+            self.assertFalse(hasattr(drive, name), name)
         own = [(9, 0.0, (4.0, 4.0, 6.0, 6.0))]
-        self.assertEqual(self.k(own), (80, "NONE"))
-        self.assertEqual(self.k(own + [(0, 4.8, (0.0, 0.0, 10.0, 10.0))]), (160, "OTHER-PLANE-METAL"))  # the ground included
-        self.assertEqual(self.k(own + [(7, 4.8, (11.0, 0.0, 12.0, 10.0))]), (80, "NONE"))  # outside the box: no area in it
-        self.assertEqual(self.k(own, jg=JG), (160, "JUNCTION-GAP"))
-        self.assertEqual(self.k(own + [(7, 4.8, (9.0, 0.0, 12.0, 10.0))], jg=JG), (160, "BOTH"))
-        gown = dict(KINDS, **{"0": {"kind": "OWN", "device_conductor": 0}})  # an own ground: the other chip's ground is own
-        self.assertEqual(self.k(own + [(0, 4.8, (0.0, 0.0, 10.0, 10.0))], kinds=gown), (80, "NONE"))
-        two = dict(gown, **{"7": {"kind": "OWN", "device_conductor": 36}})   # OWN of two (P10BC-R33)
-        self.assertEqual(self.k(own + [(7, 4.8, (0.0, 0.0, 10.0, 10.0))], kinds=two), (80, "NONE"))
+        for metal in (own, own + [(0, 4.8, (0.0, 0.0, 10.0, 10.0))]):    # the sentence's 80 and 160: one record
+            self.assertEqual(drive.wall_inputs(sw.device(metal), KINDS, BOX, 0.0, 4.8),
+                             {"own": [9], "planes_z": [0.0, 4.8], "box": list(BOX)})
 
     def test_unreadable_inputs_are_refused_never_defaulted(self):
         own = [(9, 0.0, (4.0, 4.0, 6.0, 6.0))]
         one_plane = sw.device(own)
         one_plane["planes_json"] = np.array('[{"z": 0.0}]')             # M4: the facing plane dropped from the device
-        for args in ((one_plane, KINDS, BOX, 0.0, 4.8, NOJG), (sw.device(own), KINDS, BOX, 0.0, 4.8, None),
-                     (sw.device(own), {"0": KINDS["0"]}, BOX, 0.0, 4.8, NOJG), (sw.device(own), KINDS, BOX, 0.0, None, NOJG)):
+        for args in ((one_plane, KINDS, BOX, 0.0, 4.8), (sw.device(own), {"0": KINDS["0"]}, BOX, 0.0, 4.8),
+                     (sw.device(own), KINDS, BOX, 0.0, None), (sw.device(own), KINDS, None, 0.0, 4.8)):
             with self.assertRaises(drive.Refused) as e:
-                drive.k_sentence(*args)
+                drive.wall_inputs(*args)
             self.assertEqual(e.exception.sub, "K-INPUTS")
 
     def test_the_stored_k_is_the_larger_of_the_record_and_the_sentence(self):

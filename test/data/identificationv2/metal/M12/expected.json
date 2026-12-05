@@ -1,0 +1,19 @@
+{
+ "about": "a sheet with a capacitance (Cs > 0): refused by name",
+ "alone": [],
+ "block": [3, 3, 2],
+ "case": "M12",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "REFUSED", "law": "PEC", "ls": 0.0, "outer": "OTHER", "word": "Impedance"}},
+ "metal_triangles": 0,
+ "n_conductors": 0,
+ "names": [],
+ "note": null,
+ "outer_class": {"x+": ["OPEN"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OPEN"], "z+": ["OPEN"], "z-": ["OPEN"]},
+ "pieces": [],
+ "refusal": {"attribute": 10, "contains": ["a Impedance boundary on attribute 10 is outside v1"]},
+ "removed_cubes": [],
+ "two_pieces_nodes": []
+}

@@ -50,6 +50,7 @@ def line_of(**kw):
 
 class KeywordWorker:
     gmsh = {}
+    region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
 
     def __init__(self):
         self.calls = []
@@ -75,8 +76,8 @@ class RowLaw(unittest.TestCase):
         w = KeywordWorker()
         got = [mesh.attempt(w, None, "/nonexistent", tag, recipe.RECIPES[tag], R, row_law=law)
                for tag, law in (("base", "nested"), ("half", "nested"), ("base", "today"))]
-        self.assertEqual(w.calls, [("base", {"row_law": "nested", "vertex_ladder_um": 0.01}),
-                                   ("half", {"row_law": "nested", "vertex_ladder_um": 0.005}), ("base", {})])
+        self.assertEqual(w.calls, [("base", {"row_law": "nested", "vertex_ladder_um": 0.01, "z_interval_max_um": 1.9}),
+                                   ("half", {"row_law": "nested", "vertex_ladder_um": 0.005, "z_interval_max_um": 1.9}), ("base", {"z_interval_max_um": 1.9})])
         self.assertEqual([(a["row_law"], a["vertex_ladder_um"]) for a in got],
                          [("nested", 0.01), ("nested", 0.005), ("today", None)])
 
@@ -85,7 +86,7 @@ class RowLaw(unittest.TestCase):
         a = build.level(w, None, "/nonexistent", "cr2", (0.005, 0.25, 0.25, 0.5), "base", R, row_law="nested",
                         vertex_ladder_um=0.01)
         b = build.level(w, None, "/nonexistent", "cr2", (0.005, 0.25, 0.25, 0.5), "base", R)
-        self.assertEqual(w.calls, [("cr2", {"row_law": "nested", "vertex_ladder_um": 0.01}), ("cr2", {})])
+        self.assertEqual(w.calls, [("cr2", {"row_law": "nested", "vertex_ladder_um": 0.01, "z_interval_max_um": 1.9}), ("cr2", {"z_interval_max_um": 1.9})])
         self.assertEqual([(x["row_law"], x["vertex_ladder_um"]) for x in (a, b)], [("nested", 0.01), ("today", None)])
 
     def test_the_fake_worker_build_holds_the_ladder_at_the_passing_attempts_r(self):

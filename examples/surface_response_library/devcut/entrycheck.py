@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """THE ENTRY WRITER'S OWN READ OF WHAT IT MADE (the schema page P2: '<target>.partial ... checked by F5 (1) and every check
-of R'; the page of record DRAFT 7c3 (decision 2514, SCH-R50; SCHEMA.md sha256 9cfe931f84fce46c...) and its reference
-tool idv2-schema tools/schema2.py, sha256 01ec95b5da2ea56c..., read_build,
+of R'; the page of record DRAFT 7e (installed after 7c3, decision 2514, SCH-R50; SCHEMA.md sha256 177a7064ef981116...)
+and its reference tool idv2-schema tools/schema2.py, sha256 300937ee7b7ada92..., read_build,
 ported for a 3D entry): check(entry_dir, field) raises EntryRefused(name, why) with the page's name of the first check that fails, in the
 page's order: R1 the fields (C4: VERSION, FIELD-MISSING, FIELD-EXTRA, FIELD-TYPE; the nested objects; LEVELS), F5 (1)
 NPZ-SHA, R3 the archive (ZIP, CRC, DEFLATED, MEMBER-MISSING, MEMBER-EXTRA, NPY-FORMAT, DTYPE, ORDER, SHAPE, CHECK-IN-Q,
@@ -19,6 +19,8 @@ import zipfile
 
 import numpy as np
 
+from .recipe import MODE_COUNT, MODE_COUNT_CAUSE_V2 as ONE_COUNT   # B (draft 7e): the one count and its one cause
+
 TYPES = ("SA", "MS", "MA")
 STAMPS = {"profile", "interface_layers", "substrate_permittivity", "R_um", "length_unit", "t_R", "metal_law", "crack_form",
           "rule_version"}
@@ -31,6 +33,10 @@ FIELDS = {"entry_version": int, "family": str, "kind": str, "key": str, "name": 
           "proof": dict, "created_utc": str, "frame": dict, "rank": (int, None), "box_of": (dict, None),
           "substrate_side": int, "problem": (dict, None)}             # draft 7b's B for a 3D entry
 PROBLEM = {"readings": list, "frames": list, "K": int, "K_cause": str, "K_grow": float}   # B's problem (P6-R8)
+PROBLEM_BOX = {"frame_M": list, "frame_O": list, "K_box": list}   # B (draft 7e, SCH-R57 (2)): a version-2 3D entry's K record's box
+CELL_STAMP = {"rule": str, "R_um": float, "levels": list, "quadrature": str, "subdivision": str, "routine_version": str,
+              "gate": str}                         # F8 (3): the cell stamp of a version-2 entry (draft 7d)
+F8 = ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")   # F8's arrays of each owned sub-slot (EC: one an entry)
 PROBLEM_FILE = {"problem_version": int, "kind": str, "key_digest": str, "t_R": float, "R": float, "O": list, "chord": list,
                 "S": list, "z0": float, "zf": (float, None), "dz_R": (float, None), "A": list, "B": list, "lab": list,
                 "cond": list, "own": list, "ground": list, "profile": dict, "owned": list, "members": list,
@@ -78,8 +84,15 @@ def problem_file(P):
 
 
 def fields(e):
-    """R1 on entry.json and every nested object of B, with the enumerations inside them (SCH-R24, R25)."""
-    strict(e, FIELDS, "entry.json", "entry_version", 1)
+    """R1 on entry.json and every nested object of B, with the enumerations inside them (SCH-R24, R25); entry_version 1 or 2
+    (F6: 2 holds the field cell, FIELD-EXTRA in 1; its stamp strict, its gate PASS or G-CELL, null on a NOT-BUILT entry)."""
+    v = e.get("entry_version") if isinstance(e, dict) and e.get("entry_version") in (1, 2) else 1
+    strict(e, dict(FIELDS, cell=(dict, None)) if v == 2 else FIELDS, "entry.json", "entry_version", v)
+    if v == 2 and e["cell"] is not None:
+        strict(e["cell"], CELL_STAMP, "cell")
+        if e["state"] != "BUILT" or e["cell"]["gate"] not in ("PASS", "G-CELL") or not all(
+                type(x) is int for x in e["cell"]["levels"]):
+            raise EntryRefused("FIELD-TYPE", "cell %r on a %s entry" % (e["cell"], e["state"]))
     for k, spec in (("box", {"lo": list, "hi": list}), ("limit", {"form": str, "levels_um": list, "exponents": (dict, None)}),
                     ("proof", {"builder_source_sha256": str, "trace_tool": str, "trace_manifest": dict}),
                     ("frame", {"O": list, "M": list, "mirror": bool, "z0": float})):
@@ -123,27 +136,47 @@ def nested7(e):
     if e["substrate_side"] not in (-1, 1):
         raise EntryRefused("FIELD-TYPE", "substrate_side %r" % (e["substrate_side"],))
     if e["problem"] is not None:
-        problem_record(e["problem"])
+        problem_record(e["problem"], box=e["entry_version"] == 2, one_count=e["entry_version"] == 2)
     if e["box_of"] is not None:
         strict(e["box_of"], {"parent": str, "region": dict, "region_sha256": str, "declared": dict}, "box_of")
 
 
-def problem_record(p, where="problem"):
+def problem_record(p, where="problem", box=False, one_count=False):
     """B's problem (P6-R8; the plan's bytes): strict at its top level, an object a reading, one frame a reading of B's
-    form (O float[2], M float[2][2] passing H4 and C3), the K record's domain; else FIELD-TYPE (C4)."""
-    strict(p, PROBLEM, where)
+    form (O float[2], M float[2][2] passing H4 and C3), the K record's domain; else FIELD-TYPE (C4). BOX (a version-2 3D
+    entry, draft 7e): the K record's box too (K-BOX, R10); ONE_COUNT: its K the one count and its K_cause ONE-COUNT."""
+    strict(p, dict(PROBLEM, **PROBLEM_BOX) if box else PROBLEM, where)
+    if box:
+        k_box(p, where)
     if not all(isinstance(r, dict) for r in p["readings"]) or len(p["frames"]) != len(p["readings"]):
         raise EntryRefused("FIELD-TYPE", "%s: %d readings, %d frames" % (where, len(p["readings"]), len(p["frames"])))
     for i, r in enumerate(p["frames"]):
         strict(r, {"O": list, "M": list}, "%s.frames[%d]" % (where, i))
         if not frame_form_ok(r["O"], r["M"]):
             raise EntryRefused("FIELD-TYPE", "%s.frames[%d] %r" % (where, i, r))
-    if not k_domain_ok(p["K"], p["K_cause"]):
+    if not k_domain_ok(p["K"], p["K_cause"], one_count):
         raise EntryRefused("FIELD-TYPE", "%s: the K record K %r, K_cause %r" % (where, p["K"], p["K_cause"]))
 
 
-def k_domain_ok(K, cause):
-    """B: K 80 or 160, K_cause one of K_CAUSES, 160 iff the cause is not NONE (the stored K and its record alike)."""
+def k_box(p, where):
+    """R10 K-BOX (draft 7e): frame_M float[2][2] with |M M^T - I| <= 1e-12, frame_O float[2], K_box [x0, x1, y0, y1] floats
+    with x0 < x1 and y0 < y1 and its corners finite, K_grow > 0."""
+    M, O, b = p["frame_M"], p["frame_O"], p["K_box"]
+    if not (len(M) == 2 and all(isinstance(r, list) and len(r) == 2 and all(type(v) is float for v in r) for r in M) and
+            len(O) == 2 and all(type(v) is float for v in O) and len(b) == 4 and all(type(v) is float for v in b)):
+        raise EntryRefused("FIELD-TYPE", "%s: the K record's box %r %r %r" % (where, M, O, b))
+    m, o = np.array(M), np.array(O)
+    corners = [o + x * m[0] + y * m[1] for x in b[:2] for y in b[2:]]
+    if not (np.all(np.isfinite(corners)) and b[0] < b[1] and b[2] < b[3] and np.abs(m @ m.T - np.eye(2)).max() <= 1e-12
+            and p["K_grow"] > 0.0):
+        raise EntryRefused("K-BOX", "%s: frame_M %r frame_O %r K_box %r K_grow %r" % (where, M, O, b, p["K_grow"]))
+
+
+def k_domain_ok(K, cause, one_count=False):
+    """B: K 80 or 160, K_cause one of K_CAUSES, 160 iff the cause is not NONE (the stored K and its record alike); ONE_COUNT (a
+    version-2 entry, draft 7e): K the one count and K_cause ONE-COUNT."""
+    if one_count:
+        return type(K) is int and K == MODE_COUNT and cause == ONE_COUNT
     return type(K) is int and K in (80, 160) and cause in K_CAUSES and (K == 160) == (cause != "NONE")
 
 
@@ -166,7 +199,14 @@ def member_names(e):
         names += ["QC_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES]
         names += ["QX_s%d_%s" % (i, t) for i in range(e["slots"]) for t in TYPES] + ["C"]   # F2 (P10BC-R62)
         names += ["seg_s%d" % i for i in range(e["owned_slots"])]
+        if cell_stored(e):                            # F8 (3): a version-2 BUILT entry whose gate is PASS
+            names += ["%s_s%d" % (a, i) for i in range(e["owned_slots"]) for a in F8] + ["EC"]
     return names
+
+
+def cell_stored(e):
+    """F8 (3): the entry holds the cell arrays: entry_version 2, BUILT, its cell stamp's gate PASS."""
+    return e.get("entry_version") == 2 and e["state"] == "BUILT" and e.get("cell") is not None and e["cell"]["gate"] == "PASS"
 
 
 def dtype_of(name):
@@ -213,9 +253,11 @@ def read_npz(path, e):
 def shapes(e, A):
     """R3 SHAPE (a Q of side rows + 2: CHECK-IN-Q), then NONFINITE."""
     rows, n = len(e["groups"]) - 1 + e["K"], len(A["X"])
-    want = {"X": (n, 3), "T": (A["T"].shape[0], 3), "group": (n,), "sheet": (n,), "V": (rows, n)}
+    want = {"X": (n, 3), "T": (A["T"].shape[0], 3), "group": (n,), "sheet": (n,), "V": (rows, n), "EC": (2,)}
+    cell = {"D": (rows, rows), "DC": (2,), "DX": (2, rows), "DB": (2,), "VC": (1,), "VR": (1,), "VM": (3,), "MR": (3,)}
     for k, a in A.items():
-        w = (rows, rows) if k.startswith("Q_s") else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" or \
+        w = cell.get(k.split("_s")[0]) if k.split("_s")[0] in cell else \
+            (rows, rows) if k.startswith("Q_s") else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" or \
             k.startswith("QX_s") else (max(a.shape[0], 1), 2, 3) if k.startswith("seg_s") else want[k]
         if a.shape != w:
             raise EntryRefused("CHECK-IN-Q" if k.startswith("Q_s") and a.shape == (rows + 2, rows + 2) else "SHAPE",
@@ -382,8 +424,9 @@ def basis(e, A):
 def stamps(e):
     """R10's part without the index: STAMP (K with K_cause), K-RECORD (the stored K at least its record's, problem.K; a
     converted entry has none), STAMP-CLASS (the two classes exact)."""
-    if not k_domain_ok(e["K"], e["K_cause"]):
-        raise EntryRefused("STAMP", "K %r with K_cause %r" % (e["K"], e["K_cause"]))
+    if not k_domain_ok(e["K"], e["K_cause"], e["entry_version"] == 2):      # a version-2 entry: the one count (draft 7e)
+        raise EntryRefused("MODE-COUNT" if e["entry_version"] == 2 and e["K_cause"] == ONE_COUNT else "STAMP",
+                           "K %r with K_cause %r" % (e["K"], e["K_cause"]))
     rec = e["problem"] if e["converted_from"] is None else {"K": 0, "K_cause": "", "K_grow": 0.0}
     if not (isinstance(rec, dict) and type(rec.get("K")) is int and isinstance(rec.get("K_cause"), str) and
             type(rec.get("K_grow")) is float and e["K"] >= rec["K"]):     # P6-R28: no record, or below it: K-RECORD
