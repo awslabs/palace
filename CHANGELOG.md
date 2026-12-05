@@ -1854,6 +1854,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - The four tables that the surface response library's builders turn into the stored
+    arrays of a library entry, `surface-response-matrix.csv`, `domain-response-matrix.csv`,
+    `cell-response-matrix.csv` and `cell-volume.csv`, write every float column with 17
+    significant digits (`kRoundTripFloatPrecision` in `palace/models/responsetables.hpp`), so
+    that each value reads back as the double Palace computed. At the former 13 digits the
+    rounding alone could exceed the bar of an entry's stored energy check when the check
+    drive's energy cancels strongly. The integer columns, column names and order, and row
+    order are unchanged; no other table changes.
+
   - Fixed the libCEED element restrictions of H(curl) spaces of order 2 and higher on meshes
     with pyramids, which left out the DOF transformation of the pyramids' triangular faces.
     Every libCEED operator with such a space was wrong there: the system operators of
