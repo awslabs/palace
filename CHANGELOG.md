@@ -607,6 +607,99 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A face lying in a box's plane goes whole by the half-open rule, its curved segments with
     its chord; the owned edge near a box face is read by the Euclidean distance to the
     faces, a joint of two adjacent cells being no face (ruling P4-R40).
+  - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
+    reference's claims, section test and stations for the package's unit and chip gates
+    (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of
+    reasons of every claim, the taper pieces and their neighbours, the claims beside an
+    outer face of the class that is not imaged, the relation by the device's metal, the
+    conductors of a mesh, and on a chip the stations of every stretch, the side of every
+    wall station and the length the two stretch readings differ by; the types of every
+    list the package hands (`palace/models/identificationv2p3btypes.hpp`: claims, reasons,
+    conductors, kept device, items, the metal-in-box query, section homes, stations with
+    the vacuum side of a wall segment, sub-stretches with the kept-node index of an event at
+    a kept node) and a check of that header against the design note's tables and the
+    supervisor's errata (`check_p3b_types.py`); the device's metal and its conductors
+    (`palace/models/identificationv2conductors.{hpp,cpp}`: one table from a boundary's
+    kind and law to its metal class, a Superconductor or FluxLoop listing read as the
+    solve applies it (refused alone, ignored beside an applied kind, with a printed note),
+    a metal sheet's Ls in SI, the exterior as faces, the connected pieces through shared
+    sub-edges with the exterior included) with the shared fixture of 25 small meshes
+    (`test/data/identificationv2/metal/`, made by `make_metal_fixture.py`); the recorder of
+    both chips' stations in the package's file form, with the dielectric faces' traces as
+    the wall segments (`record_stations.py`), and the check of a complete station record
+    (`check_stations.py`); the layer of every kept triangle, the one index over the kept
+    triangles and its plan-box query of the metal, with the kept segments in the box
+    (`palace/models/identificationv2kept.{hpp,cpp}`); the class of every outer face by the
+    run's word for it (a conductor, open, or neither: no image) and the refusal of one face
+    carried as two attributes of different materials; the kept polyline's arclength, the
+    runs of every chain's curve from the statement's reading, and the edge items and the
+    face items (the outer faces' planar patches with their class, the metal and dielectric
+    faces beside an edge) of the claims' contexts, and the interval along every kept
+    segment where each item part lies within its reach, in closed form, and the images of
+    the items in the outer faces' planes by the faces' class (odd at a conductor, even at
+    an open face, none at any other: there the face's own patch stands in, flagged), and the
+    census of the outer faces by plane and class with its one printed line
+    (`palace/models/identificationv2items.{hpp,cpp}`); the own line of the claims' sweep
+    (the local curve along a chain within the reach, whether a part of the own chain
+    outside it counts, and the points where that changes) and the sweep that cuts every
+    kept segment where its context can change and makes the claims, each a maximal stretch
+    of one chain with one run of its curve and one set of items and images, compared exactly,
+    a stretch of round-off length taking a neighbour's context or split at its exact
+    half-length between the two, and the cut of claims at given points
+    (`palace/models/identificationv2claims.{hpp,cpp}`); the first half of the section test:
+    the reading of every edge item of a claim's context along the edge (its offset in the
+    plane normal to the edge, smoothed, and its slope at stations every R/8, each station
+    within, beyond or near the slope limit), the cut of a claim around its stations beyond
+    the limit, the other reasons a claim is no section (its own bend, an end or another
+    bend in its context, an outer face not imaged, a metal or dielectric face sloped beyond
+    the limit along it) and the test's two passes, the cut's parts tested again, the band
+    content of a section claim (the edge parts beyond its context within the drive reach,
+    invariant along it or counted as varying), the flags of a section beside a claim cut
+    for its taper and of a claim near an outer face whose condition v1 cannot carry, and
+    the list of claims handed on, and the section content of each section claim (its
+    edge items' offsets and heights in the content quantum under one canonical sign, a
+    facing line's metal side and whether it is the claim's own conductor, an image's
+    parity, the band, and the faces parallel to the sheet within the drive reach, which
+    `palace/models/identificationv2items.{hpp,cpp}` now also finds), and the homes, the
+    runs of touching section claims of one content handed on as one list
+    (`palace/models/identificationv2sections.{hpp,cpp}`); and the first part of the
+    stations: the straight pieces of a stretch, the events where its content changes, the
+    sub-stretches between them, the metal on a station's normal line with the exact rate of
+    every interval end, and the number of equal cells the station rule asks
+    (`palace/models/identificationv2stationlist.{hpp,cpp}`), and the two station lists built
+    from them: a station at the middle of each cell of every section home and of every
+    claim that is not a section, with its frame, the metal of its own and facing sheets,
+    the images on its normal plane and its claim's flags; and their files, one NumPy array
+    a field with a header naming each array's type, shape and digest; and the check of a
+    complete station record, which refuses a broken list by its field and first station;
+    and the traces of the dielectric walls in a station's plane, and the walls' faces with
+    the side of their lower permittivity, and a sub-stretch's walls with the rates of their
+    ends, carried into the station lists with the bit of a curved wall; and the narrow widths
+    at the owned edge (a gap and a strip), whose own tolerance makes a sub-stretch's cells
+    denser where such a width varies; a wall face lies on the device's outline only along
+    one side of it, and the check allows one round-off slack throughout. THE STAGE that
+    composes them on the root after the provider map, from the edge stage's one gather of
+    the boundary triangles (kept for it), the statement and the map's layers, with the
+    claims' ends and every station's curvature read through the statement's own map
+    (`palace/models/identificationv2devicestage.{hpp,cpp}`); the kept segment of a reading
+    is the statement's own function (the copy removed).
+    With the developer switch of identification v2 on, the stage runs at the seam after
+    the provider map: its printed lines, its lists and its station files (`stations/`,
+    lengths in mesh units, the length of one mesh unit in metres in their header) in the
+    pass's diagnostics directory, with the seconds of each of its parts; an error inside the
+    provider map, its files or this stage stops every process by name once the earlier
+    stages' files are written. After an adaptive round the stage can compare its inputs
+    with the start's and keep the start's lists when they are equal (a function, not yet
+    called by a run). A two-sided boundary triangle of the edge stage is packed wound out
+    of its first material as an untagged material-interface face is, so a wall face on a
+    tagged interface (the interface elements Palace adds by default) reads its lower
+    permittivity's side. With the switch off every output is unchanged. A station's narrow
+    width that is zero to the stage's own rounding (within the exact filter's tolerance)
+    closes as a width that closes does, and a cell count beyond what its 32-bit field holds
+    is a named stop of every process (before, a windowed mesh crashed the run there).
+    A finding of the station check is printed and written in the station files' header, and
+    is not a stop: the claims it names are flagged to be served raw and counted by cause
+    (on a windowed mesh the metal can end on the window's open cut inside a station's box).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of

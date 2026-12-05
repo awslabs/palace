@@ -47,6 +47,13 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2ownercellsboxes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2conductors.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2kept.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2items.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2claims.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2sections.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationlist.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2devicestage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/materialoperator.cpp

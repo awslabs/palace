@@ -98,6 +98,14 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2mesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placement.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2conductors.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2kept.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2items.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2claims.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sections.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationlist.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallside.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2provider.cpp

@@ -219,7 +219,16 @@ LocalTrianglePack PackLocalTriangles(const IoData &iodata, const mfem::ParMesh &
       (kind ? pack.quadrilateral_boundary : pack.quadrilateral_other)++;
       continue;
     }
-    Append(vertices, attribute, kind, sides(face));
+    // A two-sided boundary triangle is wound as its face, out of element[0] (side[0]), as
+    // an untagged face is (ruling P3B-R45): an odd orientation reflects the face.
+    const auto side = sides(face);
+    int bdr_face, orientation;
+    mesh.GetBdrElementFace(be, &bdr_face, &orientation);
+    if (side[1] >= 0 && orientation % 2 == 1)
+    {
+      std::swap(vertices[1], vertices[2]);
+    }
+    Append(vertices, attribute, kind, side);
   }
   // Untagged faces: between elements of two different materials, holding no local boundary
   // element. A face shared with another rank, whose boundary element that rank holds, is
@@ -317,7 +326,7 @@ EdgeStageResult RunEdgeStage(const IoData &iodata, const mfem::ParMesh &mesh, do
                           int_plan.total * std::int64_t(sizeof(int));
   if (root)
   {
-    BoundaryTriangles gathered;
+    BoundaryTriangles &gathered = result.gathered;
     gathered.xyz = std::move(xyz);
     for (std::size_t t = 0; 4 * t < ints.size(); t++)
     {

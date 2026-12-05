@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2armtable.hpp"
+#include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2provider.hpp"
@@ -254,11 +255,14 @@ void StopAfterEdgeStage(MPI_Comm comm, const IoData &iodata,
 // PACKAGE P3's STAGE on the root (design note 12; rulings P3-R24 (C), P3-R25): the arm
 // table checked first (a stop: its text returned, the files untouched), then the map of
 // every chain the statement read (LayersOf on the rows P2's plane rule reads); its lines
-// printed, its files merged into the pass's. Returns the stop's text (empty: none).
+// printed, its files merged into the pass's. Returns the stop's text (empty: none): an
+// exception of the stage or its dump is a named stop too, P3's files not merged
+// (MINORS-OWED 27). extent_um: P3's layer extents, for package P3b's stage.
 std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &statement,
                                 const EdgeClassification &c, const ChainSet &chains,
                                 std::span<const StatementDumpPoints> points,
-                                std::map<std::string, std::string> &files)
+                                std::map<std::string, std::string> &files,
+                                std::vector<std::array<double, 2>> &extent_um)
 {
   const ArmTable *table = nullptr;
   try
@@ -269,19 +273,25 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
   {
     return err.what();
   }
-  std::vector<std::vector<double>> raw;
-  for (const EdgeChain &ch : chains.chains)
-  {
-    raw.push_back(RawRows(c, ch, statement.scale));
-  }
-  const long before = memory_reporting::GetPeakMemory();
-  ProviderStageResult provider = RunProviderStage(statement, raw, points, *table);
-  provider.high_water_before = before;
-  provider.high_water_after = memory_reporting::GetPeakMemory();
-  Mpi::Print(comm, "{}\n{}\n{}\n", ArmTableStampLine(*table), LayerLine(provider.layers),
-             ProviderStageLine(provider));
-  files.merge(ProviderDumpFiles(provider, statement.X, *table));
-  return {};
+  return StageStopText(
+      "the provider stage (package P3)",
+      [&]()
+      {
+        std::vector<std::vector<double>> raw;
+        for (const EdgeChain &ch : chains.chains)
+        {
+          raw.push_back(RawRows(c, ch, statement.scale));
+        }
+        const long before = memory_reporting::GetPeakMemory();
+        ProviderStageResult provider = RunProviderStage(statement, raw, points, *table);
+        provider.high_water_before = before;
+        provider.high_water_after = memory_reporting::GetPeakMemory();
+        Mpi::Print(comm, "{}\n{}\n{}\n", ArmTableStampLine(*table),
+                   LayerLine(provider.layers), ProviderStageLine(provider));
+        auto dump = ProviderDumpFiles(provider, statement.X, *table);
+        files.merge(dump);
+        extent_um = std::move(provider.layers.extent);
+      });
 }
 
 }  // namespace
@@ -421,21 +431,37 @@ void RouteIdentification(
   // PACKAGE P3 (design note 12; ruling P3-R24 (C)): on the root, after P2's statement, the
   // provider map of every chain read, its files with P1's and P2's once it has completed.
   std::string table_stop;
+  std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
     // directory, each written once by its producer; P2's keys in stage.json.
     files.merge(StatementDumpFiles(statement_dump, folds, fold_perimeter));
     AddStatementStageKeys(files.at("stage.json"), statement, cost, folds, fold_perimeter);
-    table_stop =
-        ProviderStageOnRoot(comm, statement, stage.classification, chains, points, files);
+    std::vector<std::array<double, 2>> extent_um;
+    table_stop = ProviderStageOnRoot(comm, statement, stage.classification, chains, points,
+                                     files, extent_um);
+    // PACKAGE P3b (design note 13; commit 7): on the root after P3's map, on the pass's
+    // classification (after the folds) and chains; P1's gather released after it.
+    std::string lines;
+    if (table_stop.empty())
+    {
+      table_stop = DeviceStageOnRoot(iodata, stage, chains, statement, extent_um, files,
+                                     station_files, lines);
+    }
+    stage.gathered = BoundaryTriangles();
+    Mpi::Print(comm, "{}", lines);
   }
-  // The dump for the bridge (design note 7): one directory per pass of the seam.
+  // The dump for the bridge (design note 7): one directory per pass of the seam, P3b's
+  // station files in its 'stations/' (note 11.8).
   const fs::path dir = NextDumpDirectory(iodata);
-  EnsureDirectory(dir, comm);
+  int with_stations = station_files.empty() ? 0 : 1;
+  Mpi::Broadcast(1, &with_stations, 0, comm);
+  EnsureDirectory(with_stations ? dir / "stations" : dir, comm);
   if (Mpi::Root(comm))
   {
     WriteEdgeStageDump(dir, files);
+    WriteStationFiles(dir / "stations", station_files);
   }
   StopOnRootText(comm, table_stop);
 }

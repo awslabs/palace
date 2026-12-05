@@ -1,0 +1,19 @@
+{
+ "about": "C15's same-kind half (P3B-R31): one film face carried twice, both PEC (merged by P1): no stop, the note",
+ "alone": [],
+ "block": [3, 3, 2],
+ "case": "M15b",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "METAL", "law": "PEC", "ls": 0.0, "outer": "CONDUCTOR", "word": "PEC"}, "11": {"class": "METAL", "law": "PEC", "ls": 0.0, "outer": "CONDUCTOR", "word": "PEC"}},
+ "metal_triangles": 2,
+ "n_conductors": 1,
+ "names": [[1, 1, 1]],
+ "note": null,
+ "outer_class": {"x+": ["OPEN"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OPEN"], "z+": ["OPEN"], "z-": ["OPEN"]},
+ "pieces": [[[1333333333, 1666666667, 1000000000], [1666666667, 1333333333, 1000000000]]],
+ "refusal": null,
+ "removed_cubes": [],
+ "two_pieces_nodes": []
+}
