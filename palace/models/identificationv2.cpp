@@ -17,6 +17,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2preflight.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
@@ -462,6 +463,7 @@ void RouteIdentification(
   // provider map of every chain read, its files with P1's and P2's once it has completed.
   std::string table_stop;
   std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
+  PreflightWrite preflight;                          // package P6's (commit a2)
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
@@ -483,12 +485,23 @@ void RouteIdentification(
     }
     // PACKAGE P5 (its design note 2.1, 14 commit 6): on the root after P3b's stage, from
     // P3's and P3b's results; its files and line beside theirs. Nothing is served by it.
+    SplitStageHandOut split;
     if (table_stop.empty())
     {
       std::string split_lines;
       table_stop = SplitStageOnRoot(iodata, stage, chains, statement, provider, *device,
-                                    files, split_lines);
+                                    files, split_lines, &split);
       lines += split_lines;
+    }
+    // PACKAGE P6, commit a2 (its design note 11.1): the preflight on P5's hand-out; its
+    // files and the station record written below, its line beside the others.
+    if (table_stop.empty())
+    {
+      std::string preflight_lines;
+      table_stop = PreflightAtSeam(iodata, request.preflight_only, process, radius.R_um,
+                                   stage, statement, *device, extent_um, split, files,
+                                   station_files, preflight, preflight_lines);
+      lines += preflight_lines;
     }
     device.reset();
     stage.gathered = BoundaryTriangles();
@@ -504,6 +517,26 @@ void RouteIdentification(
   {
     WriteEdgeStageDump(dir, files);
     WriteStationFiles(dir / "stations", station_files);
+  }
+  // P6's preflight directory (the first pass's, or this pass's own: PreflightAtSeam) and
+  // the station record beside P3b's station file.
+  std::array<int, 2> with = {preflight.preflight.empty() ? 0 : (preflight.in_pass ? 2 : 1),
+                             preflight.record.empty() ? 0 : 1};
+  Mpi::Broadcast(2, with.data(), 0, comm);
+  const fs::path pre = (with[0] == 2 ? dir : fs::path(iodata.problem.output)) /
+                       "identification-v2-preflight";
+  if (with[0])
+  {
+    EnsureDirectory(pre, comm);
+  }
+  if (with[1])
+  {
+    EnsureDirectory(dir / "station-record", comm);
+  }
+  if (Mpi::Root(comm))
+  {
+    WriteEdgeStageDump(pre, preflight.preflight);
+    WriteEdgeStageDump(dir / "station-record", preflight.record);
   }
   StopOnRootText(comm, table_stop);
 }

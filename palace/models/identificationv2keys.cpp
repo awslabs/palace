@@ -741,6 +741,20 @@ std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
   return {p[0], p[1]};
 }
 
+std::vector<std::size_t> KeptPieces(const split::CutProblem &cp, double R)
+{
+  std::vector<std::size_t> kept;
+  for (std::size_t k = 0; k < cp.A.size(); k++)
+  {
+    const double dx = cp.B[k][0] - cp.A[k][0], dy = cp.B[k][1] - cp.A[k][1];
+    if (std::sqrt(dx * dx + dy * dy) > 1e-9 * R)
+    {
+      kept.push_back(k);
+    }
+  }
+  return kept;
+}
+
 ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Problem3D &out)
 {
   out = Problem3D{};
@@ -789,15 +803,12 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
   }
   // The kept pieces (longer than 1e-9 R) with P5's labels and conductors, and their depths.
   std::vector<std::array<double, 4>> piece;
-  for (std::size_t k = 0; k < cp.A.size(); k++)
+  for (const std::size_t k : KeptPieces(cp, R))
   {
-    if (length(cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]) > 1e-9 * R)
-    {
-      piece.push_back({cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]});
-      out.lab.push_back(static_cast<std::uint8_t>(cp.lab[k]));
-      out.cond.push_back(cp.cond[k]);
-      out.maxdepth.push_back(cut_R - PieceToS(piece.back(), cp.S) / R);
-    }
+    piece.push_back({cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]});
+    out.lab.push_back(static_cast<std::uint8_t>(cp.lab[k]));
+    out.cond.push_back(cp.cond[k]);
+    out.maxdepth.push_back(cut_R - PieceToS(piece.back(), cp.S) / R);
   }
   out.kind = in.kind;
   out.profile = in.profile;

@@ -535,6 +535,12 @@ struct CutContext
 // CutProblems.
 CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut);
 
+// W1's AREA TEST (5.3 (iv)): the exact plan distance of a triangle to the polylines S (0
+// when a point of S lies in it; z ignored). Also P6's preflight's test of an own-sheet face
+// inside an owner's cut (ruling P6-R96 Q1).
+double PlanTriangleDistance(const std::array<Point3, 3> &t,
+                            const std::vector<std::vector<Point3>> &S);
+
 // P3's member with an arm record as the corner cut reads it (note 3.3, 4.7): its chain and
 // member id, the hull [ga, gb] and the class arms beyond each end (ArmRecord's mL, mR) in
 // reading arclength, and the map's loop model (S the whole loop: C11).

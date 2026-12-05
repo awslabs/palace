@@ -57,6 +57,11 @@ inline constexpr double kLibraryMismatchLimitTolerance = 1.0e-9;
 // full 3 x 3 tensors (the mesh's dimension is not known at load).
 bool IsVacuumMaterial(const config::MaterialData &material);
 
+// The metres of a Fabrication.LengthUnit word (0: not a unit the check knows): m, cm, mm,
+// nm and the micro forms "um", U+00B5 m, U+03BC m, "micron". Also identification v2's
+// preflight's test of its profile's unit (ruling P6-R98 (1)).
+double LengthUnitMetres(const std::string &unit);
+
 enum class LibraryMismatchQuantity : char
 {
   LAYER_PERMITTIVITY,

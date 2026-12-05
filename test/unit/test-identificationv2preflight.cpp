@@ -5,11 +5,25 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <limits>
 #include <map>
+#include <optional>
 #include <string>
+#include <vector>
 #include <unistd.h>
+#include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2geometry.hpp"
+#include "models/identificationv2keys.hpp"
+#include "models/identificationv2preflight.hpp"
+#include "models/identificationv2split.hpp"
+#include "models/identificationv2statement.hpp"
+#include "utils/communication.hpp"
+#include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
 #include "utils/npyarray.hpp"
 #include "utils/units.hpp"
@@ -135,4 +149,344 @@ TEST_CASE(
   CHECK_THROWS_AS(palace::npy::FormatNpzFiles(many), palace::npy::NpzLimitError);
   many.erase(many.begin());
   CHECK(palace::npy::FormatNpzFiles(many).size() > 0);
+}
+
+namespace
+{
+
+// The planted classification of the face cases: nodes in their lexicographic order, two
+// flat triangles of z = 0 (t0 = n0 n2 n3, t1 = n2 n3 n4) and a vertical one (t2 = n0 n1
+// n3).
+EdgeClassification PlantedFaces()
+{
+  EdgeClassification c;
+  c.node = {
+      {0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}};
+  c.triangle = {{0, 2, 3}, {2, 3, 4}, {0, 1, 3}};
+  return c;
+}
+
+void AddGathered(BoundaryTriangles &g, std::uint8_t kind, std::array<double, 9> x, int m0,
+                 int m1)
+{
+  g.xyz.insert(g.xyz.end(), x.begin(), x.end());
+  g.attribute.push_back(10);
+  g.kind.push_back(kind);
+  g.material.insert(g.material.end(), {m0, m1});
+}
+
+std::array<double, 3> PlantedPermittivity(int m)
+{
+  return (m == 1) ? std::array<double, 3>{11.45, 11.45, 11.45}
+                  : std::array<double, 3>{1.0, 1.0, 1.0};
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 preflight THE SHEET's FACES: the gathered metal copies welded to "
+    "the kept triangles, their winding and volumes (P6-R96 Q1)",
+    "[identificationv2][Serial]")
+{
+  const EdgeClassification c = PlantedFaces();
+  BoundaryTriangles g;
+  AddGathered(g, kKindMetal, {0, 0, 0, 1, 0, 0, 0, 1, 0}, 1, 2);        // t0, up
+  AddGathered(g, kKindMetal, {1, 1, 0, 1, 0, 0, 0, 1, 0}, 1, 2);        // t1, down
+  AddGathered(g, kKindTruncation, {0, 0, 0, 1, 0, 0, 0, 1, 0}, 1, -1);  // not metal
+  AddGathered(g, kKindMetal, {5, 5, 0, 1, 0, 0, 0, 1, 0}, 1, 2);        // unwelded
+  AddGathered(g, kKindMetal, {0, 0, 0, 1, 0, 0, 0, 0, 1}, 1, 2);        // t2, vertical
+  AddGathered(g, kKindMetal, {0, 0, 0, 1, 1, 0, 0, 0, 1}, 1, 2);        // no kept triple
+  const SheetFaces f = SheetFacesOf(g, c, 1e-9);
+  CHECK(f.off == std::vector<std::int64_t>{0, 1, 2, 2});
+  REQUIRE(f.face.size() == 2);
+  CHECK((f.face[0].nz == 1 && f.face[0].m0 == 1 && f.face[0].m1 == 2));
+  CHECK((f.face[1].nz == -1 && f.face[1].m0 == 1 && f.face[1].m1 == 2));
+  CHECK((f.unwelded == 1 && f.not_kept == 1 && f.vertical == 1));
+  // THE FACES INSIDE THE CUT: S from (0, 0) to (0.1, 0) lies in t0; t1 is 0.636 away. The
+  // two words disagree (t0 below, t1 above): ONLY OUTSIDE the cut at r_cut = 0.5 (the
+  // owner keeps its side), INSIDE it at r_cut = 1 (SHEET-SIDE).
+  split::CutProblem cp;
+  cp.S = {{{0.0, 0.0}, {0.1, 0.0}}};
+  const split::MetalInBoxFunction metal = [](const split::MetalInBoxQuery &q)
+  {
+    split::MetalInBox out;
+    out.triangle = {0, 1};
+    CHECK((q.layers.size() == 1 && q.layers[0] == 7 && q.x0 < 0.0 && q.x1 > 0.1));
+    return out;
+  };
+  const auto narrow = FacesInCut(cp, 7, f, c, metal, 0.5);
+  REQUIRE(narrow.size() == 1);
+  CHECK(SheetSideOf(narrow, PlantedPermittivity).side == -1);
+  const auto wide = FacesInCut(cp, 7, f, c, metal, 1.0);
+  REQUIRE(wide.size() == 2);
+  const SheetSideRead both = SheetSideOf(wide, PlantedPermittivity);
+  CHECK((both.side == 0 && both.below == 1 && both.above == 1));
+}
+
+TEST_CASE("IdentificationV2 preflight A CORNER's KIND by its sub-clusters (base 13's "
+          "kind_of; P6-R96 Q3)",
+          "[identificationv2][Serial]")
+{
+  SubCluster v, f;
+  v.kind = 'V';
+  f.kind = 'F';
+  CHECK(CornerKindOf({}) == -1);
+  CHECK(CornerKindOf({v}) == 0);
+  CHECK(CornerKindOf({f}) == 2);
+  CHECK(CornerKindOf({v, f}) == 1);
+  CHECK(CornerKindOf({f, f}) == 1);
+}
+
+namespace
+{
+
+// A planted window problem (one reading) on the layer of z0 = 0 with its local side.
+PreflightProblem PlantedProblem(std::int64_t owner, int side)
+{
+  PreflightProblem p;
+  p.owner = owner;
+  p.family = 1;
+  p.weight_pm = 1000000;
+  p.layer = 0;
+  p.side = side;
+  p.z0_um = 0.0;
+  p.zf_um = std::numeric_limits<double>::quiet_NaN();
+  Problem3D &q = p.problem;
+  q.kind = 3;
+  q.profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  q.cut_R = 3.0 + 2.68 / 1.9;
+  q.lab = {4};
+  q.cond = {0};
+  q.maxdepth = {q.cut_R};
+  q.own = {0};
+  Reading3D r;
+  r.O = {1.0, 2.0};
+  r.M = {1.0, 0.0, 0.0, 1.0};
+  r.a = {0.0, 0.0};
+  r.b = {1.0, 0.0};
+  r.s_off = {0, 2};
+  r.s = {0.0, 0.0, 1.0, 0.0};
+  r.dn.fill(std::numeric_limits<double>::infinity());
+  r.oc.fill(-1);
+  q.readings = {r};
+  q.k.K = 160;
+  q.k.cause = KCause::kUndecided;
+  q.k.frame_M = {1.0, 0.0, 0.0, 1.0};
+  q.k.box = {-1.0, 2.0, -1.0, 1.0};
+  q.k.w_um = 0.5;
+  p.S_um = {{{1.0, 2.0}, {2.9, 2.0}}};
+  p.ab_um = {{1.0, 2.0, 2.9, 2.0}};
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 preflight THE FILES: preflight.json, problems3d.npz and "
+    "owners.npz in the plan reader's form; one layer of two local sides is two sheets "
+    "(P6p CONTRACT 2; P6-R96 Q2)",
+    "[identificationv2][Serial]")
+{
+  PreflightStageResult r;
+  r.problems = {PlantedProblem(2, 1), PlantedProblem(5, -1)};
+  r.counts.formed = {0, 2};
+  const std::map<std::string, std::string> pass = {
+      {"OwnerList.tier.npy",
+       palace::npy::FormatNpy({"|u1", false, {6}, std::string(6, 3)})},
+      {"stage.json", "{}\n"}};
+  const auto files = PreflightFiles(
+      r, {std::string(64, 'a'), std::string(64, 'b'), 1.9, {0.2, 0.05, 90.0, 0.0, 0.0}},
+      pass);
+  REQUIRE(files.size() == 3);
+  const auto meta = nlohmann::json::parse(files.at("preflight.json"));
+  CHECK(Bits(meta["R_um"].get<double>()) == Bits(1.9));
+  CHECK(meta["t_R"].get<double>() == 0.02);
+  CHECK((meta["k_source"] == "ONE-COUNT" && meta["rule_version"] == "10a"));
+  CHECK(meta["counts"] == nlohmann::json({{"corners", 0}, {"windows", 2}}));
+  CHECK(meta["sheets"] == nlohmann::json::parse(R"([{"substrate_side": -1, "z": 0.0},
+                                                   {"substrate_side": 1, "z": 0.0}])"));
+  CHECK(meta["profile"]["SidewallAngle"].get<double>() == 90.0);
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() /
+      ("palace-idv2-preflight-files-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  for (const char *name : {"problems3d.npz", "owners.npz"})
+  {
+    std::ofstream out(dir / name, std::ios::binary);
+    out << files.at(name);
+  }
+  const auto z = palace::npy::ReadNpz(dir / "problems3d.npz");
+  const auto owners = palace::npy::ReadNpzFiles(dir / "owners.npz");
+  std::filesystem::remove_all(dir);
+  CHECK(z.size() == 44);
+  CHECK(owners.size() == 1);
+  CHECK(owners.count("tier") == 1);
+  CHECK(z.at("p_sheet").data == std::string("\x01\x00", 2));  // owner 2 +1, owner 5 -1
+  CHECK(z.at("p_K").data == std::string(2, static_cast<char>(160)));
+  CHECK(z.at("p_K_cause").data == std::string(2, 4));
+  CHECK(z.at("r_occ").shape == std::vector<std::size_t>{2, 2 * kProbeCount});
+  CHECK((z.at("c_rows").shape == std::vector<std::size_t>{0, 11} &&
+         z.at("p_ground").shape == std::vector<std::size_t>{0}));
+  CHECK((z.at("d_ab").shape == std::vector<std::size_t>{2, 4} &&
+         z.at("k_lab").shape == std::vector<std::size_t>{2}));
+  for (const char *name : {"p_owner", "p_weight", "p_read_off", "o_off", "d_S_off"})
+  {
+    CHECK(z.at(name).descr == "<i8");
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 preflight THE STATION RECORD: the whole-sheet sides, null for 0, "
+    "one count K 160 a station (P6-R76 Q1, P6-R96 Q6)",
+    "[identificationv2][Serial]")
+{
+  PreflightStageResult r;
+  r.layer_z = {0.0, 0.25};
+  r.layer_side.resize(2);
+  r.layer_side[0].side = -1;
+  const std::string head = R"({"schema": "p3b-stations-1", "n_stations": 3})";
+  const auto files = StationRecordFiles(r, head, 4.0);
+  REQUIRE(files.size() == 4);
+  const auto h = nlohmann::json::parse(files.at("header.json"));
+  CHECK(h["schema"] == "p6-station-record-1");
+  CHECK(h["n_stations"] == 3);
+  CHECK(h["stations_header_sha256"].get<std::string>().size() == 64);
+  CHECK(h["sheets"] == nlohmann::json::parse(R"([{"substrate_side": -1, "z": 0.0},
+                                                {"substrate_side": null, "z": 1.0}])"));
+  CHECK(h["arrays"].size() == 3);
+  const auto K = palace::npy::ParseNpy(files.at("StationSMP.K.npy"));
+  CHECK((K.descr == "|u1" && K.data == std::string(3, static_cast<char>(160))));
+  CHECK(palace::npy::ParseNpy(files.at("StationSMP.K_cause.npy")).data ==
+        std::string(3, 4));
+  CHECK(palace::npy::ParseNpy(files.at("StationSMP.K_grow.npy")).data ==
+        std::string(3 * sizeof(double), '\0'));
+}
+
+namespace
+{
+
+// THE SHARED METAL FIXTURE (P3b design note 5.5; the device stage's test helpers' form).
+std::filesystem::path FixtureDir(const std::string &name)
+{
+  return std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "metal" / name;
+}
+
+IoData FixtureIoData(const std::string &name)
+{
+  std::ifstream in(FixtureDir(name) / "config.json");
+  const nlohmann::json config = nlohmann::json::parse(in);
+  IoData iodata(Units(1.0, 1.0));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  for (const auto &material : config["Domains"]["Materials"])
+  {
+    auto &m = iodata.domains.materials.emplace_back();
+    m.attributes = material["Attributes"].get<std::vector<int>>();
+    m.epsilon_r.s.fill(material["Permittivity"].get<double>());
+  }
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  return iodata;
+}
+
+std::string BytesIn(const std::filesystem::path &path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The one pass directory the seam made under an output (its number is the process's).
+std::filesystem::path OnePassOf(const std::filesystem::path &output)
+{
+  std::vector<std::filesystem::path> passes;
+  for (const auto &e :
+       std::filesystem::directory_iterator(output / "diagnostics" / "identification-v2"))
+  {
+    passes.push_back(e.path());
+  }
+  REQUIRE(passes.size() == 1);
+  return passes[0];
+}
+
+// One seam pass on fixture `name` at the reference length Lc_um (L0 = 1 um; the fixture's
+// coordinates, in units of 3.8 um, scaled to units of Lc), the library's process stated
+// as the index states it (R = 1.9 / Lc as the reader derives it; R_um 1.9 as read).
+void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path &out,
+              const std::optional<std::array<double, 5>> &profile, bool preflight_only)
+{
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  request.preflight_only = preflight_only;
+  IoData iodata = FixtureIoData(name);
+  iodata.units = Units(1.0e-6, Lc_um * 1.0e-6);
+  iodata.model.mesh = (FixtureDir(name) / "mesh.msh2").string();
+  iodata.problem.output = out.string();
+  mfem::Mesh serial(iodata.model.mesh);
+  const double scale = 3.8 / Lc_um;
+  for (int i = 0; i < serial.GetNV(); i++)
+  {
+    double *v = serial.GetVertex(i);
+    v[0] *= scale;
+    v[1] *= scale;
+    v[2] *= scale;
+  }
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"});
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 preflight AT THE SEAM: the directory and the station record "
+    "of the shared metal fixture; R_um 1.9 bit for bit at three reference lengths "
+    "where the old round trip moved it (P6-R94 (1), R96 Q5)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  for (const double Lc : {13.0, 4100.0, 7000.0})
+  {
+    const auto out = temp_dir / ("m1-" + std::to_string(static_cast<int>(Lc)));
+    SeamPass("M1", Lc, out, profile, true);
+    if (!Mpi::Root(MPI_COMM_WORLD))
+    {
+      continue;
+    }
+    INFO("Lc " << Lc);
+    const auto pre = out / "identification-v2-preflight";
+    const auto meta = nlohmann::json::parse(BytesIn(pre / "preflight.json"));
+    CHECK(Bits(meta["R_um"].get<double>()) == Bits(1.9));
+    CHECK(std::filesystem::is_regular_file(pre / "problems3d.npz"));
+    CHECK(palace::npy::ReadNpz(pre / "owners.npz").count("tier") == 1);
+    const auto pass = OnePassOf(out);
+    const auto record =
+        nlohmann::json::parse(BytesIn(pass / "station-record" / "header.json"));
+    const auto stations = BytesIn(pass / "stations" / "header.json");
+    CHECK(record["n_stations"] == nlohmann::json::parse(stations)["n_stations"]);
+    CHECK(record["stations_header_sha256"].get<std::string>().size() == 64);
+  }
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 preflight NO PROFILE, NO 3D PROBLEM: a named stop on every "
+    "rank in a PreflightOnly run, a line in a full run (P6-R98 (2))",
+    "[identificationv2][Serial][Parallel]")
+{
+  std::string stop;
+  try
+  {
+    SeamPass("M1", 3.8, temp_dir / "only", std::nullopt, true);
+  }
+  catch (const std::exception &e)
+  {
+    stop = e.what();
+  }
+  CHECK(stop.find("IDENTIFICATION v2 STOP in the preflight (package P6)") !=
+        std::string::npos);
+  CHECK(stop.find("NO-PROFILE") != std::string::npos);
+  SeamPass("M1", 3.8, temp_dir / "full", std::nullopt, false);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(!std::filesystem::exists(temp_dir / "full" / "identification-v2-preflight"));
+    CHECK(std::filesystem::is_directory(OnePassOf(temp_dir / "full") / "station-record"));
+  }
 }

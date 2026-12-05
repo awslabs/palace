@@ -488,13 +488,14 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_SPLIT_SOURCES})
 target_sources(${LIB_TARGET_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2splitstage.cpp
 )
-# Package P6's library, lookup and keys units (the placement, its exact tie decisions and
-# the frame function's sums) join them.
+# Package P6's library, lookup, keys and preflight units (the placement, its exact tie
+# decisions, the frame function's sums, the preflight's written numbers) join them.
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2library.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationsmp.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2preflight.cpp)
 # They need the floating-point operations kept exact as written (no contraction into fused
 # operations, no reassociation): GNU, Clang and AppleClang by -ffp-contract=off, IntelLLVM
 # also by -fp-model=precise (its default is fast), given FIRST: a -fp-model after

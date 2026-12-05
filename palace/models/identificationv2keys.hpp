@@ -196,6 +196,9 @@ std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
 // 0) when both are 0. O in um.
 ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in,
                        Problem3D &out);
+// The pieces of a cut ProblemOf keeps (longer than 1e-9 R; R in identification units), by
+// their index in P5's order: the problem's k_lab rows, and the preflight's d_ab rows.
+std::vector<std::size_t> KeptPieces(const split::CutProblem &cp, double R);
 // THE SUBSTRATE SIDE OF AN OWNER'S SHEET (P6-R25 as changed by P6-R82: a local fact of the
 // owner's problem), read on the sheet's faces inside the owner's cut: each by its winding
 // normal's z sign (the normal points out of element[0]) and the materials of its volumes

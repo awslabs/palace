@@ -635,7 +635,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     configuration file's sha256 is taken where its bytes are read (`PreprocessFile`,
     `IoData::Parse`; `IoData::config_sha256`). `npy::FormatNpzFiles` writes a stored .npz
     (numpy's form; no ZIP64: a member, an offset or the archive at 4 GiB, or 65,535
-    members, is refused by name).
+    members, is refused by name). With the developer switch on, the seam forms every 3D
+    owner's problem after the split stage (`identv2::PreflightAtSeam`: the substrate side
+    read on the own sheet's faces inside the owner's cut, by the split stage's own plan
+    distance; a corner's kind by its sub-clusters; the owned length as the weight) and
+    writes `<Output>/identification-v2-preflight/` (`preflight.json`, `problems3d.npz`,
+    `owners.npz`, in the form `keys/problem3d.py` reads) and a station record beside the
+    station file; owners left raw are counted by cause in one line. A PreflightOnly run
+    with no profile in micrometres in the library index, or whose files exceed the form,
+    stops by name; any other run prints the line. Nothing is served or applied.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

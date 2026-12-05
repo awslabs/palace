@@ -28,6 +28,7 @@
 #include "models/identificationv2.hpp"
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2preflight.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/laplaceoperator.hpp"
@@ -218,6 +219,10 @@ TEST_CASE_METHOD(
       names[std::string(name)] |= 1;
     }
     for (const auto name : identv2::kSplitDumpFileNames)  // package P5 (commit 6)
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kPreflightPassDumpNames)  // package P6 (commit a2)
     {
       names[std::string(name)] |= 1;
     }

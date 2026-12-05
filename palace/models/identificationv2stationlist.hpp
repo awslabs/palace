@@ -260,6 +260,11 @@ struct WallTraces
 WallTraces WallTracesAt(std::span<const WallFace> faces, std::span<const std::int32_t> ids,
                         const PieceFrame &f, double e, double a, double tau_id);
 
+// The welded node of a gathered corner p (P1's weld: the nodes sorted by position, each
+// class at its smallest copy): the node at p, else the nearest within tol (the lower id on
+// a tie), else -1. Also P6's preflight's weld of a sheet's face (ruling P6-R96 Q1).
+std::int64_t WeldedNodeOf(const std::vector<Point3> &node, const Point3 &p, double tol);
+
 // THE WALL FACES (rulings P3B-R22 (1), R29, R36; errata E2, E6; the recorder's wall_faces;
 // wording W-c6-10, W-c6-11): the gathered triangles (P1's pack: corners in their winding,
 // the materials of element[0] and element[1]) that are NON-METAL faces of P1's dielectric

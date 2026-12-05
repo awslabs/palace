@@ -685,9 +685,6 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
   return out;
 }
 
-namespace
-{
-
 // W-78-7: the sha256 of the configuration's mesh file (Model.Mesh) as read; empty for a
 // mesh made in memory (no file).
 std::string MeshFileSha256(const std::string &path)
@@ -707,6 +704,9 @@ std::string MeshFileSha256(const std::string &path)
   }
   return StationSha256Hex(bytes);
 }
+
+namespace
+{
 
 // W-78-8: the identification's dump digest, the sha256 of the lines '<name> <sha256>' of
 // every .npy file of the pass's earlier stages in name order (the same bytes at every rank

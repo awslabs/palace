@@ -557,6 +557,8 @@ bool InPlanTriangle(const Point3 &x, const std::array<Point3, 3> &t)
          (k[0] <= 0.0 && k[1] <= 0.0 && k[2] <= 0.0);
 }
 
+}  // namespace
+
 // THE AREA TEST of W1 (5.3 (iv)): the exact plan distance of a triangle to the polylines S:
 // 0 when a point of S lies in it, else the least distance of its edges to S's segments (a
 // segment crossing it meets an edge).
@@ -580,6 +582,9 @@ double PlanTriangleDistance(const std::array<Point3, 3> &t,
   }
   return d;
 }
+
+namespace
+{
 
 // The least 3D distance of a triangle to the polylines S (base 13's exact segment-triangle
 // distance per segment of S).

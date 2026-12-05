@@ -171,6 +171,10 @@ inline constexpr std::array<std::string_view, 32> kDeviceDumpFileNames = {
 // which the seam stops every process once the earlier stages' files are written.
 std::string StageStopText(std::string_view name, const std::function<void()> &stage);
 
+// W-78-7: the sha256 of the configuration's mesh file (Model.Mesh) as read; empty for a
+// mesh made in memory (no file). Also identification v2's preflight's (P6, note 11.1).
+std::string MeshFileSha256(const std::string &path);
+
 // THE STAGE AT THE SEAM (note 13; commit 7), on the root after P3's map: the input from the
 // pass's classification (after the folds), its chains and statement, P1's gather and P3's
 // layer extents (statement um); the stage; its lines into lines; its files, DeviceListFiles

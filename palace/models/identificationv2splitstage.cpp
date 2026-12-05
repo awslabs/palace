@@ -587,7 +587,8 @@ std::string SplitStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
                              const ChainSet &chains, const StatementStageResult &statement,
                              const ProviderStageResult &provider,
                              const DeviceStageResult &device,
-                             std::map<std::string, std::string> &files, std::string &lines)
+                             std::map<std::string, std::string> &files, std::string &lines,
+                             SplitStageHandOut *hand_out)
 {
   return StageStopText(
       "the split stage (package P5)",
@@ -597,9 +598,8 @@ std::string SplitStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
         const double um = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6;
         SplitStageResult r;
         r.high_water_before = memory_reporting::GetPeakMemory();
-        const SplitStageInput in =
-            SplitStageInputOf(stage.classification, chains, statement, provider, device,
-                              stage.R, stage.X, um);
+        SplitStageInput in = SplitStageInputOf(stage.classification, chains, statement,
+                                               provider, device, stage.R, stage.X, um);
         RunSplitStage(in, r);
         r.high_water_after = memory_reporting::GetPeakMemory();
         auto dump = SplitDumpFiles(r, stage.R, k, um / k);
@@ -618,6 +618,11 @@ std::string SplitStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
         files.merge(dump);
         files["stage.json"] = run.dump(2) + "\n";
         lines = std::move(text);
+        if (hand_out)
+        {
+          hand_out->input = std::move(in);
+          hand_out->result = std::move(r);
+        }
       });
 }
 

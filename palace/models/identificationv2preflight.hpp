@@ -1,0 +1,227 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_PREFLIGHT_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_PREFLIGHT_HPP
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "models/identificationv2geometry.hpp"
+#include "models/identificationv2keys.hpp"
+#include "models/identificationv2problems.hpp"
+#include "models/identificationv2split.hpp"
+#include "models/identificationv2statement.hpp"
+
+namespace palace
+{
+class IoData;
+}  // namespace palace
+
+namespace palace::identv2
+{
+
+struct DeviceStageResult;
+struct EdgeStageResult;
+struct LibraryProcess;
+struct SplitStageHandOut;
+struct SplitStageInput;
+struct SplitStageResult;
+struct StatementStageResult;
+
+//
+// PACKAGE P6, COMMIT a2: THE PREFLIGHT (design note 11.1; the file form of lane P6p's
+// CONTRACT 2, which keys/problem3d.py reads; rulings P6-R76, R82, R93, R94, R96-R99). On
+// the root after P5's split stage: every 3D owner's problem formed by a1's
+// FormOwnerProblem, its faces inside the cut read for the substrate side, the problems
+// written with their K record, and the station record beside P3b's station file. NOTHING
+// IS SERVED OR APPLIED (the lookup is commit a4's, the application package P7's). Nothing
+// calls it with the switch off.
+//
+
+// The pass directory's entries this package adds (the test of a pass's names reads them
+// beside the other packages' lists): the station record's directory. The preflight's own
+// directory is <Output>/identification-v2-preflight/ (a later pass's own: in its pass).
+inline constexpr std::array<std::string_view, 1> kPreflightPassDumpNames = {
+    "station-record"};
+
+// THE FACES OF THE METAL SHEETS (ruling P6-R96 Q1): per kept triangle of P1's
+// classification (CSR off), the words of its gathered METAL copies: the sign of the z of
+// the winding's normal (out of element[0]) and the materials of its two volumes (-1 none).
+// A copy with a corner of no welded node (WeldedNodeOf within tau_id) or of no kept
+// triangle is counted, never read; one of zero normal z is counted too (no word).
+struct SheetFaces
+{
+  std::vector<std::int64_t> off;
+  std::vector<SheetFace> face;
+  std::int64_t unwelded = 0, not_kept = 0, vertical = 0;
+};
+SheetFaces SheetFacesOf(const BoundaryTriangles &gathered, const EdgeClassification &c,
+                        double tau_id);
+
+// THE FACES INSIDE AN OWNER'S CUT (m6; ruling P6-R96 Q1): the own layer's metal triangles
+// that P3b's kept index finds in S's plan box dilated by r_cut, kept where P5's own W1
+// predicate split::PlanTriangleDistance puts them within r_cut of S (r_cut = MODEL_CUT_R R
+// in identification units), each with its words in SheetFaces' order.
+std::vector<SheetFace> FacesInCut(const split::CutProblem &cp, std::int32_t layer,
+                                  const SheetFaces &faces, const EdgeClassification &c,
+                                  const split::MetalInBoxFunction &metal, double r_cut);
+
+// A CORNER MEMBER's KIND (ruling P6-R96 Q3; base 13's modelkey.kind_of): its P2 member's
+// sub-cluster kinds, one 'F' corner-fillet (2), one other corner-single-vertex (0), more
+// than one corner-compound (1); none: -1 (the owner has no row, counted NO-SUB-CLUSTER).
+int CornerKindOf(const std::vector<SubCluster> &subs);
+
+// ONE FORMED PROBLEM as the file holds it (P6p CONTRACT 2): the owner (its OwnerList row),
+// the family (0 corner, 1 window: problem3d.py's FAMILIES), the weight (the owned length,
+// S's, in integer pm, at least 1: ruling P6-R96 Q3), the own layer and its LOCAL side
+// (P6-R82), z0 / zf in um (NaN: no facing sheet), a1's problem with its K record, and the
+// device side in um: S (= the owned stretch) and the kept pieces' A then B.
+struct PreflightProblem
+{
+  std::int64_t owner = -1;
+  std::uint8_t family = 0;
+  std::int64_t weight_pm = 0;
+  std::int32_t layer = -1;
+  int side = 0;
+  double z0_um = 0.0, zf_um = 0.0;
+  Problem3D problem;
+  std::vector<std::vector<std::array<double, 2>>> S_um;
+  std::vector<std::array<double, 4>> ab_um;
+};
+
+// What the stage counts (its line): a1's OwnerCounts (by OwnerOutcome, OPEN-FACE beside);
+// the corner problems of no owner (a P3 member without a T2 row) and of no sub-cluster;
+// the faces inside the cuts by their volumes (two read, one skipped); the problems formed
+// (corners, windows); the layers that appear with both sides (one layer, two entries of
+// preflight.json's sheets, ruling P6-R96 Q2).
+struct PreflightCounts
+{
+  OwnerCounts owners;
+  std::int64_t no_owner = 0, no_subcluster = 0, faces_two = 0, faces_one = 0;
+  std::array<std::int64_t, 2> formed{};
+  std::int64_t layers_two_sides = 0;
+};
+
+// THE STAGE's INPUT: P5's input and result (its chains, members, corners, layers and the
+// cut problems with the owner list), P2's statement (the members' sub-clusters), P3b's
+// result (its kept index and layers, its conductors), P1's gathered triangles, the device
+// stage's permittivity (P6-R82 (1)), the process as the index states it (the five numbers
+// and LengthUnit: P6-R98), R (identification units), R_um (the literal) and tau_id.
+struct PreflightStageInput
+{
+  const SplitStageInput *split = nullptr;
+  const SplitStageResult *result = nullptr;
+  const StatementStageResult *statement = nullptr;
+  const DeviceStageResult *device = nullptr;
+  const BoundaryTriangles *gathered = nullptr;
+  std::function<std::array<double, 3>(int)> permittivity;
+  std::optional<std::array<double, 5>> profile;
+  std::string length_unit;
+  double R = 0.0, R_um = 0.0, tau_id = 0.0;
+};
+// THE STAGE's RESULT: the formed problems in owner order; the counts; per layer (P5's
+// layer ids) its z in identification units and its WHOLE-SHEET reading (SheetSideOf on
+// every face of the layer: the station record's side, a count for the 3D owners); the
+// refusal (empty, or NO-PROFILE / PROFILE-UNIT: then nothing is formed, P6-R98 (1), (2)).
+struct PreflightStageResult
+{
+  std::vector<PreflightProblem> problems;
+  PreflightCounts counts;
+  std::vector<double> layer_z;
+  std::vector<SheetSideRead> layer_side;
+  // Per layer whose whole reading is 0 (null in the station record): its stations, RAW,
+  // counted with their cells' length in R (ruling P6-R96 Q6).
+  std::vector<std::int64_t> null_side_stations;
+  std::vector<double> null_side_length_R;
+  std::string refusal;
+  double seconds = 0.0;
+};
+void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out);
+
+// THE PREFLIGHT's FILES (note 11.1; P6p CONTRACT 2; problem3d.py's read_preflight):
+// preflight.json (preflight_version 1, mesh_sha256, config_sha256, R_um the literal, t_R,
+// the rule version, k_source ONE-COUNT, the profile as read, sheets, counts),
+// problems3d.npz (pairs.pack3d's arrays of the formed problems in owner order, then
+// EXTRA3D's: p_K 160 and p_K_cause 4 UNDECIDED on every row, ruling P6-R74; c_rows empty,
+// P6-R96 Q3) and owners.npz (the pass's OwnerList.<field>.npy files, the prefix dropped).
+// THE SHEETS are the distinct (z um, side) pairs of the formed problems in (z, side) order,
+// p_sheet each problem's pair: ONE LAYER APPEARS TWICE when its owners' local sides differ
+// (P6-R96 Q2; the form has no field for the layer's index). Both npz files by
+// npy::FormatNpzFiles (a limit there throws npy::NpzLimitError).
+struct PreflightFacts
+{
+  std::string mesh_sha256, config_sha256;
+  double R_um = 0.0;
+  std::array<double, 5> profile = {};
+};
+std::map<std::string, std::string>
+PreflightFiles(const PreflightStageResult &r, const PreflightFacts &facts,
+               const std::map<std::string, std::string> &pass_files);
+
+// THE STATION RECORD (P6-R76 Q1 (A); sections2d/stations.py read_record) beside P3b's
+// station file: header.json {schema 'p6-station-record-1', stations_header_sha256 (the
+// sha256 of the station file's header.json bytes), n_stations (that header's),
+// metal_definition 'p3b-conductors', sheets [{z in mesh units as the station file writes
+// positions, substrate_side the layer's WHOLE-SHEET reading or null for 0}], arrays (listed
+// as the station file lists its own), sha256_of} and per station StationSMP.K 160,
+// StationSMP.K_cause 4 UNDECIDED (P6-R74) and StationSMP.K_grow 0.0 (P6-R96 Q6). k: the
+// mesh length scale (identification units to mesh units).
+std::map<std::string, std::string> StationRecordFiles(const PreflightStageResult &r,
+                                                      const std::string &stations_header,
+                                                      double k);
+
+// The stage's one line (its counts; the whole-sheet sides with the RAW stations of a null
+// layer; the layers with both local sides; where the preflight was written, or why not).
+std::string PreflightStageLine(const PreflightStageResult &r, const std::string &written);
+
+// THE STAGE AT THE SEAM (note 11.1; rulings P6-R96 Q5, (i), P6-R98): on the root after P5's
+// stage, from its hand-out. write.record: the station record's files (always, when P3b's
+// station file exists). THE PASSES: the first pass's preflight files go to write.preflight
+// (the preflight directory) and their digest (the sha256 of owners.npz and of
+// problems3d.npz) to first_digest; a later pass states by digest that its files equal the
+// first pass's (then none is written), else its own go to write.preflight with
+// write.in_pass set (its pass directory) and the line says so. A REFUSAL (NO-PROFILE,
+// PROFILE-UNIT) or A LIMIT OF THE FORM (npy::NpzLimitError, p_sheet's int8): no preflight
+// file; in a PreflightOnly run the returned text is a named stop (the run has no other
+// product), in a full run the line names it and the text is empty. Any other exception is
+// StageStopText's stop.
+struct PreflightSeam
+{
+  bool preflight_only = false;
+  std::string mesh_sha256, config_sha256;
+  double k = 1.0;  // the mesh length scale
+};
+struct PreflightWrite
+{
+  std::map<std::string, std::string> preflight, record;
+  bool in_pass = false;
+};
+std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStageInput &in,
+                                 const std::map<std::string, std::string> &pass_files,
+                                 const std::map<std::string, std::string> &station_files,
+                                 std::string &first_digest, PreflightWrite &write,
+                                 std::string &lines);
+
+// THE SEAM's ONE CALL (identificationv2.cpp): the stage's input and facts formed from the
+// pass (the device stage's permittivity, P6-R82 (1); the mesh file's and the
+// configuration's sha256, the sha256 of no bytes where none was read; tau_id =
+// FilterTolerance(X, R)), the first pass's digest kept per output directory (a process may
+// run several outputs).
+std::string PreflightAtSeam(
+    const IoData &iodata, bool preflight_only, const LibraryProcess &process, double R_um,
+    const EdgeStageResult &stage, const StatementStageResult &statement,
+    const DeviceStageResult &device, std::span<const std::array<double, 2>> extent_um,
+    const SplitStageHandOut &split, const std::map<std::string, std::string> &pass_files,
+    const std::map<std::string, std::string> &station_files, PreflightWrite &write,
+    std::string &lines);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_PREFLIGHT_HPP
