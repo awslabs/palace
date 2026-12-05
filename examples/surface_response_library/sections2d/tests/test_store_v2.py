@@ -84,6 +84,8 @@ class StoreVersion2(unittest.TestCase):
             c = json.load(f)["cell"]
         self.assertEqual(([L["stored"] for L in c["levels"]], len(c["key"]["Sites"]), c["key"]["OwnedSlots"]),
                          ([False, True], 4, [0]))                                       # both levels keyed (all)
+        self.assertEqual(c["section_condition"], {"owner": "the device side (part B)", "basis": "the plan's reach K6",
+                                                  "reach_R": 2.414})                    # P10BC-R109 (MINORS-OWED 71)
         cfg = json.load(open(os.path.join(self.straight, B.leg_tag("thick", LEVELS[0]) + ".json")))
         self.assertEqual(cfg["Solver"]["Electrostatic"]["CellMatrix"]["Radius"], e["stamps"]["R_um"])
         p5 = json.load(open(os.path.join(self.straight, B.leg_tag("thick", LEVELS[-1], B.ORDER + 1) + ".json")))

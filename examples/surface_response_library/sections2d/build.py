@@ -565,6 +565,11 @@ def build(smp, out, recipe=None, palace=None, station=None):
     return write_record(out, rec, t0, arr)
 
 
+# P10BC-R96 Q3, R109 (MINORS-OWED 71): the section condition (a claim's ends at least R from every out-of-plane edge) is the
+# device side's; the cell record names its basis: the plan's reach K6 (2.414 R; CONTRACT-B2, note (a3))
+SECTION_CONDITION = {"owner": "the device side (part B)", "basis": "the plan's reach K6", "reach_R": 2.414}
+
+
 def cell_arrays(smp, key, attempts, levels, out, order, nd, n_src):
     """THE CELL OF A VERSION-2 SECTION (F8; E11: ONE leg, the thick leg of the finest level at order p): {name: array} in the
     build's row order (store.entry_arrays permutes D and DX as Q), and the record: each keyed level's VC, VM, DC, DB, the
@@ -590,7 +595,8 @@ def cell_arrays(smp, key, attempts, levels, out, order, nd, n_src):
     if len(got) > 1:   # SCH-R52: the signed change of DC from the next coarser level over EC (information)
         levels_rec[-1]["dDC_over_EC"] = ((one["DC"] - got[-2][1]["slots"][0]["DC"]) / EC).tolist()
     return arr, {"entry_version": 2, "gate": "PASS", "routine_version": tag, "VR": float(VR[0]), "MR": MR.tolist(),
-                 "lattice_undecided_um3": float(cut), "levels": levels_rec, "key": key}
+                 "lattice_undecided_um3": float(cut), "levels": levels_rec, "key": key,
+                 "section_condition": dict(SECTION_CONDITION)}
 
 
 def array_name(name, kind, h, order):
