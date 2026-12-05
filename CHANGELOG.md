@@ -265,6 +265,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the reference tool); a candidate built for a box, or a row that is not its key's served
     build, is passed over by name; ranks and reading indices are 64-bit integers (beyond:
     FIELD-TYPE); the second pass reads a boundary face's vertices from the mesh nodes.
+  - IDENTIFICATION v2, PACKAGE P7, THE READER'S VERSION-2 READ (commit p7-8b; schema page 7e
+    of record, F8 and R12; rulings P7-R63, P7-R64; reached by unit tests only): a version-2
+    entry's cell stamp (strict; FIELD-TYPE), its cell arrays (`D`, `DC`, `DX`, `DB`, `VC`, `VR`,
+    `VM`, `MR` per owned sub-slot, `EC`, a section box entry's `DM0`, `DM1`: the member set and
+    shapes of R3) and the check R12 in the page's fixed order (G-CELL, IDENTITY, PSD, SHARE,
+    LEVEL, CELL): the cell form's state D-READ, D-ABSENT or D-REFUSED with one cause, never a
+    refusal of the entry (its surface responses read as before); `StoredBuild::cell` hands
+    the arrays on in D-READ only (`identificationv2cellread.hpp`). A 3D entry flagged
+    JUNCTION-GAP is read and the flag handed on (`StoredBuild::junction_gap`; before:
+    FIELD-TYPE). THE ONE OTHER VERSION-1 OUTCOME THAT MOVES (draft 7d, SCH-R51 (6)): X1's empty
+    form (no box) holding a level is refused LEVELS (before: read).
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried

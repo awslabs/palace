@@ -761,6 +761,7 @@ TEST_CASE(
       {
         WARN("lane idv2-p7r's plant " << tag << ": the tool " << tool << ", the product "
                                       << mine);
+        CHECK(mine == tool);  // idv2-p7r's read of the cell and the flag is joined
         theirs++;
         continue;
       }
