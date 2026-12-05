@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-7-0",
+  "$id": "urn:palace:schema:6-7-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -549,7 +549,7 @@
         },
         "SaveAdaptMesh": {
           "type": "boolean",
-          "description": "Save the final adapted mesh to disk.",
+          "description": "Save the final adapted mesh to disk, or, without adaptation, the mesh refined by refinement boxes, spheres, or uniform levels.",
           "default": false,
           "x-palace-advanced": true
         },

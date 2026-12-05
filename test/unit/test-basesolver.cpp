@@ -54,6 +54,21 @@ public:
   }
 };
 
+// Minimal concrete BaseSolver whose solve returns zero error indicators, so that
+// BaseSolver::SolveEstimateMarkRefine can run on a given mesh.
+class ZeroIndicatorSolver : public BaseSolver
+{
+public:
+  using BaseSolver::BaseSolver;
+  std::pair<ErrorIndicator, long long int>
+  Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const override
+  {
+    Vector local(mesh.back()->GetNE());
+    local = 0.0;
+    return {ErrorIndicator(std::move(local)), mesh.back()->Get().GetGlobalNE()};
+  }
+};
+
 // Reconstruct the exact conforming DOF count (`GetTrueVSize`) from the per-geometry
 // true entity counts. Agreement with `GetTrueVSize` verifies that constrained entities
 // are excluded and face geometries are classified correctly on nonconforming meshes.
@@ -1279,4 +1294,71 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 {
   const auto type = GENERATE(mfem::Element::TETRAHEDRON, mfem::Element::HEXAHEDRON);
   TestParallelNCSave(MPI_COMM_WORLD, temp_dir, type, 2);
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SaveAdaptMesh saves a mesh refined by Palace without adaptation",
+                 "[basesolver][Serial][Parallel]")
+{
+  // Without adaptation ("MaxIts": 0), the mesh solved on is saved, as an adapted mesh is,
+  // when Palace refined the input mesh, and only then. The meshes of the test stand for the
+  // refined meshes: a nonconforming prism mesh for a refinement box, saved in parallel, and
+  // a conforming tetrahedral mesh for a uniform refinement level.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  enum class Refined
+  {
+    BOX,
+    UNIFORM,
+    NONE
+  };
+  const auto refined = GENERATE(Refined::BOX, Refined::UNIFORM, Refined::NONE);
+  CAPTURE(static_cast<int>(refined));
+
+  Units units(1.0, 1.0);
+  IoData iodata(units);
+  iodata.problem.output = temp_dir.string();
+  iodata.model.mesh = "model.msh";
+  iodata.model.refinement.max_it = 0;
+  iodata.model.refinement.save_adapt_mesh = true;
+  mfem::Mesh serial_mesh;
+  if (refined == Refined::BOX)
+  {
+    config::BoxRefinementData data;
+    data.ref_levels = 1;
+    data.bbmin = {0.0, 0.0, 0.0};
+    data.bbmax = {0.5, 0.5, 0.5};
+    iodata.model.refinement.GetBoxes().push_back(data);
+    serial_mesh = BuildNCPrismMesh();
+  }
+  else
+  {
+    iodata.model.refinement.uniform_ref_levels = (refined == Refined::UNIFORM) ? 1 : 0;
+    serial_mesh = SingleTetMesh();
+    serial_mesh.UniformRefinement();
+  }
+  const int ne = serial_mesh.GetNE();
+  const bool tets = (refined != Refined::BOX);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, serial_mesh)));
+  ZeroIndicatorSolver solver(iodata, Mpi::Root(comm));
+  solver.SolveEstimateMarkRefine(mesh);
+  Mpi::Barrier(comm);
+
+  const auto saved = fs::exists(temp_dir / "model.meshgz") ? temp_dir / "model.meshgz"
+                                                           : temp_dir / "model.mesh";
+  CHECK(fs::exists(saved) == (refined != Refined::NONE));
+  if (refined != Refined::NONE && Mpi::Root(comm))
+  {
+    mfem::named_ifgzstream fi(saved.string());
+    mfem::Mesh read(fi);
+    CHECK(read.GetNE() == ne);
+    CHECK(read.Nonconforming() == !tets);
+    const auto meta = nlohmann::json::parse(ReadFile(temp_dir / "palace.json"));
+    REQUIRE(meta.contains("SavedAdaptedMesh"));
+    CHECK(meta.at("SavedAdaptedMesh")
+              .at("Cells")
+              .at(tets ? "tetrahedron" : "prism")
+              .get<int>() == ne);
+  }
 }

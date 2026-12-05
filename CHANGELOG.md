@@ -78,6 +78,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boundary condition, as the other simulation types do, instead of adding the terms of
     each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Without adaptation (`"MaxIts": 0`), `config["Model"]["Refinement"]["SaveAdaptMesh"]`
+    now saves the mesh when *Palace* refined the input mesh, with refinement boxes or
+    spheres or with uniform refinement levels, as it saves an adapted mesh, so that the
+    refined mesh can be reused. A nonconforming mesh refined by boxes, such as the mesh of a
+    previous adaptive simulation or a prism mesh, could not be saved before:
+    `"ExportPrerefinedMesh"` exports neither nonconforming meshes nor the refinement of
+    `"UniformLevels"`. SchemaVer 6-7-1
+    [PR YYYY](https://github.com/awslabs/palace/pull/YYYY).
 
 #### Performance Improvements
 

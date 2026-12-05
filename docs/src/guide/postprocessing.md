@@ -274,7 +274,11 @@ solve.
 
 When [`config["Model"]["Refinement"]["SaveAdaptMesh"]`](../config/reference.md#config-model-refinement)
 is enabled and adaptation was performed, *Palace* saves the adapted mesh to disk and also
-records a `SavedAdaptedMesh` block in `palace.json` summarizing its topology. When *Palace*
+records a `SavedAdaptedMesh` block in `palace.json` summarizing its topology. Without
+adaptation (`"MaxIts": 0`), *Palace* saves in the same way, after the solve, the mesh which
+it refined with refinement boxes or spheres or with uniform refinement levels, so that a
+simulation can use it as its mesh without refining it again; it saves nothing when it did
+not refine the input mesh. When *Palace*
 is built with `zlib`, the saved mesh is gzip-compressed and written with a `.meshgz`
 extension; without `zlib` it is written uncompressed as `.mesh`. MFEM detects the compression
 from the file contents when reading, so either file can be used directly as a restart mesh. A

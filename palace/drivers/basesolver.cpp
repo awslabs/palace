@@ -3,6 +3,7 @@
 
 #include "basesolver.hpp"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 #include <mfem.hpp>
@@ -315,6 +316,23 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
 
   // True topological entity counts of the final adapted mesh.
   mesh::MeshEntityCounts mesh_counts;
+
+  // Without adaptation, the mesh solved on differs from the input mesh when Palace refined
+  // it (refinement boxes or spheres, or uniform levels): with "SaveAdaptMesh", it is saved
+  // as an adapted mesh is, so that it can be reused.
+  const auto refines = [](const auto &regions)
+  { return std::ranges::any_of(regions, [](const auto &r) { return r.ref_levels > 0; }); };
+  if (!use_amr && refinement.save_adapt_mesh &&
+      (refinement.uniform_ref_levels > 0 || refinement.ser_uniform_ref_levels > 0 ||
+       refines(refinement.GetBoxes()) || refines(refinement.GetSpheres())))
+  {
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+    mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
+    if (mesh_counts.valid)
+    {
+      SaveMetadata(mesh_counts);
+    }
+  }
 
   // Main AMR loop.
   int it = 0;
