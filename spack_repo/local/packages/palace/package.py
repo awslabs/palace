@@ -873,10 +873,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
     # Palace develop builds the dependency versions of the superbuild
     # (cmake/ExternalGitTags.cmake). Required here: those of hypre, MFEM, and LIBXSMM, as the
-    # patches above only apply to them, and those of libCEED, json-schema-validator, and fmt,
-    # which Spack would not choose (the CUDA files of Palace do not compile with fmt 12.2.0).
-    # The Spack CI jobs check the other versions (scripts/check-spack-versions). Lookahead
-    # builds the develop versions of hypre and MFEM.
+    # patches above only apply to them, and those of libCEED, json-schema-validator, fmt,
+    # PETSc, and SLEPc, which Spack would not choose: the CUDA files of Palace do not compile
+    # with fmt 12.2.0, and on macOS Spack chose PETSc 3.23.7 and SLEPc 3.23.3, the last
+    # versions whose Fortran bindings do not build-depend on findutils. The Spack CI jobs
+    # check the other versions (scripts/check-spack-versions). Lookahead builds the develop
+    # versions of hypre and MFEM.
     with when("@develop"):
         depends_on("hypre@3.2.1,develop")
         depends_on("mfem@4.10.0,develop")
@@ -884,6 +886,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("libceed@1.0.1")
         depends_on("nlohmann-json-schema-validator@2.4.1")
         depends_on("fmt@12.1.0")
+        depends_on("petsc@3.26.2", when="+slepc")
+        depends_on("slepc@3.26.1", when="+slepc")
 
     depends_on("catch2@3:", type="test")
 

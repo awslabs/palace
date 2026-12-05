@@ -217,9 +217,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - The Spack build of the develop version builds the dependency versions of the superbuild,
     and the Spack CI jobs check that they match. Spack builds libCEED v1.0.1,
-    json-schema-validator 2.4.1, and fmt 12.1.0, the superbuild builds the unit tests with
-    Catch2 v3.16.0, and the Spack recipe requires the versions of hypre, MFEM, and LIBXSMM
-    to which its patches apply.
+    json-schema-validator 2.4.1, and fmt 12.1.0, and on macOS PETSc v3.26.2 and SLEPc
+    v3.26.1 instead of 3.23, the superbuild builds the unit tests with Catch2 v3.16.0, and
+    the Spack recipe requires the versions of hypre, MFEM, and LIBXSMM to which its patches
+    apply.
     [PR 1345](https://github.com/awslabs/palace/pull/1345).
   - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
     MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),

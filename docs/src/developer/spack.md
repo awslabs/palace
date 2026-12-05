@@ -294,9 +294,9 @@ The Spack build of `palace@develop` builds the dependency versions of the
 superbuild, in `cmake/ExternalGitTags.cmake`. The recipe requires some of them:
 the versions of hypre, MFEM, LIBXSMM, STRUMPACK, and SuperLU_DIST, to which its
 patches apply, and the versions that Spack would not choose (libCEED,
-json-schema-validator, and fmt; the local repository adds the versions of
-libCEED and json-schema-validator that `spack-packages` lacks). The other
-versions come from the `spack-packages` commit that CI pins. After they
+json-schema-validator, fmt, PETSc, and SLEPc; the local repository adds the
+versions of libCEED and json-schema-validator that `spack-packages` lacks). The
+other versions come from the `spack-packages` commit that CI pins. After they
 concretize, the Spack CI jobs check that every dependency has the version of the
 superbuild, so a change of the pin or of a tag of the superbuild has to update
 the other side as well. To check an environment locally:
