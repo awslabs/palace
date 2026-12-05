@@ -31,6 +31,7 @@ l.186-196, THE INDEX AND ITS ONE WRITER l.197-211), X l.212-225 (NOT-BUILT), T1-
 (stamps), P2-P3 l.254-266 (the entry writer and the trace tool: their calls and exit words),
 R l.280-298 (the checks), Z5 (b) l.325 (the one index-writer function)."""
 
+import argparse
 import gzip
 import hashlib
 import io
@@ -473,6 +474,23 @@ def state_of(rec, smp):
     return "NOT-BUILT", nb
 
 
+def build_trace_manifest(traces):
+    """B4: the build's own manifest of its traces (drive.TRACE_MANIFEST), carried in the entry's
+    proof: it names every model trace of the work's traces/ (a device drive is a comparison,
+    not part of the model) by the sha256 its file holds; else TRACE-MANIFEST."""
+    if not os.path.isfile(os.path.join(traces, DV.TRACE_MANIFEST)):
+        raise ValueError("TRACE-MANIFEST: the build wrote none")
+    man = DV.read_trace_manifest(traces)
+    model = sorted(f for f in os.listdir(traces) if f != DV.TRACE_MANIFEST and not f.startswith("device"))
+    if sorted(man) != model:
+        raise ValueError("TRACE-MANIFEST: it names %d files, traces/ holds %d" % (len(man), len(model)))
+    for f in model:
+        with open(os.path.join(traces, f), "rb") as fh:
+            if sha256_of(fh.read()) != man[f]:
+                raise ValueError("TRACE-MANIFEST: %s does not hold its sha256" % f)
+    return man
+
+
 def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
     """B: entry.json of one build (name, serial, supersedes, npz_sha256 set at publish);
     station: the representative station's record (station_record)."""
@@ -484,13 +502,7 @@ def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
         B.Recipe(library.limit_form, library.levels_um)
     )
     traces = os.path.join(work, "traces")
-    manifest = {}
-    for f in sorted(os.listdir(traces)) if os.path.isdir(traces) else []:
-        if not f.startswith(
-            "device"
-        ):  # a device drive is a comparison, not part of the model
-            with open(os.path.join(traces, f), "rb") as fh:
-                manifest[f] = sha256_of(fh.read())
+    manifest = build_trace_manifest(traces) if os.path.isdir(traces) else {}
     version = entry_version_of(smp, library)
     e = {
         "entry_version": version,
@@ -878,8 +890,10 @@ def make_traces(entry_dir, outdir):
     """P3 for a section: the DataFiles in Palace's Index order, CHECK and CHECK2 (check.csv,
     check2.csv: the stored C over the stored rows, drive.check_trace) of a BUILT entry, then
     the stored basis rows (lift<group>.csv by the representative's group id, mode<j>.csv),
-    as closed x,y,z,V curves through the stored knots, and trace-manifest.tsv, written as
-    <outdir>.partial and renamed. Returns TRACES-OK or REFUSED-INPUT."""
+    as closed x,y,z,V curves through the stored knots, placed as the build places them
+    (build.write_sources: a curved section's knots in the (r, z) half-plane, axisym.place_xy,
+    B4), and trace-manifest.tsv (drive.write_trace_manifest), written as <outdir>.partial and
+    renamed. Returns TRACES-OK or REFUSED-INPUT."""
     with open(os.path.join(entry_dir, "entry.json")) as f:
         e = json.load(f)
     if e["npz_sha256"] is None or os.path.exists(outdir):
@@ -888,6 +902,7 @@ def make_traces(entry_dir, outdir):
         return "REFUSED-INPUT " + check_entry(e)
     A = np.load(os.path.join(entry_dir, "entry.npz"))
     kn = {"xy": A["xy"]}
+    pl = (lambda xy: B.AX.place_xy(e["smp"], xy)) if B.AX.curved(e["smp"]) else None
     part = outdir + ".partial"
     shutil.rmtree(part, ignore_errors=True)
     os.makedirs(part)
@@ -900,13 +915,29 @@ def make_traces(entry_dir, outdir):
             [DV.check_trace(c, rows) for c in A["C"]] + rows,
         )
     for name, row in zip(names, rows):
-        DV.write_trace(os.path.join(part, name), kn, row)
-    lines = []
-    for name in sorted(names):
-        with open(os.path.join(part, name), "rb") as f:
-            lines.append("%s\t%s" % (name, sha256_of(f.read())))
-    write_file(
-        part, "trace-manifest.tsv", ("file\tsha256\n" + "\n".join(lines) + "\n").encode()
-    )
+        DV.write_trace(os.path.join(part, name), kn, row, pl)
+    DV.write_trace_manifest(part, names)
     os.rename(part, outdir)
     return "TRACES-OK"
+
+
+def main(argv=None):
+    """python -m sections2d.store traces ENTRY OUTDIR: the section kind's trace tool (B4; the
+    run harness's S5 PROOF compares OUTDIR's trace-manifest.tsv with the entry's
+    proof.trace_manifest). Prints TRACES-OK (rc 0) or REFUSED-INPUT [(why)] (rc 2)."""
+    ap = argparse.ArgumentParser(prog="python -m sections2d.store", description="The sections' store tools.")
+    sub = ap.add_subparsers(dest="tool", required=True)
+    t = sub.add_parser("traces", help="a stored entry's traces and their manifest, made again")
+    t.add_argument("entry", help="a stored entry's directory")
+    t.add_argument("outdir", help="a new directory for the traces")
+    a = ap.parse_args(argv)
+    try:
+        word = make_traces(a.entry, a.outdir)
+    except (OSError, ValueError, KeyError) as err:
+        word = "REFUSED-INPUT (%s: %s)" % (type(err).__name__, err)
+    print(word)
+    return 0 if word == "TRACES-OK" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

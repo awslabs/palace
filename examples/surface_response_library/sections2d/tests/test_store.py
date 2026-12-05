@@ -410,10 +410,11 @@ class StoreTest(unittest.TestCase):
         out = os.path.join(store, "remade")
         self.assertEqual(ST.make_traces(os.path.join(store, row["name"]), out), "TRACES-OK")
         made = sorted(f for f in os.listdir(out) if f.endswith(".csv"))
-        self.assertEqual(made, sorted(os.listdir(os.path.join(self.built, "traces"))))
-        for f in made:
+        built = os.path.join(self.built, "traces")
+        self.assertEqual(made, sorted(f for f in os.listdir(built) if f.endswith(".csv")))
+        for f in made + [DV.TRACE_MANIFEST]:  # B4: the manifest too, byte for byte
             with open(os.path.join(out, f), "rb") as a, open(
-                os.path.join(self.built, "traces", f), "rb"
+                os.path.join(built, f), "rb"
             ) as b:
                 self.assertEqual(a.read(), b.read(), f)
 
@@ -826,6 +827,64 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(set(read_back(store).values()), {"READ"})
         _, again = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
         self.assertEqual((again["name"][-5:], os.path.exists(stopped)), ("b0002", False))
+
+
+@needs_gmsh
+class TraceProofTest(unittest.TestCase):
+    """B4, THE PROOF OF A SECTION: the build's trace manifest is carried in the entry's proof and
+    the trace tool (python -m sections2d.store traces) makes every trace again byte for byte, a
+    curved section placed as the build places it (before: 0 of 162 curved traces equal)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="sections2d-proof-")
+        cls.smps = {
+            "curved": S.canonical(dict(as_raw(chip()), kappa=0.05)),
+            "straight": chip(own=[[0.0, 5.7, "sig"]]),
+            "narrow": chip(),
+        }
+        cls.works = {k: make_work(cls.tmp, k, m) for k, m in cls.smps.items()}
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_every_trace_is_made_again_byte_for_byte_curved_straight_and_narrow(self):
+        from keys import pairs as KP
+        from sections2d import plan as PL
+
+        store = os.path.join(self.tmp, "store")
+        for k, (kind, work) in enumerate(sorted(self.works.items())):
+            with self.subTest(kind=kind):
+                smp = self.smps[kind]
+                widths = KP.narrow_widths(PL.section(smp))
+                self.assertEqual((B.AX.curved(smp), widths != (None, None)), (kind == "curved", kind != "straight"))
+                line, row = ST.write_build(store, work, LIBRARY, rank=k, station=REC)
+                self.assertEqual(line.split()[1], "STORED", line)
+                entry, out = os.path.join(store, row["name"]), os.path.join(self.tmp, "remade-" + kind)
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                    self.assertEqual(ST.main(["traces", entry, out]), 0)
+                self.assertEqual(said.getvalue(), "TRACES-OK\n")
+                traces = os.path.join(work, "traces")
+                built = sorted(f for f in os.listdir(traces) if f.endswith(".csv"))
+                self.assertEqual(sorted(f for f in os.listdir(out) if f.endswith(".csv")), built)
+                self.assertEqual(len(built), 2 + 1 + 160)  # CHECK, CHECK2, one lift, the one count
+                for f in built + [DV.TRACE_MANIFEST]:
+                    with open(os.path.join(out, f), "rb") as a, open(os.path.join(traces, f), "rb") as b:
+                        self.assertEqual(a.read(), b.read(), f)
+                with open(os.path.join(entry, "entry.json")) as f:
+                    self.assertEqual(json.load(f)["proof"]["trace_manifest"], DV.read_trace_manifest(out))
+                with open(os.path.join(out, "check.csv")) as f:  # the curved one placed in (r, z)
+                    x0 = float(f.read().split("\n")[1].split(",")[0])
+                self.assertEqual(x0 > 5.7, kind == "curved")
+
+    def test_a_trace_that_is_not_its_manifest_s_refuses_the_write(self):
+        work = os.path.join(self.tmp, "tampered")
+        shutil.copytree(self.works["curved"], work)
+        with open(os.path.join(work, "traces", "mode007.csv"), "a") as f:
+            f.write("0.0,0.0,0.0,0.0\n")
+        line, row = ST.write_build(os.path.join(self.tmp, "store-t"), work, LIBRARY, rank=0, station=REC)
+        self.assertEqual((line, row), ("ENTRY REFUSED-INPUT - - (TRACE-MANIFEST: mode007.csv does not hold its sha256)", None))
 
 
 class LayoutTest(unittest.TestCase):

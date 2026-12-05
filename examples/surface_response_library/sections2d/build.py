@@ -116,7 +116,8 @@ class Recipe:
 def write_sources(smp, kn, lift, Z, tdir, devices=()):
     """The DataFiles in Palace's Index order: CHECK and CHECK2 (F4 as SCH-R49 rules it: the
     combination of the stored rows by drive.check_weights, their metal held at 1 V the lift
-    groups each weighs 1), then the lifts (sorted group id), the modes; then one source per
+    groups each weighs 1), then the lifts (sorted group id), the modes, and their manifest
+    (drive.TRACE_MANIFEST, B4: the proof's); then one source per
     device drive (a comparison, not part of the model). Returns [(path, group(s) at 1 V or
     None)]."""
     os.makedirs(tdir, exist_ok=True)
@@ -137,6 +138,7 @@ def write_sources(smp, kn, lift, Z, tdir, devices=()):
         p = os.path.join(tdir, "mode%03d.csv" % j)
         DV.write_trace(p, kn, Z[:, j], pl)
         src.append((p, None))
+    DV.write_trace_manifest(tdir, [os.path.basename(p) for p, _ in src])  # B4: the model's traces
     for k, device in enumerate(devices):
         src.append(device_source(smp, device, os.path.join(tdir, "device%03d.csv" % k)))
     return src
