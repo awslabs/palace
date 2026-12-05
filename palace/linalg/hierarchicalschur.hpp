@@ -34,12 +34,13 @@ namespace palace
 // leaves' first factorizations took uneven times, on processes in proportion to them (see
 // BalancedLeafProcesses), each leaf's entries sent there. Each internal node, from the
 // deepest to the root, adds up its entries and its children's Schur complements into its
-// front (its separator and its boundary) on a grid of its processes, where ScaLAPACK
-// eliminates the separator densely (by LU, pivoting within it), which leaves its Schur
-// complement on its boundary (computed on its lower triangle, as it is symmetric). The
-// root's boundary is the Schur variables, so that its front leaves the Schur complement.
-// With the factors discarded, it does no solves. Each factorization prints the time of the
-// leaves, of each level of fronts and of the exchanges between them.
+// front (its separator and its boundary) on a grid of its processes, where the separator is
+// eliminated densely, by a symmetric LDL^T factorization (pivoting within blocks of the
+// grid's), with PBLAS's products; that leaves its Schur complement on its boundary, on the
+// lower triangle, which alone the elimination references. The root's boundary is the Schur
+// variables, so that its front leaves the Schur complement. With the factors discarded, it
+// does no solves. Each factorization prints the time of the leaves, of each level of fronts
+// and of the exchanges between them.
 //
 template <typename T>
 class HierarchicalSchurSolverT : public SchurFactorization<T>

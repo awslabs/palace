@@ -8083,22 +8083,31 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   // The nested dissection over the processes, with leaves of one process: the leaves
   // condensed by MUMPS and the separators eliminated from the fronts of the tree's nodes,
   // from the deepest to the root, against MUMPS's partial factorization of the same
-  // entries, complex symmetric and real symmetric positive definite, at the first values
-  // and refactored with new ones; its Schur complement on another grid; and no solves. From
-  // 3 processes, the tree has nodes below the root. On the finer cube, the fronts of the
-  // separators and of the face (above 1,024 rows) are on grids of several processes, which
-  // do not follow their subtrees' (see HierarchicalSchurSolverT::Layout).
+  // entries: K + M scaled, complex symmetric and real symmetric positive definite, and
+  // K - sigma (1 - 0.01i) M, complex symmetric indefinite (sigma between the cube's fourth
+  // and fifth Neumann eigenvalues), whose fronts' elimination pivots by interchanges, and
+  // at the mean ratio sigma_d of K's diagonal to M's, where it takes 2 x 2 pivots too
+  // (K - sigma_d M has diagonal entries near zero), with blocks of 16, whose panels divide
+  // the finer cube's separators; at the first values and refactored with
+  // new ones; its Schur complement on another grid; and no solves. From 3 processes, the
+  // tree has nodes below the root. On the finer cube, the fronts of the separators and of
+  // the face (above 1,024 rows) are on grids of several processes, which do not follow
+  // their subtrees' (see HierarchicalSchurSolverT::Layout), and their separators span
+  // several panels.
   const int nx = GENERATE(4, 12);
   CAPTURE(nx);
   auto pmesh = MakeSplitCube(nx);
   mfem::H1_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
-  mfem::ParBilinearForm a(&fes);
-  a.AddDomainIntegrator(new mfem::DiffusionIntegrator);
-  a.AddDomainIntegrator(new mfem::MassIntegrator);
-  a.Assemble();
-  a.Finalize();
-  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator);
+  m.AddDomainIntegrator(new mfem::MassIntegrator);
+  for (auto *f : {&k, &m})
+  {
+    f->Assemble();
+    f->Finalize();
+  }
+  std::unique_ptr<mfem::HypreParMatrix> A(k.ParallelAssemble()), M(m.ParallelAssemble());
   MPI_Comm comm = fes.GetComm();
   const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
   mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
@@ -8125,13 +8134,23 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   REQUIRE(!schur_vars.empty());
   std::vector<int> irn, jcn, row_ptr, rows(nt);
   std::vector<std::vector<double>> vals;
-  LowerTrianglePattern({A.get()}, irn, jcn, vals, row_ptr);
+  LowerTrianglePattern({A.get(), M.get()}, irn, jcn, vals, row_ptr);
   for (int i = 0; i < nt; i++)
   {
     rows[i] = i;
   }
   const auto tree =
       NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+  // The entries of K + a M.
+  auto pencil = [&](auto a)
+  {
+    std::vector<decltype(a)> v(vals[0].size());
+    for (std::size_t q = 0; q < v.size(); q++)
+    {
+      v[q] = vals[0][q] + a * vals[1][q];
+    }
+    return v;
+  };
   const int ns = static_cast<int>(schur_vars.size());
 
   auto compare = [&](const auto &S, const auto &R, const char *what)
@@ -8149,19 +8168,19 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
       CHECK(d <= 1.0e-10 * m);
     }
   };
-  auto run = [&](auto scale, auto refactor_scale, bool spd)
+  auto run = [&](auto a, auto scale, auto refactor_scale, bool spd, int block = 64)
   {
     using T = decltype(scale);
     typename SchurFactorization<T>::Coo coo;
     coo.irn = irn;
     coo.jcn = jcn;
-    for (double v : vals[0])
+    for (auto v : pencil(a))
     {
       coo.val.push_back(scale * v);
     }
     auto ref_coo = coo;
     HierarchicalSchurSolverT<T> engine(comm, A->GetGlobalNumRows(), nt, std::move(coo),
-                                       schur_vars, tree);
+                                       schur_vars, tree, block);
     MumpsSchurSolverT<T> mumps(comm, A->GetGlobalNumRows(), nt, std::move(ref_coo),
                                schur_vars, 0.0, true, spd);
     int ancestors = engine.NumAncestors();
@@ -8188,8 +8207,23 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
     CHECK_THROWS_WITH(engine.SolveInternal({&x}, {&y}),
                       Catch::Matchers::ContainsSubstring("factors are discarded"));
   };
-  run(std::complex<double>(1.0, 0.1), std::complex<double>(2.0, -0.5), false);
-  run(1.0, 3.0, true);
+  run(1.0, std::complex<double>(1.0, 0.1), std::complex<double>(2.0, -0.5), false);
+  run(1.0, 1.0, 3.0, true);
+  run(std::complex<double>(-45.0, 0.45), std::complex<double>(1.0),
+      std::complex<double>(2.0, -0.5), false);
+  double ratio[2] = {0.0, 0.0};
+  for (std::size_t q = 0; q < vals[0].size(); q++)
+  {
+    if (irn[q] == jcn[q])
+    {
+      ratio[0] += vals[0][q] / vals[1][q];
+      ratio[1] += 1.0;
+    }
+  }
+  MPI_Allreduce(MPI_IN_PLACE, ratio, 2, MPI_DOUBLE, MPI_SUM, comm);
+  const double sigma_d = ratio[0] / ratio[1];
+  run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0),
+      std::complex<double>(2.0, -0.5), false, 16);
 }
 
 TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][Parallel]")
@@ -8293,6 +8327,215 @@ TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][
   for (const double delta : {1.0e-2, 1.0e-8})
   {
     CAPTURE(delta);
+    const double sigma = lambda * (1.0 + delta);
+    HierarchicalSchurSolver::Coo coo;
+    coo.irn = irn;
+    coo.jcn = jcn;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      coo.val.push_back(vals[0][q] - sigma * vals[1][q]);
+    }
+    auto ref_coo = coo;
+    HierarchicalSchurSolver engine(comm, K->GetGlobalNumRows(), nt, std::move(coo),
+                                   schur_vars, tree);
+    MumpsSchurSolver mumps(comm, K->GetGlobalNumRows(), nt, std::move(ref_coo), schur_vars,
+                           0.0, false, false);
+    const auto S = engine.ReleaseSchur(), R = mumps.ReleaseSchur();
+    if (Mpi::Root(comm))
+    {
+      double d = 0.0, mr = 0.0;
+      for (std::size_t q = 0; q < R.size(); q++)
+      {
+        d = std::max(d, std::abs(S[q] - R[q]));
+        mr = std::max(mr, std::abs(R[q]));
+      }
+      CAPTURE(d, mr);
+      if (delta == 1.0e-2)
+      {
+        bound = mr;
+        CHECK(d <= 1.0e-11 * mr);
+      }
+      else
+      {
+        CHECK(mr <= 10.0 * bound);
+        CHECK(d <= 1.0e-7 * mr);
+      }
+    }
+  }
+}
+
+TEST_CASE("HierarchicalSchurSolver near a resonance of a separator",
+          "[substructure][Parallel]")
+{
+  // K - sigma M on the split cube (H1, order 2), with a face as the Schur variables and
+  // leaves of one process; sigma at the smallest eigenvalue of the interior pencil of the
+  // subtree of a node below the root (its leaves and separators, its boundary held fixed),
+  // times 1 + delta. The pivot block of the node's separator, its subtree's Schur
+  // complement onto it, is then near singular, and its elimination pivots within blocks of
+  // the grid's block size (see EliminateFront); the leaves below it, and the environment as
+  // a whole, are not resonant there, so MUMPS's Schur complement of the same entries is the
+  // reference. From 3 processes, where the tree has nodes below the root.
+  auto pmesh = MakeSplitCube(8);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  // Coefficients varying in every direction (see the test near a resonance of a leaf).
+  mfem::FunctionCoefficient kappa([](const mfem::Vector &x)
+                                  { return 1.0 + 0.5 * x(0) + 0.3 * x(1) * x(1); }),
+      rho([](const mfem::Vector &x) { return 1.0 + 0.4 * x(2) + 0.2 * x(0) * x(1); });
+  mfem::ParBilinearForm k(&fes), m(&fes);
+  k.AddDomainIntegrator(new mfem::DiffusionIntegrator(kappa));
+  m.AddDomainIntegrator(new mfem::MassIntegrator(rho));
+  for (auto *f : {&k, &m})
+  {
+    f->Assemble();
+    f->Finalize();
+  }
+  std::unique_ptr<mfem::HypreParMatrix> K(k.ParallelAssemble()), M(m.ParallelAssemble());
+  MPI_Comm comm = fes.GetComm();
+  const int nt = fes.GetTrueVSize(), nranks = Mpi::Size(comm);
+  if (nranks < 3)
+  {
+    return;
+  }
+  mfem::Array<int> bdr(pmesh->bdr_attributes.Max()), face;
+  bdr = 0;
+  bdr[0] = 1;
+  fes.GetEssentialTrueDofs(bdr, face);
+  std::vector<HYPRE_BigInt> mine(face.Size()), schur_vars;
+  for (int i = 0; i < face.Size(); i++)
+  {
+    mine[i] = fes.GetMyTDofOffset() + face[i];
+  }
+  {
+    int n = face.Size();
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    schur_vars.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine.data(), n, HYPRE_MPI_BIG_INT, schur_vars.data(), cnt.data(),
+                   disp.data(), HYPRE_MPI_BIG_INT, comm);
+  }
+  std::vector<int> irn, jcn, row_ptr, rows(nt);
+  std::vector<std::vector<double>> vals;
+  LowerTrianglePattern({K.get(), M.get()}, irn, jcn, vals, row_ptr);
+  std::iota(rows.begin(), rows.end(), 0);
+  const auto tree =
+      NestedDissection(comm, nt, irn, jcn, rows, *fes.Dof_TrueDof_Matrix(), schur_vars);
+
+  // A node below the root with a separator, and its subtree.
+  const int nn = static_cast<int>(tree.parent.size());
+  std::vector<char> internal(nn, 0);
+  for (int v = 1; v < nn; v++)
+  {
+    internal[tree.parent[v]] = 1;
+  }
+  int node = -1;
+  for (int v = 0; v < nn && node < 0; v++)
+  {
+    node = (tree.depth[v] == 1 && internal[v] && tree.size[v] > 0) ? v : node;
+  }
+  REQUIRE(node >= 0);
+  auto in_subtree = [&](int v)
+  {
+    for (; v >= 0; v = tree.parent[v])
+    {
+      if (v == node)
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // The smallest eigenvalue of the subtree's interior pencil: its entries, on rank 0.
+  std::vector<char> sub(nt, 0);
+  for (int i = 0; i < nt; i++)
+  {
+    sub[i] = tree.node[i] >= 0 && in_subtree(tree.node[i]);
+  }
+  std::vector<int> grows;
+  {
+    std::vector<int> mine_rows;
+    for (int i = 0; i < nt; i++)
+    {
+      if (sub[i])
+      {
+        mine_rows.push_back(static_cast<int>(fes.GetMyTDofOffset()) + i);
+      }
+    }
+    int n = static_cast<int>(mine_rows.size());
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    grows.resize(disp.back() + cnt.back());
+    MPI_Allgatherv(mine_rows.data(), n, MPI_INT, grows.data(), cnt.data(), disp.data(),
+                   MPI_INT, comm);
+    std::sort(grows.begin(), grows.end());
+  }
+  std::vector<double> triplets;  // (i, j, K, M) of the entries among the subtree's rows
+  {
+    std::vector<double> mine_t;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      const int i = irn[q] - 1, j = jcn[q] - 1;
+      if (std::binary_search(grows.begin(), grows.end(), i) &&
+          std::binary_search(grows.begin(), grows.end(), j))
+      {
+        mine_t.insert(mine_t.end(), {double(i), double(j), vals[0][q], vals[1][q]});
+      }
+    }
+    int n = static_cast<int>(mine_t.size());
+    std::vector<int> cnt(nranks), disp(nranks, 0);
+    MPI_Gather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
+    for (int r = 1; r < nranks; r++)
+    {
+      disp[r] = disp[r - 1] + cnt[r - 1];
+    }
+    triplets.resize(Mpi::Root(comm) ? disp.back() + cnt.back() : 0);
+    MPI_Gatherv(mine_t.data(), n, MPI_DOUBLE, triplets.data(), cnt.data(), disp.data(),
+                MPI_DOUBLE, 0, comm);
+  }
+  double lambda = 0.0;
+  const int ns = static_cast<int>(grows.size());
+  if (Mpi::Root(comm))
+  {
+    Eigen::MatrixXd Kd = Eigen::MatrixXd::Zero(ns, ns), Md = Eigen::MatrixXd::Zero(ns, ns);
+    auto at = [&](double g)
+    {
+      return static_cast<int>(
+          std::lower_bound(grows.begin(), grows.end(), static_cast<int>(g)) -
+          grows.begin());
+    };
+    for (std::size_t q = 0; q + 3 < triplets.size(); q += 4)
+    {
+      const int i = at(triplets[q]), j = at(triplets[q + 1]);
+      Kd(i, j) += triplets[q + 2];
+      Md(i, j) += triplets[q + 3];
+      if (i != j)
+      {
+        Kd(j, i) += triplets[q + 2];
+        Md(j, i) += triplets[q + 3];
+      }
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Kd, Md,
+                                                                 Eigen::EigenvaluesOnly);
+    lambda = es.eigenvalues()(0);
+  }
+  MPI_Bcast(&lambda, 1, MPI_DOUBLE, 0, comm);
+  REQUIRE(lambda > 0.0);
+  // Away from the resonance the engine condenses as MUMPS does. Near it, MUMPS's Schur
+  // complement stays bounded, and the engine's elimination of the separator loses accuracy
+  // in proportion to 1 / delta.
+  double bound = 0.0;
+  for (const double delta : {1.0e-2, 1.0e-8})
+  {
+    CAPTURE(delta, ns, lambda);
     const double sigma = lambda * (1.0 + delta);
     HierarchicalSchurSolver::Coo coo;
     coo.irn = irn;
