@@ -651,6 +651,14 @@ def check_arrays(A, e):
         Q = A["Q_s0_%s" % t]
         if not np.all(np.isfinite(Q)) or np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             return "SYMMETRY"
+    if (e.get("cell") or {}).get("gate") == "PASS":  # P10BC-R109 (MINORS-OWED 70): F8 whole, finite
+        f8 = set(member_names(e["state"], cell=True)) - set(member_names(e["state"]))
+        sub = cellread.SUB_SLOT_ARRAYS
+        have = {k for k in A if k == "EC" or re.fullmatch(r"(%s)_s\d+" % "|".join(sub), k)}
+        if have != f8:
+            return "MEMBER-MISSING" if f8 - have else "MEMBER-EXTRA"
+        if not all(np.all(np.isfinite(A[k])) for k in sorted(f8)):
+            return "NONFINITE"
     return check_rows(A) if "C" in A else None
 
 
