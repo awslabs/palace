@@ -1,0 +1,530 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "fixtures.hpp"
+#include "models/identificationv2.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2p3btypes.hpp"
+#include "utils/communication.hpp"
+#include "utils/configfile.hpp"
+#include "utils/iodata.hpp"
+#include "utils/npyarray.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+using namespace palace::identv2::owners;
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace
+{
+
+// PACKAGE P4, COMMIT 5 (design note version 7, 8.6, 11; rulings P4-R41, P4-R42; the lane's
+// CONTRACT-56): the mesh unit and the owner cells' stage at the seam.
+
+fs::path FixtureDir(const std::string &name)
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "metal" / name;
+}
+
+json ReadJson(const fs::path &path)
+{
+  std::ifstream in(path);
+  return json::parse(in);
+}
+
+// A shared metal fixture's configuration as the seam's tests read it (P5's form), the mesh
+// unit 3.8 um (k = 3.8, R = 0.5 = 1.9 um).
+IoData FixtureIoData(const std::string &name, const fs::path &output)
+{
+  const json config = ReadJson(FixtureDir(name) / "config.json");
+  IoData iodata(Units(1.0, 1.0));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  for (const auto &material : config["Domains"]["Materials"])
+  {
+    auto &m = iodata.domains.materials.emplace_back();
+    m.attributes = material["Attributes"].get<std::vector<int>>();
+    m.epsilon_r.s.fill(material["Permittivity"].get<double>());
+  }
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  iodata.units = Units(1.0e-6, 3.8e-6);
+  iodata.model.mesh = (FixtureDir(name) / "mesh.msh2").string();
+  iodata.problem.output = output.string();
+  iodata.problem.type = ProblemType::ELECTROSTATIC;  // C6's density degree 2 (p - 1) = 0
+  return iodata;
+}
+
+// A typed Dielectric entry with EdgeDistances (ruling 1738's selection takes it) on the
+// given attributes, with an optional Region box.
+void AddTarget(IoData &iodata, int index, InterfaceDielectric type,
+               std::vector<int> attributes,
+               std::optional<std::array<double, 6>> box = std::nullopt)
+{
+  auto &d = iodata.boundaries.postpro.dielectric[index];
+  d.type = type;
+  d.attributes = std::move(attributes);
+  d.edge_distances = {0.1};
+  if (box)
+  {
+    config::InterfaceDielectricData::RegionData r;
+    r.box_min = std::array<double, 3>{(*box)[0], (*box)[1], (*box)[2]};
+    r.box_max = std::array<double, 3>{(*box)[3], (*box)[4], (*box)[5]};
+    d.region = r;
+  }
+}
+
+std::set<std::string> NamesIn(const fs::path &dir)
+{
+  std::set<std::string> names;
+  for (const auto &e : fs::directory_iterator(dir))
+  {
+    names.insert(e.path().filename().string());
+  }
+  return names;
+}
+
+fs::path OnePass(const fs::path &output)
+{
+  const fs::path dumps = output / "diagnostics" / "identification-v2";
+  const auto passes = NamesIn(dumps);
+  REQUIRE(passes.size() == 1);
+  return dumps / *passes.begin();
+}
+
+std::string BytesOf(const fs::path &p)
+{
+  std::ifstream in(p, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+template <typename T>
+std::vector<T> NpyValues(const fs::path &p)
+{
+  const auto a = npy::ParseNpy(BytesOf(p));
+  std::vector<T> v(a.data.size() / sizeof(T));
+  std::memcpy(v.data(), a.data.data(), a.data.size());
+  return v;
+}
+
+// THE HAND GEOMETRY of the stored-input and rank cases: one open straight kept chain along
+// x (nodes x = 0, 2, 4; the metal at +y), a T2 owner on [2, 4] (row 0) and a T1 owner on
+// [0, 2] (row 1, claim 0: the canonical order reverses the rows); R = 0.5, delta = 1e-9;
+// the face z = 0 over [-1, 5] x [-1, 1] as 24 triangles of unit squares and one far element
+// left CURVED (x in [10, 11], area 0.5), all in entries 0, 1 and 2; entry 1 boxed by x in
+// [1.5, 3) (both owners cross it), entry 2 by x in [-5, 2.25) (the T1 owner wholly inside).
+OwnerCellsRootInput HandRoot()
+{
+  OwnerCellsRootInput in;
+  KeptChain c;
+  c.x = {{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {4.0, 0.0, 0.0}};
+  c.xi = {0.0, 2.0, 4.0};
+  c.length = 4.0;
+  c.n_metal = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+  in.chains.push_back(c);
+  OwnerRecord t1, t2;
+  t1.tier = Tier::kSectionHome;
+  t1.spans = {{0, 0.0, 2.0}};
+  t1.owner_id = 0;
+  t1.prov = {0};
+  t2.tier = Tier::kCornerMember;
+  t2.spans = {{0, 2.0, 4.0}};
+  t2.owner_id = 1;
+  t2.prov = {7};
+  in.owners = {t2, t1};
+  in.raw = {0, 0};
+  in.R = 0.5;
+  in.delta = 1e-9;
+  return in;
+}
+
+std::vector<TargetEntry> HandEntries()
+{
+  std::vector<TargetEntry> e(3);
+  for (int i = 0; i < 3; i++)
+  {
+    e[i].index = i + 1;
+    e[i].boxed = (i > 0);
+    e[i].box.axis_box = (i > 0);
+  }
+  e[1].box.lo = {1.5, -10.0, -10.0};
+  e[1].box.hi = {3.0, 10.0, 10.0};
+  e[2].box.lo = {-5.0, -10.0, -10.0};
+  e[2].box.hi = {2.25, 10.0, 10.0};
+  return e;
+}
+
+std::vector<TargetElement> HandElements()
+{
+  std::vector<TargetElement> out;
+  for (int i = -1; i < 5; i++)
+  {
+    for (int j = -1; j < 1; j++)
+    {
+      const Point3 a{double(i), double(j), 0.0}, b{i + 1.0, double(j), 0.0},
+          c{i + 1.0, j + 1.0, 0.0}, d{double(i), j + 1.0, 0.0};
+      out.push_back({{a, b, c}, {0, 1, 2}, true, false});
+      out.push_back({{a, c, d}, {0, 1, 2}, true, false});
+    }
+  }
+  out.push_back(
+      {{{10.0, 0.0, 0.0}, {11.0, 0.0, 0.0}, {10.0, 1.0, 0.0}}, {0, 1, 2}, false, false});
+  return out;
+}
+
+// The two stations of the T1 owner's stretch (cells [0, 1) and [1, 2]), P3b's columns.
+StationList HandStations()
+{
+  StationList st;
+  for (int k = 0; k < 2; k++)
+  {
+    st.claim_kind.push_back(0);
+    st.stretch.push_back(0);
+    st.claim.push_back(0);
+    st.chain.push_back(0);
+    st.s.push_back(k + 0.5);
+    st.s_lo.push_back(double(k));
+    st.s_hi.push_back(k + 1.0);
+    st.sub_stretch.push_back(0);
+    st.x.push_back({k + 0.5, 0.0, 0.0});
+    st.u.push_back({1.0, 0.0, 0.0});
+    st.n_m.push_back({0.0, 1.0, 0.0});
+    st.n_z.push_back({0.0, 0.0, 1.0});
+  }
+  return st;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 owner cells at the seam: the same files at every rank count",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Commit 5 (note 8.4, 8.6; T-RANK's form): RouteIdentification on the shared metal
+  // fixture M1 (two sheets and a post in a box) over the ranks of the run and over
+  // MPI_COMM_SELF on every rank (the one-rank reference): two target entries on the sheets'
+  // faces, one of them boxed by a Region cutting the lower sheet at x = 2.5. The stage's
+  // files are byte-equal across the two; its ledger closes per entry; its counts and names
+  // are as stated.
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  const auto seam = [&](MPI_Comm comm, const std::string &out)
+  {
+    IoData iodata = FixtureIoData("M1", temp_dir / out);
+    AddTarget(iodata, 1, InterfaceDielectric::MA, {10, 11, 12});
+    AddTarget(iodata, 2, InterfaceDielectric::MS, {10, 11},
+              std::array{0.0, 0.0, 0.0, 2.5, 5.0, 5.0});
+    mfem::Mesh serial(iodata.model.mesh);
+    mfem::ParMesh mesh(comm, serial);
+    RouteIdentification(request, iodata, mesh, 0.5);
+  };
+  seam(MPI_COMM_WORLD, "world");
+  seam(MPI_COMM_SELF, "self");
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    return;
+  }
+  const fs::path world = OnePass(temp_dir / "world"), self = OnePass(temp_dir / "self");
+  const auto names = NamesIn(world);
+  for (const auto name : kOwnerCellsDumpFileNames)
+  {
+    CAPTURE(name);
+    REQUIRE(names.count(std::string(name)) == 1);
+    CHECK(BytesOf(world / name) == BytesOf(self / name));
+  }
+  const json m = json::parse(BytesOf(world / "owner-cells.json"));
+  REQUIRE(m["entries"].size() == 2);
+  for (const auto &e : m["entries"])
+  {
+    CAPTURE(e.dump());
+    CHECK(e["face"].get<double>() > 0.0);
+    CHECK(e["closure_relative"].get<double>() <= 1e-12);
+  }
+  CHECK(m["counts"]["CURVED-TARGET-ELEMENT"].get<std::int64_t>() == 0);
+  CHECK(m["constants"]["density_degree"].get<int>() == 0);  // C6: 2 (p - 1), p = 1
+  CHECK(m["counts"]["target_elements"].get<std::int64_t>() == 52);
+  CHECK(m["counts"]["owners"].get<std::int64_t>() > 0);
+  const json run = json::parse(BytesOf(world / "stage.json"));
+  CHECK(run["owner_cells"]["seconds"].get<double>() >= 0.0);
+  // The faces (mesh units^2, k = 3.8: x 14.44): entry 1 the 52 triangles of the two sheets
+  // (8 each: a 3 x 3 square less the post's 1 x 1) and the post (10); entry 2 the sheets.
+  CHECK(std::abs(m["entries"][0]["face"].get<double>() - 26.0 * 14.44) <= 1e-9);
+  CHECK(std::abs(m["entries"][1]["face"].get<double>() - 16.0 * 14.44) <= 1e-9);
+}
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 owner cells: a raw owner of the split stage is booked by cause",
+    "[identificationv2][Serial][Parallel]")
+{
+  // P4-R41 (2), P4-R42 (2): fixture M8's flagged claims make P5's owner raw
+  // (STATION-CHECK); it stays in the owner segments, its parts are booked under its cause
+  // and not as its cell (its OwnerCells.area 0), and the ledger closes.
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  IoData iodata = FixtureIoData("M8", temp_dir / "m8");
+  AddTarget(iodata, 1, InterfaceDielectric::MA, {10});
+  mfem::Mesh serial(iodata.model.mesh);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  RouteIdentification(request, iodata, mesh, 0.5);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    return;
+  }
+  const fs::path pass = OnePass(temp_dir / "m8");
+  const json m = json::parse(BytesOf(pass / "owner-cells.json"));
+  const json split = json::parse(BytesOf(pass / "split.json"));
+  const auto raw_owners = split["counts"]["raw_owners"].get<std::int64_t>();
+  REQUIRE(raw_owners > 0);
+  CHECK(m["counts"]["RAW-STATION-CHECK owners"].get<std::int64_t>() +
+            m["counts"]["RAW-OPEN-FACE owners"].get<std::int64_t>() ==
+        raw_owners);
+  const auto raw = NpyValues<std::uint8_t>(pass / "OwnerTable.raw.npy");
+  const auto area = NpyValues<double>(pass / "OwnerCells.area.npy");
+  const auto face = NpyValues<double>(pass / "OwnerCells.face.npy");
+  REQUIRE(area.size() == raw.size());
+  double booked = 0.0;
+  for (std::size_t k = 0; k < raw.size(); k++)
+  {
+    CAPTURE(k);
+    if (raw[k] != 0)
+    {
+      CHECK(area[k] == 0.0);
+    }
+  }
+  booked = face[3] + face[4];  // slot 0's RAW-STATION-CHECK and RAW-OPEN-FACE columns
+  CHECK(booked > 0.0);
+  CHECK(m["entries"][0]["closure_relative"].get<double>() <= 1e-12);
+}
+
+TEST_CASE("IdentificationV2 owner cells: the stored inputs, empty and filled by hand",
+          "[identificationv2][Serial]")
+{
+  // P4-R41 (1): box 1 (x in [1.5, 3)) crosses both owners' cells, box 2 (x in [-5, 2.25))
+  // holds the T1 owner's cell wholly and crosses the T2 owner's. TODAY (no stored input)
+  // the T1 owner is counted NO-STATION-DOMAIN and the T2 owner BOX-ENTRY-UNREAD; filled by
+  // hand (each station's D, the T2 owner's box entry) the T1 owner's two stations are
+  // classed (ACROSS: the plane x = 1.5 is normal to the edge) and the T2 owner is
+  // BOX-ENTRY, or RAW-UNDECLARED without its entry. The owner table follows the canonical
+  // order (the T1 owner first), the ledger closes on every whole slot with the curved
+  // element's area.
+  const auto root = HandRoot();
+  const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &root, 1.0);
+  REQUIRE(geometry.stop.ok);
+  REQUIRE(geometry.row == std::vector<std::int32_t>{1, 0});
+  for (std::size_t k = 0; k < 2; k++)
+  {
+    CHECK(geometry.g.keys[k].tier == geometry.tier[k]);
+    CHECK(geometry.tier[k] ==
+          static_cast<std::uint8_t>(
+              root.owners[static_cast<std::size_t>(geometry.row[k])].tier));
+  }
+  const std::int32_t t1 = 0, t2 = 1;  // canonical indices
+  IoData iodata(Units(1.0, 1.0));     // C6's degree: 2 (p - 1) electrostatic, 2 p otherwise
+  iodata.solver.order = 3;
+  iodata.problem.type = ProblemType::ELECTROSTATIC;
+  CHECK(DensityDegree(iodata) == 4);
+  iodata.problem.type = ProblemType::EIGENMODE;
+  CHECK(DensityDegree(iodata) == 6);
+  const auto entries = HandEntries();
+  const auto elements = HandElements();
+  const auto rules = MfemPieceRules(0);
+  const StationList stations = HandStations();
+  const auto run = [&](const StoredOwnerInputs &stored)
+  {
+    return RunOwnerCells(MPI_COMM_SELF, entries, elements, geometry, rules, stored,
+                         &stations, &root);
+  };
+  {
+    const auto r = run({});
+    REQUIRE(r.stop.ok);
+    CHECK(r.counts.curved == 1);
+    REQUIRE(r.crossing.size() == 3);
+    for (const auto &c : r.crossing)
+    {
+      CAPTURE(c.entry, c.owner);
+      CHECK((c.entry == 1 || c.owner == t2));
+      CHECK(c.cause == (c.owner == t1 ? CrossingCause::kNoStationDomain
+                                      : CrossingCause::kBoxEntryUnread));
+    }
+    CHECK(r.counts.crossing[0] == 1);
+    CHECK(r.counts.crossing[1] == 2);
+    for (std::int32_t slot : {0, 1, 2})
+    {
+      CAPTURE(slot);
+      std::vector<double> parts;
+      for (const std::int32_t label : r.ledger.Labels(slot))
+      {
+        (label != kLabelFace) ? parts.push_back(r.ledger.Area(slot, label)) : void();
+      }
+      CHECK(std::abs(r.ledger.Area(slot, kLabelFace) - 12.5) <= 1e-12 * 12.5);
+      CHECK(std::abs(ExactSum(parts) - 12.5) <= 1e-12 * 12.5);
+      CHECK(r.ledger.Area(slot, kLabelCurved) == 0.5);
+    }
+    // The boxes' copies inside (slots 3 + 1, 3 + 2): 1.5 x 2 and 3.25 x 2 of the face.
+    for (const auto &[slot, expected] : {std::pair{4, 3.0}, std::pair{5, 6.5}})
+    {
+      std::vector<double> inside;
+      for (const std::int32_t label : r.ledger.Labels(slot))
+      {
+        inside.push_back(r.ledger.Area(slot, label));
+      }
+      CHECK(std::abs(ExactSum(inside) - expected) <= 1e-12 * expected);
+    }
+  }
+  StoredOwnerInputs stored;
+  stored.station_domain = {{-0.5, 0.5, -0.5, 0.5}, {-0.5, 0.5, -0.5, 0.5}};
+  stored.box_entry = {{0, 0}, {0, 0}, {0, 0}};
+  for (const std::uint8_t has_entry : {1, 0})
+  {
+    stored.box_entry[1][0] = stored.box_entry[2][0] = has_entry;  // the T2 owner is row 0
+    const auto r = run(stored);
+    REQUIRE(r.crossing.size() == 3);
+    for (const auto &c : r.crossing)
+    {
+      CAPTURE(c.entry, c.owner, int(has_entry));
+      if (c.owner == t1)
+      {
+        CHECK(c.cause == CrossingCause::kStationsClassed);
+        CHECK(c.stations == std::array<std::int64_t, 4>{2, 0, 0, 0});
+      }
+      else
+      {
+        CHECK(c.cause ==
+              (has_entry ? CrossingCause::kBoxEntry : CrossingCause::kRawUndeclared));
+      }
+    }
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 owner cells: the exact sums are the same bits at every rank count",
+    "[identificationv2][Serial][Parallel]")
+{
+  // Note 8.4 (2), T-RANK's form on arrays: the hand face's 24 triangles dealt to the ranks
+  // of the run (triangle i to rank i mod P) against all of them on every rank alone: every
+  // area of the root's ledger and every energy of a polynomial density (1 + x + 2 y^2,
+  // degree 2, rules of degree 2) bit for bit; the energies' sum over the labels of the
+  // whole entry is the closed form 44 to 1e-12.
+  const MPI_Comm world = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(world);
+  const auto in = HandRoot();
+  const auto g_world = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
+  const auto g_self = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  const auto entries = HandEntries();
+  const auto all = HandElements();
+  std::vector<TargetElement> mine;
+  for (std::size_t i = 0; i < all.size(); i++)
+  {
+    (static_cast<int>(i) % Mpi::Size(world) == Mpi::Rank(world)) ? mine.push_back(all[i])
+                                                                 : void();
+  }
+  const auto rules = MfemPieceRules(2);
+  const auto r_world = RunOwnerCells(world, entries, mine, g_world, rules, {}, nullptr,
+                                     root ? &in : nullptr);
+  const auto r_self =
+      RunOwnerCells(MPI_COMM_SELF, entries, all, g_self, rules, {}, nullptr, &in);
+  const auto density = [](const Point3 &x) { return 1.0 + x[0] + 2.0 * x[1] * x[1]; };
+  const auto e_world = SampleEnergies(world, r_world, density);
+  const auto e_self = SampleEnergies(MPI_COMM_SELF, r_self, density);
+  if (!root)
+  {
+    return;
+  }
+  REQUIRE(r_world.ledger.Rows().size() == r_self.ledger.Rows().size());
+  for (std::int32_t slot = 0; slot < 6; slot++)
+  {
+    CHECK(r_world.ledger.Labels(slot) == r_self.ledger.Labels(slot));
+    for (const std::int32_t label : r_self.ledger.Labels(slot))
+    {
+      CAPTURE(slot, label);
+      CHECK(r_world.ledger.Area(slot, label) == r_self.ledger.Area(slot, label));
+      CHECK(e_world.Energy(slot, label, 0) == e_self.Energy(slot, label, 0));
+    }
+  }
+  CHECK(r_world.counts.samples == r_self.counts.samples);
+  std::vector<double> parts;
+  for (const std::int32_t label : e_self.Labels(0))
+  {
+    parts.push_back(e_self.Energy(0, label, 0));
+  }
+  CHECK(std::abs(ExactSum(parts) - 44.0) <= 1e-12 * 44.0);
+}
+
+TEST_CASE(
+    "IdentificationV2 owner cells: a flat element of order 2 is cut, a curved one counted",
+    "[identificationv2][Serial]")
+{
+  // P4-R42 (1): the test is on the geometry, not the order. A unit cube of tetrahedra with
+  // second-order Nodes: its 12 boundary triangles are straight-sided (each node within
+  // delta of the affine image of its reference node) and FLAT; a mid-edge node moved by
+  // delta / 2 stays flat; moved by 1e-3 off its face, the faces holding it are CURVED (a
+  // planar triangle with a curved edge is curved too: the node moves in the face's plane).
+  mfem::Mesh serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::TETRAHEDRON);
+  serial.SetCurvature(2);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  std::vector<TargetEntry> entries(1);
+  entries[0].index = 1;
+  for (int a = 1; a <= 6; a++)
+  {
+    entries[0].attributes.push_back(a);
+  }
+  const double delta = 1e-9;
+  const auto count_flat = [&]()
+  {
+    int flat = 0;
+    for (const auto &t : LocalTargetElements(mesh, entries, delta))
+    {
+      flat += t.flat ? 1 : 0;
+    }
+    return flat;
+  };
+  REQUIRE(mesh.GetNBE() == 12);
+  CHECK(count_flat() == 12);
+  mfem::GridFunction &nodes = *mesh.GetNodes();
+  mfem::Array<int> vdofs;
+  nodes.FESpace()->GetBdrElementVDofs(0, vdofs);
+  const int n = vdofs.Size() / 3, edge_dof = 3;  // the first mid-edge node of element 0
+  const int z = vdofs[2 * n + edge_dof], x = vdofs[edge_dof];
+  const double z0 = nodes(z), x0 = nodes(x);
+  nodes(x) = x0 + 0.5 * delta;
+  CHECK(count_flat() == 12);
+  nodes(x) = x0 + 1e-3;  // in the face's plane or off it: a curved edge either way
+  const int moved_in_x = count_flat();
+  nodes(x) = x0;
+  nodes(z) = z0 + 1e-3;
+  const int moved_in_z = count_flat();
+  CHECK(moved_in_x < 12);
+  CHECK(moved_in_z < 12);
+  CHECK(moved_in_x == moved_in_z);
+}
+
+TEST_CASE("IdentificationV2 owner cells: a stop raised on the root is told on every rank",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A 1-ulp gap between the two spans of the hand list (OWNER-LIST-PARTITION, the load
+  // check of commit 1): the root's stop reaches every rank with the broadcast, none
+  // deadlocks.
+  auto in = HandRoot();
+  in.owners[1].spans[0].t0 = std::nextafter(2.0, 3.0);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const auto g = BroadcastOwnerGeometry(MPI_COMM_WORLD, root ? &in : nullptr, 1.0);
+  CHECK_FALSE(g.stop.ok);
+  CHECK(g.stop.stop == std::string(kStopOwnerListPartition));
+  CHECK(g.g.segments.empty());
+}

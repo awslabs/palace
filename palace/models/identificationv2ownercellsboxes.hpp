@@ -118,6 +118,13 @@ public:
   double TieArea(std::int32_t box, std::int32_t owner, std::int32_t other) const;
   // The labels with a sum in a box, in increasing order.
   std::vector<std::int32_t> Labels(std::int32_t box) const;
+  // One term of (box, label, channel) (channel -1: an area, at the area scale), as Add's.
+  void AddTerm(std::int32_t box, std::int32_t label, std::int32_t channel, double term);
+  // THE ROWS (8.4 (2); the reduction over ranks): every accumulator as (0 a sum / 1 a TIE,
+  // box, label, channel or the wall's other owner, its scale, its four limbs) in key order;
+  // MergeRows adds rows as integers (any order, any split; each row's scale its key's).
+  std::vector<std::array<std::int64_t, 9>> Rows() const;
+  void MergeRows(std::span<const std::array<std::int64_t, 9>> rows);
 
 private:
   using Key = std::tuple<std::int32_t, std::int32_t, std::int32_t>;

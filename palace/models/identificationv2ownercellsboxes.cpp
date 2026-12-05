@@ -531,6 +531,39 @@ std::vector<std::int32_t> CellLedger::Labels(std::int32_t box) const
   return labels;
 }
 
+void CellLedger::AddTerm(std::int32_t box, std::int32_t label, std::int32_t channel,
+                         double term)
+{
+  At(sums, {box, label, channel}, (channel < 0) ? area_e : energy_e).Add(term);
+}
+
+std::vector<std::array<std::int64_t, 9>> CellLedger::Rows() const
+{
+  std::vector<std::array<std::int64_t, 9>> rows;
+  for (std::int64_t t = 0; t < 2; t++)
+  {
+    for (const auto &[k, acc] : (t == 0) ? sums : ties)
+    {
+      const auto l = acc.Limbs();
+      rows.push_back({t, std::get<0>(k), std::get<1>(k), std::get<2>(k),
+                      acc.ScaleExponentOf(), l[0], l[1], l[2], l[3]});
+    }
+  }
+  return rows;
+}
+
+void CellLedger::MergeRows(std::span<const std::array<std::int64_t, 9>> rows)
+{
+  for (const auto &r : rows)
+  {
+    const int e = static_cast<int>(r[4]);
+    const Key k{static_cast<std::int32_t>(r[1]), static_cast<std::int32_t>(r[2]),
+                static_cast<std::int32_t>(r[3])};
+    At((r[0] == 0) ? sums : ties, k, e)
+        .Merge(ExactAccumulator::FromLimbs(e, {r[5], r[6], r[7], r[8]}));
+  }
+}
+
 void NoteCopies(const BoxCopies &copies, BoxCrossing &crossing)
 {
   // Marked by the copies of positive sign: a subtracted copy (NOTES W12) marks nothing.

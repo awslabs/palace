@@ -16,6 +16,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
@@ -437,6 +438,7 @@ void RouteIdentification(
   // provider map of every chain read, its files with P1's and P2's once it has completed.
   std::string table_stop;
   std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
+  owners::OwnerCellsRootInput cells_input;           // package P4's, from P5's (root)
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
@@ -461,14 +463,38 @@ void RouteIdentification(
     if (table_stop.empty())
     {
       std::string split_lines;
+      SplitStageInput split_input;
+      SplitStageResult split;
       table_stop = SplitStageOnRoot(iodata, stage, chains, statement, provider, *device,
-                                    files, split_lines);
+                                    files, split_lines, split_input, split);
       lines += split_lines;
+      if (table_stop.empty())
+      {
+        // PACKAGE P4's input on the root, from P5's list and chains (NOTES W3: q bit for
+        // bit).
+        table_stop =
+            StageStopText("the owner cells (package P4)",
+                          [&]()
+                          {
+                            cells_input = owners::OwnerCellsRootInputOf(
+                                stage.classification, split_input.chains, split.owners.list,
+                                stage.R, split_input.params.tau_id);
+                          });
+      }
     }
     device.reset();
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
   }
+  // PACKAGE P4 (its design note 8.6, 11 commit 5; rulings P4-R41, R42): on every rank after
+  // P5's stage when the root has no stop pending; its files and line beside the others'.
+  // Nothing is served by it.
+  std::string cells_lines;
+  const std::string cells_stop =
+      owners::OwnerCellsStage(comm, iodata, request.target_interfaces, mesh,
+                              table_stop.empty(), cells_input, files, cells_lines);
+  Mpi::Print(comm, "{}", cells_lines);
+  table_stop = table_stop.empty() ? cells_stop : table_stop;
   // The dump for the bridge (design note 7): one directory per pass of the seam, P3b's
   // station files in its 'stations/' (note 11.8).
   const fs::path dir = NextDumpDirectory(iodata);

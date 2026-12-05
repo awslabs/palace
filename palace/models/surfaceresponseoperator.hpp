@@ -330,6 +330,12 @@ StateAnchorSetback SetBackStateAnchor(const std::vector<double> &offsets,
                                       double edge_tolerance, double setback,
                                       double width_fraction);
 
+// Ruling 1738: the Dielectric postprocessing indices an automatic configuration targets
+// (its TargetInterfaces, or every typed entry with EdgeDistances); none for an explicit
+// one. Identification v2's owner cells read the same selection (P4-R42 (3)).
+std::set<int> ConfiguredTargetInterfaces(const IoData &iodata, bool automatic,
+                                         const std::vector<int> &target_interfaces);
+
 //
 // Low-rank Schur-complement correction which replaces the local response of an ideal
 // thin-metal edge by a fabrication-resolved coupon response. The correction has the form

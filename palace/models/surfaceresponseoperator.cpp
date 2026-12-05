@@ -21743,6 +21743,8 @@ double TargetInterfaceMatchingRadius(const IoData &iodata,
   return radius;
 }
 
+}  // namespace
+
 // Ruling 1738 (lane L1, OI-CONFIGURED-TARGET-NOT-SERVED): the interfaces the configuration
 // targets. An automatic (library) configuration: its TargetInterfaces, or without that list
 // every typed dielectric interface with EdgeDistances (the identification's selection, as
@@ -21768,6 +21770,9 @@ std::set<int> ConfiguredTargetInterfaces(const IoData &iodata, bool automatic,
   }
   return configured;
 }
+
+namespace
+{
 
 // STEP 4c (lane v1verdict1): the interface-mapping checks of ComputeSurfaceResponseMatrices
 // without stopping: the message (empty when the model's surface matrices and interface

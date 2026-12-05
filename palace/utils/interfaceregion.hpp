@@ -108,6 +108,18 @@ public:
   bool HasBox() const { return box_min.has_value(); }
   std::size_t SegmentCount() const { return segments.size(); }
 
+  // The canonical arrays (identification v2's box clips read them, so that the orientation
+  // has one source): the box bounds, segment i's canonical start, end and unit in-plane
+  // direction, the transverse distance and the unit normal.
+  const std::optional<std::array<double, 3>> &BoxMin() const { return box_min; }
+  const std::optional<std::array<double, 3>> &BoxMax() const { return box_max; }
+  std::array<std::array<double, 3>, 3> SegmentArrays(std::size_t i) const
+  {
+    return {segments[i].first, segments[i].second, segments[i].direction};
+  }
+  double Distance() const { return distance; }
+  const std::array<double, 3> &Normal() const { return normal; }
+
   bool Contains(const double *point) const
   {
     if (box_min)

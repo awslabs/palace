@@ -643,6 +643,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A face lying in a box's plane goes whole by the half-open rule, its curved segments with
     its chord; the owned edge near a box face is read by the Euclidean distance to the
     faces, a joint of two adjacent cells being no face (ruling P4-R40).
+  - IDENTIFICATION v2, PACKAGE P4, THE OWNER CELLS' STAGE AT THE SEAM (commit 5; rulings
+    P4-R41, R42; switch on only): after P5's split stage, on every process
+    (`identificationv2ownercellsmesh.cpp`): P5's owner list checked and keyed on the root,
+    its owner segments broadcast, every local face of the configured target interfaces cut
+    into exact owner cells (a Region's box on copies), the areas summed exactly over the
+    processes (the same bits at every process count); one summary line and, in the pass's
+    directory, the owner table, the segments, the areas per entry and owner, the tie pairs,
+    the box-crossing owners with their causes and a manifest (`owner-cells.json`), its
+    seconds in `stage.json`. An element the cut cannot treat (a curved one) and an owner
+    P5 marks raw are counted by cause, never a stop. Nothing is served by the stage yet.
   - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
     reference's claims, section test and stations for the package's unit and chip gates
     (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of
