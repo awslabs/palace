@@ -1128,34 +1128,33 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   }
 
   // The fronts, from the deepest to the root. At each depth, every process sends the
-  // entries it holds of its node there (both triangles), its leaf's Schur complement to its
-  // parent's front, and the front it took part in at the depth below to its parent's (its
-  // lower triangle, with the upper one by symmetry); then each front is added up and
-  // eliminated.
+  // entries it holds of its node there, its leaf's Schur complement to its parent's front,
+  // and the front it took part in at the depth below to its parent's, each to the lower
+  // triangle of its front (the elimination references no other; see EliminateFront); then
+  // each front is added up and eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
   for (std::size_t l = 0; l < fronts.size(); l++)
   {
     Front &fr = fronts[l];
     std::vector<std::vector<GridEntry<T>>> out(nranks);
     auto send = [&](const Layout &L, int a, int b, const T &v)
-    { out[L.Owner(a, b, mb)].push_back({a, b, v}); };
+    {
+      const int i = std::max(a, b), j = std::min(a, b);
+      out[L.Owner(i, j, mb)].push_back({i, j, v});
+    };
     if (fr.depth < leaf_depth)
     {
       const Node &nd = nodes[leaf_depth - 1 - fr.depth];
       const Layout &L = layout[nd.id + 1];
       for (std::size_t m = 0; m < nd.held.size(); m++)
       {
-        const auto [a, b] = nd.ij[m];
-        const T v = held_val[nd.held[m]];
-        send(L, a, b, v);
-        if (a != b)
-        {
-          send(L, b, a, v);
-        }
+        send(L, nd.ij[m][0], nd.ij[m][1], held_val[nd.held[m]]);
       }
     }
     if (fr.depth == leaf_depths[work_leaf] - 1 && leaf && leaf_grid->InGrid())
     {
+      // MUMPS's Schur complement is complete: of each pair of its entries, the one whose
+      // row is the lower in the parent's front.
       const Layout &L = layout[leaf_parent[work_leaf] + 1];
       const auto &S = leaf->SchurBlocks();
       const int ld = leaf_grid->LeadingDim();
@@ -1164,8 +1163,12 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         const int b = work_up[leaf_grid->GlobalCol(c)];
         for (int r = 0; r < leaf_grid->LocalRows(); r++)
         {
-          send(L, work_up[leaf_grid->GlobalRow(r)], b,
-               S[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]);
+          const int a = work_up[leaf_grid->GlobalRow(r)];
+          if (a >= b)
+          {
+            send(L, a, b,
+                 S[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]);
+          }
         }
       }
     }
@@ -1185,13 +1188,9 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
             const int gr = ch.grid->GlobalRow(r) - ch.nv;
             if (gr >= gc)
             {
-              const T &v =
-                  ch.front[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
-              send(L, ch.up[gr], ch.up[gc], v);
-              if (gr != gc)
-              {
-                send(L, ch.up[gc], ch.up[gr], v);
-              }
+              send(
+                  L, ch.up[gr], ch.up[gc],
+                  ch.front[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld]);
             }
           }
         }
