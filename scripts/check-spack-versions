@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check that Spack concretized the dependency versions of the superbuild.
+
+Compares the version of each dependency in cmake/ExternalGitTags.cmake (its tag, or the
+version in the URL of its release archive) and of Catch2 in test/unit/CMakeLists.txt with
+the version in each given spack.lock. A dependency that is not in an environment (a variant
+that is off) is not compared. Run it after `spack concretize` (with `--test root`, the
+environment also has Catch2).
+
+Usage: check-spack-versions [--source-dir DIR] SPACK_LOCK [SPACK_LOCK ...]
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+
+# EXTERN_<NAME> in cmake/ExternalGitTags.cmake -> Spack package
+SPACK_NAMES = {
+    "ARPACK": "arpack-ng",
+    "BUTTERFLYPACK": "butterflypack",
+    "CATCH2": "catch2",
+    "EIGEN": "eigen",
+    "ENZYME": "enzyme",
+    "FMT": "fmt",
+    "GSLIB": "gslib",
+    "HYPRE": "hypre",
+    "JSON": "nlohmann-json",
+    "JSON_SCHEMA_VALIDATOR": "nlohmann-json-schema-validator",
+    "LIBCEED": "libceed",
+    "LIBXSMM": "libxsmm",
+    "MAGMA": "magma",
+    "METIS": "metis",
+    "MFEM": "mfem",
+    "MUMPS": "mumps",
+    "PARMETIS": "parmetis",
+    "PETSC": "petsc",
+    "SCALAPACK": "netlib-scalapack",
+    "SCN": "scnlib",
+    "SLEPC": "slepc",
+    "STRUMPACK": "strumpack",
+    "SUNDIALS": "sundials",
+    "SUPERLU": "superlu-dist",
+    "UMPIRE": "umpire",
+    "ZFP": "zfp",
+}
+
+ENTRY = re.compile(r'set\(EXTERN_(\w+?)_(GIT_TAG|URL)\s+"([^"]*)"')
+# The version in the URL of a release archive, e.g. .../download/v3.12.0/json.tar.xz
+URL_VERSION = re.compile(r"/v?(\d+(?:\.\d+)+)(?=/|\.tar|\.zip)")
+CATCH2 = re.compile(r"FetchContent_Declare\(\s*Catch2\s.*?GIT_TAG\s+(\S+)", re.S)
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def superbuild_versions(source_dir):
+    """{name: (version or commit, file, line, setting)} of the superbuild."""
+    versions = {}
+    path = os.path.join("cmake", "ExternalGitTags.cmake")
+    with open(os.path.join(source_dir, path)) as f:
+        text = f.read()
+    urls = {}
+    for m in ENTRY.finditer(text):
+        name, kind, value = m.groups()
+        where = (path, line_of(text, m.start()), f"EXTERN_{name}_{kind}")
+        if kind == "GIT_TAG":
+            versions[name] = (value, *where)
+        elif not value.endswith(".git"):
+            urls[name] = (value, *where)
+    for name, (url, *where) in urls.items():
+        if name in versions:
+            continue
+        m = URL_VERSION.search(url)
+        if not m:
+            raise ValueError(f"{where[0]}:{where[1]}: no version in the URL {url}")
+        versions[name] = (m.group(1), *where)
+    path = os.path.join("test", "unit", "CMakeLists.txt")
+    with open(os.path.join(source_dir, path)) as f:
+        text = f.read()
+    m = CATCH2.search(text)
+    if m:
+        versions["CATCH2"] = (m.group(1), path, line_of(text, m.start(1)), "Catch2 GIT_TAG")
+    return versions
+
+
+def normalize(name, tag):
+    """The Spack version of a tag of the superbuild."""
+    if SHA.fullmatch(tag):
+        return tag
+    version = tag[1:] if tag.startswith("v") else tag
+    if name in ("METIS", "PARMETIS"):
+        # The PETSc forks: v5.1.0-p13 is METIS 5.1.0 with PETSc's patches
+        version = re.sub(r"-p\d+$", "", version)
+    elif name == "MUMPS":
+        # scivision/mumps: v5.9.2.0 is MUMPS 5.9.2 with the first revision of its CMake build
+        version = ".".join(version.split(".")[:3])
+    return version
+
+
+def same_version(a, b):
+    """Versions equal up to trailing zeros: 4.10 is 4.10.0."""
+    pa, pb = a.split("."), b.split(".")
+    n = max(len(pa), len(pb))
+    return pa + ["0"] * (n - len(pa)) == pb + ["0"] * (n - len(pb))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0],
+        epilog="Exit status: 0 if all versions match, 1 if one differs, 2 on an error.",
+    )
+    parser.add_argument(
+        "--source-dir",
+        default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        help="Palace source tree (default: the one of this script)",
+    )
+    parser.add_argument("locks", nargs="+", metavar="SPACK_LOCK")
+    args = parser.parse_args()
+
+    try:
+        superbuild = superbuild_versions(args.source_dir)
+    except (OSError, ValueError) as e:
+        print(f"::error::{e}")
+        return 2
+    unknown = sorted(set(superbuild) - set(SPACK_NAMES))
+    for name in unknown:
+        _, path, line, setting = superbuild[name]
+        print(
+            f"::error file={path},line={line}::No Spack package for {setting}: add it to "
+            "SPACK_NAMES in scripts/check-spack-versions."
+        )
+    if unknown:
+        return 2
+
+    mismatches = 0
+    for lock in args.locks:
+        try:
+            with open(lock) as f:
+                specs = json.load(f)["concrete_specs"].values()
+        except (OSError, ValueError, KeyError) as e:
+            print(f"::error::Cannot read {lock}: {e}")
+            return 2
+        nodes = {}
+        for spec in specs:
+            commit = spec.get("parameters", {}).get("commit")
+            nodes.setdefault(spec["name"], set()).add((spec["version"], commit))
+        checked = 0
+        for name, (tag, path, line, setting) in sorted(superbuild.items()):
+            package = SPACK_NAMES[name]
+            if package not in nodes:
+                continue
+            checked += 1
+            expected = normalize(name, tag)
+            for version, commit in sorted(nodes[package], key=str):
+                if SHA.fullmatch(expected):
+                    if commit == expected:
+                        continue
+                    found = f"{version} (commit {commit})" if commit else version
+                elif same_version(expected, version):
+                    continue
+                else:
+                    found = version
+                mismatches += 1
+                print(
+                    f"::error file={path},line={line}::The superbuild builds {package} "
+                    f"{expected} ({setting}), Spack {found} ({lock}). Build the same "
+                    "version in both: change the superbuild, or the version that "
+                    "spack_repo/local/packages/palace/package.py requires."
+                )
+        print(f"{lock}: compared {checked} dependencies with the superbuild")
+    print(f"{mismatches} version(s) differ from the superbuild")
+    return 1 if mismatches else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
