@@ -110,6 +110,16 @@ class StoreVersion2(unittest.TestCase):
         self.assertEqual(ST.check_arrays(dict(A, D_s1=A["D_s0"]), e), "MEMBER-EXTRA")
         self.assertEqual(ST.check_arrays({k: v for k, v in A.items() if k != "MR_s0"}, e), "MEMBER-MISSING")
 
+    def test_a_build_lacking_a_cell_array_is_refused_member_missing_through_the_writer(self):   # P10BC-R117 MINOR-4
+        work, store = os.path.join(self.tmp, "no-vr"), os.path.join(self.tmp, "store-no-vr")
+        shutil.copytree(self.straight, work)
+        with np.load(os.path.join(work, "build.npz")) as z:
+            arr = {k: z[k] for k in z.files if k != "cell-VR"}
+        np.savez(os.path.join(work, "build.npz"), **arr)
+        line, row = ST.write_build(store, work, LIBRARY2, rank=0, station=REC2)
+        self.assertEqual((line.split()[:2], line.endswith("(MEMBER-MISSING)"), row), (["ENTRY", "REFUSED-INPUT"], True, None))
+        self.assertEqual([f for _, _, fs in os.walk(store) for f in fs if f.startswith("entry.")], [])   # nothing stored
+
     def test_a_curved_section_stays_a_version_1_entry_with_its_reason(self):
         with open(os.path.join(self.curved, "build-record.json")) as f:
             rec = json.load(f)
