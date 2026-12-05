@@ -605,6 +605,7 @@ def check_sample_record(csp, cause, rows, third, orders, drive, libd):
     (order_legs_record); an entry NOT-BUILT (CAUSE): nothing read, cause ENTRY:<cause>. Information, no bar."""
     rec = dict({k: csp.get(k) for k in ("rule", "sample_sha256", "first", "chip", "kind", "order", "forced", "sampled",
                                        "cause")}, words=recipe.COUNT_CHECK_WORDS)
+    rec.update({"second": csp["second"]} if csp.get("second") else {})   # P10BC-R117 MINOR-5: a refused second build
     if csp["cause"] is not None:
         return rec, None, None
     if cause is not None:

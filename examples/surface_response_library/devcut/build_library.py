@@ -134,10 +134,18 @@ def check_sample_proof(b, cs):
                              third_level=None if L is None else {
                                  "tag": L["tag"], "leg": buildlist.THIRD_LEVEL_LEG, "built": bool(L["gates"]["pass"]),
                                  "reason": (L.get("cap") or L.get("not_built") or {}).get("reason")})
+    return mesh_refusal(b)
+
+
+def mesh_refusal(b):
+    """the refusal CHECK-SAMPLE-MESH of a second build B (its build.json, check_sample written) not built or with a mesh of
+    the first build differing, else None (the mesh step's and, P10BC-R117 MINOR-5, the plan step's reading)."""
+    cs = b["check_sample"]
     if not b["built"]:
-        return "CHECK-SAMPLE-MESH: the second build of %s is not built (%s)" % (cs["model"], b["cause"])
-    if differ:
-        return "CHECK-SAMPLE-MESH: %d of the first build's meshes differ: %s" % (len(differ), ",".join(differ))
+        return "CHECK-SAMPLE-MESH: the second build of %s is not built (%s)" % (cs["first"], b["cause"])
+    if cs["meshes_differ"]:
+        return "CHECK-SAMPLE-MESH: %d of the first build's meshes differ: %s" % (len(cs["meshes_differ"]),
+                                                                              ",".join(cs["meshes_differ"]))
     return None
 
 
@@ -295,26 +303,46 @@ def check_sampled(a, rows):
     None). A sampled model's second build keeps its third level's row and each element-order row its own row holds, the
     others dropped (cause SIZE: not made); a model the sample holds not sampled: no row changed, cause NOT SAMPLED; both
     recorded in MODEL_DIR/entry.CHECK_SAMPLE_PLAN (the entry writer's input). Refused (CHECK-SAMPLE): a sampled model's first
-    build (its second build is the one planned), a model the sample does not hold once, a second build of another sample or
+    build (its second build is the one planned; with --second its refused second build: cause CHECK-SAMPLE-MESH), a model the sample does not hold once, a second build of another sample or
     without its sample."""
     cs = entry.load(os.path.join(a.model, "build.json")).get("check_sample")
     if not a.check_sample:
         if cs:
             raise StepRefused("CHECK-SAMPLE: %s is a sampled model's second build: planned with its sample only" % a.model)
+        if getattr(a, "second", None):
+            raise StepRefused("CHECK-SAMPLE: --second %s without --check-sample" % a.second)
         return rows, None
     sha, s = entry.entrycheck.sha256(a.check_sample), entry.load(a.check_sample)
+    second = second_build_refused(a, sha) if getattr(a, "second", None) else None   # P10BC-R117 MINOR-5
     me = [m for m in s["models"] if m["model"] == (cs["first"] if cs else os.path.abspath(a.model))]
-    if len(me) != 1 or (cs is None) == bool(me[0]["sampled"]) or (cs and cs["sample_sha256"] != sha):
+    if len(me) != 1 or (cs is None and second is None) == bool(me[0]["sampled"]) or (cs and cs["sample_sha256"] != sha):
         raise StepRefused("CHECK-SAMPLE: %s is not a model of %s planned by its build (held %d times)" % (
             a.model, a.check_sample, len(me)))
     rec = dict({k: me[0][k] for k in ("chip", "kind", "order", "forced", "sampled")}, rule=s["rule"], sample=a.check_sample,
                sample_sha256=sha, first=me[0]["model"], cause=None if cs else entry.NOT_SAMPLED, legs={})
+    if second:                                           # its second mesh step refused: this first build, the cause named
+        rec.update(cause="CHECK-SAMPLE-MESH", second=second)
     for r in [r for r in rows if r["name"].endswith(tuple("-" + x for x in buildlist.ORDER_LEGS))] if cs else []:
         leg = r["name"][len(a.prefix) + 1:]
         rec["legs"][leg] = {"order": buildlist.ORDER_LEGS[leg], "unknowns": r["unknowns"], "layout": r["layout"] or None,
                             "cause": "SIZE" if r["node_word"] == "SIZE" else None}
     records.write_json(os.path.join(a.model, entry.CHECK_SAMPLE_PLAN), dict(rec, third_level=third_level_planned(a, rows, cs)))
     return [r for r in rows if r["node_word"] != "SIZE"], cs
+
+
+def second_build_refused(a, sha):
+    """P10BC-R117 MINOR-5: a sampled model's second mesh step refused (--second, its folder): that build.json's check_sample
+    (this model's, this sample's: SHA) read by mesh_refusal -> {folder, refusal}; the first build is then planned with its
+    record's cause CHECK-SAMPLE-MESH, never silently without its sample. Refused (CHECK-SAMPLE): another model's or sample's
+    second build, or one the mesh step did not refuse (that build is the one planned)."""
+    b = entry.load(os.path.join(a.second, "build.json"))
+    c = b.get("check_sample") or {}
+    if c.get("first") != os.path.abspath(a.model) or c.get("sample_sha256") != sha:
+        raise StepRefused("CHECK-SAMPLE: %s is not a second build of %s by %s" % (a.second, a.model, a.check_sample))
+    why = mesh_refusal(b)
+    if why is None:
+        raise StepRefused("CHECK-SAMPLE: the second build %s was not refused: it is the one planned" % a.second)
+    return {"folder": a.second, "refusal": why}
 
 
 def third_level_planned(a, rows, cs):
@@ -501,6 +529,8 @@ def parser():
                                      help="the chip's gap check sample (step gapsample; default: the leg planned)")
     sub.choices["plan"].add_argument("--check-sample", default=None, type=os.path.abspath,
                                      help="the rebuild's check sample (step checksample; P10BC-R104 (3))")
+    sub.choices["plan"].add_argument("--second", default=None, type=os.path.abspath,
+                                     help="with --check-sample: a sampled model's refused second build (P10BC-R117)")
     c = sub.add_parser("countsample", help="the count check sample of one chip (its models in build order; P10BC-R87)")
     c.add_argument("models", nargs="+", type=os.path.abspath)
     c.add_argument("--out", required=True, type=os.path.abspath)

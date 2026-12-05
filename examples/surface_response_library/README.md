@@ -202,8 +202,9 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     # the third level cr4 over the cell cap (G8 alone) not built, CAP, else by its gates: never the model's cause)
     configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
-    plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--check-sample CHECK.json]
-    # (P10BC-R104 (3): with the sample, DIR/check-sample-plan.json: a second build's legs and causes, else NOT SAMPLED)
+    plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--check-sample CHECK.json [--second DIR2]]
+    # (P10BC-R104 (3): with the sample, DIR/check-sample-plan.json: a second build's legs and causes, else NOT SAMPLED;
+    # a sampled model whose second mesh step was refused: its first build DIR with --second DIR2, CHECK-SAMPLE-MESH)
       (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
     entry     --problem P.json --plan-row ROW --legs LEGS --basis DIR/drive/basis.npz --target T
     recheck   --model DIR                                               # after the runs

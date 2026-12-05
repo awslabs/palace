@@ -302,6 +302,31 @@ class TheRecord(unittest.TestCase):
             self.assertEqual((w, ol["thick-order5"]["cause"], ol["thick-order3"]["cause"], ol["thick-order5"]["types"]),
                              ("STORED", *want, {}))
 
+    def test_a_refused_second_mesh_step_plans_the_first_build_named_check_sample_mesh_and_stores_it(self):
+        """P10BC-R117 MINOR-5: a sampled model whose second build's meshes differ: its first build planned with --second,
+        its record CHECK-SAMPLE-MESH (never silently one model fewer); refused without it or with a second build not refused."""
+        f, pf, _ = se.write_model(os.path.join(self.tmp, "f"), ("base", "cr2"))
+        smp = entry.load(self.sample)
+        smp["models"][0]["model"] = f
+        se.dump(self.sample, smp)
+        b = entry.load(os.path.join(self.s, "build.json"))
+        b["check_sample"].update(first=f, sample_sha256=entry.entrycheck.sha256(self.sample), meshes_differ=["thick-base"])
+        se.dump(os.path.join(self.s, "build.json"), b)
+        cmd = ["plan", "--model", f, "--problem", pf, "--prefix", "x", "--form", "THEORY", "--check-sample", self.sample]
+        self.assertEqual((run(cmd)[0], run(cmd[:-2] + ["--second", self.s])[0]), (2, 2))   # a sampled model's first build
+        rc, out = run(cmd + ["--second", self.s])
+        self.assertEqual(rc, 0, out)
+        rec = entry.load(os.path.join(f, entry.CHECK_SAMPLE_PLAN))
+        why = "CHECK-SAMPLE-MESH: 1 of the first build's meshes differ: thick-base"
+        self.assertEqual((rec["cause"], rec["second"], rec["sampled"]), ("CHECK-SAMPLE-MESH", {"folder": self.s, "refusal": why}, True))
+        w, c, _ = self.write({"thick-r": "DONE", "thick-r2": "DONE"}, 1, f, pf)
+        self.assertEqual((w, c["check_sample"]["cause"], c["check_sample"]["second"]["refusal"]), ("STORED", "CHECK-SAMPLE-MESH", why))
+        b["check_sample"]["meshes_differ"] = []
+        se.dump(os.path.join(self.s, "build.json"), b)
+        os.remove(os.path.join(f, "build-list.tsv"))
+        rc, out = run(cmd + ["--second", self.s])
+        self.assertEqual((rc, "was not refused" in " ".join(out)), (2, True))
+
     def test_a_third_level_not_made_size_is_named_and_the_entry_stored(self):
         """P10BC-R117 MAJOR-1: a third level above the node table: its leg not made, the reason SIZE, the entry stored."""
         e0 = self.write({"thick-r": "DONE", "thick-r2": "DONE"})[2]["npz_sha256"]
