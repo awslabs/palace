@@ -127,7 +127,7 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
   const StationSmpInputs in = InputsOf(f, doc);
   const auto &rows = doc.at("stations");
   REQUIRE(rows.size() == f.stations.claim.size());
-  REQUIRE(rows.size() == 90);  // 77 + the 13 thresholds of P6-R89 F2 (names T-...)
+  REQUIRE(rows.size() == 91);  // 77 + the 14 thresholds of P6-R89 F2 and F-b (names T-...)
   std::map<std::string, int> words;
   for (std::size_t k = 0; k < rows.size(); k++)
   {
@@ -149,7 +149,9 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
                               // REFUSED:s_hi (a cell end not finite, m2) and the members
   CHECK(words[""] == 21);     // 8 forms, each walked both ways, and 5 thresholds' members
   CHECK(words["FRAME-NZ"] == 3);
-  CHECK((words["REFUSED:s_lo"] == 2 && words["REFUSED:s_hi"] == 1));
+  // REFUSED:s_lo: also a cell end not finite with kap = kR = NaN (the narrow check's F-b:
+  // _skip's order, the cell before NOT-SECTION).
+  CHECK((words["REFUSED:s_lo"] == 3 && words["REFUSED:s_hi"] == 1));
 }
 
 TEST_CASE(

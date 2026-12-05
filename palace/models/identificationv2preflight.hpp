@@ -53,14 +53,16 @@ inline constexpr std::array<std::string_view, 1> kPreflightPassDumpNames = {
 
 // THE FACES OF THE METAL SHEETS (ruling P6-R96 Q1): per kept triangle of P1's
 // classification (CSR off), the words of its gathered METAL copies: the sign of the z of
-// the winding's normal (out of element[0]) and the materials of its two volumes (-1 none).
-// A copy with a corner of no welded node (WeldedNodeOf within tau_id) or of no kept
-// triangle is counted, never read; one of zero normal z is counted too (no word).
+// the winding's normal (out of element[0]; by the exact turn test) and the materials of its
+// two volumes (-1 none); a crack's two copies joined into one face (JoinCrackCopies,
+// P6-R104; counted in joined). A copy with a corner of no welded node (WeldedNodeOf within
+// tau_id) or of no kept triangle is counted, never read; one whose normal's z is exactly 0
+// or whose corners lie outside the exact test's domain is counted too (no word).
 struct SheetFaces
 {
   std::vector<std::int64_t> off;
   std::vector<SheetFace> face;
-  std::int64_t unwelded = 0, not_kept = 0, vertical = 0;
+  std::int64_t unwelded = 0, not_kept = 0, vertical = 0, joined = 0;
 };
 SheetFaces SheetFacesOf(const BoundaryTriangles &gathered, const EdgeClassification &c,
                         double tau_id);
@@ -88,7 +90,7 @@ struct PreflightProblem
   std::int64_t owner = -1;
   std::uint8_t family = 0;
   std::int64_t weight_pm = 0;
-  std::int32_t layer = -1;
+  std::int32_t layer = -1, facing_layer = -1;
   int side = 0;
   double z0_um = 0.0, zf_um = 0.0;
   Problem3D problem;
@@ -104,7 +106,8 @@ struct PreflightProblem
 struct PreflightCounts
 {
   OwnerCounts owners;
-  std::int64_t no_owner = 0, no_subcluster = 0, faces_two = 0, faces_one = 0;
+  std::int64_t no_owner = 0, no_subcluster = 0, faces_two = 0, faces_one = 0,
+               cracks_joined = 0;
   std::array<std::int64_t, 2> formed{};
   std::int64_t layers_two_sides = 0;
 };
@@ -129,7 +132,10 @@ struct PreflightStageInput
 // THE STAGE's RESULT: the formed problems in owner order; the counts; per layer (P5's
 // layer ids) its z in identification units and its WHOLE-SHEET reading (SheetSideOf on
 // every face of the layer: the station record's side, a count for the 3D owners); the
-// refusal (empty, or NO-PROFILE / PROFILE-UNIT: then nothing is formed, P6-R98 (1), (2)).
+// refusal (empty, or NO-PROFILE / PROFILE-UNIT: then nothing is formed, P6-R98 (1), (2));
+// for the wiring (a4, P6-R102 G1): per owner list row its fate (kFateNoProblem: no cut
+// problem of it; else its OwnerOutcome, or kFateNoSubCluster) and per layer a1's sheet.
+inline constexpr std::int8_t kFateNoProblem = -1, kFateNoSubCluster = 7;
 struct PreflightStageResult
 {
   std::vector<PreflightProblem> problems;
@@ -141,9 +147,15 @@ struct PreflightStageResult
   std::vector<std::int64_t> null_side_stations;
   std::vector<double> null_side_length_R;
   std::string refusal;
+  std::vector<std::int8_t> owner_fate;
+  std::vector<PlanSheet> sheets;
   double seconds = 0.0;
 };
 void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out);
+// A formed problem's device side in um (P6-R96 Q3): S as handed (x to_um), the kept pieces'
+// ends, z0 and zf, and the weight, S's length in integer pm (rint, at least 1; a length of
+// 2^62 pm or more throws std::logic_error).
+void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p);
 
 // THE PREFLIGHT's FILES (note 11.1; P6p CONTRACT 2; problem3d.py's read_preflight):
 // preflight.json (preflight_version 1, mesh_sha256, config_sha256, R_um the literal, t_R,
@@ -202,6 +214,7 @@ struct PreflightWrite
 {
   std::map<std::string, std::string> preflight, record;
   bool in_pass = false;
+  PreflightStageResult stage;  // the stage's result, for the wiring (a4)
 };
 std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStageInput &in,
                                  const std::map<std::string, std::string> &pass_files,

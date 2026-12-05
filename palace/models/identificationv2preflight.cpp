@@ -17,6 +17,7 @@
 #include "models/identificationv2.hpp"
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2lookup.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2sha256.hpp"
 #include "models/identificationv2splitstage.hpp"
@@ -78,24 +79,44 @@ SheetFaces SheetFacesOf(const BoundaryTriangles &gathered, const EdgeClassificat
       out.not_kept++;
       continue;
     }
-    // The z of (b - a) x (c - a) in the winding as gathered: its sign is the normal's.
-    const double nz = (x[3] - x[0]) * (x[7] - x[1]) - (x[4] - x[1]) * (x[6] - x[0]);
-    if (nz == 0.0)
+    // The sign of the z of (b - a) x (c - a) in the winding as gathered, exactly (the turn
+    // at b: (b - a) x (c - b) has the same z); 0, or a corner outside the exact domain: no
+    // word.
+    int nz = 0;
+    try
+    {
+      nz = ExactTurnSign(x, x + 3, x + 6);
+    }
+    catch (const LookupInputError &)
+    {
+      nz = 0;
+    }
+    if (nz == 0)
     {
       out.vertical++;
       continue;
     }
     found.push_back({*it,
-                     {static_cast<std::int8_t>(nz > 0.0 ? 1 : -1), gathered.material[2 * i],
+                     {static_cast<std::int8_t>(nz), gathered.material[2 * i],
                       gathered.material[2 * i + 1]}});
   }
   std::stable_sort(found.begin(), found.end(),
                    [](const auto &a, const auto &b) { return a.first < b.first; });
   out.off.assign(c.triangle.size() + 1, 0);
-  for (const auto &[t, f] : found)
+  for (std::size_t i = 0, j = 0; i < found.size(); i = j)
   {
-    out.off[t + 1]++;
-    out.face.push_back(f);
+    std::vector<SheetFace> copies;
+    for (j = i; j < found.size() && found[j].first == found[i].first; j++)
+    {
+      copies.push_back(found[j].second);
+    }
+    bool joined = false;
+    for (const SheetFace &f : JoinCrackCopies(copies, joined))
+    {
+      out.off[found[i].first + 1]++;
+      out.face.push_back(f);
+    }
+    out.joined += joined ? 1 : 0;
   }
   std::partial_sum(out.off.begin(), out.off.end(), out.off.begin());
   return out;
@@ -161,10 +182,12 @@ std::int32_t LayerAt(const std::vector<double> &layer_z, double z)
   return -1;
 }
 
+}  // namespace
+
 // The device side of a formed problem in um: S (the owned stretch), the kept pieces' A
 // then B (ProblemOf's own rows: KeptPieces), the weight (S's length in integer pm, at least
 // 1: a count formed in double and tested against its type).
-void DeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p)
+void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p)
 {
   const double k = cp.to_um;
   double length_um = 0.0;
@@ -194,6 +217,9 @@ void DeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p)
   p.z0_um = cp.z0 * k;
   p.zf_um = cp.zf * k;
 }
+
+namespace
+{
 
 // An array's .npy bytes: C order, little-endian, the values' own bits.
 template <typename T>
@@ -238,6 +264,7 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
   const EdgeClassification &c = *sp.classification;
   const KeptDevice &kept = in.device->device;
   const SheetFaces faces = SheetFacesOf(*in.gathered, c, in.tau_id);
+  out.counts.cracks_joined = faces.joined;
   // THE WHOLE-SHEET READING of every layer (the station record's side; a count here).
   out.layer_z = sp.layer_z;
   std::vector<std::vector<SheetFace>> on_layer(sp.layer_z.size());
@@ -277,7 +304,8 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     return;
   }
-  std::vector<PlanSheet> sheets;
+  out.owner_fate.assign(sr.owners.list.tier.size(), kFateNoProblem);
+  std::vector<PlanSheet> &sheets = out.sheets;
   for (std::size_t l = 0; l < sp.layer_z.size(); l++)
   {
     sheets.push_back(SheetOf(sp.chains, in.device->metal.conductors.conductor_of_subedge,
@@ -309,6 +337,7 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
       if (kind < 0 && !m->loop_model && !(flags & split::kOwnerStationCheck))
       {
         out.counts.no_subcluster++;
+        out.owner_fate.at(cp.owner) = kFateNoSubCluster;
         continue;
       }
       pin.kind = static_cast<std::uint8_t>(std::max(kind, 0));
@@ -329,6 +358,7 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
                                                   p.problem, side, out.counts.owners);
     out.counts.faces_two += side.below + side.above + side.none;
     out.counts.faces_one += side.one_volume;
+    out.owner_fate.at(cp.owner) = static_cast<std::int8_t>(outcome);
     if (outcome != OwnerOutcome::kFormed)
     {
       continue;
@@ -336,8 +366,9 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
     p.owner = cp.owner;
     p.family = is_corner ? 0 : 1;
     p.layer = own;
+    p.facing_layer = facing;
     p.side = side.side;
-    DeviceSide(cp, in.R, p);
+    PreflightDeviceSide(cp, in.R, p);
     out.counts.formed[p.family]++;
     out.problems.push_back(std::move(p));
   }
@@ -591,12 +622,13 @@ std::string PreflightStageLine(const PreflightStageResult &r, const std::string 
       "{:d}, S-DEGENERATE {:d}, DOMAIN {:d}, SHEET-SIDE {:d}; corner cuts of no owner "
       "{:d}, "
       "NO-SUB-CLUSTER {:d}; faces inside the cuts: {:d} of two volumes read, {:d} of one "
-      "skipped; whole-sheet sides: {}; layers with both local sides {:d} (such a layer is "
+      "skipped; cracks joined (two copies of one volume each) {:d}; whole-sheet sides: {}; "
+      "layers with both local sides {:d} (such a layer is "
       "two sheets of preflight.json); written: {}; {:.3f} s\n",
       r.refusal.empty() ? "formed" : "REFUSED " + r.refusal, r.counts.formed[0],
       r.counts.formed[1], o[1], r.counts.owners.open_face, o[2], o[3], o[4], o[5], o[6],
       r.counts.no_owner, r.counts.no_subcluster, r.counts.faces_two, r.counts.faces_one,
-      sides, r.counts.layers_two_sides, written, r.seconds);
+      r.counts.cracks_joined, sides, r.counts.layers_two_sides, written, r.seconds);
 }
 
 std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStageInput &in,
@@ -647,6 +679,7 @@ std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStage
           }
         }
         lines = PreflightStageLine(r, written);
+        write.stage = std::move(r);
       });
   if (!stop.empty() || refused.empty() || !seam.preflight_only)
   {

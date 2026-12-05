@@ -196,6 +196,10 @@ std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
 // 0) when both are 0. O in um.
 ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in,
                        Problem3D &out);
+// A READING's COORDINATE (R) AS WRITTEN (P6-R89 (b)): a non-zero value of magnitude below
+// 2^-100 (below the input domain: the round-off of a design's cos / sin) is +0.0, of either
+// sign; any other value, 2^-100 itself among them, is itself.
+double FlushBelowDomain(double v);
 // The pieces of a cut ProblemOf keeps (longer than 1e-9 R; R in identification units), by
 // their index in P5's order: the problem's k_lab rows, and the preflight's d_ab rows.
 std::vector<std::size_t> KeptPieces(const split::CutProblem &cp, double R);
@@ -219,6 +223,14 @@ struct SheetSideRead
 };
 SheetSideRead SheetSideOf(std::span<const SheetFace> faces,
                           const std::function<std::array<double, 3>(int)> &permittivity);
+// THE TWO SIDES OF A CRACK (ruling P6-R104; a mesh cracked along its metal by
+// Model.CrackInternalBoundaryElements): the gathered metal copies of ONE kept triangle.
+// Exactly two copies, each of one volume (m1 < 0), with opposite normals along z, are the
+// crack's two sides and become ONE face of two volumes: nz +1, m0 the volume of the copy
+// whose outward normal points up (its volume lies below), m1 the other copy's. Any other
+// set of copies is returned as it is (one-volume copies are then skipped by SheetSideOf).
+// joined: whether the two were joined.
+std::vector<SheetFace> JoinCrackCopies(std::span<const SheetFace> copies, bool &joined);
 // A 3D OWNER'S CUT FORMED OR LEFT RAW (note 8.1; P5-R33, P6-R35, P6-R81, P6-R82), counted
 // by its first cause: STATION-CHECK (the owner's OwnerList.flags bit 3, ClaimSet's
 // kClaimStationCheck by P5-R33: RAW as a whole, no problem, no lookup; of those, OPEN-FACE

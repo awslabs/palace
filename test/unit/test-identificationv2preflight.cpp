@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -221,6 +223,32 @@ TEST_CASE(
   REQUIRE(wide.size() == 2);
   const SheetSideRead both = SheetSideOf(wide, PlantedPermittivity);
   CHECK((both.side == 0 && both.below == 1 && both.above == 1));
+}
+
+TEST_CASE("IdentificationV2 preflight THE WEIGHT: the owned length in integer pm, the mesh "
+          "unit applied (P6-R96 Q3)",
+          "[identificationv2][Serial]")
+{
+  split::CutProblem cp;
+  cp.to_um = 1e3;  // a mesh in mm: S of 5 um and 1.5 um, a repeated node adds nothing
+  cp.S = {{{0.0, 0.0}, {3e-3, 4e-3}, {3e-3, 4e-3}}, {{1.0, 1.0}, {1.0, 1.0 + 1.5e-3}}};
+  cp.z0 = 2e-3;
+  PreflightProblem p;
+  PreflightDeviceSide(cp, 1.0, p);
+  CHECK(p.weight_pm == 6500000);
+  CHECK((p.z0_um == 2.0 && std::isnan(p.zf_um)));
+  REQUIRE(p.S_um.size() == 2);
+  CHECK((p.S_um[0].size() == 3 && p.S_um[1].size() == 2 && p.ab_um.empty()));
+  // Below half a pm the weight is 1, never 0; at 2^62 pm or beyond, a named error.
+  cp.to_um = 1.0;
+  cp.S = {{{0.0, 0.0}, {1e-13, 0.0}}};
+  PreflightDeviceSide(cp, 1.0, p = PreflightProblem{});
+  CHECK(p.weight_pm == 1);
+  cp.S = {{{0.0, 0.0}, {5e12, 0.0}}};
+  CHECK_THROWS_AS(PreflightDeviceSide(cp, 1.0, p = PreflightProblem{}), std::logic_error);
+  cp.S = {{{0.0, 0.0}, {4e12, 0.0}}};
+  PreflightDeviceSide(cp, 1.0, p = PreflightProblem{});
+  CHECK(p.weight_pm == 4000000000000000000);
 }
 
 TEST_CASE("IdentificationV2 preflight A CORNER's KIND by its sub-clusters (base 13's "

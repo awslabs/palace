@@ -643,7 +643,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `owners.npz`, in the form `keys/problem3d.py` reads) and a station record beside the
     station file; owners left raw are counted by cause in one line. A PreflightOnly run
     with no profile in micrometres in the library index, or whose files exceed the form,
-    stops by name; any other run prints the line. Nothing is served or applied.
+    stops by name; any other run prints the line. Nothing is served or applied. On a mesh
+    cracked along its metal (`Model.CrackInternalBoundaryElements`) a sheet's side is read
+    from the crack's two copies of one kept triangle joined into one face of two volumes
+    (`identv2::JoinCrackCopies`, ruling P6-R104; counted in the line), each copy's normal by
+    the exact turn test; a problem's input that is not finite is refused by name.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

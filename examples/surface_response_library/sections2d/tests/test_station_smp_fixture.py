@@ -25,7 +25,8 @@ THRESHOLDS = {"T-ring-at-2.7R": "WALL", "T-ring-below-2.7R": "", "T-rate-at-GAMM
               "T-rate-above-GAMMA_MAX": "WALL-RATE", "T-floor-at-q": "WALL-FLOOR", "T-far-end-at-q": "WALL-NOT-STEP",
               "T-interval-of-one-quantum": "", "T-facing-at-a": "", "T-facing-below-a": "",
               "T-facing-on-the-own-sheet": "REFUSED:h_facing", "T-cell-lo-not-finite": "REFUSED:s_lo",
-              "T-cell-hi-not-finite": "REFUSED:s_hi", "T-cell-both-not-finite": "REFUSED:s_lo"}
+              "T-cell-hi-not-finite": "REFUSED:s_hi", "T-cell-both-not-finite": "REFUSED:s_lo",
+              "T-cell-lo-not-finite-NOT-SECTION": "REFUSED:s_lo"}
 
 
 def _recorder():
@@ -76,7 +77,7 @@ class TestStationSmpFixture(unittest.TestCase):
         self.assertEqual({n: rows[n]["cause"] for n in THRESHOLDS}, THRESHOLDS)
         self.assertNotEqual(rows["T-facing-at-a"]["bytes"], rows["T-facing-below-a"]["bytes"])
         self.assertIn('"facing":null', rows["T-facing-at-a"]["bytes"])
-        self.assertEqual([rows[n]["weight_pm"] for n in THRESHOLDS if "cell" in n], [0, 0, 0])
+        self.assertEqual([rows[n]["weight_pm"] for n in THRESHOLDS if "cell" in n], [0, 0, 0, 0])
 
 
 if __name__ == "__main__":
