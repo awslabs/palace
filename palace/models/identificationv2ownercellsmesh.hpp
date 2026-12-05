@@ -69,12 +69,17 @@ std::vector<TargetEntry> OwnerCellsTargetsOf(const IoData &iodata,
 // nodes, xi = P5's kept arclength q bit for bit (a loop's length its last q), n_metal of
 // kept piece k = P1's n_metal of its sub-edge (P5's n_metal0 rule); R and delta = P5's
 // tau_id.
+// P4-R43 (1): an open chain's first or last span end within tau_id of its end node's xi
+// takes the chain's own number (counted: chain_end_ulp, the largest gap chain_end_gap);
+// whole_loop_multi counts the WHOLE_LOOP rows of several spans (P4-R43 (2)).
 struct OwnerCellsRootInput
 {
   std::vector<OwnerRecord> owners;
   std::vector<std::uint8_t> raw;
   std::vector<KeptChain> chains;
   double R = 0.0, delta = 0.0;
+  std::int64_t chain_end_ulp = 0, whole_loop_multi = 0;
+  double chain_end_gap = 0.0;
 };
 OwnerCellsRootInput OwnerCellsRootInputOf(const EdgeClassification &classification,
                                           const std::vector<split::SplitChain> &chains,
@@ -125,7 +130,8 @@ std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
 // LEDGER CLOSES per entry: the labels' areas of slot e sum to its kLabelFace area to
 // round-off.
 inline constexpr std::int32_t kLabelRawStationCheck = -4, kLabelRawOpenFace = -5,
-                              kLabelCurved = -6, kLabelFace = -7;
+                              kLabelCurved = -6, kLabelFace = -7, kLabelRawPartition = -8,
+                              kLabelRawKeyTie = -9;
 
 // A BOXED ENTRY'S CROSSING OWNER (6.4, 6.5; P4-R41 (1)): an owner whose copies lie both
 // inside and outside the box, and the cause it is counted by: NO-STATION-DOMAIN (T1, no D),
@@ -140,7 +146,9 @@ enum class CrossingCause : std::uint8_t
   kRawOpenFace = 3,
   kStationsClassed = 4,
   kBoxEntry = 5,
-  kRawUndeclared = 6
+  kRawUndeclared = 6,
+  kRawPartition = 7,
+  kRawKeyTie = 8
 };
 struct CrossingOwner
 {
@@ -152,15 +160,18 @@ struct CrossingOwner
 
 // THE STAGE'S COUNTS (global; the line and the manifest): target elements, those counted
 // CURVED-TARGET-ELEMENT and QUAD-BILINEAR, the subdivision's leaves, cut leaves, split
-// roots, area-check splits, uncertified leaves and samples, the raw owners by cause, the
-// crossing owners by cause.
+// roots, area-check splits, uncertified leaves and samples, the exact cuts the area net
+// refused (P4-R44) and the leaves the site premise refused (P4-R45) with the uncertified
+// leaves of each cause, the raw owners by cause, the crossing owners by cause.
 struct OwnerCellsCounts
 {
   std::int64_t owners = 0, segments = 0, elements = 0, curved = 0, bilinear = 0;
   std::int64_t leaves = 0, cut_leaves = 0, split_roots = 0, area_check_splits = 0;
+  std::int64_t net_splits = 0, premise_splits = 0, uncertified_net = 0,
+               uncertified_premise = 0;
   std::int64_t uncertified_leaves = 0, samples = 0, raw_station_check = 0,
                raw_open_face = 0;
-  std::array<std::int64_t, 7> crossing{};
+  std::array<std::int64_t, 9> crossing{};
 };
 
 // THE OWNER GEOMETRY ON EVERY RANK (design note 8.1, 8.4 (1)): the root's ONE computation
@@ -168,12 +179,21 @@ struct OwnerCellsCounts
 // for bit; per canonical index its owner row, tier and flags bits 3-4. A list's stop
 // (OWNER-LIST-PARTITION, CANONICAL-KEY-TIE) is the root's and reaches every rank with it.
 // root: the root's input (nullptr on the other ranks). Collective.
+// raw: P5's flags bits 3-4 and, P4-R43 (3), bit 5 OWNER-LIST-PARTITION (a span on a chain
+// failing the load check alone) and bit 6 CANONICAL-KEY-TIE; their counts on the root.
+inline constexpr std::uint8_t kRawPartition = 32, kRawKeyTie = 64;
 struct BroadcastGeometry
 {
   NamedStop stop;
   OwnerGeometry g;
   std::vector<std::int32_t> row;
   std::vector<std::uint8_t> tier, raw;
+  std::int64_t partition_chains = 0, partition_owners = 0, key_tie_owners = 0;
+  double partition_length_nm = 0.0;
+  // The root input's P4-R43 (1), (2) counts (CHAIN-END-ULP, its largest gap in nm; the
+  // WHOLE_LOOP rows of several spans), for the line and the dump.
+  std::int64_t chain_end_ulp = 0, whole_loop_multi = 0;
+  double chain_end_gap_nm = 0.0;
 };
 BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInput *root,
                                          double nm_per_unit);
@@ -242,7 +262,8 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
 
 // The stage's one line (the counts by cause; the largest closure per entry relative to
 // |F|).
-std::string OwnerCellsLine(const std::vector<TargetEntry> &entries,
+std::string OwnerCellsLine(const BroadcastGeometry &geometry,
+                           const std::vector<TargetEntry> &entries,
                            const OwnerCellsResult &result);
 
 // THE STAGE AT THE SEAM (design note 8.6, 11 commit 5; P4-R41, P4-R42): on every rank after

@@ -59,21 +59,31 @@ struct ElementPart
   CutPart cut;
 };
 
-// An uncertified leaf (4.5 (ii), 4.7): its vertices in the face frame, its area and the
+// An uncertified leaf (4.5 (ii), 4.7): its vertices in the face frame, its area, the
 // owners within reach of it (U_o: an owner segment at d with d - r_L < R + delta from its
-// centroid).
+// centroid) and why its own cut was not exact: kFloor (4.5: no exact cut of its sites),
+// kAreaNet (P4-R44: its exact cut's parts did not sum to it), kSitePremise (P4-R45: a
+// kept node without an incident candidate segment inside the candidates' range).
+enum class UncertifiedCause : std::int8_t
+{
+  kFloor,
+  kAreaNet,
+  kSitePremise
+};
 struct UncertifiedLeaf
 {
   std::int32_t triangle = 0;
   std::array<Point2, 3> v{};
   double area = 0.0;
   std::vector<std::int32_t> owners;
+  UncertifiedCause cause = UncertifiedCause::kFloor;
 };
 
 // The element's certified subdivision: its triangles' frames and roots (the triangle in
 // its frame, counter-clockwise), the parts, the uncertified leaves and the counts (every
 // leaf tested, the leaves cut exactly, the roots split, the leaves split by 4.3b's area
-// check).
+// check, the exact cuts refused by the area net (P4-R44) and the leaves refused by the
+// site premise (P4-R45)).
 struct ElementCells
 {
   NamedStop stop;
@@ -82,6 +92,7 @@ struct ElementCells
   std::vector<ElementPart> parts;
   std::vector<UncertifiedLeaf> uncertified;
   std::int64_t leaves = 0, cut_leaves = 0, split_roots = 0, area_check_splits = 0;
+  std::int64_t net_splits = 0, premise_splits = 0;
 };
 
 // THE CERTIFIED SUBDIVISION (design note 4.2): per flat triangle, its candidate owner
@@ -90,8 +101,11 @@ struct ElementCells
 // >= R + delta); ONE OWNER (d1 + r_L < R - delta and d1 + r_L + delta <= d2 - r_L, d2 over
 // the ACTIVE sites of another owner); a leaf in an owner wall or wedge plane whose two
 // owners are the only active ones, inside N: whole to the + side as TIE (C29); else the
-// exact cut of its at most two active sites, or of the pieces of 4.3b's fans; else split
-// while its longest edge exceeds tau_int = kLeafFloorOverR R; else UNCERTIFIED.
+// exact cut of its at most two active sites, or of the pieces of 4.3b's fans, taken only
+// where its parts' signed areas sum to the leaf within delta x its perimeter (THE AREA NET,
+// P4-R44) and no kept node in the window lacks an incident candidate segment inside the
+// find's range (P4-R45; beyond it such a node is not active); else split while its longest
+// edge exceeds tau_int = kLeafFloorOverR R; else UNCERTIFIED (with its cause).
 ElementCells SubdivideElement(std::span<const Point3> vertices, int order,
                               const OwnerGeometry &g, const SegmentGrid &grid);
 

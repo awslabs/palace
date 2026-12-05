@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <type_traits>
@@ -112,6 +113,32 @@ OwnerCellsRootInput OwnerCellsRootInputOf(const EdgeClassification &classificati
   {
     in.raw.push_back(
         static_cast<std::uint8_t>(f & (split::kOwnerStationCheck | split::kOwnerOpenFace)));
+  }
+  // P4-R43 (1), CHAIN-END-ULP: an open chain's first or last span end within tau_id of its
+  // end node's xi IS that end: the chain's own number replaces the list's (no two paths are
+  // compared for equality). Counted with the largest gap.
+  for (auto &o : in.owners)
+  {
+    in.whole_loop_multi += (o.spans.size() > 1 && o.whole_loop) ? 1 : 0;
+    for (auto &sp : o.spans)
+    {
+      const auto c = static_cast<std::size_t>(sp.chain);
+      if (sp.chain < 0 || c >= in.chains.size() || in.chains[c].closed)
+      {
+        continue;
+      }
+      for (const auto [end, xi] : {std::pair{&sp.t0, in.chains[c].xi.front()},
+                                   std::pair{&sp.t1, in.chains[c].xi.back()}})
+      {
+        const double gap = std::abs(*end - xi);
+        if (gap > 0.0 && gap <= tau_id)
+        {
+          *end = xi;
+          in.chain_end_ulp++;
+          in.chain_end_gap = std::max(in.chain_end_gap, gap);
+        }
+      }
+    }
   }
   return in;
 }
@@ -255,6 +282,165 @@ void BroadcastText(std::string &s, MPI_Comm comm)
 
 }  // namespace
 
+namespace
+{
+
+// P4-R43 (3): the chains whose own spans fail the load check alone (every owner's spans on
+// the chain, renumbered to chain 0); every owner holding a span on one is RAW (bit 5), as
+// an owner with a span on no chain (the span dropped) or a WHOLE_LOOP row without a
+// whole-loop span. Counted with the failing chains' length in nm.
+void MarkPartitionRaw(std::vector<OwnerRecord> &owners,
+                      const std::vector<KeptChain> &chains, double nm_per_unit,
+                      std::vector<std::uint8_t> &raw, BroadcastGeometry &out)
+{
+  std::vector<std::vector<std::size_t>> on(chains.size());
+  for (std::size_t o = 0; o < owners.size(); o++)
+  {
+    auto &sp = owners[o].spans;
+    const auto off =
+        std::remove_if(sp.begin(), sp.end(), [&](const Span &s)
+                       { return s.chain < 0 || std::size_t(s.chain) >= chains.size(); });
+    const bool whole = std::any_of(sp.begin(), off, [](const Span &s) { return s.whole; });
+    raw[o] |= (off != sp.end() || (owners[o].whole_loop && !whole)) ? kRawPartition : 0;
+    sp.erase(off, sp.end());
+    for (const auto &s : sp)
+    {
+      on[static_cast<std::size_t>(s.chain)].push_back(o);
+    }
+  }
+  for (std::size_t c = 0; c < chains.size(); c++)
+  {
+    std::sort(on[c].begin(), on[c].end());
+    on[c].erase(std::unique(on[c].begin(), on[c].end()), on[c].end());
+    std::vector<OwnerRecord> sub;
+    for (const std::size_t o : on[c])
+    {
+      OwnerRecord r = owners[o];
+      r.spans.clear();
+      r.whole_loop = false;
+      for (Span s : owners[o].spans)
+      {
+        if (std::size_t(s.chain) == c)
+        {
+          r.whole_loop = r.whole_loop || s.whole;
+          s.chain = 0;
+          r.spans.push_back(s);
+        }
+      }
+      sub.push_back(std::move(r));
+    }
+    if (!CheckOwnerListPartition(sub, std::span(&chains[c], 1), nm_per_unit).ok)
+    {
+      out.partition_chains++;
+      out.partition_length_nm += chains[c].length * nm_per_unit;
+      for (const std::size_t o : on[c])
+      {
+        raw[o] |= kRawPartition;
+      }
+    }
+  }
+  out.partition_owners = std::count_if(raw.begin(), raw.end(), [](std::uint8_t r)
+                                       { return (r & kRawPartition) != 0; });
+}
+
+// P4-R43 (3): THE CANONICAL ORDER WITH A FULL KEY TIE: the rows in KeyLess order, a full
+// tie broken by P5's row (a stable sort); every tied owner RAW (bit 6, CANONICAL-KEY-TIE).
+CanonicalOrder OrderWithTies(const std::vector<OwnerKey> &keys,
+                             std::vector<std::uint8_t> &raw, BroadcastGeometry &out)
+{
+  CanonicalOrder order;
+  order.row.resize(keys.size());
+  std::iota(order.row.begin(), order.row.end(), 0);
+  std::stable_sort(order.row.begin(), order.row.end(), [&](std::int32_t a, std::int32_t b)
+                   { return KeyLess(keys[std::size_t(a)], keys[std::size_t(b)]); });
+  order.index.assign(keys.size(), -1);
+  for (std::size_t k = 0; k < keys.size(); k++)
+  {
+    order.index[std::size_t(order.row[k])] = static_cast<std::int32_t>(k);
+    if (k > 0 &&
+        !KeyLess(keys[std::size_t(order.row[k - 1])], keys[std::size_t(order.row[k])]))
+    {
+      raw[std::size_t(order.row[k - 1])] |= kRawKeyTie;
+      raw[std::size_t(order.row[k])] |= kRawKeyTie;
+    }
+  }
+  out.key_tie_owners = std::count_if(raw.begin(), raw.end(),
+                                     [](std::uint8_t r) { return (r & kRawKeyTie) != 0; });
+  return order;
+}
+
+}  // namespace
+
+namespace
+{
+
+// THE ROOT'S ONE COMPUTATION (8.1; P4-R43 (3)): the load check, the keys, the canonical
+// order and the owner segments, packed for the broadcast. A load-check failure makes the
+// owners holding a span on a failing chain RAW (bit 5, OWNER-LIST-PARTITION), a full key
+// tie the tied owners (bit 6, CANONICAL-KEY-TIE; the order then breaks the tie by P5's
+// row): counted, never a stop.
+void RootGeometry(const OwnerCellsRootInput &root, double nm_per_unit,
+                  BroadcastGeometry &out, std::vector<std::int64_t> &ints,
+                  std::vector<double> &reals)
+{
+  std::vector<OwnerRecord> owners = root.owners;
+  std::vector<std::uint8_t> raw = root.raw;
+  out.chain_end_ulp = root.chain_end_ulp;
+  out.whole_loop_multi = root.whole_loop_multi;
+  out.chain_end_gap_nm = root.chain_end_gap * nm_per_unit;
+  if (!CheckOwnerListPartition(owners, root.chains, nm_per_unit).ok)
+  {
+    MarkPartitionRaw(owners, root.chains, nm_per_unit, raw, out);
+  }
+  std::vector<OwnerKey> keys;
+  for (const auto &o : owners)
+  {
+    keys.push_back(CanonicalKey(o, root.chains));
+  }
+  CanonicalOrder order = OrderOwners(keys);
+  if (!order.stop.ok)
+  {
+    order = OrderWithTies(keys, raw, out);
+  }
+  const auto segments = BuildOwnerSegments(owners, root.chains, order);
+  ints = {static_cast<std::int64_t>(root.chains.size()),
+          static_cast<std::int64_t>(segments.size()),
+          static_cast<std::int64_t>(order.row.size())};
+  reals = {root.R, root.delta};
+  for (const auto &c : root.chains)
+  {
+    ints.insert(ints.end(), {static_cast<std::int64_t>(c.x.size()), c.closed ? 1 : 0,
+                             static_cast<std::int64_t>(c.n_metal.size())});
+    for (const auto &x : c.x)
+    {
+      reals.insert(reals.end(), x.begin(), x.end());
+    }
+    reals.insert(reals.end(), c.xi.begin(), c.xi.end());
+    reals.push_back(c.length);
+    for (const auto &n : c.n_metal)
+    {
+      reals.insert(reals.end(), n.begin(), n.end());
+    }
+  }
+  for (const auto &s : segments)
+  {
+    ints.insert(ints.end(), {s.chain, s.piece, s.owner});
+    reals.insert(reals.end(), {s.a[0], s.a[1], s.a[2], s.b[0], s.b[1], s.b[2], s.t0, s.t1});
+  }
+  for (const std::int32_t r : order.row)
+  {
+    const OwnerKey &k = keys[static_cast<std::size_t>(r)];
+    ints.insert(ints.end(), {r, static_cast<std::int64_t>(owners[r].tier), raw[r], k.tier});
+    for (const auto &p : {k.p_min, k.direction, k.metal_side})
+    {
+      reals.insert(reals.end(), p.begin(), p.end());
+    }
+    reals.push_back(k.length);
+  }
+}
+
+}  // namespace
+
 BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInput *root,
                                          double nm_per_unit)
 {
@@ -264,57 +450,13 @@ BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInpu
   std::vector<double> reals;
   if (root)
   {
-    out.stop = CheckOwnerListPartition(root->owners, root->chains, nm_per_unit);
-    std::vector<OwnerKey> keys;
-    CanonicalOrder order;
-    if (out.stop.ok)
+    try
     {
-      for (const auto &o : root->owners)
-      {
-        keys.push_back(CanonicalKey(o, root->chains));
-      }
-      order = OrderOwners(keys);
-      out.stop = order.stop;
+      RootGeometry(*root, nm_per_unit, out, ints, reals);
     }
-    if (out.stop.ok)
+    catch (const std::exception &err)
     {
-      const auto segments = BuildOwnerSegments(root->owners, root->chains, order);
-      ints = {static_cast<std::int64_t>(root->chains.size()),
-              static_cast<std::int64_t>(segments.size()),
-              static_cast<std::int64_t>(order.row.size())};
-      reals = {root->R, root->delta};
-      for (const auto &c : root->chains)
-      {
-        ints.insert(ints.end(), {static_cast<std::int64_t>(c.x.size()), c.closed ? 1 : 0,
-                                 static_cast<std::int64_t>(c.n_metal.size())});
-        for (const auto &x : c.x)
-        {
-          reals.insert(reals.end(), x.begin(), x.end());
-        }
-        reals.insert(reals.end(), c.xi.begin(), c.xi.end());
-        reals.push_back(c.length);
-        for (const auto &n : c.n_metal)
-        {
-          reals.insert(reals.end(), n.begin(), n.end());
-        }
-      }
-      for (const auto &s : segments)
-      {
-        ints.insert(ints.end(), {s.chain, s.piece, s.owner});
-        reals.insert(reals.end(),
-                     {s.a[0], s.a[1], s.a[2], s.b[0], s.b[1], s.b[2], s.t0, s.t1});
-      }
-      for (const std::int32_t r : order.row)
-      {
-        const OwnerKey &k = keys[static_cast<std::size_t>(r)];
-        ints.insert(ints.end(), {r, static_cast<std::int64_t>(root->owners[r].tier),
-                                 root->raw[r], k.tier});
-        for (const auto &p : {k.p_min, k.direction, k.metal_side})
-        {
-          reals.insert(reals.end(), p.begin(), p.end());
-        }
-        reals.push_back(k.length);
-      }
+      out.stop = {false, "OWNER-CELLS-DEFECT", err.what()};
     }
   }
   int ok = out.stop.ok ? 1 : 0;
@@ -428,6 +570,8 @@ void BookRaw(std::vector<OwnedSample> &samples, const BroadcastGeometry &geometr
         (q.owner >= 0) ? geometry.raw[static_cast<std::size_t>(q.owner)] : 0;
     q.owner = (raw & split::kOwnerOpenFace)       ? kLabelRawOpenFace
               : (raw & split::kOwnerStationCheck) ? kLabelRawStationCheck
+              : (raw & kRawPartition)             ? kLabelRawPartition
+              : (raw & kRawKeyTie)                ? kLabelRawKeyTie
                                                   : q.owner;
   }
 }
@@ -501,6 +645,13 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
       cn.split_roots += cells.split_roots;
       cn.area_check_splits += cells.area_check_splits;
       cn.uncertified_leaves += static_cast<std::int64_t>(cells.uncertified.size());
+      cn.net_splits += cells.net_splits;
+      cn.premise_splits += cells.premise_splits;
+      for (const auto &u : cells.uncertified)
+      {
+        cn.uncertified_net += (u.cause == UncertifiedCause::kAreaNet) ? 1 : 0;
+        cn.uncertified_premise += (u.cause == UncertifiedCause::kSitePremise) ? 1 : 0;
+      }
       std::vector<OwnedSample> whole;
       AppendElementSamples(cells, rules, whole);
       BookRaw(whole, geometry, 0);
@@ -570,7 +721,7 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
     local.AddTerm(slot, label, -1, area);
   }
   res.ledger = ReduceLedger(comm, local);
-  std::array<std::int64_t, 11> sums{cn.elements,
+  std::array<std::int64_t, 13> sums{cn.elements,
                                     cn.curved,
                                     cn.bilinear,
                                     cn.leaves,
@@ -579,19 +730,23 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
                                     cn.area_check_splits,
                                     cn.uncertified_leaves,
                                     cn.samples,
-                                    0,
-                                    0};
+                                    cn.net_splits,
+                                    cn.premise_splits,
+                                    cn.uncertified_net,
+                                    cn.uncertified_premise};
   Mpi::GlobalSum(static_cast<int>(sums.size()), sums.data(), comm);
   std::tie(cn.elements, cn.curved, cn.bilinear, cn.leaves, cn.cut_leaves, cn.split_roots,
-           cn.area_check_splits, cn.uncertified_leaves, cn.samples) =
+           cn.area_check_splits, cn.uncertified_leaves, cn.samples, cn.net_splits,
+           cn.premise_splits, cn.uncertified_net, cn.uncertified_premise) =
       std::tie(sums[0], sums[1], sums[2], sums[3], sums[4], sums[5], sums[6], sums[7],
-               sums[8]);
+               sums[8], sums[9], sums[10], sums[11], sums[12]);
   cn.owners = static_cast<std::int64_t>(g.keys.size());
   cn.segments = static_cast<std::int64_t>(g.segments.size());
   for (const std::uint8_t r : geometry.raw)
   {
     cn.raw_open_face += (r & split::kOwnerOpenFace) ? 1 : 0;
-    cn.raw_station_check += (r & split::kOwnerOpenFace) ? 0 : ((r != 0) ? 1 : 0);
+    cn.raw_station_check +=
+        ((r & split::kOwnerStationCheck) && !(r & split::kOwnerOpenFace)) ? 1 : 0;
   }
   // THE CROSSING OWNERS (6.4, 6.5): every rank's marks gathered to the root and joined.
   std::vector<std::int64_t> marks;
@@ -639,8 +794,11 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
     const std::int32_t row = geometry.row[k];
     if (geometry.raw[k] != 0)
     {
-      c.cause = (geometry.raw[k] & split::kOwnerOpenFace) ? CrossingCause::kRawOpenFace
-                                                          : CrossingCause::kRawStationCheck;
+      const std::uint8_t r = geometry.raw[k];
+      c.cause = (r & split::kOwnerOpenFace)       ? CrossingCause::kRawOpenFace
+                : (r & split::kOwnerStationCheck) ? CrossingCause::kRawStationCheck
+                : (r & kRawPartition)             ? CrossingCause::kRawPartition
+                                                  : CrossingCause::kRawKeyTie;
     }
     else if (geometry.tier[k] == static_cast<std::uint8_t>(Tier::kSectionHome))
     {
@@ -757,9 +915,9 @@ std::vector<double> Scaled(const std::vector<double> &v, double k)
 }
 
 // The ledger's labels of a slot that are not owners, in the dump's column order.
-constexpr std::array<std::int32_t, 6> kFaceColumns = {
-    kLabelFace,        kPartOutside, kPartUncertified, kLabelRawStationCheck,
-    kLabelRawOpenFace, kLabelCurved};
+constexpr std::array<std::int32_t, 8> kFaceColumns = {
+    kLabelFace,        kPartOutside, kPartUncertified,   kLabelRawStationCheck,
+    kLabelRawOpenFace, kLabelCurved, kLabelRawPartition, kLabelRawKeyTie};
 
 }  // namespace
 
@@ -769,7 +927,7 @@ namespace
 // A slot's columns (kFaceColumns, then the owners' sum) and its closure |face - the rest|.
 struct SlotSums
 {
-  std::array<double, 7> col{};
+  std::array<double, kFaceColumns.size() + 1> col{};
   double closure = 0.0;
 };
 SlotSums SlotOf(const CellLedger &ledger, std::int32_t slot)
@@ -784,7 +942,7 @@ SlotSums SlotOf(const CellLedger &ledger, std::int32_t slot)
   {
     (label >= 0) ? owners.push_back(ledger.Area(slot, label)) : void();
   }
-  out.col[6] = ExactSum(owners);
+  out.col.back() = ExactSum(owners);
   const std::vector<double> rest(out.col.begin() + 1, out.col.end());
   out.closure = std::abs(out.col[0] - ExactSum(rest));
   return out;
@@ -891,7 +1049,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
   f["OwnerCells.area.npy"] = Npy(area, {n, m});
   f["OwnerCells.tie.npy"] = Npy(tie, {n, m});
   f["OwnerCells.box.npy"] = Npy(box, {n, m});
-  f["OwnerCells.face.npy"] = Npy(face, {2 * n, 7});
+  f["OwnerCells.face.npy"] = Npy(face, {2 * n, kFaceColumns.size() + 1});
   f["TiePairs.slot.npy"] = Npy(tie_slot, {tie_slot.size()});
   f["TiePairs.owner.npy"] = Npy(tie_owner, {tie_owner.size()});
   f["TiePairs.other.npy"] = Npy(tie_other, {tie_other.size()});
@@ -926,13 +1084,19 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                     {"parabola_points", ParabolaPoints(D)},
                     {"mesh_length_scale", k}};
   j["slots"] = "slot e < n: entry e's faces whole; slot n + e: its box's copies inside";
-  j["face_columns"] = {"face",          "outside",
-                       "uncertified",   "RAW-STATION-CHECK",
-                       "RAW-OPEN-FACE", "CURVED-TARGET-ELEMENT",
+  j["face_columns"] = {"face",
+                       "outside",
+                       "uncertified",
+                       "RAW-STATION-CHECK",
+                       "RAW-OPEN-FACE",
+                       "CURVED-TARGET-ELEMENT",
+                       "RAW-OWNER-LIST-PARTITION",
+                       "RAW-CANONICAL-KEY-TIE",
                        "owners"};
-  j["crossing_causes"] = {"NO-STATION-DOMAIN", "BOX-ENTRY-UNREAD", "RAW-STATION-CHECK",
-                          "RAW-OPEN-FACE",     "STATIONS-CLASSED", "BOX-ENTRY",
-                          "RAW-UNDECLARED"};
+  j["crossing_causes"] = {
+      "NO-STATION-DOMAIN", "BOX-ENTRY-UNREAD",         "RAW-STATION-CHECK",
+      "RAW-OPEN-FACE",     "STATIONS-CLASSED",         "BOX-ENTRY",
+      "RAW-UNDECLARED",    "RAW-OWNER-LIST-PARTITION", "RAW-CANONICAL-KEY-TIE"};
   j["counts"] = {{"owners", cn.owners},
                  {"segments", cn.segments},
                  {"target_elements", cn.elements},
@@ -943,10 +1107,21 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                  {"split_roots", cn.split_roots},
                  {"area_check_splits", cn.area_check_splits},
                  {"uncertified_leaves", cn.uncertified_leaves},
+                 {"area net refusals", cn.net_splits},
+                 {"site premise refusals", cn.premise_splits},
+                 {"uncertified_leaves by the area net", cn.uncertified_net},
+                 {"uncertified_leaves by the site premise", cn.uncertified_premise},
                  {"samples", cn.samples},
                  {"RAW-STATION-CHECK owners", cn.raw_station_check},
                  {"RAW-OPEN-FACE owners", cn.raw_open_face},
-                 {"crossing", cn.crossing}};
+                 {"crossing", cn.crossing},
+                 {"CHAIN-END-ULP", geometry.chain_end_ulp},
+                 {"CHAIN-END-ULP largest gap nm", geometry.chain_end_gap_nm},
+                 {"WHOLE_LOOP rows of several spans", geometry.whole_loop_multi},
+                 {"OWNER-LIST-PARTITION chains", geometry.partition_chains},
+                 {"OWNER-LIST-PARTITION owners", geometry.partition_owners},
+                 {"OWNER-LIST-PARTITION length nm", geometry.partition_length_nm},
+                 {"CANONICAL-KEY-TIE owners", geometry.key_tie_owners}};
   j["entries"] = nlohmann::json::array();
   for (std::size_t e = 0; e < n; e++)
   {
@@ -963,7 +1138,8 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
   return f;
 }
 
-std::string OwnerCellsLine(const std::vector<TargetEntry> &entries,
+std::string OwnerCellsLine(const BroadcastGeometry &geometry,
+                           const std::vector<TargetEntry> &entries,
                            const OwnerCellsResult &result)
 {
   const OwnerCellsCounts &c = result.counts;
@@ -974,15 +1150,29 @@ std::string OwnerCellsLine(const std::vector<TargetEntry> &entries,
     worst = std::max(worst, (sums.col[0] > 0.0) ? sums.closure / sums.col[0] : 0.0);
   }
   return fmt::format(
-      "IDENTIFICATION v2 owner cells (package P4; nothing served): {:d} owners, {:d} "
-      "segments; {:d} target elements over {:d} target entries ({:d} "
-      "CURVED-TARGET-ELEMENT, {:d} QUAD-BILINEAR); {:d} leaves, {:d} cut, {:d} "
-      "uncertified; raw owners {:d} RAW-STATION-CHECK, {:d} RAW-OPEN-FACE; crossing owners "
-      "{:d} NO-STATION-DOMAIN, {:d} BOX-ENTRY-UNREAD; the ledger's largest closure {:.3e} "
-      "of a face\n",
-      c.owners, c.segments, c.elements, entries.size(), c.curved, c.bilinear, c.leaves,
-      c.cut_leaves, c.uncertified_leaves, c.raw_station_check, c.raw_open_face,
-      c.crossing[0], c.crossing[1], worst);
+             "IDENTIFICATION v2 owner cells (package P4; nothing served): {:d} owners, "
+             "{:d} "
+             "segments; {:d} target elements over {:d} target entries ({:d} "
+             "CURVED-TARGET-ELEMENT, {:d} QUAD-BILINEAR); {:d} leaves, {:d} cut, {:d} "
+             "uncertified (area net {:d} refusals / {:d} uncertified; site premise {:d} / "
+             "{:d}); raw owners {:d} RAW-STATION-CHECK, {:d} RAW-OPEN-FACE; crossing "
+             "owners "
+             "{:d} NO-STATION-DOMAIN, {:d} BOX-ENTRY-UNREAD; the ledger's largest closure "
+             "{:.3e} "
+             "of a face\n",
+             c.owners, c.segments, c.elements, entries.size(), c.curved, c.bilinear,
+             c.leaves, c.cut_leaves, c.uncertified_leaves, c.net_splits, c.uncertified_net,
+             c.premise_splits, c.uncertified_premise, c.raw_station_check, c.raw_open_face,
+             c.crossing[0], c.crossing[1], worst) +
+         fmt::format(
+             "IDENTIFICATION v2 owner cells: P5's list read (P4-R43): {:d} CHAIN-END-ULP "
+             "(largest gap {:.3e} nm; 0 once the split stage copies a chain's end), {:d} "
+             "WHOLE_LOOP rows of several spans, OWNER-LIST-PARTITION {:d} chains / {:d} "
+             "owners "
+             "({:.6e} nm), CANONICAL-KEY-TIE {:d} owners (raw and counted)\n",
+             geometry.chain_end_ulp, geometry.chain_end_gap_nm, geometry.whole_loop_multi,
+             geometry.partition_chains, geometry.partition_owners,
+             geometry.partition_length_nm, geometry.key_tie_owners);
 }
 
 std::string OwnerCellsStage(MPI_Comm comm, const IoData &iodata,
@@ -1075,7 +1265,7 @@ std::string OwnerCellsStage(MPI_Comm comm, const IoData &iodata,
                                              .count()},
                              {"high_water_before", high_water_before},
                              {"high_water_after", memory_reporting::GetPeakMemory()}};
-                         lines = OwnerCellsLine(entries, result);
+                         lines = OwnerCellsLine(geometry, entries, result);
                          files.merge(dump);
                          files["stage.json"] = run_json.dump(2) + "\n";
                        });

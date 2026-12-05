@@ -653,6 +653,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the box-crossing owners with their causes and a manifest (`owner-cells.json`), its
     seconds in `stage.json`. An element the cut cannot treat (a curved one) and an owner
     P5 marks raw are counted by cause, never a stop. Nothing is served by the stage yet.
+    P5's list is read as the split stage writes it (ruling P4-R43: a chain end within the
+    identification tolerance is the chain's own; the whole-loop flag is a row's fact; a
+    list defect makes its chain's owners raw, counted). The cut keeps every area (rulings
+    P4-R44, R45): a kept node with no candidate owner segment of its own is not active, and
+    every exact cut is checked against its leaf's area (else the leaf is split, and at the
+    floor counted uncertified by its cause).
   - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
     reference's claims, section test and stations for the package's unit and chip gates
     (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of

@@ -12,14 +12,17 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2geometry.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2p3btypes.hpp"
+#include "models/identificationv2split.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
@@ -514,17 +517,137 @@ TEST_CASE(
   CHECK(moved_in_x == moved_in_z);
 }
 
-TEST_CASE("IdentificationV2 owner cells: a stop raised on the root is told on every rank",
-          "[identificationv2][Serial][Parallel]")
+TEST_CASE(
+    "IdentificationV2 owner cells: a list defect is raw and counted, a root's stop told",
+    "[identificationv2][Serial][Parallel]")
 {
-  // A 1-ulp gap between the two spans of the hand list (OWNER-LIST-PARTITION, the load
-  // check of commit 1): the root's stop reaches every rank with the broadcast, none
-  // deadlocks.
-  auto in = HandRoot();
-  in.owners[1].spans[0].t0 = std::nextafter(2.0, 3.0);
+  // P4-R43 (3): a 1-ulp gap between the hand list's two spans fails the load check on chain
+  // 0: both owners RAW (bit 5, OWNER-LIST-PARTITION), counted, no stop, on every rank
+  // alike. A malformed chain on the root alone (a throw there) is the root's stop, told on
+  // every rank.
   const bool root = Mpi::Root(MPI_COMM_WORLD);
+  auto in = HandRoot();
+  in.owners[1].spans[0].t1 = std::nextafter(2.0, 1.0);  // the T1 owner [0, 2 - ulp]
   const auto g = BroadcastOwnerGeometry(MPI_COMM_WORLD, root ? &in : nullptr, 1.0);
-  CHECK_FALSE(g.stop.ok);
-  CHECK(g.stop.stop == std::string(kStopOwnerListPartition));
-  CHECK(g.g.segments.empty());
+  REQUIRE(g.stop.ok);
+  CHECK(g.raw == std::vector<std::uint8_t>{kRawPartition, kRawPartition});
+  CHECK(g.g.segments.size() == 2);
+  if (root)
+  {
+    CHECK(g.partition_chains == 1);
+    CHECK(g.partition_owners == 2);
+    CHECK(g.partition_length_nm == 4.0);
+  }
+  auto bad = HandRoot();
+  bad.chains[0].xi.pop_back();
+  const auto s = BroadcastOwnerGeometry(MPI_COMM_WORLD, root ? &bad : nullptr, 1.0);
+  CHECK_FALSE(s.stop.ok);
+  CHECK(s.stop.stop == "OWNER-CELLS-DEFECT");
+  CHECK(s.g.segments.empty());
+}
+
+namespace
+{
+
+// P5's list by hand (the fields P4 reads) and its chains as P5 holds them.
+struct HandList
+{
+  split::OwnerList list;
+  std::vector<split::SplitChain> chains;
+  EdgeClassification c;
+  void Add(std::uint8_t tier, std::uint8_t flags,
+           const std::vector<std::tuple<std::int32_t, double, double>> &spans)
+  {
+    if (list.span_off.empty())
+    {
+      list.span_off = list.prov_off = {0};
+    }
+    list.tier.push_back(tier);
+    list.flags.push_back(flags);
+    list.owner_id.push_back(static_cast<std::int64_t>(list.owner_id.size()));
+    for (const auto &[chain, xi0, xi1] : spans)
+    {
+      list.span_chain.push_back(chain);
+      list.span_xi0.push_back(xi0);
+      list.span_xi1.push_back(xi1);
+    }
+    list.span_off.push_back(static_cast<std::int64_t>(list.span_chain.size()));
+    list.prov_off.push_back(0);
+  }
+  void Chain(bool loop, std::vector<Point3> x, std::vector<double> q)
+  {
+    split::SplitChain s;
+    s.loop = loop;
+    s.x = std::move(x);
+    s.q = std::move(q);
+    for (std::size_t k = 0; k + (loop ? 0 : 1) < s.x.size(); k++)
+    {
+      s.seg_subedge.push_back(static_cast<std::int64_t>(c.n_metal.size()));
+      c.n_metal.push_back({0.0, 0.0, 1.0});
+    }
+    chains.push_back(std::move(s));
+  }
+};
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 owner cells: P5's list as P4 reads it (P4-R43)",
+          "[identificationv2][Serial]")
+{
+  // (1) CHAIN-END-ULP: an open chain's last span end 4 ulps beyond its last kept q takes
+  // the chain's own number; (2) a window holding a piece of an open chain and a whole small
+  // loop of another (the window twin's row 364 in kind): one WHOLE_LOOP row of two spans,
+  // read whole by its equal ends; (3) the case the list cannot express (a WHOLE_LOOP row
+  // with a zero-length span on an open chain) raw by its chain; a full key tie: both owners
+  // raw.
+  HandList h;
+  h.Chain(false, {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}, {0.0, 1.0, 2.0});
+  h.Chain(true, {{5, 0, 0}, {6, 0, 0}, {6, 1, 0}, {5, 1, 0}}, {0.0, 1.0, 2.0, 3.0, 4.0});
+  double end = 2.0;
+  for (int i = 0; i < 4; i++)
+  {
+    end = std::nextafter(end, 3.0);
+  }
+  h.Add(2, 0, {{0, 0.0, 1.0}});
+  h.Add(3, 4, {{0, 1.0, end}, {1, 0.0, 0.0}});
+  auto in = OwnerCellsRootInputOf(h.c, h.chains, h.list, 0.5, 1e-9);
+  CHECK(in.chain_end_ulp == 1);
+  CHECK(in.chain_end_gap == end - 2.0);
+  CHECK(in.owners[1].spans[0].t1 == 2.0);
+  CHECK(in.whole_loop_multi == 1);
+  CHECK((in.owners[1].spans[1].whole && !in.owners[1].spans[0].whole));
+  auto g = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  REQUIRE(g.stop.ok);
+  CHECK(g.raw == std::vector<std::uint8_t>{0, 0});
+  CHECK(g.chain_end_ulp == 1);
+  CHECK(g.whole_loop_multi == 1);
+  double loop = 0.0;
+  for (const auto &seg : g.g.segments)
+  {
+    loop += (seg.chain == 1) ? seg.t1 - seg.t0 : 0.0;
+  }
+  CHECK(loop == 4.0);
+  // (3) a zero-length span on the open chain in a WHOLE_LOOP row: its chain's owners raw.
+  HandList z = h;
+  z.list.span_xi1[1] =
+      1.0;  // the window's first span now [1, 1]: read whole on an open chain
+  z.list.span_xi0[1] = 1.0;
+  z.Add(2, 0, {{0, 1.0, 2.0}});
+  auto zin = OwnerCellsRootInputOf(z.c, z.chains, z.list, 0.5, 1e-9);
+  auto zg = BroadcastOwnerGeometry(MPI_COMM_SELF, &zin, 1.0);
+  REQUIRE(zg.stop.ok);
+  CHECK(zg.partition_chains >= 1);
+  CHECK((zg.raw[0] & kRawPartition) != 0);
+  // A full key tie: two coincident open chains, one owner each.
+  HandList t;
+  t.Chain(false, {{0, 0, 0}, {1, 0, 0}}, {0.0, 1.0});
+  t.Chain(false, {{0, 0, 0}, {1, 0, 0}}, {0.0, 1.0});
+  t.Add(2, 0, {{0, 0.0, 1.0}});
+  t.Add(2, 0, {{1, 0.0, 1.0}});
+  auto tin = OwnerCellsRootInputOf(t.c, t.chains, t.list, 0.5, 1e-9);
+  auto tg = BroadcastOwnerGeometry(MPI_COMM_SELF, &tin, 1.0);
+  REQUIRE(tg.stop.ok);
+  CHECK(tg.key_tie_owners == 2);
+  CHECK(tg.raw == std::vector<std::uint8_t>{kRawKeyTie, kRawKeyTie});
+  CHECK(tg.row == std::vector<std::int32_t>{0, 1});
 }

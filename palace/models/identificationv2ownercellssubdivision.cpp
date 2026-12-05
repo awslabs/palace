@@ -144,11 +144,22 @@ bool SiteEqual(const SiteRef &a, const SiteRef &b)
 
 // The sites within reach of one flat triangle (design note 4.1): its candidate owner
 // segments, their kept pieces, the pieces' kept nodes, and the sites with an owner change
-// (their walls, C29).
+// (their walls, C29). A kept node without an incident candidate segment (P4-R45): beyond
+// the find's range it is NOT ACTIVE (beyond R + r_K of the root's centroid, so at least R
+// from every point of the root: where it is the nearest site every site is at least R
+// away, OUTSIDE by 4.2); in the range (the two rules disagree) a leaf it reaches is not
+// cut.
+enum class NodeState : std::int8_t
+{
+  kAttached,
+  kBeyond,
+  kInRange
+};
 struct ElementSites
 {
   std::vector<std::int32_t> candidates;
   std::vector<SiteRef> pieces, nodes;
+  std::vector<NodeState> node_state;
   std::vector<LeafSite> wall_sites;
 };
 
@@ -158,9 +169,11 @@ bool OwnerChanges(const LeafSite &s, const OwnerGeometry &g)
                      { return g.segments[c].owner != g.segments[s.segments[0]].owner; });
 }
 
-ElementSites SitesOf(const OwnerGeometry &g, std::vector<std::int32_t> candidates)
+ElementSites SitesOf(const OwnerGeometry &g, const SegmentGrid &grid, const Point3 &cK,
+                     double radius)
 {
   ElementSites es;
+  const std::vector<std::int32_t> candidates = grid.Near(cK, radius);
   for (const auto c : candidates)
   {
     const auto &seg = g.segments[c];
@@ -178,6 +191,9 @@ ElementSites SitesOf(const OwnerGeometry &g, std::vector<std::int32_t> candidate
   for (const auto &s : es.nodes)
   {
     auto site = NodeSite(g, candidates, s.p);
+    es.node_state.push_back(!site.segments.empty()        ? NodeState::kAttached
+                            : grid.Reads(cK, radius, s.p) ? NodeState::kInRange
+                                                          : NodeState::kBeyond);
     OwnerChanges(site, g) ? es.wall_sites.push_back(std::move(site)) : void();
   }
   for (const auto &s : es.pieces)
@@ -185,20 +201,22 @@ ElementSites SitesOf(const OwnerGeometry &g, std::vector<std::int32_t> candidate
     auto site = PieceSite(g, candidates, s.chain, s.piece);
     OwnerChanges(site, g) ? es.wall_sites.push_back(std::move(site)) : void();
   }
-  es.candidates = std::move(candidates);
+  es.candidates = candidates;
   return es;
 }
 
 // A leaf's tests (design note 4.2, 4.3): its centroid c, r_L, d1 (over the candidate owner
 // segments, closed), OUTSIDE, inside N, its ACTIVE sites (dist(c, s) - r_L < d1 + r_L +
 // delta; an open piece whose three vertices all project at t <= delta or all at t >= L -
-// delta is not active: the DOMINANCE RULE, C20) and the owners of the active owner
-// segments.
+// delta is not active: the DOMINANCE RULE, C20; a kept node is active only with an incident
+// candidate segment, P4-R45) and the owners of the active owner segments. premise: a kept
+// node in the window without an incident candidate segment inside the find's range
+// (P4-R45: the leaf is not cut).
 struct LeafInfo
 {
   Point3 c{};
   double r_L = 0.0, d1 = kInf;
-  bool outside = false, in_n = false;
+  bool outside = false, in_n = false, premise = false;
   std::vector<SiteRef> active;
   std::vector<std::int32_t> owners;
 };
@@ -234,9 +252,15 @@ LeafInfo InfoOf(const FaceFrame &f, const std::array<Point2, 3> &leaf,
   }
   std::sort(L.owners.begin(), L.owners.end());
   L.owners.erase(std::unique(L.owners.begin(), L.owners.end()), L.owners.end());
-  for (const auto &v : es.nodes)
+  for (std::size_t i = 0; i < es.nodes.size(); i++)
   {
-    (Norm3(Sub3(L.c, v.p)) - L.r_L < lim) ? L.active.push_back(v) : void();
+    if (!(Norm3(Sub3(L.c, es.nodes[i].p)) - L.r_L < lim))
+    {
+      continue;
+    }
+    const NodeState st = es.node_state[i];
+    (st == NodeState::kAttached) ? L.active.push_back(es.nodes[i]) : void();
+    L.premise = L.premise || st == NodeState::kInRange;
   }
   const std::array<Point3, 3> x{FromFace(f, leaf[0]), FromFace(f, leaf[1]),
                                 FromFace(f, leaf[2])};
@@ -556,6 +580,38 @@ LeafCut CutLeaf(const FaceFrame &f, const std::array<Point2, 3> &leaf, const Lea
   return cut;
 }
 
+// THE AREA NET (P4-R44 (1)): an exact cut's parts' signed areas (chord polygons, circular
+// and parabolic segments in closed form, 4.4's maps) sum to the leaf's within delta x its
+// perimeter (4.3b's check, C3's scale), else the cut is not taken (split; at the floor
+// UNCERTIFIED): no area is dropped silently.
+double RegionArea(const ConvexRegion &r)
+{
+  double a = PolygonArea(r.chord);
+  for (const auto &s : r.circular)
+  {
+    a += s.w * s.w * (s.beta - std::sin(s.beta) * std::cos(s.beta));
+  }
+  for (const auto &s : r.parabolic)
+  {
+    a += std::fabs(Cross2(Sub2(s.Q, s.P), s.b)) / 6.0;
+  }
+  return a;
+}
+bool PartsSumToLeaf(const std::array<Point2, 3> &leaf, std::span<const CutPart> parts,
+                    double delta)
+{
+  double sum = 0.0, perimeter = 0.0;
+  for (const auto &p : parts)
+  {
+    sum += p.sign * RegionArea(p.region);
+  }
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    perimeter += Dist2(leaf[i], leaf[(i + 1) % 3]);
+  }
+  return std::fabs(PolygonArea(leaf) - sum) <= delta * perimeter;
+}
+
 double LongestEdge(const std::array<Point2, 3> &t)
 {
   return std::max({Dist2(t[0], t[1]), Dist2(t[1], t[2]), Dist2(t[2], t[0])});
@@ -595,7 +651,7 @@ ElementCells SubdivideElement(std::span<const Point3> vertices, int order,
     {
       rK = std::max(rK, Norm3(Sub3(v, cK)));
     }
-    const ElementSites es = SitesOf(g, grid.Near(cK, g.R + rK));
+    const ElementSites es = SitesOf(g, grid, cK, g.R + rK);
     std::vector<std::array<Point2, 3>> level{root};
     for (int depth = 0; !level.empty(); depth++)
     {
@@ -638,9 +694,12 @@ ElementCells SubdivideElement(std::span<const Point3> vertices, int order,
           continue;
         }
         bool area_check = false;
-        auto cut = CutLeaf(f, leaf, L, es, g, area_check);
+        auto cut = L.premise ? LeafCut{} : CutLeaf(f, leaf, L, es, g, area_check);
         cells.area_check_splits += area_check ? 1 : 0;
-        if (cut.exact)
+        cells.premise_splits += L.premise ? 1 : 0;
+        const bool net = cut.exact && !PartsSumToLeaf(leaf, cut.parts, g.delta);
+        cells.net_splits += net ? 1 : 0;
+        if (cut.exact && !net)
         {
           cells.cut_leaves++;
           for (auto &p : cut.parts)
@@ -661,7 +720,13 @@ ElementCells SubdivideElement(std::span<const Point3> vertices, int order,
           cells.split_roots += (depth == 0) ? 1 : 0;
           continue;
         }
-        UncertifiedLeaf u{tri, leaf, PolygonArea(leaf), {}};
+        UncertifiedLeaf u{tri,
+                          leaf,
+                          PolygonArea(leaf),
+                          {},
+                          L.premise ? UncertifiedCause::kSitePremise
+                          : net     ? UncertifiedCause::kAreaNet
+                                    : UncertifiedCause::kFloor};
         for (const auto c : es.candidates)
         {
           const auto &seg = g.segments[c];
