@@ -1,0 +1,335 @@
+{
+ "Changes": [],
+ "CrackForm": "NONE",
+ "CurvatureTolerance": null,
+ "Entries3D": [
+  {
+   "entry_json_sha256": "7ae172accac362ec51c8036115caa260085a557629a3167b135a7368b269dba0",
+   "key": "a6a6cd1ab4064e75fc5b10a44911d8cd1cac83c300cf0dd6aec1ab04731d49fa",
+   "kind": "corner-single-vertex",
+   "name": "3d/a6a6cd1ab4064e75fc5b10a44911d8cd1cac83c300cf0dd6aec1ab04731d49fa/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 1,
+   "served": true,
+   "state": "BUILT"
+  },
+  {
+   "entry_json_sha256": "e7e7bef50d28c2045e2f48691b0c28e3b4aa82f8f696b9ba8bcec70e1618e972",
+   "key": "3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a",
+   "kind": "corner-single-vertex",
+   "name": "3d/3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 2,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "6428d11f31bf11868a4cc8ca2f02f79d0e9662c74608c1f7ebdee3dfa34fdf7f",
+   "key": "53afbfa45d744dce8738d8aa595646760898d22a4b162a7068a6271857d03fc4",
+   "kind": "corner-single-vertex",
+   "name": "3d/53afbfa45d744dce8738d8aa595646760898d22a4b162a7068a6271857d03fc4/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 3,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "c5836ef8a2f5da2f19926ffc956933a9e0d884b227b90f186fee7051b05c0fa0",
+   "key": "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199",
+   "kind": "corner-single-vertex",
+   "name": "3d/1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 4,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "7b82bd6980f32cac6d6dd4ae22f41e198d063080d7f3751a3b6862cf47201839",
+   "key": "efac80a53f504e8daf17db41742fe8733d17fa9b1dd70fe6ea8e916d74685996",
+   "kind": "corner-single-vertex",
+   "name": "3d/efac80a53f504e8daf17db41742fe8733d17fa9b1dd70fe6ea8e916d74685996/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 5,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "24822411fdf8ba3902bc73c20d66652c95d12b650f2c866a4e8edf97a87d29ea",
+   "key": "37a92401a1bb99ff1159847c4d8b99f9d57ad83af79ec077f0766a9ec04a78c7",
+   "kind": "corner-single-vertex",
+   "name": "3d/37a92401a1bb99ff1159847c4d8b99f9d57ad83af79ec077f0766a9ec04a78c7/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 6,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "d6b6f4b393b754c78f05e1aa8af041005ffe360a6dfc276660812181029a5f57",
+   "key": "a2b69e33ff6a11fa02750a235ee3cde5b6ac67d15c58537e2330fc375e6f49b4",
+   "kind": "corner-single-vertex",
+   "name": "3d/a2b69e33ff6a11fa02750a235ee3cde5b6ac67d15c58537e2330fc375e6f49b4/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 7,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "610f57853f92669b3d46e46bde284c21abb19ec035152b08ff4014e27f37476e",
+   "key": "56a56b27d1bf6c132ea9a53acdc4a0cc90d9a62cbfa442102a33f89541cdde97",
+   "kind": "corner-single-vertex",
+   "name": "3d/56a56b27d1bf6c132ea9a53acdc4a0cc90d9a62cbfa442102a33f89541cdde97/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 8,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "57c14ede9d75b370f3cbaa93294ffaada8823cfa24fad86441781d38d398ba54",
+   "key": "960a0ea0cf950d37b4b382de127737e64a5a2930b45db7396dcf91490baf4296",
+   "kind": "corner-single-vertex",
+   "name": "3d/960a0ea0cf950d37b4b382de127737e64a5a2930b45db7396dcf91490baf4296/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 9,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "d960a4ccd2441242f57c9fc1edde1e5be7278f4ba8383bec640789a16de4a956",
+   "key": "50cb31b148da5beea8135845c8cbbacd6289e74c72180301d2bf651cfaa7cc4e",
+   "kind": "corner-single-vertex",
+   "name": "3d/50cb31b148da5beea8135845c8cbbacd6289e74c72180301d2bf651cfaa7cc4e/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 10,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "d749a229aab11a0f24475d5005803b978b9b95eb6dfddf70789c7db49559ddd0",
+   "key": "f7c7631cd23099db47b44b53c0a2e762150d9e263e77b57f8efcbe4b4c4e73d4",
+   "kind": "corner-single-vertex",
+   "name": "3d/f7c7631cd23099db47b44b53c0a2e762150d9e263e77b57f8efcbe4b4c4e73d4/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 11,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "61c35bdf3ece264c20efd0e0df52148eabe64472b51fa1eb08effe264d1f8067",
+   "key": "afb3aebc5c02e88e665c720559d40a86f39fffdef2125ac26c8a36970d002d09",
+   "kind": "corner-single-vertex",
+   "name": "3d/afb3aebc5c02e88e665c720559d40a86f39fffdef2125ac26c8a36970d002d09/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 12,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "e002210bf74dd8d9106a5f4367c0d11578b28cb90e8739ff2bb19464efd2c056",
+   "key": "c05dec538e4da4fa54343b48884bab4e3b633f1f499c04764380177dd4fbf07c",
+   "kind": "corner-single-vertex",
+   "name": "3d/c05dec538e4da4fa54343b48884bab4e3b633f1f499c04764380177dd4fbf07c/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 13,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "f8c164efa2c2c41eb14751d49ce98d0f13c710983d36f6ccffa5bf2be3d580e2",
+   "key": "05cc0a529ff1d2a98fa5b59694b8ad755b0424ffd7fbf9c9fb1eae78e86fac77",
+   "kind": "corner-single-vertex",
+   "name": "3d/05cc0a529ff1d2a98fa5b59694b8ad755b0424ffd7fbf9c9fb1eae78e86fac77/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 14,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "b8fe6650a5e3b15736ab245eb88061228ad58c07991aac46cfb890b71ec61914",
+   "key": "0b0b8dcc7d941590af3b6b8e81c1af69d726bf82b5e908a15253e639a8e59297",
+   "kind": "corner-single-vertex",
+   "name": "3d/0b0b8dcc7d941590af3b6b8e81c1af69d726bf82b5e908a15253e639a8e59297/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 15,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "58bc688e5f309083e2d19fba8f7d85364bfd99692bb22cd725836940effe3ed6",
+   "key": "5bce0b309fb968d15e4c585b6b1e6edd3c43cd46375f734a0eda33a894a25655",
+   "kind": "corner-single-vertex",
+   "name": "3d/5bce0b309fb968d15e4c585b6b1e6edd3c43cd46375f734a0eda33a894a25655/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 16,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "ee75664b01cf3ab0c5d8653aafbe597e89eb9739598a671df8998ff871b645a1",
+   "key": "7b3cac1356743e4bfb692d9f3c8e21b92e304cbdaf50353a053d2875420715d8",
+   "kind": "corner-single-vertex",
+   "name": "3d/7b3cac1356743e4bfb692d9f3c8e21b92e304cbdaf50353a053d2875420715d8/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 17,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "d2e8827b4f4c7be5dd9de857c6f230f2597e7e174eb5cf6734cb6ef97309645d",
+   "key": "bb4eb3f168b07d8c0ca5e1550a075de79a5acc9f351b60244468a998a60ae458",
+   "kind": "corner-single-vertex",
+   "name": "3d/bb4eb3f168b07d8c0ca5e1550a075de79a5acc9f351b60244468a998a60ae458/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 18,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "85758cea83756609741e0dd8f4e48733a37b845da4980451958f1df529f391bc",
+   "key": "701d2a95f96346938f94d7ba42860c01e2199018f8a640c8afcdcbf211ab487c",
+   "kind": "corner-single-vertex",
+   "name": "3d/701d2a95f96346938f94d7ba42860c01e2199018f8a640c8afcdcbf211ab487c/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 19,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "9f5a84df9b7c7a6ec692f80179793a44f72238bf4eda612f79714c33a816a16d",
+   "key": "e7f0ff5bbfba81676f350ee6b2cd3193e9bc4e8498f21ff8b23ec84ea43ea84d",
+   "kind": "corner-single-vertex",
+   "name": "3d/e7f0ff5bbfba81676f350ee6b2cd3193e9bc4e8498f21ff8b23ec84ea43ea84d/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 20,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "e23a4e65295c1dd4bdd0dfe6b66219d421bfc09a7a259741dc4311a2c32ddcf5",
+   "key": "266b081c825cd9367b849c9a7628dc07b4a2262ed3c73de202b8aaa214c725f9",
+   "kind": "corner-single-vertex",
+   "name": "3d/266b081c825cd9367b849c9a7628dc07b4a2262ed3c73de202b8aaa214c725f9/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 21,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "869a9ea6b72e12c14363f75905aab6b630e0f04d32bf7052190accd429797028",
+   "key": "4aaba00cc5af95ae4644cca090c804d1a9d922388478a3d5e9568e432df47d37",
+   "kind": "corner-single-vertex",
+   "name": "3d/4aaba00cc5af95ae4644cca090c804d1a9d922388478a3d5e9568e432df47d37/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 22,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "163bc90efdcdf8fe74ed619533848fee3b1fedda87ba5ba44d8c09b3e111f36e",
+   "key": "1a3f7c24054b277ec767eb5c80dcc555f04381425c573cf979824e9cc8c623d9",
+   "kind": "corner-single-vertex",
+   "name": "3d/1a3f7c24054b277ec767eb5c80dcc555f04381425c573cf979824e9cc8c623d9/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 23,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "3dc7a6bea14132b2912986864fc1fb8b51535b1184dd98e923073dc245531b8b",
+   "key": "9ab6271e162ef5e907ffdd9e283f8319daac3f5ad84c06ac59ccf4d8a8ee8ec9",
+   "kind": "corner-single-vertex",
+   "name": "3d/9ab6271e162ef5e907ffdd9e283f8319daac3f5ad84c06ac59ccf4d8a8ee8ec9/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 24,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "e64c16f590837b9316b82253da88a737c952a3fad1efd71c0a73cb6d548a1146",
+   "key": "1a38e9e47457a482565bdda05dd1a203d1e5c9922750c83dc47aa7fdbc6e5837",
+   "kind": "corner-single-vertex",
+   "name": "3d/1a38e9e47457a482565bdda05dd1a203d1e5c9922750c83dc47aa7fdbc6e5837/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 25,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "7b0afaacea579b76061c7ac98a5ba38558892a211fc28ba6c881be9bab808944",
+   "key": "50a7b275e65c20ecdf3cd8b4af32c5c7f5cf18e37747503326def4c331dff1fd",
+   "kind": "corner-single-vertex",
+   "name": "3d/50a7b275e65c20ecdf3cd8b4af32c5c7f5cf18e37747503326def4c331dff1fd/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 26,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "9f8f563ec733b63daf715f98b6f798ba5615d0ef506dc17a2c79e29d2589cc8a",
+   "key": "4cc1166ed28ce663835fd3d225003f3fc6aaa28848d21563b7c2eba8ff3dc374",
+   "kind": "corner-single-vertex",
+   "name": "3d/4cc1166ed28ce663835fd3d225003f3fc6aaa28848d21563b7c2eba8ff3dc374/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 27,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "7d64ab6fae9f726edbc4dd8f6690e5c39a58b7a409f5dcaca83e05905b0ae6ce",
+   "key": "da4521f89262a7f718b3097a958272725e4e37f60875e688a13c0d9a9e52511d",
+   "kind": "corner-single-vertex",
+   "name": "3d/da4521f89262a7f718b3097a958272725e4e37f60875e688a13c0d9a9e52511d/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 28,
+   "served": true,
+   "state": "NOT-BUILT"
+  }
+ ],
+ "Fabrication": {
+  "BottomRoundingRadius": 0.0,
+  "InterfaceLayers": {
+   "MA": {
+    "Permittivity": 10.0,
+    "Thickness": 0.002
+   },
+   "MS": {
+    "Permittivity": 11.45,
+    "Thickness": 0.002
+   },
+   "SA": {
+    "Permittivity": 4.0,
+    "Thickness": 0.002
+   }
+  },
+  "LengthUnit": "um",
+  "MetalThickness": 0.1,
+  "OveretchDepth": 0.05,
+  "SidewallAngle": 90.0,
+  "SubstratePermittivity": 11.45,
+  "TopRoundingRadius": 0.0
+ },
+ "LimitForm": {
+  "exponents": null,
+  "form": "NONE"
+ },
+ "MatchingRadius": 1.9,
+ "MatchingTolerance": 0.02,
+ "MetalLaw": "PEC",
+ "ModeCount": 160,
+ "RuleVersion": "10a",
+ "Sections": [
+  {
+   "entry_json_sha256": "25bfd9ddae64f2d1495170849e53c2a3c2dd03e9c28d7a84b50db442822f071a",
+   "key": "23d18a05695a5564bf71d770f79ee1ae5fa0c5256ab6bd06ca87c71e34b22362",
+   "name": "sections/23d18a05695a5564bf71d770f79ee1ae5fa0c5256ab6bd06ca87c71e34b22362/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 1,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "5c5d60bada470aa59980d77d001d10f7f25a91652054ddd7d107823ecb368c40",
+   "key": "742535f19f3eec0c4bfd0ba43139744490a7ee22bcb83640deb935dd4ebc40a0",
+   "name": "sections/742535f19f3eec0c4bfd0ba43139744490a7ee22bcb83640deb935dd4ebc40a0/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 2,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "fa67d9e06fe719bb73c5814f17dff79adf5c744ffd5e1cba21660cb7d8d6c2d6",
+   "key": "fbd0d8d624fb712be2e0e6c10555fd6ef6ece947d1dde32536dc9081925bb3b1",
+   "name": "sections/fbd0d8d624fb712be2e0e6c10555fd6ef6ece947d1dde32536dc9081925bb3b1/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 3,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "2c199f0034f6f7570c190bcc7c2166e90f5ec1f65ad009673ce495858f2a9359",
+   "key": "c06b5d5d1cab78696087f1fb8660e405d4658463cccaff23215583a0bfd6d35b",
+   "name": "sections/c06b5d5d1cab78696087f1fb8660e405d4658463cccaff23215583a0bfd6d35b/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 4,
+   "served": true,
+   "state": "NOT-BUILT"
+  },
+  {
+   "entry_json_sha256": "59120d91dd27a5ca2232dc0063077b3f905c486259aaddf638b13f65b4a99ccc",
+   "key": "f1a8a73e9f52fce1bfc5379e4ea35715c9dcdd8217eb2921fcefc0c2dbc232b9",
+   "name": "sections/f1a8a73e9f52fce1bfc5379e4ea35715c9dcdd8217eb2921fcefc0c2dbc232b9/p6b-test-1/7cddf6691501a692/NONE/b0001",
+   "rank": 5,
+   "served": true,
+   "state": "NOT-BUILT"
+  }
+ ],
+ "Test": false,
+ "Version": 4
+}

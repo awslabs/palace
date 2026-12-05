@@ -418,6 +418,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ended before); 53-bit near-ties at exactly t and one float either side in the pair set;
     unit cases on the error-free product against the fused form and on the distance clause
     at those ties; the kind codes stated beside `Problem3D::kind` and in `pairs.KINDS`.
+  - IDENTIFICATION v2, PACKAGE P6, THE NARROW-FEATURE CLAUSE ON A 3D KEY (rulings P6-R51,
+    R52, R56, R58, R59; the sibling of decision 2513's 2D clause; reached by unit tests
+    only: every output is unchanged): `Within3D`'s last clause compares the two layouts on
+    the cut line through every test point of a served piece, both ways, between edges that
+    face each other within the width's angle (acos(176 / 177) a gap, acos(53 / 54) a strip):
+    a width below D = 176 t (53 t) agrees within 177 : 176 (54 : 53), or the pair is refused
+    (`kNarrowContent`, `kGapRel`, `kStripRel`); its second term, the closest approach of the
+    served pieces to another conductor (one squared distance a key), is tested by the same D
+    and 177 : 176 (`kApproachRel`). Every sign exact (the filter, then the expansions, on
+    inputs x 2^31; a coordinate or t beyond 2^90 is refused as input). Its Python twin
+    `keys/pairs.py` `narrow3d` (fractions), its planted pairs in `keys/pairset.py` (hand
+    cases with their eight plane-symmetric images, 53-bit near-ties at D and at the bound, a
+    width and an approach exactly D, the fresh review's edges and three of its generated
+    pairs, ruling P6-R69); the 3D pair file re-made by the recipe (1,677 pairs).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
@@ -492,6 +506,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     takes the canonical first (P6-R63); the dump gains the placements, group maps and
     sub-causes; the policy default is main's; a second synthetic store with BUILT and WALL
     archives (hand-made walls) runs the library, the lookup and the hand-over in one case.
+    THE VERSION-2 READ OF A LIBRARY (page 7e; rulings P6-R67, P6-R68; switch on only): a key
+    twice in one JSON object of the index or an entry is refused (FIELD-TYPE); the index may
+    hold `ModeCount` (an integer from 1 to 255), and a library of another count than the
+    product's one (160) stops the run at load by the row "mode count"; an index without it
+    is a version-1 library, read as before. `entry_version` 1 or 2: version 2 holds `cell`
+    (its interior is the full read's), K and its record's K equal to `ModeCount`, K_cause
+    ONE-COUNT, and, in a 3D problem, the K record's box (`frame_M`, `frame_O`, `K_box`,
+    `K_grow`) with the page's K-BOX check in its fixed order (STAMP, MODE-COUNT, K-RECORD,
+    K-BOX, STAMP-CLASS). A version-2 entry's `KRecord` is filled from the file, its corners
+    in the schema tool's order, and the lookup's reading uses its stored box (never
+    READING-NO-BOX). A third synthetic battery, written by the page's tool of record, holds
+    every plant a JSON-only read can see: the product's word equals the tool's on each.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
