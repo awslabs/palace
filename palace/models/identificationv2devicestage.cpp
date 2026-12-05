@@ -13,6 +13,7 @@
 #include <numeric>
 #include <tuple>
 #include <fmt/format.h>
+#include "models/identificationv2sha256.hpp"
 #include "models/identificationv2statementconstants.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/iodata.hpp"
@@ -372,11 +373,6 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   const auto &runs = front.runs;
   const auto &n_metal = front.n_metal;
   const auto &conductor = front.conductor;
-  std::vector<OwnLine> own;
-  for (std::size_t c = 0; c < out.kept.size(); c++)
-  {
-    own.push_back(OwnLineOf(out.kept[c], n_metal[c], R));
-  }
   const std::vector<GammaPiece> pieces = GammaPieces(ec, chains);
   const ContextIntervals intervals =
       BuildContextIntervals(pieces, out.build.items, tau_id, tau, D, r_o);
@@ -390,13 +386,12 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   const ClaimSweep w = SweepClaims(pieces, out.kept, runs, out.build, intervals, out.images,
                                    filter, D, tau_id);
   Lap(front, out, "claim sweep");
-  // The section test, the claims and the homes (notes 9, 10).
+  // The section test, the claims and the homes (notes 9, 10). RunSectionTest reads the band
+  // contents and flags the taper neighbours once, on its own claims (package S-B).
   const S2Params p{R, D, tau_id, std::sqrt(kGammaMaxSquared), r_o, tau, kADriveR * R};
   const S2Sources src = BuildS2Sources(out.build, out.images);
   out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p);
   Lap(front, out, "section test");
-  ReadBandContents(out.test, pieces, own, src, p);
-  FlagTaperNeighbours(out.test, pieces, D);
   out.claims = ClaimSetOf(out.test);
   FillClaimReadings(out.claims, out.kept, in);
   Lap(front, out, "band, taper and claims");
@@ -700,7 +695,7 @@ std::string MeshFileSha256(const std::string &path)
     throw std::runtime_error("identification v2: the mesh file " + path +
                              " cannot be read for the station files' mesh_sha256");
   }
-  return Sha256Hex(bytes);
+  return StationSha256Hex(bytes);
 }
 
 // W-78-8: the identification's dump digest, the sha256 of the lines '<name> <sha256>' of
@@ -711,9 +706,9 @@ std::string NpyDigest(const std::map<std::string, std::string> &files)
   std::string lines;
   for (const auto &[name, bytes] : files)
   {
-    lines += name.ends_with(".npy") ? name + " " + Sha256Hex(bytes) + "\n" : "";
+    lines += name.ends_with(".npy") ? name + " " + StationSha256Hex(bytes) + "\n" : "";
   }
-  return Sha256Hex(lines);
+  return StationSha256Hex(lines);
 }
 
 }  // namespace

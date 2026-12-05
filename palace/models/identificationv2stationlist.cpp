@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2sections.hpp"
+#include "models/identificationv2sha256.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/npyarray.hpp"
 #include "utils/outputfile.hpp"
@@ -2256,7 +2257,7 @@ std::map<std::string, std::string> StationFiles(const StationLists &lists,
                                          {"file", file},
                                          {"dtype", a.descr},
                                          {"shape", a.shape},
-                                         {"sha256", Sha256Hex(a.data)}});
+                                         {"sha256", StationSha256Hex(a.data)}});
                      });
   const json header = {
       {"schema", "p3b-stations-1"},
