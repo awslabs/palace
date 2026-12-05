@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """THE PALACE CONFIGURATION OF A MODEL'S LEGS AND ITS OWNERSHIP FILE (design note P10b+c 7.1; the schema page S, F3; ported
 from the device-cut lane's config.py (ownership_csv, other_pieces, leg) and cfg/partb_config.py (leg_config)): one thick leg
-= Palace's electrostatic solve at Order 4 with MUMPS and one multigrid level, the drive set's sources as PrescribedPotential
+= Palace's electrostatic solve at Order 4 with MUMPS (or STRUMPACK: recipe.LINEAR_SOLVER_3D) and one multigrid level, the
+drive set's sources as PrescribedPotential
 (Index 1 CHECK, 2 CHECK2, then the basis rows in the page's order), the owned-cell energies through Postprocessing Dielectric
 with OwnershipDataFile / OwnershipGroup (1 SA, 2 MS, 3 MA) / OwnershipSlot and LocalizeEdgeEnergy at EdgeDistances = [R],
 ResponseMatrix + AggregateResponseMatrix. No new Palace key. The paths the run reads (the mesh, the traces, the ownership
@@ -12,7 +13,7 @@ import os
 
 import numpy as np
 
-from . import clip, msh2, recipe
+from . import buildlist, clip, msh2, recipe
 from .drive import WALL_NAMES, check_rows
 from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
@@ -22,6 +23,16 @@ LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "Estim
 # 1.0 (P10BC-R76, the USER's decision 2521; was 0.5): the estimator's seconds halve, the owned energies unchanged (9.2e-13);
 # EstimatorMG false (P10BC-R80 (3); was true): the estimator's solve without its multigrid saves a further 3 to 4 % of a
 # leg's time, the answers within 9.8e-13 (the build-cost lane's checked row)
+LINEAR_STRUMPACK = dict(LINEAR, Type="STRUMPACK", ColumnOrdering="PTScotch")   # P10BC-R106 (1), AM-R5: Type changed and the
+# explicit ordering added, nothing else of the block (an image without PT-Scotch in STRUMPACK stops at its first
+# factorisation, never takes sequential METIS silently: measured, accel-mrs RESULT session 3, 'THE KEYS')
+
+
+def linear_block(solver):
+    """the Solver.Linear block of a 3D leg for the recipe's setting SOLVER (devcut.recipe.LINEAR_SOLVER_3D): a copy."""
+    if solver not in recipe.LINEAR_SOLVERS_3D:
+        raise ValueError("the 3D legs' solver %r: one of %s" % (solver, ", ".join(recipe.LINEAR_SOLVERS_3D)))
+    return dict(LINEAR if solver == "MUMPS" else LINEAR_STRUMPACK)
 INTERFACE_LAYERS = {"SA": (0.002, 4.0), "MS": (0.002, 11.45), "MA": (0.002, 10.0)}  # (Thickness um, Permittivity): the stamp
 LOSS_TAN = 0.001
 SUBSTRATE_PERMITTIVITY, VACUUM_PERMITTIVITY = 11.45, 1.0
@@ -212,11 +223,12 @@ def dielectric_entries(by, walls, box, zc, R, n_slots, ownership):
     return diel
 
 
-def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None):
+def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None, order=ORDER):
     """ONE THICK LEG's Palace configuration (a dict): DRIVE the drive set's record (devcut.drive.make), MANIFEST / HAVE the
     leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
     reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots; CELL: the owned slots of the
-    cut-cell key (Solver.Electrostatic.CellMatrix on the same ownership file, page 7e's F8; None: no key, version 1)."""
+    cut-cell key (Solver.Electrostatic.CellMatrix on the same ownership file, page 7e's F8; None: no key, version 1); ORDER
+    the leg's Solver.Order (ORDER; the check sample's element-order legs: buildlist.ORDER_LEGS, P10BC-R104 (3))."""
     by, vols, walls = interface_attributes(manifest, have)
     clips = sorted(a for a in clip.CLIP_ATTR.values() if a in have)   # P10BC-R43: no edge on a clip face (no trace there)
     if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
@@ -242,8 +254,8 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
            "Boundaries": {"PrescribedPotential": pp,
                           "Postprocessing": {"Dielectric": dielectric_entries(by, sorted(walls + clips), box, zc, R, n_slots,
                                                                               ownership)}},
-           "Solver": {"Order": ORDER, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
-                      "Linear": dict(LINEAR)}}
+           "Solver": {"Order": order, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
+                      "Linear": linear_block(recipe.LINEAR_SOLVER_3D)}}
     if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
         cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}
     if cell is not None:   # page 7e's F8 (ecell CONTRACT s4): the cell of each owned slot, over every source of the leg
@@ -304,7 +316,8 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
                 manifest = json.load(f)["attributes"]
             have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
             made.append((name, tag, leg_config(dr, manifest, have, run["mesh"][tag], tr, run["ownership"], box, zc, R,
-                                               len(n), list(range(len(owned))) if name in cell_legs else None)))
+                                               len(n), list(range(len(owned))) if name in cell_legs else None,
+                                               buildlist.ORDER_LEGS.get(name, ORDER))))
     except ConfigRefused as r:
         rec["refused"] = {"sub": r.sub, "why": str(r)}
     for name, tag, cfg in made if "refused" not in rec else []:
@@ -312,7 +325,10 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
         write_json_as_palace_reads(os.path.join(out, name, "config.json"), cfg)
         diel = cfg["Boundaries"]["Postprocessing"]["Dielectric"]
         rec["legs"].append({"name": name, "tag": tag, "sources": len(cfg["Boundaries"]["PrescribedPotential"]),
+                            "solver": cfg["Solver"]["Linear"]["Type"],   # P10BC-R106 (1): the leg's record names its solver
                             "entries": [{"index": e["Index"], "type": e["Type"], "slot": e["OwnershipSlot"]} for e in diel]})
+        if cfg["Solver"]["Order"] != ORDER:   # P10BC-R104 (3): an element-order leg's Order (absent: ORDER, the records as before)
+            rec["legs"][-1]["order"] = cfg["Solver"]["Order"]
     with open(os.path.join(out, "legs.json"), "w") as f:
         json.dump(rec, f, indent=1, sort_keys=True)
     if "refused" in rec:

@@ -312,9 +312,11 @@ def entry_arrays(arr, smp, order, nl, built):
             out["QC_s0_%s" % t] = np.array([X[0, 0], X[1, 1]])
             out["QX_s0_%s" % t] = np.ascontiguousarray(X[:, 2 : 2 + nd][:, perm])
     if built and "cell-D" in arr:  # F8: the cell form over the same stored rows as Q (build.cell_arrays)
-        out.update(D_s0=np.ascontiguousarray(arr["cell-D"][np.ix_(perm, perm)]),
-                   DX_s0=np.ascontiguousarray(arr["cell-DX"][:, perm]), EC=np.asarray(arr["cell-EC"], float))
-        out.update({"%s_s0" % k: np.asarray(arr["cell-" + k], float) for k in ("DC", "DB", "VC", "VM", "VR", "MR")})
+        out.update(D_s0=np.ascontiguousarray(arr["cell-D"][np.ix_(perm, perm)]))
+        out.update({"DX_s0": np.ascontiguousarray(arr["cell-DX"][:, perm])} if "cell-DX" in arr else {})
+        out.update({"EC": np.asarray(arr["cell-EC"], float)} if "cell-EC" in arr else {})  # the present (MINOR-4)
+        out.update({"%s_s0" % k: np.asarray(arr["cell-" + k], float) for k in ("DC", "DB", "VC", "VM", "VR", "MR")
+                    if "cell-" + k in arr})
     return out
 
 
@@ -651,6 +653,14 @@ def check_arrays(A, e):
         Q = A["Q_s0_%s" % t]
         if not np.all(np.isfinite(Q)) or np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             return "SYMMETRY"
+    if (e.get("cell") or {}).get("gate") == "PASS":  # P10BC-R109 (MINORS-OWED 70): F8 whole, finite
+        f8 = set(member_names(e["state"], cell=True)) - set(member_names(e["state"]))
+        sub = cellread.SUB_SLOT_ARRAYS
+        have = {k for k in A if k == "EC" or re.fullmatch(r"(%s)_s\d+" % "|".join(sub), k)}
+        if have != f8:
+            return "MEMBER-MISSING" if f8 - have else "MEMBER-EXTRA"
+        if not all(np.all(np.isfinite(A[k])) for k in sorted(f8)):
+            return "NONFINITE"
     return check_rows(A) if "C" in A else None
 
 
@@ -758,9 +768,9 @@ def publish(part, target, work, rec, smp, e, state):
         arr = dict(np.load(path))
         A = entry_arrays(arr, smp, DV.group_order(smp), rec["n_lift"], state == "BUILT")
         cell = (e.get("cell") or {}).get("gate") == "PASS"
-        e["npz_sha256"] = write_npz(part, A, state, cell)
-        problem = problem or check_arrays(A, e)
-        if e.get("cell") is not None:  # R12 as the reader will give it, in the build's records (never a refusal)
+        problem = problem or check_arrays(A, e)  # P10BC-R117 MINOR-4: checked before anything is written
+        e["npz_sha256"] = write_npz(part, A, state, cell) if problem is None else None
+        if e.get("cell") is not None and problem is None:  # R12 as the reader will give it (never a refusal)
             S0 = [{a: A["%s_s0" % a] for a in ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")}] if cell else []
             rec["cell"]["state"] = cellread.cell_state(e["cell"], S0, A.get("EC"), A["C"], e["stamps"]["R_um"])[0]
     elif state == "BUILT":

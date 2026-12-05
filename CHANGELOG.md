@@ -1023,6 +1023,86 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
     (version 2); sections unchanged. No Palace code or output changes.
 
+  - THE 3D LEGS' SOLVER SETTING (P10BC-R106 (1), AM-R5): `devcut.recipe.LINEAR_SOLVER_3D`, read by
+    the device-cut builder's configuration: "MUMPS" (the default; every configuration as before byte
+    for byte) or "STRUMPACK" (Type STRUMPACK with the explicit `ColumnOrdering` "PTScotch", nothing
+    else of the linear block changed). Each leg's record names its solver; the plan step takes the
+    node table of that solver (a second, PROVISIONAL table for STRUMPACK) and refuses a node table
+    file of another solver. Sections stay on MUMPS. No Palace code or output changes.
+
+  - THE CHECK SAMPLE OF THE REBUILD, ITS DRAW (P10BC-R104 (3), R106 (2); decisions 2496, 2544 (1)):
+    the device-cut builder's step `checksample` draws 32 built 3D models pooled over the chips: the
+    first built model of each kind, the rest over (chip, kind) in proportion by largest remainder,
+    each stratum's share by a seeded permutation; every listed model gets its row and cause (NOT
+    SAMPLED, NOT-BUILT) and its first build's thick meshes by sha256. The sampled models' third
+    corner level and element-order legs follow. No Palace code or output changes.
+
+  - THE CHECK SAMPLE'S THIRD CORNER LEVEL (P10BC-R104 (3); B5 (a)): the device-cut builder's mesh
+    step with `--check-sample` and `--first` builds a sampled model again with `--levels cr2,cr4`
+    into a new folder, refused before anything is cut unless the sample holds the model sampled, the
+    levels are its first build's with cr4 added and the problem file is the one it was meshed from;
+    after the build its first build's thick meshes are proven equal by sha256 (build.json
+    `check_sample`; else CHECK-SAMPLE-MESH). The third level over the cell cap (G8 alone) is not
+    built, reason CAP (NL-R15, as for the class); failing another gate, not built by its gates;
+    neither ends the model nor moves its depth. Every other build as before byte for byte. No Palace
+    code or output changes.
+
+  - THE CHECK SAMPLE'S ELEMENT-ORDER LEGS (P10BC-R104 (3); B5 (b)): a sampled model's second build
+    gets the legs `thick-order3` and `thick-order5` (Order p - 1 and p + 1 on level r's mesh, the r
+    leg's drive set and traces, no cut-cell key; its third level's leg carries no key either: the
+    stored levels alone do); the plan step plans them at their own Order's H1 unknowns, Order 3 by
+    the node table of the legs' solver, Order 5 by a PROVISIONAL row (81,000 B an unknown on two
+    nodes, 87,000 on three, the largest measured Order-5 legs rounded up; never one node: not
+    measured), and drops a leg no node count holds (SIZE). With `--check-sample` the plan step
+    records the check sample in `check-sample-plan.json` (a second build's legs and causes; a model
+    not sampled: NOT SAMPLED) and refuses a sampled model's first build. No Palace code or output
+    changes.
+
+  - THE CHECK SAMPLE'S RECORD (P10BC-R104 (3); B5 (c)): the device-cut builder's entry writer reads
+    the plan step's check-sample record into `records/convergence.json` `check_sample`: a sampled
+    model's third level is read for the product's own three-level check (`third_level_check`; not
+    read: `third_level_reason` CAP, NOT-BUILT:<gates> or LEG:<end word>) and is never a stored
+    level (the library's one form; the stored arrays are its two levels', byte for byte); its
+    element-order legs give per Type the relative change of level r's value against the Order-p leg
+    (owned slots summed and per slot); information, no bar; a leg not made or not ended is named by
+    its cause and the entry is stored all the same; a model not sampled carries NOT SAMPLED. No
+    Palace code or output changes.
+
+  - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
+    entry steps refuse a model whose build.json was meshed under another recipe than the builder's
+    (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
+    lacks. No Palace code or output changes.
+
+  - B2'S REVIEW MINORS (P10BC-R109, MINORS-OWED 69-72): the writers' own checks name a non-finite
+    cell array (`devcut.cellread.cell_state`: IDENTITY; the section writer's `check_arrays`: the F8
+    member set, MEMBER-MISSING / MEMBER-EXTRA, and NONFINITE); a version-2 section's cell record
+    names the section condition's basis (`section_condition`: the device side's, the plan's reach
+    K6, 2.414 R); the window mesher's wall-bound test discriminates 'added to every band stack'; the
+    plan step's docstring names the 20 columns. No Palace code or output changes.
+
+  - A TETRAHEDRON'S PLANE SECTION IS ORDER-FREE (P10BC-R114): the device-cut builder's window step
+    reads where a tetrahedron's edge crosses a slice plane from the edge's lower end
+    (`devcut.window.plane_crossings`, used by the pocket slice and the die slice), so an edge shared
+    by two tetrahedra gives one point whatever their vertex orders. Read from each tetrahedron's own
+    first vertex, two sections met along a slit of round-off width whose mitre seal GEOS returned
+    invalid: a real window was refused by a raw TopologyException. The window step's files of 200
+    other members of two devices are byte for byte as before. No Palace code or output changes.
+
+  - ONE METAL PIECE CARRYING TWO LABELS IS ONE CONDUCTOR (P10BC-R114 item 2; a test only): a test of
+    the device-cut builder pins that a connected metal piece whose triangles carry two attributes
+    touching is one conductor of the device reader (`devcut.device.components`), so the cut's
+    junction-gap class is not taken where only the labels are 0 um apart. No code or output changes.
+
+  - THE CHECK SAMPLE'S REVIEW FIXES (P10BC-R117): a second build's third level `thick-r4` is planned
+    by the node table alone, SIZE above it (not made, recorded, the entry stored), never a 4-node
+    measurement leg; an Order-5 leg takes two nodes to 24,460,933 H1 unknowns and three to 31,871,244
+    (the sizes measured legs held), SIZE above; the draw breaks a tie by the stratum's first appearance
+    (its forced model included; the drawn 32 of the lists of record unchanged) and its rule states that
+    the set is a function of the whole list's order; an order leg whose resolved `Solver.Order` is not
+    its planned Order is `LEG:ORDER`; the plan step's `--second` plans a sampled model whose second mesh
+    step was refused with cause `CHECK-SAMPLE-MESH`; the section writer checks its arrays before it
+    writes `entry.npz` (a missing cell array: `MEMBER-MISSING`). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
