@@ -91,4 +91,5 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/waveportreducedmodel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/cutcellrule.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/cutcelloutput.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/responsetables.cpp
 )

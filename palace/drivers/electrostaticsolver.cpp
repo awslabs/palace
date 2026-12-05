@@ -15,6 +15,7 @@
 #include "models/cutcelloutput.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/postoperator.hpp"
+#include "models/responsetables.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "models/surfaceresponseoperator.hpp"
@@ -3942,23 +3943,8 @@ void ElectrostaticSolver::PostprocessArchivedResponseMatrix(
   TableWithCSVFile surface_output, domain_output;
   if (root)
   {
-    surface_output = TableWithCSVFile(post_dir / "surface-response-matrix.csv");
-    surface_output.table.insert(Column::Integer("interface", "interface"));
-    surface_output.table.insert(Column::Integer("edge", "edge"));
-    surface_output.table.insert("distance", "R (m)");
-    surface_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    surface_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    surface_output.table.insert("Q", "Q_ij (J)");
-    surface_output.table.insert("Q_normal", "Q_ij normal (J)");
-    surface_output.table.insert("Q_tangential", "Q_ij tangential (J)");
-    surface_output.table.insert("Q_total", "Q_total_ij (J)");
-    surface_output.table.insert("Q_total_normal", "Q_total_ij normal (J)");
-    surface_output.table.insert("Q_total_tangential", "Q_total_ij tangential (J)");
-
-    domain_output = TableWithCSVFile(post_dir / "domain-response-matrix.csv");
-    domain_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    domain_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    domain_output.table.insert("Q", "Q_ij (J)");
+    surface_output = SurfaceResponseMatrixTable(post_dir);
+    domain_output = DomainResponseMatrixTable(post_dir);
     domain_output.table.reserve(basis_size * (basis_size + 1) / 2, 3);
   }
 
@@ -4240,18 +4226,7 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   TableWithCSVFile output;
   if (root)
   {
-    output = TableWithCSVFile(post_dir / "surface-response-matrix.csv");
-    output.table.insert(Column::Integer("interface", "interface"));
-    output.table.insert(Column::Integer("edge", "edge"));
-    output.table.insert("distance", "R (m)");
-    output.table.insert(Column::Integer("basis_i", "basis_i"));
-    output.table.insert(Column::Integer("basis_j", "basis_j"));
-    output.table.insert("Q", "Q_ij (J)");
-    output.table.insert("Q_normal", "Q_ij normal (J)");
-    output.table.insert("Q_tangential", "Q_ij tangential (J)");
-    output.table.insert("Q_total", "Q_total_ij (J)");
-    output.table.insert("Q_total_normal", "Q_total_ij normal (J)");
-    output.table.insert("Q_total_tangential", "Q_total_ij tangential (J)");
+    output = SurfaceResponseMatrixTable(post_dir);
     output.table.reserve(V.size() * (V.size() + 1) / 2, 11);
   }
 
@@ -4406,10 +4381,7 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   TableWithCSVFile domain_output;
   if (root)
   {
-    domain_output = TableWithCSVFile(post_dir / "domain-response-matrix.csv");
-    domain_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    domain_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    domain_output.table.insert("Q", "Q_ij (J)");
+    domain_output = DomainResponseMatrixTable(post_dir);
     domain_output.table.reserve(V.size() * (V.size() + 1) / 2, 3);
   }
 
