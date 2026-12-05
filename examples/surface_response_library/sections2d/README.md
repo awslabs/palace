@@ -27,6 +27,9 @@ these files.
 | `stations.py` | the identification's stations read as P3b writes them (`p3b-stations-1`: LIST StationList and SubStretches) with the station record beside them (`read_record`); base 13's records by the adapter `base13-sr1`; folded by sha |
 | `cover_ref.py` | the section cover of record, ported (K4 in 2D, round 13's greedy) |
 | `plan.py` | the library's build plan: a bounded cover of built representatives; the run-time choice |
+| `buildlist.py` | the sections' build list: one row a plan representative in rank order, the SMPs beside it (B1) |
+| `node_build.py` | the node command of one row: claim, build, write, release; its last line and return code (B2, B7) |
+| `equality.py` | the equality check of a section across hosts: the meshes on one platform, the arrays at their digits (B6) |
 
 ## One build
 
@@ -100,8 +103,43 @@ claim `TRUNC-COND`, one with a curved trace `WALL-CURVED`: counted, no member. A
 whose `kap` and `kR` are NaN is one P2 does not read SECTION (erratum E12 (b)): skipped
 `NOT-SECTION`, counted with its length; any other value not finite is refused.
 
+## At scale: the build list and the node command (design sec-scale 3, B1-B7)
+
+`python -m sections2d.buildlist --stations DIR --record DIR --plan PLAN.json --out
+SECTIONS.tsv` writes one TAB-separated row a plan representative to build, in plan rank
+order (`buildlist.COLUMNS`, 17 columns; `sample` is `-` on every row: a section's p - 1,
+p + 1 and thin legs are its standard recipe), each SMP beside the list as
+`smp/<sha>.smp.json`; PLAN.json is `plan.plan`'s result as JSON (its `reps` are read; a seed
+has no row). Equal inputs give equal bytes; the command prints the list's sha256. A run
+harness builds one row on a node by
+
+```
+python -m sections2d.node_build ROW.json --store S --work W --launcher L --palace P \
+  --image NAME:SHA256 --np 4
+```
+
+ROW.json is one list row ({column: text}; its `smp` path read relative to ROW.json's
+directory). The command claims the sha (`store.claim`: one build a sha, so many side by
+side on one store never meet), builds, writes and releases; L is the launch form the harness
+passes (paladin's within a slot), every `PBS_*` variable unset first; the form, the image and
+the host's CPU part are recorded beside the binary. Its last line is `ENTRY <STORED|NOT-BUILT|
+REFUSED-EXISTS|REFUSED-INPUT|NOT-RUN> <name|-> <npz sha256|-> [(why)]`, its return code 0 | 1
+| 2 (both refusals) | 3; W is removed after STORED or NOT-BUILT, kept after REFUSED-* or
+NOT-RUN. NOT-RUN is THE VEHICLE'S CAUSE `LAUNCH` (not a NOT BUILT cause): a Palace run that
+ended with a code other than 0 having written no `palace.json`, or a launcher that did not
+start; nothing is stored and the harness makes the section again. The kind's trace tool is
+`python -m sections2d.store traces ENTRY OUTDIR` (`TRACES-OK` | `REFUSED-INPUT`), its
+manifest compared with the entry's `proof.trace_manifest`, a curved section placed as built.
+Two builds of one SMP are compared by `equality.compare(entry_a, entry_b)`: each leg's mesh
+sha256 only within one platform string (kernel + glibc) and CPU part; the stored arrays always
+(C, L, xy, s, group bit for bit; Z to 8 digits, w to 12; every served Q to 10).
+
 ## Named states and switches
 
+- `CHECK-FLOOR`: the writer's R9 refusal (`store.check_rows`) where the failing reading's own
+  rounding bound, from the digits Palace writes its response matrices with
+  (`store.WRITTEN_DIGITS`), exceeds the bar: the check cannot decide it (a check drive whose
+  energy cancels thousands-fold); nothing stored, as for `CHECK` (ruling P10S-R2).
 - `CLIPPED-BOX`: a curved section whose box reaches its curvature axis: refused by the store
   by name (P10AE-R23, R25).
 - `WALL`: a section holding a dielectric step the wall section does not serve

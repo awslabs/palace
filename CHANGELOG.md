@@ -893,6 +893,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element-order leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
     1 to 19 keep their content. No Palace code or output changes.
 
+  - THE SECTIONS BUILDER AT SCALE (design sec-scale 3, B1-B7; ruling SS-R5 (2)): `python -m
+    sections2d.buildlist` writes the sections' build list (one row a plan representative in rank
+    order, 17 columns, `sample` `-` on every row, the SMPs beside it); `python -m
+    sections2d.node_build ROW.json` claims, builds, writes and releases one row, safe side by side
+    on one store, its last line `ENTRY <word> ...` and return code 0 | 1 | 2 | 3; a run that ends
+    with no Palace record is the vehicle's cause LAUNCH (status NOT-RUN, never stored); the
+    build's trace manifest is carried in the entry's proof and the trace tool (`python -m
+    sections2d.store traces`) places a curved section as built (before: 0 of 162 curved traces
+    equal); the build record names the image, the launch form and the CPU part;
+    `sections2d.equality` compares two builds across hosts; the writer names an R9 refusal that
+    the inputs' written digits (13) cannot decide `CHECK-FLOOR` (ruling P10S-R2; the bar
+    unchanged, nothing stored). No Palace code or output changes.
+
   - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S REVIEW FIXES (P10BC-R97, R99): the graded
     sweep's band stacks take the levels the wall bound adds to the region's top stack, so the band's
     wall columns meet the bound at the depth ladder's deeper rungs (rung 3.0: the mesh as before);
