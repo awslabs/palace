@@ -503,6 +503,7 @@ def jgap_class(build):
 GAP_CHECK_PLAN, NOT_SAMPLED = "gap-check-plan.json", "NOT SAMPLED"   # P10BC-R80 (2): the plan step's decision, the cause
 JGAP_FLAG = "JUNCTION-GAP"   # page 7d (SCH-R53): a 3D entry's flag, set iff the builder's junction-gap class is true
 COUNT_CHECK_PLAN, COUNT_CHECK_SIZE = "count-check-plan.json", "SIZE"   # P10BC-R87: the configure step's decision, a cause
+CHECK_SAMPLE_PLAN = "check-sample-plan.json"   # P10BC-R104 (3): the plan step's record of the check sample, the entry's input
 
 
 def gap_check_not_sampled(mdir):

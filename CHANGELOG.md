@@ -910,6 +910,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     neither ends the model nor moves its depth. Every other build as before byte for byte. No Palace
     code or output changes.
 
+  - THE CHECK SAMPLE'S ELEMENT-ORDER LEGS (P10BC-R104 (3); B5 (b)): a sampled model's second build
+    gets the legs `thick-order3` and `thick-order5` (Order p - 1 and p + 1 on level r's mesh, the r
+    leg's drive set and traces, no cut-cell key; its third level's leg carries no key either: the
+    stored levels alone do); the plan step plans them at their own Order's H1 unknowns, Order 3 by
+    the node table of the legs' solver, Order 5 by a PROVISIONAL row (81,000 B an unknown on two
+    nodes, 87,000 on three, the largest measured Order-5 legs rounded up; never one node: not
+    measured), and drops a leg no node count holds (SIZE). With `--check-sample` the plan step
+    records the check sample in `check-sample-plan.json` (a second build's legs and causes; a model
+    not sampled: NOT SAMPLED) and refuses a sampled model's first build. No Palace code or output
+    changes.
+
   - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
     entry steps refuse a model whose build.json was meshed under another recipe than the builder's
     (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it

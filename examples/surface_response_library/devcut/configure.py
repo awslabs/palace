@@ -13,7 +13,7 @@ import os
 
 import numpy as np
 
-from . import clip, msh2, recipe
+from . import buildlist, clip, msh2, recipe
 from .drive import WALL_NAMES, check_rows
 from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
@@ -223,11 +223,12 @@ def dielectric_entries(by, walls, box, zc, R, n_slots, ownership):
     return diel
 
 
-def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None):
+def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None, order=ORDER):
     """ONE THICK LEG's Palace configuration (a dict): DRIVE the drive set's record (devcut.drive.make), MANIFEST / HAVE the
     leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
     reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots; CELL: the owned slots of the
-    cut-cell key (Solver.Electrostatic.CellMatrix on the same ownership file, page 7e's F8; None: no key, version 1)."""
+    cut-cell key (Solver.Electrostatic.CellMatrix on the same ownership file, page 7e's F8; None: no key, version 1); ORDER
+    the leg's Solver.Order (ORDER; the check sample's element-order legs: buildlist.ORDER_LEGS, P10BC-R104 (3))."""
     by, vols, walls = interface_attributes(manifest, have)
     clips = sorted(a for a in clip.CLIP_ATTR.values() if a in have)   # P10BC-R43: no edge on a clip face (no trace there)
     if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
@@ -253,7 +254,7 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
            "Boundaries": {"PrescribedPotential": pp,
                           "Postprocessing": {"Dielectric": dielectric_entries(by, sorted(walls + clips), box, zc, R, n_slots,
                                                                               ownership)}},
-           "Solver": {"Order": ORDER, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
+           "Solver": {"Order": order, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
                       "Linear": linear_block(recipe.LINEAR_SOLVER_3D)}}
     if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
         cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}
@@ -315,7 +316,8 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
                 manifest = json.load(f)["attributes"]
             have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
             made.append((name, tag, leg_config(dr, manifest, have, run["mesh"][tag], tr, run["ownership"], box, zc, R,
-                                               len(n), list(range(len(owned))) if name in cell_legs else None)))
+                                               len(n), list(range(len(owned))) if name in cell_legs else None,
+                                               buildlist.ORDER_LEGS.get(name, ORDER))))
     except ConfigRefused as r:
         rec["refused"] = {"sub": r.sub, "why": str(r)}
     for name, tag, cfg in made if "refused" not in rec else []:
@@ -325,6 +327,8 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
         rec["legs"].append({"name": name, "tag": tag, "sources": len(cfg["Boundaries"]["PrescribedPotential"]),
                             "solver": cfg["Solver"]["Linear"]["Type"],   # P10BC-R106 (1): the leg's record names its solver
                             "entries": [{"index": e["Index"], "type": e["Type"], "slot": e["OwnershipSlot"]} for e in diel]})
+        if cfg["Solver"]["Order"] != ORDER:   # P10BC-R104 (3): an element-order leg's Order (absent: ORDER, the records as before)
+            rec["legs"][-1]["order"] = cfg["Solver"]["Order"]
     with open(os.path.join(out, "legs.json"), "w") as f:
         json.dump(rec, f, indent=1, sort_keys=True)
     if "refused" in rec:

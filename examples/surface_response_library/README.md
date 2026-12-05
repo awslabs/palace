@@ -200,7 +200,8 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     # the third level cr4 over the cell cap (G8 alone) not built, CAP, else by its gates: never the model's cause)
     configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
-    plan      --model DIR --problem P.json --prefix NAME [--form NONE]
+    plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--check-sample CHECK.json]
+    # (P10BC-R104 (3): with the sample, DIR/check-sample-plan.json: a second build's legs and causes, else NOT SAMPLED)
       (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
     entry     --problem P.json --plan-row ROW --legs LEGS --basis DIR/drive/basis.npz --target T
     recheck   --model DIR                                               # after the runs
@@ -214,8 +215,10 @@ its instance class; the layout column is the builder's own; the 19th, on a count
 only (empty on the others), the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c); the 20th,
 `sample` (P10BC-R102, R104 (1)), one word a row: `count` the count check's leg, `gap` the gap check's
 leg, `level3` every row of the third corner level's leg (`thick-r4`), `-` the corner levels r and
-r / 2; `order`, an element-order leg, on no
-row of a 3D build; the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+r / 2; `order` an element-order leg of the check sample (`thick-order3`, `thick-order5`: Order
+p - 1 and p + 1 on level r's mesh, the r leg's drive set and traces, no cut-cell key; planned at
+their own Order's unknowns, Order 3 by the legs' solver's table, Order 5 by its provisional row on
+two nodes at least; a leg no node count holds is not made, SIZE); the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
 

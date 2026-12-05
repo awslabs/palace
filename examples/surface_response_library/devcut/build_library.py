@@ -175,6 +175,8 @@ def step_configure(a):
     b = entry.load(os.path.join(mdir, "build.json"))
     if not b["built"]:
         return "CONFIGURE", "NUMBER", mdir, "the build's %s" % b["cause"]
+    if (b.get("check_sample") or {}).get("meshes_differ"):   # P10BC-R104 (3): the second build the mesh step refused
+        raise StepRefused("CHECK-SAMPLE-MESH: %s: the first build's meshes differ" % mdir)
     refuse_existing(os.path.join(mdir, "drive"), "a drive set")
     P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
     cplan = count_check_planned(a, mdir)                # P10BC-R87: read (and refused) before anything is written
@@ -185,9 +187,13 @@ def step_configure(a):
         records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
-    cell_legs = cell_keyed(legs, a.entry_version)        # page 7e's F8: the corner-level legs that carry the cut-cell key
+    cs = b.get("check_sample")                           # P10BC-R104 (3): a sampled model's second build (step mesh)
+    stored = [x for x in legs if not (cs and x[0] == buildlist.THIRD_LEVEL_LEG)]   # its third level a check, no stored level
+    cell_legs = cell_keyed(stored, a.entry_version)      # page 7e's F8: the corner-level legs that carry the cut-cell key
     if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
         legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
+    if cs:                                              # the element-order legs on level r's mesh, drive set and traces
+        legs += [(name, tag) for name in buildlist.ORDER_LEGS]
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
     rd = os.path.abspath(a.run_dir or mdir)
     if cplan:                                           # P10BC-R87: level r's mesh once more, at twice the count
@@ -230,7 +236,10 @@ def step_plan(a):
     table = node_table(a)
     rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
     rows = gap_sampled(a, rows)
-    n = sum(1 for r in rows if not r["name"].endswith(("-" + GAP_CHECK_LEG, "-" + buildlist.COUNT_CHECK_LEG)))   # the levels
+    rows, cs = check_sampled(a, rows)                    # P10BC-R104 (3): the check sample's legs (SIZE dropped) and record
+    checks = (GAP_CHECK_LEG, buildlist.COUNT_CHECK_LEG) + tuple(buildlist.ORDER_LEGS) + (
+        (buildlist.THIRD_LEVEL_LEG,) if cs else ())   # no level of the stored limit (a check sample's third level: a check)
+    n = sum(1 for r in rows if not r["name"].endswith(tuple("-" + x for x in checks)))   # the levels
     from limit import forms
     if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
         raise StepRefused("form %s with %d levels: one level is NONE, two or three a form limit/ offers" % (a.form, n))
@@ -279,6 +288,33 @@ def gap_sampled(a, rows):
         me[0], rule=s["rule"], sample=a.gap_sample, sample_sha256=entry.entrycheck.sha256(a.gap_sample),
         cause=None if me[0]["sampled"] else entry.NOT_SAMPLED))
     return rows if me[0]["sampled"] else [r for r in rows if r not in chk]
+
+
+def check_sampled(a, rows):
+    """P10BC-R104 (3): THE CHECK SAMPLE AT THE PLAN (--check-sample, step checksample): (rows, the build's check_sample or
+    None). A sampled model's second build keeps its third level's row and each element-order row its own row holds, the
+    others dropped (cause SIZE: not made); a model the sample holds not sampled: no row changed, cause NOT SAMPLED; both
+    recorded in MODEL_DIR/entry.CHECK_SAMPLE_PLAN (the entry writer's input). Refused (CHECK-SAMPLE): a sampled model's first
+    build (its second build is the one planned), a model the sample does not hold once, a second build of another sample or
+    without its sample."""
+    cs = entry.load(os.path.join(a.model, "build.json")).get("check_sample")
+    if not a.check_sample:
+        if cs:
+            raise StepRefused("CHECK-SAMPLE: %s is a sampled model's second build: planned with its sample only" % a.model)
+        return rows, None
+    sha, s = entry.entrycheck.sha256(a.check_sample), entry.load(a.check_sample)
+    me = [m for m in s["models"] if m["model"] == (cs["first"] if cs else os.path.abspath(a.model))]
+    if len(me) != 1 or (cs is None) == bool(me[0]["sampled"]) or (cs and cs["sample_sha256"] != sha):
+        raise StepRefused("CHECK-SAMPLE: %s is not a model of %s planned by its build (held %d times)" % (
+            a.model, a.check_sample, len(me)))
+    rec = dict({k: me[0][k] for k in ("chip", "kind", "order", "forced", "sampled")}, rule=s["rule"], sample=a.check_sample,
+               sample_sha256=sha, first=me[0]["model"], cause=None if cs else entry.NOT_SAMPLED, legs={})
+    for r in [r for r in rows if r["name"].endswith(tuple("-" + x for x in buildlist.ORDER_LEGS))] if cs else []:
+        leg = r["name"][len(a.prefix) + 1:]
+        rec["legs"][leg] = {"order": buildlist.ORDER_LEGS[leg], "unknowns": r["unknowns"], "layout": r["layout"] or None,
+                            "cause": "SIZE" if r["node_word"] == "SIZE" else None}
+    records.write_json(os.path.join(a.model, entry.CHECK_SAMPLE_PLAN), dict(rec, third_level=(cs or {}).get("third_level")))
+    return [r for r in rows if r["node_word"] != "SIZE"], cs
 
 
 def step_recheck(a):
@@ -452,6 +488,8 @@ def parser():
     g.add_argument("--out", required=True, type=os.path.abspath)
     sub.choices["plan"].add_argument("--gap-sample", default=None, type=os.path.abspath,
                                      help="the chip's gap check sample (step gapsample; default: the leg planned)")
+    sub.choices["plan"].add_argument("--check-sample", default=None, type=os.path.abspath,
+                                     help="the rebuild's check sample (step checksample; P10BC-R104 (3))")
     c = sub.add_parser("countsample", help="the count check sample of one chip (its models in build order; P10BC-R87)")
     c.add_argument("models", nargs="+", type=os.path.abspath)
     c.add_argument("--out", required=True, type=os.path.abspath)

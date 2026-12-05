@@ -81,7 +81,8 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
     """the rows of the model MDIR (its lib/legs.json and build.json): leg names PREFIX-<leg>, the configurations
     MDIR/lib/<leg>/config.json, the basis MDIR/drive/basis.npz, the entry's parent ENTRY_PARENT (I1, without b<NNNN>); a
     model of the junction-gap class holds its gap check leg last (NL-R13; the class's recipe is ruled, NL-R12). The nodes
-    of a leg by NODE_TABLE (S-R6 (2)) or the NODE_TABLE given, from its thick mesh's counts at configure.ORDER."""
+    of a leg by NODE_TABLE (S-R6 (2)) or the NODE_TABLE given, from its thick mesh's counts at its Order (configure.ORDER; an
+    element-order leg of the check sample at its own, by its own row: order_leg_estimate)."""
     from .configure import ORDER
     with open(os.path.join(mdir, "lib", "legs.json")) as f:
         legs = json.load(f)["legs"]
@@ -101,14 +102,18 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
     for level, leg in enumerate(legs):
         if leg["tag"] not in tets or not tets[leg["tag"]] or not counts.get(leg["tag"]):
             raise ValueError("leg %s: no thick tetrahedra or mesh counts recorded for its mesh %s" % (leg["name"], leg["tag"]))
-        n_unk = unknowns(counts[leg["tag"]], ORDER)
+        order = int(leg.get("order", ORDER))                # P10BC-R104 (3): an order leg at its own Order (lib/legs.json)
+        n_unk = unknowns(counts[leg["tag"]], order)
         cc = leg["name"] == COUNT_CHECK_LEG                  # P10BC-R87 (c): the count check leg by its own row, one node
-        nodes, word, peak, minutes, limit = (count_check_estimate if cc else estimate)(
-            tets[leg["tag"]], leg["sources"], n_unk, node_table, *(() if cc else (measured,)))
+        if leg["name"] in ORDER_LEGS:                        # its own row; SIZE: no node count holds it (dropped by the plan)
+            nodes, word, peak, minutes, limit = order_leg_estimate(tets[leg["tag"]], leg["sources"], n_unk, order, node_table)
+        else:
+            nodes, word, peak, minutes, limit = (count_check_estimate if cc else estimate)(
+                tets[leg["tag"]], leg["sources"], n_unk, node_table, *(() if cc else (measured,)))
         measured += word == "MEASUREMENT-LEG"
         rows.append({"name": "%s-%s" % (prefix, leg["name"]), "config": os.path.join(mdir, "lib", leg["name"], "config.json"),
                      "sample": sample_word(leg["name"]),   # column 20 (P10BC-R102)
-                     "layout": "%s:%d:%d" % (INSTANCE, nodes, RANKS), "limit_min": limit, "peak_gb": peak,
+                     "layout": "%s:%d:%d" % (INSTANCE, nodes, RANKS) if nodes else "", "limit_min": limit, "peak_gb": peak,
                      "expected_gb": EXPECTED_GB, "largest_gb": LARGEST_GB, "expect": "", "fetch": FETCH, "est_min": minutes,
                      "model": model, "level": level, "kind": KIND, "basis": os.path.join(mdir, "drive", "basis.npz"),
                      "problem": problem, "entry": entry_parent, "supersedes": supersedes or "", "unknowns": n_unk,
@@ -163,9 +168,14 @@ THIRD_LEVEL_LEG = "thick-r4"          # the leg of the third corner level cr4 (b
 THIRD_LEVEL = "cr4"                   # P10BC-R104 (3): the check sample's third corner level (the mesh step's check level)
 # P10BC-R102, R104 (1): THE BUILD LIST'S 20th COLUMN 'sample', one word a leg row, read by the run harness (a model with any
 # row whose word is not '-' keeps its full records whole): 'count' (the count check's leg), 'gap' (the gap check's leg),
-# 'level3' (every row of the third corner level's leg), 'order' (an element-order leg: a 3D build holds none, P10BC-R38, so
-# this builder writes it on no row), '-' (any other row: the corner levels r and r / 2 of the stored limit).
+# 'level3' (every row of the third corner level's leg), 'order' (an element-order leg: the check sample's legs at Order p - 1
+# and p + 1, ORDER_LEGS; a 3D build outside the check sample holds none, P10BC-R38), '-' (any other row: the corner levels r and
+# r / 2 of the stored limit).
 SAMPLE_WORDS = {COUNT_CHECK_LEG: "count", GAP_CHECK_LEG: "gap", THIRD_LEVEL_LEG: "level3"}
+# P10BC-R104 (3): THE CHECK SAMPLE'S ELEMENT-ORDER LEGS, at configure.ORDER - 1 and + 1 (a test holds them to it) on level r's
+# mesh with the r leg's drive set and traces (a trace is projected by Palace at any Order), no cut-cell key
+ORDER_LEGS = {"thick-order3": 3, "thick-order5": 5}
+SAMPLE_WORDS.update({leg: "order" for leg in ORDER_LEGS})
 
 
 def sample_word(leg):
@@ -195,6 +205,32 @@ def count_check_estimate(tets, sources, n_unknowns, table=None):
         raise ValueError("SIZE: a count check leg of %d unknowns does not fit one node by its row" % n_unknowns)
     minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources
     return (1, "COUNT-CHECK-ROW", round(n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] / 1e9, 1), round(minutes, 1),
+            max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
+
+
+# P10BC-R104 (3): THE ORDER LEGS' ROWS (PROVISIONAL; the lane's REPORT step 145, G4-G6). Order 3: the node table of the leg's
+# solver (basis: four Order-3 legs of lane jgap-limit at 56,379 to 62,810 B an unknown on one node, under its 73,000). Order 5:
+# bytes an unknown by node count, the largest measured rounded up to the next 1,000 B: 2 nodes 81,000 (three legs at r, MUMPS,
+# 192 ranks: 76,010 / 77,168 / 80,877 B), 3 nodes 87,000 (two at r / 2: 86,229 / 86,264 B); one node NOT MEASURED at Order 5:
+# at least ORDER5_MIN_NODES; under STRUMPACK the same (no Order-5 STRUMPACK leg measured; at Order 4 its 68 / 66 kB are below
+# MUMPS's 73). The time: the Order-4 price x ORDER_TIME_FACTOR (Order 5: the same lane's O5 / O4 node-h on one model, 3.02 at
+# r and 3.76 at r / 2, rounded up; Order 3: fewer unknowns than the Order-4 leg on the same mesh). Above the table: SIZE.
+ORDER5_BYTES_PER_UNKNOWN, ORDER5_MIN_NODES = [81000, 81000, 87000], 2   # the first entry is never used (two nodes at least)
+ORDER_TIME_FACTOR = {3: 1.0, 5: 3.8}
+
+
+def order_leg_estimate(tets, sources, n_unknowns, order, table):
+    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5) on the
+    node TABLE of its solver (Order 5: ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes): word TABLE, or (None,
+    SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg for a check)."""
+    t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
+    n = next((k for k, m in enumerate(t["bytes_per_unknown"], 1)
+              if n_unknowns * m * t["share"][1] <= k * t["node_bytes"] * t["share"][0]), None)
+    if n is None:
+        return None, "SIZE", None, None, None
+    n = max(n, ORDER5_MIN_NODES) if order == 5 else n
+    minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources * ORDER_TIME_FACTOR[order] / n
+    return (n, "TABLE", round(n_unknowns * t["bytes_per_unknown"][n - 1] / n / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
 
