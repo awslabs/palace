@@ -6,8 +6,10 @@ ARG SPACK_PACKAGES_COMMIT
 # runtime image is unaffected. Remove with the spack.yaml `compilers` group
 # fix.
 #
-# noble's default archive does not carry gcc-15 yet; pull it from the
-# ubuntu-toolchain-r/test PPA. The PPA is configured directly, with the
+# GCC 15.1 and 15.2 miscompile complex arithmetic for the x86 targets with FMA
+# of the containers (https://gcc.gnu.org/PR124802), and neither noble nor the
+# ubuntu-toolchain-r/test PPA has GCC 15.3: use gcc-14, the 14.3 release of the
+# PPA (noble has 14.2). The PPA is configured directly, with the
 # signing key pinned in .github/actions/build-container/apt-keys (the apt-keys
 # build context), instead of with add-apt-repository, which also needs the
 # Launchpad API. apt checks the signed index against that key, so plain HTTP,
@@ -21,7 +23,7 @@ RUN printf '%s\n' \
       'Signed-By: /etc/apt/keyrings/ubuntu-toolchain-r-test.asc' \
       > /etc/apt/sources.list.d/ubuntu-toolchain-r-test.sources && \
     apt-get -yqq -o Acquire::Retries=5 update && \
-    apt-get -yqq -o Acquire::Retries=5 install --no-install-recommends gcc-15 g++-15 gfortran-15 && \
+    apt-get -yqq -o Acquire::Retries=5 install --no-install-recommends gcc-14 g++-14 gfortran-14 && \
     rm -rf /var/lib/apt/lists/*
 
 RUN spack repo update --commit "$SPACK_PACKAGES_COMMIT" builtin && \

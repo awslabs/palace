@@ -225,10 +225,12 @@ jobs:
           else
             OPENBLAS=libopenblas-serial-dev
           fi
-          # The x86 runners of Ubuntu 26.04 install the amd64v3 builds of the packages, and the
-          # one of OpenBLAS 0.3.32 gives inaccurate eigenpairs with SLEPc (the Lorentz cavity
-          # test of test-eigenmodedriver.cpp), unlike its baseline x86-64 build of the same
-          # version: install the latter.
+          # The x86 runners of Ubuntu 26.04 install the amd64v3 builds of the packages. The
+          # amd64v3 OpenBLAS has the LAPACK of the amd64v3 build of lapack, whose zlaqr5 GCC
+          # 15.2 miscompiled (https://gcc.gnu.org/PR124802), and SLEPc then gives inaccurate
+          # eigenpairs (the Lorentz cavity test of test-eigenmodedriver.cpp): install the
+          # baseline x86-64 build of OpenBLAS. TODO: Remove when Ubuntu rebuilds lapack, and
+          # then openblas, for amd64v3 with a fixed GCC.
           if apt-config dump APT::Architecture-Variants | grep -q amd64v3; then
             sudo apt-get -o APT::Architecture-Variants= update
             sudo apt-get -o APT::Architecture-Variants= install -y $OPENBLAS

@@ -186,16 +186,9 @@ endif()
 # Add extra CMake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
-# GCC 15.1 and 15.2 (and the snapshots of GCC 16) miscompile complex arithmetic in the SLP
-# vectorizer, for example with -march=x86-64-v3, the default of Ubuntu 26.04 on x86 (GCC PR
-# 124802, fixed in GCC 15.3 and 16.1).
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
-   CMAKE_CXX_COMPILER_VERSION MATCHES "^(15\\.[0-2]|16\\.0)\\." AND
-   NOT CMAKE_CXX_FLAGS MATCHES "-fno-tree-slp-vectorize")
-  message(WARNING "GCC ${CMAKE_CXX_COMPILER_VERSION} can miscompile complex arithmetic "
-    "(https://gcc.gnu.org/PR124802): use GCC 14 or 15.3 and later, or add "
-    "-fno-tree-slp-vectorize to CMAKE_CXX_FLAGS")
-endif()
+# Warn about known bugs of the C++ compiler
+include(CheckCompilerFeatureSupport)
+check_gcc_pr124802(CXX)
 
 # Find MPI
 find_package(MPI REQUIRED)
@@ -465,7 +458,6 @@ if(PALACE_BUILD_ID)
 endif()
 
 # Check C++ compiler support for constexpr std::sqrt and std::filesystem
-include(CheckCompilerFeatureSupport)
 if(NOT DEFINED STD_FS_LIBRARIES_CACHE)
   check_std_fs_support(STD_FS_SUPPORT STD_FS_LIBRARIES)
   if(NOT STD_FS_SUPPORT)
