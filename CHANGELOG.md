@@ -1103,6 +1103,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     step was refused with cause `CHECK-SAMPLE-MESH`; the section writer checks its arrays before it
     writes `entry.npz` (a missing cell array: `MEMBER-MISSING`). No Palace code or output changes.
 
+  - ONE DEFINITION OF THE DEVICE'S METAL IN THE PRODUCT AND THE BUILDERS (P10BC-R118): the device-cut
+    builder reads a device's metal by the product's one table (`devcut.device.boundary_materials`):
+    `PrescribedPotential` is metal; `Conductivity`, an `Impedance` that is not an Ls sheet and
+    `RationalImpedance` are refused by name, and a `Superconductor` or `FluxLoop` listing alone as the
+    product refuses it (a face on the mesh's box is no metal and no stop); `WavePortPEC` is not metal.
+    The exterior is a set of faces on the box and a conductor is a connected metal piece, the exterior
+    included (`devcut.device.components`, also for a closed shell's one conductor). A test reads every
+    case of `test/data/identificationv2/metal/`. A window or corner cut whose geometry library raises is
+    NOT-BUILT with the cause `CUT-GEOMETRY` and the exception's first line; the metal is never repaired.
+    No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
