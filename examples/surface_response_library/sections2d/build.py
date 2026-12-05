@@ -10,7 +10,10 @@ A leg that fails is a NOT BUILT cause from the closed list CAUSES, never repaire
 ended by a signal twice: one re-run, ruling P10AE-R11 (c)), LIMIT (a run past its time cap),
 CONVERGENCE (S2.12's record refused on SA or MS), PROFILE (a profile the builder does not
 draw, or one its SMP's films and gaps cannot hold: W-P10a-15), WALL (a dielectric step,
-until its comparison passes). A failed gate or a refused record takes THE ONE AUTOMATIC
+until its comparison passes). A run that ends with a return code other than 0 having written
+no Palace record is the vehicle's cause LAUNCH (palace_run.Launch; not a NOT BUILT cause):
+the build ends at once with status NOT-RUN, writes no build.npz and is made again by the
+run harness. A failed gate or a refused record takes THE ONE AUTOMATIC
 RETRY: every leg rebuilt with the corner levels and the near-edge growth halved. The build
 writes a WORK DIRECTORY (smp.json, build-record.json, build.npz, the traces), never a
 library entry. Units: Q in J of a 1-um slice (Lc = 1 um).
@@ -56,6 +59,8 @@ CAUSES = (
     "WALL",
     "CHECK-ROWS",
 )
+LAUNCH = "LAUNCH"  # B3 (SS-R3): the vehicle's cause, NOT a NOT BUILT cause: the build ends NOT-RUN
+NOT_RUN = "NOT-RUN"  # the status of such a build: no build.npz; the entry writer refuses it
 
 
 def cause_of(cause):
@@ -235,15 +240,20 @@ def run_once(cfgp, palace, log):
 
 def run_leg(cfgp, out, tag, palace):
     """Palace on one configuration; a run ended by a signal is re-run once (P10AE-R11 (c)).
+    A run that did not start Palace (palace_run.Launch) is LAUNCH at once, never re-run.
     Returns (its record, the cause or None)."""
-    rc, wall, gb, capped = run_once(cfgp, palace, tag + ".log")
     r = {}
-    if not capped and PR.ended_by_signal(rc):
-        os.replace(os.path.join(out, tag + ".log"), os.path.join(out, tag + ".signal.log"))
-        r["signal_end"] = {"rc": rc, "palace_s": wall}
-        shutil.rmtree(os.path.join(out, "post-" + tag), ignore_errors=True)
-        rc, wall2, gb, capped = run_once(cfgp, palace, tag + ".log")
-        wall += wall2
+    try:
+        rc, wall, gb, capped = run_once(cfgp, palace, tag + ".log")
+        if not capped and PR.ended_by_signal(rc):
+            os.replace(os.path.join(out, tag + ".log"), os.path.join(out, tag + ".signal.log"))
+            r["signal_end"] = {"rc": rc, "palace_s": wall}
+            shutil.rmtree(os.path.join(out, "post-" + tag), ignore_errors=True)
+            rc, wall2, gb, capped = run_once(cfgp, palace, tag + ".log")
+            wall += wall2
+    except PR.Launch as err:  # B3: the vehicle's cause; the build ends NOT-RUN
+        r.update(palace_rc=err.rc, palace_s=err.wall_s, nproc=palace.nproc, launch=str(err))
+        return r, LAUNCH
     r.update(palace_rc=rc, palace_s=wall, palace_peak_gb=gb, nproc=palace.nproc)
     if capped:
         return r, "LIMIT"
@@ -270,7 +280,7 @@ def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order, cell=None):
         except Exception as e:  # an unreadable output is a failed solve
             cause, r["detail"] = "SOLVE", str(e)[:200]
     if cause is not None:
-        r.update(status="NOT BUILT", cause=cause)
+        r.update(status=NOT_RUN if cause == LAUNCH else "NOT BUILT", cause=cause)
         logs = [os.path.basename(cfgp), tag + ".log", tag + ".signal.log"]
         r["records"] = [n for n in logs if os.path.exists(os.path.join(out, n))]
         return r, None
@@ -340,7 +350,7 @@ def build_legs(smp, kn, src, levels, growth, out, recipe, palace, cell=None):
             sr, m = solve_leg(smp, mrec, msh, src, out, palace, kind, h, order, cell if keyed else None)
             r["solves"].append(sr)
             if m is None:
-                r.update(status="NOT BUILT", cause=sr["cause"])
+                r.update(status=sr["status"], cause=sr["cause"])
                 if not recipe.keep_mesh:
                     os.remove(msh)
                 return legs, mats, sr["cause"]
@@ -542,6 +552,9 @@ def build(smp, out, recipe=None, palace=None, station=None):
         if lift
         else np.zeros((len(kn["s"]), 0))
     )
+    if cause == LAUNCH:  # B3: Palace did not run: NOT-RUN, no arrays, nothing to store
+        rec.update(status=NOT_RUN, causes=[LAUNCH])
+        return write_record(out, rec, t0)
     if cause is not None:
         cause_of(cause)  # a cause of the closed list, or a ValueError
         rec["causes"] = [cause]

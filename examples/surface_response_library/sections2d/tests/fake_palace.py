@@ -11,7 +11,9 @@ for SA and MS (the order term converges with ratio r = q) and E = 2 + 0.05 (h / 
 for MA. FAKE_PALACE_Q sets q (default 0.1); FAKE_PALACE_Q_FINE, when set, is q at h below
 FAKE_PALACE_FINE_BELOW um (default 0.001: a retry that converges). FAKE_PALACE_END: "signal-
 once" ends the first run of a configuration with 139, "signal" every run, "fail" returns 1,
-"sleep" sleeps 30 s.
+"sleep" sleeps 30 s, each after writing palace.json (Palace started: its BaseSolver writes
+the record first); "launch" returns 255 with no palace.json (Palace never started: the
+launcher's own end, as an image's mpirun not found).
 """
 
 import json
@@ -62,13 +64,18 @@ def end_now(cfg_path):
     open(marker, "w").close()
     if end == "sleep":
         time.sleep(30)
-    return {"signal": 139, "fail": 1, "signal-once": 139 if first else None}.get(end)
+    return {"signal": 139, "fail": 1, "launch": 255, "signal-once": 139 if first else None}.get(end)
 
 
 def main(argv):
     cfg_path = os.path.abspath(argv[-1])
     with open(cfg_path) as f:
         cfg = json.load(f)
+    out = cfg["Problem"]["Output"]
+    if os.environ.get("FAKE_PALACE_END", "") != "launch":  # Palace started: its record first
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "palace.json"), "w") as f:
+            json.dump({"GitTag": "planted-fake"}, f)  # Palace's own record names its build
     rc = end_now(cfg_path)
     if rc is not None:
         return rc
@@ -79,8 +86,6 @@ def main(argv):
     e = energies(h, cfg["Solver"]["Order"])
     pots = cfg["Boundaries"]["PrescribedPotential"]
     n, Q1 = len(pots), matrix(pots)
-    out = cfg["Problem"]["Output"]
-    os.makedirs(out, exist_ok=True)
     cols = ["Q_ij (J)", "Q_ij normal (J)", "Q_ij tangential (J)", "Q_total_ij (J)"]
     cols += ["Q_total_ij normal (J)", "Q_total_ij tangential (J)"]
     with open(os.path.join(out, "surface-response-matrix.csv"), "w") as f:
@@ -101,8 +106,6 @@ def main(argv):
         for i in range(1, n + 1):
             for j in range(i, n + 1):
                 f.write("%d,%d,%.16e\n" % (i, j, 3.0 * (i == j) + 0.1))
-    with open(os.path.join(out, "palace.json"), "w") as f:
-        json.dump({"GitTag": "planted-fake"}, f)  # Palace's own record names its build
     if cfg["Solver"]["Electrostatic"].get("CellMatrix") is not None:
         write_cells(out, cfg["Solver"]["Electrostatic"]["CellMatrix"], Q1, n)
     print("fake Palace: %d sources, h %g um, order %d" % (n, h, cfg["Solver"]["Order"]))

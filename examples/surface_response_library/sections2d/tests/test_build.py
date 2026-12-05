@@ -165,6 +165,34 @@ class PlantedBuildTest(unittest.TestCase):
                 self.assertEqual((rec["status"], rec["causes"]), ("NOT BUILT", [cause]))
                 self.assertEqual(len(rec["attempts"]), 1)  # no retry for a solve's end
 
+    def test_a_run_that_never_started_palace_is_launch_and_the_build_not_run(self):
+        # B3 (SS-R3): a launcher that does not exist; one that ends before Palace (255, no
+        # palace.json: the image's mpirun not found) -> LAUNCH at once (no signal re-run, no
+        # retry), status NOT-RUN, no build.npz; the entry writer refuses it, nothing stored
+        ends = (
+            ("missing", ("/nonexistent/mpirun", "-n"), {}, None),
+            ("before-palace", (sys.executable, "-B", FAKE), {"FAKE_PALACE_END": "launch"}, 255),
+        )
+        library = ST.Library("THEORY", LEVELS, "10a")
+        for name, launcher, env, rc in ends:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+                os.environ, env
+            ):
+                out, store = os.path.join(tmp, "work"), os.path.join(tmp, "store")
+                palace = B.Palace("planted", launcher, None, 1, 60.0)
+                rec = B.build(chip(), out, B.Recipe(levels_um=LEVELS, K=4), palace)
+                self.assertEqual((rec["status"], rec["causes"]), ("NOT-RUN", ["LAUNCH"]))
+                self.assertFalse(os.path.exists(os.path.join(out, "build.npz")))
+                self.assertEqual(len(rec["attempts"]), 1)
+                legs = rec["attempts"][0]["legs"]
+                self.assertEqual([len(legs), len(legs[0]["solves"])], [1, 1])
+                sv = legs[0]["solves"][0]
+                self.assertNotIn("signal_end", sv)
+                self.assertEqual((sv["palace_rc"], sv["status"]), (rc, "NOT-RUN"))
+                line, row = ST.write_build(store, out, library, 0)
+                self.assertEqual((line, row), ("ENTRY REFUSED-INPUT - - (NOT-RUN)", None))
+                self.assertFalse(os.path.exists(store))
+        self.assertNotIn("LAUNCH", B.CAUSES)  # not a NOT BUILT cause: the list unchanged
     def test_the_thin_leg_is_solved_under_its_option(self):
         rec, arr = fake_build(chip(), thin_leg="solved")
         self.assertEqual(rec["stamps"]["ThinLeg"], "solved")

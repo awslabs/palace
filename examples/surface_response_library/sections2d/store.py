@@ -705,13 +705,15 @@ def write_build(store, work, library, rank, station=None, box=None):
     K-RECORD or SHEET-SIDE); box: an entry built for a box (I4), which this builder does not
     build (BOX). Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index
     row or None): STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the
-    .partial removed)."""
+    .partial removed; a NOT-RUN record, Palace not run: LAUNCH, B3, is refused first)."""
     if box is not None:  # P10AE-R32 (3): a named gap of v1, nothing stored
         return "ENTRY REFUSED-INPUT - - (BOX: no section built for a box: P10AE-R32)", None
     if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)):
         return "ENTRY REFUSED-INPUT - - (RANK: rank %r is no integer)" % (rank,), None
     with open(os.path.join(work, "build-record.json")) as f:
         rec = json.load(f)
+    if rec.get("status") == B.NOT_RUN:  # B3: Palace did not run (LAUNCH): never stored, made again
+        return "ENTRY REFUSED-INPUT - - (NOT-RUN)", None
     with open(os.path.join(work, "smp.json")) as f:
         smp = S.read(json.load(f))
     try:
