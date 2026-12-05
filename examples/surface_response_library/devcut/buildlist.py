@@ -248,14 +248,17 @@ def order_leg_estimate(tets, sources, n_unknowns, order, table):
 CHECK_SAMPLE_SIZE = 32          # decisions 2496 and 2544 (1)
 CHECK_SAMPLE_SEED = 20261205    # basis: NONE (any fixed value; numpy's frozen RandomState stream; recorded in the sample)
 CHECK_SAMPLE_RULE = ("P10BC-R104 (3): the first built model of each kind (pooled over the chips), the rest over (chip, kind) "
-                     "in proportion by largest remainder, each stratum's share by a seeded permutation")
+                     "in proportion by largest remainder (ties: the stratum's first appearance), each stratum's share by a "
+                     "seeded permutation; the set is a function of the whole list's order (P10BC-R117): the rebuild draws "
+                     "once from the pooled list as written, the first chip's models then the second's, each in build order")
 
 
 def check_sample(strata, size=CHECK_SAMPLE_SIZE, seed=CHECK_SAMPLE_SEED):
     """(picked, forced): the positions of STRATA ([(chip, kind)] of the BUILT models in the list's order) the check sample
     holds, and the forced ones (the first of each kind). The rest up to SIZE over the strata in proportion to their models
-    not forced (integer quotas, the largest remainders first, ties by the stratum's first position), each stratum's share
-    the first of a RandomState(SEED).permutation of its models (the strata in order of first position)."""
+    not forced (integer quotas, the largest remainders first, ties by the stratum's first appearance in the list, its forced
+    model included: CONTRACT-B5 3 (b), P10BC-R117), each stratum's share the first of a RandomState(SEED).permutation of its
+    models (one stream, the strata in order of their first model not forced). The set depends on the whole list's order."""
     import numpy as np
     first = {}
     for k, (_, kind) in enumerate(strata):
@@ -265,13 +268,14 @@ def check_sample(strata, size=CHECK_SAMPLE_SIZE, seed=CHECK_SAMPLE_SEED):
         raise ValueError("CHECK-SAMPLE: %d kinds, more than the sample's %d models" % (len(forced), size))
     if len(strata) <= size:
         return set(range(len(strata))), forced
-    groups = {}
+    groups, first_any = {}, {}
     for k, s in enumerate(strata):
+        first_any.setdefault(tuple(s), k)
         if k not in forced:
             groups.setdefault(tuple(s), []).append(k)
     left, total = size - len(forced), sum(len(v) for v in groups.values())
     take = {s: len(v) * left // total for s, v in groups.items()}
-    order = sorted(groups, key=lambda s: (-(len(groups[s]) * left % total), groups[s][0]))
+    order = sorted(groups, key=lambda s: (-(len(groups[s]) * left % total), first_any[s]))
     for s in order[:left - sum(take.values())]:
         take[s] += 1
     rng, picked = np.random.RandomState(seed), set(forced)

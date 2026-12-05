@@ -194,7 +194,9 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     countsample DIR [DIR ...] --out SAMPLE.json [--node-table FILE]     # once a chip, after mesh
     checksample --list LIST.tsv --out CHECK.json [--seed N]             # once, both chips, after mesh
     # (P10BC-R104 (3), R106 (2): 32 built 3D models, LIST one '<chip> TAB <model folder>' a line in build order; the first
-    # built model of each kind held, the rest over (chip, kind) by largest remainder, a seeded permutation in each)
+    # built model of each kind held, the rest over (chip, kind) by largest remainder, a seeded permutation in each; ties
+    # by a stratum's first appearance; the set is a function of the whole list's order (P10BC-R117): the rebuild draws
+    # once from the pooled list as written, the first chip's models then the second's, each in build order)
     mesh      --device DEVICE.npz --problem P.json --model DIR2 --levels cr2,cr4 --check-sample CHECK.json --first DIR
     # (a sampled model's second build: its first build's r and r / 2 meshes proven equal by sha256, else CHECK-SAMPLE-MESH;
     # the third level cr4 over the cell cap (G8 alone) not built, CAP, else by its gates: never the model's cause)

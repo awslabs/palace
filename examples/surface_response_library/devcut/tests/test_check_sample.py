@@ -41,6 +41,26 @@ class TheDraw(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CHECK-SAMPLE"):
             buildlist.check_sample([("A", "kind-%d" % k) for k in range(33)])
 
+    def test_a_tie_goes_to_the_stratums_first_appearance_its_forced_model_included(self):
+        """P10BC-R117 MINOR-1 (CONTRACT-B5 3 (b)): (A, k) first at 0 (forced), (B, k) at 1-3, (A, k) again at 4-6: the two
+        tie at remainder 20 of 35 and (A, k) takes the seat by its first appearance (0 < 1), all three of 4-6."""
+        picked = buildlist.check_sample(TIES)[0]
+        self.assertEqual((len(picked), sorted(picked & {1, 2, 3, 4, 5, 6})), (32, [1, 2, 4, 5, 6]))
+
+    def test_the_golden_set_of_a_tie_bearing_pool_at_the_seed(self):
+        """P10BC-R117 MINOR-2: the drawn positions pinned (the tie rule, the one stream in the strata's order, the seed);
+        the set is a function of the whole list's order: the same models in another order draw another set."""
+        self.assertEqual(buildlist.CHECK_SAMPLE_SEED, 20261205)
+        self.assertEqual(sorted(buildlist.check_sample(TIES)[0]), GOLDEN)
+        self.assertIn("function of the whole list's order", buildlist.CHECK_SAMPLE_RULE)
+        order = [1, 2, 3, 0] + list(range(4, len(TIES)))       # the same models, chip B's first: another set of models
+        self.assertNotEqual(sorted(order[p] for p in buildlist.check_sample([TIES[i] for i in order])[0]), GOLDEN)
+
+
+# P10BC-R117: the review's tie-bearing pool and its drawn set at seed 20261205 (the code of this commit's draw)
+TIES = [("A", "k")] + [("B", "k")] * 3 + [("A", "k")] * 3 + [("A", "z")] * 30
+GOLDEN = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 16, 17, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]
+
 
 class TheStep(unittest.TestCase):
     def run_step(self, d, lines):
