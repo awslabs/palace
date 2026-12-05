@@ -432,6 +432,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cases with their eight plane-symmetric images, 53-bit near-ties at D and at the bound, a
     width and an approach exactly D, the fresh review's edges and three of its generated
     pairs, ruling P6-R69); the 3D pair file re-made by the recipe (1,677 pairs).
+  - IDENTIFICATION v2, THE EXACT PAIR PREDICATE MADE CHEAPER (package S-A of the speed-ups;
+    rulings SP-R2, SP-R3; no decision and no cause changes: every output is unchanged): the
+    expansions of `identificationv2problems.cpp` keep up to 64 terms in place (the 65th moves
+    them all to the heap, so no length is cut; the longest on two chips' cover pairs is 42)
+    and grow in place, term for term as before (`test-identificationv2expansions.cpp`: a
+    million seeded operations equal to the former heap form bit for bit); and a sign the
+    filter cannot decide is first evaluated once in plain binary64 with a certified
+    exact-value flag (every operation's error term from `TwoSum` or `TwoProduct` is 0, or a
+    factor is an exact 0): a flagged value is the exact value and gives the sign; otherwise
+    the expansions decide as before (the unit case: a product inexact by one unit in the
+    last place is never flagged; a million seeded draws, every flagged value exact).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
