@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "identificationv2keys.hpp"
+#include "identificationv2p3btypes.hpp"
+#include "identificationv2stationlist.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -848,6 +850,65 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
     throw std::logic_error("ProblemOf: " + failed);
   }
   return ProblemCause::kFormed;
+}
+
+SheetSideRead SheetSideOf(std::span<const SheetFace> faces,
+                          const std::function<std::array<double, 3>(int)> &permittivity)
+{
+  SheetSideRead out;
+  const auto sorted = [&permittivity](int m)
+  {
+    std::array<double, 3> e = permittivity(m);
+    std::sort(e.begin(), e.end());
+    return e;
+  };
+  for (const SheetFace &f : faces)
+  {
+    if (f.m0 < 0 || f.m1 < 0)
+    {
+      out.one_volume++;
+      continue;
+    }
+    // Below and above the sheet (element[0] lies opposite the winding's normal).
+    const std::array<double, 3> e0 = sorted(f.nz > 0 ? f.m0 : f.m1),
+                                e1 = sorted(f.nz > 0 ? f.m1 : f.m0);
+    const int lower = (f.nz == 0 || e0 == e1) ? 0 : LowerSide(e0, e1);
+    (lower > 0 ? out.below : (lower < 0 ? out.above : out.none))++;
+  }
+  const bool one = out.none == 0 && (out.below == 0) != (out.above == 0);
+  out.side = one ? (out.below > 0 ? -1 : 1) : 0;
+  return out;
+}
+
+OwnerOutcome FormOwnerProblem(const split::CutProblem &cp, std::uint8_t owner_flags,
+                              const ProblemInputs &in, std::span<const SheetFace> faces,
+                              const std::function<std::array<double, 3>(int)> &permittivity,
+                              Problem3D &out, SheetSideRead &side, OwnerCounts &counts)
+{
+  out = Problem3D{};
+  side = SheetSideRead{};
+  OwnerOutcome o = OwnerOutcome::kFormed;
+  if (owner_flags & kClaimStationCheck)
+  {
+    o = OwnerOutcome::kStationCheck;
+    counts.open_face += (owner_flags & kClaimOpenFace) ? 1 : 0;
+  }
+  else if (const ProblemCause c = ProblemOf(cp, in, out); c != ProblemCause::kFormed)
+  {
+    o = c == ProblemCause::kOwnCount   ? OwnerOutcome::kOwnCount
+        : c == ProblemCause::kLoopKind ? OwnerOutcome::kLoopKind
+                                       : OwnerOutcome::kDegenerateS;
+  }
+  else if (side = SheetSideOf(faces, permittivity); side.side == 0)
+  {
+    o = OwnerOutcome::kSheetSide;
+  }
+  if (o != OwnerOutcome::kFormed)
+  {
+    out = Problem3D{};
+  }
+  counts.outcome[static_cast<std::size_t>(o)]++;
+  return o;
 }
 
 }  // namespace palace::identv2

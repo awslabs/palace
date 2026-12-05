@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -184,6 +185,50 @@ std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
 // 0) when both are 0. O in um.
 ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in,
                        Problem3D &out);
+// THE SUBSTRATE SIDE OF AN OWNER'S SHEET (P6-R25 as changed by P6-R82: a local fact of the
+// owner's problem), read on the sheet's faces inside the owner's cut: each by its winding
+// normal's z sign (the normal points out of element[0]) and the materials of its volumes
+// (m1 < 0: one volume). A face of one volume is skipped and counted; of two, its word is
+// the side of the larger permittivity (LowerSide on the sorted principal values; equal or
+// crossing values: none). The side: +1 (above) or -1 (below) when every face of two volumes
+// says it; 0 (SHEET-SIDE: the owner RAW, counted) when they disagree, one says none, or no
+// face has two volumes.
+struct SheetFace
+{
+  std::int8_t nz = 0;  // +1 the normal up, -1 down
+  int m0 = -1, m1 = -1;
+};
+struct SheetSideRead
+{
+  int side = 0;
+  std::int64_t below = 0, above = 0, none = 0, one_volume = 0;  // the faces by their word
+};
+SheetSideRead SheetSideOf(std::span<const SheetFace> faces,
+                          const std::function<std::array<double, 3>(int)> &permittivity);
+// A 3D OWNER'S CUT FORMED OR LEFT RAW (note 8.1; P5-R33, P6-R35, P6-R81, P6-R82), counted
+// by its first cause: STATION-CHECK (the owner's OwnerList.flags bit 3, ClaimSet's
+// kClaimStationCheck by P5-R33: RAW as a whole, no problem, no lookup; of those, OPEN-FACE
+// (bit 4) counted beside), then ProblemOf's causes (OWN-COUNT, LOOP-KIND, S-DEGENERATE),
+// then SHEET-SIDE (SheetSideOf on the own sheet's faces inside the cut). Nothing here stops
+// a run.
+enum class OwnerOutcome : std::uint8_t
+{
+  kFormed = 0,
+  kStationCheck = 1,
+  kOwnCount = 2,
+  kLoopKind = 3,
+  kDegenerateS = 4,
+  kSheetSide = 5
+};
+struct OwnerCounts
+{
+  std::array<std::int64_t, 6> outcome = {};  // by OwnerOutcome
+  std::int64_t open_face = 0;
+};
+OwnerOutcome FormOwnerProblem(const split::CutProblem &cp, std::uint8_t owner_flags,
+                              const ProblemInputs &in, std::span<const SheetFace> faces,
+                              const std::function<std::array<double, 3>(int)> &permittivity,
+                              Problem3D &out, SheetSideRead &side, OwnerCounts &counts);
 
 }  // namespace palace::identv2
 

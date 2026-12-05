@@ -562,7 +562,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and the K record; no problem, by a counted cause, for three or more own conductors, a
     loop model (no kind holds one yet) or a degenerate claim. A synthetic fixture
     (`test/data/identificationv2/problems/`: base 13's problem on planted cuts of P5's
-    split layouts) is read by the unit cases.
+    split layouts) is read by the unit cases. `identv2::SheetSideOf`, the substrate side of
+    an owner's sheet read on the sheet's faces inside the owner's cut (ruling P6-R82: the
+    larger permittivity by the device stage's one comparison, `identv2::LowerSide`, now
+    defined in its header; faces disagreeing inside the cut leave that owner raw,
+    SHEET-SIDE), and `identv2::FormOwnerProblem`, a 3D owner's cut formed or left raw by
+    its first cause (STATION-CHECK, OWN-COUNT, LOOP-KIND, S-DEGENERATE, SHEET-SIDE), counted.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

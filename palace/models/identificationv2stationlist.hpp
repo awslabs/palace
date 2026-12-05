@@ -220,6 +220,20 @@ struct WallFace
   std::int8_t low_side = 0;
   bool outline = false;
 };
+// THE PRODUCT'S ONE COMPARISON OF TWO PERMITTIVITIES (ruling P3B-R36 (B); also the sheet
+// side's, P6-R82 (1)): on sorted principal values, +1 when e1 is the lower (every value at
+// most e0's: equal values give +1, so a caller sorts equal pairs out first), -1 when e0 is
+// the lower, 0 when they cross.
+inline int LowerSide(const std::array<double, 3> &e0, const std::array<double, 3> &e1)
+{
+  bool le01 = true, le10 = true;
+  for (int k = 0; k < 3; k++)
+  {
+    le01 = le01 && e0[k] <= e1[k];
+    le10 = le10 && e1[k] <= e0[k];
+  }
+  return le10 ? 1 : (le01 ? -1 : 0);
+}
 
 // A WALL TRACE in a station's normal plane (x along n_m, h along n_z from the station's
 // point): its ends (x0, h0, x1, h1), h0 < h1 or, at equal h within tau_id, x0 < x1; and its

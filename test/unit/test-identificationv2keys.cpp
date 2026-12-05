@@ -22,6 +22,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2keys.hpp"
+#include "models/identificationv2p3btypes.hpp"
+#include "models/identificationv2stationlist.hpp"
 #include "utils/npyarray.hpp"
 
 using namespace palace::identv2;
@@ -641,4 +643,94 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: conductor names and the chains' o
     }
     CHECK((a.k.box == b.k.box && a.k.frame_M == b.k.frame_M));
   }
+}
+
+TEST_CASE("IdentificationV2 keys THE SHEET SIDE: a local fact of the owner's cut (P6-R82)",
+          "[identificationv2][Serial]")
+{
+  // Vacuum, an isotropic substrate, an anisotropic one, and one crossing the isotropic one.
+  const std::vector<std::array<double, 3>> eps = {
+      {1.0, 1.0, 1.0}, {11.45, 11.45, 11.45}, {9.3, 11.5, 9.3}, {12.0, 1.0, 1.0}};
+  const auto perm = [&eps](int m) { return eps.at(m); };
+  const auto side = [&perm](std::vector<SheetFace> f) { return SheetSideOf(f, perm); };
+  // The normal up: element[0] below. The substrate below; the same face wound the other
+  // way; a top chip's sheet (its substrate above).
+  const SheetFace below{1, 1, 0}, wound{-1, 0, 1}, top{1, 0, 2}, one{1, 1, -1};
+  CHECK(side({below}).side == -1);
+  CHECK(side({wound}).side == -1);
+  CHECK(side({top}).side == 1);
+  // Faces that agree, a one-volume face skipped and counted.
+  const SheetSideRead agree = side({below, wound, one});
+  CHECK(
+      (agree.side == -1 && agree.below == 2 && agree.above == 0 && agree.one_volume == 1));
+  // Faces that disagree inside the cut: SHEET-SIDE, counted by their words.
+  const SheetSideRead differ = side({below, top});
+  CHECK((differ.side == 0 && differ.below == 1 && differ.above == 1));
+  // Equal or crossing permittivities say none; no face of two volumes: SHEET-SIDE.
+  CHECK((side({below, {1, 1, 1}}).side == 0 && side({below, {1, 1, 1}}).none == 1));
+  CHECK((side({{1, 1, 3}}).side == 0 && side({{1, 1, 3}}).none == 1));
+  CHECK((side({one}).side == 0 && side({one}).one_volume == 1));
+  CHECK(side({}).side == 0);
+  // THE ONE RULE: on every ordered pair of different materials the face's word is the
+  // device stage's LowerSide's (below e0, above e1).
+  for (int a = 0; a < 4; a++)
+  {
+    for (int b = 0; b < 4; b++)
+    {
+      std::array<double, 3> e0 = eps[a], e1 = eps[b];
+      std::sort(e0.begin(), e0.end());
+      std::sort(e1.begin(), e1.end());
+      const int want = a == b ? 0 : -LowerSide(e0, e1);
+      CHECK(side({{1, a, b}}).side == want);
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 keys THE OWNERS WITHOUT A PROBLEM, by their first cause (L15)",
+          "[identificationv2][Serial]")
+{
+  // A planted owner of each outcome on the planted layout's first window and first corner:
+  // STATION-CHECK (with and without OPEN-FACE) before every other cause, OWN-COUNT,
+  // LOOP-KIND, S-DEGENERATE, SHEET-SIDE (faces disagreeing inside the cut), and formed.
+  const NpzArrays z = npy::ReadNpz(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                                   "problems" / "problems-planted.npz");
+  const RecordedChains rc = ReadChains(z);
+  const std::vector<PlanSheet> sheets = SheetsOf(rc);
+  const PlantedProblems pp(z);
+  ProblemInputs in;
+  in.own = SheetAt(sheets, 0.0);
+  in.facing = SheetAt(sheets, 5.0);
+  in.R = 1.9;
+  const std::vector<std::array<double, 3>> eps = {{1.0, 1.0, 1.0}, {11.45, 11.45, 11.45}};
+  const auto perm = [&eps](int m) { return eps.at(m); };
+  const std::vector<SheetFace> agree = {{1, 1, 0}, {-1, 0, 1}},
+                               differ = {{1, 1, 0}, {1, 0, 1}};
+  split::CutProblem window = pp.Cut(0, 1.9), own3 = window, corner = pp.Cut(6, 1.9);
+  own3.refused_own_count = true;
+  ProblemInputs loop = in;
+  loop.loop_model = true;
+  split::CutProblem closed = corner;
+  closed.S[0].push_back(closed.S[0].front());
+  OwnerCounts n;
+  Problem3D out;
+  SheetSideRead side;
+  CHECK(FormOwnerProblem(own3, kClaimStationCheck | kClaimOpenFace, in, differ, perm, out,
+                         side, n) == OwnerOutcome::kStationCheck);
+  CHECK(FormOwnerProblem(window, kClaimStationCheck, in, agree, perm, out, side, n) ==
+        OwnerOutcome::kStationCheck);
+  CHECK(out.readings.empty());
+  CHECK(FormOwnerProblem(own3, 4, in, differ, perm, out, side, n) ==
+        OwnerOutcome::kOwnCount);
+  CHECK(FormOwnerProblem(corner, 0, loop, agree, perm, out, side, n) ==
+        OwnerOutcome::kLoopKind);
+  CHECK(FormOwnerProblem(closed, 0, in, agree, perm, out, side, n) ==
+        OwnerOutcome::kDegenerateS);
+  CHECK(FormOwnerProblem(window, 0, in, differ, perm, out, side, n) ==
+        OwnerOutcome::kSheetSide);
+  CHECK((out.readings.empty() && side.below == 1 && side.above == 1));
+  CHECK(FormOwnerProblem(window, 0, in, agree, perm, out, side, n) ==
+        OwnerOutcome::kFormed);
+  CHECK((side.side == -1 && !out.readings.empty()));
+  CHECK(n.outcome == std::array<std::int64_t, 6>{1, 2, 1, 1, 1, 1});
+  CHECK(n.open_face == 1);
 }

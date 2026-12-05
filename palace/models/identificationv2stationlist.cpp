@@ -871,18 +871,7 @@ std::int64_t WeldedNodeOf(const std::vector<Point3> &node, const Point3 &p, doub
   return best;
 }
 
-// Ruling P3B-R36 (B) on sorted principal values: +1 when e1 is the lower (every value at
-// most e0's, one strictly lower), -1 when e0 is, 0 when they cross (equal: no wall).
-int LowerSide(const std::array<double, 3> &e0, const std::array<double, 3> &e1)
-{
-  bool le01 = true, le10 = true;
-  for (int k = 0; k < 3; k++)
-  {
-    le01 = le01 && e0[k] <= e1[k];
-    le10 = le10 && e1[k] <= e0[k];
-  }
-  return le10 ? 1 : (le01 ? -1 : 0);
-}
+// LowerSide (ruling P3B-R36 (B)): the header's one definition.
 
 // One gathered copy of a wall candidate: its welded triple sorted (v) and in its winding
 // (w), whether it is tagged, and the materials of element[0] and element[1].
