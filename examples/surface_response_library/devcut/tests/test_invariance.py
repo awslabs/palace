@@ -80,7 +80,7 @@ class Invariance(unittest.TestCase):
     def test_control_without_rule_f1(self):
         """the test can fail: with the frame fixed to the device's axes (no rule F1) a turned or mirrored input differs."""
         keep = frame.choose_frame
-        frame.choose_frame = lambda A, B, lab, O, chord, R: (frame.candidate_frames(0.0, None)[0], {"axis": "control"})
+        frame.choose_frame = lambda A, B, lab, O, chord, R: (frame.candidate_frames((1.0, 0.0), None)[0], {"axis": "control"})
         try:
             for name, m in (("turned 17.3", dict(deg=17.3)), ("mirrored", dict(mirror=True))):
                 d, p = synth.moved(self.dev, self.P, **m)

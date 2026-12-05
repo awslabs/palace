@@ -56,6 +56,8 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2devicestage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2sha256.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2keys.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/materialoperator.cpp

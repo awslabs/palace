@@ -6,8 +6,10 @@ P6-R41).
 
 Base 13's records (identv2-ref/base13/runs/key13b, key13: pickles of its
 identv2.problem.Problem; base 12's class is the same file) read into pairs.py's problem
-dicts, bit for bit (no value is recomputed), and the reference's own decision of a pair
-(problem.within: numpy, the reference's GROUND) for the comparison with the exact one.
+dicts, bit for bit (no value is recomputed but one: a non-zero reading coordinate below
+the input domain, |x| < 2^-100 R, is +0.0 as the product writes it, ruling P6-R89 (b)),
+and the reference's own decision of a pair (problem.within: numpy, the reference's
+GROUND) for the comparison with the exact one.
 The reference is imported from the path given (read only) and runs under its own Python
 (identv2-ref/.venv); nothing here is product code.
 """
@@ -41,7 +43,11 @@ def load(path):
 
 
 def _pts(X):
-    return [(float(x), float(y)) for x, y in X]
+    """a reading's points as floats; a non-zero coordinate below pairs.DOMAIN's lower bound
+    in magnitude is +0.0 (P6-R89 (b); identificationv2keys.cpp ProblemOf's transform)."""
+    lo = PR.DOMAIN[0]
+    flush = lambda v: 0.0 if v != 0.0 and abs(v) < lo else v  # noqa: E731
+    return [(flush(float(x)), flush(float(y))) for x, y in X]
 
 
 def reading_arrays(r):

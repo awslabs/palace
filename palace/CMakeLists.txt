@@ -488,27 +488,45 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_SPLIT_SOURCES})
 target_sources(${LIB_TARGET_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2splitstage.cpp
 )
-# Package P6's library and lookup units (the placement and its exact tie decisions) join them.
+# Package P6's library, lookup and keys units (the placement, its exact tie decisions and
+# the frame function's sums) join them.
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2library.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2keys.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp)
+# They need the floating-point operations kept exact as written (no contraction into fused
+# operations, no reassociation): GNU, Clang and AppleClang by -ffp-contract=off, IntelLLVM
+# also by -fp-model=precise (its default is fast), given FIRST: a -fp-model after
+# -ffp-contract=off turns contraction on again; any other compiler is refused here.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set(IDENTIFICATION_V2_EXACT_OPTIONS "-ffp-contract=off")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+    set(IDENTIFICATION_V2_EXACT_OPTIONS "-fp-model=precise" "-ffp-contract=off")
+  endif()
   set_property(
     SOURCE ${IDENTIFICATION_V2_ARRAY_SOURCES}
-    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+    APPEND PROPERTY COMPILE_OPTIONS ${IDENTIFICATION_V2_EXACT_OPTIONS}
   )
 else()
-  message(STATUS "Identification v2: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
+  message(FATAL_ERROR
+    "Identification v2 needs exact floating-point operations: no option of ${CMAKE_CXX_COMPILER_ID} "
+    "is known to keep them (GNU, Clang, AppleClang or IntelLLVM are accepted)")
 endif()
 # The prescribed potential trace search: its one evaluation routine and its bounds round
 # every operation (no fused multiply-add), so that the grid and the brute force choose the
-# same triangle bit for bit and the search's bound holds (models/tracetrianglesearch.cpp).
+# same triangle bit for bit and the search's bound holds (models/tracetrianglesearch.cpp);
+# IntelLLVM's -fp-model=precise is given first, as above.
 set(TRACE_TRIANGLE_SEARCH_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/models/tracetrianglesearch.cpp)
 target_sources(${LIB_TARGET_NAME} PRIVATE ${TRACE_TRIANGLE_SEARCH_SOURCE})
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set(TRACE_TRIANGLE_SEARCH_OPTIONS "-ffp-contract=off")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+    set(TRACE_TRIANGLE_SEARCH_OPTIONS "-fp-model=precise" "-ffp-contract=off")
+  endif()
   set_property(
     SOURCE ${TRACE_TRIANGLE_SEARCH_SOURCE}
-    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+    APPEND PROPERTY COMPILE_OPTIONS ${TRACE_TRIANGLE_SEARCH_OPTIONS}
   )
 else()
   message(STATUS "Trace triangle search: no contraction option for ${CMAKE_CXX_COMPILER_ID}")

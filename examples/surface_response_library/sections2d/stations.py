@@ -132,8 +132,11 @@ class Stations:
         self.bad, self.refused, self.refused_at = np.zeros(self.n, bool), {}, {}
 
     def weight_quanta(self):
-        """each station's cell length in 1-pm quanta (int64)."""
-        return np.rint((self.a["s_hi"] - self.a["s_lo"]) / QUANTUM_UM).astype(np.int64)
+        """each station's cell length in 1-pm quanta (int64); 0 for a cell end not finite
+        (refused by _skip: no cast of a value not finite, m2 of the a1 review)."""
+        d = self.a["s_hi"] - self.a["s_lo"]
+        fin = np.isfinite(self.a["s_hi"]) & np.isfinite(self.a["s_lo"])
+        return np.rint(np.where(fin, d, 0.0) / QUANTUM_UM).astype(np.int64)
 
 
 def array_sha(x):
@@ -359,29 +362,37 @@ def _check_content(st):
     )
 
 
+def frame_tests(a):
+    """check()'s tests of a station's frame, in its order, as (field, why, the stations
+    failing): u, n_m, n_z of unit length, n_m orthogonal to u, n_z = u x n_m (a left-handed
+    frame fails it), each within TAU; then n_z +e_z or -e_z (componentwise within TAU;
+    erratum E1 makes it -e_z on a chain walked metal-right), else FRAME-NZ (P6-R87:
+    canonical_heights reads the section by the side times the sign of n_z). The run's twin
+    (identificationv2stationsmp.cpp) tests the same, in this order."""
+    ez = np.array([0.0, 0.0, 1.0])
+    up = (np.abs(a["n_z"] - ez) <= TAU).all(axis=1)
+    down = (np.abs(a["n_z"] + ez) <= TAU).all(axis=1)
+    unit = [
+        (n, "not of unit length", np.abs(np.linalg.norm(a[n], axis=1) - 1) > TAU)
+        for n in ("u", "n_m", "n_z")
+    ]
+    cross = np.abs(np.cross(a["u"], a["n_m"]) - a["n_z"]) > TAU
+    return unit + [
+        ("n_m", "not orthogonal to u", np.abs((a["u"] * a["n_m"]).sum(axis=1)) > TAU),
+        ("n_z", "not u x n_m", cross.any(axis=1)),
+        ("n_z", "FRAME-NZ: n_z is neither +e_z nor -e_z", ~(up | down)),
+    ]
+
+
 def _check_frame_and_rule(st, t_R):
-    """the P3b file only: the frame unit and orthogonal, its n_z +e_z (else FRAME-NZ); each
+    """the P3b file only: the frame (frame_tests: n_z +e_z or -e_z, else FRAME-NZ); each
     station a cell of its sub-stretch (station0 .. station0 + n_cells - 1) on the same
     chain, kind and stretch, inside its events; the rule v (s_hi - s_lo) / 2 <= t / 8 (P3b
     11.2); one rate an end of the content (2 a metal interval, 4 a wall trace: 12.9's
     order), each within v."""
     a, t8 = st.a, t_R * float(st.header["R"]) / 8
-    for name in ("u", "n_m", "n_z"):
-        _require(
-            st,
-            name,
-            np.abs(np.linalg.norm(a[name], axis=1) - 1) > TAU,
-            "not of unit length",
-        )
-    _require(
-        st, "n_m", np.abs((a["u"] * a["n_m"]).sum(axis=1)) > TAU, "not orthogonal to u"
-    )
-    _require(st, "n_z", np.abs(np.cross(a["u"], a["n_m"]) - a["n_z"]) > TAU, "not u x n_m")
-    # h is measured along n_z and the one mirror reads the record's side alone: a frame
-    # whose n_z is not +e_z (E1 allows -e_z; the mirror by the side times the sign of n_z is
-    # the general form, not served until a producer writes such a frame) is refused by name
-    up = np.abs(a["n_z"] - np.array([0.0, 0.0, 1.0])) > TAU
-    _require(st, "n_z", up, "FRAME-NZ: n_z is not +e_z")
+    for name, why, bad in frame_tests(a):
+        _require(st, name, bad, why)
     _require(st, "claim_kind", a["claim_kind"] > CLAIM_3D, "a claim kind not 0 T1 / 1 3D")
     b, j = st.sub, a["sub_stretch"].astype(np.int64)
     ro = b["r_off"]
@@ -550,17 +561,27 @@ def _sheet(st, sheet, k):
     return [[float(p), float(q), int(ci)] for p, q, ci in zip(x0, x1, c)], c, same
 
 
+def effective_side(st, k):
+    """THE FRAME'S SIGN (P6-R87): the own substrate's side along station k's n_z, the record's
+    substrate_side times the sign of n_z . e_z (n_z is +e_z or -e_z: frame_tests); +1 is
+    read mirrored. None: no record of the side."""
+    side = int(st.a["substrate_side"][k]) if "substrate_side" in st.a else None
+    if side not in (-1, 1):
+        return None
+    return side if st.a["n_z"][k][2] > 0.0 else -side
+
+
 def canonical_heights(st, k):
-    """THE ONE MIRROR (P10AE-R40, R41): station k's facing height (None: no facing sheet,
-    h_facing NaN) and dielectric traces (x0, h0, x1, h1) in the canonical frame of a section
-    problem, the own sheet's substrate at h < 0: a station whose record's substrate_side is
-    +1 is read mirrored (h -> -h), -1 as it is (h along n_z = +e_z: another n_z is refused
-    FRAME-NZ by check). Refused by name: no record of the side
+    """THE ONE MIRROR (P10AE-R40, R41; P6-R87): station k's facing height (None: no facing
+    sheet, h_facing NaN) and dielectric traces (x0, h0, x1, h1) in the canonical frame of a
+    section problem, the own sheet's substrate at h < 0: heights are measured along n_z, and
+    a station whose effective side (the record's substrate_side times the sign of n_z) is +1
+    is read mirrored (h -> -h), -1 as it is. Refused by name: no record of the side
     (SHEET-SIDE: the lookup stage's field, never inferred here); a facing sheet that then
     lies in the own substrate's half or on the own sheet (FACING-IN-SUBSTRATE)."""
     a = st.a
-    side = int(a["substrate_side"][k]) if "substrate_side" in a else None
-    if side not in (-1, 1):
+    side = effective_side(st, k)
+    if side is None:
         raise StationRefused("substrate_side", k, "SHEET-SIDE: no own substrate side")
     sgn, h = float(-side), float(a["h_facing"][k])
     h_f = None if np.isnan(h) else sgn * h
@@ -655,7 +676,7 @@ def raw_reading(st, k, process):
     h_f, _ = canonical_heights(st, k)
     facing = None if h_f is None else dict(g=h_f, intervals=_sheet(st, 1, k)[0])
     info = dict(station=int(k), chain=int(st.a["chain"][k]), s=float(st.a["s"][k]))
-    info["substrate_side"] = int(st.a["substrate_side"][k])  # +1: read mirrored (R40)
+    info["substrate_side"] = effective_side(st, k)  # +1: read mirrored (R40; P6-R87)
     walls = walls_of(st, k) if st.a["flags"][k] & WALL_FLAGS else []
     if walls is None:
         raise StationRefused("w_seg", k, "a dielectric that is no step (WALL-NOT-STEP)")
@@ -680,10 +701,15 @@ def _skip(st, k, wq):
     WALL-NOT-STEP: a dielectric that is no step; WALL-SIDE: a trace whose vacuum side is
     undecided, E2), not a section or an error of the reading (base 13's status); under
     'p3b-stations-1' first NOT-SECTION (kap = kR = NaN: P2 does not read SECTION, E12 (b)),
-    then TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED (bit 5, E7: raw)."""
+    then TRUNC-COND (flags bit 4: never a section, 7.4) and WALL-CURVED (bit 5, E7: raw).
+    A cell end not finite is REFUSED by its field (s_lo, then s_hi) before every other
+    word but check()'s refusals (m2 of the a1 review: no cast of it)."""
     a = st.a
     if st.bad[k]:
         return "REFUSED"
+    for name in ("s_lo", "s_hi"):  # one word before any cast (m2 of the a1 review)
+        if not math.isfinite(a[name][k]):
+            raise StationRefused(name, k, "a cell end not finite")
     if st.schema == SCHEMA_P3B and math.isnan(a["kap"][k]) and math.isnan(a["kR"][k]):
         return "NOT-SECTION"
     if wq[k] == 0:

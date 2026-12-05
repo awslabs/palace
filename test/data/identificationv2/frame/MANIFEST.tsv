@@ -1,0 +1,3 @@
+# THE SHARED FRAME FIXTURE (P6 lane P6a, commit a1; design note 7.6 (f); rulings ME-R41 (3), P6-R76 Q5, P6-R78: FRAME-F1X): test/identificationv2/frame/make_frame.py with the library builder's own code (devcut frame.py with its k_box, cut.py); synthetic, no chip data; re-made byte for byte by make_frame.py --check
+# file	bytes	sha256
+cases.json	28923	ccc682becfb2c3a1dadc2f6d7d40d77d59d67c3721abd0ce2e3081e167ce7d31

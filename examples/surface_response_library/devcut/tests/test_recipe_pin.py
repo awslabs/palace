@@ -10,10 +10,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from devcut import cut, recipe, vzone, window  # noqa: E402
+from devcut import cut, frame, recipe, vzone, window  # noqa: E402
 
 RECORD = {
-    "recipe_version": "p10b-recipe-7",   # P10BC-R100: the wall bound for both extents, its cap ladder
+    "recipe_version": "p10b-recipe-9",   # P6-R78: rule F1 made exact (P10BC-R100: the wall bound before it)
     "profile": {"MetalThickness": 0.1, "OveretchDepth": 0.05, "SidewallAngle": 90.0, "TopRoundingRadius": 0.0,
                 "BottomRoundingRadius": 0.0},
     "recipes": {"base": [0.01, 0.25, 0.25, 0.5], "half": [0.005, 0.125, 0.125, 0.25], "gapgrade": [0.01, 0.25, 0.25, 0.5],
@@ -37,6 +37,9 @@ WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_T
           "UNION_REL_TOL": 1e-10}
 CUT = {"CLAIM_STEP_UM": 0.1, "MOVE_TOL": 0.001, "OWN_PROBE_R": 0.001, "PAD_UM": 2.68, "WALL_MOVES_UM": 1.9}
 VZONE = {"WALL_TOL_UM": 1e-06}
+# rule F1's numbers (frame.py, FRAME-F1X; the frame review's m8) and its input domain (um)
+FRAME = {"DESC_Q_R": 0.001, "DOMINANT_SHARE_INV": 5.0, "MEAN_HALF": 7, "N_BINS": 8192, "PEAK_HALF": 1, "SHARE_HALF": 8}
+FRAME_DOMAIN_UM = (1e-100, 1e100)
 
 
 def numbers(mod):
@@ -50,6 +53,7 @@ class RecipePin(unittest.TestCase):
 
     def test_the_cut_and_window_numbers_are_pinned(self):
         self.assertEqual((numbers(window), numbers(cut), numbers(vzone)), (WINDOW, CUT, VZONE))
+        self.assertEqual((numbers(frame), frame.DOMAIN_UM), (FRAME, FRAME_DOMAIN_UM))
         self.assertAlmostEqual(cut.model_cut_um(1.9), 3.0 * 1.9 + 2.68, places=12)  # the setback (OPEN: ME-R23 (b))
 
     def test_a_changed_number_moves_the_record(self):

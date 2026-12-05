@@ -567,6 +567,65 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     in the schema tool's order, and the lookup's reading uses its stored box (never
     READING-NO-BOX). A third synthetic battery, written by the page's tool of record, holds
     every plant a JSON-only read can see: the product's word equals the tool's on each.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE PROBLEMS (in progress; design note 7.5,
+    7.6 (a), (f); rulings ME-R41, P6-R76, P6-R78; on no path yet: unit cases only): RULE F1,
+    THE FRAME OF A MODEL PROBLEM, MADE EXACT IN BOTH TWINS (`devcut/frame.py` and the
+    product's `identv2::FrameF1`): no trigonometric or library sum; each direction folded
+    by an exact quarter turn and binned by its pseudo-angle (8192 bins centred on the
+    common directions, a mirror image in the mirrored bin exactly), the axis the normalised length-weighted sum of the unit directions,
+    every sum correctly rounded (`identv2::CrSum`, `frame.crsum`), every tie by a stated
+    rule: plan and run give the same frame, bit for bit, on any host; an input outside the
+    rule's domain (a coordinate 0 or of magnitude 1e-100 to 1e100 um, R within it) is
+    refused, FRAME-DOMAIN, alike in both twins. `identv2::KRecordOf`,
+    a 3D owner's K record: the builder's box about its claim in that frame (grown by 3 R +
+    2.68 um and 1.9 um, unclipped; its Python twin `frame.k_box`, which the fixture's maker
+    and the plan's tool call), its corners in the stated order, the one mode count (K
+    160, cause UNDECIDED; `FileKCause`). The builders' recipes move to `p10b-recipe-9` and
+    `p10b-recipe-10` (the cut's frame; the frame's numbers and its domain now pinned with
+    them). The identification's exact units are compiled with contraction off (IntelLLVM
+    also with `-fp-model=precise`); a compiler with no known such option (other than GNU,
+    Clang, AppleClang and IntelLLVM) is refused at configuration. A shared synthetic fixture
+    (`test/data/identificationv2/frame/`) is read bit for bit by the unit cases and the
+    builder's Python test; the eight plane images give one box. `identv2::ProblemOf`, the 3D
+    problem of a cut as package P5 hands it (note 3.3, 3.4; ruling P6-R81): its kept pieces
+    with their depths, its readings (a corner's chord frame and its mirror about its
+    member's point; a window's frames about its claim's principal axis, in a closed form
+    with correctly rounded sums, and about every segment's direction when the moment is
+    isotropic), per reading the 25 probes' occupancy on the whole sheets
+    (`identv2::SheetOf`, `identv2::ReadProbe`: each chain's own metal side, the tie in R)
+    and the K record; no problem, by a counted cause, for three or more own conductors, a
+    loop model (no kind holds one yet) or a degenerate claim. A synthetic fixture
+    (`test/data/identificationv2/problems/`: base 13's problem on planted cuts of P5's
+    split layouts) is read by the unit cases. `identv2::SheetSideOf`, the substrate side of
+    an owner's sheet read on the sheet's faces inside the owner's cut (ruling P6-R82: the
+    larger permittivity by the device stage's one comparison, `identv2::LowerSide`, now
+    defined in its header; faces disagreeing inside the cut leave that owner raw,
+    SHEET-SIDE), and `identv2::FormOwnerProblem`, a 3D owner's cut formed or left raw by
+    its first cause (STATION-CHECK, OWN-COUNT, LOOP-KIND, S-DEGENERATE, SHEET-SIDE), counted.
+    `identv2::StationSmpOf`, a station's section model problem made by the run itself
+    (rulings P6-R76, P6-R83): the twin of the sections builder's fold (which stations get a
+    problem, by the same words in the same order: the claim's STATION-CHECK first, then
+    NOT-SECTION, WEIGHT-0, TRUNC-COND, WALL-CURVED, WALL-SIDE, the wall causes and the
+    reading's refusals by field) and of its canonical SMP and bytes (compact JSON, floats by
+    repr: `PythonJsonDumps` gains its `compact` form); a shared synthetic fixture
+    (`test/data/identificationv2/stationsmp/`: a planted station list holding every word and
+    every adjacent pair of the order) is read by the unit cases and the builder's suite.
+    THE FRAME'S SIGN (P6-R87): a station's frame is right-handed and orthonormal with n_z
+    +e_z or -e_z (erratum E1 makes it -e_z on a chain walked metal-right); the section is read
+    with the effective side, the record's substrate side times the sign of n_z (+1 read
+    mirrored), in the sections builder's reader (`sections2d/stations.py` frame_tests,
+    effective_side, canonical_heights) and in the run's twin (FRAME-NZ for any other frame,
+    after STATION-CHECK; `StationSmp.effective_side`); a +e_z station reads as before; the
+    fixture holds every word and member walked both ways.
+    THE REVIEW'S FIX ROUND (P6-R89): nothing a design holds stops a run: a reading
+    coordinate of a designer's cos / sin round-off (non-zero, below 2^-100 R) is written
+    +0.0 in both twins (`ProblemOf`, the plan's `keys/key13b_arrays.py`), one still outside
+    the domain leaves its owner raw, DOMAIN, counted after S-DEGENERATE; a cell end not
+    finite is refused by its field in both twins before any cast (`REFUSED:s_lo`,
+    `REFUSED:s_hi`); a curvature beyond the reader's domain is counted; every input list is
+    checked once a call. The fixtures hold the thresholds (the near ring, GAMMA_MAX, a floor
+    and a far end at one quantum, a facing sheet at the box, the probe tie, a piece of 1e-9
+    R, the window's isotropy and frame rounding); IntelLLVM gets `-fp-model=precise` first.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

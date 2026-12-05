@@ -117,6 +117,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2library.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookup.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handover.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2keys.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2split.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stations.cpp
