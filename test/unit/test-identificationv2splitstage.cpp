@@ -370,6 +370,48 @@ std::string QueryAgrees(const ThroughDevice &t, double d, std::int64_t &compared
   return "";
 }
 
+// Q18 AT AN OUTER FACE'S OWN z (the review's M5): every outer triangle is in the answer of
+// a query on its plan box whose z range is the one value of its lowest or its highest z
+// (the z test is inclusive at both ends, as P3b's index is). Returns the first failure.
+std::string OuterFaceQueries(const ThroughDevice &t, std::int64_t &found)
+{
+  const DeviceStageResult &D = t.device;
+  const auto &cl = t.stage.classification;
+  std::vector<std::int32_t> layers = {-1};
+  for (std::size_t l = 0; l < t.provider.layers.extent.size(); l++)
+  {
+    layers.push_back(static_cast<std::int32_t>(l));
+  }
+  for (std::size_t tri = 0; tri < D.device.outer_class.size(); tri++)
+  {
+    if (D.device.outer_class[tri] == kOuterNone)
+    {
+      continue;
+    }
+    const double inf = std::numeric_limits<double>::infinity();
+    std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+    for (const std::int64_t v : cl.triangle[tri])
+    {
+      for (int i = 0; i < 3; i++)
+      {
+        lo[i] = std::min(lo[i], cl.node[v][i]);
+        hi[i] = std::max(hi[i], cl.node[v][i]);
+      }
+    }
+    for (const double z : {lo[2], hi[2]})
+    {
+      const split::MetalInBoxQuery q{lo[0], hi[0], lo[1], hi[1], layers, z, z};
+      const auto o = SplitMetalInBox(D.index, D.device, q).outer_triangle;
+      if (!std::binary_search(o.begin(), o.end(), static_cast<std::int64_t>(tri)))
+      {
+        return "an outer triangle missed by a query at its own z";
+      }
+      found++;
+    }
+  }
+  return "";
+}
+
 }  // namespace
 
 TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to P5",
@@ -382,6 +424,7 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
   // against P3b's, the counts against the lists, the dump's names and its manifest.
   const double R = 0.5;
   std::int64_t cases = 0, owners = 0, compared = 0, flagged = 0, raw = 0, off_tier = 0;
+  std::int64_t loops = 0, members = 0, outer = 0;
   for (const char *name : {"M1",       "M2",   "M3",   "M4",  "M5a",  "M5b", "M6a",  "M6b",
                            "M7a",      "M7b",  "M8",   "M9",  "M10",  "M11", "M12",  "M12s",
                            "M12s-box", "M12t", "M12f", "M13", "M13p", "M14", "M15b", "M16"})
@@ -412,6 +455,32 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
              split::KeptArclength(in.chains[c]) == t->device.kept[c].s));
     }
     CHECK(FlagRowsOff(r, t->device.claims) == 0);
+    // ONE LOOP LENGTH (P5-R34; the review's M10): a loop's reading length is the device
+    // stage's T (its ReadingLength: KeptPolylineLength of the chain) over the scale P3b
+    // divides its readings by, bit for bit; P2's members are read at the same scale.
+    const double scale = t->statement.scale;
+    for (std::size_t c = 0; c < in.chains.size(); c++)
+    {
+      const StatementChainResult &res = t->statement.chains[c];
+      if (in.chains[c].loop && !res.kept_s.empty())
+      {
+        CHECK(in.chains[c].q.back() == KeptPolylineLength(t->stage.classification,
+                                                          t->chains.chains[c], res.frame,
+                                                          res.kept_s, scale) /
+                                           scale);
+        loops++;
+      }
+      REQUIRE(in.members[c].a.size() == res.reading.clusters.size());
+      for (std::size_t j = 0; j < res.reading.clusters.size(); j++)
+      {
+        const Member &m = res.reading.clusters[j];
+        CHECK(in.members[c].a[j] == m.a / scale);
+        CHECK(in.members[c].b[j] == m.b / scale);
+        CHECK(in.members[c].turn[j] == (m.cls == MemberClass::kTurn ? 1 : 0));
+        members++;
+      }
+    }
+    CHECK(OuterFaceQueries(*t, outer) == "");
     const SplitStageCounts &n = r.counts;
     CHECK(n.t1 == static_cast<std::int64_t>(t->device.homes.span_off.size()) - 1);
     CHECK(n.t1 + n.t2 + n.t3 + n.t4 + n.t5 == static_cast<std::int64_t>(o.tier.size()));
@@ -469,13 +538,149 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
   }
   std::printf(
       "P5 stage on the metal fixture: %lld cases, %lld owners, %lld outer triangles "
-      "compared with P3b's query, %lld STATION-CHECK claims, %lld owners made raw\n",
+      "compared with P3b's query, %lld STATION-CHECK claims, %lld owners made raw; %lld "
+      "loops' length pinned, %lld members read, %lld outer-face queries at their z\n",
       (long long)cases, (long long)owners, (long long)compared, (long long)flagged,
-      (long long)raw);
+      (long long)raw, (long long)loops, (long long)members, (long long)outer);
   CHECK(cases == 17);  // the 17 cases P3b's stage runs (M15a stops it; refusals skipped)
   CHECK(flagged > 0);
   CHECK(raw > 0);
   CHECK(off_tier > 0);
+  CHECK(loops > 0);
+  CHECK(outer > 0);
+}
+
+TEST_CASE("IdentificationV2 split stage: hand arm records and one TURN member on the metal "
+          "fixture's results (M9, M1)",
+          "[identificationv2][Serial]")
+{
+  // The fixture's chains make no corner member and no T2 (the review's MINOR-1). On each
+  // loop of each case, P3's map is replaced by a hand map of one member (id 7) with its arm
+  // record, and the loop's last claim is flagged TRUNC_COND with P2's members replaced by
+  // ONE TURN member over the other claims (their one stretch), the items left out of the
+  // domain test: the corner CutProblem carries P3's ArmRecord over the scale bit for bit;
+  // where that stretch is alone in its region, it is T2.
+  const double R = 0.5;
+  std::int64_t tried = 0, corners = 0, t2 = 0;
+  for (const char *name : {"M1", "M2", "M3", "M4", "M5a", "M5b", "M6a", "M6b", "M7a", "M7b",
+                           "M9", "M10", "M11", "M12", "M13", "M14", "M16"})
+  {
+    if (!ReadJson(FixtureDir(name) / "expected.json")["refusal"].is_null())
+    {
+      continue;
+    }
+    INFO("case " << name);
+    const IoData iodata = FixtureIoData(name);
+    mfem::Mesh serial((FixtureDir(name) / "mesh.msh2").string());
+    mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+    auto t = std::make_unique<ThroughDevice>();
+    RunThroughDevice(iodata, mesh, R, false, *t);
+    const double scale = t->statement.scale;
+    ClaimSet &cl = t->device.claims;
+    for (std::size_t c = 0; c < t->chains.chains.size(); c++)
+    {
+      const auto ch = static_cast<std::int32_t>(c);
+      const auto c0 = static_cast<std::size_t>(
+          std::lower_bound(cl.chain.begin(), cl.chain.end(), ch) - cl.chain.begin());
+      const auto c1 = static_cast<std::size_t>(
+          std::upper_bound(cl.chain.begin(), cl.chain.end(), ch) - cl.chain.begin());
+      if (!t->chains.chains[c].loop || c1 < c0 + 2 || cl.section[c1 - 1])
+      {
+        continue;
+      }
+      INFO("loop " << c);
+      StatementChainResult &res = t->statement.chains[c];
+      const double T = KeptPolylineLength(t->stage.classification, t->chains.chains[c],
+                                          res.frame, res.kept_s, scale);
+      ProviderMap hand;
+      hand.members = {7};
+      ArmRecord arm;
+      arm.ga = 0.25 * T;
+      arm.gb = 0.375 * T;
+      arm.mL = 0.0625 * T;
+      arm.mR = 0.09375 * T;
+      arm.cls = "hand";
+      hand.arms = {arm};
+      const ProviderMap *own_map = t->provider.maps.map[c];
+      const auto own_clusters = res.reading.clusters;
+      const auto own_flags = cl.flags[c1 - 1];
+      const ItemSet own_items = t->device.build.items;
+      t->provider.maps.map[c] = &hand;
+      cl.flags[c1 - 1] |= kClaimTruncCond;
+      Member turn;
+      turn.a = cl.t0_r[c0] * scale;
+      turn.b = cl.t1_r[c1 - 2] * scale;
+      turn.cls = MemberClass::kTurn;
+      res.reading.clusters = {turn};
+      t->device.build.items = ItemSet{};
+      const SplitStageInput in =
+          SplitStageInputOf(t->stage.classification, t->chains, t->statement, t->provider,
+                            t->device, t->stage.R, t->stage.X, 1.0);
+      SplitStageResult r;
+      RunSplitStage(in, r);
+      t->provider.maps.map[c] = own_map;
+      res.reading.clusters = own_clusters;
+      cl.flags[c1 - 1] = own_flags;
+      t->device.build.items = own_items;
+      tried++;
+      for (const split::CutProblem &pb : r.problems)
+      {
+        if (pb.family == split::kFamilyCorner && pb.member == 7)
+        {
+          CHECK(pb.ga == arm.ga / scale);
+          CHECK(pb.gb == arm.gb / scale);
+          CHECK(pb.arm_l == arm.mL / scale);
+          CHECK(pb.arm_r == arm.mR / scale);
+          CHECK(pb.cls == "hand");
+          corners++;
+        }
+      }
+      const split::OwnerList &o = r.owners.list;
+      for (std::size_t w = 0; w < o.tier.size(); w++)
+      {
+        t2 += o.tier[w] == split::kTierCornerMember && o.span_chain[o.span_off[w]] == ch &&
+              o.prov[o.prov_off[w]] == 0;
+      }
+    }
+  }
+  std::printf("P5 stage, hand records: %lld loops, %lld corner cuts, %lld T2 owners\n",
+              (long long)tried, (long long)corners, (long long)t2);
+  CHECK(tried > 0);
+  CHECK(corners == tried);
+  CHECK(t2 > 0);
+}
+
+TEST_CASE("IdentificationV2 split stage: TWO-PIECES reads a loop's last kept segment "
+          "through piece 0 (W36)",
+          "[identificationv2][Serial]")
+{
+  // A loop of four raw pieces kept at nodes 1 and 3: kept segment 0 holds pieces 1 and 2,
+  // the last pieces 3 and 0 (the wrap); an open chain kept at 0, 2 and 3.
+  ChainSet chains;
+  EdgeChain loop;
+  loop.loop = true;
+  loop.node = {0, 1, 2, 3};
+  loop.piece = {0, 1, 2, 3};
+  loop.kept = {1, 3};
+  chains.chains = {loop};
+  DeviceConductors d;
+  d.conductor_of_subedge = {1, 0, 0, 0};  // piece 0 alone on conductor 1: the wrap
+  CHECK(TwoPiecesSegments(chains, d) == 1);
+  d.conductor_of_subedge = {0, 1, 0, 0};  // kept segment 0
+  CHECK(TwoPiecesSegments(chains, d) == 1);
+  d.conductor_of_subedge = {0, 0, 0, 0};
+  CHECK(TwoPiecesSegments(chains, d) == 0);
+  d.conductor_of_subedge = {kConductorNone, 0, 0, 0};  // no conductor is not a second one
+  CHECK(TwoPiecesSegments(chains, d) == 0);
+  EdgeChain open;
+  open.node = {0, 1, 2, 3};
+  open.piece = {0, 1, 2};
+  open.kept = {0, 2, 3};
+  chains.chains = {open};
+  d.conductor_of_subedge = {0, 1, 1};
+  CHECK(TwoPiecesSegments(chains, d) == 1);
+  d.conductor_of_subedge = {1, 1, 0};  // the last segment is piece 2 alone
+  CHECK(TwoPiecesSegments(chains, d) == 0);
 }
 
 namespace

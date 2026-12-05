@@ -66,6 +66,11 @@ SplitStageInput SplitStageInputOf(const EdgeClassification &c, const ChainSet &c
 split::MetalInBox SplitMetalInBox(const KeptIndex &index, const KeptDevice &device,
                                   const split::MetalInBoxQuery &query);
 
+// W36: the kept segments of P1's chains whose raw pieces lie on two conductors (ids >= 0;
+// kept segment k holds the raw pieces kept[k] .. kept[k + 1] - 1, a loop's last the pieces
+// from kept[n - 1] to the chain's end and from 0 to kept[0] - 1).
+std::int64_t TwoPiecesSegments(const ChainSet &chains, const DeviceConductors &d);
+
 // What the stage counts beside its lists (note 7.4; P5-R32, R33): lengths in the
 // classification's units, the largest region's edge and the maxima in R by the line.
 // flagged: the claims carrying STATION-CHECK (of them open_face with OPEN-FACE), their kept

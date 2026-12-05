@@ -164,9 +164,9 @@ double SpanLength(double xi0, double xi1, double L)
   return xi1 > xi0 ? xi1 - xi0 : L - xi0 + xi1;
 }
 
-// W36: the kept segments of P1's chains whose raw pieces lie on two conductors (ids >= 0;
-// kept segment k holds the raw pieces kept[k] .. kept[k + 1] - 1, a loop's last the pieces
-// from kept[n - 1] to the chain's end and from 0 to kept[0] - 1).
+}  // namespace
+
+// W36 (the header): a loop's last kept segment wraps through piece 0.
 std::int64_t TwoPiecesSegments(const ChainSet &chains, const DeviceConductors &d)
 {
   std::int64_t n = 0;
@@ -189,6 +189,9 @@ std::int64_t TwoPiecesSegments(const ChainSet &chains, const DeviceConductors &d
   }
   return n;
 }
+
+namespace
+{
 
 // W33: the T2 members within a_drive of an image segment of P3b's ImageSet (base 13's X2
 // reads the images and would block them; P3b hands none to X2: C12).
