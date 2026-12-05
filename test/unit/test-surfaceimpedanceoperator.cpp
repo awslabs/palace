@@ -23,6 +23,7 @@
 namespace palace
 {
 using namespace Catch::Matchers;
+using namespace std::complex_literals;
 
 namespace
 {
@@ -210,6 +211,83 @@ TEST_CASE("SurfaceConductivityOperator interior sheets",
   {
     // The thickness correction makes a difference.
     CHECK(std::abs(ref_2h[0] - ref_h[0]) > 1.0e-6 * ref_h[0]);
+  }
+}
+
+TEST_CASE("SurfaceConductivityOperator conductor permittivity",
+          "[surfaceimpedanceoperator][Serial][Parallel]")
+{
+  // The surface admittance iω/Z = (k/μ) tanh(kh/2), k² = iωμ(σ + iωε(ω)), of the exterior
+  // attribute 1, against closed forms: the finite-thickness formula of a constant
+  // conductivity, the half-space limit of a thick conductor, and a dielectric.
+  auto serial_mesh = MakeInteriorBoundaryMesh();
+  if (Mpi::Size(Mpi::World()) > serial_mesh.GetNE())
+  {
+    SKIP("Mesh has fewer elements than processes");
+  }
+  Mesh palace_mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial_mesh));
+  config::MaterialData material;
+  material.attributes = {1};
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op({material}, periodic, ProblemType::DRIVEN, palace_mesh);
+  const Units units(1.0, 1.0);
+  constexpr double mu = 1.5, sigma = 5.0;
+  auto Admittance = [&](const config::ConductivityData &data, std::complex<double> omega)
+  {
+    const SurfaceConductivityOperator op({data}, ProblemType::DRIVEN, units, mat_op,
+                                         palace_mesh.Get());
+    return op.EvaluateScalar(0, omega);
+  };
+  config::ConductivityData data;
+  data.attributes = {1};
+  data.mu_r = mu;
+
+  SECTION("HFSS finite-thickness formula")
+  {
+    // With skin depth δ and ν = h/δ, at a real and a complex frequency.
+    const double h = GENERATE(0.0, 0.3);
+    CAPTURE(h);
+    data.sigma = sigma;
+    data.h = h;
+    for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {1.5, 0.2}})
+    {
+      const auto delta = std::sqrt(2.0 / (mu * sigma * omega)), nu = h / delta;
+      const auto Z =
+          (h > 0.0)
+              ? ((std::sinh(nu) + std::sin(nu)) + 1i * (std::sinh(nu) - std::sin(nu))) /
+                    ((std::cosh(nu) - std::cos(nu)) * sigma * delta)
+              : (1.0 + 1i) / (sigma * delta);
+      CHECK(std::abs(Admittance(data, omega) - 1i * omega / Z) <
+            1.0e-12 * std::abs(1i * omega / Z));
+    }
+  }
+
+  SECTION("Thick conductor")
+  {
+    // At h/δ = 10³, beyond the overflow of the cosh and sinh of the HFSS form (h/δ ≈ 710),
+    // the admittance is that of the half-space, (1 + i)/(σδ).
+    constexpr double omega = 1.5;
+    const double delta = std::sqrt(2.0 / (mu * sigma * omega));
+    data.sigma = sigma;
+    data.h = 1.0e3 * delta;
+    const auto ref = 1i * omega * sigma * delta / (1.0 + 1i);
+    CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+  }
+
+  SECTION("Dielectric")
+  {
+    // A lossless dielectric layer, σ = 0 and ε = 4: k = iω√(με), and iω/Z = iω√(ε/μ) for
+    // the half-space, times i tan(ω√(με) h/2) for a thickness h.
+    const double h = GENERATE(0.0, 0.3);
+    CAPTURE(h);
+    constexpr double eps = 4.0, omega = 1.5;
+    data.permittivity = config::PermittivityModelData{eps};
+    data.h = h;
+    const std::complex<double> half_space = 1i * omega * std::sqrt(eps / mu);
+    const auto ref = (h > 0.0)
+                         ? half_space * 1i * std::tan(0.5 * omega * std::sqrt(mu * eps) * h)
+                         : half_space;
+    CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
   }
 }
 

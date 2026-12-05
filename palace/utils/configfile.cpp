@@ -20,6 +20,7 @@
 #include "communication.hpp"
 #include "permittivitymodel.hpp"
 #include "units.hpp"
+#include "utils/conductivitymodel.hpp"
 #include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 
@@ -320,6 +321,106 @@ ModelData::ModelData(const json &model)
   refinement = ParseOptional<RefinementData>(model, "Refinement");
 }
 
+namespace
+{
+
+// Parse the object form {"HighFrequencyLimit", "Terms"} of a frequency-dependent relative
+// permittivity, with angular rates in rad/s.
+PermittivityModelData ParsePermittivityModel(const json &permittivity)
+{
+  PermittivityModelData model;
+  model.eps_inf = ParseFiniteNumber(permittivity, "HighFrequencyLimit");
+  const auto &terms = permittivity.at("Terms");
+  MFEM_VERIFY(terms.is_array() && !terms.empty(),
+              "Permittivity \"Terms\" must be a nonempty array!");
+  constexpr double ghz_to_angular_si = 2.0 * std::numbers::pi * 1.0e9;
+  for (const auto &term : terms)
+  {
+    const std::string type = term.at("Type").get<std::string>();
+    if (type == "Drude")
+    {
+      model.terms.push_back(
+          DrudeData{ghz_to_angular_si * ParseFiniteNumber(term, "PlasmaFrequency"),
+                    ghz_to_angular_si * ParseFiniteNumber(term, "CollisionFrequency")});
+    }
+    else if (type == "Debye")
+    {
+      model.terms.push_back(DebyeData{ParseFiniteNumber(term, "DeltaPermittivity"),
+                                      ParseFiniteNumber(term, "RelaxationTime") * 1.0e-9});
+    }
+    else if (type == "Lorentz")
+    {
+      model.terms.push_back(
+          LorentzData{ParseFiniteNumber(term, "DeltaPermittivity"),
+                      ghz_to_angular_si * ParseFiniteNumber(term, "ResonanceFrequency"),
+                      ghz_to_angular_si * ParseFiniteNumber(term, "DampingFrequency")});
+    }
+    else if (type == "PoleResidue")
+    {
+      model.terms.push_back(
+          PermittivityPoleData{ParseComplexNumber(term.at("Pole"), "Pole"),
+                               ParseComplexNumber(term.at("Residue"), "Residue")});
+    }
+    else if (type == "DjordjevicSarkar")
+    {
+      model.terms.push_back(DjordjevicSarkarData{
+          ParseFiniteNumber(term, "Strength"),
+          ghz_to_angular_si * ParseFiniteNumber(term, "LowerFrequency"),
+          ghz_to_angular_si * ParseFiniteNumber(term, "UpperFrequency")});
+    }
+    else if (type == "MattisBardeen")
+    {
+      // The gap Δ(T) [eV], or that of the weak-coupling BCS theory at the critical
+      // temperature [K].
+      constexpr double ev_to_angular = electromagnetics::e_ / electromagnetics::hbar_;
+      constexpr double kelvin_to_angular = electromagnetics::kB_ / electromagnetics::hbar_;
+      const double T = ParseFiniteNumber(term, "Temperature");
+      MFEM_VERIFY(term.contains("Gap") != term.contains("CriticalTemperature"),
+                  "MattisBardeen permittivity term requires one of \"Gap\" and "
+                  "\"CriticalTemperature\"!");
+      double omega_gap;
+      if (term.contains("Gap"))
+      {
+        omega_gap = ev_to_angular * ParseFiniteNumber(term, "Gap");
+      }
+      else
+      {
+        const double Tc = ParseFiniteNumber(term, "CriticalTemperature");
+        MFEM_VERIFY(Tc > 0.0 && T >= 0.0 && T < Tc,
+                    "MattisBardeen Temperature must be below the CriticalTemperature!");
+        omega_gap = kelvin_to_angular * conductivity::BCS_GAP_RATIO * Tc *
+                    conductivity::BCSGapRatio(T / Tc);
+      }
+      model.terms.push_back(MattisBardeenData{
+          ParseFiniteNumber(term, "NormalConductivity") / electromagnetics::epsilon0_,
+          omega_gap, kelvin_to_angular * T});
+    }
+    else if (type == "TabulatedConductivity")
+    {
+      TabulatedConductivityData data;
+      data.omega = term.at("Frequency").get<std::vector<double>>();
+      data.sigma1 = term.at("Sigma1").get<std::vector<double>>();
+      data.sigma2 = term.at("Sigma2").get<std::vector<double>>();
+      std::ranges::transform(data.omega, data.omega.begin(),
+                             [](double f) { return ghz_to_angular_si * f; });
+      for (auto *sigma : {&data.sigma1, &data.sigma2})
+      {
+        std::ranges::transform(*sigma, sigma->begin(),
+                               [](double x) { return x / electromagnetics::epsilon0_; });
+      }
+      model.terms.push_back(std::move(data));
+    }
+    else
+    {
+      MFEM_ABORT("Unknown permittivity term Type \"" << type << "\"!");
+    }
+  }
+  permittivity::CheckTerms(model.eps_inf, model.terms);
+  return model;
+}
+
+}  // namespace
+
 MaterialData::MaterialData(const json &domain)
 {
   attributes = domain.at("Attributes").get<std::vector<int>>();  // Required
@@ -336,53 +437,9 @@ MaterialData::MaterialData(const json &domain)
     return;
   }
 
-  epsilon_r =
-      SymmetricMatrixData<3>(ParseFiniteNumber(*permittivity, "HighFrequencyLimit"));
-  const auto &terms = permittivity->at("Terms");
-  MFEM_VERIFY(terms.is_array() && !terms.empty(),
-              "Material permittivity \"Terms\" must be a nonempty array!");
-  constexpr double ghz_to_angular_si = 2.0 * std::numbers::pi * 1.0e9;
-  for (const auto &term : terms)
-  {
-    const std::string type = term.at("Type").get<std::string>();
-    if (type == "Drude")
-    {
-      permittivity_terms.push_back(
-          DrudeData{ghz_to_angular_si * ParseFiniteNumber(term, "PlasmaFrequency"),
-                    ghz_to_angular_si * ParseFiniteNumber(term, "CollisionFrequency")});
-    }
-    else if (type == "Debye")
-    {
-      permittivity_terms.push_back(
-          DebyeData{ParseFiniteNumber(term, "DeltaPermittivity"),
-                    ParseFiniteNumber(term, "RelaxationTime") * 1.0e-9});
-    }
-    else if (type == "Lorentz")
-    {
-      permittivity_terms.push_back(
-          LorentzData{ParseFiniteNumber(term, "DeltaPermittivity"),
-                      ghz_to_angular_si * ParseFiniteNumber(term, "ResonanceFrequency"),
-                      ghz_to_angular_si * ParseFiniteNumber(term, "DampingFrequency")});
-    }
-    else if (type == "PoleResidue")
-    {
-      permittivity_terms.push_back(
-          PermittivityPoleData{ParseComplexNumber(term.at("Pole"), "Pole"),
-                               ParseComplexNumber(term.at("Residue"), "Residue")});
-    }
-    else if (type == "DjordjevicSarkar")
-    {
-      permittivity_terms.push_back(DjordjevicSarkarData{
-          ParseFiniteNumber(term, "Strength"),
-          ghz_to_angular_si * ParseFiniteNumber(term, "LowerFrequency"),
-          ghz_to_angular_si * ParseFiniteNumber(term, "UpperFrequency")});
-    }
-    else
-    {
-      MFEM_ABORT("Unknown material permittivity term Type \"" << type << "\"!");
-    }
-  }
-  permittivity::CheckTerms(epsilon_r.s[0], permittivity_terms);
+  auto model = ParsePermittivityModel(*permittivity);
+  epsilon_r = SymmetricMatrixData<3>(model.eps_inf);
+  permittivity_terms = std::move(model.terms);
 }
 
 namespace
@@ -750,7 +807,22 @@ ConductivityData::ConductivityData(const json &boundary)
 {
   attributes = boundary.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
-  sigma = boundary.at("Conductivity");  // Required
+  MFEM_VERIFY(boundary.contains("Conductivity") || boundary.contains("Permittivity"),
+              "Conductivity boundary requires \"Conductivity\" or \"Permittivity\"!");
+  sigma = boundary.value("Conductivity", sigma);
+  if (const auto it = boundary.find("Permittivity"); it != boundary.end())
+  {
+    if (it->is_object())
+    {
+      permittivity = ParsePermittivityModel(*it);
+    }
+    else
+    {
+      permittivity = PermittivityModelData{it->get<double>()};
+      MFEM_VERIFY(std::isfinite(permittivity->eps_inf) && permittivity->eps_inf > 0.0,
+                  "Conductivity boundary \"Permittivity\" must be positive!");
+    }
+  }
   mu_r = boundary.value("Permeability", mu_r);
   h = boundary.value("Thickness", h);
   external = boundary.value("External", external);
@@ -2298,6 +2370,61 @@ inline auto LengthScaler(const Units &units)
   return [Lc0 = units.GetMeshLengthRelativeScale()](double val) { return val / Lc0; };
 }
 
+// Angular rates and times of permittivity terms to the nondimensional time unit.
+void NondimensionalizePermittivityTerms(const Units &units,
+                                        std::vector<PermittivityTermData> &terms)
+{
+  const double tc_seconds = 1.0e-9 * units.GetScaleFactor<Units::ValueType::TIME>();
+  for (auto &term : terms)
+  {
+    std::visit(
+        [tc_seconds](auto &t)
+        {
+          using T = std::decay_t<decltype(t)>;
+          if constexpr (std::is_same_v<T, DrudeData>)
+          {
+            t.omega_p *= tc_seconds;
+            t.gamma *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, DebyeData>)
+          {
+            t.tau /= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, LorentzData>)
+          {
+            t.omega_0 *= tc_seconds;
+            t.gamma *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, PermittivityPoleData>)
+          {
+            t.pole *= tc_seconds;
+            t.residue *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, DjordjevicSarkarData>)
+          {
+            t.omega_lower *= tc_seconds;
+            t.omega_upper *= tc_seconds;
+          }
+          else if constexpr (std::is_same_v<T, MattisBardeenData>)
+          {
+            t.sigma_n *= tc_seconds;
+            t.omega_gap *= tc_seconds;
+            t.omega_T *= tc_seconds;
+          }
+          else
+          {
+            static_assert(std::is_same_v<T, TabulatedConductivityData>);
+            for (auto *v : {&t.omega, &t.sigma1, &t.sigma2})
+            {
+              std::ranges::transform(*v, v->begin(),
+                                     [tc_seconds](double x) { return x * tc_seconds; });
+            }
+          }
+        },
+        term);
+  }
+}
+
 }  // namespace
 
 void Nondimensionalize(const Units &units, RefinementData &data)
@@ -2378,40 +2505,7 @@ void Nondimensionalize(const Units &units, MaterialData &data)
 {
   data.sigma /= units.GetScaleFactor<Units::ValueType::CONDUCTIVITY>();
   data.lambda_L /= units.GetMeshLengthRelativeScale();
-  const double tc_seconds = 1.0e-9 * units.GetScaleFactor<Units::ValueType::TIME>();
-  for (auto &term : data.permittivity_terms)
-  {
-    std::visit(
-        [tc_seconds](auto &t)
-        {
-          using T = std::decay_t<decltype(t)>;
-          if constexpr (std::is_same_v<T, DrudeData>)
-          {
-            t.omega_p *= tc_seconds;
-            t.gamma *= tc_seconds;
-          }
-          else if constexpr (std::is_same_v<T, DebyeData>)
-          {
-            t.tau /= tc_seconds;
-          }
-          else if constexpr (std::is_same_v<T, LorentzData>)
-          {
-            t.omega_0 *= tc_seconds;
-            t.gamma *= tc_seconds;
-          }
-          else if constexpr (std::is_same_v<T, PermittivityPoleData>)
-          {
-            t.pole *= tc_seconds;
-            t.residue *= tc_seconds;
-          }
-          else
-          {
-            t.omega_lower *= tc_seconds;
-            t.omega_upper *= tc_seconds;
-          }
-        },
-        term);
-  }
+  NondimensionalizePermittivityTerms(units, data.permittivity_terms);
 }
 
 void Nondimensionalize(const Units &units, ProbeData &data)
@@ -2433,6 +2527,10 @@ void Nondimensionalize(const Units &units, ConductivityData &data)
 {
   data.sigma /= units.GetScaleFactor<Units::ValueType::CONDUCTIVITY>();
   data.h /= units.GetMeshLengthRelativeScale();
+  if (data.permittivity)
+  {
+    NondimensionalizePermittivityTerms(units, data.permittivity->terms);
+  }
 }
 
 void Nondimensionalize(const Units &units, ImpedanceData &data)

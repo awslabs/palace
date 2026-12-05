@@ -23,6 +23,7 @@
 #include "linalg/vector.hpp"
 #include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
+#include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/units.hpp"
 
@@ -273,6 +274,8 @@ protected:
   std::vector<double> sweep_omega_samples;
   double sweep_omega_min = 0.0;
   double sweep_omega_max = 0.0;
+  // The conductor terms of the model, for the errors of the eigenvalue estimates.
+  std::vector<config::PermittivityTermData> conductor_terms;
   // Synthesis-side fit configuration derived from AdaptiveTol. The AAA order and SVD rank
   // cutoff are internal guards so users only configure the adaptive sweep tolerance.
   double waveport_synthesis_tol = 0.0;
@@ -823,8 +826,8 @@ public:
     // operator at the complex eigenfrequency.
     double error_abs = -1.0;   // ‖(K + iωC − ω²M + A2(ω)) u‖₂ / ‖u‖₂
     double error_bkwd = -1.0;  // error_abs / (‖K‖₂ + |ω|‖C‖₂ + |ω|²‖M‖₂)
-    // False when a wave port mode did not converge at ω: the errors are then NaN, not
-    // evaluated.
+    // False when the errors are not evaluated, NaN: a wave port mode did not converge at
+    // ω, or the conductor terms are not accurate there.
     bool errors_available = true;
   };
   static std::vector<EigenvalueEstimate>

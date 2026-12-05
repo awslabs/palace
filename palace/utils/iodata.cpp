@@ -518,6 +518,39 @@ void IoData::CheckConfiguration()
     WarnPermittivityModelDefects();
   }
 
+  // The tables of the conductor terms of the materials and of the conductivity boundaries
+  // contain the frequencies of the simulation: the samples, the frequency of a boundary
+  // mode, or the target range of an eigenmode simulation.
+  std::vector<std::pair<double, std::string>> freqs;  // GHz, and its description
+  if (problem.type == ProblemType::DRIVEN)
+  {
+    for (double f : solver.driven.sample_f)
+    {
+      freqs.emplace_back(f, fmt::format("The frequency sample {:.6g} GHz", f));
+    }
+  }
+  else if (problem.type == ProblemType::BOUNDARYMODE)
+  {
+    const double f = solver.boundary_mode.freq;
+    freqs.emplace_back(f, fmt::format("Freq = {:.6g} GHz", f));
+  }
+  else if (problem.type == ProblemType::EIGENMODE)
+  {
+    const double f = solver.eigenmode.target, f_upper = solver.eigenmode.target_upper;
+    freqs.emplace_back(f, fmt::format("Target = {:.6g} GHz", f));
+    freqs.emplace_back(f_upper,
+                       fmt::format("TargetUpper = {:.6g} GHz{}", f_upper,
+                                   (f_upper == 3 * f) ? " (3 × Target by default)" : ""));
+  }
+  const auto conductor_terms = permittivity::ConductorTerms(domains, boundaries);
+  for (const auto &[f, name] : freqs)
+  {
+    MFEM_VERIFY(permittivity::GetConductorTermAccuracy(
+                    conductor_terms, 2.0 * std::numbers::pi * 1.0e9 * f) !=
+                    permittivity::ConductorTermAccuracy::OUTSIDE_TABLE,
+                name << " lies outside a TabulatedConductivity permittivity term!");
+  }
+
   // The anchor solves are part of adaptive driven circuit synthesis.
   if (problem.type != ProblemType::DRIVEN || !solver.driven.adaptive_circuit_synthesis)
   {

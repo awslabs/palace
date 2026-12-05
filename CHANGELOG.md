@@ -51,6 +51,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
     `examples/rcs_coated_sphere`. SchemaVer 6-5-0
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
+  - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
+    `Permittivity` objects, for superconductors and other conductors with a complex
+    conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
+    and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
+    which models superconducting films by their surface impedance. SchemaVer 6-7-0
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Interface Changes
 
@@ -179,12 +185,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     quasi-TEM mode was nearly zero, and the electric energy of a mode with a longitudinal
     field was incomplete (a TM mode of a hollow guide lost 36% to 41% of it).
     [PR 1308](https://github.com/awslabs/palace/pull/1308).
+  - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
+    than about 700 skin depths, which was NaN and aborted the solve.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Documentation
 
   - Added the microstrip patch antenna example and a PML section to the dipole antenna
     example, and described the PML in the boundary conditions guide.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Added the superconducting line example, which reproduces the propagation of
+    picosecond pulses on a Nb microstrip with the Mattis-Bardeen conductivity of the films,
+    meshed or as surface impedance boundaries.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Build system
 
