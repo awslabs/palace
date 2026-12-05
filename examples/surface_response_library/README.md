@@ -218,7 +218,7 @@ leg, `level3` every row of the third corner level's leg (`thick-r4`), `-` the co
 r / 2; `order` an element-order leg of the check sample (`thick-order3`, `thick-order5`: Order
 p - 1 and p + 1 on level r's mesh, the r leg's drive set and traces, no cut-cell key; planned at
 their own Order's unknowns, Order 3 by the legs' solver's table, Order 5 by its provisional row on
-two nodes at least; a second build's third level `thick-r4` by the node table alone, P10BC-R117;
+two nodes at least, to the sizes measured legs held (24,460,933 unknowns on two, 31,871,244 on three); a second build's third level `thick-r4` by the node table alone, P10BC-R117;
 a leg no node count holds is not made, SIZE, never a measurement leg); the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.

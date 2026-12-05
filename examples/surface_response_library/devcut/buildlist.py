@@ -219,20 +219,25 @@ def count_check_estimate(tets, sources, n_unknowns, table=None):
 # MUMPS's 73). The time: the Order-4 price x ORDER_TIME_FACTOR (Order 5: the same lane's O5 / O4 node-h on one model, 3.02 at
 # r and 3.76 at r / 2, rounded up; Order 3: fewer unknowns than the Order-4 leg on the same mesh). Above the table: SIZE.
 ORDER5_BYTES_PER_UNKNOWN, ORDER5_MIN_NODES = [81000, 81000, 87000], 2   # the first entry is never used (two nodes at least)
+# P10BC-R117 MINOR-6: no Order-5 leg above the largest a measured leg held on its node count (window A r 24,460,933 on 2
+# nodes, window C r / 2 31,871,244 on 3): SIZE above, until a leg holds more
+ORDER5_MEASURED_UNKNOWNS = {2: 24460933, 3: 31871244}
 ORDER_TIME_FACTOR = {3: 1.0, 4: 1.0, 5: 3.8}   # 4: the Order-4 price itself (a check sample's third level, MAJOR-1)
 
 
 def order_leg_estimate(tets, sources, n_unknowns, order, table):
     """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
     a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (Order 5:
-    ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes): word TABLE, or (None,
+    ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes, to ORDER5_MEASURED_UNKNOWNS): word TABLE, or (None,
     SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg for a check)."""
     t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
     n = next((k for k, m in enumerate(t["bytes_per_unknown"], 1)
               if n_unknowns * m * t["share"][1] <= k * t["node_bytes"] * t["share"][0]), None)
+    if n is not None and order == 5:   # MINOR-6: the fewest nodes at least ORDER5_MIN_NODES whose measured size holds it
+        n = next((k for k in sorted(ORDER5_MEASURED_UNKNOWNS) if k >= max(n, ORDER5_MIN_NODES)
+                  and n_unknowns <= ORDER5_MEASURED_UNKNOWNS[k]), None)
     if n is None:
         return None, "SIZE", None, None, None
-    n = max(n, ORDER5_MIN_NODES) if order == 5 else n
     minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources * ORDER_TIME_FACTOR[order] / n
     return (n, "TABLE", round(n_unknowns * t["bytes_per_unknown"][n - 1] / n / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))

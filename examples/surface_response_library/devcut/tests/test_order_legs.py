@@ -66,6 +66,15 @@ class TheLegs(unittest.TestCase):
                                                           max(30, -(-3 * buildlist.MIN_PER_MTET_SOURCE * 4 * 163 * 3.8 // 3))))
         self.assertEqual(est(4e6, 163, 5e6, 3, T)[3], buildlist.estimate(4e6, 163, 5e6, T)[3])         # Order 4's price
 
+    def test_the_order_5_row_admits_no_leg_above_the_sizes_measured_legs_held(self):
+        """P10BC-R117 MINOR-6: two nodes to 24,460,933 unknowns, three to 31,871,244 (the largest measured legs), SIZE above
+        (the bytes row alone would admit 29.5 M on two nodes and 41.2 M on three)."""
+        for solver in ("MUMPS", "STRUMPACK"):
+            est = lambda n: buildlist.order_leg_estimate(4e6, 163, n, 5, buildlist.NODE_TABLES[solver])[:2]  # noqa: E731
+            self.assertEqual([est(n) for n in (24460933, 24460934, 31871244)], [(2, "TABLE"), (3, "TABLE"), (3, "TABLE")])
+            self.assertEqual([est(n) for n in (31871245, 41e6)], [(None, "SIZE")] * 2)
+        self.assertEqual(buildlist.ORDER5_MEASURED_UNKNOWNS, {2: 24460933, 3: 31871244})
+
 
 def folders(root, scale=1.0, solver=None):
     """a sampled model's synthetic second build S (synth_entry at r, r / 2, r / 4 with its order legs in lib/legs.json and
