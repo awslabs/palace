@@ -84,6 +84,15 @@ std::vector<LibraryCheckRow> Version4IndexRows(const StoreIndex &index,
                            "null (the section builder's curvature clause)",
                            curvature.dump() + " (CurvatureTolerance)"));
   }
+  // The index's ModeCount (draft 7e, I3; ruling P6-R67): a version-2 library's one mode
+  // count. The product is built for one count (kModeCount): a library of another count
+  // stops the run; an index without one is a version-1 library, read as before (no row).
+  if (idx.contains("ModeCount") && idx.at("ModeCount").get<std::int64_t>() != kModeCount)
+  {
+    rows.push_back(StopRow("mode count", library,
+                           fmt::format("the product's {} (one mode count)", kModeCount),
+                           idx.at("ModeCount").dump() + " (ModeCount)"));
+  }
   return rows;
 }
 
@@ -621,6 +630,30 @@ Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &
       entry.record_cause = record.at("K_cause").get<std::string>();
       entry.record.w_um = record.at("K_grow").get<double>();
       entry.raised = e.at("K").get<std::int64_t>() > record.at("K").get<std::int64_t>();
+      // Draft 7e: a version-2 3D entry's K record's box (R1 typed it, R10 K-BOX checked
+      // it): the frame row-major, the box, and the corners in the stated order (KRecord).
+      if (!section && e.at("entry_version") == 2)
+      {
+        const auto &M = record.at("frame_M"), &O = record.at("frame_O");
+        auto &k = entry.record;
+        k.frame_M = {M[0][0].get<double>(), M[0][1].get<double>(), M[1][0].get<double>(),
+                     M[1][1].get<double>()};
+        k.frame_O = {O[0].get<double>(), O[1].get<double>()};
+        for (int j = 0; j < 4; j++)
+        {
+          k.box[j] = record.at("K_box")[j].get<double>();
+        }
+        int c = 0;
+        for (const double x : {k.box[0], k.box[1]})
+        {
+          for (const double y : {k.box[2], k.box[3]})
+          {
+            k.corners[c++] = k.frame_O[0] + (x * k.frame_M[0] + y * k.frame_M[2]);
+            k.corners[c++] = k.frame_O[1] + (x * k.frame_M[1] + y * k.frame_M[3]);
+          }
+        }
+        entry.record_box = true;
+      }
     }
     // Review 1, MINOR-3: a 3D entry's frame of B's form (the reader's FrameFormOk: R1 types
     // its O and M as lists alone) before the lookup places a candidate by it (its z0).

@@ -876,3 +876,83 @@ TEST_CASE("IdentificationV2 lookup: the lookup timed on a chip's records (gated)
     CHECK(seconds <= 30.0);
   }
 }
+
+TEST_CASE(
+    "IdentificationV2 lookup: the reading on a version-2 entry's stored box, at a tie "
+    "and one unit in the last place apart (page 7e)",
+    "[identificationv2][lookup][Serial]")
+{
+  // test/identificationv2/p6store/make_store.py's page-7e store (tools/schema2.py r12): its
+  // one BUILT build, version 2, has two readings (the build frame and its mirror in y) with
+  // the same arrays, so all four pairs match, and its K record's box [-2, 2] x [-1, 3] um
+  // in the frame of problem.frames, READ FROM THE FILE (ruling P6-R67), not planted.
+  const auto store =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6v2" / "store-v2";
+  const auto library = ReadLibrary(store, StoreReadOptions{});
+  REQUIRE(!library.index.refusal);
+  const auto rep =
+      std::find_if(library.entries.begin(), library.entries.end(),
+                   [](const LibraryEntry &e) { return e.build.row.state == "BUILT"; });
+  REQUIRE(rep != library.entries.end());
+  REQUIRE(!rep->refusal);
+  REQUIRE(rep->problem);
+  REQUIRE(rep->record_box);
+  CHECK(rep->record.box == std::array<double, 4>{-2.0, 2.0, -1.0, 3.0});
+  // The member: the representative's problem with both readings at (100, 50) um.
+  auto owner = Owner(*rep->problem);
+  owner.substrate_side = -1;  // the store's builds'
+  for (auto &r : owner.problem.readings)
+  {
+    r.O = {100.0, 50.0};
+  }
+  owner.box = true;
+  const auto corners = [](double x0, double x1, double y0, double y1)  // the tool's order
+  { return std::array<double, 8>{x0, y0, x0, y1, x1, y0, x1, y1}; };
+  LibraryLookup lookup(library, {}, OneContact);
+  const auto first = [&](const LookupOwner3D &o)
+  {
+    const auto a = lookup.Find3D(o, OnConductor3);
+    REQUIRE(!a.candidates.empty());
+    CHECK(a.candidates[0].entry == static_cast<std::size_t>(rep - library.entries.begin()));
+    CHECK(!a.candidates[0].reading_no_box);
+    return a.candidates[0];
+  };
+  const auto pair_of = [&](const LookupOwner3D &o)
+  {
+    const auto c = first(o);
+    return std::array<int, 2>{c.reading.i_r, c.reading.i_m};
+  };
+  // The member's box where the identity places the stored box: (0, 0) and (1, 1) at
+  // bottleneck 0, an exact tie: the canonical first.
+  owner.problem.k.corners = corners(98.0, 102.0, 49.0, 53.0);
+  CHECK(pair_of(owner) == std::array<int, 2>{0, 0});
+  // One unit in the last place apart: the member's reading 0 moved by one ulp either way,
+  // so (0, 0) lies one ulp off and (1, 1) exactly on: within B, the canonical first.
+  for (const double x : {std::nextafter(100.0, 0.0), std::nextafter(100.0, 200.0)})
+  {
+    auto moved = owner;
+    moved.problem.readings[0].O[0] = x;
+    CHECK(pair_of(moved) == std::array<int, 2>{0, 0});
+  }
+  // Beyond B (1e-6 um; B is about 1e-10 um here): the nearer, (1, 1).
+  auto far = owner;
+  far.problem.readings[0].O[0] = 100.0 + 1e-6;
+  CHECK(pair_of(far) == std::array<int, 2>{1, 1});
+  // The member's box where the mirror places the stored box (y in [47, 51] um): (0, 1) and
+  // (1, 0) at 0, the canonical (0, 1), which the first matched pair would not take.
+  owner.problem.k.corners = corners(98.0, 102.0, 47.0, 51.0);
+  const auto mirrored = first(owner);
+  CHECK(std::array<int, 2>{mirrored.reading.i_r, mirrored.reading.i_m} ==
+        std::array<int, 2>{0, 1});
+  CHECK(mirrored.placed.frame == std::array<double, 4>{1.0, 0.0, 0.0, -1.0});
+  // The same entry without its box (a version-1 entry's case): the first pair,
+  // READING-NO-BOX.
+  auto without = library;
+  without.entries[static_cast<std::size_t>(rep - library.entries.begin())].record_box =
+      false;
+  LibraryLookup no_box(without, {}, OneContact);
+  const auto a = no_box.Find3D(owner, OnConductor3);
+  REQUIRE(!a.candidates.empty());
+  CHECK(a.candidates[0].reading_no_box);
+  CHECK(a.candidates[0].reading.i_m == 0);
+}
