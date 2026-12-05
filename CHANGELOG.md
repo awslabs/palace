@@ -1158,6 +1158,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one node up to 9,513,466 unknowns. The three mesher-driving tests skip by name without the mesher's
     git-ignored `Manifest.toml`. No Palace code or output changes.
 
+  - THE BUILDERS' FIX ROUND (P10BC-R139): the cut's validity check before writing covers the die
+    footprints and the bump footprints too (an invalid one is NOT-BUILT `CUT-GEOMETRY`, nothing
+    written); the canonical polygons sort by the whole ring (two polygons touching at their common
+    smallest vertex give one byte form); a raw 2D section reading whose R is not the profile's literal
+    is refused `MATCHING-RADIUS` before the quantisation (no snap). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
