@@ -192,6 +192,10 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz       # once a chip
     mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2]
     countsample DIR [DIR ...] --out SAMPLE.json [--node-table FILE]     # once a chip, after mesh
+    checksample --list LIST.tsv --out CHECK.json [--seed N]             # once, both chips, after mesh
+    # (P10BC-R104 (3), R106 (2): 32 built 3D models, LIST one '<chip> TAB <model folder>' a line in build order; the first
+    # built model of each kind held, the rest over (chip, kind) by largest remainder, a seeded permutation in each; the
+    # sampled models' third level and order legs are the next steps of B5, not yet coded)
     configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
     plan      --model DIR --problem P.json --prefix NAME [--form NONE]

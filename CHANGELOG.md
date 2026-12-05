@@ -893,6 +893,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     node table of that solver (a second, PROVISIONAL table for STRUMPACK) and refuses a node table
     file of another solver. Sections stay on MUMPS. No Palace code or output changes.
 
+  - THE CHECK SAMPLE OF THE REBUILD, ITS DRAW (P10BC-R104 (3), R106 (2); decisions 2496, 2544 (1)):
+    the device-cut builder's step `checksample` draws 32 built 3D models pooled over the chips: the
+    first built model of each kind, the rest over (chip, kind) in proportion by largest remainder,
+    each stratum's share by a seeded permutation; every listed model gets its row and cause (NOT
+    SAMPLED, NOT-BUILT) and its first build's thick meshes by sha256. The sampled models' third
+    corner level and element-order legs follow. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

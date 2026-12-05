@@ -333,6 +333,34 @@ def step_countsample(a):
         len(rows), len(pick), size, len(a.models))
 
 
+def step_checksample(a):
+    """P10BC-R104 (3), R106 (2): THE CHECK SAMPLE of the rebuild (buildlist.check_sample; the lane's CONTRACT-B5) after the mesh
+    step, from --list (one line a 3D model, '<chip>TAB<model folder>', each chip's models in build order): every listed
+    model's row (chip, kind, list position, built, forced, sampled, its first build's thick meshes [sha256, bytes], the cause
+    NOT SAMPLED or NOT-BUILT where not sampled); the second mesh step of a sampled model reads it."""
+    refuse_existing(a.out, "a check sample")
+    with open(a.list) as f:
+        lines = [ln.rstrip("\n").split("\t") for ln in f]
+    if any(len(x) != 2 for x in lines) or len({os.path.abspath(m) for _, m in lines}) != len(lines):
+        raise StepRefused("CHECK-SAMPLE: %s: one '<chip>TAB<model folder>' a line, each model once" % a.list)
+    rows = []
+    for n, (chip, m) in enumerate(lines):
+        b = entry.load(os.path.join(m, "build.json"))
+        rows.append({"model": os.path.abspath(m), "chip": chip, "order": n, "kind": page_kind(b.get("kind")),
+                     "built": bool(b["built"]), "sampled": False, "forced": False,
+                     "meshes": {k: v for k, v in (b.get("meshes") or {}).items() if k.startswith("thick-")}})
+    built = [r for r in rows if r["built"]]
+    picked, forced = buildlist.check_sample([(r["chip"], r["kind"]) for r in built], seed=a.seed)
+    for k, r in enumerate(built):
+        r.update(sampled=k in picked, forced=k in forced)
+    for r in rows:
+        r["cause"] = None if r["sampled"] else entry.NOT_SAMPLED if r["built"] else "NOT-BUILT"
+    records.write_json(a.out, {"rule": buildlist.CHECK_SAMPLE_RULE, "size": buildlist.CHECK_SAMPLE_SIZE, "seed": a.seed,
+                               "models": rows})
+    return "CHECKSAMPLE", "OK", "-", "built=%d sampled=%d forced=%d of models=%d" % (len(built), len(picked), len(forced),
+                                                                                   len(rows))
+
+
 def parser():
     ap = argparse.ArgumentParser(prog="python -m devcut.build_library", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="step", required=True)
@@ -370,11 +398,16 @@ def parser():
     c.add_argument("--node-table", default=None, type=os.path.abspath, help="as the plan step's (the node and its share)")
     sub.choices["configure"].add_argument("--count-sample", default=None, type=os.path.abspath,
                                           help="the chip's count check sample (step countsample; default: no count check)")
+    s = sub.add_parser("checksample", help="the rebuild's check sample of 3D models, both chips pooled (P10BC-R104 (3))")
+    s.add_argument("--list", required=True, type=os.path.abspath, help="one line a model: <chip> TAB <model folder>")
+    s.add_argument("--out", required=True, type=os.path.abspath)
+    s.add_argument("--seed", type=int, default=buildlist.CHECK_SAMPLE_SEED)
     return ap
 
 
 STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, "traces": step_traces, "plan": step_plan,
-         "recheck": step_recheck, "table": step_table, "gapsample": step_gapsample, "countsample": step_countsample}
+         "recheck": step_recheck, "table": step_table, "gapsample": step_gapsample, "countsample": step_countsample,
+         "checksample": step_checksample}
 
 
 def main(argv):
