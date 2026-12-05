@@ -14,6 +14,8 @@ import shutil
 import time
 import traceback
 
+import shapely.errors
+
 from . import capwidth, clip, gates, jgap, mesh, recipe, records, vzone, window
 from .cut import PAD_UM
 
@@ -205,7 +207,10 @@ def window_at(dev, mdir, d, R, zkeep_r):
             if json.load(f).get("z_keep_R", zkeep_r) == zkeep_r:
                 return
         clear_window(d)
-    window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R, zkeep_r)
+    try:
+        window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R, zkeep_r)
+    except shapely.errors.ShapelyError as e:   # P10BC-R118 (4): the window or corner cut's geometry raised: named
+        raise window.CutGeometryError(e) from e
 
 
 def clear_window(d):
@@ -285,7 +290,7 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec.update(cause="GMSH", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
-    except (window.UnionError, window.DieError) as e:  # B14 (P10b-3 fix (vi)): UNION; B13 (fix (i)): DIE-* (the first word)
+    except (window.UnionError, window.DieError, window.CutGeometryError) as e:  # B14: UNION; B13: DIE-*; CUT-GEOMETRY
         w.stop()
         word = str(e).split(":")[0]
         n = {"reason": "NOT-BUILT", "word": word, "kind": kind, "cause": word, "cause_chain": str(e), "sizes": []}

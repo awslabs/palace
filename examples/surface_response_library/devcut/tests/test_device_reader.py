@@ -167,3 +167,21 @@ class DeviceReader(unittest.TestCase):
             window.check_no_port(thick, drawn)
         with self.assertRaisesRegex(ValueError, "F2"):
             window.check_no_port(dict(thick, Ports=[{"Index": 1}]), thin)
+
+
+class MetalTable(unittest.TestCase):
+    """P10BC-R118: the one table's precedence (W-c1-3) and the reference metal beside an exterior-only conductor."""
+
+    def test_a_refused_word_beside_a_metal_word_is_refused(self):
+        b = {"Boundaries": {"PEC": {"Attributes": [10]}, "Conductivity": [{"Attributes": [10], "Conductivity": 1e7}]}}
+        m = device.boundary_materials(b)[10]
+        self.assertEqual((m["class"], m["word"]), ("REFUSED", "Conductivity"))
+
+    def test_an_exterior_only_conductor_is_never_the_reference(self):
+        from devcut.tests.test_metal_fixture import FIXTURE, load   # case M3: a box enclosure ALONE beside one film
+        d = os.path.join(FIXTURE, "M3")
+        dev = device.read_device(os.path.join(d, "mesh.msh2"), load(os.path.join(d, "config.json")))
+        self.assertEqual(len(dev["comp_area"]), load(os.path.join(d, "expected.json"))["n_conductors"])
+        film = int(dev["metal_comp"][0])
+        self.assertEqual(int(dev["ground_comp"]), film)
+        self.assertEqual(sorted(dev["comp_area"].tolist())[0], 0.0)   # the enclosure: exterior faces only, no chain area
