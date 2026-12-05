@@ -58,6 +58,26 @@ class CutGeometryError(RuntimeError):
         super().__init__("CUT-GEOMETRY: %s: %s" % (type(error).__name__, (str(error).splitlines() or [""])[0]))
 
 
+class InvalidCutPolygon(ValueError):
+    """P10BC-R121 MINOR-3: a plane or cavity polygon of the cut, as written, that is not a valid polygon although the geometry
+    library raised on nothing (the chain of CutGeometryError: where, and the library's reason)."""
+
+
+def check_valid(pset):
+    """P10BC-R121 MINOR-3, before anything is written: every plane polygon and every cavity polygon of PSET (its rings as
+    written) is a valid polygon; the first that is not raises CutGeometryError (InvalidCutPolygon), the metal never repaired."""
+    sets = [("plane %s" % pl["Name"], pl["Polygons"]) for pl in pset["Planes"]]
+    sets += [("cavity of plane %s" % c["Plane"], c["Polygons"]) for c in pset.get("Cavities", [])]
+    for what, polys in sets:
+        for k, q in enumerate(polys):
+            try:
+                why = shapely.is_valid_reason(Polygon(q["Outer"], q["Holes"]))
+            except (ValueError, shapely.errors.ShapelyError) as e:   # a ring the library cannot even make
+                why = "%s: %s" % (type(e).__name__, e)
+            if why != "Valid Geometry":
+                raise CutGeometryError(InvalidCutPolygon("%s polygon %d: %s" % (what, k, why)))
+
+
 def union_holds(u, pieces, total):
     """B14's reading of a union u of pieces whose areas sum to total: every piece covered but for a band of F1's SNAP_UM
     along its own boundary (a piece thinner than the coordinate quantum is below the cut's precision), and u no larger
@@ -648,6 +668,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
 def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, notes, spec, outdir, zlo, zhi):
     os.makedirs(outdir, exist_ok=True)
     canonical_polygons(pset)   # bld-cut rule F1: rings from their smallest vertex, polygons sorted (order-free)
+    check_valid(pset)          # P10BC-R121 MINOR-3: an invalid polygon that raised nowhere is named, not written
     # the thin polygon set: the same geometry, no pocket
     thin = json.loads(json.dumps(pset))
     thin.pop("Ports", None)  # the thin mesher of the round cuts the pockets (fix 3): Cavities stay

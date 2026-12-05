@@ -20,6 +20,18 @@ from devcut import build, cut, localdev, window  # noqa: E402
 from devcut.tests import synth  # noqa: E402
 
 BOW_TIE = Polygon([(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)])  # invalid: its ring crosses itself at (0.5, 0.5)
+# P10BC-R121 MINOR-3: invalid, yet the window's overlays raise on neither (GEOS 3.14.1): a ring touching itself at (1, 1)
+SELF_TOUCHING = Polygon([(0.0, 0.0), (2.0, 0.0), (1.0, 1.0), (2.0, 2.0), (0.0, 2.0), (1.0, 1.0)])
+
+
+def build_planted(d, **plants):
+    """the synthetic corner cut for real and built with window.<name> replaced by each plant (a mock's side_effect)"""
+    cut.cut_problem(localdev.Device(synth.device()), synth.problem(), d, "m11")
+    with mock.patch.object(build.mesh, "Worker"), mock.patch.object(window.shapely, "make_valid", side_effect=AssertionError):
+        with mock.patch.multiple(window, **{k: mock.DEFAULT for k in plants}) as m:
+            for k, f in plants.items():
+                m[k].side_effect = f
+            return build.build_model(d, float(synth.problem()["R"]), "PLAIN", [0.1, 0.05, 90.0, 0.0, 0.0]), m
 
 
 class TestCutGeometry(unittest.TestCase):
@@ -48,6 +60,31 @@ class TestCutGeometry(unittest.TestCase):
             worker.return_value.stop.assert_called_once()
             with open(os.path.join(d, "build.json")) as f:
                 self.assertEqual(json.load(f)["number"]["cause_chain"], n["cause_chain"])
+
+    def test_an_invalid_metal_polygon_that_raises_nowhere_is_not_built_before_anything_is_written(self):  # MINOR-3
+        self.assertEqual(shapely.is_valid_reason(SELF_TOUCHING), "Ring Self-intersection[1 1]")
+        with tempfile.TemporaryDirectory() as d:
+            rec, m = build_planted(d, clean_slivers=lambda u, B: (SELF_TOUCHING, {"slits": 0, "slivers": 0}))
+            self.assertTrue(m["clean_slivers"].called)
+            self.assertEqual((rec["built"], rec["cause"], rec["number"]["reason"]), (False, "CUT-GEOMETRY", "NOT-BUILT"))
+            self.assertRegex(rec["number"]["cause_chain"],
+                             r"^CUT-GEOMETRY: InvalidCutPolygon: plane L\d polygon \d+: Ring Self-intersection\[1 1\]$")
+            self.assertEqual([f for _, _, fs in os.walk(d) for f in fs if f.startswith("pset-")], [])   # nothing written
+
+    def test_an_invalid_cavity_is_not_built_before_anything_is_written(self):   # MINOR-3: a pocket's footprint
+        with tempfile.TemporaryDirectory() as d:
+            rec, m = build_planted(d, pockets=lambda dev, X, B, planes, spec: {planes[0]["z"]: (20.0, [BOW_TIE])})
+            self.assertTrue(m["pockets"].called)
+            self.assertEqual((rec["built"], rec["cause"]), (False, "CUT-GEOMETRY"))
+            self.assertRegex(rec["number"]["cause_chain"],
+                             r"^CUT-GEOMETRY: InvalidCutPolygon: cavity of plane L\d polygon 0: Self-intersection\[0\.5 0\.5\]$")
+            self.assertEqual([f for _, _, fs in os.walk(d) for f in fs if f.startswith("pset-")], [])
+
+    def test_a_ring_the_library_cannot_make_is_named_too(self):
+        p = {"Planes": [{"Name": "L1", "Polygons": [{"Conductor": "ground", "Outer": [[0.0, 0.0], [1.0, 0.0]], "Holes": []}]}]}
+        with self.assertRaisesRegex(window.CutGeometryError, r"^CUT-GEOMETRY: InvalidCutPolygon: plane L1 polygon 0: "):
+            window.check_valid(p)
+        window.check_valid({"Planes": [{"Name": "L1", "Polygons": [{"Outer": [[0, 0], [1, 0], [0, 1]], "Holes": []}]}]})
 
     def test_a_named_refusal_of_the_window_is_not_taken_for_cut_geometry(self):
         with mock.patch.object(window, "main", side_effect=window.UnionError("UNION: METAL: 1 um2 of 2")):
