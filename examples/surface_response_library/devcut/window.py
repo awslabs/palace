@@ -176,23 +176,23 @@ def canonical_ring(r):
 
 
 def canonical_polygons(pset):
-    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, first vertex), bumps by footprint,
-    each cavity's polygons as the plane's (P10BC-R121 MINOR-1): the polygon set does not depend on the order of the device's
-    triangles or pieces."""
+    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, the whole ring; P10BC-R139 F2: two
+    polygons touching at their common smallest vertex do not tie), bumps by footprint, each cavity's polygons as the plane's
+    (P10BC-R121 MINOR-1): the polygon set does not depend on the order of the device's triangles or pieces."""
     for pl in pset["Planes"]:
         for q in pl["Polygons"]:
             q["Outer"] = canonical_ring(q["Outer"])
-            q["Holes"] = sorted((canonical_ring(h) for h in q["Holes"]), key=lambda h: h[0])
-        pl["Polygons"].sort(key=lambda q: (q["Conductor"], q["Outer"][0], len(q["Outer"])))
+            q["Holes"] = sorted(canonical_ring(h) for h in q["Holes"])
+        pl["Polygons"].sort(key=lambda q: (q["Conductor"], q["Outer"], q["Holes"]))
     if pset.get("Bumps"):
         for b in pset["Bumps"]:
             b["Footprint"] = canonical_ring(b["Footprint"])
-        pset["Bumps"].sort(key=lambda b: (b["Conductor"], b["Footprint"][0]))
+        pset["Bumps"].sort(key=lambda b: (b["Conductor"], b["Footprint"]))
     for c in pset.get("Cavities", []):
         for q in c["Polygons"]:
             q["Outer"] = canonical_ring(q["Outer"])
-            q["Holes"] = sorted((canonical_ring(h) for h in q["Holes"]), key=lambda h: h[0])
-        c["Polygons"].sort(key=lambda q: (q["Outer"][0], len(q["Outer"])))
+            q["Holes"] = sorted(canonical_ring(h) for h in q["Holes"])
+        c["Polygons"].sort(key=lambda q: (q["Outer"], q["Holes"]))
 
 def clean_slivers(u, B):
     """BUILDER RULE B7 (fix round, minor 5): on ONE conductor's metal of one plane, a slit (a non-metal strip between two
@@ -487,7 +487,7 @@ def die_footprints(dev, X, B, out_planes, spec, metal_union):
                 "DIE-SLOPE" if slope > DIE_SLOPE_UM else "DIE-METAL", name, slope, off))
         polys = [{"Outer": canonical_ring(ring(g.exterior.coords)), "Holes": sorted(canonical_ring(ring(h.coords))
                   for h in g.interiors)} for g in (orient(p, 1.0) for p in polys_of(far))]
-        out.append({"Plane": name, "Polygons": sorted(polys, key=lambda p: p["Outer"][0]), "Source": {  # F1's 1e-6
+        out.append({"Plane": name, "Polygons": sorted(polys, key=lambda p: (p["Outer"], p["Holes"])), "Source": {  # F1's 1e-6
             "rule": "B13", **{k: round(float(v), 6) for k, v in (("box_um2", B.area), ("die_um2", far.area), ("edge_um", edge),
                                 ("slope_um", slope), ("far_depth_um", keep - DIE_SLICE_UM), ("moved_um", moved))}}})
     return out
