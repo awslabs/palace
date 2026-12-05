@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import math
 import os
 import unittest
 
@@ -210,6 +211,22 @@ class RefusalTest(unittest.TestCase):
             with self.subTest(drop=first), self.assertRaises(S.SMPError) as cm:
                 S.canonical(dict(full, **{field: part}))
             self.assertIn("%s.%s" % (field, first), str(cm.exception))
+
+    def test_an_r_that_is_not_the_profiles_literal_is_refused_not_snapped(self):
+        # P10BC-R134, R139 F3: qz would have snapped these to 1.9; nothing is silently altered
+        self.assertEqual(S.canonical(flip_chip(R=1.9))["R"], 1.9)
+        near = (
+            math.nextafter(1.9, 2.0),  # 1.9000000000000001: the 3D lists' own double
+            math.nextafter(1.9, 1.0),
+            1.9000004,
+            19 * 0.1,
+            2.0,
+        )
+        for R in near:
+            with self.subTest(R=R), self.assertRaises(S.SMPError) as cm:
+                S.canonical(flip_chip(R=R))
+            self.assertTrue(str(cm.exception).startswith("MATCHING-RADIUS: "), str(cm.exception))
+            self.assertIn(repr(R), str(cm.exception))
 
     def test_a_flip_chip_whose_chips_differ_is_refused_profile(self):
         for other in (

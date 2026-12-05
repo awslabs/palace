@@ -167,6 +167,12 @@ def canonical(raw):
     if missing:
         raise SMPError("the raw reading has no %s (no default)" % ", ".join(missing))
     R = float(raw["R"])
+    # P10BC-R134, R139 F3: an R that is not the profile's literal is refused, never snapped by qz
+    if R.hex() != MATCHING_RADIUS_UM.hex():
+        raise SMPError(
+            "MATCHING-RADIUS: the raw reading's R %r is not the profile's literal %r (bits)"
+            % (raw["R"], MATCHING_RADIUS_UM)
+        )
     a = qz(raw.get("a", A_R * R))
     flip = bool(raw.get("mirrored", False))
     own = _sheet(raw["own"], a, flip)
