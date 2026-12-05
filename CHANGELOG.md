@@ -900,6 +900,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     SAMPLED, NOT-BUILT) and its first build's thick meshes by sha256. The sampled models' third
     corner level and element-order legs follow. No Palace code or output changes.
 
+  - THE CHECK SAMPLE'S THIRD CORNER LEVEL (P10BC-R104 (3); B5 (a)): the device-cut builder's mesh
+    step with `--check-sample` and `--first` builds a sampled model again with `--levels cr2,cr4`
+    into a new folder, refused before anything is cut unless the sample holds the model sampled, the
+    levels are its first build's with cr4 added and the problem file is the one it was meshed from;
+    after the build its first build's thick meshes are proven equal by sha256 (build.json
+    `check_sample`; else CHECK-SAMPLE-MESH). The third level over the cell cap (G8 alone) is not
+    built, reason CAP (NL-R15, as for the class); failing another gate, not built by its gates;
+    neither ends the model nor moves its depth. Every other build as before byte for byte. No Palace
+    code or output changes.
+
   - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
     entry steps refuse a model whose build.json was meshed under another recipe than the builder's
     (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
