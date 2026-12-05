@@ -170,5 +170,88 @@ class TheConfigure(unittest.TestCase):
                                             ["thick-r2"]))
 
 
+class TheRecord(unittest.TestCase):
+    """(c) the entry of a sampled model's second build: records/convergence.json check_sample (the three-level check in the
+    product's words, the order legs against the Order-p leg by Type), no bar; the stored arrays those of its two levels."""
+
+    def setUp(self):
+        from devcut import drive
+        self.tmp = tempfile.mkdtemp(prefix="order-record-")
+        self.s, self.ps, self.p, self.pp, self.sample, _ = folders(self.tmp)
+        rows = ["lift-001"] + ["mode-%03d" % j for j in range(se.K)]
+        slots = len(entry.load(os.path.join(self.s, "lib", "legs.json"))["slots"])
+        with open(os.path.join(self.s, "traces", "trace-manifest.tsv")) as f:
+            man = dict(x.rstrip("\n").split("\t") for x in f)
+        for leg, f in (("thick-order3", 1.01), ("thick-order5", 0.98)):     # level r's Q x F at Order 3 and 5
+            q = {(t, k): se.rows_q(len(rows), 3 * i + k, 1.0) * f for i, t in enumerate(se.TYPES) for k in range(slots)}
+            se.write_leg(os.path.join(self.tmp, "s", "runs", leg, "fetched"), rows, q, drive.check_rows(2, se.K), slots)
+            se.write_inputs(os.path.join(self.tmp, "s", "runs", leg), "%064x" % 0, man, os.path.join(self.s, "lib", "ownership.csv"))
+        self.assertEqual(run(["plan", "--model", self.s, "--problem", self.ps, "--prefix", "x", "--form", "THEORY",
+                              "--check-sample", self.sample])[0], 0)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+    def write(self, ends, serial=1, mdir=None, prob=None, form="THEORY"):
+        """the entry of MDIR (default the second build) with the legs of ENDS {leg: end word} (the plan's rows, run dirs under
+        its root's runs/); returns (word, records/convergence.json, entry.json)."""
+        import gzip
+        mdir, prob = mdir or self.s, prob or self.ps
+        with open(os.path.join(mdir, "build-list.tsv")) as f:
+            rows = [r.rstrip("\n").split("\t") for r in f]
+        plan = dict(se.PLAN, limit_form=form, legs=[{"name": r[0], "config": r[1], "level": i} for i, r in enumerate(rows)])
+        legs = [{"leg": r[0], "dir": os.path.join(os.path.dirname(mdir), "runs", r[0][2:], "fetched"), "end_word": ends[r[0][2:]],
+                 "node_h": 0.25} for r in rows if r[0][2:] in ends]
+        P = entry.read_problem(prob)
+        t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), form,
+                         "b%04d" % serial)
+        word = entry.write_entry(prob, plan, legs, os.path.join(mdir, "drive", "basis.npz"), t)[0]
+        p = os.path.join(t, "records", "convergence.json")
+        with open(p if os.path.isfile(p) else p + ".gz", "rb") as f:
+            raw = f.read()
+        return word, json.loads(raw if os.path.isfile(p) else gzip.decompress(raw)), entry.load(os.path.join(t, "entry.json"))
+    def test_the_record_holds_the_three_level_check_and_the_order_legs_and_the_arrays_of_two_levels(self):
+        all5 = {x: "DONE" for x in ("thick-r", "thick-r2", "thick-r4", "thick-order3", "thick-order5")}
+        (w, c, e), (w2, c2, e2) = self.write(all5), self.write({"thick-r": "DONE", "thick-r2": "DONE"}, 2)
+        self.assertEqual((w, w2, e["npz_sha256"], e["limit"]["levels_um"]), ("STORED", "STORED", e2["npz_sha256"],
+                                                                           [0.01, 0.005]))   # the check legs serve nothing
+        t, tp, _ = se.write_model(os.path.join(self.tmp, "t"), ("base", "cr2", "cr4"))   # the same three levels, plain
+        self.assertEqual(run(["plan", "--model", t, "--problem", tp, "--prefix", "x", "--form", "THEORY+CHECK"])[0], 0)
+        with mock.patch.object(self, "tmp", os.path.join(self.tmp, "t-store")):
+            ct = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-r4": "DONE"}, 1, t, tp, "THEORY+CHECK")[1]
+        self.assertEqual(c["third_level_check"], ct["third_level_check"])             # the product's own three-level words
+        self.assertNotIn("third_level_reason", c)
+        cs = c["check_sample"]
+        self.assertEqual((cs["cause"], cs["sampled"], cs["words"], cs["third_level"]["end_word"], sorted(cs["order_legs"])),
+                         (None, True, "information, no bar", "DONE", ["thick-order3", "thick-order5"]))
+        for leg, f in (("thick-order3", 1.01), ("thick-order5", 0.98)):
+            ol = cs["order_legs"][leg]
+            self.assertEqual((ol["cause"], ol["order"], ol["leg"], sorted(ol["types"])), (None, int(leg[-1]), "x-" + leg,
+                                                                                          ["MA", "MS", "SA"]))
+            for v in ol["types"].values():
+                self.assertAlmostEqual(v["owned"], f - 1.0, places=12)
+                self.assertTrue(all(abs(x - (f - 1.0)) < 1e-12 for x in v["per_slot"].values()))
+    def test_a_leg_not_made_or_not_ended_and_a_model_not_sampled_are_named_and_the_entry_stored(self):
+        e0 = self.write({"thick-r": "DONE", "thick-r2": "DONE"})[2]["npz_sha256"]
+        w, c, e = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-r4": "STOPPED", "thick-order5": "TIMEOUT"}, 2)
+        ol = c["check_sample"]["order_legs"]
+        self.assertEqual((w, e["npz_sha256"], c["third_level_check"], c["third_level_reason"], ol["thick-order3"]["cause"],
+                          ol["thick-order5"]["cause"], ol["thick-order5"]["types"]),
+                         ("STORED", e0, None, "LEG:STOPPED", "LEG:ABSENT", "LEG:TIMEOUT", {}))
+        pl = entry.load(os.path.join(self.s, entry.CHECK_SAMPLE_PLAN))
+        pl["legs"]["thick-order5"].update(cause="SIZE", layout=None)
+        for k, (tl, why) in enumerate((({"built": False, "reason": "CAP"}, "CAP"), ({"built": False, "reason": "G7"}, "NOT-BUILT:G7"))):
+            se.dump(os.path.join(self.s, entry.CHECK_SAMPLE_PLAN), dict(pl, third_level=dict(pl["third_level"], **tl)))
+            w, c, _ = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-order3": "DONE"}, 3 + k)
+            self.assertEqual((w, c["third_level_reason"], c["check_sample"]["order_legs"]["thick-order5"]["cause"],
+                              c["check_sample"]["order_legs"]["thick-order3"]["cause"]), ("STORED", why, "SIZE", None))
+        self.assertEqual(run(["plan", "--model", self.p, "--problem", self.pp, "--prefix", "x", "--form", "THEORY",
+                              "--check-sample", self.sample])[0], 0)
+        w, c, _ = self.write({"thick-r": "DONE", "thick-r2": "DONE"}, 7, self.p, self.pp)   # one key: its own serial
+        self.assertEqual((w, c["check_sample"]["cause"], c["check_sample"]["order"], "order_legs" in c["check_sample"]),
+                         ("STORED", entry.NOT_SAMPLED, 1, False))
+        os.remove(os.path.join(self.s, entry.CHECK_SAMPLE_PLAN))              # a second build's legs without the record
+        with self.assertRaisesRegex(entry.InputRefused, "^CHECK-SAMPLE"):
+            self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-order3": "DONE"}, 9)
+
 if __name__ == "__main__":
     unittest.main()

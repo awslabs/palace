@@ -221,6 +221,13 @@ their own Order's unknowns, Order 3 by the legs' solver's table, Order 5 by its 
 two nodes at least; a leg no node count holds is not made, SIZE); the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
+With the plan step's check-sample record (P10BC-R104 (3)) the entry's `records/convergence.json`
+holds `check_sample`: for a sampled model's second build its third level (read for the product's
+own three-level check, `third_level_check`, never a stored level: the stored arrays are its two
+levels') and its order legs (per Type the relative change of level r's value against the Order-p
+leg, the owned slots summed and per slot); information, no bar; a leg not made or not ended is
+named by its cause (SIZE, LEG:<end word>, CAP) and the entry is stored all the same; a model not
+sampled: NOT SAMPLED.
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):

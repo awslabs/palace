@@ -921,6 +921,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     not sampled: NOT SAMPLED) and refuses a sampled model's first build. No Palace code or output
     changes.
 
+  - THE CHECK SAMPLE'S RECORD (P10BC-R104 (3); B5 (c)): the device-cut builder's entry writer reads
+    the plan step's check-sample record into `records/convergence.json` `check_sample`: a sampled
+    model's third level is read for the product's own three-level check (`third_level_check`; not
+    read: `third_level_reason` CAP, NOT-BUILT:<gates> or LEG:<end word>) and is never a stored
+    level (the library's one form; the stored arrays are its two levels', byte for byte); its
+    element-order legs give per Type the relative change of level r's value against the Order-p leg
+    (owned slots summed and per slot); information, no bar; a leg not made or not ended is named by
+    its cause and the entry is stored all the same; a model not sampled carries NOT SAMPLED. No
+    Palace code or output changes.
+
   - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
     entry steps refuse a model whose build.json was meshed under another recipe than the builder's
     (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
