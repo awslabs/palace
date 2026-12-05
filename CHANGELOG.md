@@ -540,16 +540,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     READING-NO-BOX). A third synthetic battery, written by the page's tool of record, holds
     every plant a JSON-only read can see: the product's word equals the tool's on each.
   - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE PROBLEMS (in progress; design note 7.5,
-    7.6 (a), (f); rulings ME-R41, P6-R76; on no path yet: unit cases only): THE PRODUCT'S
-    FRAME FUNCTION `identv2::FrameF1` (rule F1 of the library builder, `devcut/frame.py`,
-    ported once: the layout axis modulo 90 deg, the eight frames of its square symmetry, the
-    smallest canonical description) and `identv2::KRecordOf`, a 3D owner's K record: the
-    builder's box about its claim in that frame (grown by 3 R + 2.68 um and the builder's
-    largest wall move 1.9 um, unclipped), its corners in the stated order, and the library's
-    one mode count (K 160, cause UNDECIDED: the K sentence is withdrawn; the files' cause
-    code stated once, `FileKCause`). A shared synthetic fixture
-    (`test/data/identificationv2/frame/`, written with the builder's own code) is read by
-    the unit case and by the builder's Python test alike.
+    7.6 (a), (f); rulings ME-R41, P6-R76, P6-R78; on no path yet: unit cases only): RULE F1,
+    THE FRAME OF A MODEL PROBLEM, MADE EXACT IN BOTH TWINS (`devcut/frame.py` and the
+    product's `identv2::FrameF1`): no trigonometric or library sum; each direction folded
+    by an exact quarter turn and binned by its pseudo-angle (8192 bins centred on the
+    common directions), the axis the normalised length-weighted sum of the unit directions,
+    every sum correctly rounded (`identv2::CrSum`, `frame.crsum`), every tie by a stated
+    rule: plan and run give the same frame, bit for bit, on any host. `identv2::KRecordOf`,
+    a 3D owner's K record: the builder's box about its claim in that frame (grown by 3 R +
+    2.68 um and 1.9 um, unclipped), its corners in the stated order, the one mode count (K
+    160, cause UNDECIDED; `FileKCause`). The builders' recipes move to `p10b-recipe-9` and
+    `p10b-recipe-10` (the cut's frame). A shared synthetic fixture
+    (`test/data/identificationv2/frame/`) is read bit for bit by the unit cases and the
+    builder's Python test; the eight plane images give one box.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -15,7 +15,8 @@ configuration. This directory holds the Python package `devcut/`:
     substrate and vacuum volumes), its conductors by connectivity and its ground (the largest
     connected metal piece by area under every configuration: P10BC-R36).
   - `frame.py`, `localdev.py`: rule F1, the model's own frame (order-, position-, turn- and
-    mirror-free) and the device cropped and renamed in it.
+    mirror-free; correctly rounded operations only, so the product's twin FrameF1 gives the
+    same bits on any host: P6-R78) and the device cropped and renamed in it.
   - `cut.py`: the cut of one model problem (the box: the claim's box + 3 R + 2.68 um, R from
     the problem) and the conductor kinds (OWN, GROUND, OTHER per sheet). OWN is the device's
     metal under the problem's own pieces; a problem whose own conductor or ground disagrees
@@ -70,7 +71,7 @@ configuration. This directory holds the Python package `devcut/`:
     P10BC-R7 decides nothing), the inputs the wall reads (refused by name, never defaulted), and the
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
   - THE RECIPE OF A 3D MODEL (P10BC-R85, ME-R41, decision 2535; `recipe.py`, version
-    `p10b-recipe-7`; a version-2 build `p10b-recipe-8`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
+    `p10b-recipe-9`; a version-2 build `p10b-recipe-10`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
     at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
     that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
     ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
@@ -142,7 +143,7 @@ configuration. This directory holds the Python package `devcut/`:
     `K_box`: keys/problem3d under `--entry-version 2`); K_cause ONE-COUNT. The gate G-CELL (an owned
     row within R of the box: no array, the surface responses kept); the writer prints the state the
     page's R12 gives (D-READ, D-ABSENT, D-REFUSED <cause>), never a refusal of the entry. Recipe
-    `p10b-recipe-8`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
+    `p10b-recipe-10`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
     a version-1 entry, `sections2d.build.CELL_ON_CURVED`).
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick

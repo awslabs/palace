@@ -5,107 +5,161 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
+#include <map>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 namespace palace::identv2
 {
 
+// CR-SUM (FRAME-F1X): the correctly rounded value (nearest, ties to even) of the EXACT sum
+// of the finite terms, one bit pattern in any order: Shewchuk's non-overlapping partials
+// with CPython's half-even correction (math.fsum's algorithm, as devcut/frame.py crsum
+// writes it).
+double CrSum(const std::vector<double> &xs)
+{
+  std::vector<double> p;
+  for (double x : xs)
+  {
+    std::size_t i = 0;
+    for (std::size_t j = 0; j < p.size(); j++)
+    {
+      double y = p[j];
+      if (std::abs(x) < std::abs(y))
+      {
+        std::swap(x, y);
+      }
+      const double hi = x + y, lo = y - (hi - x);
+      if (lo != 0.0)
+      {
+        p[i++] = lo;
+      }
+      x = hi;
+    }
+    p.resize(i);
+    if (x != 0.0)
+    {
+      p.push_back(x);
+    }
+  }
+  if (p.empty())
+  {
+    return 0.0;
+  }
+  std::size_t n = p.size() - 1;
+  double hi = p[n], lo = 0.0;
+  while (n > 0)
+  {
+    const double x = hi, y = p[--n];
+    hi = x + y;
+    lo = y - (hi - x);
+    if (lo != 0.0)
+    {
+      break;
+    }
+  }
+  if (n > 0 && ((lo < 0.0 && p[n - 1] < 0.0) || (lo > 0.0 && p[n - 1] > 0.0)))
+  {
+    const double y = lo * 2.0, x = hi + y;
+    hi = (y == x - hi) ? x : hi;
+  }
+  return hi;
+}
+
 namespace
 {
 
-// numpy's floored remainder (np.mod, Python's %): the sign of the divisor; a zero keeps it.
-double FlooredMod(double a, double b)
+// THE FOLD (FRAME-F1X 1): (dx, dy) turned by the exact quarter turn into u > 0, v >= 0 (a
+// zero written +0); none for (0, 0). The same for the four quarter turns of the layout.
+std::optional<std::array<double, 2>> Fold(double dx, double dy)
 {
-  double m = std::fmod(a, b);
-  if (m != 0.0)
+  if (dx > 0.0 && dy >= 0.0)
   {
-    if ((b < 0.0) != (m < 0.0))
-    {
-      m += b;
-    }
+    return std::array<double, 2>{dx + 0.0, dy + 0.0};
   }
-  else
+  if (dx <= 0.0 && dy > 0.0)
   {
-    m = std::copysign(0.0, b);
+    return std::array<double, 2>{dy + 0.0, -dx + 0.0};
   }
-  return m;
+  if (dx < 0.0 && dy <= 0.0)
+  {
+    return std::array<double, 2>{-dx + 0.0, -dy + 0.0};
+  }
+  if (dx >= 0.0 && dy < 0.0)
+  {
+    return std::array<double, 2>{-dy + 0.0, dx + 0.0};
+  }
+  return std::nullopt;
 }
 
-// numpy's pairwise summation of a contiguous float64 array (np.sum, np.average's sums):
-// below 8 terms in order; up to 128 with eight accumulators; above, halved at a multiple
-// of 8. Its bits are numpy's (frame.py's sums set the dominant share and the mean angle).
-double PairwiseSum(const double *a, std::size_t n)
+// THE PSEUDO-ANGLE p = v / (u + v) of a folded direction and its UNWRAPPED bin bb in 0 ..
+// kFrameBins (bin bb mod kFrameBins; an edge (2 i + 1) / 2^14 in the bin above it): x = p N
+// exact, its floor and fraction exact (FRAME-F1X 2).
+std::pair<double, std::int64_t> PseudoBin(const std::array<double, 2> &f)
 {
-  if (n < 8)
-  {
-    double res = 0.0;
-    for (std::size_t i = 0; i < n; i++)
-    {
-      res += a[i];
-    }
-    return res;
-  }
-  if (n <= 128)
-  {
-    double r[8];
-    for (int j = 0; j < 8; j++)
-    {
-      r[j] = a[j];
-    }
-    std::size_t i = 8;
-    for (; i < n - (n % 8); i += 8)
-    {
-      for (int j = 0; j < 8; j++)
-      {
-        r[j] += a[i + j];
-      }
-    }
-    double res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
-    for (; i < n; i++)
-    {
-      res += a[i];
-    }
-    return res;
-  }
-  std::size_t n2 = n / 2;
-  n2 -= n2 % 8;
-  return PairwiseSum(a, n2) + PairwiseSum(a + n2, n - n2);
+  const double p = f[1] / (f[0] + f[1]);
+  const double x = p * static_cast<double>(kFrameBins);
+  const double j = std::floor(x);
+  return {p, static_cast<std::int64_t>(j) + ((x - j >= 0.5) ? 1 : 0)};
 }
 
-double Sum(const std::vector<double> &a)
+// A piece with a direction: its folded (u, v), its weight sqrt(u u + v v), its unwrapped
+// bin.
+struct FoldedPiece
 {
-  return PairwiseSum(a.data(), a.size());
-}
+  std::array<double, 2> f;
+  double w;
+  std::int64_t bb;
+};
 
-// np.average(x, weights=w) = sum(x * w) / sum(w), both pairwise.
-double Average(const std::vector<double> &x, const std::vector<double> &w)
+// The pieces of bins c - half .. c + half (mod kFrameBins), each IMAGED NEAR c by an exact
+// turn across the wrap (FRAME-F1X 5): as it is, (v, -u) from above it, (-v, u) from below.
+std::vector<FoldedPiece> Near(const std::vector<FoldedPiece> &P, std::int64_t c,
+                              std::int64_t half)
 {
-  std::vector<double> xw(x.size());
-  for (std::size_t i = 0; i < x.size(); i++)
+  std::vector<FoldedPiece> out;
+  for (const auto &q : P)
   {
-    xw[i] = x[i] * w[i];
-  }
-  return Sum(xw) / Sum(w);
-}
-
-// The signed distance modulo 90 deg of each angle to c (frame.py: (th - c + 45) % 90 - 45)
-// and the pieces within `window` of it.
-void NearAxis(const std::vector<double> &th, const std::vector<double> &w, double c,
-              double window, std::vector<double> &dd_near, std::vector<double> &w_near)
-{
-  dd_near.clear();
-  w_near.clear();
-  for (std::size_t i = 0; i < th.size(); i++)
-  {
-    const double dd = FlooredMod(th[i] - c + 45.0, 90.0) - 45.0;
-    if (std::abs(dd) <= window)
+    if (((q.bb - c + half) % kFrameBins + kFrameBins) % kFrameBins <= 2 * half)
     {
-      dd_near.push_back(dd);
-      w_near.push_back(w[i]);
+      const std::int64_t d = q.bb - c;
+      out.push_back(q);
+      out.back().f = (d > kFrameBins / 2)      ? std::array<double, 2>{q.f[1], -q.f[0]}
+                     : (d < -(kFrameBins / 2)) ? std::array<double, 2>{-q.f[1], q.f[0]}
+                                               : q.f;
     }
   }
+  return out;
+}
+
+// The normalised length-weighted sum of the unit directions (the CR-SUMs of the imaged
+// vectors), folded (FRAME-F1X 5).
+std::array<double, 2> Axis(const std::vector<FoldedPiece> &near)
+{
+  std::vector<double> x, y;
+  for (const auto &q : near)
+  {
+    x.push_back(q.f[0]);
+    y.push_back(q.f[1]);
+  }
+  const double ax = CrSum(x), ay = CrSum(y), n = std::sqrt(ax * ax + ay * ay);
+  return Fold(ax / n, ay / n).value();
+}
+
+std::vector<FoldedPiece> Pieces(std::span<const double> ab_um)
+{
+  std::vector<FoldedPiece> P;
+  for (std::size_t k = 0; 4 * k + 3 < ab_um.size(); k++)
+  {
+    if (const auto f =
+            Fold(ab_um[4 * k + 2] - ab_um[4 * k], ab_um[4 * k + 3] - ab_um[4 * k + 1]))
+    {
+      P.push_back(
+          {*f, std::sqrt((*f)[0] * (*f)[0] + (*f)[1] * (*f)[1]), PseudoBin(*f).second});
+    }
+  }
+  return P;
 }
 
 }  // namespace
@@ -126,68 +180,84 @@ std::uint8_t FileKCause(KCause cause)
   throw std::invalid_argument("FileKCause: not a KCause");
 }
 
-std::optional<double> LayoutAxis(std::span<const double> ab_um)
+std::vector<std::array<double, 2>> LayoutAxes(std::span<const double> ab_um)
 {
-  std::vector<double> th, w;
-  for (std::size_t k = 0; 4 * k + 3 < ab_um.size(); k++)
+  const auto P = Pieces(ab_um);
+  auto wrap = [](std::int64_t b) { return (b % kFrameBins + kFrameBins) % kFrameBins; };
+  std::map<std::int64_t, std::vector<double>> bins;
+  std::vector<double> all;
+  for (const auto &q : P)
   {
-    const double dx = ab_um[4 * k + 2] - ab_um[4 * k],
-                 dy = ab_um[4 * k + 3] - ab_um[4 * k + 1];
-    const double len = std::hypot(dx, dy);
-    if (len > 0.0)
+    bins[wrap(q.bb)].push_back(q.w);
+    all.push_back(q.w);
+  }
+  // THE PEAK SUMS (FRAME-F1X 3): H(c) the CR-SUM of the weights of bins c - 1 .. c + 1.
+  std::map<std::int64_t, double> H;
+  for (const auto &kv : bins)
+  {
+    for (std::int64_t c = kv.first - kFramePeakHalf; c <= kv.first + kFramePeakHalf; c++)
     {
-      th.push_back(FlooredMod(std::atan2(dy, dx) * (180.0 / std::numbers::pi), 90.0));
-      w.push_back(len);
+      if (H.count(wrap(c)) != 0)
+      {
+        continue;
+      }
+      std::vector<double> w;
+      for (std::int64_t k = c - kFramePeakHalf; k <= c + kFramePeakHalf; k++)
+      {
+        if (const auto it = bins.find(wrap(k)); it != bins.end())
+        {
+          w.insert(w.end(), it->second.begin(), it->second.end());
+        }
+      }
+      H.emplace(wrap(c), CrSum(w));
     }
   }
-  if (w.empty())
+  // THE SHARE, THE TWO PASSES, EQUAL PEAKS (FRAME-F1X 4-7 (a)): every peak of the largest
+  // sum in ascending bin order; its distinct axes (choose_frame takes one by description).
+  double top = 0.0;
+  for (const auto &kv : H)
   {
-    return std::nullopt;
+    top = std::max(top, kv.second);
   }
-  const std::int64_t nb = std::llround(90.0 / kFrameBinDeg);
-  std::vector<double> h(static_cast<std::size_t>(nb), 0.0);
-  for (std::size_t i = 0; i < th.size(); i++)
+  const double W = CrSum(all);
+  std::vector<std::array<double, 2>> axes;
+  for (const auto &[c, h] : H)
   {
-    const auto b = std::min(static_cast<std::int64_t>(th[i] / kFrameBinDeg), nb - 1);
-    h[static_cast<std::size_t>(b)] += w[i];
-  }
-  // A direction on a bin edge counts with its neighbour (h + roll(h, 1)); the first
-  // maximum.
-  std::size_t top = 0;
-  double best = 0.0;
-  for (std::size_t i = 0; i < h.size(); i++)
-  {
-    const double h2 = h[i] + h[(i + h.size() - 1) % h.size()];
-    if (i == 0 || h2 > best)
+    if (h != top)
     {
-      best = h2;
-      top = i;
+      continue;
+    }
+    auto near = Near(P, c, kFrameShareHalf);
+    std::vector<double> wn;
+    for (const auto &q : near)
+    {
+      wn.push_back(q.w);
+    }
+    if (kFrameShareInv * CrSum(wn) < W)
+    {
+      continue;
+    }
+    const auto e = Axis(near);
+    near = Near(P, PseudoBin(e).second % kFrameBins, kFrameMeanHalf);
+    const auto e1 = near.empty() ? e : Axis(near);
+    if (std::find(axes.begin(), axes.end(), e1) == axes.end())
+    {
+      axes.push_back(e1);
     }
   }
-  double c = FlooredMod(static_cast<double>(top) * kFrameBinDeg, 90.0);
-  std::vector<double> dd, wn;
-  NearAxis(th, w, c, kFrameRefineDeg + kFrameBinDeg, dd, wn);
-  if (Sum(wn) < kFrameDominantShare * Sum(w))
-  {
-    return std::nullopt;
-  }
-  c = FlooredMod(c + Average(dd, wn), 90.0);
-  // The second pass is centred on the first mean: the window turns with the input.
-  NearAxis(th, w, c, kFrameRefineDeg, dd, wn);
-  const double deg = dd.empty() ? c : FlooredMod(c + Average(dd, wn), 90.0);
-  return deg * (std::numbers::pi / 180.0);
+  return axes;
 }
 
-std::array<std::array<double, 4>, 8> CandidateFrames(std::optional<double> phi,
-                                                     const std::array<double, 4> &chord)
+std::array<std::array<double, 4>, 8>
+CandidateFrames(const std::optional<std::array<double, 2>> &axis,
+                const std::array<double, 4> &chord)
 {
   std::array<double, 4> base = chord;
-  if (phi)
+  if (axis)
   {
-    const double c = std::cos(*phi), s = std::sin(*phi);
-    base = {c, s, -s, c};
+    base = {(*axis)[0], (*axis)[1], -(*axis)[1], (*axis)[0]};
   }
-  if (base[0] * base[3] - base[1] * base[2] < 0.0)
+  else if ((base[0] * base[3]) - (base[1] * base[2]) < 0.0)
   {
     base[0] = -base[0];
     base[1] = -base[1];
@@ -248,24 +318,36 @@ FrameChoice FrameF1(std::span<const double> ab_um, std::span<const std::uint8_t>
     throw std::invalid_argument("FrameF1: four numbers a piece and one label each");
   }
   FrameChoice out;
-  const std::optional<double> phi = LayoutAxis(ab_um);
-  out.layout_axis = phi.has_value();
-  out.phi = phi.value_or(0.0);
-  const auto frames = CandidateFrames(phi, chord);
-  std::array<std::vector<DescriptionRow>, 8> keys;
-  for (int i = 0; i < 8; i++)
+  const auto axes = LayoutAxes(ab_um);
+  std::vector<std::optional<std::array<double, 2>>> options(axes.begin(), axes.end());
+  options.resize(std::max<std::size_t>(options.size(), 1));  // none: the chord frame
+  out.axes = static_cast<int>(axes.size());
+  // Of several axes (FRAME-F1X 7 (a)) the smallest description, then the smallest p.
+  std::pair<std::vector<DescriptionRow>, double> best;
+  for (const auto &e : options)
   {
-    keys[i] = Description(ab_um, lab, O, frames[i], R_um);
-    if (out.candidate < 0 || keys[i] < keys[out.candidate])
+    const auto frames = CandidateFrames(e, chord);
+    std::array<std::vector<DescriptionRow>, 8> keys;
+    int j = -1;
+    for (int i = 0; i < 8; i++)
     {
-      out.candidate = i;
+      keys[i] = Description(ab_um, lab, O, frames[i], R_um);
+      j = (j < 0 || keys[i] < keys[j]) ? i : j;
+    }
+    std::pair<std::vector<DescriptionRow>, double> rank(keys[j],
+                                                        e ? PseudoBin(*e).first : 0.0);
+    if (out.candidate < 0 || rank < best)
+    {
+      best = std::move(rank);
+      out.candidate = j, out.M = frames[j], out.layout_axis = e.has_value();
+      out.axis = e.value_or(std::array<double, 2>{0.0, 0.0});
+      out.ties = 0;
+      for (int i = 0; i < 8; i++)
+      {
+        out.ties += (i != j && keys[i] == keys[j]) ? 1 : 0;
+      }
     }
   }
-  for (int i = 0; i < 8; i++)
-  {
-    out.ties += (i != out.candidate && keys[i] == keys[out.candidate]) ? 1 : 0;
-  }
-  out.M = frames[out.candidate];
   return out;
 }
 

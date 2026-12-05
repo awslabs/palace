@@ -26,11 +26,14 @@ namespace palace::identv2
 // um.
 //
 
-// F1's constants as the builder states them (devcut/frame.py; constants row 38): the
-// direction histogram's bin (deg), the refinement window (deg), the share of the length
-// below which no layout axis is defined, the canonical description's snap (R).
-inline constexpr double kFrameBinDeg = 0.01, kFrameRefineDeg = 0.05,
-                        kFrameDominantShare = 0.2, kFrameDescriptionSnapR = 1e-3;
+// F1's constants as the builder states them (devcut/frame.py, made exact by ruling P6-R78;
+// the lane's FRAME-F1X.md): the pseudo-angle's bins (centres b / 8192, edges (2 i + 1) /
+// 2^14, an edge in the bin above it), the half-widths in bins of the peak's sum, of the
+// share's and first mean's window and of the second mean's window, the share's inverse (an
+// axis iff 5 x the window's length >= the length) and the description's snap (R).
+inline constexpr std::int64_t kFrameBins = 8192, kFramePeakHalf = 1, kFrameShareHalf = 8,
+                              kFrameMeanHalf = 7;
+inline constexpr double kFrameShareInv = 5.0, kFrameDescriptionSnapR = 1e-3;
 
 // The builder's box (devcut/cut.py; constants rows 4a, 37): the plan margin about the claim
 // MODEL_CUT_R = 3 R + 2.68 um, the builder's largest wall move w (um, B2r: 19 moves of 0.1
@@ -48,31 +51,43 @@ inline constexpr std::uint8_t kOneModeCount = 160;
 // commit (MINORS-OWED row 76) joins the two.
 std::uint8_t FileKCause(KCause cause);
 
-// THE LAYOUT AXIS (frame.layout_axis): the length-weighted dominant direction modulo 90
-// deg of the pieces (ab_um: per piece x0, y0, x1, y1), radians in [0, pi / 2), or none when
-// no direction holds kFrameDominantShare of the length. A tie between bins of equal length
-// takes the smaller angle. numpy's semantics are kept where they set a bit: the floored
-// modulo, the bins by truncation, the weights' sums by numpy's pairwise summation.
-std::optional<double> LayoutAxis(std::span<const double> ab_um);
+// CR-SUM (FRAME-F1X 0): the correctly rounded value (nearest, ties to even) of the EXACT
+// sum of the finite terms xs: one bit pattern in any order (Shewchuk's partials with
+// CPython's half-even correction, as devcut/frame.py crsum writes it; every sum of the
+// frame).
+double CrSum(const std::vector<double> &xs);
+
+// THE LAYOUT AXES (frame.layout_axes; FRAME-F1X 1-7 (a)): of the pieces (ab_um: per piece
+// x0, y0, x1, y1) each direction folded by an exact quarter turn and binned by its
+// pseudo-angle; at every peak of the largest 3-bin weight sum whose window holds a fifth of
+// the length, the normalised length-weighted sum of the unit directions, twice: the
+// distinct axes (folded unit vectors), none when no peak holds the share. Only correctly
+// rounded operations; every sum the correctly rounded exact sum (CR-SUM): the same bits as
+// the builder's on any host.
+std::vector<std::array<double, 2>> LayoutAxes(std::span<const double> ab_um);
 
 // THE EIGHT CANDIDATE FRAMES (frame.candidate_frames): row-major M (rows e1, e2) of the
-// square symmetry about the layout axis phi, or about the chord frame (its det +1 reading)
-// without one: the base turned by k x 90 deg, k = 0..3, each followed by its mirror (e1
-// negated). The quarter turns are exact here (frame.py's rot() carries the round-off of
-// cos(pi / 2)): a difference far below the fixture's 1e-12 (note 7.6 (f), row 39).
-std::array<std::array<double, 4>, 8> CandidateFrames(std::optional<double> phi,
-                                                     const std::array<double, 4> &chord);
+// square symmetry about the layout axis (rows (ex, ey), (-ey, ex)), or about the chord
+// frame (its det +1 reading) without one: the base turned by k x 90 deg, k = 0..3 (exact),
+// each followed by its mirror (e1 negated).
+std::array<std::array<double, 4>, 8>
+CandidateFrames(const std::optional<std::array<double, 2>> &axis,
+                const std::array<double, 4> &chord);
 
-// RULE F1 (frame.choose_frame): of the eight candidates the one whose canonical description
-// (the pieces in that frame, in R, reversed under a reflection, snapped to 1e-3 R, sorted
-// as (label, a_x, a_y, b_x, b_y)) is smallest; the first of equal descriptions.
+// RULE F1 (frame.choose_frame): of the eight candidates about each layout axis (or the
+// chord frame) the one whose canonical description (the pieces in that frame, in R,
+// reversed under a reflection, snapped half to even to 1e-3 R, sorted as (label, a_x, a_y,
+// b_x, b_y)) is smallest, the first of equals; of several axes the one of the smallest such
+// description, then of the smallest pseudo-angle (FRAME-F1X 7 (a): a named exception of
+// the eight plane images; 7 (f): a direction exactly on a bin edge, the other).
 struct FrameChoice
 {
   std::array<double, 4> M = {};
   int candidate = -1;
   int ties = 0;  // the other candidates of an equal description
   bool layout_axis = false;
-  double phi = 0.0;  // radians; the layout axis (when layout_axis)
+  std::array<double, 2> axis = {};  // the folded unit axis taken (when layout_axis)
+  int axes = 0;                     // the distinct layout axes (several: equal peaks)
 };
 FrameChoice FrameF1(std::span<const double> ab_um, std::span<const std::uint8_t> lab,
                     const std::array<double, 2> &O, const std::array<double, 4> &chord,
