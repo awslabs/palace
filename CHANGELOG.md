@@ -464,6 +464,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     factor is an exact 0): a flagged value is the exact value and gives the sign; otherwise
     the expansions decide as before (the unit case: a product inexact by one unit in the
     last place is never flagged; a million seeded draws, every flagged value exact).
+  - IDENTIFICATION v2, THE DEVICE STAGE MADE CHEAPER (package S-B of the speed-ups; rulings
+    SP-R2, SP-R5; no decision changes: the dumps of the twins and the two chips are the same
+    bytes but the seconds and memory): the section claims' band contents are read once
+    (`RunSectionTest`; the stage's second, identical read is removed); the provider map's
+    free sources once per chain (`MapStretches` holds them; a recording sink still sees one
+    call per stretch); the station files' SHA-256 (every array's, the mesh's, the
+    identification digest) by the CPU's SHA-2 instructions where a GCC build for
+    little-endian aarch64 Linux runs on a CPU that has them, else by `palace::Sha256Hex`;
+    the choice is the CPU's capability only (`identificationv2sha256.cpp`; the same digest
+    at every length 0 to 4,096 from 16 starts). The owed minors of these files: a station
+    check finding that names no row (a size, a CSR's offsets, the n_cells sum) or rows that
+    hold no claim (a claim below 0 or not an id, a sub-stretch row with no station) flags
+    every claim STATION-CHECK and says so in the stage's line; a narrow width's d_min that
+    is not finite is a named stop; `check_stations.py` refuses flags and findings that
+    disagree (two plants under `--plant`); the expansions' margin: the
+    chips' cover pairs reach 42 of the 64 inline terms, the clause review's generated pairs
+    59 and a near-boundary `SegmentWithin` 71 (past 64: the heap, exact).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's

@@ -529,13 +529,25 @@ namespace
 // _appear_bands' points that may carry a member in another mesh [PRh:617-624] (sites
 // prov:589:14, 589:64): within ell_C + edge of a free S-CONC source or within vtx_reach
 // ell_C + edge of a free S-VTX source (r14_appear_free; its off form, the reading's own
-// bits [PRh:622-624], is not ported).
+// bits [PRh:622-624], is not ported). The free sources are the chain's (FreeSourcesOf reads
+// the guard and the reading only): made at the chain's first call into `held` and read by
+// every later one (package S-B); a recording sink (tests only) is shown Python's one
+// _free_sources a stretch, made again and dropped.
 static_assert(kAppearFree, "r14_appear_free = False is not ported");
 std::vector<std::uint8_t> AppearOn(const Guard &guard, const ChainReading &reading,
-                                   const std::vector<double> &qq)
+                                   const std::vector<double> &qq,
+                                   std::optional<FreeSources> &held)
 {
   const auto &at = reading.atoms;
-  const auto fs = FreeSourcesOf(guard, reading);
+  if (!held)
+  {
+    held = FreeSourcesOf(guard, reading);
+  }
+  else if (guard.Sink())
+  {
+    FreeSourcesOf(guard, reading);
+  }
+  const FreeSources &fs = *held;
   const double ell = reading.p.ell * kR, edge = kProviderEdgeR * kR;
   const auto on1 = guard.Cmp(S::kprov_589_14, DistTo(qq, fs.conc, at.T, at.closed),
                              CmpOp::kLe, ell + edge);
@@ -577,7 +589,8 @@ std::vector<std::array<double, 2>> AppearRunBands(const std::vector<double> &q,
 
 std::vector<std::array<double, 2>> AppearBands(const Guard &guard,
                                                const ChainReading &reading, double lo,
-                                               double hi, const ArmTable &table)
+                                               double hi, const ArmTable &table,
+                                               std::optional<FreeSources> &held)
 {
   const auto &at = reading.atoms;
   if (guard.Cmp(S::kprov_581_7, hi - lo, CmpOp::kLe, 1e-9, 0.0, 1e-9))
@@ -588,7 +601,7 @@ std::vector<std::array<double, 2>> AppearBands(const Guard &guard,
   std::vector<double> qq(q);
   std::transform(q.begin(), q.end(), qq.begin(),
                  [&](double x) { return at.closed ? NumpyMod(x, at.T) : x; });
-  const auto on = AppearOn(guard, reading, qq);
+  const auto on = AppearOn(guard, reading, qq, held);
   double reach = table.classes.front().arm;  // max(v[3] for v in p['arms'].values())
   for (const auto &c : table.classes)
   {
@@ -763,6 +776,7 @@ void MapStretches(const Guard &guard, const ChainReading &reading, const ArmTabl
   {
     ext.push_back({reading.clusters[k].a, reading.clusters[k].b});
   }
+  std::optional<FreeSources> held;  // the chain's free sources, from its first stretch
   for (const auto &[lo, hi] : calls.section_stretches(guard, ext, T, closed))
   {
     const auto kl = Neighbour(guard, reading, pm.members, lo, true);
@@ -794,7 +808,7 @@ void MapStretches(const Guard &guard, const ChainReading &reading, const ArmTabl
     {
       pm.pb.push_back({lo, hi}), pm.pb_src.push_back("merge-stretch");
     }
-    for (const auto &band : AppearBands(guard, reading, lo, hi, table))
+    for (const auto &band : AppearBands(guard, reading, lo, hi, table, held))
     {
       pm.pb.push_back(band), pm.pb_src.push_back("appear");
     }

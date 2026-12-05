@@ -406,6 +406,11 @@ struct StationCheck
   // The ClaimSet ids of the stations the findings name (a sub-stretch's: its stations'),
   // sorted, once each (P3B-R55 (2)): the stage flags them STATION-CHECK.
   std::vector<std::int32_t> claims;
+  // A finding that names no row (a list's sizes, a CSR's offsets, the n_cells sum) or
+  // names rows that hold no claim (a station's claim below 0 or not an id, a sub-stretch
+  // row with no station in range): the stage flags EVERY claim STATION-CHECK (MINORS-OWED
+  // 81).
+  bool rowless_finding = false;
 };
 StationCheck CheckStationLists(const StationLists &lists, const ClaimSet &claims,
                                const std::vector<KeptPolyline> &kept,

@@ -106,6 +106,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationlist.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallside.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
