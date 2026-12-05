@@ -3,10 +3,10 @@
 """Rule F1 with F1-ZERO (ruling P10BC-R17) ON THE MESHES: the package's synthetic two-plane problem moved, turned,
 mirrored, renumbered and their products, cut by the builder and MESHED by its worker at the base recipe (both planes,
 joined, and the thin leg): every .msh2 byte-equal to the reference's. Needs Julia with the window mesher's environment
-(examples/cpw3d_surface/window_validation); about 5 minutes on one core; skipped without julia on the path."""
+(examples/cpw3d_surface/window_validation); about 5 minutes on one core; skipped without julia on the path or the mesher's
+git-ignored Manifest.toml (devcut.tests.mesher_env, P10BC-R121 MINOR-5)."""
 import json
 import os
-import shutil
 import sys
 import tempfile
 import unittest
@@ -14,7 +14,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import cut, localdev, mesh, recipe, records, window  # noqa: E402
-from devcut.tests import synth  # noqa: E402
+from devcut.tests import mesher_env, synth  # noqa: E402
 
 MOVES = {"turned 90": dict(deg=90.0), "turned 123.456": dict(deg=123.456), "mirrored": dict(mirror=True),
          "mirrored + turned 41.7": dict(mirror=True, deg=41.7, shift=(-300.0, 77.7))}
@@ -36,7 +36,7 @@ def meshed(w, dev, P, root, name):
     return {f: v[0] for f, v in records.keep_as_sha256(wd).items()}
 
 
-@unittest.skipUnless(shutil.which("julia"), "needs Julia and the window mesher's environment")
+@unittest.skipUnless(mesher_env.READY, mesher_env.WHY)
 class InvarianceMeshes(unittest.TestCase):
     def test_thin_and_thick_meshes_are_byte_equal_under_every_move(self):
         dev, P = synth.device(), synth.problem()
