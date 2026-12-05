@@ -43,6 +43,7 @@ import shutil
 import socket
 import time
 import zlib
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -981,14 +982,19 @@ def make_traces(entry_dir, outdir):
     as closed x,y,z,V curves through the stored knots, placed as the build places them
     (build.write_sources: a curved section's knots in the (r, z) half-plane, axisym.place_xy,
     B4), and trace-manifest.tsv (drive.write_trace_manifest), written as <outdir>.partial and
-    renamed. Returns TRACES-OK or REFUSED-INPUT."""
+    renamed. Returns TRACES-OK or REFUSED-INPUT [(why)]; an entry.npz that is not entry.json's
+    npz_sha256 is refused by name (NPZ-SHA; review MINOR-4)."""
     with open(os.path.join(entry_dir, "entry.json")) as f:
         e = json.load(f)
     if e["npz_sha256"] is None or os.path.exists(outdir):
         return "REFUSED-INPUT"
     if check_entry(e) is not None:
         return "REFUSED-INPUT " + check_entry(e)
-    A = np.load(os.path.join(entry_dir, "entry.npz"))
+    with open(os.path.join(entry_dir, "entry.npz"), "rb") as f:
+        data = f.read()
+    if sha256_of(data) != e["npz_sha256"]:  # a damaged archive, or another build's
+        return "REFUSED-INPUT (NPZ-SHA: entry.npz does not hold entry.json's npz_sha256)"
+    A = np.load(io.BytesIO(data))
     kn = {"xy": A["xy"]}
     pl = (lambda xy: B.AX.place_xy(e["smp"], xy)) if B.AX.curved(e["smp"]) else None
     part = outdir + ".partial"
@@ -1021,7 +1027,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         word = make_traces(a.entry, a.outdir)
-    except (OSError, ValueError, KeyError) as err:
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, EOFError) as err:
         word = "REFUSED-INPUT (%s: %s)" % (type(err).__name__, err)
     print(word)
     return 0 if word == "TRACES-OK" else 2

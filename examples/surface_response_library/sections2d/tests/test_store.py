@@ -41,6 +41,7 @@ LIBRARY = ST.Library("THEORY", LEVELS, "10a")
 # tests state it, of the product's form, for the test chips' K of 80.
 REC = dict(source=STN.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.0)
 REC["metal_definition"] = "planted 1"
+CURVED = ("curved", "concave")  # the trace proof's curved sections: kappa of either sign
 
 
 def index_writer(store, rows):
@@ -840,6 +841,7 @@ class TraceProofTest(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="sections2d-proof-")
         cls.smps = {
             "curved": S.canonical(dict(as_raw(chip()), kappa=0.05)),
+            "concave": S.canonical(dict(as_raw(chip()), kappa=-0.05)),  # the review's X6
             "straight": chip(own=[[0.0, 5.7, "sig"]]),
             "narrow": chip(),
         }
@@ -858,7 +860,7 @@ class TraceProofTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 smp = self.smps[kind]
                 widths = KP.narrow_widths(PL.section(smp))
-                self.assertEqual((B.AX.curved(smp), widths != (None, None)), (kind == "curved", kind != "straight"))
+                self.assertEqual((B.AX.curved(smp), widths != (None, None)), (kind in CURVED, kind != "straight"))
                 line, row = ST.write_build(store, work, LIBRARY, rank=k, station=REC)
                 self.assertEqual(line.split()[1], "STORED", line)
                 entry, out = os.path.join(store, row["name"]), os.path.join(self.tmp, "remade-" + kind)
@@ -876,7 +878,7 @@ class TraceProofTest(unittest.TestCase):
                     self.assertEqual(json.load(f)["proof"]["trace_manifest"], DV.read_trace_manifest(out))
                 with open(os.path.join(out, "check.csv")) as f:  # the curved one placed in (r, z)
                     x0 = float(f.read().split("\n")[1].split(",")[0])
-                self.assertEqual(x0 > 5.7, kind == "curved")
+                self.assertEqual(x0 > 5.7, kind in CURVED)
 
     def test_a_trace_that_is_not_its_manifest_s_refuses_the_write(self):
         work = os.path.join(self.tmp, "tampered")
@@ -885,6 +887,29 @@ class TraceProofTest(unittest.TestCase):
             f.write("0.0,0.0,0.0,0.0\n")
         line, row = ST.write_build(os.path.join(self.tmp, "store-t"), work, LIBRARY, rank=0, station=REC)
         self.assertEqual((line, row), ("ENTRY REFUSED-INPUT - - (TRACE-MANIFEST: mode007.csv does not hold its sha256)", None))
+
+    def test_the_trace_tool_refuses_a_damaged_entry_npz_by_name(self):  # review MINOR-4
+        line, row = ST.write_build(os.path.join(self.tmp, "store-d"), self.works["straight"], LIBRARY, rank=0, station=REC)
+        entry = os.path.join(self.tmp, "store-d", row["name"])
+        with open(os.path.join(entry, "entry.npz"), "rb") as f:
+            good = f.read()
+        A = dict(np.load(io.BytesIO(good)))
+        A["Z"][0, 0] += 1e-3
+        moved = io.BytesIO()
+        np.savez(moved, **A)
+        with open(os.path.join(entry, "entry.json")) as f:
+            e = json.load(f)
+        cases = [(good[: len(good) // 2], e, "REFUSED-INPUT (NPZ-SHA: "), (moved.getvalue(), e, "REFUSED-INPUT (NPZ-SHA: "),
+                 (good[: len(good) // 2], dict(e, npz_sha256=ST.sha256_of(good[: len(good) // 2])), "REFUSED-INPUT (BadZipFile: ")]
+        for k, (data, ej, want) in enumerate(cases):
+            with self.subTest(want=want, case=k):
+                with open(os.path.join(entry, "entry.npz"), "wb") as f:
+                    f.write(data)
+                with open(os.path.join(entry, "entry.json"), "wb") as f:
+                    f.write(ST.dumps(ej))
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                    rc = ST.main(["traces", entry, os.path.join(self.tmp, "damaged-%d" % k)])
+                self.assertEqual((rc, said.getvalue()[: len(want)]), (2, want), said.getvalue())
 
 
 class CheckFloorTest(unittest.TestCase):
