@@ -956,6 +956,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     touching is one conductor of the device reader (`devcut.device.components`), so the cut's
     junction-gap class is not taken where only the labels are 0 um apart. No code or output changes.
 
+  - THE CHECK SAMPLE'S REVIEW FIXES (P10BC-R117): a second build's third level `thick-r4` is planned
+    by the node table alone, SIZE above it (not made, recorded, the entry stored), never a 4-node
+    measurement leg; an Order-5 leg takes two nodes to 24,460,933 H1 unknowns and three to 31,871,244
+    (the sizes measured legs held), SIZE above; the draw breaks a tie by the stratum's first appearance
+    (its forced model included; the drawn 32 of the lists of record unchanged) and its rule states that
+    the set is a function of the whole list's order; an order leg whose resolved `Solver.Order` is not
+    its planned Order is `LEG:ORDER`; the plan step's `--second` plans a sampled model whose second mesh
+    step was refused with cause `CHECK-SAMPLE-MESH`; the section writer checks its arrays before it
+    writes `entry.npz` (a missing cell array: `MEMBER-MISSING`). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
