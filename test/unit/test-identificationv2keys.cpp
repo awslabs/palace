@@ -117,12 +117,27 @@ TEST_CASE(
 {
   const nlohmann::json fixture = ReadFrameFixture();
   REQUIRE(fixture.at("schema") == "p6a-frame-fixture-2");
-  REQUIRE(fixture.at("cases").size() == 13);
+  REQUIRE(fixture.at("cases").size() == 19);
   for (const auto &c : fixture.at("cases"))
   {
     INFO(c.at("name").get<std::string>());
     const FrameCase in = CaseOf(c);
     const auto &e = c.at("expected");
+    // THE INPUT DOMAIN (FRAME-F1X 1; the frame review's m5): refused alike by both twins.
+    if (e.contains("refused"))
+    {
+      CHECK(e.at("refused") == "FRAME-DOMAIN");
+      if (e.at("at") == "frame")
+      {
+        CHECK_THROWS_AS(FrameF1(in.ab, in.lab, in.O, in.chord, in.R), std::domain_error);
+      }
+      else
+      {
+        const FrameChoice f = FrameF1(in.ab, in.lab, in.O, in.chord, in.R);
+        CHECK_THROWS_AS(KRecordOf(in.S, in.O, f.M, in.R), std::domain_error);
+      }
+      continue;
+    }
     const FrameChoice f = FrameF1(in.ab, in.lab, in.O, in.chord, in.R);
     CHECK(f.candidate == e.at("candidate").get<int>());
     CHECK(f.ties == e.at("ties").get<int>());
@@ -165,13 +180,18 @@ TEST_CASE(
 {
   // Each image maps the pieces, O, the chord's rows and S exactly; a mirror reverses every
   // piece and polyline (the metal stays on the left). The box's corners mapped back: one
-  // set. A case on a bin edge (mirror_exception, FRAME-F1X 7 (f)): its 4 turns only.
+  // set (the bins are mirror-exact: the frame review's m4; a case refused by the input
+  // domain has no box).
   for (const auto &c : ReadFrameFixture().at("cases"))
   {
     INFO(c.at("name").get<std::string>());
+    if (c.at("expected").contains("refused"))
+    {
+      continue;
+    }
     const FrameCase in = CaseOf(c);
     std::vector<std::array<double, 2>> ref;
-    for (int s = 0; s < (c.value("mirror_exception", false) ? 1 : 2); s++)
+    for (int s = 0; s < 2; s++)
     {
       for (int k = 0; k < 4; k++)
       {

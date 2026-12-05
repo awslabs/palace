@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <utility>
+#include <fmt/format.h>
 
 namespace palace::identv2
 {
@@ -97,15 +98,17 @@ std::optional<std::array<double, 2>> Fold(double dx, double dy)
   return std::nullopt;
 }
 
-// THE PSEUDO-ANGLE p = v / (u + v) of a folded direction and its UNWRAPPED bin bb in 0 ..
-// kFrameBins (bin bb mod kFrameBins; an edge (2 i + 1) / 2^14 in the bin above it): x = p N
-// exact, its floor and fraction exact (FRAME-F1X 2).
+// THE PSEUDO-ANGLE p = v / (u + v) of a folded direction (7 (a)'s last tie) and its
+// UNWRAPPED bin bb in 0 .. kFrameBins (bin bb mod kFrameBins), MIRROR-EXACT (FRAME-F1X 2):
+// the bin b of p_lo = min(u, v) / (u + v) in [0, 1/2] (x = p_lo N exact, its floor and
+// fraction exact, an edge (2 i + 1) / 2^14 in the bin above it), reflected to N - b when
+// v > u; a mirror (u, v) -> (v, u) forms the same p_lo, so its bin is N - bb exactly.
 std::pair<double, std::int64_t> PseudoBin(const std::array<double, 2> &f)
 {
-  const double p = f[1] / (f[0] + f[1]);
-  const double x = p * static_cast<double>(kFrameBins);
+  const double x = (std::min(f[0], f[1]) / (f[0] + f[1])) * static_cast<double>(kFrameBins);
   const double j = std::floor(x);
-  return {p, static_cast<std::int64_t>(j) + ((x - j >= 0.5) ? 1 : 0)};
+  const std::int64_t b = static_cast<std::int64_t>(j) + ((x - j >= 0.5) ? 1 : 0);
+  return {f[1] / (f[0] + f[1]), (f[1] > f[0]) ? kFrameBins - b : b};
 }
 
 // A piece with a direction: its folded (u, v), its weight sqrt(u u + v v), its unwrapped
@@ -281,8 +284,30 @@ CandidateFrames(const std::optional<std::array<double, 2>> &axis,
 namespace
 {
 
-using DescriptionRow =
-    std::tuple<int, std::int64_t, std::int64_t, std::int64_t, std::int64_t>;
+// The description's integers are kept as doubles (nearbyint's exact integer values;
+// Python's round gives the same integers, unbounded): no conversion can overflow in the
+// domain.
+using DescriptionRow = std::tuple<int, double, double, double, double>;
+
+// THE INPUT DOMAIN (FRAME-F1X 1; frame.check_domain): every value finite and 0 or of
+// magnitude in [kFrameDomainLoUm, kFrameDomainHiUm] (positive: in it itself, R's rule), so
+// that no square, quotient or sum on the rule's way under- or overflows; std::domain_error
+// FRAME-DOMAIN otherwise (a type of its own: ProblemOf's catch of a box without segments
+// does not take it).
+void CheckFrameDomain(std::span<const double> values, const char *what,
+                      bool positive = false)
+{
+  for (const double x : values)
+  {
+    const bool in = positive ? (kFrameDomainLoUm <= x && x <= kFrameDomainHiUm)
+                             : (x == 0.0 || (kFrameDomainLoUm <= std::abs(x) &&
+                                             std::abs(x) <= kFrameDomainHiUm));
+    if (!in)
+    {
+      throw std::domain_error(fmt::format("FRAME-DOMAIN: {} holds {}", what, x));
+    }
+  }
+}
 
 // frame.description: the pieces in the frame (O, M) in R, reversed under a reflection,
 // snapped to kFrameDescriptionSnapR (np.round: half to even), sorted.
@@ -292,7 +317,7 @@ std::vector<DescriptionRow> Description(std::span<const double> ab_um,
                                         const std::array<double, 4> &M, double R_um)
 {
   const bool reflect = M[0] * M[3] - M[1] * M[2] < 0.0;
-  auto q = [](double x) { return static_cast<std::int64_t>(std::nearbyint(x / 1e-3)); };
+  auto q = [](double x) { return std::nearbyint(x / 1e-3); };
   std::vector<DescriptionRow> rows;
   rows.reserve(lab.size());
   for (std::size_t k = 0; k < lab.size(); k++)
@@ -321,6 +346,10 @@ FrameChoice FrameF1(std::span<const double> ab_um, std::span<const std::uint8_t>
   {
     throw std::invalid_argument("FrameF1: four numbers a piece and one label each");
   }
+  CheckFrameDomain(ab_um, "the pieces");
+  CheckFrameDomain(O, "O");
+  CheckFrameDomain(chord, "the chord");
+  CheckFrameDomain(std::span<const double>(&R_um, 1), "R", true);
   FrameChoice out;
   const auto axes = LayoutAxes(ab_um);
   std::vector<std::optional<std::array<double, 2>>> options(axes.begin(), axes.end());
@@ -360,6 +389,15 @@ KRecord KRecordOf(const std::vector<std::vector<std::array<double, 2>>> &S_um,
                   double R_um)
 {
   // devcut/localdev.py snap: np.round(x / SNAP_UM) * SNAP_UM, leaving with +0.0.
+  CheckFrameDomain(O, "O");
+  CheckFrameDomain(std::span<const double>(&R_um, 1), "R", true);
+  for (const auto &s : S_um)
+  {
+    if (!s.empty())
+    {
+      CheckFrameDomain(std::span<const double>(s.front().data(), 2 * s.size()), "S");
+    }
+  }
   auto snap = [](double x)
   { return std::nearbyint(x / kFrameSnapUm) * kFrameSnapUm + 0.0; };
   double cb[4] = {0.0, 0.0, 0.0, 0.0};

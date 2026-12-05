@@ -36,6 +36,9 @@ namespace palace::identv2
 inline constexpr std::int64_t kFrameBins = 8192, kFramePeakHalf = 1, kFrameShareHalf = 8,
                               kFrameMeanHalf = 7;
 inline constexpr double kFrameShareInv = 5.0, kFrameDescriptionSnapR = 1e-3;
+// THE INPUT DOMAIN of the frame and the box (FRAME-F1X 1; frame.py DOMAIN_UM, um): a
+// coordinate 0 or of magnitude in [lo, hi], R in it; refused FRAME-DOMAIN outside.
+inline constexpr double kFrameDomainLoUm = 1e-100, kFrameDomainHiUm = 1e100;
 
 // The builder's box (devcut/cut.py; constants rows 4a, 37): the plan margin about the claim
 // MODEL_CUT_R = 3 R + 2.68 um, the builder's largest wall move w (um, B2r: 19 moves of 0.1
@@ -80,8 +83,10 @@ CandidateFrames(const std::optional<std::array<double, 2>> &axis,
 // chord frame) the one whose canonical description (the pieces in that frame, in R,
 // reversed under a reflection, snapped half to even to 1e-3 R, sorted as (label, a_x, a_y,
 // b_x, b_y)) is smallest, the first of equals; of several axes the one of the smallest such
-// description, then of the smallest pseudo-angle (FRAME-F1X 7 (a): a named exception of
-// the eight plane images; 7 (f): a direction exactly on a bin edge, the other).
+// description, then of the smallest pseudo-angle (FRAME-F1X 7 (a): the one named exception
+// of the eight plane images; the bins are mirror-exact, PseudoBin). No piece with a
+// direction, or none holding the share: the chord frame. std::domain_error FRAME-DOMAIN
+// outside the input domain (the pieces, O, the chord's entries; R: kFrameDomainLoUm ..).
 struct FrameChoice
 {
   std::array<double, 4> M = {};
@@ -100,7 +105,8 @@ FrameChoice FrameF1(std::span<const double> ab_um, std::span<const std::uint8_t>
 // segment of length 1e-9 um or less skipped), grown on every side by g = 3 R + 2.68 um and
 // then w; UNCLIPPED (a cut leaving the device is re-framed by the builder alone); the four
 // corners in S0's stated order; K = kOneModeCount, cause UNDECIDED. Throws
-// std::invalid_argument when S holds no such segment.
+// std::invalid_argument when S holds no such segment, std::domain_error FRAME-DOMAIN for an
+// input outside the domain (S's nodes, O; R). frame.k_box is its Python twin.
 KRecord KRecordOf(const std::vector<std::vector<std::array<double, 2>>> &S_um,
                   const std::array<double, 2> &O, const std::array<double, 4> &M,
                   double R_um);

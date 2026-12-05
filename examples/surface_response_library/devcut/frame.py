@@ -17,6 +17,21 @@ SHARE_HALF = 8            # the share's and the first mean's window (bins): +-0.
 MEAN_HALF = 7             # the second mean's window (bins): +-0.052 deg at 0 deg
 DOMINANT_SHARE_INV = 5.0  # a layout axis iff 5 x (the window's length) >= the length (a share of exactly 1/5 has one)
 DESC_Q_R = 1e-3           # the canonical description's snap (in R)
+DOMAIN_UM = (1e-100, 1e100)  # THE INPUT DOMAIN (FRAME-F1X 1): a coordinate 0 or of magnitude in it (um), R in it
+
+
+class FrameDomainError(ValueError):
+    """FRAME-DOMAIN: an input outside the rule's domain, refused alike by both twins (the C++ std::domain_error)."""
+
+
+def check_domain(values, what, positive=False):
+    """every value finite and 0 or of magnitude in DOMAIN_UM (positive: in DOMAIN_UM itself, R's rule); within it no
+    square, quotient or sum on the rule's way under- or overflows."""
+    lo, hi = DOMAIN_UM
+    for x in values:
+        x = float(x)
+        if not ((lo <= x <= hi) if positive else (x == 0.0 or lo <= abs(x) <= hi)):
+            raise FrameDomainError("FRAME-DOMAIN: %s holds %r" % (what, x))
 
 
 def rot(a):
@@ -28,7 +43,7 @@ def rot(a):
 def crsum(xs):
     """CR-SUM: the correctly rounded value (nearest, ties to even) of the EXACT sum of the finite floats xs, one bit pattern
     in any order: Shewchuk's non-overlapping partials with CPython's half-even correction (math.fsum's algorithm, written out
-    so that both twins run the same steps; tests/test_frame_exact.py holds it equal to math.fsum)."""
+    so that both twins run the same steps; tests/test_frame_fixture.py holds it equal to math.fsum)."""
     p = []
     for x in xs:
         x, i = float(x), 0
@@ -78,12 +93,14 @@ def fold(dx, dy):
 
 
 def pseudo_bin(u, v):
-    """the pseudo-angle p = v / (u + v) of a folded direction and its UNWRAPPED bin bb in 0 .. N_BINS (bin bb mod N_BINS;
-    an edge (2 i + 1) / 2^14 in the bin above it): x = p N exact, its floor and fraction exact."""
-    p = v / (u + v)
-    x = p * N_BINS
+    """the pseudo-angle p = v / (u + v) of a folded direction (7 (a)'s last tie) and its UNWRAPPED bin bb in 0 .. N_BINS
+    (bin bb mod N_BINS), MIRROR-EXACT: the bin b of p_lo = min(u, v) / (u + v) in [0, 1/2] (x = p_lo N exact, its floor and
+    fraction exact, an edge (2 i + 1) / 2^14 in the bin above it), reflected to N_BINS - b when v > u; a mirror (u, v) ->
+    (v, u) forms the same p_lo, so its bin is N_BINS - bb exactly."""
+    x = (min(u, v) / (u + v)) * N_BINS
     j = math.floor(x)
-    return p, (j + 1 if x - j >= 0.5 else j)
+    b = j + 1 if x - j >= 0.5 else j
+    return v / (u + v), (N_BINS - b if v > u else b)
 
 
 def _pieces(A, B):
@@ -164,9 +181,35 @@ def in_frame(x, y, O, m):
     return (dx * m[0]) + (dy * m[1]), (dx * m[2]) + (dy * m[3])
 
 
+def k_box(S, O, M, R):
+    """THE K RECORD'S BOX (FRAME-F1X 10; the product's twin identificationv2keys.cpp KRecordOf, bit for bit): the nodes of
+    the claim's polylines S (plan, um) in the frame (O, M) by in_frame, each snapped to round(X / 1e-6) x 1e-6 + 0.0 (half
+    to even); a segment whose snapped ends have sqrt(dX dX + dY dY) > 1e-9 gives both ends; g = MODEL_CUT (3 R + 2.68), w =
+    WALL_MOVES (cut.py); box [((min X - g) - w), ((max X + g) + w), ((min Y - g) - w), ((max Y + g) + w)] (um, unclipped).
+    ValueError when no segment is longer; FrameDomainError outside the input domain (S's nodes, O; R)."""
+    from . import cut, localdev  # cut imports this module
+
+    m, O, q = [float(x) for x in np.asarray(M, float).ravel()], [float(x) for x in np.ravel(O)], localdev.SNAP_UM
+    check_domain(O, "O"), check_domain([R], "R", positive=True)
+    ends = []
+    for s in S:
+        s = np.asarray(s, float).reshape(-1, 2).tolist()
+        check_domain([c for p in s for c in p], "S")
+        P = [tuple(round(c / q) * q + 0.0 for c in in_frame(x, y, O, m)) for x, y in s]
+        for a, b in zip(P[:-1], P[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            if math.sqrt(dx * dx + dy * dy) > 1e-9:
+                ends += [a, b]
+    if not ends:
+        raise ValueError("k_box: the claim holds no segment longer than 1e-9 um")
+    g, w = cut.model_cut_um(float(R)), cut.WALL_MOVES_UM
+    xs, ys = [e[0] for e in ends], [e[1] for e in ends]
+    return [(min(xs) - g) - w, (max(xs) + g) + w, (min(ys) - g) - w, (max(ys) + g) + w]
+
+
 def description(A, B, lab, O, M, R):
-    """the canonical description of the pieces in frame (O, M): sorted (label, a, b), each coordinate
-    round((X / R) / DESC_Q_R) half to even (metal on the left: a piece is reversed under a reflection)."""
+    """the canonical description of the pieces in frame (O, M): the rows (label, q(Xa), q(Ya), q(Xb), q(Yb)) sorted as
+    integer tuples, q(X) = round((X / R) / DESC_Q_R) half to even, a and b swapped under a reflection (metal on the left)."""
     m, O, R = [float(x) for x in np.asarray(M, float).ravel()], [float(x) for x in np.ravel(O)], float(R)
     rev = (m[0] * m[3]) - (m[1] * m[2]) < 0.0
     rows = []
@@ -180,7 +223,12 @@ def description(A, B, lab, O, M, R):
 def choose_frame(A, B, lab, O, chord, R):
     """rule F1 (FRAME-F1X): the build frame M of a problem with pieces (A, B, lab), origin O and chord frame `chord` ->
     (M, info). Of several layout axes (equal peaks, 7 (a)) the one whose smallest description is smallest, then the one of
-    smallest pseudo-angle; of the 8 candidates the smallest description, the first of equals (the ties counted)."""
+    smallest pseudo-angle; of the 8 candidates the smallest description, the first of equals (the ties counted). No piece
+    with a direction (every piece of zero length) or none holding the share: the chord frame. FrameDomainError outside
+    the input domain (check_domain: the pieces, O, the chord's entries; R in DOMAIN_UM)."""
+    check_domain(np.ravel(np.asarray(A, float)), "A"), check_domain(np.ravel(np.asarray(B, float)), "B")
+    check_domain(np.ravel(np.asarray(O, float)), "O"), check_domain(np.ravel(np.asarray(chord, float)), "chord")
+    check_domain([R], "R", positive=True)
     O, best, axes = np.asarray(O, float), None, layout_axes(A, B)
     for e in axes or [None]:
         frames = candidate_frames(e, chord)

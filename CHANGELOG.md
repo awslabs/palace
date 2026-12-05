@@ -544,11 +544,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     THE FRAME OF A MODEL PROBLEM, MADE EXACT IN BOTH TWINS (`devcut/frame.py` and the
     product's `identv2::FrameF1`): no trigonometric or library sum; each direction folded
     by an exact quarter turn and binned by its pseudo-angle (8192 bins centred on the
-    common directions), the axis the normalised length-weighted sum of the unit directions,
+    common directions, a mirror image in the mirrored bin exactly), the axis the normalised length-weighted sum of the unit directions,
     every sum correctly rounded (`identv2::CrSum`, `frame.crsum`), every tie by a stated
-    rule: plan and run give the same frame, bit for bit, on any host. `identv2::KRecordOf`,
+    rule: plan and run give the same frame, bit for bit, on any host; an input outside the
+    rule's domain (a coordinate 0 or of magnitude 1e-100 to 1e100 um, R within it) is
+    refused, FRAME-DOMAIN, alike in both twins. `identv2::KRecordOf`,
     a 3D owner's K record: the builder's box about its claim in that frame (grown by 3 R +
-    2.68 um and 1.9 um, unclipped), its corners in the stated order, the one mode count (K
+    2.68 um and 1.9 um, unclipped; its Python twin `frame.k_box`, which the fixture's maker
+    and the plan's tool call), its corners in the stated order, the one mode count (K
     160, cause UNDECIDED; `FileKCause`). The builders' recipes move to `p10b-recipe-9` and
     `p10b-recipe-10` (the cut's frame). A shared synthetic fixture
     (`test/data/identificationv2/frame/`) is read bit for bit by the unit cases and the

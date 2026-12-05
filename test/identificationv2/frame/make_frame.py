@@ -4,11 +4,12 @@
 """THE SHARED FRAME FIXTURE (P6 design note 7.6 (f); rulings P6-R28 (3), ME-R41 (3), P6-R76
 Q5, P6-R78): synthetic model problems (the note's F1-F5; lane P6a's A1 many pieces, A2 a bin
 edge, X1-X3 the flip cases of P6-R77, H1-H2 the snaps' half-points, E1 a direction exactly on
-a bin edge) and, for each, rule F1's
-frame as FRAME-F1X makes it exact (devcut/frame.py choose_frame, candidate_frames, in_frame)
-and the K record's box in FRAME-F1X 10's stated arithmetic (devcut/cut.py model_cut_um,
-WALL_MOVES_UM; devcut/localdev.py snap: the ends of the snapped claim segments longer than
-1e-9 um, grown by g + w, unclipped); and the CR-SUM cases (terms, math.fsum). Written to
+a bin edge; the frame review's W1-W3 the windows' edges, the wrap and the axes' tie by p, H3
+the snap's division apart, D1-D2 the input domain) and, for each, rule F1's frame as FRAME-F1X
+makes it exact (devcut/frame.py choose_frame, candidate_frames, in_frame) and the K record's
+box in FRAME-F1X 10's stated arithmetic (devcut/frame.py k_box, the plan tool's box function:
+the ends of the snapped claim segments longer than 1e-9 um, grown by g + w, unclipped; a
+refusal FRAME-DOMAIN outside the input domain); and the CR-SUM cases (terms, math.fsum). Written to
 test/data/identificationv2/frame/cases.json; read BIT FOR BIT by the C++ unit cases
 (test-identificationv2keys.cpp) and by devcut's Python test
 (devcut/tests/test_frame_fixture.py). F6 and F7 of the note (K on the box, the guard's tie)
@@ -29,7 +30,7 @@ OUT = os.path.join(ROOT, "test", "data", "identificationv2", "frame", "cases.jso
 
 import numpy as np  # noqa: E402
 
-from devcut import cut, frame, localdev  # noqa: E402
+from devcut import cut, frame  # noqa: E402
 
 R_UM = 1.9
 
@@ -97,26 +98,25 @@ def case_symmetric():
 
 def expected(case):
     """rule F1 (FRAME-F1X) and the K record's box by the builder's code and FRAME-F1X 10's stated
-    arithmetic (frame.in_frame, localdev.snap); the corners in S0's stated order (x0, y0), (x0, y1),
+    arithmetic (frame.k_box, the plan tool's box function too); the corners in S0's stated order (x0, y0), (x0, y1),
     (x1, y0), (x1, y1), corner = O + x e1 + y e2."""
     ab = np.asarray(case["ab"], float)
     A, B, lab = ab[:, :2], ab[:, 2:], np.asarray(case["lab"])
     O, chord = [float(x) for x in case["O"]], np.asarray(case["chord"], float).reshape(2, 2)
     R = float(case["R_um"])
-    M, info = frame.choose_frame(A, B, lab, O, chord, R)
+    try:
+        M, info = frame.choose_frame(A, B, lab, O, chord, R)
+    except frame.FrameDomainError:
+        return dict(refused="FRAME-DOMAIN", at="frame")
     axis = None if info["axis_e1"] is None else tuple(info["axis_e1"])
     frames = frame.candidate_frames(axis, chord)
     j = next(i for i, F in enumerate(frames) if F.tobytes() == M.tobytes())
     Mf = [float(x) for x in M.ravel()]
-    ends = []
-    for s in case["S"]:
-        P = [[float(v) for v in localdev.snap(np.array(frame.in_frame(x, y, O, Mf)))] for x, y in s]
-        for a, b in zip(P[:-1], P[1:]):
-            if math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])) > 1e-9:
-                ends += [a, b]
-    g, w = cut.model_cut_um(R), cut.WALL_MOVES_UM
-    xs, ys = [e[0] for e in ends], [e[1] for e in ends]
-    box = [(min(xs) - g) - w, (max(xs) + g) + w, (min(ys) - g) - w, (max(ys) + g) + w]
+    try:
+        box = frame.k_box(case["S"], O, Mf, R)
+    except frame.FrameDomainError:
+        return dict(refused="FRAME-DOMAIN", at="box")
+    w = cut.WALL_MOVES_UM
     corners = []
     for x in box[:2]:
         for y in box[2:]:
@@ -186,14 +186,94 @@ def case_half_points():
 
 
 def case_edge():
-    """E1 (FRAME-F1X 2, 7 (f)): a piece whose pseudo-angle is EXACTLY the bin edge 15 / 2^14 (dy /
-    (dx + dy) with dx + dy = 1 / 4), beside a Manhattan family: closed above, it lies in bin 8,
-    inside the first window and outside the second (bins 0 +- 7). Its mirror image lies on the
-    mirrored edge, closed above too, inside the second window: the named exception of the 8
-    images (mirror_exception: the tests read its 4 turns only)."""
+    """E1 (FRAME-F1X 2): a piece whose pseudo-angle is EXACTLY the bin edge 15 / 2^14 (dy / (dx +
+    dy) with dx + dy = 1 / 4), beside a Manhattan family: closed above, it lies in bin 8, inside
+    the first window and outside the second (bins 0 +- 7). Its mirror image forms the same p_lo
+    and lies in the reflected bin 8184 (the bins are mirror-exact: the frame review's m4): the 8
+    images give one box."""
     ab = [[0.0, 0.0, 10.0, 0.0], [0.0, 1.0, 16369.0 / 65536.0, 1.0 + 15.0 / 65536.0]]
     return dict(name="E1-direction-on-a-bin-edge", ab=ab, lab=[0, 1], O=[5.0, 0.5],
-                chord=[1.0, 0.0, 0.0, 1.0], S=[[ab[0][:2], ab[0][2:]]], mirror_exception=True)
+                chord=[1.0, 0.0, 0.0, 1.0], S=[[ab[0][:2], ab[0][2:]]])
+
+
+def at_bin(j, w):
+    """a direction exactly at the centre of bin j (0 <= j < 8192 / 2: p_lo = j / 8192; j < 0: the
+    mirror-folded bin 8192 + j below the wrap) scaled to the length w."""
+    u, v = float(8192 - abs(j)), float(abs(j)) * (1.0 if j >= 0 else -1.0)
+    n = math.sqrt(u * u + v * v)
+    return (w * u / n, w * v / n)
+
+
+def far_family(total, degs):
+    """pieces of equal length summing to `total` at the directions degs, far from every other bin."""
+    return [(total / len(degs) * math.cos(math.radians(d)), total / len(degs) * math.sin(math.radians(d)))
+            for d in degs]
+
+
+def window_cases():
+    """W1, W2 (the frame review's M1; mutations c2 / p3 and c3 / p4): W1 a unique peak at bin 0
+    (weights 1, 8, 1 in bins -1, 0, 1), a piece EXACTLY 8 bins above it (the first window's upper
+    edge: the share holds only with it, the far families making it 4.9 times the window's length)
+    and one EXACTLY 7 bins above (the second window's edge about c2 = 0; its last bits are e1's);
+    W2 a family straddling the wrap about peak 0 (bins -2, -1 below it, 1, 2 above it; imaged by
+    exact turns, the sum exactly along 0 deg)."""
+    w1 = [at_bin(-1, 1.0), at_bin(0, 8.0), at_bin(1, 1.0), at_bin(8, 0.55), at_bin(7, 0.05)]
+    w1 += far_family(4.9 * 10.6 - 10.6, (15.0, 25.0, 35.0, 50.0, 60.0, 70.0))
+    w2 = [at_bin(0, 8.0), at_bin(-1, 1.0), at_bin(-2, 0.5), at_bin(1, 1.0), at_bin(2, 0.5)]
+    return [case_families("W1-window-edges-8-and-7", w1, [0, 1, 1, 3, 3] + [1] * 6),
+            case_families("W2-family-across-the-wrap", w2, [0, 1, 1, 3, 3])]
+
+
+def case_axes_tie():
+    """W3 (M1; mutation c8 / p9): two families of exactly equal length 5 q at 0 deg and at slope 3
+    / 4 (q = 2^-14 um: lengths and offsets below the description's 1e-3-R half-step, so every
+    description of either axis is all zeros): two axes, equal smallest descriptions: the smallest
+    p (7 (a)) decides: the 0-deg axis."""
+    q = 2.0 ** -14
+    ab = [[0.0, 0.0, 5.0 * q, 0.0], [q, q, 5.0 * q, 4.0 * q]]
+    c = dict(name="W3-axes-tie-by-p", ab=ab, lab=[0, 1], O=[0.0, 0.0], chord=[1.0, 0.0, 0.0, 1.0],
+             S=[[[0.0, 0.0], [1.0, 0.0]]])
+    A, B = np.asarray(ab)[:, :2], np.asarray(ab)[:, 2:]
+    keys = [min(frame.description(A, B, c["lab"], c["O"], M, R_UM) for M in frame.candidate_frames(e, None))
+            for e in frame.layout_axes(A, B)]
+    assert len(keys) == 2 and keys[0] == keys[1], keys
+    return c
+
+
+def case_snap_apart():
+    """H3 (M1; mutation c9 / p10): a rectangle ring (+-x, +-y) about O with (x / R) / 1e-3 and (x /
+    R) x 1e3 rounding to different integers and y = that of (x / R) / 1e-3 exactly: every
+    candidate ties (ties 7) only under the stated division."""
+    R, x = 2.0, None
+    for k in range(1, 1 << 12):  # the first t = x / R near a half-step (k + 1/2) 1e-3 where they differ
+        t = (k + 0.5) * 1e-3
+        for _ in range(64):
+            if round(t / 1e-3) != round(t * 1e3):
+                x = t * R  # exact (R = 2): x / R = t
+                break
+            t = math.nextafter(t, math.inf)
+        if x is not None:
+            break
+    else:
+        raise SystemExit("no coordinate where the two snaps round apart")
+    n = round((x / R) / 1e-3)
+    y = n * 1e-3 * R
+    assert round((y / R) / 1e-3) == n == round((y / R) * 1e3), (x, y, n)
+    sq = [[-x, -y], [x, -y], [x, y], [-x, y], [-x, -y]]
+    ab, lab = polyline_pieces(sq, 1)
+    return dict(name="H3-snap-division-apart", ab=ab, lab=lab, O=[0.0, 0.0], chord=[1.0, 0.0, 0.0, 1.0],
+                S=[[[-x, -y], [x, -y]]], R_um=R)
+
+
+def domain_cases():
+    """D1, D2 (the frame review's m5; FRAME-F1X 1): a piece's coordinate below the domain's
+    smallest magnitude (1e-101 um): the frame refused FRAME-DOMAIN; a claim node beyond its
+    largest (1e101 um): the box refused."""
+    ab = [[0.0, 0.0, 10.0, 0.0], [0.0, 1.0, 1e-101, 4.0]]
+    return [dict(name="D1-domain-frame", ab=ab, lab=[0, 1], O=[0.0, 0.0], chord=[1.0, 0.0, 0.0, 1.0],
+                 S=[[[0.0, 0.0], [1.0, 0.0]]]),
+            dict(name="D2-domain-box", ab=ab[:1], lab=[0], O=[0.0, 0.0], chord=[1.0, 0.0, 0.0, 1.0],
+                 S=[[[0.0, 0.0], [1e101, 0.0]]])]
 
 
 def flip_cases():
@@ -219,6 +299,7 @@ def cases():
     out = [case_corner("F1-manhattan", 0.0), case_corner("F2-turned-30", 30.0),
            case_chord(), case_equal_bins(), case_symmetric(), case_many(), case_bin_edge()]
     out += flip_cases() + case_half_points() + [case_edge()]
+    out += window_cases() + [case_axes_tie(), case_snap_apart()] + domain_cases()
     for c in out:
         c.setdefault("R_um", R_UM)
         c["ab"] = [[float(x) for x in p] for p in c["ab"]]

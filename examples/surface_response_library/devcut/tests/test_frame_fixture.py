@@ -62,7 +62,11 @@ class TestFrameFixture(unittest.TestCase):
         with open(DATA) as f:
             cases = json.load(f)["cases"]
         got = {c["name"]: c["expected"] for c in cases}
-        self.assertEqual(len(got), 13)
+        self.assertEqual(len(got), 19)
+        self.assertEqual(got["W3-axes-tie-by-p"]["axes"], 2)
+        self.assertEqual(got["H3-snap-division-apart"]["ties"], 7)
+        self.assertEqual([got["D1-domain-frame"], got["D2-domain-box"]],
+                         [dict(refused="FRAME-DOMAIN", at=a) for a in ("frame", "box")])
         self.assertEqual(got["F3-chord"]["axis"], "chord")
         self.assertEqual(got["F4-equal-bins"]["axis"], "layout")
         self.assertGreater(got["F5-symmetric"]["ties"], 0)
@@ -79,10 +83,24 @@ class TestFrameFixture(unittest.TestCase):
             rng.shuffle(xs)
             self.assertEqual(frame.crsum(xs), math.fsum(xs))
 
+    def test_the_box_function_is_the_stored_box(self):
+        """M2 of the frame review: frame.k_box (the plan tool's box function too) gives the stored
+        box bit for bit; the C++ KRecordOf reads the same stored box (test-identificationv2keys)."""
+        with open(DATA) as f:
+            cases = json.load(f)["cases"]
+        for c in cases:
+            e = c["expected"]
+            if "refused" in e:
+                continue
+            box = frame.k_box(c["S"], c["O"], e["M"], c["R_um"])
+            self.assertEqual([x.hex() for x in box], [x.hex() for x in e["box"]], c["name"])
+
     def test_eight_images_one_box(self):
         mk = _maker()
         for c in mk.cases():
-            ref, mirrored = None, []
+            if "refused" in c["expected"]:
+                continue
+            ref = None
             for s in (0, 1):
                 for k in range(4):
                     ab = np.asarray(c["ab"], float)
@@ -95,11 +113,7 @@ class TestFrameFixture(unittest.TestCase):
                     back = sorted(map(tuple, _back(k, s, corners).tolist()))
                     box = [(a.hex(), b.hex()) for a, b in back]
                     ref = box if ref is None else ref
-                    if s and c.get("mirror_exception"):   # FRAME-F1X 7 (f): the named exception
-                        mirrored.append(box != ref)
-                        continue
                     self.assertEqual(box, ref, (c["name"], k, s))
-            self.assertTrue(all(mirrored) if c.get("mirror_exception") else not mirrored, c["name"])
 
 
 if __name__ == "__main__":
