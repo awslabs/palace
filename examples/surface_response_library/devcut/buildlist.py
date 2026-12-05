@@ -160,6 +160,7 @@ COUNT_CHECK_LEG = "thick-countcheck"   # the leg (lib/<leg>/config.json) on leve
 COUNT_CHECK_DRIVE, COUNT_CHECK_TRACES = "drive-countcheck", "traces-countcheck"   # its drive set and traces in a model folder
 GAP_CHECK_LEG = "thick-gapcheck"       # NL-R13: the junction-gap class's gap check leg (no level; devcut.build_library's)
 THIRD_LEVEL_LEG = "thick-r4"          # the leg of the third corner level cr4 (built on a sample or for a sampled class model)
+THIRD_LEVEL = "cr4"                   # P10BC-R104 (3): the check sample's third corner level (the mesh step's check level)
 # P10BC-R102, R104 (1): THE BUILD LIST'S 20th COLUMN 'sample', one word a leg row, read by the run harness (a model with any
 # row whose word is not '-' keeps its full records whole): 'count' (the count check's leg), 'gap' (the gap check's leg),
 # 'level3' (every row of the third corner level's leg), 'order' (an element-order leg: a 3D build holds none, P10BC-R38, so

@@ -73,20 +73,72 @@ def step_device(a):
 def step_mesh(a):
     """FRAME, CUT, KIND, MESH, GATE, LEVELS (steps 2-7): the cut of the problem on the device, its build by the recipe (the
     one retry, the levels asked); the thick meshes kept for the drive set and the run, every other mesh kept as its sha256
-    in build.json (the recheck re-makes it byte for byte), with the problem file's sha256 and key digest (P10BC-R58)."""
+    in build.json (the recheck re-makes it byte for byte), with the problem file's sha256 and key digest (P10BC-R58). With
+    --check-sample and --first (P10BC-R104 (3)): a sampled model's second build, its third corner level added under the check
+    level's rule (devcut.build), its first build's meshes proven equal (build.json check_sample; else CHECK-SAMPLE-MESH)."""
     refuse_existing(os.path.join(a.model, "build.json"), "a build")
     P = read_problem(a.problem, a.test)
-    cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
     levels = tuple(x for x in (a.levels or "").split(",") if x)
-    b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True)
-    b["problem_file"] = entry.problem_file_record(entry.read_problem(a.problem, a.test))   # P10BC-R58: the folder's problem
+    pf = entry.problem_file_record(entry.read_problem(a.problem, a.test))   # P10BC-R58: the folder's problem
+    cs = check_sample_first(a, levels, pf)               # P10BC-R104 (3): read (and refused) before anything is cut
+    cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
+    b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True,
+                          check_level=buildlist.THIRD_LEVEL if cs else None)
+    b["problem_file"] = pf
+    bad = check_sample_proof(b, cs) if cs else None
     records.write_json(os.path.join(a.model, "build.json"), b)
     for f in glob.glob(os.path.join(a.model, "mesh", "w0000", "*.msh2")):
         if os.path.basename(f).startswith("thin-") or "-plane-" in os.path.basename(f):
             os.remove(f)
+    if bad:
+        raise StepRefused(bad)
     if b["built"]:
         return "MESH", "OK", a.model, "final=%s levels=%s" % (b["base"]["final_tag"], ",".join(levels) or "-")
     return "MESH", "NUMBER", a.model, "%s %s" % (b["cause"], (b.get("number") or {}).get("word") or "")
+
+
+def check_sample_first(a, levels, problem_file):
+    """P10BC-R104 (3) (the lane's CONTRACT-B5 5 (a)): THE SECOND MESH STEP OF A SAMPLED MODEL (--check-sample, step
+    checksample; --first its first build's folder): that model's row of the sample with its first build.json, refused
+    (CHECK-SAMPLE) unless the sample holds it once and sampled, LEVELS are its levels with buildlist.THIRD_LEVEL added and the
+    problem file is the one it was meshed from. None without --check-sample."""
+    if not a.check_sample:
+        if a.first:
+            raise StepRefused("CHECK-SAMPLE: --first %s without --check-sample" % a.first)
+        return None
+    s = entry.load(a.check_sample)
+    me = [m for m in s["models"] if m["model"] == a.first]
+    if len(me) != 1 or not me[0]["sampled"]:
+        raise StepRefused("CHECK-SAMPLE: %s holds %s %d times%s" % (a.check_sample, a.first, len(me), "" if len(me) != 1 else
+                                                                   ", not sampled"))
+    fb = entry.load(os.path.join(a.first, "build.json"))
+    want = list(fb.get("levels_asked") or []) + [buildlist.THIRD_LEVEL]
+    if list(levels) != want:
+        raise StepRefused("CHECK-SAMPLE: levels %s; the first build's with the third level: %s" % (",".join(levels),
+                                                                                                  ",".join(want)))
+    if fb.get("problem_file") != problem_file:
+        raise StepRefused("CHECK-SAMPLE: the problem file is not the one %s was meshed from" % a.first)
+    return dict(me[0], rule=s["rule"], sample=a.check_sample, sample_sha256=entry.entrycheck.sha256(a.check_sample))
+
+
+def check_sample_proof(b, cs):
+    """P10BC-R104 (3): the second build's record of the check sample (build.json check_sample, from CS, the sample's row): the
+    first build's thick meshes (the sample's sha256) against this build's and the third level's state (built, or not built:
+    reason CAP or its gates, devcut.build's check level). Returns the refusal CHECK-SAMPLE-MESH where this build is not built
+    or a mesh of the first build differs (the builder is deterministic, ME-R13), else None."""
+    first, mine = cs["meshes"], b.get("meshes") or {}
+    differ = sorted(k for k in first if mine.get(k) != first[k])
+    L = next((x for x in b.get("levels", []) if x.get("check_level")), None)
+    b["check_sample"] = dict({k: cs[k] for k in ("rule", "sample", "sample_sha256", "chip", "kind", "order", "forced")},
+                             first=cs["model"], meshes_equal=sorted(set(first) - set(differ)), meshes_differ=differ,
+                             third_level=None if L is None else {
+                                 "tag": L["tag"], "leg": buildlist.THIRD_LEVEL_LEG, "built": bool(L["gates"]["pass"]),
+                                 "reason": (L.get("cap") or L.get("not_built") or {}).get("reason")})
+    if not b["built"]:
+        return "CHECK-SAMPLE-MESH: the second build of %s is not built (%s)" % (cs["model"], b["cause"])
+    if differ:
+        return "CHECK-SAMPLE-MESH: %d of the first build's meshes differ: %s" % (len(differ), ",".join(differ))
+    return None
 
 
 def owned_sub_slots(mdir, P):
@@ -380,6 +432,9 @@ def parser():
             s.add_argument("--test", action="store_true", help="read a version-1 problem (the lanes'; a test library's)")
     sub.choices["mesh"].add_argument("--levels", default="", help="the corner levels asked, e.g. cr2 (default: r only)")
     sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
+    sub.choices["mesh"].add_argument("--check-sample", default=None, type=os.path.abspath,
+                                     help="the check sample (step checksample): the second build of a sampled model")
+    sub.choices["mesh"].add_argument("--first", default=None, type=os.path.abspath, help="with --check-sample: its first build")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
     sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=recipe.ENTRY_VERSION,
