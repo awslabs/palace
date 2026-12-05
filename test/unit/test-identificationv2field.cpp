@@ -844,8 +844,8 @@ std::vector<Plant> EntryJsonPlants()
                     {"end_words", {{"r", "LIMIT"}}},
                     {"node_h", 0.0}};
   return {
-      {"entry_version 2", "window", "VERSION",
-       [](Planted &p) { p.entry["entry_version"] = 2; }},
+      {"entry_version 3", "window", "VERSION",
+       [](Planted &p) { p.entry["entry_version"] = 3; }},
       {"K_cause missing", "window", "FIELD-MISSING",
        [](Planted &p) { p.entry.erase("K_cause"); }},
       {"a field the page does not name", "window", "FIELD-EXTRA",

@@ -56,7 +56,10 @@ enum class GroundRole : std::uint8_t
 // one sentence, the builder's box's frame as FrameF1 gives it (M row-major: rows e1, e2; O
 // in plan, um), the box in that frame (x0, x1, y0, y1, um), its four corners in plan (x, y
 // each, um) and w, the builder's largest wall move (um). Made by package P6's a1; held
-// here.
+// here. THE CORNERS' ORDER (the schema tool of record's, check_k_box; ruling P6-R67):
+// (x0, y0), (x0, y1), (x1, y0), (x1, y1), x outer, y inner; a corner is O + x e1 + y e2.
+// A stored version-2 entry's record is filled from its problem (frame_M, frame_O, K_box,
+// K_grow; the frame is that of problem.frames, ruling P6-R68).
 enum class KCause : std::uint8_t
 {
   kNone = 0,
