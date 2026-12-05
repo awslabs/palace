@@ -491,18 +491,17 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp)
 # They need the floating-point operations kept exact as written (no contraction into fused
 # operations, no reassociation): GNU, Clang and AppleClang by -ffp-contract=off, IntelLLVM
-# also by -fp-model=precise (its default is fast); any other compiler is refused here.
+# also by -fp-model=precise (its default is fast), given FIRST: a -fp-model after
+# -ffp-contract=off turns contraction on again; any other compiler is refused here.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set(IDENTIFICATION_V2_EXACT_OPTIONS "-ffp-contract=off")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+    set(IDENTIFICATION_V2_EXACT_OPTIONS "-fp-model=precise" "-ffp-contract=off")
+  endif()
   set_property(
     SOURCE ${IDENTIFICATION_V2_ARRAY_SOURCES}
-    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
+    APPEND PROPERTY COMPILE_OPTIONS ${IDENTIFICATION_V2_EXACT_OPTIONS}
   )
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-    set_property(
-      SOURCE ${IDENTIFICATION_V2_ARRAY_SOURCES}
-      APPEND PROPERTY COMPILE_OPTIONS "-fp-model=precise"
-    )
-  endif()
 else()
   message(FATAL_ERROR
     "Identification v2 needs exact floating-point operations: no option of ${CMAKE_CXX_COMPILER_ID} "

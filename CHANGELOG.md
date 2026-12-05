@@ -589,6 +589,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     effective_side, canonical_heights) and in the run's twin (FRAME-NZ for any other frame,
     after STATION-CHECK; `StationSmp.effective_side`); a +e_z station reads as before; the
     fixture holds every word and member walked both ways.
+    THE REVIEW'S FIX ROUND (P6-R89): nothing a design holds stops a run: a reading
+    coordinate of a designer's cos / sin round-off (non-zero, below 2^-100 R) is written
+    +0.0 in both twins (`ProblemOf`, the plan's `keys/key13b_arrays.py`), one still outside
+    the domain leaves its owner raw, DOMAIN, counted after S-DEGENERATE; a cell end not
+    finite is refused by its field in both twins before any cast (`REFUSED:s_lo`,
+    `REFUSED:s_hi`); a curvature beyond the reader's domain is counted; every input list is
+    checked once a call. The fixtures hold the thresholds (the near ring, GAMMA_MAX, a floor
+    and a far end at one quantum, a facing sheet at the box, the probe tie, a piece of 1e-9
+    R, the window's isotropy and frame rounding); IntelLLVM gets `-fp-model=precise` first.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
