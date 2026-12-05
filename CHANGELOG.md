@@ -905,6 +905,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
     lacks. No Palace code or output changes.
 
+  - B2'S REVIEW MINORS (P10BC-R109, MINORS-OWED 69-72): the writers' own checks name a non-finite
+    cell array (`devcut.cellread.cell_state`: IDENTITY; the section writer's `check_arrays`: the F8
+    member set, MEMBER-MISSING / MEMBER-EXTRA, and NONFINITE); a version-2 section's cell record
+    names the section condition's basis (`section_condition`: the device side's, the plan's reach
+    K6, 2.414 R); the window mesher's wall-bound test discriminates 'added to every band stack'; the
+    plan step's docstring names the 20 columns. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
