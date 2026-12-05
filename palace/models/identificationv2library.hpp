@@ -58,8 +58,9 @@ inline constexpr std::string_view kStoreIndexFileName = "process-library.json";
 // Package P6's rows of the check at load (design note 10.2; the schema page's T1 "NEW rows
 // of P6: exact"; ruling P6-R47 Q3), each a STOP row at any difference, by name: the index's
 // MatchingTolerance against kMatchingToleranceR, RuleVersion against kRuleVersion, MetalLaw
-// and CrackForm against the one law and form, and CurvatureTolerance null (the product
-// decides a section's curvature by the section builder's clause alone, ERRATA-v4b E2 (a)).
+// and CrackForm against the one law and form, CurvatureTolerance null (the product
+// decides a section's curvature by the section builder's clause alone, ERRATA-v4b E2 (a)),
+// and ModeCount, where the index holds one, against kModeCount (draft 7e; ruling P6-R67).
 // `library` names the configured Library in each row. A refused index has no rows here: its
 // refusal is the check's 'library file' row.
 std::vector<LibraryCheckRow> Version4IndexRows(const StoreIndex &index,
@@ -112,9 +113,11 @@ struct LibraryEntry
   std::optional<StoreRefusal> refusal;
   // THE PRODUCT'S K RECORD of the representative (problem's or smp's K, K_cause, K_grow):
   // the K the matching clause compares (P6-R28 (1)); record.w_um = K_grow. record_box: its
-  // frame and box are held (the page's next round, ruling P6-R47 Q1; none today).
-  // record.cause is not set: the page's four causes (B: JUNCTION-GAP, OTHER-PLANE-METAL,
-  // BOTH, UNDECIDED) are one more than S0's KCause holds; the word is record_cause.
+  // frame, box and corners are held, read from a version-2 3D entry's problem (frame_M,
+  // frame_O, K_box: draft 7e; ruling P6-R67); a version-1 entry holds none (the reading
+  // then takes the first matched pair, READING-NO-BOX: P6-R47 Q1).
+  // record.cause is not set: the page's words (B: four causes in version 1, ONE-COUNT in
+  // version 2) are more than S0's KCause holds; the word is record_cause.
   KRecord record;
   std::string record_cause;
   bool record_box = false;

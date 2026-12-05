@@ -1,0 +1,566 @@
+{
+ "K": 160,
+ "K_cause": "OTHER-PLANE-METAL",
+ "box": {
+  "hi": [],
+  "lo": []
+ },
+ "box_of": null,
+ "build_serial": 1,
+ "cell": null,
+ "convergence": null,
+ "converted_from": null,
+ "created_utc": "2026-12-04T00:00:00Z",
+ "entry_version": 1,
+ "family": "3D",
+ "flags": [],
+ "frame": {
+  "M": [
+   [
+    1.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0
+   ]
+  ],
+  "O": [
+   0.0,
+   0.0
+  ],
+  "mirror": false,
+  "z0": 0.0
+ },
+ "groups": [],
+ "key": "1a38e9e47457a482565bdda05dd1a203d1e5c9922750c83dc47aa7fdbc6e5837",
+ "kind": "corner-single-vertex",
+ "limit": {
+  "exponents": null,
+  "form": "NONE",
+  "levels_um": []
+ },
+ "name": "3d/1a38e9e47457a482565bdda05dd1a203d1e5c9922750c83dc47aa7fdbc6e5837/p6b-test-1/7cddf6691501a692/NONE/b0001",
+ "not_built": {
+  "cause": "CONDUCTORS",
+  "chain": [
+   "cut:CONDUCTORS"
+  ],
+  "end_words": {},
+  "node_h": 0.0
+ },
+ "npz_sha256": null,
+ "owned_slots": 0,
+ "problem": {
+  "K": 160,
+  "K_cause": "OTHER-PLANE-METAL",
+  "K_grow": 1.9,
+  "frames": [
+   {
+    "M": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0
+     ]
+    ],
+    "O": [
+     0.0,
+     0.0
+    ]
+   },
+   {
+    "M": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      -1.0
+     ]
+    ],
+    "O": [
+     0.0,
+     0.0
+    ]
+   }
+  ],
+  "readings": [
+   {
+    "a": [
+     [
+      -1.0,
+      -1.0
+     ],
+     [
+      -2.0,
+      1.5625
+     ]
+    ],
+    "b": [
+     [
+      1.0,
+      -1.0
+     ],
+     [
+      2.0,
+      1.5625
+     ]
+    ],
+    "cond": [
+     1,
+     1
+    ],
+    "cut": 4.410526315789474,
+    "dn": [
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null
+    ],
+    "dz": null,
+    "lab": [
+     0,
+     1
+    ],
+    "maxdepth": [
+     4.410526315789474,
+     3.4105263157894736
+    ],
+    "oc": [
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1
+    ],
+    "occ": [
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9
+    ],
+    "own": [
+     1
+    ],
+    "s": [
+     [
+      [
+       -1.0,
+       -1.0
+      ],
+      [
+       1.0,
+       -1.0
+      ]
+     ]
+    ]
+   },
+   {
+    "a": [
+     [
+      1.0,
+      1.0
+     ],
+     [
+      2.0,
+      -1.5625
+     ]
+    ],
+    "b": [
+     [
+      -1.0,
+      1.0
+     ],
+     [
+      -2.0,
+      -1.5625
+     ]
+    ],
+    "cond": [
+     1,
+     1
+    ],
+    "cut": 4.410526315789474,
+    "dn": [
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null,
+     10.0,
+     null
+    ],
+    "dz": null,
+    "lab": [
+     0,
+     1
+    ],
+    "maxdepth": [
+     4.410526315789474,
+     3.4105263157894736
+    ],
+    "oc": [
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1,
+     -1
+    ],
+    "occ": [
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9,
+     -1,
+     -9
+    ],
+    "own": [
+     1
+    ],
+    "s": [
+     [
+      [
+       -1.0,
+       1.0
+      ],
+      [
+       1.0,
+       1.0
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ "proof": {
+  "builder_source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "trace_manifest": {},
+  "trace_tool": "none (synthetic)"
+ },
+ "rank": 25,
+ "recorded": {
+  "image": "not recorded offline",
+  "inputs_sha256": {},
+  "mesh_sha256": {},
+  "metal_definition": "p3b-metal 1 (stand-in)",
+  "platform": "aarch64 AL2023",
+  "ranks": null,
+  "recipe_constants": {},
+  "threads": {
+   "OMP_NUM_THREADS": "1"
+  },
+  "tools": {
+   "numpy": "2.5.5",
+   "python": "3.13.12"
+  }
+ },
+ "rep_conductors": [],
+ "slots": 0,
+ "stamps": {
+  "R_um": 1.9,
+  "crack_form": "NONE",
+  "interface_layers": {
+   "MA": {
+    "Permittivity": 10.0,
+    "Thickness": 0.002
+   },
+   "MS": {
+    "Permittivity": 11.45,
+    "Thickness": 0.002
+   },
+   "SA": {
+    "Permittivity": 4.0,
+    "Thickness": 0.002
+   }
+  },
+  "length_unit": "um",
+  "metal_law": "PEC",
+  "profile": {
+   "BottomRoundingRadius": 0.0,
+   "MetalThickness": 0.1,
+   "OveretchDepth": 0.05,
+   "SidewallAngle": 90.0,
+   "TopRoundingRadius": 0.0
+  },
+  "rule_version": "10a",
+  "substrate_permittivity": 11.45,
+  "t_R": 0.02
+ },
+ "state": "NOT-BUILT",
+ "substrate_side": -1,
+ "supersedes": null
+}
