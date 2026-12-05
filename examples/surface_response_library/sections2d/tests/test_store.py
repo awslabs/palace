@@ -905,15 +905,16 @@ class CheckFloorTest(unittest.TestCase):
         cancelling = 1e-12 * np.outer(u, u) + 1e-19 * np.eye(K)  # CHECK2's energy 1e-7 of its terms'
         plain = 1e-19 * (np.eye(K) + 0.1)
         for Q, want in ((cancelling, "CHECK-FLOOR"), (plain, "CHECK")):
-            with self.subTest(want=want):
+            with self.subTest(want=want):  # one level served as written (weight 1): its bound at 13 digits
                 A = self.arrays(Q)
-                self.assertIsNone(ST.check_rows(A))
+                fl = {t: tuple(ST.written_half_unit(A["%s_s0_%s" % (a, t)], 13) for a in ("Q", "QC", "QX")) for t in ST.TYPES}
+                self.assertIsNone(ST.check_rows(A, fl.get))
                 A["QC_s0_MS"] = A["QC_s0_MS"] * np.array([1.0, 1.0 + 5e-9])  # CHECK2 off by 5 x the bar
-                self.assertEqual(ST.check_rows(A), want)
+                self.assertEqual(ST.check_rows(A, fl.get), want)
                 A = self.arrays(Q)
                 A["QX_s0_SA"][1, 3] += 5e-9 * np.sqrt(abs(A["QC_s0_SA"][1]) * Q[3, 3])  # a cross term 5 x its bar
-                self.assertEqual(ST.check_rows(A), want)
-        h = float(ST.written_half_unit(3.035013853660e-20))  # 13 digits: half a unit of 1e-32
+                self.assertEqual(ST.check_rows(A, fl.get), want)
+        h = float(ST.written_half_unit(3.035013853660e-20, 13))  # 13 digits: half a unit of 1e-32
         self.assertLessEqual(abs(h - 0.5e-32), 1e-12 * 0.5e-32)
 
 

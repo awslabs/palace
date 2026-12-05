@@ -49,6 +49,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from limit import exponents as LE
+from limit import forms as LF
 from limit import stamps as LS
 from devcut import cellread
 from devcut import recipe as DR
@@ -621,7 +622,7 @@ def check_entry(e):
     return None
 
 
-def check_arrays(A, e):
+def check_arrays(A, e, floor_of=None):
     """The writer's checks of the section R lines on its own arrays before the rename (P2):
     ZERO (C3), INDEX and GROUPS (R5), NORMAL-INWARD (N5), BASIS and ORTHONORMAL (R8),
     SYMMETRY, CHECK (check_rows) and NONFINITE (R9, R3). Returns the first failure's name or
@@ -663,47 +664,94 @@ def check_arrays(A, e):
         Q = A["Q_s0_%s" % t]
         if not np.all(np.isfinite(Q)) or np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             return "SYMMETRY"
-    return check_rows(A) if "C" in A else None
+    return check_rows(A, floor_of) if "C" in A else None
 
 
-def check_rows(A):
+def check_rows(A, floor_of=None):
     """R9 CHECK on a BUILT section's arrays (F4 as SCH-R49 rules it): C bit for bit the
     weights of drive.check_weights over at most CHECK_ROWS_MAX rows; c_k^T Q c_k = QC[k]
-    within 1e-9 |QC[k]| and (c_k^T Q)_j = QX[k, j] within 1e-9 sqrt(|QC[k]| |Q_jj|), each
-    Type. Returns CHECK, CHECK-FLOOR, NONFINITE or None. CHECK-FLOOR (ruling P10S-R2): the
-    failing reading's own rounding bound exceeds its bar, so the inputs as WRITTEN (Palace's
-    response CSV, WRITTEN_DIGITS significant digits) cannot decide it: with h(x) = 10^(floor(
-    log10 |x|) - WRITTEN_DIGITS + 1) / 2, the bound of c^T Q c = QC is sum_ij |c_i c_j| h(Q_ij) +
-    h(QC) and of (c^T Q)_j = QX_j is sum_i |c_i| h(Q_ij) + h(QX_j). Never stored either way."""
+    within 1e-9 |QC[k]| and (c_k^T Q)_j = QX[k, j] within 1e-9 sqrt(|QC[k]| |Q_jj|), every
+    Type and row read. Returns NONFINITE, CHECK, CHECK-FLOOR or None. CHECK-FLOOR (rulings
+    P10S-R2, R4): EVERY failing reading's bound from the digits its inputs were written with
+    exceeds its bar (one decidable failure: CHECK): with floor_of(t) = (HQ, HQC, HQX), the
+    bounds of Type t's served entries (floor_reader), the bound of c^T Q c = QC is |c|^T HQ
+    |c| + HQC and of (c^T Q)_j = QX_j is (|c|^T HQ)_j + HQX_j (floor_of None: every failure
+    reads CHECK). Never stored either way."""
     nl, K = len(A["L"]), len(A["Z"])
     want = DV.check_weights(nl, K)
     if nl + K > DV.CHECK_ROWS_MAX or A["C"].shape != want.shape:
         return "CHECK"
     if not np.array_equal(A["C"].view(np.uint64), want.view(np.uint64)):
         return "CHECK"
+    floors = []  # one per failing reading: True where its bound from the written digits exceeds its bar
     for t in TYPES:
         Q, QC, QX = (A["%s_s0_%s" % (a, t)] for a in ("Q", "QC", "QX"))
         if not (np.all(np.isfinite(QC)) and np.all(np.isfinite(QX))):
             return "NONFINITE"
-        C, hQ = np.abs(A["C"]), written_half_unit(Q)
-        for c, qc, ck in zip(A["C"], QC, C):
-            if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
-                floor = ck @ hQ @ ck + written_half_unit(qc) > 1e-9 * abs(qc)
-                return "CHECK-FLOOR" if floor else "CHECK"
+        C = np.abs(A["C"])
+        bad = [k for k, (c, qc) in enumerate(zip(A["C"], QC)) if abs(c @ Q @ c - qc) > 1e-9 * abs(qc)]
         bar = 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
         over = np.abs(QX - A["C"] @ Q) > bar
-        if over.any():
-            return "CHECK-FLOOR" if ((C @ hQ + written_half_unit(QX) > bar) | ~over).all() else "CHECK"
-    return None
+        if bad or over.any():
+            HQ, HQC, HQX = floor_of(t) if floor_of else (0.0 * Q, 0.0 * QC, 0.0 * QX)
+            floors += [bool(C[k] @ HQ @ C[k] + HQC[k] > 1e-9 * abs(QC[k])) for k in bad]
+            floors += (C @ HQ + HQX > bar)[over].tolist()
+    return ("CHECK-FLOOR" if all(floors) else "CHECK") if floors else None
 
 
 WRITTEN_DIGITS = 13  # Palace's response matrices are written with 13 significant digits (%+.12e)
 
 
-def written_half_unit(x):
-    """h(x): half a unit of the last of WRITTEN_DIGITS significant digits of x (0 where x is 0)."""
+def written_half_unit(x, digits=WRITTEN_DIGITS):
+    """h(x): half a unit of the last of digits significant digits of x (0 where x is 0)."""
     x = np.abs(np.asarray(x, float))
-    return np.where(x > 0.0, 0.5 * 10.0 ** (np.floor(np.log10(np.where(x > 0.0, x, 1.0))) - WRITTEN_DIGITS + 1), 0.0)
+    return np.where(x > 0.0, 0.5 * 10.0 ** (np.floor(np.log10(np.where(x > 0.0, x, 1.0))) - digits + 1), 0.0)
+
+
+def limit_weights(limit, levels):
+    """{type: [w_l]}: the served Q = sum_l w_l Q_l over the levels (coarse to fine), read by
+    serving unit levels through limit.forms.serve, which is linear in Q (THEORY, MS at the
+    exponent 0.7431: -1.4842, +2.4842)."""
+    rates = limit["exponents"] or dict.fromkeys(TYPES)
+    unit = [{h: dict.fromkeys(TYPES, float(h == lv)) for h in levels} for lv in levels]
+    served = [LF.serve(limit["form"], levels, u, rates) for u in unit]
+    return {t: [float(s[t]) for s in served] for t in TYPES}
+
+
+def served_floor(arr, rec, smp, limit, digits):
+    """MAJOR-1 of the p10s review: {'<t>@served', '<t>#check@served': the bound of each entry
+    of the served arrays from the digits their inputs were written with}, in the build's
+    layout. A served array is sum_l w_l X_l over the stamped levels' solves at the served
+    order (limit_weights), so its bound is sum_l |w_l| h(X_l), h at digits(h_um, leg tag), the
+    digits of that level's own table, of the values as written (a curved section's per length:
+    axisym.per_length)."""
+    lv, p = rec["stamped_levels_um"], rec["attempts"][-1]["legs"][0]["solves"][0]["order"]
+    f = B.AX.per_length(smp, {"f": 1.0})["f"] if B.AX.curved(smp) else 1.0
+    nd, nc, w = rec["n_lift"] + rec["K"], len(B.CHECK_FILES), limit_weights(limit, lv)
+    out = {}
+    for t in TYPES:
+        for x, cut in (("", np.s_[:nd, :nd]), (B.CHECK_SUFFIX, np.s_[:, : nc + nd])):
+            out["%s%s@served" % (t, x)] = sum(
+                abs(wl) * f * written_half_unit(arr[B.array_name(t + x, "thick", h, p)][cut] / f,
+                                                digits(h, B.leg_tag("thick", h, p)))
+                for wl, h in zip(w[t], lv))
+    return out
+
+
+def floor_reader(arr, rec, smp, limit, digits):
+    """check_rows' floor_of(t): (HQ, HQC, HQX) of Type t in the stored layout (entry_arrays
+    maps served_floor as it maps the served arrays), made on the first call: only a failing
+    R9 reading asks, and the levels' tables are read then."""
+    got = {}
+
+    def floor_of(t):
+        if not got:
+            H = dict(arr)
+            H.update(served_floor(arr, rec, smp, limit, digits))
+            got.update(entry_arrays(H, smp, DV.group_order(smp), rec["n_lift"], True))
+        return tuple(got["%s_s0_%s" % (a, t)] for a in ("Q", "QC", "QX"))
+
+    return floor_of
 
 
 def next_serial(store, parent):
@@ -790,7 +838,7 @@ def publish(part, target, work, rec, smp, e, state):
         A = entry_arrays(arr, smp, DV.group_order(smp), rec["n_lift"], state == "BUILT")
         cell = (e.get("cell") or {}).get("gate") == "PASS"
         e["npz_sha256"] = write_npz(part, A, state, cell)
-        problem = problem or check_arrays(A, e)
+        problem = problem or check_arrays(A, e, floor_reader(arr, rec, smp, e["limit"], lambda h, tag: WRITTEN_DIGITS))
         if e.get("cell") is not None:  # R12 as the reader will give it, in the build's records (never a refusal)
             S0 = [{a: A["%s_s0" % a] for a in ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")}] if cell else []
             rec["cell"]["state"] = cellread.cell_state(e["cell"], S0, A.get("EC"), A["C"], e["stamps"]["R_um"])[0]
