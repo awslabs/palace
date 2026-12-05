@@ -101,7 +101,8 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
                                             "number": None if built else {"reason": "MESH-GATE", "word": "G7", "cause": "r:G7",
                                                                           "cause_chain": "r:G7 -> half:G7"},
                                             "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},
-                                            "stamps": {"platform": {"machine": "test"}}, "recipe": {"version": "test"},
+                                            "stamps": {"platform": {"machine": "test"}},
+                                            "recipe": {"version": "test", "recipe_version": recipe.RECIPE_VERSION},   # P10BC-R109
                                             "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k), "thick_counts": counts(k)}
                                                       for k, t in enumerate(levels)]})
     if "gapcheck" in levels:                          # NL-R13: the class's record and its gap check leg (passing)

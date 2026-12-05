@@ -169,7 +169,11 @@ def step_plan(a):
     out = os.path.join(a.model, "build-list.tsv")
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
-    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.recipe_version_of(a.model), entry.profile_stamp(pe["profile"]), a.form)
+    try:                                                 # P10BC-R109: the recipe named is the code's (RECIPE)
+        rv = entry.recipe_version_of(a.model)
+    except entry.InputRefused as x:
+        raise StepRefused(str(x))
+    parent = "3d/%s/%s/%s/%s" % (pe["key"], rv, entry.profile_stamp(pe["profile"]), a.form)
     table = node_table(a)
     rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
     rows = gap_sampled(a, rows)

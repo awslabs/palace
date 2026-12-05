@@ -900,6 +900,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     SAMPLED, NOT-BUILT) and its first build's thick meshes by sha256. The sampled models' third
     corner level and element-order legs follow. No Palace code or output changes.
 
+  - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
+    entry steps refuse a model whose build.json was meshed under another recipe than the builder's
+    (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
+    lacks. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
