@@ -117,6 +117,17 @@ class NodeBuildTest(unittest.TestCase):
                 self.assertTrue(line.startswith(want), line)
         self.assertEqual(entries(self.store), [])
 
+    def test_a_writer_refusal_after_the_build_keeps_the_work_for_reading(self):
+        # the batch's model 12220: BUILT, then refused by the writer's R9 (CHECK): its work is the evidence
+        from sections2d import store as ST
+
+        row, work = write_row(self.tmp, 0, chip()), os.path.join(self.tmp, "w")
+        with mock.patch.object(ST, "check_arrays", return_value="CHECK"):
+            rc, line, _ = node(args(row, self.store, work))
+        self.assertEqual((rc, line.split()[1], line.split()[3], line[-7:]), (2, "REFUSED-INPUT", "-", "(CHECK)"), line)
+        self.assertTrue(os.path.isfile(os.path.join(work, "build.npz")))
+        self.assertEqual((entries(self.store), os.listdir(os.path.join(self.store, ".lock"))), ([], []))
+
     def test_concurrent_writers_on_one_store_one_build_a_sha_two_shas_never_meet(self):
         smps = [chip(), chip(own=[[0.0, 5.7, "sig"]]), S.canonical(dict(as_raw(chip()), kappa=0.05))]
         rows = [write_row(self.tmp, k, m) for k, m in enumerate(smps)] + [os.path.join(self.tmp, "row-0.json")]
