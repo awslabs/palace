@@ -951,6 +951,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     invalid: a real window was refused by a raw TopologyException. The window step's files of 200
     other members of two devices are byte for byte as before. No Palace code or output changes.
 
+  - ONE METAL PIECE CARRYING TWO LABELS IS ONE CONDUCTOR (P10BC-R114 item 2; a test only): a test of
+    the device-cut builder pins that a connected metal piece whose triangles carry two attributes
+    touching is one conductor of the device reader (`devcut.device.components`), so the cut's
+    junction-gap class is not taken where only the labels are 0 um apart. No code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

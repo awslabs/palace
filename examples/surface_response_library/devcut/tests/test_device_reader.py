@@ -3,6 +3,7 @@
 """THE DEVICE FROM ITS MESH AND CONFIGURATION (rule C1), THE GROUND (note 2.1), A SEVERED GROUND STAYS ONE CONDUCTOR (C4,
 mutation M8), NO PORT DRAWN (F2, mutation M9), on the synthetic one-plane device of synth_mesh.py.
     run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
+import copy
 import json
 import os
 import sys
@@ -98,6 +99,29 @@ class DeviceReader(unittest.TestCase):
             with open(os.path.join(d, f)) as fh:
                 out.append(json.load(fh))
         return (rec, *out)
+
+    def test_one_piece_carrying_two_labels_is_one_conductor_not_of_the_class(self):
+        """P10BC-R114 item 2 (for B1: a conductor's identity is the metal): the island's right half carries a second metal
+        label, the two touching along x = 0 (by its labels: two conductors 0 um apart, of the class); the reader's
+        conductor is the connected piece: one island, and the cut's class record is the one-label device's."""
+        m2 = copy.copy(self.m)
+        x = self.m.xyz[self.m.tri].mean(1)[:, 0]
+        m2.trit = np.where((self.m.trit == A["island"]) & (x > 0.0), 12, self.m.trit)
+        c2 = json.loads(json.dumps(self.config))
+        c2["Boundaries"]["PEC"]["Attributes"].append(12)
+        d2 = device.read_device(m2, c2)
+        attr, comp = d2["metal_attr"], d2["metal_comp"]
+        by_label = {a: [window.union_tris(d2["X"], d2["metal_tri"][attr == a])] for a in (A["island"], 12)}
+        self.assertEqual(jgap.narrowest_pair(by_label), (0.0, [A["island"], 12]))
+        self.assertEqual(len(np.unique(comp[np.isin(attr, [A["island"], 12])])), 1)
+        self.assertEqual(len(np.unique(comp)), 3)
+        out = os.path.join(self.tmp.name, "two-labels")
+        cut.cut_problem(localdev.Device(d2), island_problem(d2), out, "two-labels")
+        window.main(os.path.join(out, "device.npz"), os.path.join(out, "row.json"), 0, os.path.join(out, "w"), cut.PAD_UM, 1.9)
+        with open(os.path.join(out, "w", "pset-thick.json")) as fh:
+            cls = jgap.junction_gap_class(json.load(fh), 1.9)
+        self.assertFalse(cls["class"])
+        self.assertEqual(cls, jgap.junction_gap_class(self.cut("one-label")[2], 1.9))
 
     def test_severed_ground_is_one_conductor(self):
         """M8: the box cuts the U's row away; its two columns stay ONE conductor, the device's ground."""
