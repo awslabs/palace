@@ -9,8 +9,11 @@ counts, other bytes), so each leg's mesh sha256 is read ONLY between builds of o
 string (the record's platform: kernel + glibc) on one CPU model (the record's CPU part);
 the stored arrays are read always: C, L, xy, s and group bit for bit, Z to 8 digits and w to
 12 (they move with the CPU generation on equal meshes: 9-11 and 13 digits measured, R7 (b)),
-every served Q_s0 / QC_s0 / QX_s0 to 10 digits (11 measured on three kinds). An array agrees
-to n digits when max |a - b| <= 10^-n max |a| (the lane's measure, R7).
+every served Q_s0 / QC_s0 / QX_s0 to 10 digits (11 measured on three kinds); a version-2 entry's
+cell arrays at the provisional bars of DIGITS (ruling P10S-R5; an array with no bar reads
+DIFFERENT 'no bar: <name>'). An array agrees to n digits when max |a - b| <= 10^-n max |a|
+(the lane's measure, R7): it leaves an array's entries far below its largest unread (most of a
+real Q: 93-97 % of its entries lie below 1e-3 of its largest).
 """
 
 import json
@@ -19,7 +22,21 @@ import os
 import numpy as np
 
 BIT_FOR_BIT = ("C", "L", "xy", "s", "group")
-DIGITS = {"Z": 8, "w": 12}
+DIGITS = {  # THE ONE TABLE OF BARS: an array's digits across hosts, the measured value beside it
+    "Z": 8,  # 9-11 measured across CPU generations (R7 (b))
+    "w": 12,  # 13 measured (R7 (b))
+    # version-2 cell arrays, PROVISIONAL (ruling P10S-R5): one straight section, the desktop against the node
+    # soca-green-job (one CPU generation; two binaries whose planar legs are equal by the cut-cell lane's check)
+    "D_s0": 9,  # 11.65 measured
+    "DC_s0": 9,  # 11.61 measured
+    "DX_s0": 9,  # 11.62 measured
+    "DB_s0": 5,  # 7.98 measured: |DC at level 3 - DC at level 2|, a difference that carries its cancellation
+    "EC": 12,  # bit-equal measured; 12 as w: the rebuild's hosts are another CPU generation
+    "MR_s0": 12,  # bit-equal measured
+    "VC_s0": 12,  # bit-equal measured
+    "VM_s0": 12,  # bit-equal measured
+    "VR_s0": 12,  # bit-equal measured
+}
 SERVED_DIGITS = 10  # every Q_s0_*, QC_s0_*, QX_s0_*
 SERVED = ("Q_s0_", "QC_s0_", "QX_s0_")
 

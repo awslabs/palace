@@ -137,7 +137,17 @@ kind's trace tool is `python -m sections2d.store traces ENTRY OUTDIR` (`TRACES-O
 manifest compared with the entry's `proof.trace_manifest`, a curved section placed as built.
 Two builds of one SMP are compared by `equality.compare(entry_a, entry_b)`: each leg's mesh
 sha256 only within one platform string (kernel + glibc) and CPU part; the stored arrays always
-(C, L, xy, s, group bit for bit; Z to 8 digits, w to 12; every served Q to 10).
+(C, L, xy, s, group bit for bit; Z to 8 digits, w to 12; every served Q to 10). A version-2
+entry's cell arrays, PROVISIONAL BARS (ruling P10S-R5; `equality.DIGITS`, the measured value
+beside each): D_s0, DC_s0, DX_s0 9 digits (11.65, 11.61, 11.62 measured), DB_s0 5 (7.98: a
+difference of two levels that carries its cancellation), EC, MR_s0, VC_s0, VM_s0, VR_s0 12
+(bit-equal measured; 12 as w); measured on ONE straight section, the desktop against the node
+soca-green-job (one CPU generation; two binaries whose planar legs are equal by the cut-cell
+lane's check). OWED: the same pair with a compute node (the other CPU generation) and a curved
+version-2 section once an image holds the radial weight. An array with no bar reads DIFFERENT
+`no bar: <name>`. The per-array measure (max |a - b| <= 10^-n max |a|) leaves an array's
+entries far below its largest unread: 93-97 % of a real Q's entries lie below 1e-3 of its
+largest (on that section, per entry the served Q agree to 6.95-10.03 digits).
 
 ## Named states and switches
 

@@ -30,11 +30,11 @@ class EqualityTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp)
 
-    def other(self, platform=None, cpu=None, mesh=None, **scale):
-        """A copy of the entry as another host would store it: its platform, CPU part, a leg's mesh
+    def other(self, platform=None, cpu=None, mesh=None, src=None, **scale):
+        """A copy of the entry (or of src) as another host would store it: its platform, CPU part, a leg's mesh
         sha256 and arrays multiplied by (1 + the given relative step) where named."""
         d = tempfile.mkdtemp(dir=self.tmp)
-        shutil.copytree(self.entry, os.path.join(d, "e"))
+        shutil.copytree(src or self.entry, os.path.join(d, "e"))
         d = os.path.join(d, "e")
         with open(os.path.join(d, "entry.json")) as f:
             e = json.load(f)
@@ -81,6 +81,26 @@ class EqualityTest(unittest.TestCase):
         self.assertEqual(EQ.digits_bar("Q_s0_SA"), 10)
         with self.assertRaises(ValueError):
             EQ.digits_bar("planted_s0")  # an array the check knows no bar for
+
+    def test_a_version_2_pair_reads_each_cell_array_at_its_bar_in_the_one_table(self):  # ruling P10S-R5
+        from sections2d.tests.test_store_v2 import LIBRARY2, REC2, built
+
+        store, linux = os.path.join(self.tmp, "v2"), "Linux-0.0-planted-aarch64-with-glibc0.0"
+        v2 = os.path.join(store, ST.write_build(store, built(self.tmp, "w2", chip(), 2), LIBRARY2, 0, REC2)[1]["name"])
+        with np.load(os.path.join(v2, "entry.npz")) as z:
+            cells = sorted(n for n in z.files if n in EQ.DIGITS and n not in ("Z", "w"))
+            A = {k: z[k] if k not in cells or np.any(z[k]) else np.full_like(z[k], 3.0e-21) for k in z.files}
+        np.savez(os.path.join(v2, "entry.npz"), **A)  # a planted level step where the planted Palace's DB is 0
+        self.assertEqual(cells, ["DB_s0", "DC_s0", "DX_s0", "D_s0", "EC", "MR_s0", "VC_s0", "VM_s0", "VR_s0"])
+        got = EQ.compare(v2, self.other(platform=linux, mesh=True, src=v2))
+        self.assertEqual((got["verdict"], got["failures"]), ("EQUAL", []))
+        for name in cells:
+            with self.subTest(array=name):
+                bar = EQ.DIGITS[name]
+                got = EQ.compare(v2, self.other(platform=linux, mesh=True, src=v2, **{name: 10.0 ** -(bar + 1)}))
+                self.assertEqual(got["verdict"], "EQUAL", got["failures"])
+                got = EQ.compare(v2, self.other(platform=linux, mesh=True, src=v2, **{name: 10.0 ** -(bar - 1)}))
+                self.assertEqual(got["failures"], ["%s: below %d digits" % (name, bar)])
 
     def test_an_array_with_no_bar_reads_different_by_its_name_never_raises(self):  # review MINOR-5
         pair = [self.other(), self.other(platform="Linux-0.0-planted-aarch64-with-glibc0.0")]
