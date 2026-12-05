@@ -104,12 +104,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
-  - Fixed the wrong results of builds with GCC 15.1 or 15.2 for x86 processors with FMA
-    (`-march=x86-64-v3`, the default of Ubuntu 26.04, or `-march=native`), whose SLP
-    vectorizer miscompiles complex arithmetic ([GCC PR 124802](https://gcc.gnu.org/PR124802)),
-    for example in the frequency-dependent PML operators: CMake and the superbuild compile
-    with `-fno-tree-slp-vectorize` with these compilers.
-    [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
@@ -207,10 +201,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
-  - The x86 jobs of the Linux workflow run on Ubuntu 26.04, with the latest GCC release of
-    the distribution rather than its snapshot of the GCC development branch, the baseline
-    x86-64 build of OpenBLAS rather than its amd64v3 build (compiled by GCC 15.2), and the
-    Open MPI 5 settings of oversubscription, binding, and, with ASan, the memory patcher.
+  - CMake warns about GCC 15.1 and 15.2 (and the snapshots of GCC 16), which miscompile
+    complex arithmetic for targets with FMA, such as `-march=x86-64-v3`, the default of
+    Ubuntu 26.04 on x86, and give for example wrong frequency-dependent PML operators
+    ([GCC PR 124802](https://gcc.gnu.org/PR124802)). Use GCC 14, or 15.3 and later, or add
+    `-fno-tree-slp-vectorize` to `CMAKE_CXX_FLAGS`.
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
+  - The x86 jobs of the Linux workflow run on Ubuntu 26.04, with GCC 15.3 of Ubuntu 26.10
+    until its backport to 26.04 rather than GCC 15.2 or a snapshot of GCC 16, the baseline
+    x86-64 build of OpenBLAS rather than its amd64v3 build, and the Open MPI 5 settings of
+    oversubscription, binding, and, with ASan, the memory patcher.
     [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
     MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),

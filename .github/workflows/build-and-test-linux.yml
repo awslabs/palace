@@ -130,13 +130,30 @@ jobs:
       - name: Configure GNU compilers
         if: needs.filter.outputs.test == 'true'
         run: |
+          # GCC 15.2 of Ubuntu 26.04 miscompiles complex arithmetic with FMA, which the
+          # -march=x86-64-v3 default of the amd64v3 packages of the x86 runners enables
+          # (https://gcc.gnu.org/PR124802). Take gcc-15 (15.3) from Ubuntu 26.10, and nothing
+          # else. TODO: Remove with the backport of GCC 15 from 26.10 to 26.04 (LP: #2169463).
+          if [[ "$(. /etc/os-release && echo $VERSION_CODENAME)" == 'resolute' ]]; then
+            echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main universe' | \
+              sudo tee /etc/apt/sources.list.d/stonking.list
+            printf '%s\n' \
+              'Package: gcc-15* cpp-15* g++-15* gfortran-15* libgcc-15-dev libstdc++-15-dev libgfortran-15-dev' \
+              'Pin: release n=stonking' 'Pin-Priority: 990' '' \
+              'Package: *' 'Pin: release n=stonking' 'Pin-Priority: -1' | \
+              sudo tee /etc/apt/preferences.d/stonking-gcc-15
+            sudo apt-get update
+          fi
+
           # The latest GNU compiler version which the distribution has as a release. Ubuntu
           # packages the next major version ahead of its release as a snapshot of the GCC
           # development branch (version N-YYYYMMDD, "(experimental)" or "(prerelease)"), and
           # may not update it to the release: gcc-16 of Ubuntu 26.04 is 16-20260322.
           for v in $(apt-cache search --names-only '^gcc-[0-9]+$' | cut -d' ' -f1 | cut -d'-' -f2 | sort -rn); do
             CANDIDATE=$(apt-cache policy gcc-$v | awk '/Candidate:/ {print $2}')
-            if [[ "$CANDIDATE" =~ ^[0-9]+-[0-9]{8} ]]; then
+            if [[ -z "$CANDIDATE" || "$CANDIDATE" == '(none)' ]]; then
+              continue
+            elif [[ "$CANDIDATE" =~ ^[0-9]+-[0-9]{8} ]]; then
               echo "Skipping gcc-$v $CANDIDATE, a snapshot of the GCC development branch"
             elif apt-cache show g++-$v gfortran-$v > /dev/null 2>&1; then
               GCC_VERSION=$v
