@@ -237,6 +237,50 @@ TEST_CASE("TraceTriangleGrid chooses the brute force's triangle on planted ties"
   CHECK(c.evaluations < c.queries * triangles.size() / 8);
 }
 
+TEST_CASE("TraceTriangleGrid far from the origin", "[TraceTriangleSearch][Serial]")
+{
+  // Far from the origin the closest point's coordinates carry round-off of the size of the
+  // translation's ulp: the vertex-box clamp keeps the point inside the box the search's
+  // bound measures, so that the grid finds the brute force's (lowest-index tied) triangle.
+  auto Translate = [](std::vector<TraceTriangle> triangles, const Point &shift)
+  {
+    for (auto &triangle : triangles)
+    {
+      for (auto &p : triangle.points)
+      {
+        for (int d = 0; d < 3; d++)
+        {
+          p[d] += shift[d];
+        }
+      }
+    }
+    return triangles;
+  };
+  // A fan of 40 triangles of size 1 around one vertex, its rim out of the plane.
+  std::vector<TraceTriangle> fan;
+  const int n = 40;
+  for (int i = 0; i < n; i++)
+  {
+    const double a0 = 2.0 * M_PI * i / n, a1 = 2.0 * M_PI * (i + 1) / n;
+    fan.push_back(MakeTriangle(
+        {0.0, 0.0, 0.0}, {std::cos(a0), std::sin(a0), 0.2 * std::sin(3.0 * a0)},
+        {std::cos(a1), std::sin(a1), 0.2 * std::sin(3.0 * a1)}, static_cast<double>(i)));
+  }
+  const std::vector<std::vector<TraceTriangle>> traces = {
+      Translate(SyntheticTrace(), {1.0e7, -6.7645734912e10, 1.9e6}),
+      Translate(fan, {3.335e5, -0.0194, -3.4737e8})};
+  std::mt19937_64 rng(20261205);
+  for (std::size_t k = 0; k < traces.size(); k++)
+  {
+    CAPTURE(k);
+    TraceTriangleGrid grid(traces[k]);
+    const auto c = Compare(grid, Queries(traces[k], 4000, rng), true);
+    INFO("queries " << c.queries << ", ties " << c.ties);
+    CHECK(c.equal == c.queries);
+    CHECK(c.lowest_tied == c.queries);
+  }
+}
+
 TEST_CASE("TraceTriangleGrid of one triangle", "[TraceTriangleSearch][Serial]")
 {
   std::mt19937_64 rng(7);
