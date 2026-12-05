@@ -227,7 +227,8 @@ class EntryWriter(unittest.TestCase):
         p = os.path.join(self.tmp, "p.json")
         got = []
         for mk in ("single vertex", "PORT", "FACING-OTHER", "PLAIN", "compound", "window"):
-            se.dump(p, {"version": 1, "model_kind": mk, "kind": "x", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0})
+            se.dump(p, {"version": 1, "model_kind": mk, "kind": "x", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
+                        "R": se.R})
             with self.assertRaises(entry.InputRefused) as x:
                 entry.read_problem(p)
             self.assertEqual(str(x.exception).split(":")[0], "VERSION")
@@ -291,7 +292,7 @@ class EntryWriter(unittest.TestCase):
         P = entry.read_problem(os.path.join(self.tmp, "problem.json"), test=True)
         t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE", "b0001")
         os.makedirs(os.path.join(self.tmp, "store"))
-        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True})      # a test library (W17)
+        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True, "MatchingRadius": se.R})      # a test library (W17)
         with self.assertRaises(entry.InputRefused) as x:
             entry.write_entry(os.path.join(self.tmp, "problem.json"), dict(se.PLAN, legs=[], limit_form="NONE"), [],
                               os.path.join(mdir, "drive", "basis.npz"), t, test=True)
@@ -541,14 +542,15 @@ class EntryWriter(unittest.TestCase):
     def test_the_test_option_reads_version_1_into_a_test_library_only(self):
         """P10BC-R53, W17: no test library: TEST-LIBRARY; a version-2 problem under TEST: TEST; in a test library: stored,
         converted from its problem file, no problem record, the substrate side from the device's plane at z0."""
-        v1 = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0}
+        v1 = {"version": 1, "kind": "compound", "model_kind": "compound", "profile": [0.1, 0.05, 90.0, 0.0, 0.0], "z0": 0.0,
+              "R": se.R}
         got = [self.plan_refusal(edit_problem=lambda P: (P.clear(), P.update(v1)), test=True), self.plan_refusal(test=True)]
         self.assertEqual(got, ["TEST-LIBRARY", "TEST"])
         se.write_model(self.tmp, problem_version=1)
         bp = os.path.join(self.tmp, "m", "build.json")         # a folder meshed before P10BC-R58: read under TEST (W25)
         se.dump(bp, {k: v for k, v in json.load(open(bp)).items() if k != "problem_file"})
         os.makedirs(os.path.join(self.tmp, "store"))
-        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True})
+        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True, "MatchingRadius": se.R})
         prob = os.path.join(self.tmp, "problem.json")
         P = entry.read_problem(prob, test=True)
         t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE", "b0001")

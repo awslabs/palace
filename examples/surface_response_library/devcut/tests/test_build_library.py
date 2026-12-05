@@ -30,10 +30,11 @@ def run(argv):
 
 
 def twins(root):
-    """one model problem written in version 1 (the lanes' file, R with base 12's round-off) and version 2 (the page's A)."""
+    """one model problem written in version 1 (the lanes' file) and version 2 (the page's A), both with R the profile's literal
+    (P10BC-R134: the version-1 file of base 12's round-off, 1.9000000000000001, was read as 1.9 by a snap that is gone)."""
     geo = {"O": [1.0, 2.0], "chord": [[1.0, 0.0], [0.0, 1.0]], "S": [[[0.0, 0.0], [5.0, 0.0]]], "z0": 0.0,
            "A": [[0.0, 0.0], [5.0, 0.0]], "B": [[5.0, 0.0], [5.0, 5.0]], "lab": [0, 2], "cond": [7, 0]}
-    v1 = dict(geo, version=1, kind="compound", model_kind="compound", R=1.9000000000000001, own=7, ground=[0], profile=PROFILE)
+    v1 = dict(geo, version=1, kind="compound", model_kind="compound", R=1.9, own=7, ground=[0], profile=PROFILE)
     v2 = dict(geo, problem_version=2, kind="corner-compound", key_digest="k" * 64, t_R=0.02, R=1.9, own=[7], ground=[0],
               zf=None, dz_R=None, profile=dict(zip(NAMES, PROFILE)), owned=[], members=[], substrate_side=-1, K=80,
               K_cause="NONE", K_grow=0.0, device={"mesh_sha256": "0" * 64, "config_sha256": "0" * 64})   # A of draft 7b

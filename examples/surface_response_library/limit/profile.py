@@ -129,6 +129,11 @@ PROCESS_OF_RECORD = Process(
     11.45,
     {"SA": Layer(0.002, 4.0), "MS": Layer(0.002, 11.45), "MA": Layer(0.002, 10.0)},
 )
+# THE MATCHING RADIUS R IN MICROMETRES (rulings P6-R93, P10BC-R134): the library radius of version 1; the product's class
+# statement reads at this radius only (palace/models/identificationv2statementstage.cpp, ProfileAccepted). A LITERAL, never
+# the result of an arithmetic: the builders' one definition; a problem or a store index whose R is not this double (type
+# and bits) is refused by the word MATCHING-RADIUS (devcut.entry).
+MATCHING_RADIUS_UM = 1.9
 
 
 @dataclass(frozen=True)
