@@ -14,11 +14,15 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2keys.hpp"
+#include "utils/npyarray.hpp"
 
 using namespace palace::identv2;
 namespace fs = std::filesystem;
@@ -242,4 +246,399 @@ TEST_CASE("IdentificationV2 keys THE K RECORD: one mode count, the file's cause 
   }
   // A claim with no segment longer than 1e-9 um has no box: refused by name.
   CHECK_THROWS_AS(KRecordOf({{{1.0, 1.0}, {1.0, 1.0}}}, O, M, 2.0), std::invalid_argument);
+}
+
+// Commit a1 (3): THE PROBLEMS (note 3.3, 3.4; tests L13, L7 (a1 part), L15 (planted part);
+// rulings P6-R13, P6-R76 Q3, P6-R81). THE PLANTED CUTS of
+// test/data/identificationv2/problems (test/identificationv2/problems/record_problems.py:
+// base 13's problem.Problem on P5's 30 split layouts and one planted layout): the pieces,
+// labels and conductors exactly, maxdepth and dz to 1e-12 R, the readings AS A SET (M
+// within 1e-12, O within 1e-12 um; an isotropic window's first axis is the library
+// routine's, so there only the frames of its segments' directions are compared), their
+// pieces and S to 1e-12 R, every probe's edge distance to 1e-12 R and its occupancy and
+// conductor exactly off the edges (distance > 1e-9 R).
+namespace
+{
+namespace npy = palace::npy;
+using NpzArrays = std::map<std::string, npy::NpyArray>;
+
+std::vector<double> F64(const NpzArrays &a, const char *k)
+{
+  return npy::Float64Values(a.at(k));
+}
+std::vector<std::int32_t> I32(const NpzArrays &a, const char *k)
+{
+  return npy::Int32Values(a.at(k));
+}
+std::vector<std::uint8_t> U8(const NpzArrays &a, const char *k)
+{
+  return npy::UInt8Values(a.at(k));
+}
+
+// The kept chains of a layout in P5's recorded form (the split fixtures' ch_* arrays).
+struct RecordedChains
+{
+  std::vector<split::SplitChain> chains;
+  std::vector<std::int32_t> cond_of_subedge;
+  std::vector<double> layer_z;
+};
+RecordedChains ReadChains(const NpzArrays &a)
+{
+  RecordedChains r;
+  const auto xo = I32(a, "ch_x_off"), qo = I32(a, "ch_q_off"), lay = I32(a, "ch_layer"),
+             so = I32(a, "ch_seg_off"), se = I32(a, "ch_seg_subedge");
+  const auto x = F64(a, "ch_x"), q = F64(a, "ch_q"), nm = F64(a, "ch_nmetal0");
+  const auto loop = U8(a, "ch_loop");
+  for (std::size_t c = 0; c + 1 < xo.size(); c++)
+  {
+    split::SplitChain ch;
+    ch.loop = loop[c] != 0;
+    for (auto k = xo[c]; k < xo[c + 1]; k++)
+    {
+      ch.x.push_back({x[3 * k], x[3 * k + 1], x[3 * k + 2]});
+    }
+    ch.q.assign(q.begin() + qo[c], q.begin() + qo[c + 1]);
+    ch.layer = lay[c];
+    ch.n_metal0 = {nm[3 * c], nm[3 * c + 1], nm[3 * c + 2]};
+    ch.seg_subedge.assign(se.begin() + so[c], se.begin() + so[c + 1]);
+    r.chains.push_back(std::move(ch));
+  }
+  r.cond_of_subedge = I32(a, "dc_subedge");
+  r.layer_z = F64(a, "layer_z");
+  return r;
+}
+
+// Every layer's sheet, by its index.
+std::vector<PlanSheet> SheetsOf(const RecordedChains &r)
+{
+  std::vector<PlanSheet> out;
+  for (std::size_t l = 0; l < r.layer_z.size(); l++)
+  {
+    out.push_back(
+        SheetOf(r.chains, r.cond_of_subedge, static_cast<std::int32_t>(l), r.layer_z[l]));
+  }
+  return out;
+}
+const PlanSheet *SheetAt(const std::vector<PlanSheet> &sheets, double z)
+{
+  for (const PlanSheet &s : sheets)
+  {
+    if (s.z == z)
+    {
+      return &s;
+    }
+  }
+  return nullptr;
+}
+}  // namespace
+
+namespace
+{
+// The planted problems of one fixture (record_problems.py's Rows): the CutProblem's fields
+// and the reference's outputs, flat with CSR offsets.
+struct PlantedProblems
+{
+  std::vector<std::uint8_t> family, kind, cause, lab;
+  std::vector<std::int32_t> S_off, S_node_off, cut_off, cond, own_off, own, keep, keep_off,
+      read_off, occ, oc;
+  std::vector<double> z0, zf, dz, O, S_xy, a, b, maxdepth, r_O, r_M, r_a, r_b, r_s, r_dn;
+  explicit PlantedProblems(const NpzArrays &z)
+    : family(U8(z, "pb_family")), kind(U8(z, "pb_kind")), cause(U8(z, "pb_cause")),
+      lab(U8(z, "pb_cut_lab")), S_off(I32(z, "pb_S_off")),
+      S_node_off(I32(z, "pb_S_node_off")), cut_off(I32(z, "pb_cut_off")),
+      cond(I32(z, "pb_cut_cond")), own_off(I32(z, "pb_own_off")), own(I32(z, "pb_own")),
+      keep(I32(z, "pb_keep")), keep_off(I32(z, "pb_keep_off")),
+      read_off(I32(z, "pb_read_off")), occ(I32(z, "pb_r_occ")), oc(I32(z, "pb_r_oc")),
+      z0(F64(z, "pb_z0")), zf(F64(z, "pb_zf")), dz(F64(z, "pb_dz")), O(F64(z, "pb_O")),
+      S_xy(F64(z, "pb_S_xy")), a(F64(z, "pb_cut_a")), b(F64(z, "pb_cut_b")),
+      maxdepth(F64(z, "pb_maxdepth")), r_O(F64(z, "pb_r_O")), r_M(F64(z, "pb_r_M")),
+      r_a(F64(z, "pb_r_a")), r_b(F64(z, "pb_r_b")), r_s(F64(z, "pb_r_s")),
+      r_dn(F64(z, "pb_r_dn"))
+  {
+  }
+  std::size_t size() const { return family.size(); }
+  // Problem p as P5 hands it (identification units = um here: to_um 1).
+  split::CutProblem Cut(std::size_t p, double R) const
+  {
+    split::CutProblem cp;
+    cp.family = family[p];
+    for (auto j = S_off[p]; j < S_off[p + 1]; j++)
+    {
+      auto &poly = cp.S.emplace_back();
+      for (auto n = S_node_off[j]; n < S_node_off[j + 1]; n++)
+      {
+        poly.push_back({S_xy[2 * n], S_xy[2 * n + 1]});
+      }
+    }
+    cp.z0 = z0[p];
+    cp.zf = zf[p];
+    cp.dz_R = std::isnan(zf[p]) ? 0.0 : std::abs(zf[p] - z0[p]) / R;
+    for (auto k = cut_off[p]; k < cut_off[p + 1]; k++)
+    {
+      cp.A.push_back({a[2 * k], a[2 * k + 1]});
+      cp.B.push_back({b[2 * k], b[2 * k + 1]});
+      cp.lab.push_back(static_cast<std::int8_t>(lab[k]));
+      cp.cond.push_back(cond[k]);
+    }
+    cp.own.assign(own.begin() + own_off[p], own.begin() + own_off[p + 1]);
+    cp.refused_own_count = cp.own.size() > 2;
+    cp.to_um = 1.0;
+    return cp;
+  }
+  // The reference's reading i (of the fixture's flat list) matches reading r of ours: the
+  // frame within 1e-12 and O within 1e-12 um.
+  bool Same(std::size_t i, const Reading3D &r) const
+  {
+    bool same = std::abs(r.O[0] - r_O[2 * i]) <= 1e-12 &&
+                std::abs(r.O[1] - r_O[2 * i + 1]) <= 1e-12;
+    for (int k = 0; k < 4; k++)
+    {
+      same = same && std::abs(r.M[k] - r_M[4 * i + k]) <= 1e-12;
+    }
+    return same;
+  }
+};
+}  // namespace
+
+TEST_CASE("IdentificationV2 keys THE PROBLEMS: base 13's Problem on planted cuts (L13)",
+          "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  std::vector<fs::path> files;
+  for (const auto &e : fs::directory_iterator(dir / "problems"))
+  {
+    if (e.path().extension() == ".npz")
+    {
+      files.push_back(e.path());
+    }
+  }
+  std::sort(files.begin(), files.end());
+  REQUIRE(files.size() == 31);
+  std::size_t windows = 0, corners = 0, readings = 0, isotropic = 0, probes = 0, edge = 0,
+              origin = 0;
+  for (const fs::path &file : files)
+  {
+    const std::string name = file.filename().string();
+    INFO(name);
+    const NpzArrays z = npy::ReadNpz(file);
+    const bool planted = name == "problems-planted.npz";
+    const RecordedChains rc = ReadChains(
+        planted ? z : npy::ReadNpz(dir / "split" / ("layout-" + name.substr(9))));
+    const double R = F64(z, "meta")[0];
+    const std::vector<PlanSheet> sheets = SheetsOf(rc);
+    // The sheets: the reference's segments, conductors and metal sides bit for bit.
+    const auto sz = F64(z, "sh_z"), sa = F64(z, "sh_a"), sb = F64(z, "sh_b");
+    const auto so = I32(z, "sh_off"), sc = I32(z, "sh_c"), ss = I32(z, "sh_side");
+    for (std::size_t s = 0; s < sz.size(); s++)
+    {
+      const PlanSheet *sh = SheetAt(sheets, sz[s]);
+      REQUIRE(sh != nullptr);
+      REQUIRE(sh->seg.size() == static_cast<std::size_t>(so[s + 1] - so[s]));
+      for (std::size_t k = 0; k < sh->seg.size(); k++)
+      {
+        const std::size_t g = so[s] + k;
+        CHECK(sh->seg[k] ==
+              std::array<double, 4>{sa[2 * g], sa[2 * g + 1], sb[2 * g], sb[2 * g + 1]});
+        CHECK(sh->cond[k] == sc[g]);
+        CHECK(sh->side[k] == ss[g]);
+      }
+    }
+    const PlantedProblems pp(z);
+    std::size_t ab = 0, sn = 0;
+    for (std::size_t p = 0; p < pp.size(); p++)
+    {
+      const split::CutProblem cp = pp.Cut(p, R);
+      ProblemInputs in;
+      in.kind = pp.kind[p];
+      in.corner_O = {pp.O[2 * p], pp.O[2 * p + 1]};
+      in.own = SheetAt(sheets, cp.z0);
+      in.facing = std::isnan(cp.zf) ? nullptr : SheetAt(sheets, cp.zf);
+      in.R = R;
+      Problem3D got;
+      const ProblemCause cause = ProblemOf(cp, in, got);
+      REQUIRE(cause ==
+              (pp.cause[p] == 0 ? ProblemCause::kFormed : ProblemCause::kOwnCount));
+      const std::size_t nk = pp.keep_off[p + 1] - pp.keep_off[p];
+      const std::size_t ns = pp.S_node_off[pp.S_off[p + 1]] - pp.S_node_off[pp.S_off[p]];
+      const std::size_t r0 = pp.read_off[p], r1 = pp.read_off[p + 1];
+      if (cause != ProblemCause::kFormed)
+      {
+        continue;
+      }
+      (cp.family == split::kFamilyWindow ? windows : corners)++;
+      readings += r1 - r0;
+      REQUIRE(got.lab.size() == nk);
+      for (std::size_t k = 0; k < nk; k++)
+      {
+        const std::size_t c = pp.cut_off[p] + pp.keep[pp.keep_off[p] + k];
+        CHECK(got.lab[k] == pp.lab[c]);
+        CHECK(got.cond[k] == pp.cond[c]);
+        CHECK(std::abs(got.maxdepth[k] - pp.maxdepth[pp.keep_off[p] + k]) <= 1e-12);
+      }
+      CHECK(((std::isnan(got.dz) && std::isnan(pp.dz[p])) ||
+             std::abs(got.dz - pp.dz[p]) <= 1e-12));
+      CHECK(got.kind == pp.kind[p]);
+      CHECK(got.own == cp.own);
+      CHECK(got.ground.empty());
+      CHECK((got.k.K == kOneModeCount && got.k.cause == KCause::kUndecided));
+      // An isotropic window: the first axis (its four frames) is the library routine's.
+      const bool iso = cp.family == split::kFamilyWindow && r1 - r0 > 4;
+      isotropic += iso;
+      const std::size_t skip = iso ? 4 : 0;
+      if (!iso)
+      {
+        CHECK(got.readings.size() == r1 - r0);
+      }
+      for (std::size_t i = r0 + skip; i < r1; i++)
+      {
+        std::size_t j = skip;
+        while (j < got.readings.size() && !pp.Same(i, got.readings[j]))
+        {
+          j++;
+        }
+        REQUIRE(j < got.readings.size());
+        const Reading3D &r = got.readings[j];
+        REQUIRE(r.a.size() == 2 * nk);
+        for (std::size_t k = 0; k < 2 * nk; k++)
+        {
+          CHECK(std::abs(r.a[k] - pp.r_a[2 * ab + 2 * (i - r0) * nk + k]) <= 1e-12);
+          CHECK(std::abs(r.b[k] - pp.r_b[2 * ab + 2 * (i - r0) * nk + k]) <= 1e-12);
+        }
+        REQUIRE(r.s.size() == 2 * ns);
+        for (std::size_t k = 0; k < 2 * ns; k++)
+        {
+          CHECK(std::abs(r.s[k] - pp.r_s[2 * sn + 2 * (i - r0) * ns + k]) <= 1e-12);
+        }
+        for (int k = 0; k < 2 * kProbeCount; k++)
+        {
+          const double want = pp.r_dn[2 * kProbeCount * i + k];
+          CHECK(((std::isinf(want) && std::isinf(r.dn[k])) ||
+                 std::abs(r.dn[k] - want) <= 1e-12));
+          probes++;
+          if (!(want > 1e-9 && r.dn[k] > 1e-9))
+          {
+            (k == 2 * (kProbeCount - 1) ? origin : edge)++;  // the origin on S: on its edge
+            continue;
+          }
+          CHECK(r.occ[k] == pp.occ[2 * kProbeCount * i + k]);
+          CHECK(r.oc[k] == pp.oc[2 * kProbeCount * i + k]);
+        }
+      }
+      ab += (r1 - r0) * nk;
+      sn += (r1 - r0) * ns;
+    }
+  }
+  CHECK(windows == 931);
+  CHECK(corners == 153);
+  CHECK(readings == 4034);
+  CHECK(isotropic == 1);
+  CHECK(probes == 50 * (readings - 4));  // the isotropic window's first axis not compared
+  INFO("probes compared " << probes << ", on an edge (not decided): the origin " << origin
+                          << ", the others " << edge);
+  CHECK(edge < probes / 1000);
+}
+
+TEST_CASE(
+    "IdentificationV2 keys THE PROBLEMS: cuts without a problem, by cause (L15 planted)",
+    "[identificationv2][Serial]")
+{
+  const NpzArrays z = npy::ReadNpz(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                                   "problems" / "problems-planted.npz");
+  const RecordedChains rc = ReadChains(z);
+  const std::vector<PlanSheet> sheets = SheetsOf(rc);
+  const PlantedProblems pp(z);
+  const double R = 1.9;
+  ProblemInputs in;
+  in.own = SheetAt(sheets, 0.0);
+  in.facing = SheetAt(sheets, 5.0);
+  in.R = R;
+  Problem3D out;
+  REQUIRE(ProblemOf(pp.Cut(0, R), in, out) == ProblemCause::kFormed);
+  // Three or more own conductors (P5's refusal): OWN-COUNT, no problem.
+  split::CutProblem own3 = pp.Cut(0, R);
+  own3.refused_own_count = true;
+  CHECK(ProblemOf(own3, in, out) == ProblemCause::kOwnCount);
+  CHECK(out.readings.empty());
+  // A loop model's corner: LOOP-KIND (ruling P6-R81, case 0).
+  const split::CutProblem corner = pp.Cut(6, R);
+  REQUIRE(corner.family == split::kFamilyCorner);
+  ProblemInputs loop = in;
+  loop.loop_model = true;
+  CHECK(ProblemOf(corner, loop, out) == ProblemCause::kLoopKind);
+  // A corner whose S returns to its start (no chord), an S of segments of 1e-9 R or less.
+  split::CutProblem closed = corner;
+  closed.S[0].push_back(closed.S[0].front());
+  CHECK(ProblemOf(closed, in, out) == ProblemCause::kDegenerateS);
+  split::CutProblem tiny = pp.Cut(0, R);
+  tiny.S = {{{1.0, 1.0}, {1.0 + 0.5e-9 * R, 1.0}}};
+  CHECK(ProblemOf(tiny, in, out) == ProblemCause::kDegenerateS);
+  // A missing sheet is an input error.
+  ProblemInputs none = in;
+  none.facing = nullptr;
+  CHECK_THROWS_AS(ProblemOf(pp.Cut(0, R), none, out), std::invalid_argument);
+  // A corner's O: its chain at (ga + gb) / 2 (the reference's member row xy).
+  split::CornerMember m;
+  m.chain = 0;
+  m.ga = 23.0;
+  m.gb = 25.0;
+  CHECK(CornerOrigin(rc.chains[0], m) == std::array<double, 2>{24.0, 0.0});
+}
+
+TEST_CASE("IdentificationV2 keys THE PROBLEMS: conductor names and the chains' order (L7)",
+          "[identificationv2][Serial]")
+{
+  // The planted layout's problems with the conductors renamed (0 7, 1 5, 2 9, 3 4) and the
+  // chains in reverse order: the same problems to the bit, the names mapped.
+  const NpzArrays z = npy::ReadNpz(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                                   "problems" / "problems-planted.npz");
+  const RecordedChains rc = ReadChains(z);
+  const std::array<std::int32_t, 4> name = {7, 5, 9, 4};
+  RecordedChains rn = rc;
+  std::reverse(rn.chains.begin(), rn.chains.end());
+  for (auto &c : rn.cond_of_subedge)
+  {
+    c = c < 0 ? c : name[c];
+  }
+  const std::vector<PlanSheet> sa = SheetsOf(rc), sb = SheetsOf(rn);
+  const PlantedProblems pp(z);
+  for (std::size_t p = 0; p < pp.size(); p++)
+  {
+    INFO("problem " << p);
+    const split::CutProblem ca = pp.Cut(p, 1.9);
+    split::CutProblem cb = ca;
+    for (auto &c : cb.cond)
+    {
+      c = c < 0 ? c : name[c];
+    }
+    for (auto &c : cb.own)
+    {
+      c = name[c];
+    }
+    std::sort(cb.own.begin(), cb.own.end());
+    ProblemInputs ia, ib;
+    ia.kind = ib.kind = pp.kind[p];
+    ia.corner_O = ib.corner_O = {pp.O[2 * p], pp.O[2 * p + 1]};
+    ia.R = ib.R = 1.9;
+    ia.own = SheetAt(sa, ca.z0);
+    ib.own = SheetAt(sb, ca.z0);
+    ia.facing = SheetAt(sa, ca.zf);
+    ib.facing = SheetAt(sb, ca.zf);
+    Problem3D a, b;
+    REQUIRE(ProblemOf(ca, ia, a) == ProblemCause::kFormed);
+    REQUIRE(ProblemOf(cb, ib, b) == ProblemCause::kFormed);
+    CHECK(a.lab == b.lab);
+    CHECK(a.maxdepth == b.maxdepth);
+    REQUIRE(a.readings.size() == b.readings.size());
+    for (std::size_t i = 0; i < a.readings.size(); i++)
+    {
+      const Reading3D &x = a.readings[i], &y = b.readings[i];
+      CHECK((x.M == y.M && x.O == y.O && x.a == y.a && x.b == y.b && x.s == y.s));
+      CHECK((x.occ == y.occ && x.dn == y.dn));
+      for (int k = 0; k < 2 * kProbeCount; k++)
+      {
+        CHECK(y.oc[k] == (x.oc[k] < 0 ? x.oc[k] : name[x.oc[k]]));
+      }
+    }
+    CHECK((a.k.box == b.k.box && a.k.frame_M == b.k.frame_M));
+  }
 }

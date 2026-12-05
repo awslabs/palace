@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
+#include <queue>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -409,6 +411,443 @@ KRecord KRecordOf(const std::vector<std::vector<std::array<double, 2>>> &S_um,
     }
   }
   return k;
+}
+
+namespace
+{
+// The reference's seg_dist (problem.py:31-36): the distance from (px, py) to the segment s.
+double PointSegment(double px, double py, const std::array<double, 4> &s)
+{
+  const double dx = s[2] - s[0], dy = s[3] - s[1];
+  const double L2 = std::max(dx * dx + dy * dy, 1e-300);
+  const double t = std::clamp(((px - s[0]) * dx + (py - s[1]) * dy) / L2, 0.0, 1.0);
+  const double qx = px - (s[0] + t * dx), qy = py - (s[1] + t * dy);
+  return std::sqrt(qx * qx + qy * qy);
+}
+// The distance from (px, py) to a box (0 inside it): a lower bound of its segments'.
+double BoxDistance(double px, double py, const std::array<double, 4> &b)
+{
+  const double dx = std::max({b[0] - px, 0.0, px - b[2]});
+  const double dy = std::max({b[1] - py, 0.0, py - b[3]});
+  return std::sqrt(dx * dx + dy * dy);
+}
+// The tree over sheet.order[lo, hi) (node `at`): its box; split at the median of the boxes'
+// centres along the box's longer side (ties by the segment's index) above kSheetLeaf.
+void BuildTree(PlanSheet &s, std::int32_t at, std::int32_t lo, std::int32_t hi)
+{
+  std::array<double, 4> b = {
+      std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+  for (std::int32_t k = lo; k < hi; k++)
+  {
+    const auto &q = s.seg[s.order[k]];
+    b = {std::min({b[0], q[0], q[2]}), std::min({b[1], q[1], q[3]}),
+         std::max({b[2], q[0], q[2]}), std::max({b[3], q[1], q[3]})};
+  }
+  s.tree[at].box = b;
+  s.tree[at].lo = lo;
+  s.tree[at].hi = hi;
+  if (hi - lo <= kSheetLeaf)
+  {
+    return;
+  }
+  const int axis = (b[2] - b[0] >= b[3] - b[1]) ? 0 : 1;
+  const std::int32_t mid = lo + (hi - lo) / 2;
+  auto centre = [&](std::int32_t k) { return s.seg[k][axis] + s.seg[k][axis + 2]; };
+  std::nth_element(s.order.begin() + lo, s.order.begin() + mid, s.order.begin() + hi,
+                   [&](std::int32_t u, std::int32_t v)
+                   { return std::make_pair(centre(u), u) < std::make_pair(centre(v), v); });
+  const auto left = static_cast<std::int32_t>(s.tree.size());
+  s.tree.resize(s.tree.size() + 2);
+  s.tree[at].left = left;
+  s.tree[at].right = left + 1;
+  BuildTree(s, left, lo, mid);
+  BuildTree(s, left + 1, mid, hi);
+}
+}  // namespace
+
+PlanSheet SheetOf(const std::vector<split::SplitChain> &chains,
+                  const std::vector<std::int32_t> &conductor_of_subedge, std::int32_t layer,
+                  double z)
+{
+  PlanSheet s;
+  s.z = z;
+  for (const split::SplitChain &c : chains)
+  {
+    const std::size_t n = c.x.size();
+    if (c.layer != layer || n < 2)
+    {
+      continue;
+    }
+    const double ux = c.x[1][0] - c.x[0][0], uy = c.x[1][1] - c.x[0][1];
+    const std::int8_t side = (ux * c.n_metal0[1] - uy * c.n_metal0[0] > 0.0) ? 1 : -1;
+    if (c.seg_subedge.size() != (c.loop ? n : n - 1))
+    {
+      throw std::invalid_argument("SheetOf: a chain's seg_subedge is not one per segment");
+    }
+    for (std::size_t k = 0; k < (c.loop ? n : n - 1); k++)
+    {
+      const split::Point3 &a = c.x[k], &b = c.x[(k + 1) % n];
+      if (a[0] == b[0] && a[1] == b[1])
+      {
+        continue;
+      }
+      const std::int64_t e = c.seg_subedge[k];
+      s.seg.push_back({a[0], a[1], b[0], b[1]});
+      s.cond.push_back(e >= 0 ? conductor_of_subedge.at(e) : -1);
+      s.side.push_back(side);
+    }
+  }
+  s.order.resize(s.seg.size());
+  for (std::size_t k = 0; k < s.seg.size(); k++)
+  {
+    s.order[k] = static_cast<std::int32_t>(k);
+  }
+  s.tree.resize(1);
+  BuildTree(s, 0, 0, static_cast<std::int32_t>(s.seg.size()));
+  return s;
+}
+
+ProbeRead ReadProbe(const PlanSheet &s, const std::array<double, 2> &x, double R)
+{
+  ProbeRead out;
+  out.d = std::numeric_limits<double>::infinity();
+  if (s.seg.empty())
+  {
+    return out;
+  }
+  // Best first over the tree; a node is opened while its box lies within the tie bound of
+  // the nearest segment met so far (the bound taken twice: a margin for the box's
+  // rounding).
+  const auto bound = [R](double d) { return d * (1.0 + 1e-9) + 1e-12 * R; };
+  using Item = std::pair<double, std::int32_t>;
+  std::vector<Item> met;  // (d, segment), every segment of an opened leaf
+  std::priority_queue<Item, std::vector<Item>, std::greater<Item>> open;
+  open.emplace(BoxDistance(x[0], x[1], s.tree[0].box), 0);
+  while (!open.empty() && open.top().first <= bound(bound(out.d)))
+  {
+    const PlanSheetNode &nd = s.tree[open.top().second];
+    open.pop();
+    if (nd.left >= 0)
+    {
+      open.emplace(BoxDistance(x[0], x[1], s.tree[nd.left].box), nd.left);
+      open.emplace(BoxDistance(x[0], x[1], s.tree[nd.right].box), nd.right);
+      continue;
+    }
+    for (std::int32_t k = nd.lo; k < nd.hi; k++)
+    {
+      met.emplace_back(PointSegment(x[0], x[1], s.seg[s.order[k]]), s.order[k]);
+      out.d = std::min(out.d, met.back().first);
+    }
+  }
+  // The tie (P6-R81) in the sheet's order; its signed offsets' CR-SUM decides the side.
+  std::sort(met.begin(), met.end(),
+            [](const Item &u, const Item &v) { return u.second < v.second; });
+  const double tie = bound(out.d);
+  std::vector<double> c;
+  std::int32_t first = -1;
+  for (const auto &[d, i] : met)
+  {
+    const auto &q = s.seg[i];
+    const double ux = q[2] - q[0], uy = q[3] - q[1];
+    if (d <= tie)
+    {
+      c.push_back(s.side[i] * ((ux * (x[1] - q[1]) - uy * (x[0] - q[0])) /
+                               std::sqrt(ux * ux + uy * uy)));
+    }
+    if (first < 0 && d == out.d)
+    {
+      first = i;
+    }
+  }
+  out.metal = CrSum(c) > 0.0;
+  out.cond = out.metal ? s.cond[first] : -1;
+  return out;
+}
+
+namespace
+{
+// The reference's _seg_seg (modelkey.py:87-108) of segments p and q: 0 where they cross,
+// else the least of the four end-to-segment distances.
+double SegSeg(const std::array<double, 4> &p, const std::array<double, 4> &q)
+{
+  const double rx = p[2] - p[0], ry = p[3] - p[1], sx = q[2] - q[0], sy = q[3] - q[1];
+  const double den = rx * sy - ry * sx, wx = q[0] - p[0], wy = q[1] - p[1];
+  if (den != 0.0)
+  {
+    const double tp = (wx * sy - wy * sx) / den, tq = (wx * ry - wy * rx) / den;
+    if (tp >= 0.0 && tp <= 1.0 && tq >= 0.0 && tq <= 1.0)
+    {
+      return 0.0;
+    }
+  }
+  return std::min({PointSegment(q[0], q[1], p), PointSegment(q[2], q[3], p),
+                   PointSegment(p[0], p[1], q), PointSegment(p[2], p[3], q)});
+}
+// The plan distance of a piece to the polylines S (_segs_to_poly; a one-node polyline a
+// point).
+double PieceToS(const std::array<double, 4> &q,
+                const std::vector<std::vector<split::Point2>> &S)
+{
+  double d = std::numeric_limits<double>::infinity();
+  for (const auto &s : S)
+  {
+    if (s.size() == 1)
+    {
+      d = std::min(d, PointSegment(s[0][0], s[0][1], q));
+    }
+    for (std::size_t k = 0; k + 1 < s.size(); k++)
+    {
+      d = std::min(d, SegSeg({s[k][0], s[k][1], s[k + 1][0], s[k + 1][1]}, q));
+    }
+  }
+  return d;
+}
+// A frame (rows e1, e2) of the unit axis (ex, ey): e1 scaled by s1, e2 = e1 turned by +90
+// deg (e3 x e1) scaled by s2.
+std::array<double, 4> FrameOf(double ex, double ey, double s1, double s2)
+{
+  return {s1 * ex, s1 * ey, s2 * -ey, s2 * ex};
+}
+// A window's origin and frames (ProblemOf's statement; the reference's window_frames and
+// dedup._frames with the sheet normal +z); isotropic as its moment's test decides.
+struct WindowFrameSet
+{
+  std::array<double, 2> O = {};
+  std::vector<std::array<double, 4>> M;
+  bool isotropic = false;
+};
+WindowFrameSet WindowFrames(const std::vector<std::vector<split::Point2>> &S)
+{
+  std::vector<std::array<double, 4>> seg;
+  for (const auto &s : S)
+  {
+    for (std::size_t k = 0; k + 1 < s.size(); k++)
+    {
+      seg.push_back({s[k][0], s[k][1], s[k + 1][0], s[k + 1][1]});
+    }
+  }
+  std::vector<double> L, mx, my, xx, xy, yy;
+  for (const auto &q : seg)
+  {
+    const double dx = q[2] - q[0], dy = q[3] - q[1];
+    L.push_back(std::sqrt(dx * dx + dy * dy));
+    mx.push_back((q[0] + q[2]) / 2.0 * L.back());
+    my.push_back((q[1] + q[3]) / 2.0 * L.back());
+  }
+  WindowFrameSet out;
+  const double W = std::max(CrSum(L), 1e-300);
+  out.O = {CrSum(mx) / W, CrSum(my) / W};
+  for (std::size_t k = 0; k < seg.size(); k++)
+  {
+    const double ax = seg[k][0] - out.O[0], ay = seg[k][1] - out.O[1],
+                 bx = seg[k][2] - out.O[0], by = seg[k][3] - out.O[1], l = L[k];
+    xx.push_back(l * (ax * ax + bx * bx + 0.5 * (ax * bx + bx * ax)) / 3.0);
+    xy.push_back(l * (ax * ay + bx * by + 0.5 * (ax * by + bx * ay)) / 3.0);
+    yy.push_back(l * (ay * ay + by * by + 0.5 * (ay * by + by * ay)) / 3.0);
+  }
+  const double sxx = CrSum(xx), sxy = CrSum(xy), syy = CrSum(yy);
+  const double h = (sxx - syy) / 2.0, r = std::sqrt(h * h + sxy * sxy);
+  const double w2 = (sxx + syy) / 2.0 + r;
+  out.isotropic = 2.0 * r <= 1e-6 * std::max(std::abs(w2), 1e-300);
+  const std::array<double, 2> v = {w2 - syy, sxy}, u = {sxy, w2 - sxx};
+  const double nv = v[0] * v[0] + v[1] * v[1], nu = u[0] * u[0] + u[1] * u[1];
+  const std::array<double, 2> &e = nv >= nu ? v : u;
+  const double ne = std::sqrt(std::max(nv, nu));
+  std::vector<std::array<double, 2>> axes = {
+      ne > 0.0 ? std::array<double, 2>{e[0] / ne, e[1] / ne}
+               : std::array<double, 2>{1.0, 0.0}};
+  for (std::size_t k = 0; out.isotropic && k < seg.size(); k++)
+  {
+    const double dx = seg[k][2] - seg[k][0], dy = seg[k][3] - seg[k][1];
+    const double nd = std::sqrt(dx * dx + dy * dy);
+    const bool fresh =
+        nd > 0.0 &&
+        std::all_of(
+            axes.begin(), axes.end(), [&](const std::array<double, 2> &q)
+            { return std::abs(std::abs(dx * q[0] + dy * q[1]) / nd - 1.0) > 1e-9; });
+    if (fresh)
+    {
+      axes.push_back({dx / nd, dy / nd});
+    }
+  }
+  std::vector<std::array<double, 4>> seen;
+  for (const auto &a : axes)
+  {
+    for (const double s1 : {1.0, -1.0})
+    {
+      for (const double s2 : {1.0, -1.0})
+      {
+        const std::array<double, 4> M = FrameOf(a[0], a[1], s1, s2);
+        std::array<double, 4> key;
+        std::transform(M.begin(), M.end(), key.begin(),
+                       [](double x) { return std::nearbyint(x * 1e9) / 1e9; });
+        if (std::find(seen.begin(), seen.end(), key) == seen.end())
+        {
+          seen.push_back(key);
+          out.M.push_back(M);
+        }
+      }
+    }
+  }
+  return out;
+}
+}  // namespace
+
+std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
+                                   const split::CornerMember &member)
+{
+  const split::Point3 p = split::ChainPosition(chain, 0.5 * (member.ga + member.gb));
+  return {p[0], p[1]};
+}
+
+ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Problem3D &out)
+{
+  out = Problem3D{};
+  if (cp.refused_own_count)
+  {
+    return ProblemCause::kOwnCount;
+  }
+  if (cp.family == split::kFamilyCorner && in.loop_model)
+  {
+    return ProblemCause::kLoopKind;
+  }
+  const bool facing = !std::isnan(cp.zf);
+  if (in.own == nullptr || (facing && in.facing == nullptr) || cp.S.empty() ||
+      !(in.R > 0.0))
+  {
+    throw std::invalid_argument("ProblemOf: a sheet, S or R is missing");
+  }
+  const double R = in.R, to_um = cp.to_um, R_um = R * to_um, cut_R = 3.0 + kCutPadUm / R_um;
+  const auto length = [](double ax, double ay, double bx, double by)
+  { return std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)); };
+  bool long_segment = false;
+  for (const auto &s : cp.S)
+  {
+    for (std::size_t k = 0; k + 1 < s.size(); k++)
+    {
+      const double l = length(s[k][0], s[k][1], s[k + 1][0], s[k + 1][1]);
+      long_segment = long_segment || l > 1e-9 * R;
+    }
+  }
+  const split::Point2 &f = cp.S.front().front(), &g = cp.S.front().back();
+  if (!long_segment || (cp.family == split::kFamilyCorner && f[0] == g[0] && f[1] == g[1]))
+  {
+    return ProblemCause::kDegenerateS;
+  }
+  // The kept pieces (longer than 1e-9 R) with P5's labels and conductors, and their depths.
+  std::vector<std::array<double, 4>> piece;
+  for (std::size_t k = 0; k < cp.A.size(); k++)
+  {
+    if (length(cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]) > 1e-9 * R)
+    {
+      piece.push_back({cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]});
+      out.lab.push_back(static_cast<std::uint8_t>(cp.lab[k]));
+      out.cond.push_back(cp.cond[k]);
+      out.maxdepth.push_back(cut_R - PieceToS(piece.back(), cp.S) / R);
+    }
+  }
+  out.kind = in.kind;
+  out.profile = in.profile;
+  out.dz = facing ? cp.dz_R : std::numeric_limits<double>::quiet_NaN();
+  out.cut_R = cut_R;
+  out.own = cp.own;
+  // A reading (3.4): the pieces and S in the frame (R; reversed under a reflection), then
+  // the probes' occupancy per sheet (0 own, 1 facing) at O + R (x e1 + y e2).
+  const auto read = [&](const std::array<double, 2> &O, const std::array<double, 4> &M)
+  {
+    Reading3D r;
+    r.O = {O[0] * to_um, O[1] * to_um};
+    r.M = M;
+    const bool rev = M[0] * M[3] - M[1] * M[2] < 0.0;
+    const auto tf = [&](double x, double y, std::vector<double> &to)
+    {
+      to.push_back(((x - O[0]) * M[0] + (y - O[1]) * M[1]) / R);
+      to.push_back(((x - O[0]) * M[2] + (y - O[1]) * M[3]) / R);
+    };
+    for (const auto &q : piece)
+    {
+      tf(q[rev ? 2 : 0], q[rev ? 3 : 1], r.a);
+      tf(q[rev ? 0 : 2], q[rev ? 1 : 3], r.b);
+    }
+    r.s_off.push_back(0);
+    for (const auto &s : cp.S)
+    {
+      for (std::size_t k = 0; k < s.size(); k++)
+      {
+        const split::Point2 &p = s[rev ? s.size() - 1 - k : k];
+        tf(p[0], p[1], r.s);
+      }
+      r.s_off.push_back(static_cast<std::int64_t>(r.s.size() / 2));
+    }
+    for (int k = 0; k < kProbeCount; k++)
+    {
+      const std::array<double, 2> pr = ProbePoint(k);
+      const std::array<double, 2> x = {O[0] + R * (pr[0] * M[0] + pr[1] * M[2]),
+                                       O[1] + R * (pr[0] * M[1] + pr[1] * M[3])};
+      for (int j = 0; j < 2; j++)
+      {
+        const PlanSheet *sheet = j == 0 ? in.own : (facing ? in.facing : nullptr);
+        const ProbeRead q = sheet ? ReadProbe(*sheet, x, R) : ProbeRead{};
+        const bool own = std::find(cp.own.begin(), cp.own.end(), q.cond) != cp.own.end();
+        r.occ[2 * k + j] = !sheet    ? kOccupancyUnread
+                           : q.metal ? static_cast<std::int8_t>(own ? kKindOwn : kKindOther)
+                                     : kOccupancySubstrate;
+        r.dn[2 * k + j] = sheet ? q.d / R : std::numeric_limits<double>::infinity();
+        r.oc[2 * k + j] = q.metal ? q.cond : -1;
+      }
+    }
+    return r;
+  };
+  // THE READINGS (3.3) and the K record about reading 0 (P6p's box record).
+  std::array<double, 2> O = in.corner_O;
+  std::vector<std::array<double, 4>> frames;
+  if (cp.family == split::kFamilyCorner)
+  {
+    const double dx = g[0] - f[0], dy = g[1] - f[1], n = std::sqrt(dx * dx + dy * dy);
+    frames = {FrameOf(dx / n, dy / n, 1.0, 1.0), FrameOf(dx / n, dy / n, -1.0, 1.0)};
+  }
+  else
+  {
+    WindowFrameSet w = WindowFrames(cp.S);
+    O = w.O;
+    frames = std::move(w.M);
+  }
+  for (const auto &M : frames)
+  {
+    out.readings.push_back(read(O, M));
+  }
+  std::vector<double> ab_um;
+  for (const auto &q : piece)
+  {
+    ab_um.insert(ab_um.end(), {q[0] * to_um, q[1] * to_um, q[2] * to_um, q[3] * to_um});
+  }
+  std::vector<std::vector<std::array<double, 2>>> S_um;
+  for (const auto &s : cp.S)
+  {
+    S_um.emplace_back();
+    for (const auto &p : s)
+    {
+      S_um.back().push_back({p[0] * to_um, p[1] * to_um});
+    }
+  }
+  const Reading3D &r0 = out.readings.front();
+  const FrameChoice fc = FrameF1(ab_um, out.lab, r0.O, r0.M, R_um);
+  try
+  {
+    out.k = KRecordOf(S_um, r0.O, fc.M, R_um);
+  }
+  catch (const std::invalid_argument &)  // S has no segment beyond the snap: no box
+  {
+    out = Problem3D{};
+    return ProblemCause::kDegenerateS;
+  }
+  const std::string failed = CheckProblem3D(out);
+  if (!failed.empty())
+  {
+    throw std::logic_error("ProblemOf: " + failed);
+  }
+  return ProblemCause::kFormed;
 }
 
 }  // namespace palace::identv2

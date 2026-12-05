@@ -552,7 +552,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     160, cause UNDECIDED; `FileKCause`). The builders' recipes move to `p10b-recipe-9` and
     `p10b-recipe-10` (the cut's frame). A shared synthetic fixture
     (`test/data/identificationv2/frame/`) is read bit for bit by the unit cases and the
-    builder's Python test; the eight plane images give one box.
+    builder's Python test; the eight plane images give one box. `identv2::ProblemOf`, the 3D
+    problem of a cut as package P5 hands it (note 3.3, 3.4; ruling P6-R81): its kept pieces
+    with their depths, its readings (a corner's chord frame and its mirror about its
+    member's point; a window's frames about its claim's principal axis, in a closed form
+    with correctly rounded sums, and about every segment's direction when the moment is
+    isotropic), per reading the 25 probes' occupancy on the whole sheets
+    (`identv2::SheetOf`, `identv2::ReadProbe`: each chain's own metal side, the tie in R)
+    and the K record; no problem, by a counted cause, for three or more own conductors, a
+    loop model (no kind holds one yet) or a degenerate claim. A synthetic fixture
+    (`test/data/identificationv2/problems/`: base 13's problem on planted cuts of P5's
+    split layouts) is read by the unit cases.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

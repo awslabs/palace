@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 #include "models/identificationv2problems.hpp"
+#include "models/identificationv2split.hpp"
 
 namespace palace::identv2
 {
@@ -102,6 +103,87 @@ FrameChoice FrameF1(std::span<const double> ab_um, std::span<const std::uint8_t>
 KRecord KRecordOf(const std::vector<std::vector<std::array<double, 2>>> &S_um,
                   const std::array<double, 2> &O, const std::array<double, 4> &M,
                   double R_um);
+// THE SHEET A PROBE READS (note 3.4; P2-R31): every kept segment of the chains of one layer
+// (identification units; per chain in its kept order, a loop's closing segment last; one of
+// length 0 dropped, as the reference's Layout), the conductor of the metal sub-edge under
+// it (-1 none) and its chain's metal side (+1: n_metal0 on the left of the first segment,
+// else -1); a tree of bounding boxes over the segments for the nearest-edge query (exact: a
+// subtree is skipped only when its box lies beyond the tie bound): node 0 the root, a
+// leaf's segments order[lo, hi), at most kSheetLeaf of them, an inner node's box its
+// children's.
+inline constexpr std::int32_t kSheetLeaf = 8;
+struct PlanSheetNode
+{
+  std::array<double, 4> box = {};  // x_min, y_min, x_max, y_max
+  std::int32_t lo = 0, hi = 0, left = -1, right = -1;
+};
+struct PlanSheet
+{
+  double z = 0.0;
+  std::vector<std::array<double, 4>> seg;  // x0, y0, x1, y1
+  std::vector<std::int32_t> cond;
+  std::vector<std::int8_t> side;
+  std::vector<PlanSheetNode> tree;
+  std::vector<std::int32_t> order;
+};
+PlanSheet SheetOf(const std::vector<split::SplitChain> &chains,
+                  const std::vector<std::int32_t> &conductor_of_subedge, std::int32_t layer,
+                  double z);
+// A PROBE ON A SHEET (base 13's Layout.occupancy with P2-R31; ruling P6-R81): d the
+// distance to the nearest segment; the segments TIED with it, d <= d_min (1 + 1e-9) + 1e-12
+// R; on the metal iff the correctly rounded sum (CR-SUM: its sign is the exact sum's) over
+// the tied segments of their signed offsets (cross product over length, times the chain's
+// side) is positive (the vertex's pseudo-normal); cond the conductor of the first nearest
+// segment in the sheet's order when on the metal, else -1. A sheet without a segment: d =
+// +inf.
+struct ProbeRead
+{
+  double d = 0.0;
+  bool metal = false;
+  std::int32_t cond = -1;
+};
+ProbeRead ReadProbe(const PlanSheet &sheet, const std::array<double, 2> &x, double R);
+// A CUT WITHOUT A PROBLEM, by cause (counted, never a stop): OWN-COUNT (P5's
+// refused_own_count), LOOP-KIND (a loop model: no kind holds it, ruling P6-R81 case 0),
+// S-DEGENERATE (S holds no segment longer than 1e-9 R, or a corner's chord is 0).
+enum class ProblemCause : std::uint8_t
+{
+  kFormed = 0,
+  kOwnCount = 1,
+  kLoopKind = 2,
+  kDegenerateS = 3
+};
+// What a problem needs beside its cut: the kind's code (a window's 3, P6-R76 Q3), a
+// corner's loop_model and O (CornerOrigin), the profile, the sheets (own; facing when cp.zf
+// is set) and R in identification units.
+struct ProblemInputs
+{
+  std::uint8_t kind = 3;
+  bool loop_model = false;
+  std::array<double, 2> corner_O = {};
+  std::array<double, 5> profile = {};
+  const PlanSheet *own = nullptr, *facing = nullptr;
+  double R = 0.0;
+};
+// A corner's O (note 3.3; the reference's member row xy): its chain at (ga + gb) / 2, plan.
+std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
+                                   const split::CornerMember &member);
+// THE 3D PROBLEM OF A CUT (note 3.1-3.4; base 13's problem.Problem): P5's fields as handed
+// (lab, cond, own; dz_R, NaN without a facing sheet); pieces of length <= 1e-9 R dropped;
+// per piece maxdepth = cut_R - d(piece, S) / R (the plan distance, 0 where they cross),
+// cut_R = 3 + 2.68 / R_um. THE READINGS (3.3): a corner's (e1 the unit chord of S, then
+// mirrored) about its O; a window's about the length-weighted centroid of S's segments, per
+// axis the frames of e1 and e2 with both signs (e2 = e1 turned by +90 deg), the axis the
+// in-plane second moment's principal one and, when that moment is isotropic (2 r <= 1e-6 x
+// max(|w2|, 1e-300)), every segment's direction not parallel to one before (| |cos| - 1 | >
+// 1e-9); frames equal after rounding to 1e-9 dropped. Per reading the pieces and S in the
+// frame in R (reversed under a reflection), the 25 probes' occupancy, edge distance (R) and
+// conductor per sheet. The K record: KRecordOf about reading 0's O with FrameF1's frame
+// (chord: reading 0's M). Every sum of the window's centroid and moment CR-SUM; the axis v
+// = (w2 - syy, sxy) or (sxy, w2 - sxx), the longer (the first of equals), normalised; (1,
+// 0) when both are 0. O in um.
+ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in,
+                       Problem3D &out);
 
 }  // namespace palace::identv2
 
