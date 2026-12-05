@@ -101,7 +101,8 @@ def write_model(root, levels=("base",), built=True, problem_version=2, staged=Tr
                                             "number": None if built else {"reason": "MESH-GATE", "word": "G7", "cause": "r:G7",
                                                                           "cause_chain": "r:G7 -> half:G7"},
                                             "meshes": {"thick-%s.msh2" % t: ["%064x" % i, 1] for i, t in enumerate(levels)},
-                                            "stamps": {"platform": {"machine": "test"}}, "recipe": {"version": "test"},
+                                            "stamps": {"platform": {"machine": "test"}},
+                                            "recipe": {"version": "test", "recipe_version": recipe.RECIPE_VERSION},   # P10BC-R109
                                             "sizes": [{"tag": t, "thick_tets": 1507538 * (1 + k), "thick_counts": counts(k)}
                                                       for k, t in enumerate(levels)]})
     if "gapcheck" in levels:                          # NL-R13: the class's record and its gap check leg (passing)
@@ -172,8 +173,9 @@ def page_problem():
             "K_cause": KC, "K_grow": 0.0, "device": {"mesh_sha256": "0" * 64, "config_sha256": "0" * 64}}
 
 
-def write_leg(d, rows, q, C, slots):
-    """a leg's fetched tables: the resolved configuration and the response over [CHECK, CHECK2, rows] (+ rows at 2 R)."""
+def write_leg(d, rows, q, C, slots, order=None):
+    """a leg's fetched tables: the resolved configuration (at ORDER, default configure.ORDER) and the response over [CHECK,
+    CHECK2, rows] (+ rows at 2 R)."""
     os.makedirs(os.path.join(d, "postpro"))
     src = ["check", "check2"] + rows
     diel, lines, k = [], ["interface,edge,R (m),basis_i,basis_j,Q_ij (J),Q_total_ij (J)"], 0
@@ -189,7 +191,7 @@ def write_leg(d, rows, q, C, slots):
                 lines += ["%d,1,%.12e,%d,%d,%.17g,%.17g" % (k, Rr * 1e-6, i + 1, j + 1, F[i, j] * (Rr / R), 3.0 * F[i, j])
                           for i in range(len(src)) for j in range(i, len(src))]
     cfg = {"Boundaries": {"PrescribedPotential": [{"Index": i + 1, "DataFile": "/r/traces/%s.csv" % r} for i, r in enumerate(src)],
-                          "Postprocessing": {"Dielectric": diel}}}
+                          "Postprocessing": {"Dielectric": diel}}, "Solver": {"Order": order or configure.ORDER}}
     dump(os.path.join(d, "postpro", "palace_config_resolved.json"), cfg)
     with open(os.path.join(d, "postpro", "surface-response-matrix.csv"), "w") as f:
         f.write("\n".join(lines) + "\n")

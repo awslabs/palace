@@ -31,6 +31,7 @@ l.186-196, THE INDEX AND ITS ONE WRITER l.197-211), X l.212-225 (NOT-BUILT), T1-
 (stamps), P2-P3 l.254-266 (the entry writer and the trace tool: their calls and exit words),
 R l.280-298 (the checks), Z5 (b) l.325 (the one index-writer function)."""
 
+import argparse
 import gzip
 import hashlib
 import io
@@ -42,12 +43,14 @@ import shutil
 import socket
 import time
 import zlib
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import numpy as np
 
 from limit import exponents as LE
+from limit import forms as LF
 from limit import stamps as LS
 from devcut import cellread
 from devcut import recipe as DR
@@ -312,9 +315,11 @@ def entry_arrays(arr, smp, order, nl, built):
             out["QC_s0_%s" % t] = np.array([X[0, 0], X[1, 1]])
             out["QX_s0_%s" % t] = np.ascontiguousarray(X[:, 2 : 2 + nd][:, perm])
     if built and "cell-D" in arr:  # F8: the cell form over the same stored rows as Q (build.cell_arrays)
-        out.update(D_s0=np.ascontiguousarray(arr["cell-D"][np.ix_(perm, perm)]),
-                   DX_s0=np.ascontiguousarray(arr["cell-DX"][:, perm]), EC=np.asarray(arr["cell-EC"], float))
-        out.update({"%s_s0" % k: np.asarray(arr["cell-" + k], float) for k in ("DC", "DB", "VC", "VM", "VR", "MR")})
+        out.update(D_s0=np.ascontiguousarray(arr["cell-D"][np.ix_(perm, perm)]))
+        out.update({"DX_s0": np.ascontiguousarray(arr["cell-DX"][:, perm])} if "cell-DX" in arr else {})
+        out.update({"EC": np.asarray(arr["cell-EC"], float)} if "cell-EC" in arr else {})  # the present (MINOR-4)
+        out.update({"%s_s0" % k: np.asarray(arr["cell-" + k], float) for k in ("DC", "DB", "VC", "VM", "VR", "MR")
+                    if "cell-" + k in arr})
     return out
 
 
@@ -473,6 +478,23 @@ def state_of(rec, smp):
     return "NOT-BUILT", nb
 
 
+def build_trace_manifest(traces):
+    """B4: the build's own manifest of its traces (drive.TRACE_MANIFEST), carried in the entry's
+    proof: it names every model trace of the work's traces/ (a device drive is a comparison,
+    not part of the model) by the sha256 its file holds; else TRACE-MANIFEST."""
+    if not os.path.isfile(os.path.join(traces, DV.TRACE_MANIFEST)):
+        raise ValueError("TRACE-MANIFEST: the build wrote none")
+    man = DV.read_trace_manifest(traces)
+    model = sorted(f for f in os.listdir(traces) if f != DV.TRACE_MANIFEST and not f.startswith("device"))
+    if sorted(man) != model:
+        raise ValueError("TRACE-MANIFEST: it names %d files, traces/ holds %d" % (len(man), len(model)))
+    for f in model:
+        with open(os.path.join(traces, f), "rb") as fh:
+            if sha256_of(fh.read()) != man[f]:
+                raise ValueError("TRACE-MANIFEST: %s does not hold its sha256" % f)
+    return man
+
+
 def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
     """B: entry.json of one build (name, serial, supersedes, npz_sha256 set at publish);
     station: the representative station's record (station_record)."""
@@ -484,13 +506,7 @@ def entry_json(work, rec, smp, library, rank, state, not_built, station=None):
         B.Recipe(library.limit_form, library.levels_um)
     )
     traces = os.path.join(work, "traces")
-    manifest = {}
-    for f in sorted(os.listdir(traces)) if os.path.isdir(traces) else []:
-        if not f.startswith(
-            "device"
-        ):  # a device drive is a comparison, not part of the model
-            with open(os.path.join(traces, f), "rb") as fh:
-                manifest[f] = sha256_of(fh.read())
+    manifest = build_trace_manifest(traces) if os.path.isdir(traces) else {}
     version = entry_version_of(smp, library)
     e = {
         "entry_version": version,
@@ -609,7 +625,7 @@ def check_entry(e):
     return None
 
 
-def check_arrays(A, e):
+def check_arrays(A, e, floor_of=None):
     """The writer's checks of the section R lines on its own arrays before the rename (P2):
     ZERO (C3), INDEX and GROUPS (R5), NORMAL-INWARD (N5), BASIS and ORTHONORMAL (R8),
     SYMMETRY, CHECK (check_rows) and NONFINITE (R9, R3). Returns the first failure's name or
@@ -651,30 +667,124 @@ def check_arrays(A, e):
         Q = A["Q_s0_%s" % t]
         if not np.all(np.isfinite(Q)) or np.abs(Q - Q.T).max() > 1e-12 * np.abs(Q).max():
             return "SYMMETRY"
-    return check_rows(A) if "C" in A else None
+    if (e.get("cell") or {}).get("gate") == "PASS":  # P10BC-R109 (MINORS-OWED 70): F8 whole, finite
+        f8 = set(member_names(e["state"], cell=True)) - set(member_names(e["state"]))
+        sub = cellread.SUB_SLOT_ARRAYS
+        have = {k for k in A if k == "EC" or re.fullmatch(r"(%s)_s\d+" % "|".join(sub), k)}
+        if have != f8:
+            return "MEMBER-MISSING" if f8 - have else "MEMBER-EXTRA"
+        if not all(np.all(np.isfinite(A[k])) for k in sorted(f8)):
+            return "NONFINITE"
+    return check_rows(A, floor_of) if "C" in A else None
 
 
-def check_rows(A):
+def check_rows(A, floor_of=None):
     """R9 CHECK on a BUILT section's arrays (F4 as SCH-R49 rules it): C bit for bit the
     weights of drive.check_weights over at most CHECK_ROWS_MAX rows; c_k^T Q c_k = QC[k]
-    within 1e-9 |QC[k]| and (c_k^T Q)_j = QX[k, j] within 1e-9 sqrt(|QC[k]| |Q_jj|), each
-    Type. Returns CHECK, NONFINITE or None."""
+    within 1e-9 |QC[k]| and (c_k^T Q)_j = QX[k, j] within 1e-9 sqrt(|QC[k]| |Q_jj|), every
+    Type and row read. Returns NONFINITE, CHECK, CHECK-FLOOR or None. CHECK-FLOOR (rulings
+    P10S-R2, R4): EVERY failing reading's bound from the digits its inputs were written with
+    exceeds its bar (one decidable failure: CHECK): with floor_of(t) = (HQ, HQC, HQX), the
+    bounds of Type t's served entries (floor_reader), the bound of c^T Q c = QC is |c|^T HQ
+    |c| + HQC and of (c^T Q)_j = QX_j is (|c|^T HQ)_j + HQX_j (floor_of None: every failure
+    reads CHECK). Never stored either way."""
     nl, K = len(A["L"]), len(A["Z"])
     want = DV.check_weights(nl, K)
     if nl + K > DV.CHECK_ROWS_MAX or A["C"].shape != want.shape:
         return "CHECK"
     if not np.array_equal(A["C"].view(np.uint64), want.view(np.uint64)):
         return "CHECK"
+    floors = []  # one per failing reading: True where its bound from the written digits exceeds its bar
     for t in TYPES:
         Q, QC, QX = (A["%s_s0_%s" % (a, t)] for a in ("Q", "QC", "QX"))
         if not (np.all(np.isfinite(QC)) and np.all(np.isfinite(QX))):
             return "NONFINITE"
-        if any(abs(c @ Q @ c - qc) > 1e-9 * abs(qc) for c, qc in zip(A["C"], QC)):
-            return "CHECK"
+        C = np.abs(A["C"])
+        bad = [k for k, (c, qc) in enumerate(zip(A["C"], QC)) if abs(c @ Q @ c - qc) > 1e-9 * abs(qc)]
         bar = 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
-        if (np.abs(QX - A["C"] @ Q) > bar).any():
-            return "CHECK"
-    return None
+        over = np.abs(QX - A["C"] @ Q) > bar
+        if bad or over.any():
+            HQ, HQC, HQX = floor_of(t) if floor_of else (0.0 * Q, 0.0 * QC, 0.0 * QX)
+            floors += [bool(C[k] @ HQ @ C[k] + HQC[k] > 1e-9 * abs(QC[k])) for k in bad]
+            floors += (C @ HQ + HQX > bar)[over].tolist()
+    return ("CHECK-FLOOR" if all(floors) else "CHECK") if floors else None
+
+
+def written_half_unit(x, digits):
+    """h(x): half a unit of the last of digits significant digits of x (0 where x is 0)."""
+    x = np.abs(np.asarray(x, float))
+    return np.where(x > 0.0, 0.5 * 10.0 ** (np.floor(np.log10(np.where(x > 0.0, x, 1.0))) - digits + 1), 0.0)
+
+
+def table_digits(data, column="Q_total_ij (J)"):
+    """The significant digits a Palace response table (its bytes) is written with: the most
+    mantissa digits of a cell of the column read (13 under %+.12e, 17 under %+.16e): the
+    leg's own file, so the bound is right whatever Palace wrote, without a constant."""
+    rows = data.decode().splitlines()
+    ci = [h.strip() for h in rows[0].split(",")].index(column)
+    m = (r.split(",")[ci].strip().lstrip("+-").lower().split("e")[0].replace(".", "") for r in rows[1:])
+    digits = max((len(x.lstrip("0")) for x in m), default=0)
+    if digits == 0:
+        raise ValueError("DIGITS: the table's column %r holds no nonzero number" % column)
+    return digits
+
+
+def record_digits(read):
+    """served_floor's digits(h_um, leg tag) from a build's records (read(name): the bytes of
+    records/<name>, record_files' names), each level's table read once."""
+    got = {}
+
+    def digits(h, tag):
+        name = "legs/%g/%s/surface-response-matrix.csv" % (h, tag)
+        return got[name] if name in got else got.setdefault(name, table_digits(read(name)))
+
+    return digits
+
+
+def limit_weights(limit, levels):
+    """{type: [w_l]}: the served Q = sum_l w_l Q_l over the levels (coarse to fine), read by
+    serving unit levels through limit.forms.serve, which is linear in Q (THEORY, MS at the
+    exponent 0.7431: -1.4842, +2.4842)."""
+    rates = limit["exponents"] or dict.fromkeys(TYPES)
+    unit = [{h: dict.fromkeys(TYPES, float(h == lv)) for h in levels} for lv in levels]
+    served = [LF.serve(limit["form"], levels, u, rates) for u in unit]
+    return {t: [float(s[t]) for s in served] for t in TYPES}
+
+
+def served_floor(arr, rec, smp, limit, digits):
+    """MAJOR-1 of the p10s review: {'<t>@served', '<t>#check@served': the bound of each entry
+    of the served arrays from the digits their inputs were written with}, in the build's
+    layout. A served array is sum_l w_l X_l over the stamped levels' solves at the served
+    order (limit_weights), so its bound is sum_l |w_l| h(X_l), h at digits(h_um, leg tag), the
+    digits of that level's own table, of the values as written (a curved section's per length:
+    axisym.per_length)."""
+    lv, p = rec["stamped_levels_um"], rec["attempts"][-1]["legs"][0]["solves"][0]["order"]
+    f = B.AX.per_length(smp, {"f": 1.0})["f"] if B.AX.curved(smp) else 1.0
+    nd, nc, w = rec["n_lift"] + rec["K"], len(B.CHECK_FILES), limit_weights(limit, lv)
+    out = {}
+    for t in TYPES:
+        for x, cut in (("", np.s_[:nd, :nd]), (B.CHECK_SUFFIX, np.s_[:, : nc + nd])):
+            out["%s%s@served" % (t, x)] = sum(
+                abs(wl) * f * written_half_unit(arr[B.array_name(t + x, "thick", h, p)][cut] / f,
+                                                digits(h, B.leg_tag("thick", h, p)))
+                for wl, h in zip(w[t], lv))
+    return out
+
+
+def floor_reader(arr, rec, smp, limit, digits):
+    """check_rows' floor_of(t): (HQ, HQC, HQX) of Type t in the stored layout (entry_arrays
+    maps served_floor as it maps the served arrays), made on the first call: only a failing
+    R9 reading asks, and the levels' tables are read then."""
+    got = {}
+
+    def floor_of(t):
+        if not got:
+            H = dict(arr)
+            H.update(served_floor(arr, rec, smp, limit, digits))
+            got.update(entry_arrays(H, smp, DV.group_order(smp), rec["n_lift"], True))
+        return tuple(got["%s_s0_%s" % (a, t)] for a in ("Q", "QC", "QX"))
+
+    return floor_of
 
 
 def next_serial(store, parent):
@@ -705,13 +815,15 @@ def write_build(store, work, library, rank, station=None, box=None):
     K-RECORD or SHEET-SIDE); box: an entry built for a box (I4), which this builder does not
     build (BOX). Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index
     row or None): STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the
-    .partial removed)."""
+    .partial removed; a NOT-RUN record, Palace not run: LAUNCH, B3, is refused first)."""
     if box is not None:  # P10AE-R32 (3): a named gap of v1, nothing stored
         return "ENTRY REFUSED-INPUT - - (BOX: no section built for a box: P10AE-R32)", None
     if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)):
         return "ENTRY REFUSED-INPUT - - (RANK: rank %r is no integer)" % (rank,), None
     with open(os.path.join(work, "build-record.json")) as f:
         rec = json.load(f)
+    if rec.get("status") == B.NOT_RUN:  # B3: Palace did not run (LAUNCH): never stored, made again
+        return "ENTRY REFUSED-INPUT - - (NOT-RUN)", None
     with open(os.path.join(work, "smp.json")) as f:
         smp = S.read(json.load(f))
     try:
@@ -758,9 +870,10 @@ def publish(part, target, work, rec, smp, e, state):
         arr = dict(np.load(path))
         A = entry_arrays(arr, smp, DV.group_order(smp), rec["n_lift"], state == "BUILT")
         cell = (e.get("cell") or {}).get("gate") == "PASS"
-        e["npz_sha256"] = write_npz(part, A, state, cell)
-        problem = problem or check_arrays(A, e)
-        if e.get("cell") is not None:  # R12 as the reader will give it, in the build's records (never a refusal)
+        digits = record_digits(lambda name: dict(record_files(work, rec))[name])  # read on a failing R9 reading only
+        problem = problem or check_arrays(A, e, floor_reader(arr, rec, smp, e["limit"], digits))  # P10BC-R117 MINOR-4: checked before anything is written
+        e["npz_sha256"] = write_npz(part, A, state, cell) if problem is None else None
+        if e.get("cell") is not None and problem is None:  # R12 as the reader will give it (never a refusal)
             S0 = [{a: A["%s_s0" % a] for a in ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")}] if cell else []
             rec["cell"]["state"] = cellread.cell_state(e["cell"], S0, A.get("EC"), A["C"], e["stamps"]["R_um"])[0]
     elif state == "BUILT":
@@ -876,16 +989,24 @@ def make_traces(entry_dir, outdir):
     """P3 for a section: the DataFiles in Palace's Index order, CHECK and CHECK2 (check.csv,
     check2.csv: the stored C over the stored rows, drive.check_trace) of a BUILT entry, then
     the stored basis rows (lift<group>.csv by the representative's group id, mode<j>.csv),
-    as closed x,y,z,V curves through the stored knots, and trace-manifest.tsv, written as
-    <outdir>.partial and renamed. Returns TRACES-OK or REFUSED-INPUT."""
+    as closed x,y,z,V curves through the stored knots, placed as the build places them
+    (build.write_sources: a curved section's knots in the (r, z) half-plane, axisym.place_xy,
+    B4), and trace-manifest.tsv (drive.write_trace_manifest), written as <outdir>.partial and
+    renamed. Returns TRACES-OK or REFUSED-INPUT [(why)]; an entry.npz that is not entry.json's
+    npz_sha256 is refused by name (NPZ-SHA; review MINOR-4)."""
     with open(os.path.join(entry_dir, "entry.json")) as f:
         e = json.load(f)
     if e["npz_sha256"] is None or os.path.exists(outdir):
         return "REFUSED-INPUT"
     if check_entry(e) is not None:
         return "REFUSED-INPUT " + check_entry(e)
-    A = np.load(os.path.join(entry_dir, "entry.npz"))
+    with open(os.path.join(entry_dir, "entry.npz"), "rb") as f:
+        data = f.read()
+    if sha256_of(data) != e["npz_sha256"]:  # a damaged archive, or another build's
+        return "REFUSED-INPUT (NPZ-SHA: entry.npz does not hold entry.json's npz_sha256)"
+    A = np.load(io.BytesIO(data))
     kn = {"xy": A["xy"]}
+    pl = (lambda xy: B.AX.place_xy(e["smp"], xy)) if B.AX.curved(e["smp"]) else None
     part = outdir + ".partial"
     shutil.rmtree(part, ignore_errors=True)
     os.makedirs(part)
@@ -898,13 +1019,29 @@ def make_traces(entry_dir, outdir):
             [DV.check_trace(c, rows) for c in A["C"]] + rows,
         )
     for name, row in zip(names, rows):
-        DV.write_trace(os.path.join(part, name), kn, row)
-    lines = []
-    for name in sorted(names):
-        with open(os.path.join(part, name), "rb") as f:
-            lines.append("%s\t%s" % (name, sha256_of(f.read())))
-    write_file(
-        part, "trace-manifest.tsv", ("file\tsha256\n" + "\n".join(lines) + "\n").encode()
-    )
+        DV.write_trace(os.path.join(part, name), kn, row, pl)
+    DV.write_trace_manifest(part, names)
     os.rename(part, outdir)
     return "TRACES-OK"
+
+
+def main(argv=None):
+    """python -m sections2d.store traces ENTRY OUTDIR: the section kind's trace tool (B4; the
+    run harness's S5 PROOF compares OUTDIR's trace-manifest.tsv with the entry's
+    proof.trace_manifest). Prints TRACES-OK (rc 0) or REFUSED-INPUT [(why)] (rc 2)."""
+    ap = argparse.ArgumentParser(prog="python -m sections2d.store", description="The sections' store tools.")
+    sub = ap.add_subparsers(dest="tool", required=True)
+    t = sub.add_parser("traces", help="a stored entry's traces and their manifest, made again")
+    t.add_argument("entry", help="a stored entry's directory")
+    t.add_argument("outdir", help="a new directory for the traces")
+    a = ap.parse_args(argv)
+    try:
+        word = make_traces(a.entry, a.outdir)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, EOFError) as err:
+        word = "REFUSED-INPUT (%s: %s)" % (type(err).__name__, err)
+    print(word)
+    return 0 if word == "TRACES-OK" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

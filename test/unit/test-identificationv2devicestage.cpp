@@ -338,7 +338,7 @@ TEST_CASE("IdentificationV2 device stage: the shared metal fixture through P1, P
   // together (E12) or kap = kR / R; the station check without a finding; and the three
   // helpers the code review found uncalled (MINOR-3) as the stage calls them.
   const double R = 0.5;
-  std::int64_t cases = 0, claims = 0, stations = 0, sheets = 0;
+  std::int64_t cases = 0, claims = 0, stations = 0, sheets = 0, open_faces = 0;
   for (const char *name :
        {"M1",   "M2",  "M3",   "M4",  "M5a",  "M5b",  "M6a",  "M6b",      "M7a",
         "M7b",  "M8",  "M9",   "M10", "M11",  "M12",  "M12s", "M12s-box", "M12t",
@@ -427,6 +427,79 @@ TEST_CASE("IdentificationV2 device stage: the shared metal fixture through P1, P
                    std::to_string(flagged.size()) + ", of which OPEN-FACE "));
     CHECK((!port_chain || DeviceStageLines(out, 1.0).find("station check finding 1: ") !=
                               std::string::npos));
+    // MINORS-OWED 78 (the fix re-review's MINOR-1): the claims with bit 3 are the check's
+    // claims; bit 4 exactly where one of a flagged claim's stations has an open outer face
+    // within a = kStationAR R = 3 R of it (the stage's a).
+    const StationList &listed = out.stations.stations;
+    const double a = 3.0 * R;
+    std::vector<std::uint8_t> open(out.claims.flags.size(), 0);
+    for (std::size_t i = 0; i < listed.claim.size(); i++)
+    {
+      const std::int32_t c = listed.claim[i];
+      if (c < 0 || c >= std::ssize(open))
+      {
+        continue;
+      }
+      open[c] =
+          open[c] || ((out.claims.flags[c] & kClaimStationCheck) &&
+                      OuterFaceNear(out.index, out.device, listed.x[i], a, kOuterOpen));
+    }
+    CHECK(flagged.size() == out.check.claims.size());
+    for (std::size_t c = 0; c < open.size(); c++)
+    {
+      CHECK(((out.claims.flags[c] & kClaimOpenFace) != 0) == (open[c] != 0));
+    }
+    // A planted check on this fixture's index and device (MINORS-OWED 78, 81): one named
+    // claim of one station 1e3 from every face (STATION-CHECK, no OPEN-FACE), then at an
+    // open outer face's centroid (OPEN-FACE); a row-less finding flags every claim.
+    const auto bits = [&](const StationCheck &check, const Point3 &x)
+    {
+      StationList one;
+      one.claim = {0};
+      one.x = {x};
+      ClaimSet cs = out.claims;
+      for (auto &f : cs.flags)
+      {
+        f &= static_cast<std::uint8_t>(~(kClaimStationCheck | kClaimOpenFace));
+      }
+      FlagCheckedClaims(check, one, out.index, out.device, a, cs);
+      return std::pair{std::count_if(cs.flags.begin(), cs.flags.end(), [](std::uint8_t f)
+                                     { return (f & kClaimStationCheck) != 0; }),
+                       std::count_if(cs.flags.begin(), cs.flags.end(), [](std::uint8_t f)
+                                     { return (f & kClaimOpenFace) != 0; })};
+    };
+    if (!out.claims.flags.empty())
+    {
+      StationCheck named;
+      named.findings = {"a planted finding of station 0"};
+      named.claims = {0};
+      const Point3 far{in.box[1] + 1e3, in.box[3] + 1e3, in.box[5] + 1e3};
+      CHECK(bits(named, far) == std::pair<std::ptrdiff_t, std::ptrdiff_t>{1, 0});
+      for (std::size_t t = 0; t < out.device.outer_class.size(); t++)
+      {
+        if (out.device.outer_class[t] == kOuterOpen)
+        {
+          const auto &v = ec.triangle[t];
+          Point3 X{};
+          for (int d = 0; d < 3; d++)
+          {
+            X[d] = (ec.node[v[0]][d] + ec.node[v[1]][d] + ec.node[v[2]][d]) / 3.0;
+          }
+          CHECK(bits(named, X) == std::pair<std::ptrdiff_t, std::ptrdiff_t>{1, 1});
+          open_faces++;
+          break;
+        }
+      }
+      StationCheck rowless;
+      rowless.findings = {"a planted finding that names no row"};
+      rowless.rowless_finding = true;
+      CHECK(bits(rowless, far).first == std::ssize(out.claims.flags));
+      const std::string line = "; EVERY claim, as a finding names no row";
+      CHECK(DeviceStageLines(out, 1.0).find(line) == std::string::npos);
+      out.check.rowless_finding = true;
+      CHECK(DeviceStageLines(out, 1.0).find(line) != std::string::npos);
+      out.check.rowless_finding = false;
+    }
     for (std::size_t t = 0; t < out.device.outer_class.size(); t++)
     {
       if (out.device.outer_class[t] != kOuterNone)
@@ -500,6 +573,49 @@ TEST_CASE("IdentificationV2 device stage: the shared metal fixture through P1, P
   CHECK(claims > 0);
   CHECK(stations > 0);
   CHECK(sheets > 0);
+  CHECK(open_faces > 0);  // the planted OPEN-FACE read on at least one fixture
+}
+
+TEST_CASE("IdentificationV2 device stage: a section claim's band reaches its home (M17)",
+          "[identificationv2][Serial]")
+{
+  // Package S-B (MINOR-3 of its review): the band contents are read once, by
+  // RunSectionTest, and the homes take them from out.test.band. Fixture M17: two parallel
+  // PEC films one cell apart; at R = 0.4 the section claims 3 and 5 each have the other
+  // film's edge in their band (invariant, offset -2,500 tau quanta) beside a varying
+  // entry; their homes carry it. The values as recorded at the package's tip.
+  const IoData iodata = FixtureIoData("M17");
+  mfem::Mesh serial((FixtureDir("M17") / "mesh.msh2").string());
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  const EdgeStageResult stage = RunEdgeStage(iodata, mesh, 0.4);
+  const EdgeClassification &ec = stage.classification;
+  const StatementStageResult st = ClassifyChains(ec, stage.chains, stage.X, stage.R);
+  std::vector<std::vector<double>> raw;
+  for (const EdgeChain &ch : stage.chains.chains)
+  {
+    raw.push_back(RawRows(ec, ch, st.scale));
+  }
+  const ProviderLayers layers = LayersOf(Guard(st.X), raw);
+  const DeviceStageInput in = DeviceStageInputOf(
+      iodata, ec, stage.chains, st, stage.gathered, layers.extent, stage.R, stage.X);
+  DeviceStageResult out;
+  RunDeviceStage(in, out);
+  CHECK(out.check.findings.empty());
+  using Entry = std::array<std::int32_t, 3>;
+  REQUIRE(out.test.band.size() == 8);
+  for (std::size_t c = 0; c < out.test.band.size(); c++)
+  {
+    INFO("claim " << c);
+    const bool reached = (c == 3 || c == 5);
+    CHECK(out.test.band[c].invariant ==
+          (reached ? std::vector<Entry>{{-2500, 0, 0}} : std::vector<Entry>{}));
+    CHECK(out.test.band[c].varying == (reached ? 1 : 0));
+  }
+  CHECK(out.homes.claim_off == std::vector<std::int64_t>{0, 1, 2, 3, 4});
+  CHECK(out.homes.claim == std::vector<std::int32_t>{1, 3, 5, 7});
+  CHECK(out.homes.band_off == std::vector<std::int64_t>{0, 0, 1, 2, 2});
+  CHECK(out.homes.band == std::vector<Entry>{{-2500, 0, 0}, {-2500, 0, 0}});
+  CHECK(out.homes.varying == std::vector<std::uint8_t>{0, 1, 1, 0});
 }
 
 TEST_CASE("IdentificationV2 device stage: a bump surface's metal law beside an Ls sheet",
@@ -633,6 +749,7 @@ TEST_CASE_METHOD(
   };
   seam("M1", 1.0e-6, "k");
   seam("M1", 3.8e-6, "one");
+  seam("M8", 1.0e-6, "m8");  // a station check finding (MINORS-OWED 78)
   CHECK_THROWS_WITH(seam("M15a", 1.0e-6, "stop"),
                     ContainsSubstring("IDENTIFICATION v2 STOP in the device stage (package "
                                       "P3b): ") &&
@@ -685,6 +802,23 @@ TEST_CASE_METHOD(
   CHECK(header["n_stations"].get<std::int64_t>() > 0);
   CHECK(header["n_sub"].get<std::int64_t>() > 0);
   CHECK(NamesIn(pass / "stations").size() == 48);
+  // Every array's sha256 (StationSha256Hex: the CPU's where it serves) is the portable
+  // routine's of the file's bytes (package S-B); the written check_findings are the
+  // check's: none on M1, M8's one (MINORS-OWED 78).
+  std::size_t portable = 0;
+  for (const auto &a : header["arrays"])
+  {
+    const auto file =
+        npy::ParseNpy(bytes_of(pass / "stations" / a["file"].get<std::string>()));
+    portable += a["sha256"] == Sha256Hex(file.data);
+  }
+  CHECK(portable == 47);
+  CHECK(header["check_findings"].empty());
+  const json header_m8 =
+      json::parse(bytes_of(OnePass(temp_dir / "m8") / "stations" / "header.json"));
+  REQUIRE(header_m8["check_findings"].size() == 1);
+  CHECK_THAT(header_m8["check_findings"][0].get<std::string>(),
+             ContainsSubstring("no own-sheet interval"));
   // Every file of k equals the file of 1 with its lengths times k (1 / k for kap).
   const auto same_times = [&](const fs::path &rel, double f)
   {

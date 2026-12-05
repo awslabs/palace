@@ -11,6 +11,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "fem/gridfunction.hpp"
+#include "fem/interfacegram.hpp"
 #include "linalg/vector.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/geodata.hpp"
@@ -436,6 +437,10 @@ private:
   // energy of the average field (optional).
   const mfem::Array<int> *sum_sides_marker = nullptr;
 
+  // The vector shapes shared with the coefficients of the other fields of a batched pass
+  // (SetVectorShapeCache; not owned). nullptr: MFEM's evaluation.
+  ElementVectorShapeCache *vector_shapes = nullptr;
+
   // The evaluation sides at the boundary element of T (see GetInterfaceDielectricSides).
   InterfaceDielectricSides GetSides(const mfem::ElementTransformation &T) const
   {
@@ -472,7 +477,14 @@ private:
     auto GetSideValue = [this](const mfem::ParGridFunction &U, int side, mfem::Vector &V)
     {
       auto &elem = (side == 1) ? *FET.Elem1 : *FET.Elem2;
-      U.GetVectorValue(elem, elem.GetIntPoint(), V);
+      if (vector_shapes)
+      {
+        vector_shapes->GetVectorValue(U, elem, V);  // The same value bit for bit
+      }
+      else
+      {
+        U.GetVectorValue(elem, elem.GetIntPoint(), V);
+      }
       return elem.Attribute;
     };
     if (sides.sum)
@@ -545,6 +557,11 @@ public:
   // Gram assembly without reevaluating a quadratic coefficient for every basis pair.
   void EvalEnergyField(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip,
                        mfem::Vector &field);
+
+  // Evaluate the fields through the shapes of a cache shared by the coefficients of the N
+  // fields of one batched pass at the same samples (the values are equal bit for bit to
+  // MFEM's; nullptr restores MFEM's evaluation).
+  void SetVectorShapeCache(ElementVectorShapeCache *cache) { vector_shapes = cache; }
 
   // Whether the energies of both sides are summed at a sample: a marked interior sheet face
   // whose two sides both qualify (vacuum for MA, non-vacuum for MS; any marked interior

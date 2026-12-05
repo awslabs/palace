@@ -457,6 +457,7 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2sections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationlist.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2cellread.cpp
 )
 # Package P3's sources (the value-provider map; every one an array unit) join the library and
 # the array units here.
@@ -482,6 +483,11 @@ set(IDENTIFICATION_V2_SPLIT_SOURCES
 )
 target_sources(${LIB_TARGET_NAME} PRIVATE ${IDENTIFICATION_V2_SPLIT_SOURCES})
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_SPLIT_SOURCES})
+# Package P5's stage at the seam (its dump files and line): a library source, not an array
+# unit.
+target_sources(${LIB_TARGET_NAME} PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2splitstage.cpp
+)
 # Package P6's library, lookup and keys units (the placement, its exact tie decisions and
 # the frame function's sums) join them.
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
@@ -506,6 +512,24 @@ else()
   message(FATAL_ERROR
     "Identification v2 needs exact floating-point operations: no option of ${CMAKE_CXX_COMPILER_ID} "
     "is known to keep them (GNU, Clang, AppleClang or IntelLLVM are accepted)")
+endif()
+# The prescribed potential trace search: its one evaluation routine and its bounds round
+# every operation (no fused multiply-add), so that the grid and the brute force choose the
+# same triangle bit for bit and the search's bound holds (models/tracetrianglesearch.cpp);
+# IntelLLVM's -fp-model=precise is given first, as above.
+set(TRACE_TRIANGLE_SEARCH_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/models/tracetrianglesearch.cpp)
+target_sources(${LIB_TARGET_NAME} PRIVATE ${TRACE_TRIANGLE_SEARCH_SOURCE})
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set(TRACE_TRIANGLE_SEARCH_OPTIONS "-ffp-contract=off")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+    set(TRACE_TRIANGLE_SEARCH_OPTIONS "-fp-model=precise" "-ffp-contract=off")
+  endif()
+  set_property(
+    SOURCE ${TRACE_TRIANGLE_SEARCH_SOURCE}
+    APPEND PROPERTY COMPILE_OPTIONS ${TRACE_TRIANGLE_SEARCH_OPTIONS}
+  )
+else()
+  message(STATUS "Trace triangle search: no contraction option for ${CMAKE_CXX_COMPILER_ID}")
 endif()
 
 if(PALACE_WITH_CUDA)

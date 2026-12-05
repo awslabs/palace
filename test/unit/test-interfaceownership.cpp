@@ -881,4 +881,86 @@ TEST_CASE("Owned-sample cache energy and edge energies in one call",
     }
   }
 }
+
+TEST_CASE("Response matrices' edge-window diagonals equal the loop's interface pass",
+          "[interfaceownership][Serial][Parallel]")
+{
+  // ONE PASS (a run that makes the aggregated response matrix from trace sources): the
+  // rows of surface-Q.csv and surface-Q-edge.csv come from the matrices' diagonal. Asking
+  // for the edge windows' diagonal leaves every matrix bit for bit as it was; the diagonal
+  // equals the loop's energy and edge energies per field within 1e-12 of the entry's
+  // energy, on several types, entries, edge distances, smoothings and regions.
+  const auto Same = [](const mfem::DenseMatrix &a, const mfem::DenseMatrix &b)
+  {
+    return a.Height() == b.Height() && a.Width() == b.Width() &&
+           std::memcmp(a.Data(), b.Data(), sizeof(double) * a.Height() * a.Width()) == 0;
+  };
+  using Type = InterfaceDielectric;
+  for (const auto &[epsilon_r, a, b, region_b1] :
+       {std::tuple{1.0, Type::MA, Type::SA, true},
+        std::tuple{11.45, Type::MS, Type::DEFAULT, false}})
+  {
+    OwnedSampleBox box(epsilon_r);
+    GridFunction second(box.nd_space, false);
+    mfem::VectorFunctionCoefficient other(3,
+                                          [](const mfem::Vector &x, mfem::Vector &E)
+                                          {
+                                            E(0) = -0.3 + x(1) - 1.5 * x(2);
+                                            E(1) = 2.0 - 0.8 * x(0);
+                                            E(2) = 0.5 + 1.2 * x(0) + x(1);
+                                          });
+    second.Real().ProjectCoefficient(other);
+    const auto entries = TwoGroupEntries(box, a, b, region_b1);
+    SurfacePostOperator post(entries, ProblemType::ELECTROSTATIC, box.materials,
+                             box.h1_space, box.nd_space);
+    CHECK(post.CanFillInterfaceTablesFromResponseMatrices());
+    const std::vector<const GridFunction *> fields = {&box.field, &second};
+    const auto plain = post.GetInterfaceElectricFieldEnergyMatrices(fields, {});
+    const auto with =
+        post.GetInterfaceElectricFieldEnergyMatrices(fields, {}, 0, nullptr, true);
+    REQUIRE(plain.size() == with.size());
+    for (const auto &[idx, matrices] : with)
+    {
+      const auto &reference = plain.at(idx);
+      REQUIRE(matrices.size() == reference.size());
+      for (std::size_t k = 0; k < matrices.size(); k++)
+      {
+        INFO("entry " << idx << ", distance " << k);
+        CHECK(Same(matrices[k].energy_total, reference[k].energy_total));
+        CHECK(Same(matrices[k].energy_inside, reference[k].energy_inside));
+        CHECK(Same(matrices[k].energy_total_normal, reference[k].energy_total_normal));
+        CHECK(Same(matrices[k].energy_inside_normal, reference[k].energy_inside_normal));
+        CHECK(Same(matrices[k].energy_total_tangential,
+                   reference[k].energy_total_tangential));
+        CHECK(Same(matrices[k].energy_inside_tangential,
+                   reference[k].energy_inside_tangential));
+        CHECK(reference[k].energy_outside_diagonal.empty());
+        CHECK(reference[k].energy_annulus_diagonal.empty());
+      }
+      for (int i = 0; i < 2; i++)
+      {
+        const auto [energy, edges] =
+            post.GetInterfaceElectricFieldEnergyAndEdgeEnergies(idx, *fields[i], 0.0);
+        INFO("entry " << idx << ", field " << i);
+        REQUIRE(energy > 0.0);
+        CHECK(std::abs(matrices.front().energy_total(i, i) - energy) <= 1e-12 * energy);
+        REQUIRE(edges.size() == matrices.size());
+        for (std::size_t k = 0; k < edges.size(); k++)
+        {
+          CHECK(matrices[k].distance == edges[k].distance);
+          CHECK(std::abs(matrices[k].energy_outside_diagonal[i] -
+                         edges[k].energy_outside) <= 1e-12 * energy);
+          CHECK(std::abs(matrices[k].energy_annulus_diagonal[i] -
+                         edges[k].energy_annulus) <= 1e-12 * energy);
+        }
+      }
+    }
+    // An entry the loop alone serves keeps the loop's pass.
+    auto saved = entries;
+    saved.dielectric.at(3).save_local_edge_energy = true;
+    CHECK_FALSE(SurfacePostOperator(saved, ProblemType::ELECTROSTATIC, box.materials,
+                                    box.h1_space, box.nd_space)
+                    .CanFillInterfaceTablesFromResponseMatrices());
+  }
+}
 }  // namespace palace

@@ -108,6 +108,15 @@ struct DeviceStageResult
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
 
+// THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17), the stage's last step:
+// every claim a finding of the station check names carries STATION-CHECK (a later serving
+// step leaves it raw and counts it by cause), EVERY claim where a finding names no row
+// (MINORS-OWED 81), and OPEN-FACE where one of its stations (S.claim, S.x) has an open
+// outer face within a.
+void FlagCheckedClaims(const StationCheck &check, const StationList &S,
+                       const KeptIndex &index, const KeptDevice &device, double a,
+                       ClaimSet &claims);
+
 // THE CHECK-RESTORE AFTER AN ADAPTIVE ROUND (note 13.5; spec ruling R17 (C)): the stage's
 // front (the metal and conductors, what the root keeps, the kept polylines, the items) on
 // the round's input, compared with the start's: the kept nodes bit for bit, the conductors
@@ -168,10 +177,12 @@ std::string StageStopText(std::string_view name, const std::function<void()> &st
 // into files and StationFiles (for 'stations/') into station_files, in mesh units (the
 // lengths times iodata's mesh length scale, W-78-9), with the facts t_R, a_R, the mesh
 // file's sha256 (W-78-7) and the digest of the .npy files already in files (W-78-8).
-// Returns StageStopText's text: on a stop nothing is merged and lines stays empty.
+// Returns StageStopText's text: on a stop nothing is merged and lines stays empty. r: the
+// stage's result, held by the caller (package P5's stage reads it).
 std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
                               const ChainSet &chains, const StatementStageResult &statement,
                               std::span<const std::array<double, 2>> extent_um,
+                              DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
                               std::string &lines);

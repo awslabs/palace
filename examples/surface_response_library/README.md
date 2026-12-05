@@ -107,7 +107,8 @@ configuration. This directory holds the Python package `devcut/`:
     served at 160 (the rows' prefix) and at 320, both from that leg; INFORMATION, NO BAR; a model
     not sampled, too large, or whose leg did not end DONE carries the cause; the entry stored at
     160 is unchanged. Without `--count-sample` no count check is made (the rebuild passes it).
-  - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
+  - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS or STRUMPACK
+    by `recipe.LINEAR_SOLVER_3D`, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
     and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
     owned slot is the problem's slot-0 rows mapped into the build frame, SPLIT AT EVERY COVERED
@@ -151,6 +152,15 @@ configuration. This directory holds the Python package `devcut/`:
     (m = 73, 73, 92 kB: one node to 16.4 M unknowns, two to 32.8 M, three to 39.0 M; above, a
     MEASUREMENT-LEG on 4 nodes, a second REFUSED-TABLE); `NODE_TABLE` is the documented default and
     the plan step's `--node-table FILE` (the run harness's table, the same form) replaces it.
+    THE SOLVER (P10BC-R106 (1), AM-R5): `recipe.LINEAR_SOLVER_3D` is ONE setting of the 3D legs:
+    "MUMPS" (default; every configuration as before, byte for byte) or "STRUMPACK" (Type STRUMPACK
+    with the explicit `ColumnOrdering` PTScotch, nothing else of the block changed: an image without
+    that support stops at its first factorisation). Each leg's record in lib/legs.json names its
+    `solver`; the plan takes `NODE_TABLES[solver]` (STRUMPACK: 68 / 66 / 92 kB, one node to 17.59 M,
+    two to 36.2 M, three at MUMPS's 92 kB above: PROVISIONAL) and refuses a `--node-table` file of
+    another solver (a file without a `solver` word is MUMPS's: SOLVER-TABLE). Sections stay on MUMPS.
+    The recipe version does not move with it: the entry's records keep each leg's resolved
+    configuration (`records/legs/<level>/<leg>/postpro/palace_config_resolved.json`).
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
@@ -183,9 +193,19 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz       # once a chip
     mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2]
     countsample DIR [DIR ...] --out SAMPLE.json [--node-table FILE]     # once a chip, after mesh
+    checksample --list LIST.tsv --out CHECK.json [--seed N]             # once, both chips, after mesh
+    # (P10BC-R104 (3), R106 (2): 32 built 3D models, LIST one '<chip> TAB <model folder>' a line in build order; the first
+    # built model of each kind held, the rest over (chip, kind) by largest remainder, a seeded permutation in each; ties
+    # by a stratum's first appearance; the set is a function of the whole list's order (P10BC-R117): the rebuild draws
+    # once from the pooled list as written, the first chip's models then the second's, each in build order)
+    mesh      --device DEVICE.npz --problem P.json --model DIR2 --levels cr2,cr4 --check-sample CHECK.json --first DIR
+    # (a sampled model's second build: its first build's r and r / 2 meshes proven equal by sha256, else CHECK-SAMPLE-MESH;
+    # the third level cr4 over the cell cap (G8 alone) not built, CAP, else by its gates: never the model's cause)
     configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
-    plan      --model DIR --problem P.json --prefix NAME [--form NONE]
+    plan      --model DIR --problem P.json --prefix NAME [--form NONE] [--check-sample CHECK.json [--second DIR2]]
+    # (P10BC-R104 (3): with the sample, DIR/check-sample-plan.json: a second build's legs and causes, else NOT SAMPLED;
+    # a sampled model whose second mesh step was refused: its first build DIR with --second DIR2, CHECK-SAMPLE-MESH)
       (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
     entry     --problem P.json --plan-row ROW --legs LEGS --basis DIR/drive/basis.npz --target T
     recheck   --model DIR                                               # after the runs
@@ -199,10 +219,20 @@ its instance class; the layout column is the builder's own; the 19th, on a count
 only (empty on the others), the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c); the 20th,
 `sample` (P10BC-R102, R104 (1)), one word a row: `count` the count check's leg, `gap` the gap check's
 leg, `level3` every row of the third corner level's leg (`thick-r4`), `-` the corner levels r and
-r / 2; `order`, an element-order leg, on no
-row of a 3D build; the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+r / 2; `order` an element-order leg of the check sample (`thick-order3`, `thick-order5`: Order
+p - 1 and p + 1 on level r's mesh, the r leg's drive set and traces, no cut-cell key; planned at
+their own Order's unknowns, Order 3 by the legs' solver's table, Order 5 by its provisional row on
+two nodes at least, to the sizes measured legs held (24,460,933 unknowns on two, 31,871,244 on three); a second build's third level `thick-r4` by the node table alone, P10BC-R117;
+a leg no node count holds is not made, SIZE, never a measurement leg); the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
+With the plan step's check-sample record (P10BC-R104 (3)) the entry's `records/convergence.json`
+holds `check_sample`: for a sampled model's second build its third level (read for the product's
+own three-level check, `third_level_check`, never a stored level: the stored arrays are its two
+levels') and its order legs (per Type the relative change of level r's value against the Order-p
+leg, the owned slots summed and per slot); information, no bar; a leg not made or not ended is
+named by its cause (SIZE, LEG:<end word>, CAP) and the entry is stored all the same; a model not
+sampled: NOT SAMPLED.
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):

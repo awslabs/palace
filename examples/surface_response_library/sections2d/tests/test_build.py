@@ -62,7 +62,27 @@ class PlantedBuildTest(unittest.TestCase):
             got = B.palace_identity(B.Palace(FAKE), out)
         with open(FAKE, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(got, {"binary": FAKE, "sha256": sha, "GitTag": "v0-g1"})
+        want = {"binary": FAKE, "sha256": sha, "GitTag": "v0-g1", "image": None, "launcher": "mpirun -n"}
+        self.assertEqual(got, dict(want, cpu_part=B.cpu_part()))
+
+    def test_the_image_stamp_the_launch_form_and_the_cpu_part_are_recorded(self):
+        # B5: --image NAME:SHA256 beside the binary (inside an image the binary's sha is null);
+        # B7: the launch form the harness passes; B6: the CPU part of /proc/cpuinfo
+        sha = "0123456789abcdef" * 4
+        form = ("env", "-u", "LD_LIBRARY_PATH", "apptainer", "exec", "pin.sif", "/opt/view/bin/mpirun", "-n")
+        palace = B.Palace("/opt/view/bin/palace-arm64.bin", form, None, 4, 60.0, "pin-19:" + sha)
+        with tempfile.TemporaryDirectory() as out:
+            got = B.palace_identity(palace, out)
+            cpuinfo = os.path.join(out, "cpuinfo")
+            with open(cpuinfo, "w") as f:
+                f.write("processor\t: 0\nCPU implementer\t: 0x41\nCPU part\t: 0xd4f\n\nCPU part\t: 0xd40\n")
+            self.assertEqual(B.cpu_part(cpuinfo), "0xd4f")
+            self.assertIsNone(B.cpu_part(os.path.join(out, "none")))
+        self.assertEqual((got["sha256"], got["image"]), (None, {"name": "pin-19", "sha256": sha}))
+        self.assertEqual(got["launcher"], " ".join(form))
+        for bad in ("pin-19", "pin-19:" + sha[:63], ":" + sha, "pin-19:" + sha.upper()):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                B.image_stamp(bad)
 
     def test_theory_check_records_the_third_level_check_ma_two_term(self):
         """NL-R8 (b): a THEORY+CHECK build at three levels: its convergence record (records/convergence.json) holds
@@ -91,7 +111,8 @@ class PlantedBuildTest(unittest.TestCase):
             legs[1]["solves"][0]["records"], kept + ["thick-4nm.json", "thick-4nm.log"]
         )
         # review MINOR-2: the record names the Palace that ran and the platform
-        palace = {"binary": "planted", "sha256": None, "GitTag": "planted-fake"}
+        palace = {"binary": "planted", "sha256": None, "GitTag": "planted-fake", "image": None}
+        palace.update(launcher=" ".join((sys.executable, "-B", FAKE)), cpu_part=B.cpu_part())
         self.assertEqual((rec["palace"], rec["platform"]), (palace, platform.platform()))
         self.assertEqual(rec["stamps"]["LimitForm"], "THEORY")
         self.assertEqual(rec["stamps"]["Levels"], list(LEVELS))
@@ -165,6 +186,34 @@ class PlantedBuildTest(unittest.TestCase):
                 self.assertEqual((rec["status"], rec["causes"]), ("NOT BUILT", [cause]))
                 self.assertEqual(len(rec["attempts"]), 1)  # no retry for a solve's end
 
+    def test_a_run_that_never_started_palace_is_launch_and_the_build_not_run(self):
+        # B3 (SS-R3): a launcher that does not exist; one that ends before Palace (255, no
+        # palace.json: the image's mpirun not found) -> LAUNCH at once (no signal re-run, no
+        # retry), status NOT-RUN, no build.npz; the entry writer refuses it, nothing stored
+        ends = (
+            ("missing", ("/nonexistent/mpirun", "-n"), {}, None),
+            ("before-palace", (sys.executable, "-B", FAKE), {"FAKE_PALACE_END": "launch"}, 255),
+        )
+        library = ST.Library("THEORY", LEVELS, "10a")
+        for name, launcher, env, rc in ends:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+                os.environ, env
+            ):
+                out, store = os.path.join(tmp, "work"), os.path.join(tmp, "store")
+                palace = B.Palace("planted", launcher, None, 1, 60.0)
+                rec = B.build(chip(), out, B.Recipe(levels_um=LEVELS, K=4), palace)
+                self.assertEqual((rec["status"], rec["causes"]), ("NOT-RUN", ["LAUNCH"]))
+                self.assertFalse(os.path.exists(os.path.join(out, "build.npz")))
+                self.assertEqual(len(rec["attempts"]), 1)
+                legs = rec["attempts"][0]["legs"]
+                self.assertEqual([len(legs), len(legs[0]["solves"])], [1, 1])
+                sv = legs[0]["solves"][0]
+                self.assertNotIn("signal_end", sv)
+                self.assertEqual((sv["palace_rc"], sv["status"]), (rc, "NOT-RUN"))
+                line, row = ST.write_build(store, out, library, 0)
+                self.assertEqual((line, row), ("ENTRY REFUSED-INPUT - - (NOT-RUN)", None))
+                self.assertFalse(os.path.exists(store))
+        self.assertNotIn("LAUNCH", B.CAUSES)  # not a NOT BUILT cause: the list unchanged
     def test_the_thin_leg_is_solved_under_its_option(self):
         rec, arr = fake_build(chip(), thin_leg="solved")
         self.assertEqual(rec["stamps"]["ThinLeg"], "solved")

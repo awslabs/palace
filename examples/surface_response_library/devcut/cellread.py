@@ -139,6 +139,7 @@ def read_leg_cells(post, n_rows, n_src, slots, dim):
 SYM_BAR, F4_BAR, PSD_BAR, LEVEL_BAR, B_V, B_M_UM = 1e-12, 1e-9, 1e-12, 1e-3, 0.0017, 0.235
 CAUSES = ("G-CELL", "IDENTITY", "PSD", "SHARE", "LEVEL", "CELL")   # F8 (5): the fixed order; the first failing names it
 STAMP_WORDS = {"rule": "I7-O1", "levels": [2, 3], "subdivision": "red, shortest-diagonal, ties lexicographic"}
+SUB_SLOT_ARRAYS = ("D", "DC", "DX", "DB", "VC", "VM", "VR", "MR")   # F8's arrays of an owned sub-slot (P10BC-R109: finite)
 
 
 def cell_state(stamp, S, EC, C, R_um):
@@ -153,10 +154,11 @@ def cell_state(stamp, S, EC, C, R_um):
     cross = lambda s: not (np.abs(s["DX"] - C @ s["D"]) > F4_BAR * np.sqrt(   # noqa: E731
         np.abs(s["DC"])[:, None] * np.abs(np.diag(s["D"]))[None, :])).any()
     eig = lambda D: np.linalg.eigvalsh(D)[[0, -1]]   # noqa: E731
+    finite = lambda s: all(np.isfinite(np.asarray(s[k], dtype=float)).all() for k in SUB_SLOT_ARRAYS)   # noqa: E731 R109
     once = {"IDENTITY": True, "PSD": True, "SHARE": all(sum(s["DC"][k] for s in S) <= EC[k] for k in (0, 1)),
             "LEVEL": stamp["levels"] == STAMP_WORDS["levels"],
             "CELL": all(stamp[k] == STAMP_WORDS[k] for k in ("rule", "subdivision")) and stamp["R_um"] == R_um}
-    each = {"IDENTITY": lambda s: sym(s["D"]) and cross(s) and all(
+    each = {"IDENTITY": lambda s: finite(s) and sym(s["D"]) and cross(s) and all(
                 abs(C[k] @ s["D"] @ C[k] - s["DC"][k]) <= F4_BAR * abs(s["DC"][k]) for k in (0, 1)),
             "PSD": lambda s: eig(s["D"])[0] >= -PSD_BAR * max(eig(s["D"])[1], 0.0),
             "SHARE": lambda s: all(0.0 <= s["DC"][k] <= EC[k] for k in (0, 1)),

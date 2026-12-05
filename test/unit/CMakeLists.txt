@@ -106,6 +106,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationlist.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallside.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
@@ -119,6 +120,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2split.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2walk.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp
@@ -126,6 +128,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -201,6 +204,9 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/regression_helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/regression/cases.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrule.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-tracetrianglesearch.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-responsetables.cpp
 )
 
 if(PALACE_WITH_ENZYME)
@@ -310,6 +316,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()

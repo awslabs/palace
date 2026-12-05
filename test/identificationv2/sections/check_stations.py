@@ -19,8 +19,10 @@ about 2e3: ends crossing the whole reach within about 1e-3 um); the largest boun
 error at 1.01 d_min (the in-memory check's smallest) is refused on the lowest-rate sub-stretch, 0.5 and 0.1 d_min
 pass; on the first chip's highest-rate end it is refused from about 64 d_min.
 FLAGGED CLAIMS (P3B-R55 (2), R56, erratum E17): beside a product pass's stations/ the claims flagged STATION-CHECK
-(../ClaimSet.flags.npy bit 3) have their stretches excluded by that flag and counted (excluded_by_flag); the rest is
-checked as before. usage: check_stations.py DIR R T_R [--plant]"""
+(../ClaimSet.flags.npy bit 3) have their stretches excluded by that flag and counted (excluded_by_flag, with the
+unflagged stations the stretch-wide cut takes beside them); the rest is checked as before. A flag without a finding in
+the header's check_findings, or a finding without a flag, is refused (MINORS-OWED 82).
+usage: check_stations.py DIR R T_R [--plant]"""
 import hashlib
 import json
 import os
@@ -434,16 +436,38 @@ def without_stretches(A, drop):
     return C, int(bad.sum()), int((~kb).sum())
 
 
+def agreement(fl, found):
+    """MINORS-OWED 82: STATION-CHECK flags without a finding in the header (a defect hidden by a flag), or findings
+    without a flag, are refused (fl: the claims' STATION-CHECK bits or None; found: the header's check_findings)."""
+    agree = fl is None or bool(fl.any()) == bool(found)
+    return [] if agree else ["header check_findings (%d) and ClaimSet.flags STATION-CHECK (%d claims) disagree"
+                             % (len(found), int(fl.sum()))]
+
+
+def _agreement_plants(fl):
+    """the agreement rule's two plants: (name, flags, findings); each must be refused."""
+    base = np.zeros(1, bool) if fl is None else np.asarray(fl, bool)
+    on = base.copy()
+    on[0] = True
+    return [("check_findings emptied, flags kept", on, []),
+            ("STATION-CHECK cleared, findings kept", np.zeros_like(base), ["a planted finding"])]
+
+
 def main(argv):
     d, R, t_R = argv[0], float(argv[1]), float(argv[2])
     h, A, bad = load(d)
     run = run_facts(d)
     fl, excluded = flagged_claims(d), None
+    found = h.get("check_findings") or []
+    out = agreement(fl, found)
     if fl is not None and fl.any():  # P3B-R55 (2) (d): the flagged claims' stretches excluded BY THEIR FLAG, counted
         c = A[("StationList", "claim")].astype(np.int64)
-        A, n_st, n_sub = without_stretches(A, (c >= 0) & (c < len(fl)) & fl[np.clip(c, 0, len(fl) - 1)])
-        excluded = dict(claims_flagged=int(fl.sum()), stations=n_st, sub_stretches=n_sub)
-    out = bad + check(h, A, R, t_R, run)
+        drop = (c >= 0) & (c < len(fl)) & fl[np.clip(c, 0, len(fl) - 1)]
+        A, n_st, n_sub = without_stretches(A, drop)
+        # the stations of unflagged claims that the stretch-wide cut excludes beside the flagged ones
+        excluded = dict(claims_flagged=int(fl.sum()), stations=n_st, sub_stretches=n_sub,
+                        unflagged_stations=n_st - int(drop.sum()))
+    out += bad + check(h, A, R, t_R, run)
     res = dict(dir=d, n_stations=h.get("n_stations"), n_sub=h.get("n_sub"), run_facts=run is not None, findings=out,
                complete=not out, excluded_by_flag=excluded, header_check_findings=h.get("check_findings"))
     if "--plant" in argv:
@@ -453,6 +477,9 @@ def main(argv):
             f(C)
             got = check(h, C, R, t_R, run) if name != "header" else []
             caught.append(dict(plant=name, caught=any(field in x for x in got), findings=len(got)))
+        for name, f_, fd in _agreement_plants(fl):
+            got = agreement(f_, fd)
+            caught.append(dict(plant=name, caught=any("disagree" in x for x in got), findings=len(got)))
         res["plants"], res["plants_caught"] = caught, sum(c["caught"] for c in caught)
     print(json.dumps(res, indent=1))
     ok = not out and ("--plant" not in argv or res["plants_caught"] == len(res["plants"]))

@@ -84,10 +84,41 @@ class StoreVersion2(unittest.TestCase):
             c = json.load(f)["cell"]
         self.assertEqual(([L["stored"] for L in c["levels"]], len(c["key"]["Sites"]), c["key"]["OwnedSlots"]),
                          ([False, True], 4, [0]))                                       # both levels keyed (all)
+        self.assertEqual(c["section_condition"], {"owner": "the device side (part B)", "basis": "the plan's reach K6",
+                                                  "reach_R": 2.414})                    # P10BC-R109 (MINORS-OWED 71)
         cfg = json.load(open(os.path.join(self.straight, B.leg_tag("thick", LEVELS[0]) + ".json")))
         self.assertEqual(cfg["Solver"]["Electrostatic"]["CellMatrix"]["Radius"], e["stamps"]["R_um"])
         p5 = json.load(open(os.path.join(self.straight, B.leg_tag("thick", LEVELS[-1], B.ORDER + 1) + ".json")))
         self.assertNotIn("CellMatrix", p5["Solver"]["Electrostatic"])                     # the extra orders: no key
+
+    def test_a_non_finite_cell_array_or_a_wrong_f8_member_set_is_named_by_the_writer(self):   # P10BC-R109 (MINORS-OWED 70)
+        store = os.path.join(self.tmp, "store-nan")
+        _, row = ST.write_build(store, self.straight, LIBRARY2, rank=0, station=REC2)
+        d = os.path.join(store, row["name"])
+        with open(os.path.join(d, "entry.json")) as f:
+            e = json.load(f)
+        with np.load(os.path.join(d, "entry.npz")) as z:
+            A = {k: z[k].copy() for k in z.files}
+        S0 = lambda A: [{a: A["%s_s0" % a] for a in cellread.SUB_SLOT_ARRAYS}]   # noqa: E731
+        self.assertIsNone(ST.check_arrays(A, e))
+        self.assertEqual(cellread.cell_state(e["cell"], S0(A), A["EC"], A["C"], e["stamps"]["R_um"])[0], "D-READ")
+        x, A["DX_s0"][0, 3] = A["DX_s0"][0, 3], np.nan                                # a NaN in DX: NaN > bar is False
+        self.assertEqual(ST.check_arrays(A, e), "NONFINITE")
+        self.assertEqual(cellread.cell_state(e["cell"], S0(A), A["EC"], A["C"], e["stamps"]["R_um"])[0],
+                         "D-REFUSED IDENTITY")
+        A["DX_s0"][0, 3] = x
+        self.assertEqual(ST.check_arrays(dict(A, D_s1=A["D_s0"]), e), "MEMBER-EXTRA")
+        self.assertEqual(ST.check_arrays({k: v for k, v in A.items() if k != "MR_s0"}, e), "MEMBER-MISSING")
+
+    def test_a_build_lacking_a_cell_array_is_refused_member_missing_through_the_writer(self):   # P10BC-R117 MINOR-4
+        work, store = os.path.join(self.tmp, "no-vr"), os.path.join(self.tmp, "store-no-vr")
+        shutil.copytree(self.straight, work)
+        with np.load(os.path.join(work, "build.npz")) as z:
+            arr = {k: z[k] for k in z.files if k != "cell-VR"}
+        np.savez(os.path.join(work, "build.npz"), **arr)
+        line, row = ST.write_build(store, work, LIBRARY2, rank=0, station=REC2)
+        self.assertEqual((line.split()[:2], line.endswith("(MEMBER-MISSING)"), row), (["ENTRY", "REFUSED-INPUT"], True, None))
+        self.assertEqual([f for _, _, fs in os.walk(store) for f in fs if f.startswith("entry.")], [])   # nothing stored
 
     def test_a_curved_section_stays_a_version_1_entry_with_its_reason(self):
         with open(os.path.join(self.curved, "build-record.json")) as f:

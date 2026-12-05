@@ -41,6 +41,7 @@ LIBRARY = ST.Library("THEORY", LEVELS, "10a")
 # tests state it, of the product's form, for the test chips' K of 80.
 REC = dict(source=STN.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.0)
 REC["metal_definition"] = "planted 1"
+CURVED = ("curved", "concave")  # the trace proof's curved sections: kappa of either sign
 
 
 def index_writer(store, rows):
@@ -199,6 +200,10 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual(e["convergence"]["types"]["MA"]["graded"], False)
         self.assertEqual(e["recorded"]["image"]["GitTag"], "planted-fake")  # MINOR-2
+        # B5, B6, B7: the image stamp, the CPU part and the launch form beside the binary
+        self.assertEqual(
+            sorted(e["recorded"]["image"]), ["GitTag", "binary", "cpu_part", "image", "launcher", "sha256"]
+        )
         self.assertNotEqual(e["recorded"]["platform"], "")
         self.assertEqual(e["name"].split("/")[-1], "b0001")
         self.assertEqual(e["name"].split("/")[3], REF.profile_stamp(e["stamps"]["profile"]))
@@ -406,10 +411,11 @@ class StoreTest(unittest.TestCase):
         out = os.path.join(store, "remade")
         self.assertEqual(ST.make_traces(os.path.join(store, row["name"]), out), "TRACES-OK")
         made = sorted(f for f in os.listdir(out) if f.endswith(".csv"))
-        self.assertEqual(made, sorted(os.listdir(os.path.join(self.built, "traces"))))
-        for f in made:
+        built = os.path.join(self.built, "traces")
+        self.assertEqual(made, sorted(f for f in os.listdir(built) if f.endswith(".csv")))
+        for f in made + [DV.TRACE_MANIFEST]:  # B4: the manifest too, byte for byte
             with open(os.path.join(out, f), "rb") as a, open(
-                os.path.join(self.built, "traces", f), "rb"
+                os.path.join(built, f), "rb"
             ) as b:
                 self.assertEqual(a.read(), b.read(), f)
 
@@ -822,6 +828,119 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(set(read_back(store).values()), {"READ"})
         _, again = ST.write_build(store, self.built, LIBRARY, rank=0, station=REC)
         self.assertEqual((again["name"][-5:], os.path.exists(stopped)), ("b0002", False))
+
+
+@needs_gmsh
+class TraceProofTest(unittest.TestCase):
+    """B4, THE PROOF OF A SECTION: the build's trace manifest is carried in the entry's proof and
+    the trace tool (python -m sections2d.store traces) makes every trace again byte for byte, a
+    curved section placed as the build places it (before: 0 of 162 curved traces equal)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="sections2d-proof-")
+        cls.smps = {
+            "curved": S.canonical(dict(as_raw(chip()), kappa=0.05)),
+            "concave": S.canonical(dict(as_raw(chip()), kappa=-0.05)),  # the review's X6
+            "straight": chip(own=[[0.0, 5.7, "sig"]]),
+            "narrow": chip(),
+        }
+        cls.works = {k: make_work(cls.tmp, k, m) for k, m in cls.smps.items()}
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_every_trace_is_made_again_byte_for_byte_curved_straight_and_narrow(self):
+        from keys import pairs as KP
+        from sections2d import plan as PL
+
+        store = os.path.join(self.tmp, "store")
+        for k, (kind, work) in enumerate(sorted(self.works.items())):
+            with self.subTest(kind=kind):
+                smp = self.smps[kind]
+                widths = KP.narrow_widths(PL.section(smp))
+                self.assertEqual((B.AX.curved(smp), widths != (None, None)), (kind in CURVED, kind != "straight"))
+                line, row = ST.write_build(store, work, LIBRARY, rank=k, station=REC)
+                self.assertEqual(line.split()[1], "STORED", line)
+                entry, out = os.path.join(store, row["name"]), os.path.join(self.tmp, "remade-" + kind)
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                    self.assertEqual(ST.main(["traces", entry, out]), 0)
+                self.assertEqual(said.getvalue(), "TRACES-OK\n")
+                traces = os.path.join(work, "traces")
+                built = sorted(f for f in os.listdir(traces) if f.endswith(".csv"))
+                self.assertEqual(sorted(f for f in os.listdir(out) if f.endswith(".csv")), built)
+                self.assertEqual(len(built), 2 + 1 + 160)  # CHECK, CHECK2, one lift, the one count
+                for f in built + [DV.TRACE_MANIFEST]:
+                    with open(os.path.join(out, f), "rb") as a, open(os.path.join(traces, f), "rb") as b:
+                        self.assertEqual(a.read(), b.read(), f)
+                with open(os.path.join(entry, "entry.json")) as f:
+                    self.assertEqual(json.load(f)["proof"]["trace_manifest"], DV.read_trace_manifest(out))
+                with open(os.path.join(out, "check.csv")) as f:  # the curved one placed in (r, z)
+                    x0 = float(f.read().split("\n")[1].split(",")[0])
+                self.assertEqual(x0 > 5.7, kind in CURVED)
+
+    def test_a_trace_that_is_not_its_manifest_s_refuses_the_write(self):
+        work = os.path.join(self.tmp, "tampered")
+        shutil.copytree(self.works["curved"], work)
+        with open(os.path.join(work, "traces", "mode007.csv"), "a") as f:
+            f.write("0.0,0.0,0.0,0.0\n")
+        line, row = ST.write_build(os.path.join(self.tmp, "store-t"), work, LIBRARY, rank=0, station=REC)
+        self.assertEqual((line, row), ("ENTRY REFUSED-INPUT - - (TRACE-MANIFEST: mode007.csv does not hold its sha256)", None))
+
+    def test_the_trace_tool_refuses_a_damaged_entry_npz_by_name(self):  # review MINOR-4
+        line, row = ST.write_build(os.path.join(self.tmp, "store-d"), self.works["straight"], LIBRARY, rank=0, station=REC)
+        entry = os.path.join(self.tmp, "store-d", row["name"])
+        with open(os.path.join(entry, "entry.npz"), "rb") as f:
+            good = f.read()
+        A = dict(np.load(io.BytesIO(good)))
+        A["Z"][0, 0] += 1e-3
+        moved = io.BytesIO()
+        np.savez(moved, **A)
+        with open(os.path.join(entry, "entry.json")) as f:
+            e = json.load(f)
+        cases = [(good[: len(good) // 2], e, "REFUSED-INPUT (NPZ-SHA: "), (moved.getvalue(), e, "REFUSED-INPUT (NPZ-SHA: "),
+                 (good[: len(good) // 2], dict(e, npz_sha256=ST.sha256_of(good[: len(good) // 2])), "REFUSED-INPUT (BadZipFile: ")]
+        for k, (data, ej, want) in enumerate(cases):
+            with self.subTest(want=want, case=k):
+                with open(os.path.join(entry, "entry.npz"), "wb") as f:
+                    f.write(data)
+                with open(os.path.join(entry, "entry.json"), "wb") as f:
+                    f.write(ST.dumps(ej))
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as said:
+                    rc = ST.main(["traces", entry, os.path.join(self.tmp, "damaged-%d" % k)])
+                self.assertEqual((rc, said.getvalue()[: len(want)]), (2, want), said.getvalue())
+
+
+class CheckFloorTest(unittest.TestCase):
+    """P10S-R2: an R9 failure the written digits cannot decide reads CHECK-FLOOR; one they can, CHECK."""
+
+    def arrays(self, Q):
+        K = len(Q)
+        A = {"L": np.zeros((0, 3)), "Z": np.zeros((K, 3)), "C": DV.check_weights(0, K)}
+        for t in ST.TYPES:
+            A.update({"Q_s0_" + t: Q, "QX_s0_" + t: A["C"] @ Q})
+            A["QC_s0_" + t] = np.array([c @ Q @ c for c in A["C"]])
+        return A
+
+    def test_a_cancelling_drive_at_the_floor_and_the_same_damage_on_a_plain_one(self):
+        K = 8
+        c1 = DV.check_weights(0, K)[1]
+        u = np.arange(1.0, K + 1) - (np.arange(1.0, K + 1) @ c1) / (c1 @ c1) * c1  # u . c1 = 0
+        cancelling = 1e-12 * np.outer(u, u) + 1e-19 * np.eye(K)  # CHECK2's energy 1e-7 of its terms'
+        plain = 1e-19 * (np.eye(K) + 0.1)
+        for Q, want in ((cancelling, "CHECK-FLOOR"), (plain, "CHECK")):
+            with self.subTest(want=want):  # one level served as written (weight 1): its bound at 13 digits
+                A = self.arrays(Q)
+                fl = {t: tuple(ST.written_half_unit(A["%s_s0_%s" % (a, t)], 13) for a in ("Q", "QC", "QX")) for t in ST.TYPES}
+                self.assertIsNone(ST.check_rows(A, fl.get))
+                A["QC_s0_MS"] = A["QC_s0_MS"] * np.array([1.0, 1.0 + 5e-9])  # CHECK2 off by 5 x the bar
+                self.assertEqual(ST.check_rows(A, fl.get), want)
+                A = self.arrays(Q)
+                A["QX_s0_SA"][1, 3] += 5e-9 * np.sqrt(abs(A["QC_s0_SA"][1]) * Q[3, 3])  # a cross term 5 x its bar
+                self.assertEqual(ST.check_rows(A, fl.get), want)
+        h = float(ST.written_half_unit(3.035013853660e-20, 13))  # 13 digits: half a unit of 1e-32
+        self.assertLessEqual(abs(h - 0.5e-32), 1e-12 * 0.5e-32)
 
 
 class LayoutTest(unittest.TestCase):

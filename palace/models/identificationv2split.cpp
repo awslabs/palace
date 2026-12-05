@@ -9,6 +9,7 @@
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include "models/identificationv2geometry.hpp"
 
 namespace palace::identv2::split
@@ -53,6 +54,19 @@ double FloorMod(double a, double b)
   return mod;
 }
 
+// A COUNT FORMED IN DOUBLE (ruling P5-R32 (4)): v as the long it names when it is one of
+// [0, 2^53] (the conversion exact and in range); else (NaN, negative, beyond) a named stop.
+long CountOf(double v, const char *what)
+{
+  if (!(v >= 0.0 && v <= 9007199254740992.0))
+  {
+    throw std::invalid_argument(std::string("the count of ") + what +
+                                " formed in double is " + std::to_string(v) +
+                                ", beyond its type");
+  }
+  return static_cast<long>(v);
+}
+
 }  // namespace
 
 Point3 ChainPosition(const SplitChain &chain, double t)
@@ -81,7 +95,8 @@ std::vector<double> ChainTimes(const SplitChain &chain, double a, double b)
   if (chain.loop)
   {
     const double base = std::floor(a / L) * L;
-    const long reps = static_cast<long>(std::ceil((b - base) / L)) + 1;
+    const double rd = std::ceil((b - base) / L);
+    const long reps = CountOf(rd < 0.0 ? 0.0 : rd, "a loop's turns") + 1;
     for (long rep = 0; rep < reps; rep++)
     {
       for (std::size_t k = 0; k < n; k++)
@@ -397,12 +412,13 @@ std::vector<std::array<double, 2>> CutInterval(double a, double b, double l_cap,
   {
     return {{a, b}};
   }
-  const long j =
-      std::max(0L, static_cast<long>(std::floor((g - l_cap + tau_id) / (2.0 * l_cap))));
+  const double jd = std::floor((g - l_cap + tau_id) / (2.0 * l_cap));
+  const long j = CountOf(jd < 0.0 ? 0.0 : jd, "X3's pieces from each end");
   const double lo = a + static_cast<double>(j) * l_cap,
                hi = b - static_cast<double>(j) * l_cap;
   const double m = hi - lo;
-  const long k = std::max(static_cast<long>(std::ceil((m - tau_id) / l_cap)), 1L);
+  const double kd = std::ceil((m - tau_id) / l_cap);
+  const long k = std::max(CountOf(kd < 0.0 ? 0.0 : kd, "X3's middle pieces"), 1L);
   std::vector<double> ends = {a};
   for (long i = 1; i <= j; i++)
   {
@@ -1360,7 +1376,8 @@ void Measure(CappedGroup &g, const std::vector<SplitChain> &chains)
 std::vector<SplitPiece> Halve(const SplitPiece &sp, double half, double tau_id)
 {
   const double a = sp.lo.t, b = sp.hi.t;
-  const long m = std::max(static_cast<long>(std::ceil((b - a - tau_id) / half)), 1L);
+  const double md = std::ceil((b - a - tau_id) / half);
+  const long m = std::max(CountOf(md < 0.0 ? 0.0 : md, "a halving's parts"), 1L);
   std::vector<SplitPiece> out;
   SplitEnd lo = sp.lo;
   for (long j = 1; j <= m; j++)

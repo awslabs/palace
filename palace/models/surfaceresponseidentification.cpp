@@ -10266,7 +10266,7 @@ void Identifier::BuildClusters()
         // closed chain), as run parameters.
         auto Partner = [&](double x0, double y0, double y1)
         {
-          return [=, &ca](double s)
+          return [=, this, &ca](double s)
           {
             const double x = x0 + s;
             std::vector<Interval> near;

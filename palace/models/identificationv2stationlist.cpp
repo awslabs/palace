@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2sections.hpp"
+#include "models/identificationv2sha256.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/npyarray.hpp"
 #include "utils/outputfile.hpp"
@@ -94,8 +95,17 @@ double NarrowTolerance(const StationParams &p, double c, double d)
 std::int32_t NarrowCells(const NarrowWidth &w, double c, double l, const StationParams &p)
 {
   // A width zero to the stage's rounding closes (P3B-R55 (1), erratum E16): d_min within
-  // tau_id, the exact filter's tolerance that merges two crossings of a station's line.
+  // tau_id, the exact filter's tolerance that merges two crossings of a station's line. A
+  // d_min not finite (a NaN or infinite width, rate or length) is a named stop (MINORS-OWED
+  // 80): neither closed nor given a count.
   const double d_min = w.d - 0.5 * std::abs(w.rate) * l;
+  if (!std::isfinite(d_min))
+  {
+    throw std::runtime_error(fmt::format("identification v2: the narrow width's d_min "
+                                         "{:.6e} of a sub-stretch is not finite (d {:.6e}, "
+                                         "rate {:.6e}, l {:.6e}, c {})",
+                                         d_min, w.d, w.rate, l, c));
+  }
   if (d_min <= p.tau_id)
   {
     return 0;
@@ -1661,7 +1671,8 @@ void CheckCells(const StationList &S, const SubStretches &B, const StationParams
 
 // The sub-stretches list their stations: n_cells summing to the station count, station0 ..
 // station0 + n_cells - 1 each, every station's sub_stretch the sub-stretch listing it.
-void CheckStation0(const StationList &S, const SubStretches &B,
+// False at a sum that differs (a finding that names no row).
+bool CheckStation0(const StationList &S, const SubStretches &B,
                    std::vector<std::string> &out, std::vector<std::int64_t> &named)
 {
   std::int64_t total = 0;
@@ -1672,7 +1683,7 @@ void CheckStation0(const StationList &S, const SubStretches &B,
   if (total != std::ssize(S.s))
   {
     out.push_back("SubStretches.n_cells: their sum differs from the station count");
-    return;
+    return false;
   }
   CheckRule first{&named}, listed{&named};
   std::int64_t i = 0;
@@ -1689,6 +1700,7 @@ void CheckStation0(const StationList &S, const SubStretches &B,
   listed.Report(out,
                 "SubStretches.station0: a station's sub_stretch is not the sub-stretch "
                 "listing it");
+  return true;
 }
 
 bool Finite3(const Point3 &v)
@@ -2062,33 +2074,45 @@ StationCheck CheckStationLists(const StationLists &lists, const ClaimSet &claims
       sub_rows;  // the broken rows: of StationList, SubStretches
   if (!CheckListSizes(S, B, out))
   {
+    c.rowless_finding = true;
     return c;
   }
   CheckCells(S, B, p, out, rows);
-  CheckStation0(S, B, out, rows);
+  c.rowless_finding = !CheckStation0(S, B, out, rows);
   CheckFrame(S, B, kept, p.tau_id, c, rows);
   CheckContent(S, p, n_conductors, out, rows);
   CheckRates(S, B, p.tau_id, out, rows);
   CheckSubs(S, B, p, out, sub_rows);
   CheckClaims(S, claims, kept, p.tau_id, out, rows);
-  // The claims the findings name: a station row's claim, a sub-stretch row's stations'.
+  // The claims the findings name: a station row's claim, a sub-stretch row's stations'. A
+  // named row that holds no claim (its claim below 0 or not an id; a sub-stretch row with
+  // no station in range) is a row-less finding: every claim is flagged.
+  const std::int64_t n_claims = std::ssize(claims.chain);
   for (const std::int64_t b : sub_rows)
   {
     if (b < 0 || b >= std::ssize(B.station0) || b >= std::ssize(B.n_cells))
     {
+      c.rowless_finding = true;
       continue;
     }
     const std::int64_t i0 = B.station0[b], i1 = i0 + B.n_cells[b];
+    bool any = false;
     for (std::int64_t i = std::max<std::int64_t>(i0, 0); i < i1 && i < std::ssize(S.s); i++)
     {
       rows.push_back(i);
+      any = true;
     }
+    c.rowless_finding = c.rowless_finding || !any;
   }
   for (const std::int64_t i : rows)
   {
-    if (i >= 0 && i < std::ssize(S.claim) && S.claim[i] >= 0)
+    if (i >= 0 && i < std::ssize(S.claim) && S.claim[i] >= 0 && S.claim[i] < n_claims)
     {
       c.claims.push_back(S.claim[i]);
+    }
+    else
+    {
+      c.rowless_finding = true;
     }
   }
   std::sort(c.claims.begin(), c.claims.end());
@@ -2245,7 +2269,7 @@ std::map<std::string, std::string> StationFiles(const StationLists &lists,
                                          {"file", file},
                                          {"dtype", a.descr},
                                          {"shape", a.shape},
-                                         {"sha256", Sha256Hex(a.data)}});
+                                         {"sha256", StationSha256Hex(a.data)}});
                      });
   const json header = {
       {"schema", "p3b-stations-1"},

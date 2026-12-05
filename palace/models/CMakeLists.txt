@@ -54,6 +54,8 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2sections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationlist.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2cellread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
@@ -92,4 +94,5 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/waveportreducedmodel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/cutcellrule.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/cutcelloutput.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/responsetables.cpp
 )

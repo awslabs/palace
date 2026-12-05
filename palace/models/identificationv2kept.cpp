@@ -17,6 +17,8 @@ namespace
 
 using Plan = std::array<double, 2>;
 
+}  // namespace
+
 // Whether the convex hull of the n plan points p (a triangle's projection, possibly flat,
 // or a segment) meets the closed box [x0, x1] x [y0, y1]: the separating-axis test over the
 // box's two axes and the normal of every edge of the hull's points (a zero edge has none).
@@ -67,6 +69,9 @@ bool PlanMeetsBox(const Plan *p, int n, const MetalInBoxQuery &box)
   }
   return true;
 }
+
+namespace
+{
 
 // One cell of the index over id[begin, end) (S1's rule, as KdTree::Build): a leaf of at
 // most 8 triangles holds their union box; a larger cell splits at the median of the

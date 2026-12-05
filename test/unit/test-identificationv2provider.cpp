@@ -2613,6 +2613,64 @@ TEST_CASE("IdentificationV2 provider map holds a loop model", "[identificationv2
   CHECK(o.prov_band == std::vector<std::uint8_t>{1, 0, 0, 1});
 }
 
+TEST_CASE("IdentificationV2 provider map holds a chain's free sources for that chain only",
+          "[identificationv2][Serial]")
+{
+  // Package S-B: MapStretches holds a chain's free sources from its first stretch that
+  // reads them. The loop of the case above with a free S-CONC source at 15 (C = c_hi,
+  // outside the member [9, 11]) has appear bands, the same loop without it none; each
+  // mapped again after the other gives its own first map (no held value crosses chains).
+  const auto loop = [](bool source)
+  {
+    identv2::ChainReading rd;
+    rd.atoms.T = 20.0, rd.atoms.closed = true;
+    rd.atoms.P = {0, 0, 5, 0, 5, 5, 0, 5}, rd.atoms.s = {0, 5, 10, 15};
+    if (source)
+    {
+      rd.atoms.st = {15.0}, rd.atoms.C = {rd.p.c_hi};
+    }
+    identv2::Member m;
+    m.a = 9.0, m.b = 11.0;
+    m.subs.push_back(identv2::SubCluster{10.0, 10.0, 'V', 90.0});
+    rd.clusters = {m};
+    return rd;
+  };
+  auto calls = StubCalls();
+  // Two stretches, each within reach of the source: the held value's second reader runs
+  // with it (MINOR-2 of S-B's review).
+  calls.section_stretches =
+      [](const identv2::Guard &, std::span<const std::array<double, 2>>, double, bool)
+  { return std::vector<std::array<double, 2>>{{11.0, 14.0}, {16.0, 19.0}}; };
+  calls.read = [](const identv2::Guard &, const identv2::ChainReading &,
+                  std::span<const double>) { return identv2::PointReading{}; };
+  const identv2::Guard guard(10.0);
+  const auto map = [&](const identv2::ChainReading &rd)
+  { return identv2::BuildProviderMap(guard, rd, identv2::StatementArmTable(), calls); };
+  const auto appear = [](const identv2::ProviderMap &pm)
+  { return std::count(pm.pb_src.begin(), pm.pb_src.end(), "appear"); };
+  // The appear bands inside a stretch [lo, hi].
+  const auto appear_in = [](const identv2::ProviderMap &pm, double lo, double hi)
+  {
+    std::size_t n = 0;
+    for (std::size_t k = 0; k < pm.pb.size(); k++)
+    {
+      n += pm.pb_src[k] == "appear" && pm.pb[k][0] >= lo && pm.pb[k][1] <= hi;
+    }
+    return n;
+  };
+  const auto with = loop(true), without = loop(false);
+  CHECK(identv2::FreeSourcesOf(guard, with).conc == std::vector<double>{15.0});
+  CHECK(identv2::FreeSourcesOf(guard, without).conc.empty());
+  const auto a1 = map(without), b1 = map(with), a2 = map(without), b2 = map(with);
+  CHECK(appear(a1) == 0);
+  CHECK(appear(b1) > 0);
+  CHECK(appear_in(b1, 11.0, 14.0) > 0);
+  CHECK(appear_in(b1, 16.0, 19.0) > 0);
+  CHECK(appear_in(b1, 11.0, 14.0) + appear_in(b1, 16.0, 19.0) == std::size_t(appear(b1)));
+  CHECK((a2.pb == a1.pb && a2.pb_src == a1.pb_src));
+  CHECK((b2.pb == b1.pb && b2.pb_src == b1.pb_src));
+}
+
 namespace
 {
 

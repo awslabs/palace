@@ -124,6 +124,11 @@ class TestShells(unittest.TestCase):
         sh, ex = self.run_(pec, (1.0, 1.0, 7.0, 7.0), (1.0, 7.0))
         self.assertEqual(on(ex), on(inside(self.X, self.T, 3, 5)))  # the inner body's own inside only
 
+    def test_faces_meeting_at_a_vertex_only_are_two_conductors(self):  # P10BC-R118: the one rule (shared edges)
+        self.assertTrue(shells.one_connected([(0, 1, 2), (1, 2, 3)]))
+        self.assertFalse(shells.one_connected([(0, 1, 2), (2, 3, 4)]))
+        self.assertFalse(shells.one_connected([(0, 1, 2), (1, 2, 3), (3, 4, 5), (4, 5, 6)]))
+
     def test_bump_faces_close_a_shell(self):
         sh, ex = self.run_(np.zeros((0, 3), np.int64), (2.0, 2.0, 5.0, 5.0), (2.0, 5.0),
                            bump=block_faces(self.X, self.T, 2, 5))

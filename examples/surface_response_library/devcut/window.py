@@ -50,6 +50,14 @@ class UnionError(RuntimeError):
     """NOT-BUILT, cause UNION (B14): a union that does not hold its pieces, plainly and on the UNION_GRID_UM grid."""
 
 
+class CutGeometryError(RuntimeError):
+    """NOT-BUILT, cause CUT-GEOMETRY (P10BC-R118 (4)): the geometry library raised inside the window or corner cut (main);
+    the build record keeps the exception's first line. The metal is never repaired (no buffer(0), no make_valid)."""
+
+    def __init__(self, error):
+        super().__init__("CUT-GEOMETRY: %s: %s" % (type(error).__name__, (str(error).splitlines() or [""])[0]))
+
+
 def union_holds(u, pieces, total):
     """B14's reading of a union u of pieces whose areas sum to total: every piece covered but for a band of F1's SNAP_UM
     along its own boundary (a piece thinner than the coordinate quantum is below the cut's precision), and u no larger
@@ -307,6 +315,22 @@ def local_zones(gap_rays):
     return zones
 
 
+TET_EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
+
+
+def plane_crossings(v, zs):
+    """the points where the edges of the tetrahedron v (4 x 3) cross the plane z = zs, each read from the edge's LOWER end:
+    an edge shared by several tetrahedra (listed in any vertex order) gives one point, bit for bit. Read from either end,
+    two tetrahedra's sections met along a slit of round-off width (1.1e-15 um at a pocket slice), a zero-width spike of
+    their union whose mitre seal GEOS 3.14.1 returned as an invalid ring (P10BC-R114)."""
+    pts = []
+    for a, b in TET_EDGES:
+        if (v[a, 2] - zs) * (v[b, 2] - zs) < 0:
+            lo, hi = (v[a], v[b]) if v[a, 2] < v[b, 2] else (v[b], v[a])
+            pts.append(lo[:2] + (zs - lo[2]) / (hi[2] - lo[2]) * (hi[:2] - lo[:2]))
+    return pts
+
+
 def pockets(dev, X, B, planes, spec):
     """BUILDER RULE B6 (E6; fix round: read at a SLICE): etched pockets read from the device's VOLUMES. The footprint is
     the union of the cross-sections of the device's vacuum tetrahedra with the plane POCKET_SLICE_UM below an up-facing
@@ -324,7 +348,6 @@ def pockets(dev, X, B, planes, spec):
     zmin, zmax = V[:, :, 2].min(1), V[:, :, 2].max(1)
     x0, y0, x1, y1 = B.bounds
     inb = (V[:, :, 0].max(1) >= x0) & (V[:, :, 0].min(1) <= x1) & (V[:, :, 1].max(1) >= y0) & (V[:, :, 1].min(1) <= y1)
-    pairs = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
     for p in planes:
         if p["facing"] != "up":
             continue
@@ -334,8 +357,7 @@ def pockets(dev, X, B, planes, spec):
             continue
         cuts = []
         for v in V[s]:
-            pts = [v[a, :2] + (zs - v[a, 2]) / (v[b, 2] - v[a, 2]) * (v[b, :2] - v[a, :2])
-                   for a, b in pairs if (v[a, 2] - zs) * (v[b, 2] - zs) < 0]
+            pts = plane_crossings(v, zs)
             if len(pts) >= 3:
                 g = shapely.convex_hull(shapely.MultiPoint(pts))
                 if g.area > 0:
@@ -373,8 +395,7 @@ def die_slice(V, zs, B, deeper):
         zs = 0.5 * (lv[j] + lv[k if 0 <= k < len(lv) else 2 * j - k])
     cuts = []
     for v in V[(V[:, :, 2].min(1) < zs) & (V[:, :, 2].max(1) > zs)]:
-        pts = [v[a, :2] + (zs - v[a, 2]) / (v[b, 2] - v[a, 2]) * (v[b, :2] - v[a, :2])
-               for a, b in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)) if (v[a, 2] - zs) * (v[b, 2] - zs) < 0]
+        pts = plane_crossings(v, zs)
         g = shapely.convex_hull(shapely.MultiPoint(pts)).intersection(B) if len(pts) >= 3 else None
         if g is not None and g.area > 0:
             cuts.append(g)

@@ -27,6 +27,10 @@ these files.
 | `stations.py` | the identification's stations read as P3b writes them (`p3b-stations-1`: LIST StationList and SubStretches) with the station record beside them (`read_record`); base 13's records by the adapter `base13-sr1`; folded by sha |
 | `cover_ref.py` | the section cover of record, ported (K4 in 2D, round 13's greedy) |
 | `plan.py` | the library's build plan: a bounded cover of built representatives; the run-time choice |
+| `buildlist.py` | the sections' build list: one row a plan representative in rank order, the SMPs beside it (B1) |
+| `planfile.py` | the chip's section plan file (PLAN.json) from its station file and record: the fold, one `plan.plan` call (P10S-R3) |
+| `node_build.py` | the node command of one row: claim, build, write, release; its last line and return code (B2, B7) |
+| `equality.py` | the equality check of a section across hosts: the meshes on one platform, the arrays at their digits (B6) |
 
 ## One build
 
@@ -101,8 +105,60 @@ claim `TRUNC-COND`, one with a curved trace `WALL-CURVED`: counted, no member. A
 whose `kap` and `kR` are NaN is one P2 does not read SECTION (erratum E12 (b)): skipped
 `NOT-SECTION`, counted with its length; any other value not finite is refused.
 
+## At scale: the build list and the node command (design sec-scale 3, B1-B7)
+
+`python -m sections2d.buildlist --stations DIR --record DIR --plan PLAN.json --out
+SECTIONS.tsv` writes one TAB-separated row a plan representative to build, in plan rank
+order (`buildlist.COLUMNS`, 17 columns; `sample` is `-` on every row: a section's p - 1,
+p + 1 and thin legs are its standard recipe), each SMP beside the list as
+`smp/<sha>.smp.json`; PLAN.json is `plan.plan`'s result as JSON (its `reps` are read; a seed
+has no row), written from the chip's station file and record by `python -m sections2d.planfile
+--stations DIR --record DIR --out PLAN.json [--nproc N]` (ruling P10S-R3: the list's own fold,
+one `plan.plan` call at t - t / 8, no seeds; equal inputs give equal bytes; it prints the
+file's sha256). Equal inputs give equal lists; the command prints the list's sha256 and the
+plan file's (`plan_sha256`). A run harness builds one row on a node by
+
+```
+python -m sections2d.node_build ROW.json --store S --work W --launcher L --palace P \
+  --image NAME:SHA256 --np 4
+```
+
+ROW.json is one list row ({column: text}; its `smp` path read relative to ROW.json's
+directory). The command claims the sha (`store.claim`: one build a sha, so many side by
+side on one store never meet), builds, writes and releases; L is the launch form the harness
+passes (paladin's within a slot), every `PBS_*` variable unset first; the form, the image and
+the host's CPU part are recorded beside the binary. Its last line is `ENTRY <STORED|NOT-BUILT|
+REFUSED-EXISTS|REFUSED-INPUT|NOT-RUN> <name|-> <npz sha256|-> [(why)]`, its return code 0 | 1
+| 2 (both refusals) | 3; W is removed after STORED or NOT-BUILT, kept after REFUSED-* or
+NOT-RUN. NOT-RUN is THE VEHICLE'S CAUSE `LAUNCH` (not a NOT BUILT cause): a run in which
+Palace never wrote its `palace.json`, whatever the launcher's return code (ruling P10S-R4), or
+a launcher that did not start; nothing is stored and the harness makes the section again. The
+kind's trace tool is `python -m sections2d.store traces ENTRY OUTDIR` (`TRACES-OK` |
+`REFUSED-INPUT`; an entry.npz that is not its `npz_sha256` is `NPZ-SHA`), its
+manifest compared with the entry's `proof.trace_manifest`, a curved section placed as built.
+Two builds of one SMP are compared by `equality.compare(entry_a, entry_b)`: each leg's mesh
+sha256 only within one platform string (kernel + glibc) and CPU part; the stored arrays always
+(C, L, xy, s, group bit for bit; Z to 8 digits, w to 12; every served Q to 10). A version-2
+entry's cell arrays, PROVISIONAL BARS (ruling P10S-R5; `equality.DIGITS`, the measured value
+beside each): D_s0, DC_s0, DX_s0 9 digits (11.65, 11.61, 11.62 measured), DB_s0 5 (7.98: a
+difference of two levels that carries its cancellation), EC, MR_s0, VC_s0, VM_s0, VR_s0 12
+(bit-equal measured; 12 as w); measured on ONE straight section, the desktop against the node
+soca-green-job (one CPU generation; two binaries whose planar legs are equal by the cut-cell
+lane's check). OWED: the same pair with a compute node (the other CPU generation) and a curved
+version-2 section once an image holds the radial weight. An array with no bar reads DIFFERENT
+`no bar: <name>`. The per-array measure (max |a - b| <= 10^-n max |a|) leaves an array's
+entries far below its largest unread: 93-97 % of a real Q's entries lie below 1e-3 of its
+largest (on that section, per entry the served Q agree to 6.95-10.03 digits).
+
 ## Named states and switches
 
+- `CHECK-FLOOR`: the writer's R9 refusal (`store.check_rows`) where every failing reading's
+  bound from the digits its inputs were written with exceeds the bar: the served arrays are the
+  limit's combination of the levels, so the bound is the sum over levels of |weight| times the
+  level's own rounding bound (`store.served_floor`), at the digits of that leg's own response
+  table (`store.table_digits`: 13 or 17, no constant); one decidable failure reads `CHECK`.
+  The check cannot decide it (a check drive whose energy cancels thousands-fold); nothing
+  stored, as for `CHECK` (rulings P10S-R2, R4).
 - `CLIPPED-BOX`: a curved section whose box reaches its curvature axis: refused by the store
   by name (P10AE-R23, R25).
 - `WALL`: a section holding a dielectric step the wall section does not serve

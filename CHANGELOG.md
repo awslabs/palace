@@ -265,6 +265,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the reference tool); a candidate built for a box, or a row that is not its key's served
     build, is passed over by name; ranks and reading indices are 64-bit integers (beyond:
     FIELD-TYPE); the second pass reads a boundary face's vertices from the mesh nodes.
+  - IDENTIFICATION v2, PACKAGE P7, THE READER'S VERSION-2 READ (commit p7-8b; schema page 7e
+    of record, F8 and R12; rulings P7-R63, P7-R64; reached by unit tests only): a version-2
+    entry's cell stamp (strict; FIELD-TYPE), its cell arrays (`D`, `DC`, `DX`, `DB`, `VC`, `VR`,
+    `VM`, `MR` per owned sub-slot, `EC`, a section box entry's `DM0`, `DM1`: the member set and
+    shapes of R3) and the check R12 in the page's fixed order (G-CELL, IDENTITY, PSD, SHARE,
+    LEVEL, CELL): the cell form's state D-READ, D-ABSENT or D-REFUSED with one cause, never a
+    refusal of the entry (its surface responses read as before); `StoredBuild::cell` hands
+    the arrays on in D-READ only (`identificationv2cellread.hpp`). A 3D entry flagged
+    JUNCTION-GAP is read and the flag handed on (`StoredBuild::junction_gap`; before:
+    FIELD-TYPE). THE ONE OTHER VERSION-1 OUTCOME THAT MOVES (draft 7d, SCH-R51 (6)): X1's empty
+    form (no box) holding a level is refused LEVELS (before: read).
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried
@@ -453,6 +464,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     factor is an exact 0): a flagged value is the exact value and gives the sign; otherwise
     the expansions decide as before (the unit case: a product inexact by one unit in the
     last place is never flagged; a million seeded draws, every flagged value exact).
+  - IDENTIFICATION v2, THE DEVICE STAGE MADE CHEAPER (package S-B of the speed-ups; rulings
+    SP-R2, SP-R5; no decision changes: the dumps of the twins and the two chips are the same
+    bytes but the seconds and memory): the section claims' band contents are read once
+    (`RunSectionTest`; the stage's second, identical read is removed); the provider map's
+    free sources once per chain (`MapStretches` holds them; a recording sink still sees one
+    call per stretch); the station files' SHA-256 (every array's, the mesh's, the
+    identification digest) by the CPU's SHA-2 instructions where a GCC build for
+    little-endian aarch64 Linux runs on a CPU that has them, else by `palace::Sha256Hex`;
+    the choice is the CPU's capability only (`identificationv2sha256.cpp`; the same digest
+    at every length 0 to 4,096 from 16 starts). The owed minors of these files: a station
+    check finding that names no row (a size, a CSR's offsets, the n_cells sum) or rows that
+    hold no claim (a claim below 0 or not an id, a sub-stretch row with no station) flags
+    every claim STATION-CHECK and says so in the stage's line; a narrow width's d_min that
+    is not finite is a named stop; `check_stations.py` refuses flags and findings that
+    disagree (two plants under `--plant`); the expansions' margin: the
+    chips' cover pairs reach 42 of the 64 inline terms, the clause review's generated pairs
+    59 and a near-boundary `SegmentWithin` 71 (past 64: the heap, exact).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
@@ -634,6 +662,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     start; the conversion refuses a position outside its chain; the cut problem holds the
     factor to um, set at the seam. No output, key,
     schema or value changes with the switch on or off.
+  - IDENTIFICATION v2, PACKAGE P5, THE SPLIT STAGE AT THE SEAM (commit 6; rulings P5-R32,
+    R33; switch on only): after P3b's device stage, on the root, from P1's chains, P2's
+    reading, P3's map and layers and P3b's lists (now P3b's own types), the split, THE ONE
+    OWNER LIST and the cut problems of every window and corner member
+    (`identificationv2splitstage.cpp`); one summary line and, in the pass's directory, the
+    owner list, the cut problems and a manifest (`split.json`), its seconds in `stage.json`.
+    An owner holding a claim of P3b's station check carries the bits STATION_CHECK /
+    OPEN_FACE and is RAW as a whole (counted with its length beyond the flagged claims). A
+    count formed in double out of its type is a named stop of every process. Nothing is
+    served by the stage yet; with the switch off no line of it runs.
+  - IDENTIFICATION v2, PACKAGE P5, THE CLAIMS AN OWNER HOLDS (ruling P5-R34; switch on
+    only): a claim is held by a window when its spans cover more of it than the
+    identification's resolution (a claim no longer than that by the span holding its
+    midpoint); a window that only touches a claim at a loop's start no longer holds it, so
+    a flagged claim there leaves no neighbour raw. The reason of every owner is unchanged.
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,
@@ -1071,12 +1114,121 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
     (version 2); sections unchanged. No Palace code or output changes.
 
+  - THE 3D LEGS' SOLVER SETTING (P10BC-R106 (1), AM-R5): `devcut.recipe.LINEAR_SOLVER_3D`, read by
+    the device-cut builder's configuration: "MUMPS" (the default; every configuration as before byte
+    for byte) or "STRUMPACK" (Type STRUMPACK with the explicit `ColumnOrdering` "PTScotch", nothing
+    else of the linear block changed). Each leg's record names its solver; the plan step takes the
+    node table of that solver (a second, PROVISIONAL table for STRUMPACK) and refuses a node table
+    file of another solver. Sections stay on MUMPS. No Palace code or output changes.
+
+  - THE CHECK SAMPLE OF THE REBUILD, ITS DRAW (P10BC-R104 (3), R106 (2); decisions 2496, 2544 (1)):
+    the device-cut builder's step `checksample` draws 32 built 3D models pooled over the chips: the
+    first built model of each kind, the rest over (chip, kind) in proportion by largest remainder,
+    each stratum's share by a seeded permutation; every listed model gets its row and cause (NOT
+    SAMPLED, NOT-BUILT) and its first build's thick meshes by sha256. The sampled models' third
+    corner level and element-order legs follow. No Palace code or output changes.
+
+  - THE CHECK SAMPLE'S THIRD CORNER LEVEL (P10BC-R104 (3); B5 (a)): the device-cut builder's mesh
+    step with `--check-sample` and `--first` builds a sampled model again with `--levels cr2,cr4`
+    into a new folder, refused before anything is cut unless the sample holds the model sampled, the
+    levels are its first build's with cr4 added and the problem file is the one it was meshed from;
+    after the build its first build's thick meshes are proven equal by sha256 (build.json
+    `check_sample`; else CHECK-SAMPLE-MESH). The third level over the cell cap (G8 alone) is not
+    built, reason CAP (NL-R15, as for the class); failing another gate, not built by its gates;
+    neither ends the model nor moves its depth. Every other build as before byte for byte. No Palace
+    code or output changes.
+
+  - THE CHECK SAMPLE'S ELEMENT-ORDER LEGS (P10BC-R104 (3); B5 (b)): a sampled model's second build
+    gets the legs `thick-order3` and `thick-order5` (Order p - 1 and p + 1 on level r's mesh, the r
+    leg's drive set and traces, no cut-cell key; its third level's leg carries no key either: the
+    stored levels alone do); the plan step plans them at their own Order's H1 unknowns, Order 3 by
+    the node table of the legs' solver, Order 5 by a PROVISIONAL row (81,000 B an unknown on two
+    nodes, 87,000 on three, the largest measured Order-5 legs rounded up; never one node: not
+    measured), and drops a leg no node count holds (SIZE). With `--check-sample` the plan step
+    records the check sample in `check-sample-plan.json` (a second build's legs and causes; a model
+    not sampled: NOT SAMPLED) and refuses a sampled model's first build. No Palace code or output
+    changes.
+
+  - THE CHECK SAMPLE'S RECORD (P10BC-R104 (3); B5 (c)): the device-cut builder's entry writer reads
+    the plan step's check-sample record into `records/convergence.json` `check_sample`: a sampled
+    model's third level is read for the product's own three-level check (`third_level_check`; not
+    read: `third_level_reason` CAP, NOT-BUILT:<gates> or LEG:<end word>) and is never a stored
+    level (the library's one form; the stored arrays are its two levels', byte for byte); its
+    element-order legs give per Type the relative change of level r's value against the Order-p leg
+    (owned slots summed and per slot); information, no bar; a leg not made or not ended is named by
+    its cause and the entry is stored all the same; a model not sampled carries NOT SAMPLED. No
+    Palace code or output changes.
+
+  - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
+    entry steps refuse a model whose build.json was meshed under another recipe than the builder's
+    (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
+    lacks. No Palace code or output changes.
+
+  - B2'S REVIEW MINORS (P10BC-R109, MINORS-OWED 69-72): the writers' own checks name a non-finite
+    cell array (`devcut.cellread.cell_state`: IDENTITY; the section writer's `check_arrays`: the F8
+    member set, MEMBER-MISSING / MEMBER-EXTRA, and NONFINITE); a version-2 section's cell record
+    names the section condition's basis (`section_condition`: the device side's, the plan's reach
+    K6, 2.414 R); the window mesher's wall-bound test discriminates 'added to every band stack'; the
+    plan step's docstring names the 20 columns. No Palace code or output changes.
+
+  - A TETRAHEDRON'S PLANE SECTION IS ORDER-FREE (P10BC-R114): the device-cut builder's window step
+    reads where a tetrahedron's edge crosses a slice plane from the edge's lower end
+    (`devcut.window.plane_crossings`, used by the pocket slice and the die slice), so an edge shared
+    by two tetrahedra gives one point whatever their vertex orders. Read from each tetrahedron's own
+    first vertex, two sections met along a slit of round-off width whose mitre seal GEOS returned
+    invalid: a real window was refused by a raw TopologyException. The window step's files of 200
+    other members of two devices are byte for byte as before. No Palace code or output changes.
+
+  - ONE METAL PIECE CARRYING TWO LABELS IS ONE CONDUCTOR (P10BC-R114 item 2; a test only): a test of
+    the device-cut builder pins that a connected metal piece whose triangles carry two attributes
+    touching is one conductor of the device reader (`devcut.device.components`), so the cut's
+    junction-gap class is not taken where only the labels are 0 um apart. No code or output changes.
+
+  - THE CHECK SAMPLE'S REVIEW FIXES (P10BC-R117): a second build's third level `thick-r4` is planned
+    by the node table alone, SIZE above it (not made, recorded, the entry stored), never a 4-node
+    measurement leg; an Order-5 leg takes two nodes to 24,460,933 H1 unknowns and three to 31,871,244
+    (the sizes measured legs held), SIZE above; the draw breaks a tie by the stratum's first appearance
+    (its forced model included; the drawn 32 of the lists of record unchanged) and its rule states that
+    the set is a function of the whole list's order; an order leg whose resolved `Solver.Order` is not
+    its planned Order is `LEG:ORDER`; the plan step's `--second` plans a sampled model whose second mesh
+    step was refused with cause `CHECK-SAMPLE-MESH`; the section writer checks its arrays before it
+    writes `entry.npz` (a missing cell array: `MEMBER-MISSING`). No Palace code or output changes.
+
+  - ONE DEFINITION OF THE DEVICE'S METAL IN THE PRODUCT AND THE BUILDERS (P10BC-R118): the device-cut
+    builder reads a device's metal by the product's one table (`devcut.device.boundary_materials`):
+    `PrescribedPotential` is metal; `Conductivity`, an `Impedance` that is not an Ls sheet and
+    `RationalImpedance` are refused by name, and a `Superconductor` or `FluxLoop` listing alone as the
+    product refuses it (a face on the mesh's box is no metal and no stop); `WavePortPEC` is not metal.
+    The exterior is a set of faces on the box and a conductor is a connected metal piece, the exterior
+    included (`devcut.device.components`, also for a closed shell's one conductor). A test reads every
+    case of `test/data/identificationv2/metal/`. A window or corner cut whose geometry library raises is
+    NOT-BUILT with the cause `CUT-GEOMETRY` and the exception's first line; the metal is never repaired.
+    No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
     corner level's leg (`thick-r4`), `-` the corner levels r and r / 2 of the stored limit; `order` (an
     element-order leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
     1 to 19 keep their content. No Palace code or output changes.
+
+  - THE SECTIONS BUILDER AT SCALE (design sec-scale 3, B1-B7; ruling SS-R5 (2)): `python -m
+    sections2d.buildlist` writes the sections' build list (one row a plan representative in rank
+    order, 17 columns, `sample` `-` on every row, the SMPs beside it) from the plan file that
+    `python -m sections2d.planfile` writes from a chip's station file and record (ruling P10S-R3:
+    the fold, one `plan.plan` call; the list's OK line names it by its sha256); `python -m
+    sections2d.node_build ROW.json` claims, builds, writes and releases one row, safe side by side
+    on one store, its last line `ENTRY <word> ...` and return code 0 | 1 | 2 | 3; a run in which
+    Palace never wrote its record, whatever the launcher's return code, is the vehicle's cause
+    LAUNCH (status NOT-RUN, never stored; ruling P10S-R4); the
+    build's trace manifest is carried in the entry's proof and the trace tool (`python -m
+    sections2d.store traces`) places a curved section as built (before: 0 of 162 curved traces
+    equal); the build record names the image, the launch form and the CPU part;
+    `sections2d.equality` compares two builds across hosts; the writer names an R9 refusal that
+    the inputs' written digits cannot decide `CHECK-FLOOR` (rulings P10S-R2, R4: every failing
+    reading at its floor; the bound of the served identity through the limit's weights, at the
+    digits each leg's own response table holds; the bar unchanged, nothing stored). No Palace
+    code or output changes.
 
   - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S REVIEW FIXES (P10BC-R97, R99): the graded
     sweep's band stacks take the levels the wall bound adds to the region's top stack, so the band's
@@ -1963,6 +2115,43 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
+    the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
+    sample are computed once for the N sources' fields (a cache shared by their N
+    coefficients for one pass) and the products are formed by rank-one updates over the
+    samples in ascending order, which read the sample matrices contiguously. Every
+    amplitude and every matrix entry is equal bit for bit to the former build's (the same
+    MFEM calls on the same data; the same products added to the same sums in the same
+    order); the unit tests compare both forms by memcmp on a mesh of the tree.
+
+  - THE TRACE SEARCH of a prescribed-potential surface trace (`"DataFile"` with triangle
+    rows; lane leg-speed, ruling LP-R4): the potential at a wall point is still the one of
+    the trace triangle at the smallest computed distance, the lowest triangle index among
+    equal distances, but a uniform grid over the triangles' boxes (built once a source)
+    hands a query only the triangles that can reach that minimum, where every triangle was
+    evaluated for every wall point. The choice is defined by ONE out-of-line evaluation
+    routine compiled without floating-point contraction (the closest point clamped into the
+    triangle's vertex box, the identity in exact arithmetic), used by the grid and by the
+    brute force kept as the reference: the two choose the same triangle and value bit for
+    bit. Against the former build, every wall potential may differ by round-off (the former
+    routine was compiled with fused operations and had no clamp) and a point where tied
+    triangles meet may take another of them.
+
+  - ONE PASS OVER THE INTERFACES in a run that makes the aggregated surface response matrix
+    from prescribed-potential trace sources (`"ResponseMatrix"` and
+    `"AggregateResponseMatrix"`, no `"ResponseCorrection"`, every `"Dielectric"` entry with
+    `"OwnershipDataFile"`, `"LocalizeEdgeEnergy"` and `"EdgeDistances"`, none with
+    `"SaveLocalEdgeEnergy"`, no frequency-dependent substrate; lane leg-speed, rulings
+    LP-R4, LP-R5): the per-source interface
+    pass of the source loop is not run; `surface-Q.csv` and `surface-Q-edge.csv` are still
+    written, with the same rows and columns, from the diagonal of the pass after the loop
+    (the energy: its total matrix; the edge energies: the loop's own edge windows summed over
+    the amplitudes that pass already holds, made only in such a run). The rows are written
+    after the source loop: a run stopped before the pass after the loop has none.
+    `surface-response-matrix.csv` is unchanged to the bit by this change (with the trace
+    search above, a run with surface traces moves by round-off); the two tables agree with
+    the loop's pass to round-off; every other run is unchanged. No key, no schema change.
+
   - The per-source ownership pass of an interface entry with `OwnershipDataFile`, every
     output unchanged to the bit (package P10d part B; rulings P10D-R1, R8, R9): the
     quadrature points the entry keeps (its slot and its `Region`), their physical weights,
@@ -2071,6 +2260,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
+
+  - A configuration with `"SynthesisAnchor"` on a lumped port of an adaptive driven sweep with
+    circuit synthesis and a self-consistent `"SurfaceResponseCorrection"` (`"CorrectionMode"`
+    `"SelfConsistent"` or `"Both"`, a parked developer option) is refused at load, naming the
+    port: upstream's anchor modes (#1157) reach the raw reduced model only. With
+    `"PostprocessOnly"` (the default) or without the correction, the run is unchanged. The
+    corrected eigenproblem of a self-consistent run takes the `"MinQ"` search limit (#1205)
+    of the raw solve too. No key, no schema change.
+
+  - The four tables that the surface response library's builders turn into the stored
+    arrays of a library entry, `surface-response-matrix.csv`, `domain-response-matrix.csv`,
+    `cell-response-matrix.csv` and `cell-volume.csv`, write every float column with 17
+    significant digits (`kRoundTripFloatPrecision` in `palace/models/responsetables.hpp`), so
+    that each value reads back as the double Palace computed. At the former 13 digits the
+    rounding alone could exceed the bar of an entry's stored energy check when the check
+    drive's energy cancels strongly. The integer columns, column names and order, and row
+    order are unchanged; no other table changes.
 
   - Fixed the libCEED element restrictions of H(curl) spaces of order 2 and higher on meshes
     with pyramids, which left out the DOF transformation of the pyramids' triangular faces.

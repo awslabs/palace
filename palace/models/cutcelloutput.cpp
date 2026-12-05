@@ -9,6 +9,7 @@
 #include <string>
 #include "fem/mesh.hpp"
 #include "models/materialoperator.hpp"
+#include "models/responsetables.hpp"
 #include "utils/communication.hpp"
 #include "utils/interfaceownership.hpp"
 #include "utils/iodata.hpp"
@@ -137,21 +138,8 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
   const char *axes[3] = {"x", "y", "z"};
   if (root)
   {
-    matrix_output = TableWithCSVFile(post_dir / "cell-response-matrix.csv");
-    volume_output = TableWithCSVFile(post_dir / "cell-volume.csv");
-    for (auto *table : {&matrix_output.table, &volume_output.table})
-    {
-      table->insert(Column::Integer("slot", "Slot"));
-      table->insert(Column::Integer("level", "Level"));
-    }
-    matrix_output.table.insert(Column::Integer("basis_i", "basis_i"));
-    matrix_output.table.insert(Column::Integer("basis_j", "basis_j"));
-    matrix_output.table.insert("D", "D_ij (J)");
-    volume_output.table.insert("V", (dim == 3 || axisymmetric) ? "V (m^3)" : "A (m^2)");
-    for (int d = 0; d < dim; d++)
-    {
-      volume_output.table.insert(axes[d], std::string(axes[d]) + " (m)");
-    }
+    matrix_output = CellResponseMatrixTable(post_dir);
+    volume_output = CellVolumeTable(post_dir, dim, axisymmetric);
   }
   const double length = iodata.units.Dimensionalize<VT::LENGTH>(1.0);
   const int n = static_cast<int>(fields.size());
