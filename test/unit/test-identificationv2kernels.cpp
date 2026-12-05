@@ -603,6 +603,24 @@ TEST_CASE("IdentificationV2 the exact sum past its inline partials and at an ove
   CHECK(identv2::Fsum(finite) == inf);
   const auto d = identv2::CumsumCr(before_inf);
   CHECK((d[0] == 1e308 && d[1] == inf && std::isnan(d[2])));
+  // Past the spill a LOW partial changes and the expansion shrinks back under 32 (the join
+  // check's MINOR-1): the 38 powers, 3 x 2^-1070 (the lowest partial becomes 4 x 2^-1070),
+  // the negatives of the top 37, then 1, -1 and 2^-1070: 5 x 2^-1070 exactly. A stack that
+  // is read again once the heap holds 32 or fewer, or a shrink that drops the heap, gives
+  // 4 or 2 x 2^-1070.
+  std::vector<double> low;
+  for (int k = 0; k < 38; k++)
+  {
+    low.push_back(std::ldexp(1.0, -1070 + 55 * k));
+  }
+  low.push_back(3.0 * std::ldexp(1.0, -1070));
+  for (int k = 37; k > 0; k--)
+  {
+    low.push_back(-std::ldexp(1.0, -1070 + 55 * k));
+  }
+  low.insert(low.end(), {1.0, -1.0, std::ldexp(1.0, -1070)});
+  CHECK(identv2::Fsum(low) == 5.0 * std::ldexp(1.0, -1070));
+  CHECK(identv2::CumsumCr(low).back() == 5.0 * std::ldexp(1.0, -1070));
 }
 
 TEST_CASE("IdentificationV2 a scalar's square is libm's pow as the pinned files write it",
