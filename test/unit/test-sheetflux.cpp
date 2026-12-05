@@ -6,12 +6,14 @@
 // interior metal sheets cracked, every sheet face one-sided) and the new default (the key
 // unset: PEC / Ground sheets uncracked, their faces shared by the elements on both sides).
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -729,6 +731,199 @@ TEST_CASE_METHOD(
   CHECK(ma_exact > 0.0);
   CHECK_THAT(ms, WithinRel(ms_exact, 1.0e-8));
   CHECK_THAT(ma, WithinRel(ma_exact, 1.0e-8));
+}
+
+// The trace search's "lowest index" is the file's triangle index: the surface CSV's
+// triangles go to the grid in ascending index (TracePotentialCoefficient). Two identical
+// triangles covering the exterior face z = 0 (attribute 1), triangle 1 at 1 V and
+// triangle 2 at 2 V: every point of the face ties, and the lift is 1 V there.
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "PrescribedPotential surface file: a tie takes the lowest triangle index",
+                 "[TraceTriangleSearch][Serial]")
+{
+  const auto mesh_path = WriteIslandMesh(temp_dir);
+  const auto trace_path = temp_dir / "island-face1-tied.csv";
+  if (Mpi::Root(Mpi::World()))
+  {
+    std::ofstream trace(trace_path);
+    trace << "x,y,z,V,triangle\n";
+    for (const int triangle : {2, 1})  // File rows out of index order.
+    {
+      for (const auto *point : {"0,0,0", "2,0,0", "0,2,0"})
+      {
+        trace << point << "," << triangle << "," << triangle << "\n";
+      }
+    }
+  }
+  Mpi::Barrier(Mpi::World());
+  auto config = IslandConfig(mesh_path, temp_dir / "postpro-tied", false, 1.0, 1.0, "MA");
+  config["Boundaries"].erase("Terminal");
+  config["Boundaries"]["PrescribedPotential"] =
+      json::array({{{"Index", 1}, {"Attributes", {1}}, {"DataFile", trace_path.string()}}});
+  IoData iodata(config, false);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(mesh::ReadMesh(iodata, Mpi::World())));
+  LaplaceOperator laplace_op(iodata, mesh);
+  auto K = laplace_op.GetStiffnessMatrix();
+  Vector X, RHS;
+  laplace_op.GetExcitationVector(1, *K, X, RHS);
+  double x_max = X.Normlinf();
+  Mpi::GlobalMax(1, &x_max, Mpi::World());
+  CHECK_THAT(x_max * iodata.units.GetScaleFactor<Units::ValueType::VOLTAGE>(),
+             WithinRel(1.0, 1.0e-12));
+}
+
+// The solver itself writes the response tables with 17 significant digits in every float
+// cell, at each call site: (a) ResponseMatrix, AggregateResponseMatrix and CellMatrix on
+// the island (the plain surface, domain and cell tables); (b) ResponseArchive Archive, then
+// Reduce (the archived surface and domain tables); (c) a 2D axisymmetric CellMatrix leg
+// (the revolved cell's volume column "V (m^3)").
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "ResponseTables the solver writes 17 digits at every call site",
+                 "[ResponseTables][Serial]")
+{
+  MPI_Comm comm = Mpi::World();
+  auto RunConfig = [&](const json &config)
+  {
+    IoData iodata(config, false);
+    MakeOutputFolder(iodata, comm);
+    BlockTimer::Reset();
+    palace::Run(iodata, comm, utils::ConfigureOmp());
+    Mpi::Barrier(comm);
+  };
+  // A table file's header; its float cells (a '.' or an 'e'), each to have 17 digits.
+  auto CheckDigits = [](const fs::path &path)
+  {
+    INFO(path.filename().string());
+    std::ifstream input(path);
+    REQUIRE(input);
+    std::string header, line;
+    std::getline(input, header);
+    std::size_t floats = 0, other = 0;
+    while (std::getline(input, line))
+    {
+      std::istringstream fields(line);
+      for (std::string cell; std::getline(fields, cell, ',');)
+      {
+        if (cell.find_first_of(".e") == std::string::npos)
+        {
+          continue;  // An integer column.
+        }
+        const auto mantissa = cell.substr(0, cell.find('e'));
+        floats++;
+        other += std::count_if(mantissa.begin(), mantissa.end(),
+                               [](char c) { return c >= '0' && c <= '9'; }) != 17;
+      }
+    }
+    CHECK(floats > 0);
+    CHECK(other == 0);
+    return header;
+  };
+
+  const auto mesh_path = WriteIslandMesh(temp_dir);
+  const auto trace_path = temp_dir / "island-face1-digits.csv";
+  const auto ownership_path = temp_dir / "island-ownership-digits.csv";
+  if (Mpi::Root(comm))
+  {
+    // The trace V = x on the exterior face 1; the cell: the island's edge z = 0.25.
+    const auto mesh = MakeSerialIslandMesh();
+    std::ofstream trace(trace_path);
+    trace << std::setprecision(17) << "x,y,z,V,triangle\n";
+    for (int be = 0, triangle = 0; be < mesh.GetNBE(); be++)
+    {
+      if (mesh.GetBdrAttribute(be) != 1)
+      {
+        continue;
+      }
+      mfem::Array<int> vertices;
+      mesh.GetBdrElementVertices(be, vertices);
+      triangle++;
+      for (const int v : vertices)
+      {
+        const double *x = mesh.GetVertex(v);
+        trace << x[0] << "," << x[1] << "," << x[2] << "," << x[0] << "," << triangle
+              << "\n";
+      }
+    }
+    std::ofstream ownership(ownership_path);
+    ownership << "Group,Conductor,Slot,Role,Radius,X0,Y0,Z0,X1,Y1,Z1\n"
+              << "1,1,0,Signature,0.1,0.5,0.25,0.25,0.5,0.75,0.25\n";
+  }
+  Mpi::Barrier(comm);
+  auto Island = [&](const std::string &stem, const json &electrostatic)
+  {
+    auto config = IslandConfig(mesh_path, temp_dir / stem, false, 4.0, 1.0, "MA");
+    config["Boundaries"].erase("Terminal");
+    config["Boundaries"]["PrescribedPotential"] = json::array(
+        {{{"Index", 1}, {"Attributes", {1}}, {"DataFile", trace_path.string()}}});
+    config["Solver"]["Electrostatic"] = electrostatic;
+    config["Solver"]["Electrostatic"]["ResponseMatrix"] = true;
+    config["Solver"]["Electrostatic"]["AggregateResponseMatrix"] = true;
+    RunConfig(config);
+    return temp_dir / stem;
+  };
+  // (a) The plain tables of a run with the response and the cell matrices.
+  const json cell_matrix = {{"OwnershipDataFile", ownership_path.string()},
+                            {"OwnershipGroup", 1},
+                            {"OwnedSlots", {0}}};
+  const auto plain = Island("digits-plain", {{"CellMatrix", cell_matrix}});
+  // (b) The archived tables: an archive of the basis fields, then its reduction.
+  const auto archive = temp_dir / "digits-archive";
+  Island("digits-archive-run",
+         {{"ResponseArchive", {{"Mode", "Archive"}, {"Directory", archive.string()}}}});
+  const auto reduced =
+      Island("digits-reduce",
+             {{"ResponseArchive", {{"Mode", "Reduce"}, {"Directory", archive.string()}}}});
+  // (c) A 2D axisymmetric (r, z) leg: [0, 4]^2, ground at z = 0, the trace 1 V at z = 4,
+  // the interface r = 4 with its edge at the ground's end (4, 0), the cell's site.
+  const auto square_path = temp_dir / "axisymmetric-square.mesh";
+  const auto curve_path = temp_dir / "axisymmetric-top.csv";
+  if (Mpi::Root(comm))
+  {
+    std::ofstream output(square_path);
+    mfem::Mesh::MakeCartesian2D(8, 8, mfem::Element::TRIANGLE, true, 4.0, 4.0)
+        .Print(output);
+    std::ofstream curve(curve_path);
+    curve << "x,y,z,V\n0,4,0,1\n2,4,0,1\n4,4,0,1\n";
+  }
+  Mpi::Barrier(comm);
+  const auto revolved = temp_dir / "digits-axisymmetric";
+  json interface = {{"Index", 1},
+                    {"Attributes", {2}},
+                    {"Thickness", 2.0e-3},
+                    {"Permittivity", 4.0},
+                    {"EdgeAttributes", {1}},
+                    {"EdgeDistances", {0.2}},
+                    {"LocalizeEdgeEnergy", true},
+                    {"EdgeFrameNormal", {0.0, 1.0, 0.0}}};
+  RunConfig({{"Problem",
+              {{"Type", "Electrostatic"}, {"Verbose", 0}, {"Output", revolved.string()}}},
+             {"Model", {{"Mesh", square_path.string()}, {"Axisymmetric", true}}},
+             {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+             {"Boundaries",
+              {{"Ground", {{"Attributes", {1}}}},
+               {"PrescribedPotential",
+                {{{"Index", 1}, {"Attributes", {3}}, {"DataFile", curve_path.string()}}}},
+               {"Postprocessing", {{"Dielectric", {interface}}}}}},
+             {"Solver",
+              {{"Order", 1},
+               {"Electrostatic",
+                {{"ResponseMatrix", true},
+                 {"CellMatrix",
+                  {{"Radius", 1.0}, {"Sites", {{4.0, 0.0, 0}}}, {"OwnedSlots", {0}}}}}}}}});
+  if (!Mpi::Root(comm))
+  {
+    return;
+  }
+  for (const auto *file : {"surface-response-matrix.csv", "domain-response-matrix.csv"})
+  {
+    CheckDigits(plain / file);
+    CheckDigits(reduced / file);
+  }
+  CheckDigits(plain / "cell-response-matrix.csv");
+  CheckDigits(revolved / "cell-response-matrix.csv");
+  CHECK_THAT(CheckDigits(plain / "cell-volume.csv"), ContainsSubstring("V (m^3)"));
+  CHECK_THAT(CheckDigits(revolved / "cell-volume.csv"), ContainsSubstring("V (m^3)"));
 }
 
 }  // namespace palace

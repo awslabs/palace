@@ -733,6 +733,23 @@ void IoData::CheckConfiguration()
       }
     }
 
+    // The anchor modes go to the raw reduced model only (#1157): a self-consistent
+    // correction would build its corrected reduced model without them (the path is parked).
+    if (solver.surface_response_correction &&
+        solver.surface_response_correction->IncludesSelfConsistent())
+    {
+      for (const auto &[idx, data] : boundaries.lumpedport)
+      {
+        MFEM_VERIFY(!data.synthesis_anchor,
+                    fmt::format("\"SynthesisAnchor\" of lumped port {:d} is not supported "
+                                "with a self-consistent \"SurfaceResponseCorrection\" "
+                                "(\"CorrectionMode\": \"SelfConsistent\" or \"Both\"): "
+                                "the anchor modes reach the raw reduced model only; use "
+                                "\"PostprocessOnly\" or remove \"SynthesisAnchor\"!",
+                                idx));
+      }
+    }
+
     // The samples of an excitation index span the quasistatic response to the combined
     // drive of its ports, and an anchor that of its port, so that the basis has the
     // quasistatic responses of the k ports with an inductance under an excitation index

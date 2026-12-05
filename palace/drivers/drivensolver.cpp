@@ -814,7 +814,9 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
         max_errors.push_back(UpdatePROM(op, field, excitation_idx, omega,
                                         counter_rom_sample++, update_indicator));
       }
-      // Both PROMs carry the same port modes (added above), num_port_modes of them.
+      // Both PROMs carry the same port modes (added above), num_port_modes of them: the
+      // anchor modes go to the raw PROM only, and a corrected PROM with anchors (a
+      // self-consistent correction with "SynthesisAnchor") is refused at load.
       MFEM_VERIFY(op.GetReducedDimension() > num_port_modes,
                   "No HDM solution at the initial samples of the adaptive frequency sweep "
                   "was added to the PROM basis: they are zero, or in the span of the port "

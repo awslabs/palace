@@ -237,6 +237,83 @@ TEST_CASE("TraceTriangleGrid chooses the brute force's triangle on planted ties"
   CHECK(c.evaluations < c.queries * triangles.size() / 8);
 }
 
+TEST_CASE("TraceTriangleGrid far from the origin", "[TraceTriangleSearch][Serial]")
+{
+  // Triangles far from the origin relative to their size: the closest point's coordinates
+  // carry round-off of the size of the offset's ulp, and the vertex-box clamp keeps the
+  // point inside the box that the search's bound measures, so that the grid finds the brute
+  // force's (lowest-index tied) triangle. The synthetic trace at dyadic scales and offsets
+  // (exact ties), and a fan of 40 triangles with duplicates of other values, rotated, at
+  // scales down to the offset's ulp.
+  using Rotation = std::array<Point, 3>;
+  auto Map = [](std::vector<TraceTriangle> triangles, double scale, const Point &offset,
+                const Rotation &rotation)
+  {
+    for (auto &triangle : triangles)
+    {
+      for (auto &p : triangle.points)
+      {
+        const Point x = p;
+        for (int i = 0; i < 3; i++)
+        {
+          p[i] = offset[i] + scale * (rotation[i][0] * x[0] + rotation[i][1] * x[1] +
+                                      rotation[i][2] * x[2]);
+        }
+      }
+    }
+    return triangles;
+  };
+  const Rotation identity = {{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  // The rotation by 0.3 about z, then by 1.1 about x.
+  const double c1 = std::cos(0.3), s1 = std::sin(0.3), c2 = std::cos(1.1),
+               s2 = std::sin(1.1);
+  const Rotation rotation = {
+      {{c1, -s1, 0.0}, {c2 * s1, c2 * c1, -s2}, {s2 * s1, s2 * c1, c2}}};
+  std::vector<TraceTriangle> fan;
+  const int n = 40;
+  for (int i = 0; i < n; i++)
+  {
+    const double a0 = 2.0 * M_PI * i / n, a1 = 2.0 * M_PI * (i + 1) / n;
+    fan.push_back(MakeTriangle(
+        {0.0, 0.0, 0.0}, {std::cos(a0), std::sin(a0), 0.2 * std::sin(3.0 * a0)},
+        {std::cos(a1), std::sin(a1), 0.2 * std::sin(3.0 * a1)}, static_cast<double>(i)));
+    if (i % 3 == 0)
+    {
+      auto duplicate = fan.back();
+      duplicate.values = {-1.0 * i, 0.5, -0.25};
+      fan.push_back(duplicate);
+    }
+  }
+  std::vector<std::vector<TraceTriangle>> traces;
+  for (const double scale : {std::ldexp(1.0, -20), std::ldexp(1.0, -8), 1.0})
+  {
+    traces.push_back(Map(SyntheticTrace(), scale,
+                         {0.0, -63.0 * std::ldexp(1.0, 30), 29.0 * std::ldexp(1.0, 16)},
+                         identity));
+    traces.push_back(
+        Map(SyntheticTrace(), scale, {1.0e7, -6.7645734912e10, 1.9e6}, identity));
+  }
+  for (const double scale : {1.0e-7, 1.0e-6, 1.0e-4, 1.0e-2, 1.0})
+  {
+    traces.push_back(Map(fan, scale, {3.335e5, -0.0194, -3.4737e8}, rotation));
+  }
+  std::mt19937_64 rng(20261205);
+  std::size_t queries = 0, equal = 0, lowest_tied = 0, ties = 0;
+  for (const auto &trace : traces)
+  {
+    TraceTriangleGrid grid(trace);
+    const auto c = Compare(grid, Queries(trace, 1000, rng), true);
+    queries += c.queries;
+    equal += c.equal;
+    lowest_tied += c.lowest_tied;
+    ties += c.ties;
+  }
+  INFO("traces " << traces.size() << ", queries " << queries << ", ties " << ties);
+  CHECK(ties > 0);
+  CHECK(equal == queries);
+  CHECK(lowest_tied == queries);
+}
+
 TEST_CASE("TraceTriangleGrid of one triangle", "[TraceTriangleSearch][Serial]")
 {
   std::mt19937_64 rng(7);
