@@ -539,6 +539,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     in the schema tool's order, and the lookup's reading uses its stored box (never
     READING-NO-BOX). A third synthetic battery, written by the page's tool of record, holds
     every plant a JSON-only read can see: the product's word equals the tool's on each.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE PROBLEMS (in progress; design note 7.5,
+    7.6 (a), (f); rulings ME-R41, P6-R76; on no path yet: unit cases only): THE PRODUCT'S
+    FRAME FUNCTION `identv2::FrameF1` (rule F1 of the library builder, `devcut/frame.py`,
+    ported once: the layout axis modulo 90 deg, the eight frames of its square symmetry, the
+    smallest canonical description) and `identv2::KRecordOf`, a 3D owner's K record: the
+    builder's box about its claim in that frame (grown by 3 R + 2.68 um and the builder's
+    largest wall move 1.9 um, unclipped), its corners in the stated order, and the library's
+    one mode count (K 160, cause UNDECIDED: the K sentence is withdrawn; the files' cause
+    code stated once, `FileKCause`). A shared synthetic fixture
+    (`test/data/identificationv2/frame/`, written with the builder's own code) is read by
+    the unit case and by the builder's Python test alike.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
