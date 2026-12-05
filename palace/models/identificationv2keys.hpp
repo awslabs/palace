@@ -165,7 +165,9 @@ enum class ProblemCause : std::uint8_t
 };
 // What a problem needs beside its cut: the kind's code (a window's 3, P6-R76 Q3), a
 // corner's loop_model and O (CornerOrigin), the profile, the sheets (own; facing when cp.zf
-// is set) and R in identification units.
+// is set), R in identification units and R_um, the matching radius in um AS THE PROCESS
+// PROFILE STATES IT (ruling P6-R93: the caller's literal, never formed by an arithmetic;
+// the um of the K record, the frame and cut_R are its), within 1e-9 of R x cp.to_um.
 struct ProblemInputs
 {
   std::uint8_t kind = 3;
@@ -173,7 +175,7 @@ struct ProblemInputs
   std::array<double, 2> corner_O = {};
   std::array<double, 5> profile = {};
   const PlanSheet *own = nullptr, *facing = nullptr;
-  double R = 0.0;
+  double R = 0.0, R_um = 0.0;
 };
 // A corner's O (note 3.3; the reference's member row xy): its chain at (ga + gb) / 2, plan.
 std::array<double, 2> CornerOrigin(const split::SplitChain &chain,

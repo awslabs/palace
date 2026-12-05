@@ -765,7 +765,12 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
     throw std::invalid_argument(
         "ProblemOf: an empty polyline in S, or A, B, lab and cond of other sizes");
   }
-  const double R = in.R, to_um = cp.to_um, R_um = R * to_um, cut_R = 3.0 + kCutPadUm / R_um;
+  // The radius in um is the caller's (the profile's literal, P6-R93), never R x to_um.
+  if (!(in.R_um > 0.0) || !(std::abs(in.R * cp.to_um - in.R_um) <= 1e-9 * in.R_um))
+  {
+    throw std::invalid_argument("ProblemOf: R and R_um do not name one radius");
+  }
+  const double R = in.R, to_um = cp.to_um, R_um = in.R_um, cut_R = 3.0 + kCutPadUm / R_um;
   const auto length = [](double ax, double ay, double bx, double by)
   { return std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)); };
   bool long_segment = false;

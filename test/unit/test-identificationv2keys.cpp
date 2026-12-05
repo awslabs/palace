@@ -476,7 +476,7 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: base 13's Problem on planted cuts
       in.corner_O = {pp.O[2 * p], pp.O[2 * p + 1]};
       in.own = SheetAt(sheets, cp.z0);
       in.facing = std::isnan(cp.zf) ? nullptr : SheetAt(sheets, cp.zf);
-      in.R = R;
+      in.R = in.R_um = R;  // to_um 1: the literal in um
       Problem3D got;
       const ProblemCause cause = ProblemOf(cp, in, got);
       REQUIRE(cause ==
@@ -574,7 +574,7 @@ TEST_CASE(
   ProblemInputs in;
   in.own = SheetAt(sheets, 0.0);
   in.facing = SheetAt(sheets, 5.0);
-  in.R = R;
+  in.R = in.R_um = R;  // to_um 1: the literal in um
   Problem3D out;
   REQUIRE(ProblemOf(pp.Cut(0, R), in, out) == ProblemCause::kFormed);
   // Three or more own conductors (P5's refusal): OWN-COUNT, no problem.
@@ -641,7 +641,7 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: conductor names and the chains' o
     ProblemInputs ia, ib;
     ia.kind = ib.kind = pp.kind[p];
     ia.corner_O = ib.corner_O = {pp.O[2 * p], pp.O[2 * p + 1]};
-    ia.R = ib.R = 1.9;
+    ia.R = ib.R = ia.R_um = ib.R_um = 1.9;
     ia.own = SheetAt(sa, ca.z0);
     ib.own = SheetAt(sb, ca.z0);
     ia.facing = SheetAt(sa, ca.zf);
@@ -722,7 +722,7 @@ TEST_CASE("IdentificationV2 keys THE OWNERS WITHOUT A PROBLEM, by their first ca
   ProblemInputs in;
   in.own = SheetAt(sheets, 0.0);
   in.facing = SheetAt(sheets, 5.0);
-  in.R = 1.9;
+  in.R = in.R_um = 1.9;
   const std::vector<std::array<double, 3>> eps = {{1.0, 1.0, 1.0}, {11.45, 11.45, 11.45}};
   const auto perm = [&eps](int m) { return eps.at(m); };
   const std::vector<SheetFace> agree = {{1, 1, 0}, {-1, 0, 1}},
@@ -837,7 +837,7 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: a pad turned by cos and sin, and 
     in.kind = 1;
     in.corner_O = cp.S[0][1];
     in.own = &own;
-    in.R = 2.5;
+    in.R = in.R_um = 2.5;
     return ProblemOf(cp, in, out);
   };
   const Pad turned = PadOf(true), clean = PadOf(false);
@@ -938,7 +938,7 @@ std::size_t WindowReadings(const std::vector<std::array<double, 2>> &S)
   cp.to_um = 1.0;
   ProblemInputs in;
   in.own = &own;
-  in.R = 1.9;
+  in.R = in.R_um = 1.9;
   Problem3D out;
   REQUIRE(ProblemOf(cp, in, out) == ProblemCause::kFormed);
   return out.readings.size();
@@ -973,7 +973,7 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: the thresholds of a probe, a piec
   in.kind = 1;
   in.corner_O = cp.S[0][1];
   in.own = &own;
-  in.R = 2.5;
+  in.R = in.R_um = 2.5;
   Problem3D a, b;
   REQUIRE(ProblemOf(cp, in, a) == ProblemCause::kFormed);
   cp.A.push_back({0.0, 9.0});
@@ -1006,4 +1006,44 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: the thresholds of a probe, a piec
   };
   CHECK(WindowReadings(leaning(3e-9)) == 12);
   CHECK(WindowReadings(leaning(3e-7)) == 12);
+}
+
+TEST_CASE("IdentificationV2 keys THE PROBLEMS: the radius in um is the caller's literal "
+          "(P6-R93)",
+          "[identificationv2][Serial]")
+{
+  // 1.9 um (the process profile's literal) and the next double (what 1.9e-6 / 1e-6 gives):
+  // two problems whose K records differ in their bits; nothing here turns one into the
+  // other (the run passes the profile's literal). R and R_um naming two radii: an input
+  // error.
+  const NpzArrays z = npy::ReadNpz(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                                   "problems" / "problems-planted.npz");
+  const RecordedChains rc = ReadChains(z);
+  const std::vector<PlanSheet> sheets = SheetsOf(rc);
+  const PlantedProblems pp(z);
+  ProblemInputs in;
+  in.own = SheetAt(sheets, 0.0);
+  in.facing = SheetAt(sheets, 5.0);
+  in.R = in.R_um = 1.9;
+  const double next = std::nextafter(1.9, 2.0);
+  REQUIRE(next == 1.9e-6 / 1e-6);
+  Problem3D a, b;
+  REQUIRE(ProblemOf(pp.Cut(0, 1.9), in, a) == ProblemCause::kFormed);
+  in.R_um = next;
+  REQUIRE(ProblemOf(pp.Cut(0, 1.9), in, b) == ProblemCause::kFormed);
+  // Each K record is made with the radius passed, unchanged (S in um: to_um 1 here).
+  const split::CutProblem cp = pp.Cut(0, 1.9);
+  CHECK(a.k.box == KRecordOf(cp.S, a.k.frame_O, a.k.frame_M, 1.9).box);
+  CHECK(b.k.box == KRecordOf(cp.S, b.k.frame_O, b.k.frame_M, next).box);
+  CHECK(a.readings.size() == b.readings.size());
+  // A claim at the origin: grown by 3 R + 2.68 um and 1.9 um, 10.28
+  // against 10.280000000000001.
+  const std::vector<std::vector<std::array<double, 2>>> S = {{{0.0, 0.0}, {1.0, 0.0}}};
+  const KRecord k19 = KRecordOf(S, {0.0, 0.0}, {1.0, 0.0, 0.0, 1.0}, 1.9),
+                kn = KRecordOf(S, {0.0, 0.0}, {1.0, 0.0, 0.0, 1.0}, next);
+  CHECK((k19.box[0] == -10.28 && kn.box[0] == std::nextafter(-10.28, -11.0)));
+  in.R_um = 2.0;
+  CHECK_THROWS_AS(ProblemOf(pp.Cut(0, 1.9), in, a), std::invalid_argument);
+  in.R_um = 0.0;
+  CHECK_THROWS_AS(ProblemOf(pp.Cut(0, 1.9), in, a), std::invalid_argument);
 }
