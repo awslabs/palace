@@ -1,0 +1,19 @@
+{
+ "about": "two films on one node: 2 pieces, 1 TWO-PIECES node",
+ "alone": [],
+ "block": [4, 4, 2],
+ "case": "M4",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "METAL", "law": "PEC", "ls": 0.0, "outer": "CONDUCTOR", "word": "PEC"}, "100": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OPEN", "word": ""}},
+ "metal_triangles": 4,
+ "n_conductors": 2,
+ "names": [[1, 1, 1], [2, 2, 1]],
+ "note": null,
+ "outer_class": {"x+": ["OPEN"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OPEN"], "z+": ["OPEN"], "z-": ["OPEN"]},
+ "pieces": [[[1333333333, 1666666667, 1000000000], [1666666667, 1333333333, 1000000000]], [[2333333333, 2666666667, 1000000000], [2666666667, 2333333333, 1000000000]]],
+ "refusal": null,
+ "removed_cubes": [],
+ "two_pieces_nodes": [[2, 2, 1]]
+}

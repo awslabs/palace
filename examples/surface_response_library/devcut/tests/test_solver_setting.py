@@ -1,0 +1,126 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""P10BC-R106 (1), AM-R5: THE 3D LEGS' SOLVER SETTING (devcut.recipe.LINEAR_SOLVER_3D). The default writes every
+configuration as before, byte for byte; STRUMPACK changes the Type and adds the explicit PT-Scotch ordering, nothing else;
+the leg's record names its solver; the plan takes the second node table by it (a table file of another solver refused)."""
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from devcut import buildlist, configure, recipe
+from devcut.tests.test_configure import DRIVE, DRIVE4, MANIFEST
+from devcut.tests.test_sub_slots import SQUARE
+
+BOX = [0.0, 0.0, 1.0, 1.0]
+# sha256 of json.dumps(config, indent=1) made on p10i fbba178501 (before the setting): two drive sets, and one keyed leg
+BEFORE = ((DRIVE, 2, None, "36b0037943a5481add4aa9cc2f4479f3809995d9538b79fd121fcc0ded68e304"),
+          (DRIVE4, 2, None, "eabf655593c761da5065b6b1b2ceb8cae254cbab1564bbbc3b16a0a5db79ce3b"),
+          (DRIVE, 3, [0, 1], "3911e99b39d8313b0e994da8a9def52bc85a01d9dcb604e9730c03ff680dfe74"))
+
+
+def cfg(drive, n, cell=None):
+    return configure.leg_config(drive, MANIFEST, set(range(3, 12)), "/m/thick-base.msh2", "/t", "/o.csv", BOX, 0.0, 1.9, n,
+                                cell=cell)
+
+
+class SolverSetting(unittest.TestCase):
+    def test_the_default_is_mumps_and_writes_the_configurations_byte_for_byte_as_before(self):
+        self.assertEqual(recipe.LINEAR_SOLVER_3D, "MUMPS")
+        for drive, n, cell, sha in BEFORE:
+            self.assertEqual(hashlib.sha256(json.dumps(cfg(drive, n, cell), indent=1).encode()).hexdigest(), sha)
+
+    def test_strumpack_changes_the_type_and_adds_the_explicit_ptscotch_ordering_only(self):
+        a = cfg(DRIVE, 3, [0])
+        with mock.patch.object(recipe, "LINEAR_SOLVER_3D", "STRUMPACK"):
+            b = cfg(DRIVE, 3, [0])
+        la, lb = a["Solver"].pop("Linear"), b["Solver"].pop("Linear")
+        self.assertEqual(a, b)                                      # every other block of the leg as the default's
+        self.assertEqual(lb, dict(la, Type="STRUMPACK", ColumnOrdering="PTScotch"))
+        self.assertEqual(list(lb), list(la) + ["ColumnOrdering"])
+        self.assertEqual(configure.LINEAR["Type"], "MUMPS")          # the default block is never changed in place
+
+    def test_another_solver_is_refused(self):
+        with mock.patch.object(recipe, "LINEAR_SOLVER_3D", "SuperLU"):
+            with self.assertRaises(ValueError):
+                cfg(DRIVE, 2)
+
+
+def configured(m, solver, counts):
+    """a one-leg model folder configured by write_legs under SOLVER (its mesh's attributes as MANIFEST's), then its
+    build.json with the r level's mesh COUNTS (the plan's input); returns lib/legs.json's record."""
+    w = os.path.join(m, "mesh", "w0000")
+    os.makedirs(w)
+    claim = [[0.0, 10.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 10.0, 0.0, 0.0]]
+    for path, obj in ((os.path.join(m, "row.json"), {"windows": [{"z": 0.0, "claim_segments": claim}]}),
+                      (os.path.join(w, "facts.json"), {"box": [-2.0, -2.0, 12.0, 12.0]}),
+                      (os.path.join(w, "pset-thick.json"), SQUARE), (os.path.join(w, "thick-base.json"), {"attributes": MANIFEST}),
+                      (os.path.join(m, "build.json"), {"base": {}, "sizes": [{"tag": "base", "thick_tets": 4e6,
+                                                                               "thick_counts": counts}]})):
+        with open(path, "w") as f:
+            json.dump(obj, f)
+    run = {"mesh": {"base": "/m/thick-base.msh2"}, "traces": "/t", "ownership": "/o.csv"}
+    with mock.patch.object(recipe, "LINEAR_SOLVER_3D", solver), \
+            mock.patch.object(configure, "present_attributes", return_value=set(range(3, 10))):
+        return configure.write_legs(m, DRIVE, [("thick-r", "base")], run, os.path.join(m, "lib"), 1.9)
+
+
+# H1 unknowns at Order 4 = V + 3 E + 3 F + T: 17.0 M (one STRUMPACK node, two of MUMPS) and 34.0 M (two, three)
+N17 = {"V": 1000000, "E": 3000000, "F": 1000000, "T": 4000000}
+N34 = {k: 2 * v for k, v in N17.items()}
+
+
+class RecordAndTable(unittest.TestCase):
+    def test_the_legs_record_names_the_solver_and_the_config_carries_it(self):
+        for solver in recipe.LINEAR_SOLVERS_3D:
+            with tempfile.TemporaryDirectory() as m:
+                rec = configured(m, solver, N17)
+                with open(os.path.join(m, "lib", "thick-r", "config.json")) as f:
+                    lin = json.load(f)["Solver"]["Linear"]
+            self.assertEqual((rec["legs"][0]["solver"], lin["Type"], lin.get("ColumnOrdering")),
+                             (solver, solver, "PTScotch" if solver == "STRUMPACK" else None))
+
+    def test_the_plan_takes_the_node_table_of_the_legs_solver(self):
+        got = {}
+        for solver in recipe.LINEAR_SOLVERS_3D:
+            for name, counts in (("17M", N17), ("34M", N34)):
+                with tempfile.TemporaryDirectory() as m:
+                    configured(m, solver, counts)
+                    r = buildlist.model_rows(m, "p", "/p.json", "3d/k")[0]
+                got[solver, name] = (r["layout"], r["peak_gb"], r["unknowns"])
+        self.assertEqual(got, {("MUMPS", "17M"): ("r8g.48xlarge:2:192", 620.5, 17000000),
+                               ("MUMPS", "34M"): ("r8g.48xlarge:3:192", 1042.7, 34000000),
+                               ("STRUMPACK", "17M"): ("r8g.48xlarge:1:192", 1156.0, 17000000),
+                               ("STRUMPACK", "34M"): ("r8g.48xlarge:2:192", 1122.0, 34000000)})
+
+    def test_a_table_of_another_solver_is_refused_and_a_leg_recorded_before_the_setting_is_mumps(self):
+        with tempfile.TemporaryDirectory() as m:
+            configured(m, "STRUMPACK", N17)
+            with self.assertRaisesRegex(ValueError, "SOLVER-TABLE"):     # the harness's table of today: MUMPS's
+                buildlist.model_rows(m, "p", "/p.json", "3d/k", node_table=dict(buildlist.NODE_TABLE))
+            r = buildlist.model_rows(m, "p", "/p.json", "3d/k", node_table=dict(buildlist.NODE_TABLE_STRUMPACK,
+                                                                                    solver="STRUMPACK"))[0]
+            self.assertEqual(r["layout"], "r8g.48xlarge:1:192")
+        with tempfile.TemporaryDirectory() as m:
+            configured(m, "MUMPS", N17)
+            lp = os.path.join(m, "lib", "legs.json")
+            with open(lp) as f:
+                rec = json.load(f)
+            del rec["legs"][0]["solver"]
+            with open(lp, "w") as f:
+                json.dump(rec, f)
+            self.assertEqual(buildlist.model_rows(m, "p", "/p.json", "3d/k")[0]["layout"], "r8g.48xlarge:2:192")
+
+    def test_the_strumpack_table_reaches_the_measured_sizes(self):
+        largest = [max(n for n in range(k * 10**6, (k + 1) * 10**6, 1000) if buildlist.leg_nodes(
+            n, buildlist.NODE_TABLE_STRUMPACK)[0] == nodes) for k, nodes in ((17, 1), (36, 2), (38, 3))]
+        self.assertEqual([round(n / 1e6, 2) for n in largest], [17.59, 36.24, 39.0])
+        for layout, (m, n) in buildlist.SMALL_CLASSES_STRUMPACK.items():   # 3/4 of the class's memory (the harness's types)
+            gb = {"r8g.12xlarge:1:48": 398.4, "r8g.24xlarge:1:96": 796.9}[layout]
+            self.assertAlmostEqual(n, 0.75 * gb * 1e9 / m, delta=0.05e6)
+
+
+if __name__ == "__main__":
+    unittest.main()

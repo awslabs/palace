@@ -450,6 +450,14 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellsboxes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2conductors.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2kept.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2items.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2claims.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2sections.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationlist.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2cellread.cpp
 )
 # Package P3's sources (the value-provider map; every one an array unit) join the library and
 # the array units here.

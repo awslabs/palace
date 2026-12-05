@@ -1,0 +1,19 @@
+{
+ "about": "WavePortPEC on a face: not metal (P3B-R17)",
+ "alone": [],
+ "block": [3, 3, 2],
+ "case": "M8",
+ "exterior": [],
+ "joined": [],
+ "junction_edges": 0,
+ "materials": {"10": {"class": "NONE", "law": "PEC", "ls": 0.0, "outer": "OTHER", "word": ""}},
+ "metal_triangles": 0,
+ "n_conductors": 0,
+ "names": [],
+ "note": null,
+ "outer_class": {"x+": ["OPEN"], "x-": ["OPEN"], "y+": ["OPEN"], "y-": ["OPEN"], "z+": ["OPEN"], "z-": ["OPEN"]},
+ "pieces": [],
+ "refusal": null,
+ "removed_cubes": [],
+ "two_pieces_nodes": []
+}

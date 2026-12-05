@@ -1,0 +1,767 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2devicestage.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <numeric>
+#include <tuple>
+#include <fmt/format.h>
+#include "models/identificationv2statementconstants.hpp"
+#include "models/surfaceresponseidentification.hpp"
+#include "utils/iodata.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// A PLAN GRID OF BOXES (the seam's structure behind StationSources' walls_near and
+// diel_near, wording W-c6-12): each box [x0, x1] x [y0, y1] listed in every cell it meets;
+// Query returns the ids of the boxes meeting a plan box (exact), sorted, once each. At most
+// kGridCells cells a side (the cell grows to fit); the order is the boxes', not the grid's.
+constexpr std::int64_t kGridCells = 2048;
+struct PlanGrid
+{
+  double x0 = 0.0, y0 = 0.0, h = 1.0;
+  std::int64_t nx = 1, ny = 1;
+  std::vector<std::array<double, 4>> box;
+  std::vector<std::int64_t> off;
+  std::vector<std::int32_t> id;
+  std::int64_t Cell(double v, double v0, std::int64_t n) const
+  {
+    return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::floor((v - v0) / h)), 0,
+                                    n - 1);
+  }
+  template <typename F>
+  void Cells(const std::array<double, 4> &b, F &&f) const
+  {
+    for (std::int64_t i = Cell(b[0], x0, nx); i <= Cell(b[1], x0, nx); i++)
+    {
+      for (std::int64_t j = Cell(b[2], y0, ny); j <= Cell(b[3], y0, ny); j++)
+      {
+        f(i * ny + j);
+      }
+    }
+  }
+  PlanGrid(std::vector<std::array<double, 4>> boxes, double cell) : box(std::move(boxes))
+  {
+    double x1 = 0.0, y1 = 0.0;
+    for (std::size_t k = 0; k < box.size(); k++)
+    {
+      x0 = k ? std::min(x0, box[k][0]) : box[k][0];
+      x1 = k ? std::max(x1, box[k][1]) : box[k][1];
+      y0 = k ? std::min(y0, box[k][2]) : box[k][2];
+      y1 = k ? std::max(y1, box[k][3]) : box[k][3];
+    }
+    h = std::max({cell, (x1 - x0) / kGridCells, (y1 - y0) / kGridCells,
+                  std::numeric_limits<double>::min()});
+    nx = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil((x1 - x0) / h)));
+    ny = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil((y1 - y0) / h)));
+    off.assign(nx * ny + 1, 0);
+    for (const auto &b : box)
+    {
+      Cells(b, [&](std::int64_t c) { off[c + 1]++; });
+    }
+    for (std::int64_t c = 0; c < nx * ny; c++)
+    {
+      off[c + 1] += off[c];
+    }
+    id.resize(off.back());
+    std::vector<std::int64_t> at(off.begin(), off.end() - 1);
+    for (std::size_t k = 0; k < box.size(); k++)
+    {
+      Cells(box[k], [&](std::int64_t c) { id[at[c]++] = static_cast<std::int32_t>(k); });
+    }
+  }
+  std::vector<std::int32_t> Query(const std::array<double, 4> &q) const
+  {
+    std::vector<std::int32_t> out;
+    if (box.empty())
+    {
+      return out;
+    }
+    Cells(q,
+          [&](std::int64_t c)
+          {
+            for (std::int64_t k = off[c]; k < off[c + 1]; k++)
+            {
+              const auto &b = box[id[k]];
+              if (b[0] <= q[1] && q[0] <= b[1] && b[2] <= q[3] && q[2] <= b[3])
+              {
+                out.push_back(id[k]);
+              }
+            }
+          });
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+  }
+};
+
+// The plan box of a piece (as SheetMetalNear's) grown by g.
+std::array<double, 4> PiecePlanBox(const PieceFrame &f, double g)
+{
+  const double bx = f.A[0] + f.L * f.u[0], by = f.A[1] + f.L * f.u[1];
+  return {std::min(f.A[0], bx) - g, std::max(f.A[0], bx) + g, std::min(f.A[1], by) - g,
+          std::max(f.A[1], by) + g};
+}
+
+template <std::size_t N>
+std::array<double, 4> PlanBoxOf(const std::array<Point3, N> &p)
+{
+  std::array<double, 4> b{p[0][0], p[0][0], p[0][1], p[0][1]};
+  for (const Point3 &v : p)
+  {
+    b = {std::min(b[0], v[0]), std::max(b[1], v[0]), std::min(b[2], v[1]),
+         std::max(b[3], v[1])};
+  }
+  return b;
+}
+
+}  // namespace
+
+double ReadingOfKept(const KeptPolyline &kept, std::span<const double> kept_s, double T,
+                     double t)
+{
+  const std::size_t m = kept.length.size();
+  if (m == 0 || kept_s.empty())
+  {
+    return 0.0;
+  }
+  const double length = kept.s[m];
+  double turn = 0.0;
+  if (kept.loop)
+  {
+    for (; t < 0.0; t += length)
+    {
+      turn -= T;
+    }
+    for (; t >= length; t -= length)
+    {
+      turn += T;
+    }
+  }
+  else
+  {
+    t = std::clamp(t, 0.0, length);
+  }
+  std::size_t j = std::upper_bound(kept.s.begin(), kept.s.begin() + m, t) - kept.s.begin();
+  j = (j == 0) ? 0 : j - 1;
+  const double lo = kept_s[j], hi = (j + 1 < kept_s.size()) ? kept_s[j + 1] : T;
+  const double f = (kept.length[j] > 0.0) ? (t - kept.s[j]) / kept.length[j] : 0.0;
+  return lo + f * (hi - lo) + turn;
+}
+
+std::array<double, 6> NodeBox(const EdgeClassification &c)
+{
+  std::array<double, 6> box{};
+  for (std::size_t k = 0; k < c.node.size(); k++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      box[2 * d] = k ? std::min(box[2 * d], c.node[k][d]) : c.node[k][d];
+      box[2 * d + 1] = k ? std::max(box[2 * d + 1], c.node[k][d]) : c.node[k][d];
+    }
+  }
+  return box;
+}
+
+DeviceStageInput DeviceStageInputOf(const IoData &iodata, const EdgeClassification &c,
+                                    const ChainSet &chains,
+                                    const StatementStageResult &statement,
+                                    const BoundaryTriangles &gathered,
+                                    std::span<const std::array<double, 2>> extent_um,
+                                    double R, double X)
+{
+  DeviceStageInput in;
+  in.classification = &c;
+  in.chains = &chains;
+  in.statement = &statement;
+  in.gathered = &gathered;
+  for (const auto &e : extent_um)
+  {
+    in.layer_extent.push_back({e[0] / statement.scale, e[1] / statement.scale});
+  }
+  in.materials = ReadBoundaryMaterials(iodata);
+  in.outer_class = ReadOuterClasses(iodata);
+  const auto &materials = iodata.domains.materials;
+  in.permittivity = [&materials](int m)
+  {
+    return (m >= 0 && static_cast<std::size_t>(m) < materials.size())
+               ? materials[m].epsilon_r.s
+               : std::array<double, 3>{0.0, 0.0, 0.0};
+  };
+  in.box = NodeBox(c);
+  in.R = R;
+  in.X = X;
+  return in;
+}
+
+namespace
+{
+
+// The constants of the stage (note 16): K6 gamma_max = sqrt(5e-3) (0.0707), K12 a_drive =
+// 3 R, K17 a = 3 R, the cover's t = 0.02 R at the operating point (11.2; the recorder's
+// T_R); K2 r_o = sqrt 2 R, K3 D = R + r_o, K4 tau = 1e-3 R.
+constexpr double kGammaMaxSquared = 5e-3, kADriveR = 3.0, kStationAR = 3.0,
+                 kStationTR = 0.02, kTauR = 1e-3;
+
+// P2's chain length T of chain ch (KeptPolylineLength, statement um).
+double ReadingLength(const DeviceStageInput &in, std::size_t ch)
+{
+  const StatementChainResult &res = in.statement->chains[ch];
+  return KeptPolylineLength(*in.classification, in.chains->chains[ch], res.frame,
+                            res.kept_s, in.statement->scale);
+}
+
+// t0_r, t1_r of every claim (note 12.3, site (2)): P2's map read once from t0_k, t1_k
+// (ReadingOfKept), in the classification's units.
+void FillClaimReadings(ClaimSet &claims, const std::vector<KeptPolyline> &kept,
+                       const DeviceStageInput &in)
+{
+  const double scale = in.statement->scale;
+  claims.t0_r.clear();
+  claims.t1_r.clear();
+  for (std::size_t i = 0; i < claims.chain.size(); i++)
+  {
+    const std::size_t ch = static_cast<std::size_t>(claims.chain[i]);
+    const auto &ks = in.statement->chains[ch].kept_s;
+    const double T = ReadingLength(in, ch);
+    claims.t0_r.push_back(ReadingOfKept(kept[ch], ks, T, claims.t0_k[i]) / scale);
+    claims.t1_r.push_back(ReadingOfKept(kept[ch], ks, T, claims.t1_k[i]) / scale);
+  }
+}
+
+// kR and kap at every station (erratum E12, P3B-R37 (b), site (3)): P2's Read of the
+// station's chain at its reading coordinate (ReadingOfKept of its kept s), ONE call a chain
+// for all its stations (wording W-78-5: BuildStationLists' per-station hook left unset);
+// kR where P2 reads SECTION times the chain's metal side (+1 metal_left: kap > 0 where the
+// metal is convex, as the recorder's statement_kR), NaN elsewhere; kap = kR / R.
+void ReadStationCurvature(StationList &S, const std::vector<KeptPolyline> &kept,
+                          const DeviceStageInput &in)
+{
+  const Guard guard(in.statement->X);
+  std::vector<std::vector<std::size_t>> at(kept.size());
+  for (std::size_t i = 0; i < S.chain.size(); i++)
+  {
+    at[static_cast<std::size_t>(S.chain[i])].push_back(i);
+  }
+  for (std::size_t ch = 0; ch < at.size(); ch++)
+  {
+    if (at[ch].empty())
+    {
+      continue;
+    }
+    const StatementChainResult &res = in.statement->chains[ch];
+    const double T = ReadingLength(in, ch);
+    std::vector<double> q;
+    for (const std::size_t i : at[ch])
+    {
+      q.push_back(ReadingOfKept(kept[ch], res.kept_s, T, S.s[i]));
+    }
+    const PointReading r = Read(guard, res.reading, q);
+    const double side = res.reading.metal_left ? 1.0 : -1.0;
+    for (std::size_t k = 0; k < at[ch].size(); k++)
+    {
+      const std::size_t i = at[ch][k];
+      S.kR[i] =
+          (r.code[k] == 0) ? r.kR[k] * side : std::numeric_limits<double>::quiet_NaN();
+      S.kap[i] = S.kR[i] / in.R;
+    }
+  }
+}
+
+// The front of the stage (note 5, 6, 8.1: its units up to the items): what the
+// check-restore of 13.5 compares, and the per-chain arrays the rest reads; lap: the end of
+// the last timed unit (P3B-R44 (1)).
+struct DeviceFront
+{
+  std::vector<std::vector<ChainRun>> runs;
+  std::vector<std::vector<Point3>> n_metal;
+  std::vector<std::vector<std::int32_t>> conductor;
+  std::chrono::steady_clock::time_point lap = std::chrono::steady_clock::now();
+};
+
+// One timed unit of the stage: its seconds since the last lap, under its name.
+void Lap(DeviceFront &f, DeviceStageResult &out, const char *unit)
+{
+  const auto now = std::chrono::steady_clock::now();
+  out.unit_seconds.emplace_back(unit, std::chrono::duration<double>(now - f.lap).count());
+  f.lap = now;
+}
+
+DeviceFront RunDeviceFront(const DeviceStageInput &in, DeviceStageResult &out)
+{
+  DeviceFront f;
+  const EdgeClassification &ec = *in.classification;
+  const ChainSet &chains = *in.chains;
+  const double R = in.R, tau = kTauR * R, tau_id = FilterTolerance(in.X, R);
+  const double r_o = std::sqrt(2.0) * R;
+  // MINOR-7: the layer rule's link (P2's 0.5 statement um) in the classification's units.
+  const double link = kLayerLinkUm / in.statement->scale;
+  // The device's metal, what the root keeps of it and the one index (notes 5, 6, 12.5).
+  out.coincident_note = CheckCoincidentCopies(ec, in.materials);
+  out.metal = BuildDeviceMetal(ec, chains, in.materials, in.box);
+  Lap(f, out, "metal and conductors");
+  KeptLayers layers = KeptTriangleLayers(ec, in.layer_extent, tau_id, link);
+  out.layer_ties = layers.ties;
+  out.device = BuildKeptDevice(ec, out.metal, in.outer_class, std::move(layers.layer));
+  out.index = BuildKeptIndex(ec, chains, out.metal, out.device.layer);
+  Lap(f, out, "kept device and index");
+  // The items (note 8.1), on the statement's runs (4.3).
+  for (std::size_t c = 0; c < chains.chains.size(); c++)
+  {
+    out.kept.push_back(KeptPolylineOf(ec, chains.chains[c]));
+    f.runs.push_back(
+        ChainRuns(in.statement->chains[c], out.kept.back(), tau_id * in.statement->scale));
+    f.n_metal.push_back(KeptMetalNormals(ec, chains.chains[c]));
+    f.conductor.push_back(KeptConductors(out.metal.conductors, chains.chains[c]));
+  }
+  Lap(f, out, "kept polylines");
+  out.build = BuildEdgeItems(ec, chains, f.runs, out.metal);
+  AddFaceItems(out.build, ec, chains, out.metal, out.device, in.box, tau, r_o);
+  Lap(f, out, "items");
+  return f;
+}
+
+// The rest of the stage: the images, the claims, the section test, the homes, the walls
+// and the stations (notes 8 to 11), from the front's arrays.
+// THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17): every claim a finding of
+// the station check names carries STATION-CHECK (a later serving step leaves it raw and
+// counts it by cause), and OPEN-FACE where one of its stations has an open outer face in
+// its box.
+void FlagCheckedClaims(const StationCheck &check, const StationList &S,
+                       const KeptIndex &index, const KeptDevice &device, double a,
+                       ClaimSet &claims)
+{
+  const auto n = std::ssize(claims.flags);
+  for (const std::int32_t c : check.claims)
+  {
+    if (c >= 0 && c < n)
+    {
+      claims.flags[c] |= kClaimStationCheck;
+    }
+  }
+  for (std::int64_t i = 0; i < std::ssize(S.claim); i++)
+  {
+    const std::int32_t c = S.claim[i];
+    if (c >= 0 && c < n && (claims.flags[c] & kClaimStationCheck) &&
+        !(claims.flags[c] & kClaimOpenFace) &&
+        OuterFaceNear(index, device, S.x[i], a, kOuterOpen))
+    {
+      claims.flags[c] |= kClaimOpenFace;
+    }
+  }
+}
+
+void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFront &front)
+{
+  const EdgeClassification &ec = *in.classification;
+  const ChainSet &chains = *in.chains;
+  const double R = in.R, tau = kTauR * R, tau_id = FilterTolerance(in.X, R);
+  const double r_o = std::sqrt(2.0) * R, D = R + r_o, a = kStationAR * R;
+  const double link = kLayerLinkUm / in.statement->scale;
+  const auto &runs = front.runs;
+  const auto &n_metal = front.n_metal;
+  const auto &conductor = front.conductor;
+  std::vector<OwnLine> own;
+  for (std::size_t c = 0; c < out.kept.size(); c++)
+  {
+    own.push_back(OwnLineOf(out.kept[c], n_metal[c], R));
+  }
+  const std::vector<GammaPiece> pieces = GammaPieces(ec, chains);
+  const ContextIntervals intervals =
+      BuildContextIntervals(pieces, out.build.items, tau_id, tau, D, r_o);
+  Lap(front, out, "pieces and context intervals");
+  const auto group = TruncPlaneGroups(out.build.items, tau);
+  const auto ends = RightAngleEnds(out.build, ec, chains, tau, D);
+  out.images = BuildImages(pieces, out.build, intervals, group, ends, tau, D);
+  const ImageFilter filter = BuildImageFilter(out.build, out.images, group, ends, tau);
+  out.census = CountOuterFaces(out.build.items, intervals);
+  Lap(front, out, "images and outer faces");
+  const ClaimSweep w = SweepClaims(pieces, out.kept, runs, out.build, intervals, out.images,
+                                   filter, D, tau_id);
+  Lap(front, out, "claim sweep");
+  // The section test, the claims and the homes (notes 9, 10).
+  const S2Params p{R, D, tau_id, std::sqrt(kGammaMaxSquared), r_o, tau, kADriveR * R};
+  const S2Sources src = BuildS2Sources(out.build, out.images);
+  out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p);
+  Lap(front, out, "section test");
+  ReadBandContents(out.test, pieces, own, src, p);
+  FlagTaperNeighbours(out.test, pieces, D);
+  out.claims = ClaimSetOf(out.test);
+  FillClaimReadings(out.claims, out.kept, in);
+  Lap(front, out, "band, taper and claims");
+  const FacingTriangles facing = FacingFaces(ec, out.metal, pieces, tau, p.a_drive);
+  const SectionContents contents = ReadSectionContents(
+      out.test, pieces, out.kept, n_metal, conductor, src, out.images, facing, p);
+  out.homes = BuildSectionHomes(out.test, contents, out.kept, tau_id);
+  Lap(front, out, "section contents and homes");
+  // The walls (from P1's one gather, P3B-R38 (2)) and the stations (note 11).
+  out.walls = BuildWallFaces(*in.gathered, ec, in.layer_extent, a, tau_id, link, tau,
+                             in.permittivity);
+  Lap(front, out, "wall faces");
+  StationSources ss;
+  ss.kept = &out.kept;
+  ss.n_metal = &n_metal;
+  ss.sheet_metal = [&](const PieceFrame &f, std::int32_t layer)
+  { return SheetMetalNear(out.index, out.kept, in.materials, f, a, layer); };
+  ss.extent = in.layer_extent;
+  ss.link = link;
+  ss.R = R;
+  ss.images = &out.images;
+  ss.n_items = static_cast<std::int32_t>(out.build.items.kind.size());
+  ss.walls = out.walls.face;
+  std::vector<std::array<double, 4>> wall_box, diel_box;
+  std::vector<std::array<Point3, 2>> diel;
+  for (const WallFace &f : out.walls.face)
+  {
+    wall_box.push_back(PlanBoxOf(f.corner));
+  }
+  for (std::size_t e = 0; e < ec.diel_edge.size(); e++)
+  {
+    if (ec.diel_class[e] == kClassDiel)
+    {
+      diel.push_back({ec.node[ec.diel_edge[e][0]], ec.node[ec.diel_edge[e][1]]});
+      diel_box.push_back(PlanBoxOf(diel.back()));
+    }
+  }
+  const PlanGrid wall_grid(std::move(wall_box), 2.0 * a),
+      diel_grid(std::move(diel_box), 2.0 * a);
+  ss.walls_near = [&](const PieceFrame &f)
+  { return wall_grid.Query(PiecePlanBox(f, 2.0 * a)); };
+  ss.diel_near = [&](const PieceFrame &f)
+  {
+    std::vector<std::array<Point3, 2>> near;
+    for (const std::int32_t e : diel_grid.Query(PiecePlanBox(f, 2.0 * a)))
+    {
+      near.push_back(diel[e]);
+    }
+    return near;
+  };
+  const StationParams sp{a, kStationTR * R, tau_id};
+  Lap(front, out, "wall and dielectric grids");
+  out.stations = BuildStationLists(out.homes, out.claims, ss, sp);
+  Lap(front, out, "station lists");
+  ReadStationCurvature(out.stations.stations, out.kept, in);
+  Lap(front, out, "station curvature");
+  out.check = CheckStationLists(out.stations, out.claims, out.kept, sp,
+                                out.metal.conductors.n_conductors);
+  FlagCheckedClaims(out.check, out.stations.stations, out.index, out.device, a, out.claims);
+  Lap(front, out, "station check");
+}
+
+// The check-restore's comparisons (note 13.5). The kept nodes that differ bit for bit (a
+// chain's node missing on one side counts).
+std::int64_t ChangedKeptNodes(const std::vector<KeptPolyline> &a,
+                              const std::vector<KeptPolyline> &b)
+{
+  std::int64_t n = 0;
+  for (std::size_t c = 0; c < std::max(a.size(), b.size()); c++)
+  {
+    const std::size_t na = (c < a.size()) ? a[c].x.size() : 0,
+                      nb = (c < b.size()) ? b[c].x.size() : 0;
+    for (std::size_t k = 0; k < std::max(na, nb); k++)
+    {
+      n += (k >= na || k >= nb ||
+            std::memcmp(a[c].x[k].data(), b[c].x[k].data(), sizeof(Point3)) != 0)
+               ? 1
+               : 0;
+    }
+  }
+  return n;
+}
+
+// Two numbers equal within tol, NaN equal to NaN.
+bool Near(double x, double y, double tol)
+{
+  return (std::isnan(x) && std::isnan(y)) || std::abs(x - y) <= tol;
+}
+
+// The conductors whose names (their smallest welded node) differ by more than tol; a
+// count change counts the difference.
+std::int64_t ChangedConductors(const DeviceConductors &a, const DeviceConductors &b,
+                               double tol)
+{
+  const std::size_t n = std::min(a.name.size(), b.name.size());
+  std::int64_t changed = std::max(a.name.size(), b.name.size()) - n;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    changed +=
+        (Near(a.name[i][0], b.name[i][0], tol) && Near(a.name[i][1], b.name[i][1], tol) &&
+         Near(a.name[i][2], b.name[i][2], tol))
+            ? 0
+            : 1;
+  }
+  return changed;
+}
+
+// The items whose kind, plane (p0, n) or extent (the box of their segments and triangles)
+// differ within tol; a count change counts the difference.
+std::int64_t ChangedItems(const ItemSet &a, const ItemSet &b, double tol)
+{
+  const auto Extents = [](const ItemSet &s)
+  {
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<std::array<double, 6>> e(s.kind.size(), {inf, inf, inf, -inf, -inf, -inf});
+    const auto add = [&](std::int32_t i, const double *p)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        e[i][d] = std::min(e[i][d], p[d]);
+        e[i][d + 3] = std::max(e[i][d + 3], p[d]);
+      }
+    };
+    for (std::size_t j = 0; j < s.seg_item.size(); j++)
+    {
+      add(s.seg_item[j], s.seg_a[j].data());
+      add(s.seg_item[j], s.seg_b[j].data());
+    }
+    for (std::size_t j = 0; j < s.tri_item.size(); j++)
+    {
+      for (int k = 0; k < 3; k++)
+      {
+        add(s.tri_item[j], s.tri[j].data() + 3 * k);
+      }
+    }
+    return e;
+  };
+  const auto ea = Extents(a), eb = Extents(b);
+  // As sets: each side in the order of (kind, extent) (an item's id is a name, a rank that
+  // a refinement may change; a near tie within tol that orders apart counts as changed).
+  const auto Order = [](const ItemSet &s, const std::vector<std::array<double, 6>> &e)
+  {
+    std::vector<std::size_t> o(s.kind.size());
+    std::iota(o.begin(), o.end(), std::size_t(0));
+    std::sort(o.begin(), o.end(), [&](std::size_t i, std::size_t j)
+              { return std::tie(s.kind[i], e[i]) < std::tie(s.kind[j], e[j]); });
+    return o;
+  };
+  const auto oa = Order(a, ea), ob = Order(b, eb);
+  const std::size_t n = std::min(a.kind.size(), b.kind.size());
+  std::int64_t changed = std::max(a.kind.size(), b.kind.size()) - n;
+  for (std::size_t r = 0; r < n; r++)
+  {
+    const std::size_t i = oa[r], j = ob[r];
+    bool same = a.kind[i] == b.kind[j];
+    for (int d = 0; d < 6; d++)
+    {
+      same = same && Near(ea[i][d], eb[j][d], tol) &&
+             (d >= 3 || (Near(a.plane_p0[i][d], b.plane_p0[j][d], tol) &&
+                         Near(a.plane_n[i][d], b.plane_n[j][d], tol)));
+    }
+    changed += same ? 0 : 1;
+  }
+  return changed;
+}
+
+}  // namespace
+
+void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out)
+{
+  const auto started = std::chrono::steady_clock::now();
+  DeviceFront front = RunDeviceFront(in, out);
+  RunDeviceRest(in, out, front);
+  out.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+}
+
+std::string CheckRestoreDeviceStage(const DeviceStageInput &in,
+                                    const DeviceStageResult &start, DeviceStageResult &out)
+{
+  const auto started = std::chrono::steady_clock::now();
+  DeviceFront front = RunDeviceFront(in, out);
+  const double tau_id = FilterTolerance(in.X, in.R);
+  const std::int64_t nodes = ChangedKeptNodes(out.kept, start.kept),
+                     conductors = ChangedConductors(out.metal.conductors,
+                                                    start.metal.conductors, tau_id),
+                     items = ChangedItems(out.build.items, start.build.items, tau_id);
+  std::string line;
+  if (nodes == 0 && conductors == 0 && items == 0)
+  {
+    out.build = start.build;
+    out.images = start.images;
+    out.census = start.census;
+    out.test = start.test;
+    out.claims = start.claims;
+    out.homes = start.homes;
+    out.walls = start.walls;
+    out.stations = start.stations;
+    out.check = start.check;
+    Lap(front, out, "restored from the start");
+    line =
+        "identification v2: after the round the device stage's inputs equal the start's "
+        "(kept nodes bit for bit, conductors and items within tau_id): its claims, homes "
+        "and stations RESTORED";
+  }
+  else
+  {
+    RunDeviceRest(in, out, front);
+    line = fmt::format("identification v2: after the round the device stage's inputs "
+                       "changed ({} kept nodes, {} conductors, {} items differ from the "
+                       "start's): IDENTIFIED AGAIN",
+                       nodes, conductors, items);
+  }
+  out.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  return line;
+}
+
+std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
+{
+  double trunc_cond_length = 0.0, section_length = 0.0;
+  std::int64_t trunc_cond = 0, sections = 0;
+  for (std::size_t i = 0; i < r.claims.chain.size(); i++)
+  {
+    const double l = r.claims.t1_k[i] - r.claims.t0_k[i];
+    trunc_cond += (r.claims.flags[i] & kClaimTruncCond) ? 1 : 0;
+    trunc_cond_length += (r.claims.flags[i] & kClaimTruncCond) ? l : 0.0;
+    sections += r.claims.section[i];
+    section_length += r.claims.section[i] ? l : 0.0;
+  }
+  const StationList &S = r.stations.stations;
+  std::int64_t t1 = 0;
+  for (const auto k : S.claim_kind)
+  {
+    t1 += (k == kClaimKindT1) ? 1 : 0;
+  }
+  std::string out =
+      OuterFaceLine(r.census, um_per_unit, trunc_cond_length, trunc_cond) + "\n";
+  if (!r.coincident_note.empty())
+  {
+    out += r.coincident_note + "\n";
+  }
+  const auto &m = r.metal;
+  out += fmt::format(
+      "identification v2: conductors {}; TWO-PIECES nodes {}; JOINED through "
+      "the exterior {}; ALONE {}; junction sub-edges {}; EXTERIOR-EDGE {:.3f} "
+      "um in {} pieces\n",
+      m.conductors.n_conductors, m.two_pieces_nodes, m.joined.size(),
+      std::count(m.conductors.alone.begin(), m.conductors.alone.end(), 1),
+      m.junction_subedges, m.exterior_edge_length * um_per_unit, m.exterior_edge_pieces);
+  out += fmt::format("identification v2: claims {} ({} section, {:.3f} um); homes {}; "
+                     "stations {} ({} of homes, {} of 3D claims), sub-stretches {}; check "
+                     "findings {}; layer ties {}; device stage {:.3f} s\n",
+                     r.claims.chain.size(), sections, section_length * um_per_unit,
+                     r.homes.span_off.empty() ? 0 : r.homes.span_off.size() - 1,
+                     S.claim_kind.size(), t1, S.claim_kind.size() - t1,
+                     r.stations.subs.stretch.size(), r.check.findings.size(), r.layer_ties,
+                     r.seconds);
+  // P3B-R55 (2), R56: every finding's text, and the claims flagged by cause.
+  for (std::size_t i = 0; i < r.check.findings.size(); i++)
+  {
+    out += fmt::format("identification v2: station check finding {}: {}\n", i + 1,
+                       r.check.findings[i]);
+  }
+  const auto flagged = [&](std::uint8_t bit)
+  {
+    return std::count_if(r.claims.flags.begin(), r.claims.flags.end(),
+                         [bit](std::uint8_t f) { return (f & bit) != 0; });
+  };
+  out +=
+      fmt::format("identification v2: station check: claims flagged STATION-CHECK {}, of "
+                  "which OPEN-FACE {} (served raw, counted by cause)\n",
+                  flagged(kClaimStationCheck), flagged(kClaimOpenFace));
+  out += "identification v2: device stage units (s):";
+  for (std::size_t i = 0; i < r.unit_seconds.size(); i++)
+  {
+    out += fmt::format("{} {} {:.3f}", (i == 0) ? "" : ";", r.unit_seconds[i].first,
+                       r.unit_seconds[i].second);
+  }
+  out += "\n";
+  return out;
+}
+
+namespace
+{
+
+// W-78-7: the sha256 of the configuration's mesh file (Model.Mesh) as read; empty for a
+// mesh made in memory (no file).
+std::string MeshFileSha256(const std::string &path)
+{
+  if (path.empty())
+  {
+    return {};
+  }
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  std::string bytes(in ? static_cast<std::size_t>(in.tellg()) : 0, '\0');
+  in.seekg(0);
+  in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  if (!in)
+  {
+    throw std::runtime_error("identification v2: the mesh file " + path +
+                             " cannot be read for the station files' mesh_sha256");
+  }
+  return Sha256Hex(bytes);
+}
+
+// W-78-8: the identification's dump digest, the sha256 of the lines '<name> <sha256>' of
+// every .npy file of the pass's earlier stages in name order (the same bytes at every rank
+// count; the .json files hold the run's seconds and ranks).
+std::string NpyDigest(const std::map<std::string, std::string> &files)
+{
+  std::string lines;
+  for (const auto &[name, bytes] : files)
+  {
+    lines += name.ends_with(".npy") ? name + " " + Sha256Hex(bytes) + "\n" : "";
+  }
+  return Sha256Hex(lines);
+}
+
+}  // namespace
+
+std::string StageStopText(std::string_view name, const std::function<void()> &stage)
+{
+  try
+  {
+    stage();
+  }
+  catch (const std::exception &err)
+  {
+    return fmt::format("IDENTIFICATION v2 STOP in {}: {}", name, err.what());
+  }
+  return {};
+}
+
+std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
+                              const ChainSet &chains, const StatementStageResult &statement,
+                              std::span<const std::array<double, 2>> extent_um,
+                              std::map<std::string, std::string> &files,
+                              std::map<std::string, std::string> &station_files,
+                              std::string &lines)
+{
+  return StageStopText(
+      "the device stage (package P3b)",
+      [&]()
+      {
+        const double k = iodata.units.GetMeshLengthRelativeScale();
+        StationFileFacts facts{
+            stage.R * k,      kStationTR, kStationAR, MeshFileSha256(iodata.model.mesh),
+            NpyDigest(files), 0,          k};
+        facts.unit_m = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k;
+        const DeviceStageInput in =
+            DeviceStageInputOf(iodata, stage.classification, chains, statement,
+                               stage.gathered, extent_um, stage.R, stage.X);
+        DeviceStageResult r;
+        RunDeviceStage(in, r);
+        facts.n_conductors = r.metal.conductors.n_conductors;
+        facts.check_findings = r.check.findings;
+        auto list = DeviceListFiles(r.claims, r.homes, r.metal.conductors, r.device, k);
+        auto st = StationFiles(r.stations, facts);
+        std::string text = DeviceStageLines(
+            r, iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6);
+        files.merge(list);
+        station_files = std::move(st);
+        lines = std::move(text);
+      });
+}
+
+}  // namespace palace::identv2

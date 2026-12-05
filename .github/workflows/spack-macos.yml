@@ -29,6 +29,8 @@ env:
 jobs:
   # Filter to allow skipping the test if no relevant changes occurred.
   filter:
+    # Forks cannot read the GHCR buildcache, so they skip this workflow.
+    if: github.repository == 'awslabs/palace'
     runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.filter.outputs.test }}

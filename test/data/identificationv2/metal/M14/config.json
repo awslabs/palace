@@ -1,0 +1,6 @@
+{
+ "Boundaries": {"Absorbing": {"Attributes": [13, 15], "Order": 1}, "PEC": {"Attributes": [10]}, "Superconductor": [{"Attributes": [14], "KineticInductance": 4.5e-14}], "SurfaceCurrent": [{"Attributes": [16], "Direction": "+Z", "Index": 1}], "ZeroCharge": {"Attributes": [12, 14, 15]}},
+ "Domains": {"Materials": [{"Attributes": [1], "Permittivity": 11.45}, {"Attributes": [2], "Permittivity": 1.0}]},
+ "Model": {"L0": 1e-06, "Mesh": "mesh.msh2"},
+ "Problem": {"Type": "Electrostatic"}
+}

@@ -64,6 +64,10 @@ struct EdgeStageResult
   long root_memory_before = 0, root_high_water_before = 0, root_high_water_after = 0;
   EdgeClassification classification;
   ChainSet chains;
+  // THE ONE GATHER of the boundary triangles, kept on the root for package P3b's wall faces
+  // (ruling P3B-R38 (2): the one output P3b adds to this stage); the seam releases it after
+  // them. Empty on the other ranks.
+  BoundaryTriangles gathered;
   // The mesh file's coordinate digits and largest absolute coordinate (mesh::Load's two
   // numbers), by MAX over the processes: the load line's input (SPEC S1.10 (1)).
   int file_digits = 0;

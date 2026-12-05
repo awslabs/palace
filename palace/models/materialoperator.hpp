@@ -476,6 +476,10 @@ public:
   // compare exactly equal to zero. This deliberately has no tolerance.
   bool IsExactlyZero() const;
 
+  // Whether every material property tensor is symmetric (scalars are), up to a relative
+  // round-off of its largest entry, as for a symmetric tensor rotated into a local frame.
+  bool IsSymmetric() const;
+
   // Append the (libCEED, 1-based) attributes whose material property tensor has at least
   // one entry which is not exactly zero. Attributes with no assigned material, or an
   // exactly zero tensor, contribute exactly zero and are not appended. The output is not
@@ -517,6 +521,18 @@ public:
 void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
                                const mfem::Vector &e1, const mfem::Vector &e2,
                                const mfem::Vector &normal);
+
+// Warn if the permeability of a material of a cross-section is tilted from its normal, with
+// the coupling |μn - (nᵀμn)n| / |μ| of the normal n to the plane of the cross-section above
+// 1e-6: the 2D mode solve drops the terms which couple the normal and in-plane parts of the
+// magnetic field (see mode_assembly::GetTransverseInvPermeability), which keeps the
+// propagation constant of the modes with the electric field along a principal axis in the
+// plane exact, but not their field. The materials checked are those of the elements of
+// mesh, whose attributes are those of the materials, on any process of comm (mesh may be
+// null on a process); where names the cross-section.
+void WarnTiltedPermeability(const std::vector<config::MaterialData> &materials,
+                            const mfem::Vector &normal, const mfem::Mesh *mesh,
+                            MPI_Comm comm, const std::string &where);
 
 }  // namespace palace
 

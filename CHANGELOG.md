@@ -19,6 +19,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE TENTH SYNC WITH PALACE MAIN (438d6e65f3, the merge of #1308; decision 2544): upstream's
+    plane-wave excitations (#1212), eigenmode Im{f} and Q from the energy balance (#1320), the
+    MinQ search limit and the eigen AMR tolerances (#1205), MFEM's conformal tet marking
+    (#1232), STRUMPACK selective inversion in the non-driven coarse solvers (#1300), the GMRES
+    orthogonalization "Default" (#1246), and anchors and a saved basis for adaptive sweeps
+    (#1157, #1294) join the product. NEW REFUSAL: a plane wave (`Domains.PlaneWave`) is
+    refused at load with the correction or its interface keys, as a PML is. Our corrected
+    eigenproblem keeps the eigenvalue's Im{f} and Q, and takes the grown subspace and its
+    tolerance of #1205 as the raw solve does.
+    SchemaVer 8-4-0
   - THE CUT-CELL MATRIX OF THE ENERGY-CONSISTENT TOTAL (ruling P7-R55, decision 2525; part
     A): a new key `"Solver"`/`"Electrostatic"`/`"CellMatrix"` (absent by default: without
     it no new code runs and every output is unchanged) writes, beside
@@ -255,6 +265,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the reference tool); a candidate built for a box, or a row that is not its key's served
     build, is passed over by name; ranks and reading indices are 64-bit integers (beyond:
     FIELD-TYPE); the second pass reads a boundary face's vertices from the mesh nodes.
+  - IDENTIFICATION v2, PACKAGE P7, THE READER'S VERSION-2 READ (commit p7-8b; schema page 7e
+    of record, F8 and R12; rulings P7-R63, P7-R64; reached by unit tests only): a version-2
+    entry's cell stamp (strict; FIELD-TYPE), its cell arrays (`D`, `DC`, `DX`, `DB`, `VC`, `VR`,
+    `VM`, `MR` per owned sub-slot, `EC`, a section box entry's `DM0`, `DM1`: the member set and
+    shapes of R3) and the check R12 in the page's fixed order (G-CELL, IDENTITY, PSD, SHARE,
+    LEVEL, CELL): the cell form's state D-READ, D-ABSENT or D-REFUSED with one cause, never a
+    refusal of the entry (its surface responses read as before); `StoredBuild::cell` hands
+    the arrays on in D-READ only (`identificationv2cellread.hpp`). A 3D entry flagged
+    JUNCTION-GAP is read and the flag handed on (`StoredBuild::junction_gap`; before:
+    FIELD-TYPE). THE ONE OTHER VERSION-1 OUTCOME THAT MOVES (draft 7d, SCH-R51 (6)): X1's empty
+    form (no box) holding a level is refused LEVELS (before: read).
   - IDENTIFICATION v2, PACKAGE P2 (in progress; decisions 2474, 2477), its shared first
     part, on no path yet: THE GUARD of the class statement (`identificationv2guard.cpp`:
     round 19h's rule of a decision, a per-site guard raised by first-order factors carried
@@ -432,6 +453,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cases with their eight plane-symmetric images, 53-bit near-ties at D and at the bound, a
     width and an approach exactly D, the fresh review's edges and three of its generated
     pairs, ruling P6-R69); the 3D pair file re-made by the recipe (1,677 pairs).
+  - IDENTIFICATION v2, THE EXACT PAIR PREDICATE MADE CHEAPER (package S-A of the speed-ups;
+    rulings SP-R2, SP-R3; no decision and no cause changes: every output is unchanged): the
+    expansions of `identificationv2problems.cpp` keep up to 64 terms in place (the 65th moves
+    them all to the heap, so no length is cut; the longest on two chips' cover pairs is 42)
+    and grow in place, term for term as before (`test-identificationv2expansions.cpp`: a
+    million seeded operations equal to the former heap form bit for bit); and a sign the
+    filter cannot decide is first evaluated once in plain binary64 with a certified
+    exact-value flag (every operation's error term from `TwoSum` or `TwoProduct` is 0, or a
+    factor is an exact 0): a flagged value is the exact value and gives the sign; otherwise
+    the expansions decide as before (the unit case: a product inexact by one unit in the
+    last place is never flagged; a million seeded draws, every flagged value exact).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
@@ -596,6 +628,99 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A face lying in a box's plane goes whole by the half-open rule, its curved segments with
     its chord; the owned edge near a box face is read by the Euclidean distance to the
     faces, a joint of two adjacent cells being no face (ruling P4-R40).
+  - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
+    reference's claims, section test and stations for the package's unit and chip gates
+    (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of
+    reasons of every claim, the taper pieces and their neighbours, the claims beside an
+    outer face of the class that is not imaged, the relation by the device's metal, the
+    conductors of a mesh, and on a chip the stations of every stretch, the side of every
+    wall station and the length the two stretch readings differ by; the types of every
+    list the package hands (`palace/models/identificationv2p3btypes.hpp`: claims, reasons,
+    conductors, kept device, items, the metal-in-box query, section homes, stations with
+    the vacuum side of a wall segment, sub-stretches with the kept-node index of an event at
+    a kept node) and a check of that header against the design note's tables and the
+    supervisor's errata (`check_p3b_types.py`); the device's metal and its conductors
+    (`palace/models/identificationv2conductors.{hpp,cpp}`: one table from a boundary's
+    kind and law to its metal class, a Superconductor or FluxLoop listing read as the
+    solve applies it (refused alone, ignored beside an applied kind, with a printed note),
+    a metal sheet's Ls in SI, the exterior as faces, the connected pieces through shared
+    sub-edges with the exterior included) with the shared fixture of 25 small meshes
+    (`test/data/identificationv2/metal/`, made by `make_metal_fixture.py`); the recorder of
+    both chips' stations in the package's file form, with the dielectric faces' traces as
+    the wall segments (`record_stations.py`), and the check of a complete station record
+    (`check_stations.py`); the layer of every kept triangle, the one index over the kept
+    triangles and its plan-box query of the metal, with the kept segments in the box
+    (`palace/models/identificationv2kept.{hpp,cpp}`); the class of every outer face by the
+    run's word for it (a conductor, open, or neither: no image) and the refusal of one face
+    carried as two attributes of different materials; the kept polyline's arclength, the
+    runs of every chain's curve from the statement's reading, and the edge items and the
+    face items (the outer faces' planar patches with their class, the metal and dielectric
+    faces beside an edge) of the claims' contexts, and the interval along every kept
+    segment where each item part lies within its reach, in closed form, and the images of
+    the items in the outer faces' planes by the faces' class (odd at a conductor, even at
+    an open face, none at any other: there the face's own patch stands in, flagged), and the
+    census of the outer faces by plane and class with its one printed line
+    (`palace/models/identificationv2items.{hpp,cpp}`); the own line of the claims' sweep
+    (the local curve along a chain within the reach, whether a part of the own chain
+    outside it counts, and the points where that changes) and the sweep that cuts every
+    kept segment where its context can change and makes the claims, each a maximal stretch
+    of one chain with one run of its curve and one set of items and images, compared exactly,
+    a stretch of round-off length taking a neighbour's context or split at its exact
+    half-length between the two, and the cut of claims at given points
+    (`palace/models/identificationv2claims.{hpp,cpp}`); the first half of the section test:
+    the reading of every edge item of a claim's context along the edge (its offset in the
+    plane normal to the edge, smoothed, and its slope at stations every R/8, each station
+    within, beyond or near the slope limit), the cut of a claim around its stations beyond
+    the limit, the other reasons a claim is no section (its own bend, an end or another
+    bend in its context, an outer face not imaged, a metal or dielectric face sloped beyond
+    the limit along it) and the test's two passes, the cut's parts tested again, the band
+    content of a section claim (the edge parts beyond its context within the drive reach,
+    invariant along it or counted as varying), the flags of a section beside a claim cut
+    for its taper and of a claim near an outer face whose condition v1 cannot carry, and
+    the list of claims handed on, and the section content of each section claim (its
+    edge items' offsets and heights in the content quantum under one canonical sign, a
+    facing line's metal side and whether it is the claim's own conductor, an image's
+    parity, the band, and the faces parallel to the sheet within the drive reach, which
+    `palace/models/identificationv2items.{hpp,cpp}` now also finds), and the homes, the
+    runs of touching section claims of one content handed on as one list
+    (`palace/models/identificationv2sections.{hpp,cpp}`); and the first part of the
+    stations: the straight pieces of a stretch, the events where its content changes, the
+    sub-stretches between them, the metal on a station's normal line with the exact rate of
+    every interval end, and the number of equal cells the station rule asks
+    (`palace/models/identificationv2stationlist.{hpp,cpp}`), and the two station lists built
+    from them: a station at the middle of each cell of every section home and of every
+    claim that is not a section, with its frame, the metal of its own and facing sheets,
+    the images on its normal plane and its claim's flags; and their files, one NumPy array
+    a field with a header naming each array's type, shape and digest; and the check of a
+    complete station record, which refuses a broken list by its field and first station;
+    and the traces of the dielectric walls in a station's plane, and the walls' faces with
+    the side of their lower permittivity, and a sub-stretch's walls with the rates of their
+    ends, carried into the station lists with the bit of a curved wall; and the narrow widths
+    at the owned edge (a gap and a strip), whose own tolerance makes a sub-stretch's cells
+    denser where such a width varies; a wall face lies on the device's outline only along
+    one side of it, and the check allows one round-off slack throughout. THE STAGE that
+    composes them on the root after the provider map, from the edge stage's one gather of
+    the boundary triangles (kept for it), the statement and the map's layers, with the
+    claims' ends and every station's curvature read through the statement's own map
+    (`palace/models/identificationv2devicestage.{hpp,cpp}`); the kept segment of a reading
+    is the statement's own function (the copy removed).
+    With the developer switch of identification v2 on, the stage runs at the seam after
+    the provider map: its printed lines, its lists and its station files (`stations/`,
+    lengths in mesh units, the length of one mesh unit in metres in their header) in the
+    pass's diagnostics directory, with the seconds of each of its parts; an error inside the
+    provider map, its files or this stage stops every process by name once the earlier
+    stages' files are written. After an adaptive round the stage can compare its inputs
+    with the start's and keep the start's lists when they are equal (a function, not yet
+    called by a run). A two-sided boundary triangle of the edge stage is packed wound out
+    of its first material as an untagged material-interface face is, so a wall face on a
+    tagged interface (the interface elements Palace adds by default) reads its lower
+    permittivity's side. With the switch off every output is unchanged. A station's narrow
+    width that is zero to the stage's own rounding (within the exact filter's tolerance)
+    closes as a width that closes does, and a cell count beyond what its 32-bit field holds
+    is a named stop of every process (before, a windowed mesh crashed the run there).
+    A finding of the station check is printed and written in the station files' header, and
+    is not a stop: the claims it names are flagged to be served raw and counted by cause
+    (on a windowed mesh the metal can end on the window's open cut inside a station's box).
   - THE NINTH SYNC WITH PALACE MAIN (4a0c6bd493, the merge of #1274; decision 2433): FOR A
     DESIGNER OF THE SURFACE-PARTICIPATION PRODUCT NOTHING CHANGES in the outputs: the
     corrected participations, every table of the product and every word of
@@ -897,6 +1022,86 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     rung, the three extents and the refused rungs; every rung refused: NOT-BUILT, MESH-GATE, cause
     WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
     (version 2); sections unchanged. No Palace code or output changes.
+
+  - THE 3D LEGS' SOLVER SETTING (P10BC-R106 (1), AM-R5): `devcut.recipe.LINEAR_SOLVER_3D`, read by
+    the device-cut builder's configuration: "MUMPS" (the default; every configuration as before byte
+    for byte) or "STRUMPACK" (Type STRUMPACK with the explicit `ColumnOrdering` "PTScotch", nothing
+    else of the linear block changed). Each leg's record names its solver; the plan step takes the
+    node table of that solver (a second, PROVISIONAL table for STRUMPACK) and refuses a node table
+    file of another solver. Sections stay on MUMPS. No Palace code or output changes.
+
+  - THE CHECK SAMPLE OF THE REBUILD, ITS DRAW (P10BC-R104 (3), R106 (2); decisions 2496, 2544 (1)):
+    the device-cut builder's step `checksample` draws 32 built 3D models pooled over the chips: the
+    first built model of each kind, the rest over (chip, kind) in proportion by largest remainder,
+    each stratum's share by a seeded permutation; every listed model gets its row and cause (NOT
+    SAMPLED, NOT-BUILT) and its first build's thick meshes by sha256. The sampled models' third
+    corner level and element-order legs follow. No Palace code or output changes.
+
+  - THE CHECK SAMPLE'S THIRD CORNER LEVEL (P10BC-R104 (3); B5 (a)): the device-cut builder's mesh
+    step with `--check-sample` and `--first` builds a sampled model again with `--levels cr2,cr4`
+    into a new folder, refused before anything is cut unless the sample holds the model sampled, the
+    levels are its first build's with cr4 added and the problem file is the one it was meshed from;
+    after the build its first build's thick meshes are proven equal by sha256 (build.json
+    `check_sample`; else CHECK-SAMPLE-MESH). The third level over the cell cap (G8 alone) is not
+    built, reason CAP (NL-R15, as for the class); failing another gate, not built by its gates;
+    neither ends the model nor moves its depth. Every other build as before byte for byte. No Palace
+    code or output changes.
+
+  - THE CHECK SAMPLE'S ELEMENT-ORDER LEGS (P10BC-R104 (3); B5 (b)): a sampled model's second build
+    gets the legs `thick-order3` and `thick-order5` (Order p - 1 and p + 1 on level r's mesh, the r
+    leg's drive set and traces, no cut-cell key; its third level's leg carries no key either: the
+    stored levels alone do); the plan step plans them at their own Order's H1 unknowns, Order 3 by
+    the node table of the legs' solver, Order 5 by a PROVISIONAL row (81,000 B an unknown on two
+    nodes, 87,000 on three, the largest measured Order-5 legs rounded up; never one node: not
+    measured), and drops a leg no node count holds (SIZE). With `--check-sample` the plan step
+    records the check sample in `check-sample-plan.json` (a second build's legs and causes; a model
+    not sampled: NOT SAMPLED) and refuses a sampled model's first build. No Palace code or output
+    changes.
+
+  - THE CHECK SAMPLE'S RECORD (P10BC-R104 (3); B5 (c)): the device-cut builder's entry writer reads
+    the plan step's check-sample record into `records/convergence.json` `check_sample`: a sampled
+    model's third level is read for the product's own three-level check (`third_level_check`; not
+    read: `third_level_reason` CAP, NOT-BUILT:<gates> or LEG:<end word>) and is never a stored
+    level (the library's one form; the stored arrays are its two levels', byte for byte); its
+    element-order legs give per Type the relative change of level r's value against the Order-p leg
+    (owned slots summed and per slot); information, no bar; a leg not made or not ended is named by
+    its cause and the entry is stored all the same; a model not sampled carries NOT SAMPLED. No
+    Palace code or output changes.
+
+  - THE ENTRY'S RECIPE IS THE CODE'S (P10BC-R109, MINORS-OWED 68): the device-cut builder's plan and
+    entry steps refuse a model whose build.json was meshed under another recipe than the builder's
+    (RECIPE), so that no model meshed before a recipe move is stored under a recipe whose meshes it
+    lacks. No Palace code or output changes.
+
+  - B2'S REVIEW MINORS (P10BC-R109, MINORS-OWED 69-72): the writers' own checks name a non-finite
+    cell array (`devcut.cellread.cell_state`: IDENTITY; the section writer's `check_arrays`: the F8
+    member set, MEMBER-MISSING / MEMBER-EXTRA, and NONFINITE); a version-2 section's cell record
+    names the section condition's basis (`section_condition`: the device side's, the plan's reach
+    K6, 2.414 R); the window mesher's wall-bound test discriminates 'added to every band stack'; the
+    plan step's docstring names the 20 columns. No Palace code or output changes.
+
+  - A TETRAHEDRON'S PLANE SECTION IS ORDER-FREE (P10BC-R114): the device-cut builder's window step
+    reads where a tetrahedron's edge crosses a slice plane from the edge's lower end
+    (`devcut.window.plane_crossings`, used by the pocket slice and the die slice), so an edge shared
+    by two tetrahedra gives one point whatever their vertex orders. Read from each tetrahedron's own
+    first vertex, two sections met along a slit of round-off width whose mitre seal GEOS returned
+    invalid: a real window was refused by a raw TopologyException. The window step's files of 200
+    other members of two devices are byte for byte as before. No Palace code or output changes.
+
+  - ONE METAL PIECE CARRYING TWO LABELS IS ONE CONDUCTOR (P10BC-R114 item 2; a test only): a test of
+    the device-cut builder pins that a connected metal piece whose triangles carry two attributes
+    touching is one conductor of the device reader (`devcut.device.components`), so the cut's
+    junction-gap class is not taken where only the labels are 0 um apart. No code or output changes.
+
+  - THE CHECK SAMPLE'S REVIEW FIXES (P10BC-R117): a second build's third level `thick-r4` is planned
+    by the node table alone, SIZE above it (not made, recorded, the entry stored), never a 4-node
+    measurement leg; an Order-5 leg takes two nodes to 24,460,933 H1 unknowns and three to 31,871,244
+    (the sizes measured legs held), SIZE above; the draw breaks a tie by the stratum's first appearance
+    (its forced model included; the drawn 32 of the lists of record unchanged) and its rule states that
+    the set is a function of the whole list's order; an order leg whose resolved `Solver.Order` is not
+    its planned Order is `LEG:ORDER`; the plan step's `--second` plans a sampled model whose second mesh
+    step was refused with cause `CHECK-SAMPLE-MESH`; the section writer checks its arrays before it
+    writes `entry.npz` (a missing cell array: `MEMBER-MISSING`). No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
@@ -1690,6 +1895,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     normalized like `rom-C-re.csv`, so that `yᴴ C_Γ y / yᴴ Re{C} y` is the surface
     participation ratio of a field with synthesized coordinates `y`.
     [PR 1156](https://github.com/awslabs/palace/pull/1156).
+  - Added `Solver.Driven.AdaptiveSaveBasis`: the adaptive frequency sweep writes its
+    reduced-order basis and the curl of the basis as grid functions, and the reduced
+    solution coefficients at every output frequency to `rom-basis-coefficients.csv`, so the
+    electric field and the magnetic flux density can be reconstructed at all output
+    frequencies from a few basis files. SchemaVer 6-2-0
+    [PR 1294](https://github.com/awslabs/palace/pull/1294).
+  - Added quasistatic anchor solves to adaptive driven circuit synthesis: a lumped port with
+    `"SynthesisAnchor": true`, such as a Josephson junction, adds its screened quasistatic
+    response to the reduced basis as the column `anchor_<index>_re`, with the screening
+    frequency, or a list of them, set by `Solver.Driven.AdaptiveCircuitSynthesisAnchorFreq`.
+    SchemaVer 6-4-0
+    [PR 1157](https://github.com/awslabs/palace/pull/1157).
+  - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
+    total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
+    The outputs use the total field, the far field the scattered field, and with a
+    far-field surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
+    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
+    [PR 1212](https://github.com/awslabs/palace/pull/1212).
 
 #### Interface Changes
 
@@ -1768,10 +1992,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     check used only the last solved size, so the final solve could exceed `"MaxSize"` by
     the growth of one Dörfler step (observed 2-3x); that remains the default rule (off by default, as upstream).
 
+  - `Im{f}` and `Q` in `eig.csv` are computed from the energy balance of the eigenvectors
+    instead of the eigenvalues, whose error is amplified by up to 2Q in the quality factor.
+    A warning is printed when an eigenvalue differs from the energy balance by more than 10
+    times `Solver.Eigenmode.Tol`. [PR 1320](https://github.com/awslabs/palace/pull/1320).
   - Eigenmode simulations now postprocess the converged modes, with a warning, when fewer than
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - For problems with damping, the SLEPc eigenvalue solver no longer searches for modes with
+    `|Q|` below `config["Solver"]["Eigenmode"]["MinQ"]` (new, default `0.54`), which could
+    stall the others. With adaptive mesh refinement, warm starts also follow two-cycle cold
+    solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
+    after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
+    [PR 1205](https://github.com/awslabs/palace/pull/1205).
+  - `"BoundaryMode"` simulations now stop when a boundary attribute is given more than one
+    boundary condition, as the other simulation types do, instead of adding the terms of
+    each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
 
@@ -1860,6 +2098,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boxes (log only); `PALACE_RESPONSE_EXCHANGE_BLOCK_QUERIES` is a test-only override of
     the round size (lane fix-response-memory round 3; decision 1501; results bitwise).
 
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
+    inversion: the solves with the fronts distributed over several processes use products
+    with inverted triangular factors instead of distributed triangular solves, for a slower
+    factorization. The STRUMPACK coarse solvers use it for all problem types except driven
+    simulations, where a factorization serves too few solves.
+    [PR 1300](https://github.com/awslabs/palace/pull/1300).
   - The STRUMPACK coarse solvers map the elimination tree to the processes by factor size,
     the cost of a triangular solve, instead of by the operations of the factorization. On a
     model with 115M unknowns on 3072 processes a coarse solve takes 43 ms instead of 72 ms.
@@ -1869,6 +2114,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of each process is selected, and its context created, before `MPI_Init`, so that MPI
     libraries which set up the communication between the GPUs of a node in `MPI_Init`,
     like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - When the real and imaginary parts of a complex-valued matrix have the same sparsity
+    pattern, the local rows for the sparse direct solvers in complex arithmetic add the two
+    parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
+    on one process, this step takes 1.6 s instead of 3.6 s.
+    [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
 
@@ -1950,6 +2200,61 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [mfem/mfem#5791](https://github.com/mfem/mfem/pull/5791); the ARPACK eigenvalue solver
     still needs unknowns on every process.
     [PR 1276](https://github.com/awslabs/palace/pull/1276).
+  - Fixed the marking of tetrahedra for conformal refinement, which could differ between the
+    processes from 3 processes on and leave a mesh that was not conforming across them. The
+    MFEM patch of [mfem/mfem#3847](https://github.com/mfem/mfem/pull/3847) is replaced by
+    [mfem/mfem#5761](https://github.com/mfem/mfem/pull/5761), its commits with their fixes:
+    in one build, refining the same elements gives the same mesh, curved or not, for any
+    partition (unless `"ReorientTetMesh"` is set). Refined meshes can differ from before:
+    conformal AMR in 2D and 3D, nonconformal AMR of tetrahedra (children follow the new
+    vertex orders), uniform refinement of tetrahedra with tied diagonals. At exact ties of
+    edge lengths, the marks, and so an adapted mesh, can differ between compilers.
+    [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Writing ParaView or MFEM grid function output now restores the mesh coordinates exactly,
+    rather than scaling them back by the inverse of the length unit, which changed them by
+    round-off. With the exact marking above, that change could alter the next conformal
+    rebalance, and so the adapted mesh.
+    [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Added an MFEM patch for [mfem/mfem#5754](https://github.com/mfem/mfem/pull/5754): a
+    prerequisite of the conformal rebalance of PR 1254; no other Palace path needs it.
+    [PR 1232](https://github.com/awslabs/palace/pull/1232).
+  - Fixed the partial assembly of nonsymmetric square operators (Floquet periodic boundary
+    conditions, nonsymmetric material tensors), whose transpose was taken equal to the
+    operator itself: the transposes are now assembled from the transposed integrators.
+    [PR 1212](https://github.com/awslabs/palace/pull/1212).
+  - Fixed the quasi-Newton refinement of the `"Hybrid"` nonlinear eigenvalue solver
+    returning unconverged eigenpairs when eigenvectors of distinct eigenvalues are linearly
+    dependent, and modes farther from the target than those of its other guesses: once
+    `"N"` modes are found, each guess left nearer the target is refined once, at some extra
+    cost, and all those found of a degenerate last mode are returned. An attempt which
+    stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
+    target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
+    [PR 1299](https://github.com/awslabs/palace/pull/1299).
+  - Fixed the reference admittance `Y_ref` of wave ports in `rom-port-reference.csv`, which
+    depended on round-off and on the basis: the ports of a symmetric line differed by up to
+    about 130%. It is now the admittance of the port's load at its terminal with the other
+    basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
+    hybrid modes, it can be several times its value in version 0.19.0.
+    [PR 1217](https://github.com/awslabs/palace/pull/1217).
+  - `"BoundaryMode"` simulations and wave port modes apply the second-order absorbing
+    boundary condition (`"Absorbing"` with `"Order": 2`) on the edges of the cross-section,
+    and wave ports its term along these edges, which changes their results (in a guide with
+    absorbing sides, |S11| goes from −37 to −79 dB). Modes on non-passive edges warn.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
+    differs from the in-plane one: the in-plane magnetic field of the mode was computed with
+    the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
+    permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
+    along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
+    from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the domain energies of boundary mode simulations, which omitted the out-of-plane
+    electric field and the in-plane magnetic flux density: the magnetic energy of a
+    quasi-TEM mode was nearly zero, and the electric energy of a mode with a longitudinal
+    field was incomplete (a TM mode of a hollow guide lost 36% to 41% of it).
+    [PR 1308](https://github.com/awslabs/palace/pull/1308).
 
 #### Documentation
 
@@ -1959,6 +2264,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
+  - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
+    MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
+    which fails on a host access to data whose valid copy is on the device. They ran only
+    in the long tests, after the merge.
+    [PR 1337](https://github.com/awslabs/palace/pull/1337).
   - Concurrent runs of the tests no longer overwrite or delete each other's temporary
     files, which made them fail or hang, or register fewer installed tests. Without
     `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
@@ -1967,6 +2277,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
     (v3.26.1) that the Spack build uses with the updated spack-packages pin.
     [PR 1274](https://github.com/awslabs/palace/pull/1274).
+  - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
+    [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
+    [PR 1249](https://github.com/awslabs/palace/pull/1249).
 
 ## [0.20.0] - 2026-11-23
 
@@ -2035,6 +2348,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     remain against COMSOL and HFSS (time domain port drives, current sources, the HFSS peak
     electric energy, eigenmode scales, COMSOL's quality factor) are listed under
     [Comparing with other tools](https://awslabs.github.io/palace/dev/reference/#Lumped-ports-and-wave-ports).
+
+  - `config["Solver"]["Linear"]["GSOrthogonalization"]` accepts `"Default"`, its new
+    default: GMRES and FGMRES use `"CGS2"` on GPUs (`config["Solver"]["Device"]` `"GPU"`)
+    and `"MGS"` otherwise, as before, and the SLEPc eigenvalue solvers keep `"MGS"`. The
+    GMRES and FGMRES of the wave port and boundary mode solvers, which always used
+    `"MGS"`, now follow it too. Set `"MGS"` to keep the previous behavior on GPUs.
+    SchemaVer 6-3-0 [PR 1246](https://github.com/awslabs/palace/pull/1246).
 
   - With adaptive mesh refinement on nonconforming meshes, the SLEPc Krylov-Schur eigenvalue
     solves of later adaptation iterations can start from the eigenvectors of the previous
@@ -2110,6 +2430,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - With `config["Solver"]["Linear"]["GSOrthogonalization"]` `"CGS2"`, GMRES and FGMRES now
+    reorthogonalize each basis vector one iteration late, with the first pass of the next
+    one (classical Gram-Schmidt with delayed reorthogonalization): an iteration takes one
+    global reduction (and one host-device synchronization on GPUs) and one fused update pass
+    over the basis, instead of three reductions and two Gram-Schmidt passes. Iteration
+    counts and residual norms are unchanged up to round-off.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
+  - Classical Gram-Schmidt with reorthogonalization, used for the reduced-order models of
+    adaptive driven sweeps, now takes the norm from the inner products of its second pass,
+    unless that pass removes most of the vector: one global reduction fewer per vector. On
+    GPUs, the inner products and updates of classical Gram-Schmidt pass the vectors and
+    coefficients as kernel arguments, instead of copies to the device for which the host
+    waited, and the inner products read each basis vector once instead of once per product.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
+  - On GPUs, the inner product of two vectors and the sum of the entries of a vector take
+    one reduction kernel and one host-device synchronization instead of one hypre reduction
+    per real-valued product or sum (four for a complex inner product), which speeds up the
+    `"MGS"` orthogonalization of GMRES and FGMRES.
+    [PR 1246](https://github.com/awslabs/palace/pull/1246).
   - Added a hypre patch, a prototype for
     [hypre-space/hypre#1654](https://github.com/hypre-space/hypre/issues/1654), with which
     AMS gathers the coarse levels of its auxiliary space BoomerAMG hierarchies onto fewer

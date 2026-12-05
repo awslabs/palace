@@ -223,6 +223,19 @@ protected:
   //   Bt = -(kn/omega)(z_hat x Et) + (1/(i*omega))(grad_t(Ez) x z_hat)
   std::unique_ptr<GridFunction> En, Bt_inplane;
 
+  // Mode analysis: z_hat x Bt = (kn Et - i grad_t(Ez))/omega, which, unlike Bt, lies in the
+  // ND space, for the magnetic energy, with the discrete gradient from the H1 space. With
+  // the B = curl(E)/(i omega) of the mode postprocessing (MeasureAndPrintAll), of the
+  // opposite sign to Faraday's law for exp(i omega t), it is -z_hat x Bt of the physical
+  // field, which has the same energy.
+  std::unique_ptr<GridFunction> zxBt;
+  std::unique_ptr<Operator> Grad;
+
+  // Driven problems with plane wave excitations: the scattered fields E_s = E - E_inc and
+  // B_s, used for the far field and written for visualization. E and B are the total
+  // field.
+  std::unique_ptr<GridFunction> Es, Bs;
+
   // Field output format control flags.
   bool enable_paraview_output = false;
   bool enable_gridfunction_output = false;
@@ -361,6 +374,26 @@ public:
   bool WillWriteFields() const { return ShouldWriteFields(); }
   bool WillWriteFields(int step) const { return ShouldWriteFields(step); }
 
+  // Write the PROM basis vectors Eₖ of the adaptive frequency sweep and their curls ∇×Eₖ as
+  // MFEM grid functions in SI units (V/m and V/m²) at full precision, with the mesh in the
+  // input length unit. Together with the reduced coefficients yₖ(ω) of
+  // WriteBasisCoefficients these reconstruct the fields at any frequency of the sweep:
+  // E(ω) = Σₖ yₖ(ω) Eₖ and B(ω) = (i / ω) Σₖ yₖ(ω) ∇×Eₖ. Collective.
+  void WriteBasisGridFunctions(const std::vector<Vector> &basis)
+    requires(solver_t == ProblemType::DRIVEN);
+
+  // Keep the reduced solution coefficients yₖ(ω) of an excitation at the output frequency
+  // of index step out of num_steps, on the root only, for WriteBasisCoefficients.
+  void RecordBasisCoefficients(int excitation_idx, std::size_t step, std::size_t num_steps,
+                               const Eigen::VectorXcd &y)
+    requires(solver_t == ProblemType::DRIVEN);
+
+  // Write the recorded coefficients of all excitations at the given (nondimensional) output
+  // frequencies to rom-basis-coefficients.csv, one row per frequency, at full precision.
+  // Only the root writes.
+  void WriteBasisCoefficients(const std::vector<double> &omega) const
+    requires(solver_t == ProblemType::DRIVEN);
+
 protected:
   // Write to disk the E- and B-fields extracted from the solution vectors. Note that
   // fields are not redimensionalized, to do so one needs to compute: B <= B * (μ₀ H₀), E
@@ -390,6 +423,10 @@ protected:
   // domain energies.
   Vector a_l;
   SurfacePostOperator surf_post_op;  // Dielectric Interface Energy, Flux, and FarField
+
+  // Backscattering directions (theta, phi) of the incident plane waves by excitation index,
+  // in which the far field is also evaluated for the monostatic radar cross section.
+  std::map<int, std::pair<double, double>> farfield_back;
   mutable InterpolationOperator interp_op;  // E & B fields: mutates during measure
 
   mutable Measurement measurement_cache;
@@ -711,6 +748,10 @@ protected:
       std::vector<std::pair<std::size_t, Eigen::MatrixXd>>;
   ReducedFrequencyDependentForms reduced_energy_E_fd;
   std::map<int, ReducedFrequencyDependentForms> reduced_domain_energy_E_fd;
+
+  // Reduced solution coefficients of the adaptive sweep by excitation and output frequency,
+  // kept on the root for WriteBasisCoefficients.
+  std::map<int, std::vector<Eigen::VectorXcd>> basis_coefficients;
 
   // Per-entry impedance postprocessing configuration (keyed by config index).
   struct ImpedancePostproConfig
@@ -1037,9 +1078,14 @@ public:
   // above or some sub-set therefore).
   //
   // The measure functions will also do logging of (some) measurements to stdout.
-  std::optional<double> MeasureAndPrintAll(int ex_idx, int step, const ComplexVector &e,
-                                           const ComplexVector &b,
-                                           std::complex<double> omega)
+  //
+  // For driven problems, e and b are the total field. With a plane wave excitation, e_s and
+  // b_s are the scattered field, for the far field: without them, it is taken to be the
+  // total field.
+  std::optional<double>
+  MeasureAndPrintAll(int ex_idx, int step, const ComplexVector &e, const ComplexVector &b,
+                     std::complex<double> omega, const ComplexVector *e_s = nullptr,
+                     const ComplexVector *b_s = nullptr)
     requires(solver_t == ProblemType::DRIVEN);
 
   // Configure and evaluate the exact reduced-coordinate default output path (domain

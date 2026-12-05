@@ -25,6 +25,13 @@ ENTRY_VERSION = 1   # the page's F6: the default entry_version of a build; 2 (pa
 RECIPE_VERSION_V2 = "p10b-recipe-8"   # I1: a version-2 build's recipe (p10b-recipe-7 + the legs' CellMatrix key and F8's arrays)
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
+# P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER, ONE SETTING read by devcut.configure (sections stay on MUMPS: no setting
+# there). "MUMPS": the configurations as before, byte for byte; "STRUMPACK": Type STRUMPACK with the explicit ColumnOrdering
+# PTScotch (an image without that support stops at its first factorisation) and the node table devcut.buildlist.NODE_TABLES
+# holds for it. The recipe version does not move with it (AM-R5: the stored answers agree to 4e-12): each leg's record names
+# its solver (lib/legs.json 'solver'), and the entry's records keep each leg's resolved configuration (palace_config_resolved.json).
+LINEAR_SOLVER_3D = "MUMPS"
+LINEAR_SOLVERS_3D = ("MUMPS", "STRUMPACK")
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
