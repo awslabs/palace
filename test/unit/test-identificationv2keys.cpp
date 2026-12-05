@@ -18,6 +18,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -710,8 +711,9 @@ TEST_CASE("IdentificationV2 keys THE OWNERS WITHOUT A PROBLEM, by their first ca
           "[identificationv2][Serial]")
 {
   // A planted owner of each outcome on the planted layout's first window and first corner:
-  // STATION-CHECK (with and without OPEN-FACE) before every other cause, OWN-COUNT,
-  // LOOP-KIND, S-DEGENERATE, SHEET-SIDE (faces disagreeing inside the cut), and formed.
+  // STATION-CHECK (with and without OPEN-FACE) before every other cause, OWN-COUNT (before
+  // LOOP-KIND), LOOP-KIND, S-DEGENERATE, DOMAIN (before SHEET-SIDE), SHEET-SIDE (faces
+  // disagreeing inside the cut), and formed.
   const NpzArrays z = npy::ReadNpz(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
                                    "problems" / "problems-planted.npz");
   const RecordedChains rc = ReadChains(z);
@@ -745,12 +747,259 @@ TEST_CASE("IdentificationV2 keys THE OWNERS WITHOUT A PROBLEM, by their first ca
         OwnerOutcome::kLoopKind);
   CHECK(FormOwnerProblem(closed, 0, in, agree, perm, out, side, n) ==
         OwnerOutcome::kDegenerateS);
+  split::CutProblem own3_loop = corner, far = window;
+  own3_loop.refused_own_count = true;
+  CHECK(FormOwnerProblem(own3_loop, 0, loop, agree, perm, out, side, n) ==
+        OwnerOutcome::kOwnCount);
+  far.A[0] = {1e31, 0.0};  // a reading coordinate above 2^100 R
+  CHECK(FormOwnerProblem(far, 0, in, differ, perm, out, side, n) == OwnerOutcome::kDomain);
+  CHECK(out.readings.empty());
   CHECK(FormOwnerProblem(window, 0, in, differ, perm, out, side, n) ==
         OwnerOutcome::kSheetSide);
   CHECK((out.readings.empty() && side.below == 1 && side.above == 1));
   CHECK(FormOwnerProblem(window, 0, in, agree, perm, out, side, n) ==
         OwnerOutcome::kFormed);
   CHECK((side.side == -1 && !out.readings.empty()));
-  CHECK(n.outcome == std::array<std::int64_t, 6>{1, 2, 1, 1, 1, 1});
+  CHECK(n.outcome == std::array<std::int64_t, 7>{1, 2, 2, 1, 1, 1, 1});
   CHECK(n.open_face == 1);
+}
+
+namespace
+{
+// THE a1 REVIEW'S PAD (ruling P6-R89 F1): a square pad of nodes 7.5 (cos, sin)(k 90 deg) in
+// a ring of nodes 10 (cos, sin)(k 90 deg + 270 deg) of another conductor, as a designer's
+// cos and sin give them (t: their round-off; 0 for the pad of exact zeros), a corner at the
+// pad's second node. Its reading 0 held a coordinate of 4.9e-33 R, below the input domain.
+struct Pad
+{
+  std::vector<split::SplitChain> chains;
+  split::CutProblem cp;
+};
+Pad PadOf(bool turned)
+{
+  const double t = turned ? 1.0 : 0.0, t1 = t * 4.592425496802575e-16,
+               t2 = t * 9.18485099360515e-16, t3 = t * -1.3777276490407722e-15,
+               u1 = t * -1.8369701987210296e-15, u2 = t * 1.2246467991473533e-15,
+               u3 = t * 6.123233995736766e-16;
+  const std::vector<std::array<double, 2>>
+      pad = {{7.5, 0.0}, {t1, 7.5}, {-7.5, t2}, {t3, -7.5}},
+      ring = {{u1, -10.0}, {-10.0, u2}, {u3, 10.0}, {10.0, 0.0}};
+  Pad p;
+  for (const auto &[nodes, nm, s0] :
+       {std::tuple{pad,
+                   std::array<double, 3>{-0.7071067811865476, -0.7071067811865476, 0.0}, 0},
+        std::tuple{ring, std::array<double, 3>{0.7071067811865476, 0.7071067811865474, 0.0},
+                   4}})
+  {
+    split::SplitChain c;
+    c.loop = true;
+    for (const auto &x : nodes)
+    {
+      c.x.push_back({x[0], x[1], 0.0});
+    }
+    c.layer = 0;
+    c.n_metal0 = nm;
+    c.seg_subedge = {s0, -1, s0 + 2, s0 + 3};
+    p.chains.push_back(c);
+  }
+  p.cp.family = split::kFamilyCorner;
+  p.cp.S = {{pad[0], pad[1], pad[2]}};
+  for (int k = 0; k < 10; k++)  // the pad's and the ring's edges, then S's two
+  {
+    const auto &n = k < 4 ? pad : ring;
+    p.cp.A.push_back(k < 8 ? n[k % 4] : pad[k - 8]);
+    p.cp.B.push_back(k < 8 ? n[(k + 1) % 4] : pad[k - 7]);
+  }
+  p.cp.lab = {1, 1, 1, 1, 3, 3, 3, 3, 0, 0};
+  p.cp.cond = {0, 0, 0, 0, 1, 1, 1, 1, 0, 0};
+  p.cp.own = {0};
+  p.cp.zf = std::numeric_limits<double>::quiet_NaN();
+  p.cp.to_um = 1.0;
+  return p;
+}
+bool Near(const std::vector<double> &a, const std::vector<double> &b)
+{
+  return a.size() == b.size() &&
+         std::equal(a.begin(), a.end(), b.begin(),
+                    [](double x, double y) { return x == y || std::abs(x - y) <= 1e-12; });
+}
+}  // namespace
+
+TEST_CASE("IdentificationV2 keys THE PROBLEMS: a pad turned by cos and sin, and the domain "
+          "(P6-R89)",
+          "[identificationv2][Serial]")
+{
+  const std::vector<std::int32_t> cond_of_subedge = {0, 0, 0, 0, 1, 1, 1, 1};
+  const auto formed = [&](const Pad &p, Problem3D &out, split::CutProblem cp)
+  {
+    const PlanSheet own = SheetOf(p.chains, cond_of_subedge, 0, 0.0);
+    ProblemInputs in;
+    in.kind = 1;
+    in.corner_O = cp.S[0][1];
+    in.own = &own;
+    in.R = 2.5;
+    return ProblemOf(cp, in, out);
+  };
+  const Pad turned = PadOf(true), clean = PadOf(false);
+  Problem3D a, b;
+  // The coordinate below 2^-100 R is written +0.0: formed, no throw, = the clean pad's.
+  REQUIRE(formed(turned, a, turned.cp) == ProblemCause::kFormed);
+  REQUIRE(formed(clean, b, clean.cp) == ProblemCause::kFormed);
+  CHECK(CheckProblem3D(a).empty());
+  CHECK((a.lab == b.lab && a.cond == b.cond && Near(a.maxdepth, b.maxdepth)));
+  REQUIRE(a.readings.size() == b.readings.size());
+  int differ = 0;
+  for (std::size_t i = 0; i < a.readings.size(); i++)
+  {
+    const Reading3D &x = a.readings[i], &y = b.readings[i];
+    CHECK((Near(x.a, y.a) && Near(x.b, y.b) && Near(x.s, y.s) && x.s_off == y.s_off));
+    CHECK(Near({x.dn.begin(), x.dn.end()}, {y.dn.begin(), y.dn.end()}));
+    for (std::size_t j = 0; j < x.occ.size(); j++)  // the clean pad's exact ties (below)
+    {
+      differ += (x.occ[j] != y.occ[j] || x.oc[j] != y.oc[j]) ? 1 : 0;
+    }
+    for (const auto *v : {&x.a, &x.b, &x.s})
+    {
+      CHECK(std::none_of(v->begin(), v->end(),
+                         [](double c) { return c != 0.0 && std::abs(c) < 0x1p-100; }));
+    }
+  }
+  CHECK(Near({a.k.box.begin(), a.k.box.end()}, {b.k.box.begin(), b.k.box.end()}));
+  // Three probes of each reading lie exactly in the middle of the gap between the pad and
+  // the ring (0.35 R or 1.06 R from both edges): the clean pad's two sides cancel exactly
+  // there (substrate) and the round-off of cos / sin decides them in the turned pad (the
+  // review's last-bit ties).
+  CHECK(differ == 6);
+  // A coordinate above 2^100 R (a piece's end at 1e31 um, R 2.5 um): DOMAIN, counted, no
+  // problem; at 2^100 R exactly it is in the domain.
+  split::CutProblem far = clean.cp;
+  far.A[4] = {1e31, 0.0};
+  CHECK(formed(clean, a, far) == ProblemCause::kDomain);
+  CHECK(a.readings.empty());
+  far.A[4] = {0x1p100 * 2.5, 0.0};  // reading 0 holds -2^100 exactly
+  CHECK(formed(clean, a, far) == ProblemCause::kFormed);
+  // One input check a call (m4 of the a1 review): an empty polyline in S, lists of other
+  // sizes.
+  split::CutProblem bad = clean.cp;
+  bad.S.emplace_back();
+  CHECK_THROWS_AS(formed(clean, a, bad), std::invalid_argument);
+  for (int k = 0; k < 3; k++)
+  {
+    bad = clean.cp;
+    (k == 0 ? bad.B.pop_back() : k == 1 ? bad.lab.pop_back() : bad.cond.pop_back());
+    CHECK_THROWS_AS(formed(clean, a, bad), std::invalid_argument);
+  }
+}
+
+namespace
+{
+// A planted sheet of open chains, each [x0, y0, x1, y1] with its metal normal and
+// conductor.
+PlanSheet SheetOfSegments(const std::vector<std::array<double, 6>> &rows)
+{
+  std::vector<split::SplitChain> chains;
+  std::vector<std::int32_t> cond;
+  for (const auto &r : rows)
+  {
+    split::SplitChain c;
+    c.x = {{r[0], r[1], 0.0}, {r[2], r[3], 0.0}};
+    c.n_metal0 = {r[4], r[5], 0.0};
+    c.layer = 0;
+    c.seg_subedge = {static_cast<std::int64_t>(cond.size())};
+    cond.push_back(static_cast<std::int32_t>(chains.size()) + 1);
+    chains.push_back(c);
+  }
+  return SheetOf(chains, cond, 0, 0.0);
+}
+// A window of one closed polyline S (its edges the pieces, conductor 0) on its own sheet:
+// the count of its readings (frames).
+std::size_t WindowReadings(const std::vector<std::array<double, 2>> &S)
+{
+  split::SplitChain c;
+  for (std::size_t k = 0; k + 1 < S.size(); k++)
+  {
+    c.x.push_back({S[k][0], S[k][1], 0.0});
+    c.seg_subedge.push_back(0);
+  }
+  c.loop = true;
+  c.n_metal0 = {0.0, 1.0, 0.0};
+  c.layer = 0;
+  const PlanSheet own = SheetOf({c}, {0}, 0, 0.0);
+  split::CutProblem cp;
+  cp.S = {S};
+  for (std::size_t k = 0; k + 1 < S.size(); k++)
+  {
+    cp.A.push_back(S[k]);
+    cp.B.push_back(S[k + 1]);
+    cp.lab.push_back(1);
+    cp.cond.push_back(0);
+  }
+  cp.own = {0};
+  cp.to_um = 1.0;
+  ProblemInputs in;
+  in.own = &own;
+  in.R = 1.9;
+  Problem3D out;
+  REQUIRE(ProblemOf(cp, in, out) == ProblemCause::kFormed);
+  return out.readings.size();
+}
+}  // namespace
+
+TEST_CASE("IdentificationV2 keys THE PROBLEMS: the thresholds of a probe, a piece and a "
+          "window's frames (P6-R89 F2)",
+          "[identificationv2][Serial]")
+{
+  const double R = 1.9, t = 0.5e-12 * R;
+  // A probe's conductor: the FIRST nearest in the sheet's order (two conductors, one d).
+  const PlanSheet two = SheetOfSegments({{0, 1, 2, 1, 0, -1}, {0, -1, 2, -1, 0, 1}});
+  CHECK(ReadProbe(two, {1.0, 0.0}, R).cond == 1);
+  CHECK(
+      ReadProbe(SheetOfSegments({{0, -1, 2, -1, 0, 1}, {0, 1, 2, 1, 0, -1}}), {1.0, 0.0}, R)
+          .cond == 1);
+  // The tie d <= d_min (1 + 1e-9) + 1e-12 R: a segment t = 0.5e-12 R beyond the nearest
+  // (on which the probe lies: offset 0) is in the tie and its metal side decides.
+  const PlanSheet tie = SheetOfSegments({{0, 0, 2, 0, 0, 1}, {0, t, 2, t, 0, -1}});
+  const ProbeRead in_tie = ReadProbe(tie, {1.0, 0.0}, R);
+  CHECK((in_tie.d == 0.0 && in_tie.metal && in_tie.cond == 1));
+  // A chain's side: the cross u x n_metal0 exactly 0 reads -1 (metal to the right).
+  const PlanSheet flat = SheetOfSegments({{0, 0, 2, 0, 1, 0}});
+  CHECK(!ReadProbe(flat, {1.0, 0.1}, R).metal);
+  CHECK(ReadProbe(flat, {1.0, -0.1}, R).metal);
+  // A piece of exactly 1e-9 R is dropped (kept only when longer).
+  const Pad pad = PadOf(false);
+  split::CutProblem cp = pad.cp;
+  const PlanSheet own = SheetOf(pad.chains, {0, 0, 0, 0, 1, 1, 1, 1}, 0, 0.0);
+  ProblemInputs in;
+  in.kind = 1;
+  in.corner_O = cp.S[0][1];
+  in.own = &own;
+  in.R = 2.5;
+  Problem3D a, b;
+  REQUIRE(ProblemOf(cp, in, a) == ProblemCause::kFormed);
+  cp.A.push_back({0.0, 9.0});
+  cp.B.push_back({1e-9 * 2.5, 9.0});
+  cp.lab.push_back(0);
+  cp.cond.push_back(0);
+  REQUIRE(ProblemOf(cp, in, b) == ProblemCause::kFormed);
+  CHECK(b.lab.size() == a.lab.size());
+  cp.B.back()[0] = std::nextafter(1e-9 * 2.5, 1.0);
+  REQUIRE(ProblemOf(cp, in, b) == ProblemCause::kFormed);
+  CHECK(b.lab.size() == a.lab.size() + 1);
+  // A window's moment isotropic at 2 r <= 1e-6 |w2|: a triangle at 2 r / |w2| = 3e-6 has
+  // the frames of an anisotropic one (2e-4); frames equal after rounding to 1e-9 dropped:
+  // two isotropic parallelograms whose sides lean 3e-9 and 3e-7 off the axes have as many.
+  const auto triangle = [](double d)
+  {
+    return std::vector<std::array<double, 2>>{
+        {0.0, 0.0}, {1.0, 0.0}, {0.5, std::sqrt(3.0) / 2.0 * (1.0 + d)}, {0.0, 0.0}};
+  };
+  CHECK(WindowReadings(triangle(1.5e-6)) == WindowReadings(triangle(1e-4)));
+  CHECK(WindowReadings(triangle(1.5e-6)) < WindowReadings(triangle(0.0)));
+  const auto leaning = [](double e)
+  {
+    const double s = std::tan(e);
+    return std::vector<std::array<double, 2>>{
+        {-1 - s, -1.0}, {1 - s, -1.0}, {1 + s, 1.0}, {-1 + s, 1.0}, {-1 - s, -1.0}};
+  };
+  CHECK(WindowReadings(leaning(3e-9)) == WindowReadings(leaning(3e-7)));
 }

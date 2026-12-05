@@ -758,6 +758,13 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
   {
     throw std::invalid_argument("ProblemOf: a sheet, S or R is missing");
   }
+  if (std::any_of(cp.S.begin(), cp.S.end(), [](const auto &s) { return s.empty(); }) ||
+      cp.B.size() != cp.A.size() || cp.lab.size() != cp.A.size() ||
+      cp.cond.size() != cp.A.size())
+  {
+    throw std::invalid_argument(
+        "ProblemOf: an empty polyline in S, or A, B, lab and cond of other sizes");
+  }
   const double R = in.R, to_um = cp.to_um, R_um = R * to_um, cut_R = 3.0 + kCutPadUm / R_um;
   const auto length = [](double ax, double ay, double bx, double by)
   { return std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)); };
@@ -800,10 +807,14 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
     r.O = {O[0] * to_um, O[1] * to_um};
     r.M = M;
     const bool rev = M[0] * M[3] - M[1] * M[2] < 0.0;
+    // A non-zero coordinate below the input domain (2^-100 R: the round-off of a design's
+    // cos / sin, forty orders below any length resolved) is written +0.0 (P6-R89 (b)).
+    const auto flush = [](double v)
+    { return v != 0.0 && std::abs(v) < 0x1p-100 ? 0.0 : v; };
     const auto tf = [&](double x, double y, std::vector<double> &to)
     {
-      to.push_back(((x - O[0]) * M[0] + (y - O[1]) * M[1]) / R);
-      to.push_back(((x - O[0]) * M[2] + (y - O[1]) * M[3]) / R);
+      to.push_back(flush(((x - O[0]) * M[0] + (y - O[1]) * M[1]) / R));
+      to.push_back(flush(((x - O[0]) * M[2] + (y - O[1]) * M[3]) / R));
     };
     for (const auto &q : piece)
     {
@@ -883,6 +894,15 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
     return ProblemCause::kDegenerateS;
   }
   const std::string failed = CheckProblem3D(out);
+  // A coordinate still outside the domain (above 2^100 R, not finite): DOMAIN, counted (the
+  // plan's pairs.check_problem3d 'domain'). The other checks hold by construction: sizes,
+  // own and labels are built above, cut_R from R > 0, dz from two planes of the mesh, the
+  // profile from P3's finite numbers, the probes from finite coordinates: logic_error.
+  if (failed.ends_with("a coordinate outside the input domain"))
+  {
+    out = Problem3D{};
+    return ProblemCause::kDomain;
+  }
   if (!failed.empty())
   {
     throw std::logic_error("ProblemOf: " + failed);
@@ -933,9 +953,10 @@ OwnerOutcome FormOwnerProblem(const split::CutProblem &cp, std::uint8_t owner_fl
   }
   else if (const ProblemCause c = ProblemOf(cp, in, out); c != ProblemCause::kFormed)
   {
-    o = c == ProblemCause::kOwnCount   ? OwnerOutcome::kOwnCount
-        : c == ProblemCause::kLoopKind ? OwnerOutcome::kLoopKind
-                                       : OwnerOutcome::kDegenerateS;
+    o = c == ProblemCause::kOwnCount      ? OwnerOutcome::kOwnCount
+        : c == ProblemCause::kLoopKind    ? OwnerOutcome::kLoopKind
+        : c == ProblemCause::kDegenerateS ? OwnerOutcome::kDegenerateS
+                                          : OwnerOutcome::kDomain;
   }
   else if (side = SheetSideOf(faces, permittivity); side.side == 0)
   {

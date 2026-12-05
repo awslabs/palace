@@ -152,13 +152,16 @@ struct ProbeRead
 ProbeRead ReadProbe(const PlanSheet &sheet, const std::array<double, 2> &x, double R);
 // A CUT WITHOUT A PROBLEM, by cause (counted, never a stop): OWN-COUNT (P5's
 // refused_own_count), LOOP-KIND (a loop model: no kind holds it, ruling P6-R81 case 0),
-// S-DEGENERATE (S holds no segment longer than 1e-9 R, or a corner's chord is 0).
+// S-DEGENERATE (S holds no segment longer than 1e-9 R, or a corner's chord is 0), DOMAIN
+// (a reading coordinate above 2^100 R or not finite: CheckProblem3D's input domain, the
+// plan's 'domain'; one below 2^-100 R is written +0.0, ruling P6-R89).
 enum class ProblemCause : std::uint8_t
 {
   kFormed = 0,
   kOwnCount = 1,
   kLoopKind = 2,
-  kDegenerateS = 3
+  kDegenerateS = 3,
+  kDomain = 4
 };
 // What a problem needs beside its cut: the kind's code (a window's 3, P6-R76 Q3), a
 // corner's loop_model and O (CornerOrigin), the profile, the sheets (own; facing when cp.zf
@@ -214,9 +217,9 @@ SheetSideRead SheetSideOf(std::span<const SheetFace> faces,
 // A 3D OWNER'S CUT FORMED OR LEFT RAW (note 8.1; P5-R33, P6-R35, P6-R81, P6-R82), counted
 // by its first cause: STATION-CHECK (the owner's OwnerList.flags bit 3, ClaimSet's
 // kClaimStationCheck by P5-R33: RAW as a whole, no problem, no lookup; of those, OPEN-FACE
-// (bit 4) counted beside), then ProblemOf's causes (OWN-COUNT, LOOP-KIND, S-DEGENERATE),
-// then SHEET-SIDE (SheetSideOf on the own sheet's faces inside the cut). Nothing here stops
-// a run.
+// (bit 4) counted beside), then ProblemOf's causes (OWN-COUNT, LOOP-KIND, S-DEGENERATE,
+// DOMAIN), then SHEET-SIDE (SheetSideOf on the own sheet's faces inside the cut). Nothing
+// here stops a run.
 enum class OwnerOutcome : std::uint8_t
 {
   kFormed = 0,
@@ -224,11 +227,12 @@ enum class OwnerOutcome : std::uint8_t
   kOwnCount = 2,
   kLoopKind = 3,
   kDegenerateS = 4,
-  kSheetSide = 5
+  kDomain = 5,
+  kSheetSide = 6
 };
 struct OwnerCounts
 {
-  std::array<std::int64_t, 6> outcome = {};  // by OwnerOutcome
+  std::array<std::int64_t, 7> outcome = {};  // by OwnerOutcome
   std::int64_t open_face = 0;
 };
 OwnerOutcome FormOwnerProblem(const split::CutProblem &cp, std::uint8_t owner_flags,
