@@ -574,6 +574,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     defined in its header; faces disagreeing inside the cut leave that owner raw,
     SHEET-SIDE), and `identv2::FormOwnerProblem`, a 3D owner's cut formed or left raw by
     its first cause (STATION-CHECK, OWN-COUNT, LOOP-KIND, S-DEGENERATE, SHEET-SIDE), counted.
+    `identv2::StationSmpOf`, a station's section model problem made by the run itself
+    (rulings P6-R76, P6-R83): the twin of the sections builder's fold (which stations get a
+    problem, by the same words in the same order: the claim's STATION-CHECK first, then
+    NOT-SECTION, WEIGHT-0, TRUNC-COND, WALL-CURVED, WALL-SIDE, the wall causes and the
+    reading's refusals by field) and of its canonical SMP and bytes (compact JSON, floats by
+    repr: `PythonJsonDumps` gains its `compact` form); a shared synthetic fixture
+    (`test/data/identificationv2/stationsmp/`: a planted station list holding every word and
+    every adjacent pair of the order) is read by the unit cases and the builder's suite.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

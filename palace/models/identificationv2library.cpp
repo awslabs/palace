@@ -331,7 +331,7 @@ constexpr std::array<const char *, 6> kReadingFields = {"a", "b", "s", "occ", "d
 
 }  // namespace
 
-std::string PythonJsonDumps(const nlohmann::json &value)
+std::string PythonJsonDumps(const nlohmann::json &value, bool compact)
 {
   switch (value.type())
   {
@@ -352,7 +352,7 @@ std::string PythonJsonDumps(const nlohmann::json &value)
         std::string out = "[";
         for (std::size_t i = 0; i < value.size(); i++)
         {
-          out += (i ? ", " : "") + PythonJsonDumps(value[i]);
+          out += (i ? (compact ? "," : ", ") : "") + PythonJsonDumps(value[i], compact);
         }
         return out + "]";
       }
@@ -362,7 +362,8 @@ std::string PythonJsonDumps(const nlohmann::json &value)
         bool first = true;
         for (const auto &[k, v] : value.items())
         {
-          out += (first ? "" : ", ") + PythonString(k) + ": " + PythonJsonDumps(v);
+          out += (first ? "" : (compact ? "," : ", ")) + PythonString(k) +
+                 (compact ? ":" : ": ") + PythonJsonDumps(v, compact);
           first = false;
         }
         return out + "}";

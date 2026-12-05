@@ -154,8 +154,9 @@ std::optional<StoreRefusal> ReadSmpSectionProblem(const nlohmann::json &smp,
 
 // The JSON text Python's json.dumps(value, sort_keys=True) writes (its default separators,
 // floats by repr, ensure_ascii): the bytes of a section problem's discrete part
-// (keys/pairs.py section_from_smp), so that C++ and Python make one disc.
-std::string PythonJsonDumps(const nlohmann::json &value);
+// (keys/pairs.py section_from_smp), so that C++ and Python make one disc. compact: the
+// separators (',', ':') instead (sections2d smp.dumps: a station's SMP bytes).
+std::string PythonJsonDumps(const nlohmann::json &value, bool compact = false);
 
 // A candidate's SHEET-contact rows (P7's ReadSheetContacts on the served build's archive),
 // for the group map by position (design note 7.7).

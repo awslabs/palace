@@ -487,6 +487,7 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_SPLIT_SOURCES})
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2library.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2keys.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp)
 # They need the floating-point operations kept exact as written (no contraction into fused
 # operations, no reassociation): GNU, Clang and AppleClang by -ffp-contract=off, IntelLLVM
